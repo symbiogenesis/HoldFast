@@ -1958,6 +1958,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("legacy-operation-keyword-refused", b"module M; public interface Storage<T> { operation T Read(); }", "syntax"),
     ("legacy-proof-signature-refused", b"module M; public interface Storage<T> { proof ReadLaw; }", "syntax"),
     ("legacy-theorem-colon-refused", b"module M; public theorem T(): true;", "syntax"),
+    ("external-parameter-label-removed", b"module M; Nat Read(Nat index as offset) => index;", "syntax"),
     ("legacy-lemma-colon-refused", b"module M; public lemma L(Nat n): n == n proof { assert n == n; }", "syntax"),
     ("theorem-missing-ensures", b"module M; public theorem T(Nat n) requires n > 0;", "syntax"),
     ("theorem-requires-after-ensures", b"module M; public theorem T(Nat n) ensures n > 0 requires n > 0;", "syntax"),

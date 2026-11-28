@@ -13,4 +13,4 @@ public impl IMeasured<Weight>
     public definition Nat Measure(Weight value) => value.Units + 2;
 }
 
-public definition Weight Make(Nat local as units) => Weight(local);
+public definition Weight Make(Nat units) => Weight(units);

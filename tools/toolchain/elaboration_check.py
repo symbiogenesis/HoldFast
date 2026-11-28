@@ -389,7 +389,7 @@ public definition Vec<Nat, 10> HeaderTag() =>
     [demo-hdr]
     """;
 public const Nat HeaderBytes = ByteLength(HeaderTag());
-public definition Nat Count(Nat internalCount as count) => internalCount;
+public definition Nat Count(Nat count) => count;
 public lemma NamedCount() ensures Count(count: 3) == 3 proof { assert Count(count: 3) == 3; }
 public definition TextBuilder<5> FormatComparison() =>
     Format.Write(ref EmptyBuilder<5>(), $"{1u8 /* } : */ & 1u8 == 0u8}");
@@ -857,9 +857,9 @@ public lemma StepTwiceCheck()
     proof { assert StepTwice(5) == 7; }
 """),
         ("interface-external-labels", """module InterfaceLabels;
-public interface IReadable<T> { T Get(T local as published); }
+public interface IReadable<T> { T Get(T published); }
 public impl IReadable<Nat> { public definition Nat Get(Nat other) => other; }
-public impl IReadable<bool> { public definition bool Get(bool other as published) => other; }
+public impl IReadable<bool> { public definition bool Get(bool published) => published; }
 lemma Labels() ensures Nat.Get(published: 3) == 3 ensures bool.Get(published: true) == true
     proof { assert Nat.Get(published: 3) == 3; assert bool.Get(published: true) == true; }
 """),
@@ -1040,10 +1040,6 @@ public Nat RoundTripOwned()
          + "{false}" * 52 + '");', "limit"),
         ("format-vector-byte-limit", 'definition Vec<Nat,5> Tag() => "hello"; '
          'definition TextBuilder<300> B() => Format.Write(ref EmptyBuilder<300>(), $"' + "{Tag()}" * 52 + '");', "limit"),
-        ("interface-impl-explicit-label-mismatch", "interface I<T> { T Get(T local as published); } "
-         "impl I<Nat> { public definition Nat Get(Nat other as typo) => other; }", "name"),
-        ("private-binder-used-as-label", "Nat F(Nat local as count) => local; Nat G() => F(local: 2);", "name"),
-        ("duplicate-external-label", "Nat F(Nat local as size, Nat size) => local;", "name"),
         ("overlapping-symbolic-suffix",
          "Unit FillPrefix(ref Span<byte> dst, usize count) effects writes(dst) "
          "requires dst.CanRead && dst.CanWrite && dst.Length >= 6usize requires count <= 4usize "

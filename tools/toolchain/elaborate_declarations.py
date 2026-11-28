@@ -800,7 +800,7 @@ class _DeclarationsMixin:
                 if pname == "this":
                     raise self.fail("name", "duplicate or invalid local binding 'this'", p_node)
                 m_param_names.add(pname)
-                m_param_labels.append(self.name(p_node.get("label", p_node["name"])))
+                m_param_labels.append(pname)
             else:
                 m_param_labels.append(None)
         for g_node in m_generics:
@@ -1343,7 +1343,6 @@ class _DeclarationsMixin:
         self.nominal_owners.update(mod.nominal_owners)
         self.types.update(mod.types)
         self.parameter_names.update(mod.parameter_names)
-        self.argument_labels.update(mod.argument_labels)
         self.nullary_parameters.update(mod.nullary_parameters)
         self.constant_parameters.update(mod.constant_parameters)
         self.readonly_span_vars.update(mod.readonly_span_vars)
@@ -1656,7 +1655,7 @@ class _DeclarationsMixin:
                     m_gen_vars = m_vars[: len(non_region_m_generics)]
                     m_param_vars = m_vars[len(non_region_m_generics) :]
                     m_param_labels = [
-                        self.name(p.get("label", p["name"])) if p["name"] is not None else None for p in m_params
+                        self.name(p["name"]) if p["name"] is not None else None for p in m_params
                     ]
                     m_param_mods: list[str | None] = []
                     for p in m_params:
@@ -2034,11 +2033,6 @@ class _DeclarationsMixin:
                         mnode,
                     )
                 for p_idx, p_node in enumerate(m_params):
-                    if "label" in p_node and self.name(p_node["label"]) != mspec.param_labels[p_idx]:
-                        raise self.fail(
-                            "name", f"explicit argument label of '{mname}' must match interface '{iface_name}'",
-                            cast("Node", p_node["label"]),
-                        )
                     pt = self.node(p_node["type"])
                     p_mod = (
                         cast("str | None", pt.get("modifier"))

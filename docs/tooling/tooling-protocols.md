@@ -360,7 +360,7 @@ before interpreting an empty authored-reference result. This mode qualifies
 scalar expression-bodied definitions with `Nat` and `bool` parameters,
 positional calls and complete name-use coverage. Wider syntax can supply
 positive locations and relationships. The manifest lists each such module as
-incomplete. Record fields, general type references, external labels and
+incomplete. Record fields, general type references, and
 generated helper internals are outside this coverage. Qualification budgets
 allow 100,000 occurrences and 32 MiB of serialized index in addition to the
 locked build's own limits.

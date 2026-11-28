@@ -379,14 +379,11 @@ types. Checking the binding's allowance, evaluation effects and subsequent uses
 remains subject to the [graded foundation](../extensions/graded-foundation.md#functions-and-application).
 In particular, zero demand does not erase an effectful initializer.
 
-A named function or method parameter may give callers a stable external label.
-In `Nat Read(Nat index as offset)`, the body and contracts refer to `index`
-and callers may write `Read(offset: 3)` or `Read(3)`. Without `as`, the local
-parameter name supplies the label. Labels in one telescope must be distinct.
-Renaming only the local name preserves existing positional and labeled calls.
-An interface supplies the labels used by callers. An `impl` may choose its
-own local names and may repeat a published label with `as`. A conflicting
-explicit label is an error at that label.
+Named function or method parameters supply call-site argument labels directly
+from their declared parameter names (`Nat offset` allows `Read(offset: 3)` or
+`Read(3)`). Parameter names in one telescope must be distinct. An interface
+supplies the parameter names used as caller labels (`impl` declarations may
+choose their own local parameter names without breaking interface callers).
 
 The domain roles `carrier`, `zero`, `one`, `add`, `mul`, `admits`, `interpret`
 and `laws` introduce entries inside a domain. In value positions they are ordinary

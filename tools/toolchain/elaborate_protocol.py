@@ -114,7 +114,7 @@ _FIELDS: dict[str, set[str]] = {
     "hole": {"name"},
 }
 _OPTIONAL_FIELDS = {
-    "parameter": {"const", "label"},
+    "parameter": {"const"},
     "lambda_parameter": {"const"},
     "contract": {"name"},
     "import": {"modifiers", "alias", "items"},
@@ -514,11 +514,6 @@ class _Protocol:
                     cursor = self._child(node, span, cursor, node["type"])
                 if node["name"] is not None:
                     cursor = self._child(node, span, cursor, node["name"])
-                if kind == "parameter" and "label" in node:
-                    if node["name"] is None:
-                        raise self.error("protocol", "an argument label needs a local parameter", node)
-                    cursor = self._token(node, cursor, b"as")
-                    cursor = self._child(node, span, cursor, node["label"])
                 if node["grade"] is not None:
                     cursor = self._token(node, cursor, b"@")
                     cursor = self._child(node, span, cursor, node["grade"])

@@ -249,7 +249,7 @@ elaborator's resource limit. [Pure arithmetic checks](../tooling/pure-prototype.
 
 | Form | Meaning | Status |
 | --- | --- | --- |
-| Labeled call `Copy(in source, target: ref dst)` | A positional prefix followed by labels in declaration order. Named functions and methods may give a parameter a stable external label with `Nat local as label`. | M (named functions and methods) |
+| Labeled call `Copy(in source, target: ref dst)` | A positional prefix followed by labels matching parameter names in declaration order (unnamed callable parameters accept no labels) | M (named functions and methods) |
 | Member call `x.Method(a)` | Supplies the declaration's receiver loan; other arguments repeat their modes | M |
 | Conditional `if (c) a else b` | Mandatory `else`; the same join as a two-arm match | M |
 | Match expression | `match (e) { Pattern [when cond] => value, ... }`, exhaustive, optional final comma; `== expr` pins an outer value and `Pattern as name` binds whole plus parts | M |

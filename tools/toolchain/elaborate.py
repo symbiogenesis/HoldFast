@@ -160,9 +160,7 @@ class _Elaborator(
         self._cached_loans_structs: tuple[int, dict[str, loans._StructInfo]] | None = None
         self.whnf_cache: dict[int, tuple[_Term, _Term]] = {}
         self.types: dict[int, _Term] = {}
-        # Callable parameter labels are source metadata, never CIC constructors.
         self.parameter_names: dict[int, str] = {}
-        self.argument_labels: dict[int, str] = {}
         self.constructor_suggestions: dict[int, str] = {}
         self.semantic_lints: dict[tuple[str, int], str] = {}
         self.flow_lint_observations: dict[tuple[str, int], str | None] = {}
@@ -1942,7 +1940,7 @@ class _Elaborator(
                     raise self.fail("type", "a zero-parameter callable accepts no explicit arguments", node)
                 if label is not None:
                     spelling = self.name(label)
-                    expected = self.argument_labels.get(param_var_id, self.parameter_names.get(param_var_id))
+                    expected = self.parameter_names.get(param_var_id)
                     if expected is None:
                         raise self.fail("name", "unnamed callable parameters do not accept argument labels", node)
                     if spelling != expected:
@@ -2524,12 +2522,9 @@ class _Elaborator(
             if node["name"] is not None:
                 name = self.name(node["name"])
                 self.parameter_names[cast("int", variable.value)] = name
-                label = self.name(node.get("label", node["name"]))
-                if label in used_labels:
-                    raise self.fail("name", f"duplicate argument label '{label}'", node)
-                used_labels.add(label)
-                if "label" in node:
-                    self.argument_labels[cast("int", variable.value)] = label
+                if name in used_labels:
+                    raise self.fail("name", f"duplicate argument label '{name}'", node)
+                used_labels.add(name)
                 if is_readonly_span:
                     self.readonly_in_params.add(name)
                 if is_ref_param or is_out_param:

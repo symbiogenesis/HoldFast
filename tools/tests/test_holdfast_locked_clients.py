@@ -121,8 +121,8 @@ def _client_upgrade() -> None:
             ensure(bundle.read_bytes() == before, "rebuilding the same lock changed the bundle")
 
             source = (workspace / "weights" / "v1" / "Measure.hf").read_text()
-            renamed = source.replace("local", "amount")
-            _upgrade(workspace, "v1", "v2", renamed)
+            upgraded_source = source.replace("value.Units + 2", "2 + value.Units")
+            _upgrade(workspace, "v1", "v2", upgraded_source)
             _command("build-package", workspace, _lock(workspace), "--output", bundle)
             accepted = bundle.read_bytes()
             upgraded = json.loads(accepted)["modules"]
@@ -137,7 +137,7 @@ def _client_upgrade() -> None:
         finally:
             batch.close()
 
-        _upgrade(workspace, "v2", "v3", renamed.replace("as units", "as quantity"))
+        _upgrade(workspace, "v2", "v3", upgraded_source.replace("Nat units", "Nat quantity").replace("Weight(units)", "Weight(quantity)"))
         _command("build-package", workspace, _lock(workspace), "--output", bundle,
                  refusal="expected argument label 'quantity', got 'units'")
         ensure(bundle.read_bytes() == accepted, "broken external label replaced accepted output")
