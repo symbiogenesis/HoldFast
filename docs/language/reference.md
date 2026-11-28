@@ -70,7 +70,7 @@ distinct binding name to retain the whole value. Parentheses preserve this rule.
 | Mathematical definition | `definition T Name(...) => expression;`, with no runtime representation implied | M |
 | Theorem and lemma | `theorem Name(...) ensures P proof { ... }`; `lemma` likewise | M |
 | Record | `record Name(T1 Field1, ...)` with optional `invariant` clauses and a member body | M |
-| Distinct wrapper | `distinct Name = T` with optional generics, `invariant` clauses, `.Value`/`.From`/`.Underlying`, and properties/methods; zero-wrapper runtime representation | M |
+| Distinct wrapper | `distinct Name = T` with optional generics, `invariant` clauses, `Name(val)` construction/destructuring, `.Value`, and properties/methods; zero-wrapper runtime representation | M |
 | Struct | `struct Name<...> { private fields; view ...; members }` | S |
 | Union | `union Name { Case1(T x); Case2(); }`; nullary cases are declared with `()` and written bare in patterns and expressions | M |
 | Property | `public T Name => expression;`: total, effect-free and allocation-free | M |

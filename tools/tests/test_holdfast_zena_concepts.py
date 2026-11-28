@@ -119,11 +119,11 @@ public distinct BoxedPair = (Nat, Nat);
 public definition bool PortEq(Port a, Port b) => a == b;
 public definition Nat UnwrapPositive(PositiveNat p) => p.Raw;
 
-public Port MakePort(u16 raw) => Port.From(raw);
-public u16 ReadPort(Port p) => Port.Underlying(p);
+public Port MakePort(u16 raw) => Port(raw);
+public u16 ReadPort(Port p) => p.Value;
 public u16 MatchDistinct(Port p) {
     let Port(raw) = p;
-    return match (Port.From(raw)) {
+    return match (Port(raw)) {
         Port(inner) => inner,
     };
 }
@@ -132,8 +132,8 @@ public PositiveNat IncrementPositive(PositiveNat p) => p with { Value = p.Value 
 
 public lemma DistinctIdentity(u16 raw, Nat n)
     requires n > 0
-    ensures Port.Underlying(Port.From(raw)) == raw
-    ensures PositiveNat.From(n).Value == n
+    ensures Port(raw).Value == raw
+    ensures PositiveNat(n).Value == n
     proof
     {
         assert Port(raw).Value == raw;
@@ -177,9 +177,12 @@ public lemma DistinctIdentity(u16 raw, Nat n)
         ("distinct-invariant-violated",
          b"module N; public distinct Pos = Nat invariant this.Value > 0; public Pos Bad() => Pos(0);",
          "type"),
-        ("distinct-from-invariant-violated",
-         b"module N; public distinct Pos = Nat invariant this.Value > 0; public Pos Bad() => Pos.From(0);",
-         "type"),
+        ("distinct-from-removed",
+         b"module N; public distinct Pos = Nat; public Pos Bad() => Pos.From(0);",
+         "unsupported"),
+        ("distinct-underlying-removed",
+         b"module N; public distinct Pos = Nat; public Nat Bad(Pos p) => Pos.Underlying(p);",
+         "unsupported"),
     )
     with parser.cached_build(TOOLS.parent) as compiled:
         for label, bad_src, expected_kind in negatives:

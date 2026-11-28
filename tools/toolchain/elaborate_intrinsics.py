@@ -3723,19 +3723,6 @@ class _IntrinsicsMixin:
                             )
                     if self._dotted_member_path(receiver) == "HoldFast.Numerics" and member_name in _INT_INTRINSICS:
                         return self._elaborate_int_intrinsic(member_name, call_args, environment, node)
-                    if member_name in {"From", "Underlying"}:
-                        distinct_type = self._interface_type_receiver(receiver, environment)
-                        if distinct_type is not None:
-                            d_head, d_args = self.spine(self.whnf(distinct_type))
-                            if (
-                                d_head.kind == "const"
-                                and isinstance(d_head.value, str)
-                                and (dinfo := self.records_by_type.get(d_head.value)) is not None
-                                and dinfo.is_distinct
-                            ):
-                                return self._elaborate_distinct_static_call(
-                                    node, dinfo, distinct_type, d_args, member_name, gen_args, call_args, environment,
-                                )
                 if any(member_name in iface.methods for iface in self.interfaces.values()):
                     implementing_type = self._interface_type_receiver(receiver, environment)
                     if implementing_type is not None:
@@ -4055,40 +4042,6 @@ class _IntrinsicsMixin:
 
     def proposition(self: _Elaborator, node: Node, environment: dict[str, _Binding]) -> _Term:
         return self._elaborate_proposition(node, environment, promote_bool=True)
-
-    def _elaborate_distinct_static_call(
-        self: _Elaborator,
-        node: Node,
-        dinfo: _RecordInfo,
-        distinct_type: _Term,
-        d_args: list[_Term],
-        member_name: str,
-        gen_args: list[Node],
-        call_args: list[Node],
-        environment: dict[str, _Binding],
-    ) -> _Binding:
-        if gen_args:
-            raise self.fail(
-                "type",
-                f"'{dinfo.name}.{member_name}' does not accept method generic arguments; pass type arguments on '{dinfo.name}<...>'",
-                node,
-            )
-        if member_name == "From":
-            inst_ty = dinfo.ctor_binding.type
-            for targ in d_args:
-                inst_ty = self.whnf(inst_ty)
-                inst_ty = self.substitute(inst_ty.args[1], cast("int", inst_ty.value), targ)
-            return self.apply(_Binding(_apps(dinfo.ctor_binding.term, *d_args), inst_ty), call_args, environment)
-        if len(call_args) != 1:
-            raise self.fail("type", f"'{dinfo.name}.Underlying' expects 1 argument, got {len(call_args)}", node)
-        self.node(call_args[0], "argument")
-        if call_args[0]["label"] is not None:
-            raise self.fail("name", f"'{dinfo.name}.Underlying' does not accept labeled arguments", call_args[0])
-        val_node = self.node(call_args[0]["value"])
-        val_t = self.check(val_node, distinct_type, environment)
-        self._check_value_copy(val_node, distinct_type)
-        underlying_ty = self._instantiate_record_type(dinfo, d_args, dinfo.fields[0].type)
-        return _Binding(_apps(_constant(dinfo.fields[0].proj_const), *d_args, val_t), underlying_ty)
 
     @staticmethod
     def _has_free_pipe_placeholder(node: object) -> bool:
