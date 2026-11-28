@@ -724,17 +724,24 @@ s_assignment:
 | MINUS_ASSIGN { name $startpos $endpos "-=" } | STAR_ASSIGN { name $startpos $endpos "*=" }
 | SLASH_ASSIGN { name $startpos $endpos "/=" } | MOD_ASSIGN { name $startpos $endpos "%=" }
 s_match_case:
-  pattern=s_pattern FATARROW statement=s_statement_with(s_nonempty_simple_statement) option(COMMA)
+  pattern=s_pattern guard=option(s_match_guard) FATARROW statement=s_statement_with(s_nonempty_simple_statement) option(COMMA)
     { make "case" $startpos $endpos(statement)
-        [("pattern", pattern.syntax); ("statements", array [statement])] [pattern; statement] }
+        ([("pattern", pattern.syntax); ("statements", array [statement])]
+         @ (match guard with None -> [] | Some value -> [("guard", value.syntax)]))
+        (pattern :: statement :: children guard) }
 s_match_motive:
   AS scrutinee=s_identifier grade=option(s_grade) COLON value_type=s_type
     { make "match_motive" $startpos $endpos
         ([("name", scrutinee); ("type", value_type.syntax)] @ grade_fields grade)
         (value_type :: children grade) }
 s_match_expression_case:
-  pattern=s_pattern FATARROW value=s_expression
-    { make "expression_case" $startpos $endpos [("pattern", pattern.syntax); ("value", value.syntax)] [pattern; value] }
+  pattern=s_pattern guard=option(s_match_guard) FATARROW value=s_expression
+    { make "expression_case" $startpos $endpos
+        ([("pattern", pattern.syntax); ("value", value.syntax)]
+         @ (match guard with None -> [] | Some value -> [("guard", value.syntax)]))
+        (pattern :: value :: children guard) }
+s_match_guard:
+  WHEN value=s_contract_expression { value }
 /* Sharing the empty prefix avoids competing empty case-list reductions. Keep
    value elimination at the full-expression boundary, like lambdas/type values. */
 s_empty_match:
@@ -744,8 +751,12 @@ s_pattern:
   target=s_path values=option(s_pattern_arguments) grade=option(s_pattern_grade)
     { build_pattern $startpos $endpos target values grade }
 | value=s_product_pattern { value }
+| value=s_pin_pattern { value }
 | payload=s_literal_payload
     { let kind, fields = payload in make (kind ^ "_pattern") $startpos $endpos fields [] }
+s_pin_pattern:
+  EQ value=s_bit_or_with(s_parameter_open)
+    { make "pin_pattern" $startpos $endpos [("value", value.syntax)] [value] }
 s_pattern_grade:
   AT value=s_range_with(s_parameter_open) { value }
 s_pattern_arguments:
@@ -758,6 +769,7 @@ s_pattern_argument:
    arguments or a qualified path. */
 s_local_pattern:
   value=s_product_pattern { value }
+| value=s_pin_pattern { value }
 | first=s_value_identifier values=s_pattern_arguments
     { build_pattern $startpos $endpos first (Some values) None }
 | first=s_value_identifier rest=nonempty_list(s_path_segment) values=option(s_pattern_arguments)

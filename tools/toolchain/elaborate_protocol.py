@@ -98,6 +98,7 @@ _FIELDS: dict[str, set[str]] = {
     "tuple_pattern": {"patterns"}, "bool_pattern": {"value"},
     "character_pattern": {"value"}, "string_pattern": {"value"},
     "nat_pattern": {"value", "suffix"}, "constructor_pattern": {"name", "arguments"},
+    "pin_pattern": {"value"},
     "labeled_pattern": {"label", "pattern"},
     "quantifier": {"quantifier", "parameters", "value"},
     "contract": {"role", "value"},
@@ -119,6 +120,8 @@ _OPTIONAL_FIELDS = {
     "match_motive": {"grade"},
     "foreach": {"grade"},
     "foreach_collection": {"grade"},
+    "case": {"guard"},
+    "expression_case": {"guard"},
 }
 
 # Bytes are literal source tokens; strings are fields containing located children.
@@ -142,12 +145,13 @@ _FIXED_ENVELOPES: dict[str, tuple[bytes | str, ...]] = {
     "pipe": ("left", b"|>", "right"),
     "pipe_placeholder": (b"$",),
     "using": (b"using", b"(", "binding", b")", "body"),
+    "pin_pattern": (b"==", "value"),
 }
 
 _PATTERN_KINDS = {
     "wildcard_pattern", "binding_pattern", "unit_pattern", "group_pattern",
     "tuple_pattern", "bool_pattern", "character_pattern", "string_pattern",
-    "nat_pattern", "constructor_pattern",
+    "nat_pattern", "constructor_pattern", "pin_pattern",
 }
 _PATTERN_ARGUMENT_KINDS = _PATTERN_KINDS | {"labeled_pattern"}
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*")
@@ -521,7 +525,7 @@ class _Protocol:
         elif kind in {"let_pattern", "var_pattern"}:
             pattern = node["pattern"]
             if (not isinstance(pattern, dict)
-                    or pattern.get("kind") not in {"unit_pattern", "group_pattern", "tuple_pattern", "constructor_pattern"}):
+                    or pattern.get("kind") not in {"unit_pattern", "group_pattern", "tuple_pattern", "constructor_pattern", "pin_pattern"}):
                 raise self.error("protocol", f"{kind} requires a parenthesized or constructor pattern", node)
             cursor = self._token(node, cursor, b"var" if kind == "var_pattern" else b"let")
             cursor = self._child(node, span, cursor, pattern)
@@ -532,7 +536,7 @@ class _Protocol:
         elif kind in {"let_else", "var_else"}:
             pattern = node["pattern"]
             if (not isinstance(pattern, dict)
-                    or pattern.get("kind") not in {"unit_pattern", "group_pattern", "tuple_pattern", "constructor_pattern"}):
+                    or pattern.get("kind") not in {"unit_pattern", "group_pattern", "tuple_pattern", "constructor_pattern", "pin_pattern"}):
                 raise self.error("protocol", f"{kind} requires a parenthesized or constructor pattern", node)
             if not isinstance(node["else"], dict) or node["else"].get("kind") != "block":
                 raise self.error("protocol", f"{kind} requires a block else branch", node)
@@ -724,6 +728,9 @@ class _Protocol:
             if not isinstance(node["pattern"], dict) or node["pattern"].get("kind") not in _PATTERN_KINDS:
                 raise self.error("protocol", "match arm requires a pattern node", node)
             cursor = self._child(node, span, cursor, node["pattern"])
+            if "guard" in node:
+                cursor = self._token(node, cursor, b"when")
+                cursor = self._child(node, span, cursor, node["guard"])
             cursor = self._token(node, cursor, b"=>")
             self._sequence_envelope(node, span, "statements", cursor)
             return
@@ -731,6 +738,9 @@ class _Protocol:
             if not isinstance(node["pattern"], dict) or node["pattern"].get("kind") not in _PATTERN_KINDS:
                 raise self.error("protocol", "match arm requires a pattern node", node)
             cursor = self._child(node, span, cursor, node["pattern"])
+            if "guard" in node:
+                cursor = self._token(node, cursor, b"when")
+                cursor = self._child(node, span, cursor, node["guard"])
             cursor = self._token(node, cursor, b"=>")
             cursor = self._child(node, span, cursor, node["value"])
         elif kind == "match_motive":

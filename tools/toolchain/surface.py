@@ -1533,6 +1533,37 @@ public Unit Run(ref Nat x)
     return;
 }
 """, ("effect_set", "effects", "effects_block", "unary", "binary")),
+    Fixture("pin-patterns-and-match-guards", """// café: pin equality patterns and match-arm when guards keep exact byte spans.
+module PinAndGuardSyntax;
+public Nat Decode(Header hdr, Nat expected, Nat when) {
+    let tag = match (hdr) {
+        Header(== Protocol.Magic, len) when len > 0 => len,
+        Header(== expected, len) when (len > 0) => len + 1,
+        Header(Version: == (expected + 1), Length: len) when hdr is Header(_, v) && v > 0 => v,
+        _ when Valid(when) => when,
+        _ => 0,
+    };
+    match (hdr) {
+        Header(== -1i32, _) => return 1;
+        Header(ver, len) when ver == expected => { return len; },
+        (== expected, y) => return y;
+        _ => return tag;
+    }
+}
+public Nat UseGuards(Option<Nat> opt, Nat expected, Nat when) {
+    let == expected = expected else { return 0; }
+    let Header(== expected, len) = hdr else { return 0; }
+    if (hdr is Header(== expected, len) && len > 0) {
+        return len;
+    }
+    let test = opt is == Some(expected);
+    return match (when) {
+        when when when == 1 => when,
+        _ => 0,
+    };
+}
+""", ("pin_pattern", "match", "case", "match_expression", "expression_case",
+      "labeled_pattern", "tuple_pattern", "let_else", "is")),
 )
 
 
@@ -1890,6 +1921,10 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("using-empty-header", b"module M; void F() { using () {} }", "syntax"),
     ("using-unbraced-body", b"module M; void F() { using (let h = Open()) Read(in h); }", "syntax"),
     ("pipe-missing-rhs", b"module M; Nat F(Nat x) => x |> ;", "syntax"),
+    ("match-guard-missing-expression", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) when => v, None => 0 };", "syntax"),
+    ("pin-pattern-missing-expression", b"module M; Nat F(Nat x) => match (x) { == => 0, _ => 1 };", "syntax"),
+    ("pin-pattern-with-grade", b"module M; Nat F(Nat x, Nat expected) => match (x) { == expected @ q => 0, _ => 1 };", "syntax"),
+    ("match-guard-unparenthesized-lambda", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) when y => y + 1 => v, None => 0 };", "syntax"),
     ("invalid-utf8", b"// invalid \xff\nmodule M; public void F();", "encoding"),
     ("literal-limit", b"module M; public Nat F() { return " + b"9" * 257 + b"; }", "limit"),
     ("hex-literal-limit", b"module M; public Nat F() { return 0x" + b"f" * 257 + b"; }", "limit"),
@@ -4986,6 +5021,34 @@ def _flow_effects_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
         raise ValueError("effects_block AST structure differs")
 
 
+def _pin_and_guard_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
+    tree = result.get("ast")
+    decode = _named(tree, "function", "Decode")
+    expr_cases = [node for node in nodes(decode) if node.get("kind") == "expression_case"]
+    if len(expr_cases) != 5:
+        raise ValueError("pin/guard expression_case count differs")
+    if "guard" in expr_cases[4]:
+        raise ValueError("unguarded expression_case fabricated guard")
+    for guarded in expr_cases[:4]:
+        if not isinstance(guarded.get("guard"), dict):
+            raise ValueError("guarded expression_case lost guard node")
+    _exact_span(source, expr_cases[0], b"Header(== Protocol.Magic, len) when len > 0 => len")
+    stmt_cases = [node for node in nodes(decode) if node.get("kind") == "case"]
+    if len(stmt_cases) != 4 or "guard" in stmt_cases[0] or not isinstance(stmt_cases[1].get("guard"), dict):
+        raise ValueError("pin/guard statement case guard roles differ")
+    _exact_span(source, stmt_cases[1], b"Header(ver, len) when ver == expected => { return len; }")
+    pins = [node for node in nodes(tree) if node.get("kind") == "pin_pattern"]
+    if len(pins) != 9:
+        raise ValueError(f"pin_pattern count differs: {len(pins)}")
+    _exact_span(source, pins[0], b"== Protocol.Magic")
+    _exact_span(source, pins[2], b"== (expected + 1)")
+    use_guards = _named(tree, "function", "UseGuards")
+    contextual_cases = [node for node in nodes(use_guards) if node.get("kind") == "expression_case"]
+    if len(contextual_cases) != 2 or not isinstance(contextual_cases[0].get("guard"), dict):
+        raise ValueError("contextual 'when' binder with match guard lost guard role")
+    _exact_span(source, contextual_cases[0], b"when when when == 1 => when")
+
+
 _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
     "expressions-patterns-updates-guards-and-properties": "_ergonomic_expression_and_property_roles",
     "familiar-generic-calls-and-expression-arms": "_familiar_call_roles",
@@ -5035,6 +5098,7 @@ _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
     "graded-patterns-shared-ref-and-gats": "_graded_borrow_and_gat_roles",
     "zena-distinct-pipeline-and-using": "_zena_syntax_roles",
     "flow-effects-sets-cancellation-and-blocks": "_flow_effects_syntax_roles",
+    "pin-patterns-and-match-guards": "_pin_and_guard_syntax_roles",
 }
 
 _AST_FIXTURE_CHECKS: dict[str, str] = {
