@@ -192,9 +192,9 @@ def _quantified_and_inherited_contracts() -> None:
     )
     spec_value, impl_value = _variable("limit"), _variable("count")
     _interface_decl(
-        fixture, "Restricted", (("type", "T", None),),
+        fixture, "Restricted", (),
         (_interface_fn_sig(
-            "Keep", _NAT, (("value", _type("T")), ("limit", _NAT)),
+            "Keep", _NAT, (("value", _type("This")), ("limit", _NAT)),
             contracts=(
                 _contract("requires", _binary(">=", spec_value, _natural(1))),
                 _contract("ensures", _binary("==", _variable("result"), spec_value)),
@@ -202,7 +202,7 @@ def _quantified_and_inherited_contracts() -> None:
         ),),
     )
     _impl_decl(
-        fixture, _type("Restricted", _NAT),
+        fixture, _type("Nat"), _type("Restricted"),
         (_record_def_member(
             "Keep", _NAT, (("value", _NAT), ("count", _NAT)), impl_value,
             contracts=(

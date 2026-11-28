@@ -1819,7 +1819,6 @@ class _StatementsMixin:
                 recv_node = self._unwrap_group(self.node(callee["value"]))
                 mname = self.name(callee["name"])
                 if mname in {"Write", "Fill", "CopyPrefix", "Restore"}:
-                    span_u8 = _app(_constant("Span"), _U8)
                     is_mutated = False
                     if recv_node["kind"] == "name" and self.name(recv_node["name"]) in updated:
                         rhead, rtargs = self.spine(self.whnf(updated[self.name(recv_node["name"])].type))

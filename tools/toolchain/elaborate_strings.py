@@ -7,7 +7,6 @@ from toolchain.ast import (
     HoldFastError,
     trivia_end,
 )
-from toolchain.authoring import assist_loan_argument
 from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
