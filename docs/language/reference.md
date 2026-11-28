@@ -43,7 +43,14 @@ import-order input to parsing, and Menhir generation is strict and
 conflict-free ([no ambiguous syntax](../assurance/verification-strategy.md#permanent-language-exclusions)).
 In patterns, a path whose final segment begins with an uppercase letter is a
 constructor. An unqualified name beginning with a lowercase letter or `_`
-binds, except for the wildcard `_`.
+binds, except for the wildcard `_`. Any pattern in `match`, `is`, `let`/`var`,
+or `let`/`var ... else` may also bind the matched whole alongside destructured
+subpatterns via `Pattern as name` (with optional `@ grade`, using `as` instead of
+`@` for use grades or `^` for bitwise XOR). Elaboration allows `Pattern as
+name` freely in ghost/specification contexts, on copyable types, and on shared
+`in` borrows (propagating read-only status across bound non-copyable handles),
+while rejecting whole-plus-moved-part aliasing on owned/affine/non-copyable
+types in executable code.
 The mathematical checker rejects a whole-pattern binder whose spelling differs
 only in its initial capitalization from a visible union constructor of the
 matched type. For example, `none => ...` would accept every value of an
@@ -240,8 +247,8 @@ elaborator's resource limit. [Pure arithmetic checks](../tooling/pure-prototype.
 | Labeled call `Copy(in source, target: ref dst)` | A positional prefix followed by labels in declaration order. Named functions and methods may give a parameter a stable external label with `Nat local as label`. | M (named functions and methods) |
 | Member call `x.Method(a)` | Supplies the declaration's receiver loan; other arguments repeat their modes | M |
 | Conditional `if (c) a else b` | Mandatory `else`; the same join as a two-arm match | M |
-| Match expression | `match (e) { Pattern [when cond] => value, ... }`, exhaustive, optional final comma; `== expr` pins an outer value in a pattern | M |
-| Pattern test `e is P` | A successful pattern binds its variables in later `&&` operands, the `then` branch of an `if` guard and the consequent of `==>`. [Pattern test scope](surface-grammar.md#pattern-test-scope) | M |
+| Match expression | `match (e) { Pattern [when cond] => value, ... }`, exhaustive, optional final comma; `== expr` pins an outer value and `Pattern as name` binds whole plus parts | M |
+| Pattern test `e is P` | A successful pattern (including `Pattern as name`) binds its variables in later `&&` operands, the `then` branch of an `if` guard and the consequent of `==>`. [Pattern test scope](surface-grammar.md#pattern-test-scope) | M |
 | Record update `move base with { F = v }` | Declaration-order update; linear or affine records require `move` | M |
 | Pipeline `e \|> f($, y)` | Evaluates the LHS once by value and binds `$` across the RHS (supporting calls, labeled args, expressions, `move $`, and `in $`; linear values allow at most one `move $`) | M |
 | Formatting `Format.Write(ref builder, $"n={n}")` | The mathematical builder model returns an updated `TextBuilder` observed through `Fits`, `Written` and `WrittenBytes`. A failed append preserves the bytes present before the call. The represented buffer API returns `Result<usize, CapacityError>`. | M (builder model), D (represented result) |
@@ -271,7 +278,7 @@ public Nat Groups(Nat count, Nat size)
 | --- | --- | --- |
 | Block and return | `{ ...; return e; }`; an expression body checks as one return | P |
 | Conditional statement | `if (c) { ... } else { ... }` | P |
-| Match statement | `match (e) { Pattern [when cond] => { ... }, ... }`, exhaustive; `== expr` pins an outer value in a pattern | M |
+| Match statement | `match (e) { Pattern [when cond] => { ... }, ... }`, exhaustive; `== expr` pins an outer value and `Pattern as name` binds whole plus parts | M |
 | Range loop | `foreach (let i in low..high) invariant P { ... }` | M |
 | Collection loop | `foreach (let x in xs)`, `foreach (in x in xs)`, `foreach (ref x in xs)`: value, shared-read and exclusive element iteration | S (located modes), D (represented iteration) |
 | While loop | `while (c) invariant P decreases m { ... }` | M |
