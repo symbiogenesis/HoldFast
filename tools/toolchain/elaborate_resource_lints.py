@@ -215,7 +215,6 @@ _IMPLICIT_WRITE_TARGETS = {
     "Slots.TransferType": (0, 1),
     "TransferType": (0, 1),
     "Slots.Write": (0,),
-    "Format.Write": (0,),
 }
 
 

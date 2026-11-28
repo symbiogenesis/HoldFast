@@ -423,7 +423,7 @@ def assist_refusal(source: bytes, error: syntax.HoldFastError) -> tuple[str, ...
         mem_match = _IDENT.match(after)
         if receiver and mem_match is not None:
             return assist_null_conditional(receiver, mem_match.group(0))
-    if "Format.Write requires an explicit ref" in error.message:
+    if "requires an explicit ref" in error.message or "requires an explicit 'ref'" in error.message:
         target_col = error.column
         colon_pos = line_text.find(":", col0)
         if colon_pos != -1 and colon_pos < line_text.find(",", col0 if "," in line_text[col0:] else len(line_text)):

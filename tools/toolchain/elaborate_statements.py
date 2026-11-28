@@ -1820,23 +1820,24 @@ class _StatementsMixin:
                 mname = self.name(callee["name"])
                 if mname in {"Write", "Fill", "CopyPrefix", "Restore"}:
                     span_u8 = _app(_constant("Span"), _U8)
-                    is_span_u8 = False
+                    is_mutated = False
                     if recv_node["kind"] == "name" and self.name(recv_node["name"]) in updated:
-                        is_span_u8 = self.whnf(updated[self.name(recv_node["name"])].type) == span_u8
+                        rhead, rtargs = self.spine(self.whnf(updated[self.name(recv_node["name"])].type))
+                        is_mutated = (
+                            (rhead == _constant("Span") and len(rtargs) == 1 and self.whnf(rtargs[0]) == _U8)
+                            or (mname == "Write" and rhead == _constant("TextBuilder") and len(rtargs) == 1)
+                        )
                     elif recv_node["kind"] == "member":
-                        is_span_u8 = self.whnf(self.expression(recv_node, updated).type) == span_u8
-                    if is_span_u8:
+                        rhead, rtargs = self.spine(self.whnf(self.expression(recv_node, updated).type))
+                        is_mutated = (
+                            (rhead == _constant("Span") and len(rtargs) == 1 and self.whnf(rtargs[0]) == _U8)
+                            or (mname == "Write" and rhead == _constant("TextBuilder") and len(rtargs) == 1)
+                        )
+                    if is_mutated:
                         self._note_runtime_write(recv_node)
                         res_b = self.expression(expr_node, updated)
                         if self._apply_ref_target_update(recv_node, res_b, updated, statement):
                             return updated
-            if path == "Format.Write" and len(call_args) == 2:
-                self._note_runtime_write(call_args[0])
-                b_name, _ = self._extract_ref_or_var_name(call_args[0])
-                res_b = self.expression(expr_node, updated)
-                if b_name is not None and b_name in updated:
-                    updated[b_name] = res_b
-                    return updated
         value = self.expression(expr_node, updated)
         if self.in_executable_function and self._result_paths("", value.type):
             raise self.fail("type", "unexamined Result: match it, propagate it with '?' or return it", expr_node)
@@ -4820,7 +4821,18 @@ class _StatementsMixin:
                 )
             if member_name == "Count":
                 return _Binding(type_args[1], _NAT)
+            if member_name == "ByteLength" and self.whnf(type_args[0]) == _NAT:
+                return _Binding(_apps(_constant("ByteLength"), type_args[1], receiver.term), _NAT)
             raise self.fail("name", f"Vec has no property '{member_name}'", node)
+        if head == _constant("TextBuilder") and len(type_args) == 1:
+            cap_t = type_args[0]
+            if member_name == "Fits":
+                return _Binding(_apps(_constant("Fits"), cap_t, receiver.term), _BOOL)
+            if member_name == "Written":
+                return _Binding(_apps(_constant("Written"), cap_t, receiver.term), _NAT)
+            if member_name == "WrittenBytes":
+                return _Binding(_apps(_constant("WrittenBytes"), cap_t, receiver.term), _app(_constant("Seq"), _NAT))
+            raise self.fail("name", f"TextBuilder has no property '{member_name}'", node)
         if head == _constant("Seq") and len(type_args) == 1:
             if member_name == "Count":
                 return _Binding(_apps(_constant("Seq_Count"), type_args[0], receiver.term), _NAT)
@@ -4852,7 +4864,7 @@ class _StatementsMixin:
         if head.kind != "const" or not isinstance(head.value, str) or head.value not in self.records_by_type:
             raise self.fail(
                 "unsupported",
-                "member projection requires a record receiver, a Format.Write call or the full frontend",
+                "member projection requires a supported receiver or the full frontend",
                 node,
             )
         record_info = self.records_by_type[head.value]

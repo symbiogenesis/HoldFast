@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""String literal decoding, interpolated template holes, and Format.Write elaboration for HoldFast."""
+"""String literal decoding, interpolated template holes, and TextBuilder.Write elaboration for HoldFast."""
 
 from typing import TYPE_CHECKING, cast
 
@@ -117,49 +117,32 @@ class _StringsMixin:
 
     def _check_hole_target_alias(self: _Elaborator, node: Node, target_name: str) -> None:
         if node.get("kind") == "name" and self.name(node["name"]) == target_name:
-            raise self.fail("type", f"Format.Write hole cannot alias or read target buffer '{target_name}'", node)
+            raise self.fail("type", f"TextBuilder.Write hole cannot alias or read target buffer '{target_name}'", node)
         for value in node.values():
             for child in value if isinstance(value, list) else (value,):
                 if isinstance(child, dict) and "kind" in child:
                     self._check_hole_target_alias(child, target_name)
 
     def _format_write(
-        self: _Elaborator, node: Node, arguments: list[Node], environment: dict[str, _Binding]
+        self: _Elaborator,
+        node: Node,
+        receiver_node: Node,
+        builder: _Binding,
+        capacity: _Term,
+        arguments: list[Node],
+        environment: dict[str, _Binding],
     ) -> _Binding:
-        if len(arguments) != 2:
-            raise self.fail("type", 'Format.Write requires (ref builder, $"...") arguments', node)
-        labeled = False
-        for idx, arg_node in enumerate(arguments):
-            self.node(arg_node, "argument")
-            label = arg_node["label"]
-            if label is None and labeled:
-                raise self.fail("name", "positional arguments cannot follow a named argument", arg_node)
-            labeled = labeled or label is not None
-            if label is not None:
-                spelling = self.name(label)
-                expected_label = "target" if idx == 0 else "template"
-                if spelling != expected_label:
-                    raise self.fail(
-                        "name", f"expected argument label '{expected_label}', got '{spelling}'", arg_node
-                    )
-        target_arg = self.node(arguments[0]["value"])
-        if (target_arg["kind"] != "unary"
-                or not isinstance(target_arg["operator"], dict)
-                or target_arg["operator"].get("text") != "ref"):
-            hint = ""
-            if target_arg["kind"] == "name":
-                tname = self.name(target_arg["name"])
-                t_err = self.protocol.error("type", "", target_arg)
-                assist_loan_argument(self.protocol.source, t_err.line, t_err.column, "ref")
-                hint = f"; write 'ref {tname}'"
-            raise self.fail(
-                "type",
-                f"Format.Write requires an explicit ref TextBuilder<capacity> target{hint}",
-                arguments[0],
-            )
-        target_inner = self.node(target_arg["value"])
+        if len(arguments) != 1:
+            raise self.fail("type", 'TextBuilder.Write requires a ($"...") template argument', node)
+        self.node(arguments[0], "argument")
+        label = arguments[0]["label"]
+        if label is not None:
+            spelling = self.name(label)
+            if spelling != "template":
+                raise self.fail("name", f"expected argument label 'template', got '{spelling}'", arguments[0])
+        target_inner = self._unwrap_group(receiver_node)
         target_name = self.name(target_inner["name"]) if target_inner["kind"] == "name" else None
-        origin = self.fail("type", "", target_arg)
+        origin = self.fail("type", "", target_inner)
         origin_message = f"exclusive 'ref' target loan starts at line {origin.line}, column {origin.column}"
         environment = dict(environment)
         self._apply_call_updates(environment, node, self.last_call_updates)
@@ -175,16 +158,13 @@ class _StringsMixin:
             finally:
                 self.last_call_updates = enclosing_updates
 
-        builder = evaluate_operand(target_inner)
-        capacity = self.meta(_NAT, environment)
-        self.unify(builder.type, _app(_constant("TextBuilder"), capacity))
         capacity = self.whnf(capacity)
-        template_arg = self.node(arguments[1]["value"])
+        template_arg = self.node(arguments[0]["value"])
         if template_arg["kind"] != "interpolated_string":
             raise self.fail(
                 "type",
-                'Format.Write requires an interpolated $"..." format template',
-                arguments[1],
+                'TextBuilder.Write requires an interpolated $"..." format template',
+                arguments[0],
             )
         spelling = cast("str", template_arg["value"])
         holes = iter(self.nodes(template_arg["holes"]))
@@ -249,12 +229,10 @@ class _StringsMixin:
                         repair = ""
                         offset, end_offset = cast("list[int]", node["span"])
                         raw = self.protocol.source
-                        snapshot = f"Written({target_name})"
-                        written = self.globals.get("Written")
+                        snapshot = f"{target_name}.Written"
                         if (hole_count == 0 and spec in {"x2", "x4", "x8", "X2", "X4", "X8"}
                                 and raw[expr_byte_start:expr_byte_end] == snapshot.encode()
-                                and written is not None and written.term == _constant("Written")
-                                and "Written" not in environment and "{" not in body[end + 1:]
+                                and "{" not in body[end + 1:]
                                 and end_offset - offset <= 100 and b"\n" not in raw[offset:end_offset]
                                 and b"\r" not in raw[offset:end_offset]):
                             local = "writtenBeforeFormat"
@@ -278,7 +256,7 @@ class _StringsMixin:
                         and cast("int", builder.term.value) in self.free(hole_binding.term)):
                     raise self.fail(
                         "type",
-                        f"Format.Write hole cannot alias or read target buffer '{target_name or 'target'}'. {origin_message}",
+                        f"TextBuilder.Write hole cannot alias or read target buffer '{target_name or 'target'}'. {origin_message}",
                         hole_ast,
                     )
                 hole_type = self.whnf(hole_binding.type)

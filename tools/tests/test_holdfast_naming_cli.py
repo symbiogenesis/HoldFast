@@ -147,11 +147,11 @@ def _union_reachability_preview_and_refusal_assists() -> None:
     ensure(nc_repairs == ("(pkt?).Header", "match (pkt) { Some(value) => value.Header, None => todo }"),
            f"assist_refusal did not return explicit Option repairs for '?.': {nc_repairs}")
 
-    loan_src = b'module M;\npublic TextBuilder<16> Write(TextBuilder<16> b) => Format.Write(b, $"ok");\n'
-    loan_err = HoldFastError("type", 2, 65, "Format.Write requires an explicit ref TextBuilder<capacity> target; write 'ref b'")
+    loan_src = b'module M;\npublic TextBuilder<16> Write(TextBuilder<16> b) => Copy(b, "ok");\n'
+    loan_err = HoldFastError("type", 2, 57, "Copy requires an explicit ref TextBuilder<capacity> target; write 'ref b'")
     loan_repairs = assist_refusal(loan_src, loan_err)
-    ensure(len(loan_repairs) == 1 and "Format.Write(ref b," in loan_repairs[0],
-           f"assist_refusal did not return explicit loan repair for Format.Write: {loan_repairs}")
+    ensure(len(loan_repairs) == 1 and "Copy(ref b," in loan_repairs[0],
+           f"assist_refusal did not return explicit loan repair: {loan_repairs}")
 
 
 def cases() -> list[Case]:

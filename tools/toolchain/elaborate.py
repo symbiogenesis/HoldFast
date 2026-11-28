@@ -449,13 +449,23 @@ class _Elaborator(
         )
         vec_nat = _apps(_constant("Vec"), _NAT, n)
         tb = _app(_constant("TextBuilder"), n)
-        bind("ByteLength", telescope((n,), self.pi(vec_nat, _NAT)), 1)
+        self.constants["ByteLength"] = _Binding(
+            _constant("ByteLength"), telescope((n,), self.pi(vec_nat, _NAT)), 1
+        )
         bind("TextBuilder", telescope((n,), _SORT))
-        bind("EmptyBuilder", telescope((n,), self.pi(_UNIT, tb, nullary=True)), 1)
-        bind("Fits", telescope((n,), self.pi(tb, _BOOL)), 1)
-        bind("Written", telescope((n,), self.pi(tb, _NAT)), 1)
+        self.constants["EmptyBuilder"] = _Binding(
+            _constant("EmptyBuilder"), telescope((n,), self.pi(_UNIT, tb, nullary=True)), 1
+        )
+        self.constants["Fits"] = _Binding(
+            _constant("Fits"), telescope((n,), self.pi(tb, _BOOL)), 1
+        )
+        self.constants["Written"] = _Binding(
+            _constant("Written"), telescope((n,), self.pi(tb, _NAT)), 1
+        )
         byte_sequence = _app(_constant("Seq"), _NAT)
-        bind("WrittenBytes", telescope((n,), self.pi(tb, byte_sequence)), 1)
+        self.constants["WrittenBytes"] = _Binding(
+            _constant("WrittenBytes"), telescope((n,), self.pi(tb, byte_sequence)), 1
+        )
         bind("ValidUtf8", self.pi(byte_sequence, _BOOL))
         self.constants["TextBuilderVal"] = _Binding(
             _constant("TextBuilderVal"), telescope((n,), self.pi(_BOOL, self.pi(byte_sequence, tb))), 1

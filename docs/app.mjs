@@ -383,14 +383,14 @@ public lemma SameValue()
   },
   formatting: {
     label: "Raw strings & checked formatting",
-    expression: "Written(FormatPacket(42, true))",
+    expression: "FormatPacket(42, true).Written",
     valueType: "Nat",
     suggestions: [
-      { expression: "Written(FormatPacket(42, true))", valueType: "Nat" },
+      { expression: "FormatPacket(42, true).Written", valueType: "Nat" },
       { expression: "HeaderBytes", valueType: "Nat" },
-      { expression: "Fits(FormatPacket(42, true))", valueType: "bool" },
-      { expression: "Fits(OverflowPacket(42))", valueType: "bool" },
-      { expression: "Fits(FormatPacket(4_294_967_296, true))", valueType: "bool" },
+      { expression: "FormatPacket(42, true).Fits", valueType: "bool" },
+      { expression: "OverflowPacket(42).Fits", valueType: "bool" },
+      { expression: "FormatPacket(4_294_967_296, true).Fits", valueType: "bool" },
     ],
     source: `module CheckedFormatting;
 
@@ -401,22 +401,22 @@ public definition Vec<Nat, 10> HeaderTag() =>
     """;
 
 /// Measure the dedented header in bytes.
-public const Nat HeaderBytes = ByteLength(HeaderTag());
+public const Nat HeaderBytes = HeaderTag().ByteLength;
 
 /// The mathematical builder records the bytes appended within its capacity.
 public TextBuilder<36> FormatPacket(Nat id, bool ok)
 {
-    let TextBuilder<36> builder = EmptyBuilder();
-    let TextBuilder<36> withHeader = Format.Write(ref builder, $"hdr={HeaderTag()} ");
-    let TextBuilder<36> complete = Format.Write(ref withHeader, $"id=0x{id:x4} ok={ok}");
+    let TextBuilder<36> builder = TextBuilder.Empty();
+    let TextBuilder<36> withHeader = builder.Write($"hdr={HeaderTag()} ");
+    let TextBuilder<36> complete = withHeader.Write($"id=0x{id:x4} ok={ok}");
     return complete;
 }
 
 /// An append that exceeds capacity preserves the builder's existing bytes.
 public TextBuilder<12> OverflowPacket(Nat id)
 {
-    let TextBuilder<12> tiny = EmptyBuilder();
-    return Format.Write(ref tiny, $"hdr={HeaderTag()} id=0x{id:x4}");
+    let TextBuilder<12> tiny = TextBuilder.Empty();
+    return tiny.Write($"hdr={HeaderTag()} id=0x{id:x4}");
 }
 
 public lemma DedentedHeaderLength()
@@ -427,28 +427,28 @@ public lemma DedentedHeaderLength()
     }
 
 public lemma LargeIdExceedsCapacity()
-    ensures Fits(FormatPacket(4_294_967_296, true)) == false
+    ensures FormatPacket(4_294_967_296, true).Fits == false
     proof
     {
-        assert Fits(FormatPacket(4_294_967_296, true)) == false;
+        assert FormatPacket(4_294_967_296, true).Fits == false;
     }
 
 public lemma PacketWrites32Bytes()
-    ensures Written(FormatPacket(42, true)) == 32
+    ensures FormatPacket(42, true).Written == 32
     proof
     {
-        assert Written(FormatPacket(42, true)) == 32;
+        assert FormatPacket(42, true).Written == 32;
     }
 
 public lemma SmallBufferFailsClosed()
-    ensures Fits(OverflowPacket(42)) == false
+    ensures OverflowPacket(42).Fits == false
     proof
     {
-        assert Fits(OverflowPacket(42)) == false;
+        assert OverflowPacket(42).Fits == false;
     }
 
-// Try HeaderBytes, Fits(FormatPacket(42, true)), and Fits(OverflowPacket(42)).
-// Standalone $"..." without Format.Write(ref builder, ...) is rejected.
+// Try HeaderBytes, FormatPacket(42, true).Fits, and OverflowPacket(42).Fits.
+// Standalone $"..." without builder.Write(...) is rejected.
 `,
   },
   ergonomics: {
@@ -4536,10 +4536,6 @@ const MATH_BUILTINS = new Set([
   "None",
   "Ok",
   "Err",
-  "ByteLength",
-  "EmptyBuilder",
-  "Written",
-  "Fits",
 ]);
 
 export function projectGrammarSemanticTokens(sourceText) {
@@ -5900,11 +5896,14 @@ class MathElaborator {
         }
         return ["Nat", "bool"].includes(decl.returnType?.name) ? decl.returnType.name : null;
       }
-      if (["Succ", "Zero", "ByteLength", "Written"].includes(name)) return "Nat";
-      if (name === "Fits") return "bool";
+      if (["Succ", "Zero"].includes(name)) return "Nat";
       if (!env.has(name) && !MATH_BUILTINS.has(name) && !this.records.has(name) && !this.unionCtors.has(name)) {
         throw new HoldFastError("name", expr.site.line, expr.site.column, `unknown function '${name}'`);
       }
+    }
+    if (expr.kind === "member") {
+      if (expr.member === "Written" || expr.member === "ByteLength") return "Nat";
+      if (expr.member === "Fits") return "bool";
     }
     return null;
   }
@@ -5926,7 +5925,7 @@ class MathElaborator {
         "type",
         expr.site.line,
         expr.site.column,
-        "format template literals may only appear as the second argument to Format.Write"
+        "format template literals may only appear as the argument to TextBuilder.Write"
       );
     }
     if (expr.kind === "tuple") {
@@ -6029,6 +6028,19 @@ class MathElaborator {
     }
     if (expr.kind === "member") {
       const objVal = this.evalExpr(expr.object, env);
+      if (expr.member === "ByteLength" && (typeof objVal === "string" || objVal?.__kind === "vec")) {
+        return typeof objVal === "string" ? BigInt(utf8Bytes(objVal).length) : objVal.length;
+      }
+      if (objVal && objVal.__kind === "builder") {
+        if (expr.member === "Written") return objVal.written;
+        if (expr.member === "Fits") return Boolean(objVal.ok && objVal.written <= objVal.capacity);
+        throw new HoldFastError(
+          "name",
+          expr.site.line,
+          expr.site.column,
+          `unknown member '${expr.member}'`
+        );
+      }
       if (objVal && objVal.__kind === "tuple") {
         const itemMatch = /^Item([1-9][0-9]*)$/.exec(expr.member);
         if (itemMatch) {
@@ -6165,107 +6177,90 @@ class MathElaborator {
     }
     if (
       expr.callee.kind === "member" &&
-      expr.callee.object.kind === "name" &&
-      expr.callee.object.name === "TextBuilder" &&
-      expr.callee.member === "Empty"
+      expr.callee.member === "Empty" &&
+      (
+        (expr.callee.object.kind === "name" && expr.callee.object.name === "TextBuilder") ||
+        (expr.callee.object.kind === "generic_application" &&
+          expr.callee.object.target.kind === "name" &&
+          expr.callee.object.target.name === "TextBuilder")
+      )
     ) {
-      if (expr.typeArgs.length !== 1) {
+      if (expr.args.length !== 0) {
+        throw new HoldFastError("type", expr.site.line, expr.site.column, "TextBuilder.Empty expects 0 arguments");
+      }
+      const capArgs = expr.callee.object.kind === "generic_application"
+        ? expr.callee.object.typeArgs
+        : expr.typeArgs;
+      if (capArgs.length === 0) {
+        return { __kind: "builder", capacity: null, written: 0n, ok: true };
+      }
+      if (capArgs.length !== 1) {
         throw new HoldFastError("type", expr.site.line, expr.site.column, "TextBuilder.Empty expects 1 capacity argument");
       }
-      const cap = this.evalTypeIndex(expr.typeArgs[0], env);
+      const cap = this.evalTypeIndex(capArgs[0], env);
       if (cap === null) {
         throw new HoldFastError("type", expr.site.line, expr.site.column, "TextBuilder capacity must be a Nat");
       }
       return { __kind: "builder", capacity: cap, written: 0n, ok: true };
     }
-    if (
-      expr.callee.kind === "member" &&
-      expr.callee.object.kind === "name" &&
-      expr.callee.object.name === "Format" &&
-      expr.callee.member === "Write"
-    ) {
-      if (expr.args.length !== 2) {
-        throw new HoldFastError("type", expr.site.line, expr.site.column, "Format.Write expects 2 arguments");
-      }
-      const builderArg = expr.args[0];
-      const fmtArg = expr.args[1];
-      if (builderArg.mode !== "ref") {
-        throw new HoldFastError(
-          "type",
-          builderArg.site.line,
-          builderArg.site.column,
-          "Format.Write requires an explicit 'ref' loan on the builder argument"
-        );
-      }
-      if (builderArg.value.kind !== "name" || !env.has(builderArg.value.name)) {
-        throw new HoldFastError(
-          "type",
-          builderArg.site.line,
-          builderArg.site.column,
-          "Format.Write requires a mutable TextBuilder binding"
-        );
-      }
-      const builder = env.get(builderArg.value.name);
-      if (!builder || builder.__kind !== "builder") {
-        throw new HoldFastError(
-          "type",
-          builderArg.site.line,
-          builderArg.site.column,
-          "Format.Write first argument must be a TextBuilder"
-        );
-      }
-      if (fmtArg.value.kind !== "format_string") {
-        throw new HoldFastError(
-          "type",
-          fmtArg.site.line,
-          fmtArg.site.column,
-          "Format.Write second argument must be a format template literal"
-        );
-      }
-      let addedBytes = 0n;
-      for (const seg of fmtArg.value.segments) {
-        if (seg.kind === "text") {
-          addedBytes += BigInt(utf8Bytes(seg.value).length);
-        } else {
-          const holeVal = this.evalExpr(seg.expr, env);
-          let byteCount;
-          if (typeof holeVal === "bigint") {
-            if (!["", "d", "x", "X", "x2", "X2", "x4", "X4", "x8", "X8", "b"].includes(seg.spec)) {
-              throw new HoldFastError("type", seg.expr.site.line, seg.expr.site.column, `unsupported integer format specifier '${seg.spec}'`);
-            }
-            const radix = /^[xX]/.test(seg.spec) ? 16 : seg.spec === "b" ? 2 : 10;
-            if (radix !== 10 && holeVal < 0n) {
-              throw new HoldFastError("type", seg.expr.site.line, seg.expr.site.column, "nondecimal formatting requires a non-negative integer");
-            }
-            byteCount = BigInt(Math.max(Number(seg.spec[1] || 0), holeVal.toString(radix).length));
-          } else if (seg.spec) {
-            throw new HoldFastError("type", seg.expr.site.line, seg.expr.site.column, `unsupported format specifier '${seg.spec}'`);
-          } else if (typeof holeVal === "boolean") byteCount = holeVal ? 4n : 5n;
-          else if (typeof holeVal === "string") byteCount = BigInt(utf8Bytes(holeVal).length);
-          else if (holeVal?.__kind === "vec") byteCount = holeVal.length;
-          else throw new HoldFastError("type", seg.expr.site.line, seg.expr.site.column, "unsupported format hole type");
-          addedBytes += byteCount;
+    if (expr.callee.kind === "member" && expr.callee.member === "Write") {
+      const builder = this.evalExpr(expr.callee.object, env);
+      if (builder && builder.__kind === "builder") {
+        if (expr.args.length !== 1) {
+          throw new HoldFastError("type", expr.site.line, expr.site.column, "TextBuilder.Write expects 1 argument");
         }
+        const fmtArg = expr.args[0];
+        if (fmtArg.value.kind !== "format_string") {
+          throw new HoldFastError(
+            "type",
+            fmtArg.site.line,
+            fmtArg.site.column,
+            "TextBuilder.Write argument must be a format template literal"
+          );
+        }
+        let addedBytes = 0n;
+        for (const seg of fmtArg.value.segments) {
+          if (seg.kind === "text") {
+            addedBytes += BigInt(utf8Bytes(seg.value).length);
+          } else {
+            const holeVal = this.evalExpr(seg.expr, env);
+            let byteCount;
+            if (typeof holeVal === "bigint") {
+              if (!["", "d", "x", "X", "x2", "X2", "x4", "X4", "x8", "X8", "b"].includes(seg.spec)) {
+                throw new HoldFastError("type", seg.expr.site.line, seg.expr.site.column, `unsupported integer format specifier '${seg.spec}'`);
+              }
+              const radix = /^[xX]/.test(seg.spec) ? 16 : seg.spec === "b" ? 2 : 10;
+              if (radix !== 10 && holeVal < 0n) {
+                throw new HoldFastError("type", seg.expr.site.line, seg.expr.site.column, "nondecimal formatting requires a non-negative integer");
+              }
+              byteCount = BigInt(Math.max(Number(seg.spec[1] || 0), holeVal.toString(radix).length));
+            } else if (seg.spec) {
+              throw new HoldFastError("type", seg.expr.site.line, seg.expr.site.column, `unsupported format specifier '${seg.spec}'`);
+            } else if (typeof holeVal === "boolean") byteCount = holeVal ? 4n : 5n;
+            else if (typeof holeVal === "string") byteCount = BigInt(utf8Bytes(holeVal).length);
+            else if (holeVal?.__kind === "vec") byteCount = holeVal.length;
+            else throw new HoldFastError("type", seg.expr.site.line, seg.expr.site.column, "unsupported format hole type");
+            addedBytes += byteCount;
+          }
+        }
+        const cap = builder.capacity ?? 36n;
+        const totalWritten = builder.written + addedBytes;
+        const fits = builder.ok && totalWritten <= cap;
+        const updatedBuilder = {
+          __kind: "builder",
+          capacity: cap,
+          written: fits ? totalWritten : builder.written,
+          ok: fits,
+        };
+        if (expr.callee.object.kind === "name" && env.has(expr.callee.object.name)) {
+          env.set(expr.callee.object.name, updatedBuilder);
+        }
+        return updatedBuilder;
       }
-      const cap = builder.capacity ?? 36n;
-      const totalWritten = builder.written + addedBytes;
-      const fits = builder.ok && totalWritten <= cap;
-      const updatedBuilder = {
-        __kind: "builder",
-        capacity: cap,
-        written: fits ? totalWritten : builder.written,
-        ok: fits,
-      };
-      env.set(builderArg.value.name, updatedBuilder);
-      return updatedBuilder;
     }
 
     if (expr.callee.kind === "name") {
       const name = expr.callee.name;
-      if (name === "EmptyBuilder") {
-        const cap = expr.typeArgs.length === 1 ? this.evalTypeIndex(expr.typeArgs[0], env) : null;
-        return { __kind: "builder", capacity: cap, written: 0n, ok: true };
-      }
       if (name === "Zero") {
         if (expr.args.length !== 0) {
           throw new HoldFastError("type", expr.site.line, expr.site.column, "Zero() takes 0 arguments");
@@ -6340,38 +6335,6 @@ class MathElaborator {
           );
         }
         return vec.items[Number(fin.index)];
-      }
-      if (name === "ByteLength") {
-        if (expr.args.length !== 1) {
-          throw new HoldFastError("type", expr.site.line, expr.site.column, "ByteLength expects 1 argument");
-        }
-        const target = this.evalExpr(expr.args[0].value, env);
-        if (typeof target === "string") {
-          return BigInt(utf8Bytes(target).length);
-        }
-        if (target && target.__kind === "vec") {
-          return target.length;
-        }
-        if (target && target.__kind === "builder") {
-          return target.written;
-        }
-        throw new HoldFastError("type", expr.site.line, expr.site.column, "ByteLength requires String, Vec, or TextBuilder");
-      }
-      if (name === "Written" || name === "Fits") {
-        if (expr.args.length !== 1) {
-          throw new HoldFastError("type", expr.site.line, expr.site.column, `${name} expects 1 TextBuilder argument`);
-        }
-        const target = this.evalExpr(expr.args[0].value, env);
-        if (!target || target.__kind !== "builder") {
-          throw new HoldFastError("type", expr.site.line, expr.site.column, `${name} requires a TextBuilder`);
-        }
-        if (expr.typeArgs.length === 1) {
-          const cap = this.evalTypeIndex(expr.typeArgs[0], env);
-          if (cap !== null && cap !== target.capacity) {
-            throw new HoldFastError("type", expr.site.line, expr.site.column, `${name} capacity mismatch`);
-          }
-        }
-        return name === "Written" ? target.written : Boolean(target.ok && target.written <= target.capacity);
       }
       if (this.records.has(name)) {
         const rec = this.records.get(name);

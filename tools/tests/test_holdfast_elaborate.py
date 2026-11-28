@@ -2192,19 +2192,18 @@ def _raw_strings_and_checked_formatting() -> None:
     fixture = _Fixture("CheckedFormatting")
     raw_multiline = '"""\n    [demo-hdr]\n    """'
     fixture.definition("HeaderTag", _type("Vec", _NAT, _natural(10)), (), _string_literal(raw_multiline))
-    fixture.constant("HeaderBytes", _NAT, _call("ByteLength", _call("HeaderTag")))
+    fixture.constant("HeaderBytes", _NAT, _member(_call("HeaderTag"), "ByteLength"))
     fixture.definition(
         "FormatPacket",
         _type("TextBuilder", _natural(36)),
         (("id", _NAT), ("ok", _BOOL)),
         _call(
-            _member(_variable("Format"), "Write"),
-            _ref_arg(
+            _member(
                 _call(
-                    _member(_variable("Format"), "Write"),
-                    _ref_arg(_call("EmptyBuilder", generics=(_natural(36),))),
+                    _member(_call(_member(_variable("TextBuilder", _natural(36)), "Empty")), "Write"),
                     _interpolated_literal('$"hdr={', _call("HeaderTag"), '} "'),
-                )
+                ),
+                "Write",
             ),
             _interpolated_literal('$"id=0x{', _variable("id"), ":x4} ok={", _variable("ok"), '}"'),
         ),
@@ -2218,8 +2217,8 @@ def _raw_strings_and_checked_formatting() -> None:
     fixture.theorem(
         "PacketWrites32",
         (),
-        _binary("==", _call("Written", _call("FormatPacket", _natural(42), _boolean(True))), _natural(32)),
-        _assert(_binary("==", _call("Written", _call("FormatPacket", _natural(42), _boolean(True))), _natural(32))),
+        _binary("==", _member(_call("FormatPacket", _natural(42), _boolean(True)), "Written"), _natural(32)),
+        _assert(_binary("==", _member(_call("FormatPacket", _natural(42), _boolean(True)), "Written"), _natural(32))),
     )
     fixture.definition(
         "Scale",
@@ -2233,8 +2232,7 @@ def _raw_strings_and_checked_formatting() -> None:
         _type("TextBuilder", _natural(48)),
         (("b", _type("TextBuilder", _natural(48))), ("holder", _type("Holder")), ("id", _NAT), ("ok", _BOOL)),
         _call(
-            _member(_variable("Format"), "Write"),
-            _ref_arg(_variable("b")),
+            _member(_variable("b"), "Write"),
             _interpolated_literal(
                 '$"next=0x{', _binary("+", _variable("id"), _natural(1)), ":x4} scaled=0x{",
                 _call("Scale", _natural(2), _member(_variable("holder"), "b"), labels=("factor", "value")),
@@ -2249,16 +2247,16 @@ def _raw_strings_and_checked_formatting() -> None:
 
     standalone = _Fixture("StandaloneInterpolated")
     standalone.definition("Wrong", _type("Vec", _NAT, _natural(3)), (), _interpolated_literal('$"abc"'))
-    _refuses(standalone, "type", "Format.Write")
+    _refuses(standalone, "type", ".Write(")
 
-    missing_ref = _Fixture("MissingRef")
-    missing_ref.definition(
+    wrong_arity = _Fixture("WrongArity")
+    wrong_arity.definition(
         "Wrong",
         _type("TextBuilder", _natural(16)),
         (("b", _type("TextBuilder", _natural(16))),),
-        _call(_member(_variable("Format"), "Write"), _variable("b"), _interpolated_literal('$"ok"')),
+        _call(_member(_variable("b"), "Write"), _variable("b"), _interpolated_literal('$"ok"')),
     )
-    _refuses(missing_ref, "type", "ref TextBuilder")
+    _refuses(wrong_arity, "type", "TextBuilder.Write requires")
 
     alias_read = _Fixture("AliasRead")
     alias_read.definition(
@@ -2266,15 +2264,14 @@ def _raw_strings_and_checked_formatting() -> None:
         _type("TextBuilder", _natural(16)),
         (("b", _type("TextBuilder", _natural(16))),),
         _call(
-            _member(_variable("Format"), "Write"),
-            _ref_arg(_variable("b")),
-            _interpolated_literal('$"n={', _binary("+", _call("Written", _variable("b")), _natural(1)), ':x4}"'),
+            _member(_variable("b"), "Write"),
+            _interpolated_literal('$"n={', _binary("+", _member(_variable("b"), "Written"), _natural(1)), ':x4}"'),
         ),
     )
     _refuses(alias_read, "type", "alias")
 
     snapshot = _Fixture("FormatSnapshot")
-    count = _call(_variable("Written"), _variable("b"))
+    count = _member(_variable("b"), "Written")
     snapshot.function(
         "WriteLength",
         _type("TextBuilder", _natural(16)),
@@ -2282,8 +2279,7 @@ def _raw_strings_and_checked_formatting() -> None:
         _block_stmts(
             _let_stmt("writtenBeforeFormat", count),
             _return_stmt(_call(
-                _member(_variable("Format"), "Write"),
-                _ref_arg(_variable("b")),
+                _member(_variable("b"), "Write"),
                 _interpolated_literal('$"n={', _variable("writtenBeforeFormat"), ':x4}"'),
             )),
         ),
@@ -2297,22 +2293,22 @@ def _raw_strings_and_checked_formatting() -> None:
         "WriteLength",
         _type("TextBuilder", _natural(16)),
         (("b", _type("TextBuilder", _natural(16))),),
-        _call(_member(_variable("Format"), "Write"), _ref_arg(_variable("b")), _interpolated_literal('$"n={', _call("Written", _variable("b")), ':x4}"')),
+        _call(_member(_variable("b"), "Write"), _interpolated_literal('$"n={', _member(_variable("b"), "Written"), ':x4}"')),
     )
     _refuses(count_conflict, "type", "exclusive 'ref' target loan starts at line")
-    _refuses(count_conflict, "type", 'let writtenBeforeFormat = Written(b) in Format.Write(ref b, $"n={writtenBeforeFormat:x4}")')
+    _refuses(count_conflict, "type", 'let writtenBeforeFormat = b.Written in b.Write($"n={writtenBeforeFormat:x4}")')
 
     target_type = _type("TextBuilder", _natural(16))
     parameters = (("b", target_type), ("writtenBeforeFormat", _NAT))
     collision = _Fixture("FormatSnapshotCapture")
-    original = _call(_member(_variable("Format"), "Write"), _ref_arg(_variable("b")),
+    original = _call(_member(_variable("b"), "Write"),
                      _interpolated_literal('$"n={', count, ':x4}"'))
     collision.function("Write", target_type, parameters, original)
-    error = _refuses(collision, "type", "let writtenBeforeFormat2 = Written(b)")
+    error = _refuses(collision, "type", "let writtenBeforeFormat2 = b.Written")
     conflicting_line = collision.text.splitlines()[error.line - 1]
-    ensure(conflicting_line[error.column - 1:].startswith("b):x4}"), "format conflict did not select the later read")
+    ensure(conflicting_line[error.column - 1:].startswith("b.Written:x4}"), "format conflict did not select the later read")
     fixed = _Fixture("FormatSnapshotCapture")
-    fixed_call = _call(_member(_variable("Format"), "Write"), _ref_arg(_variable("b")),
+    fixed_call = _call(_member(_variable("b"), "Write"),
                        _interpolated_literal('$"n={', _variable("writtenBeforeFormat2"), ':x4}"'))
     fixed.function("Write", target_type, parameters, _group(_let("writtenBeforeFormat2", count, fixed_call)))
     fixed_source, fixed_ast = fixed.response()
@@ -2326,7 +2322,7 @@ def _raw_strings_and_checked_formatting() -> None:
 
     multiple = _Fixture("TwoConflictingReads")
     multiple.function("Write", target_type, parameters, _call(
-        _member(_variable("Format"), "Write"), _ref_arg(_variable("b")),
+        _member(_variable("b"), "Write"),
         _interpolated_literal('$"{', count, ":x4} {", count, ':x4}"'),
     ))
     ensure("Snapshot the count" not in _refuses(multiple, "type", "cannot alias").message,
@@ -2338,8 +2334,7 @@ def _raw_strings_and_checked_formatting() -> None:
         _type("TextBuilder", _natural(16)),
         (("b", _type("TextBuilder", _natural(16))), ("id", _NAT)),
         _call(
-            _member(_variable("Format"), "Write"),
-            _ref_arg(_variable("b")),
+            _member(_variable("b"), "Write"),
             _interpolated_literal('$"n={id + :x4}"'),
         ),
     )
@@ -5094,8 +5089,7 @@ def _characters_conversions_patterns_and_formatting() -> None:
         _type("TextBuilder", _natural(8)),
         (("b", _type("TextBuilder", _natural(8))), ("c", _type("char"))),
         _call(
-            _member(_variable("Format"), "Write"),
-            _ref_arg(_variable("b")),
+            _member(_variable("b"), "Write"),
             _interpolated_literal('$"[{', _variable("c"), '}]"'),
         ),
         contracts=(_contract("requires", _binary("<=", _variable("c"), _char_lit("'Z'"))),),

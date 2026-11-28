@@ -338,12 +338,12 @@ public lemma SameValue() ensures PreservedValue() == 42
                 <article class="pillar-card">
                     <div class="pillar-top">
                         <h3>Raw strings and checked formatting</h3>
-                        <p>A multiline raw string dedents against its closing delimiter. <code>Format.Write</code> appends into a fixed-capacity builder.</p>
+                        <p>A multiline raw string dedents against its closing delimiter. <code>TextBuilder.Write</code> appends into a fixed-capacity builder.</p>
                     </div>
                     <pre class="compact-code"><code>public TextBuilder&lt;36&gt; FormatPacket(Nat id, bool ok) {
-    let TextBuilder&lt;36&gt; builder = EmptyBuilder();
-    let TextBuilder&lt;36&gt; hdr = Format.Write(ref builder, $"hdr={HeaderTag()} ");
-    return Format.Write(ref hdr, $"id=0x{id:x4} ok={ok}");
+    let TextBuilder&lt;36&gt; builder = TextBuilder.Empty();
+    let TextBuilder&lt;36&gt; hdr = builder.Write($"hdr={HeaderTag()} ");
+    return hdr.Write($"id=0x{id:x4} ok={ok}");
 }</code></pre>
                     <div class="pillar-foot">
                         <button type="button" class="text-button" data-load-example="formatting">Load Formatting ↑</button>

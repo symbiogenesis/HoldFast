@@ -371,14 +371,14 @@ lemma PairEta<TLeft, TRight>((TLeft, TRight) pair)
 public Nat Tick(ref Nat n) { n += 1; return n; }
 public bool Fit() {
     var n = 0;
-    let b = Format.Write(ref EmptyBuilder<2>(), $"{Tick(ref n):x}{Tick(ref n):x}");
-    return n == 2 && WrittenBytes(b).At(0) == 49 && WrittenBytes(b).At(1) == 50;
+    let b = TextBuilder<2>.Empty().Write($"{Tick(ref n):x}{Tick(ref n):x}");
+    return n == 2 && b.WrittenBytes.At(0) == 49 && b.WrittenBytes.At(1) == 50;
 }
 public bool Exhausted() {
     var n = 0;
-    let initial = Format.Write(ref EmptyBuilder<2>(), $"A");
-    let b = Format.Write(ref initial, $"{Tick(ref n):x}{Tick(ref n):x}");
-    return n == 2 && !Fits(b) && WrittenBytes(b) == WrittenBytes(initial);
+    let initial = TextBuilder<2>.Empty().Write($"A");
+    let b = initial.Write($"{Tick(ref n):x}{Tick(ref n):x}");
+    return n == 2 && !b.Fits && b.WrittenBytes == initial.WrittenBytes;
 }
 lemma Observed() ensures Fit() == true ensures Exhausted() == true
     proof { assert Fit() == true; assert Exhausted() == true; }
@@ -388,55 +388,55 @@ public definition Vec<Nat, 10> HeaderTag() =>
     """
     [demo-hdr]
     """;
-public const Nat HeaderBytes = ByteLength(HeaderTag());
+public const Nat HeaderBytes = HeaderTag().ByteLength;
 public definition Nat Count(Nat count) => count;
 public lemma NamedCount() ensures Count(count: 3) == 3 proof { assert Count(count: 3) == 3; }
 public definition TextBuilder<5> FormatComparison() =>
-    Format.Write(ref EmptyBuilder<5>(), $"{1u8 /* } : */ & 1u8 == 0u8}");
-public lemma ComparisonWritesFalse() ensures Written(FormatComparison()) == 5
-    proof { assert Written(FormatComparison()) == 5; }
+    TextBuilder<5>.Empty().Write($"{1u8 /* } : */ & 1u8 == 0u8}");
+public lemma ComparisonWritesFalse() ensures FormatComparison().Written == 5
+    proof { assert FormatComparison().Written == 5; }
 public TextBuilder<36> FormatPacket(Nat id, bool ok) {
-    let TextBuilder<36> builder = EmptyBuilder();
-    let TextBuilder<36> withHeader = Format.Write(ref builder, $"hdr={HeaderTag()} ");
-    let TextBuilder<36> complete = Format.Write(ref withHeader, $"id=0x{id:x4} ok={ok}");
+    let TextBuilder<36> builder = TextBuilder.Empty();
+    let TextBuilder<36> withHeader = builder.Write($"hdr={HeaderTag()} ");
+    let TextBuilder<36> complete = withHeader.Write($"id=0x{id:x4} ok={ok}");
     return complete;
 }
 public TextBuilder<12> OverflowPacket(Nat id) {
-    let TextBuilder<12> tiny = EmptyBuilder();
-    return Format.Write(ref tiny, $"hdr={HeaderTag()} id=0x{id:x4}");
+    let TextBuilder<12> tiny = TextBuilder.Empty();
+    return tiny.Write($"hdr={HeaderTag()} id=0x{id:x4}");
 }
-public definition TextBuilder<2> Letter() => Format.Write(ref EmptyBuilder<2>(), $"A");
-public definition TextBuilder<2> TooLong() => Format.Write(ref Letter(), $"BC");
-public definition TextBuilder<2> Accent() => Format.Write(ref EmptyBuilder<2>(), $"\\u{e9}");
+public definition TextBuilder<2> Letter() => TextBuilder<2>.Empty().Write($"A");
+public definition TextBuilder<2> TooLong() => Letter().Write($"BC");
+public definition TextBuilder<2> Accent() => TextBuilder<2>.Empty().Write($"\\u{e9}");
 public lemma CheckUtf8()
-    ensures WrittenBytes(Accent()).At(1) == 169
-    ensures ValidUtf8(WrittenBytes(Accent())) == true
+    ensures Accent().WrittenBytes.At(1) == 169
+    ensures ValidUtf8(Accent().WrittenBytes) == true
     ensures ValidUtf8(Seq.Singleton(192)) == false
     proof {
-        assert WrittenBytes(Accent()).At(1) == 169;
-        assert ValidUtf8(WrittenBytes(Accent())) == true;
+        assert Accent().WrittenBytes.At(1) == 169;
+        assert ValidUtf8(Accent().WrittenBytes) == true;
         assert ValidUtf8(Seq.Singleton(192)) == false;
     }
 public lemma CheckByteAndRollback()
-    ensures WrittenBytes(Letter()).At(0) == 65
-    ensures Fits(TooLong()) == false
-    ensures WrittenBytes(TooLong()) == WrittenBytes(Letter())
+    ensures Letter().WrittenBytes.At(0) == 65
+    ensures TooLong().Fits == false
+    ensures TooLong().WrittenBytes == Letter().WrittenBytes
     proof {
-        assert WrittenBytes(Letter()).At(0) == 65;
-        assert Fits(TooLong()) == false;
-        assert WrittenBytes(TooLong()) == WrittenBytes(Letter());
+        assert Letter().WrittenBytes.At(0) == 65;
+        assert TooLong().Fits == false;
+        assert TooLong().WrittenBytes == Letter().WrittenBytes;
     }
 public lemma DedentedHeaderLength() ensures HeaderBytes == 10 proof { assert HeaderBytes == 10; }
-public lemma SmallPacketFits() ensures Fits(FormatPacket(42, true)) == true
-    proof { assert Fits(FormatPacket(42, true)); }
-public lemma PacketWrites32Bytes() ensures Written(FormatPacket(42, true)) == 32 proof { assert Written(FormatPacket(42, true)) == 32; }
-public lemma SmallBufferFailsClosed() ensures Fits(OverflowPacket(42)) == false proof { assert Fits(OverflowPacket(42)) == false; }
+public lemma SmallPacketFits() ensures FormatPacket(42, true).Fits == true
+    proof { assert FormatPacket(42, true).Fits; }
+public lemma PacketWrites32Bytes() ensures FormatPacket(42, true).Written == 32 proof { assert FormatPacket(42, true).Written == 32; }
+public lemma SmallBufferFailsClosed() ensures OverflowPacket(42).Fits == false proof { assert OverflowPacket(42).Fits == false; }
 public definition Nat Scale(Nat factor, Nat value) => factor * value;
 public TextBuilder<48> FormatComputed(Nat id) {
-    let TextBuilder<48> b = EmptyBuilder();
-    return Format.Write(ref b, $"next=0x{id + 1:x4} scaled=0x{Scale(factor: 2, value: id):x4}");
+    let TextBuilder<48> b = TextBuilder.Empty();
+    return b.Write($"next=0x{id + 1:x4} scaled=0x{Scale(factor: 2, value: id):x4}");
 }
-public lemma ComputedWrites25Bytes() ensures Written(FormatComputed(5)) == 25 proof { assert Written(FormatComputed(5)) == 25; }
+public lemma ComputedWrites25Bytes() ensures FormatComputed(5).Written == 25 proof { assert FormatComputed(5).Written == 25; }
 '''),
         ("ergonomic-expressions-patterns-updates-guards-and-properties", """module ErgonomicsReplay;
 public record Counter(Nat Value, Nat Limit) {
@@ -469,8 +469,8 @@ public definition Nat ExprIfIs(Nat value) =>
     if (value is Succ(previous)) previous + 10 else 0;
 public definition bool HasSuccessor(Nat value) => value is Succ(_);
 public TextBuilder<24> FormatCounter(Counter counter) {
-    let TextBuilder<24> builder = EmptyBuilder();
-    return Format.Write(ref builder, $"v=0x{counter.Value:x4} r=0x{counter.Remaining:x4}");
+    let TextBuilder<24> builder = TextBuilder.Empty();
+    return builder.Write($"v=0x{counter.Value:x4} r=0x{counter.Remaining:x4}");
 }
 public lemma AdvanceStep()
     ensures Advance(Counter(Value: 2, Limit: 5), DefaultStep).Value == 3
@@ -1036,10 +1036,10 @@ public Nat RoundTripOwned()
         ("unrestored-fallible-write", "Result<byte, Unit> Bad(ref Span<byte> dst, byte value) "
          "effects writes(dst) requires dst.CanRead && dst.CanWrite && dst.Length >= 1usize "
          "ensures (result is Err(_)) ==> dst[0] == old(dst[0]) { dst[0] = value; return Err(()); }", "type"),
-        ("format-boolean-byte-limit", 'definition TextBuilder<300> B() => Format.Write(ref EmptyBuilder<300>(), $"'
+        ("format-boolean-byte-limit", 'definition TextBuilder<300> B() => TextBuilder<300>.Empty().Write($"'
          + "{false}" * 52 + '");', "limit"),
         ("format-vector-byte-limit", 'definition Vec<Nat,5> Tag() => "hello"; '
-         'definition TextBuilder<300> B() => Format.Write(ref EmptyBuilder<300>(), $"' + "{Tag()}" * 52 + '");', "limit"),
+         'definition TextBuilder<300> B() => TextBuilder<300>.Empty().Write($"' + "{Tag()}" * 52 + '");', "limit"),
         ("overlapping-symbolic-suffix",
          "Unit FillPrefix(ref Span<byte> dst, usize count) effects writes(dst) "
          "requires dst.CanRead && dst.CanWrite && dst.Length >= 6usize requires count <= 4usize "
@@ -1168,16 +1168,16 @@ public Nat RoundTripOwned()
         ("refutable-local-pattern", "definition Nat Wrong(Nat value) => let Succ(previous) = value in previous;", "type"),
         ("constant-product-growth", f"const Nat Wrong = {10 ** 200} * {10 ** 200};", "limit"),
         ("standalone-interpolated-template", 'definition Vec<Nat, 4> Wrong(Nat id) => $"x={id}";', "type"),
-        ("format-write-missing-ref",
-         'definition TextBuilder<16> Wrong(TextBuilder<16> b, Nat id) => Format.Write(b, $"x={id:x4}");', "type"),
+        ("format-write-extra-argument",
+         'definition TextBuilder<16> Wrong(TextBuilder<16> b, Nat id) => b.Write(b, $"x={id:x4}");', "type"),
         ("format-write-non-interpolated",
-         'definition TextBuilder<16> Wrong(TextBuilder<16> b) => Format.Write(ref b, """plain""");', "type"),
+         'definition TextBuilder<16> Wrong(TextBuilder<16> b) => b.Write("""plain""");', "type"),
         ("format-write-unformattable-hole",
-         'definition TextBuilder<16> Wrong(TextBuilder<16> b, Unit u) => Format.Write(ref b, $"u={u}");', "type"),
+         'definition TextBuilder<16> Wrong(TextBuilder<16> b, Unit u) => b.Write($"u={u}");', "type"),
         ("format-write-target-alias-read",
-         'definition TextBuilder<16> Wrong(TextBuilder<16> b) => Format.Write(ref b, $"n={Written(b):x4}");', "type"),
+         'definition TextBuilder<16> Wrong(TextBuilder<16> b) => b.Write($"n={b.Written:x4}");', "type"),
         ("format-write-capacity-mismatch",
-         'definition TextBuilder<32> Wrong(TextBuilder<16> b) => Format.Write(ref b, $"ok");', "type"),
+         'definition TextBuilder<32> Wrong(TextBuilder<16> b) => b.Write($"ok");', "type"),
         ("if-expression-non-bool-condition",
          "definition Nat Wrong(Nat n) => if (n) 1 else 0;", "type"),
         ("if-expression-branch-mismatch",
@@ -1235,7 +1235,7 @@ public Nat RoundTripOwned()
          "public union Option<T> { None; Some(T Value); } "
          "definition Nat Wrong(Option<Nat> x) => match (x) { None => 0, Some(Missing: v) => v };", "name"),
         ("format-write-target-alias-in-binary-hole",
-         'definition TextBuilder<16> Wrong(TextBuilder<16> b) => Format.Write(ref b, $"n={Written(b) + 1:x4}");', "type"),
+         'definition TextBuilder<16> Wrong(TextBuilder<16> b) => b.Write($"n={b.Written + 1:x4}");', "type"),
         ("integer-literal-overflow", "public const u8 Wrong = 300u8;", "type"),
         ("integer-unchecked-add-overflow", "public definition u8 Wrong(u8 x) => x + 1u8;", "type"),
         ("integer-narrowing-from", "public definition u8 Wrong(u32 x) => u8.From(x);", "type"),
@@ -1493,12 +1493,12 @@ public definition Nat PreservedValue() =>
     At(Preserve()(n: 1, values: Copy(Original())), FZero<0>());
 public definition Vec<Nat,10> HeaderTag() => """[demo-hdr]""";
 public TextBuilder<36> FormatPacket(Nat id, bool ok) {
-    let TextBuilder<36> builder = EmptyBuilder();
-    let TextBuilder<36> withHeader = Format.Write(ref builder, $"hdr={HeaderTag()} ");
-    return Format.Write(ref withHeader, $"id=0x{id:x4} ok={ok}");
+    let TextBuilder<36> builder = TextBuilder.Empty();
+    let TextBuilder<36> withHeader = builder.Write($"hdr={HeaderTag()} ");
+    return withHeader.Write($"id=0x{id:x4} ok={ok}");
 }
-public definition Nat PacketWritten() => Written(FormatPacket(42, true));
-public definition bool PacketFits() => Fits(FormatPacket(42, true));
+public definition Nat PacketWritten() => FormatPacket(42, true).Written;
+public definition bool PacketFits() => FormatPacket(42, true).Fits;
 public record Counter(Nat Value, Nat Limit) {
     public bool AtLimit => this.Value >= this.Limit;
     public Nat Remaining => Nat.SaturatingSub(this.Limit, this.Value);
@@ -1529,12 +1529,12 @@ public definition Nat GuardedStep() =>
         ("holdfast_d24_GuardedStep Corelib.Init.Datatypes.tt", "15")))
     widths = Fixture("symbolic-format-width", b"""module FormatWidth;
 definition TextBuilder<2> Hex(Nat value) =>
-    Format.Write(ref EmptyBuilder<2>(), $"{value:x2}");
+    TextBuilder<2>.Empty().Write($"{value:x2}");
 definition TextBuilder<2> Word(u32 value) =>
-    Format.Write(ref EmptyBuilder<2>(), $"{value:x2}");
-definition bool Fits255() => Fits(Hex(255));
-definition bool Fits256() => Fits(Hex(256));
-definition Nat WordLength() => Written(Word(0xffffffffu32));
+    TextBuilder<2>.Empty().Write($"{value:x2}");
+definition bool Fits255() => Hex(255).Fits;
+definition bool Fits256() => Hex(256).Fits;
+definition Nat WordLength() => Word(0xffffffffu32).Written;
 """, observations=(("holdfast_d2_Fits255 tt", "true"), ("holdfast_d3_Fits256 tt", "false"),
                    ("holdfast_d4_WordLength tt", "0")))
     capacity = Fixture("specialized-slot-capacity", b"""module SlotCapacity;
@@ -1726,7 +1726,7 @@ Nat Use(Nat runtime) {
             Fixture("runtime-static-table-layout", b"""module RuntimeExtent;
 Nat Use(Nat extent, Vec<Nat,extent> input) {
     const Vec<Nat,extent> table = input;
-    return ByteLength(table);
+    return table.ByteLength;
 }
 """, "type", refusal_contains="nonstatic binding 'extent'"),
             Fixture("static-table-budget", b'module TooLong; const Vec<Nat,65> Table = "'

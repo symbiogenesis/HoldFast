@@ -432,7 +432,7 @@ def _playground_formatting_example_assets() -> None:
            "playground app.mjs omitted exported EXAMPLES or in-browser browserApi runtime")
     ensure('<option value="formatting">Raw strings &amp; checked formatting</option>' in html,
            "playground selector omitted the raw-strings and checked-formatting example")
-    ensure("formatting: {" in script and "Format.Write(ref " in script and '"""' in script,
+    ensure("formatting: {" in script and ".Write($" in script and '"""' in script,
            "playground app.mjs omitted the raw-strings and checked-formatting example source")
     ensure('<option value="ergonomics">Records, properties, updates &amp; guards</option>' in html,
            "playground selector omitted the records, properties, updates and guards example")
@@ -693,13 +693,13 @@ if (!afterFormat.ok || afterFormat.value !== "9") throw new Error("Browser forma
 await mod.browserApi("/api/close", { session: fmtSession });
 
 for (const [template, expected] of [
-  [String.raw`{{{ByteLength("}"):d}}}\n`, "4"],
+  [String.raw`{{{"}".ByteLength:d}}}\n`, "4"],
   ["{match (true) { true => 42, false => 8, }:x4}", "4"],
   ["{true:x2}", null],
   ["{15:b8}", null],
 ]) {
-  const source = 'module Formatting; public TextBuilder<12> F(){ let TextBuilder<12> b = EmptyBuilder(); return Format.Write(ref b, $"' + template + '"); }';
-  const outcome = await mod.browserApi("/api/evaluate", { source, expression: "Written(F())", valueType: "Nat" });
+  const source = 'module Formatting; public TextBuilder<12> F(){ let TextBuilder<12> b = TextBuilder.Empty(); return b.Write($"' + template + '"); }';
+  const outcome = await mod.browserApi("/api/evaluate", { source, expression: "F().Written", valueType: "Nat" });
   if (expected === null ? outcome.ok || outcome.error?.kind !== "type" : !outcome.ok || outcome.value !== expected) {
     throw new Error("Browser interpolation disagrees on " + template);
   }

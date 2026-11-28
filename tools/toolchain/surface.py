@@ -165,14 +165,14 @@ public Result<usize, CapacityError> WriteHeader<ghost Nat capacity>(
     ref TextBuilder<capacity> builder, ref Span<byte> scratch, usize id, byte tag)
     effects writes(builder), writes(scratch)
 {
-    let first = Format.Write(ref builder, $"packet[{id}]={{tag:{tag:x2}}}")?;
-    let second = Format.Write(target: ref scratch, template: $"id={Identity<usize>(id)}")?;
+    let first = builder.Write($"packet[{id}]={{tag:{tag:x2}}}")?;
+    let second = scratch.Write(template: $"id={Identity<usize>(id)}")?;
     let matched = match (SingleRaw) {
         """"matched """ \raw"""" => first + second,
         _ => 0usize,
     };
     let invalidStandaloneHeap = $"allocated {id}";
-    let invalidReceiverRead = Format.Write(ref builder, $"len={builder.Length}");
+    let invalidReceiverRead = builder.Write($"len={builder.Length}");
     return Ok(matched);
 }
 ''', ("constant", "function", "effects", "call", "propagate", "string",
@@ -1594,7 +1594,7 @@ public bool CheckRanges(Nat a, Nat b, Nat c, Nat d, Nat x, Nat y, Nat z, ref Tex
     let asc = 0 <= (a + b) < c == c;
     let desc = d >= c == b > 0;
     let eqOnly = x == y == z;
-    Format.Write(ref buf, $"in={0 <= x < y}");
+    buf.Write($"in={0 <= x < y}");
     if (asc && desc && eqOnly) {
         return singleOk || 0 < F<Nat>(x) <= y;
     }
@@ -1892,16 +1892,16 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("raw-string-opening-line-text", b'module M; public Unit F() { let text = """text\n"""; }', "syntax"),
     ("raw-string-closing-not-own-line", b'module M; public Unit F() { let text = """\n  text """; }', "syntax"),
     ("raw-string-underindented-content", b'module M; public Unit F() { let text = """\n  short\n    """; }', "syntax"),
-    ("unterminated-interpolated-string", b'module M; public Unit F() { Format.Write(ref b, $"unterminated); }', "syntax"),
-    ("interpolated-empty-hole", b'module M; public Unit F() { Format.Write(ref b, $"empty {}"); }', "syntax"),
-    ("interpolated-chained-comparison", b'module M; public Unit F() { Format.Write(ref b, $"{a < b > c}"); }', "syntax"),
-    ("interpolated-whitespace-hole", b'module M; public Unit F() { Format.Write(ref b, $"empty {   }"); }', "syntax"),
-    ("interpolated-empty-specifier", b'module M; public Unit F() { Format.Write(ref b, $"spec {x:}"); }', "syntax"),
-    ("interpolated-whitespace-specifier", b'module M; public Unit F() { Format.Write(ref b, $"spec {x: x2}"); }', "syntax"),
-    ("interpolated-unescaped-close-brace", b'module M; public Unit F() { Format.Write(ref b, $"bad }"); }', "syntax"),
-    ("interpolated-unclosed-hole", b'module M; public Unit F() { Format.Write(ref b, $"bad {x"); }', "syntax"),
+    ("unterminated-interpolated-string", b'module M; public Unit F() { b.Write($"unterminated); }', "syntax"),
+    ("interpolated-empty-hole", b'module M; public Unit F() { b.Write($"empty {}"); }', "syntax"),
+    ("interpolated-chained-comparison", b'module M; public Unit F() { b.Write($"{a < b > c}"); }', "syntax"),
+    ("interpolated-whitespace-hole", b'module M; public Unit F() { b.Write($"empty {   }"); }', "syntax"),
+    ("interpolated-empty-specifier", b'module M; public Unit F() { b.Write($"spec {x:}"); }', "syntax"),
+    ("interpolated-whitespace-specifier", b'module M; public Unit F() { b.Write($"spec {x: x2}"); }', "syntax"),
+    ("interpolated-unescaped-close-brace", b'module M; public Unit F() { b.Write($"bad }"); }', "syntax"),
+    ("interpolated-unclosed-hole", b'module M; public Unit F() { b.Write($"bad {x"); }', "syntax"),
     ("interpolated-pattern-disallowed", b'module M; public Unit F() { match (x) { $"bad {y}" => return; } }', "syntax"),
-    ("interpolated-hole-delimiter-limit", b'module M; public Unit F() { Format.Write(ref b, $"{'
+    ("interpolated-hole-delimiter-limit", b'module M; public Unit F() { b.Write($"{'
      + b"(" * 256 + b"x" + b")" * 256 + b'}"); }', "limit"),
     ("unterminated-comment", b"module M; /* unterminated {", "syntax"),
     ("non-monotonic-lt-gt", b"module M; public bool F() { return a < b > c; }", "syntax"),
@@ -4812,18 +4812,15 @@ def _raw_string_and_format_roles(source: bytes, result: dict[str, Json]) -> None
             raise ValueError("interpolated format template changed its AST fields or spelling")
         _exact_span(source, node, spelling)
     for binding_name, target_name in (("first", "builder"), ("second", "scratch")):
-        propagated = _object(_named(header, "let", binding_name).get("value"), "propagated Format.Write")
-        call = _object(propagated.get("value"), "Format.Write call")
-        arguments = _sequence(call.get("arguments"), "Format.Write arguments")
+        propagated = _object(_named(header, "let", binding_name).get("value"), "propagated .Write")
+        call = _object(propagated.get("value"), ".Write call")
+        arguments = _sequence(call.get("arguments"), ".Write arguments")
         if (propagated.get("kind") != "propagate" or call.get("kind") != "call"
-                or _texts(call.get("callee")) != ["Format", "Write"] or len(arguments) != 2):
-            raise ValueError("Format.Write call lost its propagation or receiver/template arity")
-        target = _object(arguments[0], "Format.Write target loan")
-        template = _object(arguments[1], "Format.Write template")
-        if (target.get("kind") != "unary" or _texts(target.get("operator")) != ["ref"]
-                or _texts(target.get("value")) != [target_name]
-                or template.get("kind") != "interpolated_string"):
-            raise ValueError("Format.Write lost its explicit ref target loan or interpolated template role")
+                or _texts(call.get("callee")) != [target_name, "Write"] or len(arguments) != 1):
+            raise ValueError(".Write call lost its propagation or receiver/template arity")
+        template = _object(arguments[0], ".Write template")
+        if template.get("kind") != "interpolated_string":
+            raise ValueError(".Write lost its interpolated template role")
 
 
 def _generic_probe_limits(parse: Callable[[bytes], dict[str, Json]]) -> None:

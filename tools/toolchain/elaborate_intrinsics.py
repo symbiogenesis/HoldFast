@@ -3441,7 +3441,7 @@ class _IntrinsicsMixin:
         if kind == "interpolated_string":
             raise self.fail(
                 "type",
-                "interpolated format template requires an explicit Format.Write destination buffer",
+                "interpolated format template requires a .Write(...) destination buffer",
                 node,
             )
         if kind == "member":
@@ -3629,10 +3629,32 @@ class _IntrinsicsMixin:
                 dst_spec = None
                 char_type = False
                 if not gen_args:
-                    if (receiver["kind"] == "name"
-                            and self.name(receiver["name"]) == "Format"
-                            and member_name == "Write"):
-                        return self._format_write(node, call_args, environment)
+                    tb_empty_cap: Node | None = None
+                    is_tb_type = False
+                    if (
+                        receiver["kind"] == "name"
+                        and self.name(receiver["name"]) == "TextBuilder"
+                        and "TextBuilder" not in environment
+                    ):
+                        is_tb_type = True
+                    elif receiver["kind"] == "generic_application" and "TextBuilder" not in environment:
+                        base_recv = self.node(receiver["value"])
+                        if base_recv["kind"] == "name" and self.name(base_recv["name"]) == "TextBuilder":
+                            is_tb_type = True
+                            cap_args = self.nodes(receiver["arguments"])
+                            if len(cap_args) != 1:
+                                raise self.fail("type", f"TextBuilder expects 1 capacity argument, got {len(cap_args)}", receiver)
+                            tb_empty_cap = cap_args[0]
+                    if is_tb_type:
+                        if member_name != "Empty":
+                            raise self.fail("name", f"unknown TextBuilder constructor 'TextBuilder.{member_name}'", node)
+                        if call_args:
+                            raise self.fail("type", f"TextBuilder.Empty expects 0 arguments, got {len(call_args)}", node)
+                        cap_t = self.meta(_NAT, environment) if tb_empty_cap is None else self.check(tb_empty_cap, _NAT, environment)
+                        return _Binding(
+                            _apps(_constant("EmptyBuilder"), cap_t, _term("unit")),
+                            _app(_constant("TextBuilder"), cap_t),
+                        )
                     if receiver["kind"] == "name" and self.name(receiver["name"]) == "Span" and "Span" not in environment:
                         return self._elaborate_span_intrinsic(node, member_name, call_args, environment)
                     char_type = receiver["kind"] == "name" and self.name(receiver["name"]) == "char" and "char" not in environment
@@ -3750,6 +3772,8 @@ class _IntrinsicsMixin:
                             member_name, call_args, environment, node, receiver=recv_b
                         )
                     recv_head, recv_targs = self.spine(self.whnf(recv_b.type))
+                    if recv_head == _constant("TextBuilder") and len(recv_targs) == 1 and member_name == "Write":
+                        return self._format_write(node, receiver, recv_b, recv_targs[0], call_args, environment)
                     if (
                         recv_head == _constant("Span")
                         and len(recv_targs) == 1

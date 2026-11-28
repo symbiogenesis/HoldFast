@@ -13,11 +13,11 @@ public union Update
 }
 
 public definition WordTable EmptyTable() =>
-    WordTable(EmptyBuilder<3>(), Entry(0, 0, 0), Entry(0, 0, 0));
+    WordTable(TextBuilder<3>.Empty(), Entry(0, 0, 0), Entry(0, 0, 0));
 
 private definition bool Matches<ghost Nat length>(
     TextBuilder<3> keys, Entry entry, in Vec<Nat, length> word) =>
-    let bytes = WrittenBytes(keys) in
+    let bytes = keys.WrittenBytes in
     if (entry.Count == 0 || entry.Offset + entry.Length > bytes.Count) false
     else bytes.Slice(entry.Offset, entry.Length) == word.Model;
 
@@ -31,10 +31,10 @@ public definition Update CountWord<ghost Nat length>(
     else if (table.First.Count != 0 && table.Second.Count != 0)
         EntriesFull(table)
     else
-        let stored = Format.Write(ref table.Keys, $"{word}") in
-        if (!Fits(stored)) KeyBytesFull(table)
+        let stored = table.Keys.Write($"{word}") in
+        if (!stored.Fits) KeyBytesFull(table)
         else
-            let entry = Entry(Written(table.Keys), ByteLength(word), 1) in
+            let entry = Entry(table.Keys.Written, word.ByteLength, 1) in
             if (table.First.Count == 0)
                 Counted(table with { Keys = stored, First = entry })
             else Counted(table with { Keys = stored, Second = entry });
@@ -58,14 +58,14 @@ public Update ReuseScratch()
 }
 
 private definition bool SameTable(WordTable left, WordTable right) =>
-    Fits(left.Keys) == Fits(right.Keys)
-    && WrittenBytes(left.Keys) == WrittenBytes(right.Keys)
+    left.Keys.Fits == right.Keys.Fits
+    && left.Keys.WrittenBytes == right.Keys.WrittenBytes
     && left.First == right.First && left.Second == right.Second;
 
 public definition bool ScratchAndSlots() =>
     let next = "c" in
     match (ReuseScratch()) {
-        Counted(table) => WrittenBytes(table.Keys) == "ab".Model
+        Counted(table) => table.Keys.WrittenBytes == "ab".Model
             && table.First == Entry(0, 1, 2) && table.Second == Entry(1, 1, 1)
             && match (CountWord(table, in next)) {
                 EntriesFull(unchanged) => SameTable(table, unchanged),
@@ -88,7 +88,7 @@ public definition bool RedRedBlue() =>
     let blue = "blue" in
     let twice = CountNext(CountWord(EmptyTable(), in red), in red) in
     match (twice) {
-        Counted(table) => WrittenBytes(table.Keys) == "red".Model
+        Counted(table) => table.Keys.WrittenBytes == "red".Model
             && table.First == Entry(0, 3, 2) && table.Second.Count == 0
             && match (CountWord(table, in blue)) {
                 KeyBytesFull(unchanged) => SameTable(table, unchanged),

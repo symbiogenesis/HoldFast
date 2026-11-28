@@ -182,18 +182,17 @@ The command reads the source again before printing the preview.
 ### Authoring diagnostics and suggestions
 
 Syntax errors can identify an invalid nullary constructor call or explain
-how `?` propagates an error. The formatting checker can suggest an explicit
-`ref` at the target of `Format.Write`. The generic authoring helpers also
+how `?` propagates an error. The generic authoring helpers also
 construct suggestions from supplied loan modes, effect sets and numeric types.
 Check a suggestion in the source context before relying on it.
 [Authoring helpers](../../tools/toolchain/authoring.py)
 
 The mathematical compiler reports both the conflicting read and where the
 exclusive loan starts. For a first formatting hole that reads the built-in
-`Written(builder)` count directly with a fixed-width hexadecimal format,
+`builder.Written` count directly with a fixed-width hexadecimal format,
 it can show an expression-local snapshot.
-For example, write `(let count = Written(builder) in Format.Write(ref builder, $"{count:x4}"))`
-to evaluate the count before `Format.Write` borrows the builder.
+For example, write `(let count = builder.Written in builder.Write($"{count:x4}"))`
+to evaluate the count before `Write` borrows the builder.
 
 Repeatable `--allow ID` suppresses optional findings. `--deny ID` enables a
 finding and makes it an error. The mathematical commands accept repeatable
