@@ -79,26 +79,17 @@ def _protocol_unit_cases() -> None:
         "left": {"kind": "name", "span": [0, 1], "name": {"text": "x", "span": [0, 1]}},
         "right": {"kind": "pipe_placeholder", "span": [5, 6]},
     }, (0, len(pipe_src)))
-    using_src = b"using (let h = 1) { return h; }"
+    using_src = b"using let h = 1;"
     _Protocol(using_src).visit({
         "kind": "using",
         "span": [0, len(using_src)],
         "binding": {
             "kind": "let",
-            "span": [7, 16],
-            "name": {"text": "h", "span": [11, 12]},
+            "span": [6, 15],
+            "name": {"text": "h", "span": [10, 11]},
             "type": None,
             "grade": None,
-            "value": {"kind": "nat", "span": [15, 16], "value": "1", "suffix": ""},
-        },
-        "body": {
-            "kind": "block",
-            "span": [18, len(using_src)],
-            "statements": [{
-                "kind": "return",
-                "span": [20, 29],
-                "value": {"kind": "name", "span": [27, 28], "name": {"text": "h", "span": [27, 28]}},
-            }],
+            "value": {"kind": "nat", "span": [14, 15], "value": "1", "suffix": ""},
         },
     }, (0, len(using_src)))
 
@@ -341,54 +332,48 @@ public Handle OpenHandle(Nat id) => Handle(id, true);
 public Nat ReadHandle(in Handle h) => h.Id;
 
 public Nat BasicUsing(Nat id) {
-    using (let h = OpenHandle(id)) {
-        let v = ReadHandle(in h);
-        return v;
-    }
+    using let h = OpenHandle(id);
+    let v = ReadHandle(in h);
+    return v;
 }
 
 public Nat SequentialUsing(Nat id) {
     var Nat acc = 0;
-    using (let a = OpenHandle(id)) {
-        using (let b = OpenHandle(id + 1)) {
-            acc = ReadHandle(in a) + ReadHandle(in b);
-        }
+    {
+        using let a = OpenHandle(id);
+        using let b = OpenHandle(id + 1);
+        acc = ReadHandle(in a) + ReadHandle(in b);
     }
     return acc;
 }
 
 public Nat EarlyReturnUsing(Nat id, bool flag) {
-    using (let h = OpenHandle(id)) {
+    {
+        using let h = OpenHandle(id);
         if (flag) {
             return ReadHandle(in h);
         }
         let dummy = ReadHandle(in h);
-        acc_noop:
         let kept = dummy + 1;
     }
     return id + 10;
 }
 """
-    # Avoid unsupported labeled statement (`acc_noop:`) — use plain statement.
-    source = source.replace(b"        acc_noop:\n", b"")
     source_with_opt = source + b"""
 public Option<Nat> PropagateInInit(Option<Nat> maybe) {
-    using (let h = OpenHandle(maybe?)) {
-        return Some(ReadHandle(in h));
-    }
+    using let h = OpenHandle(maybe?);
+    return Some(ReadHandle(in h));
 }
 
 public Option<Nat> PropagateInBody(Nat id, Option<Nat> maybe) {
-    using (let h = OpenHandle(id)) {
-        let extra = maybe?;
-        return Some(ReadHandle(in h) + extra);
-    }
+    using let h = OpenHandle(id);
+    let extra = maybe?;
+    return Some(ReadHandle(in h) + extra);
 }
 
 public Unit GenericUsing<T>(owned T item) where T : IDispose {
-    using (let scopedItem = move item) {
-        let _unused = 1;
-    }
+    using let scopedItem = move item;
+    let _unused = 1;
     return;
 }
 """
@@ -397,7 +382,7 @@ public Unit GenericUsing<T>(owned T item) where T : IDispose {
         tree = parser.parse_source(compiled, source_with_opt, surface=True)
         res = elaborate.elaborate(source_with_opt, tree)
         formatted = mathematical_authoring.format_syntax(compiled, source_with_opt)
-        ensure(b"using (let h = OpenHandle" in formatted, "formatter altered using syntax")
+        ensure(b"using let h = OpenHandle" in formatted, "formatter altered using syntax")
 
     # Check Dispose calls appear in the emitted Gallina for every exit path.
     ensure("_IDispose_Dispose" in res.gallina, f"Dispose call missing from Gallina:\n{res.gallina}")
@@ -414,33 +399,33 @@ public Unit GenericUsing<T>(owned T item) where T : IDispose {
     negatives = (
         ("using-missing-idispose-impl",
          b"module N; public interface IDispose { Unit Dispose(in This v); } "
-         b"public Unit Bad() { using (let x = 1) { let y = x; } return; }",
+         b"public Unit Bad() { using let x = 1; let y = x; return; }",
          "type"),
         ("using-move-managed-resource",
          b"module N; public interface IDispose { Unit Dispose(in This v); } "
          b"public record H(Nat Id); "
          b"public impl H : IDispose { public Unit Dispose(in H v) => (); } "
          b"public Unit Take(owned H x) => (); "
-         b"public Unit Bad() { using (let h = H(1)) { Take(move h); } return; }",
+         b"public Unit Bad() { using let h = H(1); Take(move h); return; }",
          "type"),
         ("using-return-managed-resource",
          b"module N; public interface IDispose { Unit Dispose(in This v); } "
          b"public record H(Nat Id); "
          b"public impl H : IDispose { public Unit Dispose(in H v) => (); } "
-         b"public H Bad() { using (let h = H(1)) { return h; } }",
+         b"public H Bad() { using let h = H(1); return h; }",
          "type"),
         ("using-escaping-borrow",
          b"module N; public interface IDispose { Unit Dispose(in This v); } "
          b"public record H(Nat Id); "
          b"public impl H : IDispose { public Unit Dispose(in H v) => (); } "
          b"public Unit Bad() { "
-         b"using (let h = H(1)) { let r = in h; return; } }",
+         b"using let h = H(1); let r = in h; return; }",
          "type"),
         ("using-non-unit-dispose",
          b"module N; public interface IDispose { Nat Dispose(in This v); } "
          b"public record H(Nat Id); "
          b"public impl H : IDispose { public Nat Dispose(in H v) => 0; } "
-         b"public Unit Bad() { using (let h = H(1)) { let a = 1; } return; }",
+         b"public Unit Bad() { using let h = H(1); let a = 1; return; }",
          "type"),
     )
     with parser.cached_build(TOOLS.parent) as compiled:

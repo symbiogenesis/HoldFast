@@ -88,7 +88,7 @@ _FIELDS: dict[str, set[str]] = {
     "foreach_collection": {"name", "type", "mode", "collection", "contracts", "body"},
     "while": {"condition", "contracts", "body"},
     "break": set(), "continue": set(),
-    "using": {"binding", "body"},
+    "using": {"binding"},
     "open_invariant": {"resources", "lifts", "body"},
     "if": {"condition", "then", "else"},
     "match": {"value", "motive", "cases"}, "case": {"pattern", "statements"},
@@ -147,7 +147,7 @@ _FIXED_ENVELOPES: dict[str, tuple[bytes | str, ...]] = {
     "propagate": ("value", b"?"),
     "pipe": ("left", b"|>", "right"),
     "pipe_placeholder": (b"$",),
-    "using": (b"using", b"(", "binding", b")", "body"),
+    "using": (b"using", "binding", b";"),
     "pin_pattern": (b"==", "value"),
 }
 

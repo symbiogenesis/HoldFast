@@ -4557,12 +4557,21 @@ class _FunctionLowerer:
         loop_exit: str | None = None,
     ) -> str | None:
         outer_results = set(self.visible_results)
+        using_bindings: list[dict[str, object]] = []
         for stmt in statements:
             if current is None:
                 break
+            if stmt.get("kind") == "using":
+                using_bindings.append(_ast_node(stmt["binding"]))
             current = self._lower_statement(
                 current, stmt, loop_header=loop_header, loop_exit=loop_exit
             )
+        if current is not None:
+            for binding in reversed(using_bindings):
+                if binding.get("kind") in {"let", "var"}:
+                    bname = _id_text(binding["name"])
+                    if bname in self.owners:
+                        current = self._emit(current, Access(Place(bname), "read"), f"dispose_{bname}")
         for stmt in statements:
             if id(stmt) in self.result_bindings:
                 current = self._result_event(current, "scope", self.result_bindings[id(stmt)])
@@ -4821,16 +4830,9 @@ class _FunctionLowerer:
 
             if kind == "using":
                 binding = _ast_node(stmt["binding"])
-                current = self._lower_statement(current, binding)
-                body = _body_statements(stmt.get("body"))
-                current = self._lower_statements(
-                    current, body, loop_header=loop_header, loop_exit=loop_exit
+                return self._lower_statement(
+                    current, binding, loop_header=loop_header, loop_exit=loop_exit
                 )
-                if current is not None and binding.get("kind") in {"let", "var"}:
-                    bname = _id_text(binding["name"])
-                    if bname in self.owners:
-                        current = self._emit(current, Access(Place(bname), "read"), f"dispose_{bname}")
-                return current
 
             if kind == "effects_block":
                 body = _body_statements(stmt.get("body"))

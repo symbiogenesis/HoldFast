@@ -693,8 +693,8 @@ s_nonempty_simple_statement:
       make "assert" $startpos $endpos [("value", value.syntax); ("by", by_node)] (value :: parts) }
 | SCOPE LPAREN values=comma_list(s_expression) RPAREN body=s_block
     { make "scope" $startpos $endpos [("resources", array values); ("body", body.syntax)] (body :: values) }
-| USING LPAREN binding=s_using_binding RPAREN body=s_block
-    { make "using" $startpos $endpos [("binding", binding.syntax); ("body", body.syntax)] [binding; body] }
+| USING binding=s_using_binding SEMICOLON
+    { make "using" $startpos $endpos [("binding", binding.syntax)] [binding] }
 | OPEN LPAREN values=comma_list(s_expression) RPAREN clauses=s_lifts body=s_block
     { make "open_invariant" $startpos $endpos [("resources", array values); ("lifts", Array clauses);
         ("body", body.syntax)] (body :: values) }

@@ -1009,7 +1009,7 @@ class _BorrowMixin:
         kind = node.get("kind")
         if kind == "return":
             return True
-        if kind in {"block", "open_invariant", "using", "effects_block", "while", "foreach", "foreach_collection"}:
+        if kind in {"block", "open_invariant", "effects_block", "while", "foreach", "foreach_collection"}:
             body = node.get("body") if kind != "block" else node
             return isinstance(body, dict) and self._stmt_may_return(self.nodes(cast("Node", body)["statements"]))
         if kind == "if":
@@ -1125,7 +1125,7 @@ class _BorrowMixin:
                 return step_seq(idx + 1, next_env, cur_facts)
             if kind == "using":
                 h_name, body_env, run_cleanup, restore_outer = self._prepare_using_cleanup(stmt, dict(cur_env))
-                body_stmts = self.nodes(self.node(stmt["body"], "block")["statements"])
+                body_stmts = statements[idx + 1 :]
                 self.active_using_cleanups.append((h_name, run_cleanup))
                 self.active_using_names.add(h_name)
                 try:
@@ -1152,7 +1152,7 @@ class _BorrowMixin:
                     def after_using(next_env: dict[str, _Binding]) -> _Term:
                         dispose_t, cleaned_env = run_cleanup(next_env, stmt)
                         outer_env = restore_outer(cleaned_env)
-                        rest_t = step_seq(idx + 1, outer_env, cur_facts)[0]
+                        rest_t = make_cont(False, outer_env)
                         u_var = self.fresh(_UNIT)
                         return _app(_term("lam", _UNIT, rest_t, value=u_var.value), dispose_t)
 

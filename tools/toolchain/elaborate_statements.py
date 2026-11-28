@@ -2061,6 +2061,45 @@ class _StatementsMixin:
             self.runtime_reads = prev_reads
             self.runtime_writes = prev_writes
 
+    def _elaborate_mid_block_returning(
+        self: _Elaborator,
+        node_tail: list[Node],
+        extended: dict[str, _Binding],
+        expected: _Term | None,
+        combined_f: tuple[_Binding, ...],
+        saved_active_len: int,
+        statement: Node,
+        scope_label: str,
+    ) -> _Binding:
+        target_ret = expected if expected is not None else self.current_return_type
+        if target_ret is None:
+            raise self.fail("type", f"returning '{scope_label}' scope requires a known return type", statement)
+        ref_names = tuple(
+            n for n in sorted(self.entry_env) if n in self.mutable_locals and n in extended
+        )
+        state_names = tuple(n for n in extended if n in self.mutable_locals)
+        acc_term, _, _ = self._elaborate_returning_block(
+            node_tail, extended, target_ret, combined_f,
+            snap_names=ref_names, state_names=state_names,
+        )
+        acc_t = self.infer(acc_term)
+        m_v = self.fresh(acc_t)
+        ret_pk_t = acc_t.args[0]
+        st_pk_t = acc_t.args[1]
+        rp = self.fresh(ret_pk_t)
+        rv, _ = self._unpack_names_with_head(ref_names, extended, _Binding(rp, ret_pk_t), target_ret)
+        sv = self.fresh(st_pk_t)
+        res_t = _term(
+            "sum_match",
+            _term("lam", acc_t, target_ret, value=m_v.value),
+            acc_term,
+            _term("lam", ret_pk_t, rv, value=rp.value),
+            _term("lam", st_pk_t, self._default_term_for_type(target_ret), value=sv.value),
+        )
+        self.final_ref_bindings = dict(extended)
+        self.final_return_facts = list(self.active_facts[saved_active_len:])
+        return _Binding(res_t, target_ret)
+
     def _elaborate_effects_block(
         self: _Elaborator,
         statement: Node,
@@ -2463,7 +2502,7 @@ class _StatementsMixin:
         statement_facts: list[_Binding] = []
         saved_active_len = len(self.active_facts)
         try:
-            for statement in statements:
+            for index, statement in enumerate(statements):
                 self.site = statement
                 kind = cast("str", statement["kind"])
                 if kind in {"let", "typed_local", "let_pattern", "constant_local", "var", "var_pattern"}:
@@ -2523,18 +2562,22 @@ class _StatementsMixin:
                     h_name, body_env, run_cleanup, restore_outer = self._prepare_using_cleanup(
                         statement, extended
                     )
-                    body_block = self.node(statement["body"], "block")
+                    tail_block: Node = {
+                        "kind": "block",
+                        "span": block_node["span"],
+                        "statements": statements[index + 1 :],
+                    }
                     self.active_using_cleanups.append((h_name, run_cleanup))
                     self.active_using_names.add(h_name)
                     try:
                         after_env, ctrl = self._elaborate_non_returning_block(
-                            body_block, body_env, (*facts, *statement_facts)
+                            tail_block, body_env, (*facts, *statement_facts)
                         )
                         if ctrl in {"break", "continue"}:
                             raise self.fail(
                                 "type",
                                 f"cannot '{ctrl}' out of a 'using' scope without closing '{h_name}'",
-                                body_block,
+                                statement,
                             )
                         self.active_using_cleanups.pop()
                         _, cleaned_env = run_cleanup(after_env, statement)
@@ -2546,7 +2589,7 @@ class _StatementsMixin:
                             extended = restore_outer(cleaned_env)
                         else:
                             restore_outer(extended)
-                    continue
+                    return extended, None
                 if kind == "foreach":
                     extended = self._elaborate_foreach_statement(
                         statement, extended, (*facts, *statement_facts)
@@ -3846,7 +3889,7 @@ class _StatementsMixin:
             return then_b or else_b
         if kind in {"let_else", "var_else"}:
             return self._contains_break_statement(self.node(node["else"]))
-        if kind in {"open_invariant", "using"}:
+        if kind == "open_invariant":
             return self._contains_break_statement(self.node(node["body"]))
         return False
 
@@ -3976,6 +4019,18 @@ class _StatementsMixin:
                     extended = self._leave_statement_scope(cast("tuple[str, ...]", statement["locals"]), extended)
                     continue
                 if kind == "block" and index < len(statements) - 1:
+                    if self._stmt_may_return(statement):
+                        return finish(
+                            self._elaborate_mid_block_returning(
+                                statements[index:],
+                                extended,
+                                expected,
+                                (*active_facts, *statement_facts),
+                                saved_active_len,
+                                statement,
+                                "block",
+                            )
+                        )
                     extended, _ = self._elaborate_non_returning_block(
                         statement, extended, (*active_facts, *statement_facts),
                     )
@@ -4010,34 +4065,17 @@ class _StatementsMixin:
                     body_block = self.node(statement["body"], "block")
                     combined_f = (*active_facts, *statement_facts)
                     if index < len(statements) - 1 and self._stmt_may_return(body_block):
-                        target_ret = expected if expected is not None else self.current_return_type
-                        if target_ret is None:
-                            raise self.fail("type", "returning 'effects' scope requires a known return type", statement)
-                        ref_names = tuple(
-                            n for n in sorted(self.entry_env) if n in self.mutable_locals and n in extended
+                        return finish(
+                            self._elaborate_mid_block_returning(
+                                statements[index:],
+                                extended,
+                                expected,
+                                combined_f,
+                                saved_active_len,
+                                statement,
+                                "effects",
+                            )
                         )
-                        state_names = tuple(n for n in extended if n in self.mutable_locals)
-                        acc_term, _, _ = self._elaborate_returning_block(
-                            statements[index:], extended, target_ret, combined_f,
-                            snap_names=ref_names, state_names=state_names,
-                        )
-                        acc_t = self.infer(acc_term)
-                        m_v = self.fresh(acc_t)
-                        ret_pk_t = acc_t.args[0]
-                        st_pk_t = acc_t.args[1]
-                        rp = self.fresh(ret_pk_t)
-                        rv, _ = self._unpack_names_with_head(ref_names, extended, _Binding(rp, ret_pk_t), target_ret)
-                        sv = self.fresh(st_pk_t)
-                        res_t = _term(
-                            "sum_match",
-                            _term("lam", acc_t, target_ret, value=m_v.value),
-                            acc_term,
-                            _term("lam", ret_pk_t, rv, value=rp.value),
-                            _term("lam", st_pk_t, self._default_term_for_type(target_ret), value=sv.value),
-                        )
-                        self.final_ref_bindings = dict(extended)
-                        self.final_return_facts = list(self.active_facts[saved_active_len:])
-                        return finish(_Binding(res_t, target_ret))
                     if index == len(statements) - 1 and self._stmt_may_return(body_block):
                         with self._effects_block_scope(statement, extended) as finalize:
                             res_b = self.block(body_block, extended, expected, facts=combined_f)
@@ -4052,45 +4090,17 @@ class _StatementsMixin:
                     )
                     if lifted is not None:
                         return finish(lifted)
-                    body_block = self.node(statement["body"], "block")
+                    tail_stmts = statements[index + 1 :]
+                    tail_block: Node = {"kind": "block", "span": node["span"], "statements": tail_stmts}
                     combined_f = (*active_facts, *statement_facts)
-                    if index < len(statements) - 1 and self._stmt_may_return(body_block):
-                        target_ret = expected if expected is not None else self.current_return_type
-                        if target_ret is None:
-                            raise self.fail("type", "returning 'using' scope requires a known return type", statement)
-                        ref_names = tuple(
-                            n for n in sorted(self.entry_env) if n in self.mutable_locals and n in extended
-                        )
-                        state_names = tuple(n for n in extended if n in self.mutable_locals)
-                        acc_term, _, _ = self._elaborate_returning_block(
-                            statements[index:], extended, target_ret, combined_f,
-                            snap_names=ref_names, state_names=state_names,
-                        )
-                        acc_t = self.infer(acc_term)
-                        m_v = self.fresh(acc_t)
-                        ret_pk_t = acc_t.args[0]
-                        st_pk_t = acc_t.args[1]
-                        rp = self.fresh(ret_pk_t)
-                        rv, _ = self._unpack_names_with_head(ref_names, extended, _Binding(rp, ret_pk_t), target_ret)
-                        sv = self.fresh(st_pk_t)
-                        res_t = _term(
-                            "sum_match",
-                            _term("lam", acc_t, target_ret, value=m_v.value),
-                            acc_term,
-                            _term("lam", ret_pk_t, rv, value=rp.value),
-                            _term("lam", st_pk_t, self._default_term_for_type(target_ret), value=sv.value),
-                        )
-                        self.final_ref_bindings = dict(extended)
-                        self.final_return_facts = list(self.active_facts[saved_active_len:])
-                        return finish(_Binding(res_t, target_ret))
                     h_name, body_env, run_cleanup, restore_outer = self._prepare_using_cleanup(
                         statement, extended
                     )
                     self.active_using_cleanups.append((h_name, run_cleanup))
                     self.active_using_names.add(h_name)
-                    if index == len(statements) - 1 and self._stmt_may_return(body_block):
+                    if self._stmt_may_return(tail_stmts):
                         try:
-                            res_b = self.block(body_block, body_env, expected, facts=combined_f)
+                            res_b = self.block(tail_block, body_env, expected, facts=combined_f)
                             self.final_ref_bindings = restore_outer(self.final_ref_bindings)
                             return finish(res_b)
                         finally:
@@ -4101,13 +4111,13 @@ class _StatementsMixin:
                     cleaned_env: dict[str, _Binding] | None = None
                     try:
                         after_env, ctrl = self._elaborate_non_returning_block(
-                            body_block, body_env, combined_f
+                            tail_block, body_env, combined_f
                         )
                         if ctrl in {"break", "continue"}:
                             raise self.fail(
                                 "type",
                                 f"cannot '{ctrl}' out of a 'using' scope without closing '{h_name}'",
-                                body_block,
+                                statement,
                             )
                         self.active_using_cleanups.pop()
                         dispose_t, cleaned_env = run_cleanup(after_env, statement)
@@ -4119,30 +4129,20 @@ class _StatementsMixin:
                             extended = restore_outer(cleaned_env)
                         else:
                             restore_outer(extended)
-                    if index == len(statements) - 1:
-                        if expected is None or self.whnf(expected) != _UNIT:
-                            raise self.fail("type", "a pure block requires an explicit terminal return", node)
-                        if self.uninitialized_out_params:
-                            uninit_list = ", ".join(sorted(self.uninitialized_out_params))
-                            raise self.fail(
-                                "type",
-                                f"cannot return before 'out' parameter '{uninit_list}' is initialized",
-                                node,
-                            )
-                        u_var = self.fresh(_UNIT)
-                        unit_term = _app(_term("lam", _UNIT, _term("unit"), value=u_var.value), dispose_t)
-                        self.final_ref_bindings = dict(extended)
-                        self.final_return_facts = list(self.active_facts[saved_active_len:])
-                        return finish(_Binding(unit_term, _UNIT))
-                    rest_b = self.block(
-                        {"kind": "block", "span": node["span"], "statements": statements[index + 1 :]},
-                        extended,
-                        expected,
-                        facts=combined_f,
-                    )
+                    if expected is None or self.whnf(expected) != _UNIT:
+                        raise self.fail("type", "a pure block requires an explicit terminal return", node)
+                    if self.uninitialized_out_params:
+                        uninit_list = ", ".join(sorted(self.uninitialized_out_params))
+                        raise self.fail(
+                            "type",
+                            f"cannot return before 'out' parameter '{uninit_list}' is initialized",
+                            node,
+                        )
                     u_var = self.fresh(_UNIT)
-                    wrapped_rest = _app(_term("lam", _UNIT, rest_b.term, value=u_var.value), dispose_t)
-                    return finish(_Binding(wrapped_rest, rest_b.type))
+                    unit_term = _app(_term("lam", _UNIT, _term("unit"), value=u_var.value), dispose_t)
+                    self.final_ref_bindings = dict(extended)
+                    self.final_return_facts = list(self.active_facts[saved_active_len:])
+                    return finish(_Binding(unit_term, _UNIT))
                 if kind == "foreach":
                     if index < len(statements) - 1 and self._stmt_may_return(self.node(statement["body"], "block")):
                         if self._split_range_foreach_return(self.node(statement["body"], "block")) is not None:
@@ -4582,8 +4582,12 @@ class _StatementsMixin:
                         f"cannot return before 'out' parameter '{uninit_list}' is initialized",
                         node,
                     )
+                unit_val = _Binding(_term("unit"), _UNIT)
+                if self.active_using_cleanups:
+                    wrapped_u, extended = self._apply_using_cleanups(unit_val.term, _UNIT, extended, node)
+                    unit_val = _Binding(wrapped_u, _UNIT)
                 self.final_ref_bindings = dict(extended)
-                return finish(_Binding(_term("unit"), _UNIT))
+                return finish(unit_val)
             raise self.fail("type", "a pure block requires an explicit terminal return", node)
         finally:
             del self.active_facts[saved_active_len:]

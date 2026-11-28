@@ -1510,10 +1510,10 @@ public Nat UseZena(Nat seed, Nat right) {
     let fieldPipe = Tagged<Nat>(seed) |> $.Value;
     let labeledPipe = seed |> Clamp(min: 0, value: $, max: 10);
     let genericPipe = Identity<Nat> |> $(seed);
-    using (let h = Open()) {
-        Read(in h);
-    }
-    using (var Port p = Port(80u16)) {
+    using let h = Open();
+    Read(in h);
+    {
+        using var Port p = Port(80u16);
         Touch(ref p);
     }
     return chained;
@@ -1971,7 +1971,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("distinct-missing-equal", b"module M; public distinct Port u16;", "syntax"),
     ("distinct-const-modifier", b"module M; public const distinct Port = u16;", "syntax"),
     ("using-empty-header", b"module M; Unit F() { using () {} }", "syntax"),
-    ("using-unbraced-body", b"module M; Unit F() { using (let h = Open()) Read(in h); }", "syntax"),
+    ("using-paren-block-removed", b"module M; Unit F() { using (let h = Open()) { Read(in h); } }", "syntax"),
     ("pipe-missing-rhs", b"module M; Nat F(Nat x) => x |> ;", "syntax"),
     ("match-guard-missing-expression", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) when => v, None => 0 };", "syntax"),
     ("when-as-identifier", b"module M; Nat F(Nat when) => when;", "syntax"),
@@ -5056,8 +5056,8 @@ def _zena_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
     if left_pipe.get("kind") != "pipe" or _object(left_pipe.get("left"), "inner pipeline").get("kind") != "pipe":
         raise ValueError("pipeline operator was not left-associative")
     usings = [node for node in nodes(fn) if node.get("kind") == "using"]
-    if len(usings) != 2:
-        raise ValueError("using scope count differs")
+    if len(usings) != 2 or any("body" in node for node in usings):
+        raise ValueError("using scope count or declaration shape differs")
     first_binding = _object(usings[0].get("binding"), "first using binding")
     second_binding = _object(usings[1].get("binding"), "second using binding")
     if first_binding.get("kind") != "let" or second_binding.get("kind") != "var":
