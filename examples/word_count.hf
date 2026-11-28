@@ -77,10 +77,10 @@ public definition bool ScratchAndSlots() =>
     };
 
 public lemma ScratchKeysSurviveAndSlotsDoNotOverflow()
-    ensures ScratchAndSlots() == true
+    ensures ScratchAndSlots()
     proof
     {
-        assert ScratchAndSlots() == true;
+        assert ScratchAndSlots();
     }
 
 public definition bool RedRedBlue() =>
@@ -113,10 +113,10 @@ public definition bool ExhaustedBytes() =>
     };
 
 public lemma ExhaustionPreservesTable()
-    ensures RedRedBlue() == true
-    ensures ExhaustedBytes() == true
+    ensures RedRedBlue()
+    ensures ExhaustedBytes()
     proof
     {
-        assert RedRedBlue() == true;
-        assert ExhaustedBytes() == true;
+        assert RedRedBlue();
+        assert ExhaustedBytes();
     }

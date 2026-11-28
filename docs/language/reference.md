@@ -266,7 +266,7 @@ module Reference.Expressions;
 public Nat Clamp(Nat value, Nat limit)
     => if (value <= limit) value else limit;
 public bool InRange(Nat value, Nat low, Nat high)
-    => low <= value && value < high;
+    => low <= value < high;
 public Nat Headroom(Option<Nat> used, Nat capacity)
     => match (used) {
         Some(count) => Nat.SaturatingSub(capacity, count),

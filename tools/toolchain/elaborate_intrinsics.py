@@ -4054,7 +4054,7 @@ class _IntrinsicsMixin:
         return value.term
 
     def proposition(self: _Elaborator, node: Node, environment: dict[str, _Binding]) -> _Term:
-        return self._elaborate_proposition(node, environment, promote_bool=False)
+        return self._elaborate_proposition(node, environment, promote_bool=True)
 
     def _elaborate_distinct_static_call(
         self: _Elaborator,

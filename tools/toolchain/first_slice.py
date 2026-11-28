@@ -1009,16 +1009,16 @@ public Span<byte> PrepareSliceHeader(ref Span<byte> dst)
 
 theorem CapacityLaw(ref Span<byte> s)
     requires s.CanRead && s.CanWrite && s.Length == {capacity_literal}
-    ensures (s.Length == {capacity_literal}
+    ensures s.Length == {capacity_literal}
         && s[0usize] == 0x56u8
-        && s[3usize] == 0x01u8) == true
+        && s[3usize] == 0x01u8
 proof {{
     let roView = PrepareSliceHeader(ref s);
-    assert (s.Length == {capacity_literal}
+    assert s.Length == {capacity_literal}
         && roView.Length == 4usize
         && !roView.CanWrite
         && s[0usize] == 0x56u8
-        && s[3usize] == 0x01u8) == true;
+        && s[3usize] == 0x01u8;
 }}
 """
     return text.encode("utf-8")

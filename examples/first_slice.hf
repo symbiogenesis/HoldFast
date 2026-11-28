@@ -66,44 +66,44 @@ public definition Span<byte> InhabitedByteSpan()
 
 public theorem LawInhabitedByteCase()
     ensures exists (Span<byte> s) =>
-        (s.CanRead && s.CanWrite && s.Length == 8 && s[0] == 0x56) == true
+        s.CanRead && s.CanWrite && s.Length == 8 && s[0] == 0x56
     proof
     {
         assert exists (Span<byte> s) =>
-            (s.CanRead && s.CanWrite && s.Length == 8 && s[0] == 0x56) == true
+            s.CanRead && s.CanWrite && s.Length == 8 && s[0] == 0x56
             by InhabitedByteSpan();
     }
 
 public theorem LawAllocZeroedRead(usize base, usize idx)
-    ensures (if (idx < 8) Span.AllocZeroed(base, 8)[idx] == 0x00 else true) == true
+    ensures if (idx < 8) Span.AllocZeroed(base, 8)[idx] == 0x00 else true
     proof
     {
-        assert (if (idx < 8) Span.AllocZeroed(base, 8)[idx] == 0x00 else true) == true;
+        assert if (idx < 8) Span.AllocZeroed(base, 8)[idx] == 0x00 else true;
     }
 
 public theorem LawReadOverWriteSame(ref Span<byte> s, usize idx, byte val)
     requires s.CanRead && s.CanWrite && idx < s.Length
-    ensures (s[idx] == val && s.Base == old(s.Base) && s.Length == old(s.Length) && s.CanRead && s.CanWrite) == true
+    ensures s[idx] == val && s.Base == old(s.Base) && s.Length == old(s.Length) && s.CanRead && s.CanWrite
     proof
     {
         s[idx] = val;
-        assert (s[idx] == val && s.Base == old(s.Base) && s.Length == old(s.Length) && s.CanRead && s.CanWrite) == true;
+        assert s[idx] == val && s.Base == old(s.Base) && s.Length == old(s.Length) && s.CanRead && s.CanWrite;
     }
 
 public theorem LawReadOverWriteOther(ref Span<byte> s, usize writeIdx, usize readIdx, byte val)
     requires s.CanRead && s.CanWrite && writeIdx < s.Length && readIdx < s.Length && writeIdx != readIdx
-    ensures (s[writeIdx] == val && s[readIdx] == old(s[readIdx])) == true
+    ensures s[writeIdx] == val && s[readIdx] == old(s[readIdx])
     proof
     {
         s[writeIdx] = val;
-        assert (s[writeIdx] == val && s[readIdx] == old(s[readIdx])) == true;
+        assert s[writeIdx] == val && s[readIdx] == old(s[readIdx]);
     }
 
 public theorem LawLoopFramePreservesDisjointSuffix(ref Span<byte> s, usize bound, usize frameIdx, byte fillByte)
     requires s.CanRead && s.CanWrite
     requires bound <= s.Length
-    requires frameIdx >= bound && frameIdx < s.Length
-    ensures (s.Base == old(s.Base) && s.Length == old(s.Length) && s.CanRead && s.CanWrite && s[frameIdx] == old(s[frameIdx])) == true
+    requires bound <= frameIdx < s.Length
+    ensures s.Base == old(s.Base) && s.Length == old(s.Length) && s.CanRead && s.CanWrite && s[frameIdx] == old(s[frameIdx])
     proof
     {
         foreach (let i in 0..bound)
@@ -114,29 +114,29 @@ public theorem LawLoopFramePreservesDisjointSuffix(ref Span<byte> s, usize bound
         {
             s[i] = fillByte;
         }
-        assert (s.Base == old(s.Base) && s.Length == old(s.Length) && s.CanRead && s.CanWrite && s[frameIdx] == old(s[frameIdx])) == true;
+        assert s.Base == old(s.Base) && s.Length == old(s.Length) && s.CanRead && s.CanWrite && s[frameIdx] == old(s[frameIdx]);
     }
 
 public theorem LawFillAndFrame(ref Span<byte> s, usize frameIdx, byte fillVal)
     requires s.CanRead && s.CanWrite && s.Length >= 8
-    requires frameIdx >= 6 && frameIdx < s.Length
-    ensures (s[1] == old(s[1])
+    requires 6 <= frameIdx < s.Length
+    ensures s[1] == old(s[1])
         && s[2] == fillVal
         && s[5] == fillVal
-        && s[frameIdx] == old(s[frameIdx])) == true
+        && s[frameIdx] == old(s[frameIdx])
     proof
     {
         Span.Fill(ref s, 2, 4, fillVal);
-        assert (s[1] == old(s[1])
+        assert s[1] == old(s[1])
             && s[2] == fillVal
             && s[5] == fillVal
-            && s[frameIdx] == old(s[frameIdx])) == true;
+            && s[frameIdx] == old(s[frameIdx]);
     }
 
 public theorem LawSymbolicFillFrame(ref Span<byte> s, usize count, usize i)
     requires s.CanRead && s.CanWrite
     requires count <= 1_000_000_000 && 4 + count <= s.Length
-    requires i >= 1_000_000_004 && i < s.Length
+    requires 1_000_000_004 <= i < s.Length
     ensures s[i] == old(s)[i]
     proof
     {
@@ -148,19 +148,19 @@ public theorem LawSliceMetadataAndRead(in Span<byte> s, usize idx)
     requires s.CanRead && s.Base <= 0xFFFF_0000 && s.Length >= 8 && idx < 3
     ensures
         let sub = Span.Slice(s, 4, 3) in
-        (sub.Base == s.Base + 4
+        sub.Base == s.Base + 4
             && sub.Length == 3
             && sub.CanRead
             && sub.CanWrite == s.CanWrite
-            && sub[idx] == s[4 + idx]) == true
+            && sub[idx] == s[4 + idx]
     proof
     {
         let sub = Span.Slice(s, 4, 3);
-        assert (sub.Base == s.Base + 4
+        assert sub.Base == s.Base + 4
             && sub.Length == 3
             && sub.CanRead
             && sub.CanWrite == s.CanWrite
-            && sub[idx] == s[4 + idx]) == true;
+            && sub[idx] == s[4 + idx];
     }
 
 public theorem LawReadOnlyAndInvalidate(in Span<byte> s)
@@ -168,36 +168,36 @@ public theorem LawReadOnlyAndInvalidate(in Span<byte> s)
     ensures
         let ro = Span.ReadOnly(s) in
         let inv = Span.Invalidate(s) in
-        (ro.CanRead && !ro.CanWrite && !inv.CanRead && !inv.CanWrite) == true
+        ro.CanRead && !ro.CanWrite && !inv.CanRead && !inv.CanWrite
     proof
     {
         let ro = Span.ReadOnly(s);
         let inv = Span.Invalidate(s);
-        assert (ro.CanRead && !ro.CanWrite && !inv.CanRead && !inv.CanWrite) == true;
+        assert ro.CanRead && !ro.CanWrite && !inv.CanRead && !inv.CanWrite;
     }
 
 public theorem LawDisjointCopyAndFrame(ref Span<byte> dst, in Span<byte> src, usize frameIdx)
     requires dst.CanRead && dst.CanWrite && src.CanRead
     requires dst.Length >= 8 && src.Length >= 6
     requires Span.Disjoint(dst, src)
-    requires frameIdx >= 6 && frameIdx < dst.Length
-    ensures (dst.Base == old(dst.Base)
+    requires 6 <= frameIdx < dst.Length
+    ensures dst.Base == old(dst.Base)
         && dst.Length == old(dst.Length)
         && dst[3] == old(dst[3])
         && dst[4] == src[4]
         && dst[5] == src[5]
-        && dst[frameIdx] == old(dst[frameIdx])) == true
+        && dst[frameIdx] == old(dst[frameIdx])
     proof
     {
         var dstSub = Span.Slice(dst, 4, 2);
         let srcSub = Span.Slice(src, 4, 2);
         Span.CopyPrefix(ref dstSub, srcSub, 2);
-        assert (dst.Base == old(dst.Base)
+        assert dst.Base == old(dst.Base)
             && dst.Length == old(dst.Length)
             && dst[3] == old(dst[3])
             && dst[4] == src[4]
             && dst[5] == src[5]
-            && dst[frameIdx] == old(dst[frameIdx])) == true;
+            && dst[frameIdx] == old(dst[frameIdx]);
     }
 
 public Span<byte> PrepareSliceHeader(ref Span<byte> dst)
@@ -224,28 +224,28 @@ public Span<byte> PrepareSliceHeader(ref Span<byte> dst)
 
 public theorem LawCapacityInvarianceSmall(ref Span<byte> s)
     requires s.CanRead && s.CanWrite && s.Length == 8
-    ensures (s.Length == 8 && s[0] == 0x56 && s[3] == 0x01) == true
+    ensures s.Length == 8 && s[0] == 0x56 && s[3] == 0x01
     proof
     {
         let roView = PrepareSliceHeader(ref s);
-        assert (s.Length == 8
+        assert s.Length == 8
             && roView.Length == 4
             && !roView.CanWrite
             && s[0] == 0x56
-            && s[3] == 0x01) == true;
+            && s[3] == 0x01;
     }
 
 public theorem LawCapacityInvarianceLarge(ref Span<byte> s)
     requires s.CanRead && s.CanWrite && s.Length == 1_000_000_000
-    ensures (s.Length == 1_000_000_000 && s[0] == 0x56 && s[3] == 0x01) == true
+    ensures s.Length == 1_000_000_000 && s[0] == 0x56 && s[3] == 0x01
     proof
     {
         let roView = PrepareSliceHeader(ref s);
-        assert (s.Length == 1_000_000_000
+        assert s.Length == 1_000_000_000
             && roView.Length == 4
             && !roView.CanWrite
             && s[0] == 0x56
-            && s[3] == 0x01) == true;
+            && s[3] == 0x01;
     }
 
 public definition u8 SpecPacketChecksum(in Span<byte> pkt, u8 rawLen, usize payloadLen)
@@ -385,8 +385,8 @@ public theorem ValidateEmptyPacketOk(ref Span<byte> dst, in Span<byte> pkt, usiz
     requires pkt.CanRead && pkt.Length >= 4
     requires Span.Disjoint(dst, pkt)
     requires pkt[0] == 0x56 && pkt[1] == 0x00 && pkt[2] == 0x5A && pkt[3] == 0x01
-    requires frameIdx >= 8 && frameIdx < dst.Length
-    ensures (dst.Base == old(dst.Base)
+    requires 8 <= frameIdx < dst.Length
+    ensures dst.Base == old(dst.Base)
         && dst.Length == old(dst.Length)
         && dst.CanRead
         && dst.CanWrite
@@ -396,11 +396,11 @@ public theorem ValidateEmptyPacketOk(ref Span<byte> dst, in Span<byte> pkt, usiz
         && dst[3] == 0x01
         && dst[4] == 0x00
         && dst[7] == 0x00
-        && dst[frameIdx] == old(dst[frameIdx])) == true
+        && dst[frameIdx] == old(dst[frameIdx])
     proof
     {
         let outcome = PrepareAndValidatePacket(ref dst, in pkt);
-        assert (SpecPacketValid(in old(dst), in pkt)
+        assert SpecPacketValid(in old(dst), in pkt)
             && match (outcome)
             {
                 Ok(ValidatedPacket(copied, payloadView)) =>
@@ -410,8 +410,8 @@ public theorem ValidateEmptyPacketOk(ref Span<byte> dst, in Span<byte> pkt, usiz
                     && payloadView.CanRead
                     && !payloadView.CanWrite,
                 Err(_) => false
-            }) == true;
-        assert (dst.Base == old(dst.Base)
+            };
+        assert dst.Base == old(dst.Base)
             && dst.Length == old(dst.Length)
             && dst.CanRead
             && dst.CanWrite
@@ -421,7 +421,7 @@ public theorem ValidateEmptyPacketOk(ref Span<byte> dst, in Span<byte> pkt, usiz
             && dst[3] == 0x01
             && dst[4] == 0x00
             && dst[7] == 0x00
-            && dst[frameIdx] == old(dst[frameIdx])) == true;
+            && dst[frameIdx] == old(dst[frameIdx]);
     }
 
 public theorem ValidateFullPacketOk(
@@ -438,18 +438,18 @@ public theorem ValidateFullPacketOk(
     requires pkt[0] == 0x56 && pkt[1] == 0x04 && pkt[3] == 0x01
     requires pkt[4] == b0 && pkt[5] == b1 && pkt[6] == b2 && pkt[7] == b3
     requires pkt[2] == ((0x5A ^ 0x04) ^ (b0 ^ b1 ^ b2 ^ b3))
-    requires frameIdx >= 8 && frameIdx < dst.Length
-    ensures (dst.Base == old(dst.Base)
+    requires 8 <= frameIdx < dst.Length
+    ensures dst.Base == old(dst.Base)
         && dst.Length == old(dst.Length)
         && dst[4] == b0
         && dst[5] == b1
         && dst[6] == b2
         && dst[7] == b3
-        && dst[frameIdx] == old(dst[frameIdx])) == true
+        && dst[frameIdx] == old(dst[frameIdx])
     proof
     {
         let outcome = PrepareAndValidatePacket(ref dst, in pkt);
-        assert (SpecPacketValid(in old(dst), in pkt)
+        assert SpecPacketValid(in old(dst), in pkt)
             && match (outcome)
             {
                 Ok(ValidatedPacket(copied, payloadView)) =>
@@ -463,14 +463,14 @@ public theorem ValidateFullPacketOk(
                     && payloadView[2] == b2
                     && payloadView[3] == b3,
                 Err(_) => false
-            }) == true;
-        assert (dst.Base == old(dst.Base)
+            };
+        assert dst.Base == old(dst.Base)
             && dst.Length == old(dst.Length)
             && dst[4] == b0
             && dst[5] == b1
             && dst[6] == b2
             && dst[7] == b3
-            && dst[frameIdx] == old(dst[frameIdx])) == true;
+            && dst[frameIdx] == old(dst[frameIdx]);
     }
 
 public theorem ValidatePartialPacketScrubsStaleAndTrailingBytes(
@@ -485,16 +485,16 @@ public theorem ValidatePartialPacketScrubsStaleAndTrailingBytes(
     requires pkt[0] == 0x56 && pkt[1] == 0x02 && pkt[3] == 0x01
     requires pkt[4] == b0 && pkt[5] == b1
     requires pkt[2] == ((0x5A ^ 0x02) ^ (b0 ^ b1))
-    requires frameIdx >= 8 && frameIdx < dst.Length
-    ensures (dst[4] == b0
+    requires 8 <= frameIdx < dst.Length
+    ensures dst[4] == b0
         && dst[5] == b1
         && dst[6] == 0x00
         && dst[7] == 0x00
-        && dst[frameIdx] == old(dst[frameIdx])) == true
+        && dst[frameIdx] == old(dst[frameIdx])
     proof
     {
         let outcome = PrepareAndValidatePacket(ref dst, in pkt);
-        assert (SpecPacketValid(in old(dst), in pkt)
+        assert SpecPacketValid(in old(dst), in pkt)
             && match (outcome)
             {
                 Ok(ValidatedPacket(copied, payloadView)) =>
@@ -505,31 +505,31 @@ public theorem ValidatePartialPacketScrubsStaleAndTrailingBytes(
                     && payloadView[0] == b0
                     && payloadView[1] == b1,
                 Err(_) => false
-            }) == true;
-        assert (dst[4] == b0
+            };
+        assert dst[4] == b0
             && dst[5] == b1
             && dst[6] == 0x00
             && dst[7] == 0x00
-            && dst[frameIdx] == old(dst[frameIdx])) == true;
+            && dst[frameIdx] == old(dst[frameIdx]);
     }
 
 public theorem RejectFramingShort(ref Span<byte> dst, in Span<byte> pkt, usize idx)
     requires dst.CanRead && dst.CanWrite
     requires pkt.CanRead && pkt.Length < 4
     requires idx < dst.Length
-    ensures (dst.Base == old(dst.Base)
+    ensures dst.Base == old(dst.Base)
         && dst.Length == old(dst.Length)
         && dst.CanWrite
-        && dst[idx] == old(dst[idx])) == true
+        && dst[idx] == old(dst[idx])
     proof
     {
         let outcome = PrepareAndValidatePacket(ref dst, in pkt);
-        assert (!SpecPacketValid(in old(dst), in pkt)
-            && (outcome is Err(FramingShort))) == true;
-        assert (dst.Base == old(dst.Base)
+        assert !SpecPacketValid(in old(dst), in pkt)
+            && (outcome is Err(FramingShort));
+        assert dst.Base == old(dst.Base)
             && dst.Length == old(dst.Length)
             && dst.CanWrite
-            && dst[idx] == old(dst[idx])) == true;
+            && dst[idx] == old(dst[idx]);
     }
 
 public theorem RejectBadMagic(ref Span<byte> dst, in Span<byte> pkt, usize frameIdx)
@@ -537,18 +537,18 @@ public theorem RejectBadMagic(ref Span<byte> dst, in Span<byte> pkt, usize frame
     requires pkt.CanRead && pkt.Length >= 4
     requires Span.Disjoint(dst, pkt)
     requires pkt[0] != 0x56
-    requires frameIdx >= 8 && frameIdx < dst.Length
-    ensures (dst[0] == 0x00
+    requires 8 <= frameIdx < dst.Length
+    ensures dst[0] == 0x00
         && dst[7] == 0x00
-        && dst[frameIdx] == old(dst[frameIdx])) == true
+        && dst[frameIdx] == old(dst[frameIdx])
     proof
     {
         let outcome = PrepareAndValidatePacket(ref dst, in pkt);
-        assert (!SpecPacketValid(in old(dst), in pkt)
-            && (outcome is Err(BadMagicOrFlags))) == true;
-        assert (dst[0] == 0x00
+        assert !SpecPacketValid(in old(dst), in pkt)
+            && (outcome is Err(BadMagicOrFlags));
+        assert dst[0] == 0x00
             && dst[7] == 0x00
-            && dst[frameIdx] == old(dst[frameIdx])) == true;
+            && dst[frameIdx] == old(dst[frameIdx]);
     }
 
 public theorem RejectLengthOutOfBounds(ref Span<byte> dst, in Span<byte> pkt, usize frameIdx)
@@ -556,20 +556,20 @@ public theorem RejectLengthOutOfBounds(ref Span<byte> dst, in Span<byte> pkt, us
     requires pkt.CanRead && pkt.Length >= 4
     requires Span.Disjoint(dst, pkt)
     requires pkt[0] == 0x56 && pkt[3] == 0x01 && pkt[1] > 0x04
-    requires frameIdx >= 8 && frameIdx < dst.Length
-    ensures (dst.Length == old(dst.Length)
+    requires 8 <= frameIdx < dst.Length
+    ensures dst.Length == old(dst.Length)
         && dst[0] == 0x00
         && dst[7] == 0x00
-        && dst[frameIdx] == old(dst[frameIdx])) == true
+        && dst[frameIdx] == old(dst[frameIdx])
     proof
     {
         let outcome = PrepareAndValidatePacket(ref dst, in pkt);
-        assert (!SpecPacketValid(in old(dst), in pkt)
-            && (outcome is Err(LengthOutOfBounds))) == true;
-        assert (dst.Length == old(dst.Length)
+        assert !SpecPacketValid(in old(dst), in pkt)
+            && (outcome is Err(LengthOutOfBounds));
+        assert dst.Length == old(dst.Length)
             && dst[0] == 0x00
             && dst[7] == 0x00
-            && dst[frameIdx] == old(dst[frameIdx])) == true;
+            && dst[frameIdx] == old(dst[frameIdx]);
     }
 
 public theorem RejectChecksumScrubsDestinationAndRestores(
@@ -584,26 +584,26 @@ public theorem RejectChecksumScrubsDestinationAndRestores(
     requires pkt[0] == 0x56 && pkt[1] == 0x02 && pkt[3] == 0x01
     requires pkt[4] == b0 && pkt[5] == b1
     requires pkt[2] != ((0x5A ^ 0x02) ^ (b0 ^ b1))
-    requires frameIdx >= 8 && frameIdx < dst.Length
-    ensures (dst.Base == old(dst.Base)
+    requires 8 <= frameIdx < dst.Length
+    ensures dst.Base == old(dst.Base)
         && dst.Length == old(dst.Length)
         && dst.CanWrite
         && dst[0] == 0x00
         && dst[4] == 0x00
         && dst[5] == 0x00
         && dst[7] == 0x00
-        && dst[frameIdx] == old(dst[frameIdx])) == true
+        && dst[frameIdx] == old(dst[frameIdx])
     proof
     {
         let outcome = PrepareAndValidatePacket(ref dst, in pkt);
-        assert (!SpecPacketValid(in old(dst), in pkt)
-            && (outcome is Err(ChecksumRejected))) == true;
-        assert (dst.Base == old(dst.Base)
+        assert !SpecPacketValid(in old(dst), in pkt)
+            && (outcome is Err(ChecksumRejected));
+        assert dst.Base == old(dst.Base)
             && dst.Length == old(dst.Length)
             && dst.CanWrite
             && dst[0] == 0x00
             && dst[4] == 0x00
             && dst[5] == 0x00
             && dst[7] == 0x00
-            && dst[frameIdx] == old(dst[frameIdx])) == true;
+            && dst[frameIdx] == old(dst[frameIdx]);
     }

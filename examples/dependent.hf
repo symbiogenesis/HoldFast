@@ -319,10 +319,10 @@ public definition u32 WrappedByte(u8 value) =>
     u32.From(HoldFast.Numerics.WrappingAdd(value, 1u8));
 
 public lemma CharAndIntegerCheck()
-    ensures (Nat(HeaderMarker) == 86 && WidenedWord == 42u32 && SafeWordAdd(10u32, 20u32) == 30u32 && WrappedByte(255u8) == 0u32) == true
+    ensures Nat(HeaderMarker) == 86 && WidenedWord == 42u32 && SafeWordAdd(10u32, 20u32) == 30u32 && WrappedByte(255u8) == 0u32
     proof
     {
-        assert (Nat(HeaderMarker) == 86 && WidenedWord == 42u32 && SafeWordAdd(10u32, 20u32) == 30u32 && WrappedByte(255u8) == 0u32) == true;
+        assert Nat(HeaderMarker) == 86 && WidenedWord == 42u32 && SafeWordAdd(10u32, 20u32) == 30u32 && WrappedByte(255u8) == 0u32;
     }
 
 public definition Seq<u32> SampleSeq() =>
@@ -331,12 +331,12 @@ public definition Seq<u32> SampleSeq() =>
 public lemma SampleSeqProperties()
     ensures SampleSeq().Count == 2
     ensures SampleSeq()[1] == 20u32
-    ensures SampleSeq().Contains(10u32) == true
+    ensures SampleSeq().Contains(10u32)
     proof
     {
         assert SampleSeq().Count == 2;
         assert SampleSeq()[1] == 20u32;
-        assert SampleSeq().Contains(10u32) == true;
+        assert SampleSeq().Contains(10u32);
     }
 
 public usize CountUpTo(usize limit)
