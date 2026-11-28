@@ -211,7 +211,7 @@ Operators from weakest to strongest binding, as fixed by the
 | 2 | Implication `==>`, equivalence `<==>` | Right | M |
 | 3 | `\|\|` | Left | P |
 | 4 | `&&` | Left | P |
-| 5 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `e is Pattern` | None | P (`is`: M) |
+| 5 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `e is Pattern` | Monotonic chains (`==`, `<`, `<=`, `>`, `>=`); none (`!=`, `is`) | P (`is`: M) |
 | 6 | `lhs \|> rhs` | Left | M |
 | 7 | Range `a..b` | None | M |
 | 8 | Bitwise `\|` | Left | M |
@@ -224,7 +224,12 @@ Operators from weakest to strongest binding, as fixed by the
 | 15 | Postfix call `f(...)`, member `.Name`, index `e[i]`, generic `F<T>`, propagation `e?` | Left | P (calls), M |
 | 16 | Literals, names, `$`, `(e)`, tuples, `match`, holes `?name`, operator values `(+)` | n/a | P (literals, names, grouping), M |
 
-Comparisons do not chain; parenthesize them. Short-circuit `&&` and `||`
+Relational comparisons (`<`, `<=`, `>`, `>=`, `==`) chain monotonically in one
+direction (`0 <= i < len`, `hi >= mid > lo`, `a == b == c`), evaluating each
+middle operand once with short-circuit `&&` semantics so side effects, loans,
+and affine expressions never double-evaluate. Mixed directions (such as
+`a < b > c`) and `!=` in chains are rejected syntactically; parenthesize them
+explicitly if intended. Short-circuit `&&` and `||`
 evaluate the right operand only when needed. In expressions such as `Foo<T>.Bar`,
 the token after the complete angle list selects generic application.
 [Token-only rule](surface-grammar.md#bindings-match-arms-and-generic-calls)
