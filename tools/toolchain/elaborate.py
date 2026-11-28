@@ -203,8 +203,6 @@ class _Elaborator(
             str, list[tuple[tuple[int, ...], tuple[tuple[int, int], ...], int | None, _Term]]
         ] = {}
         self.last_call_updates: list[tuple[Node, _Binding, _Term | None]] = []
-        self.tap_ref_targets: dict[str, tuple[Node, str, tuple[str, ...], _Term | None]] = {}
-        self.pipe_aliases: list[tuple[int, _Term]] = []
         self.guard_value = False
         self.static_forbidden: set[int] | None = None
         self.freeze_checks: dict[tuple[str, str, str], None] = {}
@@ -1569,7 +1567,7 @@ class _Elaborator(
                     place = direct
                     while place["kind"] in {"member", "index"}:
                         place = self._unwrap_group(self.node(place["value"]))
-                    if place["kind"] not in {"name", "pipe_placeholder"}:
+                    if place["kind"] != "name":
                         raise self.fail("type", "an 'in' loan requires a place; bind the value to a local first", marked)
             return
         if expected is not None:
@@ -2035,13 +2033,13 @@ class _Elaborator(
                         if arg_mod in {"ref", "in", "move", "shared_ref"}
                         else arg_val_node
                     )
-                    if is_ref_param and arg_ident_node["kind"] not in {"name", "pipe_placeholder"}:
+                    if is_ref_param and arg_ident_node["kind"] != "name":
                         if self._is_tracked_span_view_call(arg_ident_node):
                             pass
                         else:
                             self._resolve_local_borrow_target("ref", arg_ident_node, environment, node)
                             loan_targets[idx] = (arg_ident_node, value_type.args[0])
-                    elif is_shared_ref_param and arg_ident_node["kind"] not in {"name", "pipe_placeholder"}:
+                    elif is_shared_ref_param and arg_ident_node["kind"] != "name":
                         self._resolve_local_borrow_target("shared_ref", arg_ident_node, environment, node)
                         loan_targets[idx] = (arg_ident_node, value_type.args[0])
                     if arg_ident_node["kind"] in {"name", "pipe_placeholder"}:
@@ -2062,15 +2060,17 @@ class _Elaborator(
                                 node,
                             )
                         if is_shared_ref_param or arg_mod == "shared_ref":
-                            if arg_vname in self.readonly_in_params or (
-                                not is_pipe_placeholder and self._is_readonly_span(environment[arg_vname].term)
-                            ):
+                            if is_pipe_placeholder:
+                                raise self.fail("type", "cannot pass immutable binding '$' as a 'shared ref' argument", node)
+                            if arg_vname in self.readonly_in_params or self._is_readonly_span(environment[arg_vname].term):
                                 raise self.fail("type", f"cannot take 'shared ref' borrow of read-only 'in' parameter '{arg_vname}'", node)
                             if arg_vname not in self.mutable_locals and arg_vname not in self.shared_ref_locals:
                                 raise self.fail("type", f"cannot pass immutable binding '{arg_vname}' as a 'shared ref' argument", node)
                             seen_loan_names.add(arg_vname)
                             loan_targets[idx] = (arg_ident_node, value_type.args[0])
                         elif is_ref_param or arg_mod == "ref":
+                            if is_pipe_placeholder:
+                                raise self.fail("type", "cannot pass immutable binding '$' as a 'ref' argument", node)
                             if arg_vname in self.indexed_local_borrows and self.indexed_local_borrows[arg_vname].mode != "ref":
                                 raise self.fail(
                                     "type",
@@ -2793,8 +2793,6 @@ class _Elaborator(
             return self.with_expression(node, environment, expected).term
         if node["kind"] == "pipe":
             return self._elaborate_pipe(node, environment, expected=expected).term
-        if node["kind"] == "tap_pipe":
-            return self._elaborate_tap_pipe(node, environment, expected=expected).term
         if node["kind"] == "match_expression":
             return self.match(node, environment, expected, expression_arms=True).term
         if node["kind"] == "tuple":

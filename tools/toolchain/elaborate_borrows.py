@@ -749,14 +749,10 @@ class _BorrowMixin:
             chain.append(self.name(cur["name"]))
             cur = self._unwrap_group(self.node(cur["value"]))
         chain.reverse()
-        if not chain or cur["kind"] not in {"name", "pipe_placeholder"}:
+        if not chain or cur["kind"] != "name":
             raise self.fail("unsupported", "field borrow target must be a named local or borrow", target_node)
-        rname = "$" if cur["kind"] == "pipe_placeholder" else self.name(cur["name"])
+        rname = self.name(cur["name"])
         if rname not in environment:
-            if cur["kind"] == "pipe_placeholder":
-                raise self.fail(
-                    "name", "'$' pipeline placeholder is only valid on the right-hand side of '|>' or '||>'", cur
-                )
             raise self.fail("name", f"unknown identifier '{rname}'", cur)
         if rname in self.uninitialized_out_params:
             raise self.fail("type", f"cannot borrow field of uninitialized 'out' parameter '{rname}'", cur)

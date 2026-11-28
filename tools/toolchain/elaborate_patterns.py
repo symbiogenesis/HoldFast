@@ -732,13 +732,9 @@ class _PatternsMixin:
     ) -> tuple[str, tuple[str, ...], _Binding]:
         target_node = self._unwrap_group(target_node)
         t_kind = target_node["kind"]
-        if t_kind in {"name", "pipe_placeholder"}:
-            tname = "$" if t_kind == "pipe_placeholder" else self.name(target_node["name"])
+        if t_kind == "name":
+            tname = self.name(target_node["name"])
             if tname not in environment:
-                if t_kind == "pipe_placeholder":
-                    raise self.fail(
-                        "name", "'$' pipeline placeholder is only valid on the right-hand side of '|>' or '||>'", target_node
-                    )
                 raise self.fail("name", f"unknown identifier '{tname}'", target_node)
             if tname in self.uninitialized_out_params:
                 raise self.fail("type", f"cannot borrow uninitialized 'out' parameter '{tname}'", target_node)
@@ -831,9 +827,9 @@ class _PatternsMixin:
             index_chain.append(cur)
             cur = self._unwrap_group(self.node(cur["value"]))
         index_chain.reverse()
-        if not index_chain or cur["kind"] not in {"name", "pipe_placeholder"}:
+        if not index_chain or cur["kind"] != "name":
             raise self.fail("unsupported", "indexed local borrow requires a named collection binding", cur)
-        rname = "$" if cur["kind"] == "pipe_placeholder" else self.name(cur["name"])
+        rname = self.name(cur["name"])
         if rname not in environment:
             raise self.fail("name", f"unknown identifier '{rname}'", cur)
         if rname in self.uninitialized_out_params:
@@ -1524,23 +1520,12 @@ class _PatternsMixin:
                         if synthetic:
                             self.uninitialized_out_params = set(initial_uninit_out)
                         value_node = self.node(arm["value"])
-                        saved_arm_updates = self.last_call_updates
-                        self.last_call_updates = []
-                        try:
-                            if leaf_expected is None:
-                                evaluated = self.expression(value_node, arm_env)
-                                inferred_result = evaluated.type
-                                value = evaluated.term
-                            else:
-                                value = self.check(value_node, leaf_expected, arm_env)
-                            if self.last_call_updates:
-                                raise self.fail(
-                                    "unsupported",
-                                    "a conditional or match expression arm cannot mutate a loan; use a statement 'if' or 'match'",
-                                    value_node,
-                                )
-                        finally:
-                            self.last_call_updates = saved_arm_updates
+                        if leaf_expected is None:
+                            evaluated = self.expression(value_node, arm_env)
+                            inferred_result = evaluated.type
+                            value = evaluated.term
+                        else:
+                            value = self.check(value_node, leaf_expected, arm_env)
                         if forwardable:
                             note_forwarding(first.arm_index, value_node, value, leaf_pattern, arm_env)
                         if synthetic:

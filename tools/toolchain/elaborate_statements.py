@@ -435,14 +435,6 @@ class _StatementsMixin:
                 prop, inner_rebuild = res_l
                 return prop, lambda repl: self._with_node_field(node, "left", inner_rebuild(repl))
             return None
-        if kind == "tap_pipe":
-            res_l = self._split_first_propagate(self.node(node["left"]))
-            if res_l is not None:
-                prop, inner_rebuild = res_l
-                return prop, lambda repl: self._with_node_field(node, "left", inner_rebuild(repl))
-            if self._split_first_propagate(self.node(node["right"])) is not None:
-                return node, lambda repl: repl
-            return None
         if kind == "if_expression":
             if self._pattern_conjuncts(self.node(node["condition"])):
                 # Each operand's propagation is handled inside its successful guards.
@@ -491,10 +483,6 @@ class _StatementsMixin:
         self.site = prop_node
         if prop_node["kind"] == "binary":
             return self._elaborate_short_circuit_propagate(
-                prop_node, environment, target_return_type, continuation
-            )
-        if prop_node["kind"] == "tap_pipe":
-            return self._elaborate_tap_pipe_propagate(
                 prop_node, environment, target_return_type, continuation
             )
         if self.active_lift_scopes > 0:
@@ -666,151 +654,6 @@ class _StatementsMixin:
                 self.whnf(_term("if", yes.type, condition, yes.term, no.term)), yes.type
             ))
         return _term("if", target_return_type, condition, *branches)
-
-    def _elaborate_tap_pipe_propagate(
-        self: _Elaborator,
-        node: Node,
-        environment: dict[str, _Binding],
-        target_return_type: _Term,
-        continuation: Callable[[str, _Binding, dict[str, _Binding]], _Term],
-    ) -> _Term:
-        self.site = node
-        left_node = self.node(node["left"])
-        right_node = self.node(node["right"])
-        if not self._has_free_pipe_placeholder(right_node):
-            raise self.fail(
-                "type", "tap pipeline right-hand side must reference the piped value with '$'", right_node
-            )
-        ref_info = self._extract_tap_ref_target(left_node, environment)
-        if ref_info is not None:
-            self._check_tap_ref_aliasing(right_node, ref_info[1], ref_info[2])
-        enclosing_updates = self.last_call_updates
-        self.last_call_updates = []
-        lhs_b = self.expression(left_node, environment)
-        if ref_info is None:
-            self._check_value_copy(left_node, lhs_b.type)
-        lhs_updates = list(self.last_call_updates)
-        self.last_call_updates = []
-        if ref_info is not None:
-            lhs_updates = self._filter_superseded_tap_updates(lhs_updates, ref_info[0])
-
-        pipe_var = self.fresh(lhs_b.type)
-        pipe_var_id = cast("int", pipe_var.value)
-        pipe_env = dict(environment)
-        self._apply_call_updates(pipe_env, left_node, lhs_updates)
-        pipe_env["$"] = _Binding(pipe_var, lhs_b.type)
-        was_mut_dollar = "$" in self.mutable_locals
-        saved_moved = self.partially_moved_fields.pop("$", None)
-        saved_borrow = self.local_borrows.pop("$", None)
-
-        def evaluate_right(rnode: Node, cur_pipe_env: dict[str, _Binding]) -> _Term:
-            split = self._split_first_propagate(rnode)
-            if split is not None:
-                prop, rebuild = split
-
-                def on_ok(temp_name: str, _ok_b: _Binding, ok_env: dict[str, _Binding]) -> _Term:
-                    step_updates = list(self.last_call_updates)
-                    self.last_call_updates = []
-                    d_updates, o_updates = self._partition_tap_updates(step_updates)
-                    updated_env = dict(ok_env)
-                    self._apply_call_updates(updated_env, rnode, d_updates)
-                    self._apply_call_updates(updated_env, rnode, o_updates)
-                    rebuilt = rebuild(
-                        {
-                            "kind": "name",
-                            "span": prop["span"],
-                            "name": {"text": temp_name, "span": prop["span"]},
-                        }
-                    )
-                    return evaluate_right(rebuilt, updated_env)
-
-                return self._elaborate_propagate(prop, cur_pipe_env, target_return_type, on_ok)
-
-            work_env = dict(cur_pipe_env)
-            prev_final_refs = self.final_ref_bindings
-            self.final_ref_bindings = {}
-            self.last_call_updates = []
-            try:
-                rhs_b = self.expression(rnode, work_env)
-                rhs_updates = list(self.last_call_updates)
-                self.last_call_updates = []
-                d_updates, o_updates = self._partition_tap_updates(rhs_updates)
-                if not d_updates and "$" in self.final_ref_bindings:
-                    work_env["$"] = self.final_ref_bindings["$"]
-                self._apply_call_updates(work_env, rnode, d_updates)
-                updated_dollar = self._finish_tap_pipe_unit(rhs_b, rnode, work_env)
-                self._apply_call_updates(work_env, rnode, o_updates)
-            finally:
-                self.final_ref_bindings = prev_final_refs
-
-            tap_var = self.fresh(updated_dollar.type)
-            tap_var_id = cast("int", tap_var.value)
-            tap_name = f"__holdfast_tap_{tap_var_id}"
-            tap_binding = _Binding(tap_var, updated_dollar.type)
-            next_outer_env = {key: work_env[key] for key in environment if key in work_env}
-            next_outer_env[tap_name] = tap_binding
-            if ref_info is not None:
-                self._apply_call_updates(next_outer_env, rnode, [(ref_info[0], tap_binding, ref_info[3])])
-                self.tap_ref_targets[tap_name] = ref_info
-
-            inner_moved = self.partially_moved_fields.pop("$", None)
-            inner_borrow = self.local_borrows.pop("$", None)
-            if was_mut_dollar:
-                self.mutable_locals.add("$")
-            else:
-                self.mutable_locals.discard("$")
-            if saved_moved is not None:
-                self.partially_moved_fields["$"] = saved_moved
-            if saved_borrow is not None:
-                self.local_borrows["$"] = saved_borrow
-            self.last_call_updates = list(enclosing_updates)
-            try:
-                body = continuation(tap_name, tap_binding, next_outer_env)
-            finally:
-                self.tap_ref_targets.pop(tap_name, None)
-                self.mutable_locals.add("$")
-                if inner_moved is not None:
-                    self.partially_moved_fields["$"] = inner_moved
-                if inner_borrow is not None:
-                    self.local_borrows["$"] = inner_borrow
-
-            self.final_ref_bindings = {
-                k: _Binding(
-                    self.substitute(b.term, tap_var_id, updated_dollar.term),
-                    self.substitute(b.type, tap_var_id, updated_dollar.term),
-                )
-                for k, b in self.final_ref_bindings.items()
-            }
-            unit_var = self.fresh(_UNIT)
-            tap_lam = _term("lam", updated_dollar.type, body, value=tap_var_id)
-            bind_tap = _app(tap_lam, updated_dollar.term)
-            return _app(_term("lam", _UNIT, bind_tap, value=unit_var.value), rhs_b.term)
-
-        self.mutable_locals.add("$")
-        self.pipe_aliases.append((pipe_var_id, lhs_b.term))
-        try:
-            inner_term = evaluate_right(right_node, pipe_env)
-        finally:
-            self.pipe_aliases.pop()
-            self.last_call_updates = enclosing_updates
-            if was_mut_dollar:
-                self.mutable_locals.add("$")
-            else:
-                self.mutable_locals.discard("$")
-            self.partially_moved_fields.pop("$", None)
-            self.local_borrows.pop("$", None)
-            if saved_moved is not None:
-                self.partially_moved_fields["$"] = saved_moved
-            if saved_borrow is not None:
-                self.local_borrows["$"] = saved_borrow
-        self.final_ref_bindings = {
-            k: _Binding(
-                self.substitute(b.term, pipe_var_id, lhs_b.term),
-                self.substitute(b.type, pipe_var_id, lhs_b.term),
-            )
-            for k, b in self.final_ref_bindings.items()
-        }
-        return _app(_term("lam", lhs_b.type, inner_term, value=pipe_var_id), lhs_b.term)
 
     def _check_record_invariants(
         self: _Elaborator,
@@ -1823,8 +1666,7 @@ class _StatementsMixin:
         for arg_node, new_b, position in pending:
             if position is not None:
                 owner = self._unwrap_group(self.node(arg_node["value"]))
-                owner_name = "$" if owner["kind"] == "pipe_placeholder" else self.name(owner["name"])
-                collection = updated[owner_name]
+                collection = updated[self.name(owner["name"])]
                 head, targs = self.spine(self.whnf(collection.type))
                 if head == _constant("Vec"):
                     term = _apps(_constant("Vec_Update"), *targs, position, new_b.term, collection.term)
@@ -1857,8 +1699,8 @@ class _StatementsMixin:
             self.bind_local(updated, vname, new_binding)
             self.mutable_locals.add(vname)
             return True
-        if val.get("kind") in {"name", "pipe_placeholder"}:
-            vname = "$" if val.get("kind") == "pipe_placeholder" else cast("str", cast("Node", val["name"]).get("text"))
+        if val.get("kind") == "name" and isinstance(val.get("name"), dict):
+            vname = cast("str", cast("Node", val["name"]).get("text"))
             if vname in updated:
                 if vname in self.frozen_collections:
                     raise self.fail("type", f"cannot mutate frozen collection '{vname}'", site)
@@ -1878,8 +1720,8 @@ class _StatementsMixin:
         if val.get("kind") == "member" and isinstance(val.get("name"), dict) and isinstance(val.get("value"), dict):
             recv = self._unwrap_group(cast("Node", val["value"]))
             fname = cast("str", cast("Node", val["name"]).get("text"))
-            if recv.get("kind") in {"name", "pipe_placeholder"}:
-                rname = "$" if recv.get("kind") == "pipe_placeholder" else cast("str", cast("Node", recv["name"]).get("text"))
+            if recv.get("kind") == "name" and isinstance(recv.get("name"), dict):
+                rname = cast("str", cast("Node", recv["name"]).get("text"))
                 if rname in updated:
                     if rname in self.uninitialized_out_params:
                         raise self.fail(

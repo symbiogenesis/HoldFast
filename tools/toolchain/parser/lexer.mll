@@ -600,7 +600,6 @@ rule token state = parse
   | "==>" { IMPLIES } | "<==>" { IFF } | "=>" { FATARROW } | "->" { ARROW }
   | "==" { EQ } | "<=" { LE } | ">=" { GE } | "!=" { NE }
   | "&&" { AND } | "||" { OR } | "!" { NOT }
-  | "||>" { if not state.surface then refuse "syntax" lexbuf "unexpected character"; TAP_PIPE }
   | "|>" { if not state.surface then refuse "syntax" lexbuf "unexpected character"; PIPE }
   | '$' { if not state.surface then refuse "syntax" lexbuf "unexpected character"; DOLLAR }
   | "&" { AMP } | "|" { BAR } | "^" { CARET } | "~" { TILDE }
