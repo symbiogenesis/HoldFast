@@ -21,9 +21,9 @@ public definition TResult Apply<TInput, TResult>(Fn(TInput value) -> TResult fun
 public definition (Nat, bool) SeparateInstantiations() =>
     (Identity(7), Identity<bool>(true));
 
-public definition Nat FirstComponent() => Fst(SeparateInstantiations());
+public definition Nat FirstComponent() => SeparateInstantiations().Item1;
 
-public definition bool SecondComponent() => Snd(SeparateInstantiations());
+public definition bool SecondComponent() => SeparateInstantiations().Item2;
 
 public definition (TRight, TLeft) SwapPair<TLeft, TRight>((TLeft, TRight) pair) =>
     let (left, right) = pair in (right, left);

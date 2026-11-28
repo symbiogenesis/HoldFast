@@ -214,10 +214,10 @@ lemma SecondValue() ensures Second(Two()) == 8 proof { assert Second(Two()) == 8
 lemma Selected() ensures At(Two(), FSucc(FZero<0>())) == 8 proof { assert At(Two(), FSucc(FZero<0>())) == 8; }
 """),
         ("product-projection-conversion", """module ProductReplay;
-definition Nat Left() => Fst((7, true));
-definition bool Right() => Snd((7, true));
-lemma LeftValue() ensures Fst((7, true)) == 7 proof { assert Fst((7, true)) == 7; }
-lemma RightValue() ensures Snd((7, true)) == true proof { assert Snd((7, true)) == true; }
+definition Nat Left() => (7, true).Item1;
+definition bool Right() => (7, true).Item2;
+lemma LeftValue() ensures (7, true).Item1 == 7 proof { assert (7, true).Item1 == 7; }
+lemma RightValue() ensures (7, true).Item2 == true proof { assert (7, true).Item2 == true; }
 """),
         ("higher-order-inference", """module InferenceReplay;
 definition U Apply<T,U>(Fn(T value) -> U f, T x) => f(x);
@@ -361,9 +361,9 @@ lemma BoolInvolution(bool flag) ensures Flip(Flip(flag)) == flag proof {
     }
 }
 lemma PairEta<TLeft, TRight>((TLeft, TRight) pair)
-    ensures pair == (Fst(pair), Snd(pair)) proof {
-    match (pair) as whole : type[Eq(whole, (Fst(whole), Snd(whole)))] {
-        (left, right) => assert (left, right) == (Fst((left, right)), Snd((left, right)));
+    ensures pair == (pair.Item1, pair.Item2) proof {
+    match (pair) as whole : type[Eq(whole, (whole.Item1, whole.Item2))] {
+        (left, right) => assert (left, right) == ((left, right).Item1, (left, right).Item2);
     }
 }
 """),

@@ -428,8 +428,8 @@ class _Elaborator(
         self.constants["Congr"] = _Binding(
             _constant("Congr"), telescope((a, b, x, y, f), self.pi(eq(x, y), congr_result)), 4
         )
-        bind("Fst", telescope((a, b), self.pi(_term("prod", a, b), a)), 2)
-        bind("Snd", telescope((a, b), self.pi(_term("prod", a, b), b)), 2)
+        self.constants["Fst"] = _Binding(_constant("Fst"), telescope((a, b), self.pi(_term("prod", a, b), a)), 2)
+        self.constants["Snd"] = _Binding(_constant("Snd"), telescope((a, b), self.pi(_term("prod", a, b), b)), 2)
         bind("Vec", telescope((a, n), _SORT))
         bind("Fin", telescope((n,), _SORT))
         vec = _apps(_constant("Vec"), a, n)
@@ -2610,8 +2610,12 @@ class _Elaborator(
                     and (parts[0] in environment or parts[0] in self.globals)
                 ):
                     curr = self.lookup(parts[0], environment)
-                    curr_head, _ = self.spine(self.whnf(curr.type))
-                    if curr_head.kind == "const" and isinstance(curr_head.value, str) and curr_head.value in self.records_by_type:
+                    curr_type_w = self.whnf(curr.type)
+                    curr_head, _ = self.spine(curr_type_w)
+                    if (
+                        curr_type_w.kind == "prod"
+                        or (curr_head.kind == "const" and isinstance(curr_head.value, str) and curr_head.value in self.records_by_type)
+                    ):
                         for seg in parts[1:]:
                             curr = self._project_member(curr, seg, node, environment)
                         result = curr.term

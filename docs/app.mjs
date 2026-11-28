@@ -6020,6 +6020,21 @@ class MathElaborator {
     }
     if (expr.kind === "member") {
       const objVal = this.evalExpr(expr.object, env);
+      if (objVal && objVal.__kind === "tuple") {
+        const itemMatch = /^Item([1-9][0-9]*)$/.exec(expr.member);
+        if (itemMatch) {
+          const idx = Number(itemMatch[1]) - 1;
+          if (idx < objVal.items.length) {
+            return objVal.items[idx];
+          }
+        }
+        throw new HoldFastError(
+          "name",
+          expr.site.line,
+          expr.site.column,
+          `tuple has no property '${expr.member}'`
+        );
+      }
       if (objVal && objVal.__kind === "record") {
         if (Object.prototype.hasOwnProperty.call(objVal.fields, expr.member)) {
           return objVal.fields[expr.member];

@@ -1482,12 +1482,14 @@ def _definitional_conversion() -> None:
 def _products_and_lookup_computation() -> None:
     fixture = _Fixture("Elimination")
     fixture.definition("First", _NAT, (),
-                       _call("Fst", _tuple(_natural(7), _boolean(True))))
+                       _member(_tuple(_natural(7), _boolean(True)), "Item1"))
     fixture.definition("Second", _BOOL, (),
-                       _call("Snd", _tuple(_natural(7), _boolean(True)), generics=(_NAT, _BOOL)))
+                       _member(_tuple(_natural(7), _boolean(True)), "Item2"))
+    fixture.definition("Third", _BOOL, (),
+                       _member(_tuple(_natural(7), _natural(9), _boolean(False)), "Item3"))
     fixture.theorem("Projection", (),
-                    _binary("==", _call("Fst", _tuple(_natural(7), _boolean(False))), _natural(7)),
-                    _assert(_binary("==", _call("Fst", _tuple(_natural(7), _boolean(False))), _natural(7))))
+                    _binary("==", _member(_tuple(_natural(7), _boolean(False)), "Item1"), _natural(7)),
+                    _assert(_binary("==", _member(_tuple(_natural(7), _boolean(False)), "Item1"), _natural(7))))
     values = _call("VCons", _natural(7),
                    _call("VCons", _natural(9), _call("VNil", generics=(_NAT,))))
     fixture.theorem("LookupFirst", (),
@@ -1507,8 +1509,14 @@ def _products_and_lookup_computation() -> None:
     ensure("Corelib.Init.Datatypes.fst" in emitted and "Corelib.Init.Datatypes.snd" in emitted,
            "product elimination omitted the selected ordinary projections")
     wrong = _Fixture()
-    wrong.definition("NotAProduct", _NAT, (), _call("Fst", _natural(7)))
-    _refuses(wrong, "type")
+    wrong.definition("NotAProduct", _NAT, (), _member(_natural(7), "Item1"))
+    _refuses(wrong, "unsupported")
+    wrong = _Fixture()
+    wrong.definition("OutOfRange", _NAT, (), _member(_tuple(_natural(7), _boolean(True)), "Item3"))
+    _refuses(wrong, "name")
+    wrong = _Fixture()
+    wrong.definition("LegacyFst", _NAT, (), _call("Fst", _tuple(_natural(7), _boolean(True))))
+    _refuses(wrong, "name")
     wrong = _Fixture()
     wrong.theorem("WrongLookup", (),
                   _binary("==", _call("At", values, _call("FZero", generics=(_natural(1),))),
@@ -1984,16 +1992,16 @@ def _pattern_matching_and_destructuring() -> None:
     fixture.theorem(
         "PairEta", (("pair", _tuple(_T, _type("U"), types=True)),),
         _binary("==", _variable("pair"),
-                _tuple(_call("Fst", _variable("pair")), _call("Snd", _variable("pair")))),
+                _tuple(_member(_variable("pair"), "Item1"), _member(_variable("pair"), "Item2"))),
         _match_stmt(
             _variable("pair"),
             ((_pat_tuple(_pat_bind("left"), _pat_bind("right")),
               _assert(_binary("==", _tuple(_variable("left"), _variable("right")),
-                              _tuple(_call("Fst", _tuple(_variable("left"), _variable("right"))),
-                                     _call("Snd", _tuple(_variable("left"), _variable("right"))))))),),
+                              _tuple(_member(_tuple(_variable("left"), _variable("right")), "Item1"),
+                                     _member(_tuple(_variable("left"), _variable("right")), "Item2"))))),),
             motive=("whole", _computed(_call("Eq", _variable("whole"),
-                                             _tuple(_call("Fst", _variable("whole")),
-                                                    _call("Snd", _variable("whole")))))),
+                                             _tuple(_member(_variable("whole"), "Item1"),
+                                                    _member(_variable("whole"), "Item2"))))),
             assert_arms=True,
         ),
         (*_POLY, ("type", "U", None)),
@@ -3356,7 +3364,7 @@ def _propagation_evaluation_order() -> None:
         ("EarlierArgument", _call("Combine", tick,
                                   _binary("&&", _binary("==", _variable("x"), _natural(1)), absent))),
         ("EarlierBinaryOperand", _call("Some", _binary("==", tick, absent))),
-        ("EarlierTupleElement", _call("Some", _call("Fst", _tuple(tick, absent)))),
+        ("EarlierTupleElement", _call("Some", _member(_tuple(tick, absent), "Item1"))),
         ("EarlierRecordBase", _call("Some", _member(
             _with_expr(_call("Pair", tick, _boolean(False)), (("Second", absent),)), "Second"))),
         ("EarlierIndexBase", _call("Some", _index_expr(vec, _propagate(_call("Some", _natural(0)))))),

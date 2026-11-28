@@ -4766,6 +4766,20 @@ class _StatementsMixin:
     ) -> _Binding:
         self.site = node
         receiver_type = self.whnf(receiver.type)
+        if receiver_type.kind == "prod":
+            item_num = int(member_name[4:]) if member_name.startswith("Item") and member_name[4:].isdigit() and not member_name[4:].startswith("0") else 0
+            if item_num < 1:
+                raise self.fail("name", f"tuple has no property '{member_name}'", node)
+            cur_term = receiver.term
+            cur_ty = receiver_type
+            for _ in range(1, item_num):
+                if cur_ty.kind != "prod":
+                    raise self.fail("name", f"tuple has no property '{member_name}'", node)
+                cur_term = _apps(_constant("Snd"), cur_ty.args[0], cur_ty.args[1], cur_term)
+                cur_ty = self.whnf(cur_ty.args[1])
+            if cur_ty.kind == "prod":
+                return _Binding(_apps(_constant("Fst"), cur_ty.args[0], cur_ty.args[1], cur_term), cur_ty.args[0])
+            return _Binding(cur_term, cur_ty)
         head, type_args = self.spine(receiver_type)
         if head == _constant("Span") and len(type_args) == 1 and self.whnf(type_args[0]) == _U8:
             if member_name == "Model":
