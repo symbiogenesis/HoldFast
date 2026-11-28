@@ -673,7 +673,7 @@ class _Protocol:
                 raise self.error("protocol", "declaration modifiers must be a name list", node)
             for modifier in modifiers:
                 cursor = self._token(node, cursor, cast("str", modifier).encode())
-            cursor = self._token(node, cursor, b"effect")
+            cursor = self._token(node, cursor, b"effects")
             cursor = self._child(node, span, cursor, node["name"])
             cursor = self._token(node, cursor, b"=")
             cursor = self._child(node, span, cursor, node["value"])

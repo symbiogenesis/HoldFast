@@ -361,7 +361,7 @@ s_decl:
   LBRACE operations=list(s_effect_operation) RBRACE
     { make "effect" $startpos $endpos [("name", effect_name); ("generics", array generics);
         ("contracts", array contracts); ("operations", array operations)] (generics @ contracts @ operations) }
-| EFFECT effect_name=s_identifier EQUAL value=s_contract_expression canceled=option(s_effect_canceled) SEMICOLON
+| EFFECTS effect_name=s_identifier EQUAL value=s_contract_expression canceled=option(s_effect_canceled) SEMICOLON
     { make "effect_set" $startpos $endpos
         [("name", effect_name); ("value", value.syntax); ("canceled_by", optional canceled)]
         (value :: children canceled) }

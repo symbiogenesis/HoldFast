@@ -74,7 +74,7 @@ distinct binding name to retain the whole value. Parentheses preserve this rule.
 | Union | `union Name { Case1(T x); Case2; }`; nullary cases omit `()` in declarations, patterns, and expressions | M |
 | Property | `public T Name => expression;`: total, effect-free and allocation-free | M |
 | Interface and implementation | `interface ISized<T> { ... }`, `impl ISized<Nat> { ... }`, used through `where T : ISized<T>` | M |
-| Named effect set | `effect Name = calls(F) \| Other canceled by calls(Wrapper);` | M |
+| Named effect set | `effects Name = calls(F) \| Other canceled by calls(Wrapper);` | M |
 | Inductive and coinductive types | `inductive Name { Ctor(...); }`, `coinductive Name<T> { ... }` | S |
 
 **Parsed example** (module, constant, functions and a static parameter):

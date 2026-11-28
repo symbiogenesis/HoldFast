@@ -67,7 +67,7 @@ def _replay_gallina(
 
 
 def _protocol_unit_cases() -> None:
-    set_src = b"module P; public effect Raw = calls(Print) canceled by calls(Log);"
+    set_src = b"module P; public effects Raw = calls(Print) canceled by calls(Log);"
     _Protocol(set_src).visit({
         "kind": "surface_file",
         "span": [0, len(set_src)],
@@ -76,27 +76,27 @@ def _protocol_unit_cases() -> None:
             "kind": "effect_set",
             "span": [10, len(set_src)],
             "modifiers": ["public"],
-            "name": {"text": "Raw", "span": [24, 27]},
+            "name": {"text": "Raw", "span": [25, 28]},
             "value": {
                 "kind": "call",
-                "span": [30, 42],
-                "callee": {"kind": "name", "span": [30, 35], "name": {"text": "calls", "span": [30, 35]}},
+                "span": [31, 43],
+                "callee": {"kind": "name", "span": [31, 36], "name": {"text": "calls", "span": [31, 36]}},
                 "arguments": [{
                     "kind": "argument",
-                    "span": [36, 41],
+                    "span": [37, 42],
                     "label": None,
-                    "value": {"kind": "name", "span": [36, 41], "name": {"text": "Print", "span": [36, 41]}},
+                    "value": {"kind": "name", "span": [37, 42], "name": {"text": "Print", "span": [37, 42]}},
                 }],
             },
             "canceled_by": {
                 "kind": "call",
-                "span": [55, 65],
-                "callee": {"kind": "name", "span": [55, 60], "name": {"text": "calls", "span": [55, 60]}},
+                "span": [56, 66],
+                "callee": {"kind": "name", "span": [56, 61], "name": {"text": "calls", "span": [56, 61]}},
                 "arguments": [{
                     "kind": "argument",
-                    "span": [61, 64],
+                    "span": [62, 65],
                     "label": None,
-                    "value": {"kind": "name", "span": [61, 64], "name": {"text": "Log", "span": [61, 64]}},
+                    "value": {"kind": "name", "span": [62, 65], "name": {"text": "Log", "span": [62, 65]}},
                 }],
             },
         }],
@@ -154,9 +154,9 @@ public Nat LeakyHelper(Nat code)
 
 public Nat Untracked(Nat code) => code;
 
-public effect PrintEff = calls(RawPrint) canceled by calls(SafeLog);
-public effect NetEff = calls(RawNet);
-public effect RiskyIO = PrintEff | NetEff;
+public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
+public effects NetEff = calls(RawNet);
+public effects RiskyIO = PrintEff | NetEff;
 
 public Nat SafeHandler(Nat x)
     effects calls(SafeLog), !PrintEff
@@ -189,9 +189,9 @@ public Nat RawNet(Nat x) effects none => x + 1;
 public Nat SafeLog(Nat x) effects calls(RawPrint) => RawPrint(x);
 public Nat LeakyHelper(Nat x) effects calls(RawPrint) => RawPrint(x);
 public Nat Untracked(Nat x) => x;
-public effect PrintEff = calls(RawPrint) canceled by calls(SafeLog);
-public effect NetEff = calls(RawNet);
-public effect RiskyIO = PrintEff | NetEff;
+public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
+public effects NetEff = calls(RawNet);
+public effects RiskyIO = PrintEff | NetEff;
 """
     negatives = (
         ("direct-forbidden", "public Nat Bad(Nat x) effects calls(RawPrint), !PrintEff => RawPrint(x);", "type"),
@@ -215,7 +215,7 @@ def _local_effects_blocks_and_replay(*, batch: rocq_cache.BatchChecker | None = 
 
 public Nat RawPrint(Nat code) effects none => code;
 public Nat SafeLog(Nat code) effects calls(RawPrint) => RawPrint(code);
-public effect PrintEff = calls(RawPrint) canceled by calls(SafeLog);
+public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
 
 public Nat PreserveFrame(ref Nat x, Nat delta)
     effects writes(x), calls(SafeLog)
@@ -258,7 +258,7 @@ public Nat ReturningScope(ref Nat x)
     prefix = """module NegBlocks;
 public Nat RawPrint(Nat x) effects none => x;
 public Nat SafeLog(Nat x) effects calls(RawPrint) => RawPrint(x);
-public effect PrintEff = calls(RawPrint) canceled by calls(SafeLog);
+public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
 """
     negatives = (
         (
@@ -306,7 +306,7 @@ public u32 SafeWrite(u32 v)
     effects calls(RawWrite)
     ensures result == v
     => RawWrite(v);
-public effect RawIO = calls(RawWrite) canceled by calls(SafeWrite);
+public effects RawIO = calls(RawWrite) canceled by calls(SafeWrite);
 """, encoding="utf-8")
         app_manifest = app_dir / packages.MANIFEST
         app_manifest.write_text(
@@ -386,7 +386,7 @@ public u32 Run(u32 v) => IO.SafeWrite(v);
 
 def _contract_diff_human_and_summary() -> None:
     old_src = b"""module Audit;
-public effect RawPrint = calls(Print);
+public effects RawPrint = calls(Print);
 public Nat Check(Nat value)
     requires value > 0
     ensures result > 0
@@ -394,7 +394,7 @@ public Nat Check(Nat value)
     => value;
 """
     new_src = b"""module Audit;
-public effect RawPrint = calls(Print) canceled by calls(SafeLog);
+public effects RawPrint = calls(Print) canceled by calls(SafeLog);
 public Nat Check(Nat value)
     requires value > 2
     ensures result >= 0

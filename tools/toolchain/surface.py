@@ -1521,8 +1521,8 @@ public Nat UseZena(Nat seed, Nat right) {
 """, ("distinct", "pipe", "pipe_placeholder", "using", "generic_application", "unary")),
     Fixture("flow-effects-sets-cancellation-and-blocks", """// café: named effect sets, wrapping cancellation, and local effects blocks.
 module FlowEffectsSyntax;
-public effect RawPrint = calls(Print);
-public effect RawIO = RawPrint | calls(ReadFile, WriteFile) canceled by calls(SafeLog);
+public effects RawPrint = calls(Print);
+public effects RawIO = RawPrint | calls(ReadFile, WriteFile) canceled by calls(SafeLog);
 public Unit Run(ref Nat x)
     effects !RawIO, !writes(x)
 {
@@ -1964,6 +1964,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("theorem-requires-after-ensures", b"module M; public theorem T(Nat n) ensures n > 0 requires n > 0;", "syntax"),
     ("handle-keyword-parameter-refused", b"module M; public Unit F(Handle handle);", "syntax"),
     ("struct-retired", b"module M; public struct Empty {}", "syntax"),
+    ("effect-set-requires-effects", b"module M; public effect Raw = calls(Print);", "syntax"),
     ("void-retired", b"module M; public void F() {}", "syntax"),
     ("trailing-input", b"module M; public Unit F(); garbage", "syntax"),
     ("distinct-missing-type", b"module M; public distinct Port = ;", "syntax"),
@@ -5064,7 +5065,7 @@ def _zena_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
 def _flow_effects_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
     tree = result.get("ast")
     raw_print = _named(tree, "effect_set", "RawPrint")
-    _exact_span(source, raw_print, b"public effect RawPrint = calls(Print);")
+    _exact_span(source, raw_print, b"public effects RawPrint = calls(Print);")
     if raw_print.get("canceled_by") is not None:
         raise ValueError("uncanceled effect_set fabricated canceled_by")
     raw_io = _named(tree, "effect_set", "RawIO")

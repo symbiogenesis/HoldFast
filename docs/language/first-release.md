@@ -319,7 +319,7 @@ checked bounds.
 Each exported runtime callable declares its closed bound, including
 `effects none` for an empty bound. Within the package, the checker composes
 inferred and explicit footprints and verifies each export against its published
-bound. Named effect sets (`effect Name = calls(F) | ... canceled by calls(Wrapper);`),
+bound. Named effect sets (`effects Name = calls(F) | ... canceled by calls(Wrapper);`),
 negative prohibitions (`!reads(...)`, `!writes(...)`, `!calls(...)`, `!EffectSet`),
 and local confinement blocks (`effects (...) { ... }`) let modules encapsulate
 raw primitives behind vetted wrappers without disabling closed package checks.
