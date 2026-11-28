@@ -178,9 +178,9 @@ Both expression matches and statement matches accept the optional
 substitution and resource compatibility remain checking obligations. A located
 `match_motive` node records its `name` and `type`. A match without an annotation
 has a null `motive`. Expression matches use `match_expression` and
-`expression_case` nodes with `pattern` and `value` fields; statement matches use
-`match` and `case` nodes with `PATTERN => { ... }` or `PATTERN => STMT` arms
-(`case PATTERN:` is refused as syntax). Incomplete
+`expression_case` nodes with `pattern`, optional `guard`, and `value` fields; statement matches use
+`match` and `case` nodes with `PATTERN [when EXPR] => { ... }` or `PATTERN [when EXPR] => STMT` arms
+(`case PATTERN:` is refused as syntax). Guard expressions parse as contract expressions (`s_contract_expression`) and require `bool` without mutating loans; guarded arms do not discharge exhaustiveness or cover later arms. Incomplete
 motives and mixed arm delimiters are refused. Expression
 matches compose with calls, operators, lambdas, proofs and nested matches.
 
@@ -658,7 +658,7 @@ overlapping/shared-mutation attempts. Their acceptance is no semantic verdict.
 - **Expression-bodied functions**: `=> EXPR;` after signature/contracts (`Nat F(Nat x) requires x > 0 => x;`, located `expression_body` covering arrow through `;`), checked identically to single `return` (math defs keep `definition ... => EXPR;` under [body grammar](#bindings-match-arms-and-generic-calls); expression bodies assert no purity, and `void` shorthand cannot drop results/resources).
 - **Contract expressions**: `requires`/`ensures` use ordinary expressions, parenthesizing root lambdas, quantifiers, `let...in`, or type expressions (`requires (forall (Nat n) => Valid(n))`, `requires (let n = Limit(x) in n > 0)`; nested lambdas like `requires items.Model.All(x => x > 0)` need no extra parens) to separate from `=>` bodies without symbol lookup.
 - **Trailing commas**: parameter, argument, generic-parameter/argument, callable, constructor, and pattern lists accept one trailing comma when nonempty (empty comma lists and `,,` refused; products keep >=2 elements so `(value,)` gains no tuple/grouping meaning).
-- **Pattern/binding disambiguation**: token shape separates [bindings and constructors](#shared-operators-and-local-elimination) without symbol tables (`_` discards subject to resources; nullary `None` omits `()`; `let (owner, receipt) = pair;` / `let Ready(buffer, receipt) = outcome;`; expression/statement matches use `Pattern => ...` without `case`, outer `let`/`var` choosing mutability; distinct AST roles).
+- **Pattern/binding disambiguation**: token shape separates [bindings and constructors](#shared-operators-and-local-elimination) without symbol tables (`_` discards subject to resources; nullary `None` omits `()`; `== EXPR` parses a `pin_pattern` at `s_bit_or_with` precedence in `match`, `is`, and `let`/`var ... else` to test structural equality against an outer expression without mutating loans or binding sibling pattern variables; `let (owner, receipt) = pair;` / `let Ready(buffer, receipt) = outcome;`; expression/statement matches use `Pattern [when EXPR] => ...` without `case`, outer `let`/`var` choosing mutability; distinct AST roles).
 - **Nominal `distinct` wrappers**: `[modifiers] distinct Name[<generics>] = TYPE [contracts] [; | { members }]` emits `distinct` sharing record invariant contracts and member declarations while distinguishing `Name` from `TYPE` semantically.
 - **Explicit-placeholder pipelines (`|>` / `$`)**: left-associative `lhs |> rhs` parses at precedence weaker than range/bitwise/arithmetic and tighter than `==`/`!=`/`<`/`<=`/`>`/`>=`/`is` (`pipe`), binding the placeholder `$` (`pipe_placeholder`) on the RHS; `move $` and `in $` keep ordinary unary/borrow roles.
 - **Scoped `using` disposal**: `using (let|var [grade] [T] name = expr) { ... }` emits `using` with a located local binding and mandatory braced `block` body.

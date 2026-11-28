@@ -240,7 +240,7 @@ elaborator's resource limit. [Pure arithmetic checks](../tooling/pure-prototype.
 | Labeled call `Copy(in source, target: ref dst)` | A positional prefix followed by labels in declaration order. Named functions and methods may give a parameter a stable external label with `Nat local as label`. | M (named functions and methods) |
 | Member call `x.Method(a)` | Supplies the declaration's receiver loan; other arguments repeat their modes | M |
 | Conditional `if (c) a else b` | Mandatory `else`; the same join as a two-arm match | M |
-| Match expression | `match (e) { Pattern => value, ... }`, exhaustive, optional final comma | M |
+| Match expression | `match (e) { Pattern [when cond] => value, ... }`, exhaustive, optional final comma; `== expr` pins an outer value in a pattern | M |
 | Pattern test `e is P` | A successful pattern binds its variables in later `&&` operands, the `then` branch of an `if` guard and the consequent of `==>`. [Pattern test scope](surface-grammar.md#pattern-test-scope) | M |
 | Record update `move base with { F = v }` | Declaration-order update; linear or affine records require `move` | M |
 | Pipeline `e \|> f($, y)` | Evaluates the LHS once by value and binds `$` across the RHS (supporting calls, labeled args, expressions, `move $`, and `in $`; linear values allow at most one `move $`) | M |
@@ -271,7 +271,7 @@ public Nat Groups(Nat count, Nat size)
 | --- | --- | --- |
 | Block and return | `{ ...; return e; }`; an expression body checks as one return | P |
 | Conditional statement | `if (c) { ... } else { ... }` | P |
-| Match statement | `match (e) { Pattern => { ... }, ... }`, exhaustive | M |
+| Match statement | `match (e) { Pattern [when cond] => { ... }, ... }`, exhaustive; `== expr` pins an outer value in a pattern | M |
 | Range loop | `foreach (let i in low..high) invariant P { ... }` | M |
 | Collection loop | `foreach (let x in xs)`, `foreach (in x in xs)`, `foreach (ref x in xs)`: value, shared-read and exclusive element iteration | S (located modes), D (represented iteration) |
 | While loop | `while (c) invariant P decreases m { ... }` | M |
@@ -288,17 +288,21 @@ Scoped `using` blocks forbid moving or returning the managed resource, reject
 escaping borrows or `break`/`continue` out of the `using` scope, and run nested
 cleanup in LIFO order before enclosing returns complete.
 
-**Parsed example** (statement match with a nullary case):
+**Parsed example** (statement match with a nullary case, pin pattern, and `when` guard):
 
 ```text
 module Reference.Control;
 
-public Nat CountSome(Option<Nat> first, Option<Nat> second)
+public const Nat Magic = 42;
+
+public Nat CountSome(Option<Nat> first, Option<Nat> second, Nat expected)
 {
     var Nat count = 0;
     match (first)
     {
-        Some(value) => { count += 1; },
+        Some(== Magic) => { count += 10; },
+        Some(value) when value == expected => { count += 2; },
+        Some(_) => { count += 1; },
         None => { },
     }
     if (second is Some(other) && other > 0) { count += 1; }
