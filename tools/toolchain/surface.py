@@ -1585,6 +1585,26 @@ public Nat Extract<grade q : Exact>(Option<Result<Packet, Nat>> item, Nat expect
 }
 """, ("as_pattern", "match_expression", "match", "let_pattern", "let_else",
       "tuple_pattern", "labeled_pattern", "pin_pattern", "is")),
+    Fixture("chained-relational-comparisons", """\
+module ChainedComparisons;
+public bool CheckRanges(Nat a, Nat b, Nat c, Nat d, Nat x, Nat y, Nat z, ref TextBuilder<64> buf)
+    requires 0 <= a <= b < d && d >= c >= b > 0
+    ensures x == y == z ==> 0 < Identity<Nat>(x) <= y
+{
+    let singleOk = a < d;
+    let asc = 0 <= (a + b) < c == c;
+    let desc = d >= c == b > 0;
+    let eqOnly = x == y == z;
+    Format.Write(ref buf, $"in={0 <= x < y}");
+    if (asc && desc && eqOnly) {
+        return singleOk || 0 < F<Nat>(x) <= y;
+    }
+    while (0 <= a < b) {
+        return false;
+    }
+    return 0 <= a < b < c < d;
+}
+""", ("comparison_chain", "binary", "generic_application", "interpolated_string", "contract")),
 )
 
 
@@ -1718,9 +1738,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
      + b"value" + b"))" * 126 + b" = source; }", "limit"),
     *((f"nonassociative-{name}", b"module M; definition T F() => 1 " + symbol
        + b" 2 " + symbol + b" 3;", "syntax")
-      for name, symbol in (("equal", b"=="), ("unequal", b"!="), ("less", b"<"),
-                           ("less-equal", b"<="), ("greater", b">"), ("greater-equal", b">="),
-                           ("range", b".."))),
+      for name, symbol in (("unequal", b"!="), ("range", b".."))),
     ("computed-type-missing-value", b"module M; alias A = type[];", "syntax"),
     ("computed-type-missing-close", b"module M; alias A = type[Family();", "syntax"),
     ("computed-type-wrong-delimiter", b"module M; alias A = type(Family());", "syntax"),
@@ -1875,7 +1893,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("raw-string-underindented-content", b'module M; public void F() { let text = """\n  short\n    """; }', "syntax"),
     ("unterminated-interpolated-string", b'module M; public void F() { Format.Write(ref b, $"unterminated); }', "syntax"),
     ("interpolated-empty-hole", b'module M; public void F() { Format.Write(ref b, $"empty {}"); }', "syntax"),
-    ("interpolated-chained-comparison", b'module M; public void F() { Format.Write(ref b, $"{true == false == false}"); }', "syntax"),
+    ("interpolated-chained-comparison", b'module M; public void F() { Format.Write(ref b, $"{a < b > c}"); }', "syntax"),
     ("interpolated-whitespace-hole", b'module M; public void F() { Format.Write(ref b, $"empty {   }"); }', "syntax"),
     ("interpolated-empty-specifier", b'module M; public void F() { Format.Write(ref b, $"spec {x:}"); }', "syntax"),
     ("interpolated-whitespace-specifier", b'module M; public void F() { Format.Write(ref b, $"spec {x: x2}"); }', "syntax"),
@@ -1885,7 +1903,15 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("interpolated-hole-delimiter-limit", b'module M; public void F() { Format.Write(ref b, $"{'
      + b"(" * 256 + b"x" + b")" * 256 + b'}"); }', "limit"),
     ("unterminated-comment", b"module M; /* unterminated {", "syntax"),
-    ("chained-comparison", b"module M; public bool F() { return a < b < c; }", "syntax"),
+    ("non-monotonic-lt-gt", b"module M; public bool F() { return a < b > c; }", "syntax"),
+    ("non-monotonic-le-ge", b"module M; public bool F() { return a <= b >= c; }", "syntax"),
+    ("non-monotonic-gt-lt", b"module M; public bool F() { return a > b < c; }", "syntax"),
+    ("non-monotonic-eq-lt-gt", b"module M; public bool F() { return a == b < c > d; }", "syntax"),
+    ("chained-ne-all", b"module M; public bool F() { return a != b != c; }", "syntax"),
+    ("chained-eq-ne", b"module M; public bool F() { return a == b != c; }", "syntax"),
+    ("chained-lt-ne", b"module M; public bool F() { return a < b != c; }", "syntax"),
+    ("chained-ne-lt", b"module M; public bool F() { return a != b < c; }", "syntax"),
+    ("chained-lt-is", b"module M; public bool F() { return a < b is Some(_); }", "syntax"),
     ("generic-looking-comparison-group", b"module M; public bool F() { return (a < b > c); }", "syntax"),
     ("generic-looking-comparison-argument", b"module M; public void F() { Call(a < b > c, x); }", "syntax"),
     ("bare-generic-before-greater", b"module M; public bool F() { return Identity<Nat> > value; }", "syntax"),
@@ -5100,6 +5126,32 @@ def _as_pattern_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
     _exact_span(source, opt_pat, b"Some((x, y) as xy) as opt")
 
 
+def _chained_comparison_roles(source: bytes, result: dict[str, Json]) -> None:
+    tree = result.get("ast")
+    check_ranges = _named(tree, "function", "CheckRanges")
+    chains = [node for node in nodes(check_ranges) if node.get("kind") == "comparison_chain"]
+    if len(chains) != 11:
+        raise ValueError(f"comparison_chain count differs: {len(chains)}")
+    single = _object(_named(check_ranges, "let", "singleOk").get("value"), "single comparison")
+    if single.get("kind") != "binary" or _texts(single.get("operator")) != ["<"]:
+        raise ValueError("single comparison stopped producing binary node")
+    asc = _object(_named(check_ranges, "let", "asc").get("value"), "ascending comparison chain")
+    if asc.get("kind") != "comparison_chain":
+        raise ValueError("ascending comparison chain lost comparison_chain role")
+    if len(_sequence(asc.get("operands"), "asc operands")) != 4:
+        raise ValueError("ascending comparison chain operand count differs")
+    if [_texts(op)[0] for op in _sequence(asc.get("operators"), "asc ops")] != ["<=", "<", "=="]:
+        raise ValueError("ascending comparison chain operators differ")
+    _exact_span(source, asc, b"0 <= (a + b) < c == c")
+    desc = _object(_named(check_ranges, "let", "desc").get("value"), "descending comparison chain")
+    if [_texts(op)[0] for op in _sequence(desc.get("operators"), "desc ops")] != [">=", "==", ">"]:
+        raise ValueError("descending comparison chain operators differ")
+    _exact_span(source, desc, b"d >= c == b > 0")
+    eq_only = _object(_named(check_ranges, "let", "eqOnly").get("value"), "equality comparison chain")
+    if [_texts(op)[0] for op in _sequence(eq_only.get("operators"), "eq ops")] != ["==", "=="]:
+        raise ValueError("equality comparison chain operators differ")
+
+
 _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
     "expressions-patterns-updates-guards-and-properties": "_ergonomic_expression_and_property_roles",
     "familiar-generic-calls-and-expression-arms": "_familiar_call_roles",
@@ -5151,6 +5203,7 @@ _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
     "flow-effects-sets-cancellation-and-blocks": "_flow_effects_syntax_roles",
     "pin-patterns-and-match-guards": "_pin_and_guard_syntax_roles",
     "as-patterns-whole-and-parts": "_as_pattern_syntax_roles",
+    "chained-relational-comparisons": "_chained_comparison_roles",
 }
 
 _AST_FIXTURE_CHECKS: dict[str, str] = {

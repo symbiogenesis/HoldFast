@@ -71,6 +71,9 @@ class Document:
             kind = item["kind"]
             if kind in ("binary", "unary"):
                 roles[_start(cast("Node", item["operator"]))] = str(kind)
+            elif kind == "comparison_chain":
+                for op in cast("Sequence[Node]", item["operators"]):
+                    roles[_start(op)] = "binary"
             elif kind in ("contract", "effects", "type_constraint"):
                 roles[_start(item)] = "contract"
                 after_contract.add(cast("Sequence[int]", item["span"])[1])

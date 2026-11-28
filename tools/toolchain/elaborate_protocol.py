@@ -64,7 +64,8 @@ _FIELDS: dict[str, set[str]] = {
     "unit": set(), "tuple": {"values"}, "group": {"value"},
     "call": {"callee", "arguments"}, "generic_application": {"value", "arguments"},
     "argument": {"label", "value"}, "out_variable": {"name"},
-    "binary": {"operator", "left", "right"}, "unary": {"operator", "value"},
+    "binary": {"operator", "left", "right"}, "comparison_chain": {"operands", "operators"},
+    "unary": {"operator", "value"},
     "pipe": {"left", "right"}, "pipe_placeholder": set(),
     "is": {"value", "pattern"},
     "with_expression": {"value", "updates"}, "field_update": {"name", "value"},
@@ -164,6 +165,7 @@ _OPERATORS = {
     "+", "*", "-", "/", "%", "&", "|", "^", "~",
     "==", "!=", "<", "<=", ">", ">=", "&&", "||", "!", "==>", "<==>",
 }
+_CHAIN_OPERATORS = {"==", "<", "<=", ">", ">="}
 _ASSIGN_OPERATORS = {"=", "+=", "-=", "*=", "/=", "%="}
 # Match the [generic follower](../../docs/language/surface-grammar.md#bindings-match-arms-and-generic-calls)
 # without accepting prefixes of longer lexer tokens.
@@ -813,6 +815,25 @@ class _Protocol:
                 raise self.error("protocol", "binary operator differs from source", node)
             for field in ("left", "operator", "right"):
                 cursor = self._child(node, span, cursor, node[field])
+        elif kind == "comparison_chain":
+            operands = node["operands"]
+            operators = node["operators"]
+            if (not isinstance(operands, list) or not isinstance(operators, list)
+                    or len(operators) < 2 or len(operands) != len(operators) + 1):
+                raise self.error("protocol", "comparison_chain arity is invalid", node)
+            op_texts: list[str] = []
+            for op in operators:
+                if not isinstance(op, dict) or op.get("text") not in _CHAIN_OPERATORS:
+                    raise self.error("protocol", "comparison_chain operator differs from source or uses '!='", node)
+                op_texts.append(cast("str", op["text"]))
+            has_asc = any(op in {"<", "<="} for op in op_texts)
+            has_desc = any(op in {">", ">="} for op in op_texts)
+            if has_asc and has_desc:
+                raise self.error("protocol", "comparison_chain must be monotonic", node)
+            cursor = self._child(node, span, cursor, operands[0])
+            for op, rhs in zip(operators, operands[1:], strict=True):
+                cursor = self._child(node, span, cursor, op)
+                cursor = self._child(node, span, cursor, rhs)
         elif kind == "is":
             if not isinstance(node["pattern"], dict) or node["pattern"].get("kind") not in _PATTERN_KINDS:
                 raise self.error("protocol", "is expression requires a pattern child", node)

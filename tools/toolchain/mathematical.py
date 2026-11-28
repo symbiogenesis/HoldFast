@@ -63,20 +63,23 @@ def inspect_checked(source: bytes, ast: holdfast_parser.Json, translation: Check
             offset = cast("int", cast("list[holdfast_parser.Json]", identifier["span"])[0])
             names.append((offset, Name(cast("str", identifier["text"]),
                                        position(source[:offset].decode("utf-8")))))
+        comparison_operands: list[object] = []
         if item.get("kind") == "binary" and _operator(item) in _COMPARISON:
-            for side in ("left", "right"):
-                operand = item.get(side)
-                if isinstance(operand, dict) and operand.get("kind") == "binary" and _operator(operand) in _BITWISE:
-                    byte_span = cast("list[holdfast_parser.Json]", operand["span"])
-                    start, end = cast("int", byte_span[0]), cast("int", byte_span[1])
-                    operator = cast("dict[str, holdfast_parser.Json]", operand["operator"])
-                    offset = cast("int", cast("list[holdfast_parser.Json]", operator["span"])[0])
-                    site = position(source[:offset].decode("utf-8"))
-                    expression = source[start:end].decode("utf-8")
-                    message = "parenthesize this bitwise operand to make comparison precedence explicit"
-                    if len(expression) <= 60 and "\n" not in expression and "\r" not in expression:
-                        message += f": ({expression})"
-                    operands.append((Finding("HOLDFAST107", message, site.line, site.column), start, end))
+            comparison_operands.extend((item.get("left"), item.get("right")))
+        elif item.get("kind") == "comparison_chain" and isinstance(raw_operands := item.get("operands"), list):
+            comparison_operands.extend(raw_operands)
+        for operand in comparison_operands:
+            if isinstance(operand, dict) and operand.get("kind") == "binary" and _operator(operand) in _BITWISE:
+                byte_span = cast("list[holdfast_parser.Json]", operand["span"])
+                start, end = cast("int", byte_span[0]), cast("int", byte_span[1])
+                operator = cast("dict[str, holdfast_parser.Json]", operand["operator"])
+                offset = cast("int", cast("list[holdfast_parser.Json]", operator["span"])[0])
+                site = position(source[:offset].decode("utf-8"))
+                expression = source[start:end].decode("utf-8")
+                message = "parenthesize this bitwise operand to make comparison precedence explicit"
+                if len(expression) <= 60 and "\n" not in expression and "\r" not in expression:
+                    message += f": ({expression})"
+                operands.append((Finding("HOLDFAST107", message, site.line, site.column), start, end))
     findings = [finding for finding, _, _ in operands]
     for offset, spelling in translation.constructor_suggestions.items():
         site = position(source[:offset].decode("utf-8"))

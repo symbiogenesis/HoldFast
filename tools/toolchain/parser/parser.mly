@@ -37,6 +37,23 @@ let binary first last operator left right =
 let name_text = function
   | Object (("text", String text) :: _) -> text
   | _ -> ""
+let build_comparison first last left tail =
+  match tail with
+  | [(op, right)] -> binary first last op left right
+  | _ ->
+      let ops = List.map (fun (op, _) -> name_text op) tail in
+      if List.mem "!=" ops then
+        refuse_syntax first "chained comparisons cannot include '!='; parenthesize or combine with '&&'";
+      let has_asc = List.exists (fun o -> o = "<" || o = "<=") ops in
+      let has_desc = List.exists (fun o -> o = ">" || o = ">=") ops in
+      if has_asc && has_desc then
+        refuse_syntax first
+          "chained comparisons must be monotonic (use '<'/'<=' with '==' or '>'/'>=' with '==')";
+      let operands = left :: List.map snd tail in
+      let operators = List.map fst tail in
+      make "comparison_chain" first last
+        [("operands", array operands); ("operators", Array operators)]
+        operands
 let is_constructor_spelling text =
   let start = match String.rindex_opt text '.' with None -> 0 | Some dot -> dot + 1 in
   start < String.length text && text.[start] >= 'A' && text.[start] <= 'Z'
@@ -840,8 +857,8 @@ s_lambda_parameter:
         ("grade", optional grade)] (children grade) }
 s_lambda_body:
   value=s_expression | value=s_block { value }
-/* Recursing on the left or right gives the corresponding associativity. The
-   comparison and range rules below each allow a single operator at their level. */
+/* Recursing on the left or right gives the corresponding associativity. Ranges
+   allow a single operator at their level; comparisons accept monotonic chains. */
 left_binary(operand, operator):
   value=operand { value }
 | left=left_binary(operand, operator) op=operator right=operand
@@ -870,9 +887,12 @@ s_conjunction_operator:
   AND { name $startpos $endpos "&&" }
 s_comparison_with(opening):
   value=s_pipe_with(opening) { value }
-| left=s_pipe_with(opening) op=s_comparison_operator right=s_pipe_with(opening) { binary $startpos $endpos op left right }
+| left=s_pipe_with(opening) tail=nonempty_list(s_comparison_tail(opening))
+    { build_comparison $startpos $endpos left tail }
 | value=s_pipe_with(opening) IS pattern=s_pattern
     { make "is" $startpos $endpos [("value", value.syntax); ("pattern", pattern.syntax)] [value; pattern] }
+s_comparison_tail(opening):
+  op=s_comparison_operator right=s_pipe_with(opening) { op, right }
 %inline s_comparison_operator:
   value=comparison_operator { value }
 s_pipe_with(opening):
