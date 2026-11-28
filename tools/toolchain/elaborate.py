@@ -1617,6 +1617,8 @@ class _Elaborator(
             node = self._unwrap_group(pending.pop())
             if node["kind"] == "binary":
                 pending.extend((self.node(node["left"]), self.node(node["right"])))
+            elif node["kind"] == "comparison_chain":
+                pending.extend(self.nodes(node["operands"]))
             elif node["kind"] == "unary" and self.operator(node["operator"]) in {"!", "-", "~"}:
                 pending.append(self.node(node["value"]))
             elif node["kind"] == "name" and self.name(node["name"]) in names:

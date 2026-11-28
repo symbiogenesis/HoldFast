@@ -248,8 +248,8 @@ class DescriptorContractLints:
                 )
             return
         # These expression forms introduce no local bindings in their operands.
-        if node["kind"] in {"binary", "unary", "member", "index", "call", "argument", "tuple", "is"}:
-            for key in ("left", "right", "value", "index", "callee", "arguments", "values"):
+        if node["kind"] in {"binary", "comparison_chain", "unary", "member", "index", "call", "argument", "tuple", "is"}:
+            for key in ("left", "right", "operands", "value", "index", "callee", "arguments", "values"):
                 child = node.get(key)
                 if isinstance(child, dict):
                     self._visit_old(self.elab.node(child), scope)

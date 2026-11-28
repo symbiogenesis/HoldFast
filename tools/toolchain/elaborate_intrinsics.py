@@ -1443,47 +1443,21 @@ class _IntrinsicsMixin:
         else:
             left = self.expression(left_node, environment)
             right = self.expression(right_node, environment)
-        if operator in {"==", "!="}:
-            self.unify(left.type, right.type)
-            operand_type = self.whnf(left.type)
-            if operand_type == _BOOL and any(self._unwrap_group(operand)["kind"] == "bool"
-                                             for operand in (left_node, right_node)):
-                report(self, "HOLDFAST103", cast("Node", node["operator"]),
-                       "Boolean literal comparison is redundant; prefer direct Boolean logic")
-            int_spec = self._int_spec(operand_type)
-            if int_spec is not None:
-                op_name = f"int_{'eq' if operator == '==' else 'ne'}_{int_spec.name}"
-                return _Binding(_apps(_constant(op_name), left.term, right.term), _BOOL)
-            if operand_type in {_NAT, _BOOL, _CHAR, _UNIT}:
-                op_map = {
-                    (_NAT, "=="): "eq_nat",
-                    (_NAT, "!="): "ne_nat",
-                    (_BOOL, "=="): "eq_bool",
-                    (_BOOL, "!="): "ne_bool",
-                    (_CHAR, "=="): "char_eq",
-                    (_CHAR, "!="): "char_ne",
-                    (_UNIT, "=="): "eq_unit",
-                    (_UNIT, "!="): "ne_unit",
-                }
-                return _Binding(_apps(_constant(op_map[(operand_type, operator)]), left.term, right.term), _BOOL)
-            eq_term = self._structural_eq_bool(operand_type, left.term, right.term, node)
-            if operator == "!=":
-                return _Binding(_app(_constant("!"), eq_term), _BOOL)
-            return _Binding(eq_term, _BOOL)
-        if self.whnf(left.type) == _CHAR or self.whnf(right.type) == _CHAR:
-            self.unify(left.type, right.type)
-            if operator in {"<", "<=", ">", ">="}:
-                cmp_map = {"<": "char_lt", "<=": "char_le", ">": "char_gt", ">=": "char_ge"}
-                return _Binding(_apps(_constant(cmp_map[operator]), left.term, right.term), _BOOL)
-            raise self.fail("type", f"operator '{operator}' is not defined on 'char'", node)
+        if operator in {"==", "!=", "<", "<=", ">", ">="}:
+            return self._elaborate_comparison_pair(
+                operator,
+                cast("Node", node["operator"]),
+                left,
+                right,
+                left_node,
+                right_node,
+                node,
+            )
         if self._int_spec(left.type) is not None or self._int_spec(right.type) is not None:
             self.unify(left.type, right.type)
             spec = cast("_IntSpec", self._int_spec(left.type))
             site = cast("list[int]", cast("Node", node["operator"])["span"])[0]
             self.integer_operations[site] = (operator, spec.name)
-            if operator in {"<", "<=", ">", ">="}:
-                cmp_map = {"<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
-                return _Binding(_apps(_constant(f"int_{cmp_map[operator]}_{spec.name}"), left.term, right.term), _BOOL)
             if operator in {"&", "|", "^"}:
                 bit_map = {"&": "and", "|": "or", "^": "xor"}
                 return _Binding(
@@ -1524,6 +1498,186 @@ class _IntrinsicsMixin:
                     "type", f"Nat {operation} requires proof of a nonzero divisor", cast("Node", node["operator"])
                 )
         return _Binding(_apps(binding.term, left.term, right.term), signature.args[1])
+
+    def _elaborate_comparison_pair(
+        self: _Elaborator,
+        operator: str,
+        op_node: Node,
+        left: _Binding,
+        right: _Binding,
+        left_node: Node,
+        right_node: Node,
+        site_node: Node,
+    ) -> _Binding:
+        if operator in {"==", "!="}:
+            self.unify(left.type, right.type)
+            operand_type = self.whnf(left.type)
+            if operand_type == _BOOL and any(
+                self._unwrap_group(operand)["kind"] == "bool" for operand in (left_node, right_node)
+            ):
+                report(
+                    self,
+                    "HOLDFAST103",
+                    op_node,
+                    "Boolean literal comparison is redundant; prefer direct Boolean logic",
+                )
+            int_spec = self._int_spec(operand_type)
+            if int_spec is not None:
+                op_name = f"int_{'eq' if operator == '==' else 'ne'}_{int_spec.name}"
+                return _Binding(_apps(_constant(op_name), left.term, right.term), _BOOL)
+            if operand_type in {_NAT, _BOOL, _CHAR, _UNIT}:
+                op_map = {
+                    (_NAT, "=="): "eq_nat",
+                    (_NAT, "!="): "ne_nat",
+                    (_BOOL, "=="): "eq_bool",
+                    (_BOOL, "!="): "ne_bool",
+                    (_CHAR, "=="): "char_eq",
+                    (_CHAR, "!="): "char_ne",
+                    (_UNIT, "=="): "eq_unit",
+                    (_UNIT, "!="): "ne_unit",
+                }
+                return _Binding(_apps(_constant(op_map[(operand_type, operator)]), left.term, right.term), _BOOL)
+            eq_term = self._structural_eq_bool(operand_type, left.term, right.term, site_node)
+            if operator == "!=":
+                return _Binding(_app(_constant("!"), eq_term), _BOOL)
+            return _Binding(eq_term, _BOOL)
+        if self.whnf(left.type) == _CHAR or self.whnf(right.type) == _CHAR:
+            self.unify(left.type, right.type)
+            cmp_map = {"<": "char_lt", "<=": "char_le", ">": "char_gt", ">=": "char_ge"}
+            return _Binding(_apps(_constant(cmp_map[operator]), left.term, right.term), _BOOL)
+        if self._int_spec(left.type) is not None or self._int_spec(right.type) is not None:
+            self.unify(left.type, right.type)
+            spec = cast("_IntSpec", self._int_spec(left.type))
+            site = cast("list[int]", op_node["span"])[0]
+            self.integer_operations[site] = (operator, spec.name)
+            cmp_map = {"<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
+            return _Binding(_apps(_constant(f"int_{cmp_map[operator]}_{spec.name}"), left.term, right.term), _BOOL)
+        binding = self.globals.get(operator)
+        if binding is None:
+            raise self.fail("unsupported", f"operator '{operator}' is unsupported")
+        signature = self.whnf(binding.type)
+        self.unify(left.type, signature.args[0])
+        signature = self.whnf(signature.args[1])
+        self.unify(right.type, signature.args[0])
+        return _Binding(_apps(binding.term, left.term, right.term), signature.args[1])
+
+    def _elaborate_comparison_chain(
+        self: _Elaborator, node: Node, environment: dict[str, _Binding],
+    ) -> _Binding:
+        self.site = node
+        operand_nodes = self.nodes(node["operands"])
+        op_nodes = cast("list[Node]", node["operators"])
+        operators = [self.operator(op_node) for op_node in op_nodes]
+        if len(operators) < 2 or len(operand_nodes) != len(operators) + 1:
+            raise self.fail("protocol", "comparison_chain requires at least two operators and one more operand", node)
+        if "!=" in operators:
+            raise self.fail("type", "chained comparisons cannot include '!='", node)
+        has_asc = any(op in {"<", "<="} for op in operators)
+        has_desc = any(op in {">", ">="} for op in operators)
+        if has_asc and has_desc:
+            raise self.fail(
+                "type",
+                "chained comparisons must be monotonic (use '<'/'<=' with '==' or '>'/'>=' with '==')",
+                node,
+            )
+
+        enclosing_updates = self.last_call_updates
+        self.last_call_updates = []
+        chain_env = dict(environment)
+        chain_updates: list[tuple[Node, _Binding, _Term | None]] = []
+        chain_int_type: _Term | None = None
+        pre_op1: tuple[_Binding, list[tuple[Node, _Binding, _Term | None]]] | None = None
+
+        first_typed = next((idx for idx, opnd in enumerate(operand_nodes) if not self._is_unsuffixed_int_expr(opnd)), None)
+        if first_typed == 1:
+            self.last_call_updates = []
+            op1_b = self.expression(operand_nodes[1], chain_env)
+            op1_updates = list(self.last_call_updates)
+            self.last_call_updates = []
+            if self._int_spec(op1_b.type) is not None:
+                chain_int_type = self.whnf(op1_b.type)
+            pre_op1 = (op1_b, op1_updates)
+        elif first_typed is not None and first_typed >= 2:
+            unwrapped_typed = self._unwrap_group(operand_nodes[first_typed])
+            if unwrapped_typed["kind"] in {"name", "member"}:
+                saved_updates = list(self.last_call_updates)
+                self.last_call_updates = []
+                try:
+                    peek_b = self.expression(operand_nodes[first_typed], chain_env)
+                    if not self.last_call_updates and self._int_spec(peek_b.type) is not None:
+                        chain_int_type = self.whnf(peek_b.type)
+                finally:
+                    self.last_call_updates = saved_updates
+
+        eval_bindings: list[_Binding] = []
+        mids: list[_Term | None] = [None] * len(operand_nodes)
+        cmps: list[_Term] = []
+        subst_map: list[tuple[int, _Term]] = []
+        pushed_facts = 0
+        try:
+            for idx, opnd in enumerate(operand_nodes):
+                if idx >= 2:
+                    fact = cmps[-1]
+                    for mid_id, actual_term in subst_map:
+                        fact = self.substitute(fact, mid_id, actual_term)
+                    self.active_facts.append(fact)
+                    pushed_facts += 1
+                if idx == 1 and pre_op1 is not None:
+                    b, op_updates = pre_op1
+                else:
+                    self.last_call_updates = []
+                    if chain_int_type is not None and self._is_unsuffixed_int_expr(opnd):
+                        b = _Binding(self.check(opnd, chain_int_type, chain_env), chain_int_type)
+                    else:
+                        b = self.expression(opnd, chain_env)
+                    op_updates = list(self.last_call_updates)
+                    self.last_call_updates = []
+                if idx < 2 and op_updates:
+                    self._apply_call_updates(chain_env, opnd, op_updates)
+                    chain_updates.extend(op_updates)
+                elif idx >= 2 and op_updates:
+                    raise self.fail(
+                        "unsupported",
+                        "chained comparison short-circuit operand cannot mutate a loan",
+                        opnd,
+                    )
+                if chain_int_type is None and self._int_spec(b.type) is not None:
+                    chain_int_type = self.whnf(b.type)
+                eval_bindings.append(b)
+                if 1 <= idx <= len(operand_nodes) - 2:
+                    mid_var = self.fresh(b.type)
+                    mids[idx] = mid_var
+                    subst_map.append((cast("int", mid_var.value), b.term))
+                if idx >= 1:
+                    link_idx = idx - 1
+                    lhs_term = mids[link_idx]
+                    lhs_b = _Binding(lhs_term, eval_bindings[link_idx].type) if lhs_term is not None else eval_bindings[0]
+                    rhs_term = mids[idx]
+                    rhs_b = _Binding(rhs_term, b.type) if rhs_term is not None else b
+                    cmp_b = self._elaborate_comparison_pair(
+                        operators[link_idx],
+                        op_nodes[link_idx],
+                        lhs_b,
+                        rhs_b,
+                        operand_nodes[link_idx],
+                        opnd,
+                        node,
+                    )
+                    cmps.append(cmp_b.term)
+        finally:
+            for _ in range(pushed_facts):
+                self.active_facts.pop()
+            self.last_call_updates = enclosing_updates
+
+        self.last_call_updates = [*enclosing_updates, *chain_updates]
+        acc = cmps[-1]
+        for j in range(len(operators) - 2, -1, -1):
+            mid_var = mids[j + 1]
+            if mid_var is None:
+                raise self.fail("protocol", "missing middle binder in comparison_chain", node)
+            conj = _apps(_constant("&&"), cmps[j], acc)
+            acc = _app(_term("lam", eval_bindings[j + 1].type, conj, value=mid_var.value), eval_bindings[j + 1].term)
+        return _Binding(acc, _BOOL)
 
     def _structural_eq_bool(
         self: _Elaborator, operand_type: _Term, left_term: _Term, right_term: _Term, node: Node
@@ -3811,6 +3965,8 @@ class _IntrinsicsMixin:
             return self.block(node, environment)
         if kind == "binary":
             return self._elaborate_binary(node, environment)
+        if kind == "comparison_chain":
+            return self._elaborate_comparison_chain(node, environment)
         if kind == "pipe":
             return self._elaborate_pipe(node, environment)
         if kind == "pipe_placeholder":

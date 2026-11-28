@@ -3834,6 +3834,15 @@ class _FunctionLowerer:
             return lplace
         return None
 
+    @staticmethod
+    def _comparison_chain_pairs(expr: dict[str, object]) -> list[dict[str, object]]:
+        operands = _ast_nodes(expr.get("operands", []))
+        operators = _ast_nodes(expr.get("operators", []))
+        return [
+            {"kind": "binary", "operator": op, "left": lhs, "right": rhs}
+            for op, lhs, rhs in zip(operators, operands, operands[1:], strict=False)
+        ]
+
     def _emit_conjunctive_index_facts(self, current: str, expr: object) -> str:
         if not isinstance(expr, dict):
             return current
@@ -3848,12 +3857,14 @@ class _FunctionLowerer:
             if operand.get("kind") == "binary" and _op_text(operand.get("operator")) == "&&":
                 pending.extend((_ast_node(operand["right"]), _ast_node(operand["left"])))
                 continue
-            ne_fact = self._extract_index_ne(operand)
-            if ne_fact is not None and ne_fact[2]:
-                current = self._emit(current, AssumeIndexNe(ne_fact[0], ne_fact[1]), "assume_ne")
-            norealloc = self._extract_no_realloc_guard(operand)
-            if norealloc is not None:
-                current = self._emit(current, AssumeNoRealloc(norealloc), "assume_norealloc")
+            targets = self._comparison_chain_pairs(operand) if operand.get("kind") == "comparison_chain" else [operand]
+            for target in targets:
+                ne_fact = self._extract_index_ne(target)
+                if ne_fact is not None and ne_fact[2]:
+                    current = self._emit(current, AssumeIndexNe(ne_fact[0], ne_fact[1]), "assume_ne")
+                norealloc = self._extract_no_realloc_guard(target)
+                if norealloc is not None:
+                    current = self._emit(current, AssumeNoRealloc(norealloc), "assume_norealloc")
         return current
 
     def _lower_condition(
@@ -3893,16 +3904,25 @@ class _FunctionLowerer:
             current = self._fresh_node("if_then")
             self._connect(split, current)
             self._connect(split, failure)
-            ne_fact = self._extract_index_ne(operand)
-            if ne_fact is not None:
-                left_sym, right_sym, on_true = ne_fact
-                if on_true:
-                    current = self._emit(current, AssumeIndexNe(left_sym, right_sym), "assume_ne")
-                else:
-                    else_fact = (left_sym, right_sym)
-            norealloc = self._extract_no_realloc_guard(operand)
-            if norealloc is not None:
-                current = self._emit(current, AssumeNoRealloc(norealloc), "assume_norealloc")
+            if operand.get("kind") == "comparison_chain":
+                for pair_node in self._comparison_chain_pairs(operand):
+                    pair_ne = self._extract_index_ne(pair_node)
+                    if pair_ne is not None and pair_ne[2]:
+                        current = self._emit(current, AssumeIndexNe(pair_ne[0], pair_ne[1]), "assume_ne")
+                    pair_norealloc = self._extract_no_realloc_guard(pair_node)
+                    if pair_norealloc is not None:
+                        current = self._emit(current, AssumeNoRealloc(pair_norealloc), "assume_norealloc")
+            else:
+                ne_fact = self._extract_index_ne(operand)
+                if ne_fact is not None:
+                    left_sym, right_sym, on_true = ne_fact
+                    if on_true:
+                        current = self._emit(current, AssumeIndexNe(left_sym, right_sym), "assume_ne")
+                    else:
+                        else_fact = (left_sym, right_sym)
+                norealloc = self._extract_no_realloc_guard(operand)
+                if norealloc is not None:
+                    current = self._emit(current, AssumeNoRealloc(norealloc), "assume_norealloc")
             if operand.get("kind") in {"is", "is_expression"}:
                 current = self._bind_pattern_from_captures(
                     current, _ast_node(operand["pattern"]), captures, self._try_place(_ast_node(operand["value"])),
@@ -4071,6 +4091,29 @@ class _FunctionLowerer:
                 current, _ = self._lower_expr(current, left)
                 current, _ = self._lower_expr(current, right)
                 return current, ()
+
+            if kind == "comparison_chain":
+                operands = _ast_nodes(expr.get("operands", []))
+                if not operands:
+                    return current, ()
+                current, _ = self._lower_expr(current, operands[0])
+                if len(operands) == 1:
+                    return current, ()
+                current, _ = self._lower_expr(current, operands[1])
+                if len(operands) == 2:
+                    return current, ()
+                join = self._fresh_node("join_cmp_chain")
+                saved_handles = dict(self.handles)
+                cur = current
+                for rhs in operands[2:]:
+                    split = self._emit(cur, Nop(), "cmp_chain_split")
+                    rhs_entry = self._fresh_node("cmp_chain_rhs")
+                    self._connect(split, join)
+                    self._connect(split, rhs_entry)
+                    cur, _ = self._lower_expr(rhs_entry, rhs)
+                self._connect(cur, join)
+                self.handles = saved_handles
+                return join, ()
 
             if kind == "pipe":
                 current, _ = self._lower_expr(current, _ast_node(expr["left"]))

@@ -373,6 +373,16 @@ class _StatementsMixin:
                 prop, inner_rebuild = res_r
                 return prop, lambda repl: self._with_node_field(node, "right", inner_rebuild(repl))
             return None
+        if kind == "comparison_chain":
+            operands = self.nodes(node["operands"])
+            for i in range(min(2, len(operands))):
+                res_o = self._split_first_propagate(operands[i])
+                if res_o is not None:
+                    if i > 0:
+                        self._require_propagation_order(operands[:i], operands[i], node)
+                    prop, inner_rebuild = res_o
+                    return prop, self._make_list_rebuilder(node, "operands", operands, i, inner_rebuild)
+            return None
         if kind == "tuple":
             vals = self.nodes(node["values"])
             for i, v in enumerate(vals):
