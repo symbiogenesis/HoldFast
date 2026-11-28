@@ -1157,9 +1157,9 @@ public async void Invalid(ref BorrowCell<Buffer> cell, tracked Permit permit) {
 import Core.Buffers;
 import Storage.Devices as Devices;
 import Storage.Flags { State, Busy as Occupied, Idle, };
-public Nat Advance(Nat state, Nat register, Nat transition, Nat rule, Nat when,
+public Nat Advance(Nat state, Nat register, Nat transition, Nat rule, Nat whenVal,
                    Nat next, Nat schedule, Nat cycle, Nat machine, Nat hardware) {
-    let result = state + register + transition + rule + when + next + schedule + cycle + machine + hardware;
+    let result = state + register + transition + rule + whenVal + next + schedule + cycle + machine + hardware;
     return result;
 }
 alias Word = u64;
@@ -1534,12 +1534,12 @@ public Unit Run(ref Nat x)
 """, ("effect_set", "effects", "effects_block", "unary", "binary")),
     Fixture("pin-patterns-and-match-guards", """// café: pin equality patterns and match-arm when guards keep exact byte spans.
 module PinAndGuardSyntax;
-public Nat Decode(Header hdr, Nat expected, Nat when) {
+public Nat Decode(Header hdr, Nat expected, Nat limit) {
     let tag = match (hdr) {
         Header(== Protocol.Magic, len) when len > 0 => len,
         Header(== expected, len) when (len > 0) => len + 1,
         Header(Version: == (expected + 1), Length: len) when hdr is Header(_, v) && v > 0 => v,
-        _ when Valid(when) => when,
+        _ when Valid(limit) => limit,
         _ => 0,
     };
     match (hdr) {
@@ -1549,15 +1549,15 @@ public Nat Decode(Header hdr, Nat expected, Nat when) {
         _ => return tag;
     }
 }
-public Nat UseGuards(Option<Nat> opt, Nat expected, Nat when) {
+public Nat UseGuards(Option<Nat> opt, Nat expected, Nat limit) {
     let == expected = expected else { return 0; }
     let Header(== expected, len) = hdr else { return 0; }
     if (hdr is Header(== expected, len) && len > 0) {
         return len;
     }
     let test = opt is == Some(expected);
-    return match (when) {
-        when when when == 1 => when,
+    return match (limit) {
+        threshold when threshold == 1 => threshold,
         _ => 0,
     };
 }
@@ -1969,6 +1969,8 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("using-unbraced-body", b"module M; void F() { using (let h = Open()) Read(in h); }", "syntax"),
     ("pipe-missing-rhs", b"module M; Nat F(Nat x) => x |> ;", "syntax"),
     ("match-guard-missing-expression", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) when => v, None => 0 };", "syntax"),
+    ("when-as-identifier", b"module M; Nat F(Nat when) => when;", "syntax"),
+    ("irrefutable-let-pin-pattern", b"module M; void F(Nat x, Nat expected) { let == expected = x; }", "syntax"),
     ("pin-pattern-missing-expression", b"module M; Nat F(Nat x) => match (x) { == => 0, _ => 1 };", "syntax"),
     ("pin-pattern-with-grade", b"module M; Nat F(Nat x, Nat expected) => match (x) { == expected @ q => 0, _ => 1 };", "syntax"),
     ("match-guard-unparenthesized-lambda", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) when y => y + 1 => v, None => 0 };", "syntax"),
@@ -5093,10 +5095,10 @@ def _pin_and_guard_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
     _exact_span(source, pins[0], b"== Protocol.Magic")
     _exact_span(source, pins[2], b"== (expected + 1)")
     use_guards = _named(tree, "function", "UseGuards")
-    contextual_cases = [node for node in nodes(use_guards) if node.get("kind") == "expression_case"]
-    if len(contextual_cases) != 2 or not isinstance(contextual_cases[0].get("guard"), dict):
-        raise ValueError("contextual 'when' binder with match guard lost guard role")
-    _exact_span(source, contextual_cases[0], b"when when when == 1 => when")
+    guarded_cases = [node for node in nodes(use_guards) if node.get("kind") == "expression_case"]
+    if len(guarded_cases) != 2 or not isinstance(guarded_cases[0].get("guard"), dict):
+        raise ValueError("guarded match arm lost guard role")
+    _exact_span(source, guarded_cases[0], b"threshold when threshold == 1 => threshold")
 
 
 def _as_pattern_syntax_roles(source: bytes, result: dict[str, Json]) -> None:

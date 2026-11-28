@@ -292,7 +292,6 @@ s_value_identifier:
 | REGISTER { name $startpos $endpos "register" }
 | TRANSITION { name $startpos $endpos "transition" }
 | RULE { name $startpos $endpos "rule" }
-| WHEN { name $startpos $endpos "when" }
 | NEXT { name $startpos $endpos "next" }
 | SCHEDULE { name $startpos $endpos "schedule" }
 | CYCLE { name $startpos $endpos "cycle" }
@@ -670,6 +669,10 @@ s_nonempty_simple_statement:
     { make (kind ^ "_else") $startpos $endpos
         [("pattern", pattern.syntax); ("value", value.syntax); ("else", otherwise.syntax)]
         [pattern; value; otherwise] }
+| kind=s_local_kind pattern=s_else_pin_pattern EQUAL value=s_expression ELSE otherwise=s_block
+    { make (kind ^ "_else") $startpos $endpos
+        [("pattern", pattern.syntax); ("value", value.syntax); ("else", otherwise.syntax)]
+        [pattern; value; otherwise] }
 | s_typed_initializer SEMICOLON { refuse_bare_local $startpos }
 | RETURN value=option(s_expression) SEMICOLON
     { make "return" $startpos $endpos [("value", optional value)] (children value) }
@@ -796,12 +799,15 @@ s_local_pattern:
     { build_as_pattern $startpos $endpos pattern binder grade }
 s_local_pattern_atom:
   value=s_product_pattern { value }
-| value=s_pin_pattern { value }
 | first=s_value_identifier values=s_pattern_arguments
     { build_pattern $startpos $endpos first (Some values) None }
 | first=s_value_identifier rest=nonempty_list(s_path_segment) values=option(s_pattern_arguments)
     { let target = name $startpos $endpos (String.concat "." (name_text first :: rest)) in
       build_pattern $startpos $endpos target values None }
+s_else_pin_pattern:
+  value=s_pin_pattern { value }
+| pattern=s_else_pin_pattern AS binder=s_identifier grade=option(s_pattern_grade)
+    { build_as_pattern $startpos $endpos pattern binder grade }
 s_product_pattern:
   s_parameter_open RPAREN { make "unit_pattern" $startpos $endpos [] [] }
 | s_parameter_open value=s_pattern RPAREN

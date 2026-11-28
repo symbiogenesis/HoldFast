@@ -151,7 +151,7 @@ public Nat Decode(Header hdr, Nat magic, Nat input)
     };
     match (input)
     {
-        when when when == 1 => return decoded + when;
+        threshold when threshold == 1 => return decoded + threshold;
         _ => return decoded;
     }
 }
@@ -160,7 +160,7 @@ public Nat Decode(Header hdr, Nat magic, Nat input)
         formatted, orig_comp, fmt_comp = mathematical_authoring.format_checked(compiled, source)
         ensure(b"== (magic + 1)" in formatted, f"formatter altered pin parenthesization:\n{formatted.decode()}")
         ensure(b"when (len > 0)" in formatted, f"formatter altered guard parenthesization:\n{formatted.decode()}")
-        ensure(b"when when when == 1" in formatted, f"formatter altered contextual when guard:\n{formatted.decode()}")
+        ensure(b"threshold when threshold == 1" in formatted, f"formatter altered guard arm:\n{formatted.decode()}")
         ensure(mathematical_authoring.format_syntax(compiled, formatted) == formatted, "formatting not idempotent")
         ensure(orig_comp.gallina.split("\n", 2)[2] == fmt_comp.gallina.split("\n", 2)[2],
                "formatted Gallina differed from original")
@@ -399,11 +399,20 @@ public Nat Mutate(ref Nat x) effects writes(x) => x;
          "public Nat F(Nat x) => match (x) { _ => 0, n when 1 => n };",
          "type"),
         ("refutable-let-pin",
-         "public Nat F(Nat x, Nat expected) { let == expected = x; return 0; }",
+         "public Nat F(Nat x, Nat expected) { let (== expected, _) = (x, 0); return 0; }",
          "type"),
         ("unbound-sibling-in-pin",
          "public Nat F((Nat, Nat) p) => match (p) { (a, == a) => a, _ => 0 };",
          "name"),
+        ("literal-pin-nat",
+         "public Nat F(Nat x) => match (x) { == 1 => 1, _ => 0 };",
+         "type"),
+        ("literal-pin-bool",
+         "public Nat F(bool x) => match (x) { == true => 1, _ => 0 };",
+         "type"),
+        ("literal-pin-unit",
+         "public Nat F(Unit x) => match (x) { == () => 1 };",
+         "type"),
         ("mutating-pin-expression",
          "public Nat F(Nat x, ref Nat state) effects writes(state) => match (x) { == Mutate(ref state) => 1, _ => 0 };",
          "unsupported"),

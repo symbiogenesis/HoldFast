@@ -74,6 +74,9 @@ class _PatternsMixin:
         if kind == "wildcard_pattern":
             return _Pat("wild", node)
         if kind == "pin_pattern":
+            inner_val = self._unwrap_group(self.node(node["value"]))
+            if inner_val["kind"] in {"nat", "bool", "character", "string", "unit"}:
+                raise self.fail("type", "match literal directly instead of '== <literal>'", node)
             return _Pat("pin", node)
         if kind == "as_pattern":
             self.no_roles(node, "grade")
