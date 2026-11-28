@@ -90,9 +90,9 @@ public Nat Extract(Option<Delivery> candidate, Nat fallback)
       "labeled_pattern", "let_else", "var_else", "is", "match_expression")),
     Fixture("familiar-generic-calls-and-expression-arms", """// café: token shape fixes every generic application.
 module Familiar;
-import HoldFast.Numerics;
-alias Count = int;
-alias Qualified = HoldFast.Numerics.ulong;
+import Core.Types;
+alias Count = i32;
+alias Qualified = Core.Types.Word;
 definition T Identity<T>(T value) => value;
 definition Nat Choose(Option<Nat> option) => match (option) {
     Some(value) => Identity<Nat>(value), None => 0,

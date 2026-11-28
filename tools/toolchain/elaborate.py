@@ -40,7 +40,6 @@ from toolchain.elaborate_types import (
     _CHAR,
     _INT_SPECS,
     _NAT,
-    _NUMERICS_ALIASES,
     _PRELUDE,
     _PROP,
     _SORT,
@@ -394,8 +393,6 @@ class _Elaborator(
         for spec in _INT_SPECS.values():
             bind(spec.name, _SORT)
         self.globals["byte"] = self.globals["u8"]
-        for alias_name, target_name in _NUMERICS_ALIASES.items():
-            self.globals[f"HoldFast.Numerics.{alias_name}"] = self.globals[target_name]
         bind("Prop", _SORT)
         bind("Succ", self.pi(_NAT, _NAT))
         a = self.fresh(_SORT)
@@ -3295,7 +3292,7 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
     for mname in order_names:
         if scopes is not None:
             for dependency, site in decoded[mname][4]:
-                if dependency != "HoldFast.Numerics" and dependency not in scopes[mname].modules:
+                if dependency not in scopes[mname].modules:
                     raise decoded[mname][2].error("name", f"module '{mname}' has no declared dependency on '{dependency}'", site)
         if mname not in visited:
             visit(mname)

@@ -3454,17 +3454,16 @@ def _unary_op(operator: str, inner: Form) -> Form:
 
 def _represented_integers_and_conversions() -> None:
     fixture = _Fixture("Numerics")
-    _import_decl(fixture, "HoldFast.Numerics", items=(("int", None),))
 
     # Constants and literal forms (decimal, hex, binary, _ separators, contextual, negative min)
     fixture.constant("ByteMax", _type("byte"), _member(_variable("byte"), "Max"))
     fixture.constant("U8Bits", _NAT, _member(_variable("u8"), "Bits"))
-    fixture.constant("I32Min", _type("int"), _member(_variable("i32"), "Min"))
+    fixture.constant("I32Min", _type("i32"), _member(_variable("i32"), "Min"))
     fixture.constant("I32MinLit", _type("i32"), _unary_op("-", _int_lit("2147483648", "i32")))
     fixture.constant("I8MinContextual", _type("i8"), _unary_op("-", _int_lit("128")))
     fixture.constant("HexMask", _type("u16"), _int_lit("0xFF_00", "u16"))
     fixture.constant("BinFlags", _type("u8"), _int_lit("0b1010_0101", "u8"))
-    fixture.constant("QualifiedIntMax", _type("HoldFast.Numerics.int"), _member(_member(_variable("HoldFast"), "Numerics"), "int.Max") if False else _member(_member(_member(_variable("HoldFast"), "Numerics"), "int"), "Max"))
+    fixture.constant("I32Max", _type("i32"), _member(_variable("i32"), "Max"))
 
     # Precondition-checked arithmetic and bitwise operations
     fixture.definition(
@@ -6403,9 +6402,8 @@ def _package_edition_imports() -> None:
         app = _Fixture("App")
         for path, alias in order:
             _import_decl(app, path, alias=alias)
-        _import_decl(app, "HoldFast.Numerics", items=(("int", None),))
         app.definition("Lookup", _NAT, (), _natural(7))
-        app.definition("Keep", _type("int"), (("x", _type("int")),), _variable("x"))
+        app.definition("Keep", _type("i32"), (("x", _type("i32")),), _variable("x"))
         for name, receiver, expected in (("First", "Catalog", 3), ("Second", "Other", 5)):
             law = _binary("==", _call(_member(_variable(receiver), "Lookup")), _natural(expected))
             app.theorem(name, (), law, _assert(law))
@@ -6455,14 +6453,14 @@ def _selective_imports() -> None:
     lib, client = _Fixture("Flags"), _Fixture("Client")
     lib.union("State", (("Busy", ()), ("Idle", ())))
     lib.definition("Status", _NAT, (), _natural(7))
-    _import_decl(client, "Flags", items=(("State", None), ("Busy", "Occupied"), ("Idle", None)))
-    _import_decl(client, "HoldFast.Numerics", items=(("int", "Word"),))
+    lib.alias("Word", _type("i32"))
+    _import_decl(client, "Flags", items=(("State", None), ("Busy", "Occupied"), ("Idle", None), ("Word", "Count")))
     client.definition("Code", _NAT, (("s", _type("State")),), _match_expr(_variable("s"), (
         (_pat_ctor("Occupied"), _natural(1)), (_pat_ctor("Idle"), _natural(0)),
     )))
     law = _binary("==", _call("Code", _variable("Occupied")), _natural(1))
     client.theorem("SelectedConstructor", (), law, _assert(law))
-    client.definition("RoundTrip", _type("Word"), (("x", _type("Word")),), _variable("x"))
+    client.definition("RoundTrip", _type("Count"), (("x", _type("Count")),), _variable("x"))
     elaborate_package([client.response(), lib.response()])
     client.definition("ImplicitOpen", _NAT, (), _call("Status"))
     with raises(HoldFastError, msg="selective import exposed an unselected export") as raised:

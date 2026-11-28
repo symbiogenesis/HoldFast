@@ -139,7 +139,6 @@ Use the implementing type or a receiver value to call an interface method.
 | `bool`, `Unit` | Exactly `false`/`true`, and the single value `()`; no integer truthiness | P (`bool`), M |
 | `Nat` | Unbounded mathematical natural number. Runtime use needs a selected representation and range relation | P, M |
 | `u8`…`u64`, `i8`…`i64`, `byte`, `usize` | Fixed-width target integers; `usize` has the target's XLEN width ([primitive semantics](first-release.md#primitive-semantics)) | M (closed values) |
-| `int`, `uint`, `long`, `ulong` | Exact aliases exported by `HoldFast.Numerics`. Use the module rules to bring them into scope. [Numeric aliases](first-release.md#primitive-semantics) | M |
 | `char` | One Unicode scalar value | M |
 | Tuples `(A, B)` | Products, eliminated by tuple patterns | M |
 | `Option<T>`, `Result<T, E>` | Library unions with `Some(v)`/`None` and `Ok(v)`/`Err(e)`; absence and failure are explicit cases | M |

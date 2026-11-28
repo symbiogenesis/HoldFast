@@ -115,7 +115,6 @@ binds that policy as follows; the target bridge must prove the binding.
 | --- | --- |
 | `bool`, `Unit` | Exactly `false`/`true`, and the single unit value `()`. Integers have no truthiness conversion. |
 | `u8`, `u16`, `u32`, `u64`; `i8`, `i16`, `i32`, `i64` | Unsigned values range from zero to `2^w - 1`; signed values range from `-2^(w-1)` to `2^(w-1) - 1`. Bitwise signed representation is two's complement. `byte` is an alias for `u8`. |
-| Standard numeric aliases | The standard library module `HoldFast.Numerics` exports ordinary public aliases `int = i32`, `uint = u32`, `long = i64` and `ulong = u64`. Each denotes exactly its target type, including representation, arithmetic and proof obligations. Width-named spellings remain available. |
 | `usize` | Unsigned index/count arithmetic at the target's declared XLEN width. This is not a capability's representation, permission to address all values of that width, or a pointer/integer conversion. Target specialization fixes the width and its representability obligations. |
 | Mathematical `Nat` and integers | Specification/static values with their mathematical operations. Runtime use needs a selected finite representation and a proved range relation; there is no implicit arbitrary-precision runtime. |
 | Integer literals | Decimal, binary and hexadecimal digits with the [separator rules](../tooling/authoring-tools.md#numeric-separators) denote exact mathematical magnitudes. A suffix or expected type determines the representation; an unconstrained runtime literal needs an annotation. No machine-default integer type is guessed. A syntactic negative integer literal is checked as one signed value, admitting the signed minimum; negation of an already typed expression obeys the ordinary range rule. An out-of-range literal is a compile-time error. |
@@ -124,7 +123,7 @@ binds that policy as follows; the target bridge must prove the binding.
 | Checked arithmetic | Named `CheckedAdd`, `CheckedSub`, `CheckedMul`, `CheckedNeg`, `CheckedDiv` and `CheckedRem` return `Result<T, ArithmeticError>` with the ordinary value on `Ok`, otherwise the named `Overflow` or `ZeroDivisor` case. Division checks zero before signed quotient overflow; `CheckedRem(MIN, -1)` returns `Ok(0)`. They do not mutate their inputs or expose a partial result. |
 | Modular and saturating arithmetic | Named `WrappingAdd`, `WrappingSub`, `WrappingMul` and `WrappingNeg` reduce modulo `2^w`, interpreting the resulting bits as the selected signed/unsigned type. `SaturatingAdd`, `SaturatingSub`, `SaturatingMul` and `SaturatingNeg` clamp the exact result to that type's minimum/maximum. There is no implicit modular conversion and no wrapping division/remainder in this initial vocabulary. |
 | Bitwise operations and shifts | Bitwise operations use the selected `w` bits. Named `ShiftLeft` and `ShiftRight` take a `usize` count and require `count < w`; no implicit masking of excessive counts. Numeric left shift additionally requires the mathematical result to fit. Explicit `WrappingShiftLeft` discards high bits but retains the count bound. Right shift is zero-filling for unsigned and sign-extending for signed values, equivalent to floor division by `2^count`. `CheckedShiftLeft` and `CheckedShiftRight` return `InvalidShift` for an excessive count; the former returns `Overflow` for numeric left-shift range failure. |
-| Conversions and comparisons | Infallibly wider scalar conversion uses `T.From(x)` (such as `long.From(x)` from `int`); range- or sign-checked conversion uses `T.TryFrom(x)` (such as `usize.TryFrom(x)` from `int`) and returns a named range failure; a proved conversion requires its range premise. Explicit truncation/reinterpretation uses a separately named bit operation. Ordering compares mathematical values within one type. Executable equality is Boolean through a selected decidable operation; proposition equality and transport stay in proof/contract interpretation. |
+| Conversions and comparisons | Infallibly wider scalar conversion uses `T.From(x)` (such as `i64.From(x)` from `i32`); range- or sign-checked conversion uses `T.TryFrom(x)` (such as `usize.TryFrom(x)` from `i32`) and returns a named range failure; a proved conversion requires its range premise. Explicit truncation/reinterpretation uses a separately named bit operation. Ordering compares mathematical values within one type. Executable equality is Boolean through a selected decidable operation; proposition equality and transport stay in proof/contract interpretation. |
 | Layout and encoding | Scalar representation/alignment is fixed by the target/ABI. Integer-to-byte encoding uses explicitly named little- or big-endian library operations; native record layout and padding never define a wire format. Capability fabrication and implicit pointer/integer conversion remain excluded. |
 | Floating point | Not in this initial runtime release. A future consumer must select formats, NaN/signed-zero/rounding and exception behavior, equality/ordering, constant evaluation and target correspondence together. Parser recognition or existing hardware floating-point instructions supply no HoldFast support claim. |
 
@@ -132,20 +131,7 @@ The [e-means numerical research candidate](../extensions/numerical-workloads.md)
 retains separate consumer and arithmetic qualification gates beyond this runtime
 scope; it adds no primitive or first-release client.
 
-Numeric aliases follow the [module rules](#modules-and-packages). Use
-`import HoldFast.Numerics { int };` for an unqualified `int`, or plain
-`import HoldFast.Numerics;` to bind the `Numerics` namespace (`Numerics.int`).
-An explicit namespace alias also works, as does the fully qualified
-`HoldFast.Numerics.int`.
-The dependency lock binds the standard library package and its definitions;
-there is no implicit prelude or import-order precedence. A duplicate local or
-imported alias name is diagnosed under the same rules as another duplicate
-binding; explicit qualification identifies the intended declaration. The source
-facts retain that alias declaration and source spelling while type equality,
-instance coherence, representation and lowering use the target type identity.
-An alias creates no new nominal type, distinct implementation instance, runtime
-conversion, numeric suffix or default integer type. Literals follow the suffix and expected-type rule. Qualify alias/target agreement,
-resolution, collisions, range refusals and source provenance.
+Fixed-width integer types use width-named spellings (`i8`–`i64`, `u8`–`u64`, `byte = u8`, `usize`) directly without implicit defaults or standard alias imports; there is no implicit prelude or import-order precedence. Explicit arithmetic intrinsics reside under `HoldFast.Numerics` (such as `HoldFast.Numerics.WrappingAdd`).
 
 Named operations require library implementations and checked operation laws.
 Generic operator overloading preserves primitive meanings and explicit conversions.

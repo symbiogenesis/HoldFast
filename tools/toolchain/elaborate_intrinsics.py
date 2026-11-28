@@ -12,7 +12,6 @@ from toolchain.elaborate_types import (
     _INT_INTRINSICS,
     _INT_SPECS,
     _NAT,
-    _NUMERICS_ALIASES,
     _PROP,
     _SORT,
     _U8,
@@ -1337,7 +1336,7 @@ class _IntrinsicsMixin:
             mag = _parse_numeric_magnitude(cast("str", operand_node["value"]))
             val = -mag
             if suffix:
-                canonical = "u8" if suffix == "byte" else _NUMERICS_ALIASES.get(suffix, suffix)
+                canonical = "u8" if suffix == "byte" else suffix
                 spec = _INT_SPECS.get(canonical)
             else:
                 spec = self._int_spec(expected_int) if expected_int is not None else None
@@ -3413,8 +3412,10 @@ class _IntrinsicsMixin:
             mag = _parse_numeric_magnitude(cast("str", node["value"]))
             suffix = cast("str", node["suffix"])
             if suffix:
-                canonical = "u8" if suffix == "byte" else _NUMERICS_ALIASES.get(suffix, suffix)
-                spec = _INT_SPECS[canonical]
+                canonical = "u8" if suffix == "byte" else suffix
+                spec = _INT_SPECS.get(canonical)
+                if spec is None:
+                    raise self.fail("type", f"unknown integer literal suffix '{suffix}'", node)
                 if not spec.min_val <= mag <= spec.max_val:
                     raise self.fail(
                         "type",

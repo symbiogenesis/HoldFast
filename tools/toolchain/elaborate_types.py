@@ -162,12 +162,6 @@ _INT_SPECS: dict[str, _IntSpec] = {
 }
 _U8 = _INT_SPECS["u8"].const
 _USIZE = _INT_SPECS["usize"].const
-_NUMERICS_ALIASES: dict[str, str] = {
-    "int": "i32",
-    "uint": "u32",
-    "long": "i64",
-    "ulong": "u64",
-}
 _INT_INTRINSICS = {
     "ShiftLeft",
     "ShiftRight",

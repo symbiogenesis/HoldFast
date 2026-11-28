@@ -667,7 +667,7 @@ overlapping/shared-mutation attempts. Their acceptance is no semantic verdict.
 
 Development parser supports typed `let`/`var`, comma-separated match arms, math `=>` bodies, and generic calls; pure prototype checks typed immutable `Nat`/`bool` locals.
 
-**Bindings and aliases.** `let [T] name = value` and `var [T] name = value` (bare `T name = value;` refused). `HoldFast.Numerics` integer aliases ([primitive contract](first-release.md#primitive-semantics)) require explicit import/qualification, use ordinary type syntax (no new keywords, implicit conversions, suffixes, or default widths), and match underlying types in identity, range, layout, and operators.
+**Bindings and aliases.** `let [T] name = value` and `var [T] name = value` (bare `T name = value;` refused). Fixed-width primitives ([primitive contract](first-release.md#primitive-semantics)) use explicit width-named spellings (`i8`–`i64`, `u8`–`u64`, `byte = u8`, `usize`) directly without implicit conversions or default widths.
 
 **Match arms and mathematical bodies.** Per [Concise authoring syntax](#concise-authoring-syntax), matches use `PATTERN => ...` without `case` (`case PATTERN:`, `{,}`, `,,`, and missing separators refused); `definition ... => EXPR;` uses arrow, while initializers, constants, type/associated-type aliases, and grade-domain equations keep `=`.
 

@@ -11,7 +11,6 @@ from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
     _NAT,
-    _NUMERICS_ALIASES,
     _SORT,
     _U8,
     _UNIT,
@@ -384,7 +383,7 @@ class _PatternsMixin:
             amount = _parse_numeric_magnitude(cast("str", pat.node["value"]))
             suffix = cast("str", pat.node["suffix"])
             if suffix:
-                canonical = "u8" if suffix == "byte" else _NUMERICS_ALIASES.get(suffix, suffix)
+                canonical = "u8" if suffix == "byte" else suffix
                 if canonical != spec.name:
                     raise self.fail(
                         "type",

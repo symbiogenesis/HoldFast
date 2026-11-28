@@ -20,7 +20,6 @@ from toolchain.elaborate_types import (
     _CHAR,
     _GALLINA,
     _NAT,
-    _NUMERICS_ALIASES,
     _PROP,
     _SORT,
     _U8,
@@ -1317,19 +1316,6 @@ class _DeclarationsMixin:
             raise self.fail("name", f"import namespace '{namespace}' conflicts with an existing binding", node)
         if qualified_only:
             self.module_aliases.add(namespace)
-        if imp_name == "HoldFast.Numerics":
-            for short_name, bindings in self._import_bindings(
-                node, namespace, set(_NUMERICS_ALIASES),
-            ).items():
-                target = self.globals[_NUMERICS_ALIASES[short_name]]
-                for alias_name in bindings:
-                    if (alias_name in self.globals and self.globals[alias_name] != target) or (
-                        alias_name in self.records or alias_name in self.unions or alias_name in self.union_ctors
-                        or alias_name in self.interfaces or alias_name in self.module_aliases
-                    ):
-                        raise self.fail("name", f"import alias '{alias_name}' conflicts with an existing declaration", node)
-                    self.globals[alias_name] = target
-            return
         if imp_name == self.module_name:
             raise self.fail("name", f"module '{imp_name}' cannot import itself", node)
         if imp_name in self.imported_modules:
