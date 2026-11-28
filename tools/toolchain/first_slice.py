@@ -1486,7 +1486,7 @@ def _lower_function_to_c(
         out_lines: list[str] = []
         for st in stmts:
             skind = str(st.get("kind", ""))
-            if skind in {"assert", "proof", "calc"}:
+            if skind in {"assert", "proof"}:
                 continue
             prefix: list[str] = []
             first_line = len(out_lines)

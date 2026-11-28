@@ -1999,12 +1999,6 @@ class _ProofsMixin:
                 )
                 child_facts.extend(sub_facts)
                 continue
-            if kind == "calc":
-                sub_facts = self._elaborate_calc_statement(
-                    self.node(statement["body"], "block"), child_env, (*active_facts, *child_facts)
-                )
-                child_facts.extend(sub_facts)
-                continue
             if kind == "let_else":
                 if index == len(statements) - 1:
                     raise self.fail("type", "a pure block requires an explicit terminal return after let-else", statement)
@@ -2402,77 +2396,7 @@ class _ProofsMixin:
                 )
                 new_facts.extend(sub)
                 continue
-            if kind == "calc":
-                sub = self._elaborate_calc_statement(
-                    self.node(statement["body"], "block"), extended, (*facts, *new_facts)
-                )
-                new_facts.extend(sub)
-                continue
             raise self.fail("unsupported", f"statement '{kind}' requires the full frontend", statement)
-        return new_facts
-
-    def _elaborate_calc_statement(
-        self: _Elaborator, body_node: Node, environment: dict[str, _Binding], facts: tuple[_Binding, ...]
-    ) -> list[_Binding]:
-        self.node(body_node, "block")
-        statements = self.nodes(body_node["statements"])
-        if not statements:
-            raise self.fail("type", "calc block requires at least one equality step", body_node)
-        extended = dict(environment)
-        new_facts: list[_Binding] = []
-        chain_type: _Term | None = None
-        chain_start: _Term | None = None
-        chain_curr: _Term | None = None
-        chain_proof: _Term | None = None
-        final_step = next((step for step in reversed(statements) if step["kind"] == "assert"), None)
-        for statement in statements:
-            self.site = statement
-            kind = statement["kind"]
-            if kind in {"let", "typed_local", "let_pattern", "constant_local"}:
-                extended = self._local_with_facts(statement, extended, new_facts)
-                continue
-            if kind != "assert":
-                raise self.fail(
-                    "type",
-                    f"calc block statements must be equality assertions ('assert lhs == rhs'), got '{kind}'",
-                    statement,
-                )
-            step_fact = self._elaborate_assert(statement, extended, (*facts, *new_facts))
-            extracted = self._extract_equality(step_fact.type)
-            if extracted is None:
-                raise self.fail(
-                    "type",
-                    "calc block steps must be equality assertions ('assert lhs == rhs')",
-                    statement,
-                )
-            eq_type, u, v = extracted
-            if chain_proof is not None and statement is not final_step and statement["by"] is None:
-                observe(self, "HOLDFAST129", statement,
-                        "reflexive step adds nothing to this calculation" if u == v else None)
-            new_facts.append(step_fact)
-            if chain_proof is None:
-                chain_type = eq_type
-                chain_start = u
-                chain_curr = v
-                chain_proof = step_fact.term
-            else:
-                if chain_type is None or chain_start is None or chain_curr is None:
-                    raise self.fail("protocol", "internal calc chain state missing", statement)
-                if not (self._try_unify(eq_type, chain_type) and self._try_unify(u, chain_curr)):
-                    raise self.fail(
-                        "type",
-                        "calculational proof step left-hand side does not match previous right-hand side",
-                        statement,
-                    )
-                chain_proof = _apps(
-                    _constant("Trans"), chain_type, chain_start, chain_curr, v, chain_proof, step_fact.term
-                )
-                chain_curr = v
-                new_facts.append(
-                    _Binding(chain_proof, _apps(_constant("Eq"), chain_type, chain_start, chain_curr))
-                )
-        if chain_proof is None:
-            raise self.fail("type", "calc block requires at least one equality step", body_node)
         return new_facts
 
     def _try_instantiate_existential(

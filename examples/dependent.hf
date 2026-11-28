@@ -378,18 +378,17 @@ public RangeWindow RebalanceWindow()
     return window;
 }
 
-public lemma CalcChainCheck(Nat a, Nat b, Nat c)
+public lemma TransitiveChainCheck(Nat a, Nat b, Nat c)
     requires a == b
     requires b == c
     ensures a == c
     proof
     {
-        calc
+        assert a == c by
         {
             assert a == b;
             assert b == c;
         }
-        assert a == c;
     }
 
 public Unit InitBounds(u32 base, out u32 low, out u32 high)

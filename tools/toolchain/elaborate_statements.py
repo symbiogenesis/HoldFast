@@ -78,9 +78,7 @@ class _StatementsMixin:
             if statement["kind"] == "assert":
                 return [self._elaborate_assert(statement, environment, facts)]
             body = self.node(statement["body"], "block")
-            if statement["kind"] == "proof":
-                return self._elaborate_proof_statement(body, environment, facts)
-            return self._elaborate_calc_statement(body, environment, facts)
+            return self._elaborate_proof_statement(body, environment, facts)
 
     def _branch_guard(self: _Elaborator, condition: _Term, truth: bool) -> tuple[_Binding, ...]:
         if not self.in_executable_function:
@@ -2490,7 +2488,7 @@ class _StatementsMixin:
                 if kind == "expression_statement":
                     extended = self._elaborate_expression_statement(statement, extended)
                     continue
-                if kind in {"assert", "proof", "calc"}:
+                if kind in {"assert", "proof"}:
                     sub_facts = self._statement_proof_facts(statement, extended, (*facts, *statement_facts))
                     if kind == "assert" and statement["by"] is None:
                         observe(self, "HOLDFAST128", statement, "assertion repeats a proof fact already in scope"
@@ -4196,7 +4194,7 @@ class _StatementsMixin:
                     continue
                 if kind in {"break", "continue"}:
                     raise self.fail("type", f"'{kind}' statement is only permitted inside a loop", statement)
-                if kind in {"assert", "proof", "calc"}:
+                if kind in {"assert", "proof"}:
                     step_facts = self._statement_proof_facts(statement, extended, (*active_facts, *statement_facts))
                     if kind == "assert" and statement["by"] is None and index + 1 < len(statements):
                         observe(self, "HOLDFAST128", statement, "assertion repeats a proof fact already in scope"

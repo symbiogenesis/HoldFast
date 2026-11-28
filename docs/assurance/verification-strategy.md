@@ -417,8 +417,8 @@ Schematic bounded-buffer interface:
 ```text
 interface IBufferStorage<Handle> {
     type Index;
-    predicate Owns(Handle target, Seq<byte> contents);
-    predicate ValidIndex(Index index, Nat length);
+    definition bool Owns(Handle target, Seq<byte> contents);
+    definition bool ValidIndex(Index index, Nat length);
 
     byte Read(in Handle target, Index index);
     void Write(ref Handle target, Index index, byte value);

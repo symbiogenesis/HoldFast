@@ -333,7 +333,7 @@ let identifier state lexbuf =
   | "requires" -> REQUIRES | "ensures" -> ENSURES | "restores" -> RESTORES
   | "where" -> WHERE | "effects" -> EFFECTS | "invariant" -> INVARIANT
   | "decreases" -> DECREASES | "progress" -> PROGRESS
-  | "view" -> VIEW | "grows" -> GROWS | "type" -> TYPE | "predicate" -> PREDICATE
+  | "view" -> VIEW | "grows" -> GROWS | "type" -> TYPE
   | "operation" -> refuse "syntax" lexbuf "abstract callable declarations omit 'operation'"
   | "proof" -> PROOF | "effect" -> EFFECT | "resumes" -> RESUMES
   | "handle" -> HANDLE | "shallow" -> SHALLOW | "with" -> WITH | "resume" -> RESUME
@@ -344,7 +344,7 @@ let identifier state lexbuf =
   | "break" -> BREAK | "continue" -> CONTINUE | "definition" -> DEFINITION
   | "theorem" -> THEOREM | "lemma" -> LEMMA | "inductive" -> INDUCTIVE
   | "coinductive" -> COINDUCTIVE | "universe" -> UNIVERSE | "forall" -> FORALL
-  | "exists" -> EXISTS | "assert" -> ASSERT | "by" -> BY | "calc" -> CALC
+  | "exists" -> EXISTS | "assert" -> ASSERT | "by" -> BY
   | "machine" -> MACHINE | "hardware" -> HARDWARE | "state" -> STATE | "register" -> REGISTER
   | "transition" -> TRANSITION | "rule" -> RULE | "when" -> WHEN
   | "next" -> NEXT | "schedule" -> SCHEDULE | "cycle" -> CYCLE

@@ -152,7 +152,6 @@ The compiler reports these advisory lint IDs.
 | `HOLDFAST126` | A verdict match reconstructs its scrutinee unchanged |
 | `HOLDFAST127` | Checked arithmetic or conversion always succeeds within its represented bounds |
 | `HOLDFAST128` | An intermediate assertion repeats existing proof evidence |
-| `HOLDFAST129` | A reflexive intermediate step contributes nothing to a calculation |
 | `HOLDFAST130` | A nonrecursive definition declares a termination measure |
 | `HOLDFAST131` | A loop invariant or measure repeats a fact already supplied by its context or range |
 | `HOLDFAST132` | A ghost parameter is unused in the checked declaration |

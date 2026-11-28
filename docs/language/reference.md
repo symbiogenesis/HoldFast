@@ -457,7 +457,6 @@ public struct Buffer<ghost Nat capacity>
 | --- | --- | --- |
 | `proof { ... }` | Proof block whose steps elaborate to checked obligations and erase from runtime code | M |
 | `assert P;`, `assert P by e;`, `assert P by (h1, h2, ...);`, `assert P by { ... }` | Intermediate fact, optionally justified by a lemma call, a multi-fact tuple of justifications, or a nested proof block | M |
-| `calc { assert a == b; assert b == c; }` | Calculational chain of transitive equalities | M |
 | `forall (T x) => P`, `exists (T x) => P` | Quantified propositions; a quantifier at the root of a clause is parenthesized | M |
 | Named hole `?name` | Each occurrence reports its available expected type or proposition and local context. An open goal blocks the build. [Mathematical diagnostics](../tooling/elaboration-prototype.md#named-goals) | M |
 
@@ -469,7 +468,7 @@ arithmetic over bounded scalars is automatic; nonlinear facts need an explicit
 step. [Typed holes and invalidation](core-design.md#typed-holes-and-invalidation)
 own hole identity.
 
-**Parsed example** (a lemma with a calculational proof):
+**Parsed example** (a lemma with an explicit proof):
 
 ```text
 module Reference.Proofs;
@@ -478,10 +477,6 @@ public lemma AddZero(Nat n)
     ensures n + 0 == n
     proof
     {
-        calc
-        {
-            assert n + 0 == n;
-        }
         assert n + 0 == n;
     }
 ```

@@ -377,7 +377,7 @@ public definition Nat ClassifyCharacter(char value) => match (value)
 public interface IResourceFamily<T : Type<u>> requires Representable(T)
 {
     type Output : Type<u> requires Formed(T);
-    predicate Ready(T value) requires Stable(value);
+    definition bool Ready(T value) requires Stable(value);
 }
 
 public union ResourceOutcome<T : Type<u>> requires Representable(T)

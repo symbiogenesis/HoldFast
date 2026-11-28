@@ -736,7 +736,7 @@ public Result<byte, BuildFailure> TryStore(ref Span<byte> dst, byte value, bool 
     return Ok(value);
 }
 """),
-        ("mutable-locals-loops-invariants-slots-and-calc", """module LoopsInvariantsSlotsReplay;
+        ("mutable-locals-loops-invariants-slots-and-proof", """module LoopsInvariantsSlotsReplay;
 public usize SumPrefix(usize limit)
     requires limit <= 6usize
     ensures result == limit
@@ -784,16 +784,15 @@ public Slots<u32, 4> RelocateFirstSlot(Slots<u32, 4> src, Slots<u32, 4> dst)
     TransferType<u32>(ref s, ref d, 1usize);
     return d;
 }
-public lemma CalcTransitive(Nat a, Nat b, Nat c)
+public lemma TransitiveEquality(Nat a, Nat b, Nat c)
     requires a == b
     requires b == c
     ensures a == c
     proof {
-        calc {
+        assert a == c by {
             assert a == b;
             assert b == c;
         }
-        assert a == c;
     }
 """),
         ("out-initialization-loans-interfaces-and-impls", """module OutInterfacesImplsReplay;
@@ -1252,9 +1251,9 @@ public Nat RoundTripOwned()
         ("record-invariant-violation",
          "public record Ordered(u32 Low, u32 High) invariant Valid: Low <= High; "
          "public definition Ordered Wrong() => Ordered(10u32, 2u32);", "type"),
-        ("calc-broken-chain",
+        ("proof-bad-step",
          "public lemma Wrong(Nat a, Nat b, Nat c) requires a == b requires b == c ensures a == c "
-         "proof { calc { assert a == b; assert c == c; } }", "type"),
+         "proof { assert a == c by { assert c == b; } }", "type"),
         ("out-uninitialized-return", "public Unit Wrong(out Nat dst) { return; }", "type"),
         ("out-read-before-init", "public Nat Wrong(out Nat dst) { return dst; }", "type"),
         ("out-old-forbidden",

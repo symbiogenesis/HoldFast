@@ -352,9 +352,7 @@ loan escape and per-call resource transitions require elaboration.
 
 Union, inductive and coinductive declarations accept ordinary declaration contracts
 between their generic telescope and body. Constructors accept them after the
-optional result type. Pure `definition` and `predicate` declarations accept them
-after their parameter telescope and before `=>` (or a predicate's terminating
-semicolon). Associated types accept them before an optional `=` definition.
+optional result type. Pure `definition` declarations accept them after their parameter telescope and before `=>`. Associated types accept them before an optional `=` definition.
 Each of these nodes exposes a `contracts` array, empty when omitted. Thus domain
 laws, graded storage, indexed outcomes and type families share the existing
 contract language; their laws do not acquire parser authority.

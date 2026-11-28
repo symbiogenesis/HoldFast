@@ -690,10 +690,10 @@ interface Family<T : Type<u>> {
     type Value<U : Type<u>> : Type<u> requires Formed(U);
     type Selected : Type<u> requires Stable(T) = T;
     type Legacy;
-    predicate Readable(T value) requires Ready(value) = Stable(value);
-    predicate Closed(T value) requires Law(T);
+    definition bool Readable(T value) requires Ready(value) => Stable(value);
+    definition bool Closed(T value) requires Law(T);
 }
-""", ("generic_parameter", "associated_type", "predicate", "contract", "function_type")),
+""", ("generic_parameter", "associated_type", "definition", "contract", "function_type")),
     Fixture("type-valued-dependent-matches", """// café: structural types stay inside explicit type expressions.
 module TypeFamilies;
 universe u;
@@ -1166,7 +1166,7 @@ alias Word = u64;
 namespace Internal {
     public interface Storage<T> {
         type Handle;
-        predicate Owns(Handle target);
+        definition bool Owns(Handle target);
         void Read();
         lemma ReadLaw(Handle target) ensures Owns(target);
     }
@@ -1342,14 +1342,13 @@ public lemma Reflexive(Nat n)
     requires n >= 0
     ensures forall (Nat x) => x == x
     proof {
-        calc { n + 0 == n; n == n; }
         assert n == n;
         assert n == n by Reflexivity(n);
         assert n == n by { assert n + 0 == n; }
         ?step;
     }
 public theorem Witness() ensures exists (Nat n) => n == 0;
-""", ("universe", "definition", "inductive", "coinductive", "lemma", "theorem", "quantifier", "calc", "assert")),
+""", ("universe", "definition", "inductive", "coinductive", "lemma", "theorem", "quantifier", "proof", "assert")),
     Fixture("represented-numeric-patterns", """module Patterns;
 public bool IsLow(byte value) {
     match (value) {
@@ -1821,7 +1820,8 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("constructor-missing-law", b"module M; union Result { Ok() : Result ensures; }", "syntax"),
     ("constructor-result-after-law", b"module M; union Result { Ok() ensures Ready() : Result; }", "syntax"),
     ("definition-missing-law", b"module M; definition Nat F() requires => 0;", "syntax"),
-    ("predicate-missing-law", b"module M; predicate P(Nat n) requires = true;", "syntax"),
+    ("predicate-removed", b"module M; predicate P(Nat n) = true;", "syntax"),
+    ("calc-removed", b"module M; lemma L() ensures true proof { calc { assert true == true; } }", "syntax"),
     ("literal-generic-missing-neighbor", b"module M; alias A = Indexed<true,,>;", "syntax"),
     ("typed-callable-generic-depth", b"module M; void F() { let f = Fn<T : "
      + b"Box<" * 257 + b"T" + b">" * 257 + b">() -> T => value; }", "limit"),
@@ -3362,15 +3362,15 @@ def _kinded_family_roles(source: bytes, result: dict[str, Json]) -> None:
     legacy = _named(family, "associated_type", "Legacy")
     if legacy.get("kind_annotation") is not None or legacy.get("contracts") != []:
         raise ValueError("surface unannotated associated type fabricated a kind or law")
-    readable = _named(family, "predicate", "Readable")
+    readable = _named(family, "definition", "Readable")
     clauses = _contract_roles(readable, ["requires"])
     _exact_span(source, clauses[0], b"requires Ready(value)")
-    if _texts(readable.get("definition")) != ["Stable", "value"]:
-        raise ValueError("surface predicate contract displaced its defining expression")
-    closed = _named(family, "predicate", "Closed")
+    if _texts(readable.get("value")) != ["Stable", "value"]:
+        raise ValueError("surface definition contract displaced its defining expression")
+    closed = _named(family, "definition", "Closed")
     _contract_roles(closed, ["requires"])
-    if closed.get("definition") is not None:
-        raise ValueError("surface predicate signature acquired a defining expression")
+    if _texts(closed.get("result")) != ["bool"]:
+        raise ValueError("surface definition signature lost its return type")
 
 
 def _type_expression_roles(source: bytes, result: dict[str, Json]) -> None:

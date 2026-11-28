@@ -33,8 +33,8 @@ def _inline_packet_proofs() -> None:
     proof {
         let byteBefore = rawLen;
         assert byteBefore == rawLen;
+        assert rawLen == rawLen;
     }
-    calc { assert rawLen == rawLen; }
 """
     annotated = source.replace(body, assertion + proof + body)
     with parser.cached_build(root) as compiled:
@@ -76,7 +76,7 @@ private u8 Read(in u8 slot) effects reads(slot) => slot;
 """
     readonly = b"""public u8 Observe(in u8 slot) effects none {
     proof { let seen = Read(in slot); assert seen == slot; }
-    calc { let same = slot; assert same == slot; }
+    proof { let same = slot; assert same == slot; }
     return 0u8;
 }
 public Unit Produce(out u8 slot) effects writes(slot) {
@@ -100,7 +100,7 @@ public u8 AfterRead(ref u8 slot) effects writes(slot) {
         for signature, statement, diagnostic in (
             ("out u8 slot", "assert Init(out slot) == true;", "'out' argument"),
             ("out u8 slot", "proof { let ok = Init(out slot); assert ok == true; }", "'out' argument"),
-            ("ref u8 slot", "calc { assert Bump(ref slot) == true; }", "'ref' argument"),
+            ("ref u8 slot", "proof { assert Bump(ref slot) == true; }", "'ref' argument"),
             ("u8 slot", "proof { let taken = move slot; assert taken == taken; }", "move a runtime value"),
         ):
             body = f"public Unit Bad({signature}) {{\n    {statement}\n    return;\n}}\n".encode()

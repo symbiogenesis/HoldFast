@@ -110,7 +110,7 @@ _FIELDS: dict[str, set[str]] = {
     "effects_block": {"values", "body"},
     "lifetime": {"name"},
     "propagate": {"value"},
-    "assert": {"value", "by"}, "proof": {"body"}, "calc": {"body"},
+    "assert": {"value", "by"}, "proof": {"body"},
     "hole": {"name"},
 }
 _OPTIONAL_FIELDS = {
@@ -694,10 +694,10 @@ class _Protocol:
                     cursor = self._token(node, cursor, b";")
             else:
                 cursor = self._token(node, cursor, b";")
-        elif kind in {"calc", "proof"}:
+        elif kind == "proof":
             if not isinstance(node["body"], dict) or node["body"].get("kind") != "block":
-                raise self.error("protocol", f"{kind} statement requires a block body", node)
-            cursor = self._token(node, cursor, kind.encode())
+                raise self.error("protocol", "proof statement requires a block body", node)
+            cursor = self._token(node, cursor, b"proof")
             cursor = self._child(node, span, cursor, node["body"])
         elif kind in {"if", "if_expression"}:
             cursor = self._token(node, cursor, b"if")

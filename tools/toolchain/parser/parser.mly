@@ -111,10 +111,10 @@ let rec is_range = function
 %token OWNED MOVE IN REF OUT GHOST TRACKED SCOPED SHARED REGION CAPTURES GRADE DOMAIN
 %token REQUIRES ENSURES RESTORES WHERE EFFECTS INVARIANT DECREASES PROGRESS
 %token DISTINCT USING
-%token VIEW GROWS TYPE PREDICATE PROOF
+%token VIEW GROWS TYPE PROOF
 %token EFFECT RESUMES HANDLE SHALLOW WITH RESUME DISPOSE REHANDLE
 %token AWAIT SCOPE OPEN LIFTS SPAWN COMMIT ON CANCEL CANCELED VAR FOREACH WHILE MATCH BREAK CONTINUE
-%token DEFINITION THEOREM LEMMA INDUCTIVE COINDUCTIVE UNIVERSE FORALL EXISTS ASSERT BY CALC
+%token DEFINITION THEOREM LEMMA INDUCTIVE COINDUCTIVE UNIVERSE FORALL EXISTS ASSERT BY
 %token MACHINE HARDWARE STATE REGISTER TRANSITION RULE WHEN NEXT SCHEDULE CYCLE
 %token FN FNMUT FNONCE IS CARRIER ZERO ONE ADD MUL ADMITS INTERPRET LAWS
 %token LBRACKET RBRACKET DOT COLON AT QUESTION RANGE ARROW FATARROW IMPLIES IFF PIPE DOLLAR
@@ -368,12 +368,6 @@ s_decl:
     { make "associated_type" $startpos $endpos [("name", type_name); ("generics", array generics);
         ("kind_annotation", optional kind); ("contracts", array contracts);
         ("definition", optional definition)] (generics @ children kind @ contracts @ children definition) }
-| PREDICATE predicate_name=s_identifier generics=s_generics LPAREN
-  parameters=comma_list(s_parameter) RPAREN contracts=list(s_declaration_clause)
-  definition=option(s_value_definition) SEMICOLON
-    { make "predicate" $startpos $endpos [("name", predicate_name); ("generics", array generics);
-        ("parameters", array parameters); ("contracts", array contracts); ("definition", optional definition)]
-        (generics @ parameters @ contracts @ children definition) }
 | UNIVERSE universe=s_identifier SEMICOLON
     { make "universe" $startpos $endpos [("name", universe)] [] }
 | DEFINITION header=s_callable_header contracts=list(s_declaration_clause) FATARROW value=s_expression SEMICOLON
@@ -681,7 +675,7 @@ s_nonempty_simple_statement:
     { make "return" $startpos $endpos [("value", optional value)] (children value) }
 | BREAK SEMICOLON { make "break" $startpos $endpos [] [] }
 | CONTINUE SEMICOLON { make "continue" $startpos $endpos [] [] }
-| kind=s_proof_block_kind body=s_block { make kind $startpos $endpos [("body", body.syntax)] [body] }
+| PROOF body=s_block { make "proof" $startpos $endpos [("body", body.syntax)] [body] }
 | ASSERT value=s_expression justification=s_assert_tail
     { let by_node, parts = justification in
       make "assert" $startpos $endpos [("value", value.syntax); ("by", by_node)] (value :: parts) }
@@ -714,8 +708,6 @@ s_iteration_mode:
 s_iteration_binding:
   binding_name=s_identifier grade=option(s_grade) { binding_name, None, grade }
 | annotation=s_type binding_name=s_identifier grade=option(s_grade) { binding_name, Some annotation, grade }
-%inline s_proof_block_kind:
-  PROOF { "proof" } | CALC { "calc" }
 s_assert_tail:
   SEMICOLON { Null, [] }
 | BY justification=s_expression SEMICOLON

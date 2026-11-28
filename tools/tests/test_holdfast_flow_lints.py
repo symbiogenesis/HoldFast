@@ -114,10 +114,8 @@ private lemma Calculation(Nat a, Nat b, Nat c)
     ensures a == c
 proof
 {
-    calc
-    {
+    assert a == c by {
         assert a == b;
-        assert b == b;
         assert b == c;
     }
 }
@@ -152,7 +150,7 @@ def _flow() -> None:
         ensure(code == 0 and not stdout, stderr)
         expected = {
             "HOLDFAST103": 1, "HOLDFAST125": 2, "HOLDFAST126": 2, "HOLDFAST127": 2,
-            "HOLDFAST128": 1, "HOLDFAST129": 1, "HOLDFAST130": 1, "HOLDFAST131": 3, "HOLDFAST132": 1,
+            "HOLDFAST128": 1, "HOLDFAST130": 1, "HOLDFAST131": 3, "HOLDFAST132": 1,
         }
         for rule, count in expected.items():
             ensure(stderr.count(f"warning {rule}:") == count, f"expected {count} {rule} findings:\n{stderr}")

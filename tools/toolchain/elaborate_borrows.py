@@ -1342,7 +1342,7 @@ class _BorrowMixin:
                 next_facts = list(cur_facts)
                 next_env = self._local_with_facts(stmt, dict(cur_env), next_facts, record_active=True)
                 return step_seq(idx + 1, next_env, next_facts)
-            if kind in {"assert", "proof", "calc"}:
+            if kind in {"assert", "proof"}:
                 sub_facts = self._statement_proof_facts(stmt, dict(cur_env), (*facts, *cur_facts))
                 return step_seq(idx + 1, cur_env, [*cur_facts, *sub_facts])
             if kind == "assignment":

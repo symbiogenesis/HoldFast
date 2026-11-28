@@ -2899,7 +2899,6 @@ export const HOLDFAST_GRAMMAR = Object.freeze({
     "await",
     "break",
     "by",
-    "calc",
     "cancel",
     "canceled",
     "captures",
@@ -2952,7 +2951,6 @@ export const HOLDFAST_GRAMMAR = Object.freeze({
     "open",
     "out",
     "owned",
-    "predicate",
     "private",
     "progress",
     "proof",
@@ -3687,26 +3685,6 @@ class MathParser {
     this.expect("symbol", "{");
     const steps = [];
     while (this.current.kind !== "eof" && !this.match("symbol", "}")) {
-      if (this.match("word", "calc")) {
-        const calcSite = this.current.site;
-        this.expect("symbol", "{");
-        const calcAssertions = [];
-        while (this.current.kind !== "eof" && !this.match("symbol", "}")) {
-          const assertSite = this.expect("word", "assert").site;
-          const prop = this.parseExpression();
-          if (this.match("word", "by")) {
-            if (this.current.text === "{") {
-              this.skipBalancedBraces();
-            } else {
-              this.parseExpression();
-            }
-          }
-          this.expect("symbol", ";");
-          calcAssertions.push({ prop, site: assertSite });
-        }
-        steps.push({ kind: "calc", assertions: calcAssertions, site: calcSite });
-        continue;
-      }
       const assertSite = this.expect("word", "assert").site;
       const prop = this.parseExpression();
       if (this.match("word", "by")) {
@@ -4934,11 +4912,7 @@ export function projectGrammarSemanticTokens(sourceText) {
   function walkProof(proof, typeParams, valueParams, locals) {
     if (!proof) return;
     for (const step of proof.steps || []) {
-      if (step.kind === "calc") {
-        for (const a of step.assertions || []) {
-          walkExpr(a.prop, typeParams, valueParams, locals);
-        }
-      } else if (step.kind === "assert") {
+      if (step.kind === "assert") {
         walkExpr(step.prop, typeParams, valueParams, locals);
       }
     }
@@ -6648,14 +6622,7 @@ class MathElaborator {
   checkProofBlock(proof, env) {
     if (!proof) return;
     for (const step of proof.steps) {
-      if (step.kind === "calc") {
-        for (const item of step.assertions) {
-          const val = this.evalExpr(item.prop, env);
-          if (val !== true) {
-            throw new HoldFastError("type", item.site.line, item.site.column, "calc proof assertion failed");
-          }
-        }
-      } else if (step.kind === "assert") {
+      if (step.kind === "assert") {
         const val = this.evalExpr(step.prop, env);
         if (val !== true) {
           throw new HoldFastError("type", step.site.line, step.site.column, "proof assertion failed");

@@ -4916,15 +4916,6 @@ def _while_stmt(
     return form
 
 
-def _calc_stmt(*steps: Form) -> Form:
-    def form(fixture: _Fixture) -> Node:
-        start = fixture.offset
-        fixture.write("calc ")
-        body_node = _block_stmts(*steps)(fixture)
-        return fixture.node("calc", start, body=body_node)
-    return form
-
-
 def _record_def_member(
     name: str,
     result: Form,
@@ -5378,8 +5369,8 @@ def _bounded_while_loops_and_decreases_contracts() -> None:
     _refuses(non_decreasing, "type", "strictly decrease")
 
 
-def _calculational_proofs_requires_and_multi_ensures() -> None:
-    fixture = _Fixture("CalcAndMultiEnsures")
+def _proof_blocks_requires_and_multi_ensures() -> None:
+    fixture = _Fixture("ProofAndMultiEnsures")
     fixture.definition(
         "Double",
         _NAT,
@@ -5388,14 +5379,12 @@ def _calculational_proofs_requires_and_multi_ensures() -> None:
         contracts=(_contract("requires", _binary("<=", _variable("x"), _natural(100))),),
     )
     fixture.theorem(
-        "ChainCalcAndMultiEnsures",
+        "ChainProofAndMultiEnsures",
         (("a", _NAT), ("b", _NAT), ("c", _NAT)),
         _binary("==", _variable("a"), _variable("c")),
         _block_stmts(
-            _calc_stmt(
-                _assert(_binary("==", _variable("a"), _variable("b"))),
-                _assert(_binary("==", _variable("b"), _variable("c"))),
-            ),
+            _assert(_binary("==", _variable("a"), _variable("b"))),
+            _assert(_binary("==", _variable("b"), _variable("c"))),
             _assert(_binary("==", _variable("c"), _variable("a"))),
         ),
         contracts=(
@@ -5407,24 +5396,6 @@ def _calculational_proofs_requires_and_multi_ensures() -> None:
     source, response = fixture.response()
     emitted = elaborate(source, response).gallina
     ensure("_ensures_1" in emitted, "multiple ensures clauses on theorem did not emit _ensures_1")
-
-    bad_calc = _Fixture("BadCalcStep")
-    bad_calc.theorem(
-        "BrokenChain",
-        (("a", _NAT), ("b", _NAT), ("c", _NAT)),
-        _binary("==", _variable("a"), _variable("c")),
-        _block_stmts(
-            _calc_stmt(
-                _assert(_binary("==", _variable("a"), _variable("b"))),
-                _assert(_binary("==", _variable("c"), _variable("c"))),
-            ),
-        ),
-        contracts=(
-            _contract("requires", _binary("==", _variable("a"), _variable("b"))),
-            _contract("requires", _binary("==", _variable("b"), _variable("c"))),
-        ),
-    )
-    _refuses(bad_calc, "type", "left-hand side does not match previous right-hand side")
 
 
 def _record_member_methods_and_contracts() -> None:
@@ -7510,7 +7481,7 @@ def cases() -> list[Case]:
             Case("structural-equality-and-seq-contains", _structural_equality_and_seq_contains),
             Case("postfix-indexing-and-indexed-assignment", _postfix_indexing_and_indexed_assignment),
             Case("bounded-while-loops-and-decreases-contracts", _bounded_while_loops_and_decreases_contracts),
-            Case("calculational-proofs-requires-and-multi-ensures", _calculational_proofs_requires_and_multi_ensures),
+            Case("proof-blocks-requires-and-multi-ensures", _proof_blocks_requires_and_multi_ensures),
             Case("record-member-methods-and-contracts", _record_member_methods_and_contracts),
             Case("out-loan-parameters-and-initialization-tracking", _out_loan_parameters_and_initialization_tracking),
             Case("interfaces-nonoverlapping-impls-and-where-constraints", _interfaces_nonoverlapping_impls_and_where_constraints),

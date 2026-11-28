@@ -2885,7 +2885,7 @@ class _DeclarationsMixin:
                 for child in children:
                     if not isinstance(child, dict) or "kind" not in child:
                         continue
-                    if (child["kind"] in {"proof", "assert", "contract", "calc", "invariant"}
+                    if (child["kind"] in {"proof", "assert", "contract", "invariant"}
                         or key in {"type", "signature", "generics"}
                         or (node["kind"] == "generic_application" and key == "arguments")):
                         lo, hi = child["span"]
@@ -2917,7 +2917,7 @@ class _DeclarationsMixin:
             return self._collect_runtime_read_names(
                 self.node(node["body"]), candidates, active_shadow
             )
-        if kind in {"assert", "proof", "calc", "contract", "invariant", "open_invariant"}:
+        if kind in {"assert", "proof", "contract", "invariant", "open_invariant"}:
             if kind == "open_invariant" and isinstance(node.get("body"), dict):
                 return self._collect_runtime_read_names(
                     self.node(node["body"]), candidates, active_shadow
