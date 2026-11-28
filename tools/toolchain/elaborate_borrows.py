@@ -1282,40 +1282,45 @@ class _BorrowMixin:
                 cases = self.nodes(stmt["cases"])
                 if not cases:
                     return step_seq(idx + 1, cur_env, cur_facts)
-                # Lower match into acc_type via sum/bool branch chain or match expression
-                arm_accs: list[_Term] = []
-                arm_envs: list[dict[str, _Binding]] = []
-                arm_ctrls: list[str | None] = []
-                saved_uninit = set(self.uninitialized_out_params)
-                for arm in cases:
-                    pat = self._parse_pattern(self.node(arm["pattern"]), set())
-                    arm_env = dict(cur_env)
-                    self.uninitialized_out_params = set(saved_uninit)
-                    self._typecheck_pattern(pat, scrut_b.type, arm_env, pattern_bindings=arm_env)
-                    arm_stmts = self.nodes(arm["statements"])
-                    a_acc, a_env, a_ctrl = self._elaborate_returning_block(
-                        arm_stmts,
-                        arm_env,
-                        ret_type,
-                        (*facts, *cur_facts),
-                        allow_break=allow_break,
-                        snap_names=snap_names,
-                        state_names=state_names,
-                    )
-                    arm_accs.append(a_acc)
-                    arm_envs.append(a_env)
-                    arm_ctrls.append(a_ctrl)
-                _ = arm_envs
-                # Check for union sum_match when 2 constructors (e.g. Result / Option)
-                uhead, _uargs = self.spine(self.whnf(scrut_b.type))
-                if uhead.kind == "const" and isinstance(uhead.value, str) and uhead.value in self.unions_by_type:
-                    uinfo = self.unions_by_type[uhead.value]
-                    scrut_v = self.fresh(scrut_b.type)
-                    motive = _term("lam", scrut_b.type, acc_type, value=scrut_v.value)
-                    if len(uinfo.constructors) == 2 and len(cases) == 2:
-                        arm_terms_ordered = list(arm_accs)
-                        if all(c == "return" for c in arm_ctrls):
-                            return _term("sum_match", motive, scrut_b.term, arm_terms_ordered[0], arm_terms_ordered[1]), cur_env, "return"
+                has_guard_or_pin = any(
+                    arm.get("guard") is not None or self._pattern_has_pin(self.node(arm["pattern"]))
+                    for arm in cases
+                )
+                if not has_guard_or_pin:
+                    # Lower match into acc_type via sum/bool branch chain or match expression
+                    arm_accs: list[_Term] = []
+                    arm_envs: list[dict[str, _Binding]] = []
+                    arm_ctrls: list[str | None] = []
+                    saved_uninit = set(self.uninitialized_out_params)
+                    for arm in cases:
+                        pat = self._parse_pattern(self.node(arm["pattern"]), set())
+                        arm_env = dict(cur_env)
+                        self.uninitialized_out_params = set(saved_uninit)
+                        self._typecheck_pattern(pat, scrut_b.type, arm_env, pattern_bindings=arm_env)
+                        arm_stmts = self.nodes(arm["statements"])
+                        a_acc, a_env, a_ctrl = self._elaborate_returning_block(
+                            arm_stmts,
+                            arm_env,
+                            ret_type,
+                            (*facts, *cur_facts),
+                            allow_break=allow_break,
+                            snap_names=snap_names,
+                            state_names=state_names,
+                        )
+                        arm_accs.append(a_acc)
+                        arm_envs.append(a_env)
+                        arm_ctrls.append(a_ctrl)
+                    _ = arm_envs
+                    # Check for union sum_match when 2 constructors (e.g. Result / Option)
+                    uhead, _uargs = self.spine(self.whnf(scrut_b.type))
+                    if uhead.kind == "const" and isinstance(uhead.value, str) and uhead.value in self.unions_by_type:
+                        uinfo = self.unions_by_type[uhead.value]
+                        scrut_v = self.fresh(scrut_b.type)
+                        motive = _term("lam", scrut_b.type, acc_type, value=scrut_v.value)
+                        if len(uinfo.constructors) == 2 and len(cases) == 2:
+                            arm_terms_ordered = list(arm_accs)
+                            if all(c == "return" for c in arm_ctrls):
+                                return _term("sum_match", motive, scrut_b.term, arm_terms_ordered[0], arm_terms_ordered[1]), cur_env, "return"
                 # Fallback if not handled structurally: compile via match statement on synthetic block
                 synth_rest = statements[idx + 1:]
                 new_cases: list[Node] = []

@@ -543,6 +543,12 @@ class _GradedMixin:
                 parsed_cases: list[tuple[_Pat, Node]] = []
                 for arm in cases_nodes:
                     self.node(arm, "expression_case" if expression_arms else "case")
+                    if arm.get("guard") is not None or self._pattern_has_pin(self.node(arm["pattern"])):
+                        raise self.fail(
+                            "unsupported",
+                            "match guards and pin patterns on inductive families require the full frontend",
+                            arm,
+                        )
                     pat = self._parse_pattern(self.node(arm["pattern"]), set())
                     arm_val = self.node(arm["value"]) if expression_arms else arm
                     parsed_cases.append((pat, arm_val))

@@ -3620,6 +3620,25 @@ class _FunctionLowerer:
                 current, _ = self._lower_expr(current, end)
         return current
 
+    def _lower_pattern_pins(self, current: str | None, pattern: dict[str, object]) -> str | None:
+        pkind = pattern.get("kind")
+        if pkind == "pin_pattern":
+            current, _ = self._lower_expr(current, _ast_node(pattern["value"]))
+            return current
+        if pkind in {"group_pattern", "labeled_pattern"}:
+            inner = pattern.get("pattern")
+            return self._lower_pattern_pins(current, _ast_node(inner)) if inner is not None else current
+        if pkind == "tuple_pattern":
+            items = pattern.get("elements") if "elements" in pattern else pattern.get("patterns", [])
+            for item in _ast_nodes(items):
+                current = self._lower_pattern_pins(current, item)
+            return current
+        if pkind == "constructor_pattern":
+            for item in _ast_nodes(pattern.get("arguments", [])):
+                current = self._lower_pattern_pins(current, item)
+            return current
+        return current
+
     def _pattern_binders(self, pattern: dict[str, object]) -> list[str]:
         pkind = pattern.get("kind")
         if pkind == "binding_pattern":
@@ -4065,7 +4084,10 @@ class _FunctionLowerer:
             if kind in {"is", "is_expression", "as", "cast_expression"}:
                 val = _ast_node(expr["value"])
                 checks_case = kind in {"is", "is_expression"} and _checks_constructor(expr["pattern"])
-                return self._lower_expr(current, val, handles_result=checks_case, case_only=True)
+                current, caps = self._lower_expr(current, val, handles_result=checks_case, case_only=True)
+                if kind in {"is", "is_expression"}:
+                    current = self._lower_pattern_pins(current, _ast_node(expr["pattern"]))
+                return current, caps
 
             if kind in {"update", "with_expression"}:
                 src = _ast_node(expr.get("source") or expr["value"])
@@ -4133,8 +4155,9 @@ class _FunctionLowerer:
                     self._connect(split, arm_entry)
                     self.handles = dict(saved_handles)
                     pat = _ast_node(arm["pattern"])
-                    arm_curr: str | None = self._bind_pattern_from_captures(
-                        arm_entry, pat, scrut_caps, scrut_place
+                    arm_curr: str | None = self._lower_pattern_pins(arm_entry, pat)
+                    arm_curr = self._bind_pattern_from_captures(
+                        arm_curr, pat, scrut_caps, scrut_place
                     )
                     paths = self.result_bindings.get(id(pat), set())
                     self.visible_results = outer_results | paths
@@ -4562,6 +4585,7 @@ class _FunctionLowerer:
                 else_raw = stmt.get("else_body") if "else_body" in stmt else stmt.get("else")
                 else_body = _body_statements(else_raw)
                 current, caps = self._lower_expr(current, val, handles_result=_checks_constructor(pat), case_only=True)
+                current = self._lower_pattern_pins(current, pat)
                 split = self._emit(current, Nop(), "let_else_split")
                 ok_entry = self._fresh_node("let_else_ok")
                 else_entry = self._fresh_node("let_else_err")
@@ -4681,8 +4705,9 @@ class _FunctionLowerer:
                     self._connect(split, arm_entry)
                     self.handles = dict(saved_handles)
                     pat = _ast_node(arm["pattern"])
+                    arm_curr = self._lower_pattern_pins(arm_entry, pat)
                     arm_curr = self._bind_pattern_from_captures(
-                        arm_entry, pat, scrut_caps, scrut_place
+                        arm_curr, pat, scrut_caps, scrut_place
                     )
                     paths = self.result_bindings.get(id(pat), set())
                     self.visible_results = outer_results | paths

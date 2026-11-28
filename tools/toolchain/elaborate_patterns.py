@@ -53,12 +53,26 @@ class _PatternsMixin:
                     names.update(self._pattern_names(child))
         return frozenset(names)
 
+    def _pattern_has_pin(self: _Elaborator, node: Node) -> bool:
+        kind = node["kind"]
+        if kind == "pin_pattern":
+            return True
+        if kind in {"group_pattern", "labeled_pattern"}:
+            return self._pattern_has_pin(self.node(node["pattern"]))
+        if kind == "tuple_pattern":
+            return any(self._pattern_has_pin(item) for item in self.nodes(node["patterns"]))
+        if kind == "constructor_pattern":
+            return any(self._pattern_has_pin(item) for item in self.nodes(node["arguments"]))
+        return False
+
     def _parse_pattern(self: _Elaborator, node: Node, seen: set[str]) -> _Pat:
         self.tick()
         self.site = node
         kind = node["kind"]
         if kind == "wildcard_pattern":
             return _Pat("wild", node)
+        if kind == "pin_pattern":
+            return _Pat("pin", node)
         if kind == "binding_pattern":
             name = self.name(node["name"])
             if not name or "." in name or name == "_" or ("A" <= name[0] <= "Z") or name in seen:
@@ -140,6 +154,8 @@ class _PatternsMixin:
         self.tick()
         if earlier.kind == "wild":
             return True
+        if earlier.kind == "pin":
+            return False
         if earlier.kind != later.kind or len(earlier.args) != len(later.args):
             return False
         if earlier.kind == "union":
@@ -323,6 +339,18 @@ class _PatternsMixin:
                 if r_id in self.smaller_vars:
                     self.smaller_vars[r_id].add(cast("int", fresh_w.value))
             return fresh_w
+        if pat.kind == "pin":
+            target_expr = self.node(pat.node["value"])
+            saved_updates = list(self.last_call_updates)
+            self.last_call_updates = []
+            try:
+                target_term = self.check(target_expr, expected_type, environment)
+                if self.last_call_updates:
+                    raise self.fail("unsupported", "pin pattern expression cannot mutate a loan", pat.node)
+            finally:
+                self.last_call_updates = saved_updates
+            self._structural_eq_bool(expected_type, self.fresh(expected_type), target_term, pat.node)
+            return target_term
         if pat.kind == "unit":
             self.unify(expected_type, _UNIT)
             return _term("unit")
@@ -431,7 +459,7 @@ class _PatternsMixin:
         raise self.fail("protocol", f"unexpected internal pattern '{pat.kind}'", pat.node)
 
     def _require_irrefutable(self: _Elaborator, pat: _Pat) -> None:
-        if pat.kind in {"bool", "zero", "succ", "int_lit", "char", "string", "union"}:
+        if pat.kind in {"bool", "zero", "succ", "int_lit", "char", "string", "union", "pin"}:
             raise self.fail("type", "local pattern binding requires an irrefutable pattern; use match", pat.node)
         for child in pat.args:
             self._require_irrefutable(child)
@@ -1080,8 +1108,12 @@ class _PatternsMixin:
         inferred_result = expected
         local_visited: set[int] = set()
         forwarded_arms: set[int] = set()
-        forwardable = not synthetic and motive_body is None and len(rows) == 2 and (
-            {row.patterns[0].value for row in rows if row.patterns[0].kind == "union"}
+        forwardable = (
+            not synthetic
+            and motive_body is None
+            and len(rows) == 2
+            and all(row.arm.get("guard") is None for row in rows)
+            and {row.patterns[0].value for row in rows if row.patterns[0].kind == "union"}
             in ({"Ok", "Err"}, {"Some", "None"})
         )
         initial_uninit_out = set(self.uninitialized_out_params)
@@ -1139,8 +1171,37 @@ class _PatternsMixin:
                     ))
             return specialized
 
+        def merge_statement_refs(
+            cond: _Term,
+            yes_refs: dict[str, _Binding],
+            no_refs: dict[str, _Binding],
+            yes_guard: tuple[_Binding, ...],
+            no_guard: tuple[_Binding, ...],
+        ) -> None:
+            merged_refs = dict(environment)
+            for rk in set(yes_refs) & set(no_refs):
+                yb = yes_refs[rk]
+                nb = no_refs[rk]
+                if yb.term != nb.term:
+                    merged_refs[rk] = _Binding(
+                        self.whnf(self._branch_value(yb.type, cond, yb.term, nb.term, yes_guard, no_guard)),
+                        yb.type,
+                    )
+                else:
+                    merged_refs[rk] = yb
+            self.final_ref_bindings = merged_refs
+
+        def current_result_type(columns: list[tuple[_Term, _Term, _Term]], pat_term: _Term) -> _Term:
+            if motive_body is None:
+                return cast("_Term", inferred_result)
+            resolved_pattern = pat_term
+            for col_var, col_scrutinee, _ in columns:
+                if col_var != col_scrutinee:
+                    resolved_pattern = self.substitute(resolved_pattern, cast("int", col_var.value), col_scrutinee)
+            return self.substitute(motive_body, root_var_id, resolved_pattern)
+
         def compile_matrix(columns: list[tuple[_Term, _Term, _Term]], active_rows: list[_Row],
-                           pattern_term: _Term) -> _Term:
+                           pattern_term: _Term, branch_facts: tuple[_Binding, ...] = facts) -> _Term:
             nonlocal inferred_result
             self.tick()
             if not active_rows:
@@ -1150,12 +1211,15 @@ class _PatternsMixin:
                 local_visited.add(first.arm_index)
                 if visited_arms is not None:
                     visited_arms.add(first.arm_index)
+                guard_raw = first.arm.get("guard")
+                saved_prophecy = dict(self.prophecy_borrows) if guard_raw is not None else None
+                saved_mutable = set(self.mutable_locals) if guard_raw is not None else None
                 arm_env = dict(environment)
                 leaf_pattern = pattern_term
                 for col_var, col_scrutinee, _ in columns:
                     if col_var != col_scrutinee:
                         leaf_pattern = self.substitute(leaf_pattern, cast("int", col_var.value), col_scrutinee)
-                arm_facts = facts
+                arm_facts = branch_facts
                 if refine_scrutinee:
                     for env_name, env_binding in list(arm_env.items()):
                         if env_binding.term == scrutinee.term:
@@ -1181,7 +1245,7 @@ class _PatternsMixin:
                                 f.generics,
                                 f.constant,
                             )
-                            for f in facts
+                            for f in branch_facts
                         )
                 scrut_prophecy = self.prophecy_call_results.get(id(scrutinee.term))
                 for name, bound in first.bindings:
@@ -1219,36 +1283,83 @@ class _PatternsMixin:
                             self.bind_local(arm_env, name, _Binding(col_scrutinee, col_type))
                 arm = first.arm
                 self.site = arm
-                leaf_expected = (self.substitute(motive_body, root_var_id, leaf_pattern)
-                                 if motive_body is not None else inferred_result)
-                if expression_arms:
-                    if synthetic:
-                        self.uninitialized_out_params = set(initial_uninit_out)
-                    value_node = self.node(arm["value"])
-                    if leaf_expected is None:
-                        evaluated = self.expression(value_node, arm_env)
-                        inferred_result = evaluated.type
-                        value = evaluated.term
-                    else:
-                        value = self.check(value_node, leaf_expected, arm_env)
+
+                def evaluate_arm(extra_facts: tuple[_Binding, ...]) -> _Term:
+                    nonlocal inferred_result
+                    leaf_expected = (self.substitute(motive_body, root_var_id, leaf_pattern)
+                                     if motive_body is not None else inferred_result)
+                    if expression_arms:
+                        if synthetic:
+                            self.uninitialized_out_params = set(initial_uninit_out)
+                        value_node = self.node(arm["value"])
+                        if leaf_expected is None:
+                            evaluated = self.expression(value_node, arm_env)
+                            inferred_result = evaluated.type
+                            value = evaluated.term
+                        else:
+                            value = self.check(value_node, leaf_expected, arm_env)
+                        if forwardable:
+                            note_forwarding(first.arm_index, value_node, value, leaf_pattern, arm_env)
+                        if synthetic:
+                            arm_uninit_sets.append(set(self.uninitialized_out_params))
+                        return value
+                    block_node = {"kind": "block", "span": arm["span"], "statements": arm["statements"]}
+                    self.uninitialized_out_params = set(initial_uninit_out)
+                    evaluated = self.block(block_node, arm_env, leaf_expected, facts=(*arm_facts, *extra_facts))
                     if forwardable:
-                        note_forwarding(first.arm_index, value_node, value, leaf_pattern, arm_env)
-                    if synthetic:
-                        arm_uninit_sets.append(set(self.uninitialized_out_params))
-                    return value
-                block_node = {"kind": "block", "span": arm["span"], "statements": arm["statements"]}
-                self.uninitialized_out_params = set(initial_uninit_out)
-                evaluated = self.block(block_node, arm_env, leaf_expected, facts=arm_facts)
-                if forwardable:
-                    steps = self.nodes(arm["statements"])
-                    if len(steps) == 1 and steps[0]["kind"] == "block":
-                        steps = self.nodes(steps[0]["statements"])
-                    if len(steps) == 1 and steps[0]["kind"] == "return" and steps[0]["value"] is not None:
-                        note_forwarding(first.arm_index, self.node(steps[0]["value"]), evaluated.term, leaf_pattern, arm_env)
-                arm_uninit_sets.append(set(self.uninitialized_out_params))
-                if motive_body is None and inferred_result is None:
-                    inferred_result = evaluated.type
-                return evaluated.term
+                        steps = self.nodes(arm["statements"])
+                        if len(steps) == 1 and steps[0]["kind"] == "block":
+                            steps = self.nodes(steps[0]["statements"])
+                        if len(steps) == 1 and steps[0]["kind"] == "return" and steps[0]["value"] is not None:
+                            note_forwarding(first.arm_index, self.node(steps[0]["value"]), evaluated.term, leaf_pattern, arm_env)
+                    arm_uninit_sets.append(set(self.uninitialized_out_params))
+                    if motive_body is None and inferred_result is None:
+                        inferred_result = evaluated.type
+                    return evaluated.term
+
+                if guard_raw is not None:
+                    guard_node = self.node(guard_raw)
+                    self.site = guard_node
+                    saved_updates = list(self.last_call_updates)
+                    self.last_call_updates = []
+                    try:
+                        guard_term = self.check(guard_node, _BOOL, arm_env)
+                        if self.last_call_updates:
+                            raise self.fail("unsupported", "match guard expression cannot mutate a loan", guard_node)
+                    finally:
+                        self.last_call_updates = saved_updates
+                    if not synthetic:
+                        lint_branch(self, guard_node, guard_term, arm_env)
+                    yes_guard = self._branch_guard(guard_term, True)
+                    no_guard = self._branch_guard(guard_term, False)
+                    neg_guard = self._negate_bool_term(guard_term)
+                    self.active_facts.append(guard_term)
+                    try:
+                        yes_term = evaluate_arm(yes_guard)
+                        yes_refs = dict(self.final_ref_bindings)
+                    finally:
+                        self.active_facts.pop()
+                    if saved_prophecy is not None:
+                        self.prophecy_borrows = saved_prophecy
+                    if saved_mutable is not None:
+                        self.mutable_locals = saved_mutable
+                    self.active_facts.append(neg_guard)
+                    try:
+                        no_term = compile_matrix(columns, active_rows[1:], pattern_term, (*branch_facts, *no_guard))
+                        no_refs = dict(self.final_ref_bindings)
+                    finally:
+                        self.active_facts.pop()
+                    if not expression_arms:
+                        merge_statement_refs(guard_term, yes_refs, no_refs, yes_guard, no_guard)
+                    return self._branch_value(
+                        current_result_type(columns, pattern_term),
+                        guard_term,
+                        yes_term,
+                        no_term,
+                        yes_guard,
+                        no_guard,
+                    )
+                return evaluate_arm(())
 
             index = next(i for i, pat in enumerate(first.patterns) if pat.kind != "wild")
             col_var, col_scrutinee, col_type = columns[index]
@@ -1260,6 +1371,52 @@ class _PatternsMixin:
                 if motive_body is not None:
                     return self.substitute(motive_body, root_var_id, pattern_term)
                 return cast("_Term", inferred_result)
+
+            if first.patterns[index].kind == "pin":
+                pin_node = first.patterns[index].node
+                self.site = pin_node
+                saved_updates = list(self.last_call_updates)
+                self.last_call_updates = []
+                try:
+                    target_term = self.check(self.node(pin_node["value"]), col_type, environment)
+                    if self.last_call_updates:
+                        raise self.fail("unsupported", "pin pattern expression cannot mutate a loan", pin_node)
+                finally:
+                    self.last_call_updates = saved_updates
+                eq_cond = self._structural_eq_bool(col_type, col_scrutinee, target_term, pin_node)
+                ne_cond = self._negate_bool_term(eq_cond)
+                yes_guard = self._branch_guard(eq_cond, True)
+                no_guard = self._branch_guard(eq_cond, False)
+                matched_first = _Row(
+                    (*first.patterns[:index], _Pat("wild", pin_node), *first.patterns[index + 1:]),
+                    first.bindings,
+                    first.arm,
+                    first.arm_index,
+                )
+                yes_rows = [matched_first, *active_rows[1:]]
+                no_rows = list(active_rows[1:])
+                self.active_facts.append(eq_cond)
+                try:
+                    yes_branch = compile_matrix(columns, yes_rows, pattern_term, (*branch_facts, *yes_guard))
+                    yes_refs = dict(self.final_ref_bindings)
+                finally:
+                    self.active_facts.pop()
+                self.active_facts.append(ne_cond)
+                try:
+                    no_branch = compile_matrix(columns, no_rows, pattern_term, (*branch_facts, *no_guard))
+                    no_refs = dict(self.final_ref_bindings)
+                finally:
+                    self.active_facts.pop()
+                if not expression_arms:
+                    merge_statement_refs(eq_cond, yes_refs, no_refs, yes_guard, no_guard)
+                return self._branch_value(
+                    current_result_type(columns, pattern_term),
+                    eq_cond,
+                    yes_branch,
+                    no_branch,
+                    yes_guard,
+                    no_guard,
+                )
 
             def split_literal_column(
                 lit_term: _Term,
@@ -1309,12 +1466,13 @@ class _PatternsMixin:
                         subst_cols(without_index, col_var_id, lit_term),
                         yes_rows,
                         self.substitute(pattern_term, col_var_id, lit_term),
+                        branch_facts,
                     )
                 finally:
                     self.active_facts.pop()
                 self.active_facts.append(ne_cond)
                 try:
-                    no_branch = compile_matrix(columns, no_rows, pattern_term)
+                    no_branch = compile_matrix(columns, no_rows, pattern_term, branch_facts)
                 finally:
                     self.active_facts.pop()
                 ret_ty = column_result_type()
@@ -1347,6 +1505,7 @@ class _PatternsMixin:
                     subst_cols(without_index, col_var_id, unit_term),
                     specialize_rows(active_rows, index, "unit", unit_term, col_var_id, _UNIT, 0),
                     self.substitute(pattern_term, col_var_id, unit_term),
+                    branch_facts,
                 )
                 if motive_body is None:
                     return body
@@ -1362,6 +1521,7 @@ class _PatternsMixin:
                         subst_cols(without_index, col_var_id, true_term),
                         specialize_rows(active_rows, index, "bool", true_term, col_var_id, _BOOL, 0, bool_value=True),
                         self.substitute(pattern_term, col_var_id, true_term),
+                        branch_facts,
                     )
                     yes_refs = dict(self.final_ref_bindings)
                 finally:
@@ -1372,23 +1532,13 @@ class _PatternsMixin:
                         subst_cols(without_index, col_var_id, false_term),
                         specialize_rows(active_rows, index, "bool", false_term, col_var_id, _BOOL, 0, bool_value=False),
                         self.substitute(pattern_term, col_var_id, false_term),
+                        branch_facts,
                     )
                     no_refs = dict(self.final_ref_bindings)
                 finally:
                     self.active_facts.pop()
                 if not expression_arms:
-                    merged_refs = dict(environment)
-                    for rk in set(yes_refs) & set(no_refs):
-                        yb = yes_refs[rk]
-                        nb = no_refs[rk]
-                        if yb.term != nb.term:
-                            merged_refs[rk] = _Binding(
-                                self.whnf(_term("if", yb.type, col_scrutinee, yb.term, nb.term)),
-                                yb.type,
-                            )
-                        else:
-                            merged_refs[rk] = yb
-                    self.final_ref_bindings = merged_refs
+                    merge_statement_refs(col_scrutinee, yes_refs, no_refs, (), ())
                 if motive_body is None:
                     return _term("if", cast("_Term", inferred_result), col_scrutinee, yes, no)
                 motive_lam = _term("lam", _BOOL, self.substitute(motive_body, root_var_id, pattern_term), value=col_var_id)
@@ -1417,6 +1567,7 @@ class _PatternsMixin:
                     + subst_cols(columns[index + 1:], col_var_id, pair_term),
                     specialize_rows(active_rows, index, "pair", pair_term, col_var_id, col_type, 2),
                     self.substitute(pattern_term, col_var_id, pair_term),
+                    branch_facts,
                 )
                 motive_return = column_result_type()
                 motive_lam = _term("lam", col_type, motive_return, value=col_var_id)
@@ -1443,6 +1594,7 @@ class _PatternsMixin:
                         ctor_term, col_var_id, col_type, len(fields), ctor_name=ctor.ctor_const,
                     ),
                     self.substitute(pattern_term, col_var_id, ctor_term),
+                    branch_facts,
                 )
 
             def product_branch(
@@ -1637,6 +1789,7 @@ class _PatternsMixin:
                     subst_cols(without_index, col_var_id, zero_term),
                     specialize_rows(active_rows, index, "zero", zero_term, col_var_id, _NAT, 0),
                     self.substitute(pattern_term, col_var_id, zero_term),
+                    branch_facts,
                 )
                 pred_var = self.fresh(_NAT)
                 pred_var_id = cast("int", pred_var.value)
@@ -1661,6 +1814,7 @@ class _PatternsMixin:
                     + subst_cols(columns[index + 1:], col_var_id, succ_term),
                     specialize_rows(active_rows, index, "succ", succ_term, col_var_id, _NAT, 1),
                     self.substitute(pattern_term, col_var_id, succ_term),
+                    branch_facts,
                 )
                 motive_return = column_result_type()
                 motive_lam = _term("lam", _NAT, motive_return, value=col_var_id)
@@ -1680,6 +1834,8 @@ class _PatternsMixin:
                 for bname, bval in arm_pattern_bindings[arm_index].items():
                     self.bind_local(arm_env, bname, bval)
                 self.site = arm
+                if arm.get("guard") is not None:
+                    self.check(self.node(arm["guard"]), _BOOL, arm_env)
                 if expression_arms:
                     self.check(self.node(arm["value"]), result_type, arm_env)
                 else:
@@ -1689,6 +1845,8 @@ class _PatternsMixin:
                     arm_uninit_sets.append(set(self.uninitialized_out_params))
                 pattern = rows[arm_index].patterns[0]
                 for previous in rows[:arm_index]:
+                    if previous.arm.get("guard") is not None:
+                        continue
                     covering = previous.patterns[0]
                     if self._pattern_covers(covering, pattern):
                         reason = f"earlier arm {previous.arm_index + 1} covers this pattern"
