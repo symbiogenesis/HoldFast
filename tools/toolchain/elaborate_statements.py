@@ -1815,11 +1815,21 @@ class _StatementsMixin:
                 res_b = self.expression(expr_node, updated)
                 if self._apply_ref_target_update(call_args[0], res_b, updated, statement):
                     return updated
-            if path in {"Span.Write", "Span.Fill", "Span.CopyPrefix", "Span.Restore"} and len(call_args) >= 2:
-                self._note_runtime_write(call_args[0])
-                res_b = self.expression(expr_node, updated)
-                if self._apply_ref_target_update(call_args[0], res_b, updated, statement):
-                    return updated
+            if callee["kind"] == "member":
+                recv_node = self._unwrap_group(self.node(callee["value"]))
+                mname = self.name(callee["name"])
+                if mname in {"Write", "Fill", "CopyPrefix", "Restore"}:
+                    span_u8 = _app(_constant("Span"), _U8)
+                    is_span_u8 = False
+                    if recv_node["kind"] == "name" and self.name(recv_node["name"]) in updated:
+                        is_span_u8 = self.whnf(updated[self.name(recv_node["name"])].type) == span_u8
+                    elif recv_node["kind"] == "member":
+                        is_span_u8 = self.whnf(self.expression(recv_node, updated).type) == span_u8
+                    if is_span_u8:
+                        self._note_runtime_write(recv_node)
+                        res_b = self.expression(expr_node, updated)
+                        if self._apply_ref_target_update(recv_node, res_b, updated, statement):
+                            return updated
             if path == "Format.Write" and len(call_args) == 2:
                 self._note_runtime_write(call_args[0])
                 b_name, _ = self._extract_ref_or_var_name(call_args[0])

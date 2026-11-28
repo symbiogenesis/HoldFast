@@ -9,7 +9,7 @@ public Result<ByteView<'owner>, bool> InspectAndFill<region 'owner>(ref<'owner> 
     requires values.Length == 4usize
 {
     if (n <= 3usize) {
-        let selected = Span.ReadOnly(Span.Slice(values, 3usize, 1usize));
+        let selected = values.Slice(3usize, 1usize).ReadOnly();
         foreach (let j in 0usize..n)
             invariant values.CanWrite
             invariant values.Length == 4usize

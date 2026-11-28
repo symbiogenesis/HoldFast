@@ -50,7 +50,7 @@ after  00 00 00 00 00 00 00 00 A5
 ```
 
 **Try clearing one extra byte.** In the checksum rejection branch, change the
-count in `Span.Fill(ref dst, 0, 8, 0x00)` to `9`. This would wipe the caller's
+count in `dst.Fill(0, 8, 0x00)` to `9`. This would wipe the caller's
 `A5` here. It would also exceed the bounds of a destination exactly eight bytes
 long. The checker reports that it cannot prove the fill fits.
 
@@ -72,7 +72,7 @@ after  56 02 6B 01 11 22 00 00 A5
 **Try writing through the view.** In the last two lines of the validator,
 change `let payloadView` to `var payloadView` and insert the following line
 before the return. Even when index zero exists and the binding is mutable,
-`Span.ReadOnly` has removed write permission. The diagnostic names
+`.ReadOnly()` has removed write permission. The diagnostic names
 `Span.CanWrite`.
 
 ```dafny

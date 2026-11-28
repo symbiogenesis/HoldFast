@@ -161,7 +161,7 @@ public definition u8 BadRead() =>
         """module HoldFast.FirstSlice.NegOobWrite;
 public definition Span<byte> BadWrite() =>
     let s = Span.AllocZeroed(64usize, 8usize) in
-    /*error*/Span.Write(s, 8usize, 0x01u8);
+    /*error*/s.Write(8usize, 0x01u8);
 """,
         "type",
         "cannot prove Span.Write index is within Span.Length bounds",
@@ -171,7 +171,7 @@ public definition Span<byte> BadWrite() =>
         """module HoldFast.FirstSlice.NegOobSlice;
 public definition Span<byte> BadSlice() =>
     let s = Span.AllocZeroed(64usize, 8usize) in
-    /*error*/Span.Slice(s, 5usize, 4usize);
+    /*error*/s.Slice(5usize, 4usize);
 """,
         "type",
         "cannot prove Span.Slice subrange (offset + count <= Span.Length) is in bounds",
@@ -181,7 +181,7 @@ public definition Span<byte> BadSlice() =>
         """module HoldFast.FirstSlice.NegOobFill;
 public definition Span<byte> BadFill() =>
     let s = Span.AllocZeroed(64usize, 8usize) in
-    /*error*/Span.Fill(s, 5usize, 4usize, 0x00u8);
+    /*error*/s.Fill(5usize, 4usize, 0x00u8);
 """,
         "type",
         "cannot prove Span.Fill subrange (offset + count <= Span.Length) is in bounds",
@@ -191,7 +191,7 @@ public definition Span<byte> BadFill() =>
         """module HoldFast.FirstSlice.NegSliceExtent;
 public definition Span<byte> SliceAt(Span<byte> s)
     requires s.CanRead
-    => /*error*/Span.Slice(s, usize.Max, 1usize);
+    => /*error*/s.Slice(usize.Max, 1usize);
 """,
         "type",
         "integer addition on 'usize' may overflow",
@@ -201,7 +201,7 @@ public definition Span<byte> SliceAt(Span<byte> s)
         """module HoldFast.FirstSlice.NegFillExtent;
 public definition Span<byte> FillAt(Span<byte> s)
     requires s.CanWrite
-    => /*error*/Span.Fill(s, 1usize, usize.Max, 0u8);
+    => /*error*/s.Fill(1usize, usize.Max, 0u8);
 """,
         "type",
         "integer addition on 'usize' may overflow",
@@ -214,7 +214,7 @@ public definition Span<byte> BadBorrowWrite(in Span<byte> pkt)
     requires pkt.CanWrite
     requires pkt.Length >= 4usize
 =>
-    /*error*/Span.Write(pkt, 0usize, 0xAAu8);
+    /*error*/pkt.Write(0usize, 0xAAu8);
 """,
         "type",
         "cannot mutate a read-only 'in Span<byte>' borrow",
@@ -224,8 +224,8 @@ public definition Span<byte> BadBorrowWrite(in Span<byte> pkt)
         """module HoldFast.FirstSlice.NegMutateReadOnly;
 public definition Span<byte> BadViewWrite() =>
     let s = Span.AllocZeroed(64usize, 8usize) in
-    let ro = Span.ReadOnly(s) in
-    /*error*/Span.Write(ro, 0usize, 0xAAu8);
+    let ro = s.ReadOnly() in
+    /*error*/ro.Write(0usize, 0xAAu8);
 """,
         "type",
         "cannot prove Span has valid tag and write permission (Span.CanWrite)",
@@ -250,7 +250,7 @@ public Span<byte> BadRecordViewWrite<region 'dst>(ValidatedPacket<'dst> pkt)
         """module HoldFast.FirstSlice.NegReadInvalidated;
 public definition u8 BadInvalidRead() =>
     let s = Span.AllocZeroed(64usize, 8usize) in
-    let inv = Span.Invalidate(s) in
+    let inv = s.Invalidate() in
     /*error*/inv[0usize];
 """,
         "type",
@@ -261,8 +261,8 @@ public definition u8 BadInvalidRead() =>
         """module HoldFast.FirstSlice.NegOverlapCopy;
 public definition Span<byte> BadOverlapCopy() =>
     let s = Span.AllocZeroed(64usize, 8usize) in
-    let sub = Span.Slice(s, 2usize, 4usize) in
-    /*error*/Span.CopyPrefix(s, sub, 4usize);
+    let sub = s.Slice(2usize, 4usize) in
+    /*error*/s.CopyPrefix(sub, 4usize);
 """,
         "type",
         "cannot prove Span.CopyPrefix source and destination extents are disjoint",
@@ -272,8 +272,8 @@ public definition Span<byte> BadOverlapCopy() =>
         """module HoldFast.FirstSlice.NegForeignRestore;
 public definition Span<byte> BadRestore() =>
     let dst = Span.AllocZeroed(64usize, 8usize) in
-    let other = Span.Slice(Span.AllocZeroed(64usize, 4usize), 0usize, 4usize) in
-    /*error*/Span.Restore(dst, other);
+    let other = Span.AllocZeroed(64usize, 4usize).Slice(0usize, 4usize) in
+    /*error*/dst.Restore(other);
 """,
         "type",
         "Span.Restore requires a slice derived from its parent",
@@ -286,7 +286,7 @@ public definition Span<byte> BadRestores(/*error*/ref Span<byte> dst)
     requires dst.CanWrite
     requires dst.Length >= 8usize
 =>
-    Span.Slice(dst, 0usize, 4usize);
+    dst.Slice(0usize, 4usize);
 """,
         "type",
         "assertion could not be established",
@@ -298,8 +298,8 @@ public Span<byte> BadReturnRestoredView(ref Span<byte> dst)
     effects writes(dst)
     requires dst.CanRead && dst.CanWrite && dst.Length >= 8usize
 {
-    let roView = Span.ReadOnly(Span.Slice(dst, 0usize, 4usize));
-    Span.Restore(ref dst, roView);
+    let roView = dst.Slice(0usize, 4usize).ReadOnly();
+    dst.Restore(roView);
     /*error*/return roView;
 }
 """,
@@ -335,10 +335,10 @@ public Unit BadWriteEffect(ref Span<byte> dst, in Span<byte> pkt)
         """module HoldFast.FirstSlice.NegWrongByte;
 theorem BadByte()
     ensures
-        let s = Span.Write(Span.AllocZeroed(64usize, 8usize), 0usize, 0x10u8) in
+        let s = Span.AllocZeroed(64usize, 8usize).Write(0usize, 0x10u8) in
         s[0usize] == 0x99u8
 proof {
-    let s = Span.Write(Span.AllocZeroed(64usize, 8usize), 0usize, 0x10u8);
+    let s = Span.AllocZeroed(64usize, 8usize).Write(0usize, 0x10u8);
     /*error*/assert s[0usize] == 0x99u8;
 }
 """,
@@ -350,12 +350,12 @@ proof {
         """module HoldFast.FirstSlice.NegStaleLeak;
 theorem BadStale()
     ensures
-        let dirty = Span.Fill(Span.AllocZeroed(64usize, 8usize), 0usize, 8usize, 0xEEu8) in
-        let cleaned = Span.Fill(dirty, 0usize, 8usize, 0x00u8) in
+        let dirty = Span.AllocZeroed(64usize, 8usize).Fill(0usize, 8usize, 0xEEu8) in
+        let cleaned = dirty.Fill(0usize, 8usize, 0x00u8) in
         cleaned[6usize] == 0xEEu8
 proof {
-    let dirty = Span.Fill(Span.AllocZeroed(64usize, 8usize), 0usize, 8usize, 0xEEu8);
-    let cleaned = Span.Fill(dirty, 0usize, 8usize, 0x00u8);
+    let dirty = Span.AllocZeroed(64usize, 8usize).Fill(0usize, 8usize, 0xEEu8);
+    let cleaned = dirty.Fill(0usize, 8usize, 0x00u8);
     /*error*/assert cleaned[6usize] == 0xEEu8;
 }
 """,
@@ -1003,7 +1003,7 @@ public Span<byte> PrepareSliceHeader(ref Span<byte> dst)
     }}
     dst[0usize] = 0x56u8;
     dst[3usize] = 0x01u8;
-    let roView = Span.ReadOnly(Span.Slice(dst, 0usize, 4usize));
+    let roView = dst.Slice(0usize, 4usize).ReadOnly();
     return roView;
 }}
 
@@ -1169,6 +1169,16 @@ def _lower_record_to_c(decl: dict[str, object]) -> tuple[str, list[tuple[str, st
     return "\n".join(lines), fields
 
 
+_SPAN_INSTANCE_METHODS = frozenset({
+    "ReadOnly", "Invalidate", "Disjoint", "Write", "Fill", "Slice", "CopyPrefix", "Restore",
+})
+
+
+def _span_recv(expr: dict[str, object]) -> dict[str, object]:
+    callee = cast("dict[str, object]", expr["callee"])
+    return _unwrap_arg(callee["value"])
+
+
 def _is_span_call(expr: dict[str, object], *methods: str) -> str | None:
     if expr.get("kind") != "call":
         return None
@@ -1176,9 +1186,13 @@ def _is_span_call(expr: dict[str, object], *methods: str) -> str | None:
     if not isinstance(callee, dict) or callee.get("kind") != "member":
         return None
     recv = callee.get("value")
-    if not isinstance(recv, dict) or recv.get("kind") != "name" or _node_text(recv) != "Span":
-        return None
     mname = _node_text(callee.get("name"))
+    if isinstance(recv, dict) and recv.get("kind") == "name" and _node_text(recv) == "Span":
+        ok = mname == "AllocZeroed"
+    else:
+        ok = mname in _SPAN_INSTANCE_METHODS
+    if not ok:
+        return None
     if not methods or mname in methods:
         return mname
     return None
@@ -1276,9 +1290,9 @@ def _lower_function_to_c(
                     add_local_span(vname)
                     val = cast("dict[str, object]", st.get("value", {}))
                     if _is_span_call(val, "Slice") == "Slice":
-                        args = [_unwrap_arg(a) for a in cast("list[object]", val.get("arguments", []))]
-                        if args and args[0].get("kind") == "name":
-                            slice_parents[vname] = _node_text(args[0])
+                        recv = _span_recv(val)
+                        if recv.get("kind") == "name":
+                            slice_parents[vname] = _node_text(recv)
                 else:
                     add_local_scalar(c_ty, vname)
             elif skind == "foreach":
@@ -1447,8 +1461,8 @@ def _lower_function_to_c(
             if callee.get("kind") == "member":
                 rname = _node_text(callee.get("value"))
                 mname = _node_text(callee.get("name"))
-                if rname == "Span" and mname == "Disjoint":
-                    return f"holdfast_span_disjoint({span_ptr_expr(args[0])}, {span_ptr_expr(args[1])})"
+                if mname == "Disjoint":
+                    return f"holdfast_span_disjoint({span_ptr_expr(_span_recv(node))}, {span_ptr_expr(args[0])})"
                 if rname == "usize" and mname == "From":
                     return f"(unsigned long){lower_expr(args[0], prefix)}"
             if callee.get("kind") == "name":
@@ -1466,10 +1480,10 @@ def _lower_function_to_c(
         if mname == "AllocZeroed":
             return [f"holdfast_span_alloc_zeroed({backing}, {dst_ptr}, {', '.join(ordered(args, prefix))});"]
         if mname == "Slice":
-            return [f"holdfast_span_slice({dst_ptr}, {', '.join(ordered(args, prefix))});"]
+            return [f"holdfast_span_slice({dst_ptr}, {', '.join(ordered([_span_recv(expr), *args], prefix))});"]
         if mname in ("Invalidate", "ReadOnly"):
             c_fn = "holdfast_span_invalidate" if mname == "Invalidate" else "holdfast_span_readonly"
-            inner = args[0]
+            inner = _span_recv(expr)
             if _is_span_call(inner) is not None:
                 return [*lower_span_init(dst_ptr, inner, prefix), f"{c_fn}({dst_ptr}, {dst_ptr});"]
             return [f"{c_fn}({dst_ptr}, {span_ptr_expr(inner)});"]
@@ -1522,16 +1536,15 @@ def _lower_function_to_c(
                 mname = _is_span_call(val)
                 args = [_unwrap_arg(a) for a in cast("list[object]", val.get("arguments", []))]
                 if mname == "Fill":
-                    s_ptr = span_ptr_expr(args[0])
-                    scalars = ", ".join(ordered(args[1:], prefix))
+                    s_ptr = span_ptr_expr(_span_recv(val))
+                    scalars = ", ".join(ordered(args, prefix))
                     out_lines.append(f"{indent}holdfast_span_fill({backing}, {s_ptr}, {s_ptr}, {scalars});")
                 elif mname == "CopyPrefix":
-                    d_ptr = span_ptr_expr(args[0])
-                    s_ptr = span_ptr_expr(args[1])
-                    out_lines.append(f"{indent}holdfast_span_copy_prefix({backing}, {d_ptr}, {d_ptr}, {s_ptr}, {lower_expr(args[2], prefix)});")
-                    target_node = _unwrap_arg(args[0])
-                    if target_node.get("kind") == "unary" and _node_text(target_node.get("operator")) in ("ref", "in"):
-                        target_node = _unwrap_arg(target_node.get("value"))
+                    recv_node = _span_recv(val)
+                    d_ptr = span_ptr_expr(recv_node)
+                    s_ptr = span_ptr_expr(args[0])
+                    out_lines.append(f"{indent}holdfast_span_copy_prefix({backing}, {d_ptr}, {d_ptr}, {s_ptr}, {lower_expr(args[1], prefix)});")
+                    target_node = recv_node
                     if target_node.get("kind") == "name":
                         view_nm = _node_text(target_node)
                         if view_nm in slice_parents:
@@ -1539,8 +1552,8 @@ def _lower_function_to_c(
                             p_ptr = parent_nm if parent_nm in ptr_spans else f"&{parent_nm}"
                             out_lines.append(f"{indent}holdfast_span_restore({p_ptr}, {p_ptr}, {d_ptr});")
                 elif mname == "Restore":
-                    p_ptr = span_ptr_expr(args[0])
-                    v_ptr = span_ptr_expr(args[1])
+                    p_ptr = span_ptr_expr(_span_recv(val))
+                    v_ptr = span_ptr_expr(args[0])
                     out_lines.append(f"{indent}holdfast_span_restore({p_ptr}, {p_ptr}, {v_ptr});")
                 else:
                     out_lines.append(f"{indent}{lower_expr(val, prefix)};")

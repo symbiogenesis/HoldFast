@@ -14,7 +14,7 @@ public Result<ByteView<'owner>, bool> FirstNonZeroAndMark<region 'owner>(ref<'ow
         invariant buf.Length == len
     {
         if (buf[i] != 0u8) {
-            let selected = Span.ReadOnly(Span.Slice(buf, i, 1usize));
+            let selected = buf.Slice(i, 1usize).ReadOnly();
             return Ok(ByteView(in selected));
         }
         buf[i] = 9u8;

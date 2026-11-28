@@ -131,7 +131,7 @@ def _returned_views_and_outcomes() -> None:
     span = _type("Span", _type("byte"))
     buf, count = _variable("buf"), _variable("count")
     result = _variable("result")
-    slice_value = _call(_member(_variable("Span"), "Slice"), buf, _int_lit("0", "usize"), count)
+    slice_value = _call(_member(buf, "Slice"), _int_lit("0", "usize"), count)
     fixture.definition(
         "SliceView", span, (("buf", _modified("in", span)), ("count", _type("usize"))), slice_value,
         contracts=(
@@ -141,7 +141,7 @@ def _returned_views_and_outcomes() -> None:
             _contract("ensures", _binary("==", _member(result, "Length"), count)),
         ),
     )
-    readonly = _call(_member(_variable("Span"), "ReadOnly"), buf)
+    readonly = _call(_member(buf, "ReadOnly"))
     fixture.definition(
         "ReadOnlyView", span, (("buf", _modified("in", span)),), readonly,
         contracts=(

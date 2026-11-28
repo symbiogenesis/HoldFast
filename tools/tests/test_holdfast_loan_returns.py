@@ -59,10 +59,10 @@ def _conditional_view_return(*, batch: rocq_cache.BatchChecker | None = None) ->
         )
         for candidate in (disjoint, wide):
             elaborate(candidate, parser.parse_source(compiled, candidate, surface=True))
-        direct_slice = source.replace(b"Span.ReadOnly(Span.Slice(values, i, 1usize))", b"Span.Slice(values, i, 1usize)")
+        direct_slice = source.replace(b"values.Slice(i, 1usize).ReadOnly()", b"values.Slice(i, 1usize)")
         conflict = "cannot prove returned slice is disjoint from an update to 'values'"
         for candidate, update, message in (
-            (source, b"Span.Restore(ref values, selected);", "already restored"),
+            (source, b"values.Restore(selected);", "already restored"),
             (source, b"values[i] = 9u8;", conflict),
             (direct_slice, b"values[i] = 9u8;", conflict),
         ):
@@ -159,7 +159,7 @@ def _branch_view_last_use(*, batch: rocq_cache.BatchChecker | None = None) -> No
                        and "cannot prove Span view read is disjoint from an update to 'values'" in error.message,
                        f"wrong refusal for a live slice read: {error}")
 
-        whole = source.replace(b"Span.ReadOnly(Span.Slice(values, i, 1usize))", b"Span.ReadOnly(values)").replace(
+        whole = source.replace(b"values.Slice(i, 1usize).ReadOnly()", b"values.ReadOnly()").replace(
             b"selected[0usize]", b"selected[i]",
         )
         valid_whole = whole.replace(b"        values[0usize] = 8u8;\n", b"")
@@ -181,9 +181,9 @@ def _branch_view_last_use(*, batch: rocq_cache.BatchChecker | None = None) -> No
         ).replace(b"effects writes(values)", b"effects writes(values, dest)").replace(
             b"    requires i < 4usize",
             b"    requires i < 4usize\n    requires dest.CanRead && dest.CanWrite\n"
-            b"    requires dest.Length == 1usize\n    requires Span.Disjoint(values, dest)",
-        ).replace(live_read, b"        Span.CopyPrefix(ref dest, selected, 1usize);\n        return dest[0usize];")
-        for candidate, access in ((iteration, b"in selected"), (copy, b"Span.CopyPrefix")):
+            b"    requires dest.Length == 1usize\n    requires values.Disjoint(dest)",
+        ).replace(live_read, b"        dest.CopyPrefix(selected, 1usize);\n        return dest[0usize];")
+        for candidate, access in ((iteration, b"in selected"), (copy, b"dest.CopyPrefix")):
             elaborate(candidate, parser.parse_source(compiled, candidate, surface=True))
             invalid = candidate.replace(b"values[0usize] = 8u8;", b"values[i] = 8u8;")
             with raises(HoldFastError, msg="a range read ignored an overlapping owner write") as failure:
@@ -352,8 +352,8 @@ public ByteView<'owner> PatchOther<region 'owner>(ref<'owner> Span<byte> values,
     requires values.CanRead && values.CanWrite
     requires values.Length == 4usize
 {
-    let selected = if (first) Span.ReadOnly(Span.Slice(values, 0usize, 1usize))
-                   else Span.ReadOnly(Span.Slice(values, 1usize, 1usize));
+    let selected = if (first) values.Slice(0usize, 1usize).ReadOnly()
+                   else values.Slice(1usize, 1usize).ReadOnly();
     if (first) {
         values[1usize] = 8u8;
     } else {
@@ -437,9 +437,9 @@ def _loop_view_return(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     loop_end = source.index(b"        return Ok", loop_start)
     with parser.cached_build(TOOLS.parent) as compiled:
         gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
-        empty = source[:loop_start] + b"        Span.Fill(ref values, 3usize, n, 9u8);\n" + source[loop_end:]
+        empty = source[:loop_start] + b"        values.Fill(3usize, n, 9u8);\n" + source[loop_end:]
         empty = empty.replace(b"n <= 3usize", b"n == 0usize")
-        after_view = source[:loop_start] + b"        Span.Fill(ref values, 1usize, 3usize, 9u8);\n" + source[loop_end:]
+        after_view = source[:loop_start] + b"        values.Fill(1usize, 3usize, 9u8);\n" + source[loop_end:]
         after_view = after_view.replace(b"3usize, 1usize", b"0usize, 1usize")
         for valid in (empty, after_view):
             elaborate(valid, parser.parse_source(compiled, valid, surface=True))
@@ -522,9 +522,9 @@ def _lending_span_iteration(*, batch: rocq_cache.BatchChecker | None = None) -> 
         gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
         bounded = source.replace(b"    requires values.CanRead",
                                  b"    requires values.Length == 4usize\n    requires values.CanRead")
-        aliased = bounded.replace(b"    var visits", b"    let savedView = Span.ReadOnly(values);\n    var visits")
+        aliased = bounded.replace(b"    var visits", b"    let savedView = values.ReadOnly();\n    var visits")
         owner_reused = bounded.replace(b"public Nat ", b"public byte ").replace(b"return visits;", b"return values[0usize];")
-        view = b"Span.ReadOnly(Span.Slice(values, 0usize, 1usize))"
+        view = b"values.Slice(0usize, 1usize).ReadOnly()"
         earlier_use = owner_reused.replace(
             b"    var visits",
             b"    var before = 0u8;\n    { let selected = " + view + b"; before = selected[0usize]; }\n    var visits",
@@ -640,9 +640,9 @@ def _lending_span_break(*, batch: rocq_cache.BatchChecker | None = None) -> None
         gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
         bounded = source.replace(b"    requires values.CanRead",
                                  b"    requires values.Length == 4usize\n    requires values.CanRead")
-        aliased = bounded.replace(b"    var visits", b"    let savedView = Span.ReadOnly(values);\n    var visits")
+        aliased = bounded.replace(b"    var visits", b"    let savedView = values.ReadOnly();\n    var visits")
         owner_reused = bounded.replace(b"public Nat ", b"public byte ").replace(b"return visits;", b"return values[0usize];")
-        view = b"Span.ReadOnly(Span.Slice(values, 0usize, 1usize))"
+        view = b"values.Slice(0usize, 1usize).ReadOnly()"
         elaborate(owner_reused, parser.parse_source(compiled, owner_reused, surface=True))
         for candidate, marker, message in (
             (bounded, b"let observed = values[0usize];", "cannot access suspended Span owner 'values'"),
@@ -797,7 +797,7 @@ def _lending_filter_return(*, batch: rocq_cache.BatchChecker | None = None) -> N
         # 3. Returning an out-of-bounds slice from the loop body is refused
         oob_slice = source.replace(
             b"if (buf[i] != 0u8) {", b"if (buf[i] != 0u8 && len < 100usize) {"
-        ).replace(b"Span.Slice(buf, i, 1usize)", b"Span.Slice(buf, i, 2usize)")
+        ).replace(b"buf.Slice(i, 1usize)", b"buf.Slice(i, 2usize)")
         with raises(HoldFastError, msg="out-of-bounds loop slice") as bounds_err:
             elaborate(oob_slice, parser.parse_source(compiled, oob_slice, surface=True))
         ensure(
@@ -935,7 +935,7 @@ def _subslice_disjoint_writeback(*, batch: rocq_cache.BatchChecker | None = None
         for invalid, needle, message in (
             (
                 source.replace(b"requires (a + m <= b) || (b + n <= a)", b"requires a < buf.Length"),
-                b"var right = Span.Slice(buf, b, n);",
+                b"var right = buf.Slice(b, n);",
                 "cannot prove mutable slice 'right' is disjoint from live mutable slice 'left' of 'buf'",
             ),
             (
@@ -943,11 +943,11 @@ def _subslice_disjoint_writeback(*, batch: rocq_cache.BatchChecker | None = None
                     b"((a + m <= b) || (b + n <= a)) || (m == 0usize || n == 0usize)",
                     b"a < buf.Length",
                 ),
-                b"let right = ref Span.Slice(buf, b, n);",
+                b"let right = ref buf.Slice(b, n);",
                 "cannot prove mutable slice 'right' is disjoint from live mutable slice 'left' of 'buf'",
             ),
             (
-                source.replace(b"    left[k1] = 11u8;", b"    left[k1] = 11u8;\n    Span.Fill(ref buf, a, m, 99u8);"),
+                source.replace(b"    left[k1] = 11u8;", b"    left[k1] = 11u8;\n    buf.Fill(a, m, 99u8);"),
                 b"return DualBytes(left[k1], right[k2]);",
                 "cannot prove Span view read is disjoint from an update to 'buf'",
             ),
@@ -1128,24 +1128,24 @@ def _loop_cursor_reborrow(*, batch: rocq_cache.BatchChecker | None = None) -> No
         for invalid, needle, message in (
             (
                 source.replace(
-                    b"let hit = Span.ReadOnly(Span.Slice(buf, i, 1usize));\n            return Ok(ByteView(in hit));",
-                    b"let hit = Span.ReadOnly(Span.Slice(buf, i, 1usize));\n            buf[i] = 7u8;\n            return Ok(ByteView(in hit));",
+                    b"let hit = buf.Slice(i, 1usize).ReadOnly();\n            return Ok(ByteView(in hit));",
+                    b"let hit = buf.Slice(i, 1usize).ReadOnly();\n            buf[i] = 7u8;\n            return Ok(ByteView(in hit));",
                 ),
                 b"return Ok(ByteView(in hit));",
                 "cannot prove returned slice is disjoint from an update to 'buf'",
             ),
             (
                 source.replace(
-                    b"let sub = Span.Slice(buf, i, 1usize);\n            return Ok(ByteView(in Span.ReadOnly(sub)));",
-                    b"let sub = Span.Slice(buf, i, 1usize);\n            buf[i] = 7u8;\n            return Ok(ByteView(in Span.ReadOnly(sub)));",
+                    b"let sub = buf.Slice(i, 1usize);\n            return Ok(ByteView(in sub.ReadOnly()));",
+                    b"let sub = buf.Slice(i, 1usize);\n            buf[i] = 7u8;\n            return Ok(ByteView(in sub.ReadOnly()));",
                 ),
-                b"return Ok(ByteView(in Span.ReadOnly(sub)));",
+                b"return Ok(ByteView(in sub.ReadOnly()));",
                 "cannot prove returned slice is disjoint from an update to 'buf'",
             ),
             (
                 source.replace(
-                    b"    let len = buf.Length;\n    foreach (let i in 0usize..len)\n        invariant buf.CanRead\n        invariant buf.CanWrite\n        invariant buf.Length == len\n    {\n        var cell = Span.Slice(buf, i, 1usize);\n        cell[0usize] = 3u8;\n    }\n    return buf[0usize];",
-                    b"    let len = buf.Length;\n    let head = Span.ReadOnly(Span.Slice(buf, 0usize, 1usize));\n    foreach (let i in 0usize..len)\n        invariant buf.CanRead\n        invariant buf.CanWrite\n        invariant buf.Length == len\n    {\n        var cell = Span.Slice(buf, i, 1usize);\n        cell[0usize] = 3u8;\n    }\n    return head[0usize];",
+                    b"    let len = buf.Length;\n    foreach (let i in 0usize..len)\n        invariant buf.CanRead\n        invariant buf.CanWrite\n        invariant buf.Length == len\n    {\n        var cell = buf.Slice(i, 1usize);\n        cell[0usize] = 3u8;\n    }\n    return buf[0usize];",
+                    b"    let len = buf.Length;\n    let head = buf.Slice(0usize, 1usize).ReadOnly();\n    foreach (let i in 0usize..len)\n        invariant buf.CanRead\n        invariant buf.CanWrite\n        invariant buf.Length == len\n    {\n        var cell = buf.Slice(i, 1usize);\n        cell[0usize] = 3u8;\n    }\n    return head[0usize];",
                 ),
                 b"return head[0usize];",
                 "cannot prove Span view read is disjoint from an update to 'buf'",
@@ -1227,7 +1227,7 @@ public in<'outer> Span<byte> EscapeReturn<region 'outer>(
             (
                 source.replace(
                     b"    let selected = makeView(in buf);",
-                    b"    var saved = ByteView(in Span.ReadOnly(buf));\n"
+                    b"    var saved = ByteView(in buf.ReadOnly());\n"
                     b"    saved = makeView(in buf);\n"
                     b"    let selected = makeView(in buf);",
                 ),

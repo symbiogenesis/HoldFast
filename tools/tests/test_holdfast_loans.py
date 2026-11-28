@@ -1690,7 +1690,7 @@ public byte Client(ref Span<byte> values, usize i, usize j)
             source.replace(b"i < j", b"i <= j"),
             source.replace(
                 b"return CopyPeer(in values[i], ref values[j]);",
-                b"let shifted = Span.Slice(values, 1usize, 3usize);\n"
+                b"let shifted = values.Slice(1usize, 3usize);\n"
                 b"        return CopyPeer(in shifted[0usize], ref values[1usize]);",
             ),
         ):
@@ -1786,7 +1786,7 @@ public byte Client(ref Span<byte> values, usize i, usize j)
     requires values.Length == 4usize
 {
     if ((i < 3usize && j < 4usize) && j != 1usize + i) {
-        let shifted = Span.Slice(values, 1usize, 3usize);
+        let shifted = values.Slice(1usize, 3usize);
         return CopyPeer(in shifted[i], ref values[j]);
     }
     return 0u8;
@@ -1796,28 +1796,28 @@ public byte Client(ref Span<byte> values, usize i, usize j)
         b"i < 3usize", b"i < 2usize",
     ).replace(b"j != 1usize + i", b"j != 2usize + i").replace(
         b"return CopyPeer(in shifted[i], ref values[j]);",
-        b"let nested = Span.Slice(shifted, 1usize, 2usize);\n"
+        b"let nested = shifted.Slice(1usize, 2usize);\n"
         b"        return CopyPeer(in nested[i], ref values[j]);",
     )
     inline = nested.replace(b"public byte Nested", b"public byte Inline").replace(
-        b"let shifted = Span.Slice(values, 1usize, 3usize);\n        "
-        b"let nested = Span.Slice(shifted, 1usize, 2usize);",
-        b"let nested = Span.Slice(Span.Slice(values, 1usize, 3usize), 1usize, 2usize);",
+        b"let shifted = values.Slice(1usize, 3usize);\n        "
+        b"let nested = shifted.Slice(1usize, 2usize);",
+        b"let nested = values.Slice(1usize, 3usize).Slice(1usize, 2usize);",
     )
     updated = nested.replace(b"public byte Nested", b"public byte Updated").replace(
         b"return CopyPeer", b"values[0usize] = 9u8;\n        return CopyPeer",
     )
     readonly = updated.replace(
-        b"Span.Slice(values, 1usize, 3usize)", b"Span.Slice(Span.ReadOnly(values), 1usize, 3usize)",
+        b"values.Slice(1usize, 3usize)", b"values.ReadOnly().Slice(1usize, 3usize)",
     ).replace(
-        b"Span.Slice(shifted, 1usize, 2usize)", b"Span.ReadOnly(Span.Slice(shifted, 1usize, 2usize))",
+        b"shifted.Slice(1usize, 2usize)", b"shifted.Slice(1usize, 2usize).ReadOnly()",
     )
     whole_readonly = source.replace(
         b"i < 3usize", b"i < 4usize",
     ).replace(
         b"j != 1usize + i", b"j != i",
     ).replace(
-        b"Span.Slice(values, 1usize, 3usize)", b"Span.ReadOnly(values)",
+        b"values.Slice(1usize, 3usize)", b"values.ReadOnly()",
     )
     branch_update = updated.replace(
         b"values[0usize] = 9u8;",
@@ -1840,13 +1840,13 @@ public byte Client""").replace(b"ref values[j]", b"ref values[Pick(ref values, j
         for valid in (
             source.replace(b"return CopyPeer", b"values[0usize] = 5u8;\n        return CopyPeer"),
             updated,
-            updated.replace(b"values[0usize] = 9u8;", b"Span.Fill(ref values, 0usize, 2usize, 9u8);"),
+            updated.replace(b"values[0usize] = 9u8;", b"values.Fill(0usize, 2usize, 9u8);"),
             branch_update,
             whole_readonly,
             whole_readonly.replace(
-                b"return CopyPeer", b"Span.Fill(ref values, 4usize, 0usize, 9u8);\n        return CopyPeer",
+                b"return CopyPeer", b"values.Fill(4usize, 0usize, 9u8);\n        return CopyPeer",
             ),
-            readonly.replace(b"values[0usize] = 9u8;", b"Span.Fill(ref values, 0usize, 2usize, 9u8);"),
+            readonly.replace(b"values[0usize] = 9u8;", b"values.Fill(0usize, 2usize, 9u8);"),
             readonly.replace(
                 b"values[0usize] = 9u8;",
                 b"if (j < 2usize) { values[j] = 9u8; } else { values[1usize] = 8u8; }",
@@ -1855,7 +1855,7 @@ public byte Client""").replace(b"ref values[j]", b"ref values[Pick(ref values, j
             elaborate(valid, parser.parse_source(compiled, valid, surface=True))
         temporary = nested.replace(
             b"in nested[i]",
-            b"in (Span.Slice(shifted, 1usize, 2usize))[i]",
+            b"in (shifted.Slice(1usize, 2usize))[i]",
         )
         with raises(HoldFastError, msg="temporary slice supplied an untracked call loan") as failure:
             elaborate(temporary, parser.parse_source(compiled, temporary, surface=True))
@@ -1865,7 +1865,7 @@ public byte Client""").replace(b"ref values[j]", b"ref values[Pick(ref values, j
         for invalid in (
             source.replace(b"ref values[j]", b"ref values[1usize + i]"),
             source.replace(b"j != 1usize + i", b"j != i"),
-            source.replace(b"return CopyPeer", b"Span.Restore(ref values, shifted);\n        return CopyPeer"),
+            source.replace(b"return CopyPeer", b"values.Restore(shifted);\n        return CopyPeer"),
             nested.replace(b"ref values[j]", b"ref values[2usize + i]"),
             nested.replace(b"j != 2usize + i", b"j != 1usize + i"),
             nested.replace(b"return CopyPeer", b"values[2usize] = 5u8;\n        return CopyPeer"),
@@ -1873,18 +1873,18 @@ public byte Client""").replace(b"ref values[j]", b"ref values[Pick(ref values, j
             inline.replace(b"return CopyPeer", b"values[2usize] = 5u8;\n        return CopyPeer"),
             inline.replace(b"return CopyPeer", b"if (i == 0usize) { values[2usize] = 5u8; }\n        return CopyPeer"),
             updated.replace(b"values[0usize] = 9u8;", b"values[2usize + i] = 9u8;"),
-            updated.replace(b"values[0usize] = 9u8;", b"Span.Fill(ref values, 0usize, 3usize, 9u8);"),
+            updated.replace(b"values[0usize] = 9u8;", b"values.Fill(0usize, 3usize, 9u8);"),
             branch_update.replace(b"values[1usize] = 8u8;", b"values[j] = 8u8;"),
             whole_readonly.replace(b"ref values[j]", b"ref values[i]"),
             whole_readonly.replace(b"return CopyPeer", b"values[0usize] = 5u8;\n        return CopyPeer"),
             source.replace(
                 b"return CopyPeer(in shifted[i]",
-                b"let readOnly = Span.ReadOnly(shifted);\n        Span.Restore(ref values, shifted);\n"
+                b"let readOnly = shifted.ReadOnly();\n        values.Restore(shifted);\n"
                 b"        return CopyPeer(in readOnly[i]",
             ),
             readonly.replace(b"ref values[j]", b"ref values[2usize + i]"),
             readonly.replace(b"values[0usize] = 9u8;", b"values[2usize + i] = 9u8;"),
-            readonly.replace(b"values[0usize] = 9u8;", b"Span.Fill(ref values, 0usize, 3usize, 9u8);"),
+            readonly.replace(b"values[0usize] = 9u8;", b"values.Fill(0usize, 3usize, 9u8);"),
             effectful,
             effectful.replace(b"CopyPeer(in byte source, ref byte target)", b"CopyPeer(ref byte target, in byte source)").replace(
                 b"CopyPeer(in shifted[i], ref values[Pick(ref values, j)])",
@@ -2077,8 +2077,8 @@ public byte CopySelected(ref Span<byte> values, bool first)
     requires values.CanRead && values.CanWrite
     requires values.Length == 4usize
 {
-    let selected = if (first) Span.ReadOnly(Span.Slice(values, 0usize, 1usize))
-                   else Span.ReadOnly(Span.Slice(values, 1usize, 1usize));
+    let selected = if (first) values.Slice(0usize, 1usize).ReadOnly()
+                   else values.Slice(1usize, 1usize).ReadOnly();
     if (first) {
         values[1usize] = 8u8;
     } else {
@@ -2115,7 +2115,7 @@ public byte ReadSelected(Span<byte> left, Span<byte> right, bool first, usize i)
                    and "cannot prove indexed loan of 'values' is disjoint from argument 1" in error.message,
                    f"wrong refusal for an overlapping indexed loan: {error}")
 
-        empty_alternative = source.replace(b"1usize, 1usize));", b"1usize, 0usize));")
+        empty_alternative = source.replace(b"1usize, 1usize).ReadOnly();", b"1usize, 0usize).ReadOnly();")
         with raises(HoldFastError, msg="an empty slice alternative supplied an out-of-bounds element") as failure:
             elaborate(empty_alternative, parser.parse_source(compiled, empty_alternative, surface=True))
         ensure(failure.exception.kind == "type" and "cannot prove Span index is within Span.Length bounds" in failure.exception.message,

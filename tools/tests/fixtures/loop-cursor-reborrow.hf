@@ -17,7 +17,7 @@ public Result<ByteView<'owner>, bool> ScanMarkAndReturnView<region 'owner>(
         invariant buf.Length == len
     {
         if (buf[i] == target) {
-            let hit = Span.ReadOnly(Span.Slice(buf, i, 1usize));
+            let hit = buf.Slice(i, 1usize).ReadOnly();
             return Ok(ByteView(in hit));
         }
         buf[i] = 1u8;
@@ -40,8 +40,8 @@ public Result<ByteView<'owner>, bool> ForeachCursorMutReturn<region 'owner>(
     {
         if (buf[i] == target) {
             buf[i] = buf[i].WrappingAdd(10u8);
-            let sub = Span.Slice(buf, i, 1usize);
-            return Ok(ByteView(in Span.ReadOnly(sub)));
+            let sub = buf.Slice(i, 1usize);
+            return Ok(ByteView(in sub.ReadOnly()));
         }
         buf[i] = 2u8;
     }
@@ -58,7 +58,7 @@ public byte ShrinkingCursorFill(ref Span<byte> buf)
         invariant buf.CanWrite
         invariant buf.Length == len
     {
-        var cell = Span.Slice(buf, i, 1usize);
+        var cell = buf.Slice(i, 1usize);
         cell[0usize] = 3u8;
     }
     return buf[0usize];

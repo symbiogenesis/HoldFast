@@ -102,10 +102,15 @@ def _projection(
             before = _projection(elab, elab.node(args[0]["value"]), stable, slice_intrinsic=slice_intrinsic)
             if before is not None and not before[2]:
                 return before[0], before[1], True
-        if path == "Span.Slice" and slice_intrinsic and len(args) == 3:
-            base = _projection(elab, elab.node(args[0]["value"]), stable, slice_intrinsic=slice_intrinsic)
-            offset = _stable_bound(elab, elab.node(args[1]["value"]), stable)
-            length = _stable_bound(elab, elab.node(args[2]["value"]), stable)
+        if (
+            callee["kind"] == "member"
+            and elab.name(callee["name"]) == "Slice"
+            and slice_intrinsic
+            and len(args) == 2
+        ):
+            base = _projection(elab, elab.node(callee["value"]), stable, slice_intrinsic=slice_intrinsic)
+            offset = _stable_bound(elab, elab.node(args[0]["value"]), stable)
+            length = _stable_bound(elab, elab.node(args[1]["value"]), stable)
             if base is not None and offset is not None and length is not None:
                 return base[0], (*base[1], ("slice", f"{offset},{length}")), base[2]
         return None
@@ -210,10 +215,6 @@ _IMPLICIT_WRITE_TARGETS = {
     "Slots.TransferType": (0, 1),
     "TransferType": (0, 1),
     "Slots.Write": (0,),
-    "Span.Write": (0,),
-    "Span.Fill": (0,),
-    "Span.CopyPrefix": (0,),
-    "Span.Restore": (0,),
     "Format.Write": (0,),
 }
 

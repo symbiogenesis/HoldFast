@@ -4078,7 +4078,7 @@ def _pure_sequences_and_model_reasoning() -> None:
         _type("Unit"),
         (("s", _modified("ref", _type("Span", _type("byte")))),),
         _block_stmts(
-            _expr_stmt(_call(_member(_variable("Span"), "Write"), _ref_arg(_variable("s")), _int_lit("0", "usize"), _int_lit("99", "byte"))),
+            _expr_stmt(_call(_member(_variable("s"), "Write"), _int_lit("0", "usize"), _int_lit("99", "byte"))),
             _return_stmt(_unit()),
         ),
         block=True,
@@ -4292,7 +4292,7 @@ def _mutable_locals_assignments_and_bounded_loops() -> None:
                 "in",
                 "b",
                 _variable("buf"),
-                (_expr_stmt(_call(_member(_variable("Span"), "Write"), _ref_arg(_variable("buf")), _int_lit("0", "usize"), _int_lit("1", "byte"))),),
+                (_expr_stmt(_call(_member(_variable("buf"), "Write"), _int_lit("0", "usize"), _int_lit("1", "byte"))),),
             ),
             _return_stmt(_unit()),
         ),

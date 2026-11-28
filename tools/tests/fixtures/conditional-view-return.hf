@@ -9,7 +9,7 @@ public Result<ByteView<'owner>, bool> InspectOrReset<region 'owner>(ref<'owner> 
     requires values.Length == 4usize
 {
     if (i < 4usize) {
-        let selected = Span.ReadOnly(Span.Slice(values, i, 1usize));
+        let selected = values.Slice(i, 1usize).ReadOnly();
         return Ok(ByteView(in selected));
     }
     values[0usize] = 8u8;

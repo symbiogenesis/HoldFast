@@ -1538,17 +1538,15 @@ class _Elaborator(
         cur = self._unwrap_group(node)
         while cur["kind"] == "call":
             callee = self._unwrap_group(self.node(cur["callee"]))
-            path = self._dotted_member_path(callee)
-            if path not in {"Span.ReadOnly", "Span.Slice"}:
+            if callee["kind"] != "member":
                 return False
-            call_args = self.nodes(cur["arguments"])
-            if not call_args:
+            if self.name(callee["name"]) not in {"ReadOnly", "Slice"}:
                 return False
-            first_arg = self._unwrap_group(self.node(call_args[0]["value"]))
-            if first_arg["kind"] == "name":
+            recv = self._unwrap_group(self.node(callee["value"]))
+            if recv["kind"] == "name":
                 return True
-            if first_arg["kind"] == "call":
-                cur = first_arg
+            if recv["kind"] == "call":
+                cur = recv
                 continue
             return False
         return False

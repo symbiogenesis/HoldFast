@@ -214,17 +214,7 @@ class _IntrinsicsMixin:
             self.node(arg_node, "argument")
             if arg_node["label"] is not None:
                 raise self.fail("name", f"Span.{member_name} does not accept labeled arguments", arg_node)
-        raw_arg_nodes = [self._unwrap_group(self.node(a["value"])) for a in call_args]
-        arg_nodes = [
-            self._unwrap_group(self.node(n["value"]))
-            if (
-                n["kind"] == "unary"
-                and isinstance(n.get("operator"), dict)
-                and cast("Node", n["operator"]).get("text") in {"ref", "in"}
-            )
-            else n
-            for n in raw_arg_nodes
-        ]
+        arg_nodes = [self._unwrap_group(self.node(a["value"])) for a in call_args]
         span_u8 = _app(_constant("Span"), _U8)
         if member_name == "AllocZeroed":
             if len(arg_nodes) == 1:
@@ -237,23 +227,48 @@ class _IntrinsicsMixin:
             else:
                 raise self.fail("type", f"Span.AllocZeroed expects 1 or 2 arguments, got {len(arg_nodes)}", node)
             return _Binding(_apps(_constant("Span_AllocZeroed"), _U8, base_t, cap_t), span_u8)
+        raise self.fail("name", f"unknown Span intrinsic 'Span.{member_name}'", node)
+
+    def _elaborate_span_method(
+        self: _Elaborator,
+        node: Node,
+        recv_b: _Binding,
+        member_name: str,
+        call_args: list[Node],
+        environment: dict[str, _Binding],
+    ) -> _Binding:
+        self.site = node
+        for arg_node in call_args:
+            self.node(arg_node, "argument")
+            if arg_node["label"] is not None:
+                raise self.fail("name", f"Span.{member_name} does not accept labeled arguments", arg_node)
+        raw_arg_nodes = [self._unwrap_group(self.node(a["value"])) for a in call_args]
+        arg_nodes = [
+            self._unwrap_group(self.node(n["value"]))
+            if (
+                n["kind"] == "unary"
+                and isinstance(n.get("operator"), dict)
+                and cast("Node", n["operator"]).get("text") in {"ref", "in"}
+            )
+            else n
+            for n in raw_arg_nodes
+        ]
+        span_u8 = _app(_constant("Span"), _U8)
+        s_t = recv_b.term
         if member_name in {"ReadOnly", "Invalidate"}:
-            if len(arg_nodes) != 1:
-                raise self.fail("type", f"Span.{member_name} expects 1 argument, got {len(arg_nodes)}", node)
-            s_t = self.check(arg_nodes[0], span_u8, environment)
+            if arg_nodes:
+                raise self.fail("type", f"Span.{member_name} expects 0 arguments, got {len(arg_nodes)}", node)
             return _Binding(_apps(_constant(f"Span_{member_name}"), _U8, s_t), span_u8)
         if member_name == "Disjoint":
-            if len(arg_nodes) != 2:
-                raise self.fail("type", f"Span.Disjoint expects 2 arguments, got {len(arg_nodes)}", node)
-            a_t = self.check(arg_nodes[0], span_u8, environment)
-            b_t = self.check(arg_nodes[1], span_u8, environment)
-            return _Binding(_apps(_constant("Span_Disjoint"), _U8, a_t, b_t), _BOOL)
+            if len(arg_nodes) != 1:
+                raise self.fail("type", f"Span.Disjoint expects 1 argument, got {len(arg_nodes)}", node)
+            b_t = self.check(arg_nodes[0], span_u8, environment)
+            return _Binding(_apps(_constant("Span_Disjoint"), _U8, s_t, b_t), _BOOL)
         if member_name == "Write":
-            if len(arg_nodes) != 3:
-                raise self.fail("type", f"Span.Write expects 3 arguments, got {len(arg_nodes)}", node)
-            s_t = self.check(arg_nodes[0], span_u8, environment)
-            idx_t = self.check(arg_nodes[1], _USIZE, environment)
-            val_t = self.check(arg_nodes[2], _U8, environment)
+            if len(arg_nodes) != 2:
+                raise self.fail("type", f"Span.Write expects 2 arguments, got {len(arg_nodes)}", node)
+            idx_t = self.check(arg_nodes[0], _USIZE, environment)
+            val_t = self.check(arg_nodes[1], _U8, environment)
             self._check_span_can_write(s_t, environment, node)
             len_t = _apps(_constant("Span_Length"), _U8, s_t)
             in_bounds = _apps(_constant("int_lt_usize"), idx_t, len_t)
@@ -261,47 +276,43 @@ class _IntrinsicsMixin:
                 raise self.fail("type", "cannot prove Span.Write index is within Span.Length bounds", node)
             return _Binding(_apps(_constant("Span_Write"), _U8, s_t, idx_t, val_t), span_u8)
         if member_name == "Fill":
-            if len(arg_nodes) != 4:
-                raise self.fail("type", f"Span.Fill expects 4 arguments, got {len(arg_nodes)}", node)
-            s_t = self.check(arg_nodes[0], span_u8, environment)
-            off_t = self.check(arg_nodes[1], _USIZE, environment)
-            cnt_t = self.check(arg_nodes[2], _USIZE, environment)
-            val_t = self.check(arg_nodes[3], _U8, environment)
+            if len(arg_nodes) != 3:
+                raise self.fail("type", f"Span.Fill expects 3 arguments, got {len(arg_nodes)}", node)
+            off_t = self.check(arg_nodes[0], _USIZE, environment)
+            cnt_t = self.check(arg_nodes[1], _USIZE, environment)
+            val_t = self.check(arg_nodes[2], _U8, environment)
             self._check_span_can_write(s_t, environment, node)
             self._check_span_extent(member_name, s_t, off_t, cnt_t, environment, node)
             return _Binding(_apps(_constant("Span_Fill"), _U8, s_t, off_t, cnt_t, val_t), span_u8)
         if member_name == "Slice":
-            if len(arg_nodes) != 3:
-                raise self.fail("type", f"Span.Slice expects 3 arguments, got {len(arg_nodes)}", node)
-            s_t = self.check(arg_nodes[0], span_u8, environment)
-            off_t = self.check(arg_nodes[1], _USIZE, environment)
-            cnt_t = self.check(arg_nodes[2], _USIZE, environment)
+            if len(arg_nodes) != 2:
+                raise self.fail("type", f"Span.Slice expects 2 arguments, got {len(arg_nodes)}", node)
+            off_t = self.check(arg_nodes[0], _USIZE, environment)
+            cnt_t = self.check(arg_nodes[1], _USIZE, environment)
             self._check_span_can_read(s_t, environment, node)
             self._check_span_extent(member_name, s_t, off_t, cnt_t, environment, node)
             return _Binding(_apps(_constant("Span_Slice"), _U8, s_t, off_t, cnt_t), span_u8)
         if member_name == "CopyPrefix":
-            if len(arg_nodes) != 3:
-                raise self.fail("type", f"Span.CopyPrefix expects 3 arguments, got {len(arg_nodes)}", node)
-            dst_t = self.check(arg_nodes[0], span_u8, environment)
-            src_t = self.check(arg_nodes[1], span_u8, environment)
-            cnt_t = self.check(arg_nodes[2], _USIZE, environment)
-            self._check_span_can_write(dst_t, environment, node)
+            if len(arg_nodes) != 2:
+                raise self.fail("type", f"Span.CopyPrefix expects 2 arguments, got {len(arg_nodes)}", node)
+            src_t = self.check(arg_nodes[0], span_u8, environment)
+            cnt_t = self.check(arg_nodes[1], _USIZE, environment)
+            self._check_span_can_write(s_t, environment, node)
             self._check_span_can_read(src_t, environment, node)
             self._check_span_view_use(src_t, environment, node, use="read")
-            dst_len = _apps(_constant("Span_Length"), _U8, dst_t)
+            dst_len = _apps(_constant("Span_Length"), _U8, s_t)
             src_len = _apps(_constant("Span_Length"), _U8, src_t)
             if not self._prove_bool_precondition(_apps(_constant("int_le_usize"), cnt_t, dst_len), environment):
                 raise self.fail("type", "cannot prove Span.CopyPrefix count <= dst.Length", node)
             if not self._prove_bool_precondition(_apps(_constant("int_le_usize"), cnt_t, src_len), environment):
                 raise self.fail("type", "cannot prove Span.CopyPrefix count <= src.Length", node)
-            self._check_span_disjoint(dst_t, src_t, environment, node)
-            return _Binding(_apps(_constant("Span_CopyPrefix"), _U8, dst_t, src_t, cnt_t), span_u8)
+            self._check_span_disjoint(s_t, src_t, environment, node)
+            return _Binding(_apps(_constant("Span_CopyPrefix"), _U8, s_t, src_t, cnt_t), span_u8)
         if member_name == "Restore":
-            if len(arg_nodes) != 2:
-                raise self.fail("type", f"Span.Restore expects 2 arguments, got {len(arg_nodes)}", node)
-            parent_t = self.check(arg_nodes[0], span_u8, environment)
-            view_t = self.check(arg_nodes[1], span_u8, environment)
-            self._check_span_can_write(parent_t, environment, node)
+            if len(arg_nodes) != 1:
+                raise self.fail("type", f"Span.Restore expects 1 argument, got {len(arg_nodes)}", node)
+            view_t = self.check(arg_nodes[0], span_u8, environment)
+            self._check_span_can_write(s_t, environment, node)
             origin = self.whnf(view_t)
             while True:
                 head, args = self.spine(origin)
@@ -312,15 +323,15 @@ class _IntrinsicsMixin:
                 } or len(args) < 2):
                     raise self.fail("type", "Span.Restore requires a slice derived from its parent", node)
                 origin = self.whnf(args[1])
-            parent_head, parent_args = self.spine(self.whnf(parent_t))
+            parent_head, parent_args = self.spine(self.whnf(s_t))
             already_restored = (parent_head == _constant("Span_Restore") and len(parent_args) == 3
                                 and self._same_cond_term(parent_args[2], view_t))
-            same_root = self._same_cond_term(self._root_span(args[1]), self._root_span(parent_t))
-            if not already_restored and not self._same_cond_term(args[1], parent_t) and not same_root:
+            same_root = self._same_cond_term(self._root_span(args[1]), self._root_span(s_t))
+            if not already_restored and not self._same_cond_term(args[1], s_t) and not same_root:
                 raise self.fail("type", "Span.Restore requires a slice derived from its parent", node)
             self.restored_view_terms.add(self.whnf(view_t))
-            return _Binding(_apps(_constant("Span_Restore"), _U8, parent_t, view_t), span_u8)
-        raise self.fail("name", f"unknown Span intrinsic 'Span.{member_name}'", node)
+            return _Binding(_apps(_constant("Span_Restore"), _U8, s_t, view_t), span_u8)
+        raise self.fail("name", f"unknown Span method '{member_name}'", node)
 
     def _seq_nat_arg(self: _Elaborator, arg_node: Node, environment: dict[str, _Binding]) -> _Term:
         if self._is_unsuffixed_int_expr(arg_node):
@@ -3730,6 +3741,7 @@ class _IntrinsicsMixin:
                     or member_name in {"At", "Update", "Append", "Take", "Skip", "Slice", "Contains", "All", "Any"}
                     or member_name in {"LivePrefix", "VacantRange", "VacantSuffix", "PrefixModel", "Read", "Write", "Push", "Clear"}
                     or member_name in {"Get", "Set"}
+                    or member_name in {"ReadOnly", "Invalidate", "Disjoint", "Fill", "CopyPrefix", "Restore"}
                 ):
                     recv_b = self.expression(receiver, environment)
                     recv_for_method = recv_b
@@ -3738,6 +3750,15 @@ class _IntrinsicsMixin:
                             member_name, call_args, environment, node, receiver=recv_b
                         )
                     recv_head, recv_targs = self.spine(self.whnf(recv_b.type))
+                    if (
+                        recv_head == _constant("Span")
+                        and len(recv_targs) == 1
+                        and self.whnf(recv_targs[0]) == _U8
+                        and member_name in {"ReadOnly", "Invalidate", "Disjoint", "Write", "Fill", "Slice", "CopyPrefix", "Restore"}
+                    ):
+                        return self._elaborate_span_method(
+                            node, recv_b, member_name, call_args, environment
+                        )
                     if recv_head == _constant("Seq") and len(recv_targs) == 1:
                         return self._elaborate_seq_method(
                             node, recv_b, recv_targs[0], member_name, call_args, environment

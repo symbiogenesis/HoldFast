@@ -31,12 +31,12 @@ def _walkthrough_outputs() -> None:
 def _walkthrough_edits() -> None:
     root = TOOLS.parent
     validator = (root / EXAMPLE).read_text(encoding="utf-8")
-    framing_guard = "    if (dst.Length < 8 || pkt.Length < 4 || !Span.Disjoint(dst, pkt))\n    {"
-    view = "let payloadView = Span.ReadOnly(Span.Slice(dst, 4, payloadLen));"
+    framing_guard = "    if (dst.Length < 8 || pkt.Length < 4 || !dst.Disjoint(pkt))\n    {"
+    view = "let payloadView = dst.Slice(4, payloadLen).ReadOnly();"
     edits = (
         (framing_guard, framing_guard.replace("pkt.Length < 4", "pkt.Length < 3"),
          "Span index is within Span.Length bounds"),
-        ("        Span.Fill(ref dst, 0, 8, 0x00);", "        Span.Fill(ref dst, 0, 9, 0x00);",
+        ("        dst.Fill(0, 8, 0x00);", "        dst.Fill(0, 9, 0x00);",
          "Span.Fill subrange"),
         (view, view.replace("let ", "var ") + "\n    if (payloadLen > 0) { payloadView[0] = 0x00; }",
          "write permission (Span.CanWrite)"),

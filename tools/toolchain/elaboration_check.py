@@ -135,7 +135,7 @@ Unit FillPrefix(ref Span<byte> dst, usize count)
              ==> dst[i] == old(dst)[i])
 {
     if (count > 4usize) { return; }
-    Span.Fill(ref dst, 2usize, count, 9u8);
+    dst.Fill(2usize, count, 9u8);
     return;
 }
 """),
@@ -1044,7 +1044,7 @@ public Nat RoundTripOwned()
          "Unit FillPrefix(ref Span<byte> dst, usize count) effects writes(dst) "
          "requires dst.CanRead && dst.CanWrite && dst.Length >= 6usize requires count <= 4usize "
          "ensures (forall (usize i) => (i >= 5usize && i < dst.Length && i < old(dst.Length)) "
-         "==> dst[i] == old(dst)[i]) { Span.Fill(ref dst, 2usize, count, 9u8); }", "type"),
+         "==> dst[i] == old(dst)[i]) { dst.Fill(2usize, count, 9u8); }", "type"),
         ("unguarded-natural-headroom", "bool Guard(Nat a, Nat b, Nat k) requires a + b <= k => true; "
          "bool Bad(Nat a, Nat b, Nat k) requires a <= k - b => Guard(a, b, k);", "type"),
         ("saturating-natural-headroom", "bool Guard(Nat a, Nat b, Nat k) requires a + b <= k => true; "
@@ -1335,7 +1335,7 @@ public Nat RoundTripOwned()
         ("mutation-invalidates-prewrite-fact",
          "public u32 Wrong() { var x = 5u32; assert x == 5u32; x = 6u32; assert x == 5u32; return x; }", "type"),
         ("mutation-invalidates-shortened-span-length",
-         "public byte Wrong() { var s = Span.AllocZeroed(4usize); s = Span.Slice(s, 0usize, 1usize); return s[2usize]; }", "type"),
+         "public byte Wrong() { var s = Span.AllocZeroed(4usize); s = s.Slice(0usize, 1usize); return s[2usize]; }", "type"),
         ("owned-missing-call-move",
          "public u32 Consume(owned u32 x) => x; public u32 Wrong() { let a = 5u32; return Consume(a); }", "type"),
         ("move-use-after-owner-move",
@@ -1566,16 +1566,16 @@ definition bool Replaced() => Replace(Pair()).Model.At(0) == 33u32 && Replace(Pa
     span_model = Fixture("span-sequence-projection", b"""module SpanModel;
 definition Nat Size(Span<byte> s) requires s.CanRead => s.Model.Count;
 definition bool HasMark(Span<byte> s) requires s.CanRead => s.Model.Any(b => b == 42u8);
-definition Span<byte> Marked() => Span.Write(Span.AllocZeroed(3usize), 1usize, 42u8);
+definition Span<byte> Marked() => Span.AllocZeroed(3usize).Write(1usize, 42u8);
 definition Nat Nonempty() => Size(Marked());
-definition bool InSlice() => HasMark(Span.Slice(Marked(), 1usize, 1usize));
-definition bool OutsideSlice() => HasMark(Span.Slice(Marked(), 2usize, 1usize));
+definition bool InSlice() => HasMark(Marked().Slice(1usize, 1usize));
+definition bool OutsideSlice() => HasMark(Marked().Slice(2usize, 1usize));
 definition bool InEmpty() => HasMark(Span.AllocZeroed(0usize));
 """, observations=(("holdfast_d3_Nonempty tt", "3"), ("holdfast_d4_InSlice tt", "true"),
                    ("holdfast_d5_OutsideSlice tt", "false"), ("holdfast_d6_InEmpty tt", "false")))
     intervals = Fixture("span-interval-boundaries", b"""module Extents;
 definition bool Apart(usize a, usize n, usize b, usize m) =>
-    Span.Disjoint(Span.AllocZeroed(a, n), Span.AllocZeroed(b, m));
+    Span.AllocZeroed(a, n).Disjoint(Span.AllocZeroed(b, m));
 definition bool LastByte() => Apart(0xffffffffffffffffusize, 1usize, 0xffffffffffffffffusize, 1usize);
 definition bool EmptyInside() => Apart(2usize, 4usize, 3usize, 0usize);
 definition bool Touch() => Apart(2usize, 4usize, 6usize, 2usize);

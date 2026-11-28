@@ -1090,14 +1090,14 @@ class _PatternsMixin:
                     b_w = self.whnf(binding.term)
                     b_head, b_args = self.spine(b_w)
                     if b_head != _constant("Span_Slice") or len(b_args) != 4:
-                        raise self.fail("type", "'ref' slice borrow requires a mutable Span.Slice(...) view", node)
+                        raise self.fail("type", "'ref' slice borrow requires a mutable .Slice(...) view", node)
                     parent_w = self.whnf(b_args[1])
                     parent_name = next(
                         (env_k for env_k, env_b in environment.items() if self.whnf(env_b.term) == parent_w),
                         None,
                     )
                     if parent_name is None:
-                        raise self.fail("type", "'ref' Span.Slice borrow requires a named Span owner", node)
+                        raise self.fail("type", "'ref' .Slice(...) borrow requires a named Span owner", node)
                     if parent_name in self.readonly_in_params or self._is_readonly_span(environment[parent_name].term):
                         raise self.fail(
                             "type",

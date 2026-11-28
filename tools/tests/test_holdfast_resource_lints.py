@@ -114,7 +114,7 @@ def _frames_and_lifts() -> None:
         ),
     )
     section = _member(_call(
-        _member(_variable("Span"), "Slice"), span, _int_lit("0", "usize"), _int_lit("1", "usize"),
+        _member(span, "Slice"), _int_lit("0", "usize"), _int_lit("1", "usize"),
     ), "Model")
     fixture.function(
         "FrameRange", unit, (("span", _modified("in", _type("Span", _type("byte")))),),
@@ -143,7 +143,7 @@ def _frames_and_lifts() -> None:
     expected = {
         ("HOLDFAST120", source.index(b"span[index] ==")):
             "frame equality follows from the shared loan 'span' and write-free footprint",
-        ("HOLDFAST120", source.index(b"Span.Slice(span,")):
+        ("HOLDFAST120", source.index(b"span.Slice(")):
             "frame equality follows from the shared loan 'span' and write-free footprint",
         ("HOLDFAST121", source.index(b"Active {")):
             "invariant 'Active' does not depend on the fields written in this block",

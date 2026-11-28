@@ -33,7 +33,7 @@ public byte ApplyFirstByte(in Span<byte> buf)
         in buf,
         Fn<region 'r>(in<'r> Span<byte> s) -> in<'r> Span<byte> => {
             if (s.CanRead && s.Length >= 2usize) {
-                return Span.ReadOnly(Span.Slice(s, 1usize, 1usize));
+                return s.Slice(1usize, 1usize).ReadOnly();
             }
             return s;
         },

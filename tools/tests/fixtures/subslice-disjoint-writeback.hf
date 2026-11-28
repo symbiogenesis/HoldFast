@@ -26,8 +26,8 @@ public DualBytes DualWriteVar(
     requires (a + m <= b) || (b + n <= a)
     requires k1 < m && k2 < n
 {
-    var left = Span.Slice(buf, a, m);
-    var right = Span.Slice(buf, b, n);
+    var left = buf.Slice(a, m);
+    var right = buf.Slice(b, n);
     left[k1] = 11u8;
     right[k2] = 22u8;
     WriteSliceByte(ref left, k1, 33u8);
@@ -50,8 +50,8 @@ public byte DualWriteRefLet(
     requires ((a + m <= b) || (b + n <= a)) || (m == 0usize || n == 0usize)
     requires k1 < m && k2 < n
 {
-    let left = ref Span.Slice(buf, a, m);
-    let right = ref Span.Slice(buf, b, n);
+    let left = ref buf.Slice(a, m);
+    let right = ref buf.Slice(b, n);
     left[k1] = 5u8;
     right[k2] = 7u8;
     let total = left[k1].WrappingAdd(right[k2]);
@@ -69,8 +69,8 @@ public byte ZeroLenSlices(ref Span<byte> buf, usize a, usize b, usize n, usize k
     requires a <= buf.Length && b <= buf.Length && n <= buf.Length - b
     requires k < n
 {
-    var empty = Span.Slice(buf, a, 0usize);
-    var live = Span.Slice(buf, b, n);
+    var empty = buf.Slice(a, 0usize);
+    var live = buf.Slice(b, n);
     live[k] = 77u8;
     let ignored = TouchSlice(ref empty);
     return live[k];

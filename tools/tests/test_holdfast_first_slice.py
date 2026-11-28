@@ -99,14 +99,19 @@ class _Builder:
     def call_span(self, method: str, *arg_fns: object) -> Node:
         start = self.offset
         c_start = self.offset
-        span_name = self.name("Span")
-        recv: Node = {"kind": "name", "span": [c_start, self.offset], "name": span_name}
+        if method == "AllocZeroed":
+            span_name = self.name("Span")
+            recv: Node = {"kind": "name", "span": [c_start, self.offset], "name": span_name}
+            rem_fns = arg_fns
+        else:
+            recv = cast("Node", arg_fns[0](self) if callable(arg_fns[0]) else arg_fns[0])
+            rem_fns = arg_fns[1:]
         self.write(".")
         m_name = self.name(method)
         callee: Node = {"kind": "member", "span": [c_start, self.offset], "value": recv, "name": m_name}
         self.write("(")
         args: list[Node] = []
-        for idx, afn in enumerate(arg_fns):
+        for idx, afn in enumerate(rem_fns):
             if idx:
                 self.write(", ")
             a_start = self.offset
@@ -605,9 +610,9 @@ def _first_slice_source_proofs() -> None:
 
     # Check the public contract before any of the separate scenario theorems enter scope.
     validator = source.split(b"public theorem ValidateEmptyPacketOk(", 1)[0]
-    copy = b"Span.CopyPrefix(ref payloadView, pktPayload, payloadLen);"
+    copy = b"payloadView.CopyPrefix(pktPayload, payloadLen);"
     ensure(validator.count(copy) == 1, "payload-copy mutation no longer targets the validator")
-    mutant = validator.replace(copy, b"Span.CopyPrefix(ref payloadView, pktPayload, 0usize);")
+    mutant = validator.replace(copy, b"payloadView.CopyPrefix(pktPayload, 0usize);")
     with parser.cached_build(root) as compiled:
         parsed_mutant = parser.parse_source(compiled, mutant, surface=True)
     try:
