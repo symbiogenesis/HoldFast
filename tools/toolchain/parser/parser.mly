@@ -107,7 +107,7 @@ let rec is_range = function
 %token MODULE PUBLIC NAT BOOL LET CONST RETURN IF ELSE TRUE FALSE
 %token LPAREN RPAREN LBRACE RBRACE SEMICOLON COMMA EQUAL PLUS STAR EQ LE EOF
 %token <string> IDENT DECIMAL
-%token PRIVATE INTERNAL ASYNC RECORD STRUCT UNION INTERFACE IMPL IMPORT ALIAS NAMESPACE AS
+%token PRIVATE INTERNAL ASYNC RECORD UNION INTERFACE IMPL IMPORT ALIAS NAMESPACE AS
 %token OWNED MOVE IN REF OUT GHOST TRACKED SCOPED SHARED REGION CAPTURES GRADE DOMAIN
 %token REQUIRES ENSURES RESTORES WHERE EFFECTS INVARIANT DECREASES PROGRESS
 %token DISTINCT USING
@@ -339,6 +339,11 @@ s_decl:
     { make "record" $startpos $endpos [("name", record_name); ("generics", array generics);
         ("parameters", array parameters); ("contracts", array contracts); ("declarations", array tail)]
         (generics @ parameters @ contracts @ tail) }
+| RECORD record_name=s_identifier generics=s_generics contracts=list(s_declaration_clause)
+  LBRACE members=list(s_declaration) RBRACE
+    { make "record" $startpos $endpos [("name", record_name); ("generics", array generics);
+        ("parameters", Array []); ("contracts", array contracts); ("declarations", array members)]
+        (generics @ contracts @ members) }
 | DISTINCT distinct_name=s_identifier generics=s_generics EQUAL value=s_nonfunction_type
   contracts=list(s_declaration_clause) tail=s_record_tail
     { make "distinct" $startpos $endpos [("name", distinct_name); ("generics", array generics);
@@ -422,7 +427,7 @@ s_import_item:
     { make "import_item" $startpos $endpos [("name", exported); ("alias", visible)] [] }
 
 s_container_kind:
-  STRUCT { "struct" } | INTERFACE { "interface" }
+  INTERFACE { "interface" }
 | MACHINE { "machine" } | HARDWARE { "hardware" }
 s_sum_kind:
   UNION { "union" } | INDUCTIVE { "inductive" } | COINDUCTIVE { "coinductive" }

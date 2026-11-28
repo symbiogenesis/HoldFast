@@ -665,7 +665,7 @@ records which shared return and loop-carried reborrow cases have executable evid
 A signature can also lend part of a record. `Log` names two views: its initialized entries, and a tail granting a write to the next slot and permission only to increase the length. Appending then needs only the tail, so loans on existing entries survive it. That is the case [Goose's append](#research-that-changes-the-experiments) types as a write at the current length:
 
 ```text
-public struct Log<T, ghost Nat capacity>
+public record Log<T, ghost Nat capacity>
 {
     private usize length;
     private Slots<T, capacity> slots;
@@ -713,7 +713,7 @@ The runtime length and storage handle remain real data, and for VerifiedOS the h
 When a bounded container maintains multiple coupled field invariants across a multi-step update or bulk relocation, declaration `invariant` clauses can carry explicit clause names and an `open (...) lifts ...` block can selectively lift only the conjuncts that the block temporarily invalidates:
 
 ```text
-public struct BoundedBuffer<T, ghost Nat capacity>
+public record BoundedBuffer<T, ghost Nat capacity>
     invariant LengthBound: Nat(length) <= capacity
     invariant InitializedPrefix: slots.Slice(0, Nat(length)).IsInitialized
     invariant VacantSuffix: slots.Slice(Nat(length), capacity).IsVacant

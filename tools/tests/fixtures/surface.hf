@@ -217,7 +217,7 @@ on cancel
 }
 
 // The same grades and generic contracts describe ordinary library instances.
-public struct Graded<T, grade q : NatExact>
+public record Graded<T, grade q : NatExact>
 {
     private T Value @ q;
 }
@@ -265,7 +265,7 @@ public interface ILoanStorage<T> requires StorageLaws(T)
         restores Preserved(input, final(result));
 }
 
-public struct Stored<T, grade q : NatExact>
+public record Stored<T, grade q : NatExact>
     requires Admits(T, q)
     invariant Closed(this)
 {
@@ -275,7 +275,7 @@ public struct Stored<T, grade q : NatExact>
 
 // The open block lifts the initialized-prefix and vacant-suffix clauses. Relocation
 // copies the representation before transferring the linear type.
-public struct BoundedBuffer<T, ghost Nat capacity>
+public record BoundedBuffer<T, ghost Nat capacity>
     invariant LengthBound: Nat(this.length) <= capacity
     invariant InitializedPrefix: LivePrefix(this.slots, 0usize, this.length)
     invariant VacantSuffix: VacantRange(this.slots, this.length, capacity)

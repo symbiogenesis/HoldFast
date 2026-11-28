@@ -186,8 +186,8 @@ matches compose with calls, operators, lambdas, proofs and nested matches.
 
 Ordinary fields accept the same optional `@ GRADE` as record and constructor
 parameters, before an optional initializer. Their `grade` field is null when
-omitted. Thus a graded box or retained callback environment can use either record
-or struct presentation without a special storage primitive.
+omitted. Thus a graded box or retained callback environment can use `record`
+presentation without a special storage primitive.
 
 Implementation declarations reuse the generic telescope and declaration
 contracts. For example, `impl<T, grade q : NatExact> IDup<Box<T, q>>
@@ -254,11 +254,11 @@ effect Exchange<T> {
 }
 ```
 
-Struct, interface, machine and hardware containers accept the same
+Record, interface, machine and hardware containers accept the same
 declaration contracts between their generic telescope and opening brace. Their
 `contracts` arrays distinguish container laws from member contracts, for example
 `interface IRepeatable<T, grade q : NatExact> requires Admits(T, q) { ... }` and
-`struct LocalCell<T> invariant Closed(this) { ... }`. Abstract callable
+`record LocalCell<T> invariant Closed(this) { ... }`. Abstract callable
 signatures inside interfaces and modules use ordinary bodyless function
 declarations (`T Read() requires Readable(this) ensures Stable(result);`), and
 interface proof laws use bodyless `lemma`/`theorem` declarations
@@ -704,7 +704,7 @@ Element binders are immutable (value mode needs copy permission without implicit
 
 **Conditional expressions, constructor-pattern labels and record updates.** In expressions, `if (COND) THEN else ELSE` parses as `if_expression` (`condition`, `then`, mandatory `else`; `?` stays postfix propagation / prefix hole; desugars to Boolean match), avoiding LR(1) conflicts with statement `if` via `s_statement_expression`. Constructor patterns `Path(arg, ...)` accept positional prefix + declaration-order `label: pattern` (`labeled_pattern` with `label`, `pattern`). Postfix `BASE with { Field = EXPR, ... }` (optional trailing comma) parses at unary precedence as `with_expression` (`value`, nonempty `updates` of `field_update`), binding `move base` cleanly and distinct from callable `with { ... }` and handler `with k =>` (left-to-right declaration-order eval; linear/affine records require `move base with { ... }`).
 
-**Scoped early-exit guards and total read-only expression properties.** Block `let`/`var [grade] [T] PATTERN = EXPR else { ... }` parses as `let_else`/`var_else` (`grade`, nullable `type`, `pattern`, `value`, braced exiting `else` block without trailing `;`, discharging non-matching resources and keeping bindings in scope; headers follow [pattern test scope](#pattern-test-scope)). Module/`record`/`struct`/`union`/`impl` `[visibility] [ghost] T Name [contracts] => EXPR;` parses as `property` (`visibility`, `ghost`, `attributes`, `modifiers`, `name`, `return_type`, `contracts` without `effects`, `body`; refusing `async`, `const`, params, `effects`, and `set` so `a.B` is total, allocation-free, effect-free).
+**Scoped early-exit guards and total read-only expression properties.** Block `let`/`var [grade] [T] PATTERN = EXPR else { ... }` parses as `let_else`/`var_else` (`grade`, nullable `type`, `pattern`, `value`, braced exiting `else` block without trailing `;`, discharging non-matching resources and keeping bindings in scope; headers follow [pattern test scope](#pattern-test-scope)). Module/`record`/`union`/`impl` `[visibility] [ghost] T Name [contracts] => EXPR;` parses as `property` (`visibility`, `ghost`, `attributes`, `modifiers`, `name`, `return_type`, `contracts` without `effects`, `body`; refusing `async`, `const`, params, `effects`, and `set` so `a.B` is total, allocation-free, effect-free).
 
 **Pure typed locals and binding guidance.** Both pure routes accept `let Nat count = value;` and `let bool ready = value;` and refuse bare `Nat count = value;` / `bool ready = value;` (annotation must match initializer without coercion/mutation; schema 1 adds nullable `type`; unsupported types/mutables report diagnostics; formatter preserves authored form).
 

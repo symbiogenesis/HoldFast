@@ -118,7 +118,7 @@ public Nat Check(
 }
 """
     struct_source = b"""module GradedStructFields;
-public struct GradedStruct<grade s : NatExact, grade r : NatExact, grade q : NatExact> {
+public record GradedStruct<grade s : NatExact, grade r : NatExact, grade q : NatExact> {
     Nat f1 @ (s, r);
     Nat f2 @ q + r;
     Nat f3 @ q * r;

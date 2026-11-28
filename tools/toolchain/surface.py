@@ -809,14 +809,14 @@ public effect Exchange<T, ghost Nat n> {
 """, ("effect", "effect_operation", "generic_parameter", "modified_type", "contract", "effects")),
     Fixture("container-resource-contracts", """// café: container obligations stay outside their members.
 module ResourceContainers;
-public struct LocalCell<T, grade q : NatExact>
+public record LocalCell<T, grade q : NatExact>
     requires Shape(T)
     invariant Closed(this)
 {
     private T Value @ q;
     public Unit Close() requires Opened(this) ensures Closed(this);
 }
-public struct BoundedBuffer<T, ghost Nat capacity>
+public record BoundedBuffer<T, ghost Nat capacity>
     invariant LengthBound: Nat(this.length) <= capacity
     invariant InitializedPrefix: LivePrefix(this.slots, 0usize, this.length)
     invariant VacantSuffix: VacantRange(this.slots, this.length, capacity)
@@ -844,7 +844,7 @@ public struct BoundedBuffer<T, ghost Nat capacity>
 }
 public interface Storage<T> requires StorageLaw(T) {
     T Read() requires Readable(this) ensures Stable(result);
-    struct Nested invariant InnerLaw() {}
+    record Nested invariant InnerLaw() {}
 }
 public interface IRepeatable<T, grade q : NatExact> requires Admits(T, q) {
     public (Box<T, q>, Box<T, q>) Split(owned Box<T, q> value)
@@ -858,8 +858,8 @@ public hardware Clocked requires PhysicalLaw() invariant Bounded(count) {
     register Nat count = 0;
     rule Tick() { next count = count + 1; }
 }
-private struct Empty {}
-""", ("struct", "interface", "machine", "hardware", "contract", "field", "function", "open_invariant", "scope")),
+private record Empty {}
+""", ("record", "interface", "machine", "hardware", "contract", "field", "function", "open_invariant", "scope")),
     Fixture("named-handler-capabilities", """// café: repeated names retain distinct binding spans.
 module NamedHandlers;
 public Nat Nested() {
@@ -892,7 +892,7 @@ public effect Unsafe<T> {
     owned T Duplicate(owned T value @ NatExact(0)) resumes(0..2)
         requires Missing(value) restores Unproved(result);
 }
-public struct Broken invariant false { tracked Permit Debt; }
+public record Broken invariant false { tracked Permit Debt; }
 public Nat Escape(ref BorrowCell<byte> cell) {
     return handle (chosen.Read()) as chosen {
         Read() with k => {
@@ -907,7 +907,7 @@ public Nat Escape(ref BorrowCell<byte> cell) {
         return value => chosen,
     };
 }
-""", ("effect_operation", "struct", "handle", "lambda", "dispose", "resume")),
+""", ("effect_operation", "record", "handle", "lambda", "dispose", "resume")),
     Fixture("dependent-match-expressions-and-motives", """// café: motive and field locations are original UTF-8 bytes.
 module Elimination;
 public Vec<byte, packet.Length> Unpack(owned Packed packet) {
@@ -936,13 +936,13 @@ public Result<ref<'workspace.bytes> byte, Error> Borrow(ref Workspace workspace)
 """, ("match_expression", "expression_case", "match_motive", "match", "case", "modified_type")),
     Fixture("graded-struct-fields", """// café: grades have spans separate from initializers.
 module GradedFields;
-public struct Box<T, grade q : NatExact> {
+public record Box<T, grade q : NatExact> {
     public T Value @ q;
     private tracked Permit Debt @ NatExact(1);
     public Nat Count @ (q + 1) = 0;
     private Nat Plain;
 }
-""", ("struct", "field", "generic_parameter", "modified_type")),
+""", ("record", "field", "generic_parameter", "modified_type")),
     Fixture("generic-library-implementations", """module GenericInstances;
 public impl<T, grade q : NatExact> IDuplicate<Box<T, q>>
     where T : Core.IRepeatable<T, q>, IDuplicate<T>
@@ -1182,7 +1182,7 @@ public union Delivery<ghost Nat n> {
     Accepted(owned Packet<n> packet, tracked Permit<n> receipt);
     Cancelled(owned Packet<n> packet);
 }
-public struct Log<T, ghost Nat capacity> {
+public record Log<T, ghost Nat capacity> {
     private usize length;
     private Slots<T, capacity> slots;
     public view Entries = slots[0..length];
@@ -1191,7 +1191,7 @@ public struct Log<T, ghost Nat capacity> {
         requires this.Length < capacity
         ensures this.Model == old(this.Model).Append(item);
 }
-""", ("record", "union", "struct", "view", "generic_parameter", "modified_type")),
+""", ("record", "union", "record", "view", "generic_parameter", "modified_type")),
     Fixture("function-types-grades-and-contracts", """module Maps;
 public Result<ref<'table> Value, Error> Find<ghost Nat n, captures C, grade q : NatExact>(
     ref Table<Key, Value, n> table,
@@ -1374,7 +1374,7 @@ module Constants;
 public Nat Square(Nat value) => value * value;
 public const Nat Limit = Square(value: 4);
 public const bool Ready = Limit == 16;
-public struct Bounds<T> {
+public record Bounds<T> {
     public const usize Capacity = 8usize;
     private const Nat Doubled = Limit + Limit;
     public Unit Use(Nat runtime) {
@@ -1440,7 +1440,7 @@ public impl<T> LendingIterator<SliceIter<T>> {
     type SharedItem<region 'next> = shared ref<'next> T;
     type Plain = T;
 }
-public struct GradedFields<grade s : NatExact, grade r : NatExact, grade q : NatExact> {
+public record GradedFields<grade s : NatExact, grade r : NatExact, grade q : NatExact> {
     Nat tupleGrade @ (s, r);
     Nat sumGrade @ q + r;
     Nat prodGrade @ q * r;
@@ -1634,7 +1634,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("repeated-const-lambda-parameter", b"module M; Nat F() => (const const Nat value) => value;", "syntax"),
     ("const-parameter-missing-type", b"module M; Nat F(const) => 0;", "syntax"),
     ("const-general-type-qualifier", b"module M; alias X = const Nat;", "syntax"),
-    ("const-non-callable-declaration", b"module M; const struct X {}", "syntax"),
+    ("const-non-callable-declaration", b"module M; const record X {}", "syntax"),
     ("constant-missing-type", b"module M; public const Limit = 1;", "syntax"),
     ("constant-missing-initializer", b"module M; public const Nat Limit;", "syntax"),
     ("constant-missing-value", b"module M; public const Nat Limit = ;", "syntax"),
@@ -1832,7 +1832,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("effect-missing-contract-terminator", b"module M; effect E { Nat Get() ensures Ready(result) }", "syntax"),
     ("effect-resumes-after-contract", b"module M; effect E { Nat Get() requires Ready() resumes(1); }", "syntax"),
     ("container-missing-law", b"module M; interface Repeatable<T> requires {}", "syntax"),
-    ("container-missing-invariant", b"module M; struct Cell<T> invariant {}", "syntax"),
+    ("container-missing-invariant", b"module M; record Cell<T> invariant {}", "syntax"),
     ("container-contract-semicolon", b"module M; interface I requires Law(); {}", "syntax"),
     ("handler-missing-capability", b"module M; Nat F() { return handle (Read()) as {}; }", "syntax"),
     ("handler-capability-before-expression", b"module M; Nat F() { return handle as chosen (Read()) {}; }", "syntax"),
@@ -1853,8 +1853,8 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("expression-match-missing-comma", b"module M; public Nat F() { return match (x) { true => 0 false => 1 }; }", "syntax"),
     ("match-motive-depth", b"module M; public Nat F() { return match (x) as p : "
      + b"Box<" * 257 + b"Nat" + b">" * 257 + b" { _ => 0, }; }", "limit"),
-    ("field-missing-grade", b"module M; struct Box { Nat Value @; }", "syntax"),
-    ("field-grade-after-initializer", b"module M; struct Box { Nat Value = 0 @ q; }", "syntax"),
+    ("field-missing-grade", b"module M; record Box { Nat Value @; }", "syntax"),
+    ("field-grade-after-initializer", b"module M; record Box { Nat Value = 0 @ q; }", "syntax"),
     ("impl-incomplete-telescope", b"module M; impl<T,,> Dup<T> {}", "syntax"),
     ("impl-incomplete-contract", b"module M; impl<T> Dup<T> requires {}", "syntax"),
     ("impl-ungrouped-callable", b"module M; impl Fn() -> Nat effects(Read) requires Reusable(Read) {}", "syntax"),
@@ -1939,12 +1939,12 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("let-else-bare-identifier", b"module M; Unit F() { let x = source else { return; } }", "syntax"),
     ("let-else-unbraced-body", b"module M; Unit F() { let Some(x) = source else return; }", "syntax"),
     ("let-else-missing-body", b"module M; Unit F() { let Some(x) = source else; }", "syntax"),
-    ("property-async-modifier", b"module M; struct S { public async usize Length => 0usize; }", "syntax"),
-    ("property-const-modifier", b"module M; struct S { public const usize Length => 0usize; }", "syntax"),
-    ("property-effects-clause", b"module M; struct S { public usize Length effects reads(this) => 0usize; }", "syntax"),
-    ("property-missing-body", b"module M; struct S { public usize Length => ; }", "syntax"),
-    ("named-invariant-missing-name", b"module M; struct S invariant : Valid(this) {}", "syntax"),
-    ("named-invariant-missing-value", b"module M; struct S invariant Clause: {}", "syntax"),
+    ("property-async-modifier", b"module M; record S { public async usize Length => 0usize; }", "syntax"),
+    ("property-const-modifier", b"module M; record S { public const usize Length => 0usize; }", "syntax"),
+    ("property-effects-clause", b"module M; record S { public usize Length effects reads(this) => 0usize; }", "syntax"),
+    ("property-missing-body", b"module M; record S { public usize Length => ; }", "syntax"),
+    ("named-invariant-missing-name", b"module M; record S invariant : Valid(this) {}", "syntax"),
+    ("named-invariant-missing-value", b"module M; record S invariant Clause: {}", "syntax"),
     ("named-requires-disallowed", b"module M; Unit F() requires Clause: true {}", "syntax"),
     ("named-ensures-disallowed", b"module M; Unit F() ensures Clause: true {}", "syntax"),
     ("open-lifts-missing-clauses", b"module M; Unit F(ref S s) { open (ref s) lifts {} }", "syntax"),
@@ -1963,6 +1963,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("theorem-missing-ensures", b"module M; public theorem T(Nat n) requires n > 0;", "syntax"),
     ("theorem-requires-after-ensures", b"module M; public theorem T(Nat n) ensures n > 0 requires n > 0;", "syntax"),
     ("handle-keyword-parameter-refused", b"module M; public Unit F(Handle handle);", "syntax"),
+    ("struct-retired", b"module M; public struct Empty {}", "syntax"),
     ("void-retired", b"module M; public void F() {}", "syntax"),
     ("trailing-input", b"module M; public Unit F(); garbage", "syntax"),
     ("distinct-missing-type", b"module M; public distinct Port = ;", "syntax"),
@@ -3668,8 +3669,8 @@ def _effect_resource_roles(source: bytes, result: dict[str, Json]) -> None:
 
 
 def _container_resource_roles(source: bytes, result: dict[str, Json]) -> None:
-    expected = (("struct", "LocalCell", ["requires", "invariant"]),
-                ("struct", "BoundedBuffer", ["invariant", "invariant", "invariant"]),
+    expected = (("record", "LocalCell", ["requires", "invariant"]),
+                ("record", "BoundedBuffer", ["invariant", "invariant", "invariant"]),
                 ("interface", "Storage", ["requires"]), ("interface", "IRepeatable", ["requires"]),
                 ("machine", "Counter", ["invariant"]), ("hardware", "Clocked", ["requires", "invariant"]))
     for kind, name, roles in expected:
@@ -3677,7 +3678,7 @@ def _container_resource_roles(source: bytes, result: dict[str, Json]) -> None:
         contracts = _sequence(container.get("contracts"), "container resource contracts")
         if [_object(value, "container contract").get("role") for value in contracts] != roles:
             raise ValueError(f"surface {kind} {name} lost its own resource contracts")
-    cell = _named(result.get("ast"), "struct", "LocalCell")
+    cell = _named(result.get("ast"), "record", "LocalCell")
     unnamed_invariant = _object(_sequence(cell.get("contracts"), "cell contracts")[1], "cell invariant")
     if set(unnamed_invariant) != {"kind", "span", "role", "value"}:
         raise ValueError("surface unnamed invariant acquired a clause name or unexpected field")
@@ -3687,7 +3688,7 @@ def _container_resource_roles(source: bytes, result: dict[str, Json]) -> None:
     closed = _named(cell, "function", "Close")
     if _texts(closed.get("contracts")) != ["Opened", "this", "Closed", "this"]:
         raise ValueError("surface container invariant swallowed its member's contracts")
-    buffer = _named(result.get("ast"), "struct", "BoundedBuffer")
+    buffer = _named(result.get("ast"), "record", "BoundedBuffer")
     named_clauses = [_object(value, "named buffer invariant")
                      for value in _sequence(buffer.get("contracts"), "buffer contracts")]
     expected_clauses = (
@@ -3746,10 +3747,10 @@ def _container_resource_roles(source: bytes, result: dict[str, Json]) -> None:
     read = _named(storage, "function", "Read")
     if _texts(read.get("contracts")) != ["Readable", "this", "Stable", "result"]:
         raise ValueError("surface interface law swallowed its operation contracts")
-    nested = _named(storage, "struct", "Nested")
+    nested = _named(storage, "record", "Nested")
     if _texts(nested.get("contracts")) != ["InnerLaw"]:
         raise ValueError("surface nested container law was attached to its parent")
-    if _named(result.get("ast"), "struct", "Empty").get("contracts") != []:
+    if _named(result.get("ast"), "record", "Empty").get("contracts") != []:
         raise ValueError("surface unconstrained container fabricated resource contracts")
 
 
@@ -3855,7 +3856,7 @@ def _dependent_match_roles(source: bytes, result: dict[str, Json]) -> None:
 
 
 def _field_grade_roles(source: bytes, result: dict[str, Json]) -> None:
-    box = _named(result.get("ast"), "struct", "Box")
+    box = _named(result.get("ast"), "record", "Box")
     value = _named(box, "field", "Value")
     if _texts(value.get("grade")) != ["q"] or value.get("value") is not None:
         raise ValueError("surface field grade was dropped or became an initializer")

@@ -376,7 +376,14 @@ class _Protocol:
                 cursor = self._token(node, cursor, b"=")
                 cursor = self._child(node, span, cursor, node["type"])
             if kind not in {"alias", "distinct", "property", "union", "inductive", "domain"}:
-                cursor = self._list(node, span, cursor, node["parameters"])
+                if kind == "record":
+                    after_generics = trivia_end(self.source, cursor, block_comments=True)
+                    if self.source[after_generics:after_generics + 1] == b"(":
+                        cursor = self._list(node, span, cursor, node["parameters"])
+                    elif node["parameters"]:
+                        raise self.error("protocol", "record parameters require parentheses", node)
+                else:
+                    cursor = self._list(node, span, cursor, node["parameters"])
             if contracts and isinstance(contracts, list):
                 for contract_item in contracts:
                     cursor = self._child(node, span, cursor, contract_item)

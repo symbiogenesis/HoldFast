@@ -321,7 +321,9 @@ let identifier state lexbuf =
   | "true" -> TRUE | "false" -> FALSE
   | _ when not state.surface -> IDENT word
   | "private" -> PRIVATE | "internal" -> INTERNAL | "async" -> ASYNC
-  | "record" -> RECORD | "distinct" -> DISTINCT | "struct" -> STRUCT | "union" -> UNION
+  | "record" -> RECORD | "distinct" -> DISTINCT
+  | "struct" -> refuse "syntax" lexbuf "HoldFast uses 'record' for value types (with optional primary parameters and/or body fields)"
+  | "union" -> UNION
   | "using" -> USING
   | "interface" -> INTERFACE | "impl" -> IMPL
   | "trait" -> refuse "syntax" lexbuf "traits use 'interface' declarations"

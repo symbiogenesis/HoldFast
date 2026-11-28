@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 module TwoPhaseReceiverTrial;
 
-public struct Item {
+public record Item {
     public Nat tag;
 }
 
-public struct Log {
+public record Log {
     public Nat events;
 }
 
-public struct Buffer {
+public record Buffer {
     public Nat length;
     public Nat payload;
     public view Count = length;

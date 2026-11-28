@@ -2802,7 +2802,7 @@ def _collect_structs(declarations: list[dict[str, object]]) -> dict[str, _Struct
                 raise AnalysisRefusalError(f"ambiguous receiver type {min(duplicate)!r}")
             structs.update(nested)
             continue
-        if kind not in {"struct", "record"}:
+        if kind != "record":
             continue
         name = _id_text(decl["name"])
         field_paths: list[tuple[str, ...]] = []
@@ -2901,7 +2901,7 @@ def _find_functions(
         kind = decl.get("kind")
         if kind == "namespace":
             found.extend(_find_functions(_ast_nodes(decl.get("declarations", [])), enclosing_type))
-        elif kind in {"struct", "record"}:
+        elif kind == "record":
             tname = _id_text(decl["name"])
             member_items = [
                 *_ast_nodes(decl.get("members", [])),
@@ -2994,7 +2994,7 @@ def _collect_function_returns(
             returns.update(
                 _collect_function_returns(_ast_nodes(decl.get("declarations", [])), enclosing_type)
             )
-        elif kind in {"struct", "record"}:
+        elif kind == "record":
             tname = _id_text(decl["name"])
             member_items = [
                 *_ast_nodes(decl.get("members", [])),

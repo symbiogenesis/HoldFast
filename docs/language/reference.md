@@ -69,9 +69,8 @@ distinct binding name to retain the whole value. Parentheses preserve this rule.
 | Constant-compatible function and static parameter | `const T Name(...)`; `T Name(const U config, V value)` | P |
 | Mathematical definition | `definition T Name(...) => expression;`, with no runtime representation implied | M |
 | Theorem and lemma | `theorem Name(...) ensures P proof { ... }`; `lemma` likewise | M |
-| Record | `record Name(T1 Field1, ...)` with optional `invariant` clauses and a member body | M |
+| Record | `record Name(T1 Field1, ...)` with optional `invariant` clauses and a member body (`record Name { ... }` without primary parameters) | M (primary params/props/methods) |
 | Distinct wrapper | `distinct Name = T` with optional generics, `invariant` clauses, `Name(val)` construction/destructuring, `.Value`, and properties/methods; zero-wrapper runtime representation | M |
-| Struct | `struct Name<...> { private fields; view ...; members }` | S |
 | Union | `union Name { Case1(T x); Case2; }`; nullary cases omit `()` in declarations, patterns, and expressions | M |
 | Property | `public T Name => expression;`: total, effect-free and allocation-free | M |
 | Interface and implementation | `interface ISized<T> { ... }`, `impl ISized<Nat> { ... }`, used through `where T : ISized<T>` | M |
@@ -350,7 +349,7 @@ public Nat CountTo(Nat limit)
 | `out T x` / `out place` | Initialization loan: no read before initialization, initialized on every normal return | M |
 | `out var x` | Declares a fresh mutable output local in a standalone `Unit` call. Its type comes from the `out` parameter and its scope begins after the call | M (checked callee output) |
 | Receiver `this`, `ref this.Tail` | The receiver and a receiver loan limited to a named view | M (`this`), S (views) |
-| Named view `view Tail = slots[length], length grows;` | A part of a struct a signature can lend separately | S |
+| Named view `view Tail = slots[length], length grows;` | A part of a record a signature can lend separately | S |
 | Place-named loan `'input`, `'this.text`; `region 'r` | A loan tied to one parameter or field; a region parameter only where no place can be named | S |
 | Returned loan `Result<ref<'table> V, E>` | Exclusive-loan design with a `restores` contract. The synchronous core admits [shared returned views](core-design.md#loans-and-control-flow). | S (syntax), D (exclusive return) |
 | `*p`, `&place`, `p + n`, `p[i]` | Typed pointer and place operations under access contracts | S |
@@ -393,7 +392,7 @@ public Result<PacketView<'input>, ParseError> ParsePrefix(in Span<byte> input)
 | `ensures P` | Exit condition; `result` names the returned value and `old(e)` evaluates `e` at entry | M |
 | `where T : ISized<T>, IOrdered<T>` | Interface implementations required for the generic type parameter `T` | M |
 | `restores P` | Predicate over the lender that holds when a returned loan ends; `final(x)` is the value the loan leaves behind | S (syntax), D (meaning, see [restoration contracts](../assurance/verification-strategy.md#flow-sensitive-loans-and-restoration-contracts)) |
-| `invariant Name: P` | Named record or struct invariant conjunct, or a loop invariant | M |
+| `invariant Name: P` | Named record or loop invariant conjunct | M |
 | `decreases m` | Termination measure of a recursive definition or loop | M |
 | `effects reads(a), writes(b), calls(f)` | Closed upper bound on reads, writes and calls, including transitive callees and captures; supports named effect sets, `\|` unions, `canceled by` encapsulation, and `!` prohibitions | M |
 | `open (ref this, ref d) lifts A, B { ... }` | Opens only the listed invariant conjuncts. Unlifted conjuncts stay in force. The block re-establishes the lifted ones at its closing brace and forbids early exits. | M |
@@ -432,7 +431,7 @@ public Result<ref<'table> Value, TableFull> FindOrInsert<ghost Nat capacity>(
 ```text
 module Reference.Lifting;
 
-public struct Buffer<ghost Nat capacity>
+public record Buffer<ghost Nat capacity>
 {
     private usize length;
     private Slots<byte, capacity> slots;

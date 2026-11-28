@@ -970,7 +970,7 @@ def _surface_ast_to_loan_graph_lowering() -> None:
             "name": id_node("BorrowCheckModule"),
             "declarations": [
                 {
-                    "kind": "struct",
+                    "kind": "record",
                     "name": id_node("BoundedBuffer"),
                     "contracts": [
                         {"kind": "invariant", "label": id_node("LengthBound"), "expression": ident("true")},
@@ -1376,7 +1376,7 @@ def _holdfast_parser_schema2_surface_ast_lowering() -> None:
 
 def _located_receiver_timing() -> None:
     source = b"""module ReceiverTrial;
-public struct Buffer {
+public record Buffer {
     public Nat length;
     public Nat payload;
     public view Data = payload;
@@ -1447,7 +1447,7 @@ def _receiver_view_representation_change() -> None:
         ):
             count_view = data_field if overlap else count_field
             source = f"""module ViewClient;
-public struct Buffer {{
+public record Buffer {{
     private Nat {count_field};
     private Nat {data_field};
     public view Count = {count_view};
@@ -1487,7 +1487,7 @@ def _checked_receiver_read() -> None:
 
 def _receiver_argument_view_captures() -> None:
     source = b"""module ReceiverArguments;
-public struct Buffer {
+public record Buffer {
     public Nat value;
     public Unit Update(ref this, Option<in Nat> retained);
     public Option<in<'this> Nat> BorrowValue(in this);

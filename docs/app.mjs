@@ -2972,7 +2972,6 @@ export const HOLDFAST_GRAMMAR = Object.freeze({
     "shallow",
     "spawn",
     "state",
-    "struct",
     "theorem",
     "this",
     "tracked",
@@ -3026,7 +3025,7 @@ export const HOLDFAST_GRAMMAR = Object.freeze({
     "usize",
   ]),
   constants: Object.freeze(["true", "false"]),
-  retiredKeywords: Object.freeze(["case", "null", "operation", "trait", "void"]),
+  retiredKeywords: Object.freeze(["case", "null", "operation", "struct", "trait", "void"]),
   multiOperators: Object.freeze([
     "<==>",
     "==>",
@@ -3798,7 +3797,7 @@ class MathParser {
       if (this.match("word", "record")) {
         const nameTok = this.expect("word", null, "record name");
         const generics = this.parseGenericParameters();
-        const fields = this.parseParameters();
+        const fields = this.current.kind === "symbol" && this.current.text === "(" ? this.parseParameters() : [];
         const invariants = [];
         while (this.match("word", "invariant")) {
           const invName = this.expect("word", null, "invariant name");
@@ -3878,7 +3877,7 @@ class MathParser {
         });
         continue;
       }
-      if (this.match("word", "interface") || this.match("word", "impl") || this.match("word", "struct")) {
+      if (this.match("word", "interface") || this.match("word", "impl")) {
         const kw = this.tokens[this.index - 1];
         const genericsBefore = this.parseGenericParameters();
         const nameTok = this.parseDottedName("declaration name");
@@ -4584,7 +4583,7 @@ export function projectGrammarSemanticTokens(sourceText) {
       for (const c of decl.cases || []) {
         moduleCallables.add(c.name);
       }
-    } else if (["interface", "impl", "struct", "alias"].includes(decl.kind)) {
+    } else if (["interface", "impl", "alias"].includes(decl.kind)) {
       moduleTypes.add(decl.name);
     } else if (decl.kind === "constant") {
       moduleConstants.add(decl.name);
@@ -4971,7 +4970,7 @@ export function projectGrammarSemanticTokens(sourceText) {
           recordToken(f.site, f.name, "parameter", { declaration: true, readonly: true });
         }
       }
-    } else if (["interface", "impl", "struct"].includes(decl.kind)) {
+    } else if (["interface", "impl"].includes(decl.kind)) {
       recordToken(decl.site, decl.name, "type", { declaration: true, readonly: true });
     } else if (decl.kind === "constant") {
       walkType(decl.valueType, typeParams, valueParams, new Map());
@@ -5106,7 +5105,7 @@ export function buildHoldFastMonarchLanguage() {
         [HOLDFAST_LEXICAL_PATTERNS.decNumber, "number"],
         [HOLDFAST_LEXICAL_PATTERNS.genericOpen, { token: "delimiter.angle", next: "@genericArgs" }],
         [
-          /\b(?:record|struct|union|inductive|coinductive|interface|type|alias)\b(?=\s+[A-Za-z_][A-Za-z0-9_]*)/,
+          /\b(?:record|union|inductive|coinductive|interface|type|alias)\b(?=\s+[A-Za-z_][A-Za-z0-9_]*)/,
           { token: "keyword", next: "@typeDeclarationName" },
         ],
         [
