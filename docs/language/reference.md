@@ -212,7 +212,7 @@ Operators from weakest to strongest binding, as fixed by the
 | 3 | `\|\|` | Left | P |
 | 4 | `&&` | Left | P |
 | 5 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `e is Pattern` | Monotonic chains (`==`, `<`, `<=`, `>`, `>=`); none (`!=`, `is`) | P (`is`: M) |
-| 6 | `lhs \|> rhs` | Left | M |
+| 6 | `lhs \|> rhs`, `lhs \|\|> rhs` | Left | M |
 | 7 | Range `a..b` | None | M |
 | 8 | Bitwise `\|` | Left | M |
 | 9 | Bitwise `^` | Left | M |
@@ -256,6 +256,7 @@ elaborator's resource limit. [Pure arithmetic checks](../tooling/pure-prototype.
 | Pattern test `e is P` | A successful pattern (including `Pattern as name`) binds its variables in later `&&` operands, the `then` branch of an `if` guard and the consequent of `==>`. [Pattern test scope](surface-grammar.md#pattern-test-scope) | M |
 | Record update `move base with { F = v }` | Declaration-order update; linear or affine records require `move` | M |
 | Pipeline `e \|> f($, y)` | Evaluates the LHS once by value and binds `$` across the RHS (supporting calls, labeled args, expressions, `move $`, and `in $`; linear values allow at most one `move $`) | M |
+| Tap pipeline `e \|\|> f(ref $)` / `ref x \|\|> f(ref $)` | Evaluates the LHS once, binds a mutable `$` across a mandatory `Unit` RHS (supporting `ref $`, `in $`, `shared ref $`, and `?` propagation; forbidding `move $`, non-`Unit` discards, and unexamined `Result`s), and yields the updated value; an explicit `ref` LHS writes the final value back to that place while forbidding aliasing in the RHS | M |
 | Formatting `Format.Write(ref builder, $"n={n}")` | The mathematical builder model returns an updated `TextBuilder` observed through `Fits`, `Written` and `WrittenBytes`. A failed append preserves the bytes present before the call. The represented buffer API returns `Result<usize, CapacityError>`. | M (builder model), D (represented result) |
 
 **Parsed example** (operators, a conditional expression and a match):
