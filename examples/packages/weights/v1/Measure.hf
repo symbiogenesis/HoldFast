@@ -3,12 +3,12 @@ module Weights.Measure;
 
 public record Weight(Nat Units);
 
-public interface IMeasured<T>
+public interface IMeasured
 {
-    Nat Measure(T value);
+    Nat Measure(This value);
 }
 
-public impl IMeasured<Weight>
+public impl Weight : IMeasured
 {
     public definition Nat Measure(Weight value) => value.Units + 2;
 }

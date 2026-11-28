@@ -5666,6 +5666,7 @@ def _impl_law_member(
 def _impl_decl(
     fixture: _Fixture,
     target_type: Form,
+    interface_type: Form,
     members: tuple[Form, ...],
     generics: tuple[Generic, ...] = (),
     contracts: tuple[Form, ...] = (),
@@ -5675,7 +5676,9 @@ def _impl_decl(
     fixture.write("public impl")
     gen_nodes = fixture.generics(generics)
     fixture.write(" ")
-    ty_node = target_type(fixture)
+    target_node = target_type(fixture)
+    fixture.write(" : ")
+    iface_node = interface_type(fixture)
     contract_nodes: list[Node] = []
     for c in contracts:
         fixture.write(" ")
@@ -5691,7 +5694,8 @@ def _impl_decl(
             "impl",
             start,
             generics=gen_nodes,
-            type=ty_node,
+            target=target_node,
+            interface=iface_node,
             contracts=contract_nodes,
             declarations=member_nodes,
             modifiers=["public"],
@@ -5944,28 +5948,29 @@ def _out_loan_parameters_and_initialization_tracking() -> None:
 
 def _interfaces_nonoverlapping_impls_and_where_constraints() -> None:
     fixture = _Fixture("InterfacesAndImpls")
-    step_t = _call(_member(_variable("T"), "Step"), _in_arg(_variable("x")))
+    step_t = _call(_member(_variable("This"), "Step"), _in_arg(_variable("x")))
     step_nat = _call(_member(_variable("Nat"), "Step"), _in_arg(_variable("x")))
     _interface_decl(
         fixture,
         "ISteppable",
-        (("type", "T", None),),
+        (),
         (
             _interface_fn_sig(
                 "Step",
-                _type("T"),
-                (("x", _modified("in", _type("T"))),),
+                _type("This"),
+                (("x", _modified("in", _type("This"))),),
             ),
             _interface_law_sig(
                 "StepDeterministic",
-                (("x", _type("T")),),
+                (("x", _type("This")),),
                 _binary("==", step_t, step_t),
             ),
         ),
     )
     _impl_decl(
         fixture,
-        _type("ISteppable", _NAT),
+        _NAT,
+        _type("ISteppable"),
         (
             _record_def_member(
                 "Step",
@@ -5991,7 +5996,7 @@ def _interfaces_nonoverlapping_impls_and_where_constraints() -> None:
         ),
         block=True,
         generics=(("type", "T", None),),
-        contracts=(_type_constraint("T", _type("ISteppable", _type("T"))),),
+        contracts=(_type_constraint("T", _type("ISteppable")),),
     )
     fixture.theorem(
         "StepTwiceNatCheck",
@@ -6006,12 +6011,13 @@ def _interfaces_nonoverlapping_impls_and_where_constraints() -> None:
     _interface_decl(
         blanket,
         "IIdentity",
-        (("type", "T", None),),
-        (_interface_fn_sig("Id", _type("T"), (("x", _type("T")),)),),
+        (),
+        (_interface_fn_sig("Id", _type("This"), (("x", _type("This")),)),),
     )
     _impl_decl(
         blanket,
-        _type("IIdentity", _type("T")),
+        _type("T"),
+        _type("IIdentity"),
         (_record_def_member("Id", _type("T"), (("x", _type("T")),), _variable("x")),),
         generics=(("type", "T", None),),
     )
@@ -6021,39 +6027,42 @@ def _interfaces_nonoverlapping_impls_and_where_constraints() -> None:
     _interface_decl(
         overlap,
         "IIdentity",
-        (("type", "T", None),),
-        (_interface_fn_sig("Id", _type("T"), (("x", _type("T")),)),),
+        (),
+        (_interface_fn_sig("Id", _type("This"), (("x", _type("This")),)),),
     )
     _impl_decl(
         overlap,
-        _type("IIdentity", _NAT),
+        _NAT,
+        _type("IIdentity"),
         (_record_def_member("Id", _NAT, (("x", _NAT),), _variable("x")),),
     )
     _impl_decl(
         overlap,
-        _type("IIdentity", _NAT),
+        _NAT,
+        _type("IIdentity"),
         (_record_def_member("Id", _NAT, (("x", _NAT),), _variable("x")),),
     )
     _refuses(overlap, "type", "overlapping or duplicate impl")
 
     missing_law = _Fixture("MissingImplLaw")
-    act_t = _call(_member(_variable("T"), "Act"), _variable("x"))
+    act_t = _call(_member(_variable("This"), "Act"), _variable("x"))
     _interface_decl(
         missing_law,
         "ILawful",
-        (("type", "T", None),),
+        (),
         (
-            _interface_fn_sig("Act", _type("T"), (("x", _type("T")),)),
+            _interface_fn_sig("Act", _type("This"), (("x", _type("This")),)),
             _interface_law_sig(
                 "SelfEq",
-                (("x", _type("T")),),
+                (("x", _type("This")),),
                 _binary("==", act_t, act_t),
             ),
         ),
     )
     _impl_decl(
         missing_law,
-        _type("ILawful", _NAT),
+        _NAT,
+        _type("ILawful"),
         (_record_def_member("Act", _NAT, (("x", _NAT),), _variable("x")),),
     )
     _refuses(missing_law, "type", "is missing required law 'SelfEq'")
@@ -6062,8 +6071,8 @@ def _interfaces_nonoverlapping_impls_and_where_constraints() -> None:
     _interface_decl(
         unsatisfied,
         "ISteppable",
-        (("type", "T", None),),
-        (_interface_fn_sig("Step", _type("T"), (("x", _type("T")),)),),
+        (),
+        (_interface_fn_sig("Step", _type("This"), (("x", _type("This")),)),),
     )
     unsatisfied.definition(
         "UseStep",
@@ -6071,7 +6080,7 @@ def _interfaces_nonoverlapping_impls_and_where_constraints() -> None:
         (("x", _type("T")),),
         _call(_member(_variable("T"), "Step"), _variable("x")),
         generics=(("type", "T", None),),
-        contracts=(_type_constraint("T", _type("ISteppable", _type("T"))),),
+        contracts=(_type_constraint("T", _type("ISteppable")),),
     )
     unsatisfied.definition(
         "BadCall",
@@ -6087,18 +6096,18 @@ def _dispatch_fixture(order: tuple[str, ...], *, disjoint: bool = False, arities
     for name in order:
         is_bool = disjoint and name == "ISecond"
         value_type = _BOOL if is_bool else _NAT
-        parameters = (("x", _type("T")),)
+        parameters = (("x", _type("This")),)
         impl_parameters = (("x", value_type),)
         if arities and name == "ISecond":
-            parameters += (("y", _type("T")),)
+            parameters += (("y", _type("This")),)
             impl_parameters += (("y", value_type),)
         _interface_decl(
-            fixture, name, (("type", "T", None),),
-            (_interface_fn_sig("Step", _type("T"), parameters),),
+            fixture, name, (),
+            (_interface_fn_sig("Step", _type("This"), parameters),),
         )
         body = _variable("x") if is_bool else _binary("+", _variable("x"), _natural(1 if name == "IFirst" else 2))
         _impl_decl(
-            fixture, _type(name, value_type),
+            fixture, value_type, _type(name),
             (_record_def_member("Step", value_type, impl_parameters, body),),
         )
     return fixture
@@ -6132,7 +6141,7 @@ def _interface_dispatch_qualification_and_arities() -> None:
             fixture.definition("Use" + name, _type("T"), (("x", _type("T")),),
                                _call(_member(_variable("T"), "Step"), _variable("x")),
                                generics=(("type", "T", None),),
-                               contracts=(_type_constraint("T", _type(name, _type("T"))),))
+                               contracts=(_type_constraint("T", _type(name)),))
         for name, expected in (("UseIFirst", 6), ("UseISecond", 7)):
             equality = _binary("==", _call(name, _natural(5)), _natural(expected))
             fixture.theorem(name + "Value", (), equality, _assert(equality))
@@ -6152,11 +6161,11 @@ def _interface_dispatch_qualification_and_arities() -> None:
 
         fixture = _Fixture("NullaryInterfaceDispatch")
         for name in order:
-            parameters = () if name == "IFirst" else (("x", _type("T")),)
+            parameters = () if name == "IFirst" else (("x", _type("This")),)
             impl_parameters = () if name == "IFirst" else (("x", _NAT),)
-            _interface_decl(fixture, name, (("type", "T", None),),
-                            (_interface_fn_sig("Step", _type("T"), parameters),))
-            _impl_decl(fixture, _type(name, _NAT),
+            _interface_decl(fixture, name, (),
+                            (_interface_fn_sig("Step", _type("This"), parameters),))
+            _impl_decl(fixture, _NAT, _type(name),
                        (_record_def_member("Step", _NAT, impl_parameters, _natural(1 if name == "IFirst" else 2)),))
         fixture.definition("Nullary", _NAT, (), _call(step_nat))
         fixture.definition("Unary", _NAT, (), _call(step_nat, _natural(5)))
@@ -6184,7 +6193,7 @@ def _interface_legacy_calls_and_wrong_bounds() -> None:
 
     fixture = _dispatch_fixture(("IFirst",))
     fixture.definition("ValueIsNotATypeParameter", _NAT, (("x", _NAT),), _variable("x"),
-                       contracts=(_type_constraint("x", _type("IFirst", _NAT)),))
+                       contracts=(_type_constraint("x", _type("IFirst")),))
     _refuses(fixture, "type")
 
 
@@ -6195,7 +6204,7 @@ def _interface_copy_of_unconstrained_receiver() -> None:
                   else _call(_member(_variable("T"), "Step"), _variable("x")))
         fixture.function("Wrong", _type("T"), (("x", _type("T")),), called,
                          generics=(("type", "T", None),),
-                         contracts=(_type_constraint("T", _type("IFirst", _type("T"))),))
+                         contracts=(_type_constraint("T", _type("IFirst")),))
         _refuses(fixture, "type", "copying a value with owned fields requires an explicit whole-value move")
 
 
@@ -6208,7 +6217,7 @@ def _imported_interface_aliases() -> None:
     consumer.definition("ThroughBound", _type("T"), (("x", _type("T")),),
                         _call(_member(_variable("T"), "Step"), _variable("x")),
                         generics=(("type", "T", None),),
-                        contracts=(_type_constraint("T", _type("IChosen", _type("T"))),))
+                        contracts=(_type_constraint("T", _type("IChosen")),))
     for name in ("Qualified", "Receiver", "ThroughBound"):
         equality = _binary("==", _call(name, _natural(5)), _natural(6))
         consumer.theorem(name + "Value", (), equality, _assert(equality))
@@ -6372,7 +6381,7 @@ def _qualified_imports() -> None:
     client.definition("UseStep", _type("T"), (("x", _type("T")),),
                       _call(_member(_variable("T"), "Step"), _variable("x")),
                       generics=(("type", "T", None),),
-                      contracts=(_type_constraint("T", _type("D.IFirst", _type("T"))),))
+                      contracts=(_type_constraint("T", _type("D.IFirst")),))
     law = _binary("==", _call("UseStep", _natural(3)), _natural(4))
     client.theorem("CheckStep", (), law, _assert(law))
     elaborate_package([client.response(), producer.response()])

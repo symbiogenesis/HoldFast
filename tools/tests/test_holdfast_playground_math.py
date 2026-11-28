@@ -640,7 +640,7 @@ if (legacyFormat.ok || legacyFormat.error?.kind !== "syntax" || !legacyFormat.er
   throw new Error(`Browser interpolation accepted the legacy generic marker: ${JSON.stringify(legacyFormat)}`);
 }
 for (const [clause, kind, detail] of [
-  ["where T : ISized<T>", "unsupported", "require the native compiler"],
+  ["where T : ISized", "unsupported", "require the native compiler"],
   ["where ISized(type T)", "syntax", "expected ':'"],
 ]) {
   const result = await mod.browserApi("/api/compile", {

@@ -22,6 +22,7 @@ from toolchain.elaborate_types import (
     _NAT,
     _NUMERICS_ALIASES,
     _PROP,
+    _SORT,
     _U8,
     _UNIT,
     _USIZE,
@@ -1440,16 +1441,32 @@ class _DeclarationsMixin:
                     target_list.append(inst)
 
     def _interface_arguments(
-        self: _Elaborator, iface: _InterfaceInfo, application: Node, environment: dict[str, _Binding],
+        self: _Elaborator, iface: _InterfaceInfo, application: Node, environment: dict[str, _Binding], *,
+        implicit_self: _Term | None = None,
     ) -> tuple[_Term, ...]:
         arguments = self.nodes(application["arguments"])
+        if implicit_self is not None:
+            expected = len(iface.generic_vars) - 1
+            if len(arguments) != expected:
+                raise self.fail(
+                    "type",
+                    f"interface '{self.name(application['name'])}' expects {expected} arguments, got {len(arguments)}",
+                    application,
+                )
+            values: list[_Term] = [self.whnf(implicit_self)]
+            for offset, argument in enumerate(arguments, start=1):
+                domain = self._instantiate_generic_type(
+                    iface.generic_vars[:offset], values, self.types[cast("int", iface.generic_vars[offset].value)],
+                )
+                values.append(self.whnf(self.argument(argument, domain, environment)))
+            return tuple(values)
         if len(arguments) != len(iface.generic_vars):
             raise self.fail(
                 "type",
                 f"interface '{self.name(application['name'])}' expects {len(iface.generic_vars)} arguments, got {len(arguments)}",
                 application,
             )
-        values: list[_Term] = []
+        values = []
         for index, argument in enumerate(arguments):
             domain = self._instantiate_generic_type(
                 iface.generic_vars[:index], values, self.types[cast("int", iface.generic_vars[index].value)],
@@ -1480,9 +1497,9 @@ class _DeclarationsMixin:
                 if name not in self.interfaces or name.split(".", 1)[0] in environment:
                     raise self.fail("name", f"unknown interface '{name}' in where clause", bound)
                 iface = self.interfaces[name]
-                args = self._interface_arguments(iface, bound, environment)
-                if args[0] != environment[parameter].term:
-                    raise self.fail("type", f"interface '{name}' must have '{parameter}' as its implementing type", bound)
+                args = self._interface_arguments(
+                    iface, bound, environment, implicit_self=environment[parameter].term
+                )
                 constraints.append((iface, args, bound))
         return constraints
 
@@ -1564,14 +1581,15 @@ class _DeclarationsMixin:
             raise self.fail("name", f"duplicate or reserved declaration '{name}'", node)
         self._record_visibility(name, modifiers, node)
         generics = self.nodes(node["generics"])
-        if not generics:
-            raise self.fail("type", f"interface '{name}' requires at least one generic parameter", node)
         member_nodes = self.nodes(node["declarations"])
         if not member_nodes:
             raise self.fail("type", f"interface '{name}' requires at least one member or law declaration", node)
-        if generics[0]["mode"] != "type":
-            raise self.fail("type", f"interface '{name}' requires an implementing type as its first parameter", generics[0])
-        generic_vars, generic_env = self.telescope(generics, [], {}, unit=False)
+        for g in generics:
+            if self.name(g["name"]) == "This":
+                raise self.fail("name", "interface parameter 'This' is implicit and cannot be redeclared", g)
+        this_var = self.fresh(_SORT)
+        explicit_vars, generic_env = self.telescope(generics, [], {"This": _Binding(this_var, _SORT)}, unit=False)
+        generic_vars = [this_var, *explicit_vars]
         methods: dict[str, _InterfaceMethodSpec] = {}
         laws: dict[str, _InterfaceLawSpec] = {}
         identity = f"{self.module_name}.{name}" if self.emission_prefix != "holdfast" else name
@@ -1882,16 +1900,20 @@ class _DeclarationsMixin:
             raise self.fail("unsupported", "unsupported or repeated declaration modifiers", node)
         generics = self.nodes(node["generics"])
         impl_generic_vars, impl_env = self.telescope(generics, [], {}, unit=False)
-        impl_type_node = self.node(node["type"])
+        target_node = self.node(node["target"])
+        self._check_no_computed_impl_type(target_node)
+        self_type = self.whnf(self.type(target_node, impl_env, require_sort=False))
+        impl_type_node = self.node(node["interface"])
         if impl_type_node["kind"] != "type":
-            raise self.fail("type", "impl target must name an interface application", impl_type_node)
+            raise self.fail("type", "impl interface clause must name an interface application", impl_type_node)
         iface_name = self.name(impl_type_node["name"])
         if iface_name not in self.interfaces:
             raise self.fail("name", f"unknown interface '{iface_name}' in impl declaration", impl_type_node)
         iface = self.interfaces[iface_name]
         for arg_node in self.nodes(impl_type_node["arguments"]):
             self._check_no_computed_impl_type(arg_node)
-        target_types = self._interface_arguments(iface, impl_type_node, impl_env)
+        target_types = self._interface_arguments(iface, impl_type_node, impl_env, implicit_self=self_type)
+        impl_member_env = impl_env if "This" in impl_env else {**impl_env, "This": _Binding(self_type, _SORT)}
         if all(self.resolve(t) in impl_generic_vars for t in target_types):
             raise self.fail(
                 "type",
@@ -2055,7 +2077,7 @@ class _DeclarationsMixin:
                             f"constant-parameter requirement of '{mname}' in impl does not match interface '{iface_name}'",
                             p_node,
                         )
-                m_vars, m_env = self.telescope(m_generics, m_params, impl_env, unit=True)
+                m_vars, m_env = self.telescope(m_generics, m_params, impl_member_env, unit=True)
                 ref_param_names = set(self.mutable_locals)
                 self.entry_env = dict(m_env)
                 self.final_ref_bindings = dict(m_env)
@@ -2332,7 +2354,7 @@ class _DeclarationsMixin:
                         f"impl law '{lname}' parameter count does not match interface '{iface_name}'",
                         lnode,
                     )
-                l_vars, l_env = self.telescope([], l_params, impl_env, unit=True)
+                l_vars, l_env = self.telescope([], l_params, impl_member_env, unit=True)
                 for idx_v, (lv, spec_lv) in enumerate(zip(l_vars, lspec.param_vars, strict=True)):
                     expected_dom = self.types[cast("int", spec_lv.value)]
                     for gv, tv in zip(iface.generic_vars, target_types, strict=True):

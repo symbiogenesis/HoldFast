@@ -191,12 +191,12 @@ public record GradedStruct<grade s : NatExact, grade r : NatExact, grade q : Nat
 
 def _shared_ref_fnmut_fnonce_and_gats() -> None:
     source = b"""module SharedRefAndGats;
-public interface LendingIterator<Self> {
+public interface LendingIterator {
     type Item<region 'next>;
     type Plain;
-    shared ref<'next> Self.Item<'next> Next<region 'next>(ref<'next> Self self);
+    shared ref<'next> This.Item<'next> Next<region 'next>(ref<'next> This self);
 }
-public impl<T> LendingIterator<SliceIter<T>> {
+public impl<T> SliceIter<T> : LendingIterator {
     type Item<region 'next> = ref<'next> byte;
     type SharedItem<region 'next> = shared ref<'next> T;
     type Plain = T;

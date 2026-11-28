@@ -129,8 +129,8 @@ Unit Calls() {
     Fixture("bounded-collection-iteration", """// café: modes, type annotations and range compatibility are syntax facts.
 module Iteration;
 Unit Visit<Source, Target>(ref Target target, in Source source)
-    where Source : ISequenceModel<Source, byte>
-    where Target : IBoundedIterable<Target, byte>
+    where Source : ISequenceModel<byte>
+    where Target : IBoundedIterable<byte>
     requires source.Model.All(x => x > 0)
     requires source.Model.Any(x => x == 1) && source.Model.Contains(1)
     ensures target.Model.Take(1).Skip(0).Slice(0, 1).Count == 1
@@ -842,12 +842,12 @@ public record BoundedBuffer<T, ghost Nat capacity>
         }
     }
 }
-public interface Storage<T> requires StorageLaw(T) {
-    T Read() requires Readable(this) ensures Stable(result);
+public interface Storage requires StorageLaw(This) {
+    This Read() requires Readable(this) ensures Stable(result);
     record Nested invariant InnerLaw() {}
 }
-public interface IRepeatable<T, grade q : NatExact> requires Admits(T, q) {
-    public (Box<T, q>, Box<T, q>) Split(owned Box<T, q> value)
+public interface IRepeatable<grade q : NatExact> requires Admits(This, q) {
+    public (Box<This, q>, Box<This, q>) Split(owned Box<This, q> value)
         requires Dup(value);
 }
 public machine Counter invariant Bounded(value) {
@@ -944,14 +944,14 @@ public record Box<T, grade q : NatExact> {
 }
 """, ("record", "field", "generic_parameter", "modified_type")),
     Fixture("generic-library-implementations", """module GenericInstances;
-public impl<T, grade q : NatExact> IDuplicate<Box<T, q>>
-    where T : Core.IRepeatable<T, q>, IDuplicate<T>
+public impl<T, grade q : NatExact> Box<T, q> : IDuplicate
+    where T : Core.IRepeatable<q>, IDuplicate
     requires Available(T)
 {
     public (Box<T, q>, Box<T, q>) Split(owned Box<T, q> box)
         ensures SplitLaw(old(box), result);
 }
-private impl (Fn() -> Nat effects(Read)) requires Reusable(Read) {}
+private impl (Fn() -> Nat effects(Read)) : ICallable requires Reusable(Read) {}
 """, ("impl", "generic_parameter", "type_constraint", "contract", "function", "tuple_type")),
     Fixture("locally-quantified-callable-contracts", """// café: callback and enclosing contracts remain distinct.
 module ScopedCallbacks;
@@ -1164,14 +1164,14 @@ public Nat Advance(Nat state, Nat register, Nat transition, Nat rule, Nat whenVa
 }
 alias Word = u64;
 namespace Internal {
-    public interface Storage<T> {
+    public interface Storage {
         type Handle;
         bool Owns(Handle target);
         Unit Read();
         lemma ReadLaw(Handle target) ensures Owns(target);
     }
-    public interface Eq<T> { bool Equal(T other); }
-    public impl Eq<u64> { public bool Equal(u64 other) { return true; } }
+    public interface Eq { bool Equal(This other); }
+    public impl u64 : Eq { public bool Equal(u64 other) { return true; } }
 }
 """, ("import", "alias", "namespace", "interface", "lemma", "impl")),
     Fixture("dependent-data-and-lifetimes", """module Packets;
@@ -1430,12 +1430,12 @@ public UnknownType F() { return missing; }
 """, ("function", "binary", "tuple")),
     Fixture("graded-patterns-shared-ref-and-gats", """// café: graded patterns/motives/loops, shared ref borrows, FnMut/FnOnce, and GATs.
 module GradedBorrowAndGat;
-public interface LendingIterator<Self> {
+public interface LendingIterator {
     type Item<region 'next>;
     type Plain;
-    shared ref<'next> Self.Item<'next> Next<region 'next>(ref<'next> Self self);
+    shared ref<'next> This.Item<'next> Next<region 'next>(ref<'next> This self);
 }
-public impl<T> LendingIterator<SliceIter<T>> {
+public impl<T> SliceIter<T> : LendingIterator {
     type Item<region 'next> = ref<'next> byte;
     type SharedItem<region 'next> = shared ref<'next> T;
     type Plain = T;
@@ -1855,9 +1855,9 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
      + b"Box<" * 257 + b"Nat" + b">" * 257 + b" { _ => 0, }; }", "limit"),
     ("field-missing-grade", b"module M; record Box { Nat Value @; }", "syntax"),
     ("field-grade-after-initializer", b"module M; record Box { Nat Value = 0 @ q; }", "syntax"),
-    ("impl-incomplete-telescope", b"module M; impl<T,,> Dup<T> {}", "syntax"),
-    ("impl-incomplete-contract", b"module M; impl<T> Dup<T> requires {}", "syntax"),
-    ("impl-ungrouped-callable", b"module M; impl Fn() -> Nat effects(Read) requires Reusable(Read) {}", "syntax"),
+    ("impl-incomplete-telescope", b"module M; impl<T,,> T : Dup {}", "syntax"),
+    ("impl-incomplete-contract", b"module M; impl<T> T : Dup requires {}", "syntax"),
+    ("impl-ungrouped-callable", b"module M; impl Fn() -> Nat effects(Read) : ICallable requires Reusable(Read) {}", "syntax"),
     ("callable-incomplete-telescope", b"module M; alias F = Fn<region>() -> Nat;", "syntax"),
     ("callable-incomplete-law-block", b"module M; alias F = Fn() -> Nat with { requires Ready() };", "syntax"),
     ("callable-law-without-delimiter", b"module M; alias F = Fn() -> Nat with requires Ready();", "syntax"),
@@ -1924,9 +1924,9 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("retired-proposition-where", b"module M; Nat F(Nat x) where x > 0 => x;", "syntax"),
     ("constraint-omits-binder", b"module M; T F<T>(T x) where ISized<T> => x;", "syntax"),
     ("constraint-missing-bound", b"module M; T F<T>(T x) where T : => x;", "syntax"),
-    ("constraint-trailing-comma", b"module M; T F<T>(T x) where T : ISized<T>, => x;", "syntax"),
-    ("constraint-uses-conjunction", b"module M; T F<T>(T x) where T : ISized<T> && ICopy<T> => x;", "syntax"),
-    ("constraint-on-loop", b"module M; Unit F<T>() { while (true) where T : ISized<T> {} }", "syntax"),
+    ("constraint-trailing-comma", b"module M; T F<T>(T x) where T : ISized, => x;", "syntax"),
+    ("constraint-uses-conjunction", b"module M; T F<T>(T x) where T : ISized && ICopy => x;", "syntax"),
+    ("constraint-on-loop", b"module M; Unit F<T>() { while (true) where T : ISized {} }", "syntax"),
     ("if-expression-missing-else", b"module M; definition Nat F(bool c) => if (c) 1;", "syntax"),
     ("if-expression-missing-condition", b"module M; definition Nat F() => if () 1 else 2;", "syntax"),
     ("if-expression-missing-then", b"module M; definition Nat F(bool c) => if (c) else 2;", "syntax"),
@@ -1955,8 +1955,8 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("lifts-remains-reserved", b"module M; Unit F() { let lifts = 1; }", "syntax"),
     ("open-is-reserved", b"module M; Unit F() { let open = 1; }", "syntax"),
     ("legacy-trait-keyword-refused", b"module M; public trait Eq<T> { bool Equal(T other); }", "syntax"),
-    ("legacy-operation-keyword-refused", b"module M; public interface Storage<T> { operation T Read(); }", "syntax"),
-    ("legacy-proof-signature-refused", b"module M; public interface Storage<T> { proof ReadLaw; }", "syntax"),
+    ("legacy-operation-keyword-refused", b"module M; public interface Storage { operation This Read(); }", "syntax"),
+    ("legacy-proof-signature-refused", b"module M; public interface Storage { proof ReadLaw; }", "syntax"),
     ("legacy-theorem-colon-refused", b"module M; public theorem T(): true;", "syntax"),
     ("external-parameter-label-removed", b"module M; Nat Read(Nat index as offset) => index;", "syntax"),
     ("legacy-lemma-colon-refused", b"module M; public lemma L(Nat n): n == n proof { assert n == n; }", "syntax"),
@@ -3887,15 +3887,17 @@ def _generic_impl_roles(source: bytes, result: dict[str, Json]) -> None:
     if [_object(value, "implementation binder").get("mode") for value in generics] != ["type", "grade"]:
         raise ValueError("surface implementation lost its generic binder roles")
     constraint, _ = _contract_roles(implementation, ["type_constraint", "requires"])
-    _type_constraint(source, constraint, "T", [("Core.IRepeatable", ["T", "q"]), ("IDuplicate", ["T"])],
-                     b"where T : Core.IRepeatable<T, q>, IDuplicate<T>")
-    _type_head(_type_head(implementation.get("type"), "IDuplicate", 1)[0], "Box", 2)
+    _type_constraint(source, constraint, "T", [("Core.IRepeatable", ["q"]), ("IDuplicate", [])],
+                     b"where T : Core.IRepeatable<q>, IDuplicate")
+    _type_head(implementation.get("target"), "Box", 2)
+    _type_head(implementation.get("interface"), "IDuplicate", 0)
     member = _named(implementation, "function", "Split")
     clauses = _sequence(member.get("contracts"), "implementation member contracts")
     if len(clauses) != 1 or _object(clauses[0], "member postcondition").get("role") != "ensures":
         raise ValueError("surface generic instance swallowed its member postcondition")
-    grouped = _object(callable_impl.get("type"), "grouped callable implementation target")
+    grouped = _object(callable_impl.get("target"), "grouped callable implementation target")
     target = _object(grouped.get("type"), "callable implementation target")
+    _type_head(callable_impl.get("interface"), "ICallable", 0)
     if (grouped.get("kind") != "group_type" or target.get("kind") != "function_type"
             or _texts(target.get("effects")) != ["Read"] or target.get("contracts") != []
             or _texts(callable_impl.get("contracts")) != ["Reusable", "Read"]):
@@ -4733,10 +4735,10 @@ def _collection_iteration_roles(source: bytes, result: dict[str, Json]) -> None:
     source_constraint, target_constraint, *contracts = _contract_roles(
         visit, ["type_constraint", "type_constraint", "requires", "requires", "ensures"],
     )
-    _type_constraint(source, source_constraint, "Source", [("ISequenceModel", ["Source", "byte"])],
-                     b"where Source : ISequenceModel<Source, byte>")
-    _type_constraint(source, target_constraint, "Target", [("IBoundedIterable", ["Target", "byte"])],
-                     b"where Target : IBoundedIterable<Target, byte>")
+    _type_constraint(source, source_constraint, "Source", [("ISequenceModel", ["byte"])],
+                     b"where Source : ISequenceModel<byte>")
+    _type_constraint(source, target_constraint, "Target", [("IBoundedIterable", ["byte"])],
+                     b"where Target : IBoundedIterable<byte>")
     all_call = _object(contracts[0].get("value"), "sequence All contract")
     all_member = _object(all_call.get("callee"), "sequence All member")
     all_lambda = _object(_sequence(all_call.get("arguments"), "sequence All arguments")[0], "sequence All predicate")
@@ -4981,7 +4983,10 @@ def _graded_borrow_and_gat_roles(source: bytes, result: dict[str, Json]) -> None
     shared_def = _object(impl_shared.get("definition"), "impl shared ref GAT definition")
     if shared_def.get("kind") != "modified_type" or shared_def.get("modifier") != "shared_ref":
         raise ValueError("impl GAT associated_type lost its shared_ref definition")
-    _exact_span(source, shared_def, b"shared ref<'next> T")
+    _exact_span(source, impl_shared, b"type SharedItem<region 'next> = shared ref<'next> T;")
+    shared_start = source.index(b"type SharedItem<region 'next> = ") + len(b"type SharedItem<region 'next> = ")
+    if shared_def.get("span") != [shared_start, shared_start + len(b"shared ref<'next> T")]:
+        raise ValueError("surface original-byte span differs for b\"shared ref<'next> T\"")
     mut_cb = _object(_named(tree, "alias", "MutCb").get("type"), "FnMut alias")
     once_cb = _object(_named(tree, "alias", "OnceCb").get("type"), "FnOnce alias")
     if mut_cb.get("mode") != "FnMut" or once_cb.get("mode") != "FnOnce":

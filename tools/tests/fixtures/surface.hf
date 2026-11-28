@@ -54,8 +54,8 @@ public Unit Fill<ghost Nat count>(ref Span<byte, count> target, byte value)
 
 // Collection loops cover value binding, shared element loans and exclusive element loans.
 public Unit Visit<Source, Target>(ref Target target, in Source source)
-    where Source : ISequenceModel<Source, byte>
-    where Target : IBoundedIterable<Target, byte>
+    where Source : ISequenceModel<byte>
+    where Target : IBoundedIterable<byte>
     requires source.Model.All(x => x > 0)
     requires source.Model.Any(x => x == 1) && source.Model.Contains(1)
     ensures target.Model.Take(1).Skip(0).Slice(0, 1).Count <= target.Model.Count
@@ -222,8 +222,8 @@ public record Graded<T, grade q : NatExact>
     private T Value @ q;
 }
 
-public impl<T, grade q : NatExact> IDuplicate<Graded<T, q>>
-    where T : IRepeatable<T, q>
+public impl<T, grade q : NatExact> Graded<T, q> : IDuplicate
+    where T : IRepeatable<q>
 {
     public (owned Graded<T, q>, owned Graded<T, q>) Split(owned Graded<T, q> value)
         ensures Preserved(old(value), result);
@@ -258,9 +258,9 @@ public Result<ref<'workspace.bytes> byte, Error> ForwardSlot(ref Workspace works
 }
 
 // Container contracts, member contracts and borrow restoration use the obligation syntax.
-public interface ILoanStorage<T> requires StorageLaws(T)
+public interface ILoanStorage requires StorageLaws(This)
 {
-    ref<'input> T First(ref Span<T> input)
+    ref<'input> This First(ref Span<This> input)
         requires input.Length > 0
         restores Preserved(input, final(result));
 }
@@ -332,7 +332,7 @@ public Nat ForwardChoice()
 // The result type of this match is itself a universe.
 universe u;
 public definition Type<u> RepeatedType<T : Type<u>>(bool repeated)
-    where T : IRepeatable<T>
+    where T : IRepeatable
     => match (repeated) as choice : Type<u>
     {
         true => type (T, T),
@@ -341,15 +341,15 @@ public definition Type<u> RepeatedType<T : Type<u>>(bool repeated)
 
 // A computed type appears in an alias, a result, local annotations and generic arguments.
 public alias Repeated<T : Type<u>, ghost bool repeated>
-    where T : IRepeatable<T>
+    where T : IRepeatable
     = type[RepeatedType<T>(repeated)];
 
 public type[RepeatedType<T>(repeated)] Repeat<T : Type<u>>(
     bool repeated, T value @ NatExact(1))
-    where T : IRepeatable<T>;
+    where T : IRepeatable;
 
 public Unit UseRepeated<T : Type<u>>(bool repeated, T source)
-    where T : IRepeatable<T>
+    where T : IRepeatable
 {
     let type[RepeatedType<T>(repeated)] selected @ NatExact(1) = Repeat(repeated, source);
     let identity = (type[RepeatedType<T>(repeated)] value @ NatExact(1)) => value;
@@ -374,10 +374,10 @@ public definition Nat ClassifyCharacter(char value) => match (value)
     _ => 0,
 };
 
-public interface IResourceFamily<T : Type<u>> requires Representable(T)
+public interface IResourceFamily<grade q : NatExact> requires Representable(This)
 {
-    type Output : Type<u> requires Formed(T);
-    definition bool Ready(T value) requires Stable(value);
+    type Output : Type<u> requires Formed(This);
+    bool Ready(This value) requires Stable(value);
 }
 
 public union ResourceOutcome<T : Type<u>> requires Representable(T)

@@ -1613,7 +1613,7 @@ class _BorrowMixin:
             abstract_var=abs_var,
         )
         self.interface_assoc_types.setdefault(iface_identity, {})[aname] = spec
-        self.active_assoc_types[f"Self.{aname}"] = (spec, abs_var)
+        self.active_assoc_types[f"This.{aname}"] = (spec, abs_var)
         return spec
 
     def _check_impl_assoc_types(
@@ -1650,8 +1650,8 @@ class _BorrowMixin:
             self.active_regions.update(reg_names)
             try:
                 gvars, a_env = self.telescope(non_reg, [], impl_env, unit=False)
-                if target_types and "Self" not in a_env:
-                    a_env["Self"] = _Binding(target_types[0], _SORT)
+                if target_types and "This" not in a_env:
+                    a_env["This"] = _Binding(target_types[0], _SORT)
                 def_node = self.node(anode["definition"])
                 qual = self._extract_type_region_qual(def_node)
                 # Note: if Item<region 'next> = ref<'next> byte, record prophecy owner if Self is known
@@ -1675,7 +1675,7 @@ class _BorrowMixin:
                 self.active_regions = prev_regions
             if spec is not None:
                 full_rhs = self.wrap("lam", gvars, rhs_type) if gvars else rhs_type
-                self.active_assoc_types[f"Self.{aname}"] = (spec, full_rhs)
+                self.active_assoc_types[f"This.{aname}"] = (spec, full_rhs)
             resolved[aname] = _ImplAssocTypeDef(
                 name=aname,
                 generic_vars=tuple(gvars),

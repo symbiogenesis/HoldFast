@@ -1322,14 +1322,14 @@ module TwoPhaseReceiver;
 
 public record ByteBox(byte Count, byte Accum);
 
-public interface CounterOps<T> {
-    public byte ReadCount(in T self);
-    public byte MutateCount(ref T self);
-    public Unit Update(ref T self, byte delta);
-    public Unit UpdateFromView(ref T self, in byte delta);
+public interface CounterOps {
+    public byte ReadCount(in This self);
+    public byte MutateCount(ref This self);
+    public Unit Update(ref This self, byte delta);
+    public Unit UpdateFromView(ref This self, in byte delta);
 }
 
-public impl CounterOps<ByteBox> {
+public impl ByteBox : CounterOps {
     public byte ReadCount(in ByteBox self) {
         return self.Count;
     }
@@ -1350,11 +1350,11 @@ public impl CounterOps<ByteBox> {
     }
 }
 
-public interface FieldOps<T> {
-    public Unit AddCount(ref T self, in byte count);
+public interface FieldOps {
+    public Unit AddCount(ref This self, in byte count);
 }
 
-public impl FieldOps<byte> {
+public impl byte : FieldOps {
     public Unit AddCount(ref byte self, in byte count) {
         self = self.WrappingAdd(count);
         return ();
@@ -1547,11 +1547,11 @@ public in<'a> byte ReturnOuter<region 'a>(in<'a> byte x, FnMut<region 'r>(in<'r>
         bad_missing_gat = b"""// SPDX-License-Identifier: Apache-2.0
 module MissingGat;
 public record BoxByte(byte V);
-public interface Lending<Self> {
+public interface Lending {
     type Item<region 'next>;
-    public Self.Item<'next> Step<region 'next>(ref<'next> Self self);
+    public This.Item<'next> Step<region 'next>(ref<'next> This self);
 }
-public impl Lending<BoxByte> {
+public impl BoxByte : Lending {
     public in<'next> byte Step<region 'next>(ref<'next> BoxByte self) {
         return in self.V;
     }

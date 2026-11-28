@@ -408,13 +408,13 @@ public u32 SumInitializedBounds()
     return low + high;
 }
 
-public interface ISteppable<T>
+public interface ISteppable
 {
-    T Step(in T value);
-    lemma StepDeterministic(T value) ensures T.Step(in value) == T.Step(in value);
+    This Step(in This value);
+    lemma StepDeterministic(This value) ensures This.Step(in value) == This.Step(in value);
 }
 
-public impl ISteppable<Nat>
+public impl Nat : ISteppable
 {
     public definition Nat Step(in Nat value) => value + 1;
     lemma StepDeterministic(Nat value)
@@ -426,7 +426,7 @@ public impl ISteppable<Nat>
 }
 
 public T AdvanceTwice<T>(T start)
-    where T : ISteppable<T>
+    where T : ISteppable
 {
     let middle = start.Step();
     return T.Step(in middle);

@@ -3880,15 +3880,22 @@ class MathParser {
       if (this.match("word", "interface") || this.match("word", "impl")) {
         const kw = this.tokens[this.index - 1];
         const genericsBefore = this.parseGenericParameters();
-        const nameTok = this.parseDottedName("declaration name");
-        const genericsAfter = this.parseGenericParameters();
+        let name = kw.text;
+        let site = kw.site;
+        let genericsAfter = [];
+        if (this.current.kind === "word") {
+          const nameTok = this.parseDottedName("declaration name");
+          name = nameTok.text;
+          site = nameTok.site;
+          genericsAfter = this.parseGenericParameters();
+        }
         this.skipBalancedBraces();
         declarations.push({
           kind: kw.text,
           visibility,
-          name: nameTok.text,
+          name,
           generics: [...genericsBefore, ...genericsAfter],
-          site: nameTok.site,
+          site,
         });
         continue;
       }

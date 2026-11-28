@@ -73,7 +73,7 @@ distinct binding name to retain the whole value. Parentheses preserve this rule.
 | Distinct wrapper | `distinct Name = T` with optional generics, `invariant` clauses, `Name(val)` construction/destructuring, `.Value`, and properties/methods; zero-wrapper runtime representation | M |
 | Union | `union Name { Case1(T x); Case2; }`; nullary cases omit `()` in declarations, patterns, and expressions | M |
 | Property | `public T Name => expression;`: total, effect-free and allocation-free | M |
-| Interface and implementation | `interface ISized<T> { ... }`, `impl ISized<Nat> { ... }`, used through `where T : ISized<T>` | M |
+| Interface and implementation | `interface ISized { ... }` (`This` implicit), `impl Nat : ISized { ... }`, used through `where T : ISized` | M |
 | Named effect set | `effects Name = calls(F) \| Other canceled by calls(Wrapper);` | M |
 | Inductive and coinductive types | `inductive Name { Ctor(...); }`, `coinductive Name<T> { ... }` | S |
 
@@ -114,17 +114,17 @@ public union Shape
 ```text
 module Reference.Interfaces;
 
-public interface ISized<T>
+public interface ISized
 {
-    Nat Size(in T value);
+    Nat Size(in This value);
 }
 
-public impl ISized<Nat>
+public impl Nat : ISized
 {
     Nat Size(in Nat value) => value;
 }
 
-public Nat Total<T>(T first, T second) where T : ISized<T>
+public Nat Total<T>(T first, T second) where T : ISized
     => T.Size(in first) + T.Size(in second);
 ```
 
@@ -390,7 +390,7 @@ public Result<PacketView<'input>, ParseError> ParsePrefix(in Span<byte> input)
 | --- | --- | --- |
 | `requires P` | Entry condition the caller proves | M |
 | `ensures P` | Exit condition; `result` names the returned value and `old(e)` evaluates `e` at entry | M |
-| `where T : ISized<T>, IOrdered<T>` | Interface implementations required for the generic type parameter `T` | M |
+| `where T : ISized, IOrdered` | Interface implementations required for the generic type parameter `T` | M |
 | `restores P` | Predicate over the lender that holds when a returned loan ends; `final(x)` is the value the loan leaves behind | S (syntax), D (meaning, see [restoration contracts](../assurance/verification-strategy.md#flow-sensitive-loans-and-restoration-contracts)) |
 | `invariant Name: P` | Named record or loop invariant conjunct | M |
 | `decreases m` | Termination measure of a recursive definition or loop | M |

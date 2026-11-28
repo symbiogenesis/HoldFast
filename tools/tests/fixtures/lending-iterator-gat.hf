@@ -3,12 +3,12 @@ module LendingIteratorGat;
 
 public record PairCursor(byte First, byte Second, byte Step);
 
-public interface LendingIterator<Self> {
+public interface LendingIterator {
     type Item<region 'next>;
-    public Self.Item<'next> Next<region 'next>(ref<'next> Self self);
+    public This.Item<'next> Next<region 'next>(ref<'next> This self);
 }
 
-public impl LendingIterator<PairCursor> {
+public impl PairCursor : LendingIterator {
     type Item<region 'next> = in<'next> byte;
 
     public in<'next> byte Next<region 'next>(ref<'next> PairCursor self)
@@ -21,12 +21,12 @@ public impl LendingIterator<PairCursor> {
     }
 }
 
-public interface MutLendingIterator<Self> {
+public interface MutLendingIterator {
     type MutItem<region 'next>;
-    public Self.MutItem<'next> NextMut<region 'next>(ref<'next> Self self);
+    public This.MutItem<'next> NextMut<region 'next>(ref<'next> This self);
 }
 
-public impl MutLendingIterator<PairCursor> {
+public impl PairCursor : MutLendingIterator {
     type MutItem<region 'next> = ref<'next> byte;
 
     public ref<'next> byte NextMut<region 'next>(ref<'next> PairCursor self)

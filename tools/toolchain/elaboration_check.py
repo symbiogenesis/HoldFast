@@ -836,18 +836,18 @@ public Nat ReuseBlockOutputs()
     InitPair(0, out var a, out var b);
     return total + b;
 }
-public interface ISteppable<T> {
-    T Step(in T x);
-    lemma StepSelf(T x) ensures T.Step(in x) == T.Step(in x);
+public interface ISteppable {
+    This Step(in This x);
+    lemma StepSelf(This x) ensures This.Step(in x) == This.Step(in x);
 }
-public impl ISteppable<Nat> {
+public impl Nat : ISteppable {
     public definition Nat Step(in Nat x) => x + 1;
     lemma StepSelf(Nat x) ensures Nat.Step(in x) == Nat.Step(in x) proof {
         assert Nat.Step(in x) == Nat.Step(in x);
     }
 }
 public T StepTwice<T>(T x)
-    where T : ISteppable<T>
+    where T : ISteppable
 {
     let once = x.Step();
     return T.Step(in once);
@@ -857,31 +857,31 @@ public lemma StepTwiceCheck()
     proof { assert StepTwice(5) == 7; }
 """),
         ("interface-external-labels", """module InterfaceLabels;
-public interface IReadable<T> { T Get(T published); }
-public impl IReadable<Nat> { public definition Nat Get(Nat other) => other; }
-public impl IReadable<bool> { public definition bool Get(bool published) => published; }
+public interface IReadable { This Get(This published); }
+public impl Nat : IReadable { public definition Nat Get(Nat other) => other; }
+public impl bool : IReadable { public definition bool Get(bool published) => published; }
 lemma Labels() ensures Nat.Get(published: 3) == 3 ensures bool.Get(published: true) == true
     proof { assert Nat.Get(published: 3) == 3; assert bool.Get(published: true) == true; }
 """),
         ("interface-type-and-arity-resolution", """module InterfaceResolutionReplay;
-public interface IUnary<T> { T Advance(T x); }
-public interface IBinary<T> { T Advance(T x, T y); }
-public impl IUnary<Nat> { public definition Nat Advance(Nat x) => x + 1; }
-public impl IBinary<Nat> { public definition Nat Advance(Nat x, Nat y) => x + y; }
+public interface IUnary { This Advance(This x); }
+public interface IBinary { This Advance(This x, This y); }
+public impl Nat : IUnary { public definition Nat Advance(Nat x) => x + 1; }
+public impl Nat : IBinary { public definition Nat Advance(Nat x, Nat y) => x + y; }
 public definition Nat UnaryCall() => Nat.Advance(5);
 public definition Nat BinaryCall() => Nat.Advance(5, 3);
 public definition Nat Receiver(Nat x) => x.Advance();
 public definition Nat ReceiverBinary(Nat x) => x.Advance(3);
-public interface IFirst<T> { T Step(T x); }
-public interface ISecond<T> { T Step(T x); }
-public impl IFirst<Nat> { public definition Nat Step(Nat x) => x + 1; }
-public impl ISecond<bool> { public definition bool Step(bool x) => x; }
+public interface IFirst { This Step(This x); }
+public interface ISecond { This Step(This x); }
+public impl Nat : IFirst { public definition Nat Step(Nat x) => x + 1; }
+public impl bool : ISecond { public definition bool Step(bool x) => x; }
 public definition Nat Number() => Nat.Step(5);
 public record Box<T>(T Value);
-public impl<T> IFirst<Box<T>> where T : IFirst<T> {
+public impl<T> Box<T> : IFirst where T : IFirst {
     public definition Box<T> Step(Box<T> x) => Box(T.Step(x.Value));
 }
-public definition T StepBound<T>(T x) where T : IFirst<T> => T.Step(x);
+public definition T StepBound<T>(T x) where T : IFirst => T.Step(x);
 public definition Nat GenericReceiver() => Box<Nat> /* café */ .Step(Box(5)).Value;
 public definition Nat GenericWitness() => StepBound(Box(5)).Value;
 public definition bool Flag() => bool.Step(true);
@@ -908,22 +908,22 @@ public lemma Values()
     }
 """),
         ("interface-indexed-and-multiple-bounds", """module IndexedInterfaceReplay;
-public interface ISucc<T> { T Step(T x); }
-public interface IOffset<T, ghost Nat n> { T Offset(T x); }
-public impl ISucc<Nat> { public definition Nat Step(Nat x) => x + 1; }
-public impl IOffset<Nat, 3> { public definition Nat Offset(Nat x) => x + 3; }
-public interface IBounded<T> {
-    Nat Count(T x, Nat count) requires count <= 5 ensures result == count;
+public interface ISucc { This Step(This x); }
+public interface IOffset<ghost Nat n> { This Offset(This x); }
+public impl Nat : ISucc { public definition Nat Step(Nat x) => x + 1; }
+public impl Nat : IOffset<3> { public definition Nat Offset(Nat x) => x + 3; }
+public interface IBounded {
+    Nat Count(This x, Nat count) requires count <= 5 ensures result == count;
 }
-public impl IBounded<Nat> { public definition Nat Count(Nat x, Nat count) => count; }
+public impl Nat : IBounded { public definition Nat Count(Nat x, Nat count) => count; }
 public definition Nat BoundedCount<T>(T x, Nat count)
-    where T : IBounded<T>
+    where T : IBounded
     requires count <= 5
     => T.Count(x, count);
-public definition T Advance<T>(T x) where T : ISucc<T>, IOffset<T, 3> => T.Offset(T.Step(x));
+public definition T Advance<T>(T x) where T : ISucc, IOffset<3> => T.Offset(T.Step(x));
 public definition U AdvancePair<T, U>(T first, U second)
-    where T : ISucc<T>
-    where U : IOffset<U, 3>
+    where T : ISucc
+    where U : IOffset<3>
     => U.Offset(second);
 public lemma Values()
     ensures Advance(5) == 9
@@ -1266,53 +1266,53 @@ public Nat RoundTripOwned()
               ("match-continuation", "match (flag) { true => { Init(out var value); }, false => return 5;, }"),
           )),
         ("interface-blanket-impl",
-         "public interface IIdentity<T> { T Id(T x); } "
-         "public impl<T> IIdentity<T> { public definition T Id(T x) => x; }", "type"),
+         "public interface IIdentity { This Id(This x); } "
+         "public impl<T> T : IIdentity { public definition T Id(T x) => x; }", "type"),
         ("interface-overlapping-impl",
-         "public interface IIdentity<T> { T Id(T x); } "
-         "public impl IIdentity<Nat> { public definition Nat Id(Nat x) => x; } "
-         "public impl IIdentity<Nat> { public definition Nat Id(Nat x) => x; }", "type"),
+         "public interface IIdentity { This Id(This x); } "
+         "public impl Nat : IIdentity { public definition Nat Id(Nat x) => x; } "
+         "public impl Nat : IIdentity { public definition Nat Id(Nat x) => x; }", "type"),
         ("interface-missing-law",
-         "public interface ILawful<T> { T Act(T x); lemma SelfEq(T x) ensures T.Act(x) == T.Act(x); } "
-         "public impl ILawful<Nat> { public definition Nat Act(Nat x) => x; }", "type"),
+         "public interface ILawful { This Act(This x); lemma SelfEq(This x) ensures This.Act(x) == This.Act(x); } "
+         "public impl Nat : ILawful { public definition Nat Act(Nat x) => x; }", "type"),
         ("interface-ambiguous-implementing-type-method",
-         "public interface IFirst<T> { T Step(T x); } public interface ISecond<T> { T Step(T x); } "
-         "public impl IFirst<Nat> { public definition Nat Step(Nat x) => x + 1; } "
-         "public impl ISecond<Nat> { public definition Nat Step(Nat x) => x + 2; } "
+         "public interface IFirst { This Step(This x); } public interface ISecond { This Step(This x); } "
+         "public impl Nat : IFirst { public definition Nat Step(Nat x) => x + 1; } "
+         "public impl Nat : ISecond { public definition Nat Step(Nat x) => x + 2; } "
          "public definition Nat Wrong(Nat x) => Nat.Step(x);", "type"),
         ("interface-ambiguous-receiver-method-reordered",
-         "public interface ISecond<T> { T Step(T x); } public interface IFirst<T> { T Step(T x); } "
-         "public impl ISecond<Nat> { public definition Nat Step(Nat x) => x + 2; } "
-         "public impl IFirst<Nat> { public definition Nat Step(Nat x) => x + 1; } "
+         "public interface ISecond { This Step(This x); } public interface IFirst { This Step(This x); } "
+         "public impl Nat : ISecond { public definition Nat Step(Nat x) => x + 2; } "
+         "public impl Nat : IFirst { public definition Nat Step(Nat x) => x + 1; } "
          "public definition Nat Wrong(Nat x) => x.Step();", "type"),
         ("interface-bare-method-refused",
-         "public interface IFirst<T> { T Step(T x); } "
-         "public impl IFirst<Nat> { public definition Nat Step(Nat x) => x + 1; } "
+         "public interface IFirst { This Step(This x); } "
+         "public impl Nat : IFirst { public definition Nat Step(Nat x) => x + 1; } "
          "public definition Nat Wrong(Nat x) => Step(x);", "name"),
         ("interface-qualified-method-refused",
-         "public interface IFirst<T> { T Step(T x); } "
-         "public impl IFirst<Nat> { public definition Nat Step(Nat x) => x + 1; } "
+         "public interface IFirst { This Step(This x); } "
+         "public impl Nat : IFirst { public definition Nat Step(Nat x) => x + 1; } "
          "public definition Nat Wrong(Nat x) => IFirst<Nat>.Step(x);", "name"),
         ("generic-interface-receiver-without-constraint",
-         "public interface IFirst<T> { T Step(T x); } "
-         "public impl IFirst<Nat> { public definition Nat Step(Nat x) => x + 1; } "
+         "public interface IFirst { This Step(This x); } "
+         "public impl Nat : IFirst { public definition Nat Step(Nat x) => x + 1; } "
          "public definition T Wrong<T>(T x) => T.Step(x);", "type"),
         ("interface-unsatisfied-constraint",
-         "public interface ISteppable<T> { T Step(T x); } "
-         "public definition T UseStep<T>(T x) where T : ISteppable<T> => T.Step(x); "
+         "public interface ISteppable { This Step(This x); } "
+         "public definition T UseStep<T>(T x) where T : ISteppable => T.Step(x); "
          "public definition bool Wrong() => UseStep(true);", "type"),
         ("interface-constraint-on-wrong-parameter",
-         "public interface ISteppable<T> { T Step(T x); } "
+         "public interface ISteppable { This Step(This x); } "
          "public definition T Wrong<T, U>(T x) where T : ISteppable<U> => x;", "type"),
         ("interface-copy-of-an-unconstrained-receiver",
-         "public interface ISteppable<T> { T Step(T x); } "
-         "public T Wrong<T>(T x) where T : ISteppable<T> => x.Step();", "type"),
+         "public interface ISteppable { This Step(This x); } "
+         "public T Wrong<T>(T x) where T : ISteppable => x.Step();", "type"),
         ("interface-call-missing-precondition",
-         "public interface IBounded<T> { Nat Count(T x, Nat count) requires count <= 5; } "
-         "public definition Nat Wrong<T>(T x, Nat n) where T : IBounded<T> => T.Count(x, n);", "type"),
+         "public interface IBounded { Nat Count(This x, Nat count) requires count <= 5; } "
+         "public definition Nat Wrong<T>(T x, Nat n) where T : IBounded => T.Count(x, n);", "type"),
         ("interface-impl-violates-postcondition",
-         "public interface IBounded<T> { Nat Count(T x, Nat count) ensures result == count; } "
-         "public impl IBounded<Nat> { public definition Nat Count(Nat x, Nat count) => count + 1; }", "type"),
+         "public interface IBounded { Nat Count(This x, Nat count) ensures result == count; } "
+         "public impl Nat : IBounded { public definition Nat Count(Nat x, Nat count) => count + 1; }", "type"),
         ("borrow-mutate-owner-while-shared-live",
          "public u32 Wrong() { var x = 5u32; let r = in x; x = 6u32; return r; }", "type"),
         ("borrow-read-owner-while-exclusive-live",

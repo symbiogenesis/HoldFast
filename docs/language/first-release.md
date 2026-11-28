@@ -275,9 +275,10 @@ Instance heads use nominal type constructors, rigid constants and type
 parameters, with structural unification deciding possible overlap. Arbitrary
 computed type families and proof search are unavailable in instance selection.
 Potentially overlapping instances are rejected without specialization, priority,
-negative bounds or import-dependent choice. The first interface argument is its
-implementing type. A generic declaration requests each interface implementation
-with a bound on that type, such as `where T : ISized<T>`. Each bound supplies
+negative bounds or import-dependent choice. The implementing type `This` is
+implicit in interface declarations and supplied first (`impl Target : Interface`).
+A generic declaration requests each interface implementation
+with a bound on that type, such as `where T : ISized`. Each bound supplies
 a checked dictionary, including the declared contracts and required laws.
 [Constraint syntax](surface-grammar.md#generic-interface-constraints)
 

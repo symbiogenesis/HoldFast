@@ -2121,7 +2121,7 @@ class _StatementsMixin:
         if iface is None or len(iface.generic_vars) != 1 or "Dispose" not in iface.methods:
             raise self.fail(
                 "name",
-                "'using' requires interface 'IDispose<T>' with a single-argument 'Dispose' method returning Unit",
+                "'using' requires interface 'IDispose' with a single-argument 'Dispose' method returning Unit",
                 statement,
             )
         mspec = iface.methods["Dispose"]

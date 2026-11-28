@@ -415,19 +415,19 @@ Abstraction hides target details from authors, not from the proof chain: source 
 Schematic bounded-buffer interface:
 
 ```text
-interface IBufferStorage<Handle> {
+interface IBufferStorage {
     type Index;
-    definition bool Owns(Handle target, Seq<byte> contents);
+    definition bool Owns(This target, Seq<byte> contents);
     definition bool ValidIndex(Index index, Nat length);
 
-    byte Read(in Handle target, Index index);
-    Unit Write(ref Handle target, Index index, byte value);
-    Unit WithElement(ref Handle target, Index index, ...);
+    byte Read(in This target, Index index);
+    Unit Write(ref This target, Index index, byte value);
+    Unit WithElement(ref This target, Index index, ...);
 
-    lemma ReadReturnsSelectedElement(Handle target, Seq<byte> contents, Index index) ensures ...;
-    lemma WriteUpdatesSelectedElementAndPreservesFrame(Handle target, Seq<byte> contents, Index index, byte value) ensures ...;
-    lemma ScopedBorrowRestoresOwnership(Handle target, Seq<byte> contents, Index index) ensures ...;
-    lemma OperationsTerminateUnderTheirPreconditions(Handle target, Seq<byte> contents, Index index) ensures ...;
+    lemma ReadReturnsSelectedElement(This target, Seq<byte> contents, Index index) ensures ...;
+    lemma WriteUpdatesSelectedElementAndPreservesFrame(This target, Seq<byte> contents, Index index, byte value) ensures ...;
+    lemma ScopedBorrowRestoresOwnership(This target, Seq<byte> contents, Index index) ensures ...;
+    lemma OperationsTerminateUnderTheirPreconditions(This target, Seq<byte> contents, Index index) ensures ...;
 }
 ```
 

@@ -39,7 +39,7 @@ _FIELDS: dict[str, set[str]] = {
     "definition": {"name", "result", "generics", "parameters", "contracts", "value", "modifiers"},
     "function": {"name", "result", "generics", "parameters", "contracts", "body", "cancel", "modifiers"},
     "interface": {"name", "generics", "contracts", "declarations", "modifiers"},
-    "impl": {"type", "generics", "contracts", "declarations", "modifiers"},
+    "impl": {"target", "interface", "generics", "contracts", "declarations", "modifiers"},
     "associated_type": {"name", "generics", "kind_annotation", "contracts", "definition", "modifiers"},
     "record": {"name", "generics", "parameters", "contracts", "declarations", "modifiers"},
     "distinct": {"name", "generics", "type", "contracts", "declarations", "modifiers"},
@@ -444,7 +444,9 @@ class _Protocol:
                 cursor = self._generics(node, span, cursor)
             else:
                 cursor = self._generics(node, span, cursor)
-                cursor = self._child(node, span, cursor, node["type"])
+                cursor = self._child(node, span, cursor, node["target"])
+                cursor = self._token(node, cursor, b":")
+                cursor = self._child(node, span, cursor, node["interface"])
             contracts = node["contracts"]
             if not isinstance(contracts, list) or any(
                 not isinstance(item, dict) or item.get("kind") not in ("contract", "type_constraint")

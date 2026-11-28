@@ -67,6 +67,7 @@ class Document:
     def render(self) -> bytes:
         roles: dict[int, str] = {}
         after_contract = set()
+        impl_target_ends: set[int] = set()
         for item in nodes(self.ast):
             kind = item["kind"]
             if kind in ("binary", "unary"):
@@ -79,6 +80,12 @@ class Document:
                 after_contract.add(cast("Sequence[int]", item["span"])[1])
                 if kind == "type_constraint":
                     roles[_start(cast("Node", item["parameter"]))] = "constraint_parameter"
+            elif kind == "impl":
+                impl_target_ends.add(cast("Sequence[int]", cast("Node", item["target"])["span"])[1])
+        if impl_target_ends:
+            for part in self.parts:
+                if part.start + len(part.spelling) in impl_target_ends:
+                    roles[part.start] = "impl_target_end"
         top_level = {_start(item) for item in cast("Sequence[Node]", self.ast["declarations"])}
         sections = set()
         for index, part in enumerate(self.parts):
@@ -126,7 +133,7 @@ def _space(left: Part, right: Part, roles: dict[int, str]) -> bool:
     before, after = left.spelling, right.spelling
     if before == b"?" and after in (b"?", b"."):
         return True
-    if after == b":" and roles.get(left.start) == "constraint_parameter":
+    if after == b":" and roles.get(left.start) in ("constraint_parameter", "impl_target_end"):
         return True
     if after in (b";", b",", b".", b":", b")", b"]", b"?") or before in (b".", b"(", b"["):
         return False

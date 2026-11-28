@@ -193,14 +193,14 @@ public lemma DistinctIdentity(u16 raw, Nat n)
 
 def _distinct_foreign_interface_coherence(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     iface_src = b"""module ProviderIface;
-public interface IPortTag<T> {
-    u16 TagCode(in T value);
+public interface IPortTag {
+    u16 TagCode(in This value);
 }
 """
     client_src = b"""module ClientWrapper;
 import ProviderIface { IPortTag };
 public distinct LocalPort = u16;
-public impl IPortTag<LocalPort> {
+public impl LocalPort : IPortTag {
     public u16 TagCode(in LocalPort value) => value.Value;
 }
 public u16 ReadTag(LocalPort p) => p.TagCode();
@@ -328,11 +328,11 @@ public lemma PipelineLaws(Nat x, Nat y)
 def _using_scope_and_replay(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = b"""module UsingReplay;
 public union Option<T> { None; Some(T Value); }
-public interface IDispose<T> {
-    Unit Dispose(in T value);
+public interface IDispose {
+    Unit Dispose(in This value);
 }
 public record Handle(Nat Id, bool Open) invariant Open;
-public impl IDispose<Handle> {
+public impl Handle : IDispose {
     public Unit Dispose(in Handle value)
         requires value.Open
         => ();
@@ -385,7 +385,7 @@ public Option<Nat> PropagateInBody(Nat id, Option<Nat> maybe) {
     }
 }
 
-public Unit GenericUsing<T>(owned T item) where T : IDispose<T> {
+public Unit GenericUsing<T>(owned T item) where T : IDispose {
     using (let scopedItem = move item) {
         let _unused = 1;
     }
@@ -413,33 +413,33 @@ public Unit GenericUsing<T>(owned T item) where T : IDispose<T> {
 
     negatives = (
         ("using-missing-idispose-impl",
-         b"module N; public interface IDispose<T> { Unit Dispose(in T v); } "
+         b"module N; public interface IDispose { Unit Dispose(in This v); } "
          b"public Unit Bad() { using (let x = 1) { let y = x; } return; }",
          "type"),
         ("using-move-managed-resource",
-         b"module N; public interface IDispose<T> { Unit Dispose(in T v); } "
+         b"module N; public interface IDispose { Unit Dispose(in This v); } "
          b"public record H(Nat Id); "
-         b"public impl IDispose<H> { public Unit Dispose(in H v) => (); } "
+         b"public impl H : IDispose { public Unit Dispose(in H v) => (); } "
          b"public Unit Take(owned H x) => (); "
          b"public Unit Bad() { using (let h = H(1)) { Take(move h); } return; }",
          "type"),
         ("using-return-managed-resource",
-         b"module N; public interface IDispose<T> { Unit Dispose(in T v); } "
+         b"module N; public interface IDispose { Unit Dispose(in This v); } "
          b"public record H(Nat Id); "
-         b"public impl IDispose<H> { public Unit Dispose(in H v) => (); } "
+         b"public impl H : IDispose { public Unit Dispose(in H v) => (); } "
          b"public H Bad() { using (let h = H(1)) { return h; } }",
          "type"),
         ("using-escaping-borrow",
-         b"module N; public interface IDispose<T> { Unit Dispose(in T v); } "
+         b"module N; public interface IDispose { Unit Dispose(in This v); } "
          b"public record H(Nat Id); "
-         b"public impl IDispose<H> { public Unit Dispose(in H v) => (); } "
+         b"public impl H : IDispose { public Unit Dispose(in H v) => (); } "
          b"public Unit Bad() { "
          b"using (let h = H(1)) { let r = in h; return; } }",
          "type"),
         ("using-non-unit-dispose",
-         b"module N; public interface IDispose<T> { Nat Dispose(in T v); } "
+         b"module N; public interface IDispose { Nat Dispose(in This v); } "
          b"public record H(Nat Id); "
-         b"public impl IDispose<H> { public Nat Dispose(in H v) => 0; } "
+         b"public impl H : IDispose { public Nat Dispose(in H v) => 0; } "
          b"public Unit Bad() { using (let h = H(1)) { let a = 1; } return; }",
          "type"),
     )

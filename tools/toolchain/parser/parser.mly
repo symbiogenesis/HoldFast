@@ -330,10 +330,12 @@ s_decl:
   contracts=list(s_declaration_clause) LBRACE members=list(s_declaration) RBRACE
     { make kind $startpos $endpos [("name", container_name); ("generics", array generics);
         ("contracts", array contracts); ("declarations", array members)] (generics @ contracts @ members) }
-| IMPL generics=s_generics target=s_nonfunction_type contracts=list(s_declaration_clause) LBRACE members=list(s_declaration) RBRACE
-    { make "impl" $startpos $endpos [("type", target.syntax); ("generics", array generics);
-        ("contracts", array contracts); ("declarations", array members)]
-        (target :: generics @ contracts @ members) }
+| IMPL generics=s_generics target=s_nonfunction_type COLON iface=s_constraint_bound
+  contracts=list(s_declaration_clause) LBRACE members=list(s_declaration) RBRACE
+    { make "impl" $startpos $endpos
+        [("target", target.syntax); ("interface", iface.syntax); ("generics", array generics);
+         ("contracts", array contracts); ("declarations", array members)]
+        (target :: iface :: generics @ contracts @ members) }
 | RECORD record_name=s_identifier generics=s_generics LPAREN
   parameters=comma_list(s_parameter) RPAREN contracts=list(s_declaration_clause) tail=s_record_tail
     { make "record" $startpos $endpos [("name", record_name); ("generics", array generics);

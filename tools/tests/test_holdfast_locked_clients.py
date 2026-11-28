@@ -156,7 +156,7 @@ def _closure_coherence() -> None:
         for name, target, result in (("First", "bool", 5), ("Second", "Nat", 11)):
             (provider / f"{name}.hf").write_text(f"""module Weights.{name};
 import Weights.Measure;
-public impl Measure.IMeasured<{target}> {{ public definition Nat Measure({target} value) => {result}; }}
+public impl {target} : Measure.IMeasured {{ public definition Nat Measure({target} value) => {result}; }}
 """)
         client = workspace / "scale" / "v1" / "Calibration.hf"
         original = client.read_text()
@@ -180,18 +180,18 @@ public lemma ImportedReadings()
             batch.close()
         client.write_text(original)
         sibling = provider / "Second.hf"
-        sibling.write_text(sibling.read_text().replace("IMeasured<Nat>", "IMeasured<bool>")
+        sibling.write_text(sibling.read_text().replace("public impl Nat : Measure.IMeasured", "public impl bool : Measure.IMeasured")
                            .replace("Measure(Nat value)", "Measure(bool value)"))
         _command("build-package", workspace, _lock(workspace), refusal="overlapping")
         sibling.write_text("module Weights.Second;")
         client.write_text(original + """
 public record LocalWeight(Nat Units);
-public impl Measure.IMeasured<LocalWeight> { public definition Nat Measure(LocalWeight x) => x.Units; }
+public impl LocalWeight : Measure.IMeasured { public definition Nat Measure(LocalWeight x) => x.Units; }
 """)
         _command("fmt", client, "--syntax-only")
         _command("build-package", workspace, _lock(workspace), "--output", bundle)
         client.write_text(original + """
-public impl Measure.IMeasured<Nat> { public definition Nat Measure(Nat value) => value; }
+public impl Nat : Measure.IMeasured { public definition Nat Measure(Nat value) => value; }
 """)
         _command("fmt", client, "--syntax-only")
         _command("build-package", workspace, _lock(workspace), refusal="must own")

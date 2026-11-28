@@ -49,7 +49,7 @@ located syntax. Semantic consumers check well-formedness and meaning.
 | Modules and abstraction | Qualified module names, imports, aliases, namespaces, public/private declarations, typed constants, interfaces and implementations, abstract signatures and definitions |
 | Data and dependency | Records, structs, tagged unions, nominal `distinct` wrappers, fields, constructors, named views, generic types and applications, typed ghost indices, region and capture parameters, grade parameters and annotations |
 | Types and resources | Qualified and applied types, ownership, shared/exclusive loans and place-named lifetimes, ghost/tracked/scoped modifiers, function types with captures and effects, dependent binders and universe syntax |
-| Contracts | Requires, ensures, restores, effects (including negative `!` prohibitions and `canceled by` effect sets), unnamed and named (`invariant Clause: EXPR`) invariants, selective invariant opening (`open (ref target) lifts Clause, ... { ... }`), and decreasing measures. `where T : IBound<T>` constrains a generic type parameter. `old` and `final` are ordinary calls. |
+| Contracts | Requires, ensures, restores, effects (including negative `!` prohibitions and `canceled by` effect sets), unnamed and named (`invariant Clause: EXPR`) invariants, selective invariant opening (`open (ref target) lifts Clause, ... { ... }`), and decreasing measures. `where T : IBound` constrains a generic type parameter. `old` and `final` are ordinary calls. |
 | Expressions | Literal spellings (including multi-quote raw strings and interpolated format templates) and representation suffixes, qualified access, nested calls, indexing and ranges, explicit-placeholder pipelines (`\|>`, `$`), unary/arithmetic/comparison/logical operators, implication, pattern tests, explicit generic application, tuples, lambdas and named holes |
 | Control | Immutable/mutable and typed locals, required-static local constants, scoped `using` disposal (`using (let \| var h = init) { ... }`), local effect confinement blocks (`effects (...) { ... }`), assignments, blocks, returns, if/else, bounded-loop syntax, exhaustive-match syntax, break/continue and explicit propagation |
 | Grades | Domain carrier/zero/one/add/mul/admits/interpret/laws declarations and parameter use grades |
@@ -190,22 +190,22 @@ omitted. Thus a graded box or retained callback environment can use `record`
 presentation without a special storage primitive.
 
 Implementation declarations reuse the generic telescope and declaration
-contracts. For example, `impl<T, grade q : NatExact> IDup<Box<T, q>>
-where T : IRepeatable<T, q> { ... }` has one interface bound.
+contracts. For example, `impl<T, grade q : NatExact> Box<T, q> : IDup
+where T : IRepeatable<q> { ... }` has one interface bound.
 Their `generics` and `contracts` fields contain the same located nodes as other
 declarations. Generic binding, instance coherence and the supplied laws are
 elaboration obligations. A callable implementation target is parenthesized,
-for example `impl (Fn() -> Nat effects(Read)) requires Law() { ... }`, so its effect
+for example `impl (Fn() -> Nat effects(Read)) : ICallable requires Law() { ... }`, so its effect
 bound stays distinct from implementation contracts.
 
 ### Generic interface constraints
 
-An interface bound on a generic declaration uses `where T : ISized<T>`.
+An interface bound on a generic declaration uses `where T : ISized`.
 Give each constrained type parameter its own `where` clause and list its bounds
-with commas, as in `where T : ISized<T>, IOrdered<T> where U : ISized<U>`.
-Each bound is a named interface type, including a qualified name when needed.
-Its first argument is the constrained type parameter. Further arguments may be
-types or indices. An expression precondition uses `requires`.
+with commas, as in `where T : ISized, IOrdered where U : ISized`.
+Each bound names an interface type, including a qualified name when needed;
+the constrained type parameter supplies `This` implicitly, and any arguments
+inside `<...>` instantiate remaining interface parameters (types, grades, or indices). An expression precondition uses `requires`.
 
 A located `type_constraint` node in the declaration's `contracts` array has a
 located `parameter` identifier and a nonempty `bounds` array of named types.
@@ -257,7 +257,7 @@ effect Exchange<T> {
 Record, interface, machine and hardware containers accept the same
 declaration contracts between their generic telescope and opening brace. Their
 `contracts` arrays distinguish container laws from member contracts, for example
-`interface IRepeatable<T, grade q : NatExact> requires Admits(T, q) { ... }` and
+`interface IRepeatable<grade q : NatExact> requires Admits(This, q) { ... }` and
 `record LocalCell<T> invariant Closed(this) { ... }`. Abstract callable
 signatures inside interfaces and modules use ordinary bodyless function
 declarations (`T Read() requires Readable(this) ensures Stable(result);`), and
