@@ -66,7 +66,7 @@ _FIELDS: dict[str, set[str]] = {
     "argument": {"label", "value"}, "out_variable": {"name"},
     "binary": {"operator", "left", "right"}, "comparison_chain": {"operands", "operators"},
     "unary": {"operator", "value"},
-    "pipe": {"left", "right"}, "pipe_placeholder": set(),
+    "pipe": {"left", "right"}, "tap_pipe": {"left", "right"}, "pipe_placeholder": set(),
     "is": {"value", "pattern"},
     "with_expression": {"value", "updates"}, "field_update": {"name", "value"},
     "operator": {"name"}, "type_expression": {"type"},
@@ -146,6 +146,7 @@ _FIXED_ENVELOPES: dict[str, tuple[bytes | str, ...]] = {
     "computed_type": (b"type", b"[", "value", b"]"),
     "propagate": ("value", b"?"),
     "pipe": ("left", b"|>", "right"),
+    "tap_pipe": ("left", b"||>", "right"),
     "pipe_placeholder": (b"$",),
     "using": (b"using", b"(", "binding", b")", "body"),
     "pin_pattern": (b"==", "value"),
@@ -171,7 +172,7 @@ _ASSIGN_OPERATORS = {"=", "+=", "-=", "*=", "/=", "%="}
 # without accepting prefixes of longer lexer tokens.
 _GENERIC_APPLICATION_FOLLOW = re.compile(
     rb"""
-    [()\[\]};,^] | \|> | \|\|? | &&? | \.(?!\.) | :(?!:<) | \?(?![?.A-Za-z_])
+    [()\[\]};,^] | \|\|> | \|> | \|\|? | &&? | \.(?!\.) | :(?!:<) | \?(?![?.A-Za-z_])
   | ==(?!>) | != | <=(?!=>) | >= | => | <(?!=)
   | (?:is|as)(?![A-Za-z_0-9])
     """,

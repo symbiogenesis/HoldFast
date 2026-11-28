@@ -1605,6 +1605,18 @@ public bool CheckRanges(Nat a, Nat b, Nat c, Nat d, Nat x, Nat y, Nat z, ref Tex
     return 0 <= a < b < c < d;
 }
 """, ("comparison_chain", "binary", "generic_application", "interpolated_string", "contract")),
+    Fixture("tap-pipe-mutating-chains", """\
+module TapPipes;
+public bool CheckTapPipes(Nat seed, Nat expected) {
+    let tapped = seed ||> Step1(ref $) ||> Step2(ref $);
+    let mixed = seed ||> Step1(ref $) |> Finish($);
+    let bool compared = seed |> Make($) ||> Step1(ref $) == expected;
+    ref builder ||> TryWrite(ref $, 1)? ||> TryWrite(ref $, 2)?;
+    let genericTap = Identity<Nat> ||> Inspect(in $);
+    let grouped = seed ||> (Step1(ref $));
+    return compared;
+}
+""", ("tap_pipe", "pipe", "pipe_placeholder", "propagate", "generic_application", "unary", "binary")),
 )
 
 
@@ -1968,6 +1980,8 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("using-empty-header", b"module M; void F() { using () {} }", "syntax"),
     ("using-unbraced-body", b"module M; void F() { using (let h = Open()) Read(in h); }", "syntax"),
     ("pipe-missing-rhs", b"module M; Nat F(Nat x) => x |> ;", "syntax"),
+    ("tap-pipe-missing-rhs", b"module M; Nat F(Nat x) => x ||> ;", "syntax"),
+    ("tap-pipe-missing-lhs", b"module M; Nat F(Nat x) => ||> Step(ref $);", "syntax"),
     ("match-guard-missing-expression", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) when => v, None => 0 };", "syntax"),
     ("pin-pattern-missing-expression", b"module M; Nat F(Nat x) => match (x) { == => 0, _ => 1 };", "syntax"),
     ("pin-pattern-with-grade", b"module M; Nat F(Nat x, Nat expected) => match (x) { == expected @ q => 0, _ => 1 };", "syntax"),
@@ -5152,6 +5166,31 @@ def _chained_comparison_roles(source: bytes, result: dict[str, Json]) -> None:
         raise ValueError("equality comparison chain operators differ")
 
 
+def _tap_pipe_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
+    tree = result.get("ast")
+    fn = _named(tree, "function", "CheckTapPipes")
+    tapped = _object(_named(fn, "let", "tapped").get("value"), "chained tap_pipe")
+    if tapped.get("kind") != "tap_pipe" or _object(tapped.get("left"), "inner tap_pipe").get("kind") != "tap_pipe":
+        raise ValueError("tap_pipe operator was not left-associative")
+    _exact_span(source, tapped, b"seed ||> Step1(ref $) ||> Step2(ref $)")
+    mixed = _object(_named(fn, "let", "mixed").get("value"), "mixed pipe after tap_pipe")
+    if mixed.get("kind") != "pipe" or _object(mixed.get("left"), "mixed inner tap_pipe").get("kind") != "tap_pipe":
+        raise ValueError("mixed pipe/tap_pipe did not associate left-to-right at the same precedence")
+    compared = _object(_named(fn, "let", "compared").get("value"), "tap_pipe comparison")
+    if compared.get("kind") != "binary" or _texts(compared.get("operator")) != ["=="]:
+        raise ValueError("tap_pipe bound weaker than comparison '=='")
+    left_tap = _object(compared.get("left"), "tap_pipe after pipe")
+    if left_tap.get("kind") != "tap_pipe" or _object(left_tap.get("left"), "inner pipe").get("kind") != "pipe":
+        raise ValueError("pipe/tap_pipe chain lost left-associative nesting")
+    props = [node for node in nodes(fn) if node.get("kind") == "propagate"]
+    if len(props) != 2:
+        raise ValueError(f"expected 2 propagated tap steps, got {len(props)}")
+    generic_tap = _object(_named(fn, "let", "genericTap").get("value"), "generic before tap_pipe")
+    if (generic_tap.get("kind") != "tap_pipe"
+            or _object(generic_tap.get("left"), "generic lhs").get("kind") != "generic_application"):
+        raise ValueError("generic application before '||' did not parse as generic_application |>| tap_pipe")
+
+
 _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
     "expressions-patterns-updates-guards-and-properties": "_ergonomic_expression_and_property_roles",
     "familiar-generic-calls-and-expression-arms": "_familiar_call_roles",
@@ -5204,6 +5243,7 @@ _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
     "pin-patterns-and-match-guards": "_pin_and_guard_syntax_roles",
     "as-patterns-whole-and-parts": "_as_pattern_syntax_roles",
     "chained-relational-comparisons": "_chained_comparison_roles",
+    "tap-pipe-mutating-chains": "_tap_pipe_syntax_roles",
 }
 
 _AST_FIXTURE_CHECKS: dict[str, str] = {

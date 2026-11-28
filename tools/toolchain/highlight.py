@@ -28,7 +28,7 @@ CONFLICTS = [
 PUNCTUATION = {
     "LPAREN": "(", "RPAREN": ")", "LBRACE": "{", "RBRACE": "}", "LBRACKET": "[", "RBRACKET": "]",
     "SEMICOLON": ";", "COMMA": ",", "DOT": ".", "COLON": ":", "AT": "@", "QUESTION": "?",
-    "RANGE": "..", "ARROW": "->", "FATARROW": "=>", "IMPLIES": "==>", "IFF": "<==>", "PIPE": "|>",
+    "RANGE": "..", "ARROW": "->", "FATARROW": "=>", "IMPLIES": "==>", "IFF": "<==>", "PIPE": "|>", "TAP_PIPE": "||>",
     "EQUAL": "=", "PLUS": "+", "STAR": "*", "EQ": "==", "LE": "<=", "MINUS": "-", "SLASH": "/",
     "PERCENT": "%", "LT": "<", "GT": ">", "GE": ">=", "NE": "!=", "AND": "&&", "OR": "||",
     "NOT": "!", "AMP": "&", "BAR": "|", "CARET": "^", "TILDE": "~", "DOLLAR": "$", "PLUS_ASSIGN": "+=",

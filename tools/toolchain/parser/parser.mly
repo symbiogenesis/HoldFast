@@ -117,7 +117,7 @@ let rec is_range = function
 %token DEFINITION THEOREM LEMMA INDUCTIVE COINDUCTIVE UNIVERSE FORALL EXISTS ASSERT BY CALC
 %token MACHINE HARDWARE STATE REGISTER TRANSITION RULE WHEN NEXT SCHEDULE CYCLE
 %token FN FNMUT FNONCE IS CARRIER ZERO ONE ADD MUL ADMITS INTERPRET LAWS
-%token LBRACKET RBRACKET DOT COLON AT QUESTION RANGE ARROW FATARROW IMPLIES IFF PIPE DOLLAR
+%token LBRACKET RBRACKET DOT COLON AT QUESTION RANGE ARROW FATARROW IMPLIES IFF PIPE TAP_PIPE DOLLAR
 %token MINUS SLASH PERCENT LT GT GE NE AND OR NOT AMP BAR CARET TILDE
 %token PLUS_ASSIGN MINUS_ASSIGN STAR_ASSIGN SLASH_ASSIGN MOD_ASSIGN
 %token ANGLE_GENERIC_OPEN
@@ -144,7 +144,7 @@ generic_application_prefix:
 /* See [generic disambiguation](../../../docs/language/surface-grammar.md#bindings-match-arms-and-generic-calls). */
 s_generic_follower:
   s_open_paren | RPAREN | RBRACKET | RBRACE | COLON | SEMICOLON | COMMA | DOT | QUESTION
-| EQ | NE | BAR | PIPE | CARET | AND | OR | AMP | LBRACKET | FATARROW
+| EQ | NE | BAR | PIPE | TAP_PIPE | CARET | AND | OR | AMP | LBRACKET | FATARROW
 | LT | ANGLE_GENERIC_OPEN | LE | GE | IS | AS { () }
 
 file:
@@ -899,6 +899,8 @@ s_pipe_with(opening):
   value=s_range_with(opening) { value }
 | left=s_pipe_with(opening) PIPE right=s_range_with(opening)
     { make "pipe" $startpos $endpos [("left", left.syntax); ("right", right.syntax)] [left; right] }
+| left=s_pipe_with(opening) TAP_PIPE right=s_range_with(opening)
+    { make "tap_pipe" $startpos $endpos [("left", left.syntax); ("right", right.syntax)] [left; right] }
 s_range_with(opening):
   value=s_bit_or_with(opening) { value }
 | left=s_bit_or_with(opening) RANGE right=s_bit_or_with(opening)
