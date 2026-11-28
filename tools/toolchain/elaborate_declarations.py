@@ -3077,6 +3077,8 @@ class _DeclarationsMixin:
         self.out_param_names.clear()
         self.uninitialized_out_params.clear()
         self.last_call_updates.clear()
+        self.tap_ref_targets.clear()
+        self.pipe_aliases.clear()
         self.entry_env = {}
         self.final_ref_bindings = {}
         self.final_return_facts = []
@@ -4054,6 +4056,8 @@ class _DeclarationsMixin:
             self.out_param_names.clear()
             self.uninitialized_out_params.clear()
             self.last_call_updates.clear()
+        self.tap_ref_targets.clear()
+        self.pipe_aliases.clear()
 
     def _lint_descriptor_contracts(
         self: _Elaborator, requires: list[Node], ensures: list[Node], restores: list[Node],

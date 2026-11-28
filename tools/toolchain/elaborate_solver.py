@@ -1229,6 +1229,8 @@ class _SolverMixin:
     def _check_precondition_term(
         self: _Elaborator, req: _Term, environment: dict[str, _Binding], site: Node | None
     ) -> None:
+        for var_id, replacement in reversed(self.pipe_aliases):
+            req = self.substitute(req, var_id, replacement)
         req_type = self.whnf(self.infer(req))
         if req_type == _BOOL:
             if not self._prove_bool_precondition(req, environment):

@@ -3100,6 +3100,7 @@ class _FunctionLowerer:
         self.handle_places: dict[str, Place] = {}
         self.handle_modes: dict[str, Mode] = {}
         self.handle_origins: dict[str, str] = {}
+        self.pipe_target: tuple[str, Place] | None = None
         self.positive_vars: set[str] = set()
         self.cursor_binders: set[str] = set()
         self.used_binders: set[str] = set()
@@ -3495,6 +3496,8 @@ class _FunctionLowerer:
 
     def _try_place(self, expr: dict[str, object]) -> Place | None:
         kind = expr.get("kind")
+        if kind == "pipe_placeholder":
+            return self.pipe_target[1] if self.pipe_target is not None else None
         if _is_ident(expr):
             name = _id_text(expr["name"])
             if name in self.handles and name in self.handle_places:
@@ -3533,11 +3536,31 @@ class _FunctionLowerer:
             return self._try_place(borrow_info[1])
         return None
 
+    @staticmethod
+    def _tap_pipe_ref_target(expr: dict[str, object]) -> dict[str, object] | None:
+        cur: object = expr
+        while isinstance(cur, dict):
+            kind = cur.get("kind")
+            if kind == "group":
+                cur = cur.get("expression") or cur.get("value")
+                continue
+            if kind == "tap_pipe":
+                cur = cur.get("left")
+                continue
+            borrow_info = _extract_borrow_expr(cur)
+            if borrow_info is not None and borrow_info[0] == "ref":
+                return borrow_info[1]
+            return None
+        return None
+
     def _resolve_borrow_target(
         self, current: str | None, expr: dict[str, object]
     ) -> tuple[str | None, str, Place]:
         # Evaluate any index subexpressions first.
         current = self._eval_index_subexpressions(current, expr)
+        if expr.get("kind") == "pipe_placeholder" and self.pipe_target is not None:
+            parent, place = self.pipe_target
+            return current, parent, place
         if _is_ident(expr):
             name = _id_text(expr["name"])
             if name in self.handles:
@@ -3562,6 +3585,12 @@ class _FunctionLowerer:
                 fields.append(self._index_segment(root))
                 root = cast("dict[str, object]", root.get("receiver") or root["value"])
         fields.reverse()
+        if root.get("kind") == "pipe_placeholder" and self.pipe_target is not None:
+            parent, base_place = self.pipe_target
+            full_fields = (*base_place.fields, *fields)
+            if base_place.owner in self.owners and full_fields and "*" not in full_fields:
+                self._add_owner_field(base_place.owner, full_fields)
+            return current, parent, Place(base_place.owner, full_fields)
         if _is_ident(root):
             rname = _id_text(root["name"])
             if rname in self.handles:
@@ -3954,6 +3983,8 @@ class _FunctionLowerer:
             }:
                 return current, ()
 
+            if expr.get("kind") == "pipe_placeholder":
+                return current, (self.pipe_target[0],) if self.pipe_target is not None else ()
             if _is_ident(expr):
                 name = _id_text(expr["name"])
                 if handles_result:
@@ -4117,9 +4148,54 @@ class _FunctionLowerer:
 
             if kind == "pipe":
                 current, _ = self._lower_expr(current, _ast_node(expr["left"]))
-                return self._lower_expr(
-                    current, _ast_node(expr["right"]), handles_result=handles_result, case_only=case_only
-                )
+                prev_pipe_target = self.pipe_target
+                self.pipe_target = None
+                try:
+                    return self._lower_expr(
+                        current, _ast_node(expr["right"]), handles_result=handles_result, case_only=case_only
+                    )
+                finally:
+                    self.pipe_target = prev_pipe_target
+
+            if kind == "tap_pipe":
+                left_node = _ast_node(expr["left"])
+                right_node = _ast_node(expr["right"])
+                prev_pipe_target = self.pipe_target
+                tap_loan: str | None = None
+                tap_place: Place | None = None
+                direct_borrow = _extract_borrow_expr(left_node)
+                if direct_borrow is not None and direct_borrow[0] == "ref":
+                    current, parent, place = self._resolve_borrow_target(current, direct_borrow[1])
+                    tap_loan = self._fresh_loan("tap")
+                    current = self._emit_borrow_handle(
+                        current, tap_loan, parent, place, "exclusive", "tap_borrow", scoped=True
+                    )
+                    self.pipe_target = (tap_loan, place)
+                else:
+                    current, _ = self._lower_expr(current, left_node)
+                    root_ref = self._tap_pipe_ref_target(left_node)
+                    if root_ref is not None:
+                        current, parent, place = self._resolve_borrow_target(current, root_ref)
+                        tap_loan = self._fresh_loan("tap")
+                        current = self._emit_borrow_handle(
+                            current, tap_loan, parent, place, "exclusive", "tap_borrow", scoped=True
+                        )
+                        self.pipe_target = (tap_loan, place)
+                    else:
+                        tmp_owner = self._fresh_loan("tap")
+                        self._register_owner(tmp_owner, borrowed=False)
+                        tap_place = Place(tmp_owner)
+                        self.pipe_target = (tmp_owner, tap_place)
+                try:
+                    current, _ = self._lower_expr(current, right_node)
+                    if tap_loan is not None:
+                        current = self._emit(current, Use(tap_loan), "tap_result_use")
+                        current = self._emit(current, Drop(tap_loan), "tap_result_drop")
+                    elif tap_place is not None:
+                        current = self._emit(current, Access(tap_place, "read"), "tap_result")
+                    return current, ()
+                finally:
+                    self.pipe_target = prev_pipe_target
 
             if kind == "pipe_placeholder":
                 return current, ()
