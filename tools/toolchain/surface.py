@@ -97,7 +97,7 @@ definition T Identity<T>(T value) => value;
 definition Nat Choose(Option<Nat> option) => match (option) {
     Some(value) => Identity<Nat>(value), None => 0,
 };
-void Calls() {
+Unit Calls() {
     let genericSingle = Outer(F<A, B>(7));
     let comparisons = Outer(F /* unsuccessful probe */ <
         A, B > 7);
@@ -128,7 +128,7 @@ void Calls() {
       "member", "computed_type", "type_argument", "lifetime")),
     Fixture("bounded-collection-iteration", """// café: modes, type annotations and range compatibility are syntax facts.
 module Iteration;
-void Visit<Source, Target>(ref Target target, in Source source)
+Unit Visit<Source, Target>(ref Target target, in Source source)
     where Source : ISequenceModel<Source, byte>
     where Target : IBoundedIterable<Target, byte>
     requires source.Model.All(x => x > 0)
@@ -188,7 +188,7 @@ public byte Classify(byte value) => match (value) {
 };
 """, ("constant", "definition", "alias", "nat", "nat_pattern", "match_expression")),
     Fixture("callable-list-boundaries", """module CallableLists;
-public void Forms() {
+public Unit Forms() {
     let noParameters = () => Zero();
     let oneParameter = (single) => single;
     let manyParameters = (left, right) => Pair(left, right);
@@ -219,7 +219,7 @@ public Nat Grouped(Nat value)
     ensures (forall (Nat item) => item == item)
     => value;
 public Fn(Nat) -> Nat Build() requires (ready) => item => item;
-public void Use() {
+public Unit Use() {
     let identity = item => item;
     let grouped = (value) => value;
     let combine = (left, right,) => left + right;
@@ -236,7 +236,7 @@ public void Use() {
 }
 public Nat OperatorContract() requires (+) => 0;
 public Nat ResumeContract() requires resume k(value) => 0;
-public void StructuralPatterns() {
+public Unit StructuralPatterns() {
     let eliminated = match (value) {
         () => 0,
         (left, right) => left,
@@ -244,7 +244,7 @@ public void StructuralPatterns() {
     };
     let Fn() -> usize effects(Choose) score = () => Score();
 }
-public void InvalidMeaning() => move owner;
+public Unit InvalidMeaning() => move owner;
 """, ("lambda", "lambda_parameter", "expression_body", "generic_parameter",
       "generic_application", "binding_pattern", "constructor_pattern", "wildcard_pattern",
       "tuple_pattern", "let_pattern", "var_pattern", "group", "quantifier", "let_expression", "let")),
@@ -254,7 +254,7 @@ alias Family<T : Type<u>, U, ghost Nat extent, region 'scope, effect E, captures
     grade q : NatExact> =
     Fn<region 'call, grade uses : NatExact>(scoped in<'call> T item @ uses) -> Vec<U, extent>
     captures C effects(E) with { requires Repeatable(C, uses); };
-public void Bind<T, ghost Nat n, region 'input, captures Env, grade allowance : NatExact>(
+public Unit Bind<T, ghost Nat n, region 'input, captures Env, grade allowance : NatExact>(
     scoped in<'input> Vec<T, n> input, in Fn(T) -> T captures Env mapper) {
     let Vec<T, n> direct @ NatExact(n) = input;
     let scoped in<'input> Vec<T, n> immutable @ allowance = input;
@@ -269,7 +269,7 @@ public void Bind<T, ghost Nat n, region 'input, captures Env, grade allowance : 
     Fixture("binder-initializer-errors-remain-syntax", """module InvalidBinderMeaning;
 alias Bad<ghost Nat duplicate, effect duplicate, captures C, grade q : UnknownDomain> =
     Fn(owned Packet<duplicate> item @ q) -> Packet<duplicate> captures C;
-public void Invalid<ghost Nat n, grade q : UnknownDomain>(owned Packet<n> owner) {
+public Unit Invalid<ghost Nat n, grade q : UnknownDomain>(owned Packet<n> owner) {
     let Packet<n> shared @ NatExact(0) = move owner;
     let Packet<n> copied @ q = move owner;
     var FnOnce() -> Packet<n> repeated @ NatExact(2) = () => move owner;
@@ -279,7 +279,7 @@ public void Invalid<ghost Nat n, grade q : UnknownDomain>(owned Packet<n> owner)
     Fixture("explicit-values-loans-and-options", """// café: binding, parameter and absence roles keep original byte spans.
 module ExplicitValues;
 alias Initializer = Fn<region 'slot>(out<'slot> Nat slot) -> Unit;
-public void Modes<region 'slot>(Nat value, in Nat read, ref Nat write,
+public Unit Modes<region 'slot>(Nat value, in Nat read, ref Nat write,
     out<'slot> Nat output, owned Packet packet) {
     let frozen = value;
     let Nat defaultFrozen = value;
@@ -303,7 +303,7 @@ definition Nat Consume(Option<Option<Nat>> choice) => match (choice) {
       "call", "match_expression", "constructor_pattern", "propagate", "hole", "string")),
     Fixture("explicit-pointer-operators", """// café: symbolic prefixes never change operator values.
 module PointerOperators;
-public void Pointers(Ptr<Nat> p, Nat i, Nat n) {
+public Unit Pointers(Ptr<Nat> p, Nat i, Nat n) {
     let address = &p[i];
     let read = *p[i];
     let nested = *&p[i];
@@ -322,7 +322,7 @@ public void Pointers(Ptr<Nat> p, Nat i, Nat n) {
 }
 """, ("unary", "binary", "index", "group", "member", "operator", "call", "assignment")),
     Fixture("explicit-values-errors-remain-syntax", """module ExplicitErrors;
-public void Invalid(in Nat shared, ref Nat exclusive, out Nat output, owned Packet packet) {
+public Unit Invalid(in Nat shared, ref Nat exclusive, out Nat output, owned Packet packet) {
     let frozen = 1;
     let Nat alsoFrozen = 1;
     frozen = 2;
@@ -390,7 +390,7 @@ definition in<'local> T Escape() => let owner = Local() in in owner;
 module SyntaxPrimitives;
 alias Product = (Unit, (Core.Value));
 alias Generic = Box<type (Unit, (Core.Value))>;
-public void Compose() {
+public Unit Compose() {
     let (Unit, (Core.Value)) local = seed;
     let callback = ((Unit, (Core.Value)) input) => input;
     let empty = () => ();
@@ -450,7 +450,7 @@ definition Nat Grouping() => (-1) + (2 + 3);
 """, ("binary", "range", "unary", "group")),
     Fixture("recursive-local-patterns", """// caf\u00e9: constructors and groups retain distinct pattern roles.
 module LocalPatterns;
-public void Eliminate() {
+public Unit Eliminate() {
     let Some(value) = optional;
     var Ready((owner, receipt)) = outcome;
     let Result.Empty = absent;
@@ -470,7 +470,7 @@ public void Eliminate() {
     let tested = optional is (Some((testedValue)));
     return;
 }
-public void InvalidMeaning() {
+public Unit InvalidMeaning() {
     let Missing(duplicate, duplicate) = true;
     var Ready(missing) = 0;
     let Some(_) = trackedToken;
@@ -538,7 +538,7 @@ definition Nat Parse(Text text) => match (text) {
     "// {\"}" => 5,
     _ => 6,
 };
-public void Inspect(Text text) {
+public Unit Inspect(Text text) {
     match (text) {
         "" => return;
         '\\' => return;
@@ -552,7 +552,7 @@ inductive Never {}
 definition T Absurd<T>(Never impossible) => match (impossible) as whole : T {};
 alias EmptyFamily<ghost Never empty> = type[match (empty) as witness : Type<u> {}];
 public T Eliminate<T>(Never absent) { return match (absent) {}; }
-public void Use(Never missing, Never last) {
+public Unit Use(Never missing, Never last) {
     let nested = Apply((match (missing) {}));
     let callback = (Never denied) => (match (denied) as dead : Unit {});
     match (missing) {}
@@ -567,7 +567,7 @@ public void Use(Never missing, Never last) {
 alias Invalid requires false = type[17];
 effect Impossible<grade q : NatExact> requires false { tracked Permit Read() ensures false; }
 definition Type<u> Erased(ghost bool erased) => type type[RuntimeRead(erased)];
-public async void Invalid(ref Buffer buffer, tracked Permit permit) {
+public async Unit Invalid(ref Buffer buffer, tracked Permit permit) {
     let type[buffer.CurrentType()] stale = move permit;
     buffer.Replace(replacement);
     let escaping = (scoped ref type[Unknown()] loan) => { await Ready(); return loan; };
@@ -577,7 +577,7 @@ public async void Invalid(ref Buffer buffer, tracked Permit permit) {
 """, ("computed_type", "effect", "contract", "lambda", "match_expression", "modified_type", "unary")),
     Fixture("local-grades-and-evaluation", """// café: local allowances do not absorb initializer effects.
 module LocalGrades;
-public void Bind<grade q : NatExact>(ref Buffer source) {
+public Unit Bind<grade q : NatExact>(ref Buffer source) {
     let inferred @ q = Input.Read();
     var mutable @ NatExact(2) = 0;
     let byte annotated @ q = 1byte;
@@ -592,7 +592,7 @@ public void Bind<grade q : NatExact>(ref Buffer source) {
 }
 """, ("let", "var", "modified_type", "typed_lambda", "let_pattern")),
     Fixture("local-grade-errors-remain-syntax", """module InvalidLocalGrades;
-public async void Invalid(tracked Permit permit, ref Buffer source) {
+public async Unit Invalid(tracked Permit permit, ref Buffer source) {
     let duplicated @ NatExact(1) = move permit;
     Use(move duplicated, move duplicated);
     let erased @ NatExact(0) = Effectful(move permit);
@@ -630,7 +630,7 @@ domain Legacy {
 alias Associated = Library.NatExact.carrier;
 definition Nat add(Nat zero, Nat one) => zero + one;
 definition NatExact.carrier AddZero(NatExact.carrier value) => NatExact.add(value, NatExact.zero);
-public void Inspect<grade q : NatExact>() {
+public Unit Inspect<grade q : NatExact>() {
     let NatExact.carrier selected @ q = NatExact.one;
     let identity = (NatExact.carrier operand) => operand;
     let multiply = NatExact.mul(selected, selected);
@@ -658,7 +658,7 @@ public Nat Run() {
 }
 """, ("handle", "rehandle", "operation_clause", "return_clause", "disposal_clause", "dispose")),
     Fixture("disposal-errors-remain-syntax", """module InvalidDisposal;
-public void Invalid() {
+public Unit Invalid() {
     let duplicate = handle (Run()) as forbidden {
         dispose first => forbidden.Choose(),
         dispose second => { resume missing(true); dispose missing; return (); },
@@ -668,7 +668,7 @@ public void Invalid() {
 """, ("handle", "disposal_clause", "resume", "dispose", "member")),
     Fixture("generic-callable-annotation-composition", """// café: callable arrows and contract braces never close generic arguments.
 module GenericCallableAnnotations;
-public void Bind<T, grade q : NatExact>() {
+public Unit Bind<T, grade q : NatExact>() {
     let Box<Fn(Nat n) -> Vec<T, n>> direct @ q = source;
     let Result<owned Box<FnOnce<region 'r>(scoped ref<'r> T item @ q) -> T
         captures Environment effects(Read)
@@ -707,7 +707,7 @@ definition Type<u> UnitType() => type Unit;
 definition Type<u> Callback<T>() => type (Fn<region 'local>(
     scoped ref<'local> T value @ NatExact(1)) -> Unit
     with { restores Valid(value); });
-public void Inspect() { Compare((type Nat), (type bool)); }
+public Unit Inspect() { Compare((type Nat), (type bool)); }
 """, ("definition", "type_expression", "match_expression", "match_motive", "tuple_type", "type")),
     Fixture("callable-kinds-and-contract-effect-ownership", """// café: grouping fixes which interface owns each effect.
 module CallableKinds;
@@ -720,14 +720,14 @@ union Factories<T> {
     Bare(Fn() -> T callback) : Fn() -> T effects(Read) requires Available(callback);
     Grouped : (Fn() -> T effects(Read)) effects writes(Storage);
 }
-public void RequiresType()
+public Unit RequiresType()
     requires (type (Fn() -> bool effects(Read)))
     effects writes(Storage);
 """, ("generic_parameter", "group_type", "function_type", "constructor", "type_expression", "effects")),
     Fixture("typed-callable-values-and-scoped-loans", """// café: a callable value reuses its annotation's exact resource roles.
 module CallableValues;
 universe u;
-public void Use<T : Type<u>, captures C, grade q : NatExact>(in Cell<T> cell) {
+public Unit Use<T : Type<u>, captures C, grade q : NatExact>(in Cell<T> cell) {
     let update = FnMut<region 'r>(scoped ref<'r> T slot @ q) -> Unit
         captures C effects(Write)
         with { requires Valid(slot); restores Closed(final(slot)); }
@@ -741,7 +741,7 @@ public void Use<T : Type<u>, captures C, grade q : NatExact>(in Cell<T> cell) {
 """, ("typed_lambda", "function_type", "modified_type", "contract", "type_expression", "match_expression")),
     Fixture("typed-callable-expression-composition", """// café: explicit signatures compose wherever values occur.
 module CallableComposition;
-public void Compose() {
+public Unit Compose() {
     Fn(Nat n) -> Nat => n;
     Apply(Fn(Nat x) -> Nat => x + 1, FnOnce() -> Unit => { return; });
     let Fn(Nat) -> Nat annotated = Fn(Nat item) -> Nat => item;
@@ -775,14 +775,14 @@ module StableArguments;
 alias Flags = FlagsOf<true, false>;
 alias Label = Named<"wire", 'x', ?missing>;
 alias Mixed = Indexed<0002usize, true, (n + 1), type (owned Packet, tracked Receipt)>;
-public void Use() { Select<true, "tag", 'z', ?choice>(value); }
+public Unit Use() { Select<true, "tag", 'z', ?choice>(value); }
 """, ("bool", "string", "character", "hole", "type_argument", "generic_application")),
     Fixture("typed-resource-errors-remain-syntax", """module InvalidTypedResources;
 universe u;
 alias NonType<T : Nat> = T;
 definition Type<u> ErasedChoice(ghost bool flag) =>
     match (flag) { true => type Packet, false => type Unit, };
-public async void Invalid(owned Packet packet, tracked Receipt receipt) {
+public async Unit Invalid(owned Packet packet, tracked Receipt receipt) {
     let duplicate = Fn(owned Packet p @ NatExact(0)) -> (Packet, Packet)
         => (move p, move p);
     let escape = Fn<region 'local>(scoped ref<'local> Packet p) -> ref<'local> Packet
@@ -803,8 +803,8 @@ public effect Exchange<T, ghost Nat n> {
         effects writes(replacement);
     ref<'input> T Borrow(ref Buffer<T, n> input) resumes(1)
         requires Nonempty(input) restores Preserved(input, final(result));
-    void Observe() requires ObserverReady();
-    void Plain();
+    Unit Observe() requires ObserverReady();
+    Unit Plain();
 }
 """, ("effect", "effect_operation", "generic_parameter", "modified_type", "contract", "effects")),
     Fixture("container-resource-contracts", """// café: container obligations stay outside their members.
@@ -814,7 +814,7 @@ public struct LocalCell<T, grade q : NatExact>
     invariant Closed(this)
 {
     private T Value @ q;
-    public void Close() requires Opened(this) ensures Closed(this);
+    public Unit Close() requires Opened(this) ensures Closed(this);
 }
 public struct BoundedBuffer<T, ghost Nat capacity>
     invariant LengthBound: Nat(this.length) <= capacity
@@ -823,7 +823,7 @@ public struct BoundedBuffer<T, ghost Nat capacity>
 {
     private usize length;
     private Slots<T, capacity> slots;
-    public void RelocateInto<ghost Nat targetCapacity>(ref BoundedBuffer<T, targetCapacity> destination)
+    public Unit RelocateInto<ghost Nat targetCapacity>(ref BoundedBuffer<T, targetCapacity> destination)
         requires capacity <= targetCapacity && destination.length == 0usize
         effects writes(this), writes(destination)
         ensures destination.length == old(this.length) && this.length == 0usize
@@ -958,7 +958,7 @@ module ScopedCallbacks;
 alias Update<T, captures C> = Fn<region 'loan, grade q : NatExact>(
     scoped ref<'loan> T value @ q) -> Unit captures C effects(Write)
     with { requires Valid(value); restores Valid(final(value)); };
-public void Apply<T>(in Fn<region 'local>(scoped ref<'local> T selected) -> Unit
+public Unit Apply<T>(in Fn<region 'local>(scoped ref<'local> T selected) -> Unit
     with { requires CallbackReady(selected); restores CallbackClosed(selected); } callback)
     requires CallerReady(callback)
     ensures CallerClosed(callback);
@@ -983,7 +983,7 @@ alias Dependent<captures C, grade q : NatExact> =
 alias Unnamed = Fn(byte) -> byte;
 alias Consuming = FnOnce(owned Buffer storage, tracked Permit permit) -> (owned Buffer, tracked Permit);
 alias Higher = Fn(in Fn(Nat width) -> Vec<byte, width> build, Nat count) -> (Vec<byte, count>, Unit);
-public void Use<grade q : NatExact>(in Fn(Nat count) -> Vec<byte, count> build) {
+public Unit Use<grade q : NatExact>(in Fn(Nat count) -> Vec<byte, count> build) {
     let project = (Nat n @ q, byte value @ NatExact(1)) => (n, value);
     Apply((scoped ref byte selected @ NatExact(1)) => { selected = 0byte; });
 }
@@ -1007,7 +1007,7 @@ public Unit Consume((owned Buffer, (tracked Permit, Unit)) package) {
 """, ("tuple_type", "group_type", "type", "tuple", "unit", "tuple_pattern",
       "unit_pattern", "wildcard_pattern", "let_pattern", "var_pattern")),
     Fixture("grade-and-comparison-boundaries", """module GradedClosures;
-public void Use() {
+public Unit Use() {
     let first = (Nat x @ (left < right)) => x;
     let second = (Core.Byte x @ Grade.Combine(q, r), Nat y @ q * r + s) => y;
     let third = (Core.Box<(')')> x @ q) => x;
@@ -1016,12 +1016,12 @@ public void Use() {
 }
 """, ("lambda", "lambda_parameter", "binary", "tuple", "unit")),
     Fixture("callback-expressions-in-grades", """module CallbackGrades;
-public void Declared(Nat x @ Grade.Of((Nat n) => {
+public Unit Declared(Nat x @ Grade.Of((Nat n) => {
     let marker = "}; ) @";
     let delimiter = '}';
     /* }; ) @ */ return n;
 }));
-public void Use() {
+public Unit Use() {
     let callback = (Nat x @ Grade.Of((Nat n) => {
         let marker = "}; ) @";
         let delimiter = '}';
@@ -1035,10 +1035,10 @@ alias Function = Box<type Fn(Nat n) -> Vec<byte, n>>;
 alias Grouped = Box<type (Nat)>;
 alias UnitBox = Box<Unit>;
 alias Value = Indexed<((a, b))>;
-public void Use() { Construct<type (Nat, bool)>(value); }
+public Unit Use() { Construct<type (Nat, bool)>(value); }
 """, ("tuple_type", "function_type", "group_type", "type", "tuple", "generic_application")),
     Fixture("structural-local-and-lambda-annotations", """module StructuralAnnotations;
-public void Use(ref Span<byte> text) {
+public Unit Use(ref Span<byte> text) {
     let ref<'this.text> (Span<byte>) local = ref text;
     let (owned Packet, tracked Receipt) package = source;
     let Unit empty = ();
@@ -1048,15 +1048,15 @@ public void Use(ref Span<byte> text) {
 }
 """, ("let", "modified_type", "group_type", "tuple_type", "type", "lambda")),
     Fixture("unbraced-conditionals-and-annotation-lookahead", """module Unbraced;
-public void Bare(bool ready) { if (ready) value = 1; }
-public void Paired(bool ready) { if (ready) value = 1; else value = 2; }
-public void Nearest(bool ready, bool permitted) {
+public Unit Bare(bool ready) { if (ready) value = 1; }
+public Unit Paired(bool ready) { if (ready) value = 1; else value = 2; }
+public Unit Nearest(bool ready, bool permitted) {
     if (ready) if (permitted) value = 1; else value = 2;
 }
-public void Chain(bool ready, bool permitted) {
+public Unit Chain(bool ready, bool permitted) {
     if (ready) value = 1; else if (permitted) value = 2; else value = 3;
 }
-public void Trivia(bool ready) { if /* (not a type) */ (ready) value = 1; }
+public Unit Trivia(bool ready) { if /* (not a type) */ (ready) value = 1; }
 """, ("if", "assignment")),
     Fixture("dependent-resources-and-borrow-restoration", """module Resources;
 public record Packed<T>(usize Length, owned Buffer<T, Length> Storage,
@@ -1081,7 +1081,7 @@ public Initialized<n> Prepare<ghost Nat n>(owned Buffer<byte, n, Empty> buffer,
     let receipt = Finish(move obligation);
     return Ready(move initialized, move receipt);
 }
-public void Inspect(owned Packed<byte> packet) {
+public Unit Inspect(owned Packed<byte> packet) {
     match (packet) {
         Packed(length, storage, evidence) => {
             Observe(length, in storage);
@@ -1113,7 +1113,7 @@ private Result WithWrite(ref BorrowCell<byte> cell,
         BorrowConflict => return Err(Conflict);
     }
 }
-public void Replace(ref LocalCell<Buffer> cell, owned Buffer replacement) {
+public Unit Replace(ref LocalCell<Buffer> cell, owned Buffer replacement) {
     let displaced = cell.Replace(move replacement);
     Dispose(move displaced);
 }
@@ -1128,7 +1128,7 @@ public record Box<T, grade q : NatExact>(T Value @ q);
 public (Box<T, q>, Box<T, q>) Duplicate<T, grade q : NatExact>(owned Box<T, q> value)
     requires Dup(value)
     ensures Split(old(value), result);
-public void Close<T>(owned T value) requires Dispose(value);
+public Unit Close<T>(owned T value) requires Dispose(value);
 public async T SuspendValue<T>(owned T value)
     requires Suspend(value)
     ensures Preserved(old(value), result)
@@ -1139,7 +1139,7 @@ public async T SuspendValue<T>(owned T value)
 on cancel { Close(move value); }
 """, ("record", "parameter", "tuple_type", "contract", "function")),
     Fixture("resource-errors-remain-syntax", """module InvalidResources;
-public async void Invalid(ref BorrowCell<Buffer> cell, tracked Permit permit) {
+public async Unit Invalid(ref BorrowCell<Buffer> cell, tracked Permit permit) {
     let copied = (move permit, move permit);
     match (copied) { _ => return; }
     let ghost Nat oldLength = cell.Snapshot().Length;
@@ -1167,7 +1167,7 @@ namespace Internal {
     public interface Storage<T> {
         type Handle;
         bool Owns(Handle target);
-        void Read();
+        Unit Read();
         lemma ReadLaw(Handle target) ensures Owns(target);
     }
     public interface Eq<T> { bool Equal(T other); }
@@ -1187,7 +1187,7 @@ public struct Log<T, ghost Nat capacity> {
     private Slots<T, capacity> slots;
     public view Entries = slots[0..length];
     public view Tail = slots[length], length grows;
-    public void Push(ref this.Tail, T item)
+    public Unit Push(ref this.Tail, T item)
         requires this.Length < capacity
         ensures this.Model == old(this.Model).Append(item);
 }
@@ -1201,10 +1201,10 @@ public Result<ref<'table> Value, Error> Find<ghost Nat n, captures C, grade q : 
     effects reads(C), writes(table)
     ensures result is Ok(slot) ==> slot == old(table.Model).Get(0)
     restores result is Ok(slot) ==> table.Model == old(table.Model).Set(0, final(slot));
-public void Use(owned Packet packet, tracked Permit permit, scoped ref byte selected);
+public Unit Use(owned Packet packet, tracked Permit permit, scoped ref byte selected);
 """, ("function_type", "generic_parameter", "parameter", "modified_type")),
     Fixture("control-loans-and-proof", """module Fill;
-public void Fill(ref Span<byte> target) {
+public Unit Fill(ref Span<byte> target) {
     var seen = 0usize;
     let ref byte first = ref target[0usize];
     foreach (let i in 0usize..target.Length)
@@ -1227,7 +1227,7 @@ public void Fill(ref Span<byte> target) {
 }
 """, ("foreach", "while", "match", "proof", "hole", "if", "return")),
     Fixture("typed-locals-and-scoped-callbacks", """module ScopedLoans;
-public void Lend(ref Span<byte> target, byte value) {
+public Unit Lend(ref Span<byte> target, byte value) {
     let Span<byte> local = target;
     let ghost Seq<byte> before = target.Model;
     let Result<Span<byte>, Error> nested = parsed;
@@ -1236,7 +1236,7 @@ public void Lend(ref Span<byte> target, byte value) {
 }
 """, ("let", "lambda", "modified_type", "type", "call")),
     Fixture("annotation-and-comparison-boundaries", """module AnnotationBoundaries;
-public void Mix(ref Core.Span<byte> target) {
+public Unit Mix(ref Core.Span<byte> target) {
     let less = a < b;
     let Core.Span< /* annotation comment */
         byte> local = target;
@@ -1249,13 +1249,13 @@ public void Mix(ref Core.Span<byte> target) {
 }
 """, ("let", "lambda", "tuple", "binary", "modified_type")),
     Fixture("literal-sensitive-lambda-annotations", r"""module LiteralAnnotations;
-public void F() {
+public Unit F() {
     let direct = (Nat x, V<(')')> y) => x;
     let escaped = (Nat x, V<('\\')> y) => x;
 }
 """, ("lambda", "lambda_parameter", "type", "character")),
     Fixture("expressions-and-closures", """module Expressions;
-public void Compute() {
+public Unit Compute() {
     let tuple = (0001usize, true, false);
     let mapped = Map<byte>(input, (byte x) => x + 1);
     let dormant = (() => Ready());
@@ -1280,7 +1280,7 @@ public domain NatExact {
     Fixture("generic-effect-families", """module EffectFamilies;
 public effect State<T> {
     T Get();
-    void Put(T value);
+    Unit Put(T value);
 }
 public Nat Run<effect E>(in Fn() -> Nat effects(E) body) {
     return body();
@@ -1377,7 +1377,7 @@ public const bool Ready = Limit == 16;
 public struct Bounds<T> {
     public const usize Capacity = 8usize;
     private const Nat Doubled = Limit + Limit;
-    public void Use(Nat runtime) {
+    public Unit Use(Nat runtime) {
         const Nat Local = Limit + 1;
         const Nat Invalid = runtime;
         const ghost Nat Erased = runtime;
@@ -1403,7 +1403,7 @@ interface StaticProvider {
     Fixture("canonical-readable-calls", """// café: labels and explicit modes have separate spans.
 module Readable;
 alias Outcome = Result<Unit, Error>;
-public void Use(ref Span<byte> bytes) requires Valid(this) {
+public Unit Use(ref Span<byte> bytes) requires Valid(this) {
     Fill(target: ref bytes, value: 0byte);
     Forward(in bytes, count: bytes.Length);
     Transfer(input: in source, target: ref bytes, output: out nextSlot, owner: move packet);
@@ -1617,18 +1617,18 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("expression-arms-empty-comma", b"module M; Nat F() => match (x) { , };", "syntax"),
     ("expression-arms-double-comma", b"module M; Nat F() => match (x) { _ => 0,, };", "syntax"),
     ("selected-generic-call-incomplete", b"module M; Nat F() => f<T>(;", "syntax"),
-    ("collection-missing-binder", b"module M; void F() { foreach (let in values) {} }", "syntax"),
-    ("collection-missing-in", b"module M; void F() { foreach (let item values) {} }", "syntax"),
-    ("collection-missing-source", b"module M; void F() { foreach (in item in) {} }", "syntax"),
-    ("collection-out-binder", b"module M; void F() { foreach (out item in values) {} }", "syntax"),
-    ("collection-move-binder", b"module M; void F() { foreach (move item in values) {} }", "syntax"),
-    ("collection-var-binder", b"module M; void F() { foreach (var item in values) {} }", "syntax"),
-    ("collection-incomplete-type", b"module M; void F() { foreach (ref Box<T item in values) {} }", "syntax"),
-    ("collection-unbraced-body", b"module M; void F() { foreach (let item in values) Consume(item); }", "syntax"),
-    ("assert-missing-by-justification", b"module M; void F() { assert x == x by; }", "syntax"),
-    ("assert-by-expression-missing-semicolon", b"module M; void F() { assert x == x by Lemma(x) }", "syntax"),
-    ("assert-double-by", b"module M; void F() { assert x == x by Lemma(x) by Other(x); }", "syntax"),
-    ("by-remains-reserved", b"module M; void F() { let by = 1; }", "syntax"),
+    ("collection-missing-binder", b"module M; Unit F() { foreach (let in values) {} }", "syntax"),
+    ("collection-missing-in", b"module M; Unit F() { foreach (let item values) {} }", "syntax"),
+    ("collection-missing-source", b"module M; Unit F() { foreach (in item in) {} }", "syntax"),
+    ("collection-out-binder", b"module M; Unit F() { foreach (out item in values) {} }", "syntax"),
+    ("collection-move-binder", b"module M; Unit F() { foreach (move item in values) {} }", "syntax"),
+    ("collection-var-binder", b"module M; Unit F() { foreach (var item in values) {} }", "syntax"),
+    ("collection-incomplete-type", b"module M; Unit F() { foreach (ref Box<T item in values) {} }", "syntax"),
+    ("collection-unbraced-body", b"module M; Unit F() { foreach (let item in values) Consume(item); }", "syntax"),
+    ("assert-missing-by-justification", b"module M; Unit F() { assert x == x by; }", "syntax"),
+    ("assert-by-expression-missing-semicolon", b"module M; Unit F() { assert x == x by Lemma(x) }", "syntax"),
+    ("assert-double-by", b"module M; Unit F() { assert x == x by Lemma(x) by Other(x); }", "syntax"),
+    ("by-remains-reserved", b"module M; Unit F() { let by = 1; }", "syntax"),
     ("repeated-const-function", b"module M; public const const Nat F() => 1;", "syntax"),
     ("repeated-const-parameter", b"module M; Nat F(const const Nat value) => value;", "syntax"),
     ("repeated-const-lambda-parameter", b"module M; Nat F() => (const const Nat value) => value;", "syntax"),
@@ -1638,9 +1638,9 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("constant-missing-type", b"module M; public const Limit = 1;", "syntax"),
     ("constant-missing-initializer", b"module M; public const Nat Limit;", "syntax"),
     ("constant-missing-value", b"module M; public const Nat Limit = ;", "syntax"),
-    ("constant-local-missing-type", b"module M; void F() { const Limit = 1; }", "syntax"),
+    ("constant-local-missing-type", b"module M; Unit F() { const Limit = 1; }", "syntax"),
     ("empty-parenthesized-type", b"module M; alias Empty = ();", "syntax"),
-    ("noncanonical-range-loop", b"module M; void F() { for (let index in 0..count) {} }", "syntax"),
+    ("noncanonical-range-loop", b"module M; Unit F() { for (let index in 0..count) {} }", "syntax"),
     ("missing-named-argument-value", b"module M; Nat F() => Call(value:);", "syntax"),
     ("missing-named-argument-label", b"module M; Nat F() => Call(: 1);", "syntax"),
     ("arrow-missing-expression", b"module M; Nat F() => ;", "syntax"),
@@ -1659,13 +1659,13 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("double-handler-comma", b"module M; Nat F() => handle (Run()) { return x => x,, };", "syntax"),
     ("grouped-singleton-not-product", b"module M; Nat F() => (value,);", "syntax"),
     ("typed-singleton-not-product", b"module M; alias X = (Nat,);", "syntax"),
-    ("nullary-constructor-pattern-parentheses", b"module M; void F() { match (x) { None() => return; } }", "syntax"),
-    ("qualified-nullary-constructor-pattern-parentheses", b"module M; void F() { match (x) { Result.None() => return; } }", "syntax"),
+    ("nullary-constructor-pattern-parentheses", b"module M; Unit F() { match (x) { None() => return; } }", "syntax"),
+    ("qualified-nullary-constructor-pattern-parentheses", b"module M; Unit F() { match (x) { Result.None() => return; } }", "syntax"),
     ("lowercase-constructor-declaration", b"module M; public union Flag { ready; }", "syntax"),
     ("nullary-constructor-empty-parens", b"module M; public union Flag { Ready(); }", "syntax"),
-    ("lowercase-constructor-pattern", b"module M; void F() { match (x) { some(y) => return; } }", "syntax"),
-    ("qualified-lowercase-pattern", b"module M; void F() { match (x) { Result.none => return; } }", "syntax"),
-    ("redundant-pattern-let", b"module M; void F() { let (let left, let right) = pair; }", "syntax"),
+    ("lowercase-constructor-pattern", b"module M; Unit F() { match (x) { some(y) => return; } }", "syntax"),
+    ("qualified-lowercase-pattern", b"module M; Unit F() { match (x) { Result.none => return; } }", "syntax"),
+    ("redundant-pattern-let", b"module M; Unit F() { let (let left, let right) = pair; }", "syntax"),
     ("contract-let-needs-grouping", b"module M; Nat F() requires let x = 1 in x == 1 => 1;", "syntax"),
     ("contract-quantifier-needs-grouping", b"module M; Nat F() requires forall (Nat n) => n == n => 1;", "syntax"),
     ("lambda-probe-comment-depth", b"module M; Nat F() => (" + b"/*" * 257 + b"*/" * 257 + b"x) => x;", "limit"),
@@ -1676,21 +1676,21 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("captures-generic-missing-name", b"module M; alias A<captures> = Nat;", "syntax"),
     ("grade-generic-missing-colon", b"module M; alias A<grade q NatExact> = Nat;", "syntax"),
     ("grade-generic-missing-domain", b"module M; alias A<grade q :> = Nat;", "syntax"),
-    ("null-literal", b"module M; void F() { let value = null; }", "syntax"),
-    ("null-binder", b"module M; void F() { let null = value; }", "syntax"),
+    ("null-literal", b"module M; Unit F() { let value = null; }", "syntax"),
+    ("null-binder", b"module M; Unit F() { let null = value; }", "syntax"),
     ("nullable-type", b"module M; alias A = Nat?;", "syntax"),
-    ("nullable-parameter", b"module M; void F(Nat? value) {}", "syntax"),
-    ("nullable-local", b"module M; void F() { let Nat? value = None; }", "syntax"),
+    ("nullable-parameter", b"module M; Unit F(Nat? value) {}", "syntax"),
+    ("nullable-local", b"module M; Unit F() { let Nat? value = None; }", "syntax"),
     ("null-forgiving", b"module M; definition T F() => value!;", "syntax"),
     ("null-coalescing", b"module M; definition T F() => value??other;", "syntax"),
     ("null-conditional", b"module M; definition T F() => value?.Member;", "syntax"),
     ("pointer-declarator", b"module M; alias A = Nat*;", "syntax"),
-    ("pointer-parameter-declarator", b"module M; void F(Nat* p) {}", "syntax"),
+    ("pointer-parameter-declarator", b"module M; Unit F(Nat* p) {}", "syntax"),
     ("pointer-member-arrow", b"module M; definition T F() => p->Member;", "syntax"),
-    ("out-missing-type", b"module M; void F(out) {}", "syntax"),
-    ("out-missing-argument", b"module M; void F() { Apply(out); }", "syntax"),
-    ("out-incomplete-lifetime", b"module M; void F(out<'slot Nat value) {}", "syntax"),
-    ("out-incomplete-local", b"module M; void F() { let out Nat = value; }", "syntax"),
+    ("out-missing-type", b"module M; Unit F(out) {}", "syntax"),
+    ("out-missing-argument", b"module M; Unit F() { Apply(out); }", "syntax"),
+    ("out-incomplete-lifetime", b"module M; Unit F(out<'slot Nat value) {}", "syntax"),
+    ("out-incomplete-local", b"module M; Unit F() { let out Nat = value; }", "syntax"),
     ("dereference-missing-operand", b"module M; definition T F() => *;", "syntax"),
     ("address-missing-operand", b"module M; definition T F() => &;", "syntax"),
     ("pointer-prefix-incomplete-group", b"module M; definition T F() => *(;", "syntax"),
@@ -1720,21 +1720,21 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("operator-generic-doubled-comma", b"module M; definition T F() => Apply<(+),,>();", "syntax"),
     ("operator-group-depth", b"module M; definition T F() => " + b"(" * 257
      + b"(+)" + b")" * 257 + b";", "limit"),
-    ("local-constructor-incomplete-argument", b"module M; void F() { let Some(let) = value; }", "syntax"),
-    ("local-constructor-doubled-comma", b"module M; void F() { var Some(x,,) = value; }", "syntax"),
-    ("local-constructor-missing-initializer", b"module M; void F() { let Some(x) = ; }", "syntax"),
-    ("local-constructor-grade", b"module M; void F() { let Some(x) @ q = value; }", "syntax"),
-    ("local-nullary-constructor-pattern-parentheses", b"module M; void F() { let Empty() = value; }", "syntax"),
-    ("local-qualified-nullary-constructor-pattern-parentheses", b"module M; void F() { let Result.Empty() = value; }", "syntax"),
-    ("local-lowercase-constructor-pattern", b"module M; void F() { let some(x) = value; }", "syntax"),
-    ("local-pattern-incomplete-group", b"module M; void F() { let (let x = value; }", "syntax"),
-    ("local-pattern-group-trailing-comma", b"module M; void F() { let ((x),) = value; }", "syntax"),
-    ("group-pattern-missing-close", b"module M; void F() { match (x) { (Some(value) => return; } }", "syntax"),
-    ("local-constructor-pattern-depth", b"module M; void F() { let " + b"Some(" * 257
+    ("local-constructor-incomplete-argument", b"module M; Unit F() { let Some(let) = value; }", "syntax"),
+    ("local-constructor-doubled-comma", b"module M; Unit F() { var Some(x,,) = value; }", "syntax"),
+    ("local-constructor-missing-initializer", b"module M; Unit F() { let Some(x) = ; }", "syntax"),
+    ("local-constructor-grade", b"module M; Unit F() { let Some(x) @ q = value; }", "syntax"),
+    ("local-nullary-constructor-pattern-parentheses", b"module M; Unit F() { let Empty() = value; }", "syntax"),
+    ("local-qualified-nullary-constructor-pattern-parentheses", b"module M; Unit F() { let Result.Empty() = value; }", "syntax"),
+    ("local-lowercase-constructor-pattern", b"module M; Unit F() { let some(x) = value; }", "syntax"),
+    ("local-pattern-incomplete-group", b"module M; Unit F() { let (let x = value; }", "syntax"),
+    ("local-pattern-group-trailing-comma", b"module M; Unit F() { let ((x),) = value; }", "syntax"),
+    ("group-pattern-missing-close", b"module M; Unit F() { match (x) { (Some(value) => return; } }", "syntax"),
+    ("local-constructor-pattern-depth", b"module M; Unit F() { let " + b"Some(" * 257
      + b"value" + b")" * 257 + b" = source; }", "limit"),
-    ("local-group-pattern-depth", b"module M; void F() { let " + b"(" * 257
+    ("local-group-pattern-depth", b"module M; Unit F() { let " + b"(" * 257
      + b"value" + b")" * 257 + b" = source; }", "limit"),
-    ("local-pattern-syntax-depth", b"module M; void F() { let " + b"Some((" * 126
+    ("local-pattern-syntax-depth", b"module M; Unit F() { let " + b"Some((" * 126
      + b"value" + b"))" * 126 + b" = source; }", "limit"),
     *((f"nonassociative-{name}", b"module M; definition T F() => 1 " + symbol
        + b" 2 " + symbol + b" 3;", "syntax")
@@ -1743,9 +1743,9 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("computed-type-missing-close", b"module M; alias A = type[Family();", "syntax"),
     ("computed-type-wrong-delimiter", b"module M; alias A = type(Family());", "syntax"),
     ("computed-type-generic-missing-value", b"module M; alias A = Box<type[]>;", "syntax"),
-    ("computed-type-local-missing-binder", b"module M; void F() { type[Family()] = value; }", "syntax"),
-    ("computed-type-lambda-missing-binder", b"module M; void F() { let f = (type[Family()]) => value; }", "syntax"),
-    ("computed-type-lookahead-depth", b"module M; void F() { type[" + b"(" * 257
+    ("computed-type-local-missing-binder", b"module M; Unit F() { type[Family()] = value; }", "syntax"),
+    ("computed-type-lambda-missing-binder", b"module M; Unit F() { let f = (type[Family()]) => value; }", "syntax"),
+    ("computed-type-lookahead-depth", b"module M; Unit F() { type[" + b"(" * 257
      + b"Family()" + b")" * 257 + b"] local = value; }", "limit"),
     ("alias-missing-law", b"module M; alias A<T> requires = T;", "syntax"),
     ("alias-law-after-definition", b"module M; alias A = T requires Law(T);", "syntax"),
@@ -1755,54 +1755,54 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("effect-family-law-semicolon", b"module M; effect E requires Ready(); { Nat Get(); }", "syntax"),
     ("literal-pattern-missing-arrow", b'module M; Nat F() { return match (x) { "ready" 1, }; }', "syntax"),
     ("literal-pattern-unterminated-string", b'module M; Nat F() { return match (x) { "ready => 1, }; }', "syntax"),
-    ("literal-pattern-empty-character", b"module M; void F() { match (x) { '' => return; } }", "syntax"),
+    ("literal-pattern-empty-character", b"module M; Unit F() { match (x) { '' => return; } }", "syntax"),
     ("empty-match-missing-group-close", b"module M; definition T F() => (match (x) {};", "syntax"),
     ("empty-match-missing-motive-name", b"module M; definition T F() => (match (x) as : T {});", "syntax"),
     ("empty-match-missing-motive-type", b"module M; definition T F() => (match (x) as p : {});", "syntax"),
     ("empty-match-missing-motive-colon", b"module M; definition T F() => (match (x) as p T {});", "syntax"),
     ("empty-match-ungrouped-operator", b"module M; definition Nat F() => match (x) {} + 1;", "syntax"),
     ("empty-match-ungrouped-postfix", b"module M; definition Nat F() => match (x) {}.Member();", "syntax"),
-    ("local-inferred-missing-grade", b"module M; void F() { let value @ = Make(); }", "syntax"),
-    ("local-var-missing-grade", b"module M; void F() { var Nat value @ = Make(); }", "syntax"),
-    ("local-bare-missing-grade", b"module M; void F() { Nat value @ = Make(); }", "syntax"),
-    ("local-grade-after-initializer", b"module M; void F() { let value = Make() @ q; }", "syntax"),
-    ("local-grade-without-initializer", b"module M; void F() { let value @ q; }", "syntax"),
-    ("local-pattern-grade", b"module M; void F() { let (x, y) @ q = Pair(); }", "syntax"),
+    ("local-inferred-missing-grade", b"module M; Unit F() { let value @ = Make(); }", "syntax"),
+    ("local-var-missing-grade", b"module M; Unit F() { var Nat value @ = Make(); }", "syntax"),
+    ("local-bare-missing-grade", b"module M; Unit F() { Nat value @ = Make(); }", "syntax"),
+    ("local-grade-after-initializer", b"module M; Unit F() { let value = Make() @ q; }", "syntax"),
+    ("local-grade-without-initializer", b"module M; Unit F() { let value @ q; }", "syntax"),
+    ("local-pattern-grade", b"module M; Unit F() { let (x, y) @ q = Pair(); }", "syntax"),
     ("nullary-pattern-grade", b"module M; Nat F() => match (x) { None @ q => 0, };", "syntax"),
     ("wildcard-pattern-grade", b"module M; Nat F() => match (x) { _ @ q => 0, };", "syntax"),
     ("constructor-pattern-grade", b"module M; Nat F() => match (x) { Box(y) @ q => 0, };", "syntax"),
     ("incomplete-pattern-grade", b"module M; Nat F() => match (x) { Box(y @) => 0, };", "syntax"),
     ("incomplete-motive-grade", b"module M; Nat F() => match (x) as whole @ : Nat { _ => 0, };", "syntax"),
-    ("incomplete-foreach-grade", b"module M; void F() { foreach (let x @ in xs) {} }", "syntax"),
-    ("shared-ref-missing-operand", b"module M; void F() { let x = shared ref; }", "syntax"),
-    ("shared-ref-missing-type", b"module M; void F(shared ref) {}", "syntax"),
-    ("bare-shared-type-modifier", b"module M; void F(shared T x) {}", "syntax"),
-    ("local-grade-lookahead-depth", b"module M; void F() { Nat value @ " + b"(" * 257
+    ("incomplete-foreach-grade", b"module M; Unit F() { foreach (let x @ in xs) {} }", "syntax"),
+    ("shared-ref-missing-operand", b"module M; Unit F() { let x = shared ref; }", "syntax"),
+    ("shared-ref-missing-type", b"module M; Unit F(shared ref) {}", "syntax"),
+    ("bare-shared-type-modifier", b"module M; Unit F(shared T x) {}", "syntax"),
+    ("local-grade-lookahead-depth", b"module M; Unit F() { Nat value @ " + b"(" * 257
      + b"q" + b")" * 257 + b" = Make(); }", "limit"),
     ("domain-incomplete-telescope", b"module M; domain Product<A,,> {}", "syntax"),
     ("domain-incomplete-law", b"module M; domain Product<A> requires {}", "syntax"),
     ("domain-missing-carrier-member", b"module M; alias A = D.;", "syntax"),
-    ("domain-member-without-value", b"module M; void F() { D.add(); let value = D.; }", "syntax"),
-    ("disposal-clause-missing-binder", b"module M; void F() { handle (Run()) { dispose => Cleanup(); }; }", "syntax"),
-    ("disposal-clause-missing-arrow", b"module M; void F() { handle (Run()) { dispose reason Cleanup(reason), }; }", "syntax"),
-    ("disposal-clause-missing-body", b"module M; void F() { handle (Run()) { dispose reason =>, }; }", "syntax"),
-    ("disposal-clause-semicolon-separator", b"module M; void F() { handle (Run()) { dispose reason => Cleanup(reason); }; }", "syntax"),
-    ("disposal-clause-body-depth", b"module M; void F() { handle (Run()) { dispose reason => "
+    ("domain-member-without-value", b"module M; Unit F() { D.add(); let value = D.; }", "syntax"),
+    ("disposal-clause-missing-binder", b"module M; Unit F() { handle (Run()) { dispose => Cleanup(); }; }", "syntax"),
+    ("disposal-clause-missing-arrow", b"module M; Unit F() { handle (Run()) { dispose reason Cleanup(reason), }; }", "syntax"),
+    ("disposal-clause-missing-body", b"module M; Unit F() { handle (Run()) { dispose reason =>, }; }", "syntax"),
+    ("disposal-clause-semicolon-separator", b"module M; Unit F() { handle (Run()) { dispose reason => Cleanup(reason); }; }", "syntax"),
+    ("disposal-clause-body-depth", b"module M; Unit F() { handle (Run()) { dispose reason => "
      + b"{" * 257 + b"return ();" + b"}" * 257 + b", }; }", "limit"),
-    ("generic-callable-missing-result", b"module M; void F() { let Box<Fn() ->> value = source; }", "syntax"),
-    ("generic-callable-broken-arrow", b"module M; void F() { let Box<Fn() - > Nat> value = source; }", "syntax"),
-    ("generic-callable-missing-contract-value", b"module M; void F() { let Box<Fn() -> Nat with { restores; }> value = source; }", "syntax"),
-    ("generic-callable-contract-lookahead-depth", b"module M; void F() { Box<Fn() -> Nat with "
+    ("generic-callable-missing-result", b"module M; Unit F() { let Box<Fn() ->> value = source; }", "syntax"),
+    ("generic-callable-broken-arrow", b"module M; Unit F() { let Box<Fn() - > Nat> value = source; }", "syntax"),
+    ("generic-callable-missing-contract-value", b"module M; Unit F() { let Box<Fn() -> Nat with { restores; }> value = source; }", "syntax"),
+    ("generic-callable-contract-lookahead-depth", b"module M; Unit F() { Box<Fn() -> Nat with "
      + b"{" * 257 + b"requires Ready();" + b"}" * 257 + b"> value = source; }", "limit"),
-    ("bare-scalar-local", b"module M; public void F() { Nat local = 1; }", "syntax"),
-    ("bare-generic-local", b"module M; public void F(Span<byte> target) { Span<byte> local = target; }", "syntax"),
-    ("bare-structural-local", b"module M; public void F() { (owned Packet, tracked Receipt) package = source; }", "syntax"),
+    ("bare-scalar-local", b"module M; public Unit F() { Nat local = 1; }", "syntax"),
+    ("bare-generic-local", b"module M; public Unit F(Span<byte> target) { Span<byte> local = target; }", "syntax"),
+    ("bare-structural-local", b"module M; public Unit F() { (owned Packet, tracked Receipt) package = source; }", "syntax"),
     ("ungrouped-callable-kind", b"module M; alias A<F : Fn() -> Nat> = F;", "syntax"),
     ("ungrouped-associated-callable-kind", b"module M; interface F { type A : Fn() -> Nat; }", "syntax"),
     ("ungrouped-callable-type-expression", b"module M; definition Type<u> F() => type Fn() -> Nat;", "syntax"),
-    ("typed-callable-statement-missing-body", b"module M; void F() { Fn() -> Nat =>; }", "syntax"),
-    ("typed-callable-argument-missing-body", b"module M; void F() { Apply(Fn() -> Nat =>); }", "syntax"),
-    ("typed-callable-return-missing-body", b"module M; void F() { let f = Fn() -> (Fn() -> Nat) =>; }", "syntax"),
+    ("typed-callable-statement-missing-body", b"module M; Unit F() { Fn() -> Nat =>; }", "syntax"),
+    ("typed-callable-argument-missing-body", b"module M; Unit F() { Apply(Fn() -> Nat =>); }", "syntax"),
+    ("typed-callable-return-missing-body", b"module M; Unit F() { let f = Fn() -> (Fn() -> Nat) =>; }", "syntax"),
     ("type-binder-missing-kind", b"module M; alias Box<T :> = T;", "syntax"),
     ("type-binder-missing-name", b"module M; alias Box<: Type<u>> = T;", "syntax"),
     ("associated-missing-kind", b"module M; interface F { type Value :; }", "syntax"),
@@ -1811,12 +1811,12 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("type-expression-missing-type", b"module M; definition Type<u> F() => type;", "syntax"),
     ("type-expression-missing-component", b"module M; definition Type<u> F() => type (T,);", "syntax"),
     ("type-expression-incomplete-callable", b"module M; definition Type<u> F() => type Fn(T) ->;", "syntax"),
-    ("typed-lambda-missing-result", b"module M; void F() { let f = Fn(T x) -> => x; }", "syntax"),
-    ("typed-lambda-missing-arrow", b"module M; void F() { let f = Fn(T x) -> T x; }", "syntax"),
-    ("typed-lambda-missing-body", b"module M; void F() { let f = FnOnce(T x) -> T =>; }", "syntax"),
-    ("typed-lambda-missing-local-region", b"module M; void F() { let f = Fn<region>(T x) -> T => x; }", "syntax"),
-    ("typed-lambda-incomplete-law", b"module M; void F() { let f = Fn(T x) -> T with { restores; } => x; }", "syntax"),
-    ("typed-lambda-undelimited-law", b"module M; void F() { let f = Fn(T x) -> T requires Valid(x) => x; }", "syntax"),
+    ("typed-lambda-missing-result", b"module M; Unit F() { let f = Fn(T x) -> => x; }", "syntax"),
+    ("typed-lambda-missing-arrow", b"module M; Unit F() { let f = Fn(T x) -> T x; }", "syntax"),
+    ("typed-lambda-missing-body", b"module M; Unit F() { let f = FnOnce(T x) -> T =>; }", "syntax"),
+    ("typed-lambda-missing-local-region", b"module M; Unit F() { let f = Fn<region>(T x) -> T => x; }", "syntax"),
+    ("typed-lambda-incomplete-law", b"module M; Unit F() { let f = Fn(T x) -> T with { restores; } => x; }", "syntax"),
+    ("typed-lambda-undelimited-law", b"module M; Unit F() { let f = Fn(T x) -> T requires Valid(x) => x; }", "syntax"),
     ("sum-missing-law", b"module M; union Result<T> requires { Ok(T value); }", "syntax"),
     ("constructor-missing-law", b"module M; union Result { Ok : Result ensures; }", "syntax"),
     ("constructor-result-after-law", b"module M; union Result { Ok ensures Ready() : Result; }", "syntax"),
@@ -1824,7 +1824,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("predicate-removed", b"module M; predicate P(Nat n) = true;", "syntax"),
     ("calc-removed", b"module M; lemma L() ensures true proof { calc { assert true == true; } }", "syntax"),
     ("literal-generic-missing-neighbor", b"module M; alias A = Indexed<true,,>;", "syntax"),
-    ("typed-callable-generic-depth", b"module M; void F() { let f = Fn<T : "
+    ("typed-callable-generic-depth", b"module M; Unit F() { let f = Fn<T : "
      + b"Box<" * 257 + b"T" + b">" * 257 + b">() -> T => value; }", "limit"),
     ("effect-missing-precondition", b"module M; effect E { Nat Get() requires; }", "syntax"),
     ("effect-missing-restoration", b"module M; effect E { Nat Get() resumes(1) restores; }", "syntax"),
@@ -1846,9 +1846,9 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("empty-expression-match-missing-body", b"module M; public Nat F() { return match (x); }", "syntax"),
     ("expression-match-colon-arm", b"module M; public Nat F() { return match (x) { case _ : 0; }; }", "syntax"),
     ("expression-match-mixed-arms", b"module M; public Nat F() { return match (x) { true => 0, case false : 1; }; }", "syntax"),
-    ("statement-match-case-colon-arm", b"module M; public void F() { match (x) { case Ok(v): return; } }", "syntax"),
-    ("statement-match-case-arrow-arm", b"module M; public void F() { match (x) { case Ok(v) => return; } }", "syntax"),
-    ("statement-match-colon-arm", b"module M; public void F() { match (x) { Ok(v): return; } }", "syntax"),
+    ("statement-match-case-colon-arm", b"module M; public Unit F() { match (x) { case Ok(v): return; } }", "syntax"),
+    ("statement-match-case-arrow-arm", b"module M; public Unit F() { match (x) { case Ok(v) => return; } }", "syntax"),
+    ("statement-match-colon-arm", b"module M; public Unit F() { match (x) { Ok(v): return; } }", "syntax"),
     ("expression-match-missing-value", b"module M; public Nat F() { return match (x) { _ => , }; }", "syntax"),
     ("expression-match-missing-comma", b"module M; public Nat F() { return match (x) { true => 0 false => 1 }; }", "syntax"),
     ("match-motive-depth", b"module M; public Nat F() { return match (x) as p : "
@@ -1863,45 +1863,45 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("callable-law-without-delimiter", b"module M; alias F = Fn() -> Nat with requires Ready();", "syntax"),
     ("incomplete-callable-binder", b"module M; alias F = Fn(Nat n,, ) -> Nat;", "syntax"),
     ("incomplete-callable-grade", b"module M; alias F = Fn(Nat n @) -> Nat;", "syntax"),
-    ("incomplete-lambda-grade", b"module M; public void F() { let f = (Nat n @) => n; }", "syntax"),
+    ("incomplete-lambda-grade", b"module M; public Unit F() { let f = (Nat n @) => n; }", "syntax"),
     ("incomplete-generic-alias", b"module M; alias F<T,,> = T;", "syntax"),
     ("singleton-product-type", b"module M; alias P = (Nat,);", "syntax"),
-    ("singleton-product-value", b"module M; public void F() { let p = (1,); }", "syntax"),
-    ("singleton-product-pattern", b"module M; public void F() { let (x,) = p; }", "syntax"),
-    ("incomplete-product-binding", b"module M; public void F() { let (x, let) = p; }", "syntax"),
-    ("missing-product-value", b"module M; public void F() { let (x, y) = ; }", "syntax"),
+    ("singleton-product-value", b"module M; public Unit F() { let p = (1,); }", "syntax"),
+    ("singleton-product-pattern", b"module M; public Unit F() { let (x,) = p; }", "syntax"),
+    ("incomplete-product-binding", b"module M; public Unit F() { let (x, let) = p; }", "syntax"),
+    ("missing-product-value", b"module M; public Unit F() { let (x, y) = ; }", "syntax"),
     ("product-type-depth", b"module M; alias P = " + b"(Nat," * 257
      + b"Nat" + b")" * 257 + b";", "limit"),
-    ("product-pattern-depth", b"module M; public void F() { match (p) { "
+    ("product-pattern-depth", b"module M; public Unit F() { match (p) { "
      + b"(x," * 257 + b"()" + b")" * 257 + b" => return; } }", "limit"),
-    ("graded-lambda-lookahead-depth", b"module M; public void F() { let f = (Nat n @ "
+    ("graded-lambda-lookahead-depth", b"module M; public Unit F() { let f = (Nat n @ "
      + b"(" * 257 + b"q" + b")" * 257 + b") => n; }", "limit"),
-    ("grade-callback-block-lookahead-depth", b"module M; public void F() { let f = (Nat x @ Grade.Of((Nat n) => "
+    ("grade-callback-block-lookahead-depth", b"module M; public Unit F() { let f = (Nat x @ Grade.Of((Nat n) => "
      + b"{" * 257 + b"return n;" + b"}" * 257 + b")) => x; }", "limit"),
-    ("grouped-type-lookahead-depth", b"module M; public void F() { "
+    ("grouped-type-lookahead-depth", b"module M; public Unit F() { "
      + b"(" * 257 + b"Nat" + b")" * 257 + b" local = value; }", "limit"),
     ("missing-generic-argument", b"module M; public Result<Packet,,> Parse();", "syntax"),
     ("incomplete-record", b"module M; public record Packet(Nat Count", "syntax"),
     ("incomplete-handler", b"module M; public Nat F() { return handle (G()) { return x =>", "syntax"),
     ("missing-effect-result", b"module M; public effect E { Choose() resumes(1); }", "syntax"),
-    ("missing-match-colon", b"module M; public void F() { match (x) { Ok(x) return; } }", "syntax"),
+    ("missing-match-colon", b"module M; public Unit F() { match (x) { Ok(x) return; } }", "syntax"),
     ("incomplete-cancel", b"module M; public async Nat F() { return 0; } on cancel", "syntax"),
-    ("unterminated-string", b'module M; public void F() { let text = "unterminated', "syntax"),
-    ("unterminated-raw-string", b'module M; public void F() { let text = """unterminated ""; }', "syntax"),
-    ("raw-string-excess-closing-quotes", b'module M; public void F() { let text = """raw""""; }', "syntax"),
-    ("raw-string-opening-line-text", b'module M; public void F() { let text = """text\n"""; }', "syntax"),
-    ("raw-string-closing-not-own-line", b'module M; public void F() { let text = """\n  text """; }', "syntax"),
-    ("raw-string-underindented-content", b'module M; public void F() { let text = """\n  short\n    """; }', "syntax"),
-    ("unterminated-interpolated-string", b'module M; public void F() { Format.Write(ref b, $"unterminated); }', "syntax"),
-    ("interpolated-empty-hole", b'module M; public void F() { Format.Write(ref b, $"empty {}"); }', "syntax"),
-    ("interpolated-chained-comparison", b'module M; public void F() { Format.Write(ref b, $"{a < b > c}"); }', "syntax"),
-    ("interpolated-whitespace-hole", b'module M; public void F() { Format.Write(ref b, $"empty {   }"); }', "syntax"),
-    ("interpolated-empty-specifier", b'module M; public void F() { Format.Write(ref b, $"spec {x:}"); }', "syntax"),
-    ("interpolated-whitespace-specifier", b'module M; public void F() { Format.Write(ref b, $"spec {x: x2}"); }', "syntax"),
-    ("interpolated-unescaped-close-brace", b'module M; public void F() { Format.Write(ref b, $"bad }"); }', "syntax"),
-    ("interpolated-unclosed-hole", b'module M; public void F() { Format.Write(ref b, $"bad {x"); }', "syntax"),
-    ("interpolated-pattern-disallowed", b'module M; public void F() { match (x) { $"bad {y}" => return; } }', "syntax"),
-    ("interpolated-hole-delimiter-limit", b'module M; public void F() { Format.Write(ref b, $"{'
+    ("unterminated-string", b'module M; public Unit F() { let text = "unterminated', "syntax"),
+    ("unterminated-raw-string", b'module M; public Unit F() { let text = """unterminated ""; }', "syntax"),
+    ("raw-string-excess-closing-quotes", b'module M; public Unit F() { let text = """raw""""; }', "syntax"),
+    ("raw-string-opening-line-text", b'module M; public Unit F() { let text = """text\n"""; }', "syntax"),
+    ("raw-string-closing-not-own-line", b'module M; public Unit F() { let text = """\n  text """; }', "syntax"),
+    ("raw-string-underindented-content", b'module M; public Unit F() { let text = """\n  short\n    """; }', "syntax"),
+    ("unterminated-interpolated-string", b'module M; public Unit F() { Format.Write(ref b, $"unterminated); }', "syntax"),
+    ("interpolated-empty-hole", b'module M; public Unit F() { Format.Write(ref b, $"empty {}"); }', "syntax"),
+    ("interpolated-chained-comparison", b'module M; public Unit F() { Format.Write(ref b, $"{a < b > c}"); }', "syntax"),
+    ("interpolated-whitespace-hole", b'module M; public Unit F() { Format.Write(ref b, $"empty {   }"); }', "syntax"),
+    ("interpolated-empty-specifier", b'module M; public Unit F() { Format.Write(ref b, $"spec {x:}"); }', "syntax"),
+    ("interpolated-whitespace-specifier", b'module M; public Unit F() { Format.Write(ref b, $"spec {x: x2}"); }', "syntax"),
+    ("interpolated-unescaped-close-brace", b'module M; public Unit F() { Format.Write(ref b, $"bad }"); }', "syntax"),
+    ("interpolated-unclosed-hole", b'module M; public Unit F() { Format.Write(ref b, $"bad {x"); }', "syntax"),
+    ("interpolated-pattern-disallowed", b'module M; public Unit F() { match (x) { $"bad {y}" => return; } }', "syntax"),
+    ("interpolated-hole-delimiter-limit", b'module M; public Unit F() { Format.Write(ref b, $"{'
      + b"(" * 256 + b"x" + b")" * 256 + b'}"); }', "limit"),
     ("unterminated-comment", b"module M; /* unterminated {", "syntax"),
     ("non-monotonic-lt-gt", b"module M; public bool F() { return a < b > c; }", "syntax"),
@@ -1914,7 +1914,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("chained-ne-lt", b"module M; public bool F() { return a != b < c; }", "syntax"),
     ("chained-lt-is", b"module M; public bool F() { return a < b is Some(_); }", "syntax"),
     ("generic-looking-comparison-group", b"module M; public bool F() { return (a < b > c); }", "syntax"),
-    ("generic-looking-comparison-argument", b"module M; public void F() { Call(a < b > c, x); }", "syntax"),
+    ("generic-looking-comparison-argument", b"module M; public Unit F() { Call(a < b > c, x); }", "syntax"),
     ("bare-generic-before-greater", b"module M; public bool F() { return Identity<Nat> > value; }", "syntax"),
     ("bare-generic-before-plus", b"module M; public Nat F() { return Identity<Nat> + value; }", "syntax"),
     ("incomplete-bare-generic-member", b"module M; public Nat F() { return Identity<Nat>.; }", "syntax"),
@@ -1926,34 +1926,34 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("constraint-missing-bound", b"module M; T F<T>(T x) where T : => x;", "syntax"),
     ("constraint-trailing-comma", b"module M; T F<T>(T x) where T : ISized<T>, => x;", "syntax"),
     ("constraint-uses-conjunction", b"module M; T F<T>(T x) where T : ISized<T> && ICopy<T> => x;", "syntax"),
-    ("constraint-on-loop", b"module M; void F<T>() { while (true) where T : ISized<T> {} }", "syntax"),
+    ("constraint-on-loop", b"module M; Unit F<T>() { while (true) where T : ISized<T> {} }", "syntax"),
     ("if-expression-missing-else", b"module M; definition Nat F(bool c) => if (c) 1;", "syntax"),
     ("if-expression-missing-condition", b"module M; definition Nat F() => if () 1 else 2;", "syntax"),
     ("if-expression-missing-then", b"module M; definition Nat F(bool c) => if (c) else 2;", "syntax"),
     ("if-expression-unparenthesized-condition", b"module M; definition Nat F(bool c) => if c 1 else 2;", "syntax"),
-    ("labeled-pattern-missing-pattern", b"module M; void F() { let Some(value:) = x; }", "syntax"),
-    ("labeled-pattern-missing-label", b"module M; void F() { let Some(: value) = x; }", "syntax"),
+    ("labeled-pattern-missing-pattern", b"module M; Unit F() { let Some(value:) = x; }", "syntax"),
+    ("labeled-pattern-missing-label", b"module M; Unit F() { let Some(: value) = x; }", "syntax"),
     ("with-expression-empty-updates", b"module M; definition S F(S s) => s with {};", "syntax"),
     ("with-expression-missing-value", b"module M; definition S F(S s) => s with { Count = };", "syntax"),
     ("with-expression-missing-equal", b"module M; definition S F(S s) => s with { Count : 1 };", "syntax"),
-    ("let-else-bare-identifier", b"module M; void F() { let x = source else { return; } }", "syntax"),
-    ("let-else-unbraced-body", b"module M; void F() { let Some(x) = source else return; }", "syntax"),
-    ("let-else-missing-body", b"module M; void F() { let Some(x) = source else; }", "syntax"),
+    ("let-else-bare-identifier", b"module M; Unit F() { let x = source else { return; } }", "syntax"),
+    ("let-else-unbraced-body", b"module M; Unit F() { let Some(x) = source else return; }", "syntax"),
+    ("let-else-missing-body", b"module M; Unit F() { let Some(x) = source else; }", "syntax"),
     ("property-async-modifier", b"module M; struct S { public async usize Length => 0usize; }", "syntax"),
     ("property-const-modifier", b"module M; struct S { public const usize Length => 0usize; }", "syntax"),
     ("property-effects-clause", b"module M; struct S { public usize Length effects reads(this) => 0usize; }", "syntax"),
     ("property-missing-body", b"module M; struct S { public usize Length => ; }", "syntax"),
     ("named-invariant-missing-name", b"module M; struct S invariant : Valid(this) {}", "syntax"),
     ("named-invariant-missing-value", b"module M; struct S invariant Clause: {}", "syntax"),
-    ("named-requires-disallowed", b"module M; void F() requires Clause: true {}", "syntax"),
-    ("named-ensures-disallowed", b"module M; void F() ensures Clause: true {}", "syntax"),
-    ("open-lifts-missing-clauses", b"module M; void F(ref S s) { open (ref s) lifts {} }", "syntax"),
-    ("open-lifts-leading-comma", b"module M; void F(ref S s) { open (ref s) lifts , Clause {} }", "syntax"),
-    ("open-lifts-double-comma", b"module M; void F(ref S s) { open (ref s) lifts A,, B {} }", "syntax"),
-    ("open-without-lifts", b"module M; void F(ref S s) { open (ref s) { Touch(in s); } }", "syntax"),
-    ("scope-lifts-retired", b"module M; void F(ref S s) { scope (ref s) lifts Clause { Touch(in s); } }", "syntax"),
-    ("lifts-remains-reserved", b"module M; void F() { let lifts = 1; }", "syntax"),
-    ("open-is-reserved", b"module M; void F() { let open = 1; }", "syntax"),
+    ("named-requires-disallowed", b"module M; Unit F() requires Clause: true {}", "syntax"),
+    ("named-ensures-disallowed", b"module M; Unit F() ensures Clause: true {}", "syntax"),
+    ("open-lifts-missing-clauses", b"module M; Unit F(ref S s) { open (ref s) lifts {} }", "syntax"),
+    ("open-lifts-leading-comma", b"module M; Unit F(ref S s) { open (ref s) lifts , Clause {} }", "syntax"),
+    ("open-lifts-double-comma", b"module M; Unit F(ref S s) { open (ref s) lifts A,, B {} }", "syntax"),
+    ("open-without-lifts", b"module M; Unit F(ref S s) { open (ref s) { Touch(in s); } }", "syntax"),
+    ("scope-lifts-retired", b"module M; Unit F(ref S s) { scope (ref s) lifts Clause { Touch(in s); } }", "syntax"),
+    ("lifts-remains-reserved", b"module M; Unit F() { let lifts = 1; }", "syntax"),
+    ("open-is-reserved", b"module M; Unit F() { let open = 1; }", "syntax"),
     ("legacy-trait-keyword-refused", b"module M; public trait Eq<T> { bool Equal(T other); }", "syntax"),
     ("legacy-operation-keyword-refused", b"module M; public interface Storage<T> { operation T Read(); }", "syntax"),
     ("legacy-proof-signature-refused", b"module M; public interface Storage<T> { proof ReadLaw; }", "syntax"),
@@ -1962,30 +1962,31 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("legacy-lemma-colon-refused", b"module M; public lemma L(Nat n): n == n proof { assert n == n; }", "syntax"),
     ("theorem-missing-ensures", b"module M; public theorem T(Nat n) requires n > 0;", "syntax"),
     ("theorem-requires-after-ensures", b"module M; public theorem T(Nat n) ensures n > 0 requires n > 0;", "syntax"),
-    ("handle-keyword-parameter-refused", b"module M; public void F(Handle handle);", "syntax"),
-    ("trailing-input", b"module M; public void F(); garbage", "syntax"),
+    ("handle-keyword-parameter-refused", b"module M; public Unit F(Handle handle);", "syntax"),
+    ("void-retired", b"module M; public void F() {}", "syntax"),
+    ("trailing-input", b"module M; public Unit F(); garbage", "syntax"),
     ("distinct-missing-type", b"module M; public distinct Port = ;", "syntax"),
     ("distinct-missing-equal", b"module M; public distinct Port u16;", "syntax"),
     ("distinct-const-modifier", b"module M; public const distinct Port = u16;", "syntax"),
-    ("using-empty-header", b"module M; void F() { using () {} }", "syntax"),
-    ("using-unbraced-body", b"module M; void F() { using (let h = Open()) Read(in h); }", "syntax"),
+    ("using-empty-header", b"module M; Unit F() { using () {} }", "syntax"),
+    ("using-unbraced-body", b"module M; Unit F() { using (let h = Open()) Read(in h); }", "syntax"),
     ("pipe-missing-rhs", b"module M; Nat F(Nat x) => x |> ;", "syntax"),
     ("match-guard-missing-expression", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) when => v, None => 0 };", "syntax"),
     ("when-as-identifier", b"module M; Nat F(Nat when) => when;", "syntax"),
-    ("irrefutable-let-pin-pattern", b"module M; void F(Nat x, Nat expected) { let == expected = x; }", "syntax"),
+    ("irrefutable-let-pin-pattern", b"module M; Unit F(Nat x, Nat expected) { let == expected = x; }", "syntax"),
     ("pin-pattern-missing-expression", b"module M; Nat F(Nat x) => match (x) { == => 0, _ => 1 };", "syntax"),
     ("pin-pattern-with-grade", b"module M; Nat F(Nat x, Nat expected) => match (x) { == expected @ q => 0, _ => 1 };", "syntax"),
     ("match-guard-unparenthesized-lambda", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) when y => y + 1 => v, None => 0 };", "syntax"),
     ("as-pattern-wildcard-binder", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) as _ => v, None => 0 };", "syntax"),
     ("as-pattern-uppercase-binder", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) as Whole => v, None => 0 };", "syntax"),
     ("as-pattern-qualified-binder", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) as Mod.whole => v, None => 0 };", "syntax"),
-    ("as-pattern-bare-local-binder", b"module M; void F(Nat x) { let y as z = x; }", "syntax"),
-    ("invalid-utf8", b"// invalid \xff\nmodule M; public void F();", "encoding"),
+    ("as-pattern-bare-local-binder", b"module M; Unit F(Nat x) { let y as z = x; }", "syntax"),
+    ("invalid-utf8", b"// invalid \xff\nmodule M; public Unit F();", "encoding"),
     ("literal-limit", b"module M; public Nat F() { return " + b"9" * 257 + b"; }", "limit"),
     ("hex-literal-limit", b"module M; public Nat F() { return 0x" + b"f" * 257 + b"; }", "limit"),
     ("binary-literal-limit", b"module M; public Nat F() { return 0b" + b"1" * 257 + b"; }", "limit"),
     ("delimiter-limit", b"module M; public Nat F() { return " + b"(" * 2000 + b"0" + b")" * 2000 + b"; }", "limit"),
-    ("generic-annotation-lookahead-limit", b"module M; public void F() { " + b"Box<" * 257
+    ("generic-annotation-lookahead-limit", b"module M; public Unit F() { " + b"Box<" * 257
      + b"Nat" + b">" * 257 + b" local = value; }", "limit"),
     ("syntax-depth-limit", b"module M; public Nat F() { return " + b" + ".join([b"1"] * 2000) + b"; }", "limit"),
     ("source-limit", b" " * (MAX_SOURCE_BYTES + 1), "limit"),
@@ -4837,7 +4838,7 @@ def _generic_probe_limits(parse: Callable[[bytes], dict[str, Json]]) -> None:
         remainder = count - base_count
         pairs = remainder % 3
         singles = (remainder - 13 * pairs) // 3
-        source = b"module M; void Main() {" + base + b"F<(F<T>())>();" * pairs + b"F<T>();" * singles + b"}"
+        source = b"module M; Unit Main() {" + base + b"F<(F<T>())>();" * pairs + b"F<T>();" * singles + b"}"
         if len(source) > MAX_SOURCE_BYTES:
             raise ValueError("generic probe boundary fixture exceeds the independent source limit")
         try:
@@ -5271,7 +5272,7 @@ def qualify(parse: Callable[[bytes], dict[str, Json]]) -> list[str]:
             raise ValueError(f"surface refusal {name} unexpectedly parsed")
         passed.append(f"surface:refusal:{name}:{kind}")
     for newline in (b"\n", b"\r\n", b"\r"):
-        source = b"// caf\xc3\xa9" + newline + b"module M;" + newline + b"public void F() { let x = #; }"
+        source = b"// caf\xc3\xa9" + newline + b"module M;" + newline + b"public Unit F() { let x = #; }"
         try:
             parse(source)
         except HoldFastError as error:
@@ -5279,7 +5280,7 @@ def qualify(parse: Callable[[bytes], dict[str, Json]]) -> list[str]:
                 raise ValueError("surface newline/UTF-8 diagnostic oracle differs") from error
         else:
             raise ValueError("surface malformed expression unexpectedly parsed")
-        annotation = (b"module M;" + newline + b"public void F() {" + newline
+        annotation = (b"module M;" + newline + b"public Unit F() {" + newline
                       + b"    Core.Span<byte> local = #;" + newline + b"}")
         try:
             parse(annotation)

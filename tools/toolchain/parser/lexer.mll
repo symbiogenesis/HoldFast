@@ -328,6 +328,7 @@ let identifier state lexbuf =
   | "import" -> IMPORT | "alias" -> ALIAS | "namespace" -> NAMESPACE | "as" -> AS
   | "owned" -> OWNED | "move" -> MOVE | "in" -> IN | "ref" -> REF | "out" -> OUT
   | "null" -> refuse "syntax" lexbuf "absence requires an explicit Option case"
+  | "void" -> refuse "syntax" lexbuf "HoldFast uses 'Unit' instead of 'void'; Unit-returning blocks may omit 'return ();'"
   | "ghost" -> GHOST | "tracked" -> TRACKED | "scoped" -> SCOPED
   | "region" -> REGION | "captures" -> CAPTURES | "grade" -> GRADE | "domain" -> DOMAIN
   | "requires" -> REQUIRES | "ensures" -> ENSURES | "restores" -> RESTORES

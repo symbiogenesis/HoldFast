@@ -3024,10 +3024,9 @@ export const HOLDFAST_GRAMMAR = Object.freeze({
     "uint",
     "ulong",
     "usize",
-    "void",
   ]),
   constants: Object.freeze(["true", "false"]),
-  retiredKeywords: Object.freeze(["case", "null", "operation", "trait"]),
+  retiredKeywords: Object.freeze(["case", "null", "operation", "trait", "void"]),
   multiOperators: Object.freeze([
     "<==>",
     "==>",

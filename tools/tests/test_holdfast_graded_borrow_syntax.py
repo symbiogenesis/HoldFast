@@ -282,7 +282,7 @@ public shared ref<'a> byte UseSharedRef<region 'a>(
     )
 
     # Forged shared_ref from literal 'shared_ref' identifier must fail protocol
-    bad_source = b"module Bad; void F() { let x = shared_ref; }"
+    bad_source = b"module Bad; Unit F() { let x = shared_ref; }"
     with parser.cached_build(ROOT) as compiled:
         bad_res = parser.parse_source(compiled, bad_source, surface=True)
     bad_res_forged = copy.deepcopy(bad_res)
@@ -308,10 +308,10 @@ def _refusals_and_surface_and_campaigns() -> None:
         (b"module M; Nat F() => match (x) { Box(y) @ q => 0, };", "syntax"),
         (b"module M; Nat F() => match (x) { Box(y @) => 0, };", "syntax"),
         (b"module M; Nat F() => match (x) as whole @ : Nat { _ => 0, };", "syntax"),
-        (b"module M; void F() { foreach (let x @ in xs) {} }", "syntax"),
-        (b"module M; void F() { let x = shared ref; }", "syntax"),
-        (b"module M; void F(shared ref) {}", "syntax"),
-        (b"module M; void F(shared T x) {}", "syntax"),
+        (b"module M; Unit F() { foreach (let x @ in xs) {} }", "syntax"),
+        (b"module M; Unit F() { let x = shared ref; }", "syntax"),
+        (b"module M; Unit F(shared ref) {}", "syntax"),
+        (b"module M; Unit F(shared T x) {}", "syntax"),
     )
     with parser.cached_build(ROOT) as compiled:
         for src, expected_kind in refusals:

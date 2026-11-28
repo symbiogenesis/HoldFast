@@ -421,8 +421,8 @@ interface IBufferStorage<Handle> {
     definition bool ValidIndex(Index index, Nat length);
 
     byte Read(in Handle target, Index index);
-    void Write(ref Handle target, Index index, byte value);
-    void WithElement(ref Handle target, Index index, ...);
+    Unit Write(ref Handle target, Index index, byte value);
+    Unit WithElement(ref Handle target, Index index, ...);
 
     lemma ReadReturnsSelectedElement(Handle target, Seq<byte> contents, Index index) ensures ...;
     lemma WriteUpdatesSelectedElementAndPreservesFrame(Handle target, Seq<byte> contents, Index index, byte value) ensures ...;
@@ -626,7 +626,7 @@ match (ParsePrefix(in frame))
 Restoration is inferred from control flow, and the author writes neither a callback nor a `restore` call. An element loan ends at its last use, and elaboration rebuilds the container from the value the element then holds:
 
 ```text
-public void SetFirst<ghost Nat count>(ref Span<byte, count> target, byte value)
+public Unit SetFirst<ghost Nat count>(ref Span<byte, count> target, byte value)
     requires target.Length > 0
     effects writes(target)
     ensures target.Model == old(target.Model).Update(0, value)
@@ -673,12 +673,12 @@ public struct Log<T, ghost Nat capacity>
     public view Entries = slots[0..length];            // lowering length also needs this view
     public view Tail = slots[length], length grows;    // the next slot, and raising length only
 
-    public void Push(ref this.Tail, T item)
+    public Unit Push(ref this.Tail, T item)
         requires this.Length < capacity
         ensures this.Model == old(this.Model).Append(item);
 }
 
-public void AddEntry<ghost Nat capacity>(ref Log<Entry, capacity> log, Entry entry)
+public Unit AddEntry<ghost Nat capacity>(ref Log<Entry, capacity> log, Entry entry)
     requires 0 < log.Length && log.Length < capacity
 {
     let first = in log[0usize];      // a shared loan through Entries
@@ -721,7 +721,7 @@ public struct BoundedBuffer<T, ghost Nat capacity>
     private usize length;
     private Slots<T, capacity> slots;
 
-    public void RelocatePrefixInto(ref BoundedBuffer<T, capacity> destination)
+    public Unit RelocatePrefixInto(ref BoundedBuffer<T, capacity> destination)
         requires destination.length == 0usize
         effects writes(this, destination)
         ensures this.length == 0usize
@@ -775,7 +775,7 @@ public domain NatExact
     laws NatExactLaws;          // semiring, congruence, monotonicity and interpretation proofs
 }
 
-public void MapInto<ghost Nat count, captures C>(
+public Unit MapInto<ghost Nat count, captures C>(
     in Span<byte, count> input,
     ref Span<byte, count> output,
     in Fn(byte) -> byte captures C transform @ NatExact(count))

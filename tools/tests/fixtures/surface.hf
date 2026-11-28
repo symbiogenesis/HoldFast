@@ -32,7 +32,7 @@ public union Delivery<ghost Nat n>
     Cancelled(owned Packet<n> packet);
 }
 
-public void Fill<ghost Nat count>(ref Span<byte, count> target, byte value)
+public Unit Fill<ghost Nat count>(ref Span<byte, count> target, byte value)
     effects writes(target)
     ensures target.Model.All(x => x == value)
 {
@@ -53,7 +53,7 @@ public void Fill<ghost Nat count>(ref Span<byte, count> target, byte value)
 }
 
 // Collection loops cover value binding, shared element loans and exclusive element loans.
-public void Visit<Source, Target>(ref Target target, in Source source)
+public Unit Visit<Source, Target>(ref Target target, in Source source)
     where Source : ISequenceModel<Source, byte>
     where Target : IBoundedIterable<Target, byte>
     requires source.Model.All(x => x > 0)
@@ -202,7 +202,7 @@ public (Box<T, q>, Box<T, q>) Duplicate<T, grade q : NatExact>(owned Box<T, q> v
     requires Dup(value)
     ensures Split(old(value), result);
 
-public void Close<T>(owned T value) requires Dispose(value);
+public Unit Close<T>(owned T value) requires Dispose(value);
 
 public async T Preserve<T>(owned T value)
     requires Suspend(value)
@@ -270,7 +270,7 @@ public struct Stored<T, grade q : NatExact>
     invariant Closed(this)
 {
     private T Value @ q;
-    public void Release() requires Disposable(this) ensures Disposed(this);
+    public Unit Release() requires Disposable(this) ensures Disposed(this);
 }
 
 // The open block lifts the initialized-prefix and vacant-suffix clauses. Relocation
@@ -284,7 +284,7 @@ public struct BoundedBuffer<T, ghost Nat capacity>
     private Slots<T, capacity> slots;
     public ghost Seq<T> Model => PrefixModel(this.slots, this.length);
 
-    public void RelocateInto<ghost Nat targetCapacity>(
+    public Unit RelocateInto<ghost Nat targetCapacity>(
         ref BoundedBuffer<T, targetCapacity> destination)
         requires capacity <= targetCapacity && destination.length == 0usize
         effects writes(this), writes(destination)
@@ -348,7 +348,7 @@ public type[RepeatedType<T>(repeated)] Repeat<T : Type<u>>(
     bool repeated, T value @ NatExact(1))
     where T : IRepeatable<T>;
 
-public void UseRepeated<T : Type<u>>(bool repeated, T source)
+public Unit UseRepeated<T : Type<u>>(bool repeated, T source)
     where T : IRepeatable<T>
 {
     let type[RepeatedType<T>(repeated)] selected @ NatExact(1) = Repeat(repeated, source);
@@ -387,7 +387,7 @@ public union ResourceOutcome<T : Type<u>> requires Representable(T)
 }
 
 // A value can state the same local loan telescope and laws as a callable type.
-public void UpdateCell<T : Type<u>>(ref LocalCell<T> cell)
+public Unit UpdateCell<T : Type<u>>(ref LocalCell<T> cell)
 {
     let update = FnMut<region 'loan>(scoped ref<'loan> T value @ NatExact(1)) -> Unit
         effects(Write)

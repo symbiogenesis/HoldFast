@@ -439,7 +439,7 @@ public struct Buffer<ghost Nat capacity>
     invariant InitializedPrefix: LivePrefix(this.slots, this.length);
     invariant VacantSuffix: VacantRange(this.slots, this.length, capacity);
 
-    public void Push(ref this, byte item)
+    public Unit Push(ref this, byte item)
         requires this.length < capacity
     {
         open (ref this) lifts InitializedPrefix, VacantSuffix
