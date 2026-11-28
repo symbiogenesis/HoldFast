@@ -1564,6 +1564,27 @@ public Nat UseGuards(Option<Nat> opt, Nat expected, Nat when) {
 }
 """, ("pin_pattern", "match", "case", "match_expression", "expression_case",
       "labeled_pattern", "tuple_pattern", "let_else", "is")),
+    Fixture("as-patterns-whole-and-parts", """\
+module AsPatterns;
+public Nat Extract<grade q : Exact>(Option<Result<Packet, Nat>> item, Nat expected) {
+    let tag = match (item) {
+        Some(Ok(Packet(head: Header(v, l) as hdr, body: == expected as bodyVal) as pkt) as res) as whole => pkt.length + hdr.version + bodyVal,
+        Some(Some(x) as inner @ q) => x,
+        Some(_) => 0,
+        None => 1,
+    };
+    let (a, b) as pair = (expected, tag);
+    let Some((x, y) as xy) as opt = item else { return UsePair(pair) + a + b; }
+    if (item is Some(v) as matched && matched != None) {
+        match (item) {
+            Some(Packet(h, p) as pkt) when pkt.length > 0 => { return x + y + v; }
+            _ => { return 0; }
+        }
+    }
+    return 0;
+}
+""", ("as_pattern", "match_expression", "match", "let_pattern", "let_else",
+      "tuple_pattern", "labeled_pattern", "pin_pattern", "is")),
 )
 
 
@@ -1925,6 +1946,10 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("pin-pattern-missing-expression", b"module M; Nat F(Nat x) => match (x) { == => 0, _ => 1 };", "syntax"),
     ("pin-pattern-with-grade", b"module M; Nat F(Nat x, Nat expected) => match (x) { == expected @ q => 0, _ => 1 };", "syntax"),
     ("match-guard-unparenthesized-lambda", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) when y => y + 1 => v, None => 0 };", "syntax"),
+    ("as-pattern-wildcard-binder", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) as _ => v, None => 0 };", "syntax"),
+    ("as-pattern-uppercase-binder", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) as Whole => v, None => 0 };", "syntax"),
+    ("as-pattern-qualified-binder", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) as Mod.whole => v, None => 0 };", "syntax"),
+    ("as-pattern-bare-local-binder", b"module M; void F(Nat x) { let y as z = x; }", "syntax"),
     ("invalid-utf8", b"// invalid \xff\nmodule M; public void F();", "encoding"),
     ("literal-limit", b"module M; public Nat F() { return " + b"9" * 257 + b"; }", "limit"),
     ("hex-literal-limit", b"module M; public Nat F() { return 0x" + b"f" * 257 + b"; }", "limit"),
@@ -5048,6 +5073,33 @@ def _pin_and_guard_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
     _exact_span(source, contextual_cases[0], b"when when when == 1 => when")
 
 
+def _as_pattern_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
+    tree = result.get("ast")
+    extract = _named(tree, "function", "Extract")
+    as_nodes = [node for node in nodes(extract) if node.get("kind") == "as_pattern"]
+    if len(as_nodes) != 11:
+        raise ValueError(f"as_pattern count differs: {len(as_nodes)}")
+    whole_nested = next(node for node in as_nodes if _texts(node.get("name")) == ["whole"])
+    _exact_span(
+        source,
+        whole_nested,
+        b"Some(Ok(Packet(head: Header(v, l) as hdr, body: == expected as bodyVal) as pkt) as res) as whole",
+    )
+    graded_as = next(node for node in as_nodes if _texts(node.get("name")) == ["inner"])
+    _object(graded_as.get("grade"), "graded as_pattern grade")
+    _exact_span(source, graded_as, b"Some(x) as inner @ q")
+    pair_local = next(node for node in nodes(extract) if node.get("kind") == "let_pattern")
+    pair_pat = _object(pair_local.get("pattern"), "let_pattern as_pattern")
+    if pair_pat.get("kind") != "as_pattern" or _texts(pair_pat.get("name")) != ["pair"]:
+        raise ValueError("let_pattern as_pattern role differs")
+    _exact_span(source, pair_pat, b"(a, b) as pair")
+    let_else_node = next(node for node in nodes(extract) if node.get("kind") == "let_else")
+    opt_pat = _object(let_else_node.get("pattern"), "let_else as_pattern")
+    if opt_pat.get("kind") != "as_pattern" or _texts(opt_pat.get("name")) != ["opt"]:
+        raise ValueError("let_else as_pattern role differs")
+    _exact_span(source, opt_pat, b"Some((x, y) as xy) as opt")
+
+
 _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
     "expressions-patterns-updates-guards-and-properties": "_ergonomic_expression_and_property_roles",
     "familiar-generic-calls-and-expression-arms": "_familiar_call_roles",
@@ -5098,6 +5150,7 @@ _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
     "zena-distinct-pipeline-and-using": "_zena_syntax_roles",
     "flow-effects-sets-cancellation-and-blocks": "_flow_effects_syntax_roles",
     "pin-patterns-and-match-guards": "_pin_and_guard_syntax_roles",
+    "as-patterns-whole-and-parts": "_as_pattern_syntax_roles",
 }
 
 _AST_FIXTURE_CHECKS: dict[str, str] = {

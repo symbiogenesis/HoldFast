@@ -99,6 +99,7 @@ _FIELDS: dict[str, set[str]] = {
     "character_pattern": {"value"}, "string_pattern": {"value"},
     "nat_pattern": {"value", "suffix"}, "constructor_pattern": {"name", "arguments"},
     "pin_pattern": {"value"},
+    "as_pattern": {"pattern", "name"},
     "labeled_pattern": {"label", "pattern"},
     "quantifier": {"quantifier", "parameters", "value"},
     "contract": {"role", "value"},
@@ -117,6 +118,7 @@ _OPTIONAL_FIELDS = {
     "contract": {"name"},
     "import": {"modifiers", "alias", "items"},
     "binding_pattern": {"grade"},
+    "as_pattern": {"grade"},
     "match_motive": {"grade"},
     "foreach": {"grade"},
     "foreach_collection": {"grade"},
@@ -151,7 +153,7 @@ _FIXED_ENVELOPES: dict[str, tuple[bytes | str, ...]] = {
 _PATTERN_KINDS = {
     "wildcard_pattern", "binding_pattern", "unit_pattern", "group_pattern",
     "tuple_pattern", "bool_pattern", "character_pattern", "string_pattern",
-    "nat_pattern", "constructor_pattern", "pin_pattern",
+    "nat_pattern", "constructor_pattern", "pin_pattern", "as_pattern",
 }
 _PATTERN_ARGUMENT_KINDS = _PATTERN_KINDS | {"labeled_pattern"}
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*")
@@ -525,7 +527,10 @@ class _Protocol:
         elif kind in {"let_pattern", "var_pattern"}:
             pattern = node["pattern"]
             if (not isinstance(pattern, dict)
-                    or pattern.get("kind") not in {"unit_pattern", "group_pattern", "tuple_pattern", "constructor_pattern", "pin_pattern"}):
+                    or pattern.get("kind") not in {
+                        "unit_pattern", "group_pattern", "tuple_pattern",
+                        "constructor_pattern", "pin_pattern", "as_pattern",
+                    }):
                 raise self.error("protocol", f"{kind} requires a parenthesized or constructor pattern", node)
             cursor = self._token(node, cursor, b"var" if kind == "var_pattern" else b"let")
             cursor = self._child(node, span, cursor, pattern)
@@ -536,7 +541,10 @@ class _Protocol:
         elif kind in {"let_else", "var_else"}:
             pattern = node["pattern"]
             if (not isinstance(pattern, dict)
-                    or pattern.get("kind") not in {"unit_pattern", "group_pattern", "tuple_pattern", "constructor_pattern", "pin_pattern"}):
+                    or pattern.get("kind") not in {
+                        "unit_pattern", "group_pattern", "tuple_pattern",
+                        "constructor_pattern", "pin_pattern", "as_pattern",
+                    }):
                 raise self.error("protocol", f"{kind} requires a parenthesized or constructor pattern", node)
             if not isinstance(node["else"], dict) or node["else"].get("kind") != "block":
                 raise self.error("protocol", f"{kind} requires a block else branch", node)
@@ -761,6 +769,21 @@ class _Protocol:
                     or not name["text"] or name["text"] == "_" or "." in name["text"]
                     or ("A" <= name["text"][0] <= "Z")):
                 raise self.error("protocol", "binding_pattern requires a lowercase or '_' non-wildcard unqualified name", node)
+            cursor = self._child(node, span, cursor, name)
+            if node.get("grade") is not None:
+                cursor = self._token(node, cursor, b"@")
+                cursor = self._child(node, span, cursor, node["grade"])
+        elif kind == "as_pattern":
+            inner = node["pattern"]
+            if not isinstance(inner, dict) or inner.get("kind") not in _PATTERN_KINDS:
+                raise self.error("protocol", "as_pattern requires a pattern child", node)
+            name = node["name"]
+            if (not isinstance(name, dict) or not isinstance(name.get("text"), str)
+                    or not name["text"] or name["text"] == "_" or "." in name["text"]
+                    or ("A" <= name["text"][0] <= "Z")):
+                raise self.error("protocol", "as_pattern requires a lowercase or '_' non-wildcard unqualified name", node)
+            cursor = self._child(node, span, cursor, inner)
+            cursor = self._token(node, cursor, b"as")
             cursor = self._child(node, span, cursor, name)
             if node.get("grade") is not None:
                 cursor = self._token(node, cursor, b"@")

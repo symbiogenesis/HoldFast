@@ -71,6 +71,16 @@ let build_pattern first last target values grade =
         refuse_syntax first "constructor pattern cannot carry a use grade '@'"
       else
         make "constructor_pattern" first last [("name", target); ("arguments", array args)] args
+let build_as_pattern first last pattern binder grade =
+  let spelling = name_text binder in
+  if spelling = "_" then
+    refuse_syntax first "wildcard '_' cannot be used as an 'as' pattern binder"
+  else if not (is_binder_spelling spelling) then
+    refuse_syntax first "pattern 'as' binder must be an unqualified lowercase or '_' identifier"
+  else
+    make "as_pattern" first last
+      ([("pattern", pattern.syntax); ("name", binder)] @ grade_fields grade)
+      (pattern :: children grade)
 let rec is_range = function
   | Object (("kind", String "range") :: _) -> true
   | Object (("kind", String "group") :: ("span", _) :: ("value", value) :: _) -> is_range value
@@ -748,6 +758,10 @@ s_empty_match:
   MATCH LPAREN value=s_expression RPAREN motive=option(s_match_motive) LBRACE RBRACE
     { value, motive }
 s_pattern:
+  value=s_pattern_atom { value }
+| pattern=s_pattern AS binder=s_identifier grade=option(s_pattern_grade)
+    { build_as_pattern $startpos $endpos pattern binder grade }
+s_pattern_atom:
   target=s_path values=option(s_pattern_arguments) grade=option(s_pattern_grade)
     { build_pattern $startpos $endpos target values grade }
 | value=s_product_pattern { value }
@@ -768,6 +782,10 @@ s_pattern_argument:
 /* A bare local name is an inferred binder. A constructor pattern here needs
    arguments or a qualified path. */
 s_local_pattern:
+  value=s_local_pattern_atom { value }
+| pattern=s_local_pattern AS binder=s_identifier grade=option(s_pattern_grade)
+    { build_as_pattern $startpos $endpos pattern binder grade }
+s_local_pattern_atom:
   value=s_product_pattern { value }
 | value=s_pin_pattern { value }
 | first=s_value_identifier values=s_pattern_arguments

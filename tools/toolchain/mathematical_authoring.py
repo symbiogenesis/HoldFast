@@ -173,7 +173,7 @@ def lint_document(source: bytes, document: Document, checked: tuple[Finding, ...
     findings = list(checked)
     record_fields = {_start(field) for item in nodes(document.ast) if item["kind"] == "record"
                      for field in cast("Sequence[Node]", item["parameters"])}
-    bindings = {"parameter", "let", "var", "constant_local", "binding_pattern", "foreach",
+    bindings = {"parameter", "let", "var", "constant_local", "binding_pattern", "as_pattern", "foreach",
                 "foreach_collection", "out_variable"}
     for item in nodes(document.ast):
         name = item.get("name")

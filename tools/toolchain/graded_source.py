@@ -4588,7 +4588,7 @@ def check(
     if domain == GradeDomain.EXACT and declaration in probe_lowerer.declarations:
         decl_node = probe_lowerer.declarations[declaration]
         for s_node in syntax_nodes(decl_node):
-            if s_node.get("kind") in {"parameter", "lambda_parameter", "let", "var", "typed_local", "match_motive", "binding_pattern"}:
+            if s_node.get("kind") in {"parameter", "lambda_parameter", "let", "var", "typed_local", "match_motive", "binding_pattern", "as_pattern"}:
                 g_node = cast("Node | None", s_node.get("grade"))
                 if g_node is not None and g_node.get("kind") == "call":
                     callee = cast("Node", g_node["callee"])
