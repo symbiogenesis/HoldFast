@@ -151,10 +151,10 @@ NEGATIVE_CONTROLS: Final[tuple[NegativeControl, ...]] = (
         """module HoldFast.FirstSlice.NegOobRead;
 public definition u8 BadRead() =>
     let s = Span.AllocZeroed(64usize, 8usize) in
-    /*error*/Span.Read(s, 8usize);
+    /*error*/s[8usize];
 """,
         "type",
-        "cannot prove Span.Read index is within Span.Length bounds",
+        "cannot prove Span index is within Span.Length bounds",
     ),
     NegativeControl.marked(
         "oob-write",
@@ -251,7 +251,7 @@ public Span<byte> BadRecordViewWrite<region 'dst>(ValidatedPacket<'dst> pkt)
 public definition u8 BadInvalidRead() =>
     let s = Span.AllocZeroed(64usize, 8usize) in
     let inv = Span.Invalidate(s) in
-    /*error*/Span.Read(inv, 0usize);
+    /*error*/inv[0usize];
 """,
         "type",
         "cannot prove Span has valid tag and read permission (Span.CanRead)",
@@ -336,10 +336,10 @@ public Unit BadWriteEffect(ref Span<byte> dst, in Span<byte> pkt)
 theorem BadByte()
     ensures
         let s = Span.Write(Span.AllocZeroed(64usize, 8usize), 0usize, 0x10u8) in
-        Span.Read(s, 0usize) == 0x99u8
+        s[0usize] == 0x99u8
 proof {
     let s = Span.Write(Span.AllocZeroed(64usize, 8usize), 0usize, 0x10u8);
-    /*error*/assert Span.Read(s, 0usize) == 0x99u8;
+    /*error*/assert s[0usize] == 0x99u8;
 }
 """,
         "type",
@@ -352,11 +352,11 @@ theorem BadStale()
     ensures
         let dirty = Span.Fill(Span.AllocZeroed(64usize, 8usize), 0usize, 8usize, 0xEEu8) in
         let cleaned = Span.Fill(dirty, 0usize, 8usize, 0x00u8) in
-        Span.Read(cleaned, 6usize) == 0xEEu8
+        cleaned[6usize] == 0xEEu8
 proof {
     let dirty = Span.Fill(Span.AllocZeroed(64usize, 8usize), 0usize, 8usize, 0xEEu8);
     let cleaned = Span.Fill(dirty, 0usize, 8usize, 0x00u8);
-    /*error*/assert Span.Read(cleaned, 6usize) == 0xEEu8;
+    /*error*/assert cleaned[6usize] == 0xEEu8;
 }
 """,
         "type",

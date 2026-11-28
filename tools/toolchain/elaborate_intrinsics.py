@@ -248,18 +248,6 @@ class _IntrinsicsMixin:
             a_t = self.check(arg_nodes[0], span_u8, environment)
             b_t = self.check(arg_nodes[1], span_u8, environment)
             return _Binding(_apps(_constant("Span_Disjoint"), _U8, a_t, b_t), _BOOL)
-        if member_name == "Read":
-            if len(arg_nodes) != 2:
-                raise self.fail("type", f"Span.Read expects 2 arguments, got {len(arg_nodes)}", node)
-            s_t = self.check(arg_nodes[0], span_u8, environment)
-            idx_t = self.check(arg_nodes[1], _USIZE, environment)
-            self._check_span_can_read(s_t, environment, node)
-            len_t = _apps(_constant("Span_Length"), _U8, s_t)
-            in_bounds = _apps(_constant("int_lt_usize"), idx_t, len_t)
-            if not self._prove_bool_precondition(in_bounds, environment):
-                raise self.fail("type", "cannot prove Span.Read index is within Span.Length bounds", node)
-            self._check_span_view_use(s_t, environment, node, use="read")
-            return _Binding(_apps(_constant("Span_Read"), _U8, s_t, idx_t), _U8)
         if member_name == "Write":
             if len(arg_nodes) != 3:
                 raise self.fail("type", f"Span.Write expects 3 arguments, got {len(arg_nodes)}", node)

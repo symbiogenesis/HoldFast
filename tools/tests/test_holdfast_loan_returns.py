@@ -135,7 +135,6 @@ def _branch_view_last_use(*, batch: rocq_cache.BatchChecker | None = None) -> No
         gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
         for read, site, prefix in (
             (b"selected[0usize]", b"selected[0usize]", b""),
-            (b"Span.Read(selected, 0usize)", b"Span.Read", b""),
             (b"selected.Model[0usize]", b"selected.Model", b""),
             (b"ReadElement(in selected[0usize])", b"selected[0usize]",
              b"private byte ReadElement(in byte value) { return value; }\n\n"),

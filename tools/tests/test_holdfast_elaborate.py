@@ -4214,7 +4214,7 @@ def _mutable_locals_assignments_and_bounded_loops() -> None:
                 _int_lit("0", "usize"),
                 _variable("n"),
                 (
-                    _let_stmt("v", _call(_member(_variable("Span"), "Read"), _variable("s"), _variable("i"))),
+                    _let_stmt("v", _index_expr(_variable("s"), _variable("i"))),
                     _if_stmt(
                         _binary("==", _variable("v"), _int_lit("0", "byte")),
                         _block_stmts(_assign_stmt(_variable("ok"), "=", _boolean(False))),
@@ -6942,19 +6942,12 @@ def _indexed_call_writeback() -> None:
 
 def _restoration_projection_identity() -> None:
     span = _type("Span", _type("byte"))
-    for field_name in ("Payload", "Renamed", "RestoredDst"):
-        f = _Fixture("RestoredRecord")
-        f.record("Outputs", ((field_name, span), ("Other", span)))
-        f.function("Restore", _type("Outputs"), (("source", span), ("other", span)),
-                   _call("Outputs", _variable("source"), _variable("other")),
-                   contracts=(_contract("restores", _variable("source")), _contract("restores", _variable("other"))))
-        elaborate(*f.response())
-    f = _Fixture("AmbiguousRestoration")
-    f.record("Outputs", (("One", span), ("Two", span)))
+    f = _Fixture("BareRestoresRejected")
+    f.record("Outputs", (("Payload", span), ("Other", span)))
     f.function("Restore", _type("Outputs"), (("source", span), ("other", span)),
-               _call("Outputs", _variable("source"), _variable("source")),
+               _call("Outputs", _variable("source"), _variable("other")),
                contracts=(_contract("restores", _variable("source")),))
-    _refuses(f, "type", "cannot identify a unique restored descriptor for 'source'")
+    _refuses(f, "unsupported", "a deferred restores predicate requires a loan-end witness")
 
 
 def _transient_write_effects() -> None:

@@ -3131,7 +3131,6 @@ class _DeclarationsMixin:
         constraint_clauses: list[Node] = []
         requires_clauses: list[Node] = []
         ensures_clauses: list[Node] = []
-        restores_clauses: list[Node] = []
         effects_clauses: list[Node] = []
         if kind in {"definition", "function", "theorem", "lemma"}:
             self.no_roles(node, "cancel")
@@ -3161,14 +3160,12 @@ class _DeclarationsMixin:
                 elif role == "ensures" and has_params_or_generics:
                     ensures_clauses.append(contract)
                 elif role == "restores" and kind in {"definition", "function"} and has_params_or_generics:
-                    if self.node(contract["value"])["kind"] != "name":
-                        raise self.fail(
-                            "unsupported",
-                            "a deferred restores predicate requires a loan-end witness; "
-                            "use ensures for a property established at function return",
-                            contract,
-                        )
-                    restores_clauses.append(contract)
+                    raise self.fail(
+                        "unsupported",
+                        "a deferred restores predicate requires a loan-end witness; "
+                        "use ensures for a property established at function return",
+                        contract,
+                    )
                 else:
                     raise self.fail(
                         "unsupported",
@@ -3865,7 +3862,7 @@ class _DeclarationsMixin:
                                     restored_properties[pname] = (
                                         _RESTORED_SPAN_PROPERTIES if p_ty_w == span_u8 else _RESTORED_SLOTS_PROPERTIES
                                     )
-            if (ensures_clauses or restores_clauses or auto_restores_params) and kind in {"definition", "function"}:
+            if (ensures_clauses or auto_restores_params) and kind in {"definition", "function"}:
                 post_env = dict(environment)
                 for pname in ref_param_names:
                     if pname in self.final_ref_bindings:
@@ -3886,37 +3883,7 @@ class _DeclarationsMixin:
                 )
                 self.post_env = dict(post_env)
                 try:
-                    explicitly_restored_params: set[str] = set()
-                    for rest_idx, rest_contract in enumerate(restores_clauses):
-                        rest_val_node = self.node(rest_contract["value"])
-                        target_param_name = self.name(rest_val_node["name"])
-                        if target_param_name not in environment:
-                            raise self.fail(
-                                "name",
-                                f"unknown parameter '{target_param_name}' in restores clause",
-                                rest_val_node,
-                            )
-                        explicitly_restored_params.add(target_param_name)
-                        self._emit_param_descriptor_restores(
-                            emitted=emitted,
-                            rest_idx=rest_idx,
-                            target_param_name=target_param_name,
-                            rest_site=rest_contract,
-                            rest_name_site=rest_val_node,
-                            environment=environment,
-                            ref_param_names=ref_param_names,
-                            post_env=post_env,
-                            post_vars=post_vars,
-                            post_var_ids=post_var_ids,
-                            call_term=call_term,
-                            result=result,
-                            generics_count=len(generics),
-                            post_state_images=post_state_images,
-                        )
-                    next_rest_idx = len(restores_clauses)
-                    for target_param_name, p_node in auto_restores_params:
-                        if target_param_name in explicitly_restored_params:
-                            continue
+                    for next_rest_idx, (target_param_name, p_node) in enumerate(auto_restores_params):
                         self._emit_param_descriptor_restores(
                             emitted=emitted,
                             rest_idx=next_rest_idx,
@@ -3933,7 +3900,6 @@ class _DeclarationsMixin:
                             generics_count=len(generics),
                             post_state_images=post_state_images,
                         )
-                        next_rest_idx += 1
                     if effects_clauses and not declared_effect_writes and not declared_effect_calls:
                         lint_read_only_frames(self, ensures_clauses, parameters, environment)
                     sym_post_env = dict(environment)
@@ -4022,9 +3988,9 @@ class _DeclarationsMixin:
                             self.restore_metas(saved_sym_m)
                         if not sym_loan_pairs and (not checked_ensures or checked_ensures[-1][0] is not ens_contract):
                             checked_ensures.append((ens_contract, ens_prop))
-                    if ensures_clauses or restores_clauses:
+                    if ensures_clauses:
                         self._lint_descriptor_contracts(
-                            requires_clauses, ensures_clauses, restores_clauses, restored_properties, ref_param_names,
+                            requires_clauses, ensures_clauses, restored_properties, ref_param_names,
                         )
                     if "result" not in ref_param_names:
                         self._lint_contracts(
@@ -4056,7 +4022,7 @@ class _DeclarationsMixin:
             self.last_call_updates.clear()
 
     def _lint_descriptor_contracts(
-        self: _Elaborator, requires: list[Node], ensures: list[Node], restores: list[Node],
+        self: _Elaborator, requires: list[Node], ensures: list[Node],
         properties: dict[str, frozenset[str]], ref_params: set[str],
     ) -> None:
         shared: set[str] = set()
@@ -4074,7 +4040,7 @@ class _DeclarationsMixin:
                     shared.add(name)
                     properties[name] = _RESTORED_SPAN_PROPERTIES if body_type == span_byte else _RESTORED_SLOTS_PROPERTIES
         DescriptorContractLints(self, properties, frozenset(stable_scalars), frozenset(shared)).lint(
-            requires, ensures, restores,
+            requires, ensures,
         )
 
     def _emit_param_descriptor_restores(

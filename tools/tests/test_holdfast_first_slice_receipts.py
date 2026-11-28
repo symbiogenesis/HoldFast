@@ -870,7 +870,7 @@ def _control_coverage() -> None:
 
 def _live_control_location() -> None:
     control = next(control for control in slice_harness.NEGATIVE_CONTROLS if control.name == "oob-read")
-    call = "Span.Read(s, 8usize)"
+    call = "s[8usize]"
     line, source_line = next((i, text) for i, text in enumerate(control.source.splitlines(), 1) if call in text)
     column = source_line.index(call) + 1
     for reported_line, reported_column in ((line, column), (line - 1, column), (line, column + 1)):

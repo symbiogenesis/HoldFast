@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Descriptor lints use stable values, preserved metadata and exact source ranges."""
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, raises
 from tests.test_holdfast_elaborate import (
     Form,
     Node,
@@ -24,6 +24,7 @@ from tests.test_holdfast_elaborate import (
     _unit,
     _variable,
 )
+from toolchain.ast import HoldFastError
 from toolchain.mathematical import inspect_source
 
 
@@ -62,7 +63,6 @@ def _descriptor_contracts() -> None:
                                           _binary("==", base, _call("old", base)))),
             _contract("ensures", _group(_forall("i", usize,
                                                 _if_expr(_binary("&&", below, old_below), _boolean(True), _boolean(True))))),
-            _contract("restores", pkt),
         ),
     )
     fixture.function(
@@ -84,19 +84,24 @@ def _descriptor_contracts() -> None:
     findings = inspect_source(source, parsed).findings
     lines = source.splitlines()
     sites = [(f.code, lines[f.line - 1][f.column - 1:]) for f in findings
-             if f.code in {"HOLDFAST109", "HOLDFAST110", "HOLDFAST111"}]
+             if f.code in {"HOLDFAST109", "HOLDFAST111"}]
     prefixes = [
         ("HOLDFAST109", b"pkt.CanRead &&"),
         ("HOLDFAST109", b"!pkt.CanWrite)"),
         ("HOLDFAST109", b"8 <= pkt.Length else"),
         ("HOLDFAST109", b"pkt.Base == old(pkt.Base)"),
         ("HOLDFAST109", b"i < old(pkt).Length"),
-        ("HOLDFAST110", b"restores pkt"),
         ("HOLDFAST111", b"old(pkt).Length"),
         ("HOLDFAST111", b"old(value)"),
     ]
     ensure(len(sites) == len(prefixes) and all(code == expected and site.startswith(prefix)
            for (code, site), (expected, prefix) in zip(sites, prefixes, strict=True)), f"descriptor lint sites: {sites}")
+    bare_restores = _Fixture("BareRestores")
+    bare_restores.function("Touch", unit, (("pkt", ref_span),), _unit(), contracts=(_contract("restores", pkt),))
+    src_bad, parsed_bad = bare_restores.response()
+    with raises(HoldFastError, msg="expected bare restores rejection") as err_rest:
+        inspect_source(src_bad, parsed_bad)
+    ensure(err_rest.exception.kind == "unsupported", f"expected unsupported for bare restores, got {err_rest.exception}")
 
 
 def cases() -> list[Case]:

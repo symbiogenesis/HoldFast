@@ -40,16 +40,7 @@ class DescriptorContractLints:
         self.shared = shared
         self.requirements: set[_Term] = set()
 
-    def lint(self, requires: list[Node], ensures: list[Node], restores: list[Node]) -> None:
-        for clause in restores:
-            target = self.elab.name(self.elab.node(clause["value"])["name"])
-            if target in self.properties and target not in self.shared:
-                report_lint(
-                    self.elab,
-                    "HOLDFAST110",
-                    clause,
-                    f"restores clause for '{target}' repeats automatic ref descriptor restoration",
-                )
+    def lint(self, requires: list[Node], ensures: list[Node]) -> None:
         for clause in requires:
             if clause["role"] == "requires":
                 self._requirements(self.elab.node(clause["value"]), _Scope())

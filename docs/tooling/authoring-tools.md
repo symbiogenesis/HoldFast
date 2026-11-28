@@ -133,7 +133,6 @@ The compiler reports these advisory lint IDs.
 | `HOLDFAST107` | An unparenthesized bitwise expression is an operand of a comparison in checked mathematical source |
 | `HOLDFAST108` | An otherwise legal binding pattern differs only in its initial capitalization from a constructor of the scrutinee type. A confusable whole match pattern is a [type error](../language/reference.md#lexical-structure). |
 | `HOLDFAST109` | A contract repeats or restates a checked descriptor-preservation fact |
-| `HOLDFAST110` | A bare `restores` names a parameter whose descriptor restoration is automatic |
 | `HOLDFAST111` | An `old` selects a snapshot of a stable value |
 | `HOLDFAST112` | A clause repeats a fact supplied by its checked type, invariant or library law |
 | `HOLDFAST113` | A contract conjunct repeats the same resolved fact |
