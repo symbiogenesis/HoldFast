@@ -737,6 +737,11 @@ class _ProofsMixin:
                     lowers.append((args[1], fact.term))
                 elif head == _constant("int_lt_usize"):
                     uppers.append((args[1], fact.term))
+            elif len(args) == 2 and self._same_cond_term(args[1], idx):
+                if head == _constant("int_le_usize"):
+                    lowers.append((args[0], fact.term))
+                elif head == _constant("int_gt_usize"):
+                    uppers.append((args[0], fact.term))
 
         def bound(rows: list[tuple[_Term, _Term]], value: _Term) -> _Term | None:
             return next((proof for term, proof in rows if self._same_cond_term(term, value)), None)
@@ -864,9 +869,14 @@ class _ProofsMixin:
             if ext is None or self.whnf(ext[0]) != _BOOL or self.whnf(ext[2]) != _term("bool", value=1):
                 continue
             fh, fa = self.spine(self.resolve(ext[1]))
-            if fh != _constant("int_ge_usize") or len(fa) != 2 or not self._same_cond_term(fa[0], idx_l):
+            if len(fa) != 2:
                 continue
-            hi = fa[1]
+            if fh == _constant("int_ge_usize") and self._same_cond_term(fa[0], idx_l):
+                hi = fa[1]
+            elif fh == _constant("int_le_usize") and self._same_cond_term(fa[1], idx_l):
+                hi = fa[0]
+            else:
+                continue
             hge_term = fact.term
             cur_st = cur_st_init
             steps: list[tuple[_Term, _Term, _Term]] = []

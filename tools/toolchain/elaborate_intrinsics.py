@@ -1644,14 +1644,14 @@ class _IntrinsicsMixin:
                 if chain_int_type is None and self._int_spec(b.type) is not None:
                     chain_int_type = self.whnf(b.type)
                 eval_bindings.append(b)
-                if 1 <= idx <= len(operand_nodes) - 2:
+                if 1 <= idx <= len(operand_nodes) - 2 and b.term.kind not in {"var", "int", "nat", "bool"}:
                     mid_var = self.fresh(b.type)
                     mids[idx] = mid_var
                     subst_map.append((cast("int", mid_var.value), b.term))
                 if idx >= 1:
                     link_idx = idx - 1
                     lhs_term = mids[link_idx]
-                    lhs_b = _Binding(lhs_term, eval_bindings[link_idx].type) if lhs_term is not None else eval_bindings[0]
+                    lhs_b = _Binding(lhs_term, eval_bindings[link_idx].type) if lhs_term is not None else eval_bindings[link_idx]
                     rhs_term = mids[idx]
                     rhs_b = _Binding(rhs_term, b.type) if rhs_term is not None else b
                     cmp_b = self._elaborate_comparison_pair(
@@ -1673,10 +1673,11 @@ class _IntrinsicsMixin:
         acc = cmps[-1]
         for j in range(len(operators) - 2, -1, -1):
             mid_var = mids[j + 1]
-            if mid_var is None:
-                raise self.fail("protocol", "missing middle binder in comparison_chain", node)
             conj = _apps(_constant("&&"), cmps[j], acc)
-            acc = _app(_term("lam", eval_bindings[j + 1].type, conj, value=mid_var.value), eval_bindings[j + 1].term)
+            if mid_var is None:
+                acc = conj
+            else:
+                acc = _app(_term("lam", eval_bindings[j + 1].type, conj, value=mid_var.value), eval_bindings[j + 1].term)
         return _Binding(acc, _BOOL)
 
     def _structural_eq_bool(
