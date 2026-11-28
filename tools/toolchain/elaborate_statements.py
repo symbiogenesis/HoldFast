@@ -168,6 +168,7 @@ class _StatementsMixin:
     ) -> dict[str, _Binding]:
         for name in environment.keys() - visible:
             self.mutable_locals.discard(name)
+            self.readonly_in_params.discard(name)
             self.local_borrows.pop(name, None)
             self.indexed_local_borrows.pop(name, None)
             self.slice_views.pop(name, None)
@@ -2710,6 +2711,22 @@ class _StatementsMixin:
             return w.kind == "int" and w.value == pat.value
         if pat.kind == "char":
             return w.kind == "char" and w.value == pat.value
+        if pat.kind == "pair" and w.kind == "pair":
+            return (
+                self._pattern_matches_concretely(pat.args[0], w.args[2])
+                and self._pattern_matches_concretely(pat.args[1], w.args[3])
+            )
+        if pat.kind == "record":
+            rinfo = self.records[cast("str", pat.value)]
+            head, args = self.spine(w)
+            if head == _constant(rinfo.ctor_const):
+                payload_args = args[len(rinfo.generic_vars) :]
+                if not rinfo.fields:
+                    return True
+                return all(
+                    self._pattern_matches_concretely(sp, pa)
+                    for sp, pa in zip(pat.args, payload_args, strict=True)
+                )
         if pat.kind == "union":
             uinfo, uctor = self.union_ctors[cast("str", pat.value)]
             head, args = self.spine(w)
@@ -2735,6 +2752,22 @@ class _StatementsMixin:
             return w.value != pat.value
         if pat.kind == "char" and w.kind == "char":
             return w.value != pat.value
+        if pat.kind == "pair" and w.kind == "pair":
+            return (
+                self._pattern_refuted_concretely(pat.args[0], w.args[2])
+                or self._pattern_refuted_concretely(pat.args[1], w.args[3])
+            )
+        if pat.kind == "record":
+            rinfo = self.records[cast("str", pat.value)]
+            head, args = self.spine(w)
+            if head == _constant(rinfo.ctor_const):
+                payload_args = args[len(rinfo.generic_vars) :]
+                if not rinfo.fields:
+                    return False
+                return any(
+                    self._pattern_refuted_concretely(sp, pa)
+                    for sp, pa in zip(pat.args, payload_args, strict=True)
+                )
         if pat.kind == "union":
             uinfo, uctor = self.union_ctors[cast("str", pat.value)]
             head, _ = self.spine(w)
@@ -2755,6 +2788,30 @@ class _StatementsMixin:
         if pat.kind == "succ" and w.kind == "nat":
             pred_b = _Binding(_term("nat", value=cast("int", w.value) - 1), _NAT)
             self._bind_concrete_pattern(pat.args[0], pred_b, extended, is_var=is_var)
+        elif pat.kind == "pair":
+            prod_type = self.whnf(current.type)
+            left_type, right_type = prod_type.args
+            if w.kind == "pair":
+                left_term, right_term = w.args[2], w.args[3]
+            else:
+                left_term = _apps(_constant("Fst"), left_type, right_type, current.term)
+                right_term = _apps(_constant("Snd"), left_type, right_type, current.term)
+            self._bind_concrete_pattern(pat.args[0], _Binding(left_term, left_type), extended, is_var=is_var)
+            self._bind_concrete_pattern(pat.args[1], _Binding(right_term, right_type), extended, is_var=is_var)
+        elif pat.kind == "record":
+            rec_ty = self.whnf(current.type)
+            _, type_args = self.spine(rec_ty)
+            rinfo = self.records[cast("str", pat.value)]
+            _, args = self.spine(w)
+            payload_args = args[len(rinfo.generic_vars) :]
+            for idx, (sp, rf) in enumerate(zip(pat.args, rinfo.fields, strict=True)):
+                fty = self._instantiate_record_field_type(rinfo, type_args, idx, current.term)
+                val_term = (
+                    payload_args[idx]
+                    if idx < len(payload_args) and len(payload_args) == len(rinfo.fields)
+                    else _apps(_constant(rf.proj_const), *type_args, current.term)
+                )
+                self._bind_concrete_pattern(sp, _Binding(val_term, fty), extended, is_var=is_var)
         elif pat.kind == "union":
             uinfo, uctor = self.union_ctors[cast("str", pat.value)]
             _, type_args = self.spine(self.whnf(current.type))
@@ -2776,6 +2833,21 @@ class _StatementsMixin:
         if pat.kind == "succ":
             pred_v = self.fresh(_NAT)
             self._bind_symbolic_pattern(pat.args[0], _Binding(pred_v, _NAT), extended, is_var=is_var)
+        elif pat.kind == "pair":
+            prod_type = self.whnf(current.type)
+            left_type, right_type = prod_type.args
+            left_v = self.fresh(left_type)
+            right_v = self.fresh(right_type)
+            self._bind_symbolic_pattern(pat.args[0], _Binding(left_v, left_type), extended, is_var=is_var)
+            self._bind_symbolic_pattern(pat.args[1], _Binding(right_v, right_type), extended, is_var=is_var)
+        elif pat.kind == "record":
+            rec_ty = self.whnf(current.type)
+            _, type_args = self.spine(rec_ty)
+            rinfo = self.records[cast("str", pat.value)]
+            for idx, sp in enumerate(pat.args):
+                fty = self._instantiate_record_field_type(rinfo, type_args, idx, current.term)
+                fv = self.fresh(fty)
+                self._bind_symbolic_pattern(sp, _Binding(fv, fty), extended, is_var=is_var)
         elif pat.kind == "union":
             uinfo, uctor = self.union_ctors[cast("str", pat.value)]
             _, type_args = self.spine(self.whnf(current.type))

@@ -2572,7 +2572,7 @@ def _op_text(value: object) -> str:
 
 
 def _checks_constructor(pattern: object) -> bool:
-    while isinstance(pattern, dict) and pattern.get("kind") == "group_pattern":
+    while isinstance(pattern, dict) and pattern.get("kind") in {"group_pattern", "as_pattern"}:
         pattern = pattern.get("pattern")
     return isinstance(pattern, dict) and _ast_node(pattern).get("kind") == "constructor_pattern"
 
@@ -3625,7 +3625,7 @@ class _FunctionLowerer:
         if pkind == "pin_pattern":
             current, _ = self._lower_expr(current, _ast_node(pattern["value"]))
             return current
-        if pkind in {"group_pattern", "labeled_pattern"}:
+        if pkind in {"group_pattern", "labeled_pattern", "as_pattern"}:
             inner = pattern.get("pattern")
             return self._lower_pattern_pins(current, _ast_node(inner)) if inner is not None else current
         if pkind == "tuple_pattern":
@@ -3643,6 +3643,10 @@ class _FunctionLowerer:
         pkind = pattern.get("kind")
         if pkind == "binding_pattern":
             return [_id_text(pattern["name"])]
+        if pkind == "as_pattern":
+            inner = pattern.get("pattern")
+            inner_binders = self._pattern_binders(_ast_node(inner)) if inner is not None else []
+            return [*inner_binders, _id_text(pattern["name"])]
         if pkind == "labeled_pattern":
             inner = pattern.get("pattern")
             return self._pattern_binders(_ast_node(inner)) if inner is not None else []

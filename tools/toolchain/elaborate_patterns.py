@@ -43,6 +43,8 @@ class _PatternsMixin:
     def _pattern_names(self: _Elaborator, pattern: Node) -> frozenset[str]:
         if pattern["kind"] == "binding_pattern":
             return frozenset({self.name(pattern["name"])})
+        if pattern["kind"] == "as_pattern":
+            return frozenset({self.name(pattern["name"])}) | self._pattern_names(self.node(pattern["pattern"]))
         names: set[str] = set()
         for key in ("pattern", "arguments", "elements", "patterns"):
             inner = pattern.get(key)
@@ -57,7 +59,7 @@ class _PatternsMixin:
         kind = node["kind"]
         if kind == "pin_pattern":
             return True
-        if kind in {"group_pattern", "labeled_pattern"}:
+        if kind in {"group_pattern", "labeled_pattern", "as_pattern"}:
             return self._pattern_has_pin(self.node(node["pattern"]))
         if kind == "tuple_pattern":
             return any(self._pattern_has_pin(item) for item in self.nodes(node["patterns"]))
@@ -73,6 +75,14 @@ class _PatternsMixin:
             return _Pat("wild", node)
         if kind == "pin_pattern":
             return _Pat("pin", node)
+        if kind == "as_pattern":
+            self.no_roles(node, "grade")
+            inner = self._parse_pattern(self.node(node["pattern"]), seen)
+            alias = self.name(node["name"])
+            if not alias or "." in alias or alias == "_" or ("A" <= alias[0] <= "Z") or alias in seen:
+                raise self.fail("name", f"duplicate or invalid pattern binding '{alias}'", node)
+            seen.add(alias)
+            return _Pat(inner.kind, inner.node, names=(*inner.names, alias), value=inner.value, args=inner.args)
         if kind == "binding_pattern":
             name = self.name(node["name"])
             if not name or "." in name or name == "_" or ("A" <= name[0] <= "Z") or name in seen:
@@ -472,7 +482,7 @@ class _PatternsMixin:
             raise self.fail("type", "unexamined Result in wildcard binding", pat.node)
         for name in pat.names:
             self.bind_local(extended, name, current)
-            if result_paths is not None:
+            if result_paths is not None and pat.kind == "wild":
                 result_paths.update(self._result_paths(name, current.type))
         if pat.kind == "record":
             rec_type = self.whnf(current.type)
@@ -495,6 +505,182 @@ class _PatternsMixin:
             out.add(name)
         for child in pat.args:
             self._collect_pat_names(child, out)
+
+    def _collect_leaf_pat_names(self: _Elaborator, pat: _Pat, out: set[str]) -> None:
+        if pat.kind == "wild":
+            out.update(pat.names)
+        for child in pat.args:
+            self._collect_leaf_pat_names(child, out)
+
+    def _is_shared_in_borrow_source(self: _Elaborator, source: Node, term: _Term) -> bool:
+        cur = self._unwrap_group(source)
+        if (
+            cur["kind"] == "unary"
+            and isinstance(cur.get("operator"), dict)
+            and cast("Node", cur["operator"]).get("text") == "in"
+        ):
+            return True
+        while cur["kind"] in {"member", "index"}:
+            cur = self._unwrap_group(self.node(cur["value"]))
+        if cur["kind"] == "name":
+            root_name = self.name(cur["name"])
+            if (
+                root_name in self.readonly_in_params
+                or self.local_borrows.get(root_name, ("", "", ()))[0] == "in"
+                or (root_name in self.indexed_local_borrows and self.indexed_local_borrows[root_name].mode == "in")
+            ):
+                return True
+        if term.kind == "var" and cast("int", term.value) in self.readonly_span_vars:
+            return True
+        return self._is_readonly_span(term)
+
+    def _is_ghost_scrutinee(self: _Elaborator, term: _Term) -> bool:
+        return term.kind == "var" and cast("int", term.value) in self.ghost_parameters
+
+    def _is_non_copyable_type(
+        self: _Elaborator, value_type: _Term, _seen: frozenset[str] = frozenset(),
+    ) -> bool:
+        if self._owns_fields(value_type):
+            return True
+        w = self.whnf(value_type)
+        if w.kind == "prod":
+            return any(self._is_non_copyable_type(part, _seen) for part in w.args)
+        head, args = self.spine(w)
+        if head in {_constant("Span"), _constant("Slots"), _constant("LocalCell"), _constant("BorrowCell")}:
+            return True
+        if head.kind != "const" or not isinstance(head.value, str):
+            return head.kind in {"var", "meta"}
+        type_key = head.value
+        if type_key in _seen:
+            return False
+        next_seen = _seen | {type_key}
+        if type_key in {"Seq", "Vec"} and args:
+            return self._is_non_copyable_type(args[0], next_seen)
+        if rinfo := self.records_by_type.get(type_key):
+            fbor = self.record_field_borrows.get(type_key, ())
+            for idx, rf in enumerate(rinfo.fields):
+                if idx < len(fbor) and fbor[idx][1] == "ref":
+                    return True
+                ftype = self._instantiate_record_type(rinfo, args, rf.type)
+                if self._is_non_copyable_type(ftype, next_seen):
+                    return True
+            return False
+        if uinfo := self.unions_by_type.get(type_key):
+            ubor = self.union_ctor_borrows.get(type_key, {})
+            for ctor in uinfo.constructors:
+                cbor = ubor.get(ctor.name, ())
+                for fidx, f in enumerate(ctor.fields):
+                    if fidx < len(cbor) and cbor[fidx][1] == "ref":
+                        return True
+                    ftype = self._instantiate_generic_type(uinfo.generic_vars, args, f.type)
+                    if self._is_non_copyable_type(ftype, next_seen):
+                        return True
+            return False
+        return False
+
+    def _pat_moves_owned_part(
+        self: _Elaborator, pat: _Pat, expected_type: _Term, *, field_owned: bool = False,
+    ) -> bool:
+        if pat.names and (field_owned or self._is_non_copyable_type(expected_type)):
+            return True
+        if pat.kind == "record":
+            rec_ty = self.whnf(expected_type)
+            _, type_args = self.spine(rec_ty)
+            rinfo = self.records[cast("str", pat.value)]
+            return any(
+                self._pat_moves_owned_part(
+                    sub_pat,
+                    self._instantiate_record_type(rinfo, type_args, rf.type),
+                    field_owned=field_owned or (cast("int", rf.var.value) in self.owned_parameters),
+                )
+                for sub_pat, rf in zip(pat.args, rinfo.fields, strict=True)
+            )
+        if pat.kind == "union":
+            un_ty = self.whnf(expected_type)
+            _, type_args = self.spine(un_ty)
+            uinfo, ctor_info = self.union_ctors[cast("str", pat.value)]
+            return any(
+                self._pat_moves_owned_part(
+                    sub_pat,
+                    self._instantiate_generic_type(uinfo.generic_vars, type_args, rf.type),
+                    field_owned=field_owned or (cast("int", rf.var.value) in self.owned_parameters),
+                )
+                for sub_pat, rf in zip(pat.args, ctor_info.fields, strict=True)
+            )
+        if pat.kind == "pair":
+            prod_ty = self.whnf(expected_type)
+            if prod_ty.kind != "prod":
+                return False
+            return (
+                self._pat_moves_owned_part(pat.args[0], prod_ty.args[0], field_owned=field_owned)
+                or self._pat_moves_owned_part(pat.args[1], prod_ty.args[1], field_owned=field_owned)
+            )
+        return False
+
+    def _check_as_pattern_ownership(
+        self: _Elaborator,
+        pat: _Pat,
+        expected_type: _Term,
+        *,
+        allow_aliasing: bool,
+        field_owned: bool = False,
+    ) -> None:
+        if allow_aliasing:
+            return
+        self.tick()
+        if len(pat.names) > 1 and (field_owned or self._is_non_copyable_type(expected_type)):
+            raise self.fail(
+                "type",
+                "cannot bind multiple aliases to a non-copyable value in executable code; "
+                "use a shared 'in' borrow or ghost/spec context",
+                pat.node,
+            )
+        if pat.kind == "record":
+            rec_ty = self.whnf(expected_type)
+            _, type_args = self.spine(rec_ty)
+            rinfo = self.records[cast("str", pat.value)]
+            for sub_pat, rf in zip(pat.args, rinfo.fields, strict=True):
+                ftype = self._instantiate_record_type(rinfo, type_args, rf.type)
+                sub_owned = field_owned or (cast("int", rf.var.value) in self.owned_parameters)
+                if pat.names and self._pat_moves_owned_part(sub_pat, ftype, field_owned=sub_owned):
+                    raise self.fail(
+                        "type",
+                        "cannot alias both whole value and moved owned/linear part with 'as' pattern in executable code; "
+                        "use a shared 'in' borrow or ghost/spec context",
+                        pat.node,
+                    )
+                self._check_as_pattern_ownership(sub_pat, ftype, allow_aliasing=allow_aliasing, field_owned=sub_owned)
+        elif pat.kind == "union":
+            un_ty = self.whnf(expected_type)
+            _, type_args = self.spine(un_ty)
+            uinfo, ctor_info = self.union_ctors[cast("str", pat.value)]
+            for sub_pat, rf in zip(pat.args, ctor_info.fields, strict=True):
+                ftype = self._instantiate_generic_type(uinfo.generic_vars, type_args, rf.type)
+                sub_owned = field_owned or (cast("int", rf.var.value) in self.owned_parameters)
+                if pat.names and self._pat_moves_owned_part(sub_pat, ftype, field_owned=sub_owned):
+                    raise self.fail(
+                        "type",
+                        "cannot alias both whole value and moved owned/linear part with 'as' pattern in executable code; "
+                        "use a shared 'in' borrow or ghost/spec context",
+                        pat.node,
+                    )
+                self._check_as_pattern_ownership(sub_pat, ftype, allow_aliasing=allow_aliasing, field_owned=sub_owned)
+        elif pat.kind == "pair":
+            prod_ty = self.whnf(expected_type)
+            if prod_ty.kind == "prod":
+                for sub_pat, part_type in zip(pat.args, prod_ty.args, strict=True):
+                    if pat.names and self._pat_moves_owned_part(sub_pat, part_type, field_owned=field_owned):
+                        raise self.fail(
+                            "type",
+                            "cannot alias both whole value and moved owned/linear part with 'as' pattern in executable code; "
+                            "use a shared 'in' borrow or ghost/spec context",
+                            pat.node,
+                        )
+                    self._check_as_pattern_ownership(
+                        sub_pat, part_type, allow_aliasing=allow_aliasing, field_owned=field_owned
+                    )
+        elif pat.kind == "succ":
+            self._check_as_pattern_ownership(pat.args[0], _NAT, allow_aliasing=allow_aliasing)
 
     def _project_borrow_binding(
         self: _Elaborator,
@@ -751,11 +937,28 @@ class _PatternsMixin:
     def local(self: _Elaborator, node: Node, environment: dict[str, _Binding]) -> dict[str, _Binding]:
         self.site = node
         if node["kind"] in {"let_pattern", "var_pattern"}:
-            binding = self.expression(self.node(node["value"]), environment)
-            self._check_value_copy(self.node(node["value"]), binding.type)
+            val_node = self.node(node["value"])
+            binding = self.expression(val_node, environment)
+            shared_in = self._is_shared_in_borrow_source(val_node, binding.term)
+            is_ghost = self._is_ghost_scrutinee(binding.term)
+            if not shared_in:
+                self._check_value_copy(val_node, binding.type)
+            elif node["kind"] == "var_pattern" and self._is_non_copyable_type(binding.type):
+                raise self.fail(
+                    "type",
+                    "cannot destructure a shared 'in' borrow of a non-copyable value into mutable 'var' bindings",
+                    node,
+                )
             pat = self._parse_pattern(self.node(node["pattern"]), set())
             self._require_irrefutable(pat)
             self._typecheck_pattern(pat, binding.type, environment)
+            allow_aliasing = (
+                not self.in_executable_function
+                or self.in_inline_proof
+                or (shared_in and node["kind"] == "let_pattern")
+                or is_ghost
+            )
+            self._check_as_pattern_ownership(pat, binding.type, allow_aliasing=allow_aliasing)
             extended = dict(environment)
             self._consume_call_updates(extended, node)
             result_paths: set[str] | None = set() if self.in_executable_function else None
@@ -771,8 +974,13 @@ class _PatternsMixin:
                 self.indexed_local_borrows.pop(bname, None)
                 if node["kind"] == "var_pattern":
                     self.mutable_locals.add(bname)
+                    self.readonly_in_params.discard(bname)
                 else:
                     self.mutable_locals.discard(bname)
+                    if shared_in and self._is_non_copyable_type(extended[bname].type):
+                        self.readonly_in_params.add(bname)
+                    else:
+                        self.readonly_in_params.discard(bname)
             return extended
         if node["kind"] == "constant_local":
             binding, _ = self.constant_value(node, environment)
@@ -1056,6 +1264,14 @@ class _PatternsMixin:
                 ]
             )
         cases = self.nodes(node["cases"])
+        shared_in = self._is_shared_in_borrow_source(value_node, scrutinee.term)
+        is_ghost = self._is_ghost_scrutinee(scrutinee.term)
+        allow_aliasing = (
+            not self.in_executable_function
+            or self.in_inline_proof
+            or shared_in
+            or is_ghost
+        )
         nested_verdicts = self.in_executable_function and bool(self._result_paths("", scrutinee.type) - {""})
         if nested_verdicts and synthetic:
             raise self.fail("type", "unexamined Result in a pattern test: use an exhaustive match to handle each payload", value_node)
@@ -1077,9 +1293,15 @@ class _PatternsMixin:
                 track_verdicts=nested_verdicts,
                 whole_match_pattern=True,
             )
+            self._check_as_pattern_ownership(pat, scrutinee.type, allow_aliasing=allow_aliasing)
             if nested_verdicts:
+                leaf_names: set[str] = set()
+                self._collect_leaf_pat_names(pat, leaf_names)
                 self.result_bindings[id(arm["pattern"])] = {
-                    path for name, binding in bindings_for_arm.items() for path in self._result_paths(name, binding.type)
+                    path
+                    for name, binding in bindings_for_arm.items()
+                    if name in leaf_names
+                    for path in self._result_paths(name, binding.type)
                 }
             arm_pattern_bindings.append(bindings_for_arm)
             rows.append(_Row((pat,), (), arm, arm_index))
@@ -1163,9 +1385,10 @@ class _PatternsMixin:
                     and (ctor_kind != "bool" or pat.value == bool_value)
                     and (ctor_kind != "union" or self.union_ctors[cast("str", pat.value)][1].ctor_const == ctor_name)
                 ):
+                    extra = tuple((name, _Binding(ctor_term, col_type)) for name in pat.names)
                     specialized.append(_Row(
                         row.patterns[:index] + pat.args + row.patterns[index + 1:],
-                        updated_bindings,
+                        (*updated_bindings, *extra),
                         row.arm,
                         row.arm_index,
                     ))
@@ -1283,6 +1506,11 @@ class _PatternsMixin:
                             self.bind_local(arm_env, name, _Binding(col_scrutinee, col_type))
                 arm = first.arm
                 self.site = arm
+                saved_readonly = set(self.readonly_in_params)
+                if shared_in:
+                    for name, arm_b in arm_env.items():
+                        if name not in environment and self._is_non_copyable_type(arm_b.type):
+                            self.readonly_in_params.add(name)
 
                 def evaluate_arm(extra_facts: tuple[_Binding, ...]) -> _Term:
                     nonlocal inferred_result
@@ -1318,27 +1546,30 @@ class _PatternsMixin:
                     return evaluated.term
 
                 if guard_raw is not None:
-                    guard_node = self.node(guard_raw)
-                    self.site = guard_node
-                    saved_updates = list(self.last_call_updates)
-                    self.last_call_updates = []
                     try:
-                        guard_term = self.check(guard_node, _BOOL, arm_env)
-                        if self.last_call_updates:
-                            raise self.fail("unsupported", "match guard expression cannot mutate a loan", guard_node)
+                        guard_node = self.node(guard_raw)
+                        self.site = guard_node
+                        saved_updates = list(self.last_call_updates)
+                        self.last_call_updates = []
+                        try:
+                            guard_term = self.check(guard_node, _BOOL, arm_env)
+                            if self.last_call_updates:
+                                raise self.fail("unsupported", "match guard expression cannot mutate a loan", guard_node)
+                        finally:
+                            self.last_call_updates = saved_updates
+                        if not synthetic:
+                            lint_branch(self, guard_node, guard_term, arm_env)
+                        yes_guard = self._branch_guard(guard_term, True)
+                        no_guard = self._branch_guard(guard_term, False)
+                        neg_guard = self._negate_bool_term(guard_term)
+                        self.active_facts.append(guard_term)
+                        try:
+                            yes_term = evaluate_arm(yes_guard)
+                            yes_refs = dict(self.final_ref_bindings)
+                        finally:
+                            self.active_facts.pop()
                     finally:
-                        self.last_call_updates = saved_updates
-                    if not synthetic:
-                        lint_branch(self, guard_node, guard_term, arm_env)
-                    yes_guard = self._branch_guard(guard_term, True)
-                    no_guard = self._branch_guard(guard_term, False)
-                    neg_guard = self._negate_bool_term(guard_term)
-                    self.active_facts.append(guard_term)
-                    try:
-                        yes_term = evaluate_arm(yes_guard)
-                        yes_refs = dict(self.final_ref_bindings)
-                    finally:
-                        self.active_facts.pop()
+                        self.readonly_in_params = saved_readonly
                     if saved_prophecy is not None:
                         self.prophecy_borrows = saved_prophecy
                     if saved_mutable is not None:
@@ -1359,7 +1590,10 @@ class _PatternsMixin:
                         yes_guard,
                         no_guard,
                     )
-                return evaluate_arm(())
+                try:
+                    return evaluate_arm(())
+                finally:
+                    self.readonly_in_params = saved_readonly
 
             index = next(i for i, pat in enumerate(first.patterns) if pat.kind != "wild")
             col_var, col_scrutinee, col_type = columns[index]
@@ -1388,7 +1622,7 @@ class _PatternsMixin:
                 yes_guard = self._branch_guard(eq_cond, True)
                 no_guard = self._branch_guard(eq_cond, False)
                 matched_first = _Row(
-                    (*first.patterns[:index], _Pat("wild", pin_node), *first.patterns[index + 1:]),
+                    (*first.patterns[:index], _Pat("wild", pin_node, names=first.patterns[index].names), *first.patterns[index + 1:]),
                     first.bindings,
                     first.arm,
                     first.arm_index,
@@ -1450,10 +1684,11 @@ class _PatternsMixin:
                         )
                         no_rows.append(row)
                     elif matches_literal(pat):
+                        extra = tuple((name, _Binding(lit_term, col_type)) for name in pat.names)
                         yes_rows.append(
                             _Row(
                                 row.patterns[:index] + row.patterns[index + 1:],
-                                updated_bindings,
+                                (*updated_bindings, *extra),
                                 row.arm,
                                 row.arm_index,
                             )
