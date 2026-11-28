@@ -72,7 +72,7 @@ distinct binding name to retain the whole value. Parentheses preserve this rule.
 | Record | `record Name(T1 Field1, ...)` with optional `invariant` clauses and a member body | M |
 | Distinct wrapper | `distinct Name = T` with optional generics, `invariant` clauses, `Name(val)` construction/destructuring, `.Value`, and properties/methods; zero-wrapper runtime representation | M |
 | Struct | `struct Name<...> { private fields; view ...; members }` | S |
-| Union | `union Name { Case1(T x); Case2(); }`; nullary cases are declared with `()` and written bare in patterns and expressions | M |
+| Union | `union Name { Case1(T x); Case2; }`; nullary cases omit `()` in declarations, patterns, and expressions | M |
 | Property | `public T Name => expression;`: total, effect-free and allocation-free | M |
 | Interface and implementation | `interface ISized<T> { ... }`, `impl ISized<Nat> { ... }`, used through `where T : ISized<T>` | M |
 | Named effect set | `effect Name = calls(F) \| Other canceled by calls(Wrapper);` | M |
@@ -105,7 +105,7 @@ public record Window(Nat Start, Nat Count)
 
 public union Shape
 {
-    Point();
+    Point;
     Segment(Nat length);
 }
 ```

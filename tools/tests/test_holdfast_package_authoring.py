@@ -20,7 +20,7 @@ public record StepCount(Nat Value);
 
 public union Option<T>
 {
-    None();
+    None;
     Some(T Value);
 }
 

@@ -287,7 +287,7 @@ public union FlagOrByte
 {
     Flag(bool On);
     Byte(u8 Val);
-    Empty();
+    Empty;
 }
 
 public Unit RelocatePoint<ghost usize M, ghost usize N>(

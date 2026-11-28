@@ -327,7 +327,7 @@ public lemma PipelineLaws(Nat x, Nat y)
 
 def _using_scope_and_replay(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = b"""module UsingReplay;
-public union Option<T> { None(); Some(T Value); }
+public union Option<T> { None; Some(T Value); }
 public interface IDispose<T> {
     Unit Dispose(in T value);
 }

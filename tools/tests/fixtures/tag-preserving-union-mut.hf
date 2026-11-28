@@ -2,7 +2,7 @@
 module TagPreservingUnionMut;
 
 public union SlotState {
-    Vacant();
+    Vacant;
     Active(byte Header, byte Payload);
 }
 

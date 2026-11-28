@@ -480,11 +480,12 @@ class _Protocol:
             parameters = node["parameters"]
             if not isinstance(parameters, list):
                 raise self.error("protocol", "constructor parameters must be a child list", node)
-            after_name = trivia_end(self.source, cursor, block_comments=True)
-            if self.source[after_name:after_name + 1] == b"(":
+            if parameters:
                 cursor = self._list(node, span, cursor, parameters)
-            elif parameters:
-                raise self.error("protocol", "constructor parameters require parentheses", node)
+            else:
+                after_name = trivia_end(self.source, cursor, block_comments=True)
+                if self.source[after_name:after_name + 1] == b"(":
+                    raise self.error("protocol", "nullary constructor declaration omits '()'", node)
             if node["result"] is not None:
                 cursor = self._token(node, cursor, b":")
                 cursor = self._child(node, span, cursor, node["result"])

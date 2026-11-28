@@ -15,7 +15,7 @@ def _public_changes() -> None:
 import Base as B;
 public Nat Body(Nat value) => value;
 public Nat Check(Nat value) requires value > 0 ensures result > 0 effects Read => value;
-public union Answer { Yes(); }
+public union Answer { Yes; }
 public definition Nat Limit() => 4;
 public definition bool Gone() => true;
 """
@@ -23,7 +23,7 @@ public definition bool Gone() => true;
 import Base as Base;
 public Nat Body(Nat value) => value + 1;
 public Nat Check(Nat value) requires value > 1 ensures result >= 0 effects Read, Write => value;
-public union Answer { Yes(); No(); }
+public union Answer { Yes; No; }
 public definition Nat Limit() => 8;
 public definition bool Added() => true;
 """

@@ -1651,7 +1651,7 @@ public Nat DepLen(shared ref Nat n, Vec<byte, n> v) {
         # Negative: unstable shared ref write to union
         bad_unstable_union = b"""// SPDX-License-Identifier: Apache-2.0
 module BadUnstableUnion;
-public union U { Empty(); Active(byte V); }
+public union U { Empty; Active(byte V); }
 public Unit RetagThroughShared(owned U u) {
     var cur = u;
     let s = shared ref cur;
@@ -1755,7 +1755,7 @@ def _multi_region_variance_records_unions() -> None:
 module FirstClassBorrows;
 public record ViewPair<region 'a>(in<'a> byte Left, shared ref<'a> byte Right);
 public union BorrowOpt<region 'a> {
-    None();
+    None;
     SomeRef(ref<'a> byte Slot);
 }
 public byte ReadPair<region 'a>(ViewPair<'a> p) {

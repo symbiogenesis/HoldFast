@@ -3854,7 +3854,18 @@ class MathParser {
           if (!/^[A-Z]/.test(caseName.text)) {
             throw new HoldFastError("syntax", caseName.site.line, caseName.site.column, "constructor declaration requires an uppercase initial");
           }
-          const caseFields = this.parseParameters();
+          let caseFields = [];
+          if (this.current.kind === "symbol" && this.current.text === "(") {
+            if (this.tokens[this.index + 1]?.kind === "symbol" && this.tokens[this.index + 1]?.text === ")") {
+              throw new HoldFastError(
+                "syntax",
+                this.current.site.line,
+                this.current.site.column,
+                "nullary constructor declaration omits '()' (write 'Name;')"
+              );
+            }
+            caseFields = this.parseParameters();
+          }
           this.expect("symbol", ";");
           cases.push({ name: caseName.text, fields: caseFields, site: caseName.site });
         }

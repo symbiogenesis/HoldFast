@@ -207,7 +207,7 @@ public void Forms() {
 module Concise;
 alias Nested<T,> = Pair<T, List<Nat,>,>;
 record Package<T,>(T Value,);
-union Decision<T,> { Some(T Value,); None(); }
+union Decision<T,> { Some(T Value,); None; }
 public Nat Increment(Nat value,) => value + 1;
 public Nat Checked(Nat value,)
     requires Allowed(value)
@@ -691,9 +691,9 @@ interface Family<T : Type<u>> {
     type Selected : Type<u> requires Stable(T) = T;
     type Legacy;
     definition bool Readable(T value) requires Ready(value) => Stable(value);
-    definition bool Closed(T value) requires Law(T);
+    bool Closed(T value) requires Law(T);
 }
-""", ("generic_parameter", "associated_type", "definition", "contract", "function_type")),
+""", ("generic_parameter", "associated_type", "definition", "function", "contract", "function_type")),
     Fixture("type-valued-dependent-matches", """// café: structural types stay inside explicit type expressions.
 module TypeFamilies;
 universe u;
@@ -718,7 +718,7 @@ interface Kinded<T : Type<u>> {
 }
 union Factories<T> {
     Bare(Fn() -> T callback) : Fn() -> T effects(Read) requires Available(callback);
-    Grouped() : (Fn() -> T effects(Read)) effects writes(Storage);
+    Grouped : (Fn() -> T effects(Read)) effects writes(Storage);
 }
 public void RequiresType()
     requires (type (Fn() -> bool effects(Read)))
@@ -756,10 +756,10 @@ universe u;
 union Outcome<T : Type<u>> requires Separated(T) {
     Ready(owned T value @ NatExact(1)) : Outcome<T> ensures Retained(value);
     Rejected(tracked Receipt receipt) : Outcome<T> restores Closed(receipt);
-    Empty();
+    Empty;
 }
 inductive Vec<T : Type<u>, ghost Nat n> requires Admissible(T) {
-    Nil() : Vec<T, 0> ensures EmptyVector(result);
+    Nil : Vec<T, 0> ensures EmptyVector(result);
     Cons(T head, Vec<T, n> tail) : Vec<T, (n + 1)> requires Bounded(n);
 }
 coinductive Stream<T> requires Guarded(T) {
@@ -767,7 +767,7 @@ coinductive Stream<T> requires Guarded(T) {
 }
 definition Nat Count<T>(in Outcome<T> value) requires Available(value)
     ensures Stable(result) => 0;
-union Legacy { Done(); }
+union Legacy { Done; }
 definition Nat Zero() => 0;
 """, ("union", "inductive", "coinductive", "constructor", "contract", "definition")),
     Fixture("stable-literal-generic-arguments", """// café: generic literal spelling is not normalized.
@@ -1166,7 +1166,7 @@ alias Word = u64;
 namespace Internal {
     public interface Storage<T> {
         type Handle;
-        definition bool Owns(Handle target);
+        bool Owns(Handle target);
         void Read();
         lemma ReadLaw(Handle target) ensures Owns(target);
     }
@@ -1332,9 +1332,9 @@ public async Result Serve(ref Frames frames, owned Packet packet) {
 universe u;
 public definition Nat Twice(Nat x) => x + x;
 public definition Type<u> Identity<T>(T value) => T;
-public inductive Natural { Zero(); Succ(Natural predecessor); }
+public inductive Natural { Zero; Succ(Natural predecessor); }
 public inductive Vec<T, ghost Nat n> {
-    Nil() : Vec<T, 0>;
+    Nil : Vec<T, 0>;
     Cons(ghost Nat m, T head, Vec<T,m> tail) : Vec<T,(m+1)>;
 }
 public coinductive Stream<T> { More(T head, Stream<T> tail); }
@@ -1348,7 +1348,7 @@ public lemma Reflexive(Nat n)
         ?step;
     }
 public theorem Witness() ensures exists (Nat n) => n == 0;
-""", ("universe", "definition", "inductive", "coinductive", "lemma", "theorem", "quantifier", "proof", "assert")),
+""", ("universe", "definition", "inductive", "coinductive", "lemma", "theorem", "quantifier", "assert", "hole")),
     Fixture("represented-numeric-patterns", """module Patterns;
 public bool IsLow(byte value) {
     match (value) {
@@ -1661,7 +1661,8 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("typed-singleton-not-product", b"module M; alias X = (Nat,);", "syntax"),
     ("nullary-constructor-pattern-parentheses", b"module M; void F() { match (x) { None() => return; } }", "syntax"),
     ("qualified-nullary-constructor-pattern-parentheses", b"module M; void F() { match (x) { Result.None() => return; } }", "syntax"),
-    ("lowercase-constructor-declaration", b"module M; public union Flag { ready(); }", "syntax"),
+    ("lowercase-constructor-declaration", b"module M; public union Flag { ready; }", "syntax"),
+    ("nullary-constructor-empty-parens", b"module M; public union Flag { Ready(); }", "syntax"),
     ("lowercase-constructor-pattern", b"module M; void F() { match (x) { some(y) => return; } }", "syntax"),
     ("qualified-lowercase-pattern", b"module M; void F() { match (x) { Result.none => return; } }", "syntax"),
     ("redundant-pattern-let", b"module M; void F() { let (let left, let right) = pair; }", "syntax"),
@@ -1817,8 +1818,8 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("typed-lambda-incomplete-law", b"module M; void F() { let f = Fn(T x) -> T with { restores; } => x; }", "syntax"),
     ("typed-lambda-undelimited-law", b"module M; void F() { let f = Fn(T x) -> T requires Valid(x) => x; }", "syntax"),
     ("sum-missing-law", b"module M; union Result<T> requires { Ok(T value); }", "syntax"),
-    ("constructor-missing-law", b"module M; union Result { Ok() : Result ensures; }", "syntax"),
-    ("constructor-result-after-law", b"module M; union Result { Ok() ensures Ready() : Result; }", "syntax"),
+    ("constructor-missing-law", b"module M; union Result { Ok : Result ensures; }", "syntax"),
+    ("constructor-result-after-law", b"module M; union Result { Ok ensures Ready() : Result; }", "syntax"),
     ("definition-missing-law", b"module M; definition Nat F() requires => 0;", "syntax"),
     ("predicate-removed", b"module M; predicate P(Nat n) = true;", "syntax"),
     ("calc-removed", b"module M; lemma L() ensures true proof { calc { assert true == true; } }", "syntax"),
@@ -3369,10 +3370,10 @@ def _kinded_family_roles(source: bytes, result: dict[str, Json]) -> None:
     _exact_span(source, clauses[0], b"requires Ready(value)")
     if _texts(readable.get("value")) != ["Stable", "value"]:
         raise ValueError("surface definition contract displaced its defining expression")
-    closed = _named(family, "definition", "Closed")
+    closed = _named(family, "function", "Closed")
     _contract_roles(closed, ["requires"])
-    if _texts(closed.get("result")) != ["bool"]:
-        raise ValueError("surface definition signature lost its return type")
+    if _texts(closed.get("result")) != ["bool"] or closed.get("body") is not None:
+        raise ValueError("surface function signature lost its return type or acquired a body")
 
 
 def _type_expression_roles(source: bytes, result: dict[str, Json]) -> None:

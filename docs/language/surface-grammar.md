@@ -77,8 +77,8 @@ It preserves the original lexeme positions and the pure entry's tokenization.
 The mathematical and machine syntax uses the following spellings.
 `Type<u>` names a universe-indexed type, and `effect E` is a generic
 effect parameter. `rehandle` takes the same body-and-clauses shape as `handle`.
-Inductive/coinductive constructors may add `: TYPE` before their semicolon to
-state result indices, for example `Nil() : Vec<T, 0>;`.
+Inductive/coinductive constructors omit `()` when nullary and may add `: TYPE` before their semicolon to
+state result indices, for example `Nil : Vec<T, 0>;`.
 
 ```text
 module Syntax.Examples;
@@ -88,7 +88,7 @@ public Nat Increment(Nat x)
     requires x > 0
     ensures result > x
     => x + 1;
-public inductive Natural { Zero(); Succ(Natural predecessor); }
+public inductive Natural { Zero; Succ(Natural predecessor); }
 public coinductive Stream<T> { More(T head, Stream<T> tail); }
 public lemma Reflexive(Nat n)
     requires n >= 0

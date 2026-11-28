@@ -4,10 +4,10 @@ module HoldFast.FirstSlice;
 
 public union ValidationError
 {
-    FramingShort();
-    BadMagicOrFlags();
-    LengthOutOfBounds();
-    ChecksumRejected();
+    FramingShort;
+    BadMagicOrFlags;
+    LengthOutOfBounds;
+    ChecksumRejected;
 }
 
 public record ValidatedPacket<region 'dst>(

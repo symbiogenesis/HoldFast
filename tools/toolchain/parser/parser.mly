@@ -460,13 +460,21 @@ s_function_body:
 s_cancel:
   ON CANCEL body=s_block { body }
 s_constructor:
-  constructor_name=s_identifier LPAREN parameters=comma_list(s_parameter) RPAREN
+  constructor_name=s_identifier tail=s_constructor_tail SEMICOLON
+    { let result, contracts = tail in
+      if not (is_constructor_spelling (name_text constructor_name)) then
+        refuse_syntax $startpos(constructor_name) "constructor declaration requires an uppercase initial";
+      make "constructor" $startpos $endpos [("name", constructor_name); ("parameters", Array []);
+        ("result", optional result); ("contracts", array contracts)] (children result @ contracts) }
+| constructor_name=s_identifier LPAREN parameters=comma_nonempty_list(s_parameter) RPAREN
   tail=s_constructor_tail SEMICOLON
     { let result, contracts = tail in
       if not (is_constructor_spelling (name_text constructor_name)) then
         refuse_syntax $startpos(constructor_name) "constructor declaration requires an uppercase initial";
       make "constructor" $startpos $endpos [("name", constructor_name); ("parameters", array parameters);
         ("result", optional result); ("contracts", array contracts)] (parameters @ children result @ contracts) }
+| s_identifier open_p=LPAREN RPAREN s_constructor_tail SEMICOLON
+    { refuse_syntax $startpos(open_p) "nullary constructor declaration omits '()' (write 'Name;')" }
 /* An effects clause after a bare callable result qualifies that callable.
    Group the result to put the effects clause on the constructor itself. */
 s_constructor_tail:

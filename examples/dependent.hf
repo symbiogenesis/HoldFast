@@ -175,7 +175,7 @@ public lemma StepIfPositiveProof()
 
 public union Option<TValue>
 {
-    None();
+    None;
     Some(TValue Value);
 }
 

@@ -57,7 +57,7 @@ private Result<Nat, ArithmeticError> Forward(Result<Nat, ArithmeticError> value)
 
 public union Option<TValue>
 {
-    None();
+    None;
     Some(TValue Value);
 }
 
@@ -125,7 +125,7 @@ _ANNOTATIONS = b"""module AnnotationLint;
 private definition T Id<T>(T x) => x;
 public union Option<TValue>
 {
-    None();
+    None;
     Some(TValue Value);
 }
 private Option<Nat> Empty() => None<Nat>;

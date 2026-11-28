@@ -175,7 +175,7 @@ public distinct TagId = u8;
 public union Option<T>
 {
     Some(T Value);
-    None();
+    None;
 }
 
 public record Header(byte Version, TagId Tag, usize Length);
@@ -183,7 +183,7 @@ public record Header(byte Version, TagId Tag, usize Length);
 public union Frame
 {
     Data(Header Hdr);
-    Empty();
+    Empty;
 }
 
 public usize DecodePacket(Frame frame, byte expectedVersion, TagId expectedTag)
@@ -373,7 +373,7 @@ public lemma MotiveMatchSound()
 
 def _elaboration_refusals() -> None:
     prefix = """module PinGuardNeg;
-public union Option<T> { Some(T Value); None(); }
+public union Option<T> { Some(T Value); None; }
 public Nat Mutate(ref Nat x) effects writes(x) => x;
 """
     cases = (

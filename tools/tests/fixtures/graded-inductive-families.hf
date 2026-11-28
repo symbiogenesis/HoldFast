@@ -7,7 +7,7 @@ inductive GFin<ghost Nat n> {
 }
 
 inductive GVec<T, ghost Nat n> {
-    GVNil() : GVec<T, 0>;
+    GVNil : GVec<T, 0>;
     GVCons(Nat k, T head @ NatExact(1), GVec<T, k> tail @ NatExact(1)) : GVec<T, (k + 1)>;
 }
 

@@ -292,7 +292,7 @@ class _Fixture:
             self.write(" ")
             cstart = self.offset
             c_binding = self.name(ctor_name)
-            p_nodes = self.parameters(ctor_params)
+            p_nodes = self.parameters(ctor_params) if ctor_params else []
             self.write(";")
             ctor_nodes.append(
                 self.node("constructor", cstart, name=c_binding, parameters=p_nodes,

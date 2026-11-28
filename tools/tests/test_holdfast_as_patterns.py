@@ -194,7 +194,7 @@ public record PairBox(Nat Head, Nat Tail);
 public union OptBox
 {
     Boxed(PairBox item);
-    Empty();
+    Empty;
 }
 
 /// Extracts and sums values using nested whole-plus-parts patterns.
@@ -259,7 +259,7 @@ def _elaboration_and_rocq_replay(*, batch: rocq_cache.BatchChecker | None = None
 public union Option<T>
 {
     Some(T Value);
-    None();
+    None;
 }
 
 public record Packet(Nat Head, Nat Body);
@@ -478,7 +478,7 @@ public Nat InlineProofOwnedAs(owned OwnedPkt p)
 
 def _elaboration_refusals() -> None:
     prefix = """module AsPatternNeg;
-public union Option<T> { Some(T Value); None(); }
+public union Option<T> { Some(T Value); None; }
 public record Packet(Nat Head, Nat Tail);
 public record Handle(owned Nat Fd);
 public record OwnedPkt(Nat Tag, Handle H);
@@ -548,7 +548,7 @@ def _cfg_loan_analysis() -> None:
 
 public record Handle(owned Nat Fd);
 public record OwnedPkt(Nat Tag, Handle H);
-public union Option<T> { Some(T Value); None(); }
+public union Option<T> { Some(T Value); None; }
 
 public Nat SharedInOk(in OwnedPkt p) {
     return match (p) {

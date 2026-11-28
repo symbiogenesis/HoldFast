@@ -496,11 +496,11 @@ public lemma FormatCounterLength()
 """),
         ("tagged-union-declarations-and-elimination", """module UnionReplay;
 public union Option<TValue> {
-    None();
+    None;
     Some(TValue Value);
 }
 public union Status {
-    Idle();
+    Idle;
     Busy(Nat Step);
     Split(Nat Left, Nat Right);
 }
@@ -657,7 +657,7 @@ public lemma ExistsWitness(Nat n) ensures exists (Nat m) => m + 0 == n
         }
     }
 public union Option<TValue> {
-    None();
+    None;
     Some(TValue Value);
 }
 public union Result<TValue, TError> {
@@ -719,7 +719,7 @@ public lemma CharIntAndSeqProofs()
     }
 """),
         ("fallible-byte-builder-restores-on-error", """module FallibleBuilder;
-union BuildFailure { Rejected(); }
+union BuildFailure { Rejected; }
 public Result<byte, BuildFailure> TryStore(ref Span<byte> dst, byte value, bool reject)
     effects writes(dst)
     requires dst.CanRead && dst.CanWrite && dst.Length >= 1usize
@@ -982,7 +982,7 @@ public u32 ReborrowAndMutate()
 public record Token(Nat Id, Nat Quota);
 public record Envelope(owned Token Item, u32 Tag);
 public union Ticket {
-    Empty();
+    Empty;
     Issued(owned Token Item);
 }
 public Nat ConsumeToken(owned Token tok)
@@ -1110,10 +1110,10 @@ public Nat RoundTripOwned()
          "public record Bounded(Nat Limit, Fin<Limit> Index); "
          "definition Bounded Wrong(Bounded b) => b with { Limit = 5 };", "type"),
         ("propagate-non-union-operand",
-         "public union Option<T> { None(); Some(T Value); } "
+         "public union Option<T> { None; Some(T Value); } "
          "Option<Nat> Wrong(Nat n) { return Some(n?); }", "type"),
         ("propagate-incompatible-return",
-         "public union Option<T> { None(); Some(T Value); } "
+         "public union Option<T> { None; Some(T Value); } "
          "Nat Wrong(Option<Nat> x) { return x?; }", "type"),
         ("universe-self-typing", "definition Type Wrong() => type Type;", "type"),
         ("unresolved-inference", "definition _ Unknown() => VNil();", "inference"),
@@ -1223,20 +1223,20 @@ public Nat RoundTripOwned()
         ("record-duplicate-member",
          "public record Counter(Nat Value) { public Nat Value => 0; }", "name"),
         ("union-non-exhaustive-match",
-         "public union Option<T> { None(); Some(T Value); } "
+         "public union Option<T> { None; Some(T Value); } "
          "definition Nat Wrong(Option<Nat> x) => match (x) { None => 0 };", "type"),
         ("union-nullary-constructor-call",
-         "public union Option<T> { None(); Some(T Value); } "
+         "public union Option<T> { None; Some(T Value); } "
          "definition Option<Nat> Wrong() => None<Nat>();", "type"),
         ("pattern-uppercase-unknown-constructor",
          "definition Nat Wrong(Nat x) => match (x) { UnknownUpper => 0 };", "name"),
         ("union-refutable-local-let",
-         "public union Option<T> { None(); Some(T Value); } "
+         "public union Option<T> { None; Some(T Value); } "
          "definition Nat Wrong(Option<Nat> x) => let Some(v) = x in v;", "type"),
         ("union-duplicate-constructor",
-         "public union Bad { Case(); Case(Nat Value); }", "name"),
+         "public union Bad { Case; Case(Nat Value); }", "name"),
         ("union-pattern-unknown-label",
-         "public union Option<T> { None(); Some(T Value); } "
+         "public union Option<T> { None; Some(T Value); } "
          "definition Nat Wrong(Option<Nat> x) => match (x) { None => 0, Some(Missing: v) => v };", "name"),
         ("format-write-target-alias-in-binary-hole",
          'definition TextBuilder<16> Wrong(TextBuilder<16> b) => Format.Write(ref b, $"n={Written(b) + 1:x4}");', "type"),

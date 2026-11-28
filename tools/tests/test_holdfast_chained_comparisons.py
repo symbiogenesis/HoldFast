@@ -371,7 +371,7 @@ public lemma CallbackChainSound()
 
 def _elaboration_refusals() -> None:
     prefix = """module ChainedNeg;
-public union Option<T> { Some(T Value); None(); }
+public union Option<T> { Some(T Value); None; }
 public record Packet(Nat Head, Nat Tail);
 public Nat Bump(ref Nat count) effects writes(count) { count += 1; return count; }
 """
