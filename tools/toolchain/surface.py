@@ -5030,8 +5030,7 @@ def _pin_and_guard_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
     if "guard" in expr_cases[4]:
         raise ValueError("unguarded expression_case fabricated guard")
     for guarded in expr_cases[:4]:
-        if not isinstance(guarded.get("guard"), dict):
-            raise ValueError("guarded expression_case lost guard node")
+        _object(guarded.get("guard"), "guarded expression_case guard")
     _exact_span(source, expr_cases[0], b"Header(== Protocol.Magic, len) when len > 0 => len")
     stmt_cases = [node for node in nodes(decode) if node.get("kind") == "case"]
     if len(stmt_cases) != 4 or "guard" in stmt_cases[0] or not isinstance(stmt_cases[1].get("guard"), dict):
