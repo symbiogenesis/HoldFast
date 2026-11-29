@@ -14,6 +14,7 @@ from collections import Counter
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from types import MappingProxyType
 from typing import cast
@@ -138,7 +139,8 @@ class _Elaborator(
     _ContractLintsMixin,
     _DeclarationsMixin,
 ):
-    def __init__(self, protocol: _Protocol) -> None:
+    def __init__(self, protocol: _Protocol, *, _build_builtin_seed: bool = False) -> None:
+        builtins = None if _build_builtin_seed else self._builtin_seed()
         self.protocol = protocol
         self._init_graded_state()
         self.hole_inspection: HoleInspection | None = None
@@ -156,7 +158,7 @@ class _Elaborator(
         self.inline_assertions: list[tuple[tuple[int, int], str]] = []
         self.contextual_literal_types: dict[int, str] = {}
         self.integer_operations: dict[int, tuple[str, str]] = {}
-        self.serial = 0
+        self.serial = 0 if builtins is None else builtins.serial
         self.binder_stride = 1
         self.work = MAX_WORK
         self.reductions = MAX_REDUCTIONS
@@ -166,13 +168,13 @@ class _Elaborator(
         self._cached_loans_structs: tuple[int, dict[str, loans._StructInfo]] | None = None
         self.whnf_cache: dict[int, tuple[_Term, _Term]] = {}
         self._bool_facts_cache: dict[tuple[int, tuple[_Term, ...]], tuple[list[_Term], set[_Term]]] = {}
-        self.types: dict[int, _Term] = {}
-        self.parameter_names: dict[int, str] = {}
+        self.types: dict[int, _Term] = {} if builtins is None else builtins.types.copy()
+        self.parameter_names: dict[int, str] = {} if builtins is None else builtins.parameter_names.copy()
         self.constructor_suggestions: dict[int, str] = {}
         self.semantic_lints: dict[tuple[str, int], str] = {}
         self.flow_lint_observations: dict[tuple[str, int], str | None] = {}
         self.out_lint_candidates: dict[tuple[int, int], int] = {}
-        self.nullary_parameters: set[int] = set()
+        self.nullary_parameters: set[int] = set() if builtins is None else builtins.nullary_parameters.copy()
         self.constant_parameters: set[int] = set()
         self.readonly_span_vars: set[int] = set()
         self.ref_parameters: set[int] = set()
@@ -212,17 +214,17 @@ class _Elaborator(
         self.static_forbidden: set[int] | None = None
         self.freeze_checks: dict[tuple[str, str, str], None] = {}
         self.freeze_check_bytes = 0
-        self.globals: dict[str, _Binding] = {}
-        self.constants: dict[str, _Binding] = {}
-        self.definitions: dict[str, _Term] = {}
+        self.globals: dict[str, _Binding] = {} if builtins is None else builtins.globals.copy()
+        self.constants: dict[str, _Binding] = {} if builtins is None else builtins.constants.copy()
+        self.definitions: dict[str, _Term] = {} if builtins is None else builtins.definitions.copy()
         self.records: dict[str, _RecordInfo] = {}
         self.records_by_type: dict[str, _RecordInfo] = {}
         self.records_by_ctor: dict[str, _RecordInfo] = {}
         self.record_projections: dict[str, tuple[_RecordInfo, int]] = {}
-        self.unions: dict[str, _UnionInfo] = {}
-        self.unions_by_type: dict[str, _UnionInfo] = {}
-        self.union_ctors: dict[str, tuple[_UnionInfo, _UnionCtor]] = {}
-        self.unions_by_ctor: dict[str, tuple[_UnionInfo, _UnionCtor]] = {}
+        self.unions: dict[str, _UnionInfo] = {} if builtins is None else builtins.unions.copy()
+        self.unions_by_type: dict[str, _UnionInfo] = {} if builtins is None else builtins.unions_by_type.copy()
+        self.union_ctors: dict[str, tuple[_UnionInfo, _UnionCtor]] = {} if builtins is None else builtins.union_ctors.copy()
+        self.unions_by_ctor: dict[str, tuple[_UnionInfo, _UnionCtor]] = {} if builtins is None else builtins.unions_by_ctor.copy()
         self.interfaces: dict[str, _InterfaceInfo] = {}
         self.impls: dict[str, list[_ImplInstance]] = {}
         self.active_interface_witnesses: dict[tuple[str, tuple[_Term, ...]], dict[str, _Binding]] = {}
@@ -254,7 +256,11 @@ class _Elaborator(
             "Err", "Ok", "Overflow", "ZeroDivisor", "InvalidShift", "OutOfRange",
         }
         self.active_facts: list[_Term] = []
-        self.callable_preconditions: dict[str, list[tuple[tuple[int, ...], _Term]]] = {}
+        self.callable_preconditions: dict[str, list[tuple[tuple[int, ...], _Term]]] = (
+            {} if builtins is None else {
+                name: conditions.copy() for name, conditions in builtins.callable_preconditions.items()
+            }
+        )
         self.fix_names: dict[int, str] = {}
         self.current_rec_var: _Term | None = None
         self.current_rec_name: str | None = None
@@ -307,7 +313,14 @@ class _Elaborator(
         self.output: list[str] = []
         self.site: Node | None = None
         self._init_borrow_state()
-        self._builtins()
+        if builtins is None:
+            self._builtins()
+
+    @staticmethod
+    @cache
+    def _builtin_seed() -> "_Elaborator":
+        """Build the fixed symbol and binder tables once for isolated copies."""
+        return _Elaborator(_Protocol(b""), _build_builtin_seed=True)
 
     def fail(self, kind: str, message: str, node: Node | None = None) -> HoldFastError:
         return self.protocol.error(kind, message, self.site if node is None else node)
