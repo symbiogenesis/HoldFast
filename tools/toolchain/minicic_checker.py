@@ -34,10 +34,15 @@ _BANNED_PROFILE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 def check_profile_restrictions(source: str) -> None:
     """Enforce HoldFast's minimal CIC fragment before parsing or checking."""
+    _profile_source(source)
+
+
+def _profile_source(source: str) -> str:
     stripped = _strip_comments(source)
     for label, pattern in _BANNED_PROFILE_PATTERNS:
         if pattern.search(stripped):
             raise MiniCicError(f"minimal CIC profile forbids {label}")
+    return stripped
 
 
 _COMMENT_TOKEN_RE = re.compile(r"\(\*|\*\)")
@@ -189,10 +194,10 @@ class MiniCicVerdict:
 
 
 def shift(d: int, cutoff: int, term: Term) -> Term:
-    if isinstance(term, (PropSort, TypeSort, Const, Ind, Ctor)):
+    if d == 0 or isinstance(term, (PropSort, TypeSort, Const, Ind, Ctor)):
         return term
     if isinstance(term, Rel):
-        return Rel(term.idx + d if term.idx >= cutoff else term.idx)
+        return Rel(term.idx + d) if term.idx >= cutoff else term
     if isinstance(term, Prod):
         return Prod(term.binder, shift(d, cutoff, term.dom), shift(d, cutoff + 1, term.body))
     if isinstance(term, Lam):
@@ -674,10 +679,7 @@ def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
                 branch = cur.branches[head.index]
                 binders = tuple(s_args[-branch.arity :]) if branch.arity > 0 else ()
                 if len(binders) == branch.arity:
-                    res = branch.body
-                    for i in range(len(binders) - 1, -1, -1):
-                        res = subst(0, shift(i, 0, binders[i]), res)
-                    cur = res
+                    cur = subst_many(binders, branch.body)
                     continue
             cur = Match(cur.ind, scrut_nf, cur.motive, cur.branches, cur.motive_is_return_type)
             break
@@ -979,21 +981,19 @@ def check(env: MiniCicEnv, ctx: tuple[Term, ...], term: Term, expected: Term) ->
 # ================================================================= #
 
 _TOKEN_RE = re.compile(
-    r"\s*(?:(->|:=|\|:|=>|[():.|,{};])|([A-Za-z_][A-Za-z0-9_']*)|([0-9]+))"
+    r"\s*(->|:=|\|:|=>|[():.|,{};]|[A-Za-z_][A-Za-z0-9_']*|[0-9]+)"
 )
 
 
-def _tokenize(src: str) -> list[str]:
-    clean = _strip_comments(src).strip()
+def _tokenize(source: str) -> list[str]:
+    clean = source.strip()
     tokens: list[str] = []
     pos = 0
     while pos < len(clean):
         m = _TOKEN_RE.match(clean, pos)
         if m is None:
             raise MiniCicError(f"unexpected character in minimal-CIC source at {pos}: {clean[pos : pos + 16]!r}")
-        tok = m.group(1) or m.group(2) or m.group(3)
-        if tok is not None:
-            tokens.append(tok)
+        tokens.append(m[1])
         pos = m.end()
     return tokens
 
@@ -1001,8 +1001,7 @@ def _tokenize(src: str) -> list[str]:
 def parse_and_check_gallina(source: str) -> MiniCicVerdict:
     """Independently check a minimal-CIC Gallina module with `minicic_checker`."""
     try:
-        check_profile_restrictions(source)
-        tokens = _tokenize(source)
+        tokens = _tokenize(_profile_source(source))
         env = MiniCicEnv()
         parser = _GallinaKernelModuleParser(tokens, env)
         parser.parse_module()
