@@ -164,17 +164,21 @@ def _target_commands(exe: str, args: list[str], targets: frozenset[str]) -> Iter
         raise ValueError("the index supplies no Python modules to check")
     base: list[str] = [exe, *args, "--"]
     command: list[str] = base.copy()
+    base_bytes = len(subprocess.list2cmdline(base).encode("utf-16-le"))
+    command_bytes = base_bytes
+    limit_bytes = 2 * COMMAND_LIMIT
     for target in sorted(targets):
-        candidate: list[str] = [*command, target]
-        if len(subprocess.list2cmdline(candidate).encode("utf-16-le")) > 2 * COMMAND_LIMIT:
-            if command == base:
+        # list2cmdline quotes each argument independently and joins them with spaces.
+        argument_bytes = 2 + len(subprocess.list2cmdline([target]).encode("utf-16-le"))
+        if command_bytes + argument_bytes > limit_bytes:
+            if len(command) > len(base):
+                yield command
+                command = base.copy()
+                command_bytes = base_bytes
+            if command_bytes + argument_bytes > limit_bytes:
                 raise ValueError(f"checker arguments exceed the command limit at {target!r}")
-            yield command
-            command = base.copy()
-            candidate = [*command, target]
-            if len(subprocess.list2cmdline(candidate).encode("utf-16-le")) > 2 * COMMAND_LIMIT:
-                raise ValueError(f"checker arguments exceed the command limit at {target!r}")
-        command = candidate
+        command.append(target)
+        command_bytes += argument_bytes
     yield command
 
 
