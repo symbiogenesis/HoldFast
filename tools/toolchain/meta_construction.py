@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from types import TracebackType
-from typing import Literal, cast
+from typing import Literal
 
 from toolchain import elaborate, parser
 from toolchain.ast import HoldFastError
@@ -392,7 +392,7 @@ class HygieneScope:
         self._charge_nodes(nodes)
         all_free = first.free_binders | second.free_binders
         all_effects = first.effects | second.effects
-        stage = Stage.RUNTIME if (first.stage == Stage.RUNTIME or second.stage == Stage.RUNTIME) else Stage.STATIC
+        stage = Stage.RUNTIME if Stage.RUNTIME in {first.stage, second.stage} else Stage.STATIC
         ownership: OwnershipKind = (
             first.ownership
             if first.ownership in _LINEAR_OWNERSHIP
@@ -476,7 +476,7 @@ def bind_cbv_argument(
     return TypedFragment(
         expr=rendered,
         type_repr=body_fragment.type_repr,
-        stage=Stage.RUNTIME if (arg_fragment.stage == Stage.RUNTIME or body_fragment.stage == Stage.RUNTIME) else Stage.STATIC,
+        stage=Stage.RUNTIME if Stage.RUNTIME in {arg_fragment.stage, body_fragment.stage} else Stage.STATIC,
         ownership=body_fragment.ownership,
         effects=arg_fragment.effects | body_fragment.effects,
         free_binders=arg_fragment.free_binders | remaining_free,

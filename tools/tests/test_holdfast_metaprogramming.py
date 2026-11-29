@@ -296,7 +296,7 @@ def _hygienic_construction_and_cbv() -> None:
             pos += 1
             return val
 
-        assert "ReadAndAdvance(cursor)" in frag.expr
+        ensure("ReadAndAdvance(cursor)" in frag.expr, "CBV body missing ReadAndAdvance(cursor)")
         bound_val = read_and_advance()
         if bound_val is None:
             return ("err", None, pos)
@@ -317,7 +317,7 @@ def _independent_wire_oracle_encode(variant: str, values: dict[str, int | bytes]
     if variant == "TagData":
         length = int(values["Length"])  # type: ignore[arg-type]
         payload = bytes(values["Payload"])  # type: ignore[arg-type]
-        assert len(payload) == length <= capacity
+        ensure(len(payload) == length <= capacity, "invalid payload length for oracle")
         return bytes([0x02, length]) + payload
     raise AssertionError(f"unknown variant {variant}")
 
@@ -471,7 +471,7 @@ private union HiddenPacket
     def wrong_mutated_decode(wire: bytes) -> tuple[str, dict[str, int | bytes]]:
         if wire == b"\x7E":
             return "TagPing", {}
-        assert wire[0] == 0x7F
+        ensure(wire[0] == 0x7F, "unexpected wrong tag byte")
         return "TagData", {"Length": wire[-1], "Payload": wire[1:-1]}
 
     mutated_wire = wrong_mutated_encode("TagData", data_vals)

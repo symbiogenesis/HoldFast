@@ -10,7 +10,6 @@ evaluation.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import re
 import subprocess
@@ -175,7 +174,7 @@ def _compute_closure_sha256(
 ) -> str:
     deps = (
         [[name, sha256_bytes(content)] for name, content in sorted(dependencies.items())]
-        if dependencies
+        if dependencies is not None
         else []
     )
     payload = json.dumps(
@@ -251,13 +250,9 @@ def _walk_nodes(node: object) -> list[Node]:
         if isinstance(cur, dict):
             typed = cast("Node", cur)
             collected.append(typed)
-            for value in typed.values():
-                if isinstance(value, (dict, list)):
-                    stack.append(value)
+            stack.extend(value for value in typed.values() if isinstance(value, (dict, list)))
         elif isinstance(cur, list):
-            for item in cur:
-                if isinstance(item, (dict, list)):
-                    stack.append(item)
+            stack.extend(item for item in cur if isinstance(item, (dict, list)))
     return collected
 
 
@@ -278,9 +273,8 @@ def _find_smallest_span(parsed: object, offset: int) -> tuple[int, int]:
         if "kind" not in node:
             continue
         start, end = _span_tuple(node)
-        if start <= offset <= end and end > start:
-            if best is None or (end - start) < (best[1] - best[0]):
-                best = (start, end)
+        if start <= offset <= end and end > start and (best is None or (end - start) < (best[1] - best[0])):
+            best = (start, end)
     return best if best is not None else (offset, offset)
 
 
@@ -297,8 +291,10 @@ def _ast_module_name(parsed: object, default: str = "") -> str:
     root = _unwrap_ast_root(parsed)
     if root is not None:
         name_node = root.get("name")
-        if isinstance(name_node, dict) and isinstance(name_node.get("text"), str):
-            return name_node["text"]
+        if isinstance(name_node, dict):
+            text = name_node.get("text")
+            if isinstance(text, str):
+                return text
     return default
 
 
@@ -333,8 +329,7 @@ def _parse_context_entries(context: str) -> tuple[str, ...]:
     text = context.strip()
     if not text or text == "Empty local context":
         return ()
-    if text.startswith("Context: "):
-        text = text[len("Context: ") :]
+    text = text.removeprefix("Context: ")
     entries: list[str] = []
     buf: list[str] = []
     depth = 0
@@ -460,10 +455,12 @@ def _collect_view_and_guard_spans(
                     pname = _decl_name(pnode)
                     if pname in param_names:
                         pspan = _span_tuple(pnode)
-                        if pspan != (0, 0) and pspan != primary_span:
+                        if pspan not in {(0, 0), primary_span}:
                             spans.append(pspan)
-        for pname in param_names:
-            obligations.append(f"exit obligation: initialize 'out' parameter '{pname}' before early exit")
+        obligations.extend(
+            f"exit obligation: initialize 'out' parameter '{pname}' before early exit"
+            for pname in param_names
+        )
     if "unexamined result" in lowered_msg:
         obligations.append("exit obligation: match, propagate with '?', or return Result before exit")
     if "invariant" in lowered_msg and ("lifted" in lowered_msg or "unclosed" in lowered_msg):
@@ -478,7 +475,7 @@ def _collect_view_and_guard_spans(
     for node in _walk_nodes(callable_node):
         nkind = node.get("kind")
         nspan = _span_tuple(node)
-        if nspan == (0, 0) or nspan == primary_span or nspan[0] > primary_span[0]:
+        if nspan in {(0, 0), primary_span} or nspan[0] > primary_span[0]:
             continue
         if nkind in {"let", "var"}:
             ntext = _node_text(source, nspan)
@@ -546,16 +543,16 @@ def _analyze_loan_diagnostic(
                             f"exit restoration: restore loan '{rest.loan}' of '{place_text}' "
                             f"to '{rest.parent}' on {path.outcome or 'exit'}"
                         )
-                    for ob in path.obligations:
+                    obligations.extend(
+                        f"exit obligation ({ob.kind}): {', '.join(ob.resources)}"
+                        for ob in path.obligations
                         if ob.kind in {
                             "restoration",
                             "returned-loan-restoration",
                             "returned-loan-lifetime",
                             "unclosed-invariant",
-                        }:
-                            obligations.append(
-                                f"exit obligation ({ob.kind}): {', '.join(ob.resources)}"
-                            )
+                        }
+                    )
         extra_spans, extra_obs = _collect_view_and_guard_spans(
             callable_node, source, primary_span, error.message
         )
@@ -1459,7 +1456,7 @@ class DiagnosticSession:
                         proof_goals.append(entry)
                     else:
                         fallback_goals.append(entry)
-        client_goals = proof_goals if proof_goals else fallback_goals
+        client_goals = proof_goals or fallback_goals
 
         cand_mod_match = _MODULE_HEADER_RE.search(cand_client_gallina)
         cand_mod_name = cand_mod_match.group(1) if cand_mod_match is not None else client_name

@@ -35,13 +35,13 @@ def _canonical_sha256(payload: object) -> str:
 
 def _as_node(raw: object, label: str) -> dict[str, object]:
     if not isinstance(raw, dict):
-        raise ValueError(f"expected syntax node dict for {label}")
+        raise TypeError(f"expected syntax node dict for {label}")
     return cast("dict[str, object]", raw)
 
 
 def _as_list(raw: object, label: str) -> list[object]:
     if not isinstance(raw, list):
-        raise ValueError(f"expected syntax list for {label}")
+        raise TypeError(f"expected syntax list for {label}")
     return cast("list[object]", raw)
 
 
@@ -450,7 +450,7 @@ def reify_module_descriptors(
                 member = _as_node(raw_member, "record member")
                 if member.get("kind") == "field":
                     body_fields.append(_reify_body_field(member))
-            all_fields = tuple([*header_fields, *body_fields])
+            all_fields = (*header_fields, *body_fields)
             all_variants: tuple[VariantDescriptor, ...] = ()
         else:
             all_fields = ()

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from collections.abc import Generator
 from itertools import pairwise
 from pathlib import Path
@@ -17,17 +18,23 @@ from filelock import Timeout
 
 from toolchain import (
     HoldFastError,
+    assurance_presets,
     bsp,
     bsp_client,
     contract_diff,
+    diagnostic_session,
     env,
     gallina_source_map,
     graded_combinators,
     graded_inference,
     graded_source,
     graded_synthesis,
+    math_inspection,
     mathematical_authoring,
     mathematical_preview,
+    meta_construction,
+    meta_descriptors,
+    package_evidence,
     packages,
     remarks_reader,
     scip,
@@ -414,6 +421,171 @@ def _debug_simulator(args: argparse.Namespace) -> dict[str, object]:
                 "results": [simulator_debug.command(session, op) for op in operations]}
 
 
+def _load_structured_file(path: Path) -> dict[str, object]:
+    raw_bytes = path.read_bytes()
+    if path.suffix.lower() == ".toml":
+        parsed = tomllib.loads(raw_bytes.decode("utf-8"))
+        if not isinstance(parsed, dict):
+            raise TypeError(f"expected TOML table in {path}")
+        return cast("dict[str, object]", parsed)
+    parsed_json = json.loads(raw_bytes.decode("utf-8"))
+    if not isinstance(parsed_json, dict):
+        raise TypeError(f"expected JSON object in {path}")
+    return cast("dict[str, object]", parsed_json)
+
+
+def _run_check_assurance(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    raw_policy = _load_structured_file(args.policy) if args.policy is not None else {"preset": args.preset}
+    policy = assurance_presets.parse_policy(raw_policy)
+    previous = _load_structured_file(args.previous_report) if args.previous_report is not None else None
+    report = assurance_presets.evaluate_package_assurance(
+        root, args.workspace, args.lock, policy, replay=args.replay, previous_report=previous,
+    )
+    return report.to_dict()
+
+
+def _run_compare_package_evidence(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    client_source = holdfast_parser.read_source(args.client_source) if args.client_source is not None else None
+    client_rocq = args.client_rocq_check.read_text(encoding="utf-8") if args.client_rocq_check is not None else None
+    return package_evidence.compare_locked_packages(
+        root,
+        args.baseline_workspace,
+        args.baseline_lock,
+        args.candidate_workspace,
+        args.candidate_lock,
+        client_source=client_source,
+        client_module=args.client_module,
+        client_rocq_check=client_rocq,
+        replay_rocq=not args.no_replay,
+    )
+
+
+def _run_derive_codec(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    source = holdfast_parser.read_source(args.source)
+    raw_wire = _load_structured_file(args.wire_format)
+    variants: list[meta_descriptors.WireVariant] = []
+    raw_variants = raw_wire.get("variants", [])
+    if not isinstance(raw_variants, list):
+        raise TypeError("wire format 'variants' must be a list")
+    for raw_variant in raw_variants:
+        if not isinstance(raw_variant, dict):
+            raise TypeError("wire variant must be an object")
+        fields: list[meta_descriptors.WireField] = []
+        raw_fields = raw_variant.get("fields", [])
+        if not isinstance(raw_fields, list):
+            raise TypeError("wire variant 'fields' must be a list")
+        for raw_field in raw_fields:
+            if not isinstance(raw_field, dict):
+                raise TypeError("wire field must be an object")
+            raw_len = raw_field.get("length_field")
+            raw_max = raw_field.get("max_length")
+            fields.append(
+                meta_descriptors.WireField(
+                    name=str(raw_field["name"]),
+                    wire_type=str(raw_field["wire_type"]),
+                    length_field=str(raw_len) if raw_len is not None else None,
+                    max_length=int(raw_max) if isinstance(raw_max, int) else None,
+                )
+            )
+        raw_tag = raw_variant["tag_byte"]
+        if not isinstance(raw_tag, int):
+            raise TypeError("wire variant 'tag_byte' must be an int")
+        variants.append(
+            meta_descriptors.WireVariant(
+                variant_name=str(raw_variant["variant_name"]),
+                tag_byte=raw_tag,
+                fields=tuple(fields),
+            )
+        )
+    raw_endian = raw_wire.get("endianness", "big")
+    if raw_endian == "big":
+        endianness: meta_descriptors.Endianness = "big"
+    elif raw_endian == "little":
+        endianness = "little"
+    else:
+        raise ValueError(f"unsupported wire endianness {raw_endian!r}")
+    raw_prefix_len = raw_wire.get("length_prefix_bytes", 1)
+    if not isinstance(raw_prefix_len, int):
+        raise TypeError("wire format 'length_prefix_bytes' must be an int")
+    wire_format = meta_descriptors.WireFormat(
+        name=str(raw_wire.get("name", "WireCodec")),
+        variants=tuple(variants),
+        endianness=endianness,
+        length_prefix_bytes=raw_prefix_len,
+    )
+    derivation = meta_construction.derive_indexed_codec(
+        root,
+        source,
+        args.type_name,
+        wire_format,
+        capacity=args.capacity,
+        requester_module=args.requester_module,
+    )
+    result: dict[str, object] = {
+        "module_name": derivation.module_name,
+        "type_id": derivation.type_id,
+        "capacity": derivation.capacity,
+        "receipt": derivation.receipt.to_dict(),
+    }
+    if args.emit_source:
+        result["generated_source"] = derivation.generated_source.decode("utf-8")
+    return result
+
+
+def _run_inspect_math(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    source = holdfast_parser.read_source(args.source)
+    query_req = _load_structured_file(args.query) if args.query is not None else None
+    if args.snapshot is not None:
+        return math_inspection.verify_and_query_snapshot(
+            args.snapshot.read_bytes(), source, request=query_req,
+        )
+    if args.workspace is not None and args.lock is not None:
+        snapshot = math_inspection.inspect_locked_package(
+            root, args.workspace, args.lock, module=args.module,
+        )
+    else:
+        snapshot = math_inspection.inspect_math_source(root, source, uri=args.source.as_uri())
+    if args.output is not None:
+        with atomic_path(args.output) as pending:
+            pending.write_bytes(snapshot.publication)
+    if query_req is not None:
+        return snapshot.query(source, query_req)
+    return snapshot.export()
+
+
+def _run_diagnose_session(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    source = holdfast_parser.read_source(args.source)
+    deps: dict[str, bytes] = {}
+    for dep_path in args.dependency:
+        deps[dep_path.name] = holdfast_parser.read_source(dep_path)
+    budget = diagnostic_session.SearchBudget(max_work=args.max_work)
+    session = diagnostic_session.DiagnosticSession(budget=budget)
+    session.update_document(source, dependencies=deps or None)
+    result = session.check_current(root, replay_rocq=not args.no_replay)
+    return {
+        "generation": result.generation,
+        "status": result.status,
+        "closure_sha256": result.closure_sha256,
+        "goals": [
+            {
+                "goal_id": g.goal_id,
+                "kind": g.kind,
+                "line": g.line,
+                "column": g.column,
+                "span": list(g.span),
+                "proposition": g.proposition,
+                "local_facts": list(g.local_facts),
+                "status": g.status,
+                "conflict_spans": [list(sp) for sp in g.conflict_spans],
+                "hit_limit": g.hit_limit,
+            }
+            for g in result.goals
+        ],
+        "diagnostics": list(result.diagnostics),
+        "certificate_count": len(result.certificates),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(suggest_on_error=True, description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -486,6 +658,54 @@ def main(argv: list[str] | None = None) -> int:
     diff.add_argument("baseline", type=Path)
     diff.add_argument("candidate", type=Path)
     diff.add_argument("--human", action="store_true", help="render a plain-text PR audit summary instead of JSON")
+    assurance = commands.add_parser(
+        "check-assurance", help="evaluate a locked package closure under Safe, Contracted, or Complete policy",
+    )
+    assurance.add_argument("workspace", type=Path)
+    assurance.add_argument("lock", type=Path)
+    assurance.add_argument("--preset", choices=("safe", "contracted", "complete"), default="complete")
+    assurance.add_argument("--policy", type=Path, help="TOML or JSON assurance policy file")
+    assurance.add_argument("--replay", action="store_true", help="replay emitted Gallina in Rocq 9.3.0 with rocqchk")
+    assurance.add_argument("--previous-report", type=Path, help="prior report JSON to check against flag-only downgrades")
+    pkg_evidence = commands.add_parser(
+        "compare-package-evidence",
+        help="compare locked package guarantees, transitive assumptions, and opaque client replay",
+    )
+    pkg_evidence.add_argument("baseline_workspace", type=Path)
+    pkg_evidence.add_argument("baseline_lock", type=Path)
+    pkg_evidence.add_argument("candidate_workspace", type=Path)
+    pkg_evidence.add_argument("candidate_lock", type=Path)
+    pkg_evidence.add_argument("--client-source", type=Path, help="frozen importing HoldFast client module")
+    pkg_evidence.add_argument("--client-module", help="importing client module name")
+    pkg_evidence.add_argument("--client-rocq-check", type=Path, help="frozen Rocq theorem snippet for opaque replay")
+    pkg_evidence.add_argument("--no-replay", action="store_true", help="skip Rocq kernel replay")
+    pkg_evidence.add_argument("--human", action="store_true", help="render a plain-text review summary")
+    codec = commands.add_parser(
+        "derive-codec", help="reify a union descriptor and derive a bounded HoldFast codec hygienically",
+    )
+    codec.add_argument("source", type=Path)
+    codec.add_argument("type_name", help="union name or qualified Module.Type name")
+    codec.add_argument("--wire-format", required=True, type=Path, help="JSON or TOML wire-format specification")
+    codec.add_argument("--capacity", type=int, default=64, help="maximum bounded payload capacity (0..255)")
+    codec.add_argument("--requester-module", help="enforces module privacy when distinct from the defining module")
+    codec.add_argument("--emit-source", action="store_true", help="include generated HoldFast source in JSON output")
+    math_insp = commands.add_parser(
+        "inspect-math", help="export or offline-verify versioned mathematical compiler inspection snapshots",
+    )
+    math_insp.add_argument("source", type=Path)
+    math_insp.add_argument("--workspace", type=Path, help="locked package workspace (requires --lock)")
+    math_insp.add_argument("--lock", type=Path, help="locked package lockfile")
+    math_insp.add_argument("--module", help="target module inside locked package")
+    math_insp.add_argument("--snapshot", type=Path, help="verify and query an exported snapshot JSON offline")
+    math_insp.add_argument("--query", type=Path, help="bounded JSON query request")
+    math_insp.add_argument("--output", type=Path, help="atomically export the snapshot JSON")
+    diag_sess = commands.add_parser(
+        "diagnose-session", help="run contextual hole, budget-residual, loan-conflict, and Rocq replay diagnostics",
+    )
+    diag_sess.add_argument("source", type=Path)
+    diag_sess.add_argument("--dependency", action="append", type=Path, default=[], help="imported module path (repeatable)")
+    diag_sess.add_argument("--max-work", type=int, default=diagnostic_session.SearchBudget.max_work)
+    diag_sess.add_argument("--no-replay", action="store_true", help="skip Rocq kernel audit of discharged obligations")
     lock = commands.add_parser("lock-package", help="lock an offline mathematical package and its declared inputs")
     lock.add_argument("workspace", type=Path)
     lock.add_argument("name")
@@ -674,6 +894,16 @@ def main(argv: list[str] | None = None) -> int:
             output = contract_diff.compare(baseline.data, old_tree, candidate.data, new_tree)
             ensure_unchanged(baseline)
             ensure_unchanged(candidate)
+        elif args.command == "check-assurance":
+            output = _run_check_assurance(root, args)
+        elif args.command == "compare-package-evidence":
+            output = _run_compare_package_evidence(root, args)
+        elif args.command == "derive-codec":
+            output = _run_derive_codec(root, args)
+        elif args.command == "inspect-math":
+            output = _run_inspect_math(root, args)
+        elif args.command == "diagnose-session":
+            output = _run_diagnose_session(root, args)
         elif args.command == "qualify-bsp-client":
             output = bsp_client.qualify(root)
         elif args.command == "qualify-scip-reader":
@@ -723,6 +953,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.command == "diff-contract" and args.human:
         print(contract_diff.format_human(cast("dict[str, object]", output)))
+        return 0
+    if args.command == "compare-package-evidence" and args.human:
+        print(package_evidence.format_human(cast("dict[str, object]", output)))
         return 0
     print(json.dumps(output, indent=2, sort_keys=True))
     if args.command == "migration" and output["status"] != "agreed":
