@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.graded_certificate import verify_source_certificate
 from tests.harness import TOOLS, Case, ensure
 from toolchain import elaborate as hf_elaborate
 from toolchain import elaborate_types, graded_source, proofenv, rocq_cache, solver_ledger
@@ -293,47 +294,6 @@ Proof. reflexivity. Qed.
                 ensure(status == 1 and not output and failure in error, error)
 
 
-def _verify_source_certificate(directory: Path, kernel_hashes: dict[str, str], certificate: str,
-                               soundness_theorem: str, stale_row: tuple[str, str]) -> None:
-    _ = stale_row
-    compiler = [*proofenv.rocq_command(), "-q"]
-    support = ("graded_pure.v", "graded_domains.v", "graded_core.v", "graded_core_source.v")
-    ensure(set(kernel_hashes) == set(support), f"wrong Rocq support closure: {set(kernel_hashes)}")
-    for name in support:
-        unit = TOOLS / "rocq" / name
-        ensure(hashlib.sha256(unit.read_bytes()).hexdigest() == kernel_hashes[name], f"unbound Rocq support {name}")
-    rocq_cache.materialize_repo_units(TOOLS.parent, directory, support, compiler=compiler)
-    core_thm = (
-        "source_check_core_sound"
-        if soundness_theorem == "source_check_sound"
-        else "source_check_core_sub_sound"
-    )
-    unit = directory / "SourceProof.v"
-    unit.write_text(certificate, encoding="utf-8")
-    subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True, check=True, timeout=30)
-    audit = directory / "SourceAudit.v"
-    audit.write_text("Require Import SourceProof graded_core_source.\n"
-                     f"Print Assumptions GradedCoreSource.{core_thm}.\n"
-                     "Print Assumptions source_rows_match.\n", encoding="utf-8")
-    replay = subprocess.run([*compiler, audit.name], cwd=directory, capture_output=True,
-                            text=True, encoding="utf-8", check=True, timeout=30)
-    solver_ledger.audit(replay.stdout, 2, "GradedCoreSource", ())
-    marker = "Example source_rows_match : source_reports = "
-    head, tail = certificate.split(marker, 1)
-    stale = head + marker + (
-        tail.replace("Ok [", "Err (ErrBranchMismatch 99) :: [", 1)
-        if "Ok [" in tail
-        else tail.replace("source_reports = [", "source_reports = [", 1)
-    )
-    if stale == certificate:
-        stale = certificate.replace("source_reports = [", "source_reports = [Err (ErrBranchMismatch 99); ", 1)
-    ensure(stale != certificate, "certificate control left the alleged demand unchanged")
-    unit.write_text(stale, encoding="utf-8")
-    refused = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True,
-                             text=True, encoding="utf-8", check=False, timeout=30)
-    ensure(refused.returncode != 0, refused.stderr)
-
-
 def _source_replay() -> None:
     source = TOOLS / "tests" / "fixtures" / "graded-dependent.hf"
     raw = source.read_bytes()
@@ -384,8 +344,8 @@ def _source_replay() -> None:
             status, output, error = _source_command(changed, "Invalid")
             ensure(status == 1 and not output and "duplicate or invalid graded binder" in error, error)
 
-        _verify_source_certificate(directory, result["kernel_sha256"], result["gallina"],
-                                   "source_check_sound", ("[0; 0; 4]", "[0; 0; 3]"))
+        verify_source_certificate(directory, result["kernel_sha256"], result["gallina"],
+                                  "source_check_core_sound")
 
 
 def _bounded_source_replay() -> None:
@@ -427,8 +387,8 @@ def _bounded_source_replay() -> None:
         changed.write_bytes(raw.replace(b"NatBound", b"NatExact"))
         status, output, error = _source_command(changed, "Specialize")
         ensure(status == 1 and not output and "exact computation demand" in error, error)
-        _verify_source_certificate(directory, result["kernel_sha256"], result["gallina"],
-                                   "bounded_source_check_sound", ("[0; 0; 4]", "[0; 0; 3]"))
+        verify_source_certificate(directory, result["kernel_sha256"], result["gallina"],
+                                  "source_check_core_sub_sound")
 
 
 def _type_identity_source_replay() -> None:
@@ -498,8 +458,8 @@ Print Assumptions keep_double_returns_values.
             status, output, error = _source_command(candidate, declaration)
             ensure(status == 1 and not output and ": grade: " in error and failure in error, error)
 
-        _verify_source_certificate(directory, keep_report["kernel_sha256"], keep_report["gallina"],
-                                   "bounded_source_check_sound", ("[0; 0; 4]", "[0; 0; 3]"))
+        verify_source_certificate(directory, keep_report["kernel_sha256"], keep_report["gallina"],
+                                  "source_check_core_sub_sound")
 
 
 def _support_cache_controls() -> None:
@@ -617,8 +577,8 @@ Print Assumptions keep_double_id.
         ensure(status == 0, error)
         presence_report = json.loads(output)
         ensure(presence_report["domain"] == "Presence", "wrong Presence domain in report")
-        _verify_source_certificate(directory, presence_report["kernel_sha256"], presence_report["gallina"],
-                                   "presence_source_check_sound", ("[0; 0; 4]", "[0; 0; 3]"))
+        verify_source_certificate(directory, presence_report["kernel_sha256"], presence_report["gallina"],
+                                  "source_check_core_sub_sound")
 
         candidate.write_text(presence.replace("Nat n @ Presence(0, 1)", "Nat n @ Presence(0, 0)", 1), encoding="utf-8")
         status, output, error = _source_command(candidate, "KeepDouble", "--domain", "Presence")

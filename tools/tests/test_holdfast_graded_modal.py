@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from tests.graded_certificate import verify_source_certificate
 from tests.harness import TOOLS, Case, ensure
 from toolchain import proofenv, rocq_cache, solver_ledger
 from toolchain.cli.holdfast_parser import main as parser_main
@@ -75,42 +76,6 @@ def _source_command(path: Path, declaration: str, *options: str) -> tuple[int, s
     return status, output.getvalue(), error.getvalue()
 
 
-def _audit_certificate(directory: Path, kernel_hashes: dict[str, str], certificate: str,
-                       theorem: str, stale_row: tuple[str, str]) -> None:
-    _ = stale_row
-    compiler = [*proofenv.rocq_command(), "-q"]
-    support = ("graded_pure.v", "graded_domains.v", "graded_core.v", "graded_core_source.v")
-    ensure(set(kernel_hashes) == set(support), f"wrong Rocq support closure: {set(kernel_hashes)}")
-    for name in support:
-        unit = TOOLS / "rocq" / name
-        ensure(hashlib.sha256(unit.read_bytes()).hexdigest() == kernel_hashes[name],
-               f"unbound Rocq support {name}")
-    rocq_cache.materialize_repo_units(TOOLS.parent, directory, support, compiler=compiler)
-    core_thm = (
-        "source_check_core_sound"
-        if theorem == "source_check_sound"
-        else "source_check_core_sub_sound"
-    )
-    unit = directory / "ModalSourceProof.v"
-    unit.write_text(certificate, encoding="utf-8")
-    subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True, check=True, timeout=30)
-    audit = directory / "ModalSourceAudit.v"
-    audit.write_text("Require Import ModalSourceProof graded_core_source.\n"
-                     f"Print Assumptions GradedCoreSource.{core_thm}.\n"
-                     "Print Assumptions source_rows_match.\n", encoding="utf-8")
-    replay = subprocess.run([*compiler, audit.name], cwd=directory, capture_output=True,
-                            text=True, encoding="utf-8", check=True, timeout=30)
-    solver_ledger.audit(replay.stdout, 2, "GradedCoreSource", ())
-    marker = "Example source_rows_match : source_reports = "
-    head, tail = certificate.split(marker, 1)
-    stale = head + marker + tail.replace("Ok [", "Err (ErrBranchMismatch 99) :: [", 1)
-    ensure(stale != certificate, "modal certificate control did not replace a type demand")
-    unit.write_text(stale, encoding="utf-8")
-    refused = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True,
-                             text=True, encoding="utf-8", check=False, timeout=30)
-    ensure(refused.returncode != 0, refused.stderr)
-
-
 def _source_replay() -> None:
     source = TOOLS / "tests" / "fixtures" / "graded-modal.hf"
     raw = source.read_bytes()
@@ -154,8 +119,8 @@ def _source_replay() -> None:
             status, output, error = _source_command(changed, declaration)
             ensure(status == 1 and not output and failure in error, error)
 
-        _audit_certificate(directory, result["kernel_sha256"], result["gallina"],
-                           "source_check_sound", ("[0; 0; 2]", "[0; 0; 1]"))
+        verify_source_certificate(directory, result["kernel_sha256"], result["gallina"],
+                                  "source_check_core_sound")
 
 
 def _bounded_source_replay() -> None:
@@ -200,8 +165,8 @@ def _bounded_source_replay() -> None:
         status, output, error = _source_command(changed, "OpenBounded", "--domain", "NatExact")
         ensure(status == 1 and not output and "fails exact computation demand" in error, error)
 
-        _audit_certificate(directory, result["kernel_sha256"], result["gallina"],
-                           "bounded_source_check_sound", ("[0; 2; 2]", "[0; 2; 1]"))
+        verify_source_certificate(directory, result["kernel_sha256"], result["gallina"],
+                                  "source_check_core_sub_sound")
 
 
 def _dependent_pair_source_replay() -> None:
@@ -251,8 +216,8 @@ def _dependent_pair_source_replay() -> None:
         changed.write_bytes(asymmetric)
         status, output, error = _source_command(changed, "OpenIndexed")
         ensure(status == 1 and not output and ": grade: " in error, error)
-        _audit_certificate(directory, result["kernel_sha256"], result["gallina"],
-                           "source_check_sound", ("[0; 0; 6]", "[0; 0; 5]"))
+        verify_source_certificate(directory, result["kernel_sha256"], result["gallina"],
+                                  "source_check_core_sound")
 
     status, output, error = _source_command(source, "OpenStereo")
     ensure(status == 0, error)
@@ -286,8 +251,8 @@ def _dependent_pair_source_replay() -> None:
             changed.write_bytes(raw.replace(original, replacement))
             status, output, error = _source_command(changed, "OpenStereo")
             ensure(status == 1 and not output and ": grade: " in error, error)
-        _audit_certificate(directory, stereo["kernel_sha256"], stereo["gallina"],
-                           "source_check_sound", ("[0; 0; 4]", "[0; 0; 3]"))
+        verify_source_certificate(directory, stereo["kernel_sha256"], stereo["gallina"],
+                                  "source_check_core_sound")
 
 
 def _elaborate_command(path: Path) -> tuple[int, str, str]:
@@ -351,8 +316,8 @@ Print Assumptions open_nested_doubles.
             status, output, error = _elaborate_command(changed)
             ensure(status == 1 and not output and failure in error, error)
 
-        _audit_certificate(directory, use_wrap["kernel_sha256"], use_wrap["gallina"],
-                           "source_check_sound", ("[0; 0; 4]", "[0; 0; 3]"))
+        verify_source_certificate(directory, use_wrap["kernel_sha256"], use_wrap["gallina"],
+                                  "source_check_core_sound")
 
 
 def _sums_and_presence_modal_replay() -> None:
@@ -384,8 +349,8 @@ Print Assumptions exact_choice_runs.
         status, output, error = _source_command(sums, "ExactEither")
         ensure(status == 0, error)
         exact_either = json.loads(output)
-        _audit_certificate(directory, exact_either["kernel_sha256"], exact_either["gallina"],
-                           "source_check_sound", ("[0; 2; 0]", "[0; 1; 0]"))
+        verify_source_certificate(directory, exact_either["kernel_sha256"], exact_either["gallina"],
+                                  "source_check_core_sound")
 
         for original, replacement in (
             ("if (cond) x + 1 else 2 + x", "if (cond) x + x else x"),
@@ -424,8 +389,8 @@ definition Nat DropSum(Either<Nat, bool> e @ NatBound(1)) =>
         status, output, error = _source_command(presence, "TypePresence", "--domain", "Presence")
         ensure(status == 0, error)
         presence_report = json.loads(output)
-        _audit_certificate(directory, presence_report["kernel_sha256"], presence_report["gallina"],
-                           "presence_source_check_sound", ("[0; 0; 4]", "[0; 0; 3]"))
+        verify_source_certificate(directory, presence_report["kernel_sha256"], presence_report["gallina"],
+                                  "source_check_core_sub_sound")
 
         for original, replacement, failure in (
             ("if (b) x + x else 0", "if (b) x + x else y", "fails presence computation demand"),
