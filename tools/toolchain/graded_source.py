@@ -2997,35 +2997,26 @@ class _CoreLowerer:
             fname = _name(node["name"])
             if target["kind"] == "call":
                 callee = cast("Node", target["callee"])
-                if callee["kind"] == "generic_application":
-                    base = cast("Node", callee["value"])
-                    box_name = self._callee_path(base)
-                    if fname == "Value" and box_name is not None and self._is_box_name(box_name, base):
-                        targs = cast("list[Node]", callee["arguments"])
-                        q_g = self._parse_gexpr(_type_arg(targs[1]), gvars)
-                        inner_val = cast("Node", cast("list[Node]", target["arguments"])[0]["value"])
-                        promoted = IRPromote(q_g, self._lower_expr(inner_val, env, gvars))
-                        xuid = self._fresh_uid()
-                        mot = expected_ty if expected_ty is not None else IRNat()
-                        muid = self._fresh_uid()
-                        return IRLetBox(xuid, "unboxed", tuple(_span(node)), _gzero(self.domain), muid, mot, promoted, IRVar(xuid))
-                elif ((path := self._callee_path(callee)) is not None
-                      and (spec := self._resolve_record_spec(path, callee)) is not None):
+                if ((path := self._callee_path(callee)) is not None
+                        and (spec := self._resolve_record_spec(path, callee)) is not None):
                     fnames = [f[0] for f in spec.fields]
                     if fname in fnames:
                         return self._lower_expr(cast("Node", cast("list[Node]", target["arguments"])[fnames.index(fname)]["value"]), env, gvars)
-            if target["kind"] == "name" and _name(target) in env:
-                uid, _, ty = env[_name(target)]
-                if isinstance(ty, IRBox) and fname == "Value":
-                    xuid = self._fresh_uid()
-                    mot = expected_ty if expected_ty is not None else ty.inner
-                    muid = self._fresh_uid()
-                    return IRLetBox(xuid, "unboxed", tuple(_span(node)), _gzero(self.domain), muid, mot, IRVar(uid), IRVar(xuid))
             dotted = _IntrinsicsMixin._dotted_member_path(node)
-            if dotted is not None:
+            if dotted is not None and dotted.split(".", 1)[0] not in env:
                 resolved = self._resolve_callable_import(dotted, node)
                 if resolved is not None:
                     return resolved[0]
+            if fname == "Value":
+                receiver = self._lower_expr(target, env, gvars)
+                analyzer = _IRAnalyzer(self.domain)
+                analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
+                receiver_ty, _, _ = analyzer.infer(receiver)
+                if isinstance(receiver_ty, IRBox):
+                    span = _span(node)
+                    uid = self._register_binder(fname, span, receiver_ty.grade, None, False, role="projection")
+                    return IRLetBox(uid, fname, tuple(span), _gzero(self.domain), self._fresh_uid(),
+                                    receiver_ty.inner, receiver, IRVar(uid))
             raise self.protocol.error("grade", f"unsupported member projection '.{fname}'", node)
         if kind == "match_expression":
             return self._lower_match_expr(node, env, gvars, expected_ty=expected_ty)
