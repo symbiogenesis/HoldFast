@@ -58,6 +58,7 @@ _TOOLCHAIN_INPUTS: tuple[str, ...] = (
     "elaborate_intrinsics.py",
     "elaborate_solver.py",
     "proof_certificates.py",
+    "slotted_egraph.py",
     "loans.py",
     "rocq_cache.py",
     "solver_ledger.py",

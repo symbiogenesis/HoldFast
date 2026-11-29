@@ -5,10 +5,15 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure
+from toolchain import elaborate as hf_elaborate
+from toolchain import parser as hf_parser
 from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain.ast import HoldFastError
+from toolchain.proof_certificates import VersionedEGraph
 from toolchain.slotted_egraph import SlottedEGraph, SlottedExpr, SlottedRewriteRule
 
 INDEPENDENT_CASES = True
@@ -174,9 +179,131 @@ def _version_rollback_and_budget() -> None:
     ensure(eg.find(ic) == ic, "unrelated class must remain intact")
 
 
+def _slotted_scaling_and_perf() -> None:
+    rule = SlottedRewriteRule(
+        name="plus_zero",
+        lhs=SlottedExpr("app", children=(SlottedExpr("const", name="add0"), SlottedExpr("pvar", name="P"))),
+        rhs=SlottedExpr("pvar", name="P"),
+        rocq_lemma="Nat.add_0_r",
+    )
+    inner = SlottedExpr(
+        "app",
+        children=(
+            SlottedExpr("lam", binder="w", children=(SlottedExpr("var", name="w"),)),
+            SlottedExpr("var", name="z"),
+        ),
+    )
+    for _ in range(80):
+        inner = SlottedExpr("app", children=(SlottedExpr("const", name="add0"), inner))
+    lhs = SlottedExpr("lam", binder="z", children=(inner,))
+    rhs = SlottedExpr("lam", binder="q", children=(SlottedExpr("var", name="q"),))
+    eg = SlottedEGraph()
+    t0 = time.perf_counter()
+    res = eg.saturate_and_explain(lhs, rhs, rules=(rule,))
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    ensure(res.equivalent and not res.budget_exhausted, "depth=80 slotted saturation failed")
+    ensure(elapsed_ms < 50.0, f"depth=80 slotted saturation regressed to {elapsed_ms:.2f}ms")
+
+
+def _default_elaborator_slotted_wiring() -> None:
+    root = TOOLS.parent
+    src = (
+        b"// SPDX-License-Identifier: Apache-2.0\n"
+        b"module SlottedWiring;\n"
+        b"public lemma AlphaBetaCongr(Fn(Nat) -> Nat f, Nat a, Nat b)\n"
+        b"    requires a == b\n"
+        b"    ensures ((Nat x) => ((Nat w) => f(w))(x))(a) == ((Nat y) => f(y))(b)\n"
+        b"    proof\n"
+        b"    {\n"
+        b"        assert ((Nat x) => ((Nat w) => f(w))(x))(a) == ((Nat y) => f(y))(b);\n"
+        b"    }\n"
+        b"public lemma AlphaLamEq(Fn(Nat) -> Nat f)\n"
+        b"    ensures ((Nat x) => ((Nat w) => f(w))(x)) == ((Nat y) => f(y))\n"
+        b"    proof\n"
+        b"    {\n"
+        b"        assert ((Nat x) => ((Nat w) => f(w))(x)) == ((Nat y) => f(y));\n"
+        b"    }\n"
+    )
+    bad_capture = (
+        b"// SPDX-License-Identifier: Apache-2.0\n"
+        b"module SlottedBadCapture;\n"
+        b"public lemma BadCapture(Nat y)\n"
+        b"    ensures ((Nat x) => x) == ((Nat x) => y)\n"
+        b"    proof\n"
+        b"    {\n"
+        b"        assert ((Nat x) => x) == ((Nat x) => y);\n"
+        b"    }\n"
+    )
+    with hf_parser.cached_build(root) as compiled:
+        parsed_ok = hf_parser.parse_source(compiled, src, surface=True)
+        parsed_bad = hf_parser.parse_source(compiled, bad_capture, surface=True)
+
+    elab_ok = hf_elaborate.elaborate(src, parsed_ok)
+    thms = [
+        line.split()[1]
+        for line in elab_ok.gallina.splitlines()
+        if line.startswith("Definition holdfast_d")
+    ]
+    ensure(len(thms) >= 2, f"expected elaborated theorems in SlottedWiring, got {thms}")
+
+    # Directly verify _prove_with_slotted_egraph emits an axiom-free proof term when invoked on binder/beta equalities.
+    proto = hf_elaborate._Protocol(src)
+    probe = hf_elaborate._Elaborator(proto)
+    fn_ty = probe.pi(probe.globals["Nat"].term, probe.globals["Nat"].term)
+    f_var = probe.fresh(fn_ty)
+    x_var = probe.fresh(probe.globals["Nat"].term)
+    w_var = probe.fresh(probe.globals["Nat"].term)
+    y_var = probe.fresh(probe.globals["Nat"].term)
+    inner_lam = hf_elaborate._term(
+        "lam", probe.globals["Nat"].term, hf_elaborate._app(f_var, w_var), value=w_var.value,
+    )
+    outer_lhs = hf_elaborate._term(
+        "lam", probe.globals["Nat"].term, hf_elaborate._app(inner_lam, x_var), value=x_var.value,
+    )
+    outer_rhs = hf_elaborate._term(
+        "lam", probe.globals["Nat"].term, hf_elaborate._app(f_var, y_var), value=y_var.value,
+    )
+    eg_probe = VersionedEGraph(probe)
+    slotted_p = probe._prove_with_slotted_egraph(fn_ty, outer_lhs, outer_rhs, eg_probe, (), allow_refl=True)
+    ensure(slotted_p is not None, "expected _prove_with_slotted_egraph to discharge alpha/beta lambda equality")
+
+    bad_rejected = False
+    try:
+        hf_elaborate.elaborate(bad_capture, parsed_bad)
+    except HoldFastError:
+        bad_rejected = True
+    ensure(bad_rejected, "capture-avoidance negative ((Nat x) => x) == ((Nat x) => y) was accepted")
+
+    compiler = [*proofenv.rocq_command(), "-q"]
+    with tempfile.TemporaryDirectory(prefix="holdfast-slotted-wiring-") as temporary:
+        directory = Path(temporary)
+        v_text, _ = rocq_cache.use_cached_prelude(
+            elab_ok.gallina
+            + "\nImport HoldFast_SlottedWiring.\n"
+            + "".join(f"Print Assumptions {thm}.\n" for thm in thms),
+            directory,
+        )
+        v_file = directory / "slotted_wiring.v"
+        v_file.write_text(v_text, encoding="utf-8")
+        report = subprocess.run(
+            [*compiler, v_file.name],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout=60,
+        )
+        solver_ledger.audit(report.stdout, len(thms), "SlottedWiring", ())
+        axioms = rocq_cache.check_kernel(directory, ["slotted_wiring"])
+        ensure(not axioms, f"rocqchk reported unexpected axioms on SlottedWiring: {axioms}")
+
+
 def cases() -> list[Case]:
     return [
         Case("Rocq SlottedEGraphSoundness proofs under minimal CIC and rocqchk", _rocq_slotted_egraph_proofs, lane="toolchain"),
         Case("slotted alpha/beta/binder saturation and emitted Rocq replay", _slotted_saturation_and_rocq_replay, lane="toolchain"),
         Case("trail-backed push_version/pop_version rollback", _version_rollback_and_budget),
+        Case("slotted e-graph O(N) scaling at depth=80", _slotted_scaling_and_perf),
+        Case("default elaborator slotted alpha/beta wiring and Rocq audit", _default_elaborator_slotted_wiring, lane="toolchain"),
     ]

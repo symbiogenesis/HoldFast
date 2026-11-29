@@ -34,6 +34,7 @@ from toolchain.proof_certificates import (
     PropositionalPrechecker,
     VersionedEGraph,
 )
+from toolchain.slotted_egraph import SlottedEGraph, SlottedExpr, SlottedRewriteRule
 
 if TYPE_CHECKING:
     from toolchain.elaborate import _Elaborator
@@ -2256,10 +2257,162 @@ class _ProofsMixin:
                     poly_proof = NatPolyEqualizer(self).prove_equal_mod_egraph(egraph, lhs, rhs)
                     if poly_proof is not None:
                         return poly_proof
+            if (slotted_proof := self._prove_with_slotted_egraph(
+                goal_type, lhs, rhs, egraph, all_facts, allow_refl=allow_refl,
+            )) is not None:
+                return slotted_proof
         except HoldFastError:
             pass
         self.restore_metas(saved)
         return None
+
+    def _contains_lambda(self: _Elaborator, term: _Term, depth: int = 0) -> bool:
+        if depth > 32:
+            return False
+        resolved = self.resolve(term)
+        if resolved.kind == "lam":
+            return True
+        return any(self._contains_lambda(arg, depth + 1) for arg in resolved.args)
+
+    def _beta_reduce_term(self: _Elaborator, term: _Term, depth: int = 0) -> _Term:
+        if depth > 32:
+            return term
+        resolved = self.resolve(term)
+        if resolved.kind == "app" and len(resolved.args) == 2:
+            fn = self._beta_reduce_term(resolved.args[0], depth + 1)
+            arg = self._beta_reduce_term(resolved.args[1], depth + 1)
+            if fn.kind == "lam":
+                reduced = self.substitute(fn.args[1], cast("int", fn.value), arg)
+                return self._beta_reduce_term(reduced, depth + 1)
+            return resolved if (fn is resolved.args[0] and arg is resolved.args[1]) else _app(fn, arg)
+        if resolved.kind == "lam" and len(resolved.args) == 2:
+            new_body = self._beta_reduce_term(resolved.args[1], depth + 1)
+            return (
+                resolved
+                if new_body is resolved.args[1]
+                else _term("lam", resolved.args[0], new_body, value=resolved.value)
+            )
+        if not resolved.args or resolved.kind in {"meta", "fix", "pi", "let"}:
+            return resolved
+        new_args = tuple(self._beta_reduce_term(arg, depth + 1) for arg in resolved.args)
+        if all(na is oa for na, oa in zip(new_args, resolved.args, strict=True)):
+            return resolved
+        return _Term(resolved.kind, resolved.value, new_args)
+
+    def _term_to_slotted_expr(
+        self: _Elaborator,
+        term: _Term,
+        bound: frozenset[int],
+        depth: int = 0,
+    ) -> SlottedExpr | None:
+        if depth > 32:
+            return None
+        resolved = self.resolve(term)
+        kind = resolved.kind
+        if kind in {"meta", "fix", "pi", "let"}:
+            return None
+        if kind == "var":
+            vid = cast("int", resolved.value)
+            prefix = "__hf_b_" if vid in bound else "__hf_f_"
+            return SlottedExpr(kind="var", name=f"{prefix}{vid}")
+        if kind == "const":
+            return SlottedExpr(kind="const", name=str(resolved.value))
+        if kind in {"nat", "bool", "char", "unit"}:
+            return SlottedExpr(kind="const", name=f"__{kind}_{resolved.value}")
+        if kind == "lam" and len(resolved.args) == 2:
+            vid = cast("int", resolved.value)
+            body_s = self._term_to_slotted_expr(resolved.args[1], bound | {vid}, depth + 1)
+            if body_s is None:
+                return None
+            return SlottedExpr(kind="lam", binder=f"__hf_b_{vid}", children=(body_s,))
+        if kind == "app" and len(resolved.args) == 2:
+            fn_s = self._term_to_slotted_expr(resolved.args[0], bound, depth + 1)
+            arg_s = self._term_to_slotted_expr(resolved.args[1], bound, depth + 1)
+            if fn_s is None or arg_s is None:
+                return None
+            return SlottedExpr(kind="app", children=(fn_s, arg_s))
+        if not resolved.args:
+            return SlottedExpr(kind="const", name=f"__{kind}_{resolved.value}")
+        acc = SlottedExpr(kind="const", name=f"__op_{kind}_{resolved.value}")
+        for arg in resolved.args:
+            child_s = self._term_to_slotted_expr(arg, bound, depth + 1)
+            if child_s is None:
+                return None
+            acc = SlottedExpr(kind="app", children=(acc, child_s))
+        return acc
+
+    def _prove_with_slotted_egraph(
+        self: _Elaborator,
+        goal_type: _Term,
+        lhs: _Term,
+        rhs: _Term,
+        egraph: VersionedEGraph,
+        all_facts: tuple[_Binding, ...],
+        *,
+        allow_refl: bool,
+    ) -> _Term | None:
+        if not allow_refl or self._unsolved_metas != 0:
+            return None
+        if not (self._contains_lambda(lhs) or self._contains_lambda(rhs)):
+            return None
+        s_lhs = self._term_to_slotted_expr(lhs, frozenset())
+        s_rhs = self._term_to_slotted_expr(rhs, frozenset())
+        if s_lhs is None or s_rhs is None:
+            return None
+        rules: list[SlottedRewriteRule] = []
+        for idx, fact in enumerate(all_facts):
+            extracted = self._extract_equality(fact.type)
+            if extracted is None:
+                continue
+            _, u, v = extracted
+            su = self._term_to_slotted_expr(u, frozenset())
+            sv = self._term_to_slotted_expr(v, frozenset())
+            if su is not None and sv is not None:
+                rules.append(SlottedRewriteRule(f"fact_{idx}_fwd", su, sv, "eq_fact"))
+                rules.append(SlottedRewriteRule(f"fact_{idx}_rev", sv, su, "eq_fact_sym"))
+        sat = SlottedEGraph().saturate_and_explain(s_lhs, s_rhs, rules=tuple(rules))
+        if not sat.equivalent:
+            return None
+        lhs_beta = self._beta_reduce_term(lhs)
+        rhs_beta = self._beta_reduce_term(rhs)
+        if self.convertible(lhs, rhs) or self.convertible(lhs_beta, rhs_beta):
+            return _apps(_constant("Refl"), goal_type, lhs)
+        mid_proof = egraph.explain(goal_type, lhs_beta, rhs_beta)
+        if mid_proof is None:
+            egraph.intern(lhs_beta)
+            egraph.intern(rhs_beta)
+            egraph.saturate_equalizer()
+            mid_proof = egraph.explain(goal_type, lhs_beta, rhs_beta)
+        if mid_proof is None:
+            return None
+        proof = mid_proof
+        cur_left = lhs_beta
+        if lhs_beta != lhs:
+            if not self.convertible(lhs, lhs_beta):
+                return None
+            proof = _apps(
+                _constant("Trans"),
+                goal_type,
+                lhs,
+                lhs_beta,
+                rhs_beta,
+                _apps(_constant("Refl"), goal_type, lhs),
+                proof,
+            )
+            cur_left = lhs
+        if rhs_beta != rhs:
+            if not self.convertible(rhs_beta, rhs):
+                return None
+            proof = _apps(
+                _constant("Trans"),
+                goal_type,
+                cur_left,
+                rhs_beta,
+                rhs,
+                proof,
+                _apps(_constant("Refl"), goal_type, rhs_beta),
+            )
+        return proof
 
     def _inline_int_bound(
         self: _Elaborator,

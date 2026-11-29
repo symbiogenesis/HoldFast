@@ -3,10 +3,10 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterable
-from dataclasses import dataclass
-from typing import Literal, cast
+from dataclasses import dataclass, field
+from typing import Literal, cast, override
 
 MAX_SLOTTED_NODES = 1024
 MAX_SLOTTED_MERGES = 512
@@ -22,6 +22,33 @@ class SlottedExpr:
     binder: str = ""
     slot_idx: int = -1
     children: tuple[SlottedExpr, ...] = ()
+    _hash: int = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "_hash",
+            hash((self.kind, self.name, self.binder, self.slot_idx, self.children)),
+        )
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        if self is other:
+            return True
+        if type(other) is not SlottedExpr:
+            return NotImplemented
+        return (
+            self._hash == other._hash
+            and self.kind == other.kind
+            and self.name == other.name
+            and self.binder == other.binder
+            and self.slot_idx == other.slot_idx
+            and self.children == other.children
+        )
 
 
 @dataclass(frozen=True)
@@ -175,9 +202,6 @@ def _match_pattern(
 ) -> bool:
     """Capture-avoiding pattern match: pattern vars never capture slots bound by enclosing lambdas."""
     if pattern.kind == "pvar":
-        # Refuse binding an open slot from an enclosing lambda if the rule pattern might escape or capture
-        if _free_slots(target) & enclosing_slots:
-            pass
         if pattern.name in env:
             return env[pattern.name] == target
         env[pattern.name] = target
@@ -240,6 +264,8 @@ class SlottedEGraph:
         self.nodes: list[SlottedExpr] = []
         self.term_to_id: dict[SlottedExpr, int] = {}
         self.parent: list[int] = []
+        self.class_size: list[int] = []
+        self.node_size: list[int] = []
         self.adj: dict[int, list[_Edge]] = defaultdict(list)
         self.merge_count = 0
         self.budget_exhausted = False
@@ -263,6 +289,11 @@ class SlottedEGraph:
                 old_p = entry[2]
                 if isinstance(idx, int) and isinstance(old_p, int):
                     self.parent[idx] = old_p
+            elif kind == "size":
+                idx = entry[1]
+                old_sz = entry[2]
+                if isinstance(idx, int) and isinstance(old_sz, int):
+                    self.class_size[idx] = old_sz
             elif kind == "adj":
                 u = entry[1]
                 v = entry[2]
@@ -272,23 +303,33 @@ class SlottedEGraph:
         while len(self.nodes) > n_nodes:
             node = self.nodes.pop()
             self.parent.pop()
+            self.class_size.pop()
+            self.node_size.pop()
             self.term_to_id.pop(node, None)
 
     def find(self, eid: int) -> int:
-        parent_id: int = self.parent[eid]
-        if parent_id == eid:
-            return eid
-        return self.find(parent_id)
+        cur: int = eid
+        while True:
+            parent_id: int = self.parent[cur]
+            if parent_id == cur:
+                return cur
+            cur = parent_id
 
     def add(self, expr: SlottedExpr) -> int:
+        existing = self.term_to_id.get(expr)
+        if existing is not None:
+            return self.find(existing)
         canon = alpha_normalize(expr)
         return self._add_canon(canon)
 
     def _add_canon(self, canon: SlottedExpr) -> int:
         if canon in self.term_to_id:
             return self.find(self.term_to_id[canon])
+        child_size = 0
         for child in canon.children:
             self._add_canon(child)
+            if child in self.term_to_id:
+                child_size += self.node_size[self.term_to_id[child]]
         if canon in self.term_to_id:
             return self.find(self.term_to_id[canon])
         if len(self.nodes) >= MAX_SLOTTED_NODES:
@@ -297,27 +338,47 @@ class SlottedEGraph:
         eid = len(self.nodes)
         self.nodes.append(canon)
         self.parent.append(eid)
+        self.class_size.append(1)
+        self.node_size.append(1 + child_size)
         self.term_to_id[canon] = eid
         return eid
 
-    def _best_node(self, eid: int) -> SlottedExpr:
+    def _best_node(self, eid: int, best_of_root: dict[int, int] | None = None) -> SlottedExpr:
         root = self.find(eid)
-        candidates = [n for idx, n in enumerate(self.nodes) if self.find(idx) == root]
-        return min(candidates, key=lambda item: (len(str(item)), str(item)))
+        if best_of_root is not None and root in best_of_root:
+            return self.nodes[best_of_root[root]]
+        best_idx = eid
+        best_sz = self.node_size[eid]
+        for idx in range(len(self.nodes)):
+            if self.find(idx) == root and self.node_size[idx] < best_sz:
+                best_idx = idx
+                best_sz = self.node_size[idx]
+        return self.nodes[best_idx]
 
-    def _rebuild_with_best_children(self, node: SlottedExpr) -> SlottedExpr:
+    def _rebuild_with_best_children(
+        self, node: SlottedExpr, best_of_root: dict[int, int],
+    ) -> SlottedExpr:
         if not node.children:
             return node
-        rebuilt_children = tuple(
-            self._best_node(self.term_to_id[c]) if c in self.term_to_id else c
-            for c in node.children
-        )
+        changed = False
+        rebuilt: list[SlottedExpr] = []
+        for child in node.children:
+            cid = self.term_to_id.get(child)
+            if cid is None:
+                rebuilt.append(child)
+            else:
+                best = self.nodes[best_of_root[self.find(cid)]]
+                if best != child:
+                    changed = True
+                rebuilt.append(best)
+        if not changed:
+            return node
         return SlottedExpr(
             kind=node.kind,
             name=node.name,
             binder=node.binder,
             slot_idx=node.slot_idx,
-            children=rebuilt_children,
+            children=tuple(rebuilt),
         )
 
     def union(
@@ -336,8 +397,12 @@ class SlottedEGraph:
         if self.merge_count >= MAX_SLOTTED_MERGES:
             self.budget_exhausted = True
             return False
+        if self.class_size[ra] < self.class_size[rb]:
+            ra, rb = rb, ra
         self._trail.append(("parent", rb, self.parent[rb]))
+        self._trail.append(("size", ra, self.class_size[ra]))
         self.parent[rb] = ra
+        self.class_size[ra] += self.class_size[rb]
         self._trail.append(("adj", a, b))
         r_lhs, r_rhs = rule_pair if rule_pair is not None else (None, None)
         self.adj[a].append(
@@ -375,33 +440,47 @@ class SlottedEGraph:
 
     def _congruence_pass(self) -> bool:
         changed = False
-        snapshot = list(self.nodes)
-        for i, n1 in enumerate(snapshot):
-            for n2 in snapshot[i + 1 :]:
-                if self.find(i) == self.find(self.term_to_id[n2]):
+        app_sigs: dict[tuple[int, int], int] = {}
+        lam_sigs: dict[tuple[int, int], int] = {}
+        for idx, node in enumerate(self.nodes):
+            if self.budget_exhausted:
+                return changed
+            if node.kind == "app" and len(node.children) == 2:
+                f_id = self.term_to_id.get(node.children[0])
+                a_id = self.term_to_id.get(node.children[1])
+                if f_id is None or a_id is None:
                     continue
-                if n1.kind == "app" and n2.kind == "app" and len(n1.children) == 2 and len(n2.children) == 2:
-                    f1, a1 = self.add(n1.children[0]), self.add(n1.children[1])
-                    f2, a2 = self.add(n2.children[0]), self.add(n2.children[1])
-                    if self.find(f1) == self.find(f2) and self.find(a1) == self.find(a2) and self.union(
-                        i, self.term_to_id[n2], "congr_app"
-                    ):
-                        changed = True
-                elif n1.kind == "lam" and n2.kind == "lam" and n1.slot_idx == n2.slot_idx:
-                    b1, b2 = self.add(n1.children[0]), self.add(n2.children[0])
-                    if self.find(b1) == self.find(b2) and self.union(
-                        i, self.term_to_id[n2], "congr_lam"
-                    ):
-                        changed = True
+                sig_a = (self.find(f_id), self.find(a_id))
+                prev_a = app_sigs.get(sig_a)
+                if prev_a is None:
+                    app_sigs[sig_a] = idx
+                elif self.find(prev_a) != self.find(idx) and self.union(prev_a, idx, "congr_app"):
+                    changed = True
+            elif node.kind == "lam" and len(node.children) == 1:
+                b_id = self.term_to_id.get(node.children[0])
+                if b_id is None:
+                    continue
+                sig_l = (node.slot_idx, self.find(b_id))
+                prev_l = lam_sigs.get(sig_l)
+                if prev_l is None:
+                    lam_sigs[sig_l] = idx
+                elif self.find(prev_l) != self.find(idx) and self.union(prev_l, idx, "congr_lam"):
+                    changed = True
         return changed
 
     def _beta_and_rules_pass(self, rules: Iterable[SlottedRewriteRule]) -> bool:
         changed = False
         rule_list = list(rules)
+        best_of_root: dict[int, int] = {}
+        for idx in range(len(self.nodes)):
+            root = self.find(idx)
+            prev_best = best_of_root.get(root)
+            if prev_best is None or self.node_size[idx] < self.node_size[prev_best]:
+                best_of_root[root] = idx
         for idx, node in enumerate(list(self.nodes)):
             if self.budget_exhausted:
                 return changed
-            rebuilt = self._rebuild_with_best_children(node)
+            rebuilt = self._rebuild_with_best_children(node, best_of_root)
             if rebuilt != node:
                 rb_id = self._add_canon(rebuilt)
                 if self.union(idx, rb_id, "congr_rebuild"):
@@ -561,10 +640,10 @@ class SlottedEGraph:
             cert_term = f"(SlottedEGraphSoundness.CRefl {lhs_sterm})"
         else:
             seen = {lhs_id}
-            queue: list[tuple[int, list[tuple[int, _Edge]]]] = [(lhs_id, [])]
+            queue: deque[tuple[int, list[tuple[int, _Edge]]]] = deque([(lhs_id, [])])
             found_edges: list[tuple[int, _Edge]] = []
             while queue:
-                cur, path = queue.pop(0)
+                cur, path = queue.popleft()
                 if cur == rhs_id:
                     found_edges = path
                     break
