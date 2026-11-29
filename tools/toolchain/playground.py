@@ -46,7 +46,13 @@ _BATCH_WORKER = IsolatedBatchWorker()
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"),
           "/index.html": ("index.html", "text/html; charset=utf-8"),
           "/app.mjs": ("app.mjs", "text/javascript; charset=utf-8"),
-          "/style.css": ("style.css", "text/css; charset=utf-8")}
+          "/style.css": ("style.css", "text/css; charset=utf-8"),
+          "/topic.css": ("topic.css", "text/css; charset=utf-8"),
+          "/holdfast-icon.svg": ("holdfast-icon.svg", "image/svg+xml"),
+          "/sitemap.xml": ("sitemap.xml", "application/xml; charset=utf-8"),
+          "/borrow-checking/": ("borrow-checking/index.html", "text/html; charset=utf-8"),
+          "/graded-types/": ("graded-types/index.html", "text/html; charset=utf-8"),
+          "/formal-verification/": ("formal-verification/index.html", "text/html; charset=utf-8")}
 
 
 def _validate_result(response: dict[str, object], request: dict[str, object], digest: str) -> None:
@@ -408,7 +414,8 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if not self._authority():
             return
-        asset = ASSETS.get(self.path)
+        path = self.path.partition("?")[0]
+        asset = ASSETS.get(path if path in {"/", "/index.html"} else self.path)
         if asset is None:
             self._error(404, "Unknown playground asset")
             return

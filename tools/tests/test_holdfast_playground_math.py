@@ -1110,7 +1110,7 @@ globalThis.window = {
   },
   addEventListener() {},
 };
-globalThis.location = { hash: "", pathname: "/", search: "" };
+globalThis.location = { hash: "#playground", pathname: "/HoldFast/", search: "?example=vectors" };
 globalThis.history = { replaceState() {} };
 globalThis.sessionStorage = { getItem() { return null; }, setItem() {} };
 
@@ -1145,6 +1145,15 @@ async function expectConsoleValue(expression, expected) {
     throw new Error(`UI evaluate failed for ${expression}: ${JSON.stringify(texts)}`);
   }
 }
+
+if (elementsById.get("examples").value !== "vectors" || mockModel.getValue() !== mod.EXAMPLES.vectors.source ||
+    elementsById.get("expression").value !== "Second()" || elementsById.get("value-type").value !== "Nat" ||
+    elementsById.get("example-summary").textContent !== mod.EXAMPLES.vectors.summary) {
+  throw new Error("The example deep link did not initialize the editor and console to the indexed vector example");
+}
+await expectConsoleValue("Second()", "20");
+elementsById.get("examples").value = "squares";
+await elementsById.get("examples").dispatchEvent("change");
 
 const indexedSquare = "At(VCons(Square(7), VNil<Nat>()), FZero<0>())";
 await expectConsoleValue(indexedSquare, "49");
@@ -1257,8 +1266,15 @@ globalThis.fetch = async (path, options) => {
   return { ok: true, headers: { get: () => "a".repeat(64) }, json: async () => data };
 };
 location.hash = "#token=local";
+location.search = "?example=constructor";
+let cleanedLaunchUrl;
+history.replaceState = (_state, _unused, url) => { cleanedLaunchUrl = url; };
 await import(`${appUrl}?ui=native`);
 await new Promise((resolve) => setTimeout(resolve, 80));
+if (mockModel.getValue() !== mod.EXAMPLES.squares.source || elementsById.get("examples").value !== "squares" ||
+    cleanedLaunchUrl !== "/HoldFast/?example=constructor") {
+  throw new Error("An unknown example must fall back to Squares and preserve the query when clearing the token");
+}
 const compileButton = elementsById.get("compile-button");
 const oldBound = "module Bound; public bool Small(Nat n) => n < 4;";
 async function pendingCompile() {

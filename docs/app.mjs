@@ -6875,10 +6875,17 @@ function initPlaygroundUi() {
       document.documentElement.style.scrollPaddingTop = `${topbar.offsetHeight}px`;
     }).observe(topbar);
   }
+  if (location.hash === "#argument-modes") {
+    const argumentModes = $("argument-modes");
+    if (argumentModes) argumentModes.open = true;
+  }
 
+  const requestedExample = new URLSearchParams(location.search).get("example");
+  const initialName = Object.hasOwn(EXAMPLES, requestedExample) ? requestedExample : "squares";
+  const initialExample = EXAMPLES[initialName];
   const state = {
-    exampleName: "squares",
-    text: EXAMPLES.squares.source,
+    exampleName: initialName,
+    text: initialExample.source,
     version: 1,
     model: null,
     editor: null,
@@ -6923,6 +6930,9 @@ function initPlaygroundUi() {
     $("workspace-mode").textContent = token ? "LOCAL WORKSPACE" : "IN-BROWSER";
   }
   $("source-fallback").value = state.text;
+  $("examples").value = initialName;
+  $("expression").value = initialExample.expression;
+  $("value-type").value = initialExample.valueType;
 
   function status(message, failed = false) {
     $("connection-label").textContent = message;
@@ -8562,7 +8572,7 @@ function initPlaygroundUi() {
   }
 
   updateActiveExampleUi(state.exampleName);
-  renderSuggestions(EXAMPLES.squares.suggestions);
+  renderSuggestions(initialExample.suggestions);
   updateServiceUI();
   void connect();
   void loadEditor();

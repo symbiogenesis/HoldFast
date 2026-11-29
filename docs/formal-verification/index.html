@@ -1,0 +1,80 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="referrer" content="no-referrer">
+    <meta name="description" content="Explore formal verification of systems code in HoldFast. Write function contracts and lemmas, inspect generated Gallina, and replay proofs with the Rocq kernel.">
+    <title>Formal Verification for Systems Code in HoldFast</title>
+    <link rel="canonical" href="https://symbiogenesis.github.io/HoldFast/formal-verification/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="HoldFast Playground">
+    <meta property="og:title" content="Formal Verification for Systems Code in HoldFast">
+    <meta property="og:description" content="Explore contracts and lemmas using an indexed vector example, then follow the proof from HoldFast source to the Rocq kernel.">
+    <meta property="og:url" content="https://symbiogenesis.github.io/HoldFast/formal-verification/">
+    <meta property="og:image" content="https://symbiogenesis.github.io/HoldFast/playground-preview.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="HoldFast Playground. Systems programming and formal proofs.">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" type="image/svg+xml" href="../holdfast-icon.svg">
+    <link rel="stylesheet" href="../style.css">
+    <link rel="stylesheet" href="../topic.css">
+</head>
+<body>
+    <header class="topic-header">
+        <div class="topic-header-inner">
+            <a class="brand" href="../">HoldFast Playground</a>
+            <nav class="topic-nav" aria-label="Guides">
+                <a href="../borrow-checking/">Borrow checking</a>
+                <a href="../graded-types/">Graded types</a>
+                <a href="./" aria-current="page">Formal verification</a>
+            </nav>
+        </div>
+    </header>
+    <main class="topic-main">
+        <article>
+            <header class="topic-intro">
+                <h1>Formal verification for systems code</h1>
+                <p class="topic-lead">Formal verification uses a mathematical specification and a checked proof to establish a property of a program under stated assumptions. HoldFast lets you write contracts, definitions, and proofs together, then replay generated proof terms with the Rocq kernel.</p>
+                <div class="topic-actions">
+                    <a class="topic-action" href="../?example=dependent#playground">Try the vector proof example</a>
+                    <a href="#kernel-replay">Replay proofs locally</a>
+                </div>
+            </header>
+
+            <section aria-labelledby="contracts">
+                <h2 id="contracts">State a property with contracts and dependent types</h2>
+                <p><code>requires</code> states what a caller must establish before a call. <code>ensures</code> states what the function proves on return. A dependent type can also state a property directly. For example, returning <code>Vec&lt;Nat, length&gt;</code> with the same <code>length</code> as the input ties the two lengths together.</p>
+                <p>See the <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md#contracts">contracts reference</a> for postconditions, invariants, and effect bounds.</p>
+            </section>
+
+            <section aria-labelledby="lemma-example">
+                <h2 id="lemma-example">Prove a preserved vector contains 42</h2>
+                <p>The example builds a one-element vector, copies it through a length-preserving function, and reads the only element. This lemma states the resulting value and supplies a proof step.</p>
+                <pre tabindex="0"><code>public lemma SameValue()
+    ensures PreservedValue() == 42
+    proof
+    {
+        assert PreservedValue() == 42;
+    }</code></pre>
+                <p>In the hosted Playground, evaluate <code>PreservedValue()</code> to get <code>42</code>. Compile to see the browser report the lemma as an unchecked claim. In the local Playground, select the dependent functions example and compile to inspect the generated Gallina. Change <code>42</code> to <code>41</code> in the lemma's assertion and recompile to see the native checker reject it.</p>
+            </section>
+
+            <section aria-labelledby="kernel-replay">
+                <h2 id="kernel-replay">Replay the proof with Rocq</h2>
+                <p>From the repository root, run the qualification command to elaborate the repository's mathematical examples and independently check their generated terms with Rocq. On Linux, use <code>python3</code>.</p>
+                <pre tabindex="0"><code>python tools/run.py holdfast-parser elaborate-qualify</code></pre>
+                <p>The <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md#commands-and-acceptance">elaborator guide</a> describes kernel replay and assumption auditing. The <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/playground.md#scope-and-launch">Playground launch guide</a> covers native editor setup.</p>
+            </section>
+
+            <section aria-labelledby="compiled-artifacts">
+                <h2 id="compiled-artifacts">What a proof covers</h2>
+                <p>Kernel replay establishes properties of the elaborated Gallina terms. A claim about the executable also needs evidence connecting the source interpretation, data representations, compilation, and actual machine code. The <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/assurance/verification-strategy.md#compiler-and-evidence-obligations">verification strategy</a> describes those obligations and the <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/packet-walkthrough.md">packet validator walkthrough</a> shows a native systems example.</p>
+            </section>
+        </article>
+    </main>
+</body>
+</html>

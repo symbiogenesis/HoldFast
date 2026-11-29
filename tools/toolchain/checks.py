@@ -166,6 +166,8 @@ def editorconfig_findings(
         except OSError as err:
             findings.append(f"{rel}: cannot read bytes: {err}")
             continue
+        if rel in licensing.BINARY_ASSETS:
+            continue
         if raw.startswith(b"\xef\xbb\xbf"):
             findings.append(f"{rel}:1: UTF-8 BOM is not permitted")
         if b"\r" in raw:
@@ -200,6 +202,8 @@ def glyph_findings(
     """Refuse bidi/zero-width formatting characters, control characters, tabs, and mojibake."""
     findings: list[str] = []
     for rel in tracked:
+        if rel in licensing.BINARY_ASSETS:
+            continue
         try:
             text = text_cache[rel] if text_cache is not None and rel in text_cache else (root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as err:
