@@ -1772,6 +1772,19 @@ and reports the two missing deployed claims.
 [Trace controls](../../tools/tests/test_holdfast_packet_entry.py) ·
 [Packet development boundary](../language/first-release.md#first-slice-qualification)
 
+At HoldFast `db9d90a`, compiler-enabled qualification and receipt binding
+require the complete expected backing read and write byte sets for each frozen
+packet call. The trace controls omit a header byte read or a store to an
+already-zero tail byte. Both preserve the outcome and final memory and refuse
+on the changed footprint. The pinned CompCert and Sail replay checks nine
+calls in the passing image and seven compiled negative programs. The source
+replay checks 78 exports, zero solver-trusted obligations and 19 refusals.
+Binding matches qualification SHA-256
+`514aaeffc07010a260fe63b33fd34612679012df88126f6fe58d1a60244b3fb8`
+and reports the missing deployed functional result and returned-view authority.
+[Trace controls](../../tools/tests/test_holdfast_packet_entry.py) ·
+[Packet development boundary](../language/first-release.md#first-slice-qualification)
+
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
@@ -2884,6 +2897,15 @@ allowance.
 [Core erasure proof](../../tools/rocq/graded_core_erasure.v) ·
 [Metatheory replay](../../tools/tests/test_holdfast_graded_metatheory.py)
 
+At HoldFast `ee9985f`, the exact and bounded open source erasure theorems
+use the checked computation row to relate source and erased environments.
+The pure replay projects a box provider and a callback consumer independently.
+The provider retains the index's type-use row while erasing its runtime value.
+The consumer uses the resulting closure relation and evaluates to 13 in both
+domains. Reading the erased index refuses at its zero allowance.
+[Erasure theorems](../../tools/rocq/graded_core_erasure.v) ·
+[Open source replay](../../tools/tests/test_holdfast_graded_metatheory.py#_open_source_erasure_composition)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3039,6 +3061,15 @@ doubles the type uses of the index from four to eight and keeps the same
 computation demands. The old lock is stale. The new lock rejects the old client
 and preserves its prior bundle. The adjusted client produces a new receipt.
 [Locked callback replay](../../tools/tests/test_holdfast_graded_client.py#_locked_dependent_partial_callback)
+
+At HoldFast `cd5890f`, direct graded construction and elimination through
+an imported `Box` check the resolved record's domain and bind its identity
+and source digest to the grade receipt. A source-only edit changes the
+receipt. Replacing `NatExact` with `NatBound` invalidates the old lock, and
+the exact client refuses under the fresh lock while its prior bundle is
+preserved. A bounded client checks a qualified import while declaring its own
+exact box record.
+[Locked box replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_declaration_domain)
 
 Target machine lowering and broader arbitrary-domain qualification remain open.
 
@@ -3441,6 +3472,17 @@ Removing the inferred end blocks a regrant through the back edge. The `break`
 path still executes but fails its exit restoration check. Concrete `Span<byte>`
 resource correspondence and represented lowering remain open.
 [Source graph replay](../../tools/tests/test_holdfast_loan_returns.py#_replay_lending_source_graph)
+
+At HoldFast `fe74f10`, the loan certificate checker reuses scoped lending's
+entry-to-exit graph interpreter. The certificate supplies successor points,
+and the checker executes the instruction declared at each graph node. Its
+soundness theorem gives a connected path and a declared exit. The
+`RewriteThroughZero` projection replays back-edge and `break` witnesses and
+refuses skipped entry edges, a premature stop and an overlapping owner write.
+The overlap control retains the valid origin closure and node consistency.
+The witness covers the bounded abstract element and frame projection.
+[Loan soundness](../../tools/rocq/loan_soundness.v) ·
+[Source controls](../../tools/tests/test_holdfast_loan_returns.py#_replay_lending_source_graph)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
