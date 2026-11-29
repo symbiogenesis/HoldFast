@@ -1073,11 +1073,6 @@ const mockEditor = {
 };
 
 globalThis.window = {
-  MonacoEnvironment: null,
-  require: Object.assign(
-    (_deps, onLoad) => { queueMicrotask(() => onLoad({})); },
-    { config() {} }
-  ),
   monaco: {
     KeyMod: { CtrlCmd: 2048 },
     KeyCode: { Enter: 3 },
@@ -1114,7 +1109,7 @@ globalThis.location = { hash: "#playground", pathname: "/HoldFast/", search: "?e
 globalThis.history = { replaceState() {} };
 globalThis.sessionStorage = { getItem() { return null; }, setItem() {} };
 
-await import(`${appUrl}?ui=1`);
+mod.initPlaygroundUi(async () => window.monaco);
 await new Promise((resolve) => setTimeout(resolve, 60));
 
 const connLabel = elementsById.get("connection-label").textContent;
@@ -1269,7 +1264,7 @@ location.hash = "#token=local";
 location.search = "?example=constructor";
 let cleanedLaunchUrl;
 history.replaceState = (_state, _unused, url) => { cleanedLaunchUrl = url; };
-await import(`${appUrl}?ui=native`);
+mod.initPlaygroundUi(async () => window.monaco);
 await new Promise((resolve) => setTimeout(resolve, 80));
 if (mockModel.getValue() !== mod.EXAMPLES.squares.source || elementsById.get("examples").value !== "squares" ||
     cleanedLaunchUrl !== "/HoldFast/?example=constructor") {

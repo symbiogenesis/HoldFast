@@ -9,8 +9,13 @@ on Linux, `--port 0` for an available port and Ctrl+C to stop.
 
 <a id="single-source-unification-and-worker-efficiency"></a>
 
-Both pages load pinned Monaco from jsDelivr with a plain-text fallback.
+Both pages serve the same verified Monaco editor assets from their own origin.
 Source stays in the browser or goes to the authenticated loopback service.
+Before starting a local playground with Monaco, run
+`python tools/run.py holdfast-site --prepare-monaco` from the checkout. The
+preparation command authenticates the input archives and builds the editor
+module, stylesheet, font and worker into an ignored cache shared with WSL.
+The browser uses plain-text mode if the bundle is unavailable or fails to load.
 [Shared HTML](../index.html) · [Script](../app.mjs) · [Styles](../style.css) ·
 [Browser editor asset terms](../../THIRD-PARTY.md#browser-editor-assets)
 
@@ -33,8 +38,20 @@ first heading. Label HoldFast fences `hf` for custom highlighting. Pinned
 Pygments handles other recognized languages. Unlabeled and `text` render plain.
 
 Build into a new directory with `python tools/run.py holdfast-site --output out/site`.
+Pages adds `--require-monaco` to refuse publication without the verified bundle.
 The native playground builds on first request and serves from memory.
 [Tool commands](../../tools/README.md#commands)
+
+With the bundle prepared, check the editor in an installed Chromium or Edge.
+
+```text
+python tools/run.py holdfast-site --smoke-browser PATH --browser-sha256 SHA256
+```
+
+The smoke check serves the generated site under a Pages-style subdirectory,
+checks styling and an actual module worker round trip, and forces editor-load
+failure in a second browser session. Both sessions compile and evaluate the
+default example using same-origin assets. [Smoke harness](../../tools/toolchain/playground_browser.py)
 
 The sitemap lists public canonical URLs. Example URLs share the home canonical.
 

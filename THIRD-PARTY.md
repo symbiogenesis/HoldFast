@@ -131,17 +131,29 @@ and synchronizes the repository's locked Python dependencies.
 
 ## Browser playground assets
 
-The [HoldFast playground](docs/tooling/playground.md) loads `monaco-editor` 0.55.1's
-browser distribution from its version-pinned jsDelivr package URL. The release's
-[LICENSE.txt](https://github.com/microsoft/monaco-editor/blob/v0.55.1/LICENSE.txt),
-[package manifest](https://github.com/microsoft/monaco-editor/blob/v0.55.1/package.json),
-and [third-party notices](https://github.com/microsoft/monaco-editor/blob/v0.55.1/ThirdPartyNotices.txt)
-specify MIT for Monaco, copyright Microsoft Corporation. The notices cover
-bundled TypeScript, Unicode, DOM, WebGL, HTML, beautifier, and documentation
-material under their stated terms. The license permits use,
-modification, and distribution with its copyright and permission notice. Browser
-assets and upstream notices are served directly from the package CDN rather than
-vendored into this repository or shipped in a VerifiedOS image.
+The [HoldFast playground](docs/tooling/playground.md) bundles the standalone
+editor contributions and default editor worker from the ESM distribution of
+`monaco-editor` 0.58.0, revision `a310cd1f26fa78568172faa19d252c0c11b90256`.
+The [npm archive](https://registry.npmjs.org/monaco-editor/-/monaco-editor-0.58.0.tgz)
+has SHA-256 `253af1cef64c21ada6743ab7b6786116fa00e30a0a42107f860e7a745d0ebfde`.
+Its `LICENSE` specifies MIT, copyright 2016–present Microsoft Corporation.
+Pages and the loopback server distribute verified minified modules, styles,
+the original Codicons font and the following notices under `monaco/`.
+The [asset preparation tool](tools/toolchain/site_monaco.py) owns the byte pins.
+
+| Published notice | Scope |
+| --- | --- |
+| `LICENSE.txt` and `ThirdPartyNotices.txt` | Monaco MIT and the upstream notices, including marked, TypeScript, Unicode, DOM, WebGL and HTML materials under their stated terms |
+| `DOMPurify-LICENSE.txt` | Cure53 and contributors, using the Apache-2.0 option from [DOMPurify 3.4.17](https://github.com/cure53/DOMPurify/blob/3.4.17/LICENSE) |
+| `babel-LICENSE.txt` | MIT copyright Sebastian McKenzie and contributors, and Facebook, Inc. for the regenerator helper bundled by DOMPurify. [Upstream license](https://github.com/babel/babel/blob/a0690e39ea63cdcc3d9282ece739e6677c83ad6e/packages/babel-helpers/LICENSE) |
+| `VSCode-Diff-LICENSE.txt` | MIT copyright Microsoft Corporation from the [@vscode/diff 0.0.2-145 package](https://registry.npmjs.org/@vscode/diff/-/diff-0.0.2-145.tgz) |
+| `Codicons-LICENSE.txt` | CC-BY-4.0 attribution and terms for [Microsoft and contributors' Codicons](https://github.com/microsoft/vscode-codicons#legal-notices) |
+
+The preparation tool runs esbuild 0.28.2 as a native build tool and verifies its
+platform archive before extraction. Its [license](https://github.com/evanw/esbuild/blob/v0.28.2/LICENSE.md)
+is MIT, copyright 2020 Evan Wallace. The esbuild executable, input archives and
+generated browser assets remain outside the tracked tree. Only the generated
+browser assets and their notices enter the Pages artifact and loopback allowlist.
 
 The [playground header](docs/index.html) embeds Primer Octicons v19.21.2's
 [16-pixel GitHub mark](https://github.com/primer/octicons/blob/v19.21.2/icons/mark-github-16.svg)

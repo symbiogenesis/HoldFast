@@ -104,14 +104,18 @@ class _Observation(HTMLParser):
             self.parts.append(data)
 
 
-def observe(raw: bytes) -> Object:
+def read_observation(raw: bytes) -> object:
     if len(raw) > MAX_OUTPUT_BYTES:
         raise ValueError("browser DOM exceeds byte limit")
     parser = _Observation()
     parser.feed(raw.decode("utf-8", errors="strict"))
     if parser.count != 1:
         raise ValueError("browser did not render the qualification probe")
-    result = json.loads("".join(parser.parts), object_pairs_hook=unique_object)
+    return json.loads("".join(parser.parts), object_pairs_hook=unique_object)
+
+
+def observe(raw: bytes) -> Object:
+    result = read_observation(raw)
     if json.dumps(result, sort_keys=True, allow_nan=False) != json.dumps(EXPECTED, sort_keys=True):
         raise ValueError("browser layout, styles, filter, source details or counters disagree")
     return cast("Object", result)
@@ -141,6 +145,23 @@ def check_current(executable: Path, expected: str, report: Object) -> None:
         raise ValueError("browser, viewer or qualification harness changed before publication")
 
 
+def dump_dom(executable: Path, profile: Path, url: str, *, virtual_time_ms: int = 1000,
+             extra_args: tuple[str, ...] = ()) -> subprocess.CompletedProcess[bytes]:
+    try:
+        completed = subprocess.run([
+            str(executable), "--headless", "--disable-gpu", "--no-first-run",
+            "--no-default-browser-check", "--disable-background-networking", "--disable-extensions",
+            "--dump-dom", f"--virtual-time-budget={virtual_time_ms}", "--window-size=1280,800",
+            f"--user-data-dir={profile}", *extra_args, url,
+        ], stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=TIMEOUT_SECONDS)
+    except subprocess.SubprocessError as error:
+        raise ValueError("browser qualification did not finish within its bound") from error
+    if (completed.returncode or len(completed.stdout) > MAX_OUTPUT_BYTES
+            or len(completed.stderr) > MAX_OUTPUT_BYTES):
+        raise ValueError("browser failed or exceeded output bounds")
+    return completed
+
+
 def qualify(executable: Path, expected: str) -> Object:
     """Run a caller-pinned existing Chromium browser; never download or install one."""
     executable = executable.resolve(strict=True)
@@ -152,18 +173,7 @@ def qualify(executable: Path, expected: str) -> Object:
         root = Path(temporary)
         fixture = root / "timeline.html"
         fixture.write_text(artifact, encoding="utf-8", newline="")
-        try:
-            completed = subprocess.run([
-                str(executable), "--headless", "--disable-gpu", "--no-first-run",
-                "--no-default-browser-check", "--disable-background-networking", "--disable-extensions",
-                "--dump-dom", "--virtual-time-budget=1000", "--window-size=1280,800",
-                f"--user-data-dir={root / 'profile'}", fixture.as_uri(),
-            ], stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=TIMEOUT_SECONDS)
-        except subprocess.SubprocessError as error:
-            raise ValueError("browser qualification did not finish within its bound") from error
-        if (completed.returncode or len(completed.stdout) > MAX_OUTPUT_BYTES
-                or len(completed.stderr) > MAX_OUTPUT_BYTES):
-            raise ValueError("browser failed or exceeded output bounds")
+        completed = dump_dom(executable, root / "profile", fixture.as_uri())
         observations = observe(completed.stdout)
     browser_identity(executable, expected)
     if harness != harness_identity() or viewer != trace_html.identity():

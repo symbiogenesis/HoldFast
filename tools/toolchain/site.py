@@ -16,6 +16,7 @@ from markdown_it.renderer import RendererHTML
 from markdown_it.token import Token
 from markdown_it.utils import EnvType, OptionsDict
 
+from toolchain import site_monaco
 from toolchain.site_highlight import CodeHighlighter
 from toolchain.site_links import SitePaths, add_heading_ids, relative_route
 
@@ -32,7 +33,11 @@ _NAV = {**_GUIDES, "documentation/": "Documentation"}
 _CONTENT_TYPES = {
     ".html": _HTML,
     ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
     ".mjs": "text/javascript; charset=utf-8",
+    ".ttf": "font/ttf",
+    ".txt": "text/plain; charset=utf-8",
+    ".wasm": "application/wasm",
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -52,14 +57,22 @@ class SiteFile:
     content_type: str
 
 
-def build_site(root: Path) -> dict[str, SiteFile]:
+def build_site(root: Path, *, require_monaco: bool = False) -> dict[str, SiteFile]:
     """Build one in-memory snapshot for Pages and the loopback asset allowlist."""
     root = root.resolve()
     paths = SitePaths(root)
     article_builder = _MarkdownArticleBuilder(paths, CodeHighlighter(root))
-    files = {}
+    monaco = site_monaco.assets(root, required=require_monaco)
+    files = {name: SiteFile(body, _CONTENT_TYPES[Path(name).suffix]) for name, body in monaco.items()}
     for source, destination in paths.asset_paths.items():
+        if destination in files:
+            raise ValueError(f"tracked asset collides with Monaco bundle: {destination}")
         data = _source_path(root, source).read_bytes()
+        if destination == "index.html" and monaco:
+            marker = b'<script id="holdfast-app" '
+            if data.count(marker) != 1:
+                raise ValueError("site homepage needs one HoldFast app script")
+            data = data.replace(marker, marker + b"data-monaco ", 1)
         files[destination] = SiteFile(data, _CONTENT_TYPES.get(Path(destination).suffix, "application/octet-stream"))
     for source, route in paths.page_routes.items():
         data = article_builder.build_page(source, _source_path(root, source).read_text(encoding="utf-8"))

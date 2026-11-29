@@ -49,6 +49,9 @@ python tools/run.py holdfast-playground
 python tools/run.py validate
 ```
 
+To enable the full editor in the local playground, prepare the verified Monaco
+bundle once before launching it. [Browser editor setup](docs/tooling/playground.md#scope-and-launch)
+
 See the [tool guide](tools/README.md) for commands and validation,
 the [documentation index](docs/README.md) for language, tooling and assurance,
 the [first-release contract](docs/language/first-release.md) for the supported
