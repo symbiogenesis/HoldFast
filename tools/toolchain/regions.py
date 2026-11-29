@@ -142,7 +142,7 @@ class RegionSolution:
         self.hrtb_escapes = tuple(diag for diag in diagnostics if diag.kind == "hrtb-escape")
         self.outlives_errors = tuple(diag for diag in diagnostics if diag.kind == "outlives-error")
 
-    def origin_contains_loan_at(self, point: str, origin: str) -> frozenset[str]:
+    def loans_in_origin_at(self, point: str, origin: str) -> frozenset[str]:
         """Return all loans reachable in ``origin`` at CFG ``point``."""
         by_origin = self._origin_loans.get(point)
         if by_origin is None:
@@ -423,7 +423,7 @@ class RegionSolver:
                             succ_rel.add((a, b))
                             changed = True
 
-        # 3. Location-sensitive origin_contains_loan_at propagation.
+        # 3. Propagate loans between origins at each control-flow point.
         origin_loans_at: dict[str, dict[str, set[str]]] = {pt: {} for pt in points}
         for pt in points:
             for orig_name, loans in issued_at[pt].items():

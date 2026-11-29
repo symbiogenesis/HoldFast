@@ -19,7 +19,7 @@ from toolchain.loans import (
     Activate,
     AnalysisRefusalError,
     AssumeDisjoint,
-    AssumeIndexNe,
+    AssumeDistinctIndices,
     AssumeNoRealloc,
     AssumeRefinement,
     AssumeTagPreserved,
@@ -2207,10 +2207,10 @@ def _symbolic_index_projections_and_disjointness() -> None:
     item_owner = (Owner("items", borrowed=True, fields=(("@i", "Header"), ("@i", "Payload"))),)
     grid_owner = (Owner("grid", borrowed=True),)
 
-    # 1D symbolic disjointness via AssumeIndexNe and AssumeDisjoint.
+    # 1D symbolic disjointness via AssumeDistinctIndices and AssumeDisjoint.
     arr_i = Place("arr", ("@i",))
     arr_j = Place("arr", ("@j",))
-    for assumption in (AssumeIndexNe("@i", "@j"), AssumeDisjoint(arr_i, arr_j)):
+    for assumption in (AssumeDistinctIndices("@i", "@j"), AssumeDisjoint(arr_i, arr_j)):
         disjoint = analyze(arr_owner, _graph(
             assumption,
             Borrow(Loan("elem_i", "arr", arr_i)),
@@ -2230,7 +2230,7 @@ def _symbolic_index_projections_and_disjointness() -> None:
     ensure(not unproven.issues and any(o.kind == "overlap" for o in unproven.obligations),
            f"unproven distinct symbolic indices bypassed overlap obligation: {unproven}")
     coincident = analyze(arr_owner, _graph(
-        AssumeIndexNe("@i", "@j"),
+        AssumeDistinctIndices("@i", "@j"),
         Borrow(Loan("elem_i", "arr", arr_i)),
         Access(arr_i, "write"),
         Use("elem_i"),
@@ -2260,8 +2260,8 @@ def _symbolic_index_projections_and_disjointness() -> None:
     cell_1 = Place("grid", ("@r1", "@c1"))
     cell_2 = Place("grid", ("@r2", "@c2"))
     for assumption in (
-        AssumeIndexNe("@r1", "@r2"),
-        AssumeIndexNe("@c1", "@c2"),
+        AssumeDistinctIndices("@r1", "@r2"),
+        AssumeDistinctIndices("@c1", "@c2"),
         AssumeDisjoint(Place("grid", ("@r1",)), Place("grid", ("@r2",))),
         AssumeDisjoint(cell_1, cell_2),
     ):
@@ -2277,7 +2277,7 @@ def _symbolic_index_projections_and_disjointness() -> None:
 
     # Whole row vs cell when only col is disjoint must remain unknown.
     row_vs_cell = analyze(grid_owner, _graph(
-        AssumeIndexNe("@c1", "@c2"),
+        AssumeDistinctIndices("@c1", "@c2"),
         Borrow(Loan("row", "grid", Place("grid", ("@r1",)), "exclusive")),
         Access(cell_2, "write"),
         Use("row"),
@@ -2288,8 +2288,8 @@ def _symbolic_index_projections_and_disjointness() -> None:
     # InvalidateSymbol drops facts involving the invalidated symbol while keeping unrelated facts,
     # and freezes active loans mentioning that symbol.
     invalidated = analyze(grid_owner, _graph(
-        AssumeIndexNe("@r1", "@r2"),
-        AssumeIndexNe("@c1", "@c2"),
+        AssumeDistinctIndices("@r1", "@r2"),
+        AssumeDistinctIndices("@c1", "@c2"),
         InvalidateSymbol("@r1"),
         Borrow(Loan("left", "grid", cell_1, "exclusive")),
         Access(cell_2, "write"),
@@ -2299,7 +2299,7 @@ def _symbolic_index_projections_and_disjointness() -> None:
            "InvalidateSymbol(@r1) wrongly dropped unrelated @c1 != @c2 fact")
 
     dropped_fact = analyze(arr_owner, _graph(
-        AssumeIndexNe("@i", "@j"),
+        AssumeDistinctIndices("@i", "@j"),
         InvalidateSymbol("@i"),
         Borrow(Loan("left", "arr", arr_i, "exclusive")),
         Access(arr_j, "write"),
@@ -2321,7 +2321,7 @@ def _symbolic_index_projections_and_disjointness() -> None:
     # Branch join must keep paths with and without disjointness separate.
     join_graph = Graph("split", (
         Node("split", successors=("disjoint_arm", "plain_arm")),
-        Node("disjoint_arm", AssumeIndexNe("@i", "@j"), ("join",)),
+        Node("disjoint_arm", AssumeDistinctIndices("@i", "@j"), ("join",)),
         Node("plain_arm", Nop(), ("join",)),
         Node("join", Borrow(Loan("left", "arr", arr_i)), ("write",)),
         Node("write", Access(arr_j, "write", stability="unstable"), ("use",)),
@@ -2391,7 +2391,7 @@ def _ante_stable_vs_unstable_and_refinements() -> None:
     vec_i = Place("vec", ("@i",))
     vec_j = Place("vec", ("@j",))
     sym_ref_ok = analyze(vec_owners, _graph(
-        AssumeIndexNe("@i", "@j"),
+        AssumeDistinctIndices("@i", "@j"),
         AssumeRefinement("r_i", vec_i),
         Access(vec_j, "write", stability="stable"),
         UseRefinement("r_i"),
@@ -2437,7 +2437,7 @@ def _ante_stable_vs_unstable_and_refinements() -> None:
     ensure(not dead_before_clear.issues,
            f"unstable write after last use reported unexpected issues: {dead_before_clear.issues}")
 
-    # Unstable write to unproved vec[@j] invalidates vec[@i]; with AssumeIndexNe(@i, @j) it survives!
+    # Unstable write to unproved vec[@j] invalidates vec[@i]; with AssumeDistinctIndices(@i, @j) it survives!
     unproved_unstable = analyze(vec_owners, _graph(
         Borrow(Loan("elem", "vec", vec_i)),
         Access(vec_j, "write", stability="unstable"),
@@ -2447,7 +2447,7 @@ def _ante_stable_vs_unstable_and_refinements() -> None:
            == [("n2", "invalidated-by-unstable-mutation")],
            f"unproved unstable indexed write missed invalidation: {unproved_unstable.issues}")
     proved_unstable = analyze(vec_owners, _graph(
-        AssumeIndexNe("@i", "@j"),
+        AssumeDistinctIndices("@i", "@j"),
         Borrow(Loan("elem", "vec", vec_i)),
         Access(vec_j, "write", stability="unstable"),
         Use("elem"),
@@ -2522,8 +2522,8 @@ def _lowered_symbolic_disjointness_and_unstable_mutations() -> None:
             ensure(all(not p.issues for p in report.paths),
                    f"lowered {fn_name} reported unexpected issues: {report.paths}")
             if fn_name == "ReadAfterClearDirect":
-                ensure(any(isinstance(n.event, AssumeIndexNe) for n in lowered.graph.nodes),
-                       "ReadAfterClearDirect did not lower i != j to AssumeIndexNe")
+                ensure(any(isinstance(n.event, AssumeDistinctIndices) for n in lowered.graph.nodes),
+                       "ReadAfterClearDirect did not lower i != j to AssumeDistinctIndices")
                 ensure(any(isinstance(n.event, Access) and n.event.stability == "unstable"
                            for n in lowered.graph.nodes),
                        "Seq.Empty assignment did not lower with stability='unstable'")
@@ -2542,7 +2542,7 @@ def _lowered_symbolic_disjointness_and_unstable_mutations() -> None:
         ensure(all(not p.issues for r in nested_report.values() for p in r.paths),
                f"nested-indexed-invalidation.hf lowered with issues: {nested_report}")
 
-        # Index reassignment invalidates prior AssumeIndexNe, and method Vec.clear lowers as unstable.
+        # Index reassignment invalidates prior AssumeDistinctIndices, and method Vec.clear lowers as unstable.
         extra_src = b"""module ExtraSymbolicAnte;
 public Unit ReassignedIndex(ref Vec<Seq<byte>, 3> rows, Nat i, Nat j) {
     if (i != j) {
@@ -2690,7 +2690,7 @@ def _polonius_regions_and_nll_case3() -> None:
     )
     sol = solver.solve()
     ensure(not sol.diagnostics, f"NLL #3 positive failed in RegionSolver: {sol.diagnostics}")
-    ensure("L" in sol.origin_contains_loan_at("then_ret", "a"),
+    ensure("L" in sol.loans_in_origin_at("then_ret", "a"),
            "returned branch origin did not receive loan L")
     ensure("L" not in sol.live_loans_at("else_write"),
            "dead local origin leaked loan L onto else_write")
@@ -2896,9 +2896,9 @@ def _shared_mut_and_ante_proof_events() -> None:
     ensure("unstable-shared-mut-write" in _kinds(unjustified_unstable),
            f"unjustified unstable shared_mut write was accepted: {unjustified_unstable.issues}")
 
-    # Justified by AssumeIndexNe, AssumeDisjoint, AssumeTagPreserved, AssumeNoRealloc:
+    # Justified by AssumeDistinctIndices, AssumeDisjoint, AssumeTagPreserved, AssumeNoRealloc:
     for assumption, target_place in (
-        (AssumeIndexNe("@i", "@j"), vec_i),
+        (AssumeDistinctIndices("@i", "@j"), vec_i),
         (AssumeDisjoint(vec_i, vec_j), vec_i),
         (AssumeTagPreserved(Place("vec")), Place("vec")),
         (AssumeNoRealloc(Place("vec")), Place("vec")),
@@ -3183,13 +3183,13 @@ def _lowered_proved_facts_and_richer_guards() -> None:
     ensure(any(isinstance(e, AssumeNoRealloc) for e in events), "proved_facts missed AssumeNoRealloc")
     ensure(any(isinstance(e, AssumeRefinement) for e in events), "proved_facts missed AssumeRefinement")
     ensure(any(isinstance(e, UseRefinement) for e in events), "proved_facts missed UseRefinement")
-    ensure(any(isinstance(e, AssumeIndexNe) and e.left == "@i" and e.right == "@_0" for e in events),
-           "i != 0 guard did not lower to AssumeIndexNe(@i, @_0)")
-    ensure(any(isinstance(e, AssumeIndexNe) and e.left == "@a" and e.right == "@b" for e in events),
-           "m > 0 && a + m <= b did not lower to AssumeIndexNe(@a, @b)")
-    ensure(any(isinstance(e, AssumeIndexNe) and e.left == "@r1" and e.right == "@r2" for e in events)
-           and any(isinstance(e, AssumeIndexNe) and e.left == "@c1" and e.right == "@c2" for e in events),
-           "r1 != r2 || c1 != c2 did not lower both disjunct AssumeIndexNe facts")
+    ensure(any(isinstance(e, AssumeDistinctIndices) and e.left == "@i" and e.right == "@_0" for e in events),
+           "i != 0 guard did not lower to AssumeDistinctIndices(@i, @_0)")
+    ensure(any(isinstance(e, AssumeDistinctIndices) and e.left == "@a" and e.right == "@b" for e in events),
+           "m > 0 && a + m <= b did not lower to AssumeDistinctIndices(@a, @b)")
+    ensure(any(isinstance(e, AssumeDistinctIndices) and e.left == "@r1" and e.right == "@r2" for e in events)
+           and any(isinstance(e, AssumeDistinctIndices) and e.left == "@c1" and e.right == "@c2" for e in events),
+           "r1 != r2 || c1 != c2 did not lower both disjunct AssumeDistinctIndices facts")
     report = analyze_function(fn_ast, proved_facts=facts)
     ensure(all(not p.issues for p in report.paths),
            f"richer guards and proved_facts reported unexpected issues: {report.paths}")

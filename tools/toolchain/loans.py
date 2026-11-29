@@ -153,7 +153,7 @@ class AssumeDisjoint:
 
 
 @dataclass(frozen=True)
-class AssumeIndexNe:
+class AssumeDistinctIndices:
     """Assume two symbolic indices are distinct until either symbol is invalidated."""
 
     left: str
@@ -209,7 +209,7 @@ class Nop:
 
 
 type Event = (Borrow | Reserve | Activate | Access | Bind | Use | Drop | Move | Return | Checkpoint
-              | OpenInvariant | CloseInvariant | AssumeDisjoint | AssumeIndexNe | InvalidateSymbol
+              | OpenInvariant | CloseInvariant | AssumeDisjoint | AssumeDistinctIndices | InvalidateSymbol
               | AssumeRefinement | UseRefinement | DropRefinement
               | AssumeTagPreserved | AssumeNoRealloc | Nop)
 
@@ -307,26 +307,26 @@ class _Budget:
             raise AnalysisRefusalError("analysis work budget exhausted; no complete report")
 
 
-def _name(value: object) -> None:
+def _validate_name(value: object) -> None:
     if not isinstance(value, str) or len(value) > 128 or not _NAME.fullmatch(value):
         raise AnalysisRefusalError("identities must be nonempty normalized identifiers")
 
 
-def _symbol_name(value: object) -> str:
+def _normalize_symbol_name(value: object) -> str:
     if not isinstance(value, str) or len(value) > 129:
         raise AnalysisRefusalError("identities must be nonempty normalized identifiers")
     if value.startswith("@"):
-        _name(value[1:])
+        _validate_name(value[1:])
         return value
-    _name(value)
+    _validate_name(value)
     return f"@{value}"
 
 
-def _origin_name(value: object) -> str:
+def _validate_origin_name(value: object) -> str:
     if not isinstance(value, str) or not value or len(value) > 129:
         raise AnalysisRefusalError("region origins must be nonempty normalized identifiers")
     ident = value.removeprefix("'")
-    _name(ident)
+    _validate_name(ident)
     return value
 
 
@@ -334,16 +334,16 @@ def _is_symbolic(part: object) -> bool:
     return isinstance(part, str) and part.startswith("@")
 
 
-def _projection(value: tuple[str, ...]) -> None:
+def _validate_projection(value: tuple[str, ...]) -> None:
     if not isinstance(value, tuple) or len(value) > 32:
         raise AnalysisRefusalError("projection must be an immutable path of at most 32 fields")
     for part in value:
         if part == "*":
             continue
         if _is_symbolic(part):
-            _name(part[1:])
+            _validate_name(part[1:])
         else:
-            _name(part)
+            _validate_name(part)
 
 
 def _validate_place(
@@ -351,8 +351,8 @@ def _validate_place(
 ) -> Place:
     if not isinstance(place, Place):
         raise AnalysisRefusalError("footprint must be an immutable Place record")
-    _name(place.owner)
-    _projection(place.fields)
+    _validate_name(place.owner)
+    _validate_projection(place.fields)
     if place.owner not in owner_map:
         raise AnalysisRefusalError("missing place owner")
     if not allow_wildcard and "*" in place.fields:
@@ -399,7 +399,7 @@ def _invariant_conjuncts(
     return ((name, name),), False
 
 
-def _validate(
+def _validate_loan_graph(
     owners: tuple[Owner, ...], graph: Graph, limits: Limits, budget: _Budget
 ) -> tuple[dict[str, Node], dict[str, frozenset[str]]]:
     for bound in (limits.owners, limits.nodes, limits.paths, limits.captures, limits.work):
@@ -417,13 +417,13 @@ def _validate(
         budget.spend()
         if not isinstance(owner, Owner):
             raise AnalysisRefusalError("owner must be an immutable Owner record")
-        _name(owner.name)
+        _validate_name(owner.name)
         if owner.name in owner_map or type(owner.borrowed) is not bool:
             raise AnalysisRefusalError("duplicate owner identity or malformed owner mode")
         if not isinstance(owner.fields, tuple) or len(owner.fields) > limits.captures:
             raise AnalysisRefusalError("field declarations must be immutable")
         for path in owner.fields:
-            _projection(path)
+            _validate_projection(path)
             budget.spend(len(path) + 1)
             if not path or "*" in path:
                 raise AnalysisRefusalError("declared field projections cannot be empty or unknown")
@@ -432,20 +432,20 @@ def _validate(
         if not isinstance(owner.invariants, tuple) or len(owner.invariants) > limits.captures:
             raise AnalysisRefusalError("invariant declarations must be immutable")
         for clause in owner.invariants:
-            _name(clause)
+            _validate_name(clause)
             budget.spend()
         if len(set(owner.invariants)) != len(owner.invariants):
             raise AnalysisRefusalError("duplicate invariant declaration")
         if owner.origin is not None:
-            _origin_name(owner.origin)
+            _validate_origin_name(owner.origin)
         if owner.mode is not None and owner.mode not in ("shared", "exclusive", "shared_mut"):
             raise AnalysisRefusalError("malformed owner mode")
         owner_map[owner.name] = owner
     if graph.return_origin is not None:
-        _origin_name(graph.return_origin)
+        _validate_origin_name(graph.return_origin)
     for sup, sub in graph.declared_outlives:
-        _origin_name(sup)
-        _origin_name(sub)
+        _validate_origin_name(sup)
+        _validate_origin_name(sub)
 
     nodes: dict[str, Node] = {}
     known = set(owner_map)
@@ -461,13 +461,13 @@ def _validate(
         budget.spend()
         if not isinstance(node, Node):
             raise AnalysisRefusalError("node must be an immutable Node record")
-        _name(node.name)
+        _validate_name(node.name)
         if node.name in nodes:
             raise AnalysisRefusalError("duplicate graph identity")
         nodes[node.name] = node
         if not isinstance(node.event, (Borrow, Reserve, Activate, Access, Bind, Use, Drop, Move, Return,
                                        Checkpoint, OpenInvariant, CloseInvariant,
-                                       AssumeDisjoint, AssumeIndexNe, InvalidateSymbol,
+                                       AssumeDisjoint, AssumeDistinctIndices, InvalidateSymbol,
                                        AssumeRefinement, UseRefinement, DropRefinement,
                                        AssumeTagPreserved, AssumeNoRealloc, Nop)):
             raise AnalysisRefusalError("unknown event")
@@ -479,22 +479,22 @@ def _validate(
             raise AnalysisRefusalError("activation captures must be immutable")
         binder = _binder(node.event)
         if isinstance(node.event, (Borrow, Reserve, Bind, Move)):
-            _name(binder)
+            _validate_name(binder)
             if binder is not None:
                 known.add(binder)
         if isinstance(node.event, AssumeRefinement):
-            _name(node.event.name)
+            _validate_name(node.event.name)
             known_refinements.add(node.event.name)
         if isinstance(node.event, Reserve):
             if node.event.loan.name in reservations:
                 raise AnalysisRefusalError("duplicate receiver reservation identity")
             reservations.add(node.event.loan.name)
         if isinstance(node.event, (OpenInvariant, CloseInvariant)):
-            _name(node.event.name)
+            _validate_name(node.event.name)
             if not isinstance(node.event.clauses, tuple) or len(node.event.clauses) > limits.captures:
                 raise AnalysisRefusalError("invariant clauses must be an immutable tuple")
             for clause in node.event.clauses:
-                _name(clause)
+                _validate_name(clause)
                 budget.spend()
             if len(set(node.event.clauses)) != len(node.event.clauses):
                 raise AnalysisRefusalError("duplicate invariant clause")
@@ -511,7 +511,7 @@ def _validate(
                     invariants.add(owner_name)
                     invariants.add(clause)
 
-    _name(graph.entry)
+    _validate_name(graph.entry)
     if graph.entry not in nodes:
         raise AnalysisRefusalError("missing entry node")
     for node in graph.nodes:
@@ -520,7 +520,7 @@ def _validate(
             raise AnalysisRefusalError("malformed or duplicate edges")
         for successor in node.successors:
             budget.spend()
-            _name(successor)
+            _validate_name(successor)
             if successor not in nodes:
                 raise AnalysisRefusalError("missing successor")
         if len(set(node.successors)) != len(node.successors):
@@ -535,7 +535,7 @@ def _validate(
             raise AnalysisRefusalError("capture/reference budget exhausted")
         for reference in references:
             budget.spend()
-            _name(reference)
+            _validate_name(reference)
             if reference not in known:
                 raise AnalysisRefusalError(f"missing resource reference: {reference}")
         event = node.event
@@ -549,18 +549,18 @@ def _validate(
             _validate_place(event.left, owner_map, allow_wildcard=False)
             _validate_place(event.right, owner_map, allow_wildcard=False)
             budget.spend(len(event.left.fields) + len(event.right.fields) + 1)
-        if isinstance(event, AssumeIndexNe):
-            _symbol_name(event.left)
-            _symbol_name(event.right)
+        if isinstance(event, AssumeDistinctIndices):
+            _normalize_symbol_name(event.left)
+            _normalize_symbol_name(event.right)
             budget.spend()
         if isinstance(event, InvalidateSymbol):
-            _symbol_name(event.symbol)
+            _normalize_symbol_name(event.symbol)
             budget.spend()
         if isinstance(event, AssumeRefinement):
             _validate_place(event.place, owner_map)
             budget.spend(len(event.place.fields) + 1)
         if isinstance(event, (UseRefinement, DropRefinement)):
-            _name(event.name)
+            _validate_name(event.name)
             if event.name not in known_refinements:
                 raise AnalysisRefusalError(f"missing refinement reference: {event.name}")
             budget.spend()
@@ -568,11 +568,11 @@ def _validate(
             if event.loan.mode not in ("shared", "exclusive", "shared_mut") or type(event.loan.scoped) is not bool:
                 raise AnalysisRefusalError("malformed loan mode")
             if event.loan.origin is not None:
-                _origin_name(event.loan.origin)
+                _validate_origin_name(event.loan.origin)
             if isinstance(event, Reserve) and event.loan.mode != "exclusive":
                 raise AnalysisRefusalError("receiver reservation requires an exclusive loan")
             if event.loan.invariant is not None:
-                _name(event.loan.invariant)
+                _validate_name(event.loan.invariant)
                 if event.loan.invariant not in invariants:
                     raise AnalysisRefusalError("missing invariant reference")
         if isinstance(event, Activate) and event.name not in reservations:
@@ -588,9 +588,9 @@ def _validate(
                 raise AnalysisRefusalError("missing invariant reference")
         if isinstance(event, (Return, Checkpoint)):
             label = event.outcome if isinstance(event, Return) else event.kind
-            _name(label)
+            _validate_name(label)
             if isinstance(event, Return) and event.origin is not None:
-                _origin_name(event.origin)
+                _validate_origin_name(event.origin)
 
     # Check forward reachability from entry and record reverse postorder for dominators.
     reached: set[str] = set()
@@ -686,11 +686,11 @@ def _validate(
     if visited != len(nodes):
         raise AnalysisRefusalError("cyclic control flow requires an invariant interpretation")
 
-    _capture_cycles(graph.nodes, budget)
+    _check_capture_cycles(graph.nodes, budget)
     return nodes, dominators
 
 
-def _capture_cycles(nodes: tuple[Node, ...], budget: _Budget) -> None:
+def _check_capture_cycles(nodes: tuple[Node, ...], budget: _Budget) -> None:
     """Refuse cyclic supplied retention facts, without conflating shadowed names."""
     counts: dict[str, int] = {}
     for node in nodes:
@@ -718,7 +718,7 @@ def _capture_cycles(nodes: tuple[Node, ...], budget: _Budget) -> None:
         pending.difference_update(ready)
 
 
-def _within(child: Place, parent: Place) -> bool:
+def _is_place_within(child: Place, parent: Place) -> bool:
     return child.owner == parent.owner and child.fields[:len(parent.fields)] == parent.fields
 
 
@@ -748,8 +748,8 @@ def _containment(
     if child.owner != parent.owner:
         return "no"
     for left_p, right_p in disjoint_places:
-        if (_within(child, left_p) and _within(parent, right_p)) or (
-            _within(child, right_p) and _within(parent, left_p)
+        if (_is_place_within(child, left_p) and _is_place_within(parent, right_p)) or (
+            _is_place_within(child, right_p) and _is_place_within(parent, left_p)
         ):
             return "no"
     unknown = False
@@ -785,13 +785,13 @@ def _overlap(
     if left.owner != right.owner:
         return "no"
     for left_p, right_p in disjoint_places:
-        if (_within(left, left_p) and _within(right, right_p)) or (
-            _within(left, right_p) and _within(right, left_p)
+        if (_is_place_within(left, left_p) and _is_place_within(right, right_p)) or (
+            _is_place_within(left, right_p) and _is_place_within(right, left_p)
         ):
             return "no"
-    if _within(left, right):
+    if _is_place_within(left, right):
         return "unknown" if "*" in right.fields else "yes"
-    if _within(right, left):
+    if _is_place_within(right, left):
         return "unknown" if "*" in left.fields else "yes"
     saw_unknown = False
     for index, (first, second) in enumerate(zip(left.fields, right.fields, strict=False)):
@@ -945,12 +945,12 @@ def _compute_cfg_demand_sites(
                 # Liveness and must-demand still account for the back edges.
                 if succ in dominators[node.name]:
                     continue
-                for res, target_node in first_demand[succ].items():
-                    new_first.setdefault(res, target_node)
+                for resource_name, target_node in first_demand[succ].items():
+                    new_first.setdefault(resource_name, target_node)
                 new_last.update(last_demand[succ])
-            for res in direct_uses[node.name]:
-                new_first[res] = node.name
-                new_last.setdefault(res, node.name)
+            for resource_name in direct_uses[node.name]:
+                new_first[resource_name] = node.name
+                new_last.setdefault(resource_name, node.name)
             if new_first != first_demand[node.name] or new_last != last_demand[node.name]:
                 first_demand[node.name] = new_first
                 last_demand[node.name] = new_last
@@ -1000,10 +1000,10 @@ def _compute_cfg_relevance(
                 places.extend((left, right))
             case AssumeTagPreserved(place) | AssumeNoRealloc(place):
                 places.append(place)
-            case AssumeIndexNe(left, right):
-                local_symbols[name].update((_symbol_name(left), _symbol_name(right)))
+            case AssumeDistinctIndices(left, right):
+                local_symbols[name].update((_normalize_symbol_name(left), _normalize_symbol_name(right)))
             case InvalidateSymbol(symbol):
-                local_symbols[name].add(_symbol_name(symbol))
+                local_symbols[name].add(_normalize_symbol_name(symbol))
             case AssumeRefinement(rname, place):
                 local_refinements[name].add(rname)
                 places.append(place)
@@ -1275,7 +1275,7 @@ class _State:
         return origin_node, live_use, proposed_end
 
     def _issue_loan(self, node: Node, kind: str, *loans_or_resources: str) -> None:
-        normalized = tuple(base_loan_name(res) for res in loans_or_resources)
+        normalized = tuple(base_loan_name(resource) for resource in loans_or_resources)
         target_canon = loans_or_resources[-1] if loans_or_resources else None
         origin_node: str | None = None
         live_use_node: str | None = None
@@ -1325,7 +1325,7 @@ class _State:
         if item not in self.obligations:
             self.obligations.append(item)
 
-    def _invariant_res(self, pair: tuple[str, str]) -> tuple[str, ...]:
+    def _invariant_resources(self, pair: tuple[str, str]) -> tuple[str, ...]:
         if self.explicit_invariants.get(pair, pair[0] != pair[1]):
             return pair
         return (pair[0],)
@@ -1399,7 +1399,7 @@ class _State:
     def _place_touches_moved(self, place: Place, moved_place: Place) -> bool:
         if place.owner != moved_place.owner:
             return False
-        if _within(place, moved_place) or _within(moved_place, place):
+        if _is_place_within(place, moved_place) or _is_place_within(moved_place, place):
             return True
         if "*" in place.fields or any(_is_symbolic(part) for part in place.fields):
             return (
@@ -1415,12 +1415,12 @@ class _State:
         return False
 
     def _has_stability_proof(self, place: Place) -> bool:
-        if any(_within(place, p) or _within(p, place) for p in self.tag_preserved):
+        if any(_is_place_within(place, p) or _is_place_within(p, place) for p in self.tag_preserved):
             return True
-        if any(_within(place, p) or _within(p, place) for p in self.no_realloc):
+        if any(_is_place_within(place, p) or _is_place_within(p, place) for p in self.no_realloc):
             return True
         for left_p, right_p in self.disjoint_places:
-            if _within(place, left_p) or _within(place, right_p):
+            if _is_place_within(place, left_p) or _is_place_within(place, right_p):
                 return True
         place_syms = {part for part in place.fields if _is_symbolic(part)}
         return bool(
@@ -1512,12 +1512,12 @@ class _State:
                     mp for mp in self.moved_places if mp.owner != event.place.owner
                 }
             elif event.place.owner in self.moved or any(
-                _within(event.place, mp) and event.place != mp for mp in self.moved_places
+                _is_place_within(event.place, mp) and event.place != mp for mp in self.moved_places
             ):
                 self.issue(node, "use-after-owner-move", event.place.owner)
             else:
                 self.moved_places = {
-                    mp for mp in self.moved_places if not _within(mp, event.place)
+                    mp for mp in self.moved_places if not _is_place_within(mp, event.place)
                 }
         elif event.place.owner in self.moved or any(
             self._place_touches_moved(event.place, mp) for mp in self.moved_places
@@ -1526,7 +1526,7 @@ class _State:
         if not event.place.fields:
             for pair in sorted(self.opened):
                 if pair[0] == event.place.owner and self.explicit_invariants.get(pair, False):
-                    self.issue(node, "open-invariant-whole-receiver", *self._invariant_res(pair))
+                    self.issue(node, "open-invariant-whole-receiver", *self._invariant_resources(pair))
         if event.via is not None:
             if route is None:
                 return
@@ -1558,11 +1558,11 @@ class _State:
             other_loan = self.loans[other]
             other_place = self._effective_place(other)
             protected_tag = any(
-                _within(event.place, p) and _within(other_place, p) for p in self.tag_preserved
+                _is_place_within(event.place, p) and _is_place_within(other_place, p) for p in self.tag_preserved
             )
             protected_norealloc = any(
-                _within(event.place, p)
-                and _within(other_place, p)
+                _is_place_within(event.place, p)
+                and _is_place_within(other_place, p)
                 and len(other_place.fields) > len(p.fields)
                 for p in self.no_realloc
             )
@@ -1699,7 +1699,7 @@ class _State:
                         s_place = self._effective_place(s)
                         p_place = self._effective_place(p)
                         place_compatible = s_place == p_place or (
-                            _within(s_place, p_place) and "*" not in p_place.fields
+                            _is_place_within(s_place, p_place) and "*" not in p_place.fields
                         )
                         if (
                             self.step_bases.get(s, s) != self.step_bases.get(p, p)
@@ -1888,9 +1888,9 @@ class _State:
             case AssumeDisjoint(left, right):
                 self.disjoint_places.add(_canonical_place_pair(left, right))
                 self.obligation(node, "disjointness-assumption", left.owner, right.owner)
-            case AssumeIndexNe(left, right):
-                left_sym = _symbol_name(left)
-                right_sym = _symbol_name(right)
+            case AssumeDistinctIndices(left, right):
+                left_sym = _normalize_symbol_name(left)
+                right_sym = _normalize_symbol_name(right)
                 if left_sym != right_sym:
                     self.disjoint_symbols.add(_canonical_symbol_pair(left_sym, right_sym))
                 self.obligation(node, "disjointness-assumption", left_sym, right_sym)
@@ -1901,7 +1901,7 @@ class _State:
                 self.no_realloc.add(place)
                 self.obligation(node, "no-realloc-assumption", place.owner, *place.fields)
             case InvalidateSymbol(symbol):
-                sym = _symbol_name(symbol)
+                sym = _normalize_symbol_name(symbol)
                 self.disjoint_symbols = {pair for pair in self.disjoint_symbols if sym not in pair}
                 self.disjoint_places = {
                     pair for pair in self.disjoint_places
@@ -1960,12 +1960,12 @@ class _State:
                 conjuncts, is_explicit = _invariant_conjuncts(self.owners, name, clauses)
                 for pair in conjuncts:
                     self.explicit_invariants[pair] = is_explicit
-                    res = self._invariant_res(pair)
+                    resources = self._invariant_resources(pair)
                     if pair in self.opened:
-                        self.issue(node, "invariant-already-open", *res)
+                        self.issue(node, "invariant-already-open", *resources)
                     self.opened.add(pair)
                     self.active_invariants.discard(pair)
-                    self.obligation(node, "invariant-open", *res)
+                    self.obligation(node, "invariant-open", *resources)
                 owner = self.owners.get(name)
                 if owner is not None and owner.invariants:
                     for clause in owner.invariants:
@@ -1976,24 +1976,24 @@ class _State:
                 for pair in conjuncts:
                     if pair not in self.explicit_invariants:
                         self.explicit_invariants[pair] = is_explicit
-                    res = self._invariant_res(pair)
+                    resources = self._invariant_resources(pair)
                     if pair not in self.opened:
-                        self.issue(node, "invariant-not-open", *res)
+                        self.issue(node, "invariant-not-open", *resources)
                     for loan in sorted(self.active):
                         if loan in live_after and self._loan_invariant(self.loans[loan]) == pair:
-                            self.issue(node, "invariant-closed-with-live-loan", *res, loan)
+                            self.issue(node, "invariant-closed-with-live-loan", *resources, loan)
                     self.opened.discard(pair)
                     owner = self.owners.get(pair[0])
                     if owner is not None and pair[1] in owner.invariants:
                         self.active_invariants.add(pair)
-                    self.obligation(node, "invariant-close", *res)
+                    self.obligation(node, "invariant-close", *resources)
             case Checkpoint(kind):
                 self.issue(node, "unsupported-boundary", kind)
                 self.obligation(node, "boundary-interpretation", kind, *sorted(self.active))
                 for name in sorted(self.reserved):
                     self.issue(node, "receiver-reservation-at-boundary", name)
                 for pair in sorted(self.opened):
-                    self.issue(node, "open-invariant-at-boundary", *self._invariant_res(pair))
+                    self.issue(node, "open-invariant-at-boundary", *self._invariant_resources(pair))
                 for loan in sorted(self.active & live_after):
                     if self.loans[loan].scoped:
                         self.issue(node, "scoped-loan-at-boundary", loan)
@@ -2022,7 +2022,7 @@ class _State:
 
     def finalize(self, terminal: Node) -> PathReport:
         for pair in sorted(self.opened):
-            self.issue(terminal, "unclosed-invariant", *self._invariant_res(pair))
+            self.issue(terminal, "unclosed-invariant", *self._invariant_resources(pair))
         # Retaining a descendant retains every ancestor's restoration duty and
         # scope. An unscoped descriptor cannot launder a scoped parent grant.
         for name in sorted(self.ancestors(self.returned)):
@@ -2289,7 +2289,7 @@ def analyze(owners: tuple[Owner, ...], graph: Graph, limits: Limits | None = Non
     if not isinstance(limits, Limits):
         raise AnalysisRefusalError("limits must be an immutable Limits record")
     budget = _Budget(limits.work)
-    nodes, dominators = _validate(owners, graph, limits, budget)
+    nodes, dominators = _validate_loan_graph(owners, graph, limits, budget)
     demanded_before, demanded_after, reachable_names = _compute_cfg_liveness(graph, nodes, budget)
     must_demand_before, future_nodes, first_demand, last_demand = _compute_cfg_demand_sites(
         graph, nodes, dominators, budget,
@@ -3750,7 +3750,7 @@ class _FunctionLowerer:
                 return base, lit, None
         return None
 
-    def _extract_index_ne(self, operand: dict[str, object]) -> tuple[str, str, bool] | None:
+    def _extract_index_distinctness(self, operand: dict[str, object]) -> tuple[str, str, bool] | None:
         curr = operand
         negated = False
         while True:
@@ -3866,9 +3866,10 @@ class _FunctionLowerer:
                 continue
             targets = self._comparison_chain_pairs(operand) if operand.get("kind") == "comparison_chain" else [operand]
             for target in targets:
-                ne_fact = self._extract_index_ne(target)
-                if ne_fact is not None and ne_fact[2]:
-                    current = self._emit(current, AssumeIndexNe(ne_fact[0], ne_fact[1]), "assume_ne")
+                distinctness = self._extract_index_distinctness(target)
+                if distinctness is not None and distinctness[2]:
+                    left, right, _ = distinctness
+                    current = self._emit(current, AssumeDistinctIndices(left, right), "assume_ne")
                 norealloc = self._extract_no_realloc_guard(target)
                 if norealloc is not None:
                     current = self._emit(current, AssumeNoRealloc(norealloc), "assume_norealloc")
@@ -3913,18 +3914,19 @@ class _FunctionLowerer:
             self._connect(split, failure)
             if operand.get("kind") == "comparison_chain":
                 for pair_node in self._comparison_chain_pairs(operand):
-                    pair_ne = self._extract_index_ne(pair_node)
-                    if pair_ne is not None and pair_ne[2]:
-                        current = self._emit(current, AssumeIndexNe(pair_ne[0], pair_ne[1]), "assume_ne")
+                    pair_distinctness = self._extract_index_distinctness(pair_node)
+                    if pair_distinctness is not None and pair_distinctness[2]:
+                        left, right, _ = pair_distinctness
+                        current = self._emit(current, AssumeDistinctIndices(left, right), "assume_ne")
                     pair_norealloc = self._extract_no_realloc_guard(pair_node)
                     if pair_norealloc is not None:
                         current = self._emit(current, AssumeNoRealloc(pair_norealloc), "assume_norealloc")
             else:
-                ne_fact = self._extract_index_ne(operand)
-                if ne_fact is not None:
-                    left_sym, right_sym, on_true = ne_fact
+                distinctness = self._extract_index_distinctness(operand)
+                if distinctness is not None:
+                    left_sym, right_sym, on_true = distinctness
                     if on_true:
-                        current = self._emit(current, AssumeIndexNe(left_sym, right_sym), "assume_ne")
+                        current = self._emit(current, AssumeDistinctIndices(left_sym, right_sym), "assume_ne")
                     else:
                         else_fact = (left_sym, right_sym)
                 norealloc = self._extract_no_realloc_guard(operand)
@@ -3935,7 +3937,7 @@ class _FunctionLowerer:
                     current, _ast_node(operand["pattern"]), captures, self._try_place(_ast_node(operand["value"])),
                 )
         if conjunct_count == 1 and else_fact is not None:
-            failure = self._emit(failure, AssumeIndexNe(*else_fact), "assume_else_ne")
+            failure = self._emit(failure, AssumeDistinctIndices(*else_fact), "assume_else_ne")
         return current, failure, outer_handles if outer_handles is not None else {}
 
     def _lower_expr(
@@ -5007,7 +5009,7 @@ class _FunctionLowerer:
             if left_p.owner in self.owners and right_p.owner in self.owners:
                 current = self._emit(current, AssumeDisjoint(left_p, right_p), "fact_disjoint")
         for left_s, right_s in facts.arithmetic_disequalities:
-            current = self._emit(current, AssumeIndexNe(left_s, right_s), "fact_ne")
+            current = self._emit(current, AssumeDistinctIndices(left_s, right_s), "fact_ne")
         for place in facts.tag_preserved:
             if place.owner in self.owners:
                 current = self._emit(current, AssumeTagPreserved(place), "fact_tag")

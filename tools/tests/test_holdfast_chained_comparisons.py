@@ -427,8 +427,8 @@ public Unit DisjointIndexedViaChain(ref Vec<Seq<byte>, 2> rows, Nat i, Nat j) {
         f"unexpected loan issues in DisjointIndexedViaChain: {disjoint_rep.paths}",
     )
     ensure(
-        any(isinstance(n.event, loans.AssumeIndexNe) for n in disjoint_lowered.graph.nodes),
-        "DisjointIndexedViaChain did not emit AssumeIndexNe from 0 <= i < j < 2",
+        any(isinstance(n.event, loans.AssumeDistinctIndices) for n in disjoint_lowered.graph.nodes),
+        "DisjointIndexedViaChain did not emit AssumeDistinctIndices from 0 <= i < j < 2",
     )
 
 
