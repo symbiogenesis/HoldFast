@@ -2185,6 +2185,13 @@ class _Definition:
 
 
 @dataclass(frozen=True)
+class BoxExport:
+    identity: str
+    source_sha256: str
+    domain: GradeDomain
+
+
+@dataclass(frozen=True)
 class GradeExport:
     protocol: _Protocol
     syntax: Node
@@ -2193,12 +2200,12 @@ class GradeExport:
     receipt: str
     imports: Mapping[str, tuple[str, GradeExport]]
     modal: bool = False
-    box_imports: Mapping[str, GradeDomain] = MappingProxyType({})
+    box_imports: Mapping[str, BoxExport] = MappingProxyType({})
     custom_domains: Mapping[str, CustomDomainSpec] = MappingProxyType({})
 
 
 type GradeResolver = Callable[[str], tuple[str, GradeExport] | None]
-type BoxResolver = Callable[[str], GradeDomain | None]
+type BoxResolver = Callable[[str], BoxExport | None]
 
 
 def _valid_box_record(declaration: Node, domain: GradeDomain) -> bool:
@@ -2267,7 +2274,8 @@ class _CoreLowerer:
         self.ctor_to_record: dict[str, str] = {}
         self.ctor_to_union: dict[str, tuple[str, int]] = {}
         self.ctor_to_inductive: dict[str, str] = {}
-        self.box_names: set[str] = set()
+        box_info = _local_box(protocol, cast("list[Node]", syntax["declarations"]))
+        self.box_domain = None if box_info is None else box_info[1]
         self.used_box_names: set[str] = set()
         self.annotations: set[int] = set()
         self.binders: dict[int, _IRBinderMeta] = {}
@@ -2275,7 +2283,7 @@ class _CoreLowerer:
         self.compiled_defs: dict[str, tuple[IRTerm, IRTy]] = {}
         self.seen_definitions: set[str] = set()
         self.imports: dict[str, tuple[str, GradeExport]] = {}
-        self.box_imports: dict[str, GradeDomain] = {}
+        self.box_imports: dict[str, BoxExport] = {}
         self.provider_receipts: list[str] = []
         self.resolve_import: GradeResolver | None = None
         self._uid_counter = uid_counter if uid_counter is not None else [1]
@@ -2290,8 +2298,6 @@ class _CoreLowerer:
             elif kind == "record":
                 rname = _name(decl["name"])
                 self.records[rname] = decl
-                if rname == "Box" and any(_valid_box_record(decl, gd) for gd in GradeDomain):
-                    self.box_names.add(rname)
             elif kind == "union":
                 self.unions[_name(decl["name"])] = decl
             elif kind == "inductive":
@@ -2447,18 +2453,23 @@ class _CoreLowerer:
             return _IntrinsicsMixin._dotted_member_path(node)
         return None
 
-    def _is_box_name(self, name: str) -> bool:
-        short = name.rsplit(".", 1)[-1]
-        if name in self.box_names or short in self.box_names:
-            self.used_box_names.add(short)
-            return True
-        if self.resolve_box is not None:
-            resolved = self.resolve_box(name) or self.resolve_box(short)
-            if resolved is not None:
-                self.box_imports[name] = resolved
-                self.used_box_names.add(short)
-                return True
-        return False
+    def _is_box_name(self, name: str, node: Node) -> bool:
+        imported = None
+        if name == "Box" and self.box_domain is not None:
+            domain = self.box_domain
+        elif self.resolve_box is not None and (imported := self.resolve_box(name)) is not None:
+            domain = imported.domain
+        else:
+            return False
+        if domain != self.domain:
+            dom_label = self.domain.name if isinstance(self.domain, CustomDomainSpec) else self.domain.value
+            raise self.protocol.error("unsupported", f"Box domain {domain.value} disagrees with {dom_label}", node)
+        if imported is not None:
+            if imported not in self.box_imports.values():
+                self.provider_receipts.append(f"(* Import {imported.identity}: Source SHA256 {imported.source_sha256} *)")
+            self.box_imports[name] = imported
+        self.used_box_names.add(name)
+        return True
 
     def _ensure_record(self, rname: str) -> _RecordSpec:
         if rname in self.record_specs:
@@ -2506,7 +2517,7 @@ class _CoreLowerer:
             rec_id=rec_id,
             fields=tuple(fields),
             is_dependent_pair=(len(fields) == 2 and is_dep),
-            is_box=(rname in self.box_names),
+            is_box=(rname == "Box" and self.box_domain is not None),
         )
         self.record_specs[rname] = spec
         self.ctor_to_record[rname] = rname
@@ -2593,7 +2604,7 @@ class _CoreLowerer:
                 callee = cast("Node", target["callee"])
                 if callee["kind"] == "generic_application":
                     base = cast("Node", callee["value"])
-                    if base["kind"] == "name" and self._is_box_name(_name(base["name"])) and field == "Value":
+                    if field == "Value" and base["kind"] == "name" and self._is_box_name(_name(base["name"]), base):
                         targs = cast("list[Node]", callee["arguments"])
                         q_g = self._parse_gexpr(_type_arg(targs[1]), gvars)
                         arg_val = cast("Node", cast("list[Node]", target["arguments"])[0]["value"])
@@ -2720,7 +2731,7 @@ class _CoreLowerer:
             elem = self._lower_type(_type_arg(args[0]), env, gvars)
             length = self._lower_idx(_type_arg(args[1]), env, gvars)
             return IRVec(elem, length)
-        if self._is_box_name(tname):
+        if self._is_box_name(tname, node):
             if len(args) != 2:
                 raise self.protocol.error("unsupported", "Box requires payload type and grade", node)
             inner = self._lower_type(_type_arg(args[0]), env, gvars)
@@ -2802,7 +2813,7 @@ class _CoreLowerer:
                     exp.protocol,
                     exp.syntax,
                     self.domain,
-                    resolve_box=lambda bn: exp.box_imports.get(bn) or (self.resolve_box(bn) if self.resolve_box else None),
+                    resolve_box=exp.box_imports.get,
                     infer_grades=self.infer_grades,
                     custom_domains={**self.custom_domains, **exp.custom_domains},
                     uid_counter=self._uid_counter,
@@ -2933,7 +2944,7 @@ class _CoreLowerer:
                 callee = cast("Node", target["callee"])
                 if callee["kind"] == "generic_application":
                     base = cast("Node", callee["value"])
-                    if base["kind"] == "name" and self._is_box_name(_name(base["name"])) and fname == "Value":
+                    if fname == "Value" and base["kind"] == "name" and self._is_box_name(_name(base["name"]), base):
                         targs = cast("list[Node]", callee["arguments"])
                         q_g = self._parse_gexpr(_type_arg(targs[1]), gvars)
                         inner_val = cast("Node", cast("list[Node]", target["arguments"])[0]["value"])
@@ -3028,7 +3039,7 @@ class _CoreLowerer:
         if callee["kind"] == "generic_application":
             base = cast("Node", callee["value"])
             bname = self._callee_path(base)
-            if bname is not None and self._is_box_name(bname):
+            if bname is not None and self._is_box_name(bname, base):
                 targs = cast("list[Node]", callee["arguments"])
                 q_g = self._parse_gexpr(_type_arg(targs[1]), gvars)
                 inner_t = self._lower_type(_type_arg(targs[0]), env, gvars)
@@ -3120,7 +3131,7 @@ class _CoreLowerer:
     ) -> IRLetBox:
         cname = _name(pat["name"])
         pargs = cast("list[Node]", pat["arguments"])
-        if not self._is_box_name(cname) or len(pargs) != 1 or not isinstance(rhs_ty, IRBox):
+        if not self._is_box_name(cname, pat) or len(pargs) != 1 or not isinstance(rhs_ty, IRBox):
             raise self.protocol.error("unsupported", f"let-pattern '{cname}' requires Box<T, q>", pat)
         bpat = pargs[0]
         bname = _name(bpat["name"])
@@ -3194,7 +3205,7 @@ class _CoreLowerer:
             if len(cases) != 1:
                 raise self.protocol.error("grade", "Box match requires exactly 1 Box(...) branch", node)
             pat = cast("Node", cases[0]["pattern"])
-            if pat["kind"] != "constructor_pattern" or not self._is_box_name(_name(pat["name"])):
+            if pat["kind"] != "constructor_pattern" or not self._is_box_name(_name(pat["name"]), pat):
                 raise self.protocol.error("grade", "Box scrutinee must match a Box constructor pattern", pat)
             pargs = cast("list[Node]", pat["arguments"])
             bpat = pargs[0]
@@ -4626,14 +4637,9 @@ class ModuleReplay:
         self.definition_certificates: dict[str, str] = {}
         self.last_definition: _Definition | None = None
 
-    def _lookup_box_domain(self, name: str | None) -> GradeDomain | None:
-        if name is None:
-            return None
-        if name == "Box" and self.box_domain is not None:
-            return self.box_domain
-        if self.resolve_box is not None:
-            return self.resolve_box(name)
-        return None
+    def _is_box_name(self, name: str) -> bool:
+        return ((name == "Box" and self.box_domain is not None)
+                or (self.resolve_box is not None and self.resolve_box(name) is not None))
 
     def check(self, declaration: Node, resolve_import: GradeResolver) -> tuple[set[int], str | None]:
         protocol = self.protocol
@@ -4671,7 +4677,7 @@ class ModuleReplay:
                     _name(node["name"]) if isinstance(node.get("name"), dict) else None
                 )
                 if path is not None:
-                    if self._lookup_box_domain(path) is not None:
+                    if self._is_box_name(path):
                         box_uses.append(node)
                         modal = True
                         if id(node) in interface_nodes:
@@ -4733,13 +4739,6 @@ class ModuleReplay:
         )
         lowerer.resolve_import = resolve_import
         selected = lowerer.definition(_name(declaration["name"]))
-        if "Box" in lowerer.used_box_names and self.box_domain is not None and self.box_domain != domain:
-            dom_label = domain.name if isinstance(domain, CustomDomainSpec) else domain.value
-            raise protocol.error(
-                "unsupported",
-                f"Box domain {self.box_domain.value} disagrees with {dom_label}",
-                declaration,
-            )
         self.last_definition = selected
         self.zero_type_use_binders[selected.name] = selected.zero_type_use_binders
         for annotation in annotations:
@@ -4806,15 +4805,12 @@ class ModuleReplay:
         dom_label = lowerer.domain.name if isinstance(lowerer.domain, CustomDomainSpec) else lowerer.domain.value
         self.receipts.append(f"(* Graded replay {definition.name} {dom_label}: SHA256 {receipt} *)\n")
         if definition.source["modifiers"] == ["public"] and isinstance(lowerer.domain, GradeDomain):
-            box_imports = lowerer.box_imports.copy()
-            if self.box is not None and self.box_domain is not None and self.box["modifiers"] == ["public"]:
-                box_imports.setdefault("Box", self.box_domain)
             self.exports[definition.name] = GradeExport(
                 self.protocol, self.syntax, definition.name,
                 lowerer.domain, receipt,
                 MappingProxyType(lowerer.imports.copy()),
                 modal=bool(definition.records),
-                box_imports=MappingProxyType(box_imports),
+                box_imports=MappingProxyType(lowerer.box_imports.copy()),
                 custom_domains=MappingProxyType(self.custom_domains),
             )
 
@@ -4853,14 +4849,7 @@ def check(
                             )
                             break
     effective_domain = lowerer.domain
-    box_info = _local_box(protocol, cast("list[Node]", decoded["declarations"]))
     selected = lowerer.definition(declaration)
-    if "Box" in lowerer.used_box_names and box_info is not None and box_info[1] != effective_domain:
-        raise protocol.error(
-            "unsupported",
-            f"Box domain {box_info[1].value} disagrees with {domain.value}",
-            selected.source,
-        )
     definitions = lowerer.definitions
     source_hash = hashlib.sha256(snapshot.data).hexdigest()
     certificate = _certificate(definitions, source_hash, effective_domain)
