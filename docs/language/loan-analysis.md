@@ -253,6 +253,12 @@ Symbolic range loops keep a shared view at index 3 while writing 9 across `[0, n
 
 `foreach (ref byte element in values)` over symbolic-length `Span<byte>` lends elements in order and restores on writeback; terminal/unconditional `break` writes back the breaking element, freezes later iterations, checks both invariants, and restores (competing accesses, non-terminal `break`, and retained views fail). [Lending source and replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_iteration) · [Early break replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_break)
 
+A guarded `if (condition) { ...; continue; }` writes back the current element
+before lending the next one. Only the fallthrough path executes the rest of the
+body. The loan graph records the last write on each path, and Rocq checks the
+count, byte writeback and untouched frame for the elaborated loop.
+[Guarded continue replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_continue)
+
 The mathematical elaborator (`tools/toolchain/elaborate_*.py`, incl. `elaborate_borrows.py`), region solver ([`regions.py`](../../tools/toolchain/regions.py)), and CFG analyzer ([`loans.py`](../../tools/toolchain/loans.py)) also handle:
 
 - Polonius-style location-sensitive origin, subset, variance (`in` covariant, `ref`/`shared ref` invariant), `Outlives<'a, 'b>`, multi-region disambiguation (`'a` vs `'b`), `FnMut`/`FnOnce` HRTBs, and generalized outer-capture blocking;
