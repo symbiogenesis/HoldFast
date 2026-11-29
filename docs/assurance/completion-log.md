@@ -3383,3 +3383,151 @@ refusal, linear/owned duplication refusal, bounded node/depth limits, CBV
 argument binding (`bind_cbv_argument`), and sealed `DerivationReceipt`
 provenance. Target-binary lowering and general client composition remain open.
 [Metaprogramming controls](../../tools/tests/test_holdfast_metaprogramming.py)
+
+<a id="q25en-unify-modal-and-capture-reachability-modes"></a>
+
+## Q25en · Unify modal and capture-reachability modes
+
+`tools/rocq/modal_adjoint.v` (`ModalAdjoint`) mechanizes the five-axis product
+modal lattice (`Locality`, `Uniqueness`, `Linearity`, `Contention`,
+`Portability`), `CaptureSet`, safe crossing (`mode_cross_scalar_global`),
+reference/capability crossing refusals (`mode_cross_ref_refused`), capture-escape
+prevention (`local_capture_cannot_escape_global`), and `ModalTyped` subsumption
+across 16 zero-axiom theorems under `Print Assumptions` and `rocqchk`.
+`tools/toolchain/modal_algebra.py` (`holdfast-parser check-modal`) implements
+surface loan-mode projection, capture-set escape detection, crossing verification,
+and capability separation checks. Full frontend surface lowering remains open.
+[Modal algebra controls](../../tools/tests/test_holdfast_modal_algebra.py)
+
+<a id="q25eo-qualify-compile-time-mode-and-effect-row-polymorphism"></a>
+
+## Q25eo · Qualify compile-time mode and effect-row polymorphism
+
+`tools/rocq/staged_polymorphism.v` (`StagedPolymorphism`) mechanizes
+two-level stage specialization (`specialize_mode_closed`,
+`specialize_eff_closed`, `erased_object_stage_free`,
+`instantiate_preserves_typing`, `effect_row_sub_monotonic`,
+`unconstrained_mode_cannot_mutate`, `pure_instantiation_has_no_effects`) with
+zero axioms under `rocqchk`. `tools/toolchain/staged_poly.py`
+(`holdfast-parser specialize-staged`) performs symbolic template checking,
+unconstrained mutation/effect-escape refusals, and SHA-256 specialization
+receipts. Standard library integration remains open.
+[Staged polymorphism controls](../../tools/tests/test_holdfast_staged_poly.py)
+
+<a id="q25ep-qualify-surface-per-quotients-adaptt-casts-and-trocq-transfer"></a>
+
+## Q25ep · Qualify surface PER quotients, AdapTT casts, and Trocq transfer
+
+`tools/rocq/quotient_transfer.v` (`QuotientTransfer`) proves 9 zero-axiom
+theorems covering `PER` respectfulness (`qmap_respects`,
+`non_respectful_mod_refused`), AdapTT `RepCast` composition (`cast_id_left`,
+`cast_comp_assoc`), and Trocq `R0`–`R4` transfer (`flip_involutive_sym`,
+`transfer_prop_r2a`, `transfer_prop_r2b`, `transfer_equiv_r4`,
+`wrapped_nat_transfer_example`) under `rocqchk`. `tools/toolchain/quotient_transfer.py`
+(`holdfast-parser check-quotient`) analyzes polarity requirements, refuses
+non-respectful operations and under-powered witnesses, and emits zero-axiom
+Gallina replayed in Rocq. Full parser lowering remains open.
+[Quotient transfer controls](../../tools/tests/test_holdfast_quotient_transfer.py)
+
+<a id="q25eq-qualify-relational-and-constant-time-information-flow-contracts"></a>
+
+## Q25eq · Qualify relational and constant-time information-flow contracts
+
+`tools/rocq/relational_ifc.v` (`RelationalIFC`) proves 6 zero-axiom theorems
+covering expression and statement noninterference (`expr_noninterference`,
+`ct_noninterference_and_leakage`, `typed_noninterference`), constant-time
+`LeakTrace` equivalence (`ct_leakage_equiv`), self-composed product-program
+soundness (`product_soundness`), and a secret-branch counterexample
+(`secret_branch_breaks_ct`) under `rocqchk`. `tools/toolchain/relational_ifc.py`
+(`holdfast-parser check-ifc`) enforces CT branch/index secrecy and policy-gated
+`declassify`, and emits checkable product-program Gallina replayed in Rocq. TAL
+and binary leakage joins remain open.
+[Relational IFC controls](../../tools/tests/test_holdfast_relational_ifc.py)
+
+<a id="q25er-qualify-priority-ordered-linear-session-choreographies"></a>
+
+## Q25er · Qualify priority-ordered linear session choreographies
+
+`tools/rocq/session_choreography.v` (`SessionChoreography`) proves 9 zero-axiom
+theorems covering `dual_involutive`, `prio_ordered_dual`, binary endpoint
+projection duality (`project_binary_dual`), progress and duality preservation
+(`dual_pair_progress`, `step_preserves_duality`, `prio_ordered_no_deadlock`),
+and concrete `CopyRingService` choreography proofs (`copy_ring_projection_dual`,
+`copy_ring_priority_ordered`, `copy_ring_deadlock_free`) under `rocqchk`.
+`tools/toolchain/session_types.py` (`holdfast-parser check-session`) projects
+choreographies and rejects priority inversions, unconsumed endpoints,
+use-after-close, and non-dual pairs. Target compartment emission remains open.
+[Session choreography controls](../../tools/tests/test_holdfast_session_types.py)
+
+<a id="q25es-unify-linear-resource-and-amortized-time-credits-in-delta"></a>
+
+## Q25es · Unify linear resource and amortized time credits in Delta
+
+`tools/rocq/resource_credits.v` (`ResourceCredits`) proves 6 zero-axiom theorems
+(`credit_soundness`, `credit_frame_rule`, `credit_conservation`,
+`finite_credit_implies_termination`, `two_stack_enqueue_amortized`,
+`two_stack_dequeue_amortized`) under `rocqchk`. `tools/toolchain/resource_credits.py`
+(`holdfast-parser check-credits`) verifies linear credit budgets and potential
+transfers, rejects underflow/forging/zero-cost loops, and emits checkable
+budget theorems replayed in Rocq. Target WCET joins remain open.
+[Resource credit controls](../../tools/tests/test_holdfast_resource_credits.py)
+
+<a id="q25et-qualify-cofixpoint-free-guarded-interaction-trees"></a>
+
+## Q25et · Qualify cofixpoint-free guarded interaction trees
+
+`tools/rocq/guarded_itrees.v` (`GuardedITrees`) avoids `CoInductive`,
+`CoFixpoint`, and `cofix` completely and proves 7 zero-axiom theorems
+(`bind_ret_l`, `bind_ret_r`, `bind_assoc`, `guarded_iter_productive`,
+`interp_ret`, `interp_bind`, `echo_server_responds`) under the minimal CIC
+profile and `rocqchk`. `tools/toolchain/guarded_itrees.py` (`holdfast-parser check-itree`)
+enforces syntactic productivity under `Tau`/`Vis`, simulates finite horizons,
+and emits minimal-CIC Gallina replayed in Rocq. Async runtime extraction remains
+open.
+[Guarded ITree controls](../../tools/tests/test_holdfast_guarded_itrees.py)
+
+<a id="q25eu-qualify-declarative-bit-level-layouts-and-cheri-lens-proofs"></a>
+
+## Q25eu · Qualify declarative bit-level layouts and CHERI lens proofs
+
+`tools/rocq/layout_lenses.v` (`LayoutLenses`) proves 6 zero-axiom theorems
+(`get_set_other`, `set_set_same`, `get_set_same`,
+`zero_padding_preserves_field`, `zero_padding_clears_pad_bit`,
+`cheri_cap_disjoint_from_header`) under `rocqchk`. `tools/toolchain/layout_algebra.py`
+(`holdfast-parser check-layout`) validates bit-range bounds, pairwise
+disjointness, and CHERI 128-bit granule alignment, provides a runtime lens
+with padding zeroization, and emits layout alignment proofs replayed in Rocq.
+C backend layout emission remains open.
+[Layout lens controls](../../tools/tests/test_holdfast_layout_algebra.py)
+
+<a id="q25ev-qualify-binder-aware-slotted-e-graph-equality-saturation"></a>
+
+## Q25ev · Qualify binder-aware slotted e-graph equality saturation
+
+`tools/rocq/slotted_egraph_soundness.v` (`SlottedEGraphSoundness`) proves 4
+zero-axiom theorems (`shift_zero_id`, `shift_free_lam_preserves_const`,
+`check_cert_sound`, `higher_order_congr_beta`) under `rocqchk`.
+`tools/toolchain/slotted_egraph.py` (`holdfast-parser saturate-slotted`)
+implements canonical-slot alpha hash-consing, trail-backed `push_version`/`pop_version`
+rollback, beta/rule congruence under lambdas, capture-avoidance separation, and
+Gallina equality proof reconstruction replayed in Rocq. Default elaborator
+integration remains open.
+[Slotted e-graph controls](../../tools/tests/test_holdfast_slotted_egraph.py)
+
+<a id="q25ew-qualify-independent-minimal-cic-second-proof-checker"></a>
+
+## Q25ew · Qualify independent minimal-CIC second proof checker
+
+`tools/rocq/minicic_spec.v` (`MiniCicSpec`) proves 6 zero-axiom theorems
+(`no_type_in_type`, `prod_sort_predicative`, `prod_prop_impredicative`,
+`positive_rec_arg_accepted`, `strict_positivity_rejects_negative_rec`,
+`strict_positivity_rejects_nested_negative`) under `rocqchk`.
+`tools/toolchain/minicic_checker.py` (`holdfast-parser check-minicic`) implements
+a standalone non-OCaml kernel enforcing minimal-CIC profile bans, predicative
+universes, strict inductive positivity, structural fixpoint guards, conversion,
+and bidirectional typing; an identical byte-for-byte Gallina corpus (`mybool`,
+`mynat`, `myeq`, `bool_neg`, recursive `myadd`, and equality theorems) passes
+both `minicic_checker` and Rocq 9.3.0 + `rocqchk`, while `Type : Type`,
+non-positive inductives, unguarded fixpoints, `SProp`, `CoInductive`, `Admitted`,
+and `Axiom` are refused. Full-package bundle verification remains open.
+[MiniCIC checker controls](../../tools/tests/test_holdfast_minicic_checker.py)

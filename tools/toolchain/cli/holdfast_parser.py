@@ -29,20 +29,30 @@ from toolchain import (
     graded_inference,
     graded_source,
     graded_synthesis,
+    guarded_itrees,
+    layout_algebra,
     math_inspection,
     mathematical_authoring,
     mathematical_preview,
     meta_construction,
     meta_descriptors,
+    minicic_checker,
+    modal_algebra,
     package_evidence,
     packages,
+    quotient_transfer,
+    relational_ifc,
     remarks_reader,
+    resource_credits,
     scip,
     scip_reader,
+    session_types,
     simulator_debug,
     simulator_debug_check,
+    slotted_egraph,
     solver_ledger,
     source_map_check,
+    staged_poly,
     web_output,
     web_output_check,
 )
@@ -586,6 +596,210 @@ def _run_diagnose_session(root: Path, args: argparse.Namespace) -> dict[str, obj
     }
 
 
+def _run_check_modal(args: argparse.Namespace) -> dict[str, object]:
+    loan = cast("modal_algebra.SurfaceLoanMode", args.loan)
+    target = modal_algebra.Mode(
+        modal_algebra.Locality.GLOBAL,
+        modal_algebra.Uniqueness.ALIASED,
+        modal_algebra.Linearity.MANY,
+        modal_algebra.Contention.SHARED,
+        modal_algebra.Portability.PORTABLE,
+    )
+    src_mode = modal_algebra.lower_surface_mode(loan, region_scoped=args.local)
+    shape = cast("modal_algebra.ShapeKind", args.shape)
+    verdict = modal_algebra.ModalChecker().check_crossing(
+        modal_algebra.ModalType(args.name, shape, src_mode),
+        target,
+    )
+    return {
+        "accepted": verdict.accepted,
+        "diagnostics": [d.message for d in verdict.diagnostics],
+    }
+
+
+def _run_specialize_staged(args: argparse.Namespace) -> dict[str, object]:
+    specializer = staged_poly.StagingSpecializer()
+    tpl = (
+        staged_poly.build_standard_map_template()
+        if args.template == "MapSlice"
+        else staged_poly.build_standard_get_template()
+    )
+    eff_items = cast("frozenset[staged_poly.EffectLabel]", frozenset(e for e in args.effect if e in ("reads", "writes", "calls")))
+    verdict = specializer.specialize(
+        tpl,
+        mode_arg=cast("staged_poly.ConcreteMode", args.mode),
+        effects_arg=staged_poly.EffectRow(eff_items),
+    )
+    return {
+        "accepted": verdict.accepted,
+        "signature": verdict.receipt.monomorphic_signature if verdict.receipt else "",
+        "receipt_sha256": verdict.receipt.receipt_sha256 if verdict.receipt else "",
+        "errors": list(verdict.errors),
+    }
+
+
+def _run_check_quotient(args: argparse.Namespace) -> dict[str, object]:
+    verdict = quotient_transfer.QuotientElaborator().check_quotient_and_transfer(
+        quotient=quotient_transfer.QuotientDecl(args.name, "nat", "mod2_eq", True, True),
+        operations=(
+            quotient_transfer.LiftedOperation("ParityNext", args.name, args.name, not args.bad_respectful),
+        ),
+        witness=quotient_transfer.TransferWitness("nat", args.name, "mod2_rel", cast("quotient_transfer.RelClass", args.witness_class)),
+        polarity="covariant",
+        needs_eq=True,
+    )
+    return {
+        "accepted": verdict.accepted,
+        "required_class": verdict.required_class,
+        "errors": list(verdict.errors),
+    }
+
+
+def _run_check_ifc(args: argparse.Namespace) -> dict[str, object]:
+    contract = relational_ifc.RelationalContract(
+        name="CliIfcCheck",
+        var_labels={"pub": "Public", "sec": "Secret"},
+        require_constant_time=True,
+        allowed_policies=frozenset({"AuditTag"}),
+    )
+    if args.secret_branch:
+        stmt = relational_ifc.IfcStmt(
+            "if",
+            expr=relational_ifc.IfcExpr("var", "sec"),
+            then_branch=relational_ifc.IfcStmt("assign", target="sec", expr=relational_ifc.IfcExpr("const", value=1)),
+            else_branch=relational_ifc.IfcStmt("assign", target="sec", expr=relational_ifc.IfcExpr("const", value=2)),
+        )
+    else:
+        stmt = relational_ifc.IfcStmt(
+            "assign",
+            target="sec",
+            expr=relational_ifc.IfcExpr("mask_select", args=(relational_ifc.IfcExpr("var", "sec"), relational_ifc.IfcExpr("var", "pub"), relational_ifc.IfcExpr("const", value=0))),
+        )
+    verdict = relational_ifc.IfcChecker().check(contract, stmt)
+    return {
+        "accepted": verdict.accepted,
+        "constant_time": verdict.constant_time,
+        "diagnostics": [d.message for d in verdict.diagnostics],
+    }
+
+
+def _run_check_session(args: argparse.Namespace) -> dict[str, object]:
+    choreo = session_types.build_copy_ring_choreography()
+    client = session_types.project_endpoint("Client", choreo)
+    server = session_types.project_endpoint("CopyRingService", choreo)
+    trace: tuple[tuple[str, str], ...] = (
+        (("send", "CapToken"), ("select", "cancel"))
+        if args.incomplete
+        else (("send", "CapToken"), ("select", "commit"), ("recv", "Verdict"))
+    )
+    verdict = session_types.verify_session_pair(client, server, trace)
+    return {
+        "accepted": verdict.accepted,
+        "dual_ok": verdict.dual_ok,
+        "deadlock_free": verdict.deadlock_free,
+        "linear_ok": verdict.linear_ok,
+        "diagnostics": [d.message for d in verdict.diagnostics],
+    }
+
+
+def _run_check_credits(args: argparse.Namespace) -> dict[str, object]:
+    verdict = resource_credits.CreditChecker().verify_budget(
+        name="CliBudget",
+        initial_credits=args.budget,
+        initial_potential=0,
+        steps=(
+            resource_credits.CostStep("work", "tick", 2),
+            resource_credits.CostStep("phi", "deposit_potential", 1),
+        ),
+    )
+    return {
+        "accepted": verdict.accepted,
+        "remaining_credits": verdict.remaining_credits,
+        "remaining_potential": verdict.remaining_potential,
+        "errors": list(verdict.errors),
+    }
+
+
+def _run_check_itree(args: argparse.Namespace) -> dict[str, object]:
+    body = (
+        guarded_itrees.CopatternNode("reccall")
+        if args.unguarded
+        else guarded_itrees.CopatternNode(
+            "vis",
+            event="recv_packet",
+            children=(guarded_itrees.CopatternNode("reccall"),),
+        )
+    )
+    verdict = guarded_itrees.simulate_finite_horizon(
+        body, fuel=args.fuel, handled_events=frozenset({"recv_packet", "send_packet"}),
+    )
+    return {
+        "accepted": verdict.accepted,
+        "productive": verdict.productive,
+        "observed_events": list(verdict.observed_events),
+        "errors": list(verdict.errors),
+    }
+
+
+def _run_check_layout(args: argparse.Namespace) -> dict[str, object]:
+    cap_offset = 64 if args.misaligned_cap else 128
+    spec = layout_algebra.LayoutSpec(
+        name="CliPacketDesc",
+        total_bits=256,
+        fields=(
+            layout_algebra.BitFieldSpec("flags", 0, 8),
+            layout_algebra.BitFieldSpec("cap", cap_offset, 128, is_cheri_cap=True),
+        ),
+    )
+    verdict = layout_algebra.LayoutValidator().validate(spec)
+    return {
+        "accepted": verdict.accepted,
+        "errors": list(verdict.errors),
+    }
+
+
+def _run_saturate_slotted() -> dict[str, object]:
+    eg = slotted_egraph.SlottedEGraph()
+    lhs = slotted_egraph.SlottedExpr(
+        "lam",
+        binder="x",
+        children=(
+            slotted_egraph.SlottedExpr(
+                "app",
+                children=(slotted_egraph.SlottedExpr("const", name="f"), slotted_egraph.SlottedExpr("var", name="x")),
+            ),
+        ),
+    )
+    rhs = slotted_egraph.SlottedExpr(
+        "lam",
+        binder="y",
+        children=(
+            slotted_egraph.SlottedExpr(
+                "app",
+                children=(slotted_egraph.SlottedExpr("const", name="f"), slotted_egraph.SlottedExpr("var", name="y")),
+            ),
+        ),
+    )
+    res = eg.saturate_and_explain(lhs, rhs)
+    return {
+        "accepted": res.equivalent,
+        "proof_steps": list(res.proof_steps),
+        "budget_exhausted": res.budget_exhausted,
+    }
+
+
+def _run_check_minicic(args: argparse.Namespace) -> dict[str, object]:
+    src = Path(args.source).read_text(encoding="utf-8")
+    verdict = minicic_checker.parse_and_check_gallina(src)
+    return {
+        "accepted": verdict.accepted,
+        "checked_declarations": list(verdict.checked_declarations),
+        "assumptions": list(verdict.assumptions),
+        "digest_sha256": verdict.digest_sha256,
+        "error": verdict.error,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(suggest_on_error=True, description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -706,6 +920,33 @@ def main(argv: list[str] | None = None) -> int:
     diag_sess.add_argument("--dependency", action="append", type=Path, default=[], help="imported module path (repeatable)")
     diag_sess.add_argument("--max-work", type=int, default=diagnostic_session.SearchBudget.max_work)
     diag_sess.add_argument("--no-replay", action="store_true", help="skip Rocq kernel audit of discharged obligations")
+    c_modal = commands.add_parser("check-modal", help="check five-axis modal crossing and capture escape rules")
+    c_modal.add_argument("--name", default="val")
+    c_modal.add_argument("--shape", choices=("scalar", "immutable_flat", "mutable_ref", "capability"), default="scalar")
+    c_modal.add_argument("--loan", choices=("in", "ref", "out", "owned"), default="in")
+    c_modal.add_argument("--local", action="store_true")
+    c_staged = commands.add_parser("specialize-staged", help="check and specialize a 2LTT mode/effect-row template")
+    c_staged.add_argument("--template", choices=("Get", "MapSlice"), default="Get")
+    c_staged.add_argument("--mode", choices=("in", "ref", "owned"), default="in")
+    c_staged.add_argument("--effect", action="append", default=["reads"])
+    c_quot = commands.add_parser("check-quotient", help="check PER quotient respectfulness and Trocq transfer class")
+    c_quot.add_argument("--name", default="Mod2")
+    c_quot.add_argument("--witness-class", choices=("R0", "R1", "R2a", "R2b", "R3", "R4"), default="R4")
+    c_quot.add_argument("--bad-respectful", action="store_true")
+    c_ifc = commands.add_parser("check-ifc", help="check noninterference and constant-time leakage contracts")
+    c_ifc.add_argument("--secret-branch", action="store_true")
+    c_sess = commands.add_parser("check-session", help="check CopyRingService choreography projection and linear exit")
+    c_sess.add_argument("--incomplete", action="store_true")
+    c_cred = commands.add_parser("check-credits", help="check linear and amortized credit conservation")
+    c_cred.add_argument("--budget", type=int, default=4)
+    c_itree = commands.add_parser("check-itree", help="check cofixpoint-free copattern guardedness and simulate horizon")
+    c_itree.add_argument("--fuel", type=int, default=4)
+    c_itree.add_argument("--unguarded", action="store_true")
+    c_layout = commands.add_parser("check-layout", help="check declarative bitfield disjointness and CHERI granule alignment")
+    c_layout.add_argument("--misaligned-cap", action="store_true")
+    commands.add_parser("saturate-slotted", help="run binder-aware slotted e-graph alpha/beta saturation")
+    c_minicic = commands.add_parser("check-minicic", help="independently verify a minimal-CIC Gallina file")
+    c_minicic.add_argument("source", type=Path)
     lock = commands.add_parser("lock-package", help="lock an offline mathematical package and its declared inputs")
     lock.add_argument("workspace", type=Path)
     lock.add_argument("name")
@@ -904,6 +1145,26 @@ def main(argv: list[str] | None = None) -> int:
             output = _run_inspect_math(root, args)
         elif args.command == "diagnose-session":
             output = _run_diagnose_session(root, args)
+        elif args.command == "check-modal":
+            output = _run_check_modal(args)
+        elif args.command == "specialize-staged":
+            output = _run_specialize_staged(args)
+        elif args.command == "check-quotient":
+            output = _run_check_quotient(args)
+        elif args.command == "check-ifc":
+            output = _run_check_ifc(args)
+        elif args.command == "check-session":
+            output = _run_check_session(args)
+        elif args.command == "check-credits":
+            output = _run_check_credits(args)
+        elif args.command == "check-itree":
+            output = _run_check_itree(args)
+        elif args.command == "check-layout":
+            output = _run_check_layout(args)
+        elif args.command == "saturate-slotted":
+            output = _run_saturate_slotted()
+        elif args.command == "check-minicic":
+            output = _run_check_minicic(args)
         elif args.command == "qualify-bsp-client":
             output = bsp_client.qualify(root)
         elif args.command == "qualify-scip-reader":
@@ -959,5 +1220,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     print(json.dumps(output, indent=2, sort_keys=True))
     if args.command == "migration" and output["status"] != "agreed":
+        return 1
+    if isinstance(output, dict) and output.get("accepted") is False:
         return 1
     return 0

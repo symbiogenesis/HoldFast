@@ -3,12 +3,17 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import tempfile
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from typing import cast
 
 from tests.harness import TOOLS, Case, ensure
 from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain.cli import holdfast_parser as cli
 from toolchain.minicic_checker import (
     App,
     Const,
@@ -243,9 +248,44 @@ def _kernel_ast_and_soundness_refusals() -> None:
     env.add_definition(app_ok)
 
 
+def _cli_extension_subcommands() -> None:
+    def run_cli(argv: list[str]) -> tuple[int, dict[str, object]]:
+        buf = StringIO()
+        with redirect_stdout(buf):
+            code = cli.main(argv)
+        payload = json.loads(buf.getvalue())
+        if not isinstance(payload, dict):
+            raise TypeError(f"expected JSON object from CLI {argv}")
+        return code, cast("dict[str, object]", payload)
+
+    for ok_argv in (
+        ["check-modal", "--shape", "scalar", "--local"],
+        ["specialize-staged", "--template", "Get", "--mode", "in"],
+        ["check-quotient"],
+        ["check-ifc"],
+        ["check-session"],
+        ["check-credits", "--budget", "4"],
+        ["check-itree", "--fuel", "3"],
+        ["check-layout"],
+        ["saturate-slotted"],
+    ):
+        code, payload = run_cli(ok_argv)
+        ensure(code == 0 and payload.get("accepted") is True, f"expected CLI accept for {ok_argv}: {payload}")
+
+    bad_code, bad_layout = run_cli(["check-layout", "--misaligned-cap"])
+    ensure(bad_code == 1 and bad_layout.get("accepted") is False, "misaligned cap CLI should return 1")
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-cli-minicic-") as tmp:
+        src_path = Path(tmp) / "dual.v"
+        src_path.write_text(_DUAL_CHECK_GALLINA, encoding="utf-8")
+        c_ok, p_ok = run_cli(["check-minicic", str(src_path)])
+        ensure(c_ok == 0 and p_ok.get("accepted") is True, f"check-minicic CLI failed: {p_ok}")
+
+
 def cases() -> list[Case]:
     return [
         Case("Rocq MiniCicSpec proofs under minimal CIC and rocqchk", _rocq_minicic_spec_proofs, lane="toolchain"),
         Case("dual-kernel agreement between independent minicic_checker and Rocq", _dual_kernel_rocq_and_minicic_agreement, lane="toolchain"),
         Case("independent kernel universe, positivity, guard, and profile refusals", _kernel_ast_and_soundness_refusals),
+        Case("CLI dispatch for Q25en-Q25ew extension subcommands", _cli_extension_subcommands),
     ]

@@ -560,6 +560,68 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25cg · Trial representation-proof transfer automation**
   - **Owner:** `proof-transfer`. **Start:** Package-trial explicit-relation baseline exposes repeated work. **Check:** Run a bounded [CoqEAL/Trocq comparison](docs/assurance/workflow-contract.md#representation-transfer-comparison), including exact version/licence/assumption closure and maintenance measurement. Preserve the same client laws, preconditions and locked prover; the native baseline remains in the package trial.
 
+#### Next-generation type-system, verification, and kernel-diversity extensions
+
+<a id="q25en"></a>
+
+- [ ] **Q25en · Unify modal and capture-reachability modes**
+  - **Owner:** `modal-algebra`. **Start:** Graded core and synchronous loan modes. **Check:** Prove the five-axis modal semilattice, capture escape refusal, and mode-crossing soundness under the [modal unification contract](docs/extensions/modal-staged-polymorphism.md#modal-and-adjoint-unification), with full source lowering remaining open for target integration.
+  - `tools/rocq/modal_adjoint.v` (`ModalAdjoint`, 16 zero-axiom theorems under `rocqchk`), `tools/toolchain/modal_algebra.py` (`holdfast-parser check-modal`), and [Modal algebra controls](tools/tests/test_holdfast_modal_algebra.py) pass locally; full parser/elaborator surface lowering remains open. [Partial evidence](docs/assurance/completion-log.md#q25en-unify-modal-and-capture-reachability-modes).
+
+<a id="q25eo"></a>
+
+- [ ] **Q25eo · Qualify compile-time mode and effect-row polymorphism**
+  - **Owner:** `staged-polymorphism`. **Start:** Modal lattice and closed effect footprints. **Check:** Prove two-level stage erasure, specialization preservation, and unconstrained mutation refusal under the [staged polymorphism contract](docs/extensions/modal-staged-polymorphism.md#two-level-staged-polymorphism).
+  - `tools/rocq/staged_polymorphism.v` (`StagedPolymorphism`, 7 zero-axiom theorems under `rocqchk`), `tools/toolchain/staged_poly.py` (`holdfast-parser specialize-staged`), and [Staged polymorphism controls](tools/tests/test_holdfast_staged_poly.py) pass locally; standard library adoption remains open. [Partial evidence](docs/assurance/completion-log.md#q25eo-qualify-compile-time-mode-and-effect-row-polymorphism).
+
+<a id="q25ep"></a>
+
+- [ ] **Q25ep · Qualify surface PER quotients, AdapTT casts, and Trocq transfer**
+  - **Owner:** `quotient-transfer`. **Start:** Minimal CIC profile and `Q25cg`. **Check:** Prove axiom-free PER quotients, functorial casts, and `R0`–`R4` Trocq parametricity transfer under the [quotient and transfer contract](docs/extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer).
+  - `tools/rocq/quotient_transfer.v` (`QuotientTransfer`, 9 zero-axiom theorems under `rocqchk`), `tools/toolchain/quotient_transfer.py` (`holdfast-parser check-quotient`), emitted Gallina replay, and [Quotient transfer controls](tools/tests/test_holdfast_quotient_transfer.py) pass locally; surface syntax lowering remains open. [Partial evidence](docs/assurance/completion-log.md#q25ep-qualify-surface-per-quotients-adaptt-casts-and-trocq-transfer).
+
+<a id="q25eq"></a>
+
+- [ ] **Q25eq · Qualify relational and constant-time information-flow contracts**
+  - **Owner:** `relational-ifc`. **Start:** Closed effects and TAL constant-time requirements. **Check:** Prove low-equivalence noninterference, constant-time leakage-trace equivalence, and self-composed product-program soundness under the [relational IFC contract](docs/extensions/quotients-relational-sessions.md#relational-and-information-flow-contracts).
+  - `tools/rocq/relational_ifc.v` (`RelationalIFC`, 6 zero-axiom theorems under `rocqchk`), `tools/toolchain/relational_ifc.py` (`holdfast-parser check-ifc`), emitted product replay, and [Relational IFC controls](tools/tests/test_holdfast_relational_ifc.py) pass locally; TAL lowering joins remain open. [Partial evidence](docs/assurance/completion-log.md#q25eq-qualify-relational-and-constant-time-information-flow-contracts).
+
+<a id="q25er"></a>
+
+- [ ] **Q25er · Qualify priority-ordered linear session choreographies**
+  - **Owner:** `session-choreography`. **Start:** Linear endpoints and `CopyRingService` state machines. **Check:** Prove involutive duality, binary choreography EPP duality, priority deadlock-freedom, and linear exit preservation under the [session choreography contract](docs/extensions/quotients-relational-sessions.md#dependent-session-types-and-choreographies).
+  - `tools/rocq/session_choreography.v` (`SessionChoreography`, 9 zero-axiom theorems under `rocqchk`), `tools/toolchain/session_types.py` (`holdfast-parser check-session`), and [Session choreography controls](tools/tests/test_holdfast_session_types.py) pass locally; runtime compartment codegen remains open. [Partial evidence](docs/assurance/completion-log.md#q25er-qualify-priority-ordered-linear-session-choreographies).
+
+<a id="q25es"></a>
+
+- [ ] **Q25es · Unify linear resource and amortized time credits in Delta**
+  - **Owner:** `resource-credits`. **Start:** Graded resource context and cost instrumentation. **Check:** Prove credit conservation, frame preservation, finite-credit termination, and amortized potential accounting under the [resource credits contract](docs/extensions/credits-reactive-layouts.md#unified-linear-resource-credits).
+  - `tools/rocq/resource_credits.v` (`ResourceCredits`, 6 zero-axiom theorems including two-stack amortized queue under `rocqchk`), `tools/toolchain/resource_credits.py` (`holdfast-parser check-credits`), emitted budget replay, and [Resource credit controls](tools/tests/test_holdfast_resource_credits.py) pass locally; WCET machine transport remains open. [Partial evidence](docs/assurance/completion-log.md#q25es-unify-linear-resource-and-amortized-time-credits-in-delta).
+
+<a id="q25et"></a>
+
+- [ ] **Q25et · Qualify cofixpoint-free guarded interaction trees**
+  - **Owner:** `guarded-itrees`. **Start:** Minimal CIC ban on coinduction and async service loops. **Check:** Prove step-indexed ITree monad, handler, and productive loop laws strictly without coinduction under the [guarded ITree contract](docs/extensions/credits-reactive-layouts.md#guarded-interaction-trees).
+  - `tools/rocq/guarded_itrees.v` (`GuardedITrees`, 7 zero-axiom theorems with zero `CoInductive`/`CoFixpoint` under `rocqchk`), `tools/toolchain/guarded_itrees.py` (`holdfast-parser check-itree`), emitted service replay, and [Guarded ITree controls](tools/tests/test_holdfast_guarded_itrees.py) pass locally; async service extraction remains open. [Partial evidence](docs/assurance/completion-log.md#q25et-qualify-cofixpoint-free-guarded-interaction-trees).
+
+<a id="q25eu"></a>
+
+- [ ] **Q25eu · Qualify declarative bit-level layouts and CHERI lens proofs**
+  - **Owner:** `layout-lenses`. **Start:** CHERI 128-bit granule alignment and packet representations. **Check:** Prove bitwise lens roundtrip, overwrite, frame, padding-zeroization, and CHERI granule alignment laws under the [layout lens contract](docs/extensions/credits-reactive-layouts.md#declarative-bit-level-layouts).
+  - `tools/rocq/layout_lenses.v` (`LayoutLenses`, 6 zero-axiom theorems under `rocqchk`), `tools/toolchain/layout_algebra.py` (`holdfast-parser check-layout`), emitted layout replay, and [Layout lens controls](tools/tests/test_holdfast_layout_algebra.py) pass locally; C lowering synthesis remains open. [Partial evidence](docs/assurance/completion-log.md#q25eu-qualify-declarative-bit-level-layouts-and-cheri-lens-proofs).
+
+<a id="q25ev"></a>
+
+- [ ] **Q25ev · Qualify binder-aware slotted e-graph equality saturation**
+  - **Owner:** `slotted-egraphs`. **Start:** `VersionedEGraph` and proof-certificate pipeline. **Check:** Prove slotted certificate soundness and run canonical alpha/beta/under-binder saturation with capture-avoidance and rollback controls under the [slotted e-graph contract](docs/extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders).
+  - `tools/rocq/slotted_egraph_soundness.v` (`SlottedEGraphSoundness`, 4 zero-axiom theorems under `rocqchk`), `tools/toolchain/slotted_egraph.py` (`holdfast-parser saturate-slotted`), emitted Gallina replay, and [Slotted e-graph controls](tools/tests/test_holdfast_slotted_egraph.py) pass locally; default elaborator wiring remains open. [Partial evidence](docs/assurance/completion-log.md#q25ev-qualify-binder-aware-slotted-e-graph-equality-saturation).
+
+<a id="q25ew"></a>
+
+- [ ] **Q25ew · Qualify independent minimal-CIC second proof checker**
+  - **Owner:** `kernel-diversity`. **Start:** Enforced minimal-CIC profile restrictions. **Check:** Run an independent non-OCaml kernel verifying predicative universes, strict positivity, structural fixpoint guards, conversion, and dual-kernel agreement with Rocq under the [independent checker contract](docs/extensions/proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker).
+  - `tools/rocq/minicic_spec.v` (`MiniCicSpec`, 6 zero-axiom theorems under `rocqchk`), `tools/toolchain/minicic_checker.py` (`holdfast-parser check-minicic`), dual-kernel byte-for-byte corpus agreement with Rocq 9.3.0, adversarial soundness refusals, and [MiniCIC checker controls](tools/tests/test_holdfast_minicic_checker.py) pass locally; full-package bundle verification remains open. [Partial evidence](docs/assurance/completion-log.md#q25ew-qualify-independent-minimal-cic-second-proof-checker).
+
 ### Deferred numerical workload selection
 
 The e-means candidate is outside the priced portfolio. Revisit it when an independent
@@ -898,12 +960,12 @@ the [release milestones](#current-execution) to judge readiness.
 <!-- estimate-summary:start -->
 | Measure | Value |
 | --- | --- |
-| Total estimate midpoint h | 23,801.9 |
-| Total estimate range h | 12,889.9–34,713.9 |
+| Total estimate midpoint h | 24,649.9 |
+| Total estimate range h | 13,409.9–35,889.9 |
 | Completed scope h | 1,541.9 |
-| Complete by estimate % | 6.5 |
-| Remaining h | 22,260 |
-| Open class I h | 2,080 |
+| Complete by estimate % | 6.3 |
+| Remaining h | 23,108 |
+| Open class I h | 2,928 |
 | Open class X h | 20,180 |
 | Retained completion estimate h | 1,538.5 |
 | Unmeasured completed items | 54 |
@@ -1055,3 +1117,13 @@ changes, refresh the table with `python tools/run.py check --fix`.
 | Q25ek | X | 320 | 160–480 | n/a | n/a |
 | Q25el | I | 40 | 24–56 | n/a | n/a |
 | Q25em | I | 56 | 32–80 | n/a | n/a |
+| Q25en | I | 64 | 40–88 | n/a | n/a |
+| Q25eo | I | 72 | 44–100 | n/a | n/a |
+| Q25ep | I | 88 | 56–120 | n/a | n/a |
+| Q25eq | I | 88 | 56–120 | n/a | n/a |
+| Q25er | I | 96 | 60–132 | n/a | n/a |
+| Q25es | I | 72 | 44–100 | n/a | n/a |
+| Q25et | I | 80 | 48–112 | n/a | n/a |
+| Q25eu | I | 80 | 48–112 | n/a | n/a |
+| Q25ev | I | 96 | 60–132 | n/a | n/a |
+| Q25ew | I | 112 | 64–160 | n/a | n/a |
