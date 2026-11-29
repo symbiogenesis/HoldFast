@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -45,8 +46,11 @@ def check_generated(root: Path) -> list[str]:
 
 def _run_consumer(arguments: list[str], directory: Path, *,
                   allow_syntax_error: bool = False) -> subprocess.CompletedProcess[str]:
+    environment = os.environ.copy()
+    environment.pop("NODE_OPTIONS", None)
+    environment.pop("NODE_PATH", None)
     result = subprocess.run(arguments, cwd=directory, capture_output=True, text=True, encoding="utf-8",
-                            timeout=CONSUMER_TIMEOUT_SECONDS, check=False, stdin=subprocess.DEVNULL)
+                            timeout=CONSUMER_TIMEOUT_SECONDS, check=False, stdin=subprocess.DEVNULL, env=environment)
     if result.returncode not in ({0, 1} if allow_syntax_error else {0}):
         raise ValueError(f"consumer failed ({result.returncode}): {result.stderr[-2000:]}")
     if len(result.stdout.encode()) > 16 * 1024 * 1024:
@@ -209,7 +213,7 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
         stage = Path(temporary)
         grammar = stage / "tree-sitter-holdfast"
         shutil.copytree(assets / "tree-sitter", grammar, ignore=shutil.ignore_patterns("parser.c", "grammar.json", "node-types.json", "tree_sitter"))
-        _run_consumer([str(engine), "generate", "--abi", "15"], grammar)
+        _run_consumer([str(engine), "generate", "--abi", "15", "--js-runtime", str(node)], grammar)
         _run_consumer(["cc", "-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-I", str(grammar / "src"),
                        str(grammar / "src/scanner.c")], grammar)
         config = stage / "config.json"
