@@ -378,6 +378,14 @@ def _source_replay() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-graded-source-controls-") as temporary:
         directory = Path(temporary)
         changed = directory / source.name
+        labeled_source = raw.replace(b"PreserveLength()(n + n)", b"PreserveLength()(length: n + n)")
+        changed.write_bytes(labeled_source)
+        status, output, error = _source_command(changed, "Specialize")
+        ensure(status == 0, error)
+        labeled = json.loads(output)
+        ensure(labeled["source_sha256"] == hashlib.sha256(labeled_source).hexdigest(), "labeled source bytes were lost")
+        ensure(labeled["binders"] == result["binders"] and labeled["result_type_uses"] == result["result_type_uses"],
+               "label changed the specialized demand rows")
         for original, replacement, failure in (
             (b"Nat size @ NatExact(0)", b"Nat size @ NatExact(1)", "exact computation demand"),
             (b"PreserveLength()(n + n)", b"PreserveLength()(n)", "declared dependent type"),
@@ -389,7 +397,6 @@ def _source_replay() -> None:
             ensure(status == 1 and not output and ": grade: " in error and failure in error, error)
         for original, replacement in (
             (b"Nat n @ NatExact(0)", b"const Nat n @ NatExact(0)"),
-            (b"PreserveLength()(n + n)", b"PreserveLength()(length: n + n)"),
             (b"Vec<Nat, (n + n)> values", b"owned Vec<Nat, (n + n)> values"),
         ):
             changed.write_bytes(raw.replace(original, replacement))
