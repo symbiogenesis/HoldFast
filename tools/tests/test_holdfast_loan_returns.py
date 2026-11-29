@@ -1509,6 +1509,82 @@ Proof. vm_compute. repeat split; reflexivity. Qed.
     _replay_view_proof(gallina, proof, "ReturningWhileView", ["returning_while_view_observations"], batch=batch)
 
 
+def _returning_while_span(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    source = (TOOLS / "tests" / "fixtures" / "returning-while-span.hf").read_bytes()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
+        for anchor, replacement, marker, message in (
+            (
+                b"i = i + 1usize;", b"i = i;", b"decreases steps - i",
+                "could not be proved to strictly decrease on inductive step",
+            ),
+            (
+                b"decreases steps - i", b"decreases 0usize", b"decreases 0usize",
+                "measure must be positive in an active iteration",
+            ),
+            (
+                b"invariant i <= steps", b"invariant i <= steps\n        invariant i == 0usize",
+                b"invariant i == 0usize", "could not be established on loop inductive step",
+            ),
+            (
+                b"i = i + 1usize;", b"buf = buf.Slice(0usize, 0usize);\n            i = i + 1usize;",
+                b"invariant buf.Length == len", "could not be established on loop inductive step",
+            ),
+            (
+                b"return buf[i];", b"buf = buf.Slice(0usize, 0usize);\n            return 8u8;",
+                b"ref Span<byte> buf, usize steps, bool early", "assertion could not be established",
+            ),
+        ):
+            ensure(source.count(anchor) == 1, "expected one edited loop statement or contract")
+            invalid = source.replace(anchor, replacement)
+            with raises(HoldFastError, msg="an invalid while continuation reached Gallina emission") as failure:
+                elaborate(invalid, parser.parse_source(compiled, invalid, surface=True))
+            line, column = next(
+                (line, content.index(marker) + 1)
+                for line, content in enumerate(invalid.splitlines(), 1) if marker in content
+            )
+            error = failure.exception
+            ensure(error.kind == "type" and (error.line, error.column) == (line, column) and message in error.message,
+                   f"wrong refusal for the returning loop contract: {error}")
+
+    [client] = re.findall(r"^Definition (holdfast_d\d+_WritePrefix) :", gallina, re.MULTILINE)
+    [caller] = re.findall(r"^Definition (holdfast_d\d+_WriteAfterPrefix) :", gallina, re.MULTILINE)
+    proof = rf"""
+Import HoldFast_ReturningWhileSpan.
+Local Definition word n := holdfast_mk_int 4 (holdfast_nat_to_bits 64 n).
+Local Definition octet n := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
+Local Definition input :=
+  let initial := holdfast_mk_span (holdfast_int 0) (word 23) (word 4) true true true holdfast_bs_empty in
+  let write s i n := holdfast_Span_Write _ s (word i) (octet n) in
+  write (write (write (write initial 0 31) 1 32) 2 33) 3 34.
+Local Definition bytes (s : holdfast_Span (holdfast_int 0)) :=
+  let read i := holdfast_int_to_nat 0 (holdfast_Span_Read _ s (word i)) in
+  (read 0, read 1, read 2, read 3).
+Local Definition byte_span := holdfast_Span (holdfast_int 0).
+Local Definition observe
+    (program : byte_span -> holdfast_int 4 -> bool -> holdfast_int 0)
+    (post : byte_span -> holdfast_int 4 -> bool -> byte_span) (steps : nat) (early : bool) :=
+  (program input (word steps) early, bytes (post input (word steps) early)).
+Example returning_while_span_observations :
+  observe {client} {client}_post_buf 0 true = (octet 4, (31, 32, 33, 34)) /\
+  observe {client} {client}_post_buf 3 true = (octet 9, (9, 32, 33, 34)) /\
+  observe {client} {client}_post_buf 3 false = (octet 4, (9, 9, 9, 34)) /\
+  observe {caller} {caller}_post_buf 0 true = (octet 4, (7, 32, 33, 34)) /\
+  observe {caller} {caller}_post_buf 3 true = (octet 9, (7, 32, 33, 34)) /\
+  observe {caller} {caller}_post_buf 3 false = (octet 4, (7, 9, 9, 34)).
+Proof. vm_compute. repeat split; reflexivity. Qed.
+Local Definition descriptor (s : holdfast_Span (holdfast_int 0)) :=
+  (holdfast_Span_Base _ s, holdfast_Span_Length _ s, holdfast_Span_Tag _ s,
+   holdfast_Span_PermRead _ s, holdfast_Span_PermWrite _ s).
+Theorem returning_while_span_restores_descriptor : forall buf steps early,
+  descriptor ({client}_post_buf buf steps early) = descriptor buf /\
+  descriptor ({caller}_post_buf buf steps early) = descriptor buf.
+Proof. intros. split; reflexivity. Qed.
+"""
+    _replay_view_proof(gallina, proof, "ReturningWhileSpan",
+                       ["returning_while_span_observations", "returning_while_span_restores_descriptor"], batch=batch)
+
+
 def _subslice_disjoint_writeback(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = (TOOLS / "tests" / "fixtures" / "subslice-disjoint-writeback.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
@@ -2490,6 +2566,8 @@ def cases() -> list[Case]:
              _returning_loop_out_initialization, lane="toolchain"),
         Case("while returns check the borrowed region and preserve owner writeback",
              _returning_while_view, lane="toolchain"),
+        Case("returning while checks inductive steps and restores the carried Span",
+             _returning_while_span, lane="toolchain"),
         Case("simultaneous exclusive disjoint sub-slice writeback",
              _subslice_disjoint_writeback, lane="toolchain"),
         Case("same-index disjoint record fields, 2D borrows, and path-sensitive clear",

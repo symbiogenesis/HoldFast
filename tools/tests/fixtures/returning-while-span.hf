@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+module ReturningWhileSpan;
+
+public byte WritePrefix(ref Span<byte> buf, usize steps, bool early)
+    effects writes(buf)
+    requires buf.CanRead && buf.CanWrite && steps <= buf.Length
+{
+    let len = buf.Length;
+    var i = 0usize;
+    while (i < steps)
+        invariant i <= steps
+        invariant buf.CanRead
+        invariant buf.CanWrite
+        invariant buf.Length == len
+        decreases steps - i
+    {
+        buf[i] = 9u8;
+        if (early) {
+            return buf[i];
+        } else {
+            i = i + 1usize;
+        }
+    }
+    return 4u8;
+}
+
+public byte WriteAfterPrefix(ref Span<byte> buf, usize steps, bool early)
+    effects writes(buf), calls(WritePrefix)
+    requires buf.CanRead && buf.CanWrite && steps <= buf.Length && buf.Length > 0usize
+{
+    let observed = WritePrefix(ref buf, steps, early);
+    buf[0usize] = 7u8;
+    return observed;
+}

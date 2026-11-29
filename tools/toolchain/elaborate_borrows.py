@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain import loans, regions
 from toolchain.ast import HoldFastError
+from toolchain.elaborate_declarations import _RESTORED_SPAN_FIELDS
 from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
@@ -21,6 +22,8 @@ from toolchain.elaborate_types import (
     _apps,
     _Binding,
     _constant,
+    _int_term,
+    _IntSpec,
     _Term,
     _term,
     _UnionInfo,
@@ -1455,6 +1458,100 @@ class _BorrowMixin:
         right_lam = _term("lam", cont_state_t, right_body, value=s_v.value)
         return _term("sum_match", motive, acc_term, left_lam, right_lam)
 
+    def _check_returning_while_paths(
+        self: _Elaborator,
+        body: _Term,
+        statement: Node,
+        contracts: list[Node],
+        entry: dict[str, _Binding],
+        snap_names: tuple[str, ...],
+        state_names: tuple[str, ...],
+        ret_type: _Term,
+        measures: list[tuple[Node, _Term, _IntSpec | None]],
+        preserved_spans: set[str],
+    ) -> None:
+        # Check the emitted control paths under their own facts.
+        # [Loop exits](../../docs/language/core-design.md#loans-and-control-flow)
+        def follow(value: _Term, inspect: Callable[[_Term], None]) -> None:
+            self.tick()
+            value = self.whnf(value)
+            head, args = self.spine(value)
+            if value.kind == "if" or head.kind == "bool_match":
+                _, test, yes, no = (value if value.kind == "if" else head).args
+                negative = self._negate_bool_term(test)
+                for guard, opposite, branch in ((test, negative, yes), (negative, test, no)):
+                    if self._prove_bool_precondition(opposite, entry):
+                        continue
+                    saved_facts = len(self.active_facts)
+                    self.active_facts.append(guard)
+                    try:
+                        applied = (
+                            _apps(branch, self.fresh(branch.args[0]), *args[1:])
+                            if head.kind == "bool_match" and args else branch
+                        )
+                        follow(applied, inspect)
+                    finally:
+                        del self.active_facts[saved_facts:]
+                return
+            if value.kind == "sum_match":
+                _, scrutinee, left, right = value.args
+
+                def select(choice: _Term) -> None:
+                    choice = self._expand_union_ctor(choice)
+                    if choice.kind in {"inl", "inr"}:
+                        follow(_app(left if choice.kind == "inl" else right, choice.args[2]), inspect)
+                    else:
+                        for branch in (left, right):
+                            follow(_app(branch, self.fresh(branch.args[0])), inspect)
+
+                follow(scrutinee, select)
+                return
+            inspect(value)
+
+        def check_exit(exit_term: _Term) -> None:
+            returning = exit_term.kind == "inl"
+            if not returning and exit_term.kind != "inr":
+                raise self.fail("unsupported", "cannot inspect the returning while loop exit state", statement)
+            names, head_type = (snap_names, ret_type) if returning else (state_names, _BOOL)
+            packed = exit_term.args[2]
+            head, bindings = self._unpack_names_with_head(
+                names, entry, _Binding(packed, self.infer(packed)), head_type,
+            )
+            environment = {**entry, **bindings}
+            preserved_spans.intersection_update(
+                name for name in preserved_spans
+                if self._same_span_descriptor(environment[name].term, entry[name].term)
+            )
+            if not returning:
+                did_break = self.whnf(head)
+                if did_break.kind != "bool":
+                    raise self.fail("unsupported", "cannot distinguish the returning while loop exits", statement)
+                facts = self._expand_bool_facts([*self.active_facts, *self._fact_bool_terms((), entry)])
+                for name, binding in bindings.items():
+                    spec = self._int_spec(binding.type)
+                    if spec is None:
+                        continue
+                    operation, args = self.spine(self.whnf(binding.term))
+                    if operation == _constant(f"int_wrap_add_{spec.name}") and len(args) == 2:
+                        left_lo, left_hi, _ = self._term_bounds(args[0], spec, facts)
+                        right_lo, right_hi, _ = self._term_bounds(args[1], spec, facts)
+                        if spec.min_val <= left_lo + right_lo and left_hi + right_hi <= spec.max_val:
+                            addition = _apps(_constant(f"int_add_{spec.name}"), *args)
+                            environment[name] = _Binding(addition, binding.type)
+                phase = "break" if did_break.value else "inductive step"
+                self._check_loop_invariants(contracts, environment, statement, phase)
+                if not did_break.value:
+                    self._check_loop_decreases(measures, environment, "inductive step")
+
+        follow(body, check_exit)
+
+    def _same_span_descriptor(self: _Elaborator, first: _Term, second: _Term) -> bool:
+        return all(
+            self.convertible(_apps(_constant(f"Span_{field}"), _U8, first),
+                             _apps(_constant(f"Span_{field}"), _U8, second))
+            for field, _ in _RESTORED_SPAN_FIELDS
+        )
+
     def _elaborate_general_returning_loop(
         self: _Elaborator,
         statement: Node,
@@ -1483,6 +1580,12 @@ class _BorrowMixin:
         init_cont = self._pack_names_with_head(_term("bool", value=0), state_names, extended)
         init_acc = _term("inr", ret_pack_t, cont_state_t, init_cont)
 
+        preserved_spans = {
+            name for name in ref_snap_names
+            if kind == "while"
+            and self.entry_env[name].term.value in self.ref_parameters
+            and self.whnf(extended[name].type) == _app(_constant("Span"), _U8)
+        }
         saved_mutable = set(self.mutable_locals)
         self.in_loop_depth += 1
         try:
@@ -1518,6 +1621,20 @@ class _BorrowMixin:
                         snap_names=ref_snap_names,
                         state_names=state_names,
                     )
+                    if sym_cond is not None and not self._prove_bool_precondition(self._negate_bool_term(sym_cond), sym_env):
+                        measures = self._eval_loop_decreases(contracts, sym_env)
+                        measure_site, measure, measure_spec = measures[0]
+                        zero = _term("nat", value=0) if measure_spec is None else _int_term(measure_spec, 0)
+                        lt = _constant("<" if measure_spec is None else f"int_lt_{measure_spec.name}")
+                        positive = _apps(lt, zero, measure)
+                        if not self._prove_bool_precondition(positive, sym_env):
+                            raise self.fail(
+                                "type", "loop 'decreases' measure must be positive in an active iteration", measure_site,
+                            )
+                        self._check_returning_while_paths(
+                            body_acc, statement, contracts, sym_env, ref_snap_names, state_names, ret_type, measures,
+                            preserved_spans,
+                        )
                 finally:
                     self.uninitialized_out_params = entry_uninitialized
                     del self.active_facts[saved_fl:]
@@ -1537,8 +1654,6 @@ class _BorrowMixin:
                 _, measure, spec = measures[0]
                 bound_count = self._loop_nat(measure, spec)
                 self._check_loop_invariants(contracts, extended, statement, "entry")
-                # Concrete unroll check first (if concrete up to 64 steps)
-                # Build symbolic NatFold step over Acc
                 final_acc = _run_natfold(bound_count, self.fresh(_NAT), {}, cond_node=cond_node)
             else:
                 # foreach range loop with general returns
@@ -1567,6 +1682,11 @@ class _BorrowMixin:
 
             cont_s = self.fresh(cont_state_t)
             _, post_unpacked = self._unpack_names_with_head(state_names, extended, _Binding(cont_s, cont_state_t), _BOOL)
+            for name in preserved_spans:
+                updated = post_unpacked[name]
+                post_unpacked[name] = _Binding(
+                    _apps(_constant("Span_ReplaceStore"), _U8, extended[name].term, updated.term), updated.type,
+                )
             fall_env = dict(extended)
             fall_env.update(post_unpacked)
             fall_b = self.block(
@@ -1589,7 +1709,10 @@ class _BorrowMixin:
                     _, rsn2 = self._unpack_names_with_head(ref_snap_names, extended, _Binding(rp2, ret_pack_t), ret_type)
                     l_r = _term("lam", ret_pack_t, rsn2[rn].term, value=rp2.value)
                     r_r = _term("lam", cont_state_t, fb.term, value=cont_s.value)
-                    merged_refs[rn] = _Binding(_term("sum_match", m_r, final_acc, l_r, r_r), r_pack_t)
+                    merged = _term("sum_match", m_r, final_acc, l_r, r_r)
+                    if rn in preserved_spans and self._same_span_descriptor(fb.term, extended[rn].term):
+                        merged = _apps(_constant("Span_ReplaceStore"), _U8, extended[rn].term, merged)
+                    merged_refs[rn] = _Binding(merged, r_pack_t)
                 self.final_ref_bindings = merged_refs
             return _Binding(_term("sum_match", final_motive, final_acc, left_fin, right_fin), ret_type)
         finally:
