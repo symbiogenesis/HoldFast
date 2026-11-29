@@ -32,3 +32,22 @@ public byte WriteAfterPrefix(ref Span<byte> buf, usize steps, bool early)
     buf[0usize] = 7u8;
     return observed;
 }
+
+public usize CountJoined(usize limit, bool flip, bool early)
+{
+    var count = 0usize;
+    while (count < limit)
+        invariant count <= limit
+        decreases limit - count
+    {
+        if (flip) {
+            count = count + 1usize;
+        } else {
+            count = 1usize + count;
+        }
+        if (early) {
+            return count;
+        }
+    }
+    return count;
+}

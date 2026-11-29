@@ -1517,33 +1517,60 @@ class _BorrowMixin:
             head, bindings = self._unpack_names_with_head(
                 names, entry, _Binding(packed, self.infer(packed)), head_type,
             )
-            environment = {**entry, **bindings}
-            preserved_spans.intersection_update(
-                name for name in preserved_spans
-                if self._same_span_descriptor(environment[name].term, entry[name].term)
-            )
-            if not returning:
+
+            def check_state(environment: dict[str, _Binding]) -> None:
+                preserved_spans.intersection_update(
+                    name for name in preserved_spans
+                    if self._same_span_descriptor(environment[name].term, entry[name].term)
+                )
+                if returning:
+                    return
                 did_break = self.whnf(head)
                 if did_break.kind != "bool":
                     raise self.fail("unsupported", "cannot distinguish the returning while loop exits", statement)
                 facts = self._expand_bool_facts([*self.active_facts, *self._fact_bool_terms((), entry)])
-                for name, binding in bindings.items():
-                    spec = self._int_spec(binding.type)
-                    if spec is None:
-                        continue
-                    operation, args = self.spine(self.whnf(binding.term))
-                    if operation == _constant(f"int_wrap_add_{spec.name}") and len(args) == 2:
-                        left_lo, left_hi, _ = self._term_bounds(args[0], spec, facts)
-                        right_lo, right_hi, _ = self._term_bounds(args[1], spec, facts)
-                        if spec.min_val <= left_lo + right_lo and left_hi + right_hi <= spec.max_val:
-                            addition = _apps(_constant(f"int_add_{spec.name}"), *args)
-                            environment[name] = _Binding(addition, binding.type)
+                for name in bindings:
+                    environment[name] = self._normalize_loop_step_arithmetic(environment[name], facts)
                 phase = "break" if did_break.value else "inductive step"
                 self._check_loop_invariants(contracts, environment, statement, phase)
                 if not did_break.value:
                     self._check_loop_decreases(measures, environment, "inductive step")
 
+            def check_fields(index: int, environment: dict[str, _Binding]) -> None:
+                if index == len(names):
+                    check_state(environment)
+                    return
+                name = names[index]
+                binding = environment[name]
+                follow(binding.term, lambda value: check_fields(
+                    index + 1, {**environment, name: _Binding(value, binding.type)},
+                ))
+
+            check_fields(0, {**entry, **bindings})
+
         follow(body, check_exit)
+
+    def _normalize_loop_step_arithmetic(
+        self: _Elaborator, binding: _Binding, facts: list[_Term],
+    ) -> _Binding:
+        spec = self._int_spec(binding.type)
+        if spec is None and self.whnf(binding.type) != _NAT:
+            return binding
+        operation, args = self.spine(self.whnf(binding.term))
+        if len(args) != 2:
+            return binding
+        addition = _constant("+" if spec is None else f"int_add_{spec.name}")
+        left, right = args
+        if spec is not None and operation == _constant(f"int_wrap_add_{spec.name}"):
+            left_lo, left_hi, _ = self._term_bounds(left, spec, facts)
+            right_lo, right_hi, _ = self._term_bounds(right, spec, facts)
+            if spec.min_val <= left_lo + right_lo and left_hi + right_hi <= spec.max_val:
+                operation = addition
+        if operation != addition:
+            return binding
+        if left.kind in {"int", "nat"}:
+            left, right = right, left
+        return _Binding(_apps(addition, left, right), binding.type)
 
     def _same_span_descriptor(self: _Elaborator, first: _Term, second: _Term) -> bool:
         return all(

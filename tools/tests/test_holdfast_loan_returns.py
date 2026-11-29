@@ -1534,6 +1534,10 @@ def _returning_while_span(*, batch: rocq_cache.BatchChecker | None = None) -> No
                 b"return buf[i];", b"buf = buf.Slice(0usize, 0usize);\n            return 8u8;",
                 b"ref Span<byte> buf, usize steps, bool early", "assertion could not be established",
             ),
+            (
+                b"count = 1usize + count;", b"count = count;", b"decreases limit - count",
+                "could not be proved to strictly decrease on inductive step",
+            ),
         ):
             ensure(source.count(anchor) == 1, "expected one edited loop statement or contract")
             invalid = source.replace(anchor, replacement)
@@ -1549,6 +1553,7 @@ def _returning_while_span(*, batch: rocq_cache.BatchChecker | None = None) -> No
 
     [client] = re.findall(r"^Definition (holdfast_d\d+_WritePrefix) :", gallina, re.MULTILINE)
     [caller] = re.findall(r"^Definition (holdfast_d\d+_WriteAfterPrefix) :", gallina, re.MULTILINE)
+    [joined] = re.findall(r"^Definition (holdfast_d\d+_CountJoined) :", gallina, re.MULTILINE)
     proof = rf"""
 Import HoldFast_ReturningWhileSpan.
 Local Definition word n := holdfast_mk_int 4 (holdfast_nat_to_bits 64 n).
@@ -1571,7 +1576,11 @@ Example returning_while_span_observations :
   observe {client} {client}_post_buf 3 false = (octet 4, (9, 9, 9, 34)) /\
   observe {caller} {caller}_post_buf 0 true = (octet 4, (7, 32, 33, 34)) /\
   observe {caller} {caller}_post_buf 3 true = (octet 9, (7, 32, 33, 34)) /\
-  observe {caller} {caller}_post_buf 3 false = (octet 4, (7, 9, 9, 34)).
+  observe {caller} {caller}_post_buf 3 false = (octet 4, (7, 9, 9, 34)) /\
+  {joined} (word 3) true false = word 3 /\
+  {joined} (word 3) false false = word 3 /\
+  {joined} (word 3) true true = word 1 /\
+  {joined} (word 3) false true = word 1.
 Proof. vm_compute. repeat split; reflexivity. Qed.
 Local Definition descriptor (s : holdfast_Span (holdfast_int 0)) :=
   (holdfast_Span_Base _ s, holdfast_Span_Length _ s, holdfast_Span_Tag _ s,
