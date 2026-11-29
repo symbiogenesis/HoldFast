@@ -222,10 +222,11 @@ The formatter works from Menhir's complete original token ranges. It preserves
 literal spellings, nested block comments, line comments and the groups of
 `///` comments attached to declarations. Raw and interpolated string tokens
 retain their contents. The formatter keeps a separator between a propagation
-`?` and an immediately following `?` or `.`. It compares the complete
-location-independent syntax and ordered spellings, and checks that a second
-formatting pass yields identical bytes. Both compilers use the same source
-identity checks and atomic file replacement. [Formatter](../../tools/toolchain/mathematical_authoring.py)
+`?` and an immediately following `?` or `.`. Byte-identical layout reuses the
+original parse and any checked elaboration. When layout changes, the formatter
+compares the complete location-independent syntax and ordered spellings and
+checks that a second formatting pass yields identical bytes. Both compilers use
+the same source identity checks and atomic file replacement. [Formatter](../../tools/toolchain/mathematical_authoring.py)
 
 `holdfast-parser lint FILE` reports mathematical expression, pattern and contract
 findings alongside public member naming, local and parameter naming, and missing

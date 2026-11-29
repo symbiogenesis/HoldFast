@@ -11,7 +11,13 @@ from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
 from tests.test_holdfast_elaboration_cli import _invoke
-from toolchain import elaboration_check, mathematical_authoring, mathematical_preview, parser
+from toolchain import (
+    elaboration_check,
+    mathematical,
+    mathematical_authoring,
+    mathematical_preview,
+    parser,
+)
 from toolchain.ast import HoldFastError
 from toolchain.mathematical import Compilation
 
@@ -94,8 +100,11 @@ def _native() -> None:
                and stat.S_IMODE(path.stat().st_mode) == stat.S_IMODE(first.st_mode),
                f"formatted source, emitted provenance or file permissions differ: {path.read_bytes()!r} {err}")
         modified = path.stat().st_mtime_ns
-        code, out, err = _invoke(["fmt", str(path), "--check"])
+        with (patch.object(parser, "parse_source", wraps=parser.parse_source) as parse,
+              patch.object(mathematical, "inspect_source", wraps=mathematical.inspect_source) as inspect):
+            code, out, err = _invoke(["fmt", str(path), "--check"])
         ensure(code == 0 and not err and not out and path.stat().st_mtime_ns == modified, "canonical check wrote source")
+        ensure(parse.call_count == 1 and inspect.call_count == 1, "canonical formatting repeated parsing or elaboration")
         line = next((i, value) for i, value in enumerate(CANONICAL.decode().splitlines(), 1) if "&" in value)
         code, out, err = _invoke(["lint-preview", str(path), "--line", str(line[0]), "--column", str(line[1].index("&") + 1)])
         ensure(code == 0 and not err and mathematical_preview.validate(json.loads(out), compiled, CANONICAL) ==

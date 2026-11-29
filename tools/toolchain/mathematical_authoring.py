@@ -40,6 +40,7 @@ def _attached(parts: list[Part], index: int) -> tuple[bytes, ...]:
 
 @dataclass
 class Document:
+    source: bytes
     ast: Node
     parts: list[Part]
     parsed: Node
@@ -62,7 +63,7 @@ class Document:
             if start in declarations:
                 documentation[start] = _attached(parts, len(parts) - 1)
             cursor = end
-        return cls(ast, parts, parsed, documentation)
+        return cls(source, ast, parts, parsed, documentation)
 
     def render(self) -> bytes:
         roles: dict[int, str] = {}
@@ -153,6 +154,8 @@ def _space(left: Part, right: Part, roles: dict[int, str]) -> bool:
 
 def format_document(compiled: parser.Build, original: Document) -> tuple[bytes, Document]:
     candidate = original.render()
+    if candidate == original.source:
+        return original.source, original
     checked = Document.read(compiled, candidate)
     if ([part.spelling for part in original.parts] != [part.spelling for part in checked.parts]
             or list(original.documentation.values()) != list(checked.documentation.values())
@@ -171,7 +174,8 @@ def format_checked(compiled: parser.Build, source: bytes) -> tuple[bytes, mathem
     original = Document.read(compiled, source)
     checked_original = mathematical.inspect_source(source, original.parsed)
     candidate, formatted = format_document(compiled, original)
-    return candidate, checked_original, mathematical.inspect_source(candidate, formatted.parsed)
+    checked = checked_original if formatted is original else mathematical.inspect_source(candidate, formatted.parsed)
+    return candidate, checked_original, checked
 
 
 def lint_source(compiled: parser.Build, source: bytes) -> tuple[Finding, ...]:
