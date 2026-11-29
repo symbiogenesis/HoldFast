@@ -443,6 +443,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - A locked client binds an imported `Box` and its declared grade domain to the grade replay. A provider domain edit invalidates the old lock, and rebuilding under the new lock checks the caller's domain before replacing its bundle. [Locked box replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
   - Locked builds resolve qualified generic `Box` constructors in runtime projections and dependent indices. The bounded client replays both emitted equations and preserves its prior bundle when an allowance or index edit is refused. [Qualified projection replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
   - Typed local callables supply the expected parameter type to an untyped lambda binder. Exact and bounded replay preserve the vector extent in the input and result rows, including a callback over an imported dependent callable. [Contextual callback replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
+  - A locked client applies an imported dependent callable using its declared labels. Graded replay carries the labels through specialization and refuses an implementation binder name or a positional argument after a label. [Labeled callable replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
 
 <a id="q25bk"></a>
 

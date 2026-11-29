@@ -35,8 +35,10 @@ rows and certificate for inspection. A pure graded caller can apply a public
 first-order, type-polymorphic, graded-box or higher-order definition imported
 under its name, module alias or selected alias, and pass imported graded
 definitions as callback values. Replay checks all arguments in the provider's
-grade domain. A directly imported canonical `Box` uses the grade domain of
-its resolved declaration. Qualified constructor projections use that same
+grade domain. Nested calls preserve the declared argument labels through
+partial application and dependent specialization. A directly imported
+canonical `Box` uses the grade domain of its resolved declaration. Qualified
+constructor projections use that same
 domain in computation and in natural type indices. The grade receipt binds
 the declaration's locked identity and source digest. Definitions that accept a
 graded callback or use a graded `Box` interface require a grade-checked caller.
@@ -54,9 +56,9 @@ lambdas with typed parameters and pure `Fn` telescopes over `Type`, `Type<n>`,
 type variables, `Nat` and `Vec<Nat, n>` with explicit
 `@ NatExact(n)` computation allowances. Dependent application indices use
 variables, decimal literals and addition. Type arguments use `type ...` or a
-bound type variable and enforce predicative universe levels. Applications to
-vectors and checked local function values use positional arguments and check the
-argument's type, including its grades, up to renaming of binders. This value
+bound type variable and enforce predicative universe levels. Application checks
+the argument's type, including its grades, up to renaming of binders. A label
+must match the next named callable parameter. This value
 rule requires a codomain well formed without the applied binder. The checker
 computes type use separately from the computation demand and checks the
 specialized codomain.
