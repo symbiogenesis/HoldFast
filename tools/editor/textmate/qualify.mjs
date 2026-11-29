@@ -17,20 +17,20 @@ const registry = new textmate.Registry({
   loadGrammar: async () => textmate.parseRawGrammar(fs.readFileSync(grammarPath, 'utf8'), grammarPath)
 });
 const grammar = await registry.loadGrammar('source.holdfast');
-const cases = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
+const fixtures = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
 const observations = [];
-for (const fixture of cases) {
-  let state = textmate.INITIAL;
-  let offset = 0;
+for (const fixture of fixtures) {
+  let ruleStack = textmate.INITIAL;
+  let lineOffset = 0;
   const spans = [];
   for (const line of fixture.source.split('\n')) {
-    const result = grammar.tokenizeLine(line, state, 100);
+    const result = grammar.tokenizeLine(line, ruleStack, 100);
     if (result.stoppedEarly) throw new Error('TextMate tokenization budget exhausted');
     for (const token of result.tokens) {
-      spans.push({start: offset + token.startIndex, end: offset + token.endIndex, scopes: token.scopes});
+      spans.push({start: lineOffset + token.startIndex, end: lineOffset + token.endIndex, scopes: token.scopes});
     }
-    state = result.ruleStack;
-    offset += line.length + 1;
+    ruleStack = result.ruleStack;
+    lineOffset += line.length + 1;
   }
   const assertions = [];
   for (const expected of fixture.scopes) {

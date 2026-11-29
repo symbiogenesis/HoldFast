@@ -42,8 +42,8 @@ class SitePaths:
 
     def __init__(self, root: Path) -> None:
         index = corpus.read_index(root)
-        self.routes: dict[str, str] = {}
-        self.assets: dict[str, str] = {}
+        self.page_routes: dict[str, str] = {}
+        self.asset_paths: dict[str, str] = {}
         self._tracked = index.indexed
         self._directories = {
             parent.as_posix()
@@ -54,39 +54,39 @@ class SitePaths:
         for source in sorted(self._tracked):
             route = _document_route(source)
             if route is not None:
-                self.routes[source] = route
+                self.page_routes[source] = route
                 output = route + "index.html"
             elif source.startswith("docs/") and source != "docs/sitemap.xml":
                 output = source.removeprefix("docs/")
-                self.assets[source] = output
+                self.asset_paths[source] = output
             else:
                 continue
             if output in outputs:
                 raise ValueError(f"site path {output} is shared by {outputs[output]} and {source}")
             outputs[output] = source
 
-    def source_url(self, source: str) -> str:
+    def repository_source_url(self, source: str) -> str:
         if source == ".":
             return REPOSITORY_URL
         view = "tree" if source in self._directories else "blob"
         return f"{REPOSITORY_URL}/{view}/main/{quote(source)}"
 
-    def _published(self, source: str) -> str | None:
-        if source == _HOME and source in self.assets:
+    def _published_path(self, source: str) -> str | None:
+        if source == _HOME and source in self.asset_paths:
             return ""
-        if source in self.routes:
-            return self.routes[source]
-        if source in self.assets:
-            return self.assets[source]
+        if source in self.page_routes:
+            return self.page_routes[source]
+        if source in self.asset_paths:
+            return self.asset_paths[source]
         for index in ("index.md", "README.md", "index.html"):
             name = f"{source}/{index}"
-            if name in self.routes:
-                return self.routes[name]
-            if name == _HOME and name in self.assets:
+            if name in self.page_routes:
+                return self.page_routes[name]
+            if name == _HOME and name in self.asset_paths:
                 return ""
         return None
 
-    def rewrite(self, source: str, href: str) -> str:
+    def rewrite_url(self, source: str, href: str) -> str:
         """Rewrite a Markdown link relative to its source file, preserving URL suffixes."""
         url = urlsplit(href)
         external = bool(url.scheme or url.netloc)
@@ -104,13 +104,13 @@ class SitePaths:
             if path.startswith("/") or target == ".." or target.startswith("../"):
                 return href
 
-        route = self._published(target)
+        route = self._published_path(target)
         if route is not None:
-            base = self.routes.get(source, "")
+            base = self.page_routes.get(source, "")
             return urlunsplit(("", "", relative_route(base, route), url.query, url.fragment))
         if external:
             return href
-        fallback = urlsplit(self.source_url(target))
+        fallback = urlsplit(self.repository_source_url(target))
         return fallback._replace(query=url.query, fragment=url.fragment).geturl()
 
     @staticmethod

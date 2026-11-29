@@ -36,14 +36,14 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "check":
             _check(root)
         else:
-            output = highlight_qualification.output_path(root, args.output, args.tree_sitter,
-                                                        args.textmate_package, args.oniguruma_package, args.node)
+            output = highlight_qualification.qualification_report_path(
+                root, args.output, args.tree_sitter, args.textmate_package, args.oniguruma_package, args.node)
             result = highlight_qualification.qualify(root, args.tree_sitter, args.textmate_package,
                                                      args.oniguruma_package, args.node)
             with atomic_path(output) as pending:
                 pending.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="")
-                highlight_qualification.recheck(root, result, args.tree_sitter, args.textmate_package,
-                                               args.oniguruma_package, args.node)
+                highlight_qualification.recheck_input_bindings(
+                    root, result, args.tree_sitter, args.textmate_package, args.oniguruma_package, args.node)
             print(f"syntax assets qualified: {output}")
     except (OSError, ValueError, RuntimeError) as error:
         print(f"holdfast-highlight: {error}", file=sys.stderr)

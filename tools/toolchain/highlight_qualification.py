@@ -16,8 +16,8 @@ from toolchain.ast import HoldFastError
 from toolchain.hashing import file_sha256 as digest
 
 MAX_SOURCE_BYTES = 65_536
-PROCESS_SECONDS = 60
-PARSE_MICROSECONDS = 2_000_000
+CONSUMER_TIMEOUT_SECONDS = 60
+PARSE_TIMEOUT_MICROSECONDS = 2_000_000
 TREE_SITTER_VERSION = "tree-sitter 0.25.10 (da6fe9beb4f7f67beb75914ca8e0d48ae48d6406)"
 TREE_SITTER_SHA256 = "6329ea4be486c26ef87fdc45ead60c1b1fb9ffab62fe9bd295932ec8e0645751"
 TEXTMATE_PINS = {
@@ -43,17 +43,18 @@ def check_generated(root: Path) -> list[str]:
     return findings
 
 
-def _run(arguments: list[str], directory: Path, *, error: bool = False) -> subprocess.CompletedProcess[str]:
+def _run_consumer(arguments: list[str], directory: Path, *,
+                  allow_syntax_error: bool = False) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(arguments, cwd=directory, capture_output=True, text=True, encoding="utf-8",
-                            timeout=PROCESS_SECONDS, check=False, stdin=subprocess.DEVNULL)
-    if result.returncode not in ({0, 1} if error else {0}):
+                            timeout=CONSUMER_TIMEOUT_SECONDS, check=False, stdin=subprocess.DEVNULL)
+    if result.returncode not in ({0, 1} if allow_syntax_error else {0}):
         raise ValueError(f"consumer failed ({result.returncode}): {result.stderr[-2000:]}")
     if len(result.stdout.encode()) > 16 * 1024 * 1024:
         raise ValueError("consumer output exceeds 16 MiB")
     return result
 
 
-def _package(path: Path, pins: dict[str, str | None], version: str) -> dict[str, str]:
+def _verify_package(path: Path, pins: dict[str, str | None], version: str) -> dict[str, str]:
     identities = {name: digest(path / name) for name in pins}
     for name, expected in pins.items():
         if expected is not None and identities[name] != expected:
@@ -64,7 +65,8 @@ def _package(path: Path, pins: dict[str, str | None], version: str) -> dict[str,
     return identities
 
 
-def output_path(root: Path, requested: Path, engine: Path, textmate: Path, oniguruma: Path, node: Path) -> Path:
+def qualification_report_path(root: Path, requested: Path, engine: Path,
+                              textmate: Path, oniguruma: Path, node: Path) -> Path:
     """Keep reports within ignored output storage and disjoint from every selected consumer."""
     root = root.resolve()
     output = requested.resolve()
@@ -79,7 +81,8 @@ def output_path(root: Path, requested: Path, engine: Path, textmate: Path, onigu
     return output
 
 
-def recheck(root: Path, report: dict[str, object], engine: Path, textmate: Path, oniguruma: Path, node: Path) -> None:
+def recheck_input_bindings(root: Path, report: dict[str, object], engine: Path,
+                           textmate: Path, oniguruma: Path, node: Path) -> None:
     """Recheck input and consumer bytes immediately before atomic publication."""
     bindings = cast("dict[str, str]", report["inputs"])
     if {name: digest(root / name) for name in bindings} != bindings:
@@ -88,12 +91,12 @@ def recheck(root: Path, report: dict[str, object], engine: Path, textmate: Path,
         raise ValueError("Tree-sitter changed before publication")
     if digest(node) != cast("dict[str, str]", report["node"])["sha256"]:
         raise ValueError("Node.js changed before publication")
-    if report["packages"] != {"textmate": _package(textmate, TEXTMATE_PINS, "9.2.0"),
-                              "oniguruma": _package(oniguruma, ONIGURUMA_PINS, "2.0.1")}:
+    if report["packages"] != {"textmate": _verify_package(textmate, TEXTMATE_PINS, "9.2.0"),
+                              "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")}:
         raise ValueError("syntax package changed before publication")
 
 
-class HighlightHTML(HTMLParser):
+class TreeSitterHighlightReader(HTMLParser):
     """Read stock Tree-sitter HTML without recomputing its classifications."""
 
     def __init__(self) -> None:
@@ -123,19 +126,20 @@ class HighlightHTML(HTMLParser):
             self.spans.append((data, tuple(self.scopes)))
 
 
-def _parse(engine: Path, directory: Path, source: Path, edits: list[str] | None = None) -> subprocess.CompletedProcess[str]:
-    arguments = [str(engine), "parse", "--timeout", str(PARSE_MICROSECONDS), str(source)]
+def _tree_sitter_parse(engine: Path, directory: Path, source: Path,
+                       edits: list[str] | None = None) -> subprocess.CompletedProcess[str]:
+    arguments = [str(engine), "parse", "--timeout", str(PARSE_TIMEOUT_MICROSECONDS), str(source)]
     if edits is not None:
         arguments += ["--edits", *edits]
-    return _run(arguments, directory, error=True)
+    return _run_consumer(arguments, directory, allow_syntax_error=True)
 
 
-def _tree(result: subprocess.CompletedProcess[str]) -> str:
+def _parse_tree_text(result: subprocess.CompletedProcess[str]) -> str:
     return "\n".join(line for line in result.stdout.splitlines()
                      if "\tParse:" not in line and "\tEdit:" not in line).strip()
 
 
-def _error(result: subprocess.CompletedProcess[str]) -> bool:
+def _has_recovery_markers(result: subprocess.CompletedProcess[str]) -> bool:
     found = "(ERROR" in result.stdout or "(MISSING" in result.stdout
     if bool(result.returncode) != found:
         raise ValueError("consumer verdict does not match syntax recovery markers")
@@ -154,7 +158,7 @@ def _fixtures(root: Path) -> dict[str, list[dict[str, object]]]:
     return cast("dict[str, list[dict[str, object]]]", data)
 
 
-def _canonical(compiled: canonical.Build, source: str, expected_error: bool) -> None:
+def _check_canonical_syntax(compiled: canonical.Build, source: str, expected_error: bool) -> None:
     try:
         canonical.parse_source(compiled, source.encode(), surface=True)
     except HoldFastError:
@@ -173,13 +177,13 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
         raise ValueError("; ".join(findings))
     if digest(engine) != TREE_SITTER_SHA256:
         raise ValueError("Tree-sitter executable differs from the qualified Linux ARM64 pin")
-    if _run([str(engine), "--version"], root).stdout.strip() != TREE_SITTER_VERSION:
+    if _run_consumer([str(engine), "--version"], root).stdout.strip() != TREE_SITTER_VERSION:
         raise ValueError("Tree-sitter version/revision differs")
     node_digest = digest(node)
-    if _run([str(node), "--version"], root).stdout.strip() != "v22.22.1":
+    if _run_consumer([str(node), "--version"], root).stdout.strip() != "v22.22.1":
         raise ValueError("qualification requires Node.js v22.22.1")
-    packages = {"textmate": _package(textmate, TEXTMATE_PINS, "9.2.0"),
-                "oniguruma": _package(oniguruma, ONIGURUMA_PINS, "2.0.1")}
+    packages = {"textmate": _verify_package(textmate, TEXTMATE_PINS, "9.2.0"),
+                "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")}
     assets = root / highlight.ASSETS
     inputs = [p for p in assets.rglob("*") if p.is_file() and p.suffix in {".js", ".json", ".mjs", ".c", ".scm"}
               and p.name not in {"parser.c", "grammar.json", "node-types.json"} and "tree_sitter" not in p.parts]
@@ -204,23 +208,23 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
         stage = Path(temporary)
         grammar = stage / "tree-sitter-holdfast"
         shutil.copytree(assets / "tree-sitter", grammar, ignore=shutil.ignore_patterns("parser.c", "grammar.json", "node-types.json", "tree_sitter"))
-        _run([str(engine), "generate", "--abi", "15"], grammar)
-        _run(["cc", "-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-I", str(grammar / "src"),
-              str(grammar / "src/scanner.c")], grammar)
+        _run_consumer([str(engine), "generate", "--abi", "15"], grammar)
+        _run_consumer(["cc", "-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-I", str(grammar / "src"),
+                       str(grammar / "src/scanner.c")], grammar)
         config = stage / "config.json"
         config.write_text(json.dumps({"parser-directories": [str(stage)]}), encoding="utf-8")
         for path in sorted((root / "examples").glob("*.hf")):
             source = path.read_text(encoding="utf-8")
-            _canonical(compiled, source, False)
-            result = _parse(engine, grammar, path)
-            if _error(result):
+            _check_canonical_syntax(compiled, source, False)
+            result = _tree_sitter_parse(engine, grammar, path)
+            if _has_recovery_markers(result):
                 raise ValueError(f"authored corpus recovered instead of parsing: {path.name}")
             syntax.append({"name": path.name, "canonical": "parsed", "tree_sitter": "parsed"})
         for fixture in surface.POSITIVE:
-            _canonical(compiled, fixture.source, False)
+            _check_canonical_syntax(compiled, fixture.source, False)
             path = stage / "shared.hf"
             path.write_text(fixture.source, encoding="utf-8")
-            actual_error = _error(_parse(engine, grammar, path))
+            actual_error = _has_recovery_markers(_tree_sitter_parse(engine, grammar, path))
             if actual_error != (fixture.name in positive_recovery):
                 raise ValueError(f"canonical positive changed its declared editor recovery: {fixture.name}")
             shared.append({"name": fixture.name, "canonical": "parsed", "tree_sitter_error": actual_error,
@@ -240,7 +244,7 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
                 continue
             path = stage / "shared.hf"
             path.write_bytes(data)
-            actual_error = _error(_parse(engine, grammar, path))
+            actual_error = _has_recovery_markers(_tree_sitter_parse(engine, grammar, path))
             if actual_error != (name not in negative_parses):
                 raise ValueError(f"canonical negative changed its declared editor recovery: {name}")
             shared.append({"name": name, "canonical": "syntax", "tree_sitter_error": actual_error,
@@ -252,15 +256,16 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
                 path = stage / (name + ".hf")
                 path.write_text(source, encoding="utf-8")
                 expected_error = group == "negative"
-                _canonical(compiled, source, group != "positive")
-                result = _parse(engine, grammar, path)
-                if _error(result) != expected_error:
+                _check_canonical_syntax(compiled, source, group != "positive")
+                result = _tree_sitter_parse(engine, grammar, path)
+                if _has_recovery_markers(result) != expected_error:
                     raise ValueError(f"unexpected recovery verdict: {name}")
                 syntax.append({"name": name, "canonical_error": group != "positive", "tree_sitter_error": expected_error})
                 if group == "positive":
-                    result = _run([str(engine), "highlight", "--config-path", str(config), "--scope", "source.holdfast",
-                                   "--html", "--css-classes", str(path)], grammar)
-                    reader = HighlightHTML()
+                    result = _run_consumer([str(engine), "highlight", "--config-path", str(config),
+                                            "--scope", "source.holdfast", "--html", "--css-classes", str(path)],
+                                           grammar)
+                    reader = TreeSitterHighlightReader()
                     reader.feed(result.stdout)
                     if "".join(text for text, _ in reader.spans) != source:
                         raise ValueError("highlight rendering did not preserve exact Unicode source")
@@ -286,28 +291,30 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
             before, after = stage / "before.hf", stage / "after.hf"
             before.write_bytes(data)
             after.write_bytes(updated)
-            incremental_result = _parse(engine, grammar, before, [f"{first} {len(needle.encode())} {replacement}"])
-            fresh_result = _parse(engine, grammar, after)
+            incremental_result = _tree_sitter_parse(engine, grammar, before, [f"{first} {len(needle.encode())} {replacement}"])
+            fresh_result = _tree_sitter_parse(engine, grammar, after)
             expected_error = cast("bool", item["error"])
-            _canonical(compiled, updated.decode(), expected_error)
-            if _tree(incremental_result) != _tree(fresh_result) or _error(fresh_result) != expected_error:
+            _check_canonical_syntax(compiled, updated.decode(), expected_error)
+            if (_parse_tree_text(incremental_result) != _parse_tree_text(fresh_result)
+                    or _has_recovery_markers(fresh_result) != expected_error):
                 raise ValueError(f"incremental/fresh tree or expected recovery differs: {name}")
             incremental.append({"name": name, "fresh_agrees": True, "error": expected_error,
-                                "tree_sha256": hashlib.sha256(_tree(fresh_result).encode()).hexdigest()})
+                                "tree_sha256": hashlib.sha256(_parse_tree_text(fresh_result).encode()).hexdigest()})
         tm_fixtures = stage / "textmate-fixtures.json"
         tm_fixtures.write_text(json.dumps(fixtures["positive"] + fixtures["negative"] + fixtures["editor_recovery"] + tm_shared), encoding="utf-8")
-        tm_result = _run([str(node), str(assets / "textmate/qualify.mjs"), str(assets / "textmate/holdfast.tmLanguage.json"),
-                          str(textmate), str(oniguruma), str(tm_fixtures)], root)
+        tm_result = _run_consumer([str(node), str(assets / "textmate/qualify.mjs"),
+                                   str(assets / "textmate/holdfast.tmLanguage.json"), str(textmate),
+                                   str(oniguruma), str(tm_fixtures)], root)
         tm_observation = json.loads(tm_result.stdout)
     if {p.relative_to(root).as_posix(): digest(p) for p in inputs} != bindings:
         raise ValueError("source, grammar, queries or qualification inputs changed during the run")
     if digest(node) != node_digest or digest(engine) != TREE_SITTER_SHA256 or packages != {
-        "textmate": _package(textmate, TEXTMATE_PINS, "9.2.0"), "oniguruma": _package(oniguruma, ONIGURUMA_PINS, "2.0.1")
+        "textmate": _verify_package(textmate, TEXTMATE_PINS, "9.2.0"), "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")
     }:
         raise ValueError("syntax consumer changed during qualification")
     return {"schema": 1, "accepted_syntax_assets": True, "semantic_acceptance": False,
-            "budgets": {"source_bytes": MAX_SOURCE_BYTES, "process_seconds": PROCESS_SECONDS,
-                        "parse_microseconds": PARSE_MICROSECONDS, "textmate_line_milliseconds": 100},
+            "budgets": {"source_bytes": MAX_SOURCE_BYTES, "process_seconds": CONSUMER_TIMEOUT_SECONDS,
+                        "parse_microseconds": PARSE_TIMEOUT_MICROSECONDS, "textmate_line_milliseconds": 100},
             "inputs": bindings, "tree_sitter": {"version": TREE_SITTER_VERSION, "sha256": digest(engine)},
             "node": {"version": "v22.22.1", "sha256": node_digest}, "packages": packages,
             "syntax": syntax, "incremental": incremental, "rendered": rendered, "textmate": tm_observation,

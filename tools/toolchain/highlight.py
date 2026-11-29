@@ -9,7 +9,7 @@ from pathlib import Path
 from toolchain.parser_checked import _strip_comments_and_actions
 
 ASSETS = "tools/editor"
-CONFLICTS = [
+TREE_SITTER_CONFLICTS = [
     ["source_identifier", "value_identifier"],
     ["postfix_with_19322a5ff8", "prefix_with_a37cc982c0"],
     ["value_identifier", "annotation_path"],
@@ -41,7 +41,7 @@ def _license_comment(prefix: str) -> str:
     return prefix + " SPDX-License-" + "Identifier: Apache-2.0"
 
 
-def keywords(root: Path) -> dict[str, str]:
+def lexer_keywords(root: Path) -> dict[str, str]:
     """Read literal word/token pairs from the canonical lexer, including contextual types."""
     source = (root / "tools/toolchain/parser/lexer.mll").read_text(encoding="utf-8")
     section = source.split("let identifier state lexbuf =", 1)[1].split("let digit_run", 1)[0]
@@ -50,7 +50,7 @@ def keywords(root: Path) -> dict[str, str]:
     return pairs
 
 
-def _call(name: str, *args: str) -> str:
+def _js_call(name: str, *args: str) -> str:
     if not args:
         return ""
     if len(args) == 1 and name in {"seq", "choice"}:
@@ -58,7 +58,7 @@ def _call(name: str, *args: str) -> str:
     return f"{name}({', '.join(args)})"
 
 
-def _arguments(value: str) -> list[str]:
+def _split_js_arguments(value: str) -> list[str]:
     start = value.index("(") + 1
     parts: list[str] = []
     depth = 0
@@ -86,19 +86,19 @@ def _arguments(value: str) -> list[str]:
     return parts
 
 
-def _nullable(value: str, names: set[str]) -> bool:
+def _is_nullable(value: str, names: set[str]) -> bool:
     if value.startswith("$."):
         return value[2:] in names
     if value.startswith(("optional(", "repeat(")):
         return True
     if value.startswith("seq("):
-        return all(_nullable(part, names) for part in _arguments(value))
+        return all(_is_nullable(part, names) for part in _split_js_arguments(value))
     if value.startswith("choice("):
-        return any(_nullable(part, names) for part in _arguments(value))
+        return any(_is_nullable(part, names) for part in _split_js_arguments(value))
     return False
 
 
-def tree_grammar(root: Path) -> str:
+def tree_sitter_grammar(root: Path) -> str:
     """Translate Menhir productions and parameterized combinators, without semantic actions."""
     source = (root / "tools/toolchain/parser/parser.mly").read_text(encoding="utf-8")
     body = _strip_comments_and_actions(source.split("\n%%\n", 1)[1])
@@ -109,7 +109,7 @@ def tree_grammar(root: Path) -> str:
         rhs = re.sub(r"\b\w+\s*=\s*", "", body[match.end():end])
         rules[match[1]] = ([part.strip() for part in (match[2] or "").split(",") if part.strip()],
                             [part.strip() for part in rhs.split("|")])
-    terminals = {token: json.dumps(word) for word, token in keywords(root).items()}
+    terminals = {token: json.dumps(word) for word, token in lexer_keywords(root).items()}
     terminals.update({name: json.dumps(value) for name, value in PUNCTUATION.items()})
     terminals.update({"IDENT": "$.identifier", "ANNOTATION_NAME": 'choice($.identifier, "Nat", "bool")',
                       "DECIMAL": "$.number", "NUMBER": "$.number", "STRING": "$.string",
@@ -153,20 +153,20 @@ def tree_grammar(root: Path) -> str:
             elif name in terminals:
                 value = terminals[name]
             elif name in {"list", "nonempty_list", "option", "ioption", "loption"}:
-                value = _call({"list": "repeat", "nonempty_list": "repeat1"}.get(name, "optional"), *arguments)
+                value = _js_call({"list": "repeat", "nonempty_list": "repeat1"}.get(name, "optional"), *arguments)
             elif name in {"separated_list", "separated_nonempty_list"}:
                 separator, item = arguments
-                value = _call("seq", item, _call("repeat", _call("seq", separator, item)))
+                value = _js_call("seq", item, _js_call("repeat", _js_call("seq", separator, item)))
                 if name == "separated_list":
-                    value = _call("optional", value)
+                    value = _js_call("optional", value)
             elif name == "terminated":
-                value = _call("seq", *arguments)
+                value = _js_call("seq", *arguments)
             elif name == "comma_list":
                 item = arguments[0]
-                value = _call("optional", _call("seq", item, _call("repeat", _call("seq", '","', item)), _call("optional", '","')))
+                value = _js_call("optional", _js_call("seq", item, _js_call("repeat", _js_call("seq", '","', item)), _js_call("optional", '","')))
             elif name == "comma_nonempty_list":
                 item = arguments[0]
-                value = _call("seq", item, _call("repeat", _call("seq", '","', item)), _call("optional", '","'))
+                value = _js_call("seq", item, _js_call("repeat", _js_call("seq", '","', item)), _js_call("optional", '","'))
             else:
                 key = (name, tuple(arguments))
                 if key not in instances:
@@ -176,7 +176,7 @@ def tree_grammar(root: Path) -> str:
                 value = "$." + instances[key]
             if value:
                 symbols.append(value)
-        return _call("seq", *symbols)
+        return _js_call("seq", *symbols)
 
     expr("surface_file", {})
     index = 0
@@ -188,15 +188,15 @@ def tree_grammar(root: Path) -> str:
         options = list(dict.fromkeys(expr(part, substitutions) for part in alternatives))
         if "" in options:
             options.remove("")
-            value = _call("optional", _call("choice", *options))
+            value = _js_call("optional", _js_call("choice", *options))
         else:
-            value = _call("choice", *options)
+            value = _js_call("choice", *options)
         emitted[instances[(name, args)]] = value
     # Nullable owner productions are expanded at their call sites; Tree-sitter
     # permits empty matches only in the start rule.
     names: set[str] = set()
     for _ in range(len(emitted)):
-        found = {name for name, value in emitted.items() if _nullable(value, names)}
+        found = {name for name, value in emitted.items() if _is_nullable(value, names)}
         if found == names:
             break
         names = found
@@ -218,7 +218,7 @@ def tree_grammar(root: Path) -> str:
              "module.exports = grammar({", "  name: 'holdfast',", "  word: $ => $.identifier,",
              "  extras: $ => [/\\s/, $.line_comment, $.block_comment],",
              "  externals: $ => [$.block_comment, $.raw_string, $.interpolated_string],",
-             "  conflicts: $ => [" + ", ".join("[" + ", ".join("$." + name for name in group) + "]" for group in CONFLICTS) + "],",
+             "  conflicts: $ => [" + ", ".join("[" + ", ".join("$." + name for name in group) + "]" for group in TREE_SITTER_CONFLICTS) + "],",
              "  rules: {"]
     for name, value in emitted.items():
         lines.append(f"    {name}: $ => {value},")
@@ -236,7 +236,7 @@ def tree_grammar(root: Path) -> str:
 
 def textmate_grammar(root: Path) -> dict[str, object]:
     """Build lexical scopes from the same keyword inventory as the compiler lexer."""
-    words = sorted(set(keywords(root)) - {"Nat", "bool", "true", "false"})
+    words = sorted(set(lexer_keywords(root)) - {"Nat", "bool", "true", "false"})
     return {
         "name": "HoldFast", "scopeName": "source.holdfast", "fileTypes": ["hf"],
         "patterns": [{"include": "#comments"}, {"include": "#raw-string"}, {"include": "#interpolated"},
@@ -278,12 +278,12 @@ def generated_assets(root: Path) -> dict[str, str]:
                '["Nat" "bool"] @type.builtin',
                '((identifier) @type.builtin (#match? @type.builtin "^(Nat|bool)$"))',
                '["true" "false"] @boolean']
-    words = sorted(set(keywords(root)) - {"Nat", "bool", "true", "false"})
+    words = sorted(set(lexer_keywords(root)) - {"Nat", "bool", "true", "false"})
     queries.append("[" + " ".join(json.dumps(word) for word in words) + "] @keyword")
     queries.append('["(" ")" "{" "}" "[" "]"] @punctuation.bracket')
     queries.append('[";" "," "."] @punctuation.delimiter')
     return {
-        "tree-sitter/grammar.js": tree_grammar(root),
+        "tree-sitter/grammar.js": tree_sitter_grammar(root),
         "tree-sitter/queries/highlights.scm": "\n".join(queries) + "\n",
         "textmate/holdfast.tmLanguage.json": json.dumps(textmate_grammar(root), indent=2, ensure_ascii=False) + "\n",
     }

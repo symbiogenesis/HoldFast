@@ -19,112 +19,112 @@ void tree_sitter_holdfast_external_scanner_deserialize(void *payload, const char
     (void)length;
 }
 
-static void next(TSLexer *lexer) { lexer->advance(lexer, false); }
+static void advance_character(TSLexer *lexer) { lexer->advance(lexer, false); }
 
-static bool comment(TSLexer *lexer) {
+static bool scan_block_comment(TSLexer *lexer) {
     if (lexer->lookahead != '/') return false;
-    next(lexer);
+    advance_character(lexer);
     if (lexer->lookahead != '*') return false;
-    next(lexer);
-    unsigned depth = 1;
+    advance_character(lexer);
+    unsigned comment_depth = 1;
     while (!lexer->eof(lexer)) {
         int32_t current = lexer->lookahead;
-        next(lexer);
+        advance_character(lexer);
         if (current == '/' && lexer->lookahead == '*') {
-            if (++depth > 256) return false;
-            next(lexer);
+            if (++comment_depth > 256) return false;
+            advance_character(lexer);
         } else if (current == '*' && lexer->lookahead == '/') {
-            next(lexer);
-            if (--depth == 0) return true;
+            advance_character(lexer);
+            if (--comment_depth == 0) return true;
         }
     }
     return false;
 }
 
-static bool raw(TSLexer *lexer) {
-    unsigned quotes = 0;
+static bool scan_raw_string(TSLexer *lexer) {
+    unsigned delimiter_length = 0;
     while (lexer->lookahead == '"') {
-        ++quotes;
-        next(lexer);
+        ++delimiter_length;
+        advance_character(lexer);
     }
-    if (quotes < 3) return false;
+    if (delimiter_length < 3) return false;
     while (!lexer->eof(lexer)) {
-        unsigned run = 0;
+        unsigned closing_quotes = 0;
         while (lexer->lookahead == '"') {
-            ++run;
-            next(lexer);
+            ++closing_quotes;
+            advance_character(lexer);
         }
-        if (run >= quotes) return run == quotes;
-        if (!lexer->eof(lexer)) next(lexer);
+        if (closing_quotes >= delimiter_length) return closing_quotes == delimiter_length;
+        if (!lexer->eof(lexer)) advance_character(lexer);
     }
     return false;
 }
 
-static bool quoted(TSLexer *lexer, int32_t quote) {
-    next(lexer);
+static bool scan_quoted_string(TSLexer *lexer, int32_t quote) {
+    advance_character(lexer);
     while (!lexer->eof(lexer)) {
         int32_t current = lexer->lookahead;
-        next(lexer);
+        advance_character(lexer);
         if (current == quote) return true;
-        if (current == '\\' && !lexer->eof(lexer)) next(lexer);
+        if (current == '\\' && !lexer->eof(lexer)) advance_character(lexer);
     }
     return false;
 }
 
-static bool interpolated(TSLexer *lexer) {
+static bool scan_interpolated_string(TSLexer *lexer) {
     if (lexer->lookahead != '$') return false;
-    next(lexer);
+    advance_character(lexer);
     if (lexer->lookahead != '"') return false;
-    next(lexer);
-    unsigned braces = 0;
+    advance_character(lexer);
+    unsigned interpolation_depth = 0;
     while (!lexer->eof(lexer)) {
         int32_t current = lexer->lookahead;
-        if (braces && current == '\'') {
-            next(lexer);
+        if (interpolation_depth && current == '\'') {
+            advance_character(lexer);
             if (lexer->lookahead == '\\') {
-                next(lexer);
-                if (!lexer->eof(lexer)) next(lexer);
+                advance_character(lexer);
+                if (!lexer->eof(lexer)) advance_character(lexer);
             } else if (!lexer->eof(lexer)) {
-                next(lexer);
+                advance_character(lexer);
             }
-            if (lexer->lookahead == '\'') next(lexer);
+            if (lexer->lookahead == '\'') advance_character(lexer);
             continue;
         }
-        if (braces && current == '"') {
-            if (!quoted(lexer, current)) return false;
+        if (interpolation_depth && current == '"') {
+            if (!scan_quoted_string(lexer, current)) return false;
             continue;
         }
-        next(lexer);
+        advance_character(lexer);
         if (current == '\\') {
-            if (!lexer->eof(lexer)) next(lexer);
-        } else if (current == '"' && !braces) {
+            if (!lexer->eof(lexer)) advance_character(lexer);
+        } else if (current == '"' && !interpolation_depth) {
             return true;
         } else if (current == '{') {
-            if (!braces && lexer->lookahead == '{') next(lexer);
-            else if (++braces > 256) return false;
+            if (!interpolation_depth && lexer->lookahead == '{') advance_character(lexer);
+            else if (++interpolation_depth > 256) return false;
         } else if (current == '}') {
-            if (braces) --braces;
-            else if (lexer->lookahead == '}') next(lexer);
+            if (interpolation_depth) --interpolation_depth;
+            else if (lexer->lookahead == '}') advance_character(lexer);
             else return false;
         }
     }
     return false;
 }
 
-bool tree_sitter_holdfast_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid) {
+bool tree_sitter_holdfast_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols) {
     (void)payload;
     while (iswspace(lexer->lookahead)) lexer->advance(lexer, true);
-    if (valid[BLOCK_COMMENT] && lexer->lookahead == '/') {
+    if (valid_symbols[BLOCK_COMMENT] && lexer->lookahead == '/') {
         lexer->result_symbol = BLOCK_COMMENT;
-        return comment(lexer);
+        return scan_block_comment(lexer);
     }
-    if (valid[RAW_STRING] && lexer->lookahead == '"') {
+    if (valid_symbols[RAW_STRING] && lexer->lookahead == '"') {
         lexer->result_symbol = RAW_STRING;
-        return raw(lexer);
+        return scan_raw_string(lexer);
     }
-    if (valid[INTERPOLATED_STRING] && lexer->lookahead == '$') {
+    if (valid_symbols[INTERPOLATED_STRING] && lexer->lookahead == '$') {
         lexer->result_symbol = INTERPOLATED_STRING;
-        return interpolated(lexer);
+        return scan_interpolated_string(lexer);
     }
     return false;
 }
