@@ -320,10 +320,13 @@ class _Elaborator(
             raise self.fail("limit", "elaboration work or definitional reduction budget exhausted")
 
     def fresh(self, value_type: _Term) -> _Term:
+        return _term("var", value=self._fresh_binder(value_type))
+
+    def _fresh_binder(self, value_type: _Term) -> int:
         index = self.serial
         self.serial += self.binder_stride
         self.types[index] = value_type
-        return _term("var", value=index)
+        return index
 
     def snapshot_metas(self) -> tuple[int, int]:
         """Return an O(1) rollback checkpoint for ``self.metas``."""
@@ -384,10 +387,10 @@ class _Elaborator(
         return False
 
     def pi(self, domain: _Term, codomain: _Term, *, nullary: bool = False) -> _Term:
-        variable = self.fresh(domain)
+        binder = self._fresh_binder(domain)
         if nullary:
-            self.nullary_parameters.add(cast("int", variable.value))
-        return _term("pi", domain, codomain, value=variable.value)
+            self.nullary_parameters.add(binder)
+        return _term("pi", domain, codomain, value=binder)
 
     def _builtins(self) -> None:
         def bind(name: str, value_type: _Term, generics: int = 0) -> None:
