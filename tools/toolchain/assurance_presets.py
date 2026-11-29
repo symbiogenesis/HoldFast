@@ -9,11 +9,13 @@ from `tools/toolchain/packages.py`, `tools/toolchain/solver_ledger.py`, and
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tomllib
 from collections import deque
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
@@ -727,16 +729,24 @@ def _replay_outputs_in_rocq(
     try:
         work_dir = batch.work_dir
         used_any_prelude = False
+        tasks: list[tuple[int, str, CheckedElaboration, str, str, tuple[solver_ledger.TrustedObligation, ...]]] = []
         for index, (mod_name, output) in enumerate(outputs.items()):
             entries = solver_ledger.ledger(output.gallina)
             ledgers[mod_name] = entries
             unit_stem = batch.unique_stem(f"AssuranceUnit{index}")
+            audit_stem = batch.unique_stem(f"AssuranceAudit{index}")
             unit_text, used_prelude = rocq_cache.use_cached_prelude(
                 output.gallina, work_dir, compiler=compiler
             )
             if used_prelude:
                 used_any_prelude = True
             (work_dir / f"{unit_stem}.v").write_text(unit_text, encoding="utf-8")
+            tasks.append((index, mod_name, output, unit_stem, audit_stem, entries))
+
+        def compile_and_audit(
+            item: tuple[int, str, CheckedElaboration, str, str, tuple[solver_ledger.TrustedObligation, ...]],
+        ) -> tuple[str | None, str | None]:
+            _idx, mod_name, output, unit_stem, audit_stem, entries = item
             compiled = subprocess.run(
                 [*compiler, f"{unit_stem}.v"],
                 cwd=work_dir,
@@ -748,16 +758,13 @@ def _replay_outputs_in_rocq(
             )
             if compiled.returncode != 0:
                 detail = (compiled.stderr or compiled.stdout).strip()
-                errors.append(f"Rocq compilation failed for module '{mod_name}': {detail[-1000:]}")
-                continue
+                return f"Rocq compilation failed for module '{mod_name}': {detail[-1000:]}", None
             pkg_mods = _HOLDFAST_MODULE_RE.findall(output.gallina)
             if len(pkg_mods) != 1:
-                errors.append(f"module '{mod_name}' emitted unexpected HoldFastPackage wrapper count")
-                continue
-            pkg_mod = pkg_mods[0]
+                return f"module '{mod_name}' emitted unexpected HoldFastPackage wrapper count", None
+            pkg_mod = str(pkg_mods[0])
             exports = solver_ledger.math_exports(output.gallina)
             if exports:
-                audit_stem = batch.unique_stem(f"AssuranceAudit{index}")
                 audit_lines = [f"Require Import {unit_stem}.", "Set Printing All."]
                 audit_lines.extend(f"Print Assumptions {unit_stem}.{pkg_mod}.{exp}." for exp in exports)
                 audit_script = "\n".join(audit_lines) + "\n"
@@ -773,15 +780,29 @@ def _replay_outputs_in_rocq(
                 )
                 if audited.returncode != 0:
                     detail = (audited.stderr or audited.stdout).strip()
-                    errors.append(f"Rocq assumption audit failed for '{mod_name}': {detail[-1000:]}")
-                    continue
+                    return f"Rocq assumption audit failed for '{mod_name}': {detail[-1000:]}", None
                 try:
                     solver_ledger.audit(audited.stdout, len(exports), pkg_mod, entries)
                 except ValueError as err:
-                    errors.append(f"Rocq assumption mismatch for '{mod_name}': {err}")
-                    continue
-            all_allowed_axioms.extend(f"{unit_stem}.{pkg_mod}.{entry.axiom}" for entry in entries)
-            batch.register(unit_stem)
+                    return f"Rocq assumption mismatch for '{mod_name}': {err}", None
+            return None, pkg_mod
+
+        if len(tasks) <= 1:
+            unit_results = [compile_and_audit(item) for item in tasks]
+        else:
+            workers = min(len(tasks), max(2, os.cpu_count() or 2))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                unit_results = list(pool.map(compile_and_audit, tasks))
+
+        for (_idx, _mod_name, _output, unit_stem, _audit_stem, entries), (err_msg, pkg_mod) in zip(
+            tasks, unit_results, strict=True
+        ):
+            if err_msg is not None:
+                errors.append(err_msg)
+                continue
+            if pkg_mod is not None:
+                all_allowed_axioms.extend(f"{unit_stem}.{pkg_mod}.{entry.axiom}" for entry in entries)
+                batch.register(unit_stem)
         if used_any_prelude:
             batch.register("HoldFastPrelude")
         if not errors and batch.units:
@@ -869,11 +890,13 @@ def evaluate_package_assurance(
             locked=lock_obj,
         )
         parsed_asts: dict[str, dict[str, object]] = {}
+        parsed_modules: dict[str, Mapping[str, object]] = {}
         for mod_name, source in closure.sources.items():
             parsed = parser.parse_source(compiled, source, surface=True)
             ast_raw = parsed["ast"]
             if not isinstance(ast_raw, dict):
                 raise TypeError(f"expected parsed AST table for module '{mod_name}'")
+            parsed_modules[mod_name] = parsed
             parsed_asts[mod_name] = dict(ast_raw)
 
     closure_sha256 = _canonical_sha256({
@@ -947,7 +970,9 @@ def evaluate_package_assurance(
     elaboration_error: str | None = None
     open_hole_modules: set[str] = set()
     try:
-        _, _, outputs = packages.checked_modules(root, workspace, lock_path)
+        _, _, outputs = packages.checked_modules(
+            root, workspace, lock_path, closure=closure, parsed_modules=parsed_modules,
+        )
     except OpenGoalsError as err:
         elaboration_error = f"open typed hole refuses package acceptance: {err.message}"
         violations.append(elaboration_error)

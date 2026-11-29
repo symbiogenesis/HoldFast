@@ -6,7 +6,7 @@ import re
 import shlex
 import sys
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -294,12 +294,20 @@ def _check_authoring(compiled: parser.Build, path: Path, source: bytes, document
                  if finding.code not in OPT_IN_MATHEMATICAL_LINTS)
 
 
-def checked_modules(root: Path, workspace: Path, lock_path: Path, *, navigation: Navigation | None = None,
-                    build_findings: dict[Path, tuple[Finding, ...]] | None = None,
-                    ) -> tuple[bytes, Closure, dict[str, CheckedElaboration]]:
+def checked_modules(
+    root: Path,
+    workspace: Path,
+    lock_path: Path,
+    *,
+    navigation: Navigation | None = None,
+    build_findings: dict[Path, tuple[Finding, ...]] | None = None,
+    closure: Closure | None = None,
+    parsed_modules: Mapping[str, Mapping[str, object]] | None = None,
+) -> tuple[bytes, Closure, dict[str, CheckedElaboration]]:
     raw, lock, name, revision = read_lock(lock_path)
     with parser.cached_build(root) as compiled:
-        closure = resolve(workspace, name, revision, _producer(root, compiled), locked=lock)
+        if closure is None:
+            closure = resolve(workspace, name, revision, _producer(root, compiled), locked=lock)
         authoring_paths = _authoring_paths(workspace, closure.lock, name, revision) if build_findings is not None else {}
         modules = []
         documents = {}
@@ -307,6 +315,8 @@ def checked_modules(root: Path, workspace: Path, lock_path: Path, *, navigation:
             if module in authoring_paths:
                 documents[module] = document = mathematical_authoring.Document.read(compiled, source)
                 parsed = document.parsed
+            elif parsed_modules is not None and module in parsed_modules:
+                parsed = dict(parsed_modules[module])
             else:
                 parsed = parser.parse_source(compiled, source, surface=True)
             ast = _object(parsed["ast"], "parsed source")
