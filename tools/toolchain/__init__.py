@@ -299,7 +299,7 @@ class _Elaborator:
                 self.facts.require_static_literal(current.site)
             if current.kind == "name":
                 name = cast("str", current.value)
-                local = environment.get(name, self.constants.get(name))
+                local = environment.get(name) or self.constants.get(name)
                 if local is not None and local.static is None and not local.required_static:
                     raise _error("unsupported", f"constant initializer depends on runtime binding '{name}'; "
                                  "only earlier constants and static pure-call arguments are permitted", current.site)
@@ -312,7 +312,8 @@ class _Elaborator:
             current = pending.pop()
             self._static_tick(current.site)
             if current.kind == "name":
-                local = environment.get(cast("str", current.value), self.constants.get(cast("str", current.value)))
+                name = cast("str", current.value)
+                local = environment.get(name) or self.constants.get(name)
                 if local is not None and local.static is None:
                     return None
             pending.extend(current.children)
@@ -372,17 +373,19 @@ class _Elaborator:
             if name == "||" and left.value:
                 return _Static("bool", True)
             return self._evaluate(expression.children[1], environment, depth + 1)
-        arguments = tuple(self._evaluate(child, environment, depth + 1) for child in expression.children)
+        depth += 1
         if kind == "call" and name != _SATURATING_SUB:
             signature = self.functions[name]
-            inputs = {parameter.text: value for (parameter, _, _), value in zip(signature.parameters, arguments, strict=True)}
-            return self._evaluate_block(signature.source.body, inputs, depth + 1)
-        left, right = arguments
+            inputs = {parameter.text: self._evaluate(child, environment, depth)
+                      for (parameter, _, _), child in zip(signature.parameters, expression.children, strict=True)}
+            return self._evaluate_block(signature.source.body, inputs, depth)
+        left, right = expression.children
+        first = self._evaluate(left, environment, depth).value
+        second = self._evaluate(right, environment, depth).value
         if name == "==":
-            return _Static("bool", left.value == right.value)
+            return _Static("bool", first == second)
         if name == "!=":
-            return _Static("bool", left.value != right.value)
-        first, second = left.value, right.value
+            return _Static("bool", first != second)
         if name == "<=":
             return _Static("bool", first <= second)
         if name == "<":
@@ -430,7 +433,7 @@ class _Elaborator:
         values: list[tuple[syntax.Binding | syntax.Constant, _Expression]] = []
         for binding in block.bindings:
             if isinstance(binding, syntax.Reassignment):
-                selected = extended.get(binding.name.text, self.constants.get(binding.name.text))
+                selected = extended.get(binding.name.text) or self.constants.get(binding.name.text)
                 if selected is None:
                     raise _error("name", f"unbound assignment target '{binding.name.text}'", binding.name.site)
                 mode = "const" if selected.static is not None or selected.required_static else "immutable binding"
@@ -512,7 +515,7 @@ class _Elaborator:
             return self._expression(expression.children[0], environment, premises)
         name = cast("str", value)
         if kind == "name":
-            local = environment.get(name, self.constants.get(name))
+            local = environment.get(name) or self.constants.get(name)
             if local is None:
                 raise _error("name", f"unbound value '{name}'", site)
             self._reference(local.symbol, site)
@@ -556,7 +559,7 @@ class _Elaborator:
         elif kind == "call":
             signature = self.functions.get(name)
             if signature is None:
-                local = environment.get(name, self.constants.get(name))
+                local = environment.get(name) or self.constants.get(name)
                 if local is not None and (local.static is not None or local.required_static):
                     raise _error("type", f"constant '{name}' is a value and cannot be called", site)
                 raise _error("name", f"unknown or forward function '{name}'; "
