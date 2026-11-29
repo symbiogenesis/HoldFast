@@ -246,18 +246,23 @@ class _SolverMixin:
         return self._parse_cmp_fact_shape(self.whnf(fact))
 
     def _parse_cmp_fact_shape(self: _Elaborator, fact: _Term) -> tuple[str, _IntSpec | None, _Term, _Term] | None:
-        head, args = self.spine(fact)
-        if head.kind != "const" or not isinstance(head.value, str) or len(args) != 2:
+        if fact.kind != "app":
+            return None
+        operator, right = fact.args
+        if operator.kind != "app":
+            return None
+        head, left = operator.args
+        if head.kind != "const" or not isinstance(head.value, str):
             return None
         cname = head.value
         if cname in _CMP_CONST_MAP:
-            return _CMP_CONST_MAP[cname], None, args[0], args[1]
+            return _CMP_CONST_MAP[cname], None, left, right
         if cname.startswith("int_"):
             prefix, spec_name = cname.rsplit("_", 1)
             spec = _INT_SPECS.get(spec_name)
             op = prefix[4:]
             if spec is not None and op in _CMP_OPS:
-                return op, spec, args[0], args[1]
+                return op, spec, left, right
         return None
 
     @overload
