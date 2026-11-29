@@ -13,6 +13,10 @@ The recursive kernel context matches the 31 classified floating-point axioms,
 and the stock and patched emissions have identical readings for all 3,533
 main-module declarations on that support. [Producer record check](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
 
+The VerifiedOS handoff at the `d96368a` HoldFast pin matches 133 frozen
+emitter inputs and the private-support tag replay's 31 classified axioms.
+[Pinned handoff check](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
+
 Two sequential generation runs for each plugin set reproduced the C++ source,
 header and configuration schema. VerifiedOS accepts the comparison for the
 frozen emulator-isolation inputs and requires a repeat for any revised inputs.
@@ -147,6 +151,7 @@ open until the parent's acceptance conditions are met.
   - **Start** Use the [compiler](#q25ao) and [contextual preservation](#q25ap) theorem interfaces and the existing TAL and image-validation producers.
   - **Check** For each client, compose the TAL/checker soundness proofs with assembly, link and image validation and applicable binary constant-time and resource evidence. Reject stale, changed and malformed artifacts. Publish the validator's independently checked admission receipt as soon as it passes. Close after both clients have exact-source-to-final-byte admission.
   - On the release image, exercise an out-of-profile instruction in a reachable error branch that the passing input skips. Require the image checker to identify its address and encoding even when the passing trace agrees with the original. The [local control regression](docs/assurance/compiler-route-contract.md#equivalent-artifact-endpoint) exercises this case on the handwritten scalar controls.
+  - The handwritten control's mutated ELF and matching Sail trace are bound in the development receipt. [Local binding evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
 
 <a id="q25ar"></a>
 
@@ -392,6 +397,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - The ordered domain trial checks `NatExact`, `NatBound`, Boolean presence, `JoinDomain` (`LinearDomain`, `AffineDomain`, `SecurityLoHi`), symbolic `GradeExpr` normalization (`tools/rocq/graded_domains.v`), and general modal semirings (`tools/rocq/graded_modal.v`). Extend the proved demand arithmetic with the remaining target cost and handler/cell composition interpretations. [Domain laws and certificates](docs/extensions/graded-foundation.md#dimensions-and-lawful-domains)
   - The modal trial checks exact and bounded computation demand for promotion, dependent box elimination, first-class box callable elimination (`Apply` and `LetBoxValue`) and named natural/vector records with additive extent families. Extend the rules to broader indexed data and connect their demands to evaluation and erasure.
   - The call-by-value trials relate exact and bounded grades to reads of returned argument values. The scoped-span and dependent-box replays preserve the owner descriptor and frame on both exits, retain effects through failure and relate the specialized extent to one argument evaluation. Connect the interpretation to emitted source and the admitted machine resource exits. [Partial evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
+  - Closed exact and bounded source checks now feed the pure call-by-value erasure theorem. The source-generated higher-order box control checks the erased placeholder and the surviving evaluation. [Partial evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
 
 <a id="q25bf"></a>
 
@@ -425,6 +431,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - The opt-in graded source trial replays exact natural demands for dependent functions, box promotion and explicit match motives over natural payloads. Extend checked source correspondence and domain reconstruction from these fragments. [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
   - The bounded natural trial uses the checked `NatBound` order for dependent functions, natural application and modal elimination while retaining exact type-use rows. Indexed records carry their own identity and checked vector extent family into the exact and bounded elimination rules. Bind the supported forms through checked source correspondence. [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
   - Ordinary replay checks natural `let` bindings, local higher-order calls, `Type`/`Type<n>` type-valued polymorphism and specialization, graded `Box` callable interfaces, first-order and higher-order definitions and callbacks through transitive locked graded imports, and unified `GradedCore` source projection (`tools/toolchain/graded_source.py`, `tools/toolchain/elaborate_graded.py`) with Rocq-checked `(s, r)` binders, structured `grade_error` spans, `domain`/`inductive` elaboration, `<grade q : D>` polymorphism, constraint inference (`tools/toolchain/graded_inference.py`), CBV erasure verification, and persistent `rocq top` session reuse (`_PersistentRocqSession` / `SharedReplayContext`) across multi-declaration modules and locked packages, requiring grade-checked callers for definitions accepting graded `Box` or callback interfaces. [Current support](docs/tooling/elaboration-prototype.md#default-grade-checking) · [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
+  - Local graded initializers use the enclosing types when inferring a box payload or callable. The ordinary replay checks dependent rows across a local callback and rejects wrong computation and type-use allowances. [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
 
 <a id="q25bk"></a>
 
@@ -559,6 +566,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - **Owner:** `loop-borrow`. **Start:** Use the symbolic view and lending clients and the borrow comparison. **Check:** Qualify the default lending checker and one selected loop-carried loan shape with loop/exit invariants, termination, initialization and borrow restoration. Replay held-out valid and invalid neighbors using general flow and concrete laws.
   - Check that a loan ending before the back edge allows the next element to be lent. Retain the old loan past the next overlapping grant in a neighbor and require a located refusal. Check restoration at normal completion and early exit, including the empty range.
   - The default symbolic `Span<byte>` lending loop closes and writes back each element loan per iteration, including unconditional and terminal conditional `break` exits and range loops that return a borrowed `Span<byte>` view early while freezing post-return state with `Unit + R` folding. Extend the remaining carried-loan client shapes to runtime lowering. [Current lending replay](docs/language/loan-analysis.md#lending-filtering-loops-with-borrowed-returns)
+  - Abstract Rocq replay checks connected lending paths through the back edge to declared exits and checks restoration for the nominated loans. The negative controls retain a loan at the overlapping grant or at exit. [Partial evidence](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
 
 <a id="q25cg"></a>
 

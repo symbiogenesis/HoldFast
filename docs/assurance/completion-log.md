@@ -1627,6 +1627,17 @@ matched the retained receipt, then refused the successful
 substituted for deployed view evidence and named `returned_view_authority` in
 the diagnostic. [Receipt control](../../tools/tests/test_holdfast_first_slice_receipts.py)
 
+At HoldFast `61817b9`, the first-slice receipt retained the handwritten scalar
+control's changed image and Sail transcript. The classifier identified encoding
+`0x022180d7` at `0x800001a4`. Both images returned 0 with the same 192 commit
+records. The local CompCert-enabled qualification checked 78 exports with zero
+solver-trusted obligations and 19 semantic refusals. The binding check matched
+receipt SHA-256 `9b9b1da5d6507867a339626ba930bd92c431a7ad4063807e299ed106eff43da9`.
+Six receipt mutations cover omitted evidence, wrong site or word, substitution
+of the passing image or command, and a changed trace with refreshed hashes.
+[Local scalar control](compiler-route-contract.md#equivalent-artifact-endpoint) ·
+[Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py#_scalar_cold_branch_coverage)
+
 The local read of VerifiedOS revision `e1a50804e5d487500d44bc4e8484adeead307e5c`
 matched all 13 files in `q35-holdfast-canonical-20261124` and
 `q35o-holdfast-main-20261125` under the producer's retained evidence directory
@@ -1650,6 +1661,15 @@ prior output digests for its plugin set. The local record check matches both
 prior-record links and the recorded digests of all 136 tracked model inputs.
 VerifiedOS accepts the sequential comparison as emulator isolation for
 those frozen inputs. [Emulator isolation check](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check)
+
+The local check of VerifiedOS `e03f4a58b6f2efd7dc4fc41cdbbea17fe3601420`
+matches all five Q35 handoff files against the manifest, including both stored
+and decoded gzip bytes. At HoldFast `d96368a`, the producer reports 133 matching
+frozen emitter inputs and 1,079 closed declarations in the private-support
+tag audit. Both recursive kernel records list the same 31 classified axioms.
+Q35o immutable emitter qualification, Q35p binding acceptance, Q35n/Q35q
+production support, Q35b replay and F-480 disposition remain open.
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/e03f4a58b6f2efd7dc4fc41cdbbea17fe3601420/docs/implementation/retained-evidence/holdfast-q35-d96368a-20261129/manifest.json)
 
 Q25ar remains open for external independently checked producer receipts and its
 complete declared coverage. Canonical-machine interpretation, compiler,
@@ -1733,6 +1753,13 @@ The observed result is a scalar descriptor. Checked source correspondence,
 concrete canonical-machine laws, retained compiler and contextual-security
 receipts, and admission for the exact executable remain pending.
 
+The local check of the VerifiedOS packet replay at HoldFast `d96368a`
+matches all ten manifest entries, both forms of the compressed receipt, and all
+175 HoldFast input digests against pinned Git blobs. The producer reports
+78 checked exports, zero solver-trusted obligations, 19 semantic controls and
+nine matched entry and return observations. The binding result identifies both
+missing deployed claims. [Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/e03f4a58b6f2efd7dc4fc41cdbbea17fe3601420/docs/implementation/retained-evidence/holdfast-q25ba-d96368a-20261129/manifest.json)
+
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
@@ -1761,6 +1788,13 @@ passing HTIF write. The resource and timing envelope remains pending for the
 installed image. The trial also needs the qualified producer, installation and
 admission, and qualified HoldFast library and lowering inputs.
 [Trial prerequisites](../../PLAN.md#q25bb)
+
+The local check of the VerifiedOS copy-service replay at HoldFast `d96368a`
+matches all seven manifest entries. The producer reports reproducing nine
+prepared outputs, the standalone purecap ELF, the normalized target traces,
+15 negative controls and five native-to-target outcomes at the frozen source
+revision. The installed image, qualified producer and baseline admission
+remain pending. [Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/e03f4a58b6f2efd7dc4fc41cdbbea17fe3601420/docs/implementation/retained-evidence/holdfast-q25bb-pin-d96368a-20261129/manifest.json)
 
 <a id="q25ch-publish-qualified-compiler-inspection-services"></a>
 
@@ -2808,6 +2842,14 @@ elimination, Boolean `Presence`, and type-grade checking in `graded_modal.v`.
 
 Target machine cost/lowering correspondence remains open.
 
+The pure erasure theorems consume an accepted closed exact or bounded source
+check, erasure well-formedness and successful source evaluation. They give a
+related erased evaluation at the declared source type. The source-generated
+callback promotes and opens a box, erases its zero-use argument to a placeholder
+and returns 6 through the surviving argument in both domains.
+[Erasure theorems](../../tools/rocq/graded_core_erasure.v) ·
+[Source replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_erasure_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -2819,6 +2861,15 @@ support files. The ordinary path checks exact and bounded functions and indexed
 records, and closed construction and matching on private boxes. Refusals cover
 incorrect allowances, missing promotion evidence and unsupported box or graded
 callback interfaces. [Default frontend replay](../../tools/tests/test_holdfast_graded.py)
+
+Ordinary `NatExact` and `NatBound` replay infer initializer types from the
+enclosing telescope. The fixture opens a boxed input through destructuring and
+through an inferred local, and applies an inferred local callback to `n + n`.
+The certificates separate the index's zero computation uses and four type uses,
+two in each dependent row. Controls refuse a wrong local computation allowance
+and a wrong callback index type-use allowance.
+[Fixture](../../tools/tests/fixtures/graded-let-modal.hf) ·
+[Kernel replay](../../tools/tests/test_holdfast_graded.py#_graded_let_modal)
 
 The locked-build replay retains the grade receipt with its emitted module.
 An allowance edit invalidates the old lock. Rebuilding with a fresh lock
@@ -3328,6 +3379,16 @@ remains open.
 [Loop cursor reborrow](../../tools/tests/test_holdfast_loan_returns.py#_loop_cursor_reborrow) ·
 [Higher-ranked callback](../../tools/tests/test_holdfast_loan_returns.py#_higher_ranked_view_callback) ·
 [Comparison contracts](../../tools/tests/test_holdfast_borrow_comparison.py#_comparison_fixture_contracts)
+
+The abstract Rocq checker follows connected CFG points from entry, executes
+declared instructions and checks that the nominated scoped loans are absent at
+the declared exit. The lending fixture regrants the same footprint after a back
+edge and checks normal and early writeback, the untouched sibling and empty-state
+restoration. Controls refuse a retained loan at the next overlapping grant or
+at exit, and disconnected or incomplete paths. Source-to-resource correspondence
+and target lowering remain open.
+[Loan proof](../../tools/rocq/loan_soundness.v) ·
+[Lending controls](../../tools/tests/test_holdfast_loan_soundness.py)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
