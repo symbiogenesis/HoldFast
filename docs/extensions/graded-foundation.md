@@ -185,8 +185,12 @@ Moving an evaluation across handlers, mutation or checkpoints requires proof.
 
 The Rocq call-by-value trial relates exact and bounded natural grades to reads
 of evaluated arguments and preserves the event prefix on failure. A scoped span
-trial proves descriptor preservation and framing of untouched bytes. A dependent
-box trial relates elimination to arithmetic and specialized vector identities.
+trial proves descriptor preservation and framing of untouched bytes. For nested
+slices, the inner bounds apply to the immediate parent and writes use owner
+coordinates. The model restores the inner loan before the outer loan. The
+exact and bounded box trials check both restoration events on success and on
+failure after the write. Dependent box elimination specializes vector
+identities at the retained extent.
 [Execution model](../../tools/rocq/graded_cbv.v) ·
 [Scoped argument model](../../tools/rocq/graded_cbv_span.v) ·
 [Dependent box interpretation](../../tools/rocq/graded_modal_cbv.v)

@@ -37,6 +37,12 @@ element type and extent, and refuses identical shapes from other declarations.
 [Call labels](../language/surface-grammar.md#concise-authoring-syntax) ·
 [Pattern labels](../language/surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration)
 
+A client can project the declared natural index of an indexed record from a
+variable, constructor, imported function or callback. A computed receiver is
+evaluated once and contributes its full computation demand. Its dependent
+callable interface tracks type use in separate rows.
+[Locked index projection replay](../../tools/tests/test_holdfast_graded_client.py#_locked_indexed_record_projection)
+
 A canonical `Box` keeps grade and payload distinct. Clients can construct,
 open, pass and return it across graded callables and public locked-module
 interfaces. A `.Value` projection on a box returned by a function or callback

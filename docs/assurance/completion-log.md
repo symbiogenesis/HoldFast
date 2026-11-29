@@ -3033,6 +3033,16 @@ model. Represented lowering and admissible resource exits remain open.
 [Scoped consumer law](../../tools/rocq/graded_core_cbv_span.v) ·
 [Record replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_replay)
 
+At HoldFast `4b68882`, exact and bounded source box consumers replay a nested
+`Span<byte>` argument whose inner write is recorded at the original owner
+index. The model proves preservation of the owner descriptor and all other
+bytes and composes inner restoration before outer restoration. Independent
+equations cover zero and repeated payload use, both restoration events on
+success and failure after writeback, and refusal of an inner range outside its
+immediate parent. These laws use the emitted carrier.
+[Nested span laws](../../tools/rocq/graded_cbv_span.v) ·
+[Source box replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_box_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3275,6 +3285,14 @@ Rocq equations replay over every element type with zero assumptions under
 a label and a provider field rename preserving the dependent extent all
 refuse before bundle publication.
 [Labeled record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_polymorphic_indexed_record)
+
+At HoldFast `d2ca56d`, locked `NatExact` and `NatBound` clients project a
+declared natural index from a record variable, a qualified constructor, an
+imported function result or a graded callback result. Rocq and `rocqchk` check
+independent equations with closed assumptions. The build refuses insufficient
+constructor payload demand, a wrong callback type-use allowance, a stale lock
+and a relocked provider field rename. Refusals preserve the checked bundle.
+[Index projection replay](../../tools/tests/test_holdfast_graded_client.py#_locked_indexed_record_projection)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
