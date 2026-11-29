@@ -306,7 +306,7 @@ def _graded_let_modal() -> None:
             candidate.write_text(text, encoding="utf-8")
             status, gallina, error = _elaborate_command(candidate)
             ensure(status == 0 and all(f"Graded replay {name} {domain}: SHA256" in gallina
-                                       for name in ("Unpack", "CopyAndOpen", "Relay")), error)
+                                       for name in ("Unpack", "CopyAndOpen", "Relay", "LocalCallback")), error)
             unit_text, _ = rocq_cache.use_cached_prelude(gallina + """
 Import HoldFast_GradedLetModal.
 Example unpack_doubles : forall n, holdfast_d3_Unpack (holdfast_d1_Box_ctor nat 2 n) = n + n.
@@ -318,6 +318,9 @@ Example copied_callback_keeps_index :
   forall (route : forall i, holdfast_Vec nat i -> holdfast_Vec nat i) n (values : holdfast_Vec nat (n + n)),
   holdfast_d5_Relay route n values = route (n + n) values.
 Proof. reflexivity. Qed.
+Example local_callback_keeps_index : forall n (values : holdfast_Vec nat (n + n)),
+  holdfast_d6_LocalCallback n values = values.
+Proof. reflexivity. Qed.
 """, directory)
             proof.write_text(unit_text, encoding="utf-8")
             replay = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
@@ -327,6 +330,7 @@ Proof. reflexivity. Qed.
             for name, expected_demand, index_uses in (
                 ("CopyAndOpen", [("packed", 1, 2), ("values", 1, 0)], 1),
                 ("Relay", [("route", 1, 0), ("n", 0, 4), ("values", 1, 0)], 2),
+                ("LocalCallback", [("n", 0, 4), ("values", 1, 0)], 2),
             ):
                 status, output, error = _source_command(candidate, name, "--domain", domain)
                 ensure(status == 0, error)
@@ -340,6 +344,9 @@ Proof. reflexivity. Qed.
             for before, after, failure in (
                 (f"copy @ {domain}(1, 0)", f"copy @ {domain}(0, 0)", "computation demand"),
                 (f"n @ {domain}(0, 4)", f"n @ {domain}(0, 3)", "type-use demand"),
+                (f"(value @ {domain}(1))", f"(value @ {domain}(0))", "computation demand"),
+                (f"Fn(Vec<Nat, (n + n)> input @ {domain}(1))", f"Fn(Vec<Nat, n> input @ {domain}(1))",
+                 "declared dependent type"),
             ):
                 candidate.write_text(text.replace(before, after), encoding="utf-8")
                 status, output, error = _elaborate_command(candidate)
