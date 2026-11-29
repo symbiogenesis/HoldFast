@@ -39,7 +39,7 @@ def _contains(outer: dict[str, object], inner: dict[str, object]) -> bool:
     return first <= start <= end <= last
 
 
-def _offset(source: bytes, offset: object) -> bool:
+def _is_valid_offset(source: bytes, offset: object) -> bool:
     if type(offset) is not int or not 0 <= offset <= len(source):
         return False
     try:
@@ -49,7 +49,7 @@ def _offset(source: bytes, offset: object) -> bool:
     return source[offset - 1:offset + 1] != b"\r\n"
 
 
-def _inventory(value: dict[str, object], source: bytes) -> None:
+def _validate_inventory(value: dict[str, object], source: bytes) -> None:
     """Check graph and source relationships without parsing or resolving HoldFast."""
     identity = value["snapshot"]
     pieces = _records(value, "concrete")
@@ -70,7 +70,7 @@ def _inventory(value: dict[str, object], source: bytes) -> None:
             raise ValueError("inspection contains a foreign, duplicate or reordered handle")
         for record in records:
             first, last = _span(record)
-            if not first < last or not _offset(source, first) or not _offset(source, last):
+            if not first < last or not _is_valid_offset(source, first) or not _is_valid_offset(source, last):
                 raise ValueError("inspection has an invalid source span")
 
     def tree(records: list[dict[str, object]], root_kind: str) -> dict[str, dict[str, object]]:
@@ -192,7 +192,7 @@ def _inventory(value: dict[str, object], source: bytes) -> None:
         owner = by_scope.get(cast("str", occurrence["scope"]))
         first, last = _span(occurrence)
         if (symbol is None or owner is None or not _contains(owner, occurrence)
-                or not _offset(source, first) or not _offset(source, last)
+                or not _is_valid_offset(source, first) or not _is_valid_offset(source, last)
                 or source[first:last].decode() != symbol["name"] or (first, last) in sites):
             raise ValueError("inspection occurrence has inconsistent symbol, scope or source")
         sites.add((first, last))
@@ -280,7 +280,7 @@ class Reader:
                 items = [item for item in _records(value, "symbols") if item["scope"] == request[field]]
         else:
             offset = request["offset"]
-            if not _offset(source, offset):
+            if not _is_valid_offset(source, offset):
                 return refuse("invalid-offset")
             inventory = {"token-at": "concrete", "syntax-at": "syntax", "expression-at": "expressions",
                          "scope-at": "scopes"}.get(operation, "occurrences")
@@ -319,5 +319,5 @@ def read(publication: bytes, source: bytes, *, binding: dict[str, object]) -> Re
             or binding["source_sha256"] != _hash(source) or value["source"].encode("utf-8") != source):
         raise ValueError("inspection publication does not bind current inputs")
     if value["status"] == "checked":
-        _inventory(value, source)
+        _validate_inventory(value, source)
     return Reader(_canonical(value))

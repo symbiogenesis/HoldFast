@@ -25,8 +25,8 @@ def _project() -> None:
     nav = Navigation()
     outputs = elaborate_package(inputs, scopes=scopes, navigation=nav)
     sources = dict(zip(scopes, (source for source, _ in inputs), strict=True))
-    ensure(scip._complete("Provider", outputs["Provider"], nav), "complete scalar definitions marked partial")
-    ensure(not scip._complete("Client", outputs["Client"], nav), "unqualified import coverage marked complete")
+    ensure(scip._has_complete_reference_coverage("Provider", outputs["Provider"], nav), "complete scalar definitions marked partial")
+    ensure(not scip._has_complete_reference_coverage("Client", outputs["Client"], nav), "unqualified import coverage marked complete")
     uses = [(use.module, sources[use.module][use.start:use.end], dest.module,
              sources[dest.module][dest.start:dest.end]) for use, dest in nav.references]
     ensure(sorted(uses) == sorted([("Client", b"Echo", "Provider", b"Echo"), ("Provider", b"x", "Provider", b"x"),
@@ -40,7 +40,7 @@ def _project() -> None:
         dest = root / "index"
         def checked(*_args: object, navigation: Navigation) -> tuple[bytes, packages.Closure, object]:
             return b"locked", closure, elaborate_package(inputs, scopes=scopes, navigation=navigation)
-        with patch.object(packages, "checked_modules", side_effect=checked), patch.object(scip, "_current_inputs"):
+        with patch.object(packages, "checked_modules", side_effect=checked), patch.object(scip, "_verify_current_inputs"):
 
             exported = scip.export(root, root, root / "lock", dest)
             ensure(exported["complete"] is False and (dest / "index.scip").is_file(), "missing partial index")
@@ -68,7 +68,7 @@ def _producer_changed() -> None:
         with (patch.object(parser, "cached_build"), patch.object(packages, "_recheck_parser"),
               patch.object(packages, "_producer", return_value={"revision": "new"})):
             with raises(ValueError, msg="accepted a producer replaced during SCIP publication") as raised:
-                scip._current_inputs(root, root, lock, manifest)
+                scip._verify_current_inputs(root, root, lock, manifest)
             ensure("compiler or parser changed" in str(raised.exception), "changed producer reached the wrong refusal")
 
 

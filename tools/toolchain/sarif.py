@@ -45,7 +45,7 @@ class Input:
         return SourceSnapshot(self.uri, 1, self.source.decode("utf-8"), 1)
 
 
-def _inputs(inputs: tuple[Input, ...]) -> None:
+def _validate_inputs(inputs: tuple[Input, ...]) -> None:
     if not 1 <= len(inputs) <= MAX_FILES or len({item.uri for item in inputs}) != len(inputs):
         raise ValueError("SARIF requires 1 to 16 distinct source URIs")
     for item in inputs:
@@ -79,7 +79,7 @@ def _format_edits(item: Input, formatter: Formatter) -> list[Object]:
 def export(inputs: tuple[Input, ...], producer: str, *, format_fixes: bool = False,
            checker: Checker = diagnose, formatter: Formatter = format_document) -> Object:
     """Project producer judgments without independently reimplementing analysis."""
-    _inputs(inputs)
+    _validate_inputs(inputs)
     if (not isinstance(producer, str) or len(producer) != 64
             or any(character not in "0123456789abcdef" for character in producer)):
         raise ValueError("SARIF producer must be a SHA-256 identity")
@@ -186,7 +186,7 @@ def validate_schema(document: object, schema_path: Path) -> None:
 def validate(document: Object, inputs: tuple[Input, ...], producer: str,
              *, schema_path: Path | None = None) -> Object:
     """Refuse corrupt structure, coordinates, status and stale source/producer handoffs."""
-    _inputs(inputs)
+    _validate_inputs(inputs)
     if len(canonical_bytes(document)) > MAX_REPORT_BYTES:
         raise ValueError("SARIF report exceeds byte limit")
     if schema_path is not None:

@@ -113,18 +113,18 @@ def export(root: Path, source: Path, destination: Path) -> dict[str, str]:
             (pending / name).write_bytes(data)
         if destination.exists() or destination.is_symlink():
             raise ValueError("source map export requires a new directory")
-        _current(files, compiled, source)
+        _verify_current_inputs(files, compiled, source)
         pending.rename(destination)
     return {"status": "mapped", "directory": str(destination), "manifest_sha256": sha256_bytes(files[MANIFEST])}
 
 
-def _current(files: dict[str, bytes], compiled: parser.Build, source: Path) -> None:
+def _verify_current_inputs(files: dict[str, bytes], compiled: parser.Build, source: Path) -> None:
     manifest = json.loads(files[MANIFEST])
     if _producer(compiled) != manifest["producer"] or sha256_bytes(parser.read_source(source)) != manifest["source_sha256"]:
         raise ValueError("source map inputs changed before handoff")
 
 
-def _verified(files: dict[str, bytes], directory: Path) -> None:
+def _verify_published_files(files: dict[str, bytes], directory: Path) -> None:
     for name, expected in files.items():
         path = directory / name
         if not path.is_file() or path.is_symlink():
@@ -136,7 +136,7 @@ def _verified(files: dict[str, bytes], directory: Path) -> None:
 
 def read_positions(compiled: parser.Build, source: Path, files: dict[str, bytes], directory: Path, node: Path,
                    positions: list[tuple[int, int]]) -> list[list[str | int] | None]:
-    _verified(files, directory)
+    _verify_published_files(files, directory)
     lines = files[GALLINA].decode().split("\n")
     if not 1 <= len(positions) <= 64 or any(
         not 0 <= line < len(lines) or not 0 <= column <= len(lines[line].encode("utf-16-le")) // 2
@@ -146,8 +146,8 @@ def read_positions(compiled: parser.Build, source: Path, files: dict[str, bytes]
     if _file_digest(node) != NODE_SHA256:
         raise ValueError("source map reader differs from the pinned Node.js executable")
     packet = _encode({"map": json.loads(files[MAP]), "positions": positions})
-    _verified(files, directory)
-    _current(files, compiled, source)
+    _verify_published_files(files, directory)
+    _verify_current_inputs(files, compiled, source)
     run = subprocess.run([str(node.resolve()), "-e", _QUERY], input=packet, capture_output=True, timeout=20,
                          env={}, check=False)
     if run.returncode:
@@ -168,9 +168,9 @@ def query(root: Path, path: Path, directory: Path, node: Path, line: int, column
     with parser.cached_build(root) as compiled:
         files = _compile(compiled, path)
         site, = read_positions(compiled, path, files, directory, node, [(line - 1, column - 1)])
-        _verified(files, directory)
+        _verify_published_files(files, directory)
         manifest = json.loads(files[MANIFEST])
-        _current(files, compiled, path)
+        _verify_current_inputs(files, compiled, path)
     if site is None:
         return {"status": "unmapped"}
     origin = next(row for row in manifest["origins"] if row["first_line"] <= line - 1 < row["first_line"] + row["line_count"])

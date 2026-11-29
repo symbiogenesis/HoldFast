@@ -72,7 +72,7 @@ class _Document:
         return bytes(data)
 
 
-def _complete(module: str, output: CheckedElaboration, nav: Navigation) -> bool:
+def _has_complete_reference_coverage(module: str, output: CheckedElaboration, nav: Navigation) -> bool:
     """Total authored name-use coverage only for the explicit scalar definition fragment."""
     # Inspect syntax for coverage only. All symbol identities come from the elaborator.
     def supported(value: object) -> bool:
@@ -158,7 +158,7 @@ def _bundle(root: Path, workspace: Path, lock: Path, destination: Path) -> tuple
             raise ValueError("SCIP index exceeds its byte budget")
     files = {path: doc.source for path, doc in docs.items()}
     files["index.scip"] = bytes(index)
-    incomplete = sorted(module for module, output in outputs.items() if not _complete(module, output, nav))
+    incomplete = sorted(module for module, output in outputs.items() if not _has_complete_reference_coverage(module, output, nav))
     manifest: packages.Object = {"schema": 1, "scip_schema_sha256": SCHEMA, "root": destination.as_uri(),
                                  "exporter_sha256": exporter_digest,
                                  "lock_sha256": packages._sha(raw), "complete": not incomplete,
@@ -169,7 +169,7 @@ def _bundle(root: Path, workspace: Path, lock: Path, destination: Path) -> tuple
     return files, manifest
 
 
-def _current_inputs(root: Path, workspace: Path, lock: Path, manifest: packages.Object) -> None:
+def _verify_current_inputs(root: Path, workspace: Path, lock: Path, manifest: packages.Object) -> None:
     raw, locked, name, revision = packages.read_lock(lock)
     if packages._sha(raw) != manifest["lock_sha256"]:
         raise ValueError("SCIP lock changed during the handoff")
@@ -192,7 +192,7 @@ def export(root: Path, workspace: Path, lock: Path, destination: Path) -> packag
             path = staging / name
             path.parent.mkdir(exist_ok=True, parents=True)
             path.write_bytes(data)
-        _current_inputs(root, workspace, lock, manifest)
+        _verify_current_inputs(root, workspace, lock, manifest)
         staging.rename(destination)
     return {"status": "indexed", **manifest}
 
@@ -208,7 +208,7 @@ def check(root: Path, workspace: Path, lock: Path, destination: Path, *, require
             raise ValueError(f"aliased SCIP bundle member: {name}")
         if packages._read(path, len(expected)) != expected:
             raise ValueError(f"stale or corrupt SCIP bundle: {name}")
-    _current_inputs(root, workspace, lock, manifest)
+    _verify_current_inputs(root, workspace, lock, manifest)
     if require_complete and not manifest["complete"]:
         raise ValueError("incomplete index: absence of authored references is unverified")
     return {"status": "current", **manifest}
