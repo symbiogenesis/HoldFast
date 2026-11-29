@@ -258,7 +258,7 @@ specifies checked interpretation and concrete-law requirements.
 | Stage | Exercise | Acceptance |
 | --- | --- | --- |
 | Policy semantics | Claim status and mixed-assurance rules on bounded core | Reject an unproved exported clause under every preset, a flag-only contract downgrade, scratch claims used as facts, invented invariants, unresolved safety goals, hidden assumptions and unjustified optimizations |
-| Ordinary application | Parser, collection and service using application interfaces alone | Strengthen assurance with executable reuse; record every code change and identify rewrites |
+| Ordinary application | Parser, collection and service using application interfaces alone | Add one checked public functional guarantee with executable reuse and show what a caller gains. [Trial](#ordinary-application-trial) |
 | Later systems boundary | Separately commissioned arena and hardware-facing async operation through cancellation, late completion, errors and exhaustion | Establish when backing becomes reusable under cancellation and quiescence rules; this extension is no first synchronous-release dependency |
 | Complete release | Requirements over declared closure and endpoint | Dependency changes, callbacks, foreign interfaces and generated code invalidate affected evidence in test |
 | Maintenance | Representation change, concurrency, new failure path, replaced library | Separate executable/specification churn, proof repair, checking cost and target resources |
@@ -274,6 +274,23 @@ validating wrappers' success predicates with errors/resource behavior retained;
 reject external assumptions lacking permitted provenance.
 
 Acceptance requires sound assurance boundaries and useful ordinary clients under composition/change, without a predetermined automatic-proof percentage.
+
+### Ordinary application trial
+
+Build the application under Safe using its ordinary interfaces. Choose one
+public operation and one functional guarantee a caller needs. Under Contracted,
+add the guarantee and its proof to the same implementation. Keep the operation's
+executable body and execution profile fixed. Record the declaration and proof
+edits, the effort to establish and review the guarantee, and any executable
+rewrites elsewhere in the application.
+
+Recheck the ordinary caller unchanged. With the provider implementation opaque,
+check a caller proof that needs the new guarantee. The proof must fail at the
+missing guarantee against the Safe interface and replay against the Contracted
+interface with current checked evidence. Record the established claim and its
+endpoint beside the declaration.
+[Q25br](../../PLAN.md#q25br) ·
+[Public-contract review](../assurance/workflow-contract.md#reviewing-a-public-contract-change)
 
 <a id="what-this-dossier-does-not-establish"></a>
 

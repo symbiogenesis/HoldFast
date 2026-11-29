@@ -463,7 +463,9 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 <a id="q25br"></a>
 
 - [ ] **Q25br · Qualify ordinary applications under increasing assurance**
-  - **Owner:** `preset-client`. **Start:** preset-policy and real parser/collection/service application interfaces. **Check:** Complete the reviewed ordinary-application row with executable reuse, explicit changes and no manual verified rewrite hidden by a preset label.
+  - **Owner** `preset-client`
+  - **Start** Use preset-policy and real parser, collection and service application interfaces.
+  - **Check** Move the same application from Safe to Contracted by adding one checked public functional guarantee. Recheck an ordinary caller and a caller proof that uses the new guarantee. Record the edits and effort under the [ordinary-application qualification protocol](docs/extensions/assurance-profiles.md#ordinary-application-trial).
 
 <a id="q25bs"></a>
 
