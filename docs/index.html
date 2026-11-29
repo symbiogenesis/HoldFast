@@ -8,16 +8,51 @@
     <meta name="color-scheme" content="dark">
     <meta name="referrer" content="no-referrer">
     <meta name="description" content="Explore HoldFast functions, explicit loans, dependent types, and Rocq/Gallina proofs in an interactive browser playground.">
-    <title>HoldFast · Playground &amp; Language Overview</title>
+    <title>HoldFast · Interactive Systems &amp; Proof Playground</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%238faeff'/%3E%3Cstop offset='100%25' stop-color='%236ee0b8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M18 2.5L31.5 10.25V25.75L18 33.5L4.5 25.75V10.25Z' fill='%230e1422' stroke='url(%23g)' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M11.5 11.5V24.5M24.5 11.5V24.5M11.5 18H24.5' stroke='%23e6eeff' stroke-width='2.2' stroke-linecap='round'/%3E%3Cpath d='M18 13.5L22.5 18L18 22.5L13.5 18Z' fill='url(%23g)'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="./style.css">
     <script type="module" src="./app.mjs"></script>
 </head>
 <body>
+    <div class="ambient-canvas" aria-hidden="true">
+        <div class="ambient-glow ambient-glow-indigo"></div>
+        <div class="ambient-glow ambient-glow-mint"></div>
+        <svg class="ambient-grid" width="100%" height="100%">
+            <defs>
+                <pattern id="hf-dot-grid" width="28" height="28" patternUnits="userSpaceOnUse">
+                    <circle cx="1.5" cy="1.5" r="1" fill="currentColor" />
+                </pattern>
+            </defs>
+            <rect width="100%" height="100%" fill="url(#hf-dot-grid)" />
+        </svg>
+    </div>
+
     <header class="topbar">
         <a class="brand" href="#overview" aria-label="HoldFast playground home">
-            <span class="brand-mark" aria-hidden="true"></span>
-            <span>holdfast<span class="brand-divider">/</span><span class="brand-context">playground</span></span>
+            <span class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 36 36" width="36" height="36" fill="none">
+                    <defs>
+                        <linearGradient id="hf-brand-grad" x1="4" y1="3" x2="32" y2="33" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#8faeff" />
+                            <stop offset="55%" stop-color="#86cbf7" />
+                            <stop offset="100%" stop-color="#6ee0b8" />
+                        </linearGradient>
+                        <linearGradient id="hf-brand-fill" x1="6" y1="4" x2="30" y2="32" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#17223a" />
+                            <stop offset="100%" stop-color="#0d1524" />
+                        </linearGradient>
+                    </defs>
+                    <path d="M18 2.25L31.6 10.1V25.9L18 33.75L4.4 25.9V10.1L18 2.25Z" fill="url(#hf-brand-fill)" stroke="url(#hf-brand-grad)" stroke-width="1.75" stroke-linejoin="round" />
+                    <path d="M18 5.4L28.9 11.7V24.3L18 30.6L7.1 24.3V11.7L18 5.4Z" stroke="#8faeff" stroke-opacity="0.18" stroke-width="1" />
+                    <path d="M11.75 11.75V24.25M24.25 11.75V24.25" stroke="#e9f0ff" stroke-width="2.1" stroke-linecap="round" />
+                    <path d="M11.75 18H24.25" stroke="url(#hf-brand-grad)" stroke-width="2.1" stroke-linecap="round" />
+                    <path d="M18 13.4L22.6 18L18 22.6L13.4 18L18 13.4Z" fill="url(#hf-brand-grad)" />
+                    <circle cx="18" cy="18" r="1.45" fill="#0d1320" />
+                </svg>
+            </span>
+            <span class="brand-wordmark">HoldFast<span class="brand-pill">Playground</span></span>
         </a>
+
         <nav class="topbar-nav" aria-label="Primary navigation">
             <a href="#playground" class="nav-item active">Playground</a>
             <a href="#pillars" class="nav-item">Examples</a>
@@ -25,10 +60,13 @@
             <a href="#reference" class="nav-item" data-expand-target="reference-details">Reference</a>
             <div class="nav-more">
                 <button type="button" class="nav-item nav-more-trigger" aria-haspopup="true">
-                    More <span class="caret" aria-hidden="true">▾</span>
+                    <span>More</span>
+                    <svg class="caret-svg" viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true" focusable="false">
+                        <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
                 </button>
                 <div class="nav-more-menu" role="menu">
-                    <a href="#verification" role="menuitem">Verification</a>
+                    <a href="#verification" role="menuitem">Verification Pipeline</a>
                     <a href="#specifications" role="menuitem">Documentation</a>
                     <div class="menu-divider"></div>
                     <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md" target="_blank" rel="noopener noreferrer" role="menuitem">Language Reference ↗</a>
@@ -38,9 +76,10 @@
                 </div>
             </div>
         </nav>
+
         <div class="topbar-right">
-            <span class="local-label"><span id="topbar-dot" aria-hidden="true">◉</span> <span id="workspace-mode">IN-BROWSER</span></span>
-            <span class="prototype-badge" title="See Verification for what each mode checks">DEVELOPMENT PREVIEW</span>
+            <span class="local-label"><span id="topbar-dot" class="status-dot" aria-hidden="true"></span><span id="workspace-mode">IN-BROWSER</span></span>
+            <span class="prototype-badge" title="See Verification for what each mode checks">PREVIEW</span>
             <a class="github-link" href="https://github.com/symbiogenesis/HoldFast" target="_blank" rel="noopener noreferrer" aria-label="HoldFast repository on GitHub (opens in a new tab)" title="HoldFast on GitHub">
                 <!--
                     SPDX-SnippetBegin
@@ -76,56 +115,160 @@
 
     <main>
         <section id="overview" class="introduction" aria-labelledby="page-title">
-            <div class="intro-main">
-                <h1 id="page-title">HoldFast playground</h1>
-                <p id="intro-copy" class="intro-copy">
-                    HoldFast combines systems programming and mathematical proofs. Load an example, evaluate an
-                    expression, or inspect its <a href="#verification">Gallina output</a>.
-                </p>
-                <div class="quick-picks" aria-label="Quick example loaders">
-                    <span class="quick-label">Load an example</span>
-                    <button type="button" class="quick-chip" data-load-example="dependent">Dependent proof</button>
-                    <button type="button" class="quick-chip" data-load-example="vectors">Safe Vec &amp; Fin</button>
-                    <button type="button" class="quick-chip" data-load-example="formatting">Checked formatting</button>
-                    <button type="button" class="quick-chip" data-load-example="ergonomics">Records &amp; guards</button>
+            <div class="intro-layout">
+                <div class="intro-main">
+                    <div class="intro-kicker">
+                        <span class="kicker-pulse" aria-hidden="true"></span>
+                        <span>SYSTEMS + FORMAL PROOFS IN ONE FILE</span>
+                    </div>
+                    <h1 id="page-title">Write systems code. <span class="title-accent">Prove it holds.</span></h1>
+                    <p id="intro-copy" class="intro-copy">
+                        Try HoldFast right in your browser—edit an example, run an expression, or inspect the generated <a href="#verification">Gallina proof terms</a> with zero setup.
+                    </p>
+                    <div class="quick-picks" aria-label="Quick example loaders">
+                        <span class="quick-label">Start with</span>
+                        <button type="button" class="quick-chip is-active" data-load-example="squares" aria-pressed="true">
+                            <svg class="chip-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
+                                <path d="M8 2L9.7 6.3L14 8L9.7 9.7L8 14L6.3 9.7L2 8L6.3 6.3L8 2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                            </svg>
+                            <span>Hello, HoldFast</span>
+                        </button>
+                        <button type="button" class="quick-chip" data-load-example="dependent" aria-pressed="false">
+                            <svg class="chip-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
+                                <path d="M8 1.75L13 3.75V7.75C13 11 10.8 13.3 8 14.25C5.2 13.3 3 11 3 7.75V3.75L8 1.75Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                                <path d="M5.75 8L7.35 9.6L10.5 6.45" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                            <span>Dependent proof</span>
+                        </button>
+                        <button type="button" class="quick-chip" data-load-example="vectors" aria-pressed="false">
+                            <svg class="chip-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
+                                <rect x="2" y="4.5" width="3.5" height="7" rx="1" stroke="currentColor" stroke-width="1.35" />
+                                <rect x="6.25" y="4.5" width="3.5" height="7" rx="1" stroke="currentColor" stroke-width="1.35" />
+                                <rect x="10.5" y="4.5" width="3.5" height="7" rx="1" stroke="currentColor" stroke-width="1.35" />
+                            </svg>
+                            <span>Safe Vec &amp; Fin</span>
+                        </button>
+                        <button type="button" class="quick-chip" data-load-example="formatting" aria-pressed="false">
+                            <svg class="chip-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
+                                <path d="M5 3.5C3.9 3.5 3.5 4 3.5 5V6.7C3.5 7.4 2.9 8 2.2 8C2.9 8 3.5 8.6 3.5 9.3V11C3.5 12 3.9 12.5 5 12.5M11 3.5C12.1 3.5 12.5 4 12.5 5V6.7C12.5 7.4 13.1 8 13.8 8C13.1 8 12.5 8.6 12.5 9.3V11C12.5 12 12.1 12.5 11 12.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                            </svg>
+                            <span>Checked formatting</span>
+                        </button>
+                        <button type="button" class="quick-chip" data-load-example="ergonomics" aria-pressed="false">
+                            <svg class="chip-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
+                                <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="2" stroke="currentColor" stroke-width="1.35" />
+                                <path d="M5 6.5H11M5 9.5H8.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+                            </svg>
+                            <span>Records &amp; guards</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="intro-visual" aria-hidden="true">
+                    <svg class="hero-schematic" viewBox="0 0 420 132" fill="none">
+                        <defs>
+                            <linearGradient id="hf-flow-line" x1="118" y1="66" x2="302" y2="66" gradientUnits="userSpaceOnUse">
+                                <stop offset="0%" stop-color="#8faeff" />
+                                <stop offset="100%" stop-color="#6ee0b8" />
+                            </linearGradient>
+                            <linearGradient id="hf-proof-glow" x1="302" y1="18" x2="410" y2="114" gradientUnits="userSpaceOnUse">
+                                <stop offset="0%" stop-color="#172d2c" />
+                                <stop offset="100%" stop-color="#111d26" />
+                            </linearGradient>
+                        </defs>
+
+                        <!-- Stage 1: Source -->
+                        <rect x="8" y="18" width="112" height="96" rx="11" fill="#121928" stroke="#2a3650" stroke-width="1.2" />
+                        <circle cx="24" cy="34" r="3" fill="#c6aeed" />
+                        <circle cx="34" cy="34" r="3" fill="#8faeff" />
+                        <circle cx="44" cy="34" r="3" fill="#6ee0b8" />
+                        <rect x="22" y="48" width="44" height="6" rx="3" fill="#c6aeed" fill-opacity="0.7" />
+                        <rect x="70" y="48" width="32" height="6" rx="3" fill="#8faeff" fill-opacity="0.55" />
+                        <rect x="22" y="62" width="76" height="5" rx="2.5" fill="#7082a8" fill-opacity="0.45" />
+                        <rect x="22" y="73" width="60" height="5" rx="2.5" fill="#6ee0b8" fill-opacity="0.55" />
+                        <text x="64" y="101" text-anchor="middle" fill="#9fb0cf" font-size="10" font-family="var(--mono)" letter-spacing="0.8">SOURCE</text>
+
+                        <!-- Animated connector 1 -->
+                        <path class="schematic-flow" d="M124 66H150" stroke="url(#hf-flow-line)" stroke-width="1.75" stroke-linecap="round" stroke-dasharray="4 4" />
+                        <path d="M146 61.5L151.5 66L146 70.5" stroke="#8cbcff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+
+                        <!-- Stage 2: Type & Loan Check -->
+                        <rect x="154" y="18" width="112" height="96" rx="11" fill="#121928" stroke="#314161" stroke-width="1.2" />
+                        <circle cx="210" cy="56" r="18" stroke="#8faeff" stroke-opacity="0.32" stroke-width="1.5" />
+                        <circle cx="210" cy="56" r="12" fill="#1a2742" stroke="#8faeff" stroke-width="1.5" />
+                        <path d="M204.5 56L208.5 60L216 52" stroke="#8faeff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                        <text x="210" y="88" text-anchor="middle" fill="#8ba0c4" font-size="9" font-family="var(--mono)">Vec · Fin · Loans</text>
+                        <text x="210" y="102" text-anchor="middle" fill="#b7c9ec" font-size="10" font-family="var(--mono)" letter-spacing="0.8">CHECK</text>
+
+                        <!-- Animated connector 2 -->
+                        <path class="schematic-flow" d="M270 66H296" stroke="url(#hf-flow-line)" stroke-width="1.75" stroke-linecap="round" stroke-dasharray="4 4" />
+                        <path d="M292 61.5L297.5 66L292 70.5" stroke="#6ee0b8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+
+                        <!-- Stage 3: Gallina Proof -->
+                        <rect x="300" y="18" width="112" height="96" rx="11" fill="url(#hf-proof-glow)" stroke="#326b5c" stroke-width="1.25" />
+                        <path d="M356 36L373 42.5V55C373 66 365.5 73.8 356 77C346.5 73.8 339 66 339 55V42.5L356 36Z" fill="#173832" stroke="#6ee0b8" stroke-width="1.5" stroke-linejoin="round" />
+                        <path d="M349.5 56.5H362.5M349.5 50.5V62.5" stroke="#6ee0b8" stroke-width="2" stroke-linecap="round" />
+                        <text x="356" y="101" text-anchor="middle" fill="#92e6c8" font-size="10" font-family="var(--mono)" letter-spacing="0.8">GALLINA</text>
+                    </svg>
                 </div>
             </div>
         </section>
 
         <p id="service-notice" class="service-notice" role="status" hidden>
-            The formatter, symbol inspector, and style preview support functions and constants over <code>Nat</code> and <code>bool</code>.
+            <svg class="notice-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true" focusable="false">
+                <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.4" />
+                <path d="M8 7V11.25M8 4.8V5.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+            <span>The formatter, symbol inspector, and style preview currently support functions and constants over <code>Nat</code> and <code>bool</code>. Evaluation and compiler diagnostics work for all examples.</span>
         </p>
 
         <section id="playground" class="workspace" aria-label="HoldFast development workspace">
             <div class="source-pane">
                 <div class="pane-toolbar">
                     <div class="file-tab">
-                        <span class="file-icon" aria-hidden="true">V</span>
+                        <span class="file-icon" aria-hidden="true">
+                            <svg viewBox="0 0 16 16" width="15" height="15" fill="none">
+                                <path d="M8 1.5L13.6 4.75V11.25L8 14.5L2.4 11.25V4.75L8 1.5Z" fill="#1b2640" stroke="#8faeff" stroke-width="1.35" stroke-linejoin="round" />
+                                <path d="M5.75 5.25V10.75M10.25 5.25V10.75M5.75 8H10.25" stroke="#dce6ff" stroke-width="1.35" stroke-linecap="round" />
+                            </svg>
+                        </span>
                         <span id="filename">playground.hf</span>
                         <span id="edited-source" class="unsaved-dot" role="img" aria-label="Edited source" title="Source differs from the loaded example" hidden></span>
                     </div>
                     <div class="source-actions">
                         <label class="sr-only" for="examples">Load an example</label>
-                        <select id="examples" aria-label="Load an example">
-                            <optgroup label="Functions &amp; arithmetic">
-                                <option value="squares">Functions &amp; values</option>
-                                <option value="branches">Branches &amp; booleans</option>
-                                <option value="logic">Boolean logic &amp; comparisons</option>
-                                <option value="subtraction">Natural subtraction</option>
-                                <option value="division">Division &amp; remainder</option>
-                                <option value="constants">Static configuration</option>
-                                <option value="bindings">Explicit bindings &amp; style</option>
-                                <option value="named">Named arguments &amp; numbers</option>
-                            </optgroup>
-                            <optgroup label="Types, data &amp; proofs">
-                                <option value="generic">Generics &amp; higher-order functions</option>
-                                <option value="vectors">Indexed vectors &amp; safe lookup</option>
-                                <option value="dependent">Dependent functions &amp; length proofs</option>
-                                <option value="formatting">Raw strings &amp; checked formatting</option>
-                                <option value="ergonomics">Records, properties, updates &amp; guards</option>
-                            </optgroup>
-                        </select>
+                        <div class="select-wrap">
+                            <select id="examples" aria-label="Load an example">
+                                <optgroup label="Functions &amp; arithmetic">
+                                    <option value="squares">Functions &amp; values</option>
+                                    <option value="branches">Branches &amp; booleans</option>
+                                    <option value="logic">Boolean logic &amp; comparisons</option>
+                                    <option value="subtraction">Natural subtraction</option>
+                                    <option value="division">Division &amp; remainder</option>
+                                    <option value="constants">Static configuration</option>
+                                    <option value="bindings">Explicit bindings &amp; style</option>
+                                    <option value="named">Named arguments &amp; numbers</option>
+                                </optgroup>
+                                <optgroup label="Types, data &amp; proofs">
+                                    <option value="generic">Generics &amp; higher-order functions</option>
+                                    <option value="vectors">Indexed vectors &amp; safe lookup</option>
+                                    <option value="dependent">Dependent functions &amp; length proofs</option>
+                                    <option value="formatting">Raw strings &amp; checked formatting</option>
+                                    <option value="ergonomics">Records, properties, updates &amp; guards</option>
+                                </optgroup>
+                            </select>
+                            <svg class="select-chevron" viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true" focusable="false">
+                                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                        </div>
                     </div>
+                </div>
+
+                <div class="example-banner">
+                    <svg class="banner-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
+                        <path d="M8 1.8L9.4 5.6L13.2 7L9.4 8.4L8 12.2L6.6 8.4L2.8 7L6.6 5.6L8 1.8Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+                    </svg>
+                    <span id="example-summary">Pure functions, compile-time constants, and expression bodies—try Square(7) in the Console.</span>
                 </div>
 
                 <div class="editor-shell">
@@ -143,8 +286,15 @@
                     <div class="footer-actions">
                         <details id="source-advanced-menu" class="advanced-menu">
                             <summary class="button button-subtle" title="Editor display options, style checks, and buffer downloads">
-                                <span>Advanced</span>
-                                <span class="caret" aria-hidden="true">▾</span>
+                                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true" focusable="false">
+                                    <path d="M2.5 5H13.5M2.5 11H13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                                    <circle cx="6" cy="5" r="1.75" fill="#151b28" stroke="currentColor" stroke-width="1.4" />
+                                    <circle cx="10.5" cy="11" r="1.75" fill="#151b28" stroke="currentColor" stroke-width="1.4" />
+                                </svg>
+                                <span>Tools</span>
+                                <svg class="caret-svg" viewBox="0 0 12 12" width="11" height="11" fill="none" aria-hidden="true" focusable="false">
+                                    <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
                             </summary>
                             <div class="advanced-menu-panel" role="group" aria-label="Advanced editor and buffer controls">
                                 <div class="menu-section">
@@ -172,10 +322,16 @@
                             </div>
                         </details>
                         <button id="format-button" class="button button-quiet" type="button" title="Format the current source (Shift+Alt+F)">
-                            <span aria-hidden="true">≡</span> Format
+                            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true" focusable="false">
+                                <path d="M2.5 4H13.5M2.5 8H9.5M2.5 12H11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                            </svg>
+                            <span>Format</span>
                         </button>
                         <button id="compile-button" class="button button-primary" type="button">
-                            <span aria-hidden="true">▷</span> Compile
+                            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true" focusable="false">
+                                <path d="M5 3.25L12.5 8L5 12.75V3.25Z" fill="currentColor" />
+                            </svg>
+                            <span>Compile</span>
                         </button>
                     </div>
                 </div>
@@ -184,25 +340,48 @@
             <div class="output-pane">
                 <div class="output-toolbar" role="tablist" aria-label="Compiler output">
                     <button id="console-tab" class="output-tab active" type="button" role="tab" aria-selected="true" aria-controls="console-panel" data-tab="console">
-                        <span aria-hidden="true">›_</span> Console
+                        <svg class="tab-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
+                            <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.25" stroke="currentColor" stroke-width="1.4" />
+                            <path d="M4.75 6L7 8L4.75 10M8.25 10H11.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                        <span>Console</span>
                     </button>
                     <button id="gallina-tab" class="output-tab" type="button" role="tab" aria-selected="false" aria-controls="gallina-panel" tabindex="-1" data-tab="gallina">
-                        Gallina
+                        <svg class="tab-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
+                            <path d="M8 2L12.75 3.85V7.55C12.75 10.65 10.7 12.95 8 13.9C5.3 12.95 3.25 10.65 3.25 7.55V3.85L8 2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                            <path d="M6.25 6.2V9.8M6.25 8H9.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                        </svg>
+                        <span>Gallina</span>
                     </button>
                     <button id="problems-tab" class="output-tab" type="button" role="tab" aria-selected="false" aria-controls="problems-panel" tabindex="-1" data-tab="problems">
-                        Problems <span id="problem-count" class="count-badge">0</span>
+                        <svg class="tab-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
+                            <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.4" />
+                            <path d="M8 5.2V8.4M8 10.5V10.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                        </svg>
+                        <span>Problems</span>
+                        <span id="problem-count" class="count-badge">0</span>
                     </button>
 
                     <div id="advanced-tabs-drawer" class="advanced-tabs-drawer">
                         <button id="advanced-tabs-toggle" class="output-tab advanced-tabs-trigger" type="button" aria-expanded="false" title="Show symbol inspection and style tools">
-                            Advanced <span class="caret" aria-hidden="true">▾</span>
+                            <span>More</span>
+                            <svg class="caret-svg" viewBox="0 0 12 12" width="11" height="11" fill="none" aria-hidden="true" focusable="false">
+                                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
                         </button>
                         <div class="advanced-tabs-list">
                             <button id="inspect-tab" class="output-tab" type="button" role="tab" aria-selected="false" aria-controls="inspect-panel" tabindex="-1" data-tab="inspect">
-                                Inspect
+                                <svg class="tab-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true" focusable="false">
+                                    <circle cx="7" cy="7" r="4.25" stroke="currentColor" stroke-width="1.4" />
+                                    <path d="M10.25 10.25L13.5 13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                                </svg>
+                                <span>Inspect</span>
                             </button>
                             <button id="authoring-tab" class="output-tab" type="button" role="tab" aria-selected="false" aria-controls="authoring-panel" tabindex="-1" data-tab="authoring">
-                                Authoring
+                                <svg class="tab-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true" focusable="false">
+                                    <path d="M3 11.5L10.8 3.7L12.8 5.7L5 13.5H3V11.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+                                </svg>
+                                <span>Authoring</span>
                             </button>
                         </div>
                     </div>
@@ -213,11 +392,15 @@
                         <span class="eyebrow">EXPRESSION CONSOLE</span>
                         <span id="evaluator-tag" class="subtle-tag">COMPILE TIME</span>
                     </div>
-                    <p class="panel-description">Call a function or reduce a closed expression from your source.</p>
+                    <p class="panel-description">Run a function or closed expression from your source to see its compile-time value.</p>
                     <form id="evaluate-form" class="expression-form">
                         <label class="expression-label" for="expression">Expression</label>
                         <div class="expression-input-row">
-                            <span class="prompt" aria-hidden="true">›</span>
+                            <span class="prompt" aria-hidden="true">
+                                <svg viewBox="0 0 16 16" width="15" height="15" fill="none">
+                                    <path d="M5.5 3.5L10.5 8L5.5 12.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
+                            </span>
                             <input id="expression" name="expression" value="Square(7)" spellcheck="false" autocomplete="off" aria-label="Expression to evaluate">
                             <label class="sr-only" for="value-type">Expected result type</label>
                             <select id="value-type" aria-label="Expected result type">
@@ -225,19 +408,33 @@
                                 <option value="bool">bool</option>
                             </select>
                             <button id="evaluate-button" class="button button-primary" type="submit" title="Evaluate expression (Ctrl+Enter)">
-                                <span aria-hidden="true">▶</span><span>Evaluate</span>
+                                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true" focusable="false">
+                                    <path d="M4.5 3L12.5 8L4.5 13V3Z" fill="currentColor" />
+                                </svg>
+                                <span>Run</span>
                             </button>
                         </div>
                     </form>
                     <div id="expression-suggestions" class="suggestion-row" aria-label="Suggested console expressions"></div>
                     <div id="console-result" class="console-result" aria-live="polite">
                         <div class="empty-console">
-                            <span class="empty-glyph" aria-hidden="true">ƒ</span>
-                            <p>Try <code>Square(7)</code></p>
+                            <span class="empty-glyph" aria-hidden="true">
+                                <svg viewBox="0 0 44 44" width="44" height="44" fill="none">
+                                    <rect x="2" y="2" width="40" height="40" rx="13" fill="#172034" stroke="#2c3a57" stroke-width="1.25" />
+                                    <path d="M25.5 14C23.5 14 22.25 15.2 21.8 17.6L19.9 27.6C19.55 29.5 18.6 30.5 17 30.5M17.5 21H25" stroke="#8faeff" stroke-width="2" stroke-linecap="round" />
+                                    <circle cx="29.5" cy="14.5" r="2" fill="#6ee0b8" />
+                                </svg>
+                            </span>
+                            <p>Try <code>Square(7)</code> or pick a suggestion above</p>
                         </div>
                     </div>
                     <div class="console-note">
-                        <span aria-hidden="true">ⓘ</span>
+                        <span aria-hidden="true">
+                            <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
+                                <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.35" />
+                                <path d="M8 7.25V11M8 5V5.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                            </svg>
+                        </span>
                         <p>Results are compile-time <code>Nat</code> or <code>bool</code> values. See <a href="#verification">what the playground checks</a>.</p>
                     </div>
                 </section>
@@ -246,8 +443,19 @@
                     <div class="panel-heading">
                         <span class="eyebrow">COMPILER OUTPUT</span>
                         <div class="panel-actions">
-                            <button id="copy-output" class="text-button" type="button" disabled>Copy output</button>
-                            <button id="download-output" class="text-button" type="button" disabled>Download .v</button>
+                            <button id="copy-output" class="text-button icon-text-btn" type="button" disabled>
+                                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true" focusable="false">
+                                    <rect x="5.5" y="5.5" width="7.5" height="8" rx="1.5" stroke="currentColor" stroke-width="1.35" />
+                                    <path d="M10.5 5.5V4C10.5 3.17 9.83 2.5 9 2.5H4C3.17 2.5 2.5 3.17 2.5 4V10C2.5 10.83 3.17 11.5 4 11.5H5.5" stroke="currentColor" stroke-width="1.35" />
+                                </svg>
+                                <span>Copy output</span>
+                            </button>
+                            <button id="download-output" class="text-button icon-text-btn" type="button" disabled>
+                                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true" focusable="false">
+                                    <path d="M8 2.5V10M8 10L5 7M8 10L11 7M3 13H13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
+                                <span>Download .v</span>
+                            </button>
                         </div>
                     </div>
                     <p id="gallina-description" class="panel-description">Inspect the generated Gallina. <a href="#verification">Rocq checks the proof terms during kernel replay.</a></p>
@@ -260,7 +468,7 @@
                         <span class="eyebrow">CURRENT DIAGNOSTICS</span>
                         <span id="diagnostic-source" class="subtle-tag">CHECKING</span>
                     </div>
-                    <p id="problems-description" class="panel-description">Diagnostics update automatically for the current unsaved buffer.</p>
+                    <p id="problems-description" class="panel-description">Diagnostics update automatically as you edit the buffer.</p>
                     <div id="diagnostics" class="diagnostics" aria-live="polite">
                         <p class="muted-message">Checking the current buffer…</p>
                     </div>
@@ -269,7 +477,12 @@
                 <section id="inspect-panel" class="output-panel" role="tabpanel" aria-labelledby="inspect-tab" hidden>
                     <div class="panel-heading">
                         <span class="eyebrow">SYMBOL INSPECTOR</span>
-                        <button id="refresh-outline" class="text-button" type="button">Refresh outline</button>
+                        <button id="refresh-outline" class="text-button icon-text-btn" type="button">
+                            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true" focusable="false">
+                                <path d="M13 8A5 5 0 1 1 11.4 4.3M13 2.75V5.25H10.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                            <span>Refresh outline</span>
+                        </button>
                     </div>
                     <p class="panel-description">Select a declaration to see its documentation and references.</p>
                     <div id="outline" class="symbol-outline" aria-label="Document symbols">
@@ -277,7 +490,13 @@
                     </div>
                     <div class="panel-heading inspector-heading">
                         <span class="eyebrow">SELECTED SYMBOL</span>
-                        <button id="inspect-symbol" class="text-button" type="button">Inspect at cursor</button>
+                        <button id="inspect-symbol" class="text-button icon-text-btn" type="button">
+                            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true" focusable="false">
+                                <circle cx="8" cy="8" r="4.5" stroke="currentColor" stroke-width="1.35" />
+                                <path d="M8 1.75V3.75M8 12.25V14.25M1.75 8H3.75M12.25 8H14.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+                            </svg>
+                            <span>Inspect at cursor</span>
+                        </button>
                     </div>
                     <pre id="symbol-details" class="symbol-details" tabindex="0" aria-live="polite">Select a symbol from the outline or place the source cursor on an identifier.</pre>
                     <div id="symbol-references" class="symbol-references" aria-label="Resolved references"></div>
@@ -313,15 +532,27 @@
         <section id="pillars" class="info-section" aria-labelledby="pillars-title">
             <div class="section-head">
                 <div>
+                    <span class="section-eyebrow">INTERACTIVE SHOWCASE</span>
                     <h2 id="pillars-title">Runnable examples</h2>
                 </div>
+                <p class="section-sub">Click any card action to load it into the editor, evaluate expressions, and explore HoldFast’s type and proof features.</p>
             </div>
 
             <div class="pillars-grid">
                 <article class="pillar-card">
-                    <div class="pillar-top">
-                        <h3>Indexed vectors and proofs</h3>
-                        <p>A vector’s length is part of its type. A <code>Fin&lt;n&gt;</code> index selects one of its <code>n</code> positions.</p>
+                    <div class="pillar-header">
+                        <span class="pillar-icon" aria-hidden="true">
+                            <svg viewBox="0 0 32 32" width="32" height="32" fill="none">
+                                <rect x="1.5" y="1.5" width="29" height="29" rx="8" fill="#172034" stroke="#2c3b5c" />
+                                <rect x="6.5" y="10.5" width="5" height="11" rx="1.5" stroke="#8faeff" stroke-width="1.5" />
+                                <rect x="13.5" y="10.5" width="5" height="11" rx="1.5" fill="#8faeff" fill-opacity="0.2" stroke="#6ee0b8" stroke-width="1.5" />
+                                <rect x="20.5" y="10.5" width="5" height="11" rx="1.5" stroke="#8faeff" stroke-width="1.5" />
+                            </svg>
+                        </span>
+                        <div class="pillar-top">
+                            <h3>Indexed vectors and proofs</h3>
+                            <p>A vector’s length is part of its type. A <code>Fin&lt;n&gt;</code> index selects one of its <code>n</code> positions.</p>
+                        </div>
                     </div>
                     <pre class="compact-code"><code>public definition Vec&lt;TElement, length&gt; Copy&lt;TElement, ghost Nat length&gt;(
     Vec&lt;TElement, length&gt; values) =&gt; values;
@@ -329,16 +560,25 @@
 public lemma SameValue() ensures PreservedValue() == 42
     proof { assert PreservedValue() == 42; }</code></pre>
                     <div class="pillar-foot">
-                        <button type="button" class="text-button" data-load-example="dependent">Load Proof ↑</button>
-                        <button type="button" class="text-button" data-load-example="vectors">Safe Vec ↑</button>
+                        <button type="button" class="card-action-btn" data-load-example="dependent">Load Proof ↑</button>
+                        <button type="button" class="card-action-btn" data-load-example="vectors">Safe Vec ↑</button>
                         <a class="spec-deep-link" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md" target="_blank" rel="noopener noreferrer">Elaborator spec ↗</a>
                     </div>
                 </article>
 
                 <article class="pillar-card">
-                    <div class="pillar-top">
-                        <h3>Raw strings and checked formatting</h3>
-                        <p>A multiline raw string dedents against its closing delimiter. <code>TextBuilder.Write</code> appends into a fixed-capacity builder.</p>
+                    <div class="pillar-header">
+                        <span class="pillar-icon" aria-hidden="true">
+                            <svg viewBox="0 0 32 32" width="32" height="32" fill="none">
+                                <rect x="1.5" y="1.5" width="29" height="29" rx="8" fill="#172034" stroke="#2c3b5c" />
+                                <rect x="7" y="9" width="18" height="14" rx="2.5" stroke="#8faeff" stroke-width="1.5" />
+                                <path d="M10.5 14H17.5M10.5 18H21.5" stroke="#6ee0b8" stroke-width="1.5" stroke-linecap="round" />
+                            </svg>
+                        </span>
+                        <div class="pillar-top">
+                            <h3>Raw strings and checked formatting</h3>
+                            <p>A multiline raw string dedents against its closing delimiter. <code>TextBuilder.Write</code> appends into a fixed-capacity builder.</p>
+                        </div>
                     </div>
                     <pre class="compact-code"><code>public TextBuilder&lt;36&gt; FormatPacket(Nat id, bool ok) {
     let TextBuilder&lt;36&gt; builder = TextBuilder.Empty();
@@ -346,15 +586,25 @@ public lemma SameValue() ensures PreservedValue() == 42
     return hdr.Write($"id=0x{id:x4} ok={ok}");
 }</code></pre>
                     <div class="pillar-foot">
-                        <button type="button" class="text-button" data-load-example="formatting">Load Formatting ↑</button>
+                        <button type="button" class="card-action-btn" data-load-example="formatting">Load Formatting ↑</button>
                         <a class="spec-deep-link" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/surface-grammar.md" target="_blank" rel="noopener noreferrer">Surface grammar ↗</a>
                     </div>
                 </article>
 
                 <article class="pillar-card">
-                    <div class="pillar-top">
-                        <h3>Records and properties</h3>
-                        <p>Read a computed property or construct an updated record with <code>with { … }</code>.</p>
+                    <div class="pillar-header">
+                        <span class="pillar-icon" aria-hidden="true">
+                            <svg viewBox="0 0 32 32" width="32" height="32" fill="none">
+                                <rect x="1.5" y="1.5" width="29" height="29" rx="8" fill="#172034" stroke="#2c3b5c" />
+                                <rect x="7.5" y="8" width="17" height="16" rx="2.5" stroke="#8faeff" stroke-width="1.5" />
+                                <path d="M7.5 13.5H24.5M14 13.5V24" stroke="#8faeff" stroke-width="1.35" />
+                                <circle cx="19.25" cy="18.75" r="2" fill="#6ee0b8" />
+                            </svg>
+                        </span>
+                        <div class="pillar-top">
+                            <h3>Records and properties</h3>
+                            <p>Read a computed property or construct an updated record with <code>with { … }</code>.</p>
+                        </div>
                     </div>
                     <pre class="compact-code"><code>public record Counter(Nat Value, Nat Limit) {
     public bool AtLimit =&gt; this.Value &gt;= this.Limit;
@@ -362,24 +612,33 @@ public lemma SameValue() ensures PreservedValue() == 42
 public definition Counter Advance(Counter counter, Nat step) =&gt;
     if (counter.AtLimit) counter else counter with { Value = counter.Value + step };</code></pre>
                     <div class="pillar-foot">
-                        <button type="button" class="text-button" data-load-example="ergonomics">Load Records ↑</button>
-                        <button type="button" class="text-button" data-load-example="generic">Higher-Order Fn ↑</button>
+                        <button type="button" class="card-action-btn" data-load-example="ergonomics">Load Records ↑</button>
+                        <button type="button" class="card-action-btn" data-load-example="generic">Higher-Order Fn ↑</button>
                         <a class="spec-deep-link" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md" target="_blank" rel="noopener noreferrer">Reference ↗</a>
                     </div>
                 </article>
 
                 <article class="pillar-card">
-                    <div class="pillar-top">
-                        <h3>Compile-time constants</h3>
-                        <p>A <code>const</code> parameter supplies a compile-time value. A regular parameter can carry runtime data.</p>
+                    <div class="pillar-header">
+                        <span class="pillar-icon" aria-hidden="true">
+                            <svg viewBox="0 0 32 32" width="32" height="32" fill="none">
+                                <rect x="1.5" y="1.5" width="29" height="29" rx="8" fill="#172034" stroke="#2c3b5c" />
+                                <path d="M16 7L23.5 11.3V20.7L16 25L8.5 20.7V11.3L16 7Z" stroke="#8faeff" stroke-width="1.5" stroke-linejoin="round" />
+                                <path d="M16 12L19.5 16L16 20L12.5 16L16 12Z" fill="#ecc178" />
+                            </svg>
+                        </span>
+                        <div class="pillar-top">
+                            <h3>Compile-time constants</h3>
+                            <p>A <code>const</code> parameter supplies a compile-time value. A regular parameter can carry runtime data.</p>
+                        </div>
                     </div>
                     <pre class="compact-code"><code>public Nat Scale(const Nat gain, Nat sample) {
     const Nat multiplier = Square(gain);
     return multiplier * sample;
 }</code></pre>
                     <div class="pillar-foot">
-                        <button type="button" class="text-button" data-load-example="constants">Load Constants ↑</button>
-                        <button type="button" class="text-button" data-load-example="bindings">Load Bindings ↑</button>
+                        <button type="button" class="card-action-btn" data-load-example="constants">Load Constants ↑</button>
+                        <button type="button" class="card-action-btn" data-load-example="bindings">Load Bindings ↑</button>
                         <a class="spec-deep-link" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/surface-grammar.md#required-static-constants" target="_blank" rel="noopener noreferrer">Constant syntax ↗</a>
                     </div>
                 </article>
@@ -389,6 +648,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
         <section id="tour" class="info-section" aria-labelledby="tour-title">
             <div class="section-head">
                 <div>
+                    <span class="section-eyebrow">SYSTEMS SEMANTICS</span>
                     <h2 id="tour-title">Systems language tour</h2>
                 </div>
                 <a class="spec-deep-link" href="https://github.com/symbiogenesis/HoldFast/blob/main/examples/dependent.hf" target="_blank" rel="noopener noreferrer">Source module ↗</a>
@@ -397,10 +657,21 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
             <div class="tour-grid">
                 <details class="tour-card">
                     <summary class="tour-summary">
-                        <div>
+                        <div class="tour-head-left">
+                            <span class="tour-icon" aria-hidden="true">
+                                <svg viewBox="0 0 28 28" width="28" height="28" fill="none">
+                                    <rect x="1" y="1" width="26" height="26" rx="7" fill="#172034" stroke="#2c3b5c" />
+                                    <path d="M8.5 11.5H18.5M15.5 8.5L18.5 11.5L15.5 14.5M19.5 16.5H9.5M12.5 13.5L9.5 16.5L12.5 19.5" stroke="#8faeff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
+                            </span>
                             <h3>Argument modes</h3>
                         </div>
-                        <span class="expand-pill">Example ▾</span>
+                        <span class="expand-pill">
+                            <span>Example</span>
+                            <svg class="caret-svg" viewBox="0 0 12 12" width="11" height="11" fill="none" aria-hidden="true" focusable="false">
+                                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                        </span>
                     </summary>
                     <p class="tour-body">
                         Mark loan arguments with <code>in</code>, <code>ref</code>, or <code>out</code>, and ownership transfers with <code>move</code>. A method declaration supplies its receiver’s mode. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md#loans-and-parameter-modes" target="_blank" rel="noopener noreferrer">Loan rules ↗</a>
@@ -414,10 +685,22 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
 
                 <details class="tour-card">
                     <summary class="tour-summary">
-                        <div>
+                        <div class="tour-head-left">
+                            <span class="tour-icon" aria-hidden="true">
+                                <svg viewBox="0 0 28 28" width="28" height="28" fill="none">
+                                    <rect x="1" y="1" width="26" height="26" rx="7" fill="#172034" stroke="#2c3b5c" />
+                                    <rect x="8.5" y="12.5" width="11" height="8" rx="2" stroke="#6ee0b8" stroke-width="1.5" />
+                                    <path d="M11 12.5V10.5C11 8.85 12.35 7.5 14 7.5C15.65 7.5 17 8.85 17 10.5V12.5" stroke="#8faeff" stroke-width="1.5" stroke-linecap="round" />
+                                </svg>
+                            </span>
                             <h3>Selective invariant lifting</h3>
                         </div>
-                        <span class="expand-pill">Example ▾</span>
+                        <span class="expand-pill">
+                            <span>Example</span>
+                            <svg class="caret-svg" viewBox="0 0 12 12" width="11" height="11" fill="none" aria-hidden="true" focusable="false">
+                                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                        </span>
                     </summary>
                     <p class="tour-body">
                         The <code>open</code> block lifts the listed invariant clauses during an update. The closing brace requires each lifted clause to hold again. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md#contracts" target="_blank" rel="noopener noreferrer">Contract rules ↗</a>
@@ -436,10 +719,22 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
 
                 <details class="tour-card">
                     <summary class="tour-summary">
-                        <div>
+                        <div class="tour-head-left">
+                            <span class="tour-icon" aria-hidden="true">
+                                <svg viewBox="0 0 28 28" width="28" height="28" fill="none">
+                                    <rect x="1" y="1" width="26" height="26" rx="7" fill="#172034" stroke="#2c3b5c" />
+                                    <path d="M19 11.5A5.5 5.5 0 1 0 19.5 14M19 8.5V11.5H16" stroke="#8faeff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                                    <circle cx="14" cy="14" r="1.75" fill="#ecc178" />
+                                </svg>
+                            </span>
                             <h3>Bounded loops</h3>
                         </div>
-                        <span class="expand-pill">Example ▾</span>
+                        <span class="expand-pill">
+                            <span>Example</span>
+                            <svg class="caret-svg" viewBox="0 0 12 12" width="11" height="11" fill="none" aria-hidden="true" focusable="false">
+                                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                        </span>
                     </summary>
                     <p class="tour-body">
                         A half-open <code>low..high</code> range bounds a <code>foreach</code> loop. A <code>while</code> loop states its invariant and decreasing measure. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md#statements-and-control-flow" target="_blank" rel="noopener noreferrer">Loop rules ↗</a>
@@ -464,8 +759,18 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
         <section id="reference" class="info-section" aria-labelledby="reference-title">
             <details id="reference-details" class="ref-disclosure">
                 <summary class="ref-disclosure-summary">
-                    <h2 id="reference-title">Language reference</h2>
-                    <span class="expand-pill">Links ▾</span>
+                    <div class="ref-summary-head">
+                        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true" focusable="false">
+                            <path d="M4.5 3.5H13.5C14.3 3.5 15 4.2 15 5V16.5L10 13.75L5 16.5V5C5 4.2 4.3 3.5 4.5 3.5Z" stroke="#8faeff" stroke-width="1.4" stroke-linejoin="round" />
+                        </svg>
+                        <h2 id="reference-title">Language reference</h2>
+                    </div>
+                    <span class="expand-pill">
+                        <span>Links</span>
+                        <svg class="caret-svg" viewBox="0 0 12 12" width="11" height="11" fill="none" aria-hidden="true" focusable="false">
+                            <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    </span>
                 </summary>
                 <div class="ref-disclosure-body">
                     <div class="spec-pills">
@@ -479,6 +784,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
         <section id="verification" class="info-section" aria-labelledby="verification-title">
             <div class="section-head">
                 <div>
+                    <span class="section-eyebrow">TRUST BOUNDARY</span>
                     <h2 id="verification-title">What the playground checks</h2>
                 </div>
                 <p class="section-sub">
@@ -488,18 +794,45 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
 
             <div class="pipeline-strip" aria-label="HoldFast development tools">
                 <a class="pipeline-step" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/parser.md" target="_blank" rel="noopener noreferrer">
+                    <div class="pipeline-step-head">
+                        <span class="step-num">01</span>
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true" focusable="false">
+                            <path d="M8 6L4 12L8 18M16 6L20 12L16 18M13.5 5L10.5 19" stroke="#8faeff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    </div>
                     <strong>Surface parser</strong>
                     <span>Menhir recognizes syntax before name resolution.</span>
                 </a>
                 <a class="pipeline-step" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/lsp-prototype.md" target="_blank" rel="noopener noreferrer">
+                    <div class="pipeline-step-head">
+                        <span class="step-num">02</span>
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true" focusable="false">
+                            <rect x="4" y="5" width="16" height="14" rx="2.5" stroke="#8faeff" stroke-width="1.5" />
+                            <path d="M8 10L10.5 12.5L8 15M12.5 15H16" stroke="#86cbf7" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    </div>
                     <strong>Editor tools</strong>
                     <span>Formatting, style checks, and navigation for pure modules.</span>
                 </a>
                 <a class="pipeline-step" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md" target="_blank" rel="noopener noreferrer">
+                    <div class="pipeline-step-head">
+                        <span class="step-num">03</span>
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true" focusable="false">
+                            <circle cx="12" cy="12" r="7.5" stroke="#8faeff" stroke-width="1.5" />
+                            <path d="M9 12L11 14L15.5 9.5" stroke="#6ee0b8" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    </div>
                     <strong>Mathematical elaborator</strong>
                     <span>Emit Gallina for supported types, functions, and proofs.</span>
                 </a>
                 <a class="pipeline-step" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/assurance/verification-strategy.md" target="_blank" rel="noopener noreferrer">
+                    <div class="pipeline-step-head">
+                        <span class="step-num">04</span>
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true" focusable="false">
+                            <path d="M12 3.5L18.5 6V11.5C18.5 15.8 15.7 19.1 12 20.5C8.3 19.1 5.5 15.8 5.5 11.5V6L12 3.5Z" stroke="#6ee0b8" stroke-width="1.5" stroke-linejoin="round" />
+                            <path d="M9.75 9.5V14.5M9.75 12H14.25" stroke="#6ee0b8" stroke-width="1.6" stroke-linecap="round" />
+                        </svg>
+                    </div>
                     <strong>Kernel replay</strong>
                     <span>Check the emitted terms and audit their assumptions.</span>
                 </a>
@@ -509,13 +842,19 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
         <section id="specifications" class="info-section" aria-labelledby="specs-title">
             <div class="section-head">
                 <div>
+                    <span class="section-eyebrow">ARCHITECTURE &amp; CONTRACTS</span>
                     <h2 id="specs-title">Documentation</h2>
                 </div>
             </div>
 
             <div class="specs-compact-grid">
                 <div class="spec-col">
-                    <h3>Language (<code>docs/language/</code>)</h3>
+                    <h3>
+                        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" aria-hidden="true" focusable="false">
+                            <path d="M3.5 3.5H8C8.8 3.5 9.5 4.2 9.5 5V14.5C9.5 13.8 8.9 13.25 8.2 13.25H3.5V3.5ZM14.5 3.5H10C9.2 3.5 8.5 4.2 8.5 5V14.5C8.5 13.8 9.1 13.25 9.8 13.25H14.5V3.5Z" stroke="#8faeff" stroke-width="1.35" stroke-linejoin="round" />
+                        </svg>
+                        <span>Language (<code>docs/language/</code>)</span>
+                    </h3>
                     <div class="spec-pills">
                         <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md" target="_blank" rel="noopener noreferrer" title="Declarations, types, loans, contracts, expressions, patterns, proofs">Language Reference ↗</a>
                         <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/first-release.md" target="_blank" rel="noopener noreferrer" title="Primitive semantics, module rules, ownership libraries, first-slice qualification">First-Release Boundary ↗</a>
@@ -524,7 +863,13 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                     </div>
                 </div>
                 <div class="spec-col">
-                    <h3>Tooling &amp; IDE (<code>docs/tooling/</code>)</h3>
+                    <h3>
+                        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" aria-hidden="true" focusable="false">
+                            <rect x="2.5" y="3.25" width="13" height="11.5" rx="2.2" stroke="#86cbf7" stroke-width="1.35" />
+                            <path d="M5.5 7.25L7.75 9.25L5.5 11.25M9.25 11.25H12.25" stroke="#86cbf7" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                        <span>Tooling &amp; IDE (<code>docs/tooling/</code>)</span>
+                    </h3>
                     <div class="spec-pills">
                         <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md" target="_blank" rel="noopener noreferrer" title="Generic dependent mathematics, first-class proofs, Rocq kernel replay">Mathematical Elaborator ↗</a>
                         <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/playground.md" target="_blank" rel="noopener noreferrer" title="Browser playground contract, console reducer, and security boundary">Playground Contract ↗</a>
@@ -533,7 +878,13 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                     </div>
                 </div>
                 <div class="spec-col">
-                    <h3>Assurance &amp; Roadmap</h3>
+                    <h3>
+                        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" aria-hidden="true" focusable="false">
+                            <path d="M9 2.5L14.25 4.5V8.6C14.25 12 12 14.5 9 15.5C6 14.5 3.75 12 3.75 8.6V4.5L9 2.5Z" stroke="#6ee0b8" stroke-width="1.35" stroke-linejoin="round" />
+                            <path d="M6.75 9L8.25 10.5L11.5 7.25" stroke="#6ee0b8" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                        <span>Assurance &amp; Roadmap</span>
+                    </h3>
                     <div class="spec-pills">
                         <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/assurance/verification-strategy.md" target="_blank" rel="noopener noreferrer" title="Kernel-honest elaboration boundary, permanent exclusions, tool qualification">Verification Strategy ↗</a>
                         <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/assurance/compiler-route-contract.md" target="_blank" rel="noopener noreferrer" title="Retained compiler route and source-to-artifact correspondence">Compiler Route ↗</a>
@@ -546,7 +897,11 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
 
         <footer class="page-footer">
             <div class="footer-brand">
-                <strong>HoldFast</strong> · Designed alongside <a href="https://github.com/symbiogenesis/VerifiedOS" target="_blank" rel="noopener noreferrer">VerifiedOS</a>
+                <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true" focusable="false">
+                    <path d="M10 1.5L17.3 5.75V14.25L10 18.5L2.7 14.25V5.75L10 1.5Z" fill="#131c2e" stroke="#6ee0b8" stroke-width="1.35" stroke-linejoin="round" />
+                    <path d="M7 7V13M13 7V13M7 10H13" stroke="#e2ebff" stroke-width="1.35" stroke-linecap="round" />
+                </svg>
+                <span><strong>HoldFast</strong> · Designed alongside <a href="https://github.com/symbiogenesis/VerifiedOS" target="_blank" rel="noopener noreferrer">VerifiedOS</a></span>
             </div>
             <div class="footer-links">
                 <a href="#overview">Top</a>
