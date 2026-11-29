@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for Rocq ModalAdjoint mechanization and Python modal/capture algebra."""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+from pathlib import Path
+
+from tests.harness import TOOLS, Case, ensure
+from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain.modal_algebra import (
+    CaptureSet,
+    Contention,
+    Linearity,
+    Locality,
+    ModalChecker,
+    ModalType,
+    Mode,
+    Portability,
+    Uniqueness,
+    lower_surface_mode,
+)
+
+INDEPENDENT_CASES = True
+
+_MODAL_ADJOINT_PROOFS = (
+    "mode_le_refl",
+    "mode_le_antisym",
+    "mode_le_trans",
+    "mode_join_ub_l",
+    "mode_join_ub_r",
+    "mode_join_lub",
+    "mode_meet_lb_l",
+    "mode_meet_lb_r",
+    "mode_meet_glb",
+    "cap_sub_refl",
+    "cap_sub_trans",
+    "cap_disjoint_sym",
+    "mode_cross_scalar_global",
+    "mode_cross_ref_refused",
+    "local_capture_cannot_escape_global",
+    "modal_subsumption_sound",
+)
+
+
+def _rocq_modal_adjoint_proofs() -> None:
+    rocq_source = (TOOLS / "rocq" / "modal_adjoint.v").read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_source)
+    ensure(not solver_ledger.ledger(rocq_source), "modal_adjoint.v must declare zero axioms")
+
+    compiler = [*proofenv.rocq_command(), "-q"]
+    with tempfile.TemporaryDirectory(prefix="holdfast-modal-") as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(
+            directory,
+            [("modal_adjoint.v", rocq_source.encode("utf-8"))],
+            compiler=compiler,
+        )
+        audit_file = directory / "AuditModal.v"
+        audit_lines = ["Require Import modal_adjoint."]
+        audit_lines.extend(f"Print Assumptions ModalAdjoint.{name}." for name in _MODAL_ADJOINT_PROOFS)
+        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
+        report = subprocess.run(
+            [*compiler, audit_file.name],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout=180,
+        )
+        solver_ledger.audit(report.stdout, len(_MODAL_ADJOINT_PROOFS), "ModalAdjoint", ())
+        reported_axioms = rocq_cache.check_kernel(directory, ["modal_adjoint"])
+        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+
+
+def _lattice_and_surface_lowering() -> None:
+    m_ref = lower_surface_mode("ref", region_scoped=True)
+    m_in = lower_surface_mode("in", region_scoped=False)
+    m_owned = lower_surface_mode("owned")
+    ensure(m_ref.locality == Locality.LOCAL and m_ref.uniqueness == Uniqueness.UNIQUE, "unexpected ref lowering")
+    ensure(m_owned.linearity == Linearity.ONCE and m_owned.portability == Portability.PORTABLE, "unexpected owned")
+    joined = m_ref.join(m_in)
+    ensure(m_ref.leq(joined) and m_in.leq(joined), "join must be an upper bound")
+    met = m_ref.meet(m_in)
+    ensure(met.leq(m_ref) and met.leq(m_in), "meet must be a lower bound")
+    ensure(met.join(m_ref) == m_ref, "lattice absorption failed")
+    ensure(m_owned.leq(m_owned) and not m_in.leq(m_owned), "order failed on linearity/uniqueness")
+
+
+def _mode_crossing_and_capture_escape() -> None:
+    checker = ModalChecker()
+    global_portable = Mode(
+        Locality.GLOBAL, Uniqueness.ALIASED, Linearity.MANY, Contention.SHARED, Portability.PORTABLE
+    )
+    local_scalar = ModalType(
+        "count",
+        "scalar",
+        Mode(Locality.LOCAL, Uniqueness.UNIQUE, Linearity.ONCE, Contention.UNCONTENDED, Portability.NONPORTABLE),
+    )
+    local_ref = ModalType(
+        "buf_ref",
+        "mutable_ref",
+        lower_surface_mode("ref", region_scoped=True),
+    )
+    local_cap = ModalType(
+        "dma_cap",
+        "capability",
+        lower_surface_mode("ref", region_scoped=True),
+    )
+
+    ensure(checker.check_crossing(local_scalar, global_portable).accepted, "scalar must cross to Global")
+    ref_verdict = checker.check_crossing(local_ref, global_portable)
+    ensure(not ref_verdict.accepted and ref_verdict.diagnostics[0].code == "modal-illegal-crossing", "ref escaped")
+    cap_verdict = checker.check_crossing(local_cap, global_portable)
+    ensure(not cap_verdict.accepted, "capability must not cross Local -> Global")
+
+    env = {"count": local_scalar, "buf_ref": local_ref}
+    ok_closure = checker.check_closure(
+        declared_mode=global_portable,
+        captures=CaptureSet(frozenset({"count"})),
+        env=env,
+    )
+    ensure(ok_closure.accepted, "scalar-only capture closure should cross into Global")
+    bad_closure = checker.check_closure(
+        declared_mode=global_portable,
+        captures=CaptureSet(frozenset({"buf_ref"})),
+        env=env,
+    )
+    ensure(
+        not bad_closure.accepted and bad_closure.diagnostics[0].code == "modal-local-capture-escape",
+        "local mutable ref capture must not escape into Global closure",
+    )
+
+    disjoint = checker.check_disjoint_call(
+        left_captures=CaptureSet(frozenset({"rx_buf"})),
+        right_captures=CaptureSet(frozenset({"tx_buf"})),
+        require_exclusive=True,
+    )
+    ensure(disjoint.accepted, "disjoint capabilities must pass")
+    overlap = checker.check_disjoint_call(
+        left_captures=CaptureSet(frozenset({"rx_buf"})),
+        right_captures=CaptureSet(frozenset({"rx_buf", "tx_buf"})),
+        require_exclusive=True,
+    )
+    ensure(not overlap.accepted and overlap.diagnostics[0].code == "modal-overlapping-captures", "overlap missed")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("Rocq ModalAdjoint proofs under minimal CIC and rocqchk", _rocq_modal_adjoint_proofs, lane="toolchain"),
+        Case("five-axis modal lattice and surface mode lowering", _lattice_and_surface_lowering),
+        Case("mode crossing, capture escape refusal, and capability separation", _mode_crossing_and_capture_escape),
+    ]

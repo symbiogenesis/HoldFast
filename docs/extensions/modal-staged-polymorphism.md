@@ -29,16 +29,17 @@ dictionaries or dynamic dispatch.
 
 ## Modal and adjoint unification
 
-A HoldFast modal coordinate is a five-axis product ordered componentwise
-(smaller = stronger/more restricted guarantee, subtyping widens along `<=`):
+A HoldFast modal coordinate is a five-axis product ordered componentwise by
+weakening subtyping (`a <= b` means a value of mode `a` is valid where mode `b`
+is expected):
 
-| Axis | Carrier and order | Role in HoldFast |
+| Axis | Subtyping order (`from <= to`) | Role in HoldFast |
 | --- | --- | --- |
-| `Locality` | `Local <= Global` | Binds region-scoped borrows (`'r`) vs heap/static values |
-| `Uniqueness` | `Unique <= Aliased` | Tracks exclusive vs shared aliasing rights (`ref`/`owned` vs `in`) |
-| `Linearity` | `Once <= Many` | Tracks single-use vs repeatable consumption (`owned`/`k` vs copyable) |
-| `Contention` | `Uncontended <= Shared <= Contended` | Governs task/thread sharing without ambient race freedom |
-| `Portability` | `Nonportable <= Portable` | Controls capture transfer across structured `spawn` boundaries |
+| `Locality` | `Global <= Local` | Globals enter region-scoped blocks; `Local` (`'r`) never escapes to `Global` without mode crossing |
+| `Uniqueness` | `Unique <= Aliased` | Exclusive (`ref`/`owned`) relaxes to shared (`in`), never vice versa |
+| `Linearity` | `Many <= Once` | Repeatable values coerce to affine/linear consumers, never `Once` to `Many` |
+| `Contention` | `Contended <= Shared <= Uncontended` | Thread-safe contended access coerces down to single-task uncontended use |
+| `Portability` | `Portable <= Nonportable` | Portable captures cross `spawn` boundaries cleanly; `Nonportable` stays task-local |
 
 Each mode-bearing binding also carries an explicit reachability capture set
 `C : CaptureSet` over capability/place identifiers. Lowering from HoldFast's
@@ -46,11 +47,11 @@ Each mode-bearing binding also carries an explicit reachability capture set
 [handler capabilities](handlers-async.md#boundary-and-shared-resource-interface)
 follows a deterministic projection:
 
-- `owned T`: `Unique`, `Once`, `Global`, `Uncontended`, `Portable` (for pure values).
-- `in<'r> T`: `Aliased`, `Many`, bounded by `'r <= Global` (`Local` when `'r` is stack/frame-scoped).
+- `owned T`: `Global`, `Unique`, `Once`, `Uncontended`, `Portable` (for pure values).
+- `in<'r> T`: `Aliased`, `Many`, bounded by `'r` (`Local` when `'r` is stack/frame-scoped).
 - `ref<'r> T`: `Unique`, `Once` (exclusive borrow linear within `'r`), `Uncontended`, `Nonportable`.
 - `captures C`: records exact reachable free capabilities; migrating a closure to
-  `Global` or `Portable` requires every element of `C` to mode-cross.
+  `Global` or `Portable` requires every element of `C` to satisfy subtyping or mode-cross.
 
 ### Mode crossing and adjoint boundaries
 
@@ -58,10 +59,10 @@ Mode crossing (`can_cross(shape, from_mode, to_mode)`) relaxes restricted
 modal axes safely when value representation guarantees semantic irrelevance:
 
 - `ShapeScalar` (machine integers, `bool`, zero-sized tokens) and
-  `ShapeImmutableFlat` cross freely from `Local`/`Once`/`Aliased` toward `Global`/`Many`.
+  `ShapeImmutableFlat` cross safely from `Local`/`Once`/`Nonportable` toward `Global`/`Many`/`Portable`.
 - `ShapeMutableRef` and `ShapeCapability` (CHERI authorities, linear handler
   resumptions, exclusive loans) are strictly refused from mode-crossing
-  `Local -> Global` or `Unique -> Aliased`, preventing region or authority escape.
+  `Local -> Global` or `Aliased -> Unique`, preventing region or authority escape.
 
 Adjoint `Lock(C, m)` / `Unlock(m)` connect external host contexts (`Global`,
 unrestricted) to region-delimited local blocks (`Local`, capture-tracked) and
