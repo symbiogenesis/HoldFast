@@ -7,7 +7,7 @@ from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import elaborate, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.elaborate import _Elaborator
-from toolchain.elaborate_protocol import _Protocol
+from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 from toolchain.elaborate_types import _BOOL, _NAT, _apps, _Binding, _constant, _term
 from toolchain.proof_certificates import (
     MAX_POLY_DEGREE,
@@ -19,7 +19,7 @@ from toolchain.proof_certificates import (
 
 
 def _versioned_egraph_unit_cases() -> None:
-    proto = _Protocol(b"module M;")
+    proto = _SurfaceSyntaxDecoder(b"module M;")
     elab = _Elaborator(proto)
     eg = VersionedEGraph(elab)
     a, b, c, d, e, g = (_constant(name) for name in ("a", "b", "c", "d", "e", "g"))
@@ -266,7 +266,7 @@ public usize ContradictoryUsizeBranch(usize a, usize b, usize z)
 
 
 def _slotted_egraph_unit_cases() -> None:
-    proto = _Protocol(b"module SlottedUnit;")
+    proto = _SurfaceSyntaxDecoder(b"module SlottedUnit;")
     elab = _Elaborator(proto)
     eg = VersionedEGraph(elab)
     a, b, c, d = (_constant(name) for name in ("a", "b", "c", "d"))
@@ -468,7 +468,7 @@ public u32 FnAssertByEGraph(u32 x, u32 y, u32 z)
 
 
 def _mizar_unit_limits() -> None:
-    proto = _Protocol(b"module MizarLimits;")
+    proto = _SurfaceSyntaxDecoder(b"module MizarLimits;")
     elab = _Elaborator(proto)
     poly = NatPolyEqualizer(elab)
 

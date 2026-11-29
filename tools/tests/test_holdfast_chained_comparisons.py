@@ -13,7 +13,7 @@ from toolchain import (
     solver_ledger,
 )
 from toolchain.ast import HoldFastError
-from toolchain.elaborate_protocol import _Protocol
+from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 
 ROOT = TOOLS.parent
 
@@ -63,7 +63,7 @@ def _protocol_unit_cases() -> None:
                 operands.append({"kind": "nat", "span": [pos, search], "value": item, "suffix": ""})
             else:
                 operands.append({"kind": "name", "span": [pos, search], "name": {"text": item, "span": [pos, search]}})
-        _Protocol(src).visit({
+        _SurfaceSyntaxDecoder(src).visit({
             "kind": "comparison_chain",
             "span": [0, len(src)],
             "operands": operands,
@@ -73,7 +73,7 @@ def _protocol_unit_cases() -> None:
     # Tamper rejections: `!=` in chain, non-monotonic, short arity, mismatch count, wrong operator text.
     bad_ne = b"a != b != c"
     with raises(HoldFastError, msg="!= accepted in comparison_chain") as err_ne:
-        _Protocol(bad_ne).visit({
+        _SurfaceSyntaxDecoder(bad_ne).visit({
             "kind": "comparison_chain",
             "span": [0, len(bad_ne)],
             "operands": [
@@ -90,7 +90,7 @@ def _protocol_unit_cases() -> None:
 
     bad_dir = b"a < b > c"
     with raises(HoldFastError, msg="non-monotonic comparison_chain accepted") as err_dir:
-        _Protocol(bad_dir).visit({
+        _SurfaceSyntaxDecoder(bad_dir).visit({
             "kind": "comparison_chain",
             "span": [0, len(bad_dir)],
             "operands": [
@@ -107,7 +107,7 @@ def _protocol_unit_cases() -> None:
 
     bad_single = b"a < b"
     with raises(HoldFastError, msg="2-operand comparison_chain accepted") as err_single:
-        _Protocol(bad_single).visit({
+        _SurfaceSyntaxDecoder(bad_single).visit({
             "kind": "comparison_chain",
             "span": [0, len(bad_single)],
             "operands": [

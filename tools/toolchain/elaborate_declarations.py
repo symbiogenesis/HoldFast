@@ -373,8 +373,8 @@ class _DeclarationsMixin:
         self.record_field_borrows[type_emitted] = tuple(
             (
                 self.name(p["name"]),
-                self._extract_type_region_qual(self.node(p["type"])).modifier,
-                self._extract_type_region_qual(self.node(p["type"])).region,
+                self._extract_type_region_qualifiers(self.node(p["type"])).modifier,
+                self._extract_type_region_qualifiers(self.node(p["type"])).region,
             )
             for p in parameters
         )
@@ -547,7 +547,7 @@ class _DeclarationsMixin:
         decl_reg_tuple = tuple(sorted(decl_regions))
         self.type_region_params[type_emitted] = decl_reg_tuple
         self.type_region_variances[type_emitted] = self._compute_record_region_variances(decl_reg_tuple, [param_node])
-        qual = self._extract_type_region_qual(underlying_node)
+        qual = self._extract_type_region_qualifiers(underlying_node)
         self.record_field_borrows[type_emitted] = (("Value", qual.modifier, qual.region),)
 
         record_type_app = _apps(_constant(type_emitted), *generic_vars)
@@ -1161,8 +1161,8 @@ class _DeclarationsMixin:
             self.name(c["name"]): tuple(
                 (
                     self.name(p["name"]),
-                    self._extract_type_region_qual(self.node(p["type"])).modifier,
-                    self._extract_type_region_qual(self.node(p["type"])).region,
+                    self._extract_type_region_qualifiers(self.node(p["type"])).modifier,
+                    self._extract_type_region_qualifiers(self.node(p["type"])).region,
                 )
                 for p in self.nodes(c["parameters"])
             )

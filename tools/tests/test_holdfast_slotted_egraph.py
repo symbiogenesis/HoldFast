@@ -229,7 +229,7 @@ def _default_elaborator_slotted_wiring() -> None:
     ensure(len(thms) >= 2, f"expected elaborated theorems in SlottedWiring, got {thms}")
 
     # Directly verify _prove_with_slotted_egraph emits an axiom-free proof term when invoked on binder/beta equalities.
-    proto = hf_elaborate._Protocol(src)
+    proto = hf_elaborate._SurfaceSyntaxDecoder(src)
     probe = hf_elaborate._Elaborator(proto)
     fn_ty = probe.pi(probe.globals["Nat"].term, probe.globals["Nat"].term)
     f_var = probe.fresh(fn_ty)

@@ -197,7 +197,7 @@ _SYNTAX_WORDS = {
 }
 
 
-class _Protocol:
+class _SurfaceSyntaxDecoder:
     def __init__(self, source: bytes) -> None:
         source_text(source)
         self.source = source

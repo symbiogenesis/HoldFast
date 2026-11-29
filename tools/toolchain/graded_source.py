@@ -25,7 +25,7 @@ from toolchain import graded_inference as gi
 from toolchain import parser, proofenv, rocq_cache
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_intrinsics import _IntrinsicsMixin
-from toolchain.elaborate_protocol import _Protocol, syntax_nodes
+from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder, syntax_nodes
 from toolchain.elaborate_types import Node
 from toolchain.source_file import ensure_unchanged, read_source
 
@@ -1949,7 +1949,7 @@ def _int_to_domain_lit(val: int, domain: GradeDomain | CustomDomainSpec) -> GLit
 
 
 def _solve_ir_grade_holes(
-    protocol: _Protocol,
+    protocol: _SurfaceSyntaxDecoder,
     term: IRTerm,
     expected: IRTy,
     domain: GradeDomain | CustomDomainSpec,
@@ -2197,7 +2197,7 @@ class RecordExport:
 
 @dataclass(frozen=True)
 class GradeExport:
-    protocol: _Protocol
+    protocol: _SurfaceSyntaxDecoder
     syntax: Node
     name: str
     domain: GradeDomain
@@ -2295,7 +2295,7 @@ class _CoreLowerer:
 
     def __init__(
         self,
-        protocol: _Protocol,
+        protocol: _SurfaceSyntaxDecoder,
         syntax: Node,
         domain: GradeDomain | CustomDomainSpec,
         *,
@@ -4080,7 +4080,7 @@ def _unwrap_result_item(item: object) -> tuple[str, object]:
 
 
 def _raise_decoded_grade_error(
-    protocol: _Protocol,
+    protocol: _SurfaceSyntaxDecoder,
     defn: _Definition,
     err_obj: object,
     domain: GradeDomain | CustomDomainSpec,
@@ -4527,7 +4527,7 @@ class SharedReplayContext:
         self.hashes: dict[str, str] = {}
         self.session: _PersistentRocqSession | None = None
 
-    def ensure_support(self, root: Path, protocol: _Protocol, source_node: Node) -> None:
+    def ensure_support(self, root: Path, protocol: _SurfaceSyntaxDecoder, source_node: Node) -> None:
         if self.directory is None:
             try:
                 self.compiler = proofenv.rocq_command()
@@ -4675,7 +4675,7 @@ def _core_dependency_row(env_params: list[_Parameter], counts: list[object]) -> 
     return out
 
 
-def _domain(protocol: _Protocol, node: Node, custom_domains: Mapping[str, CustomDomainSpec] | None = None) -> GradeDomain | CustomDomainSpec:
+def _domain(protocol: _SurfaceSyntaxDecoder, node: Node, custom_domains: Mapping[str, CustomDomainSpec] | None = None) -> GradeDomain | CustomDomainSpec:
     annotation = cast("Node | None", node.get("grade"))
     if annotation is None:
         raise protocol.error("unsupported", "graded checking requires a grade domain annotation", node)
@@ -4690,7 +4690,7 @@ def _domain(protocol: _Protocol, node: Node, custom_domains: Mapping[str, Custom
     raise protocol.error("unsupported", "graded checking requires a supported grade domain allowance", annotation)
 
 
-def _local_box(protocol: _Protocol, declarations: list[Node]) -> tuple[Node, GradeDomain] | None:
+def _local_box(protocol: _SurfaceSyntaxDecoder, declarations: list[Node]) -> tuple[Node, GradeDomain] | None:
     for declaration in declarations:
         if declaration["kind"] != "record" or _name(declaration["name"]) != "Box":
             continue
@@ -4710,7 +4710,7 @@ class ModuleReplay:
     def __init__(
         self,
         root: Path,
-        protocol: _Protocol,
+        protocol: _SurfaceSyntaxDecoder,
         syntax: Node,
         stack: ExitStack,
         *,
@@ -4948,7 +4948,7 @@ def check(
     snapshot = read_source(path)
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, snapshot.data, surface=True)
-    protocol = _Protocol(snapshot.data)
+    protocol = _SurfaceSyntaxDecoder(snapshot.data)
     decoded = protocol.decode(parsed)
     lowerer = _CoreLowerer(protocol, decoded, domain, infer_grades=infer_grades)
     if (

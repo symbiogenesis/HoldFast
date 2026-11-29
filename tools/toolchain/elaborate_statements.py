@@ -28,7 +28,7 @@ from toolchain.elaborate_types import (
     _IndexedLocalBorrow,
     _int_term,
     _IntSpec,
-    _Pat,
+    _Pattern,
     _RecordInfo,
     _Term,
     _term,
@@ -2786,7 +2786,7 @@ class _StatementsMixin:
         finally:
             del self.active_facts[saved_active_len:]
 
-    def _pattern_matches_concretely(self: _Elaborator, pat: _Pat, term: _Term) -> bool:
+    def _pattern_matches_concretely(self: _Elaborator, pat: _Pattern, term: _Term) -> bool:
         w = self.whnf(term)
         if pat.kind == "wild":
             return True
@@ -2829,7 +2829,7 @@ class _StatementsMixin:
                 )
         return False
 
-    def _pattern_refuted_concretely(self: _Elaborator, pat: _Pat, term: _Term) -> bool:
+    def _pattern_refuted_concretely(self: _Elaborator, pat: _Pattern, term: _Term) -> bool:
         w = self.whnf(term)
         if pat.kind == "bool" and w.kind == "bool":
             return bool(w.value) != pat.value
@@ -2865,7 +2865,7 @@ class _StatementsMixin:
         return False
 
     def _bind_concrete_pattern(
-        self: _Elaborator, pat: _Pat, current: _Binding, extended: dict[str, _Binding], *, is_var: bool
+        self: _Elaborator, pat: _Pattern, current: _Binding, extended: dict[str, _Binding], *, is_var: bool
     ) -> None:
         for name in pat.names:
             if is_var:
@@ -2911,7 +2911,7 @@ class _StatementsMixin:
                 self._bind_concrete_pattern(sp, _Binding(pa, fty), extended, is_var=is_var)
 
     def _bind_symbolic_pattern(
-        self: _Elaborator, pat: _Pat, current: _Binding, extended: dict[str, _Binding], *, is_var: bool
+        self: _Elaborator, pat: _Pattern, current: _Binding, extended: dict[str, _Binding], *, is_var: bool
     ) -> None:
         for name in pat.names:
             if is_var:
@@ -4281,7 +4281,7 @@ class _StatementsMixin:
                     if kind == "var_else":
                         pat_preview = self._parse_pattern(self.node(statement["pattern"]), set())
                         pnames: set[str] = set()
-                        self._collect_pat_names(pat_preview, pnames)
+                        self._collect_pattern_names(pat_preview, pnames)
                         self.mutable_locals.update(pnames)
                     synthetic_match: Node = {
                         "kind": "match",

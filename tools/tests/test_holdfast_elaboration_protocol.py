@@ -22,7 +22,7 @@ from tests.test_holdfast_elaborate import (
 )
 from toolchain.ast import HoldFastError
 from toolchain.elaborate import elaborate
-from toolchain.elaborate_protocol import _Protocol
+from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 
 
 def _quantifier(word: str) -> Form:
@@ -122,7 +122,7 @@ def _type_constraint_binding() -> None:
         contracts=(_type_constraint("T", _type("Core.ISized", _type("T")), _type("ICopy", _type("T"))),),
     )
     source, response = fixture.response()
-    tree = _Protocol(source).decode(response)
+    tree = _SurfaceSyntaxDecoder(source).decode(response)
     declaration = cast("list[Node]", tree["declarations"])[0]
     constraint = cast("list[Node]", declaration["contracts"])[0]
     bounds = cast("list[Node]", constraint["bounds"])
@@ -132,14 +132,14 @@ def _type_constraint_binding() -> None:
         constraint = cast("list[Node]", declaration["contracts"])[0]
         constraint[field] = replacement
         with raises(HoldFastError, msg=f"forged constraint {field} was accepted") as raised:
-            _Protocol(source).decode(changed)
+            _SurfaceSyntaxDecoder(source).decode(changed)
         ensure(raised.exception.kind == "protocol", "constraint corruption was not refused at the source boundary")
     retired = _Fixture("Retired")
     retired.definition("Keep", _NAT, (("value", _NAT),), _variable("value"),
                        contracts=(_contract("where", _binary(">", _variable("value"), _natural(0))),))
     source, response = retired.response()
     with raises(HoldFastError, msg="old where proposition entered through the AST protocol") as raised:
-        _Protocol(source).decode(response)
+        _SurfaceSyntaxDecoder(source).decode(response)
     ensure(raised.exception.kind == "protocol", "a retired where proposition reached elaboration")
 
 

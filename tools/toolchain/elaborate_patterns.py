@@ -25,10 +25,10 @@ from toolchain.elaborate_types import (
     _IndexedLocalBorrow,
     _int_term,
     _parse_numeric_magnitude,
-    _Pat,
+    _Pattern,
+    _PatternRow,
     _RecordField,
     _RecordInfo,
-    _Row,
     _Term,
     _term,
     _UnionCtor,
@@ -66,17 +66,17 @@ class _PatternsMixin:
             return any(self._pattern_has_pin(item) for item in self.nodes(node["arguments"]))
         return False
 
-    def _parse_pattern(self: _Elaborator, node: Node, seen: set[str]) -> _Pat:
+    def _parse_pattern(self: _Elaborator, node: Node, seen: set[str]) -> _Pattern:
         self.tick()
         self.site = node
         kind = node["kind"]
         if kind == "wildcard_pattern":
-            return _Pat("wild", node)
+            return _Pattern("wild", node)
         if kind == "pin_pattern":
             inner_val = self._unwrap_group(self.node(node["value"]))
             if inner_val["kind"] in {"nat", "bool", "character", "string", "unit"}:
                 raise self.fail("type", "match literal directly instead of '== <literal>'", node)
-            return _Pat("pin", node)
+            return _Pattern("pin", node)
         if kind == "as_pattern":
             self.no_roles(node, "grade")
             inner = self._parse_pattern(self.node(node["pattern"]), seen)
@@ -84,41 +84,41 @@ class _PatternsMixin:
             if not alias or "." in alias or alias == "_" or ("A" <= alias[0] <= "Z") or alias in seen:
                 raise self.fail("name", f"duplicate or invalid pattern binding '{alias}'", node)
             seen.add(alias)
-            return _Pat(inner.kind, inner.node, names=(*inner.names, alias), value=inner.value, args=inner.args)
+            return _Pattern(inner.kind, inner.node, names=(*inner.names, alias), value=inner.value, args=inner.args)
         if kind == "binding_pattern":
             name = self.name(node["name"])
             if not name or "." in name or name == "_" or ("A" <= name[0] <= "Z") or name in seen:
                 raise self.fail("name", f"duplicate or invalid pattern binding '{name}'", node)
             seen.add(name)
-            return _Pat("wild", node, names=(name,))
+            return _Pattern("wild", node, names=(name,))
         if kind == "group_pattern":
             return self._parse_pattern(self.node(node["pattern"]), seen)
         if kind == "unit_pattern":
-            return _Pat("unit", node)
+            return _Pattern("unit", node)
         if kind == "bool_pattern":
-            return _Pat("bool", node, value=cast("bool", node["value"]))
+            return _Pattern("bool", node, value=cast("bool", node["value"]))
         if kind == "character_pattern":
             cp = self._decode_char_literal(cast("str", node["value"]), node)
-            return _Pat("char", node, value=cp)
+            return _Pattern("char", node, value=cp)
         if kind == "string_pattern":
             raw_bytes = self._decode_string_literal(cast("str", node["value"]), node)
-            return _Pat("string", node, value=raw_bytes.decode("latin1"))
+            return _Pattern("string", node, value=raw_bytes.decode("latin1"))
         if kind == "tuple_pattern":
             items = [self._parse_pattern(item, seen) for item in self.nodes(node["patterns"])]
             if len(items) < 2:
                 raise self.fail("protocol", "a tuple pattern requires at least two components", node)
             result = items[-1]
             for item in reversed(items[:-1]):
-                result = _Pat("pair", node, args=(item, result))
+                result = _Pattern("pair", node, args=(item, result))
             return result
         if kind == "nat_pattern":
             amount = _parse_numeric_magnitude(cast("str", node["value"]))
             suffix = cast("str", node["suffix"])
             if suffix or amount > MAX_PATTERN_NAT:
-                return _Pat("int_lit", node, value=f"{amount}:{suffix}")
-            result = _Pat("zero", node, value=f"{amount}:")
+                return _Pattern("int_lit", node, value=f"{amount}:{suffix}")
+            result = _Pattern("zero", node, value=f"{amount}:")
             for _ in range(amount):
-                result = _Pat("succ", node, value=f"{amount}:", args=(result,))
+                result = _Pattern("succ", node, value=f"{amount}:", args=(result,))
             return result
         if kind == "constructor_pattern":
             cname = self.name(node["name"])
@@ -135,18 +135,18 @@ class _PatternsMixin:
                     raise self.fail("type", "constructor 'Succ' expects 1 pattern argument", node)
                 if arguments[0]["kind"] == "labeled_pattern":
                     raise self.fail("name", "constructor 'Succ' does not accept labeled pattern arguments", arguments[0])
-                return _Pat("succ", node, args=(self._parse_pattern(arguments[0], seen),))
+                return _Pattern("succ", node, args=(self._parse_pattern(arguments[0], seen),))
             if cname in self.records:
                 sub_patterns = self._parse_ctor_subpatterns(
                     cname, arguments, self.records[cname].fields, seen, node
                 )
-                return _Pat("record", node, value=cname, args=sub_patterns)
+                return _Pattern("record", node, value=cname, args=sub_patterns)
             if cname in self.union_ctors:
                 _, ctor_info = self.union_ctors[cname]
                 sub_patterns = self._parse_ctor_subpatterns(
                     cname, arguments, ctor_info.fields, seen, node
                 )
-                return _Pat("union", node, value=cname, args=sub_patterns)
+                return _Pattern("union", node, value=cname, args=sub_patterns)
             if cname not in self.globals:
                 raise self.fail(
                     "name",
@@ -162,7 +162,7 @@ class _PatternsMixin:
             )
         raise self.fail("protocol", f"unexpected pattern node '{kind}'", node)
 
-    def _pattern_covers(self: _Elaborator, earlier: _Pat, later: _Pat) -> bool:
+    def _pattern_covers(self: _Elaborator, earlier: _Pattern, later: _Pattern) -> bool:
         self.tick()
         if earlier.kind == "wild":
             return True
@@ -187,7 +187,7 @@ class _PatternsMixin:
         fields: tuple[_RecordField, ...],
         seen: set[str],
         node: Node,
-    ) -> tuple[_Pat, ...]:
+    ) -> tuple[_Pattern, ...]:
         if len(arguments) != len(fields):
             raise self.fail(
                 "type",
@@ -195,7 +195,7 @@ class _PatternsMixin:
                 node,
             )
         labeled = False
-        sub_patterns: list[_Pat] = []
+        sub_patterns: list[_Pattern] = []
         for idx, arg_node in enumerate(arguments):
             expected_field = fields[idx]
             if arg_node["kind"] == "labeled_pattern":
@@ -304,7 +304,7 @@ class _PatternsMixin:
 
     def _typecheck_pattern(
         self: _Elaborator,
-        pat: _Pat,
+        pat: _Pattern,
         expected_type: _Term,
         environment: dict[str, _Binding],
         pattern_bindings: dict[str, _Binding] | None = None,
@@ -470,13 +470,13 @@ class _PatternsMixin:
             return _term("pair", resolved.args[0], resolved.args[1], left_t, right_t)
         raise self.fail("protocol", f"unexpected internal pattern '{pat.kind}'", pat.node)
 
-    def _require_irrefutable(self: _Elaborator, pat: _Pat) -> None:
+    def _require_irrefutable(self: _Elaborator, pat: _Pattern) -> None:
         if pat.kind in {"bool", "zero", "succ", "int_lit", "char", "string", "union", "pin"}:
             raise self.fail("type", "local pattern binding requires an irrefutable pattern; use match", pat.node)
         for child in pat.args:
             self._require_irrefutable(child)
 
-    def _bind_irrefutable(self: _Elaborator, pat: _Pat, current: _Binding, extended: dict[str, _Binding],
+    def _bind_irrefutable(self: _Elaborator, pat: _Pattern, current: _Binding, extended: dict[str, _Binding],
                           result_paths: set[str] | None = None) -> None:
         self.site = pat.node
         if (result_paths is not None and pat.kind == "wild" and not pat.names
@@ -502,17 +502,17 @@ class _PatternsMixin:
             self._bind_irrefutable(pat.args[0], _Binding(left_term, left_type), extended, result_paths)
             self._bind_irrefutable(pat.args[1], _Binding(right_term, right_type), extended, result_paths)
 
-    def _collect_pat_names(self: _Elaborator, pat: _Pat, out: set[str]) -> None:
+    def _collect_pattern_names(self: _Elaborator, pat: _Pattern, out: set[str]) -> None:
         for name in pat.names:
             out.add(name)
         for child in pat.args:
-            self._collect_pat_names(child, out)
+            self._collect_pattern_names(child, out)
 
-    def _collect_leaf_pat_names(self: _Elaborator, pat: _Pat, out: set[str]) -> None:
+    def _collect_leaf_pattern_names(self: _Elaborator, pat: _Pattern, out: set[str]) -> None:
         if pat.kind == "wild":
             out.update(pat.names)
         for child in pat.args:
-            self._collect_leaf_pat_names(child, out)
+            self._collect_leaf_pattern_names(child, out)
 
     def _is_shared_in_borrow_source(self: _Elaborator, source: Node, term: _Term) -> bool:
         cur = self._unwrap_group(source)
@@ -581,7 +581,7 @@ class _PatternsMixin:
         return False
 
     def _pat_moves_owned_part(
-        self: _Elaborator, pat: _Pat, expected_type: _Term, *, field_owned: bool = False,
+        self: _Elaborator, pat: _Pattern, expected_type: _Term, *, field_owned: bool = False,
     ) -> bool:
         if pat.names and (field_owned or self._is_non_copyable_type(expected_type)):
             return True
@@ -621,7 +621,7 @@ class _PatternsMixin:
 
     def _check_as_pattern_ownership(
         self: _Elaborator,
-        pat: _Pat,
+        pat: _Pattern,
         expected_type: _Term,
         *,
         allow_aliasing: bool,
@@ -968,7 +968,7 @@ class _PatternsMixin:
             if result_paths is not None and result_paths:
                 self.result_bindings[id(node)] = result_paths
             bound_names: set[str] = set()
-            self._collect_pat_names(pat, bound_names)
+            self._collect_pattern_names(pat, bound_names)
             for bname in bound_names:
                 if bname in self.frozen_collections:
                     raise self.fail("type", f"cannot rebind collection '{bname}' while iterating over it", node)
@@ -1061,7 +1061,7 @@ class _PatternsMixin:
                     self.slice_view_own_updates.pop(bname, None)
                     self.local_value_regions.pop(bname, None)
                     if node["type"] is not None:
-                        self.local_type_regions[bname] = self._extract_type_region_qual(self.node(node["type"]))
+                        self.local_type_regions[bname] = self._extract_type_region_qualifiers(self.node(node["type"]))
                     self.bind_local(extended, bname, binding)
                     return extended
                 if borrow_mode == "ref" and borrow_target_node["kind"] == "call":
@@ -1166,7 +1166,7 @@ class _PatternsMixin:
                 self.slice_view_own_updates.pop(bname, None)
                 self.local_value_regions.pop(bname, None)
                 if node["type"] is not None:
-                    self.local_type_regions[bname] = self._extract_type_region_qual(self.node(node["type"]))
+                    self.local_type_regions[bname] = self._extract_type_region_qualifiers(self.node(node["type"]))
                 self.bind_local(extended, bname, binding)
                 return extended
             if node["type"] is None:
@@ -1200,7 +1200,7 @@ class _PatternsMixin:
         self.slice_view_own_updates.pop(bname, None)
         self.local_value_regions.pop(bname, None)
         if node["kind"] != "constant_local" and node.get("type") is not None:
-            self.local_type_regions[bname] = self._extract_type_region_qual(self.node(node["type"]))
+            self.local_type_regions[bname] = self._extract_type_region_qualifiers(self.node(node["type"]))
         if (hr_tag := self._term_hr_region(binding.term, environment)) is not None:
             self.local_value_regions[bname] = (id(binding.term), hr_tag)
         b_w = self.whnf(binding.term)
@@ -1279,7 +1279,7 @@ class _PatternsMixin:
             raise self.fail("type", "unexamined Result in a pattern test: use an exhaustive match to handle each payload", value_node)
         if nested_verdicts:
             self.result_bindings[id(node)] = set()
-        rows: list[_Row] = []
+        rows: list[_PatternRow] = []
         arm_pattern_bindings: list[dict[str, _Binding]] = []
         for arm_index, arm in enumerate(cases):
             self.node(arm, "expression_case" if expression_arms else "case")
@@ -1298,7 +1298,7 @@ class _PatternsMixin:
             self._check_as_pattern_ownership(pat, scrutinee.type, allow_aliasing=allow_aliasing)
             if nested_verdicts:
                 leaf_names: set[str] = set()
-                self._collect_leaf_pat_names(pat, leaf_names)
+                self._collect_leaf_pattern_names(pat, leaf_names)
                 self.result_bindings[id(arm["pattern"])] = {
                     path
                     for name, binding in bindings_for_arm.items()
@@ -1306,7 +1306,7 @@ class _PatternsMixin:
                     for path in self._result_paths(name, binding.type)
                 }
             arm_pattern_bindings.append(bindings_for_arm)
-            rows.append(_Row((pat,), (), arm, arm_index))
+            rows.append(_PatternRow((pat,), (), arm, arm_index))
         if (self.in_executable_function and not synthetic and self._is_result(scrutinee.type)
                 and not any(row.patterns[0].kind == "union" for row in rows)):
             raise self.fail("type", "unexamined Result: match an explicit Ok or Err case", node)
@@ -1357,10 +1357,10 @@ class _PatternsMixin:
         ) -> list[tuple[_Term, _Term, _Term]]:
             return [(cv, cs, self.substitute(ct, var_id, replacement)) for cv, cs, ct in cols]
 
-        def specialize_rows(active_rows: list[_Row], index: int, ctor_kind: str, ctor_term: _Term,
+        def specialize_rows(active_rows: list[_PatternRow], index: int, ctor_kind: str, ctor_term: _Term,
                             col_var_id: int, col_type: _Term, sub_count: int, *,
-                            bool_value: bool = False, ctor_name: str = "") -> list[_Row]:
-            specialized: list[_Row] = []
+                            bool_value: bool = False, ctor_name: str = "") -> list[_PatternRow]:
+            specialized: list[_PatternRow] = []
             for row in active_rows:
                 pat = row.patterns[index]
                 updated_bindings = tuple(
@@ -1375,8 +1375,8 @@ class _PatternsMixin:
                 )
                 if pat.kind == "wild":
                     extra = tuple((name, _Binding(ctor_term, col_type)) for name in pat.names)
-                    wilds = tuple(_Pat("wild", pat.node) for _ in range(sub_count))
-                    specialized.append(_Row(
+                    wilds = tuple(_Pattern("wild", pat.node) for _ in range(sub_count))
+                    specialized.append(_PatternRow(
                         row.patterns[:index] + wilds + row.patterns[index + 1:],
                         updated_bindings + extra,
                         row.arm,
@@ -1388,7 +1388,7 @@ class _PatternsMixin:
                     and (ctor_kind != "union" or self.union_ctors[cast("str", pat.value)][1].ctor_const == ctor_name)
                 ):
                     extra = tuple((name, _Binding(ctor_term, col_type)) for name in pat.names)
-                    specialized.append(_Row(
+                    specialized.append(_PatternRow(
                         row.patterns[:index] + pat.args + row.patterns[index + 1:],
                         (*updated_bindings, *extra),
                         row.arm,
@@ -1425,7 +1425,7 @@ class _PatternsMixin:
                     resolved_pattern = self.substitute(resolved_pattern, cast("int", col_var.value), col_scrutinee)
             return self.substitute(motive_body, root_var_id, resolved_pattern)
 
-        def compile_matrix(columns: list[tuple[_Term, _Term, _Term]], active_rows: list[_Row],
+        def compile_matrix(columns: list[tuple[_Term, _Term, _Term]], active_rows: list[_PatternRow],
                            pattern_term: _Term, branch_facts: tuple[_Binding, ...] = facts) -> _Term:
             nonlocal inferred_result
             self.tick()
@@ -1623,8 +1623,8 @@ class _PatternsMixin:
                 ne_cond = self._negate_bool_term(eq_cond)
                 yes_guard = self._branch_guard(eq_cond, True)
                 no_guard = self._branch_guard(eq_cond, False)
-                matched_first = _Row(
-                    (*first.patterns[:index], _Pat("wild", pin_node, names=first.patterns[index].names), *first.patterns[index + 1:]),
+                matched_first = _PatternRow(
+                    (*first.patterns[:index], _Pattern("wild", pin_node, names=first.patterns[index].names), *first.patterns[index + 1:]),
                     first.bindings,
                     first.arm,
                     first.arm_index,
@@ -1658,10 +1658,10 @@ class _PatternsMixin:
                 lit_term: _Term,
                 eq_cond: _Term,
                 ne_cond: _Term,
-                matches_literal: Callable[[_Pat], bool],
+                matches_literal: Callable[[_Pattern], bool],
             ) -> _Term:
-                yes_rows: list[_Row] = []
-                no_rows: list[_Row] = []
+                yes_rows: list[_PatternRow] = []
+                no_rows: list[_PatternRow] = []
                 for row in active_rows:
                     pat = row.patterns[index]
                     updated_bindings = tuple(
@@ -1677,7 +1677,7 @@ class _PatternsMixin:
                     if pat.kind == "wild":
                         extra = tuple((name, _Binding(lit_term, col_type)) for name in pat.names)
                         yes_rows.append(
-                            _Row(
+                            _PatternRow(
                                 row.patterns[:index] + row.patterns[index + 1:],
                                 updated_bindings + extra,
                                 row.arm,
@@ -1688,7 +1688,7 @@ class _PatternsMixin:
                     elif matches_literal(pat):
                         extra = tuple((name, _Binding(lit_term, col_type)) for name in pat.names)
                         yes_rows.append(
-                            _Row(
+                            _PatternRow(
                                 row.patterns[:index] + row.patterns[index + 1:],
                                 (*updated_bindings, *extra),
                                 row.arm,

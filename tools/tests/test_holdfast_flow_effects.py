@@ -19,7 +19,7 @@ from toolchain import (
     solver_ledger,
 )
 from toolchain.ast import HoldFastError
-from toolchain.elaborate_protocol import _Protocol
+from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 
 ROOT = TOOLS.parent
 
@@ -46,7 +46,7 @@ def _replay_gallina(
 
 def _protocol_unit_cases() -> None:
     set_src = b"module P; public effects Raw = calls(Print) canceled by calls(Log);"
-    _Protocol(set_src).visit({
+    _SurfaceSyntaxDecoder(set_src).visit({
         "kind": "surface_file",
         "span": [0, len(set_src)],
         "name": {"text": "P", "span": [7, 8]},
@@ -81,7 +81,7 @@ def _protocol_unit_cases() -> None:
     }, (0, len(set_src)))
 
     block_src = b"effects (!writes(x)) { let a = 1; }"
-    _Protocol(block_src).visit({
+    _SurfaceSyntaxDecoder(block_src).visit({
         "kind": "effects_block",
         "span": [0, len(block_src)],
         "values": [{

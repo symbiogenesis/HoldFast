@@ -318,17 +318,17 @@ class _IndexedBorrowPeer:
 
 
 @dataclass(frozen=True)
-class _Pat:
+class _Pattern:
     kind: str
     node: Node
     names: tuple[str, ...] = ()
     value: bool | str | int = False
-    args: tuple[_Pat, ...] = ()
+    args: tuple[_Pattern, ...] = ()
 
 
 @dataclass(frozen=True)
-class _Row:
-    patterns: tuple[_Pat, ...]
+class _PatternRow:
+    patterns: tuple[_Pattern, ...]
     bindings: tuple[tuple[str, _Binding], ...]
     arm: Node
     arm_index: int = 0

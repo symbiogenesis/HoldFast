@@ -18,7 +18,7 @@ from toolchain.elaborate_types import (
     _DomainInfo,
     _InductiveCtor,
     _InductiveInfo,
-    _Pat,
+    _Pattern,
     _RecordField,
     _Term,
     _term,
@@ -451,7 +451,7 @@ class _GradedMixin:
             return str(node["value"])
         return "<expr>"
 
-    def _parse_pattern(self: _Elaborator, node: Node, seen: set[str]) -> _Pat:
+    def _parse_pattern(self: _Elaborator, node: Node, seen: set[str]) -> _Pattern:
         if node["kind"] == "constructor_pattern":
             cname = self.name(node["name"])
             if cname in self.inductive_ctors:
@@ -460,12 +460,12 @@ class _GradedMixin:
                 sub_patterns = self._parse_ctor_subpatterns(
                     cname, arguments, ctor_info.fields, seen, node,
                 )
-                return _Pat("inductive", node, value=cname, args=sub_patterns)
+                return _Pattern("inductive", node, value=cname, args=sub_patterns)
         return super()._parse_pattern(node, seen)  # type: ignore[misc]
 
     def _typecheck_pattern(
         self: _Elaborator,
-        pat: _Pat,
+        pat: _Pattern,
         expected_type: _Term,
         environment: dict[str, _Binding],
         pattern_bindings: dict[str, _Binding] | None = None,
@@ -540,7 +540,7 @@ class _GradedMixin:
                 if not cases_nodes:
                     raise self.fail("type", "inductive match requires at least one branch", node)
                 motive_node = node["motive"]
-                parsed_cases: list[tuple[_Pat, Node]] = []
+                parsed_cases: list[tuple[_Pattern, Node]] = []
                 for arm in cases_nodes:
                     self.node(arm, "expression_case" if expression_arms else "case")
                     if arm.get("guard") is not None or self._pattern_has_pin(self.node(arm["pattern"])):
