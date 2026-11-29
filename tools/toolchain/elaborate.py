@@ -3304,7 +3304,7 @@ def _elaborate_module(
                     record = elaborator.records[elaborator.name(declaration["name"])]
                     if record.is_dependent and len(record.fields) == 2 and record.fields[0].type == _NAT:
                         head, args = elaborator.spine(record.fields[1].type)
-                        if head == _constant("Vec") and len(args) == 2 and args[0] == _NAT:
+                        if head == _constant("Vec") and len(args) == 2:
                             export = graded_source.indexed_record_export(record.type_const, source_digest, declaration)
                             if export is not None:
                                 record_exports[record.type_const] = export
