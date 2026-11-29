@@ -5412,6 +5412,77 @@ Proof.
     [exact ED | exact Hderives | apply core_nat_telescope_erasure_wf; exact Hwf | exact Henv].
 Qed.
 
+Fixpoint core_observable_events {Event : Type} (trace : list (core_observation Event)) : list Event :=
+  match trace with
+  | [] => []
+  | CoreArgEvent event :: rest => event :: core_observable_events rest
+  | CoreArgReturned _ :: rest => core_observable_events rest
+  end.
+
+Definition core_observable_execution {State Event : Type}
+    (execution : core_execution State (core_observation Event)) : core_execution State Event :=
+  {| core_final_state := core_final_state execution;
+     core_trace := core_observable_events (core_trace execution);
+     core_result := core_result execution |}.
+
+Definition core_cbv_arguments_agree {D : JoinDomain} {State Event : Type}
+    (left right : core_cbv_argument D State Event) : Prop :=
+  cbv_param left = cbv_param right /\
+  forall state,
+    let l := cbv_run left state in
+    let r := cbv_run right state in
+    core_final_state l = core_final_state r /\
+    core_trace l = core_trace r /\
+    match core_result l, core_result r with
+    | CoreReturned lv, CoreReturned rv => grade_eqb (snd (cbv_param left)) zero = true \/ lv = rv
+    | CoreFailed lr, CoreFailed rr => lr = rr
+    | _, _ => False
+    end.
+
+Lemma core_observable_events_prefix : forall (Event : Type) (events : list Event) trace,
+  core_observable_events (map CoreArgEvent events ++ trace) =
+  events ++ core_observable_events trace.
+Proof.
+  intros Event events. induction events as [| event rest IH]; intros trace; cbn.
+  - reflexivity.
+  - now rewrite IH.
+Qed.
+
+Theorem erased_core_cbv_observations_agree : forall (D : JoinDomain) State Event
+    (left right : list (core_cbv_argument D State Event)) erho body initial,
+  Forall2 core_cbv_arguments_agree left right ->
+  core_observable_execution (erased_core_cbv_eval left erho body initial) =
+  core_observable_execution (erased_core_cbv_eval right erho body initial).
+Proof.
+  intros D State Event left right erho body initial Hagree.
+  revert erho initial.
+  induction Hagree as [| l r ls rs [Hparam Hruns] Hrest IH]; intros erho initial.
+  - reflexivity.
+  - specialize (Hruns initial).
+    unfold erased_core_cbv_eval, erase_core_cbv_arg.
+    cbn [map evaluate_erased_core_cbv erased_run erased_retain].
+    destruct (cbv_run l initial) as [lstate levents [lv | lr]].
+    all: destruct (cbv_run r initial) as [rstate revents [rv | rr]];
+      cbn [core_final_state core_trace core_result] in *;
+      destruct Hruns as [<- [<- Houtcome]]; try contradiction.
+    + rewrite <- Hparam.
+      assert (Hvalue :
+        (if negb (grade_eqb (snd (cbv_param l)) zero) then @EVNat D lv else EVErased) =
+        (if negb (grade_eqb (snd (cbv_param l)) zero) then EVNat rv else EVErased)).
+      { destruct Houtcome as [Hz | ->]; [now rewrite Hz | reflexivity]. }
+      rewrite Hvalue.
+      specialize (IH ((if negb (grade_eqb (snd (cbv_param l)) zero) then EVNat rv else EVErased) :: erho)
+                    lstate).
+      unfold core_observable_execution, erased_core_cbv_eval in *.
+      unfold erase_core_cbv_arg in IH.
+      cbn [core_final_state core_trace core_result].
+      repeat rewrite core_observable_events_prefix.
+      cbn [core_observable_events].
+      injection IH as Hstate Hevents Hresult.
+      now rewrite Hstate, Hevents, Hresult.
+    + subst rr. reflexivity.
+Qed.
+
 (* ================================================================= *)
 (* Part 4: Q25cb Substitution Skipping Soundness for Unified Core    *)
 (* ================================================================= *)

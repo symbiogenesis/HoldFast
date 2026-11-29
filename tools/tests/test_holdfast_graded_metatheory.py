@@ -112,6 +112,7 @@ _GRADED_CORE_ERASURE_PROOFS = (
     "core_cbv_erasure_sound",
     "core_source_cbv_erasure_sound",
     "core_source_sub_cbv_erasure_sound",
+    "erased_core_cbv_observations_agree",
     "core_skip_subst_agrees",
 )
 _GRADED_CORE_ERASURE_DEPENDENCIES = (
@@ -395,7 +396,7 @@ definition Nat Observe(
 Require Import graded_core_metatheory graded_core_erasure.
 Import GradedCoreMetatheory GradedCoreErasure.
 
-Definition argument uid allowance delta failure : core_cbv_argument _D nat nat :=
+Definition argument uid allowance delta offset failure : core_cbv_argument _D nat nat :=
   {{| cbv_param := (uid, allowance);
      cbv_run := fun initial =>
        {{| core_final_state := initial + delta;
@@ -403,30 +404,31 @@ Definition argument uid allowance delta failure : core_cbv_argument _D nat nat :
           core_result :=
             match failure with
             | Some reason => CoreFailed reason
-            | None => CoreReturned (initial + delta)
+            | None => CoreReturned (initial + delta + offset)
             end |}} |}}.
 
-Definition arguments failure :=
-  [argument 1 {allowance} 2 None; argument 2 0 5 failure; argument 3 1 7 None].
+Definition arguments repeated ignored failure :=
+  [argument 1 {allowance} 2 repeated None; argument 2 0 5 ignored failure; argument 3 1 7 0 None].
 Definition body : cidx _D := CIdxAdd (CIdxAdd (CIdxVar 2) (CIdxVar 2)) (CIdxVar 0).
 
 Example retains_only_used_values :
-  map (fun arg => erased_retain (erase_core_cbv_arg arg)) (arguments None) = [true; false; true].
+  map (fun arg => erased_retain (erase_core_cbv_arg arg)) (arguments 0 0 None) = [true; false; true].
 Proof. reflexivity. Qed.
 
-Lemma checked_arguments : forall failure,
-  {check} [] (core_nat_telescope (map cbv_param (arguments failure)) body) source_closed_type_1 =
+Lemma checked_arguments : forall repeated ignored failure,
+  {check} [] (core_nat_telescope (map cbv_param (arguments repeated ignored failure)) body) source_closed_type_1 =
   Ok [[]; []; []].
 Proof.
-  intro failure.
+  intros repeated ignored failure.
   change ({check} [] source_closed_term_1 source_closed_type_1 = Ok [[]; []; []]).
   exact (f_equal (fun checks => hd (Ok []) checks) source_checks_match).
 Qed.
 
-Lemma evaluations_agree : forall failure,
-  erased_core_cbv_eval (arguments failure) [] body 1 = evaluate_core_cbv (arguments failure) [] body 1.
+Lemma evaluations_agree : forall repeated ignored failure,
+  erased_core_cbv_eval (arguments repeated ignored failure) [] body 1 =
+  evaluate_core_cbv (arguments repeated ignored failure) [] body 1.
 Proof.
-  intro failure.
+  intros repeated ignored failure.
   eapply {bridge} with (theta := []) (env := []) (rows := [[]; []; []]).
   - exact {law}.
   - apply checked_arguments.
@@ -435,7 +437,7 @@ Proof.
 Qed.
 
 Theorem return_keeps_ordered_evaluations :
-  erased_core_cbv_eval (arguments None) [] body 1 =
+  erased_core_cbv_eval (arguments 0 0 None) [] body 1 =
   {{| core_final_state := 15;
      core_trace := [CoreArgEvent 1; CoreArgReturned 3; CoreArgEvent 3; CoreArgReturned 8;
                     CoreArgEvent 8; CoreArgReturned 15];
@@ -443,16 +445,54 @@ Theorem return_keeps_ordered_evaluations :
 Proof. rewrite evaluations_agree. reflexivity. Qed.
 
 Theorem zero_use_failure_keeps_prefix_and_skips_suffix :
-  erased_core_cbv_eval (arguments (Some 11)) [] body 1 =
+  erased_core_cbv_eval (arguments 0 0 (Some 11)) [] body 1 =
   {{| core_final_state := 8;
      core_trace := [CoreArgEvent 1; CoreArgReturned 3; CoreArgEvent 3];
      core_result := CoreFailed 11 |}}.
 Proof. rewrite evaluations_agree. reflexivity. Qed.
 
+Lemma ignored_results_agree : forall left right failure,
+  Forall2 core_cbv_arguments_agree (arguments 0 left failure) (arguments 0 right failure).
+Proof.
+  intros left right failure. unfold arguments.
+  repeat apply Forall2_cons; try apply Forall2_nil;
+    split; [reflexivity | intro state; destruct failure; cbn; auto].
+Qed.
+
+Theorem zero_use_value_leaves_observations_unchanged : forall left right failure,
+  core_observable_execution (evaluate_core_cbv (arguments 0 left failure) [] body 1) =
+  core_observable_execution (evaluate_core_cbv (arguments 0 right failure) [] body 1).
+Proof.
+  intros left right failure. rewrite <- !evaluations_agree.
+  apply erased_core_cbv_observations_agree. apply ignored_results_agree.
+Qed.
+
+Example argument_return_instrumentation_records_both_values :
+  core_trace (evaluate_core_cbv (arguments 0 0 None) [] body 1) <>
+  core_trace (evaluate_core_cbv (arguments 0 9 None) [] body 1).
+Proof. vm_compute. discriminate. Qed.
+
+Example observable_return_includes_all_effects :
+  core_observable_execution (erased_core_cbv_eval (arguments 0 0 None) [] body 1) =
+  {{| core_final_state := 15; core_trace := [1; 3; 8]; core_result := CoreReturned 21 |}}.
+Proof. rewrite return_keeps_ordered_evaluations. reflexivity. Qed.
+
+Example observable_failure_includes_failed_argument_effect :
+  core_observable_execution (erased_core_cbv_eval (arguments 0 0 (Some 11)) [] body 1) =
+  {{| core_final_state := 8; core_trace := [1; 3]; core_result := CoreFailed 11 |}}.
+Proof. rewrite zero_use_failure_keeps_prefix_and_skips_suffix. reflexivity. Qed.
+
+Example retained_value_changes_observable_result :
+  core_result (core_observable_execution (evaluate_core_cbv (arguments 0 0 None) [] body 1)) <>
+  core_result (core_observable_execution (evaluate_core_cbv (arguments 9 0 None) [] body 1)).
+Proof. vm_compute. discriminate. Qed.
+
 Redirect "{domain}ReturnAssumptions" Print Assumptions return_keeps_ordered_evaluations.
 Redirect "{domain}FailureAssumptions" Print Assumptions zero_use_failure_keeps_prefix_and_skips_suffix.
+Redirect "{domain}ObservationAssumptions" Print Assumptions zero_use_value_leaves_observations_unchanged.
 """, encoding="utf-8")
-        _audit_erasure_proof(proof, compiler, batch, f"{domain}ReturnAssumptions.out", f"{domain}FailureAssumptions.out")
+        _audit_erasure_proof(proof, compiler, batch, f"{domain}ReturnAssumptions.out",
+                             f"{domain}FailureAssumptions.out", f"{domain}ObservationAssumptions.out")
 
 
 def _q25cb_substitution_skipping_benchmark() -> None:
