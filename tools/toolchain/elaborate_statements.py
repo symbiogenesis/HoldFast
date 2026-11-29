@@ -2661,6 +2661,15 @@ class _StatementsMixin:
                             if ctrl is not None:
                                 return extended, ctrl
                         continue
+                    continues_early = False
+                    if terminal_break is not None and else_block is None:
+                        then_statements = self.nodes(then_block["statements"])
+                        continues_early = bool(then_statements) and then_statements[-1]["kind"] == "continue"
+                        if continues_early:
+                            # Only the path that stays in this iteration executes the remaining body.
+                            else_block = {
+                                "kind": "block", "span": block_node["span"], "statements": statements[index + 1 :],
+                            }
                     saved_uninit = set(self.uninitialized_out_params)
                     saved_indexed: dict[str, _IndexedLocalBorrow] = dict(self.indexed_local_borrows)
                     saved_peer_len = len(self.indexed_borrow_peers)
@@ -2719,7 +2728,8 @@ class _StatementsMixin:
                         else:
                             restored_indexed[bk] = orig_info
                     self.indexed_local_borrows = restored_indexed
-                    if then_ctrl != else_ctrl:
+                    rejoins_at_header = continues_early and then_ctrl == "continue" and else_ctrl is None
+                    if then_ctrl != else_ctrl and not rejoins_at_header:
                         if (terminal_break is None or statement is not statements[-1]
                                 or {then_ctrl, else_ctrl} != {None, "break"}):
                             raise self.fail("unsupported", "a conditional loop exit needs an explicit control-flow result", statement)
@@ -2737,6 +2747,8 @@ class _StatementsMixin:
                             )
                     if then_ctrl is not None and then_ctrl == else_ctrl:
                         return extended, then_ctrl
+                    if rejoins_at_header:
+                        return extended, None
                     continue
                 if kind == "block":
                     extended, ctrl = self._elaborate_non_returning_block(

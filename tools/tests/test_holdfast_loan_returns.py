@@ -624,6 +624,86 @@ Proof. vm_compute. split; reflexivity. Qed.
     ], batch=batch)
 
 
+def _lending_span_continue(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    source = (TOOLS / "tests" / "fixtures" / "lending-span-continue.hf").read_bytes()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+        gallina = elaborate(source, parsed).gallina
+        marker = b"let observed = values[0usize];"
+        conflicting = source.replace(
+            b"    requires values.CanRead", b"    requires values.Length == 4usize\n    requires values.CanRead",
+        ).replace(b"            element = 9u8;", b"            " + marker + b"\n            element = 9u8;")
+        with raises(HoldFastError, msg="competing read before continue bypassed the exclusive element loan") as failure:
+            elaborate(conflicting, parser.parse_source(compiled, conflicting, surface=True))
+        error = failure.exception
+        read_line = next(number for number, line in enumerate(conflicting.splitlines(), 1) if marker in line)
+        ensure(error.kind == "type" and error.line == read_line
+               and "cannot access suspended Span owner 'values'" in error.message,
+               f"wrong refusal for the competing access: {error}")
+
+    lowered = loans.lower_function(parsed)
+    [grant] = [node.event.loan for node in lowered.graph.nodes if isinstance(node.event, loans.Borrow)]
+    writes = [node.name for node in lowered.graph.nodes
+              if node.event == loans.Access(grant.place, "write", via=grant.name)]
+    report = loans.analyze(lowered.owners, lowered.graph)
+    ensure(len(writes) == 2 and {end for path in report.paths for end in path.restorations} == {
+        loans.Restoration(node, grant.name, grant.parent, grant.place) for node in writes
+    } and all(not path.issues and not path.retained_loans for path in report.paths),
+        "both element writes must restore before their back edge")
+
+    [client] = re.findall(r"^Definition (holdfast_d\d+_RewriteAndCountNonzero) :", gallina, re.MULTILINE)
+    proof = rf"""
+From Stdlib Require Import Arith.PeanoNat Lists.List.
+Import HoldFast_LendingSpanContinue ListNotations.
+Local Definition trial_word := holdfast_int 0.
+Local Definition trial_span := holdfast_Span trial_word.
+Local Definition trial_index := holdfast_nat_to_usize.
+Local Definition trial_byte n := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
+Local Definition trial_read := holdfast_Span_Read trial_word.
+Local Definition trial_length values := holdfast_int_to_nat 4 (holdfast_Span_Length trial_word values).
+Local Definition trial_step i (state : trial_span * (nat * unit)) :=
+  let index := trial_index i in
+  let zero := holdfast_int_eq 0 (trial_read (fst state) index) (trial_byte 0) in
+  (holdfast_Span_Write trial_word (fst state) index (if zero then trial_byte 9 else trial_byte 1),
+   (if zero then fst (snd state) else fst (snd state) + 1, tt)).
+Local Definition trial_fold values n :=
+  holdfast_NatFold (trial_span * (nat * unit)) trial_step (values, (0, tt)) n.
+Local Lemma trial_fold_frame : forall values n k,
+  (forall i, i < n -> holdfast_int_ne 4 (trial_index i) k = true) ->
+  trial_read (fst (trial_fold values n)) k = trial_read values k.
+Proof.
+  intros values n. induction n as [|n IH]; intros k separate; [reflexivity|].
+  change (trial_read (fst (trial_step n (trial_fold values n))) k = trial_read values k).
+  unfold trial_step, trial_read. cbn [fst]. rewrite holdfast_Span_Read_write_other_ne.
+  - apply IH. intros i earlier. apply separate. now apply Nat.lt_lt_succ_r.
+  - apply separate, Nat.lt_succ_diag_r.
+Qed.
+Theorem lending_continue_frame : forall values k,
+  (forall i, i < trial_length values -> holdfast_int_ne 4 (trial_index i) k = true) ->
+  trial_read ({client}_post_values values) k = trial_read values k.
+Proof.
+  intros values k separate.
+  change (trial_read (fst (trial_fold values (trial_length values))) k = trial_read values k).
+  now apply trial_fold_frame.
+Qed.
+Local Definition trial_observe (n : nat) (bytes : list nat) :=
+  let initial := holdfast_mk_span trial_word (trial_index 17) (trial_index n) true true true holdfast_bs_empty in
+  let seed := fun i values => holdfast_Span_Write trial_word values (trial_index i)
+                                            (trial_byte (nth i bytes 0)) in
+  let values := fold_left (fun s i => seed i s) [0; 1; 2; 3] initial in
+  let post := {client}_post_values values in
+  ({client} values, map (fun i => holdfast_int_to_nat 0 (trial_read post (trial_index i))) [0; 1; 2; 3]).
+Example lending_continue_observations :
+  map (fun n => trial_observe n [0; 2; 0; 4]) [0; 1; 2; 3; 4] =
+    [(0, [0; 2; 0; 4]); (0, [9; 2; 0; 4]); (1, [9; 1; 0; 4]); (1, [9; 1; 9; 4]); (2, [9; 1; 9; 1])] /\
+  trial_observe 4 [1; 0; 3; 0] = (2, [1; 9; 1; 9]).
+Proof. vm_compute. split; reflexivity. Qed.
+"""
+    _replay_view_proof(gallina, proof, "LendingSpanContinue", [
+        "lending_continue_frame", "lending_continue_observations",
+    ], batch=batch)
+
+
 def _lending_span_break(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = (TOOLS / "tests" / "fixtures" / "lending-span-break.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
@@ -1991,6 +2071,8 @@ def cases() -> list[Case]:
              _loop_view_return, lane="toolchain"),
         Case("scoped lending and symbolic Span element writeback",
              _lending_span_iteration, lane="toolchain"),
+        Case("guarded continue and exclusive Span element writeback",
+             _lending_span_continue, lane="toolchain"),
         Case("scoped lending and early break exits on Span",
              _lending_span_break, lane="toolchain"),
         Case("lending filtering range loop with early borrowed view return",

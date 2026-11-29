@@ -1,0 +1,95 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="referrer" content="no-referrer">
+    <meta name="description" content="Learn dependent types by running a length-indexed vector example. Use Vec and Fin in the HoldFast Playground to see how a type checker rules out invalid indices.">
+    <title>Dependent Types and Safe Vector Indexing | HoldFast</title>
+    <link rel="canonical" href="https://symbiogenesis.github.io/HoldFast/dependent-types/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="HoldFast Playground">
+    <meta property="og:title" content="Dependent Types and Safe Vector Indexing | HoldFast">
+    <meta property="og:description" content="Use Vec and Fin in the HoldFast Playground to see how a type checker rules out invalid indices.">
+    <meta property="og:url" content="https://symbiogenesis.github.io/HoldFast/dependent-types/">
+    <meta property="og:image" content="https://symbiogenesis.github.io/HoldFast/playground-preview.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="HoldFast Playground. Systems programming and formal proofs.">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" type="image/svg+xml" href="../holdfast-icon.svg">
+    <link rel="stylesheet" href="../style.css">
+    <link rel="stylesheet" href="../topic.css">
+</head>
+<body>
+    <header class="topic-header">
+        <div class="topic-header-inner">
+            <a class="brand" href="../">HoldFast Playground</a>
+            <nav class="topic-nav" aria-label="Language guides">
+                <a href="../borrow-checking/">Borrow checking</a>
+                <a href="../graded-types/">Graded types</a>
+                <a href="./" aria-current="page">Dependent types</a>
+                <a href="../formal-verification/">Formal verification</a>
+            </nav>
+        </div>
+    </header>
+    <main class="topic-main">
+        <article>
+            <header class="topic-intro">
+                <h1>Dependent types by example</h1>
+                <p class="topic-lead">A dependent type can mention a value. In HoldFast, <code>Vec&lt;Nat, 3&gt;</code> describes a vector of exactly three natural numbers, and <code>Fin&lt;3&gt;</code> describes an index below three. A function that requires both types can rule out an out-of-bounds lookup during type checking.</p>
+                <div class="topic-actions">
+                    <a class="topic-action" href="../?example=vectors#playground">Try safe vector indexing in your browser</a>
+                    <a href="#dependent-functions">See a dependent function signature</a>
+                </div>
+            </header>
+
+            <section aria-labelledby="indexed-vectors">
+                <h2 id="indexed-vectors">Length-indexed vectors and bounded indices</h2>
+                <p>The first parameter of <code>Vec&lt;T, n&gt;</code> is a type, and the second is a natural number. <code>VNil&lt;T&gt;()</code> has length zero. Each <code>VCons</code> prepends an element and increases the length by one. <code>At</code> takes an index whose <code>Fin</code> bound matches the vector length.</p>
+                <pre tabindex="0"><code>module SafeLookup;
+
+public definition Vec&lt;Nat, 3&gt; Samples() =&gt;
+    VCons(10, VCons(20, VCons(30, VNil&lt;Nat&gt;())));
+
+public definition Nat Read(Fin&lt;3&gt; index) =&gt; At(Samples(), index);
+
+public definition Nat Second() =&gt; Read(FSucc(FZero&lt;1&gt;()));</code></pre>
+                <p><code>FZero&lt;k&gt;()</code> represents zero in <code>Fin&lt;k + 1&gt;</code>. <code>FSucc</code> advances both the index and its bound. In <code>Second()</code>, <code>FZero&lt;1&gt;()</code> starts at zero in <code>Fin&lt;2&gt;</code>, and <code>FSucc</code> produces index one in <code>Fin&lt;3&gt;</code>. The same encoding appears in the <a href="https://idris2.readthedocs.io/en/latest/tutorial/typesfuns.html">Idris tutorial on indexed types</a>.</p>
+            </section>
+
+            <section aria-labelledby="try-indices">
+                <h2 id="try-indices">Try a valid index and a mismatched bound</h2>
+                <p>Open the <a href="../?example=vectors#playground">indexed vectors example</a> and evaluate these expressions as <code>Nat</code> in the console.</p>
+                <dl>
+                    <dt><code>Read(FZero&lt;2&gt;())</code></dt>
+                    <dd>Returns <code>10</code>. The index is zero and its bound is three.</dd>
+                    <dt><code>Second()</code></dt>
+                    <dd>Returns <code>20</code>. The index is one and its bound is three.</dd>
+                    <dt><code>Read(FSucc(FSucc(FZero&lt;0&gt;())))</code></dt>
+                    <dd>Returns <code>30</code>. The index is two and its bound is three.</dd>
+                    <dt><code>Read(FZero&lt;3&gt;())</code></dt>
+                    <dd>Fails because the argument has type <code>Fin&lt;4&gt;</code> and <code>Read</code> requires <code>Fin&lt;3&gt;</code>. Even though both types contain zero, the argument must carry the required length.</dd>
+                </dl>
+                <p>When the index comes from external input, the program must validate it before establishing a bounded index. Once it has a <code>Fin&lt;n&gt;</code>, the caller can use it with a <code>Vec&lt;T, n&gt;</code>.</p>
+            </section>
+
+            <section aria-labelledby="dependent-functions">
+                <h2 id="dependent-functions">Dependent functions preserve relationships</h2>
+                <p>In the <a href="../?example=dependent#playground">dependent functions example</a>, the input and result of <code>Copy</code> share the same length. The type checker infers that length from the argument. The relationship holds for every length accepted by the definition.</p>
+                <pre tabindex="0"><code>public definition Vec&lt;TElement, length&gt;
+    Copy&lt;TElement, ghost Nat length&gt;(Vec&lt;TElement, length&gt; values) =&gt; values;</code></pre>
+                <p>The example also passes <code>length</code> explicitly to a function whose next argument depends on it. In the local Playground, load the same example, change <code>length: 1</code> to <code>length: 2</code> in <code>Preserved()</code>, and compile. The native checker rejects the one-element vector where the call now requires a vector of length two. <a href="../formal-verification/#kernel-replay">Launch the local Playground</a>.</p>
+            </section>
+
+            <section aria-labelledby="type-and-proof">
+                <h2 id="type-and-proof">What the type tells you about the program</h2>
+                <p>The signature of <code>Copy</code> gives you the returned vector’s length. The lemma <code>SameValue</code> also states that a specific call preserves the element <code>42</code>. The browser evaluates these examples in its preview. Use the native elaborator and Rocq for proof checking and replay. <a href="../formal-verification/">Follow the program verification example through Rocq</a>.</p>
+                <p>Dependent types describe relationships among values and types. <a href="../graded-types/">Graded types</a> express how code may use its inputs. <a href="../borrow-checking/">Borrow checking</a> tracks access to owned storage. The <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md">HoldFast elaborator guide</a> documents supported indexed data, dependent functions, and proof terms.</p>
+            </section>
+        </article>
+    </main>
+</body>
+</html>

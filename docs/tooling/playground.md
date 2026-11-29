@@ -19,18 +19,30 @@ loopback service. [Browser editor asset terms](../../THIRD-PARTY.md#browser-edit
 ## Language guides and discovery
 
 The playground links to static guides for [borrow checking](../borrow-checking/index.html),
-[graded types](../graded-types/index.html), and
-[formal verification](../formal-verification/index.html). Each guide explains
-the relevant language rules, shows HoldFast source, and links to the supported
-check or runnable example. Links with `?example=<id>#playground` open the
-editor with an example from its catalog. Unknown example IDs open the default
-example.
+[graded types](../graded-types/index.html), [dependent types](../dependent-types/index.html),
+and [formal verification](../formal-verification/index.html). The guides render
+as HTML without JavaScript. They show HoldFast source and link to the native
+checks or browser exercises. Links with `?example=<id>#playground` open the
+editor with an example from its catalog. Unknown IDs open the default example.
 
-GitHub Pages serves the guides and [sitemap](../sitemap.xml) directly from
-`docs/`. The sitemap lists the public canonical URLs. When checking search
-visibility after deployment, use those URLs in Search Console to inspect
-indexing, queries, impressions, and average position.
-[Performance report](https://support.google.com/webmasters/answer/7576553)
+The [Pages workflow](../../.github/workflows/pages.yml) publishes the guides and
+[sitemap](../sitemap.xml) directly from `docs/`. The sitemap lists the public
+canonical URLs. Example URLs share the home page's canonical URL.
+
+After a Pages deployment, fetch the [public sitemap](https://symbiogenesis.github.io/HoldFast/sitemap.xml)
+and verify that it and each listed URL return HTTP 200. Check that each page's
+canonical URL matches the sitemap entry before submitting the sitemap in the
+Search Console URL-prefix property for `https://symbiogenesis.github.io/HoldFast/`.
+A `robots.txt` file would be read at the host root, above the project's Pages
+directory. [Sitemap submission](https://developers.google.com/search/docs/crawling-indexing/sitemaps/build-sitemap#submit-your-sitemap-to-google) ·
+[Crawler file location](https://developers.google.com/crawling/docs/robots-txt/robots-txt-spec#file-location-and-range-of-validity)
+
+Use [URL Inspection](https://support.google.com/webmasters/answer/9012289) to
+check crawl and canonical selection for each guide. Use the
+[Performance report](https://support.google.com/webmasters/answer/7576553) to
+compare impressions, clicks, and average position for each page and query,
+including `borrow checking`, `graded types`, `dependent types`, and
+`formal verification`.
 
 ## Dependent mathematics increment
 

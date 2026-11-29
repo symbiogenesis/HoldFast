@@ -23,6 +23,8 @@ Try the [HoldFast Playground](https://symbiogenesis.github.io/HoldFast/) and its
 guides to [borrow checking](https://symbiogenesis.github.io/HoldFast/borrow-checking/),
 [graded types](https://symbiogenesis.github.io/HoldFast/graded-types/), and
 [formal verification](https://symbiogenesis.github.io/HoldFast/formal-verification/).
+Try the [dependent types tutorial](https://symbiogenesis.github.io/HoldFast/dependent-types/)
+to see how a vector's length can rule out an invalid index.
 Browse the [authored examples](examples/) for more HoldFast source. The
 [language reference](docs/language/reference.md) describes the surface syntax and
 marks the boundaries between the development tools and the language design.

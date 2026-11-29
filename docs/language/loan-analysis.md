@@ -36,6 +36,8 @@ validation rejects missing references, duplicate node identities, malformed
 edges, self-loops, irreducible cycles, and nodes with no path to a graph exit.
 For supported natural loops, the analyzer iterates the abstract states at the
 header to a fixpoint. The presence of an exit edge is a graph requirement.
+Diagnostic use locations follow forward edges within a loop traversal. The
+fixpoint propagates demand and resource state across back edges.
 Termination of the source loop requires the separate
 [loop resource and termination rules](core-design.md#loans-and-control-flow).
 
@@ -250,6 +252,12 @@ Conditional slice selection (`0` surviving write at `1` on true, `1` surviving w
 Symbolic range loops keep a shared view at index 3 while writing 9 across `[0, n)`: `n <= 3` proves disjointness, whereas `n <= 4` fails at return (`.Fill` uses the same half-open rule, incl. empty and view-adjacent fills); Rocq checks original/updated bytes and unchanged error state. [HoldFast source](../../tools/tests/fixtures/loop-view-return.hf) · [Kernel replay](../../tools/tests/test_holdfast_loan_returns.py#_loop_view_return)
 
 `foreach (ref byte element in values)` over symbolic-length `Span<byte>` lends elements in order and restores on writeback; terminal/unconditional `break` writes back the breaking element, freezes later iterations, checks both invariants, and restores (competing accesses, non-terminal `break`, and retained views fail). [Lending source and replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_iteration) · [Early break replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_break)
+
+A guarded `if (condition) { ...; continue; }` writes back the current element
+before lending the next one. Only the fallthrough path executes the rest of the
+body. The loan graph records the last write on each path, and Rocq checks the
+count, byte writeback and untouched frame for the elaborated loop.
+[Guarded continue replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_continue)
 
 The mathematical elaborator (`tools/toolchain/elaborate_*.py`, incl. `elaborate_borrows.py`), region solver ([`regions.py`](../../tools/toolchain/regions.py)), and CFG analyzer ([`loans.py`](../../tools/toolchain/loans.py)) also handle:
 

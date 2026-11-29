@@ -34,12 +34,13 @@ first-order, type-polymorphic, graded-box or higher-order definition imported
 under its name, module alias or selected alias, and pass imported graded
 definitions as callback values. Replay checks all arguments in the provider's
 grade domain. A directly imported canonical `Box` uses the grade domain of
-its resolved declaration. The grade receipt binds that declaration's locked
-identity and source digest. Definitions that accept a graded callback or use a
-graded `Box` interface require a grade-checked caller. The caller's receipt binds
-each reached callable provider's locked identity and grade receipt, including
-providers reached through a private helper in another module. General grade
-domains require further qualification.
+its resolved declaration. Qualified constructor projections use that same
+domain in computation and in natural type indices. The grade receipt binds
+the declaration's locked identity and source digest. Definitions that accept a
+graded callback or use a graded `Box` interface require a grade-checked caller.
+The caller's receipt binds each reached callable provider's locked identity and
+grade receipt, including providers reached through a private helper in another
+module. General grade domains require further qualification.
 [First-release contract](../language/first-release.md#default-graded-checking)
 
 ## Pure graded source replay

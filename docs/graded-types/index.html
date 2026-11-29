@@ -6,13 +6,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <meta name="referrer" content="no-referrer">
-    <meta name="description" content="Learn how graded types track value use in HoldFast. Compare exact and bounded natural grades and replay an example with zero computation use and four type uses.">
-    <title>Graded Types and Usage Tracking in HoldFast</title>
+    <meta name="description" content="Learn how graded types track usage, from linear and affine types to exact counts, upper bounds, and graded modal types. Replay HoldFast examples with Rocq.">
+    <title>Graded Types Explained with HoldFast Examples</title>
     <link rel="canonical" href="https://symbiogenesis.github.io/HoldFast/graded-types/">
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="HoldFast Playground">
-    <meta property="og:title" content="Graded Types and Usage Tracking in HoldFast">
-    <meta property="og:description" content="Follow a vector length through exact and bounded usage grades and see what the native graded type checker reports.">
+    <meta property="og:title" content="Graded Types Explained with HoldFast Examples">
+    <meta property="og:description" content="Learn how graded types track usage, from linear and affine types to exact counts, upper bounds, and graded modal types. Replay HoldFast examples with Rocq.">
     <meta property="og:url" content="https://symbiogenesis.github.io/HoldFast/graded-types/">
     <meta property="og:image" content="https://symbiogenesis.github.io/HoldFast/playground-preview.png">
     <meta property="og:image:width" content="1200">
@@ -30,6 +30,7 @@
             <nav class="topic-nav" aria-label="Guides">
                 <a href="../borrow-checking/">Borrow checking</a>
                 <a href="./" aria-current="page">Graded types</a>
+                <a href="../dependent-types/">Dependent types</a>
                 <a href="../formal-verification/">Formal verification</a>
             </nav>
         </div>
@@ -38,22 +39,35 @@
         <article>
             <header class="topic-intro">
                 <h1>Graded types and usage tracking</h1>
-                <p class="topic-lead">A graded type system tracks how values are used. HoldFast's natural grades let a function declare how many times its computation may use a parameter, while the checker separately records where that parameter appears in types.</p>
+                <p class="topic-lead">Graded types let a type checker track how a program uses its inputs. A grade can mean “exactly once,” “at most twice,” or “only in types.” HoldFast checks computation uses and type dependencies separately, so a vector length can determine a result type without being read by the computation.</p>
                 <div class="topic-actions">
                     <a class="topic-action" href="#grade-replay">Replay the graded example</a>
                     <a href="../?example=vectors#playground">Try indexed vectors in the Playground</a>
                 </div>
             </header>
 
+            <section aria-labelledby="linear-and-affine">
+                <h2 id="linear-and-affine">How do graded types relate to linear and affine types?</h2>
+                <p>Linear usage requires exactly one use. Affine usage allows zero or one. Natural-number grades generalize both rules to exact counts and upper bounds of any size. Quantitative type theory brings this idea to dependent types, where a parameter can also appear in the type of a later parameter or the result. <a href="https://pureportal.strath.ac.uk/en/publications/the-syntax-and-semantics-of-quantitative-type-theory/">Robert Atkey’s Quantitative Type Theory paper</a>.</p>
+                <p>Grades count demand in a checked derivation. Access to a particular memory location is governed by its ownership and loans, and claims about executable costs require evidence at the compiled representation. <a href="../borrow-checking/">How borrow checking controls access</a>. <a href="../formal-verification/#compiled-artifacts">What a proof covers</a>.</p>
+            </section>
+
             <section aria-labelledby="natural-grades">
                 <h2 id="natural-grades">Exact and bounded natural grades</h2>
                 <dl>
+                    <dt><code>@ NatExact(0)</code></dt>
+                    <dd>The computation must use the parameter zero times. Its value can still appear in types.</dd>
                     <dt><code>@ NatExact(1)</code></dt>
-                    <dd>The computation must use the value exactly once.</dd>
+                    <dd>The computation must use the parameter exactly once, as in a linear usage rule.</dd>
+                    <dt><code>@ NatBound(1)</code></dt>
+                    <dd>The computation may use the parameter at most once, as in an affine usage rule.</dd>
                     <dt><code>@ NatBound(2)</code></dt>
-                    <dd>The computation may use the value at most twice. A call accounts for the bound promised by the callee.</dd>
+                    <dd>The computation may use the parameter zero, one, or two times.</dd>
                 </dl>
-                <p>Both domains record precise type-use counts. A length can have zero computation demand while a vector parameter or result still depends on it. The <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/extensions/graded-foundation.md#dimensions-and-lawful-domains">graded foundation</a> describes the domains and their admission rules.</p>
+                <p>A call scales the demand of an argument by the callee’s declared grade. Below, the callee advertises a bound of two on <code>x</code>, and its argument uses <code>n</code> twice. The caller therefore needs an allowance of four. This still holds when the callee body returns <code>x</code> once. Changing <code>NatBound(4)</code> to <code>NatBound(3)</code> makes the fixture fail its grade check.</p>
+                <pre tabindex="0"><code>public definition Nat ScalePublishedBound(Nat n @ NatBound(4)) =&gt;
+    ((Nat x @ NatBound(2)) =&gt; x)(n + n);</code></pre>
+                <p><a href="https://github.com/symbiogenesis/HoldFast/blob/main/tools/tests/fixtures/graded-bounded.hf">Bounded usage source fixture</a>. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/extensions/graded-foundation.md#dimensions-and-lawful-domains">Grade domain rules</a>.</p>
             </section>
 
             <section aria-labelledby="dependent-grade">
@@ -61,19 +75,28 @@
                 <p><code>Specialize</code> applies <code>PreserveLength</code> at length <code>n + n</code>. The returned function accepts and returns a vector of that length.</p>
                 <pre tabindex="0"><code>public definition Fn(Vec&lt;Nat, (n + n)&gt; values @ NatExact(1)) -&gt; Vec&lt;Nat, (n + n)&gt;
     Specialize(Nat n @ NatExact(0)) =&gt; PreserveLength()(n + n);</code></pre>
-                <p>Since the returned function uses the vector itself once, <code>values</code> has computation grade one. The checker counts four type uses of <code>n</code>, two in the vector argument type and two in the result type. <code>n</code> has zero computation uses in the checked derivation.</p>
+                <p>The returned function uses <code>values</code> once. The checker counts four type uses of <code>n</code>, two in the vector parameter type and two in the result type. The first argument of <code>PreserveLength</code> has computation grade zero, so applying it to <code>n + n</code> contributes zero computation uses of <code>n</code>.</p>
+            </section>
+
+            <section aria-labelledby="graded-modal-types">
+                <h2 id="graded-modal-types">What is a graded modal type?</h2>
+                <p>A graded modal type attaches a usage rule to a wrapped value. For example, a HoldFast <code>Box&lt;Nat, 2&gt;</code> with an exact grade makes its natural number payload available for two computation uses when the box is opened. Research on graded modal types describes how the same idea can capture other resource properties through different grade domains. <a href="https://kar.kent.ac.uk/74450/">Orchard, Liepelt, and Eades on graded modal types in Granule</a>.</p>
+                <pre tabindex="0"><code>record Box&lt;T, grade q : NatExact&gt;(T Value @ q);</code></pre>
+                <p>The <code>OpenTwo</code> fixture uses the box once in a <code>match</code> and uses its payload <code>n</code> twice in <code>n + n</code>. The match also returns a function whose vector length depends on the payload. The checker tracks this use in the returned function’s types. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/tools/tests/fixtures/graded-modal.hf">Exact graded box source fixture</a>. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md#graded-box-source-replay">Graded box replay</a>.</p>
             </section>
 
             <section aria-labelledby="grade-replay">
-                <h2 id="grade-replay">Replay the grade check locally</h2>
-                <p>From the repository root, run this command to see the reconstructed binder demands for <a href="https://github.com/symbiogenesis/HoldFast/blob/main/tools/tests/fixtures/graded-dependent.hf">the full graded source fixture</a>. On Linux, use <code>python3</code>.</p>
-                <pre tabindex="0"><code>python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-dependent.hf Specialize</code></pre>
-                <p>Try changing <code>Specialize</code>'s annotation on <code>n</code> to <code>@ NatExact(1)</code> in a copy of the fixture. The declared allowance then disagrees with the zero computation demand. The <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md#default-grade-checking">native elaborator guide</a> describes which graded definitions and interfaces can be checked.</p>
+                <h2 id="grade-replay">Replay the grade checks with Rocq</h2>
+                <p>Run these commands from the repository root. On Linux, use <code>python3</code>. In the reports, compare the <code>computation</code> and <code>type</code> fields for <code>n</code>. <code>Specialize</code> reports zero computation and four type uses. <code>ScalePublishedBound</code> reports a computation allowance of four and zero type uses.</p>
+                <pre tabindex="0"><code>python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-dependent.hf Specialize
+python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-bounded.hf ScalePublishedBound --domain NatBound</code></pre>
+                <p>To see a rejected exact grade, change <code>Nat size @ NatExact(0)</code> to <code>Nat size @ NatExact(1)</code> in the lambda inside <code>PreserveLength</code>. Rerun the <code>Specialize</code> check on your copy. The checker follows the reference to <code>PreserveLength</code> and rejects its annotation because <code>size</code> has zero computation uses. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/tools/tests/fixtures/graded-dependent.hf">Dependent usage source fixture</a>.</p>
+                <p>The native elaborator checks natural grades for supported pure definitions and their locked dependencies. General grade domains have separate research replays and qualification criteria. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md#default-grade-checking">Graded syntax and interfaces the native elaborator checks</a>.</p>
             </section>
 
             <section aria-labelledby="browser-exercise">
                 <h2 id="browser-exercise">Explore dependent indices in the browser</h2>
-                <p>The <a href="../?example=vectors#playground">indexed vector exercise</a> illustrates the type-level dependency that grading can track. Run <code>Second()</code> to get <code>20</code>, then evaluate <code>Read(FZero&lt;3&gt;())</code>. The latter supplies a <code>Fin&lt;4&gt;</code> index to a function that requires a <code>Fin&lt;3&gt;</code> index. Use the native command above to check grades.</p>
+                <p>The browser example shows what a type-level dependency does. Evaluate <code>Second()</code> in the console to get <code>20</code>. Then evaluate <code>Read(FZero&lt;3&gt;())</code> to see the type error. <code>FZero&lt;3&gt;()</code> has type <code>Fin&lt;4&gt;</code>, and <code>Read</code> requires <code>Fin&lt;3&gt;</code> because its vector has three elements. <a href="../?example=vectors#playground">Open the indexed vector exercise</a>. <a href="../dependent-types/">How dependent types encode vector bounds</a>.</p>
             </section>
         </article>
     </main>

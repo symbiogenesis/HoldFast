@@ -838,6 +838,27 @@ def _cfg_join_merging_and_bounded_loops() -> None:
            "a repeated rejection at the loop site installed a grant")
 
 
+def _branching_loop_demand_sites() -> None:
+    place = Place("workspace", ("bytes", "*"))
+    graph = Graph("entry", (
+        Node("entry", successors=("header",)),
+        Node("header", successors=("lend", "done")),
+        Node("lend", Borrow(Loan("element", "workspace", place, "exclusive", scoped=True)), ("choose",)),
+        Node("tail", successors=("tail_write",)),
+        Node("choose", successors=("continue_write", "tail")),
+        Node("continue_write", Access(place, "write", via="element"), ("header",)),
+        Node("tail_write", Access(place, "write", via="element"), ("header",)),
+        Node("done", Return("done")),
+    ))
+    paths = analyze(_OWNERS, graph).paths
+    ensure(all(not path.issues and not path.retained_loans for path in paths),
+           "a branch returning to the header retained its element loan")
+    ensure({frozenset(_ends(path)) for path in paths} == {
+        frozenset(),
+        frozenset({("continue_write", "element", "workspace"), ("tail_write", "element", "workspace")}),
+    }, "the loop lost the empty exit or a branch's last use")
+
+
 def _correlated_loan_origins_at_join() -> None:
     arms = ("left", "middle", "right")
     nodes = [Node("choose", successors=arms)]
@@ -3209,6 +3230,7 @@ def cases() -> list[Case]:
             Case("complete deterministic exploration and bounded refusal", _complete_exploration_and_budgets),
             Case("selective per-conjunct invariant lifting and unlifted active clauses", _selective_invariant_lifting),
             Case("cfg join-point state merging and bounded loop fixpoint", _cfg_join_merging_and_bounded_loops),
+            Case("branch-specific demands converge at a loop header", _branching_loop_demand_sites),
             Case("moved routes and branch-local loan footprints stay correlated at joins",
                  _correlated_loan_origins_at_join),
             Case("entry loop and branch-specific view diagnostics", _loop_entry_and_conditional_view),
