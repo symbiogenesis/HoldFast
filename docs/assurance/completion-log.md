@@ -1760,6 +1760,18 @@ matches all ten manifest entries, both forms of the compressed receipt, and all
 nine matched entry and return observations. The binding result identifies both
 missing deployed claims. [Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/e03f4a58b6f2efd7dc4fc41cdbbea17fe3601420/docs/implementation/retained-evidence/holdfast-q25ba-d96368a-20261129/manifest.json)
 
+At HoldFast `086b4ba`, the observer checks packet backing and input descriptor
+reads against the byte history reconstructed from preceding stores. Two trace
+controls change the reported header or descriptor value while preserving the
+outcome and final memory. Both refuse at the changed read. The pinned
+CompCert and Sail replay checks nine calls in the passing image, seven compiled
+negative programs, 78 exports, zero solver-trusted obligations and 19 source
+refusals. The binding check matches receipt SHA-256
+`7115cc70ae64fe505fcaad01d12223dd003f6147a54c77c8e2deb4a6ef94a08e`
+and reports the two missing deployed claims.
+[Trace controls](../../tools/tests/test_holdfast_packet_entry.py) ·
+[Packet development boundary](../language/first-release.md#first-slice-qualification)
+
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
@@ -1795,6 +1807,18 @@ prepared outputs, the standalone purecap ELF, the normalized target traces,
 15 negative controls and five native-to-target outcomes at the frozen source
 revision. The installed image, qualified producer and baseline admission
 remain pending. [Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/e03f4a58b6f2efd7dc4fc41cdbbea17fe3601420/docs/implementation/retained-evidence/holdfast-q25bb-pin-d96368a-20261129/manifest.json)
+
+The local read of VerifiedOS `8ed6a0d2174d09104b1244b85c61c63073ab3036` matches
+both fixed-package replay files and the referenced assembly receipt. The two
+development images have different load addresses and image digests. Their
+records name the same service artifact and executable bytes. The four capture
+and replay records agree on 6,873 service retirements, 18 public entries and
+one internal initialization transfer per run. The omitted-service control
+returns HTIF 0 and the observer refuses to refresh its expectations. The
+changed service byte fails the retained-byte check. These are retained producer
+observations for a development caller with reset authority. The trial still
+needs its own installed caller and admitted baseline.
+[Fixed-package replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/8ed6a0d2174d09104b1244b85c61c63073ab3036/docs/implementation/retained-evidence/m71a-retained-copy-fixed-replay-20261129/manifest.json)
 
 <a id="q25ch-publish-qualified-compiler-inspection-services"></a>
 
@@ -2850,6 +2874,16 @@ and returns 6 through the surviving argument in both domains.
 [Erasure theorems](../../tools/rocq/graded_core_erasure.v) ·
 [Source replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_erasure_replay)
 
+Record elimination compares source field allowances with branch demands in
+binding order. The core erasure proof covers records whose zero-use fields
+differ by position. The ordinary source replay reads the once-used second
+field of `Tagged` and produces 7 before and after erasure, with a placeholder
+for the zero-use first field. Reading that first field refuses at its declared
+allowance.
+[Record rule](../../tools/rocq/graded_core.v) ·
+[Core erasure proof](../../tools/rocq/graded_core_erasure.v) ·
+[Metatheory replay](../../tools/tests/test_holdfast_graded_metatheory.py)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -2996,6 +3030,15 @@ and an end-to-end graded protocol client (`graded-protocol-client.hf`) across
 [Sums and presence replay](../../tools/tests/test_holdfast_graded_modal.py#_sums_and_presence_modal_replay) ·
 [Grade inference replay](../../tools/tests/test_holdfast_graded_inference.py) ·
 [Protocol client](../../tools/tests/fixtures/graded-protocol-client.hf)
+
+The locked `PreserveLength` client instantiates its returned function at
+`n + n` before inferring the inline callback's parameter type. The ordinary
+package build and Rocq check that the returned vector equals the supplied
+samples. A callback with zero computation allowance refuses. A provider edit
+doubles the type uses of the index from four to eight and keeps the same
+computation demands. The old lock is stale. The new lock rejects the old client
+and preserves its prior bundle. The adjusted client produces a new receipt.
+[Locked callback replay](../../tools/tests/test_holdfast_graded_client.py#_locked_dependent_partial_callback)
 
 Target machine lowering and broader arbitrary-domain qualification remain open.
 
@@ -3389,6 +3432,15 @@ at exit, and disconnected or incomplete paths. Source-to-resource correspondence
 and target lowering remain open.
 [Loan proof](../../tools/rocq/loan_soundness.v) ·
 [Lending controls](../../tools/tests/test_holdfast_loan_soundness.py)
+
+The `RewriteThroughZero` trial uses the parsed function's control-flow graph,
+exclusive element grant, read, write and last-use restoration for a bounded
+projection onto one abstract owner element and its frame. Rocq follows the
+connected empty, normal and `break` exits and checks the writeback and frame.
+Removing the inferred end blocks a regrant through the back edge. The `break`
+path still executes but fails its exit restoration check. Concrete `Span<byte>`
+resource correspondence and represented lowering remain open.
+[Source graph replay](../../tools/tests/test_holdfast_loan_returns.py#_replay_lending_source_graph)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
