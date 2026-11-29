@@ -201,6 +201,16 @@ replay checks the projected callable and record interfaces against an importing
 client. The extension qualification governs the remaining correspondence duties.
 [Metatheory](../../tools/tests/test_holdfast_graded_metatheory.py) · [Erasure replay](../../tools/tests/test_holdfast_graded_cbv.py) · [Zero-type-use benchmark](../../tools/tests/test_holdfast_graded.py#_q25cb_zero_type_use_skip_and_benchmark) · [Client replay](../../tools/tests/test_holdfast_graded_client.py) · [Extension qualification](../extensions/graded-foundation.md#extension-selection-and-qualification)
 
+In the mathematical `Span<byte>` model, an argument that writes through nested
+loans supplies a record extent with zero computation demand. A later argument
+reborrows the same byte in the owner after both loans restore and reads the
+first write.
+The checked exact and bounded consumers erase the extent while retaining its
+type dependencies. Rocq checks the result, ordered restoration, frame and
+writeback, including failure during either argument. A first-argument
+failure skips the reborrow.
+[Reborrow replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_reborrow_replay)
+
 ## Client upgrade replay
 
 `python tools/run.py holdfast-parser check-upgrade old.hf new.hf --client client.hf`

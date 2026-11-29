@@ -131,6 +131,58 @@ Proof.
   split; [exact agree |]. rewrite final. apply scoped_argument_preserves_owner.
 Qed.
 
+Definition continue_scoped_execution (executed : execution byte_span span_event)
+    (continue : nat -> byte_span -> execution byte_span span_event) :=
+  match result executed with
+  | Failed _ => executed
+  | Returned payload =>
+      let next := continue payload (final_state executed) in
+      {| final_state := final_state next;
+         trace := trace executed ++ trace next;
+         result := result next |}
+  end.
+
+Theorem checked_nested_then_slice_erasure : forall (D : JoinDomain) fuel theta (env : cenv D)
+    (consumer : cterm D) rows source_input erased_input first second owner,
+  ErasureDomain D ->
+  source_check_core_sub env consumer CNat = Ok rows ->
+  erasure_wf_cterm env consumer ->
+  (forall extent payload, EnvRel theta env (hd [] rows)
+    (source_input extent payload) (erased_input extent payload)) ->
+  (forall extent payload,
+    result (run_nested_slice_argument first owner) = Returned extent ->
+    result (run_slice_argument second (final_state (run_nested_slice_argument first owner))) = Returned payload ->
+    exists value, eval_cterm fuel (source_input extent payload) consumer = Some (RNat value)) ->
+  let prefix := run_nested_slice_argument first owner in
+  let erased := continue_scoped_execution prefix (fun extent after =>
+    evaluate_erased_slice_consumer fuel env consumer (erased_input extent) second after) in
+  let final := final_state erased in
+  erased = continue_scoped_execution prefix (fun extent after =>
+    evaluate_slice_consumer fuel consumer (source_input extent) second after) /\
+  span_descriptor final = span_descriptor owner /\
+  (forall index,
+    holdfast_int_ne 4 (nested_owner_index first) index = true ->
+    holdfast_int_ne 4 (owner_index second) index = true ->
+    span_read final index = span_read owner index).
+Proof.
+  intros D fuel theta env consumer rows source_input erased_input first second owner
+    domain checked well_formed inputs_related returns.
+  pose proof (nested_slice_argument_preserves_owner first owner) as preserved.
+  cbn zeta in *.
+  destruct (run_nested_slice_argument first owner) as [after events [extent | reason]];
+    cbn [continue_scoped_execution final_state result trace] in *;
+    destruct preserved as [prefix_descriptor prefix_frame].
+  - destruct (checked_slice_consumer_erasure_preserves_owner D fuel theta env consumer rows
+      (source_input extent) (erased_input extent) second after domain checked well_formed
+      (inputs_related extent) (fun payload => returns extent payload eq_refl))
+      as [agrees [suffix_descriptor suffix_frame]].
+    rewrite agrees. rewrite agrees in suffix_descriptor, suffix_frame.
+    split; [reflexivity |]. split; [now rewrite suffix_descriptor |].
+    intros index outside_first outside_second. now rewrite suffix_frame, prefix_frame.
+  - split; [reflexivity |]. split; [exact prefix_descriptor |].
+    intros index outside_first _. now apply prefix_frame.
+Qed.
+
 Definition slice_box_env {D : JoinDomain} binder (q : grade D) : cenv D :=
   [{| cbinder := binder; cannotation := CBox q CNat; ctype_uses := [] |}].
 

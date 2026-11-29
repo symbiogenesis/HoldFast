@@ -372,7 +372,8 @@ def _source_cbv_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
     _replay(
         "graded_core_cbv_span", "GradedCoreCbvSpan",
         ("core_span_sequence_preserves_owner", "checked_scoped_consumer_erasure",
-         "checked_slice_consumer_erasure_preserves_owner", "checked_slice_box_erasure_preserves_owner"),
+         "checked_slice_consumer_erasure_preserves_owner", "checked_nested_then_slice_erasure",
+         "checked_slice_box_erasure_preserves_owner"),
         (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span"),
         (("graded_cbv_span_carrier", _PRELUDE),), batch=batch,
     )
@@ -826,6 +827,132 @@ Redirect "{name}Failure" Print Assumptions scoped_record_failure_preserves_write
             _audit_erasure_proof(proof, compiler, batch, f"{name}Return.out", f"{name}Failure.out", f"{name}Changed.out")
 
 
+def _source_scoped_record_reborrow_replay(*, batch: rocq_cache.BatchChecker) -> None:
+    source = """module GradedScopedRecordReborrow;
+
+record Observation(Nat Extent @ DOMAIN(0), Nat Counter @ DOMAIN(ALLOWANCE));
+
+definition Nat Observe(Nat extent @ DOMAIN(0), Nat sample @ DOMAIN(ALLOWANCE)) =>
+    match (Observation(extent, sample)) as whole : Nat {
+        Observation(n, counter) =>
+            let Fn(Vec<Nat, n> values @ DOMAIN(1)) ->
+                Vec<Nat, n> identity @ DOMAIN(0) =
+                (values @ DOMAIN(1)) => values
+            in counter + counter,
+    };
+"""
+    compiler = [*proofenv.rocq_command(), "-q"]
+    for domain, allowance, law in (("NatExact", 2, "nat_exact_erasure"), ("NatBound", 3, "nat_bound_erasure")):
+        name = f"{domain}ScopedRecordReborrow"
+        candidate = batch.work_dir / f"{name}.hf"
+        text = source.replace("DOMAIN", domain).replace("ALLOWANCE", str(allowance))
+        candidate.write_text(text, encoding="utf-8")
+        status, output, error = _source_command(candidate, "Observe", "--domain", domain)
+        ensure(status == 0, error)
+        certificate = cast("str", json.loads(output)["gallina"])
+        candidate.write_text(text.replace("in counter + counter,", "in counter + counter + n,"), encoding="utf-8")
+        status, _, error = _source_command(candidate, "Observe", "--domain", domain)
+        ensure(status != 0 and "computation demand (expected 0, got 1)" in error, error)
+
+        proof = candidate.with_suffix(".v")
+        proof.write_text(certificate + f"""
+Require Import graded_core_metatheory graded_core_erasure graded_core_cbv_span graded_cbv_span graded_cbv.
+Import GradedCoreMetatheory GradedCoreErasure GradedCoreCbvSpan GradedCbvSpan GradedCbv.
+
+Definition save_extent failure :=
+  {{| outer_start := at_index 1; outer_length := at_index 3;
+     inner_slice := store_at 1 1 15 1 0 failure |}}.
+Definition sample_counter failure := store_at 2 1 33 2 {allowance} failure.
+Definition source_input extent sample : list (@crval _D) := [RNat sample; RNat extent].
+Definition erased_input (extent : nat) sample : list (@ecval _D) := [EVNat sample; EVErased].
+Definition evaluated owner first_failure second_failure :=
+  continue_scoped_execution (run_nested_slice_argument (save_extent first_failure) owner) (fun extent after =>
+    evaluate_erased_slice_consumer 16 source_open_env_1 source_open_term_1
+      (erased_input extent) (sample_counter second_failure) after).
+
+Example type_only_extent_retains_both_callback_dependencies :
+  match source_open_term_1 with
+  | CMatchRecord _ _ _ (CRecordMk _ fields) binders (CLet _ _ _ annotation _ _) =>
+      match extend_record_env source_open_env_1 binders (map (fun '(i, q, ty, _) => (i, q, ty)) fields) with
+      | Ok env => ctype_demand env annotation = Ok [0; 2; 0; 0]
+      | Err _ => False
+      end
+  | _ => False
+  end.
+Proof. vm_compute. reflexivity. Qed.
+
+Theorem record_reborrow_preserves_execution_and_frame : forall owner first_failure second_failure,
+  let erased := evaluated owner first_failure second_failure in
+  let final := final_state erased in
+  erased = continue_scoped_execution (run_nested_slice_argument (save_extent first_failure) owner)
+      (fun extent after =>
+        evaluate_slice_consumer 16 source_open_term_1 (source_input extent) (sample_counter second_failure) after) /\\
+  span_descriptor final = span_descriptor owner /\\
+  (forall index, graded_cbv_span_carrier.holdfast_int_ne 4 (at_index 3) index = true ->
+    span_read final index = span_read owner index).
+Proof.
+  intros owner first_failure second_failure. cbn zeta. unfold evaluated.
+  pose proof (checked_nested_then_slice_erasure _D 16 [DNat; DNat] source_open_env_1
+    source_open_term_1 [[{allowance}; 0]; [0; 0]; [0; 0]; [0]; []] source_input erased_input
+    (save_extent first_failure) (sample_counter second_failure) owner {law}) as preserved.
+  assert (checked : source_check_core_sub source_open_env_1 source_open_term_1 CNat =
+    Ok [[{allowance}; 0]; [0; 0]; [0; 0]; [0]; []]) by (vm_compute; reflexivity).
+  assert (well_formed : erasure_wf_cterm source_open_env_1 source_open_term_1) by (cbn; tauto).
+  assert (related : forall extent sample, EnvRel [DNat; DNat] source_open_env_1 [{allowance}; 0]
+    (source_input extent sample) (erased_input extent sample)).
+  {{ intros extent sample. unfold EnvRel. repeat split.
+     intros [| [| index]] entry found used; [| | destruct index; discriminate].
+     - inversion found; subst entry. exists (RNat sample), (EVNat sample). repeat split; constructor.
+     - exfalso. apply used. reflexivity. }}
+  assert (returns : forall extent sample, exists value,
+    eval_cterm 16 (source_input extent sample) source_open_term_1 = Some (RNat value)).
+  {{ intros extent sample. exists (sample + sample). reflexivity. }}
+  destruct (preserved checked well_formed related (fun extent sample _ _ => returns extent sample))
+    as [agrees [descriptor frame]].
+  repeat split; try assumption.
+  intros index outside. apply frame; exact outside.
+Qed.
+
+Definition after_extent owner := span_write owner (at_index 3) (byte 15).
+Definition after_counter owner := span_write (after_extent owner) (at_index 3) (byte 33).
+Definition extent_trace := [SliceBorrowed (at_index 1) (at_index 3); SliceBorrowed (at_index 1) (at_index 2);
+  ElementWritten (at_index 3) (byte 15); OwnerRestored; OwnerRestored].
+Definition counter_trace := [SliceBorrowed (at_index 2) (at_index 2);
+  ElementWritten (at_index 3) (byte 33); OwnerRestored].
+
+Theorem reborrow_reads_the_restored_write :
+  evaluated initial_owner None None =
+    {{| final_state := after_counter initial_owner; trace := extent_trace ++ counter_trace; result := Returned 30 |}}.
+Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_owner None None)). reflexivity. Qed.
+
+Theorem changed_type_only_value_has_the_same_observations :
+  let owner := span_write initial_owner (at_index 3) (byte 10) in
+  (trace (evaluated owner None None), result (evaluated owner None None)) =
+    (extent_trace ++ counter_trace, Returned 30).
+Proof. reflexivity. Qed.
+
+Theorem zero_use_argument_failure_skips_reborrow :
+  evaluated initial_owner (Some 11) None =
+    {{| final_state := after_extent initial_owner; trace := extent_trace; result := Failed 11 |}}.
+Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_owner (Some 11) None)). reflexivity. Qed.
+
+Theorem later_argument_failure_keeps_both_writebacks :
+  evaluated initial_owner None (Some 19) =
+    {{| final_state := after_counter initial_owner; trace := extent_trace ++ counter_trace; result := Failed 19 |}}.
+Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_owner None (Some 19))). reflexivity. Qed.
+
+Redirect "{name}Frame" Print Assumptions record_reborrow_preserves_execution_and_frame.
+Redirect "{name}Return" Print Assumptions reborrow_reads_the_restored_write.
+Redirect "{name}Changed" Print Assumptions changed_type_only_value_has_the_same_observations.
+Redirect "{name}FirstFailure" Print Assumptions zero_use_argument_failure_skips_reborrow.
+Redirect "{name}SecondFailure" Print Assumptions later_argument_failure_keeps_both_writebacks.
+""", encoding="utf-8")
+        _audit_erasure_proof(
+            proof, compiler, batch, f"{name}Frame.out", f"{name}Return.out", f"{name}Changed.out",
+            f"{name}FirstFailure.out", f"{name}SecondFailure.out",
+        )
+
+
 def _q25cb_substitution_skipping_benchmark() -> None:
     """Verify zero-type-use skipping matches full substitution and measure deep telescope timing."""
     depth = 40
@@ -937,6 +1064,9 @@ def cases() -> list[Case]:
              lane="toolchain"),
         Case("graded source record erasure preserves scoped writeback, restoration, and failure",
              partial(_source_scoped_record_replay, batch=batch),
+             lane="toolchain"),
+        Case("graded source record erasure preserves nested restoration before an overlapping reborrow",
+             partial(_source_scoped_record_reborrow_replay, batch=batch),
              lane="toolchain"),
         Case("kernel check metatheory, semiring, and erasure proofs with rocqchk",
              batch.verify_all,
