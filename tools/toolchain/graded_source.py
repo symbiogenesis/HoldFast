@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
@@ -632,6 +632,7 @@ class IRPi(IRTy):
     r: GExpr | None
     dom: IRTy
     cod: IRTy
+    label: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -877,12 +878,12 @@ def _subst_gexpr_ty(ty: IRTy, mapping: Mapping[str, GExpr]) -> IRTy:
     if isinstance(ty, IRTProm):
         return IRTProm(_gexpr_subst(ty.grade, mapping), _subst_gexpr_ty(ty.inner, mapping))
     if isinstance(ty, IRPi):
-        return IRPi(
-            ty.uid,
-            _gexpr_subst(ty.s, mapping),
-            None if ty.r is None else _gexpr_subst(ty.r, mapping),
-            _subst_gexpr_ty(ty.dom, mapping),
-            _subst_gexpr_ty(ty.cod, mapping),
+        return replace(
+            ty,
+            s=_gexpr_subst(ty.s, mapping),
+            r=None if ty.r is None else _gexpr_subst(ty.r, mapping),
+            dom=_subst_gexpr_ty(ty.dom, mapping),
+            cod=_subst_gexpr_ty(ty.cod, mapping),
         )
     if isinstance(ty, IRSigma):
         return IRSigma(ty.uid, _gexpr_subst(ty.r, mapping),
@@ -1016,12 +1017,10 @@ def _subst_uid_ty(ty: IRTy, target_uid: int, rep_ty: IRTy | None = None, rep_idx
     if isinstance(ty, IRTUnbox):
         return ty
     if isinstance(ty, IRPi):
-        return IRPi(
-            ty.uid,
-            ty.s,
-            ty.r,
-            _subst_uid_ty(ty.dom, target_uid, rep_ty, rep_idx),
-            ty.cod if ty.uid == target_uid else _subst_uid_ty(ty.cod, target_uid, rep_ty, rep_idx),
+        return replace(
+            ty,
+            dom=_subst_uid_ty(ty.dom, target_uid, rep_ty, rep_idx),
+            cod=ty.cod if ty.uid == target_uid else _subst_uid_ty(ty.cod, target_uid, rep_ty, rep_idx),
         )
     if isinstance(ty, IRSigma):
         return IRSigma(
@@ -1208,7 +1207,7 @@ class _IRAnalyzer:
             actual_r = v_b.pop(term.uid, self.zero())
             r_eff = actual_r if term.r is None else term.r
             return (
-                IRPi(term.uid, term.s, r_eff, term.dom, res_ty),
+                IRPi(term.uid, term.s, r_eff, term.dom, res_ty, label=term.name),
                 u_b,
                 self.add_maps(a_dem, v_b),
             )
@@ -1431,9 +1430,8 @@ class _IRAnalyzer:
         if isinstance(ty, IRVec):
             return IRVec(self._subst_pair_ty(ty.elem, mot_uid, fst_i, snd_i), subst_idx(ty.length))
         if isinstance(ty, IRPi):
-            return IRPi(ty.uid, ty.s, ty.r,
-                        self._subst_pair_ty(ty.dom, mot_uid, fst_i, snd_i),
-                        self._subst_pair_ty(ty.cod, mot_uid, fst_i, snd_i))
+            return replace(ty, dom=self._subst_pair_ty(ty.dom, mot_uid, fst_i, snd_i),
+                           cod=self._subst_pair_ty(ty.cod, mot_uid, fst_i, snd_i))
         if isinstance(ty, IRSigma):
             return IRSigma(ty.uid, ty.r,
                            self._subst_pair_ty(ty.fst_ty, mot_uid, fst_i, snd_i),
@@ -1473,9 +1471,8 @@ class _IRAnalyzer:
         if isinstance(ty, IRVec):
             return IRVec(self._subst_box_nat_ty(ty.elem, mot_uid, q, val), subst_idx(ty.length))
         if isinstance(ty, IRPi):
-            return IRPi(ty.uid, ty.s, ty.r,
-                        self._subst_box_nat_ty(ty.dom, mot_uid, q, val),
-                        self._subst_box_nat_ty(ty.cod, mot_uid, q, val))
+            return replace(ty, dom=self._subst_box_nat_ty(ty.dom, mot_uid, q, val),
+                           cod=self._subst_box_nat_ty(ty.cod, mot_uid, q, val))
         if isinstance(ty, IRSigma):
             return IRSigma(ty.uid, ty.r,
                            self._subst_box_nat_ty(ty.fst_ty, mot_uid, q, val),
@@ -1496,9 +1493,8 @@ class _IRAnalyzer:
         if isinstance(ty, IRVec):
             return IRVec(self._subst_box_ty_ty(ty.elem, mot_uid, q, rep), ty.length)
         if isinstance(ty, IRPi):
-            return IRPi(ty.uid, ty.s, ty.r,
-                        self._subst_box_ty_ty(ty.dom, mot_uid, q, rep),
-                        self._subst_box_ty_ty(ty.cod, mot_uid, q, rep))
+            return replace(ty, dom=self._subst_box_ty_ty(ty.dom, mot_uid, q, rep),
+                           cod=self._subst_box_ty_ty(ty.cod, mot_uid, q, rep))
         if isinstance(ty, IRSigma):
             return IRSigma(ty.uid, ty.r,
                            self._subst_box_ty_ty(ty.fst_ty, mot_uid, q, rep),
@@ -1537,9 +1533,8 @@ class _IRAnalyzer:
         if isinstance(ty := motive, IRVec):
             return IRVec(self._spec_sum_subj(scrut, ty.elem, mot_uid), subst_idx(ty.length))
         if isinstance(ty, IRPi):
-            return IRPi(ty.uid, ty.s, ty.r,
-                        self._spec_sum_subj(scrut, ty.dom, mot_uid),
-                        self._spec_sum_subj(scrut, ty.cod, mot_uid))
+            return replace(ty, dom=self._spec_sum_subj(scrut, ty.dom, mot_uid),
+                           cod=self._spec_sum_subj(scrut, ty.cod, mot_uid))
         if isinstance(ty, IRSum):
             return IRSum(self._spec_sum_subj(scrut, ty.lhs, mot_uid),
                          self._spec_sum_subj(scrut, ty.rhs, mot_uid), ty.nominal_name)
@@ -1585,7 +1580,7 @@ def _fill_omitted_r_and_pi(
                 analyzer.env_types.pop(ty.uid, None)
             else:
                 analyzer.env_types[ty.uid] = old
-            return IRPi(ty.uid, ty.s, r_val, dom_f, cod_f)
+            return replace(ty, r=r_val, dom=dom_f, cod=cod_f)
         if isinstance(ty, IRSigma):
             fst_f = walk_ty(ty.fst_ty)
             old = analyzer.env_types.get(ty.uid)
@@ -1701,11 +1696,11 @@ def _fill_omitted_r_and_pi(
                     raise RuntimeError("expected filled type-use grade on IRLam")
                 return (
                     IRLam(t.uid, t.name, t.span, t.s, t.r, dom_f, bod_s, t.explicit_r),
-                    IRPi(t.uid, exp.s, t.r, dom_f, cod_s),
+                    replace(exp, uid=t.uid, r=t.r, dom=dom_f, cod=cod_s),
                 )
             return (
                 IRLam(t.uid, t.name, t.span, t.s, t.r, dom_f, bod_s, t.explicit_r),
-                IRPi(t.uid, exp.s, exp.r if exp.r is not None else t.r, dom_f, cod_s),
+                replace(exp, uid=t.uid, r=exp.r if exp.r is not None else t.r, dom=dom_f, cod=cod_s),
             )
         return t, exp
 
@@ -2693,18 +2688,19 @@ class _CoreLowerer:
             params = cast("list[Node]", node["parameters"])
             ret_node = cast("Node", node["result"])
             local_env = dict(env)
-            binders: list[tuple[int, GExpr, GExpr | None, IRTy]] = []
+            binders: list[tuple[int, GExpr, GExpr | None, IRTy, str | None]] = []
             for p in params:
-                pname = _name(p["name"]) if p.get("name") is not None else f"_arg{self._fresh_uid()}"
+                label = _name(p["name"]) if p.get("name") is not None else None
+                pname = label if label is not None else f"_arg{self._fresh_uid()}"
                 ptype = cast("Node", p["type"])
                 dom_ty = self._lower_type(ptype, local_env, gvars)
                 s_g, r_g, explicit_r = self._parse_grade_ann(cast("Node | None", p.get("grade")), p, gvars)
                 puid = self._register_binder(pname, _span(p), s_g, r_g, explicit_r, role="fn_param")
                 local_env[pname] = (puid, "val", dom_ty)
-                binders.append((puid, s_g, r_g, dom_ty))
+                binders.append((puid, s_g, r_g, dom_ty, label))
             cur = self._lower_type(ret_node, local_env, gvars)
-            for puid, s_g, r_g, dom_ty in reversed(binders):
-                cur = IRPi(puid, s_g, r_g, dom_ty, cur)
+            for puid, s_g, r_g, dom_ty, label in reversed(binders):
+                cur = IRPi(puid, s_g, r_g, dom_ty, cur, label=label)
             return cur
         if kind != "type":
             raise self.protocol.error("unsupported", f"type '{kind}' is outside GradedCore", node)
@@ -2977,7 +2973,8 @@ class _CoreLowerer:
         if kind == "match_expression":
             return self._lower_match_expr(node, env, gvars, expected_ty=expected_ty)
         if kind == "call":
-            return self._lower_call_expr(node, env, gvars, expected_ty=expected_ty)
+            term, _ = self._lower_call_expr(node, env, gvars, expected_ty=expected_ty)
+            return term
         raise self.protocol.error("unsupported", f"expression '{kind}' is outside GradedCore", node)
 
     def _lower_lambda_chain(
@@ -3012,18 +3009,35 @@ class _CoreLowerer:
         self,
         function: IRTerm,
         function_type: IRTy,
-        args: list[Node],
+        arguments: list[Node],
         env: Mapping[str, tuple[int, str, IRTy]],
         gvars: Mapping[str, int],
-    ) -> IRTerm:
+    ) -> tuple[IRTerm, IRTy]:
         analyzer = _IRAnalyzer(self.domain)
-        for argument in args:
+        labeled = False
+        for argument in arguments:
+            label = argument.get("label")
+            if label is not None:
+                labeled = True
+                if not isinstance(function_type, IRPi) or function_type.label is None:
+                    raise self.protocol.error("name", "unnamed callable parameters do not accept argument labels", argument)
+                spelling = _name(label)
+                if spelling != function_type.label:
+                    raise self.protocol.error("name", f"expected argument label '{function_type.label}', got '{spelling}'", argument)
+            elif labeled:
+                raise self.protocol.error("name", "positional arguments cannot follow a named argument", argument)
             expected = function_type.dom if isinstance(function_type, IRPi) else None
-            value = self._lower_expr(argument, env, gvars, expected_ty=expected)
+            value = self._lower_expr(cast("Node", argument["value"]), env, gvars, expected_ty=expected)
             function = IRApp(function, value)
             if isinstance(function_type, IRPi):
                 function_type = analyzer._app_ty(function_type.dom, function_type.cod, value, function_type.uid)
-        return function
+        return function, function_type
+
+    def _positional_constructor_values(self, arguments: list[Node]) -> list[Node]:
+        for argument in arguments:
+            if argument.get("label") is not None:
+                raise self.protocol.error("unsupported", "labeled constructor arguments are not supported in graded checking", argument)
+        return [cast("Node", argument["value"]) for argument in arguments]
 
     def _lower_call_expr(
         self,
@@ -3032,22 +3046,22 @@ class _CoreLowerer:
         gvars: Mapping[str, int],
         *,
         expected_ty: IRTy | None,
-    ) -> IRTerm:
+    ) -> tuple[IRTerm, IRTy | None]:
         callee = cast("Node", node["callee"])
-        args: list[Node] = []
-        for a in cast("list[Node]", node["arguments"]):
-            if a.get("label") is not None:
-                raise self.protocol.error("unsupported", "labeled call arguments are not supported in graded checking", a)
-            args.append(cast("Node", a["value"]))
+        while callee["kind"] == "group":
+            callee = cast("Node", callee["value"])
+        arguments = cast("list[Node]", node["arguments"])
         if callee["kind"] == "generic_application":
             base = cast("Node", callee["value"])
             bname = self._callee_path(base)
             if bname is not None and self._is_box_name(bname, base):
+                args = self._positional_constructor_values(arguments)
                 targs = cast("list[Node]", callee["arguments"])
                 q_g = self._parse_gexpr(_type_arg(targs[1]), gvars)
                 inner_t = self._lower_type(_type_arg(targs[0]), env, gvars)
-                return IRPromote(q_g, self._lower_expr(args[0], env, gvars, expected_ty=inner_t))
+                return IRPromote(q_g, self._lower_expr(args[0], env, gvars, expected_ty=inner_t)), None
             if bname is not None and (bname in self.ctor_to_union or bname.rsplit(".", 1)[-1] in self.ctor_to_union):
+                args = self._positional_constructor_values(arguments)
                 targs = cast("list[Node]", callee["arguments"])
                 cname_short = bname if bname in self.ctor_to_union else bname.rsplit(".", 1)[-1]
                 uname, cidx = self.ctor_to_union[cname_short]
@@ -3056,7 +3070,7 @@ class _CoreLowerer:
                 lhs_t = self._lower_type_subst(uspec.ctors[0][1][0][1], subst_map, env, gvars) if uspec.ctors[0][1] else IRNat()
                 rhs_t = self._lower_type_subst(uspec.ctors[1][1][0][1], subst_map, env, gvars) if uspec.ctors[1][1] else IRNat()
                 val = self._lower_expr(args[0], env, gvars, expected_ty=lhs_t if cidx == 0 else rhs_t)
-                return IRInl(rhs_t, val, uname) if cidx == 0 else IRInr(lhs_t, val, uname)
+                return (IRInl(rhs_t, val, uname) if cidx == 0 else IRInr(lhs_t, val, uname)), None
             if bname is not None and (
                 bname in self.declarations or bname in self.compiled_defs
                 or (self.resolve_import is not None and self.resolve_import(bname) is not None)
@@ -3073,11 +3087,12 @@ class _CoreLowerer:
                     cur_term = IRApp(cur_term, IRTypeVal(ta_ty))
                     if isinstance(cur_ty, IRPi):
                         cur_ty = _subst_uid_ty(cur_ty.cod, cur_ty.uid, rep_ty=ta_ty)
-                return self._lower_call_arguments(cur_term, cur_ty, args, env, gvars)
+                return self._lower_call_arguments(cur_term, cur_ty, arguments, env, gvars)
         cname = self._callee_path(callee)
         if cname is not None:
             short_c = cname.rsplit(".", 1)[-1]
             if cname in self.records or short_c in self.records:
+                args = self._positional_constructor_values(arguments)
                 rkey = cname if cname in self.records else short_c
                 spec = self._ensure_record(rkey)
                 if len(args) != len(spec.fields):
@@ -3092,13 +3107,14 @@ class _CoreLowerer:
                     r_dem = _IRAnalyzer(self.domain).ty_demand(f1_ty).get(fuid, _gzero(self.domain))
                     snd_expected = _IRAnalyzer(self.domain)._app_ty(spec.fields[0][4], f1_ty, f0_val, fuid)
                     f1_val = self._lower_expr(args[1], env, gvars, expected_ty=snd_expected)
-                    return IRPair(fuid, r_dem, spec.fields[0][4], f1_ty, f0_val, f1_val, nominal_name=rkey)
+                    return IRPair(fuid, r_dem, spec.fields[0][4], f1_ty, f0_val, f1_val, nominal_name=rkey), None
                 rec_fields = tuple(
                     (idx, fg, ft, self._lower_expr(arg, env, gvars, expected_ty=ft))
                     for idx, ((_, _, _, fg, ft), arg) in enumerate(zip(spec.fields, args, strict=True))
                 )
-                return IRRecordMk(spec.rec_id, rec_fields, nominal_name=rkey)
+                return IRRecordMk(spec.rec_id, rec_fields, nominal_name=rkey), None
             if cname in self.ctor_to_union or short_c in self.ctor_to_union:
+                args = self._positional_constructor_values(arguments)
                 ukey = cname if cname in self.ctor_to_union else short_c
                 uname, cidx = self.ctor_to_union[ukey]
                 uspec = self._ensure_union(uname)
@@ -3108,19 +3124,24 @@ class _CoreLowerer:
                     lhs_t = self._lower_type(uspec.ctors[0][1][0][1], env, gvars) if uspec.ctors[0][1] else IRNat()
                     rhs_t = self._lower_type(uspec.ctors[1][1][0][1], env, gvars) if uspec.ctors[1][1] else IRNat()
                 val = self._lower_expr(args[0], env, gvars, expected_ty=lhs_t if cidx == 0 else rhs_t)
-                return IRInl(rhs_t, val, uname) if cidx == 0 else IRInr(lhs_t, val, uname)
+                return (IRInl(rhs_t, val, uname) if cidx == 0 else IRInr(lhs_t, val, uname)), None
             if cname in env:
                 uid, _, ty = env[cname]
-                return self._lower_call_arguments(IRVar(uid), ty, args, env, gvars)
+                return self._lower_call_arguments(IRVar(uid), ty, arguments, env, gvars)
             resolved = self._resolve_callable_import(cname, node)
             if resolved is not None:
                 fn_term, fn_ty = resolved
-                return self._lower_call_arguments(fn_term, fn_ty, args, env, gvars)
-        fn_term = self._lower_expr(callee, env, gvars)
-        analyzer = _IRAnalyzer(self.domain)
-        analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
-        fn_ty, _, _ = analyzer.infer(fn_term)
-        return self._lower_call_arguments(fn_term, fn_ty, args, env, gvars)
+                return self._lower_call_arguments(fn_term, fn_ty, arguments, env, gvars)
+        if callee["kind"] == "call":
+            # Keep the declared result telescope when applying a returned callable.
+            fn_term, fn_ty = self._lower_call_expr(callee, env, gvars, expected_ty=None)
+        else:
+            fn_term, fn_ty = self._lower_expr(callee, env, gvars), None
+        if fn_ty is None:
+            analyzer = _IRAnalyzer(self.domain)
+            analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
+            fn_ty, _, _ = analyzer.infer(fn_term)
+        return self._lower_call_arguments(fn_term, fn_ty, arguments, env, gvars)
 
     def _lower_single_constructor_unpack(
         self,
@@ -3465,7 +3486,8 @@ class _CoreLowerer:
         closed_expected: IRTy = ret_ty
         for uid, pname, pspan, s_g, r_g, explicit_r, dom_ty in reversed(all_binders):
             closed_term = IRLam(uid, pname, tuple(pspan), s_g, r_g, dom_ty, closed_term, explicit_r)
-            closed_expected = IRPi(uid, s_g, r_g, dom_ty, closed_expected)
+            label = pname if self.binders[uid].role == "param" else None
+            closed_expected = IRPi(uid, s_g, r_g, dom_ty, closed_expected, label=label)
 
         # Solve any GHole grade inference targets via graded_inference.py
         solved_term, solved_exp, inferred_info = _solve_ir_grade_holes(self.protocol, closed_term, closed_expected, self.domain)

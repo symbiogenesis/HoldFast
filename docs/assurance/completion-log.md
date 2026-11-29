@@ -2981,6 +2981,10 @@ A typed local callable gives its vector type to an untyped lambda binder.
 The exact and bounded fixtures replay the lambda at the local callable's
 declared type and check the vector extent in both rows. A locked client uses
 the same spelling to pass a callback over an imported dependent callable.
+The client uses declared argument labels on the returned callable after
+specializing its length at `n + n`. The provider invokes the callback using
+its declared input label. A caller spelling the implementation's binder name
+or placing a positional argument after a label is refused before publication.
 The allowance and extent controls refuse, and an incompatible provider edit
 under a fresh lock leaves the published bundle intact.
 [Ordinary replay](../../tools/tests/test_holdfast_graded.py#_graded_let_modal) ·

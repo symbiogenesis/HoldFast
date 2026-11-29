@@ -429,14 +429,14 @@ public definition Fn(Nat length @ NatExact(0),
     Vec<Nat, length> values @ NatExact(1)) -> Vec<Nat, length> PreserveLength() =>
     (Nat size @ NatExact(0),
         Fn(Vec<Nat, size> input @ NatExact(1)) -> Vec<Nat, size> apply @ NatExact(1),
-        Vec<Nat, size> items @ NatExact(1)) => apply(items);
+        Vec<Nat, size> items @ NatExact(1)) => apply(input: items);
 """
         consumer = """module DependentClient;
 import DependentProvider as Provider;
 public definition Vec<Nat, (n + n)> Route(Nat n @ NatExact(0), Vec<Nat, (n + n)> values @ NatExact(1)) =>
     let Fn(Vec<Nat, (n + n)> input @ NatExact(1)) -> Vec<Nat, (n + n)> transform @ NatExact(1) =
         (copy @ NatExact(1)) => copy
-    in Provider.PreserveLength()(n + n)(transform, values);
+    in Provider.PreserveLength()(length: n + n)(transform: transform, values: values);
 """
         lock = workspace / "holdfast.lock.json"
         bundle = workspace / "checked.json"
@@ -491,6 +491,17 @@ Print Assumptions route_preserves_values.
                                 capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
         solver_ledger.audit(replay.stdout, 1, "DependentClient", ())
         rocq_cache.check_kernel(workspace, ["DependentCallback"])
+
+        for edited_call, diagnostic in (
+            ("(size: n + n)(transform: transform, values: values)", "expected argument label 'length', got 'size'"),
+            ("(length: n + n)(transform: transform, values)", "positional arguments cannot follow a named argument"),
+        ):
+            client.write_text(consumer.replace("(length: n + n)(transform: transform, values: values)", edited_call),
+                              encoding="utf-8")
+            relock()
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and diagnostic in error, error)
+            ensure(bundle.read_bytes() == checked, "invalid argument labels replaced the checked bundle")
 
         client.write_text(consumer.replace("copy @ NatExact(1)", "copy @ NatExact(0)"), encoding="utf-8")
         relock()
