@@ -10,6 +10,10 @@ That contract defines the selection criteria. The
 | [Handlers and async lifecycles](handlers-async.md) | Effect handlers, one-shot and multi-shot control, async tasks, structured scopes and cancellation |
 | [Interior mutability](interior-mutability.md) | Cells, snapshots, invariant opening and lifting, and local aliases |
 | [Metaprogramming](metaprogramming.md) | Typed introspection, derivation, hygienic generation and compiler services |
+| [Modal and staged polymorphism](modal-staged-polymorphism.md) | Unified five-axis modal/capture algebra and two-level compile-time mode/effect-row polymorphism |
+| [Quotients, IFC, and sessions](quotients-relational-sessions.md) | Axiom-free PER/AdapTT/Trocq transfer, relational/CT contracts, and priority-ordered session choreographies |
+| [Credits, ITrees, and layouts](credits-reactive-layouts.md) | Linear/amortized time credits in `Delta`, cofixpoint-free guarded ITrees, and bit-level CHERI layout lenses |
+| [Slotted e-graphs and kernel diversity](proof-automation-kernel-diversity.md) | Binder-aware slotted equality saturation and independent minimal-CIC second proof checking |
 | [Unified source contract](unified-source-contract.md) | One HoldFast codebase for software, proofs, the machine model and hardware, and native self-hosting |
 | [Assurance profiles](assurance-profiles.md) | Proposed Safe, Contracted and Complete presets and evidence presentation beside declarations |
 | [Hosted application profile](../language/application-profile.md) | Host execution, foreign lifetimes, cancellation, durable recovery and adoption |

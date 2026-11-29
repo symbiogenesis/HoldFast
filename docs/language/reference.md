@@ -524,6 +524,10 @@ governs additional domains and grade-directed authoring tools.
 | `async`, `scope`, `spawn`, `await`, `commit`, `on cancel` | [Structured tasks](../extensions/handlers-async.md) | S |
 | Cells, snapshots and local aliases | [Interior mutability](../extensions/interior-mutability.md) | D |
 | Descriptors, derivation and generated declarations | [Metaprogramming](../extensions/metaprogramming.md) | D |
+| `captures`, mode-crossing lattice, `mode m` / `effects E` 2LTT staging | [Modal and staged polymorphism](../extensions/modal-staged-polymorphism.md) | D |
+| `quotient`, AdapTT/Trocq transfer, `relational ensures`, `declassify`, session choreographies | [Quotients, IFC, and sessions](../extensions/quotients-relational-sessions.md) | D |
+| Linear resource/time credits in `Delta`, guarded `ITree`, bit-level layout lenses | [Credits, ITrees, and layouts](../extensions/credits-reactive-layouts.md) | D |
+| Slotted e-graph saturation and independent minimal-CIC dual checking | [Slotted e-graphs and kernel diversity](../extensions/proof-automation-kernel-diversity.md) | D |
 | `machine`, `hardware`, `state`, `register`, `transition`, `rule`, `schedule` | [Whole-system authorship](../extensions/unified-source-contract.md) | S |
 
 `scope` names only a structured task scope; invariant lifting uses `open`.
