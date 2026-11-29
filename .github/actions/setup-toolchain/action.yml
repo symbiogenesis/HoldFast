@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+
+name: Set up HoldFast Python tools
+description: Install the Python minor and uv version pinned by the tool manifest.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up the project's Python minor
+      uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      with:
+        python-version-file: tools/pyproject.toml
+
+    - name: Install the project's pinned uv
+      shell: bash
+      run: |
+        python - <<'PY'
+        import subprocess
+        import sys
+        import tomllib
+        from pathlib import Path
+
+        project = tomllib.loads(Path("tools/pyproject.toml").read_text(encoding="utf-8"))
+        requirement = "uv" + project["tool"]["uv"]["required-version"]
+        subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+                        "--only-binary=:all:", requirement], check=True)
+        PY
