@@ -49,6 +49,8 @@ COMMANDS: tuple[Command, ...] = (
             lane="guest", host_ok=frozenset({"check", "generate", "--help", "-h"})),
     Command("holdfast-playground", "toolchain.cli.holdfast_playground",
             "serve the unified HoldFast browser editor with dependent mathematics", lane="guest"),
+    Command("holdfast-site", "toolchain.cli.holdfast_site",
+            "build the static Playground and Markdown documentation for GitHub Pages"),
     Command("holdfast-parser", "toolchain.cli.holdfast_parser",
             "parse HoldFast, elaborate dependent mathematics and replay proofs", lane="guest"),
 )

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Serve the browser-only playground documented in the [playground guide](../../docs/tooling/playground.md#scope-and-launch).
+# Build the [Playground and documentation site](../../docs/tooling/playground.md#language-guides-and-discovery).
 
 name: pages
 
@@ -34,11 +34,32 @@ jobs:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
-      - name: Upload static docs artifact
+      - name: Set up the project's Python minor
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version-file: tools/pyproject.toml
+
+      - name: Install the project's pinned uv
+        shell: python
+        run: |
+          import subprocess
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          project = tomllib.loads(Path("tools/pyproject.toml").read_text(encoding="utf-8"))
+          requirement = "uv" + project["tool"]["uv"]["required-version"]
+          subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+                          "--only-binary=:all:", requirement], check=True)
+
+      - name: Build the Playground and documentation
+        run: python tools/run.py holdfast-site --output out/site
+
+      - name: Upload generated Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: ${{ env.PAGES_ARTIFACT }}
-          path: docs
+          path: out/site
 
   deploy:
     # The upload can finish before its artifact is visible to deploy-pages.

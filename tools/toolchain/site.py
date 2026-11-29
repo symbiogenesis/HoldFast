@@ -1,0 +1,301 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Build the GitHub Pages artifact from the Playground assets and tracked Markdown."""
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from html import escape
+from pathlib import Path
+from textwrap import shorten
+from typing import cast, override
+from urllib.parse import quote
+from xml.etree import ElementTree
+
+from markdown_it import MarkdownIt
+from markdown_it.renderer import RendererHTML
+from markdown_it.token import Token
+from markdown_it.utils import EnvType, OptionsDict
+
+from toolchain.site_highlight import CodeHighlighter
+from toolchain.site_links import SitePaths, add_heading_ids, relative_route
+
+SITE_URL = "https://symbiogenesis.github.io/HoldFast/"
+_PREVIEW = "playground-preview.png"
+_HTML = "text/html; charset=utf-8"
+_GUIDES = {
+    "borrow-checking/": "Borrow checking",
+    "graded-types/": "Graded types",
+    "dependent-types/": "Dependent types",
+    "formal-verification/": "Formal verification",
+}
+_NAV = {**_GUIDES, "documentation/": "Documentation"}
+_CONTENT_TYPES = {
+    ".html": _HTML,
+    ".css": "text/css; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".xml": "application/xml; charset=utf-8",
+}
+_METADATA = re.compile(r"<!-- (seo-title|description): ([^\n]+?) -->")
+_ANCHOR = r'<a id="([^\s"<>]+)">'
+_ANCHOR_BLOCK = re.compile(_ANCHOR + r"</a>\s*")
+
+
+@dataclass(frozen=True)
+class SiteFile:
+    body: bytes
+    content_type: str
+
+
+def build_site(root: Path) -> dict[str, SiteFile]:
+    """Build one in-memory snapshot for Pages and the loopback asset allowlist."""
+    root = root.resolve()
+    paths = SitePaths(root)
+    renderer = _Articles(paths, CodeHighlighter(root))
+    files = {}
+    for source, destination in paths.assets.items():
+        data = _source_path(root, source).read_bytes()
+        files[destination] = SiteFile(data, _CONTENT_TYPES.get(Path(destination).suffix, "application/octet-stream"))
+    for source, route in paths.routes.items():
+        data = renderer.page(source, _source_path(root, source).read_text(encoding="utf-8"))
+        files[route + "index.html"] = SiteFile(data.encode("utf-8"), _HTML)
+    sitemap = ElementTree.Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
+    for route in sorted({"", *paths.routes.values()}):
+        url = ElementTree.SubElement(sitemap, "url")
+        ElementTree.SubElement(url, "loc").text = SITE_URL + quote(route)
+    ElementTree.indent(sitemap, space="  ")
+    files["sitemap.xml"] = SiteFile(ElementTree.tostring(sitemap, encoding="utf-8", xml_declaration=True) + b"\n",
+                                   _CONTENT_TYPES[".xml"])
+    return files
+
+
+def _source_path(root: Path, source: str) -> Path:
+    path = root / source
+    if path.resolve() != path:
+        raise ValueError(f"site source must be a regular file in the checkout: {source}")
+    return path
+
+
+def write_site(files: dict[str, SiteFile], output: Path) -> None:
+    """Write the artifact to a fresh directory so deleted routes cannot survive a build."""
+    output.mkdir(parents=True)
+    for name, asset in files.items():
+        path = output / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(asset.body)
+
+
+def _inline_text(token: Token) -> str:
+    if token.children is None:
+        return token.content
+    return "".join(_inline_text(child) if child.type not in {"html_inline", "softbreak", "hardbreak"}
+                   else " " for child in token.children)
+
+
+def _paragraph_at(tokens: list[Token], index: int) -> Token | None:
+    if index + 2 < len(tokens) and [t.type for t in tokens[index:index + 3]] == [
+            "paragraph_open", "inline", "paragraph_close"]:
+        return tokens[index + 1]
+    return None
+
+
+def _headings(tokens: list[Token]) -> list[tuple[str, str]]:
+    headings = []
+    for index, token in enumerate(tokens):
+        if token.type == "heading_open" and token.tag == "h2":
+            anchor = token.attrGet("id")
+            if isinstance(anchor, str):
+                headings.append((anchor, _inline_text(tokens[index + 1]).strip()))
+    return headings
+
+
+class _ArticleRenderer(RendererHTML):
+    def __init__(self, highlighter: CodeHighlighter) -> None:
+        self.highlighter = highlighter
+        super().__init__()
+
+    @override
+    def fence(self, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType) -> str:
+        token = tokens[idx]
+        return self.highlighter.figure(token.content, token.info)
+
+    code_block = fence
+
+    @override
+    def html_block(self, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType) -> str:
+        content = tokens[idx].content
+        if content.lstrip().startswith("<!--"):
+            return ""
+        lines = []
+        for line in content.splitlines():
+            if anchor := _ANCHOR_BLOCK.fullmatch(line.strip()):
+                lines.append(f'<a id="{escape(anchor[1])}"></a>')
+            else:
+                lines.append(escape(line, quote=False))
+        return "\n".join(lines) + "\n"
+
+    @override
+    def html_inline(self, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType) -> str:
+        raw = tokens[idx].content
+        if ((anchor := re.fullmatch(_ANCHOR, raw)) and idx + 1 < len(tokens)
+                and tokens[idx + 1].type == "html_inline" and tokens[idx + 1].content == "</a>"):
+            return f'<a id="{escape(anchor[1])}">'
+        if (raw == "</a>" and idx > 0 and tokens[idx - 1].type == "html_inline"
+                and re.fullmatch(_ANCHOR, tokens[idx - 1].content)):
+            return "</a>"
+        return escape(raw, quote=False)
+
+    def table_open(self, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType) -> str:
+        return ('<div class="topic-table" tabindex="0" role="region" aria-label="Table">'
+                + self.renderToken(tokens, idx, options, env))
+
+    def table_close(self, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType) -> str:
+        return self.renderToken(tokens, idx, options, env).rstrip("\n") + "</div>\n"
+
+
+class _Articles:
+    def __init__(self, paths: SitePaths, highlighter: CodeHighlighter) -> None:
+        self.paths = paths
+        self.md = MarkdownIt("commonmark", {"html": True},
+                             renderer_cls=lambda _: _ArticleRenderer(highlighter)).enable(["table", "strikethrough"])
+        self.renderer = cast("RendererHTML", self.md.renderer)
+
+    def _rewrite_links(self, source: str, tokens: list[Token]) -> None:
+        attributes = {"link_open": "href", "image": "src"}
+        for token in tokens:
+            attribute = attributes.get(token.type)
+            if attribute is not None and isinstance(target := token.attrGet(attribute), str) and target:
+                token.attrSet(attribute, self.paths.rewrite(source, target))
+            if token.children is not None:
+                self._rewrite_links(source, token.children)
+
+    def _render(self, tokens: list[Token]) -> str:
+        return self.renderer.render(tokens, self.md.options, {})
+
+    def _inline(self, token: Token) -> str:
+        return self.renderer.renderInline(token.children or [], self.md.options, {})
+
+    def _guide_actions(self, token: Token) -> str:
+        children = token.children or []
+        first = next((child for child in children if child.type == "link_open"), None)
+        if first is None:
+            return self._render([Token("paragraph_open", "p", 1), token, Token("paragraph_close", "p", -1)])
+        first.attrSet("class", "topic-action")
+        actions = [child for child in children if child.type != "text" or child.content.strip() != "·"]
+        return f'<div class="topic-actions">{self.renderer.renderInline(actions, self.md.options, {})}</div>'
+
+    def page(self, source: str, markdown: str) -> str:
+        route = self.paths.routes[source]
+        tokens = self.md.parse(markdown)
+        add_heading_ids(tokens)
+        self._rewrite_links(source, tokens)
+        start = next((index for index, token in enumerate(tokens)
+                      if token.type == "heading_open" and token.tag == "h1" and token.level == 0), None)
+        if start is None:
+            raise ValueError(f"{source}: a published document needs a level-one title")
+        heading = tokens[start + 1]
+        title = _inline_text(heading).strip()
+        anchor = escape(str(tokens[start].attrGet("id")))
+        metadata = dict(_METADATA.findall("\n".join(token.content for token in tokens[:start]
+                                                    if token.type == "html_block")))
+        end = start + 3
+        lead = ""
+        summary = title
+        if intro := _paragraph_at(tokens, end):
+            lead = f'<p class="topic-lead">{self._inline(intro)}</p>'
+            summary = _inline_text(intro)
+            end += 3
+        actions = ""
+        if route in _GUIDES and (action := _paragraph_at(tokens, end)):
+            actions = self._guide_actions(action)
+            end += 3
+        body = tokens[:start] + tokens[end:]
+        headline = self._inline(heading)
+        if route in _GUIDES:
+            accent = escape(_GUIDES[route].capitalize())
+            if headline.startswith(accent):
+                headline = f'<span class="title-accent">{accent}</span>' + headline.removeprefix(accent)
+        return _page_html(
+            route=route, title=metadata.get("seo-title", f"{title} | HoldFast"),
+            description=metadata.get("description", shorten(summary, width=160, placeholder="…")),
+            intro=f'<h1 id="{anchor}">{headline}</h1>{lead}{actions}',
+            toc=_table_of_contents(_headings(body)), content=self._render(body),
+            source_url=self.paths.source_url(source),
+        )
+
+
+def _table_of_contents(headings: list[tuple[str, str]]) -> str:
+    if len(headings) < 4:
+        return ""
+    links = "\n".join(f'<li><a href="#{escape(quote(anchor))}">{escape(title)}</a></li>'
+                      for anchor, title in headings)
+    return f'<nav class="topic-toc" aria-label="On this page"><h2>On this page</h2><ul>\n{links}\n</ul></nav>'
+
+
+def _page_html(*, route: str, title: str, description: str, intro: str, toc: str,
+               content: str, source_url: str) -> str:
+    title, description = escape(title), escape(description)
+    canonical = escape(SITE_URL + quote(route))
+    home = escape(relative_route(route, ""))
+    icon = escape(relative_route(route, "holdfast-icon.svg"))
+    style = escape(relative_route(route, "style.css"))
+    topic_style = escape(relative_route(route, "topic.css"))
+    nav = []
+    for path, label in _NAV.items():
+        current = ' aria-current="page"' if path == route else ""
+        nav.append(f'<a class="nav-item" href="{escape(relative_route(route, path))}"{current}>{label}</a>')
+    navigation = "\n                ".join(nav)
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="referrer" content="no-referrer">
+    <title>{title}</title>
+    <meta name="description" content="{description}">
+    <link rel="canonical" href="{canonical}">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="HoldFast Playground">
+    <meta property="og:title" content="{title}">
+    <meta property="og:description" content="{description}">
+    <meta property="og:url" content="{canonical}">
+    <meta property="og:image" content="{SITE_URL}{_PREVIEW}">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="HoldFast Playground. Systems programming and formal proofs.">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" type="image/svg+xml" href="{icon}">
+    <link rel="stylesheet" href="{style}">
+    <link rel="stylesheet" href="{topic_style}">
+</head>
+<body class="topic-page">
+    <header class="topic-header">
+        <div class="topic-header-inner">
+            <a class="brand" href="{home}" aria-label="HoldFast Playground home">
+                <img class="brand-mark" src="{icon}" width="36" height="36" alt="">
+                <span class="brand-wordmark">HoldFast<span class="brand-pill">Playground</span></span>
+            </a>
+            <nav class="topic-nav" aria-label="Language guides and documentation">
+                {navigation}
+            </nav>
+        </div>
+    </header>
+    <main class="topic-main">
+        <article>
+            <header class="topic-intro">{intro}</header>
+            <div class="topic-content">
+{toc}
+{content}
+            </div>
+            <footer class="topic-source"><a href="{escape(source_url)}">View Markdown on GitHub</a></footer>
+        </article>
+    </main>
+</body>
+</html>
+"""

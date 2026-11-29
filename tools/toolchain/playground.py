@@ -13,9 +13,11 @@ import threading
 import time
 from contextlib import suppress
 from dataclasses import dataclass, field
+from functools import cached_property
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import cast, override
+from urllib.parse import unquote
 
 from toolchain import proofenv
 from toolchain._isolated_worker import IsolatedBatchWorker, worker_env_key
@@ -34,6 +36,7 @@ from toolchain.lsp import Server
 from toolchain.parser import bytecode_interpreter
 from toolchain.playground_worker import TIMEOUT_EXIT, require_parser
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message, encode_body
+from toolchain.site import SiteFile, build_site
 from toolchain.source import SourceSnapshot
 
 MAX_SESSIONS = 8
@@ -43,17 +46,6 @@ WORKER_SECONDS = 5
 MAX_AUTHORING_FINDINGS = 8192
 _SUBPROCESS_RUN = subprocess.run
 _BATCH_WORKER = IsolatedBatchWorker()
-ASSETS = {"/": ("index.html", "text/html; charset=utf-8"),
-          "/index.html": ("index.html", "text/html; charset=utf-8"),
-          "/app.mjs": ("app.mjs", "text/javascript; charset=utf-8"),
-          "/style.css": ("style.css", "text/css; charset=utf-8"),
-          "/topic.css": ("topic.css", "text/css; charset=utf-8"),
-          "/holdfast-icon.svg": ("holdfast-icon.svg", "image/svg+xml"),
-          "/sitemap.xml": ("sitemap.xml", "application/xml; charset=utf-8"),
-          "/borrow-checking/": ("borrow-checking/index.html", "text/html; charset=utf-8"),
-          "/graded-types/": ("graded-types/index.html", "text/html; charset=utf-8"),
-          "/dependent-types/": ("dependent-types/index.html", "text/html; charset=utf-8"),
-          "/formal-verification/": ("formal-verification/index.html", "text/html; charset=utf-8")}
 
 
 def _validate_result(response: dict[str, object], request: dict[str, object], digest: str) -> None:
@@ -278,7 +270,7 @@ class PlaygroundServer(HTTPServer):
 
     request_queue_size = 8
 
-    def __init__(self, port: int = 8765, *, mathematical_parser: Path, assets: Path | None = None) -> None:
+    def __init__(self, port: int = 8765, *, mathematical_parser: Path) -> None:
         self.token = secrets.token_urlsafe(32)
         self.mathematical_parser = mathematical_parser
         self.parser_sha256 = file_sha256(mathematical_parser)
@@ -294,11 +286,13 @@ class PlaygroundServer(HTTPServer):
                 self.compiler_inputs.append(bytecode_interpreter(mathematical_parser))
         self.generation = self.compiler_generation()
         self.sessions: dict[str, Session] = {}
-        self.assets = (Path(__file__).resolve().parents[2] / "docs"
-                       if assets is None else assets)
         super().__init__(("127.0.0.1", port), PlaygroundHandler)
         self.authority = f"127.0.0.1:{self.server_address[1]}"
         self.origin = f"http://{self.authority}"
+
+    @cached_property
+    def assets(self) -> dict[str, SiteFile]:
+        return build_site(Path(__file__).resolve().parents[2])
 
     @property
     def launch_url(self) -> str:
@@ -416,16 +410,19 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
         if not self._authority():
             return
         path = self.path.partition("?")[0]
-        asset = ASSETS.get(path if path in {"/", "/index.html"} else self.path)
+        if path not in {"/", "/index.html"} and path != self.path:
+            self._error(404, "Unknown playground asset")
+            return
+        name = unquote(path.removeprefix("/") + ("index.html" if path.endswith("/") else ""))
+        try:
+            asset = self.playground.assets.get(name)
+        except (OSError, ValueError, RuntimeError):
+            self._error(503, "Playground assets unavailable")
+            return
         if asset is None:
             self._error(404, "Unknown playground asset")
             return
-        try:
-            body = (self.playground.assets / asset[0]).read_bytes()
-        except OSError:
-            self._error(503, "Playground assets unavailable")
-            return
-        self._send(200, body, asset[1])
+        self._send(200, asset.body, asset.content_type)
 
     def _read_json(self, size: int) -> dict[str, object]:
         self._body_read = True

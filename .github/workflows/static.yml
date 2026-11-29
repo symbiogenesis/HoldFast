@@ -51,3 +51,7 @@ jobs:
 
       - name: Check Python and Markdown
         run: python tools/run.py validate --static
+
+      - name: Check the generated documentation site
+        if: runner.os == 'Linux'
+        run: python tools/run.py test --only holdfast_playground_search

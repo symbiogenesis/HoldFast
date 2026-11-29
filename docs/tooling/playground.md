@@ -18,16 +18,34 @@ loopback service. [Browser editor asset terms](../../THIRD-PARTY.md#browser-edit
 
 ## Language guides and discovery
 
-The playground links to static guides for [borrow checking](../borrow-checking/index.html),
-[graded types](../graded-types/index.html), [dependent types](../dependent-types/index.html),
-and [formal verification](../formal-verification/index.html). The guides render
-as HTML without JavaScript. They show HoldFast source and link to the native
-checks or browser exercises. Links with `?example=<id>#playground` open the
-editor with an example from its catalog. Unknown IDs open the default example.
+The playground links to guides for [borrow checking](../borrow-checking/index.md),
+[graded types](../graded-types/index.md), [dependent types](../dependent-types/index.md),
+and [formal verification](../formal-verification/index.md). The guides show
+HoldFast source and link to native checks or browser exercises. Links with
+`?example=<id>#playground` open an example from the editor's catalog. Unknown
+IDs open the default example.
 
-The [Pages workflow](../../.github/workflows/pages.yml) publishes the guides and
-[sitemap](../sitemap.xml) directly from `docs/`. The sitemap lists the public
-canonical URLs. Example URLs share the home page's canonical URL.
+The [Pages workflow](../../.github/workflows/pages.yml) builds and publishes
+standalone HTML from the tracked Markdown under `docs/` and the
+[project plan](../../PLAN.md). The [documentation index](../README.md) lists
+guides, references, and tool contracts. Generated pages use the shared
+playground styles, render without JavaScript, and link to the Markdown source
+on GitHub. The build preserves explicit anchors and maps relative links to
+other published Markdown files to their site URLs.
+
+Use relative Markdown links when editing an article. Keep existing explicit
+anchors when renaming a heading. A guide can set its page title and search
+description using the `seo-title` and `description` comments before its first
+heading. Label HoldFast code fences `hf`. The build highlights HoldFast syntax
+and uses pinned Pygments for other recognized languages. Unlabeled and `text`
+fences display as plain text.
+
+Run `python tools/run.py holdfast-site --output out/site` to build a local
+copy in a new directory. The native playground builds the same site on the
+first page request and serves it from memory. [Tool commands](../../tools/README.md#commands)
+
+The generated sitemap lists the public canonical URLs. Example URLs share
+the home page's canonical URL.
 
 After a Pages deployment, fetch the [public sitemap](https://symbiogenesis.github.io/HoldFast/sitemap.xml)
 and verify that it and each listed URL return HTTP 200. Check that each page's
@@ -97,11 +115,12 @@ text is rendered as text. Monaco failure leaves compile and evaluate available.
 ## Local transport
 
 The server binds IPv4 loopback and checks the exact Host and any supplied
-Origin. It serves a fixed asset allowlist and applies no-store, no-referrer and
-framing protections. The startup URL carries a random bearer token in its
-fragment. The page removes the fragment and sends the token on every
-same-origin API request. The service accepts source text, with no client
-selection of executables or disk paths.
+Origin. It serves the site files generated at launch from an in-memory
+allowlist and applies no-store, no-referrer and framing protections. The
+startup URL carries a random bearer token in its fragment. The page removes
+the fragment and sends the token on every same-origin API request. The
+service accepts source text, with no client selection of executables or disk
+paths.
 
 Send API requests as UTF-8 JSON POSTs with `Content-Type: application/json`
 and `Authorization: Bearer TOKEN`.
@@ -168,6 +187,9 @@ operation runs.
 
 ## Acceptance
 
+The [published page controls](../../tools/tests/test_holdfast_playground_search.py)
+check routes, canonical URLs, the sitemap, internal links and fragments, and
+code rendering.
 The [HTTP controls](../../tools/tests/test_holdfast_playground.py) exercise
 authentication, session isolation, real editor requests, bounded failures
 and stale-result handling. The

@@ -2,6 +2,14 @@
 
 This file records third-party dependencies, development tools, and reference readings for the HoldFast repository, following [COPYRIGHT.md](COPYRIGHT.md).
 
+## Documentation highlighting
+
+The [Pages builder](docs/tooling/playground.md#language-guides-and-discovery)
+uses pinned Pygments 2.21.0 to tokenize labeled code blocks. The selected
+[license](https://github.com/pygments/pygments/blob/2.21.0/LICENSE) is BSD-2-Clause.
+The wheel is a locked build dependency. Pages distributes the authored snippets
+with HTML spans and HoldFast's CSS.
+
 ## Independent SCIP reader
 
 The locked-package index targets the [SCIP schema at revision `1c2b6db`](https://github.com/scip-code/scip/blob/1c2b6db7e560d5233c944f36e4ac1377cc6963fc/scip.proto),
