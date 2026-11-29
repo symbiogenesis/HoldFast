@@ -13,6 +13,7 @@ const MAX_NAT_VALUE = 10n ** 256n - 1n;
 
 export const EXAMPLES = {
   squares: {
+    summary: "Pure functions, compile-time constants, and expression bodies—try Square(7) in the Console.",
     expression: "Square(7)",
     valueType: "Nat",
     suggestions: [
@@ -41,6 +42,7 @@ public Nat Main() => SumOfSquares(3, 4);
 `,
   },
   branches: {
+    summary: "Conditional control flow with if/else branches and Boolean return values.",
     expression: "WithinLimit(8)",
     valueType: "bool",
     suggestions: [
@@ -77,6 +79,7 @@ public bool SameSquare(Nat left, Nat right)
 `,
   },
   logic: {
+    summary: "Boolean combinators, range comparisons, and named call-site arguments.",
     expression: "CanProceed(value: 8, paused: false)",
     valueType: "bool",
     suggestions: [
@@ -104,6 +107,7 @@ public bool Main() => CanProceed(value: 8, paused: false);
 `,
   },
   subtraction: {
+    summary: "Guarded natural subtraction and total saturating subtraction with Nat.SaturatingSub.",
     expression: "Remaining(total: 5, used: 8)",
     valueType: "Nat",
     suggestions: [
@@ -139,6 +143,7 @@ public Nat Main() => Remaining(total: 12, used: 5);
 `,
   },
   division: {
+    summary: "Zero-guarded integer division and remainder with left-associative precedence.",
     expression: "Groups(count: 17, size: 5)",
     valueType: "Nat",
     suggestions: [
@@ -196,6 +201,7 @@ public Nat Main() => Groups(count: 17, size: 5);
 `,
   },
   constants: {
+    summary: "Compile-time const parameters folded statically alongside runtime inputs.",
     expression: "Process(5)",
     valueType: "Nat",
     suggestions: [
@@ -223,6 +229,7 @@ public Nat Process(Nat sample) => Scale(gain: Gain, sample: sample);
 `,
   },
   bindings: {
+    summary: "Explicitly typed immutable let bindings and readable underscore number literals.",
     expression: "Count(true)",
     valueType: "Nat",
     suggestions: [
@@ -249,6 +256,7 @@ public Nat Count(bool selected)
 `,
   },
   named: {
+    summary: "Self-documenting named call-site arguments with module-level constants.",
     expression: "Total()",
     valueType: "Nat",
     suggestions: [
@@ -273,6 +281,7 @@ public Nat Total()
 `,
   },
   generic: {
+    summary: "Polymorphic type inference, first-class lambdas, and inline proof assertions.",
     label: "Generics & higher-order functions",
     expression: "HigherOrder()",
     valueType: "Nat",
@@ -308,6 +317,7 @@ public lemma Result()
 `,
   },
   vectors: {
+    summary: "Length-indexed Vec<T, n> and bounded Fin<n> indices eliminate out-of-bounds reads.",
     label: "Indexed vectors & safe lookup",
     expression: "Second()",
     valueType: "Nat",
@@ -341,6 +351,7 @@ public lemma SelectedValue()
 `,
   },
   dependent: {
+    summary: "Dependent function signatures and machine-checked lemma proof blocks.",
     label: "Dependent functions & length proofs",
     expression: "PreservedValue()",
     valueType: "Nat",
@@ -382,6 +393,7 @@ public lemma SameValue()
 `,
   },
   formatting: {
+    summary: "Dedented multiline raw strings and capacity-checked TextBuilder<N> formatting.",
     label: "Raw strings & checked formatting",
     expression: "FormatPacket(42, true).Written",
     valueType: "Nat",
@@ -452,6 +464,7 @@ public lemma SmallBufferFailsClosed()
 `,
   },
   ergonomics: {
+    summary: "Records, computed properties, immutable with { ... } updates, and flow-refined guards.",
     label: "Records, properties, updates & guards",
     expression: "StepIfPositive(2, Counter(Value: 10, Limit: 5))",
     valueType: "Nat",
@@ -7773,7 +7786,7 @@ function initPlaygroundUi() {
     if (!container) return;
     container.replaceChildren();
     if (!Array.isArray(suggestions) || !suggestions.length) return;
-    container.append(element("span", "muted", "Try:"));
+    container.append(element("span", "suggestion-label", "Try:"));
     for (const item of suggestions) {
       const chip = element("button", "suggestion-chip", `${item.expression} : ${item.valueType}`);
       chip.type = "button";
@@ -7784,6 +7797,19 @@ function initPlaygroundUi() {
       });
       container.append(chip);
     }
+  }
+
+  function updateActiveExampleUi(name) {
+    const example = EXAMPLES[name];
+    if ($("example-summary")) {
+      $("example-summary").textContent = example?.summary || "";
+    }
+    document.querySelectorAll("[data-load-example]").forEach((button) => {
+      if (!button.classList?.contains("quick-chip")) return;
+      const active = button.getAttribute("data-load-example") === name;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
   }
 
   function loadExample(name, { scrollIntoView = false } = {}) {
@@ -7801,6 +7827,7 @@ function initPlaygroundUi() {
     $("examples").value = name;
     $("expression").value = example.expression;
     $("value-type").value = example.valueType;
+    updateActiveExampleUi(name);
     renderSuggestions(example.suggestions);
     clearEvaluation();
     if (state.text !== example.source) setSource(example.source);
@@ -7875,23 +7902,23 @@ function initPlaygroundUi() {
         { token: "variable", foreground: "C8D4E9" },
       ],
       colors: {
-        "editor.background": "#10141C",
-        "editor.foreground": "#CDD7EB",
-        "editorLineNumber.foreground": "#46536A",
-        "editorLineNumber.activeForeground": "#9BABCA",
-        "editor.selectionBackground": "#34436B80",
+        "editor.background": "#0E131D",
+        "editor.foreground": "#D3DFF2",
+        "editorLineNumber.foreground": "#4B5973",
+        "editorLineNumber.activeForeground": "#A3B4D4",
+        "editor.selectionBackground": "#32487880",
         "editor.inactiveSelectionBackground": "#303C5655",
-        "editor.lineHighlightBackground": "#1B223040",
-        "editorCursor.foreground": "#C5D0FF",
+        "editor.lineHighlightBackground": "#17203370",
+        "editorCursor.foreground": "#8FAEFF",
         "editorIndentGuide.background1": "#27314470",
         "editorIndentGuide.activeBackground1": "#53607A",
-        "editorWidget.background": "#1A2130",
-        "editorWidget.border": "#3C4861",
-        "editorHoverWidget.background": "#1A2130",
-        "editorHoverWidget.border": "#3C4861",
+        "editorWidget.background": "#172030",
+        "editorWidget.border": "#364561",
+        "editorHoverWidget.background": "#172030",
+        "editorHoverWidget.border": "#364561",
         "editorInlayHint.background": "#1C263555",
-        "editorInlayHint.foreground": "#788CAC",
-        "editorError.foreground": "#E49AA9",
+        "editorInlayHint.foreground": "#7E94B8",
+        "editorError.foreground": "#F48FA1",
       },
     });
     monaco.languages.registerHoverProvider("holdfast", {
@@ -8083,12 +8110,12 @@ function initPlaygroundUi() {
         theme: "holdfast-night",
         automaticLayout: true,
         fontFamily: '"Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace',
-        fontSize: 12,
-        lineHeight: 22,
-        padding: { top: 22, bottom: 20 },
+        fontSize: 13,
+        lineHeight: 23,
+        padding: { top: 20, bottom: 20 },
         minimap: { enabled: false },
         scrollBeyondLastLine: false,
-        smoothScrolling: false,
+        smoothScrolling: true,
         renderLineHighlight: "line",
         lineNumbersMinChars: 3,
         glyphMargin: false,
@@ -8388,9 +8415,19 @@ function initPlaygroundUi() {
   $("examples").addEventListener("change", () => {
     loadExample($("examples").value);
   });
+  let copyFeedbackTimer = null;
   $("copy-output").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(state.gallina);
+      const copyBtn = $("copy-output");
+      const label = copyBtn.querySelector?.("span") || copyBtn;
+      clearTimeout(copyFeedbackTimer);
+      copyBtn.classList?.add("is-copied");
+      label.textContent = "Copied!";
+      copyFeedbackTimer = setTimeout(() => {
+        copyBtn.classList?.remove("is-copied");
+        label.textContent = "Copy output";
+      }, 1800);
       activity("Gallina output copied");
     } catch {
       activity("Clipboard unavailable; select the output to copy it");
@@ -8469,6 +8506,62 @@ function initPlaygroundUi() {
     if (state.session) closeSession(state.session, { keepalive: true });
   });
 
+  if (topbar && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    const syncTopbarScroll = () => {
+      topbar.classList?.toggle("is-scrolled", (window.scrollY || 0) > 12);
+    };
+    window.addEventListener("scroll", syncTopbarScroll, { passive: true });
+    syncTopbarScroll();
+  }
+
+  if (typeof window !== "undefined" && typeof window.IntersectionObserver === "function") {
+    const navLinks = [...document.querySelectorAll(".topbar-nav a.nav-item")];
+    const navIds = new Set(
+      navLinks
+        .map((link) => link.getAttribute?.("href")?.slice(1))
+        .filter(Boolean)
+    );
+    const spySections = [...document.querySelectorAll("main > section[id]")].filter((section) =>
+      navIds.has(section.id)
+    );
+    if (spySections.length) {
+      const spyObserver = new window.IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const targetHref = `#${entry.target.id}`;
+            navLinks.forEach((link) => {
+              link.classList?.toggle("active", link.getAttribute?.("href") === targetHref);
+            });
+          }
+        },
+        { rootMargin: "-28% 0px -60% 0px" }
+      );
+      spySections.forEach((section) => spyObserver.observe(section));
+    }
+
+    const reducedMotion = Boolean(
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+    const revealSections = [...document.querySelectorAll(".info-section")];
+    if (!reducedMotion && revealSections.length) {
+      document.body?.classList?.add("reveal-ready");
+      const revealObserver = new window.IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            entry.target.classList?.add("is-visible");
+            revealObserver.unobserve(entry.target);
+          }
+        },
+        { threshold: 0.08 }
+      );
+      revealSections.forEach((section) => revealObserver.observe(section));
+    }
+  }
+
+  updateActiveExampleUi(state.exampleName);
   renderSuggestions(EXAMPLES.squares.suggestions);
   updateServiceUI();
   void connect();
