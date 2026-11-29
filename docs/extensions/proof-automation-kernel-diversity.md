@@ -52,22 +52,29 @@ fragment, a standalone second checker fits in a compact, auditable Python module
 with zero external theorem-prover code sharing:
 
 - **Enforced minimal-CIC boundary:** Refuses `SProp`, universe/sort
-  polymorphism (`Polymorphic`, `Cumulative`), `CoInductive`/`CoFixpoint`,
-  `Module Type`, primitive `Register`/`Primitive`, `vm_cast_no_check`,
-  `native_cast_no_check`, `native_compute`, `Admitted`/`admit`, and unledgered
-  `Axiom`/`Parameter` declarations before parsing.
+  polymorphism (`Polymorphic`, `Cumulative`, `NonCumulative`),
+  `CoInductive`/`CoFixpoint`, `Module Type`, primitive `Register`/`Primitive`,
+  `vm_cast_no_check`, `native_cast_no_check`, `native_compute`,
+  `Admitted`/`admit`, `Type in Type`, `Unset Guard`/`Unset Positivity`, and
+  unledgered `Axiom`/`Parameter` declarations before parsing.
 - **Core trusted checking algorithms:**
   1. **Predicative universe checking:** `Prop : Type(0)`, `Type(i) : Type(i+1)`,
      `Prod(_, Prop) : Prop`, and `Prod(Type(i), Type(j)) : Type(max(i, j))` with
-     strict prohibition of `Type(i) : Type(i)` cycles (`no_type_in_type`).
-  2. **Strict positivity checking:** Every inductive constructor domain checks
-     that the target inductive type never occurs strictly negatively (to the left
-     of an arrow), rejecting unsound paradox inductives (`Bad := mk : (Bad -> False) -> Bad`).
+     strict prohibition of `Type(i) : Type(i)` cycles (`no_type_in_type`), plus
+     inductive constructor universe predicativity (`ctor_arg_fits`,
+     `large_inductive_rejected`).
+  2. **Strict positivity & `Prop` elimination checking:** Every inductive
+     constructor domain checks delta-normalized (`whnf`) strict positivity
+     (`strictly_positive_arg`), rejecting negative occurrences even behind
+     transparent definitions, and restricts `Prop -> Type` large elimination to
+     empty or single-constructor prop-argument inductives (`prop_elim_allowed`).
   3. **Structural fixpoint guard checking:** Every recursive `Fix` call must
-     apply to a strict structural subterm extracted by a `Match` over the
-     designated `rec_arg`, rejecting diverging `Fix f (n : nat) := f n`.
+     apply a strict structural subterm of the inductive `rec_arg` parameter at
+     argument position `rec_arg` (`fix_call_guarded`, `fix_wrong_arg_rejected`),
+     rejecting diverging `Fix f (n : nat) := f n` and argument-swapping exploits.
   4. **Fuel-bounded conversion (`whnf` / `convertible`):** Decides αβδιζ- plus
-     η-conversion along with dependent `Match` motive instantiation.
+     η-conversion along with constructor-indexed `Match` branches and dependent
+     motive instantiation.
 
 Dual-kernel verification requires identical acceptance verdicts and closed
 assumption sets from **both** Rocq (`rocq c` + `rocqchk`) and the independent
@@ -77,12 +84,12 @@ minimal-CIC checker.
 
 | Obligation | Required artifact and refusal predicate |
 | --- | --- |
-| `SE-alpha` | Canonicalize α-equivalent binder terms into identical normalized e-classes; refuse conflating distinct free variables with bound slots. |
-| `SE-cert-sound` | Prove `slotted_cert_sound` over explicit de Bruijn interpretation and replay reconstructed Gallina proofs in Rocq; refuse unproved rewrites and budget overruns. |
+| `SE-alpha` | Canonicalize α-equivalent binder terms into distinct `slot` nodes (`slot_idx`); refuse conflating free variables (even `"$slot_0"`) with bound slots. |
+| `SE-cert-sound` | Prove `check_cert_sound` and `slotted_cert_sound` over explicit de Bruijn terms (`SEquiv`) and replay reconstructed `SlottedCert` Gallina proofs in Rocq; refuse unproved rewrites and budget overruns. |
 | `SE-capture-avoid` | Prove `eval_subst_sound` and `beta_eval_sound` and reject variable-capture rewrites such as `lam x. x = lam x. y`. |
-| `MC-universes` | Prove `no_type_in_type` and predicative product universe rules; reject `Type : Type`, `SProp`, and `Polymorphic`. |
-| `MC-positivity` | Prove strict-positivity refusal of negative recursive inductives (`Bad : (Bad -> False) -> Bad`). |
-| `MC-guard` | Reject unguarded recursive `Fix` definitions while accepting structurally decreasing functions (`add`, `length`). |
+| `MC-universes` | Prove `no_type_in_type`, `prod_sort_predicative`, and `large_inductive_rejected`; reject `Type : Type`, impredicative large inductives, `SProp`, and `Polymorphic`. |
+| `MC-positivity` | Prove strict-positivity refusal of negative recursive inductives (`strict_positivity_rejects_negative_rec`, `strict_positivity_rejects_nested_negative`) even behind delta definitions, plus `prop_or_elim_to_type_rejected`. |
+| `MC-guard` | Enforce `fix_call_guarded` (`fix_wrong_arg_rejected`) rejecting unguarded or wrong-argument recursive `Fix` definitions while accepting structurally decreasing functions (`myadd`). |
 | `MC-dual-check` | Cross-verify identical minimal-CIC Gallina modules in both Rocq 9.3.0 (`rocqchk`) and `minicic_checker` with empty assumption sets. |
 
 ## Qualification and implementation artifacts

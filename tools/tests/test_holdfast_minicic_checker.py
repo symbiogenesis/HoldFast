@@ -388,10 +388,28 @@ def _cli_extension_subcommands() -> None:
     ensure(bad_code == 1 and bad_layout.get("accepted") is False, "misaligned cap CLI should return 1")
 
     with tempfile.TemporaryDirectory(prefix="holdfast-cli-minicic-") as tmp:
-        src_path = Path(tmp) / "dual.v"
+        tmp_dir = Path(tmp)
+        src_path = tmp_dir / "dual.v"
         src_path.write_text(_DUAL_CHECK_GALLINA, encoding="utf-8")
         c_ok, p_ok = run_cli(["check-minicic", str(src_path)])
         ensure(c_ok == 0 and p_ok.get("accepted") is True, f"check-minicic CLI failed: {p_ok}")
+
+        modal_spec = tmp_dir / "modal.json"
+        modal_spec.write_text(json.dumps({"name": "hdr", "shape": "immutable_flat", "loan": "in", "local": True}), encoding="utf-8")
+        c_mod, p_mod = run_cli(["check-modal", "--spec", str(modal_spec)])
+        ensure(c_mod == 0 and p_mod.get("accepted") is True, f"check-modal --spec failed: {p_mod}")
+
+        layout_spec = tmp_dir / "layout.json"
+        layout_spec.write_text(
+            json.dumps({
+                "name": "CustomFrame",
+                "total_bits": 128,
+                "fields": [{"name": "a", "bit_off": 0, "bit_width": 64}, {"name": "b", "bit_off": 32, "bit_width": 64}],
+            }),
+            encoding="utf-8",
+        )
+        c_lay, p_lay = run_cli(["check-layout", "--spec", str(layout_spec)])
+        ensure(c_lay == 1 and p_lay.get("accepted") is False, f"check-layout --spec should fail overlap: {p_lay}")
 
 
 def cases() -> list[Case]:

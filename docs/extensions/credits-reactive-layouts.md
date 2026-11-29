@@ -29,17 +29,19 @@ packed CHERI hardware/wire serialization:
 Resource credits extend `Delta` with affine/linear integer tokens `$(n)`
 governed by strict splitting and non-duplication laws:
 
-- **Conservation and frame:** `credit_split (a + b)` partitions credits across
+- **Conservation and frame:** `credit_split` partitions credits across
   subcomputations cleanly without forging (`credit_conservation`); unused
   credits frame unchanged across calls (`credit_frame_rule`).
 - **Termination unification:** Because every recursive call or loop iteration
-  strictly consumes at least one credit, any finite initial budget `$B` gives an
-  immediate termination witness (`finite_credit_implies_termination`), uniting
-  structural `decreases` clauses with reaction-graph step bounds.
-- **Amortized potential (`AARA`):** Data structures carry declared potential
-  functions `Phi(state)` (such as `length(front)` for the two-stack queue) so
-  expensive periodic work (like stack reversal during dequeue) draws directly
-  from stored potential while preserving constant per-operation credit interfaces.
+  strictly consumes at least one credit, any finite initial budget gives an
+  immediate termination witness (`finite_credit_implies_termination`,
+  `loop_exec_bounded_by_credits`), uniting structural `decreases` clauses with
+  reaction-graph step bounds.
+- **Amortized potential (`AARA`):** `PotentialJudg` unifies linear credits with
+  potential functions `Phi(state)` (`potential_judg_sound`), including the
+  two-stack queue (`two_stack_enqueue_potential_judg`,
+  `two_stack_dequeue_potential_judg`) so expensive periodic work draws directly
+  from stored potential while preserving constant per-operation interfaces.
 
 <a id="guarded-interaction-trees"></a>
 
@@ -47,21 +49,22 @@ governed by strict splitting and non-duplication laws:
 
 HoldFast bans Rocq's `CoInductive` and `CoFixpoint` mechanisms from its kernel
 profile due to modularity and guard-checker complexity. Reactive services
-instead use **step-indexed Interaction Trees (`ITree`)** and **copattern
+instead use **step-indexed Interaction Trees (`ITree E R`)** and **copattern
 guardedness checking**:
 
-- **Step-indexed encoding:** `ITreeF E R X` offers `RetF r`, `TauF k`, and
-  `VisF e k`; finite-horizon approximation `ITreeN E R n` terminates at `FuelOut`
-  for `n = 0` by structural recursion on `nat`, and `ITree E R` is a coherent
-  family indexed over all horizons `n`.
+- **Step-indexed encoding:** `ITree E R` offers `ITFuelOut`, `ITRet r`, `ITTau k`,
+  and `ITVis e k` parameterized by event signature `E : Type -> Type`;
+  `approx` and `guarded_iter_coherent` model coherent infinite reactive trees
+  structurally over `nat` horizons without `CoFixpoint`.
 - **Productivity without `CoFixpoint`:** `guarded_iter` requires every
-  recursive unfolding to emit an observable `TauF` or `VisF` step before
+  recursive unfolding to emit an observable `ITTau` or `ITVis` step before
   re-entering the loop (`guarded_iter_productive`), ensuring structurally
   decreasing recursion in minimal CIC.
 - **Trace and handler laws:** Monadic laws (`bind_ret_l`, `bind_ret_r`,
   `bind_assoc`), handler interpretation (`interp_ret`, `interp_bind`), and weak
-  equivalence up to tau (`eutt`) discharge reactive protocol theorems such as
-  bounded request-response packet echo services (`echo_server_responds`).
+  equivalence up to finite `ITTau` steps (`eutt_n`, `eutt_n_tau_l`,
+  `eutt_n_tau_r`) discharge reactive protocol theorems such as bounded
+  request-response packet echo services (`echo_server_responds`).
 
 <a id="declarative-bit-level-layouts"></a>
 

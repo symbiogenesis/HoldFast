@@ -59,14 +59,18 @@ Mode crossing (`can_cross(shape, from_mode, to_mode)`) relaxes restricted
 modal axes safely when value representation guarantees semantic irrelevance:
 
 - `ShapeScalar` (machine integers, `bool`, zero-sized tokens) and
-  `ShapeImmutableFlat` cross safely from `Local`/`Once`/`Nonportable` toward `Global`/`Many`/`Portable`.
+  `ShapeImmutableFlat` cross safely across `Locality`/`Linearity`/`Contention`/`Portability`
+  from `Local`/`Once`/`Nonportable` toward `Global`/`Many`/`Portable`
+  (`ShapeImmutableFlat` still enforces `uniq_le` so `Aliased` never forges `Unique`).
 - `ShapeMutableRef` and `ShapeCapability` (CHERI authorities, linear handler
   resumptions, exclusive loans) are strictly refused from mode-crossing
   `Local -> Global` or `Aliased -> Unique`, preventing region or authority escape.
 
-Adjoint `Lock(C, m)` / `Unlock(m)` connect external host contexts (`Global`,
-unrestricted) to region-delimited local blocks (`Local`, capture-tracked) and
-unify handler `perform` capabilities with reachability typing.
+Adjoint `lock_mode` / `unlock_mode` (`Lock(C, m)` / `Unlock(m)`) form a verified
+Galois connection (`lock_unlock_galois`, `unlock_lock_counit`, `lock_unlock_unit`)
+connecting external host contexts (`Global`, unrestricted) to region-delimited
+local blocks (`Local`, capture-tracked) and unify handler `perform` capabilities
+with reachability typing.
 
 <a id="two-level-staged-polymorphism"></a>
 
@@ -81,13 +85,15 @@ template fn Get<mode m in [In, Ref], effects E <= {reads(self)}>
   (m Buffer self, usize idx) -> m Element effects E;
 ```
 
-- **Stage discipline:** Stage variables (`MVar`, `EffVar`) exist strictly in
-  `StageMeta`. After specialization, the emitted `StageObject` signature and body
-  contain **zero** `MVar` or `EffVar` nodes (`erased_object_stage_free`).
-- **Symbolic body soundness:** Template checking rejects any body that uses an
-  exclusive/mutating operation (`MutWrite`, `ConsumeOwned`) unless every
-  admitted mode instantiation satisfies `Unique` (`unconstrained_mode_cannot_mutate`),
-  and rejects any effect not permitted by `E`.
+- **Stage discipline:** Stage variables (`SMVar`, `SEVar`) exist strictly in
+  `StageExpr`/`StageTy`. After specialization (`specialize_ty`, `specialize_expr`),
+  the emitted `ObjTy`/`ObjExpr` contain **zero** stage variables
+  (`specialize_ty_stage_free`, `erased_object_stage_free`, contrasted with
+  `stage_var_not_stage_free`).
+- **Symbolic body soundness:** Template checking (`TemplateTyped`) rejects any body that uses an
+  exclusive/mutating operation (`SEMutWrite`) unless every
+  admitted mode instantiation allows mutation (`unconstrained_mode_cannot_mutate`),
+  and rejects any effect not permitted by `max_eff`.
 - **Pure specialization:** Instantiating `E = {}` produces an object function with
   verified zero runtime effects (`pure_instantiation_has_no_effects`) and binds a
   deterministic SHA-256 `SpecializationReceipt`.
@@ -96,12 +102,12 @@ template fn Get<mode m in [In, Ref], effects E <= {reads(self)}>
 
 | Obligation | Required artifact and refusal predicate |
 | --- | --- |
-| `MA-lattice` | Partial-order (`refl`, `antisym`, `trans`) and join/meet semilattice laws over the five mode axes and `CaptureSet` inclusion; reject any non-monotonic coercion. |
-| `MA-crossing` | Prove `ShapeScalar` / `ShapeImmutableFlat` safe crossing and prove `ShapeMutableRef` / `ShapeCapability` crossing refusal across `Local -> Global`. |
-| `MA-capture-escape` | Prove no `Local` capture identifier appears in a `Global`-moded closure result; reject escape at the binding/return span. |
-| `SP-staging` | Prove `specialize_mode_closed`, `specialize_eff_closed`, and `erased_object_stage_free` so runtime code never depends on unresolved stage variables. |
-| `SP-preservation` | Prove symbolic template well-typedness implies well-typedness of every constraint-satisfying monomorphic instance; reject unconstrained `Unique`/mutation access. |
-| `SP-effect-row` | Prove effect-row monotonicity and exact pure-instantiation effect absence; reject any hidden effect exceeding the declared upper bound. |
+| `MA-lattice` | Partial-order (`refl`, `antisym`, `trans`) and join/meet semilattice laws over the five mode axes, `lock_unlock_galois`, and `CaptureSet` inclusion; reject any non-monotonic coercion. |
+| `MA-crossing` | Prove `ShapeScalar` / `ShapeImmutableFlat` safe `Local -> Global` crossing (`mode_cross_scalar_global`, `mode_cross_immutable_flat_local_to_global`), `Aliased -> Unique` refusal, and `ShapeMutableRef` / `ShapeCapability` crossing refusal across `Local -> Global`. |
+| `MA-capture-escape` | Prove `modal_typed_closure_valid` and `local_capture_cannot_escape_global` so no `Local` capture identifier escapes into a `Global`-moded closure; reject escape at the binding/return span. |
+| `SP-staging` | Prove `stage_var_not_stage_free`, `specialize_ty_stage_free`, and `erased_object_stage_free` so runtime code never depends on unresolved stage variables. |
+| `SP-preservation` | Prove symbolic template well-typedness implies well-typedness of every constraint-satisfying monomorphic instance (`instantiate_preserves_typing`); reject unconstrained `Unique`/mutation access. |
+| `SP-effect-row` | Prove effect-row monotonicity (`effect_row_sub_monotonic`) and exact pure-instantiation effect absence (`pure_instantiation_has_no_effects`); reject any hidden effect exceeding the declared upper bound. |
 
 ## Qualification and implementation artifacts
 

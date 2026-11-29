@@ -596,8 +596,22 @@ def _run_diagnose_session(root: Path, args: argparse.Namespace) -> dict[str, obj
     }
 
 
+def _load_json_spec(spec_path: Path | None) -> dict[str, object] | None:
+    if spec_path is None:
+        return None
+    loaded = json.loads(spec_path.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        raise TypeError(f"spec {spec_path} must be a JSON object")
+    return cast("dict[str, object]", loaded)
+
+
 def _run_check_modal(args: argparse.Namespace) -> dict[str, object]:
-    loan = cast("modal_algebra.SurfaceLoanMode", args.loan)
+    spec = _load_json_spec(getattr(args, "spec", None))
+    loan_raw = spec.get("loan", args.loan) if spec is not None else args.loan
+    local_flag = bool(spec.get("local", args.local)) if spec is not None else args.local
+    shape_raw = spec.get("shape", args.shape) if spec is not None else args.shape
+    name_raw = str(spec.get("name", args.name)) if spec is not None else args.name
+    loan = cast("modal_algebra.SurfaceLoanMode", str(loan_raw))
     target = modal_algebra.Mode(
         modal_algebra.Locality.GLOBAL,
         modal_algebra.Uniqueness.ALIASED,
@@ -605,10 +619,10 @@ def _run_check_modal(args: argparse.Namespace) -> dict[str, object]:
         modal_algebra.Contention.SHARED,
         modal_algebra.Portability.PORTABLE,
     )
-    src_mode = modal_algebra.lower_surface_mode(loan, region_scoped=args.local)
-    shape = cast("modal_algebra.ShapeKind", args.shape)
+    src_mode = modal_algebra.lower_surface_mode(loan, region_scoped=local_flag)
+    shape = cast("modal_algebra.ShapeKind", str(shape_raw))
     verdict = modal_algebra.ModalChecker().check_crossing(
-        modal_algebra.ModalType(args.name, shape, src_mode),
+        modal_algebra.ModalType(name_raw, shape, src_mode),
         target,
     )
     return {
@@ -618,16 +632,24 @@ def _run_check_modal(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_specialize_staged(args: argparse.Namespace) -> dict[str, object]:
+    spec = _load_json_spec(getattr(args, "spec", None))
+    tpl_name = str(spec.get("template", args.template)) if spec is not None else args.template
+    mode_name = str(spec.get("mode", args.mode)) if spec is not None else args.mode
+    raw_effects = spec.get("effects", args.effect) if spec is not None else args.effect
+    eff_seq = raw_effects if isinstance(raw_effects, list) else list(args.effect)
     specializer = staged_poly.StagingSpecializer()
     tpl = (
         staged_poly.build_standard_map_template()
-        if args.template == "MapSlice"
+        if tpl_name == "MapSlice"
         else staged_poly.build_standard_get_template()
     )
-    eff_items = cast("frozenset[staged_poly.EffectLabel]", frozenset(e for e in args.effect if e in ("reads", "writes", "calls")))
+    eff_items = cast(
+        "frozenset[staged_poly.EffectLabel]",
+        frozenset(str(e) for e in eff_seq if str(e) in ("reads", "writes", "calls")),
+    )
     verdict = specializer.specialize(
         tpl,
-        mode_arg=cast("staged_poly.ConcreteMode", args.mode),
+        mode_arg=cast("staged_poly.ConcreteMode", mode_name),
         effects_arg=staged_poly.EffectRow(eff_items),
     )
     return {
@@ -639,30 +661,49 @@ def _run_specialize_staged(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_quotient(args: argparse.Namespace) -> dict[str, object]:
+    spec = _load_json_spec(getattr(args, "spec", None))
+    q_name = str(spec.get("name", args.name)) if spec is not None else args.name
+    rep_ty = str(spec.get("rep_type", "nat")) if spec is not None else "nat"
+    eq_rel = str(spec.get("eq_relation", "mod2_eq")) if spec is not None else "mod2_eq"
+    witness_cls = str(spec.get("witness_class", args.witness_class)) if spec is not None else args.witness_class
+    bad_resp = bool(spec.get("bad_respectful", args.bad_respectful)) if spec is not None else args.bad_respectful
+    op_name = str(spec.get("op_name", "ParityNext")) if spec is not None else "ParityNext"
     verdict = quotient_transfer.QuotientElaborator().check_quotient_and_transfer(
-        quotient=quotient_transfer.QuotientDecl(args.name, "nat", "mod2_eq", True, True),
+        quotient=quotient_transfer.QuotientDecl(q_name, rep_ty, eq_rel, True, True),
         operations=(
-            quotient_transfer.LiftedOperation("ParityNext", args.name, args.name, not args.bad_respectful),
+            quotient_transfer.LiftedOperation(op_name, q_name, q_name, not bad_resp),
         ),
-        witness=quotient_transfer.TransferWitness("nat", args.name, "mod2_rel", cast("quotient_transfer.RelClass", args.witness_class)),
+        witness=quotient_transfer.TransferWitness(rep_ty, q_name, f"{eq_rel}_rel", cast("quotient_transfer.RelClass", witness_cls)),
         polarity="covariant",
         needs_eq=True,
     )
     return {
         "accepted": verdict.accepted,
         "required_class": verdict.required_class,
+        "emitted_gallina": verdict.emitted_gallina,
         "errors": list(verdict.errors),
     }
 
 
 def _run_check_ifc(args: argparse.Namespace) -> dict[str, object]:
+    spec = _load_json_spec(getattr(args, "spec", None))
+    use_secret_branch = bool(spec.get("secret_branch", args.secret_branch)) if spec is not None else args.secret_branch
+    name = str(spec.get("name", "CliIfcCheck")) if spec is not None else "CliIfcCheck"
+    raw_labels_obj = spec.get("var_labels") if spec is not None else None
+    if isinstance(raw_labels_obj, dict):
+        labels: dict[str, relational_ifc.SecLabel] = {
+            str(k): "Secret" if v == "Secret" else "Public"
+            for k, v in raw_labels_obj.items()
+        }
+    else:
+        labels = cast("dict[str, relational_ifc.SecLabel]", {"pub": "Public", "sec": "Secret"})
     contract = relational_ifc.RelationalContract(
-        name="CliIfcCheck",
-        var_labels={"pub": "Public", "sec": "Secret"},
+        name=name,
+        var_labels=labels,
         require_constant_time=True,
         allowed_policies=frozenset({"AuditTag"}),
     )
-    if args.secret_branch:
+    if use_secret_branch:
         stmt = relational_ifc.IfcStmt(
             "if",
             expr=relational_ifc.IfcExpr("var", "sec"),
@@ -684,14 +725,20 @@ def _run_check_ifc(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_session(args: argparse.Namespace) -> dict[str, object]:
+    spec = _load_json_spec(getattr(args, "spec", None))
+    incomplete = bool(spec.get("incomplete", args.incomplete)) if spec is not None else args.incomplete
     choreo = session_types.build_copy_ring_choreography()
     client = session_types.project_endpoint("Client", choreo)
     server = session_types.project_endpoint("CopyRingService", choreo)
-    trace: tuple[tuple[str, str], ...] = (
-        (("send", "CapToken"), ("select", "cancel"))
-        if args.incomplete
-        else (("send", "CapToken"), ("select", "commit"), ("recv", "Verdict"))
-    )
+    raw_trace = spec.get("trace") if spec is not None else None
+    if isinstance(raw_trace, list):
+        trace = tuple((str(item[0]), str(item[1])) for item in raw_trace if isinstance(item, list) and len(item) == 2)
+    else:
+        trace = (
+            (("send", "CapToken"), ("select", "cancel"))
+            if incomplete
+            else (("send", "CapToken"), ("select", "commit"), ("recv", "Verdict"))
+        )
     verdict = session_types.verify_session_pair(client, server, trace)
     return {
         "accepted": verdict.accepted,
@@ -703,14 +750,43 @@ def _run_check_session(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_credits(args: argparse.Namespace) -> dict[str, object]:
-    verdict = resource_credits.CreditChecker().verify_budget(
-        name="CliBudget",
-        initial_credits=args.budget,
-        initial_potential=0,
-        steps=(
+    spec = _load_json_spec(getattr(args, "spec", None))
+    raw_budget = spec.get("budget", args.budget) if spec is not None else args.budget
+    budget = int(raw_budget) if isinstance(raw_budget, (int, str)) else int(args.budget)
+    c_name = str(spec.get("name", "CliBudget")) if spec is not None else "CliBudget"
+    raw_steps = spec.get("steps") if spec is not None else None
+    if isinstance(raw_steps, list):
+        parsed_steps: list[resource_credits.CostStep] = []
+        for st in raw_steps:
+            if not isinstance(st, dict):
+                continue
+            raw_kind = str(st.get("kind", "tick"))
+            amt_obj = st.get("amount", 0)
+            iter_obj = st.get("iterations", 1)
+            amt = int(amt_obj) if isinstance(amt_obj, (int, str)) else 0
+            iters = int(iter_obj) if isinstance(iter_obj, (int, str)) else 1
+            lbl = str(st.get("label", "step"))
+            if raw_kind == "deposit_potential":
+                parsed_steps.append(resource_credits.CostStep(lbl, "deposit_potential", amt, iters))
+            elif raw_kind == "release_potential":
+                parsed_steps.append(resource_credits.CostStep(lbl, "release_potential", amt, iters))
+            elif raw_kind == "frame_call":
+                parsed_steps.append(resource_credits.CostStep(lbl, "frame_call", amt, iters))
+            elif raw_kind == "loop":
+                parsed_steps.append(resource_credits.CostStep(lbl, "loop", amt, iters))
+            else:
+                parsed_steps.append(resource_credits.CostStep(lbl, "tick", amt, iters))
+        steps = tuple(parsed_steps)
+    else:
+        steps = (
             resource_credits.CostStep("work", "tick", 2),
             resource_credits.CostStep("phi", "deposit_potential", 1),
-        ),
+        )
+    verdict = resource_credits.CreditChecker().verify_budget(
+        name=c_name,
+        initial_credits=budget,
+        initial_potential=0,
+        steps=steps,
     )
     return {
         "accepted": verdict.accepted,
@@ -721,17 +797,22 @@ def _run_check_credits(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_itree(args: argparse.Namespace) -> dict[str, object]:
+    spec = _load_json_spec(getattr(args, "spec", None))
+    raw_fuel = spec.get("fuel", args.fuel) if spec is not None else args.fuel
+    fuel = int(raw_fuel) if isinstance(raw_fuel, (int, str)) else int(args.fuel)
+    unguarded = bool(spec.get("unguarded", args.unguarded)) if spec is not None else args.unguarded
+    ev_name = str(spec.get("event", "recv_packet")) if spec is not None else "recv_packet"
     body = (
         guarded_itrees.CopatternNode("reccall")
-        if args.unguarded
+        if unguarded
         else guarded_itrees.CopatternNode(
             "vis",
-            event="recv_packet",
+            event=ev_name,
             children=(guarded_itrees.CopatternNode("reccall"),),
         )
     )
     verdict = guarded_itrees.simulate_finite_horizon(
-        body, fuel=args.fuel, handled_events=frozenset({"recv_packet", "send_packet"}),
+        body, fuel=fuel, handled_events=frozenset({"recv_packet", "send_packet", ev_name}),
     )
     return {
         "accepted": verdict.accepted,
@@ -742,41 +823,65 @@ def _run_check_itree(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_layout(args: argparse.Namespace) -> dict[str, object]:
-    cap_offset = 64 if args.misaligned_cap else 128
-    spec = layout_algebra.LayoutSpec(
-        name="CliPacketDesc",
-        total_bits=256,
-        fields=(
-            layout_algebra.BitFieldSpec("flags", 0, 8),
-            layout_algebra.BitFieldSpec("cap", cap_offset, 128, is_cheri_cap=True),
-        ),
-    )
-    verdict = layout_algebra.LayoutValidator().validate(spec)
+    spec = _load_json_spec(getattr(args, "spec", None))
+    raw_fields = spec.get("fields") if spec is not None else None
+    if spec is not None and isinstance(raw_fields, list):
+        raw_total = spec.get("total_bits", 256)
+        total_bits = int(raw_total) if isinstance(raw_total, (int, str)) else 256
+        parsed_fields: list[layout_algebra.BitFieldSpec] = []
+        for f in raw_fields:
+            if not isinstance(f, dict):
+                continue
+            off_obj = f.get("bit_off", 0)
+            w_obj = f.get("bit_width", 0)
+            parsed_fields.append(
+                layout_algebra.BitFieldSpec(
+                    str(f.get("name", "field")),
+                    int(off_obj) if isinstance(off_obj, (int, str)) else 0,
+                    int(w_obj) if isinstance(w_obj, (int, str)) else 0,
+                    bool(f.get("is_cheri_cap", False)),
+                )
+            )
+        layout_spec = layout_algebra.LayoutSpec(str(spec.get("name", "CliLayout")), total_bits, tuple(parsed_fields))
+    else:
+        cap_offset = 64 if args.misaligned_cap else 128
+        layout_spec = layout_algebra.LayoutSpec(
+            name="CliPacketDesc",
+            total_bits=256,
+            fields=(
+                layout_algebra.BitFieldSpec("flags", 0, 8),
+                layout_algebra.BitFieldSpec("cap", cap_offset, 128, is_cheri_cap=True),
+            ),
+        )
+    verdict = layout_algebra.LayoutValidator().validate(layout_spec)
     return {
         "accepted": verdict.accepted,
         "errors": list(verdict.errors),
     }
 
 
-def _run_saturate_slotted() -> dict[str, object]:
+def _run_saturate_slotted(args: argparse.Namespace) -> dict[str, object]:
+    spec = _load_json_spec(getattr(args, "spec", None))
     eg = slotted_egraph.SlottedEGraph()
+    const_name = str(spec.get("const", "f")) if spec is not None else "f"
+    rhs_var = str(spec.get("rhs_var", "y")) if spec is not None else "y"
     lhs = slotted_egraph.SlottedExpr(
         "lam",
         binder="x",
         children=(
             slotted_egraph.SlottedExpr(
                 "app",
-                children=(slotted_egraph.SlottedExpr("const", name="f"), slotted_egraph.SlottedExpr("var", name="x")),
+                children=(slotted_egraph.SlottedExpr("const", name=const_name), slotted_egraph.SlottedExpr("var", name="x")),
             ),
         ),
     )
     rhs = slotted_egraph.SlottedExpr(
         "lam",
-        binder="y",
+        binder=rhs_var,
         children=(
             slotted_egraph.SlottedExpr(
                 "app",
-                children=(slotted_egraph.SlottedExpr("const", name="f"), slotted_egraph.SlottedExpr("var", name="y")),
+                children=(slotted_egraph.SlottedExpr("const", name=const_name), slotted_egraph.SlottedExpr("var", name=rhs_var)),
             ),
         ),
     )
@@ -925,26 +1030,35 @@ def main(argv: list[str] | None = None) -> int:
     c_modal.add_argument("--shape", choices=("scalar", "immutable_flat", "mutable_ref", "capability"), default="scalar")
     c_modal.add_argument("--loan", choices=("in", "ref", "out", "owned"), default="in")
     c_modal.add_argument("--local", action="store_true")
+    c_modal.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_staged = commands.add_parser("specialize-staged", help="check and specialize a 2LTT mode/effect-row template")
     c_staged.add_argument("--template", choices=("Get", "MapSlice"), default="Get")
     c_staged.add_argument("--mode", choices=("in", "ref", "owned"), default="in")
     c_staged.add_argument("--effect", action="append", default=["reads"])
+    c_staged.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_quot = commands.add_parser("check-quotient", help="check PER quotient respectfulness and Trocq transfer class")
     c_quot.add_argument("--name", default="Mod2")
     c_quot.add_argument("--witness-class", choices=("R0", "R1", "R2a", "R2b", "R3", "R4"), default="R4")
     c_quot.add_argument("--bad-respectful", action="store_true")
+    c_quot.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_ifc = commands.add_parser("check-ifc", help="check noninterference and constant-time leakage contracts")
     c_ifc.add_argument("--secret-branch", action="store_true")
+    c_ifc.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_sess = commands.add_parser("check-session", help="check CopyRingService choreography projection and linear exit")
     c_sess.add_argument("--incomplete", action="store_true")
+    c_sess.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_cred = commands.add_parser("check-credits", help="check linear and amortized credit conservation")
     c_cred.add_argument("--budget", type=int, default=4)
+    c_cred.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_itree = commands.add_parser("check-itree", help="check cofixpoint-free copattern guardedness and simulate horizon")
     c_itree.add_argument("--fuel", type=int, default=4)
     c_itree.add_argument("--unguarded", action="store_true")
+    c_itree.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_layout = commands.add_parser("check-layout", help="check declarative bitfield disjointness and CHERI granule alignment")
     c_layout.add_argument("--misaligned-cap", action="store_true")
-    commands.add_parser("saturate-slotted", help="run binder-aware slotted e-graph alpha/beta saturation")
+    c_layout.add_argument("--spec", type=Path, help="optional JSON input specification")
+    c_slot = commands.add_parser("saturate-slotted", help="run binder-aware slotted e-graph alpha/beta saturation")
+    c_slot.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_minicic = commands.add_parser("check-minicic", help="independently verify a minimal-CIC Gallina file")
     c_minicic.add_argument("source", type=Path)
     lock = commands.add_parser("lock-package", help="lock an offline mathematical package and its declared inputs")
@@ -1162,7 +1276,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "check-layout":
             output = _run_check_layout(args)
         elif args.command == "saturate-slotted":
-            output = _run_saturate_slotted()
+            output = _run_saturate_slotted(args)
         elif args.command == "check-minicic":
             output = _run_check_minicic(args)
         elif args.command == "qualify-bsp-client":

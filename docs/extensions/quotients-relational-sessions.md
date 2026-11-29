@@ -49,8 +49,10 @@ HoldFast extends single-execution `requires`/`ensures` with **relational
 security labels** (`Public <= Secret`), **`relational ensures`**, and
 policy-gated **`declassify(expr, policy_id)`**:
 
-- **Noninterference:** Expressions and commands typed under `IfcTyped` with a
-  label environment satisfy `low_equiv` preservation (`typed_noninterference`).
+- **Noninterference:** Expressions and commands typed under `CTIfcTyped` (including
+  bounded `SRepeat` loops and `SLoad`) with a label environment bridged to
+  `GradedDomains.SecurityBase` (`sec_to_graded_le`, `sec_to_graded_join`) satisfy
+  `low_equiv` preservation (`typed_noninterference`).
 - **Constant-time leakage trace:** Operational semantics instruments an explicit
   leakage trace `LeakTrace` recording `EvBranch bool` and `EvAddr nat`. Programs
   free of `Secret` branch conditions and `Secret` memory indices satisfy
@@ -58,8 +60,9 @@ policy-gated **`declassify(expr, policy_id)`**:
   branching produces a concrete counterexample (`secret_branch_breaks_ct`) and
   compile-time refusal.
 - **Product-program elaboration:** Self-composition generates a deterministic
-  single-program product goal checked directly by Rocq and paired with a
-  constant-time TAL obligation manifest for target emission.
+  single-program product goal checked directly by Rocq (`product_soundness` and
+  `DeclassIfcTyped` / `declassify_delimited_noninterference` for authorized
+  releases) and paired with a constant-time TAL obligation manifest for target emission.
 
 <a id="dependent-session-types-and-choreographies"></a>
 
@@ -70,12 +73,13 @@ machines under `R-12-097`) are authored either as dual local session types or as
 a single **global choreography**:
 
 - **Session constructors and duality:** Endpoints use `SSend(ty, prio, k)`,
-  `SRecv(ty, prio, k)`, `SOffer(prio, branches)`, `SSelect(prio, branches)`, and
-  `SEnd`, with total involution `dual (dual s) = s`.
+  `SRecv(ty, prio, k)`, `SOffer(prio, left, right)`, `SSelect(prio, left, right)`,
+  and `SEnd`, with total involution `dual_involutive` and payload predicates `PayloadPred`.
 - **Priority-based deadlock freedom:** Every communication action carries a
   strictly increasing natural priority `prio`. Priority-ordered dual endpoints
-  guarantee progress (`prio_ordered_no_deadlock`): either both endpoints are at
-  `SEnd` or a synchronized communication step is enabled.
+  guarantee progress (`prio_ordered_no_deadlock`, and across multiple channels
+  `multichannel_min_prio_progress` vs `priority_cycle_deadlocks`): either endpoints
+  terminate or a synchronized communication step is enabled.
 - **Endpoint projection (EPP):** Projecting a well-formed two-party global
   choreography (`project A g` and `project B g`) produces exact syntactic duals
   (`project_binary_dual`). Linear endpoint checking enforces protocol completion
@@ -85,15 +89,15 @@ a single **global choreography**:
 
 | Obligation | Required artifact and refusal predicate |
 | --- | --- |
-| `QT-per` | Prove symmetry/transitivity of user `PER` quotients and reject any lifted operation lacking `Respectful` proof. |
-| `QT-trocq` | Prove `R0`–`R4` weakening, polarity flipping, and minimal-class property transfer without univalence/funext; reject insufficient witness class (e.g., `R1` where `R2a` is required). |
-| `QT-cast` | Prove `RepCast` identity and associative composition coherence for representation transport. |
-| `RIFC-noninterference` | Prove `low_equiv` preservation across `IfcTyped` expressions/commands; reject implicit or explicit `Secret -> Public` leaks. |
-| `RIFC-ct-trace` | Prove identical `LeakTrace` (`EvBranch`, `EvAddr`) across low-equivalent runs; reject secret-dependent branches or table indices. |
-| `RIFC-declassify` | Require explicit policy capability matching `declassify` site and log an explicit assumption/policy manifest; reject unauthorized declassification. |
+| `QT-per` | Prove symmetry/transitivity of user `PER` quotients (`qmap_respects`) and reject any lifted operation lacking `Respectful` proof (`non_respectful_mod_refused`). |
+| `QT-trocq` | Prove `R0`–`R4` weakening, polarity flipping (`flip_involutive_sym`), and minimal-class property transfer (`transfer_prop_r2a`, `transfer_prop_r2b`, `transfer_equiv_r4`) without univalence/funext; reject insufficient witness class. |
+| `QT-cast` | Prove `RepCast` identity (`cast_id_left`) and associative composition coherence (`cast_comp_assoc`) for representation transport. |
+| `RIFC-noninterference` | Prove `low_equiv` preservation across `CTIfcTyped` expressions/commands (`typed_noninterference`, bridged to `GradedDomains.SecurityBase`); reject implicit or explicit `Secret -> Public` leaks. |
+| `RIFC-ct-trace` | Prove identical `LeakTrace` (`EvBranch`, `EvAddr`) across low-equivalent runs (`ct_leakage_equiv`, `product_soundness`); reject secret-dependent branches (`secret_branch_breaks_ct`) or table indices. |
+| `RIFC-declassify` | Require explicit policy capability matching `declassify` site (`DeclassIfcTyped`, `declassify_delimited_noninterference`) and log an explicit assumption/policy manifest; reject unauthorized declassification. |
 | `SC-duality` | Prove `dual_involutive` and endpoint-linear consumption to `SEnd` along every normal/cancel branch; reject double-send, use-after-close, or unclosed handles. |
-| `SC-deadlock-free` | Prove strictly increasing channel priorities guarantee progress (`prio_ordered_no_deadlock`); reject priority cycles or inversions across multiple channels. |
-| `SC-epp` | Prove binary global choreography projection yields exact dual session types (`project_binary_dual`), including `CopyRingService` commit/cancel flows. |
+| `SC-deadlock-free` | Prove strictly increasing channel priorities guarantee progress (`prio_ordered_no_deadlock`, `multichannel_min_prio_progress`); reject priority cycles (`priority_cycle_deadlocks`) or inversions across multiple channels. |
+| `SC-epp` | Prove binary global choreography projection yields exact dual session types (`project_binary_dual`), including `CopyRingService` commit/cancel flows (`copy_ring_projection_dual`, `copy_ring_deadlock_free`). |
 
 ## Qualification and implementation artifacts
 
