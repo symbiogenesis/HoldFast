@@ -862,26 +862,52 @@ Inductive cfg_path (cfg : polonius_cfg) : point_id -> point_id -> Prop :=
     cfg_path cfg pt2 pt3 ->
     cfg_path cfg pt1 pt3.
 
-Fixpoint exec_cfg_trace (st : machine_state) (cfg : polonius_cfg)
-    (trace : list (point_id * step_op * point_id)) : option machine_state :=
-  match trace with
-  | [] => Some st
-  | (pt1, op, pt2) :: rest =>
-      match find_cfg_node cfg pt1 with
+Fixpoint exec_cfg_path (st : machine_state) (cfg : polonius_cfg)
+    (pt : point_id) (successors : list point_id) : option (point_id * machine_state) :=
+  match successors with
+  | [] => if existsb (Nat.eqb pt) (cfg_exits cfg) then Some (pt, st) else None
+  | next :: rest =>
+      if existsb (Nat.eqb pt) (cfg_exits cfg) then None
+      else match find_cfg_node cfg pt with
       | None => None
       | Some node =>
-          match cn_instr node with
-          | IStep op' =>
-              if existsb (Nat.eqb pt2) (cn_succs node) then
+          if existsb (Nat.eqb next) (cn_succs node) then
+            match cn_instr node with
+            | INop => exec_cfg_path st cfg next rest
+            | IStep op =>
                 match exec_step st op with
-                | Some st' => exec_cfg_trace st' cfg rest
+                | Some st' => exec_cfg_path st' cfg next rest
                 | None => None
                 end
-              else None
-          | INop => None
-          end
+            end
+          else None
       end
   end.
+
+Lemma exec_cfg_path_sound : forall cfg successors pt st exit st_final,
+  state_wf st ->
+  exec_cfg_path st cfg pt successors = Some (exit, st_final) ->
+  cfg_path cfg pt exit /\ In exit (cfg_exits cfg) /\ state_wf st_final.
+Proof.
+  intros cfg successors; induction successors as [| next rest IH];
+    intros pt st exit st_final Hwf Hexec; cbn in Hexec.
+  - destruct (existsb (Nat.eqb pt) (cfg_exits cfg)) eqn:Hexit; [| discriminate].
+    inversion Hexec; subst. apply existsb_exists in Hexit as [x [Hin Heq]].
+    apply Nat.eqb_eq in Heq; subst. split; [constructor | split; assumption].
+  - destruct (existsb (Nat.eqb pt) (cfg_exits cfg)); [discriminate |].
+    destruct (find_cfg_node cfg pt) as [node |] eqn:Hnode; [| discriminate].
+    destruct (existsb (Nat.eqb next) (cn_succs node)) eqn:Hnext; [| discriminate].
+    apply existsb_exists in Hnext as [x [Hin Heq]]. apply Nat.eqb_eq in Heq; subst x.
+    assert (Hedge : cfg_edge cfg pt next) by (exists node; auto).
+    destruct (cn_instr node) as [| op].
+    + destruct (IH _ _ _ _ Hwf Hexec) as [Hpath Hfinal].
+      split; [econstructor; eassumption | exact Hfinal].
+    + destruct (exec_step st op) as [st' |] eqn:Hstep; [| discriminate].
+      assert (Hwf' : state_wf st') by
+        (eapply step_preserves_state_wf; [exact Hwf | constructor; exact Hstep]).
+      destruct (IH _ _ _ _ Hwf' Hexec) as [Hpath Hfinal].
+      split; [econstructor; eassumption | exact Hfinal].
+Qed.
 
 Definition mem_loan_live_b (cfg : polonius_cfg) (pt : point_id) (l : loan_id) : bool :=
   existsb (fun p =>
@@ -918,11 +944,11 @@ Definition polonius_node_consistent (cfg : polonius_cfg) (node : cfg_node) : boo
 Ltac split_and := repeat (lazymatch goal with |- state_wf _ => fail | |- _ /\ _ => split end).
 
 Theorem polonius_origin_flow_sound :
-  forall cfg st0 trace st_final,
+  forall cfg st0 successors exit st_final,
     state_wf st0 ->
     check_polonius_closure cfg = true ->
     forallb (polonius_node_consistent cfg) (cfg_nodes cfg) = true ->
-    exec_cfg_trace st0 cfg trace = Some st_final ->
+    exec_cfg_path st0 cfg (cfg_entry cfg) successors = Some (exit, st_final) ->
     (forall pt o l,
       polonius_flow cfg pt o l ->
       origin_contains_loan_at cfg pt o l) /\
@@ -938,23 +964,15 @@ Theorem polonius_origin_flow_sound :
       ~ loan_killed_at cfg pt2 l ->
       origin_live_at cfg pt2 o2 ->
       loan_live_at cfg pt2 l) /\
+    cfg_path cfg (cfg_entry cfg) exit /\
+    In exit (cfg_exits cfg) /\
     state_wf st_final /\
     (forall le, In le (st_loans st_final) -> loan_live le = true ->
       addr_valid (st_mem st_final) (ln_addr le)).
 Proof.
-  intros cfg st0 trace st_final Hwf0 Hcl Hnodes Hexec.
-  assert (Htrace : forall tr st stf,
-    state_wf st -> exec_cfg_trace st cfg tr = Some stf -> state_wf stf).
-  { induction tr as [| [[pt1 op] pt2] rest IH]; intros st stf Hw He; cbn in He.
-    - inversion He; subst; exact Hw.
-    - destruct (find_cfg_node cfg pt1) as [nd |] eqn:Hfn; [| discriminate].
-      destruct (cn_instr nd); try discriminate.
-      destruct (existsb (Nat.eqb pt2) (cn_succs nd)); [| discriminate].
-      destruct (exec_step st op) as [st' |] eqn:Hs; [| discriminate].
-      eapply IH; [| exact He].
-      eapply step_preserves_state_wf; [exact Hw | constructor; exact Hs]. }
-  pose proof (Htrace trace st0 st_final Hwf0 Hexec) as Hwf_final.
-  split; [| split; [| split; [| split]]].
+  intros cfg st0 successors exit st_final Hwf0 Hcl Hnodes Hexec.
+  destruct (exec_cfg_path_sound _ _ _ _ _ _ Hwf0 Hexec) as [Hpath [Hexit Hwf_final]].
+  split; [| split; [| split; [| split; [| split; [| split]]]]].
   - intros pt o l Hfl. eapply polonius_closure_sound; eauto.
   - intros pt o1 o2 l Hfl Hsub Hlive.
     exists o2; split; [exact Hlive |].
@@ -965,6 +983,8 @@ Proof.
     eapply polonius_closure_sound; [exact Hcl |].
     eapply PFEdge; [| exact Hedge | exact Hnkill | exact Hlive].
     eapply PFSubset; [apply PFIssue; exact Hiss | exact Hsub].
+  - exact Hpath.
+  - exact Hexit.
   - exact Hwf_final.
   - destruct Hwf_final as [_ [Hl _]].
     intros le Hin Hlive. now apply Hl.
@@ -1923,7 +1943,7 @@ Qed.
 Record loan_cert := {
   lc_init_state : machine_state;
   lc_cfg : polonius_cfg;
-  lc_trace : list (point_id * step_op * point_id);
+  lc_successors : list point_id;
   lc_observed_loans : list loan_id;
   lc_checked_facts : list fact_id;
 }.
@@ -1944,9 +1964,9 @@ Definition check_loan_certificate (cert : loan_cert) : bool :=
   state_wf_b (lc_init_state cert) &&
   check_polonius_closure (lc_cfg cert) &&
   forallb (polonius_node_consistent (lc_cfg cert)) (cfg_nodes (lc_cfg cert)) &&
-  match exec_cfg_trace (lc_init_state cert) (lc_cfg cert) (lc_trace cert) with
+  match exec_cfg_path (lc_init_state cert) (lc_cfg cert) (cfg_entry (lc_cfg cert)) (lc_successors cert) with
   | None => false
-  | Some st_final =>
+  | Some (_, st_final) =>
       forallb (check_observed_loan_b st_final) (lc_observed_loans cert) &&
       forallb (check_fact_b st_final) (lc_checked_facts cert)
   end.
@@ -1954,8 +1974,11 @@ Definition check_loan_certificate (cert : loan_cert) : bool :=
 Theorem check_loan_certificate_sound :
   forall cert,
     check_loan_certificate cert = true ->
-    exists st_final,
-      exec_cfg_trace (lc_init_state cert) (lc_cfg cert) (lc_trace cert) = Some st_final /\
+    exists exit st_final,
+      exec_cfg_path (lc_init_state cert) (lc_cfg cert) (cfg_entry (lc_cfg cert)) (lc_successors cert) =
+        Some (exit, st_final) /\
+      cfg_path (lc_cfg cert) (cfg_entry (lc_cfg cert)) exit /\
+      In exit (cfg_exits (lc_cfg cert)) /\
       state_wf st_final /\
       (forall pt o l,
         polonius_flow (lc_cfg cert) pt o l ->
@@ -1980,14 +2003,14 @@ Proof.
   unfold check_loan_certificate in Hcheck.
   rewrite !andb_true_iff in Hcheck.
   destruct Hcheck as [[[Hwf0 Hpol] Hnodes] Htrace].
-  destruct (exec_cfg_trace (lc_init_state cert) (lc_cfg cert) (lc_trace cert))
-    as [st_final |] eqn:Hexec; [| discriminate].
+  destruct (exec_cfg_path (lc_init_state cert) (lc_cfg cert) (cfg_entry (lc_cfg cert)) (lc_successors cert))
+    as [[exit st_final] |] eqn:Hexec; [| discriminate].
   rewrite andb_true_iff in Htrace. destruct Htrace as [Hobs Hfacts].
-  exists st_final.
+  exists exit, st_final.
   pose proof (state_wf_b_sound _ Hwf0) as Hwf_init.
-  pose proof (polonius_origin_flow_sound _ _ _ _ Hwf_init Hpol Hnodes Hexec)
-    as [Hpol_flow [Hpol_sub [_ [Hwf_final _]]]].
-  split_and; [reflexivity | exact Hwf_final | exact Hpol_flow | exact Hpol_sub | |].
+  pose proof (polonius_origin_flow_sound _ _ _ _ _ Hwf_init Hpol Hnodes Hexec)
+    as [Hpol_flow [Hpol_sub [_ [Hpath [Hexit [Hwf_final _]]]]]].
+  split_and; [reflexivity | exact Hpath | exact Hexit | exact Hwf_final | exact Hpol_flow | exact Hpol_sub | |].
   - intros l le Hin Hlu Hlive.
     rewrite forallb_forall in Hobs. specialize (Hobs l Hin).
     unfold check_observed_loan_b in Hobs. rewrite Hlu, Hlive in Hobs. exact Hobs.
@@ -1997,53 +2020,6 @@ Proof.
     destruct (assoc_get Nat.eqb (st_refs st_final) fid) as [[p cf] |] eqn:Hget;
       [| discriminate].
     exists p, cf; split; [reflexivity | now apply fact_holds_b_sound].
-Qed.
-
-Fixpoint exec_cfg_path (st : machine_state) (cfg : polonius_cfg)
-    (pt : point_id) (successors : list point_id) : option (point_id * machine_state) :=
-  match successors with
-  | [] => if existsb (Nat.eqb pt) (cfg_exits cfg) then Some (pt, st) else None
-  | next :: rest =>
-      if existsb (Nat.eqb pt) (cfg_exits cfg) then None
-      else match find_cfg_node cfg pt with
-      | None => None
-      | Some node =>
-          if existsb (Nat.eqb next) (cn_succs node) then
-            match cn_instr node with
-            | INop => exec_cfg_path st cfg next rest
-            | IStep op =>
-                match exec_step st op with
-                | Some st' => exec_cfg_path st' cfg next rest
-                | None => None
-                end
-            end
-          else None
-      end
-  end.
-
-Lemma exec_cfg_path_sound : forall cfg successors pt st exit st_final,
-  state_wf st ->
-  exec_cfg_path st cfg pt successors = Some (exit, st_final) ->
-  cfg_path cfg pt exit /\ In exit (cfg_exits cfg) /\ state_wf st_final.
-Proof.
-  intros cfg successors; induction successors as [| next rest IH];
-    intros pt st exit st_final Hwf Hexec; cbn in Hexec.
-  - destruct (existsb (Nat.eqb pt) (cfg_exits cfg)) eqn:Hexit; [| discriminate].
-    inversion Hexec; subst. apply existsb_exists in Hexit as [x [Hin Heq]].
-    apply Nat.eqb_eq in Heq; subst. split; [constructor | split; assumption].
-  - destruct (existsb (Nat.eqb pt) (cfg_exits cfg)); [discriminate |].
-    destruct (find_cfg_node cfg pt) as [node |] eqn:Hnode; [| discriminate].
-    destruct (existsb (Nat.eqb next) (cn_succs node)) eqn:Hnext; [| discriminate].
-    apply existsb_exists in Hnext as [x [Hin Heq]]. apply Nat.eqb_eq in Heq; subst x.
-    assert (Hedge : cfg_edge cfg pt next) by (exists node; auto).
-    destruct (cn_instr node) as [| op].
-    + destruct (IH _ _ _ _ Hwf Hexec) as [Hpath Hfinal].
-      split; [econstructor; eassumption | exact Hfinal].
-    + destruct (exec_step st op) as [st' |] eqn:Hstep; [| discriminate].
-      assert (Hwf' : state_wf st') by
-        (eapply step_preserves_state_wf; [exact Hwf | constructor; exact Hstep]).
-      destruct (IH _ _ _ _ Hwf' Hexec) as [Hpath Hfinal].
-      split; [econstructor; eassumption | exact Hfinal].
 Qed.
 
 Definition check_scoped_loan_exit (st : machine_state) (cfg : polonius_cfg)
@@ -2113,8 +2089,7 @@ Example cert_pos_tag_preserving_union :
                     cfg_live := [(0, 1); (1, 1)];
                     cfg_kills := [];
                     cfg_contains := [(0, 1, 1); (1, 1, 1)] |};
-       lc_trace := [(0, OpBorrow 1 1 None (PUnionPayload (PRoot 1)) LShared, 1);
-                    (1, OpTagPreservingUnionWrite (PRoot 1) None 2 99, 2)];
+       lc_successors := [1; 2];
        lc_observed_loans := [1];
        lc_checked_facts := [] |} = true.
 Proof. vm_compute. reflexivity. Qed.
@@ -2139,9 +2114,7 @@ Example cert_pos_cap_preserving_push :
                     cfg_live := [(0, 1); (1, 1); (2, 1)];
                     cfg_kills := [];
                     cfg_contains := [(0, 1, 1); (1, 1, 1); (2, 1, 1)] |};
-       lc_trace := [(0, OpBorrow 1 1 None (PElem (PRoot 1) 0) LShared, 1);
-                    (1, OpCapPreservingPush (PRoot 1) None (VScalar 30), 2);
-                    (2, OpRead (PElem (PRoot 1) 0) (Some 1), 3)];
+       lc_successors := [1; 2; 3];
        lc_observed_loans := [1];
        lc_checked_facts := [] |} = true.
 Proof. vm_compute. reflexivity. Qed.
@@ -2169,10 +2142,7 @@ Example cert_pos_shared_mut_disjoint_refinement :
                     cfg_live := [(0, 1); (1, 1); (2, 1); (3, 1)];
                     cfg_kills := [];
                     cfg_contains := [(0, 1, 1); (1, 1, 1); (2, 1, 1); (3, 1, 1)] |};
-       lc_trace := [(0, OpBorrow 1 1 None (PRoot 1) LSharedMut, 1);
-                    (1, OpAssumeRefinement 10 (PElem (PRoot 1) 1) (FEquals 9), 2);
-                    (2, OpStableWrite (PElem (PRoot 1) 0) (Some 1) 77, 3);
-                    (3, OpUseRefinement 10, 4)];
+       lc_successors := [1; 2; 3; 4];
        lc_observed_loans := [1];
        lc_checked_facts := [10] |} = true.
 Proof. vm_compute. reflexivity. Qed.
@@ -2200,10 +2170,7 @@ Example cert_neg_overlapping_refinement_invalidated :
                     cfg_live := [(0, 1); (1, 1); (2, 1); (3, 1)];
                     cfg_kills := [];
                     cfg_contains := [(0, 1, 1); (1, 1, 1); (2, 1, 1); (3, 1, 1)] |};
-       lc_trace := [(0, OpBorrow 1 1 None (PRoot 1) LSharedMut, 1);
-                    (1, OpAssumeRefinement 10 (PElem (PRoot 1) 0) (FEquals 5), 2);
-                    (2, OpStableWrite (PElem (PRoot 1) 0) (Some 1) 77, 3);
-                    (3, OpUseRefinement 10, 4)];
+       lc_successors := [1; 2; 3; 4];
        lc_observed_loans := [1];
        lc_checked_facts := [10] |} = false.
 Proof. vm_compute. reflexivity. Qed.
@@ -2225,8 +2192,7 @@ Example cert_neg_two_phase_write_while_reserved :
                     cfg_live := [(0, 1); (1, 1)];
                     cfg_kills := [];
                     cfg_contains := [(0, 1, 1); (1, 1, 1)] |};
-       lc_trace := [(0, OpReserve 1 1 None (PElem (PRoot 1) 0), 1);
-                    (1, OpStableWrite (PElem (PRoot 1) 0) None 99, 2)];
+       lc_successors := [1; 2];
        lc_observed_loans := [1];
        lc_checked_facts := [] |} = false.
 Proof. vm_compute. reflexivity. Qed.
@@ -2248,8 +2214,7 @@ Example cert_neg_dangling_read_after_retag :
                     cfg_live := [];
                     cfg_kills := [];
                     cfg_contains := [] |};
-       lc_trace := [(0, OpUnstableWrite (PRoot 1) (URetag 9 (VScalar 0)), 1);
-                    (1, OpTagPreservingUnionWrite (PRoot 1) None 2 99, 2)];
+       lc_successors := [1; 2];
        lc_observed_loans := [];
        lc_checked_facts := [] |} = false.
 Proof. vm_compute. reflexivity. Qed.

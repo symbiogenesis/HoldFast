@@ -2546,10 +2546,8 @@ class _BorrowMixin:
                 return "LSharedMut"
             return "LExclusive"
 
-        node_by_idx = dict(enumerate(lowered.graph.nodes))
         succ_map: dict[int, list[int]] = {}
         cfg_nodes: list[str] = []
-        step_ops: dict[int, tuple[str, int]] = {}
         issues_set: set[tuple[int, int, int]] = set()
         live_set: set[tuple[int, int]] = set()
         kills_set: set[tuple[int, int]] = set()
@@ -2557,10 +2555,9 @@ class _BorrowMixin:
         loan_origin: dict[int, int] = {}
 
         for idx, n in enumerate(lowered.graph.nodes):
-            succs = [point_ids[s] for s in n.successors if s in point_ids] or [exit_id]
+            succs = [point_ids[s] for s in n.successors] or [exit_id]
             succ_map[idx] = succs
             ev = n.event
-            instr = "INop"
             op_str: str | None = None
             if isinstance(ev, loans.Borrow):
                 lid = get_loan_id(ev.loan.name)
@@ -2570,7 +2567,6 @@ class _BorrowMixin:
                 loan_places_str[lid] = pl
                 loan_origin[lid] = oid
                 op_str = f"OpBorrow {lid} {oid} None {pl} {md}"
-                instr = f"IStep ({op_str})"
                 issues_set.add((idx, oid, lid))
                 live_set.add((idx, oid))
                 contains_set.add((idx, oid, lid))
@@ -2579,56 +2575,38 @@ class _BorrowMixin:
                 oid = loan_origin.get(lid, 1)
                 pl = loan_places_str.get(lid, "(PRoot 1)")
                 op_str = f"OpRead {pl} (Some {lid})"
-                instr = f"IStep ({op_str})"
                 live_set.add((idx, oid))
             elif isinstance(ev, loans.Drop):
                 lid = get_loan_id(ev.name)
                 op_str = f"OpEndLoan {lid}"
-                instr = f"IStep ({op_str})"
                 kills_set.add((idx, lid))
+            instr = "INop" if op_str is None else f"IStep ({op_str})"
             cfg_nodes.append(
                 f"{{| cn_point := {idx}; cn_instr := {instr}; cn_succs := [{'; '.join(str(s) for s in succs)}] |}}"
             )
-            if op_str is not None:
-                step_ops[idx] = (op_str, succs[0])
 
-        # Propagate Polonius flow closure over CFG edges
-        changed = True
-        while changed:
-            changed = False
-            for pt1, oid, lid in list(contains_set):
-                for pt2 in succ_map.get(pt1, ()):
-                    if (pt2, lid) not in kills_set and (pt2, oid) in live_set and (pt2, oid, lid) not in contains_set:
-                        contains_set.add((pt2, oid, lid))
-                        changed = True
-            for pt1, oid, lid in list(contains_set):
-                if pt1 in node_by_idx and isinstance(node_by_idx[pt1].event, loans.Use):
-                    # Ensure loan is live at Use site by propagating back along predecessors
-                    for p_idx, p_succs in succ_map.items():
-                        if pt1 in p_succs and (p_idx, oid, lid) in contains_set:
-                            pass
-        # Back-propagate liveness along CFG paths from any Use/Drop back to Borrow
-        for pt_u in list(step_ops):
-            ev_u = node_by_idx[pt_u].event
-            if isinstance(ev_u, loans.Use):
-                lid = get_loan_id(ev_u.name)
+        pred_map: dict[int, list[int]] = {}
+        for point, outgoing in succ_map.items():
+            for successor in outgoing:
+                pred_map.setdefault(successor, []).append(point)
+
+        # Back-propagate liveness from each use to its issue points.
+        for point, node in enumerate(lowered.graph.nodes):
+            if isinstance(node.event, loans.Use):
+                lid = get_loan_id(node.event.name)
                 oid = loan_origin.get(lid, 1)
-                # Walk backwards from pt_u to issue points of lid
-                pred_map: dict[int, list[int]] = {}
-                for p, scs in succ_map.items():
-                    for sc in scs:
-                        pred_map.setdefault(sc, []).append(p)
-                stack = list(pred_map.get(pt_u, []))
-                seen_bp: set[int] = {pt_u}
-                while stack:
-                    cur = stack.pop()
-                    if cur in seen_bp or (cur, lid) in kills_set:
+                pending = list(pred_map.get(point, ()))
+                seen = {point}
+                while pending:
+                    predecessor = pending.pop()
+                    if predecessor in seen or (predecessor, lid) in kills_set:
                         continue
-                    seen_bp.add(cur)
-                    live_set.add((cur, oid))
-                    if (cur, oid, lid) not in issues_set:
-                        stack.extend(pred_map.get(cur, []))
-        # Re-run Polonius forward edge closure after back-propagation
+                    seen.add(predecessor)
+                    live_set.add((predecessor, oid))
+                    if (predecessor, oid, lid) not in issues_set:
+                        pending.extend(pred_map.get(predecessor, ()))
+
+        # Close Polonius flow over the now-known live points.
         changed = True
         while changed:
             changed = False
@@ -2638,21 +2616,24 @@ class _BorrowMixin:
                         contains_set.add((pt2, oid, lid))
                         changed = True
 
-        # Build one linear valid trace from cfg_entry (0) taking the first successor at branches
-        trace_steps: list[str] = []
-        cur_pt = 0
-        visited_trace: set[int] = set()
-        while cur_pt in node_by_idx and cur_pt not in visited_trace and len(trace_steps) < 16:
-            visited_trace.add(cur_pt)
-            if cur_pt in step_ops:
-                op_str, next_pt = step_ops[cur_pt]
-                trace_steps.append(f"({cur_pt}, {op_str}, {next_pt})")
-                cur_pt = next_pt
-            else:
-                succs = succ_map.get(cur_pt, [])
-                if not succs:
-                    break
-                cur_pt = succs[0]
+        # Select a connected witness to the exit in the abstract resource graph.
+        entry_id = point_ids[lowered.graph.entry]
+        witness_parents = {entry_id: entry_id}
+        pending = [entry_id]
+        while pending and exit_id not in witness_parents:
+            point = pending.pop()
+            for successor in reversed(succ_map[point]):
+                if successor not in witness_parents:
+                    witness_parents[successor] = point
+                    pending.append(successor)
+        if exit_id not in witness_parents:
+            raise ValueError("loan certificate graph has no path from entry to exit")
+        witness: list[int] = []
+        point = exit_id
+        while point != entry_id:
+            witness.append(point)
+            point = witness_parents[point]
+        successors = "; ".join(str(point) for point in reversed(witness))
 
         def render_init_val(oid: int) -> str:
             fids = sorted(owner_fields.get(oid, set()))
@@ -2673,17 +2654,16 @@ class _BorrowMixin:
         contains_list = [f"({pt}, {o}, {lid})" for pt, o, lid in sorted(contains_set)]
         expected_bool = "true" if (expected_valid and all(not p.issues for p in report.paths)) else "false"
         observed = "; ".join(str(v) for v in sorted(loan_ids.values()))
-        _ = exit_id
         return (
             f"Example {name} :\n"
             f"  check_loan_certificate\n"
             f"    {{| lc_init_state := {{| st_mem := [{'; '.join(init_mem_entries)}]; "
             f"st_loans := []; st_refs := []; st_next_bid := 100 |}};\n"
-            f"       lc_cfg := {{| cfg_entry := 0; cfg_nodes := [{'; '.join(cfg_nodes)}]; "
+            f"       lc_cfg := {{| cfg_entry := {entry_id}; cfg_nodes := [{'; '.join(cfg_nodes)}]; "
             f"cfg_exits := [{exit_id}]; cfg_issues := [{'; '.join(issues_list)}]; "
             f"cfg_subsets := []; cfg_live := [{'; '.join(live_list)}]; "
             f"cfg_kills := [{'; '.join(kills_list)}]; cfg_contains := [{'; '.join(contains_list)}] |}};\n"
-            f"       lc_trace := [{'; '.join(trace_steps)}];\n"
+            f"       lc_successors := [{successors}];\n"
             f"       lc_observed_loans := [{observed}];\n"
             f"       lc_checked_facts := [] |}} = {expected_bool}.\n"
             f"Proof. vm_compute. reflexivity. Qed.\n"
