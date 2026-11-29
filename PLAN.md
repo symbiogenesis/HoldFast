@@ -542,10 +542,8 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25ca"></a>
 
-- [ ] **Q25ca · Trial grade-directed synthesis**
-  - **Owner:** `grade-synthesis`. **Start:** Selected grade interpretation, independent synthesis intent and finite search budget. **Check:** Qualify the synthesis branch of the conditional-usability contract with checked output, explicit residuals/timeouts and measured benefit; proposals receive no proof authority.
-  - `tools/toolchain/graded_synthesis.py` and `holdfast-parser synthesize-graded` implement resource-pruned bounded synthesis with behavioral oracle rejection, zero-axiom Rocq verification, and explicit `SynthesisResidual` (`exhausted`/`unsatisfiable`) outcomes (`tools/tests/test_holdfast_graded_synthesis.py`); named client benefit qualification remains open. [Partial evidence](docs/assurance/completion-log.md#q25ca-trial-grade-directed-synthesis)
-  - Search reuses matching component sequences across branches in library order and counts graded component uses in one certificate traversal. [Search measurements](docs/assurance/completion-log.md#q25ca-trial-grade-directed-synthesis)
+- [x] **Q25ca · Trial grade-directed synthesis**
+  - The locked scale client replay checks the generated calibration at the same source and kernel endpoint as the handwritten adapter. Regeneration saves one handwritten body edit and adds checking time, so the scale package retains its handwritten adapter. [Landing evidence](docs/assurance/completion-log.md#q25ca-trial-grade-directed-synthesis).
 
 <a id="q25cb"></a>
 
@@ -993,14 +991,14 @@ the [release milestones](#current-execution) to judge readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,649.9 |
-| Total estimate range h | 13,461.9–35,837.9 |
-| Completed scope h | 1,669.9 |
-| Complete by estimate % | 6.8 |
-| Remaining h | 22,980 |
+| Total estimate range h | 13,485.9–35,813.9 |
+| Completed scope h | 1,717.9 |
+| Complete by estimate % | 7.0 |
+| Remaining h | 22,932 |
 | Open class I h | 2,832 |
-| Open class X h | 20,148 |
-| Retained completion estimate h | 1,666.5 |
-| Unmeasured completed items | 56 |
+| Open class X h | 20,100 |
+| Retained completion estimate h | 1,714.5 |
+| Unmeasured completed items | 57 |
 <!-- estimate-summary:end -->
 
 The table counts each checklist leaf once. Completed work contributes actual

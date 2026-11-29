@@ -3189,17 +3189,44 @@ implement finite-budget grade-directed synthesis with immediate grade/resource
 pruning (`NatExact`, `NatBound`, `Presence`, `Linear`, `Affine`), behavioral
 oracle filtering of well-typed wrong candidates, explicit `SynthesisResidual`
 (`exhausted`/`unsatisfiable`) outcomes, and zero-axiom Rocq verification of
-synthesized terms. Named client benefit qualification remains open.
+synthesized terms.
 [Grade-directed synthesis](../../tools/toolchain/graded_synthesis.py) ·
 [Synthesis replay](../../tools/tests/test_holdfast_graded_synthesis.py)
+
+The locked `Scale.Calibration` client supplies the baseline readings at zero
+and seven units. Its zero-point revision changes the offset from two to three.
+The trial fixes one `NatExact(1)` input, a single increment component, a
+32-node search budget, depth four and a two-second search deadline. The
+handwritten and synthesized providers pass the same client assertions and an
+independent equation for every natural input under Rocq 9.3.0 and `rocqchk`,
+with zero audited assumptions. A new component binding that keeps its grade
+but changes the result invalidates the old lock and fails the client assertion
+after relocking. The previous bundle survives both failures. The trial also
+checks the residuals for a one-node budget, an expired deadline and a zero-use
+allowance.
+[Authored scale client](../../examples/packages/scale/v1/Calibration.hf) ·
+[Locked trial](../../tools/tests/test_holdfast_locked_clients.py#_calibration_synthesis_trial)
+
+Regeneration changes no handwritten provider body for the offset revision,
+saving one body edit. Both routes require the same client evidence edits.
+Search visits three and four nodes, respectively, and rejects shorter,
+well-typed candidates that return the wrong readings. The candidate also needs
+a component definition, an adapter call, and a separate certificate replay.
+In one warm Ubuntu WSL run, the manual lock, build and client replay took
+9.76 s for the existing offset and 8.63 s for the revision. The generated
+path took 10.47 s and 10.67 s, including search, formatting and the separate
+certificate replay. Search including certificate emission took under 0.3 ms
+at each offset.
+The scale package retains the handwritten adapter because the recurring saving
+is one small edit and the generated path adds checking and setup work. This
+decision covers the pure locked client at the checked source endpoint.
 
 An alternating warm benchmark on Ubuntu WSL padded the existing exact-grade
 `2x + 1` synthesis example with 1,000 unrelated components. Median search and
 certificate emission fell from 10.476 ms to 0.934 ms with 54 explored nodes
 and identical output. Its original three-component library took 0.427 ms
-and 0.403 ms. The benchmark measures component search on a development
-fixture. The named-client trial still needs a frozen component library and a
-matched baseline under the [client-benefit contract](../extensions/graded-foundation.md#conditional-usability-producers).
+and 0.403 ms. These measurements cover component search on the development
+fixture. [Client-benefit contract](../extensions/graded-foundation.md#conditional-usability-producers)
 
 <a id="q25cb-trial-zero-type-use-substitution-skipping"></a>
 

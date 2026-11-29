@@ -7,12 +7,22 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
-from toolchain import parser, proofenv, rocq_cache, solver_ledger
+from toolchain import (
+    graded_combinators,
+    graded_inference,
+    graded_synthesis,
+    parser,
+    proofenv,
+    rocq_cache,
+    solver_ledger,
+)
 from toolchain.cli import holdfast_parser
 
 INDEPENDENT_CASES = True
@@ -314,6 +324,110 @@ public lemma KeptBound()
         ensure(bundle.read_bytes() == accepted, "an unproved inner precondition replaced the checked bundle")
 
 
+def _calibration_synthesis_trial() -> None:
+    """Compare the same locked scale client before and after a zero-point change."""
+    nat = graded_combinators.NAT_TYPE
+    unary = graded_combinators.ArrowType(graded_inference.GradeLit(1), nat, nat)
+    context = (graded_synthesis.ContextVar("units", nat, allowance=1),)
+    components = (graded_synthesis.Component("Step", unary, semantics=lambda value: value + 1),)
+    budget = graded_synthesis.SynthesisBudget(max_nodes=32, max_depth=4, timeout_ms=2000)
+    # Freeze the authored readings and one zero-point revision independently of the search.
+    revisions = ((2, 9), (3, 10))
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-calibration-synthesis-") as temporary:
+        directory = Path(temporary)
+        workspace = _workspace(directory)
+        provider = workspace / "weights/v1/Measure.hf"
+        client = workspace / "scale/v1/Calibration.hf"
+        authored_provider = provider.read_text(encoding="utf-8")
+        authored_client = client.read_text(encoding="utf-8")
+        original_adapter = "value.Units + 2"
+        step = "definition Nat Step(Nat units @ NatExact(1)) => units + 1;"
+        ensure(authored_provider.count(original_adapter) == 1, "the authored calibration adapter changed")
+        bundle = directory / "bundle.json"
+        compiler = [*proofenv.rocq_command(), "-q"]
+
+        def build_and_replay(name: str, offset: int) -> tuple[float, float]:
+            started = time.perf_counter()
+            _command("build-package", workspace, _lock(workspace), "--output", bundle)
+            checked_at = time.perf_counter()
+            modules = json.loads(bundle.read_bytes())["modules"]
+            gallina = modules["Scale.Calibration"]
+            [subject] = re.findall(r"^Module (HoldFastPackage_\w+)\.$", gallina, re.MULTILINE)
+            [read_scale] = re.findall(r"^Definition (\w+_ReadScale)\b", gallina, re.MULTILINE)
+            proof = f"""
+From Stdlib Require Import Lia.
+Theorem calibrated_reading : forall units : nat, {subject}.{read_scale} units = units + {offset}.
+Proof. intro units. cbv [{subject}.{read_scale}]. cbn. lia. Qed.
+Print Assumptions calibrated_reading.
+"""
+            unit, used_prelude = rocq_cache.use_cached_prelude(gallina + proof, directory, compiler=compiler)
+            (directory / f"{name}.v").write_text(unit, encoding="utf-8")
+            report = _kernel(directory, [*compiler, f"{name}.v"])
+            solver_ledger.audit(report, 1, name, ())
+            rocq_cache.check_kernel(directory, ["HoldFastPrelude", name] if used_prelude else [name])
+            return checked_at - started, time.perf_counter() - checked_at
+
+        for offset, at_seven in revisions:
+            client.write_text(authored_client.replace("ReadScale(0) == 2", f"ReadScale(0) == {offset}")
+                              .replace("ReadScale(7) == 9", f"ReadScale(7) == {at_seven}"), encoding="utf-8")
+            provider.write_text(authored_provider.replace(original_adapter, f"value.Units + {offset}"),
+                                encoding="utf-8")
+            baseline_build, baseline_replay = build_and_replay(f"Manual{offset}", offset)
+
+            examples = (((0,), offset), ((7,), at_seven))
+            started = time.perf_counter()
+            candidate = graded_synthesis.synthesize(nat, context=context, components=components, budget=budget,
+                                                    examples=examples)
+            search = time.perf_counter() - started
+            if not isinstance(candidate, graded_synthesis.SynthesisSuccess):
+                raise TypeError(f"calibration candidate search failed: {candidate}")
+            ensure(candidate.used_grades == {"units": 1} and candidate.behavioral_rejections >= offset,
+                   f"expected shorter, well-typed candidates to fail: {candidate}")
+            started = time.perf_counter()
+            graded_synthesis.verify_synthesis(candidate)
+            synthesis_replay = time.perf_counter() - started
+            _, _, declaration = candidate.holdfast_source.split("\n", maxsplit=2)
+            generated_definitions = f"{step}\n\n{declaration.removeprefix('public ')}\n"
+            provider.write_text(
+                authored_provider.replace("public record Weight", f"{generated_definitions}public record Weight")
+                .replace(original_adapter, "Synth(value.Units)"), encoding="utf-8",
+            )
+            started = time.perf_counter()
+            _command("fmt", provider, "--syntax-only")
+            format_time = time.perf_counter() - started
+            generated_build, generated_replay = build_and_replay(f"Generated{offset}", offset)
+            print(f"calibration {offset}: nodes={candidate.explored_nodes}, search={search:.6f}s, "
+                  f"format={format_time:.3f}s, certificate={synthesis_replay:.3f}s, "
+                  f"manual build/replay={baseline_build:.3f}/{baseline_replay:.3f}s, "
+                  f"generated build/replay={generated_build:.3f}/{generated_replay:.3f}s")
+
+        accepted = bundle.read_bytes()
+        lock = _lock(workspace)
+        provider.write_text(provider.read_text(encoding="utf-8").replace("=> units + 1;", "=> units + 2;"),
+                            encoding="utf-8")
+        _command("build-package", workspace, lock, "--output", bundle, refusal="stale")
+        _command("build-package", workspace, _lock(workspace), "--output", bundle,
+                 refusal="module 'Scale.Calibration': assertion could not be established")
+        ensure(bundle.read_bytes() == accepted, "changed component binding replaced the checked package")
+
+        exhausted = graded_synthesis.synthesize(nat, context=context, components=components,
+                                                budget=graded_synthesis.SynthesisBudget(max_nodes=1),
+                                                examples=(((0,), 3), ((7,), 10)))
+        ensure(isinstance(exhausted, graded_synthesis.SynthesisResidual) and exhausted.status == "exhausted"
+               and bool(exhausted.remaining_goals), f"expected an unresolved calibration goal: {exhausted}")
+        forbidden = graded_synthesis.synthesize(nat, context=(graded_synthesis.ContextVar("units", nat, allowance=0),),
+                                                components=components, budget=budget, examples=(((0,), 3), ((7,), 10)))
+        ensure(isinstance(forbidden, graded_synthesis.SynthesisResidual) and forbidden.status == "unsatisfiable",
+               f"synthesis consumed the unprovided unit allowance: {forbidden}")
+        with patch.object(graded_synthesis, "time") as clock:
+            clock.monotonic_ns.side_effect = (0, 2_000_000)
+            expired = graded_synthesis.synthesize(nat, context=context, components=components,
+                                                  budget=graded_synthesis.SynthesisBudget(timeout_ms=1))
+        ensure(isinstance(expired, graded_synthesis.SynthesisResidual) and expired.status == "exhausted"
+               and "timeout" in expired.reason and bool(expired.remaining_goals), f"expected deadline refusal: {expired}")
+
+
 def cases() -> list[Case]:
     return [
         Case("independent locked client, kernel readings and label evolution", _client_upgrade, lane="toolchain"),
@@ -323,4 +437,5 @@ def cases() -> list[Case]:
              _opaque_provider_upgrade, lane="toolchain"),
         Case("closed proof composes nested opaque calls across a locked boundary",
              _composed_preconditions, lane="toolchain"),
+        Case("bounded synthesis trial for the locked scale calibration", _calibration_synthesis_trial, lane="toolchain"),
     ]
