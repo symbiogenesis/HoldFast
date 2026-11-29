@@ -14,6 +14,7 @@ from typing import cast
 from tests.harness import TOOLS, Case, ensure
 from toolchain import proofenv, rocq_cache, solver_ledger
 from toolchain.cli import holdfast_parser as cli
+from toolchain.hashing import sha256_bytes
 from toolchain.minicic_checker import (
     App,
     Const,
@@ -30,6 +31,7 @@ from toolchain.minicic_checker import (
     PropSort,
     Rel,
     TypeSort,
+    check_gallina_package,
     parse_and_check_gallina,
 )
 
@@ -145,6 +147,33 @@ Qed.
 
 End DualKernelCorpus.
 """
+
+_PACKAGE_UNITS = {
+    "Base": b"""Inductive count : Type := zero : count | step (n : count) : count.
+Inductive same (A : Type) (x : A) : A -> Prop := refl : same A x x.
+Definition seed : count := zero.
+""",
+    "Shift": b"""Require Base.
+Definition seed : Base.count := Base.step Base.seed.
+""",
+    "Consumer": b"""Require Import Base Shift.
+Definition updated : count := Shift.seed.
+Lemma updated_is_step : same count updated (step Base.seed).
+Proof.
+  exact (refl count (step Base.seed)).
+Qed.
+""",
+}
+
+
+def _run_cli(argv: list[str]) -> tuple[int, dict[str, object]]:
+    buf = StringIO()
+    with redirect_stdout(buf):
+        code = cli.main(argv)
+    payload = json.loads(buf.getvalue())
+    if not isinstance(payload, dict):
+        raise TypeError(f"expected JSON object from CLI {argv}")
+    return code, cast("dict[str, object]", payload)
 
 
 def _rocq_minicic_spec_proofs() -> None:
@@ -360,15 +389,60 @@ def _kernel_ast_and_soundness_refusals() -> None:
         ensure(not verdict.accepted, f"adversarial exploit must be refused ({label})")
 
 
+def _package_scope_and_identity() -> None:
+    verdict = check_gallina_package("Consumer", _PACKAGE_UNITS)
+    ensure(verdict.accepted, verdict.error)
+    ensure(verdict.checked_units == ("Base", "Shift", "Consumer"), f"wrong closure: {verdict.checked_units}")
+    ensure("Definition:Consumer.updated_is_step" in verdict.checked_declarations, "missing consumer lemma")
+    edited = {**_PACKAGE_UNITS, "Base": b"(* same declarations; new bytes *)\n" + _PACKAGE_UNITS["Base"]}
+    changed = check_gallina_package("Consumer", edited)
+    ensure(changed.accepted and changed.checked_declarations == verdict.checked_declarations, changed.error)
+    ensure(changed.digest_sha256 != verdict.digest_sha256, "package digest lost exact input bytes")
+
+    for units, expected in (
+        ({"Consumer": _PACKAGE_UNITS["Consumer"], "Base": _PACKAGE_UNITS["Base"]}, "missing Gallina unit 'Shift'"),
+        ({**_PACKAGE_UNITS, "Unused": b"Definition unused : Type := Prop."}, "unreachable Gallina units: Unused"),
+        ({**_PACKAGE_UNITS, "Base": b"Require Consumer.\n" + _PACKAGE_UNITS["Base"]}, "cyclic Gallina dependency"),
+        ({**_PACKAGE_UNITS, "Consumer": _PACKAGE_UNITS["Consumer"].replace(b"Require Import Base Shift.",
+                                                                           b"Require Import Shift.")},
+         "unbound identifier 'count'"),
+        ({**_PACKAGE_UNITS, "Shift": _PACKAGE_UNITS["Shift"].replace(b"Base.step Base.seed", b"Base.seed")},
+         "type mismatch"),
+        ({**_PACKAGE_UNITS, "Shift": (b"Require Base.\nLemma seed : Base.count.\n"
+                                     b"Proof. exact (Base.step Base.seed). Qed.\n")}, "type mismatch"),
+        ({**_PACKAGE_UNITS, "Shift": _PACKAGE_UNITS["Shift"] + b"Axiom Unproved : Base.count."},
+         "unledgered assumption"),
+    ):
+        refused = check_gallina_package("Consumer", units)
+        ensure(not refused.accepted and expected in refused.error, f"expected {expected}: {refused}")
+
+    for source, expected in (
+        ("Module Local. Definition value : Type := Prop. End Local. Definition leak : Type := value.",
+         "unbound identifier 'value'"),
+        ("Module Local. End Other.", "expected 'Local'"),
+        ("Definition value : Type := Prop. (* unfinished", "unterminated comment"),
+    ):
+        refused = parse_and_check_gallina(source)
+        ensure(not refused.accepted and expected in refused.error, f"expected {expected}: {refused}")
+
+
+def _dual_kernel_package() -> None:
+    units = {**_PACKAGE_UNITS, "Base": _PACKAGE_UNITS["Base"].replace(b"\n", b"\r\n")}
+    with tempfile.TemporaryDirectory(prefix="holdfast-dual-package-") as tmp:
+        directory = Path(tmp)
+        for name, data in units.items():
+            (directory / f"{name}.v").write_bytes(data)
+        args = ["check-minicic", str(directory / "Consumer.v"), "--dual",
+                "--dependency", str(directory / "Shift.v"), "--dependency", str(directory / "Base.v")]
+        code, payload = _run_cli(args)
+        ensure(code == 0 and payload.get("rocq_verified") is True, f"dual package replay failed: {payload}")
+        ensure(payload.get("checked_units") == ["Base", "Shift", "Consumer"], f"wrong replay order: {payload}")
+        ensure(payload.get("source_sha256") == {name: sha256_bytes(data) for name, data in units.items()},
+               f"package report did not bind exact source bytes: {payload}")
+        ensure(payload.get("assumptions") == [], f"unexpected package assumptions: {payload}")
+
+
 def _cli_extension_subcommands() -> None:
-    def run_cli(argv: list[str]) -> tuple[int, dict[str, object]]:
-        buf = StringIO()
-        with redirect_stdout(buf):
-            code = cli.main(argv)
-        payload = json.loads(buf.getvalue())
-        if not isinstance(payload, dict):
-            raise TypeError(f"expected JSON object from CLI {argv}")
-        return code, cast("dict[str, object]", payload)
 
     for ok_argv in (
         ["check-modal", "--shape", "scalar", "--local"],
@@ -381,22 +455,22 @@ def _cli_extension_subcommands() -> None:
         ["check-layout"],
         ["saturate-slotted"],
     ):
-        code, payload = run_cli(ok_argv)
+        code, payload = _run_cli(ok_argv)
         ensure(code == 0 and payload.get("accepted") is True, f"expected CLI accept for {ok_argv}: {payload}")
 
-    bad_code, bad_layout = run_cli(["check-layout", "--misaligned-cap"])
+    bad_code, bad_layout = _run_cli(["check-layout", "--misaligned-cap"])
     ensure(bad_code == 1 and bad_layout.get("accepted") is False, "misaligned cap CLI should return 1")
 
     with tempfile.TemporaryDirectory(prefix="holdfast-cli-minicic-") as tmp:
         tmp_dir = Path(tmp)
         src_path = tmp_dir / "dual.v"
         src_path.write_text(_DUAL_CHECK_GALLINA, encoding="utf-8")
-        c_ok, p_ok = run_cli(["check-minicic", str(src_path)])
+        c_ok, p_ok = _run_cli(["check-minicic", str(src_path)])
         ensure(c_ok == 0 and p_ok.get("accepted") is True, f"check-minicic CLI failed: {p_ok}")
 
         modal_spec = tmp_dir / "modal.json"
         modal_spec.write_text(json.dumps({"name": "hdr", "shape": "immutable_flat", "loan": "in", "local": True}), encoding="utf-8")
-        c_mod, p_mod = run_cli(["check-modal", "--spec", str(modal_spec)])
+        c_mod, p_mod = _run_cli(["check-modal", "--spec", str(modal_spec)])
         ensure(c_mod == 0 and p_mod.get("accepted") is True, f"check-modal --spec failed: {p_mod}")
 
         layout_spec = tmp_dir / "layout.json"
@@ -408,7 +482,7 @@ def _cli_extension_subcommands() -> None:
             }),
             encoding="utf-8",
         )
-        c_lay, p_lay = run_cli(["check-layout", "--spec", str(layout_spec)])
+        c_lay, p_lay = _run_cli(["check-layout", "--spec", str(layout_spec)])
         ensure(c_lay == 1 and p_lay.get("accepted") is False, f"check-layout --spec should fail overlap: {p_lay}")
 
 
@@ -416,6 +490,8 @@ def cases() -> list[Case]:
     return [
         Case("Rocq MiniCicSpec proofs under minimal CIC and rocqchk", _rocq_minicic_spec_proofs, lane="toolchain"),
         Case("dual-kernel agreement between independent minicic_checker and Rocq", _dual_kernel_rocq_and_minicic_agreement, lane="toolchain"),
+        Case("independent minimal-CIC package scope and input identity", _package_scope_and_identity),
+        Case("exact-byte minimal-CIC package replay in two kernels", _dual_kernel_package, lane="toolchain"),
         Case("independent kernel universe, positivity, guard, and profile refusals", _kernel_ast_and_soundness_refusals),
         Case("CLI dispatch for Q25en-Q25ew extension subcommands", _cli_extension_subcommands),
     ]
