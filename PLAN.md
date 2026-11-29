@@ -702,7 +702,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
     - A serialized-snapshot reader independently checks schema, exact source/bindings, syntax/scope/declaration/reference inventories and bounded queries without invoking a parser worker. [Landing evidence](docs/assurance/completion-log.md#q25ds-qualify-independent-offline-compiler-inspection-queries).
   - [ ] **Q25dt · Complete the remaining compiler inspection qualification**
     - Retain qualified wider-language/import/generated/proof/lowering producers and all Q25ch acceptance duties beyond the independently consumed pure snapshots.
-    - `tools/toolchain/math_inspection.py` (`holdfast-parser inspect-math`) and `tools/toolchain/math_inspection.schema.json` (schema 1) add bounded mathematical snapshots, locked multi-module resolution, `open-goals` obligation views, 10 bounded queries, and zero-parser offline verification ([Math inspection controls](tools/tests/test_holdfast_math_inspection.py)); lowering views remain open. [Partial evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification).
+    - `holdfast-parser inspect-math` exports bounded mathematical snapshots with locked multi-module resolution and `open-goals` obligation views. Its offline reader finds a generated proof's source operation and declaration from the exact standalone or locked-module Gallina output. Lowering views remain open. [Partial evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification).
 
 <a id="q25ci"></a>
 

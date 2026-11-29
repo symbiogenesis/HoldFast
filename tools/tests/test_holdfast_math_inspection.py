@@ -9,7 +9,15 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
-from toolchain import elaborate, math_inspection, mathematical_authoring, packages, parser
+from toolchain import (
+    elaborate,
+    gallina_source_map,
+    math_inspection,
+    mathematical_authoring,
+    packages,
+    parser,
+)
+from toolchain.hashing import sha256_bytes
 from toolchain.schema import validate
 
 INDEPENDENT_CASES = True
@@ -248,6 +256,80 @@ def _locked_package_cross_module_and_impl() -> None:
         ensure(any(r["module"] == "Scale.App" for r in ref_items),
                f"expected cross-module reference to Measure.Core.IMeasured.Measure from Scale.App: {ref_items}")
 
+        bundle_path = workspace / "bundle.json"
+        packages.build_package(ROOT, workspace, lock_path, bundle_path)
+        modules = json.loads(bundle_path.read_bytes())["modules"]
+        gallina = cast("str", modules["Scale.App"]).encode()
+        expected = b"public definition Nat Total"
+        source_start = client_bytes.index(expected)
+        generated_start = gallina.index(b"_Total ")
+        req = _req(exported, "generated-origin", generated_offset=generated_start)
+        origin = snap.query(client_bytes, req, gallina=gallina)
+        validate(math_inspection.SCHEMA_PATH, origin)
+        items = cast("list[dict[str, object]]", origin["items"])
+        ensure(origin["status"] == "checked" and len(items) == 1
+               and items[0]["source_span"] == [source_start, client_bytes.index(b";", source_start) + 1],
+               f"generated Total did not map to the client module: {origin}")
+        wrong_module = snap.query(client_bytes, req, gallina=cast("str", modules["Measure.Core"]).encode())
+        ensure(wrong_module["reason"] == "stale-gallina", f"accepted dependency module output: {wrong_module}")
+
+
+def _generated_origin_offline() -> None:
+    source = (
+        "module InspectProof;\r\n"
+        "/* 😀 */ public definition u32 Add() => /* 🧭 */ 1u32 + 2u32;\r\n"
+    ).encode()
+    with TemporaryDirectory() as tmp:
+        source_path = Path(tmp) / "origin.hf"
+        map_path = Path(tmp) / "map"
+        source_path.write_bytes(source)
+        gallina_source_map.export(ROOT, source_path, map_path)
+        gallina = (map_path / gallina_source_map.GALLINA).read_bytes()
+        snap = math_inspection.inspect_math_source(ROOT, source, uri=source_path.as_uri())
+    exported = snap.export()
+    operation = b"1u32 + 2u32"
+    start = source.index(operation)
+    end = start + len(operation)
+    declaration_start = source.index(b"public definition")
+    declaration_end = source.index(b";", start) + 1
+    theorem = gallina.index(f"Lemma holdfast_word_{start}_{end}_0 ".encode())
+    proof = gallina.index(b"\nProof.", theorem) + 1
+    req = _req(exported, "generated-origin", generated_offset=proof)
+
+    with (
+        patch.object(parser, "parse_source", side_effect=AssertionError("offline reader invoked parser")),
+        patch.object(elaborate, "_checked_elaboration", side_effect=AssertionError("offline reader invoked elaborator")),
+    ):
+        result = math_inspection.verify_and_query_snapshot(snap.publication, source, gallina=gallina, request=req)
+        validate(math_inspection.SCHEMA_PATH, result)
+        items = cast("list[dict[str, object]]", result["items"])
+        ensure(result["status"] == "checked" and result["gallina_sha256"] == sha256_bytes(gallina)
+               and len(items) == 1 and items[0]["stage"] == "word-equation"
+               and items[0]["source_span"] == [start, end]
+               and items[0]["declaration_span"] == [declaration_start, declaration_end],
+               f"generated proof did not map to the exact authored operation: {result}")
+
+        for offset in (0, proof - 1, len(gallina)):
+            unmapped = snap.query(source, {**req, "generated_offset": offset}, gallina=gallina)
+            ensure(unmapped["status"] == "checked" and unmapped["items"] == [],
+                   f"unexpected origin on prelude, line end, or EOF: {unmapped}")
+
+        tampered = copy.deepcopy(exported)
+        origins = cast("list[dict[str, object]]", cast("dict[str, object]", tampered["elaboration"])["origins"])
+        next(item for item in origins if item["stage"] == "word-equation")["gallina"] = "Proof. exact I. Qed."
+        refusals = (
+            (snap.query(source, req), "missing-gallina"),
+            (snap.query(source, req, gallina=gallina + b" "), "stale-gallina"),
+            (snap.query(source, {**req, "generated_offset": len(gallina) + 1}, gallina=gallina),
+             "invalid-generated-offset"),
+            (math_inspection.verify_and_query_snapshot(json.dumps(tampered).encode(), source, gallina=gallina, request=req),
+             "invalid-gallina-origins"),
+        )
+        for refusal, reason in refusals:
+            validate(math_inspection.SCHEMA_PATH, refusal)
+            ensure(refusal["status"] == "refused" and refusal["reason"] == reason,
+                   f"generated-origin lookup failed to refuse {reason}: {refusal}")
+
 
 def _open_typed_holes_snapshot() -> None:
     snap = math_inspection.inspect_math_source(ROOT, OPEN_HOLES_SOURCE, uri="memory:open_holes.hf")
@@ -280,6 +362,8 @@ def _open_typed_holes_snapshot() -> None:
            and items[0]["proposition"] == "Eq(Nat, +(n, 0), n)"
            and "n: Nat" in cast("str", items[0]["context"]),
            f"explain-obligation returned wrong hole details: {items}")
+    no_gallina = snap.query(OPEN_HOLES_SOURCE, _req(exported, "generated-origin", generated_offset=0), gallina=b"")
+    ensure(no_gallina["reason"] == "gallina-unavailable", f"open goals published a Gallina origin: {no_gallina}")
 
 
 def _offline_reader_and_negative_controls() -> None:
@@ -444,6 +528,7 @@ def cases() -> list[Case]:
     return [
         Case("standalone-math-snapshot-concrete-queries-and-origins", _standalone_module_and_all_queries, lane="toolchain"),
         Case("locked-package-cross-module-symbols-imports-and-impl", _locked_package_cross_module_and_impl, lane="toolchain"),
+        Case("generated-origin-binds-exact-gallina-and-maps-proof-offline", _generated_origin_offline, lane="toolchain"),
         Case("open-typed-holes-status-and-explain-obligation", _open_typed_holes_snapshot, lane="toolchain"),
         Case("offline-reader-agreement-and-strict-refusal-controls", _offline_reader_and_negative_controls, lane="toolchain"),
     ]

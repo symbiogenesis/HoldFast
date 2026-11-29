@@ -3699,11 +3699,15 @@ Deployed target-endpoint refusals remain open.
 `tools/toolchain/math_inspection.schema.json` (schema 1) add bounded
 mathematical inspection snapshots (`concrete`, `resolved`, `elaboration`,
 `analysis`), `inspect_locked_package` cross-module navigation, explicit
-`open-goals` status for typed holes, 10 bounded query operations, and the
-zero-parser offline verifier `verify_and_query_snapshot`. Four cases verify
-byte-exact concrete reconstruction, locked multi-module `impl Target : Interface`
-resolution, hole explanations, and stale/foreign/tampered snapshot refusals;
-lowering and target-image views remain open pending backend producers.
+`open-goals` status for typed holes and bounded queries through the offline verifier
+`verify_and_query_snapshot`. Five cases check byte-exact concrete reconstruction,
+locked multi-module `impl Target : Interface` resolution, hole explanations and
+stale, foreign and changed snapshot refusals. The `generated-origin` query returns
+an independently expected source range on both a generated arithmetic proof in
+the standalone source-map output and a declaration in a locked build bundle. It
+refuses changed or wrong-module output bytes and inconsistent origin snippets.
+The offline controls prohibit parser and elaborator invocation. Lowering and
+target-image views await backend producers.
 [Math inspection controls](../../tools/tests/test_holdfast_math_inspection.py)
 
 <a id="q25cx-qualify-opt-in-descriptions-and-one-codec-derivation"></a>

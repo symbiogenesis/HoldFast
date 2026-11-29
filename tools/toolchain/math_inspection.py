@@ -33,6 +33,7 @@ SUPPORTED_OPERATIONS = frozenset({
     "token-at",
     "explain-obligation",
     "inspect-expansion",
+    "generated-origin",
     "effects-of",
     "assumptions",
 })
@@ -1119,13 +1120,14 @@ class MathSnapshot:
     def query(
         self,
         source: bytes,
-        request: Mapping[str, object],
+        request: Mapping[str, object] | None,
         *,
         uri: str | None = None,
         dependencies: Mapping[str, str] | None = None,
         configuration: str = CONFIGURATION,
         target: str = TARGET,
         producer: Mapping[str, object] | None = None,
+        gallina: bytes | None = None,
     ) -> dict[str, object]:
         """Execute a bounded offline query after checking source and binding freshness."""
         return verify_and_query_snapshot(
@@ -1136,6 +1138,7 @@ class MathSnapshot:
             expected_configuration=configuration,
             expected_target=target,
             expected_producer=self.producer if producer is None else producer,
+            gallina=gallina,
             request=request,
         )
 
@@ -1664,6 +1667,7 @@ def verify_and_query_snapshot(
     expected_configuration: str = CONFIGURATION,
     expected_target: str = TARGET,
     expected_producer: Mapping[str, object] | None = None,
+    gallina: bytes | None = None,
     request: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Verify a serialized mathematical snapshot and optionally answer a query offline."""
@@ -1790,15 +1794,28 @@ def verify_and_query_snapshot(
                 request=request,
             )
 
-    if snap_status == "checked":
-        expected_gallina_sha = cast("dict[str, object]", data["elaboration"])["gallina_sha256"]
-        if not isinstance(expected_gallina_sha, str):
-            return _refusal_response(
-                binding=binding,
-                reason="missing-gallina-digest",
-                message="checked snapshot omitted gallina_sha256",
-                request=request,
-            )
+    elaboration = cast("dict[str, object]", data["elaboration"])
+    gallina_sha256 = elaboration["gallina_sha256"]
+    if snap_status == "checked" and not isinstance(gallina_sha256, str):
+        return _refusal_response(
+            binding=binding,
+            reason="missing-gallina-digest",
+            message="checked snapshot omitted gallina_sha256",
+            request=request,
+        )
+    if gallina is not None:
+        if len(gallina) > elaborate.MAX_OUTPUT_BYTES:
+            reason, message = "gallina-limit", "Gallina output exceeds byte limit"
+        elif snap_status != "checked":
+            reason, message = "gallina-unavailable", "snapshot has no checked Gallina output"
+        elif sha256_bytes(gallina) != gallina_sha256:
+            reason, message = "stale-gallina", "Gallina bytes differ from snapshot gallina_sha256"
+        elif not _verify_gallina_origins(elaboration, gallina, source):
+            reason, message = "invalid-gallina-origins", "snapshot origins disagree with Gallina or source ranges"
+        else:
+            reason = message = None
+        if reason is not None and message is not None:
+            return _refusal_response(binding=binding, reason=reason, message=message, request=request)
 
     handle_err = _verify_snapshot_handles(data)
     if handle_err is not None:
@@ -1812,13 +1829,38 @@ def verify_and_query_snapshot(
     if request is None:
         return data
 
-    return _execute_offline_query(data, source, request)
+    return _execute_offline_query(data, source, request, gallina=gallina)
+
+
+def _verify_gallina_origins(elaboration: Mapping[str, object], gallina: bytes, source: bytes) -> bool:
+    try:
+        lines = gallina.decode("utf-8").split("\n")
+    except UnicodeDecodeError:
+        return False
+    previous_end = 0
+    for origin in cast("list[dict[str, object]]", elaboration["origins"]):
+        first = cast("int", origin["first_line"])
+        end = cast("int", origin["end_line"])
+        source_start, source_end = cast("list[int]", origin["source_span"])
+        decl_start, decl_end = cast("list[int]", origin["declaration_span"])
+        if (
+            not previous_end <= first < end <= len(lines)
+            or end - first != origin["line_count"]
+            or "\n".join(lines[first:end]) != origin["gallina"]
+            or not decl_start <= source_start < source_end <= decl_end
+            or any(not _is_valid_offset(source, offset) for offset in (decl_start, decl_end, source_start, source_end))
+        ):
+            return False
+        previous_end = end
+    return True
 
 
 def _execute_offline_query(
     data: dict[str, object],
     source: bytes,
     request: Mapping[str, object],
+    *,
+    gallina: bytes | None,
 ) -> dict[str, object]:
     binding = cast("dict[str, object]", data["binding"])
     snapshot_id = cast("str", binding["snapshot_sha256"])
@@ -1854,6 +1896,8 @@ def _execute_offline_query(
     required = {"schema", "snapshot", "operation"}
     if operation in {"symbol-at", "type-at", "token-at"}:
         required.add("offset")
+    elif operation == "generated-origin":
+        required.add("generated_offset")
     elif operation == "references":
         required.add("symbol")
     elif operation == "effects-of":
@@ -2044,6 +2088,19 @@ def _execute_offline_query(
                     and cast("list[int]", origin["declaration_span"])[1] <= d_last
                 )
             ]
+    elif operation == "generated-origin":
+        if gallina is None:
+            return refuse("missing-gallina", "generated-origin requires the exact Gallina bytes", operation)
+        offset = request["generated_offset"]
+        if not _is_valid_offset(gallina, offset):
+            return refuse("invalid-generated-offset", "query offset is outside Gallina or splits UTF-8/CRLF", operation)
+        offset = cast("int", offset)
+        if offset < len(gallina) and gallina[offset : offset + 1] not in {b"\n", b"\r"}:
+            generated_line = gallina.count(b"\n", 0, offset)
+            items = [
+                origin for origin in origins
+                if cast("int", origin["first_line"]) <= generated_line < cast("int", origin["end_line"])
+            ]
     elif operation == "effects-of":
         decl_id = check_handle(request["declaration"])
         if decl_id is None:
@@ -2066,7 +2123,7 @@ def _execute_offline_query(
         resp_complete = True
         reason = None
 
-    return {
+    response: dict[str, object] = {
         "schema": SCHEMA_VERSION,
         "binding": binding,
         "status": resp_status,
@@ -2078,3 +2135,6 @@ def _execute_offline_query(
         "truncated": truncated,
         "items": items[:limit],
     }
+    if operation == "generated-origin":
+        response["gallina_sha256"] = elaboration["gallina_sha256"]
+    return response
