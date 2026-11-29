@@ -13,6 +13,7 @@ import hashlib
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import tee
 from typing import Literal
 
 from toolchain import graded_combinators as gc
@@ -288,6 +289,15 @@ def _unwrap_arrows(ty: gc.CombinatorType) -> tuple[list[tuple[int, gc.Combinator
     return args, cur
 
 
+def _component_applications(
+    components: Sequence[Component], target: gc.CombinatorType,
+) -> Iterator[tuple[Component, list[tuple[int, gc.CombinatorType]]]]:
+    for comp in components:
+        args, result = _unwrap_arrows(comp.ty)
+        if args and result == target:
+            yield comp, args
+
+
 def _format_sterm_hf(term: STerm, domain: gi.InferenceDomain) -> str:
     if isinstance(term, SVar):
         return term.name
@@ -417,64 +427,27 @@ def _emit_sterm_coq(
     return f"(CApp {_emit_sterm_coq(term.callee, var_ids, base_map, next_id)} {_emit_sterm_coq(term.arg, var_ids, base_map, next_id)})"
 
 
-def _collect_used_components(term: STerm) -> list[str]:
-    seen: list[str] = []
-
-    def _walk(node: STerm) -> None:
-        if isinstance(node, SConst):
-            if node.name not in seen:
-                seen.append(node.name)
-        elif isinstance(node, SPair):
-            _walk(node.left)
-            _walk(node.right)
-        elif isinstance(node, SApp):
-            _walk(node.callee)
-            _walk(node.arg)
-        elif isinstance(node, SLetPair):
-            _walk(node.scrutinee)
-            _walk(node.body)
-        elif isinstance(node, (SPromote, SInl, SInr, SLam)):
-            _walk(node.body)
-        elif isinstance(node, SLetBox):
-            _walk(node.scrutinee)
-            _walk(node.body)
-        elif isinstance(node, SMatchSum):
-            _walk(node.scrutinee)
-            _walk(node.left_body)
-            _walk(node.right_body)
-
-    _walk(term)
-    return seen
-
-
-def _count_component_uses(term: STerm, comp_name: str, scale: int = 1) -> int:
+def _count_component_uses(term: STerm, uses: dict[str, int], scale: int = 1) -> None:
     if isinstance(term, SConst):
-        return scale if term.name == comp_name else 0
-    if isinstance(term, (SVar, SUnit)):
-        return 0
-    if isinstance(term, SPair):
-        return _count_component_uses(term.left, comp_name, scale) + _count_component_uses(term.right, comp_name, scale)
-    if isinstance(term, SLetPair):
-        return (
-            _count_component_uses(term.scrutinee, comp_name, scale * term.scale)
-            + _count_component_uses(term.body, comp_name, scale)
-        )
-    if isinstance(term, SPromote):
-        return _count_component_uses(term.body, comp_name, scale * term.grade)
-    if isinstance(term, SLetBox):
-        return (
-            _count_component_uses(term.scrutinee, comp_name, scale * term.scale)
-            + _count_component_uses(term.body, comp_name, scale)
-        )
-    if isinstance(term, (SInl, SInr, SLam)):
-        return _count_component_uses(term.body, comp_name, scale)
-    if isinstance(term, SMatchSum):
-        return (
-            _count_component_uses(term.scrutinee, comp_name, scale * term.scale)
-            + _count_component_uses(term.left_body, comp_name, scale)
-        )
-    # SApp
-    return _count_component_uses(term.callee, comp_name, scale) + _count_component_uses(term.arg, comp_name, scale)
+        uses[term.name] = uses.get(term.name, 0) + scale
+    elif isinstance(term, SPair):
+        _count_component_uses(term.left, uses, scale)
+        _count_component_uses(term.right, uses, scale)
+    elif isinstance(term, SApp):
+        _count_component_uses(term.callee, uses, scale)
+        _count_component_uses(term.arg, uses, scale)
+    elif isinstance(term, (SLetPair, SLetBox)):
+        _count_component_uses(term.scrutinee, uses, scale * term.scale)
+        _count_component_uses(term.body, uses, scale)
+    elif isinstance(term, SPromote):
+        _count_component_uses(term.body, uses, scale * term.grade)
+    elif isinstance(term, (SInl, SInr, SLam)):
+        _count_component_uses(term.body, uses, scale)
+    elif isinstance(term, SMatchSum):
+        _count_component_uses(term.scrutinee, uses, scale * term.scale)
+        _count_component_uses(term.left_body, uses, scale)
+        # Preserve the right branch's bindings within the shared branch allowance.
+        _count_component_uses(term.right_body, uses, 0)
 
 
 def _emit_synthesis_gallina(
@@ -484,7 +457,8 @@ def _emit_synthesis_gallina(
     goal_type: gc.CombinatorType,
     components: Mapping[str, Component],
 ) -> tuple[str, str, str]:
-    used_comps = _collect_used_components(term)
+    used_comps: dict[str, int] = {}
+    _count_component_uses(term, used_comps)
     all_base_names = gc._collect_base_names(goal_type) | _collect_sterm_types(term)
     for var in context:
         all_base_names |= gc._collect_base_names(var.ty)
@@ -514,7 +488,7 @@ def _emit_synthesis_gallina(
     for cname in reversed(used_comps):
         cid = var_ids[f"__comp_{cname}"]
         cty = gc._emit_type_coq(components[cname].ty, base_map, {})
-        c_uses = _count_component_uses(term, cname)
+        c_uses = used_comps[cname]
         wrapped_term = f"(CLam {cid} (GLit {c_uses}) {cty} {wrapped_term})"
         wrapped_ty = f"(CArr (GLit {c_uses}) {cty} {wrapped_ty})"
 
@@ -579,6 +553,17 @@ def synthesize(
     behavioral_rejections = 0
     fresh_counter = 0
     start_ns = time.monotonic_ns()
+    deadline_ns = start_ns + active_budget.timeout_ms * 1_000_000
+    exact_grades = resolved_domain in (gi.InferenceDomain.NAT_EXACT, gi.InferenceDomain.LINEAR)
+    bounded_grades = resolved_domain in (gi.InferenceDomain.NAT_BOUND, gi.InferenceDomain.AFFINE)
+    presence_grades = resolved_domain == gi.InferenceDomain.PRESENCE
+
+    # Keep an unconsumed iterator per goal and fork it for each branch. Only
+    # matching components are buffered, and an early success can stop the scan.
+    direct_components: dict[gc.CombinatorType, Iterator[Component]] = {}
+    applicable_components: dict[
+        gc.CombinatorType, Iterator[tuple[Component, list[tuple[int, gc.CombinatorType]]]]
+    ] = {}
 
     def _fresh(prefix: str) -> str:
         nonlocal fresh_counter
@@ -587,8 +572,9 @@ def synthesize(
 
     def _tick() -> None:
         nonlocal explored_nodes
-        elapsed_ms = (time.monotonic_ns() - start_ns) / 1_000_000.0
-        if elapsed_ms > active_budget.timeout_ms:
+        now_ns = time.monotonic_ns()
+        if now_ns > deadline_ns:
+            elapsed_ms = (now_ns - start_ns) / 1_000_000
             raise _BudgetExhaustedError(f"timeout after {elapsed_ms:.1f}ms > {active_budget.timeout_ms}ms")
         if explored_nodes >= active_budget.max_nodes:
             raise _BudgetExhaustedError(f"explored {explored_nodes} >= max_nodes={active_budget.max_nodes}")
@@ -599,7 +585,7 @@ def synthesize(
         if not var.duplicable and ((current_used > 0 and added > 0) or added > 1):
             pruned_branches += 1
             return None
-        if resolved_domain == gi.InferenceDomain.PRESENCE:
+        if presence_grades:
             new_u = 1 if (current_used > 0 or added > 0) else 0
             if var.allowance == 0 and new_u > 0:
                 pruned_branches += 1
@@ -612,9 +598,9 @@ def synthesize(
         return new_u
 
     def _final_grade_ok(var: ContextVar, actual: int) -> bool:
-        if resolved_domain in {gi.InferenceDomain.NAT_EXACT, gi.InferenceDomain.LINEAR}:
+        if exact_grades:
             return actual == var.allowance
-        if resolved_domain in {gi.InferenceDomain.NAT_BOUND, gi.InferenceDomain.AFFINE}:
+        if bounded_grades:
             if not var.disposable and actual == 0 and var.allowance > 0:
                 return False
             return actual <= var.allowance
@@ -646,19 +632,19 @@ def synthesize(
                     yield (SVar(var.name), {**used, var.name: next_val}, comp_used)
 
         # 2. Direct nullary component match
-        for comp in components:
-            if comp.ty == target:
-                if not comp.duplicable and comp_used.get(comp.name, 0) > 0:
-                    pruned_branches += 1
-                    continue
-                if scale > 1 and not comp.duplicable:
-                    pruned_branches += 1
-                    continue
-                yield (
-                    SConst(comp.name),
-                    used,
-                    {**comp_used, comp.name: comp_used.get(comp.name, 0) + scale},
-                )
+        direct = direct_components.get(target)
+        if direct is None:
+            direct, = tee((comp for comp in components if comp.ty == target), 1)
+            direct_components[target] = direct
+        for comp in tee(direct)[1]:
+            if not comp.duplicable and (comp_used.get(comp.name, 0) > 0 or scale > 1):
+                pruned_branches += 1
+                continue
+            yield (
+                SConst(comp.name),
+                used,
+                {**comp_used, comp.name: comp_used.get(comp.name, 0) + scale},
+            )
 
         # 3. Structural introduction rules
         if target == gc.UNIT_TYPE:
@@ -710,10 +696,11 @@ def synthesize(
 
         # 4. Component & context function applications
         if depth < active_budget.max_depth:
-            for comp in components:
-                arg_specs, ret_ty = _unwrap_arrows(comp.ty)
-                if not arg_specs or ret_ty != target:
-                    continue
+            applicable = applicable_components.get(target)
+            if applicable is None:
+                applicable, = tee(_component_applications(components, target), 1)
+                applicable_components[target] = applicable
+            for comp, arg_specs in tee(applicable)[1]:
                 if not comp.duplicable and comp_used.get(comp.name, 0) > 0:
                     pruned_branches += 1
                     continue

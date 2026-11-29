@@ -3166,6 +3166,14 @@ synthesized terms. Named client benefit qualification remains open.
 [Grade-directed synthesis](../../tools/toolchain/graded_synthesis.py) ·
 [Synthesis replay](../../tools/tests/test_holdfast_graded_synthesis.py)
 
+An alternating warm benchmark on Ubuntu WSL padded the existing exact-grade
+`2x + 1` synthesis example with 1,000 unrelated components. Median search and
+certificate emission fell from 10.476 ms to 0.934 ms with 54 explored nodes
+and identical output. Its original three-component library took 0.427 ms
+and 0.403 ms. The benchmark measures component search on a development
+fixture. The named-client trial still needs a frozen component library and a
+matched baseline under the [client-benefit contract](../extensions/graded-foundation.md#conditional-usability-producers).
+
 <a id="q25cb-trial-zero-type-use-substitution-skipping"></a>
 
 ## Q25cb · Trial zero-type-use substitution skipping

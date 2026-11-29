@@ -542,6 +542,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25ca · Trial grade-directed synthesis**
   - **Owner:** `grade-synthesis`. **Start:** Selected grade interpretation, independent synthesis intent and finite search budget. **Check:** Qualify the synthesis branch of the conditional-usability contract with checked output, explicit residuals/timeouts and measured benefit; proposals receive no proof authority.
   - `tools/toolchain/graded_synthesis.py` and `holdfast-parser synthesize-graded` implement resource-pruned bounded synthesis with behavioral oracle rejection, zero-axiom Rocq verification, and explicit `SynthesisResidual` (`exhausted`/`unsatisfiable`) outcomes (`tools/tests/test_holdfast_graded_synthesis.py`); named client benefit qualification remains open. [Partial evidence](docs/assurance/completion-log.md#q25ca-trial-grade-directed-synthesis)
+  - Search reuses matching component sequences across branches in library order and counts graded component uses in one certificate traversal. [Search measurements](docs/assurance/completion-log.md#q25ca-trial-grade-directed-synthesis)
 
 <a id="q25cb"></a>
 
