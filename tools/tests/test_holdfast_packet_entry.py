@@ -31,7 +31,8 @@ def _words(*fields: tuple[int, int]) -> list[tuple[int, bytes]]:
 
 def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
            forbidden_read: bool = False, wrong_output: bool = False,
-           header_read: str = "015A0056", descriptor_read: str = "0000000000000080") -> list[str]:
+           header_read: str = "015A0056", descriptor_read: str = "0000000000000080",
+           short_read: bool = False, short_write: bool = False) -> list[str]:
     records = [
         f"I {START:016X} 00000000",
         *(f"X {reg} 1 {0xC800_0000_0000_0000 | address:016X}"
@@ -45,8 +46,14 @@ def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
                                  (8, 0), (4, 1), (4, 1), (4, 0)))
     records.extend(result)  # Prior values cannot cover fields omitted by this call.
     records.append(f"I {ENTRY:016X} 00000000")
-    records.extend((f"R {PKT:X} 8 0 {descriptor_read}", f"R {ARENA + 128:X} 4 0 {header_read}"))
-    records.extend(_stores(ARENA + 64, [(0, bytes.fromhex("55005a0100000000" if wrong_output else "56005a0100000000"))]))
+    records.append(f"R {PKT:X} 8 0 {descriptor_read}")
+    if short_read:
+        records.extend((f"R {ARENA + 128:X} 2 0 {header_read[4:]}", f"R {ARENA + 130:X} 1 0 {header_read[2:4]}"))
+    else:
+        records.append(f"R {ARENA + 128:X} 4 0 {header_read}")
+    after = bytes.fromhex("55005a0100000000" if wrong_output else "56005a0100000000")
+    written = [(0, after[:4]), (4, after[4:6]), (6, after[6:7])] if short_write else [(0, after)]
+    records.extend(_stores(ARENA + 64, written))
     if forbidden_read:
         records.append(f"R {ARENA + 132:X} 1 0 00")
     if store_result:
@@ -72,7 +79,9 @@ def _boundary() -> None:
         (_trace(view_cursor=131), "did not redirect"),
         (_trace(store_result=False), "incomplete or had a tagged store"),
         (_trace(tag=1), "incomplete or had a tagged store"),
-        (_trace(forbidden_read=True), "backing access"),
+        (_trace(forbidden_read=True), "backing read footprint"),
+        (_trace(short_read=True), "backing read footprint"),
+        (_trace(short_write=True), "backing write footprint"),
         (_trace(header_read="015A0055"), f"read at {ARENA + 128:#x} contradicts recorded bytes"),
         (_trace(descriptor_read="0000000000000040"), f"read at {PKT:#x} contradicts recorded bytes"),
         (_trace(wrong_output=True), "post-state bytes"),

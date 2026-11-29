@@ -143,10 +143,10 @@ class Call:
         after = _bytes(memory, self.arena + self.dst.cursor, self.dst.length).hex()
         _require(after == case.after and _bytes(memory, self.arena + self.pkt.cursor, self.pkt.length).hex() == case.packet,
                  f"{case.name}: changed post-state bytes")
-        permitted_reads = range(self.pkt.cursor, self.pkt.cursor + case.read_bytes)
-        permitted_writes = range(self.dst.cursor, self.dst.cursor + (0 if case.error == 1 else 8))
-        _require(self.reads.issubset(permitted_reads) and self.writes.issubset(permitted_writes),
-                 f"{case.name}: backing access exceeds the scenario's read or write extent")
+        expected_reads = range(self.pkt.cursor, self.pkt.cursor + case.read_bytes)
+        expected_writes = range(self.dst.cursor, self.dst.cursor + (0 if case.error == 1 else 8))
+        _require(self.reads == set(expected_reads), f"{case.name}: backing read footprint differs from expected")
+        _require(self.writes == set(expected_writes), f"{case.name}: backing write footprint differs from expected")
         if case.error:
             wanted = Span(self.dst.cursor, self.dst.base, self.dst.length, 0, 0, 0)
         else:

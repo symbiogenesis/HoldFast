@@ -418,3 +418,9 @@ The packet observer checks each recorded read of the backing arena or either
 input descriptor against the preceding writes to those bytes. A conflicting
 read value refuses qualification and binding even if the result and final
 memory agree with the caller's expectations.
+
+Each frozen input also specifies the complete byte footprint. Framing refusals
+have empty backing footprints. Other exits read the expected header and payload
+bytes for their path and write all eight bytes of the destination work area.
+Qualification and binding require those byte sets even when omitted stores
+would leave the same final contents.
