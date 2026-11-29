@@ -7,6 +7,7 @@ import contextlib
 import io
 import re
 import tokenize
+from collections import deque
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
@@ -225,7 +226,9 @@ def _comment_and_docstring_chunks(rel: str, text: str) -> list[tuple[int, str]]:
     if rel.endswith(".py"):
         try:
             tree = ast.parse(text, filename=rel)
-            for node in ast.walk(tree):
+            pending = deque[ast.AST]([tree])
+            while pending:
+                node = pending.popleft()
                 if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                     body = node.body
                     if (
@@ -235,6 +238,9 @@ def _comment_and_docstring_chunks(rel: str, text: str) -> list[tuple[int, str]]:
                         and isinstance(body[0].value.value, str)
                     ):
                         chunks.append((body[0].lineno, body[0].value.value))
+                # Only suites can contain declarations with docstrings.
+                pending.extend(child for child in ast.iter_child_nodes(node)
+                               if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)))
             chunks.extend(
                 (tok.start[0], tok.string)
                 for tok in tokenize.generate_tokens(io.StringIO(text).readline)

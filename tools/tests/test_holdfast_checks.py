@@ -201,7 +201,14 @@ def _source_reference_controls() -> None:
                "valid relative docstring link and fragment must pass")
 
         (root / "tools" / "bad.py").write_text(
-            '"""See [missing](../docs/missing.md) and [frag](../docs/guide.md#absent)."""\n',
+            'try:\n'
+            '    match 1:\n'
+            '        case 1:\n'
+            '            async def missing_file():\n'
+            '                """See [missing](../docs/missing.md)."""\n'
+            'except Exception:\n'
+            '    def missing_fragment():\n'
+            '        """See [frag](../docs/guide.md#absent)."""\n',
             encoding="utf-8",
             newline="\n",
         )
