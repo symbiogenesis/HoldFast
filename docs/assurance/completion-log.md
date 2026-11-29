@@ -3062,6 +3062,15 @@ immediate parent. These laws use the emitted carrier.
 [Nested span laws](../../tools/rocq/graded_cbv_span.v) ·
 [Source box replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_box_replay)
 
+At HoldFast `30b7473`, exact and bounded record consumers erase a
+zero-computation extent and retain both type uses. Rocq checks that the
+later argument reborrows the restored owner and observes the first
+argument's nested write. The frame and writeback survive success and either
+argument failure, and failure of the first argument skips the reborrow. A
+runtime use of the extent is refused. Both source-model replays have closed
+assumptions under `rocqchk`.
+[Reborrow replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_reborrow_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3312,6 +3321,13 @@ independent equations with closed assumptions. The build refuses insufficient
 constructor payload demand, a wrong callback type-use allowance, a stale lock
 and a relocked provider field rename. Refusals preserve the checked bundle.
 [Index projection replay](../../tools/tests/test_holdfast_graded_client.py#_locked_indexed_record_projection)
+
+At HoldFast `4f36397`, locked clients use the natural index of a constructed
+imported record in nested additions. The checker retains the vector payload's
+computation demand. Rocq checks the resulting equation in `NatExact` and
+`NatBound` with closed assumptions under `rocqchk`. Both domains refuse a
+zero payload allowance and preserve the earlier checked bundle.
+[Arithmetic projection replay](../../tools/tests/test_holdfast_graded_client.py#_locked_indexed_record_projection)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
@@ -3883,6 +3899,16 @@ fails after an update and descriptor changes on either continuation or return.
 The evidence covers the emitted mathematical carrier. Admitted represented
 exits remain open.
 [Carried span replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_while_span)
+
+At HoldFast `c11ec50`, a lending range with a nonzero start checks explicit
+return, break and continue paths. The checker uses the successor index for
+induction and checks the returned view against the current iteration's writes.
+Located refusals cover descriptor changes on break and continuation, failure
+of a successor invariant, a stalled measure and an overlapping write. Rocq
+replays the view, writeback, descriptor and untouched frame on a hit, break,
+exhaustion and the empty range with closed assumptions. The replay uses the
+mathematical carrier.
+[Returning-range replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
