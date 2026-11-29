@@ -5,9 +5,9 @@ see when it preserves the destination, clears it, or returns a read-only view
 of the copied payload.
 
 Run these commands from the repository root. On Windows, `python tools/run.py`
-dispatches to WSL. On Linux, use `python3`. The walkthrough uses the native
-Menhir parser, HoldFast elaborator and a C11 compiler (`cc`). It runs the
-generated C in the native toolchain environment. To try an edit, start from a
+dispatches to WSL. On Linux, use `python3`. The command parses and elaborates
+the source, then compiles and runs the generated C with a local C11 compiler
+(`cc`). To try an edit, start from a
 fresh copy of the validator for each exercise and pass `--source PATH` to the
 example command. Source errors and unproved packet contracts stop the command
 before execution. The examples below show selected lines of the output.
@@ -18,11 +18,11 @@ before execution. The examples below show selected lines of the output.
 python tools/run.py holdfast-parser packet-example "56 02 6B"
 ```
 
-Each pair is a byte in hexadecimal. The four header bytes hold the magic
-value, payload length, checksum and flags. This packet stops just before the
-flags. The first guard in `PrepareAndValidatePacket` rejects it at the packet
-length check. The driver initializes the first eight destination bytes to `CC`
-and the ninth byte to `A5` to show whether writes stay within the working range.
+Each pair is a hexadecimal byte. The header contains the magic value, payload
+length, checksum and flags. This packet supplies only the first three bytes, so
+the length check in `PrepareAndValidatePacket` rejects it. The driver initializes
+eight destination bytes to `CC` and a ninth to `A5` to show whether writes stay
+within the working range.
 
 ```text
 before CC CC CC CC CC CC CC CC A5
@@ -60,8 +60,9 @@ long. The checker reports that it cannot prove the fill fits.
 python tools/run.py holdfast-parser packet-example "56 02 6B 01 11 22"
 ```
 
-Only the checksum has changed. The caller can now read the two copied bytes
-through the returned view. Its offset is measured from the destination base.
+This packet supplies the expected checksum, `6B`. The caller can read both
+payload bytes through the returned view, whose offset is relative to the
+destination base.
 
 ```text
 Ok copied=2 offset=4 length=2 read=1 write=0

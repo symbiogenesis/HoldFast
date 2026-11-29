@@ -2,9 +2,9 @@
 
 The [pure](pure-prototype.md) and [mathematical](elaboration-prototype.md)
 compilers supply formatters and advisory lints. Checked formatting requires
-semantic acceptance. Editor formatting and `holdfast-parser fmt --syntax-only`
-require a complete syntax tree. The [surface grammar](../language/surface-grammar.md)
-defines valid syntax.
+the selected compiler to accept the source. Editor formatting and
+`holdfast-parser fmt --syntax-only` require a complete syntax tree
+in their supported subset. [Surface grammar](../language/surface-grammar.md)
 
 ## Common style
 
@@ -28,10 +28,6 @@ defines valid syntax.
   contents. Do not sort imports, declarations or arguments, insert conversions,
   change parentheses or synthesize proof, resource or disposal operations.
 
-Formatting preserves the authored spelling defined by the
-[surface grammar](../language/surface-grammar.md). Editor suggestions and lints
-follow the selected compiler's supported subset.
-
 ```hf
 module Example;
 
@@ -47,10 +43,9 @@ public Nat Scale(Nat count)
 
 ## Numeric separators
 
-The [lexical rules](../language/surface-grammar.md) define valid digit separators,
-bases and suffixes. Formatters preserve literal spelling and compiler syntax
-carries original byte spans. The compiler removes separators when interpreting
-the value and counts digits against the literal limit.
+The compiler ignores separators when interpreting a number and counts only
+its digits against the literal limit. Formatters retain the original spelling.
+[Numeric syntax](../language/surface-grammar.md)
 
 ## Documentation comments
 
@@ -103,14 +98,12 @@ snapshots under their own identity, and the editor owns any source write.
 For a checked formatting write, validate the complete source, reparse and
 recheck the formatted candidate, establish token/comment preservation and
 idempotence, and publish atomically only to the same unchanged regular source
-file. Refuse symbolic links and changed inputs rather than overwriting another
-file or another editor's work. Failed syntax/type checks, denied lints or invalid
-output destinations leave source and generated output intact. Diagnostics and
-emitted source hashes bind the exact snapshot used for compilation. Only an
-explicit write mode recomputes semantic facts and emission from formatted bytes.
-An I/O failure after that source publication may leave a formatted source but
-must not claim successful output publication. The library checker and language
-server never rewrite files.
+file. The formatter refuses symbolic links and changed inputs. Failed syntax or type
+checks, denied lints and invalid output destinations leave source and generated
+output intact. Diagnostics and emitted source hashes bind the compiled snapshot.
+An explicit formatting write recomputes semantic facts and emission from the
+formatted bytes. An I/O failure after the source write may leave a formatted
+file and a failed output publication.
 
 ## Lint policy
 
@@ -120,8 +113,6 @@ unnecessary effects and loan modes where its checked facts establish the finding
 The pure checker reports its own naming, documentation and Boolean comparison
 rules. Findings require complete checking of the source. Lints preserve source
 bytes.
-
-The compiler reports these advisory lint IDs.
 
 | ID | Advisory finding |
 | --- | --- |
@@ -260,8 +251,8 @@ and prints the command to format the affected source file from the Linux or
 WSL checkout. Regenerate the lock after applying a source edit.
 [Locked builds](elaboration-prototype.md#locked-mathematical-packages)
 
-The locked authoring trial imports this package module from the same marked
-source the repository gate checks.
+The authoring trial uses this marked module as a package dependency. The
+repository gate checks the same source through the pure compiler.
 [Locked authoring trial](../../tools/tests/test_holdfast_package_authoring.py)
 
 ```holdfast-check
@@ -331,27 +322,22 @@ also check that the on-disk fixture retains its original bytes.
 ## Generic type parameter naming
 
 The [mathematical playground](playground.md#dependent-mathematics-increment)
-and CLI expose `HOLDFAST105` as an advisory naming lint. Generic types
-use PascalCase: `T`, `TValue` and `Element` qualify. Prefer descriptive names when
-they clarify the role; a `T` prefix is useful but is not mandatory. This follows
-the capitalization in [C# type-parameter guidance](https://learn.microsoft.com/en-us/dotnet/standard/design-guidelines/names-of-classes-structs-and-interfaces#names-of-generic-type-parameters),
-while retaining [Rust's warning and deny distinction](https://doc.rust-lang.org/rustc/lints/levels.html).
-In `Copy<T, ghost Nat n>`, `T` is a type parameter and `n` is a natural-number
-value index. Keep that value camelCase; angle brackets do not make it a type.
+and CLI report `HOLDFAST105` for generic type parameter names that fail the
+PascalCase check. `T`, `TValue` and `Element` qualify. In `Copy<T, ghost Nat n>`,
+`T` follows the type-parameter rule and `n` follows the camelCase rule for
+value bindings.
 
-Inspect compiler-validated schema-2 generic binders by their declared role,
-including nested callable telescopes, after complete semantic checking succeeds.
-Use exact original identifier coordinates, preserve source and Gallina, and emit
-no naming findings for invalid or incomplete source. The naming rule is advisory by default.
+The lint uses the checked binder role, including in nested callable signatures,
+and reports the original identifier location. It runs after complete semantic
+checking and is advisory by default.
 
 `holdfast-parser elaborate SOURCE` reports `HOLDFAST105` warnings by default;
 `--allow HOLDFAST105` suppresses the rule and `--deny HOLDFAST105` makes it an error
 before stdout emission or atomic output publication. Conflicting options refuse
 before compilation.
-The mathematical playground displays successful compilation's bounded findings
-as warning markers and Problems entries; pure responses and mathematical
-evaluation responses retain their existing shapes. Invalid, stale, oversized or
-mislocated worker findings refuse the response rather than claiming clean output.
+The mathematical playground shows findings from successful compilation as
+warning markers and Problems entries. It refuses invalid, stale, oversized or
+mislocated findings.
 
 <a id="pure-formatting-and-lint-disposition"></a>
 

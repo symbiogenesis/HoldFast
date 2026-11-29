@@ -1,8 +1,9 @@
 # HoldFast Tools
 
 Run `python tools/run.py` on Windows and `python3 tools/run.py` on Linux. The
-runner dispatches guest-only commands to WSL on Windows. Run the runner with
-`--help` to list commands, or append `--help` to a command to see its options.
+runner dispatches guest commands to WSL on Windows. Use `--help` to list
+commands, or append it to a command to see that command's options. Commands
+listed as Linux or WSL run from a Linux shell with `python3`.
 
 ## Commands
 
@@ -19,9 +20,9 @@ runner dispatches guest-only commands to WSL on Windows. Run the runner with
 | `python tools/run.py prepare python --path FILE` | host / guest | Order imports in the selected Python files under `tools/` with locked `ruff` |
 | `python tools/run.py prepare markdown --path FILE` | host / guest | Format the selected `.md` files with locked `rumdl` |
 | `python tools/run.py test` | host / guest | Run the `test_*.py` behavioral test suite |
-| `python tools/run.py holdfast` | host | Pure HoldFast prototype checker, formatter, linter, Gallina emitter, and generated-test runner |
+| `python tools/run.py holdfast` | host / guest | Pure HoldFast prototype checker, formatter, linter, Gallina emitter, and generated-test runner |
 | `python tools/run.py holdfast-borrow-compare` | host / guest | Replay pinned Rust and optional Ante decisions and execute accepted observations for the [borrowing comparison](../docs/language/loan-analysis.md#conditional-borrowing-comparison) |
-| `python tools/run.py holdfast sarif` | host | Export source-bound pure batch diagnostics and optional format previews as [SARIF 2.1.0](../docs/tooling/tooling-protocols.md#qualified-pure-batch-sarif), with an explicit external schema |
+| `python tools/run.py holdfast sarif` | host / guest | Export source-bound pure batch diagnostics and optional format previews as [SARIF 2.1.0](../docs/tooling/tooling-protocols.md#qualified-pure-batch-sarif), with an explicit external schema |
 | `python tools/run.py holdfast-copy-trial` | Linux / WSL | Replay the [frozen Q25bb public observations](#copy-service-trial-replay) with a native C compiler |
 | `python tools/run.py holdfast-lsp` | host / guest | Serve pure HoldFast editor features over stdio, with optional wire-transcript recording |
 | `python tools/run.py holdfast-lsp --qualify-clients` | host / guest | Check [editor interoperability](../docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) with pinned Neovim and Vim clients |
@@ -42,7 +43,7 @@ runner dispatches guest-only commands to WSL on Windows. Run the runner with
 | `python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK [--preset safe\|contracted\|complete] [--replay]` | guest | Evaluate a locked package under the [assurance policy](../docs/extensions/assurance-profiles.md#claim-status-and-what-each-status-licenses), enforcing mixed-linking and policy refusals |
 | `python tools/run.py holdfast-parser compare-package-evidence B_WS B_LOCK C_WS C_LOCK [--human]` | guest | Compare locked package guarantees, transitive assumptions, and opaque client Rocq replay under the [upgrade contract](../docs/assurance/workflow-contract.md#reviewing-a-public-contract-change) |
 | `python tools/run.py holdfast-parser derive-codec SOURCE TYPE_NAME --wire-format SPEC` | guest | Reify a union descriptor and hygienically derive and elaborate a bounded codec under the [metaprogramming contract](../docs/extensions/metaprogramming.md#typed-introspection-and-derivation) |
-| `python tools/run.py holdfast-parser inspect-math SOURCE [--workspace WS --lock LOCK] [--snapshot FILE --gallina MODULE.v --query REQ]` | guest | Export or offline-verify mathematical [compiler inspection snapshots](../docs/tooling/tooling-protocols.md#mathematical-generated-origins) and query authored locations from exact Gallina bytes |
+| `python tools/run.py holdfast-parser inspect-math SOURCE [--workspace WS --lock LOCK [--module NAME]] [--output FILE] [--snapshot FILE --gallina MODULE.v --query REQ]` | guest | Export or offline-verify mathematical [compiler inspection snapshots](../docs/tooling/tooling-protocols.md#mathematical-generated-origins) and query authored locations from exact Gallina bytes |
 | `python tools/run.py holdfast-parser diagnose-session SOURCE` | guest | Run generation-tracked [contextual diagnostics](../docs/language/core-design.md#typed-holes-and-invalidation) for typed holes, budget exhaustion, loan conflicts, and Rocq replay |
 | `python tools/run.py holdfast-parser check-modal` | guest | Check five-axis modal crossing and capture escape rules ([modal algebra](../docs/extensions/modal-staged-polymorphism.md#modal-and-adjoint-unification)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser specialize-staged` | guest | Check and monomorphically specialize a 2LTT mode/effect-row template ([staged polymorphism](../docs/extensions/modal-staged-polymorphism.md#two-level-staged-polymorphism)); accepts optional `--spec FILE` |
@@ -54,13 +55,13 @@ runner dispatches guest-only commands to WSL on Windows. Run the runner with
 | `python tools/run.py holdfast-parser check-layout` | guest | Check declarative bitfield disjointness and CHERI 128-bit granule alignment ([bit-level layouts](../docs/extensions/credits-reactive-layouts.md#declarative-bit-level-layouts)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser saturate-slotted` | guest | Run binder-aware slotted e-graph alpha/beta equality saturation ([slotted e-graphs](../docs/extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser check-minicic SOURCE [--dependency UNIT ...] [--dual]` | guest | Check a [minimal-CIC Gallina unit or package](../docs/extensions/proof-automation-kernel-diversity.md#local-gallina-packages) independently, with optional exact-byte Rocq replay |
-| `python tools/run.py holdfast-parser check-core-soundness [--spec FILE]` | host / guest | Check synchronous core judgments, inline proof isolation, kinded authority, and all-exit loan restoration ([core obligations](../docs/language/core-design.md#proof-obligations-and-proposed-work-packages)) |
-| `python tools/run.py holdfast-parser run-repair-trial [--spec FILE] [--replay-rocq]` | host / guest | Run the `PrepareAndInspect` positive oracle, intended negative neighbors, and 3-scenario repair trial ([composed fixture](../docs/language/core-design.md#composed-qualification-fixture)) |
-| `python tools/run.py holdfast-parser check-handlers [--spec FILE]` | host / guest | Check lexical handler capture, one-shot disposal, incarnation bounds, and async cancellation laws ([handler contract](../docs/extensions/handlers-async.md#proof-and-admission-obligations)) |
-| `python tools/run.py holdfast-parser check-cells [--spec FILE]` | host / guest | Check `LocalCell`, `BorrowCell`, `Snapshot`, `Share`, and `CountCell` interference laws ([mutation contract](../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)) |
-| `python tools/run.py holdfast-parser check-pool [--spec FILE] [--rocq]` | host / guest | Check explicit bounded-pool allocation, quiescence gating, and checkpoint reclamation ([ownership libraries](../docs/language/first-release.md#ownership-libraries)) |
-| `python tools/run.py holdfast-parser emit-dwarf --control CONTROL --output DIR` | host / guest | Emit and verify an exact-image DWARF v4 debug sidecar and bound manifest for a packet control ([DWARF contract](../docs/tooling/tooling-protocols.md#dwarf-native-debug-information)) |
-| `python tools/run.py holdfast-parser verify-dwarf SIDECAR MANIFEST EXECUTABLE` | host / guest | Verify an exact-image DWARF v4 sidecar, build-id, `SHF_ALLOC == 0`, and optional `readelf` output against an ELF |
+| `python tools/run.py holdfast-parser check-core-soundness [--spec FILE]` | guest | Check synchronous core judgments, inline proof isolation, kinded authority, and all-exit loan restoration ([core obligations](../docs/language/core-design.md#proof-obligations-and-proposed-work-packages)) |
+| `python tools/run.py holdfast-parser run-repair-trial [--spec FILE] [--replay-rocq]` | guest | Run the `PrepareAndInspect` positive oracle, intended negative neighbors, and 3-scenario repair trial ([composed fixture](../docs/language/core-design.md#composed-qualification-fixture)) |
+| `python tools/run.py holdfast-parser check-handlers [--spec FILE]` | guest | Check lexical handler capture, one-shot disposal, incarnation bounds, and async cancellation laws ([handler contract](../docs/extensions/handlers-async.md#proof-and-admission-obligations)) |
+| `python tools/run.py holdfast-parser check-cells [--spec FILE]` | guest | Check `LocalCell`, `BorrowCell`, `Snapshot`, `Share`, and `CountCell` interference laws ([mutation contract](../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)) |
+| `python tools/run.py holdfast-parser check-pool [--spec FILE] [--rocq]` | guest | Check explicit bounded-pool allocation, quiescence gating, and checkpoint reclamation ([ownership libraries](../docs/language/first-release.md#ownership-libraries)) |
+| `python tools/run.py holdfast-parser emit-dwarf --control CONTROL --output DIR` | guest | Emit and verify an exact-image DWARF v4 debug sidecar and bound manifest for a packet control ([DWARF contract](../docs/tooling/tooling-protocols.md#dwarf-native-debug-information)) |
+| `python tools/run.py holdfast-parser verify-dwarf SIDECAR MANIFEST EXECUTABLE` | guest | Verify an exact-image DWARF v4 sidecar, build-id, `SHF_ALLOC == 0`, and optional `readelf` output against an ELF |
 | `python tools/run.py holdfast-parser dap` | guest | Serve read-only Debug Adapter Protocol over `simulator_debug` and exact-image DWARF sidecars ([DAP contract](../docs/tooling/tooling-protocols.md#debug-adapter-protocol)) |
 | `python tools/run.py holdfast-parser qualify-dap-clients --simulator SIMULATOR --profile PROFILE` | Ubuntu ARM64 / WSL | Check the [packet debugger](../docs/tooling/tooling-protocols.md#packet-debugger-editor-qualification) in pinned Neovim and Emacs DAP clients |
 | `python tools/run.py holdfast-parser scip WORKSPACE LOCK --output DIRECTORY` | guest | Export the [offline mathematical package index](../docs/tooling/tooling-protocols.md#locked-mathematical-package-index) and its exact source and generated files |
@@ -71,19 +72,20 @@ runner dispatches guest-only commands to WSL on Windows. Run the runner with
 | `python tools/run.py holdfast-parser qualify-bsp-client` | guest | Run the pinned Neovim build client against successful, failed, cancelled and stale builds |
 | `python tools/run.py holdfast-parser debug-simulator --qualify` | guest | Check the [packet assembly simulator](../docs/tooling/tooling-protocols.md#packet-assembly-simulator) against expected stops, registers, capability observations and fault paths |
 | `python tools/run.py holdfast-parser check-arithmetic SOURCE` | guest | Replay [partial word-operation equations](../docs/tooling/elaboration-prototype.md) and audit their kernel assumptions |
-| `python tools/run.py holdfast-parser check-grades SOURCE DEFINITION` | guest | Report [graded computation and type demand](../docs/tooling/elaboration-prototype.md#pure-graded-source-replay) in unified `GradedCore` (`NatExact` by default, or select `--domain`, `--infer-grades`, box/sum/dependent-pair motives). |
+| `python tools/run.py holdfast-parser check-grades SOURCE DEFINITION [--domain DOMAIN] [--infer-grades]` | guest | Report [graded computation and type demand](../docs/tooling/elaboration-prototype.md#pure-graded-source-replay). The default domain is `NatExact`. |
 | `python tools/run.py holdfast-parser emit-web SOURCE FUNCTION --output MODULE.mjs` | guest | Export one [Boolean function](../docs/tooling/pure-prototype.md#boolean-web-output) after exhaustive Node execution and kernel replay |
 | `python tools/run.py holdfast-parser qualify-web` | guest | Check four independent Boolean web-client tables and two corrupted output modules |
 | `python tools/run.py holdfast-parser source-map SOURCE --output NEW_DIRECTORY` | guest | Export mathematical Gallina and its [generated-source map](../docs/tooling/tooling-protocols.md#generated-source-maps) for source and proof lookup |
 | `python tools/run.py holdfast-parser packet-example HEX` | guest | Execute the [packet walkthrough](../docs/tooling/packet-walkthrough.md) on up to eight input bytes using the lowered C and a local C11 compiler |
 
-Repeat `--path` to prepare multiple files in one run. Add `--check` to report
-formatting findings without writing.
+With `prepare`, repeat `--path` to select multiple files. Add `--check` to
+report formatting findings without writing.
 
 The test runner reports executed and skipped cases separately. It skips slow
-cases by default and skips cases whose lane or toolchain is unavailable. Use
-`test --slow` to include slow cases in the current lane. On Windows, run the
-test command inside WSL to exercise guest and kernel cases.
+cases by default and skips cases outside the current lane or without the
+required toolchain. The default worker count follows available CPUs and is capped
+at eight on Windows. Use `test --slow` to include slow cases. On Windows, run
+`python3 tools/run.py test` inside WSL to exercise guest and kernel cases.
 
 Run `python tools/run.py holdfast-borrow-compare --measure` to sample the Rust
 analysis in fresh compiler processes for each pinned configuration. The report
@@ -139,8 +141,9 @@ execution, measured target costs and exact-image admission.
 ## Validation profiles
 
 `validate` combines the usual `gate` and `test` handoff. It runs one command at a
-time and defaults to eight test workers; `--jobs N` selects another positive
-worker count. The gate shares one indexed document corpus between repository
+time. On Windows, `validate` defaults to eight test workers. On Linux, it uses
+the available CPU count, falling back to eight if the count cannot be determined.
+Use `--jobs N` to select a positive worker count. The gate shares one indexed document corpus between repository
 and Markdown checks. Sequential execution keeps proof and editor checks from
 competing for the editor workers' time budgets.
 Each run writes per-step logs under `out/validation/`. A failed or timed-out step
@@ -166,13 +169,19 @@ on Ubuntu and Windows stock runners. It provides automatic Python and Markdown
 regression checks. Hosted execution follows the
 [shared workflow](../AGENTS.md#git-workflow-and-worktrees).
 
-## WSL guest layout and tuning
+<a id="wsl-guest-layout-and-tuning"></a>
 
-When the checkout sits on a Windows drive (`/mnt/c`, `9p`/`drvfs`), the guest runner places Python virtual environments, bytecode (`PYTHONPYCACHEPREFIX`), parser caches, and compiled Rocq support `.vo` caches on persistent native storage under `/root/build` (or `VOS_BUILD_ROOT`) to avoid cross-OS filesystem overhead:
+## WSL guest layout
 
-- Linked worktrees with matching [tools/pyproject.toml](pyproject.toml) and [tools/uv.lock](uv.lock) digests share a single environment under `/root/build/venvs/`, while the primary checkout keeps `/root/build/venv-linux`.
-- Host probes for the [checked parser](../docs/tooling/parser.md#executable-migration-preparation) inspect the guest cache directly under `/root` without reading `/mnt/c` or importing repository Python modules.
-- Host `.wslconfig` (`autoMemoryReclaim=gradual`, `sparseVhd=true`, and elevated `memory`/`vmIdleTimeout`) together with `/etc/wsl.conf` (`appendWindowsPath=false`) and low guest `vm.swappiness`/`vm.vfs_cache_pressure` preserve page and dentry caches across invocations.
+For a checkout on a Windows drive such as `/mnt/c`, the guest runner keeps
+Python environments and bytecode, parser caches and compiled Rocq support on
+persistent native storage. The default build root is `/root/build`. Set
+`VOS_BUILD_ROOT` inside the guest to select another native build root.
+
+The primary checkout uses `venv-linux` under that root. Linked worktrees with
+matching tool manifests and locks share an environment under `venvs/`. Host
+probes for the checked parser inspect the guest runtime cache directly.
+[Tool manifest](pyproject.toml) · [Lockfile](uv.lock) · [Checked parser](../docs/tooling/parser.md#executable-migration-preparation)
 
 ## Dependency and version policy
 

@@ -28,8 +28,9 @@ client/server revisions in qualification evidence; a moving upstream link is not
 a reproducible dependency pin. Capability exchange describes implemented optional
 services and grants no target authority.
 
-Use [DWARF 5 and its errata](https://dwarfstd.org/dwarf5std.html) for native debug
-information. Each supported format revision needs qualified readers.
+The native source-debug contract uses DWARF 5. The packet assembly development
+adapter uses a verified DWARF v4 sidecar. Each format revision requires its own
+qualified readers. [DWARF 5 and its errata](https://dwarfstd.org/dwarf5std.html)
 [Upstream incorporation rules](../../THIRD-PARTY.md)
 
 The compiler owns located syntax, name resolution, types, elaboration and source
@@ -89,7 +90,7 @@ completion. An abandoned or late result never restores current evidence.
 
 ## Language Server Protocol
 
-Provide ordinary editor features through standard LSP messages:
+Standard LSP messages provide the following features for the declared subset.
 
 | Surface | Required behavior for the declared supported language subset |
 | --- | --- |
@@ -194,38 +195,66 @@ checked-generation requests retain their separate metaprogramming obligations.
 
 ### Pure development snapshot increment
 
-`python tools/run.py holdfast inspect SOURCE` exports version 7 of the bounded pure inspection view ([JSON Schema](../../tools/toolchain/inspection.schema.json), [implementation](../../tools/toolchain/inspection.py)) via [the pure resolution producer](lsp-prototype.md#pure-navigation-increment) in its 5 s worker.
+`python tools/run.py holdfast inspect SOURCE` exports a version 7 snapshot
+from the pure resolution worker, which has a five-second time limit. Every
+snapshot binds the exact UTF-8 source, URI, configuration (`pure-default-v1`),
+target (`gallina-pure-v1`) and producer identity. The producer identity also
+covers Python, the compiler, the parser and their locked inputs.
+[Schema](../../tools/toolchain/inspection.schema.json) · [Exporter](../../tools/toolchain/inspection.py) · [Resolution worker](lsp-prototype.md#pure-navigation-increment)
 
-Each snapshot preserves exact UTF-8 source text. `concrete` partitions it into source-ordered nonempty pieces (`kind` in `{keyword, identifier, decimal, punctuation, whitespace, line-comment, documentation-comment}`, exact `text`, half-open byte `span`) whose concatenation reproduces the source (verified for contiguous coverage, spelling, kinds, and trivia without normalizing endings/comments; published only on complete pure check; `syntax` provides the AST without error recovery). Declaration/occurrence spans are half-open UTF-8 byte offsets; records cover declaration kinds, signature labels, structured types (`{"kind":"scalar","name":"Nat"|"bool"}`, `{"kind":"function", "result": ..., "const": bool, "parameters": [{"type": ..., "required_static": bool}, ...]}`), origins, docs, and links (worker boundary validates shapes/order/labels without inferring types or emitting defs; same-spelled declarations keep distinct identities containing snapshot digest).
+A complete snapshot publishes these views. Spans use half-open UTF-8 byte
+offsets. Handles identify nodes, symbols and scopes within one snapshot.
 
-`syntax` is a bounded preorder AST decoded/validated at the worker boundary (digest, fields, delimiters, order, coverage): snapshot-scoped `id`, `kind`, half-open UTF-8 byte `span`, `parent`, `role`, nullable list `index`, ordered `children`, scalar `value` (identifier/operator/type/decimal or bool), nullable `const` (`Nat.SaturatingSub` keeps separate qualifier and builtin leaf with no declaration handle; snapshots/handles stay bound to exact snapshot).
+| View | Contents |
+| --- | --- |
+| `concrete` | Ordered tokens, whitespace and comments whose exact spellings concatenate to the source, including all original line endings |
+| `syntax` | The bounded checked AST in preorder, with node roles, list indices, parent and child links, and scalar values where applicable. `Nat.SaturatingSub` has distinct qualifier and builtin leaves. |
+| `symbols` and `occurrences` | Declaration kinds, spans, documentation, structured scalar or callable types, authored origins and resolved uses. Equal spellings can identify different bindings. |
+| `expressions` | Each literal, name, call, operation and group in syntax order, paired with its scalar type. A call has the result type, and its callee has the callable type. |
+| `scopes` | Lexical module, function and block scopes, including expression bodies, with parent, child and declaration links. A named argument has the caller's use scope and links to the callee's parameter. |
 
-`expressions` overlays every literal, name, call, unary/binary op, and group in syntax preorder (`node`, byte `span`, scalar `type`), validated for completeness against resolved identifier/call/literal/op/group types without running another inference engine (`const` specialization records authored call once; call result type stays distinct from callee callable type).
+`available_from` gives the byte offset at which a declaration becomes visible.
+Parameters enter scope at the start of the body. Locals enter scope after their
+initializers and a function enters the callable namespace after its declaration.
+The producer boundary checks exact source coverage, span order and spelling,
+the shape of types and identities, and completeness of the views.
 
-`scopes` exports lexical module, function (`expression-body` has block scope), and block envs in preorder (`id`, `node`, `span`, `parent`, `children`, `symbols`); symbols/occurrences link to owning vs use `scope` (named arg labels carry caller scope + callee parameter link; sibling blocks and shadowed constants keep distinct IDs). `available_from` marks declaration-order visibility (params at body open; others at declaration/binding end; locals unavailable in own initializer; functions unavailable in own body; callable and value namespaces remain separate).
+Use `holdfast inspect SOURCE --query REQUEST.json` to query a snapshot. Each
+request includes `schema` 7, the `snapshot` digest and the `operation`. The
+optional `limit` ranges from 1 to 256.
 
-Snapshot identity binds source URI/digest, `pure-default-v1`, `gallina-pure-v1`, and producer version hash (name, stage, Python impl/version, interpreter/libshlib digests, compiler/parser manifest, dependency locks; replacing executables invalidates caches). Has no imported HoldFast deps; uses checked-parser runtime integrity checks.
+| Operations | Selector and result |
+| --- | --- |
+| `symbols`, `tokens`, `syntax`, `expressions`, `scopes` | List the chosen view in source order. |
+| `symbol-at`, `type-at` | Use `offset` to select the resolved identifier under the cursor. Positions outside occurrences return an empty result. |
+| `token-at` | Use `offset` to select the containing concrete piece, including trivia. |
+| `syntax-at`, `expression-at`, `scope-at` | Use `offset` to select the innermost containing node, typed expression or scope. |
+| `references` | Use a `symbol` handle to list occurrences, including the declaration. |
+| `syntax-children`, `expression-type` | Use a `node` handle to list its children or retrieve its expression type. |
+| `scope-symbols` | Use a `scope` handle to list its direct declarations. |
 
-`holdfast inspect SOURCE --query REQUEST.json` takes `schema: 7`, `snapshot` digest, `operation`, and optional `limit` (`1..256`):
+Location queries reject offsets inside UTF-8 characters or CRLF pairs. EOF
+selects no item. Handles from another snapshot and stale bindings are refused.
+A result capped by its query limit reports `partial`, `complete: false` and
+`result-limit`. The CLI exits zero only for `checked`.
 
-- `symbols`, `symbol-at` (`offset`), `type-at` (`offset`), `references` (`symbol`; includes declarations);
-- `tokens`, `token-at` (`offset`; EOF selects none);
-- `syntax`, `syntax-children` (`node`), `syntax-at` (`offset`; deepest smallest node, incl. interior trivia -> parent, excluding outer trivia/EOF);
-- `expressions`, `expression-type` (`node`), `expression-at` (`offset`; smallest typed expression, incl. ops/commas/parens, excluding trivia/`;`/EOF);
-- `scopes`, `scope-at` (`offset`; innermost env incl. delimiters, excluding outer trivia/EOF), `scope-symbols` (`scope`; direct declarations only).
+Bulk limits are 65,536 source bytes, 1,024 declarations, 4,096 occurrences,
+16,384 concrete pieces, 8,192 syntax nodes, 8,192 expressions, 2,048 scopes and
+1,048,576 output bytes. Unavailable, timed-out, unsupported and refused
+snapshots report their status and reason without complete facts.
 
-Identifier ends, punctuation, comments, UTF-8-interior/CRLF offsets, foreign handles, and stale bindings refuse (`Snapshot.query` rechecks source, URI, config, target, producer; schema-7 requires all views).
-
-Bulk limits: 65,536 B source, 1,024 declarations, 4,096 occurrences, 16,384 concrete pieces, 8,192 syntax nodes, 8,192 expressions, 2,048 scopes, 1,048,576 B export (overflow yields empty facts; truncated queries mark `partial`, `complete: false`, `result-limit`). Statuses: `checked` (`complete: true`), `unavailable` (refused source), `timed-out`, `unsupported`, `refused` (bad query/stale/changed producer); CLI checks UTF-8/JSON, exits 0 only on `checked`, and preserves source.
-
-[Offline reader](../../tools/toolchain/inspection_reader.py) (`holdfast inspect SOURCE --snapshot EXPORT.json [--query REQUEST.json]`) runs without worker invocation, rechecking URI/digest/config/target/producer, exact concrete reconstruction, handles, tree reciprocity/preorder, spans/spellings, complete inventories, links, and all 15 queries ([tests](../../tools/tests/test_holdfast_inspection_reader.py); structural consumer only).
+Use `holdfast inspect SOURCE --snapshot EXPORT.json [--query REQUEST.json]`
+to read an export without invoking the worker. The offline reader rechecks
+the binding, exact source reconstruction, spans, handles, tree links and each
+view's structural inventory before serving queries.
+[Offline reader](../../tools/toolchain/inspection_reader.py) · [Reader controls](../../tools/tests/test_holdfast_inspection_reader.py)
 
 ### Mathematical generated origins
 
 Run `python tools/run.py holdfast-parser inspect-math SOURCE --output EXPORT.json`
-to export the mathematical inspection snapshot. With `--workspace` and `--lock`,
-the selected module supplies the source and Gallina origins. Pass that module's
-authored file as `SOURCE` when querying its snapshot.
+to export the mathematical inspection snapshot. Pass `--workspace` and `--lock` to
+inspect a locked package. Use `--module` to select a module by name. Pass the
+selected module's authored file as `SOURCE` when querying its snapshot.
 
 For a generated location, run
 `python tools/run.py holdfast-parser inspect-math SOURCE --snapshot EXPORT.json --gallina MODULE.v --query REQUEST.json`.
@@ -694,8 +723,9 @@ instruction encoding, rather than an intermediate object alone.
 
 Keep ELF/DWARF readers in producer/debug compartments under
 [R-13-010](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-13-010). Symbols, debug and unwind metadata stay outside
-execution SRAM under [R-13-010c](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-13-010b), in host sidecars or the
-authenticated store as permitted by the owning package contract. No loader,
+execution SRAM under R-13-010c. The package contract governs whether they live
+in host sidecars or the authenticated store.
+[VerifiedOS requirements register](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/requirements-register.md#131-the-admitted-artifact) No loader,
 install-path parser, admission certificate or capability authority is introduced
 by a debug sidecar.
 

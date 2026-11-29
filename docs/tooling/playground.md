@@ -64,20 +64,19 @@ including `borrow checking`, `graded types`, `dependent types`, and
 
 ## Dependent mathematics increment
 
-The native service uses the cached Menhir surface parser and the
-[mathematical elaborator](elaboration-prototype.md) to check the complete
-buffer (including `distinct` wrappers, `|>` / `$` pipelines, `using` resource
-scopes, and `effect` set / `effects (...) { ... }` confinement blocks). It displays Gallina from the pure compiler when that compiler also
-accepts the buffer, and from the mathematical elaborator otherwise. The hosted
-page shows pure Gallina for the pure profile and an evaluation preview with
-located unchecked claims for wider source; WebAssembly GC and the Component Model
-remain a separate candidate [hosted application target](../language/application-profile.md)
-rather than replacing the browser evaluator. Interface constraints require the
-native compiler. Each playground compiles one buffer. To resolve imports from
-other HoldFast files, use the [locked package builder](elaboration-prototype.md#locked-mathematical-packages).
+The native service checks the complete buffer with the cached Menhir surface
+parser and the mathematical elaborator. It displays the pure compiler's Gallina
+when available and the elaborator's Gallina otherwise. The browser-only page
+shows Gallina for the pure subset and an evaluation preview with located,
+unchecked claims for wider source. Interface constraints require the native
+compiler. [Mathematical elaborator](elaboration-prototype.md)
 
-The console checks a closed expression in the source context and returns a
-`Nat` or `bool` compile-time value. For example, with
+Each playground compiles one buffer. Use the locked package builder to resolve
+imports from other HoldFast files. The hosted application target has its own
+runtime contract. [Locked packages](elaboration-prototype.md#locked-mathematical-packages) · [Application profile](../language/application-profile.md)
+
+The console evaluates a closed expression in the source context and returns
+a `Nat` or `bool` compile-time value. For example, with
 `public Nat Square(Nat x) => x * x;`, evaluate
 `At(VCons(Square(7), VNil<Nat>()), FZero<0>())` to get `49`. The native
 worker checks that the expression forms exactly one synthetic typed constant
@@ -115,8 +114,8 @@ text is rendered as text. Monaco failure leaves compile and evaluate available.
 ## Local transport
 
 The server binds IPv4 loopback and checks the exact Host and any supplied
-Origin. It serves the site files generated at launch from an in-memory
-allowlist and applies no-store, no-referrer and framing protections. The
+Origin. On the first page request it builds an in-memory allowlist of site files.
+It applies no-store, no-referrer and framing protections. The
 startup URL carries a random bearer token in its fragment. The page removes
 the fragment and sends the token on every same-origin API request. The
 service accepts source text, with no client selection of executables or disk
@@ -144,8 +143,8 @@ An unresolved inline assertion can carry `assertionGoal` with `status`,
 `expected` and `context`. Its location comes from the `error` object and
 identifies the `assert` keyword. The goal stays `unresolved` when the error
 kind is `limit`.
-Compile and evaluation replies carry the prepared input digest in the
-`X-HoldFast-Compiler-Generation` header.
+HTTP 200 compile and evaluation replies, including compiler refusals, carry
+the prepared input digest in the `X-HoldFast-Compiler-Generation` header.
 Expression diagnostics identify expression context. Transport refusals use
 an unsuccessful HTTP status and an `error` string.
 

@@ -10,19 +10,18 @@ The [mathematical elaborator](elaboration-prototype.md) covers a wider subset.
 
 ## Source fragment
 
-This subset follows the [proposed surface](../assurance/verification-strategy.md#an-ideal-surface):
-return types precede operation names, parameter types precede bindings, immutable
-locals use `let` with an optional type, required-static values use typed `const`, and exits use `return`
-or an expression body. Contracts, grades,
-effects, loans and machine representations are unsupported and diagnosed,
-never ignored.
+Return and parameter types precede the function and binding names. Immutable
+locals use `let` with an optional type. Required-static values use typed
+`const`. Functions use a return block or an expression body. The pure
+checker reports contracts, grades, effects, loans and machine representations as
+unsupported. [Wider surface grammar](../language/surface-grammar.md)
 
 The prototype accepts UTF-8 source with ASCII identifiers and `//` line comments.
-Identifiers match `[A-Za-z_][A-Za-z0-9_]*`, excluding grammar and reserved extension
-keywords; the latter produce unsupported-feature diagnostics. Decimal
-literals match `[0-9](?:_?[0-9])*`; underscores separate digits, while leading
-zeros are permitted. Separators and leading zeros normalize on emission; their
-authored spelling and source locations remain intact in syntax. The [surface grammar](../language/surface-grammar.md) defines the wider numeric syntax.
+Identifiers match `[A-Za-z_][A-Za-z0-9_]*`, excluding keywords. A reserved
+extension keyword produces an unsupported-feature diagnostic. Decimal
+literals match `[0-9](?:_?[0-9])*` and allow leading zeros. Emission
+normalizes separators and leading zeros. The parsed syntax retains the original
+spelling and source positions.
 Every file contains one named module and at least one function or constant.
 Declarations are resolved in source order. Every parameter and return type is
 explicit. A function can call only earlier functions; recursion and forward calls
@@ -43,8 +42,6 @@ public Nat Select(bool flag, Nat x) {
   if (flag) { return result; } else { return fallback; }
 }
 ```
-
-The accepted grammar is:
 
 ```text
 file      := 'module' name ';' declaration+
@@ -90,11 +87,9 @@ Local annotations must match the initializer's
 locals are refused as syntax, directing authors to explicit `let`.
 Duplicate functions, parameters, local bindings in an active
 scope (including active parameters) and unbound values are errors. Function and
-value namespaces are separate. Equality returns `bool`. Natural arithmetic,
-equality and comparison map to `Corelib.Init.Nat.add`, `.sub`, `.mul`, `.div`, `.modulo`, `.eqb`,
-`.ltb` and `.leb`.
-Boolean equality maps to pure nested conditionals returning the Boolean
-constructors. Types and constructors come from `Corelib.Init.Datatypes`.
+value namespaces are separate. Natural arithmetic and comparisons emit `Corelib.Init.Nat` operations.
+Boolean equality emits nested conditionals. Types and constructors come from
+`Corelib.Init.Datatypes`.
 Constants follow the [required-static contract](../language/surface-grammar.md#required-static-constants):
 their typed initializers evaluate from earlier constants and pure calls with
 static arguments, under finite work and numeric bounds. The supported constant
@@ -129,9 +124,9 @@ public Nat Count() => true;
 Every user name is mapped to a generated identifier so Gallina keywords and
 library names cannot capture source references. There is no raw Gallina escape.
 
-Whole-source size, block/binding nesting, expression nesting and decimal-literal length have explicit
-implementation limits, reported as limit diagnostics rather than acceptance.
-These are host parser limits, not target resource bounds or integer widths.
+The development frontend reports limit diagnostics for excessive source bytes,
+block and expression nesting, binding depth or decimal-literal length. Target
+resource bounds and integer widths belong to the target profile.
 
 ## Extended pure expressions
 
@@ -233,15 +228,15 @@ replay also checks emitted terms. [Playground examples](playground.md#division-a
 
 Run `python tools/run.py holdfast check SOURCE` to check a file, or
 `python tools/run.py holdfast emit SOURCE` to print its Gallina. Use `--output FILE`
-to publish Gallina atomically after successful checking. The output must
-have an existing parent and must not alias the source. Diagnostics identify
+to publish Gallina atomically after successful checking. The destination's parent directory must exist, and the destination cannot alias
+the source. Diagnostics identify
 the source position and the kind of failure. Formatting and lint behavior
 follow the [authoring command policy](authoring-tools.md#compiler-commands-and-publication).
 
-Deterministic output uses fully qualified CIC operations and SHA-256 provenance
-for the exact authored bytes, or post-format bytes after an explicit formatting write,
-without a correspondence theorem. Emit definitions only:
-no axioms, admissions, proof scripts or machine-code escape.
+The emitter generates deterministic Gallina definitions with fully qualified
+CIC operations. The source SHA-256 binds the exact input used for emission,
+including formatted bytes after an explicit formatting write.
+[Source correspondence](../extensions/unified-source-contract.md)
 
 ## Acceptance
 
@@ -272,13 +267,30 @@ acceptance requires the separate replay.
 
 ## Bounded compiler traces
 
-Records bounded development traces under [the performance trace contract](tooling-protocols.md#compiler-decisions-and-performance-traces).
+For a packet compiler timeline, run
+`python tools/run.py holdfast-parser first-slice --trace`. The receipt's
+`compiler_trace` points to a Chrome Trace Event recording from surface
+parsing through C lowering. It covers resolution, elaboration, Gallina emission
+and three proof processes. Separate child tracks record the parent wait for
+each proof process and identify its PID. The interval ends before the C
+controls and Sail replay.
 
-For the packet validator, `python tools/run.py holdfast-parser first-slice --trace` runs [native qualification](../language/first-release.md#first-slice-qualification) and records a Chrome Trace Event path in `compiler_trace`: host track covers surface parse, resolution+elaboration, Gallina emission, proof compile, assumption audit, kernel check, and C lowering (three child tracks record parent wait times + PIDs on launched proof commands; interval ends at C lowering before controls/Sail; parent/child spans fit command durations within microsecond rounding). The 12-event inventory is fixed-size (clock faults, cancellations, truncations, or missing phases fail validation). Receipt rechecks verify source, outputs, parser/proof env, trace digest/order/nesting/child IDs, and transitive regular-file ELF bindings (Linux Python, bytecode parser + interpreter, opam, Rocq dispatch/workers, plugins, loader deps, Rocq load roots/proof inputs—refusing missing/unreadable files and loader injection).
+A complete packet recording has 12 events. Missing phases, clock faults,
+cancellation and truncation fail validation. The receipt recheck verifies
+the trace digest, event nesting, timings and child identities against the
+bound source, outputs and proof-tool closure. That closure includes the
+compiler and proof executables, loader dependencies, plugins and load roots.
+[First-slice qualification](../language/first-release.md#first-slice-qualification) · [Trace format](tooling-protocols.md#compiler-decisions-and-performance-traces)
 
-`python tools/run.py holdfast trace-qualify-packet-viewer --trace-processor PATH --output out/packet-viewer.json` runs a pinned Perfetto v58.2 reader importing a deterministic packet trace and checking 11 nanosecond spans, depths, logical threads/processes, source byte counter, and 3 proof PIDs (rechecked via `holdfast trace-packet-viewer-validate out/packet-viewer.json --trace-processor PATH` against fixture, reader, harness, SQL, and CSVs).
+Run `python tools/run.py holdfast trace-qualify-packet-viewer --trace-processor PATH --output out/packet-viewer.json`
+to import the deterministic packet fixture in pinned Perfetto 58.2. The
+qualifier checks 11 nanosecond spans, track nesting, source byte counts and
+three proof process IDs. Use
+`holdfast trace-packet-viewer-validate out/packet-viewer.json --trace-processor PATH`
+to recheck its receipt.
 
-Create the destination directory, then run:
+Create the destination directory and run these commands to record, render or
+qualify a pure compiler trace.
 
 ```console
 python tools/run.py holdfast trace examples/pure.hf --output out/pure-trace.json
@@ -290,18 +302,56 @@ python tools/run.py holdfast trace-qualify-viewer --trace-processor /path/to/tra
 python tools/run.py holdfast trace-viewer-validate out/trace-viewer.json --trace-processor /path/to/trace_processor_shell
 ```
 
-`trace` records `compile`, nested `parse` (containing nonoverlapping `checked-parse` and `syntax-decode`), and `elaborate-and-emit` (containing source-ordered `declaration` spans with name, kind, and 1-based code-point line/col; constant specialization stays inside its calling declaration; dropped records counted; provides no coverage or timing-correspondence theorem). Uses Chrome Trace Event `C` byte counters and `X` microsecond records (`perf_counter_ns`), fixed `pid: 1` / `tid: 1` ([Perfetto formats](https://perfetto.dev/docs/getting-started/other-formats)). Schema-3 manifest binds source bytes, local Python/compiler/parser files, locks, interpreter/paths/flags/kernel, and loaded Python/system ELF inventories (<= 20,000 labels, <= 512 MiB; persistent worker batch-pipe PID checked live through OCaml/loader/ELF mappings—refusing deleted/changed/anonymous executable pages, plus WSL transport/guest Python on Windows). Identity hashing stays outside timed intervals; max 4,096 events (`--max-events`), atomic publication (refusing aliases; refused source writes diagnostic trace and fails; validation checks schema 3 and freshness). Bookkeeping nanoseconds exclude hashing/serialization/publication (no hard overhead claim).
+`trace` records parsing and syntax decoding under `compile`, then
+elaboration and emission with one span per source declaration. Declaration
+spans carry the name, kind and one-based Unicode code-point location. Static
+specialization stays in its calling declaration's span. Trace events use
+microseconds from `perf_counter_ns` and logical process and thread ID 1.
+`C` events count source bytes and `X` events record intervals.
+[Perfetto formats](https://perfetto.dev/docs/getting-started/other-formats)
 
-`trace-benchmark` alternates plain and traced runs in one host process (default 1 warmup + 7 samples; `--warmups 0..5`, `--samples 1..31`), verifying identical Gallina and valid complete traces (measuring translation only; schema-1 report records order, elapsed ns, bookkeeping, totals/min/max/median rounded down, `elapsed_delta_ns`, `overhead_ppm` rounded down or `null`, retaining negatives; `--max-overhead-ppm N` fails on exact total overrun >= 1 ppm; qualification workloads [pure functions](../../examples/pure.hf) and [expressions](../../examples/expressions.hf) run 1 warmup + 7 samples at 250,000 ppm / 25%). [Timeline fixtures](../../tools/tests/test_holdfast_compiler_trace.py) · [Benchmark fixtures](../../tools/tests/test_holdfast_trace_benchmark.py)
+The schema-3 manifest binds source bytes, Python, compiler and parser inputs,
+locks and the exact runtime closure, including the checked parser worker and
+its loaded images. Windows also binds the WSL transport and guest Python.
+Identity hashing runs outside timed intervals. `--max-events` sets the event
+limit, up to 4,096. Dropped events are counted. Publication is atomic and
+refuses source aliases. Refused source can publish a diagnostic trace and
+still exits nonzero. `trace-validate` requires a fresh, complete recording.
+[Trace controls](../../tools/tests/test_holdfast_compiler_trace.py)
 
-`trace-qualify-viewer` verifies provisioned Perfetto `v58.2` `trace_processor_shell` against [trace_viewer.py](../../tools/toolchain/trace_viewer.py) SHA-256 pins (Windows AMD64, Linux AMD64/ARM64) and revision `add693d8b338ba9599dbcbc3e300b1ab8c000897` ([terms](../../THIRD-PARTY.md#independent-trace-importer)), validates 7 negative controls (stale source/producer, missing phases, crossing spans, negative timestamps, dropped events, cancellation), executes 2 SQL queries expecting 6 nanosecond spans, depths, worker IDs, and byte counters (30 s timeout, atomic report; [tests](../../tools/tests/test_holdfast_trace_viewer.py)). `trace-viewer-validate` rechecks retained receipt consistency/freshness without running the reader.
+`trace-benchmark` alternates plain and traced translation in one host
+process after one warmup by default. It takes seven samples by default.
+Use `--warmups` for 0 to 5 warmups and `--samples` for 1 to 31
+samples. The benchmark requires identical Gallina and complete traces. The
+schema-1 report records sample order, elapsed and bookkeeping nanoseconds,
+summary statistics and signed overhead. Bookkeeping excludes identity hashing,
+serialization and publication. `--max-overhead-ppm N` rejects measured total
+overhead above that budget. The published qualification tests the pure and
+expression examples with a 250,000 ppm budget.
+[Benchmark controls](../../tools/tests/test_holdfast_trace_benchmark.py)
+
+`trace-qualify-viewer` checks the provisioned Perfetto 58.2 executable
+against the pinned digest for its platform. It runs two SQL queries and
+checks six expected spans, depths, worker IDs and counters. It also exercises
+seven controls for stale, malformed or incomplete recordings. The reader has
+a 30-second deadline and the report publishes atomically.
+`trace-viewer-validate` verifies receipt bindings without rerunning the reader.
+[Reader pins](../../THIRD-PARTY.md#independent-trace-importer) · [Viewer controls](../../tools/tests/test_holdfast_trace_viewer.py)
 
 ### Offline browser timelines
 
-`trace-render` validates schema-3 recordings (<= 2 MiB input -> <= 4 MiB atomic HTML; refusing stale/refused/cancelled/dropped/malformed inputs and aliases) into a self-contained timeline with focusable tooltips on a 1,000 px scrolled axis (0.5 px min hit target), searchable exact-microsecond table, SHA-256 bindings, zero external assets, and strict inline-hash CSP. Qualify with a provisioned Chromium executable:
+`trace-render` validates a complete current schema-3 recording and writes a
+self-contained HTML timeline. The timeline includes keyboard-focusable tooltips,
+a searchable table of exact microsecond values and SHA-256 bindings. Its content
+security policy pins the inlined assets. The input is limited to 2 MiB and the
+atomic HTML output to 4 MiB. Qualify the renderer with a provisioned Chromium
+executable.
 
 ```console
 python tools/run.py holdfast trace-qualify-browser --browser /path/to/browser --browser-sha256 <sha256> --output out/trace-browser.json
 ```
 
-Runs headless on a temporary file (30 s timeout), checking layout rects, computed colors, keyboard focus, tooltips, counters, and filtering (6 spans, 3 depths, source details, 1 filtered row) while binding browser/viewer/harness/HTML bytes ([viewer controls](../../tools/tests/test_holdfast_trace_html.py); no Perfetto UI, browser closure, or target timing claim).
+The qualifier opens a temporary file in headless Chromium with a 30-second
+deadline. It checks layout, colors, keyboard focus, tooltips, source counters
+and filtering, and binds the exact browser, renderer, harness and HTML bytes.
+[Browser controls](../../tools/tests/test_holdfast_trace_html.py)

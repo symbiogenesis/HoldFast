@@ -8,8 +8,8 @@ messages. Its diagnostics and editing services use the compiler's checked
 source and resolution facts.
 
 To connect a host editor, configure its stdio language-server command as `python`
-with arguments consisting of the absolute path to `tools/run.py` followed by
-`holdfast-lsp`; use `python3` on Linux. Associate HoldFast buffers with language ID `holdfast`
+followed by the absolute path to `tools/run.py` and the `holdfast-lsp` argument.
+Use `python3` on Linux. Associate HoldFast buffers with language ID `holdfast`
 and the `.hf` extension. No editor extension or automatic registration is
 installed by this command. The server uses open-buffer text and does not read the
 URI's file. Diagnostics and navigation cover only the pure subset linked above.
@@ -34,8 +34,8 @@ Use the manifest's Python minor version and `python3` on Linux. Prepare the lock
 environment once with `python tools/run.py holdfast-lsp --help` before the editor's
 first connection. In Neovim, `K` shows hover, `grr` finds references, `gO` lists
 document symbols and `:lua vim.lsp.buf.definition()` jumps to a declaration.
-Only complete sources accepted by the pure checker provide navigation; incomplete
-or unsupported code continues to receive the producer's diagnostic.
+Navigation requires a complete source accepted by the pure checker. Incomplete
+or unsupported code still receives the producer's diagnostic.
 Editors with standard inlay-hint support can also show inferred local `Nat` and
 `bool` types through the [authoring-hint provider](#authoring-hints).
 The [pure editor operations](#pure-editor-operations) supply semantic tokens
@@ -53,8 +53,8 @@ Support initialize/initialized, shutdown/exit, incremental document synchronizat
 stdio. Advertise UTF-16 positions and incremental synchronization. Unknown requests
 return method-not-found; pre-initialization requests return server-not-initialized.
 Refuse repeated initialization and requests after shutdown. EOF or exit before
-shutdown is an unsuccessful session. Logs use stderr. No filesystem, process
-launch requested by the client, workspace traversal or network service is exposed.
+shutdown is an unsuccessful session. Logs use stderr. Editor commands operate on
+open documents. The server exposes no client-selected file, process or network access.
 
 Immutable snapshots bind URI, document version, source bytes and a monotonically
 increasing session generation. URIs are opaque identifiers, never authority to
@@ -111,43 +111,138 @@ replacement before any subsequent ranged edits can restore synchronization.
 
 ## Pure navigation increment
 
-Consumes immutable source-bound declaration IDs, types, and occurrences from complete pure checks (refused/unavailable checks yield nothing). Advertises `textDocument/hover`, `definition`, `references`, and `documentSymbol` (plus [inlayHint](#authoring-hints) and [formatting/semanticTokens](#pure-editor-operations)). Hover shows plain-text signatures/types labeled as unqualified prototype; `definition` gives declaration identifier spans; `references` honors `includeDeclaration` within document; flat `SymbolInformation` lists functions, params, and locals in source order (distinct IDs across functions/branches, separate call/value namespaces, earlier-function-only rule, half-open identifier ranges excluding end/comments/punctuation/whitespace).
+Navigation uses declaration identities, types and occurrences from a complete
+pure check. Hover shows plain-text signatures or types, labeled as prototype
+information. Go to definition selects the declaration's identifier.
+References stay within the document and honor `includeDeclaration`.
+Document symbols list functions, parameters, constants and locals in source
+order. Distinct bindings have distinct identities, even in sibling branches.
+Identifier ranges are half-open and exclude surrounding comments, punctuation
+and whitespace.
 
-Requires `initialized` and synchronized open overlays: unknown/closed docs -> `-32602`, desynchronized -> `ContentModified` (`-32801`), refused source -> null hover/def and empty refs/symbols, malformed params -> `-32602`, worker/resource failure -> `RequestFailed` (`-32803`). Synchronous, correlated, per-doc cache (1 successful inspection, max 16 docs) bound to snapshot, inspector, and generation (failed/timed-out/unavailable results never cached; edits/saves/invalidations/close/shutdown/exit discard facts; cache hits never probe disk/WSL; URIs grant no disk access).
+Requests require an initialized session and a synchronized open document.
+Malformed parameters and unopened documents return `InvalidParams` (`-32602`).
+A document out of synchronization returns `ContentModified` (`-32801`).
+Refused source yields null hover and definition results and empty reference and
+symbol lists. Worker and resource failures return `RequestFailed` (`-32803`).
 
-Uses 5 s isolated worker (max 1,024 declarations, 4,096 occurrences, 1,048,576 B output/reply; `{"status":"unavailable","reason":KIND}` or `{"status":"ok", symbols, occurrences}` with `kind` in `{function,parameter,variable,constant}`, `detail`, structured `type`, 1-based code-point `line`/`column`, and `source_sha256` verified against input bytes). [Declaration documentation](authoring-tools.md#documentation-comments) optionally attaches directly preceding contiguous `///` blocks (max 8,192 UTF-8 bytes; LF-joined plain text stripping `/// ?`; missing/forged/stale docs refuse inspection) shown on declaration and reference hovers. [Client qualification](#acceptance-and-remaining-qualification)
+The isolated inspection worker has five seconds and a 1,048,576-byte output
+limit. Its result binds `source_sha256` to the input and supplies up to 1,024
+declarations and 4,096 occurrences, with typed symbol records and one-based
+Unicode code-point locations. The server caches one successful inspection per
+open document, keyed by the snapshot, inspector and producer generation. Edits,
+saves, invalidation, close and shutdown discard the affected facts. Cache hits
+use in-memory results.
+
+Hover includes directly attached `///` documentation as plain text, up to
+8,192 UTF-8 bytes. Inspection rejects missing or forged documentation and facts
+that belong to another source snapshot.
+[Documentation comments](authoring-tools.md#documentation-comments)
 
 ## Authoring hints
 
-`textDocument/inlayHint` emits `: Nat` / `: bool` (`kind: 1`) at inferred local identifier ends wholly inside valid request ranges (omitting params/explicit types; adapter never reparses or infers; labels insert nothing). Constants show `constant` kind 14 symbols without `const` hints or adapter evaluation (failed static eval invalidates snapshot facts). [Hint fixtures](../../tools/tests/test_holdfast_lsp_hints.py) · [Wider editor contract](tooling-protocols.md#language-server-protocol)
+`textDocument/inlayHint` shows `: Nat` or `: bool` at the end of an inferred
+local identifier wholly inside the requested range. The server takes the type
+from the compiler. Hints omit parameters, constants and explicitly typed
+bindings and carry no edits. Constants appear in the outline with symbol kind
+14. The producer checks their static values before publishing facts.
+[Hint fixtures](../../tools/tests/test_holdfast_lsp_hints.py) · [Wider editor contract](tooling-protocols.md#language-server-protocol)
 
 ## Pure editor operations
 
-- `textDocument/formatting`: returns empty edits for canonical source else 1 full-document replacement edit in canonical compiler layout (ignoring `tabSize`>`0`/`insertSpaces` prefs; succeeds on valid pure syntax despite semantic errors; malformed/unsupported -> empty; overflow/timeout -> `RequestFailed` without partial edits; 5 s worker; never mutates overlay/disk).
-- `textDocument/semanticTokens/full` & `/delta`: legend types `[function, parameter, variable]`, modifiers `[declaration, readonly]` (constants use `variable`+`readonly`; functions omit `readonly`; 5-int UTF-16 relative records; no range tokens; invalid/unsupported -> empty; never truncated). Delta-capable clients get 64-char `resultId` and integer-interval edits (or full stream on unknown/evicted/cross-doc/stale `previousResultId`); 1 immutable base cached per doc (max 4,096 occurrences), updated only after complete reply passes byte limit and cleared on save/refusal/invalidation/close/shutdown/exit. [Editor fixtures](../../tools/tests/test_holdfast_lsp_editor.py)
+- `textDocument/formatting` returns one full-document replacement if the
+  compiler's canonical layout differs from the buffer. It can format complete
+  pure syntax with semantic errors. Canonical, malformed or unsupported source
+  yields an empty edit list. The server validates the client's formatting
+  options and uses the compiler's layout. The formatter has a five-second
+  worker budget. Worker or output-limit failures return `RequestFailed`.
+- `textDocument/semanticTokens/full` uses token types `function`, `parameter`
+  and `variable` and modifiers `declaration` and `readonly`. Constants use
+  `variable` with `readonly`. Tokens use relative UTF-16 coordinates and
+  form an empty stream when checking fails with an ordinary source diagnostic.
+  Range tokens are unavailable. Delta-capable clients receive a 64-character
+  `resultId` and can ask for integer-interval edits against the last retained
+  result for that document. An unrecognized or invalidated base yields a full
+  stream. The server retains one complete, bounded stream per document and
+  clears it on save, refusal, invalidation, close or shutdown.
+  [Editor fixtures](../../tools/tests/test_holdfast_lsp_editor.py)
 
 ## Callable discovery
 
-`textDocument/completion` and `textDocument/signatureHelp` reuse validated inspections (unopened/malformed refuse; unavailable -> empty incomplete list unless [single-expression recovery](#single-expression-recovery-completion) repairs uniquely, and null signature help; `RequestFailed` on worker failure; current-source/producer checks precede publication).
+Completion and signature help use the current validated inspection.
+When inspection is unavailable for the source, completion returns an empty
+incomplete list unless [expression recovery](#single-expression-recovery-completion)
+can supply proposals, and signature help returns null. Worker failures return
+`RequestFailed`.
 
-- **Callable completion**: matches prefix at resolved callable identifier (incl. end) to itself and compatible earlier declarations (matching callable types, `const` qualifiers, parameter labels; `isIncomplete: true`, kind 3, plain doc, single `textEdit`, no snippets/resolver/additional edits).
-- **Value completion**: at resolved value identifier (not declarations/named-arg labels/unsupported sites), offers visible same-type params, earlier locals, and constants (locals shadow constants; excludes other functions, later defs, sibling branches, self-initializer; `required_static` narrows to static params/constants). Kind 6 (var) / 21 (const); opt-in transport capped at 8,192 choices across 4,096 sites (validates sorted unique sites, types, names, selected binding, static flags; optional site inventory—absent yields none, present empty/malformed refuses). Pinned Neovim/Vim sessions verify exact constant/static probes on wire and buffer.
-- **Literal completion**: replaces complete `Nat`/`bool` literals (incl. `_` separators, from any cursor pos inside token, no prefix filter) with visible same-type values (`const` init/arg narrows entire expr to constants/static params); shares 4,096-site / 8,192-choice budget; detached immutable cache. [Controls](../../tools/tests/test_holdfast_lsp_literal_completion.py)
+- **Callable completion** matches the prefix through the cursor against the
+  resolved function and compatible functions declared before it. A candidate
+  must match the callable type, `const` qualifiers and parameter labels.
+- **Value completion** at a resolved use matches the prefix against same-type
+  bindings visible at that site, including parameters, earlier locals and
+  unshadowed constants. A required-static context limits candidates to static
+  parameters and constants.
+- **Literal completion** replaces a complete `Nat` or `bool` literal with
+  an eligible same-type value. A cursor from the start through the end of the
+  token can request these proposals, including in a numeral with separators.
+  The available values follow the same scope and static checks. Literal text
+  supplies no prefix filter.
+  [Literal completion controls](../../tools/tests/test_holdfast_lsp_literal_completion.py)
+
+A supported site returns `isIncomplete: true` and one explicit replacement
+edit per proposal. Completion kinds are 3 for functions, 6 for parameters and
+locals, and 21 for constants. Value and literal inventories share a limit of
+4,096 sites and 8,192 choices. The server validates inventories before reuse.
 
 ### Single-expression recovery completion
 
-When inspection is unavailable, [completion.py](../../tools/toolchain/completion.py) repairs one empty/unfinished value expression at an identifier or insertion boundary (refusing comments/token interiors/bad UTF-8/CRLF) by trying `0` and `false` through checked parser + pure resolver in one 5 s worker: iff exactly one scalar succeeds, projects its visible same-type values (`isIncomplete: true`, single `textEdit`, leaving overlay/diagnostics unchanged and providing no navigation/tokens/formatting/acceptance; enforced explicit paired producer, full byte/choice/generation checks). [Recovery controls](../../tools/tests/test_holdfast_lsp_recovery.py)
+For source without a checked inspection, the recovery worker tries replacing
+one unfinished value identifier or inserting at an empty expression boundary.
+It tests `0` and `false` through the checked parser and resolver in the same
+five-second worker. When exactly one succeeds, the server offers the compatible
+visible values matching the existing prefix. The incomplete list contains
+explicit replacement edits for the original buffer. The worker checks valid
+token and UTF-8 boundaries, and its result leaves the buffer and diagnostics
+intact. [Recovery controls](../../tools/tests/test_holdfast_lsp_recovery.py)
 
 ### Signature help
 
-Triggers `(`, `,` (retrigger `,`), selecting innermost checked call containing cursor up to `)` start via balanced delimiter pass over `concrete` tokens (16,384-piece cap; preserves param names, `const`, docs; 0-arg omits `activeParameter`; trailing comma selects last param; outside/declarations yield null; no adapter resolution/inference). Checked via stdio, Neovim, and Vim sessions. [Wider requirements](tooling-protocols.md#language-server-protocol)
+Opening parentheses and commas trigger signature help. The server uses a
+bounded delimiter pass over concrete tokens to find the innermost checked call
+at the cursor. It shows the resolved signature, parameter names and `const`
+qualifiers, with plain-text documentation when available. The active parameter
+follows the argument position. Zero-argument calls omit `activeParameter` and
+a trailing comma selects the last parameter. Requests outside checked calls
+return null. Qualification uses stdio, Neovim and Vim.
+[Wider requirements](tooling-protocols.md#language-server-protocol)
 
 ## Local rename previews
 
-`textDocument/prepareRename` and `textDocument/rename` cover resolved local `let` variables only (functions/params/constants/ends/comments/punctuation/refused source return null; sibling branches stay distinct), advertised (`prepareProvider: true`) only if client sets `workspace.workspaceEdit.documentChanges: true` (else `-32803`). Invalid spellings -> `-32602`. Applies byte-range replacements to a candidate and re-runs isolated 5 s inspection verifying identical symbol kinds/types and occurrence IDs/flags/ranges (catching type-valid variable capture; failing/changed binding refuses preview; ASCII names preserve UTF-8 comments and LF/CRLF/CR). Reuses cache for prepare/source without caching candidate; returns 1 versioned `TextDocumentEdit` leaving overlay/disk untouched (same-name -> empty edits).
+The server advertises `textDocument/prepareRename` and `textDocument/rename`
+only to clients that accept versioned `workspace.workspaceEdit.documentChanges`.
+The operations cover resolved local `let` bindings. Requests at an unsupported
+location return null. Invalid names return `InvalidParams` (`-32602`).
 
-`python tools/run.py holdfast-lsp --qualify-rename --output rename.json` qualifies Neovim 0.11.0 and GNU Emacs 30.2 + Eglot on Ubuntu 26.04 ARM64 ([pinned clients](../../THIRD-PARTY.md#independent-editor-clients)) on unsaved Unicode buffers, verifying versioned edit application, post-rename declaration lookup, stale-version edit refusal, and unchanged parameter/disk text (Vim sessions verify refusal without `documentChanges`). Workspace-wide rename remains open.
+For a new spelling, the server applies the replacements to a candidate buffer
+and checks it in the isolated worker. It verifies declaration types and
+occurrence identities and positions, rejecting even a type-correct edit that
+captures a reference. The reply contains one versioned `TextDocumentEdit`
+for the client to apply. A request for the current name returns an empty edit
+list. The candidate leaves the live overlay and disk untouched.
+
+Run `python tools/run.py holdfast-lsp --qualify-rename --output rename.json`
+on Ubuntu 26.04 ARM64 to exercise Neovim 0.11.0 and GNU Emacs 30.2 with Eglot
+on unsaved Unicode buffers. The qualification checks edit application,
+declaration lookup after renaming, stale-version refusal and preservation of
+parameter bindings and on-disk source. Vim checks refusal when the client
+cannot apply versioned document changes. Workspace-wide rename remains open.
+[Pinned clients](../../THIRD-PARTY.md#independent-editor-clients)
 
 ## Acceptance and remaining qualification
 
-Constant functions/`const` params show `const` in hover without adapter evaluation; changing static requirements invalidates snapshots. `python tools/run.py holdfast-lsp --qualify-clients` ([`lsp_clients.py`](../../tools/toolchain/lsp_clients.py)) runs Neovim `0.11.0` (`vim.lsp`, incremental) and Vim `9.1.2141` + `yegappan/lsp` (`58eac06e81bad174cfa897614ae01adf0d31d10a`, full+incremental) against `holdfast-lsp --transcript`, checking wire transcripts and client state against [`test_holdfast_lsp_clients.py`](../../tools/tests/test_holdfast_lsp_clients.py) (`--output FILE` saves schema-2 report). [Wider requirements](tooling-protocols.md#qualification-and-delivery)
+Run `python tools/run.py holdfast-lsp --qualify-clients` to check the advertised
+pure editor features in Neovim 0.11.0 and Vim 9.1.2141 with the pinned
+`yegappan/lsp` plugin. The qualifier checks wire transcripts and editor state,
+including full and incremental change delivery. Use `--output FILE` to save
+its schema-2 report.
+[Client qualifier](../../tools/toolchain/lsp_clients.py) · [Behavioral controls](../../tools/tests/test_holdfast_lsp_clients.py) · [Wider requirements](tooling-protocols.md#qualification-and-delivery)

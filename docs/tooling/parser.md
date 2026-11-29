@@ -1,7 +1,7 @@
 # HoldFast development parser qualification
 
 The Rocq-extracted checked parser serves the [pure compiler](pure-prototype.md).
-The Menhir code-backend parser also accepts the
+The Menhir code-backend parser also accepts the wider
 [development surface grammar](../language/surface-grammar.md) and serves the
 [mathematical elaborator](elaboration-prototype.md). Both emit located JSON
 syntax. Separate consumers resolve names, check types and elaborate terms.
@@ -9,7 +9,8 @@ syntax. Separate consumers resolve names, check types and elaborate terms.
 ## Bounded increment
 
 The syntax entries consume the complete source before semantic checking.
-Duplicate declarations and `true + 1` parse before semantic diagnostics.
+The parser accepts duplicate declarations and `true + 1` as syntax.
+The semantic checker reports those errors.
 Unsupported keywords, invalid UTF-8, incomplete input and resource exhaustion
 produce located refusals. The surface entry uses a bounded, token-only probe for
 generic applications in expressions.
@@ -18,24 +19,22 @@ generic applications in expressions.
 The authored Menhir grammar and OCaml AST types define the syntax tree. Nodes
 carry half-open byte spans in the original source. Diagnostics use one-based
 lines and Unicode code-point columns, treating CRLF and bare CR as line endings.
-Decimal literals retain their source spelling, including leading zeros, subject
-to the literal digit limit. Comments may contain UTF-8 text and identifiers use
-ASCII. Provenance hashes the original bytes.
+Decimal literals retain their source spelling, including leading zeros, within
+the digit limit. Comments may contain UTF-8 text. Identifiers use ASCII. The
+syntax envelope includes a digest of the original bytes.
 
 The [Sail snapshot](../../tools/opam/sail.lock) pins the Menhir generator and
 OCaml compiler. Build receipts bind authored inputs, tools, arguments and
 generated files. Generated parser source and binaries stay in native build
 directories. [Generator terms](../../THIRD-PARTY.md#development-parser-generator)
 
-Input is bounded by the prototype's source-byte and literal-digit limits. The
-native driver also bounds delimiter nesting and raw syntax-tree depth at 256 before exposing
-an AST, and reports stack exhaustion as a limit refusal. Raw syntax counts groups
-and file/function/block/return wrappers; the separate AST consumer retains the
-prototype's expression and block/binding limits of 64. The command wrapper
-bounds process duration and reads source files with a bounded read. Refused input
-publishes no AST. Success emits deterministic JSON containing the complete located
-syntax tree and the exact source digest. A successful build alone is no parser
-qualification verdict.
+The input must fit the prototype's source-byte and literal-digit limits.
+The driver limits delimiter nesting and raw syntax-tree depth to 256 and
+reports stack exhaustion as a limit refusal. The raw depth includes groups and
+file, function, block and return nodes. The pure AST decoder applies its own
+expression and block/binding depth limits of 64. The command wrapper bounds file
+reads and process duration. Only a successful parse emits the complete located
+syntax tree as deterministic JSON.
 
 ## Acceptance and commands
 

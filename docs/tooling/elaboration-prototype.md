@@ -181,37 +181,26 @@ contributes two more uses of the index without any computation demand.
 
 ### General modal domains, sums and type-grade replay
 
-`holdfast-parser check-grades` (`tools/toolchain/graded_source.py`),
-`tools/toolchain/elaborate_graded.py`, and the unified Rocq core
-(`tools/rocq/graded_domains.v`, `tools/rocq/graded_core.v`,
-`tools/rocq/graded_core_source.v`, `tools/rocq/graded_core_metatheory.v`)
-support `JoinDomain` ordered semiring records (`NatExactJoin`, `NatBoundJoin`,
-`PresenceJoin`, `LinearDomain`, `AffineDomain`, `SecurityLoHi`, and custom
-`domain` declarations) with symbolic `GradeExpr` polynomials, unified `(s, r)`
-binder checking enforced inside Rocq across functions, lambdas, `let`
-bindings, dependent `Box` / `Sigma` / `Sum` / n-field records, `inductive`
-families, `<grade q : D>` grade polymorphism, dependent motives, `Type`/`Type<n>`
-universes combined with modal forms, and structured `grade_error` source-span
-diagnostics. `holdfast-parser` also exposes `--infer-grades`, `derive-combinator`,
-and `synthesize-graded` backed by `graded_inference.py`, `graded_combinators.py`,
-and `graded_synthesis.py`, while `elaborate.py` integrates `Q25cb`
-zero-type-use `substitute()` skipping and CBV erasure verification alongside
-the `graded_metatheory.v`, `graded_semiring.v`, `graded_erasure.v`, and
-`graded_cbv_erasure.v` suites.
-[Unified graded replay](../../tools/tests/test_holdfast_graded.py#_domains_and_grade_polymorphism) ·
-[Q25cb skipping benchmark](../../tools/tests/test_holdfast_graded.py#_q25cb_zero_type_use_skip_and_benchmark) ·
-[General modal replay](../../tools/tests/test_holdfast_graded_modal.py#_general_modal_source_replay) ·
-[Sums and presence replay](../../tools/tests/test_holdfast_graded_modal.py#_sums_and_presence_modal_replay) ·
-[GrTT metatheory suite](../../tools/tests/test_holdfast_graded_metatheory.py) ·
-[Protocol client replay](../../tools/tests/test_holdfast_graded_client.py) ·
-[CBV erasure replay](../../tools/tests/test_holdfast_graded_cbv.py) ·
-[Grade inference replay](../../tools/tests/test_holdfast_graded_inference.py) ·
-[Derived combinators replay](../../tools/tests/test_holdfast_graded_combinators.py) ·
-[Grade-directed synthesis replay](../../tools/tests/test_holdfast_graded_synthesis.py)
+`holdfast-parser check-grades` replays projected source in the Rocq
+`GradedCore` calculus. It checks separate type-use and computation rows for
+functions, lambdas, let bindings and dependent eliminators. Its source
+fragment includes `Box`, `Sigma`, `Sum`, records, indexed
+`inductive` families, dependent motives and predicative universes.
+The grade-domain fragment supports `JoinDomain` ordered semirings,
+symbolic grade polynomials, custom `domain` declarations and
+`<grade q : D>` polymorphism. Failures identify the relevant source spans.
+[Unified graded replay](../../tools/tests/test_holdfast_graded.py#_domains_and_grade_polymorphism) · [General modal replay](../../tools/tests/test_holdfast_graded_modal.py#_general_modal_source_replay) · [Sums and presence replay](../../tools/tests/test_holdfast_graded_modal.py#_sums_and_presence_modal_replay)
 
-These trials establish demand checking for the projected pure terms. The
-[extension qualification](../extensions/graded-foundation.md#extension-selection-and-qualification)
-owns source correspondence, evaluation, erasure and domain generalization.
+Use `--infer-grades` to infer omitted local grades and `@ _`
+placeholders before replay. The `derive-combinator` and
+`synthesize-graded` commands exercise bounded derivation and search.
+[Grade inference replay](../../tools/tests/test_holdfast_graded_inference.py) · [Derived combinators](../../tools/tests/test_holdfast_graded_combinators.py) · [Grade-directed synthesis](../../tools/tests/test_holdfast_graded_synthesis.py)
+
+Separate Rocq trials cover metatheory, call-by-value erasure and skipping
+substitution when the type-use row establishes zero demand. The locked client
+replay checks the projected callable and record interfaces against an importing
+client. The extension qualification governs the remaining correspondence duties.
+[Metatheory](../../tools/tests/test_holdfast_graded_metatheory.py) · [Erasure replay](../../tools/tests/test_holdfast_graded_cbv.py) · [Zero-type-use benchmark](../../tools/tests/test_holdfast_graded.py#_q25cb_zero_type_use_skip_and_benchmark) · [Client replay](../../tools/tests/test_holdfast_graded_client.py) · [Extension qualification](../extensions/graded-foundation.md#extension-selection-and-qualification)
 
 ## Client upgrade replay
 
@@ -243,84 +232,278 @@ accounts for separately compiled consumers, ABI, and replayed kernel evidence.
 
 ## Supported mathematical increment
 
-Uses the [surface grammar](../language/surface-grammar.md) and supports:
+The elaborator accepts the following parts of the development surface grammar.
+It checks exact syntax bytes, elaborates within bounded work and reduction
+budgets, and emits Gallina with hygienic names. Unresolved types, obligations
+and unsupported constructs produce located refusals.
+[Surface grammar](../language/surface-grammar.md) · [Elaborator](../../tools/toolchain/elaborate.py)
 
-- Generic type and ghost-value telescopes (rigid inside declarations; explicit or fresh inferred instantiation; executable bodies forbid erased values and spec-only ops; math `definition`s may compute with ghost indices).
-- Predicative `Type` / `Type<n>` (`0..8`), dependent `Fn` telescopes, type-valued params, and computed types (capture-avoiding substitution; refuses self-typing universes and escaping metas; exact universe match without symbolic universes, implicit cumulativity, or universe inference; `<P : Prop>` for proof polymorphism).
-- Bidirectional inference for apps, immutable locals, products, and HOFs (expected types constrain lambdas and omitted generics; `_` requests inference, never axioms; ambiguous/unresolved metas fail; no implicit coercions).
-- Calls with positional prefix + optional declaration-order labeled suffix (incl. named `Fn` params; unnamed callable params refuse labels; no reordering, omission, or defaults; sequential dependent instantiation; checks preconditions incl. quantifiers; plain `Fn` args must satisfy preconditions for arbitrary inputs unless wrapped; keeps ownership/loan modes; callers may drop stronger postconditions). Unary contracted callbacks (`Fn(Nat x) -> Nat effects(none) with { requires x <= 5; ensures result == x; } f`) accept effect-free named functions or contracted params whose domain/guarantees imply the contract; contracted aliases, captures, and nonempty effects need the broader callable checker.
-- Mathematical `Nat`, `bool`, `char`, `Unit`, products, structural `==`/`!=` (`Nat`, `bool`, `char`, `Unit`, fixed-width ints, tuples, `Vec<T, n>`, `Seq<T>`, non-dependent nominal records/unions), propositional `==`, existentials (`exists (T x, ...) => P(x)`), proof blocks (`assert`, inductive `match`, `by` expr/multi-fact `(h1, h2, ...)` tuple/block using WHNF congruence/symmetry/transitivity, bounded algebraic property/reduction saturation in `saturate_equalizer`, reflective `Nat` semiring polynomial normalization via `NatPolyEqualizer`, propositional forward-chaining/bounded `bool_match` tableau via `PropositionalPrechecker`, and `@Corelib.Init.Logic.ex_intro`), `requires`, and multiple `ensures` on `theorem`/`lemma` (indexed vectors/fins give length-preserving lookup).
-- Regular and raw (`"""..."""`) UTF-8 byte strings (`Vec<Nat, n>`, `<= 256` bytes, `.ByteLength`, `At`), plus `TextBuilder<capacity>`, `TextBuilder.Empty()`, `builder.Write($"...")`, `.Fits`, `.Written`, `.WrittenBytes` (Menhir parses holes with original span + separate `:x2`/`:x4`/`:x8`/`:d`/`:b` specifiers; supports `Nat`, `bool`, concrete/ASCII `char`, `Vec<Nat, n>` requiring `ValidUtf8(bytes.Model)`; left-to-right once-only eval under builder loan before capacity check; exhaustion sets `.Fits` false and preserves prior bytes across subsequent writes).
-- Structural recursion on `Nat` (`definition`, `function`, `lemma`, `theorem`) lowering to `fix` with optional `decreases param` on `definition`/`function` (invariant generics + smaller `Succ(...)` binder; non-decreasing, polymorphic-recursive, or unapplied self-refs rejected). Packet C backend erases math/type/unbounded-`Nat` defs and admits acyclic represented calls (recursive code needs stack bounds and lowering rules).
-- Exhaustive `match` expressions/statements over `Nat`, `bool`, `char`, `Unit`, `Vec<Nat, n>`, products, and nominal records/unions with `_`, vars, `()`, bool/char/string literals, nested tuples, bounded decimal `Nat`, `Succ(...)`, record/union patterns (with declaration-order `label: pattern`), `as name : Type` motives, and irrefutable `let (a, b)` / `let RecordName(...)` destructuring (subsumed arms refused; lowercase constructor lookalikes flagged; uppercase constructors vs lowercase/`_` binders; bare nullary constructors).
-- `if (cond) a else b` (`if_expression`), `expr is Pattern`, flow-refined `if (expr is Pattern)` (binding across `&&` and `then`), block/`assert ... by { ... }` `let Pattern = expr else { return ...; }` (`let_else`), and postfix `expr?` on 2-variant `Option<T>` (`None`, `Some(v)`) / `Result<T, E>` (`Err(e)`, `Ok(v)`) (recorded per resolved type/alias; checked arithmetic uses built-in `Result`; right-hand `&&`/`||` propagation stays guarded: `Some(false && absent?) == Some(false)` and `Some(true || absent?) == Some(true)`; earlier sibling calls/moves/blocks must be extracted to locals first; `if (value is Some(n) && Update(ref count, n))` threads `ref` loans; compound pattern guards in bool/cond values require read-only calls; implication antecedents short-circuit and expose bindings to consequent contracts per [surface scope rules](../language/surface-grammar.md#pattern-test-scope)).
-- File-private or locked-package `internal` nonrecursive top-level functions may omit `effects` when all direct user calls have closed footprints (`internal` imports only within same package; tracks transient writes and conservative borrowed reads; closed write bounds preserve untouched `ref` values across opaque modules; `calls` tracks resolved identities across imports/aliases; transparent `definition`s propagate callback positions discharged by empty-effect functions or capture-free lambdas; explicit bounds cover named callback params and higher-order callees; indirect/record/interface/returned-callable calls need explicit bounds; exports and `const` runtime functions keep published bounds; unannotated prototype functions outside the inferred subset remain untracked; [release contract](../language/first-release.md#package-effect-contracts) governs exports).
-- Executable bodies forbid bare expression statements discarding `Result<T, E>` (path-sensitive tracking across by-value params, locals, aliases, overwrites, branches, `?`, returns, fields/tuples, exhaustive matches; proof assertions give no runtime handling credit; generic ability constraints and cross-crate accounting remain release duties).
-- Nominal `record Name(T1 Field1, ...)` (non-dependent -> `prod`, dependent -> `sigT`/`existT`/`projT1`/`projT2`), zero-cost `distinct Name = T` nominal wrappers (transparent `Definition Name := T.` carrier with `Name(val)` construction/destructuring, `.Value`, optional `invariant`, properties/methods, derived mode crossing, and foreign-interface coherence), and `union Name { ... }`, total read-only `public T Prop => expr;` properties, record methods (implicit `this`, field/property scope, contracts), `.Field`/`.Property`/`.Method(...)` (incl. field paths in dependent types), and `base with { Field = expr, ... }` in declaration order (refusing partial updates that omit dependent fields). Raw carrier supports intermediate `open` states; theorems/postconditions over direct records bind declared invariants as premises (concrete args must establish validity; `out` params gain invariants on init).
-- Unicode scalar `char` (`[0, 0x10FFFF]` minus `[0xD800, 0xDFFF]`, escapes `\n`/`\r`/`\t`/`\0`/`\\`/`\'`/`\"`/`\xNN`/`\u{...}`, `<`/`<=`/`>`/`>=`, `Nat(c)`, `u32.From(c)`, `char.From(b)`, `char.TryFrom(x)`), fixed-width ints (`u8`–`u64`, `usize`, `i8`–`i64`, `byte = u8`, `.Min`/`.Max`/`.Bits`, dec/`0x`/`0b` literals with `_`, contextual literals, negative literals incl. `T.Min`). Partial ops (`+`, `-`, `*`, `/`, `%`, unary `-`, `ShiftLeft`, `ShiftRight`, `WrappingShiftLeft`) discharge preconditions from bounds, `&` masks, widenings, branch guards, and `requires`; total `Wrapping*`, `Saturating*`, `Checked*` (`Result<T, ArithmeticError>`), `Nat(x)`, `T.From(x)`, and `T.TryFrom(x)` reduce on closed values (emitted carriers carry width-indexed words and scalar proofs, incl. open params/quantifiers).
-- Explicit-placeholder pipelines `lhs |> rhs` elaborating to single-evaluation call-by-value `let` bindings of `$` (supporting calls, labeled args, expressions, `move $`, and `in $`), plus `using let|var h = init;` resource declarations invoking `IDispose.Dispose(in h) -> Unit` in LIFO order over the remainder of the enclosing block across fallthrough, early `return`, and `?` propagation (skipping `Dispose` when `?` exits from `init`, and rejecting escaping borrows, moves/returns of managed handles, and `break`/`continue` across `using` boundaries).
-- `holdfast-parser check-arithmetic SOURCE` emits and replays per-site theorems proving checked primitives return `Ok` of the ordinary op (`WrappingShiftLeft` checks count). Closed operands cover all widths; single symbolic bytes check all 256 cases; wider/two-symbolic-operand structural lemmas cover unsigned/signed `+`/`-`, signed `-`, unsigned/signed `/` & `%` (checking nonzero divisor and signed `MIN / -1`), right shift, and `WrappingShiftLeft` under word/literal order/equality guards (two's-complement sign/no-overflow proofs for signed `+`/`-`; equality/inequality for other signed ops; native qualification checks against independent statements, `Print Assumptions`, and `rocqchk`; compound/unsupported operands receive no verdict).
-- Suffix framing tracks writes/fills/restored slices across branches (proving offset + max-count fits below suffix via one capacity-invariant binary-int theorem at e.g. $N=4$ and $N=10^9$).
-- Typed `const` (`Nat`, `bool`, `char`, `Unit`, target words, [frozen tables](#frozen-static-tables)) at module/local scope per [required-static contract](../language/surface-grammar.md#required-static-constants) (earlier constants + total pure calls on static args/params; dead-branch outer runtime/unmarked ghost/generic refs refused pre-reduction; no runtime fallback; `Limit` indexes `Vec<Nat, Limit>`, `Limit()` rejected; machine types keep target prerequisites). `const` functions remain runtime-callable; `const` params enforce static args across telescopes, partial apps, and HOFs (closed instantiations reduce within bounded budget; logical templates give no backend storage/erasure proof).
-- Type aliases, definitions, returning pure functions, theorems/lemmas, and immutable proof locals (`==` is Boolean in expressions vs propositional in theorems; equality proofs are first-class).
-- `Span<byte>` carrier (`in`/`ref`, `.Base`, `.Length`, `.Tag`, `.PermRead`, `.PermWrite`, `.CanRead`, `.CanWrite`, `Span.AllocZeroed`, instance methods `.Write`/`.Fill`/`.Slice`/`.ReadOnly`/`.Invalidate`/`.Disjoint`/`.CopyPrefix`/`.Restore`, and `s[i]` indexing), `requires`, and `ensures` (`result`; `ref` `Span`/`Slots` parameters automatically preserve descriptors at return, and general deferred `restores` predicates report unsupported). [First-slice qualification](../language/first-release.md#first-slice-qualification)
-- Pure sequences (`Seq<T>`, `Seq.Empty`, `Seq.Singleton`, `.Count`, `.At`, `.Update`, `.Append`, `.Take`, `.Skip`, `.Slice`, `.Contains`, `.All`, `.Any`), `.Model` on `Vec`/`Span`/`Slots`/`Seq`, `expr[idx]`, and `old(...)` (proved indices into nonempty `Vec` lower to `Fin`/total `At`; `Fin<n>` indexes symbolic `Vec`; sequence/slot reads work on nonempty models; unavailable witnesses fail at source site).
-- Mutable locals (`var`, `var` patterns, `var ... else`), assignments (`=`, `+=`, `-=`, `*=`, `/=`, `%=`) to vars, fields, and `target[idx]`, non-terminal `if` state threading, and bounded `foreach (let i in start..end)`, `foreach (let | in | ref x in coll)`, and `while (cond)` with `invariant`, `decreases`, `break`, `continue`, and freeze checks (symbolic ranges use Gallina folds/exact counters/contiguous fills; symbolic `while` uses single decreasing bound as fuel; unsupported symbolic early exits/writebacks need explicit control flow).
-- Named/unnamed `record` invariants (`invariant [Clause:] expr`) checked on construction/`with`/field writes, plus `open (ref target, ...) lifts Clause, ... { ... }` barring escape/early exit until restored.
-- Vacant-slot `Slots<T, capacity>` (`AllocVacant`, `Write`, `Read`, `Disjoint`, `RepEqual`, `LivePrefix`, `VacantRange`, `VacantSuffix`, `PrefixModel`) and two-step relocation (`CopyRepresentation` + `TransferType<T>`) with $O(1)$ capacity-independent region checks (`LivePrefix` -> read/count/length; `VacantRange` -> write/bounds; readable-source relocation also needs write permission; publishing live destination prefix needs read permission; cross-capacity move checks liveness, both vacancies, and prefix equality).
-- `out var name` in standalone `Unit` calls introduces fresh mutable locals typed/valued from callee updates (abstract interface outputs need concrete updates).
-- `out T` parameters and `out target` call args with path-sensitive init tracking (`if`/`else`, `match`, `let_else`/`var_else`, loops), barring pre-init reads, partial mutation, `old(...)`, and early returns/`?`, binding `ensures` to final value.
-- Local `let r = in/ref target` (locals + disjoint fields `target.Field`), `in`/`ref T` value loans, `owned T` (`move expr`, `move base with { ... }`), closed `effects` (`reads`, `writes`, `calls`, `effects none`), named `effects Name = ... [canceled by ...];` sets/unions, negative `!` prohibitions, and local `effects (...) { ... }` confinement blocks connected to [`loans.py`](../../tools/toolchain/loans.py) and [borrow promotion](../language/core-design.md#borrow-analysis-promotion) (suspending overlapping parent/field access until last use while permitting disjoint sibling fields; requiring `move` for `owned` and rejecting `use-after-owner-move`, `partial-owner-move-unsupported`, `move-through-loan-unsupported`; invalidating mutable-place facts while keeping immutable `let snap = ...`, `old(...)`, and disjoint-field facts).
-- [Two-phase borrowing](../language/core-design.md#two-phase-receiver-borrows) for implicit `ref` interface receivers and `slots.Write(...)` (permitting reads during arg eval, checking retained overlaps at activation; explicit `ref`/`out` keep ordinary timing).
-- Explicit nonoverlapping `interface` / `impl` with implicit `This` (`impl Target : Interface`), `requires`/`ensures` and abstract `lemma`/`theorem` laws, unification coherence/overlap refusal, blanket/computed-head refusal, Liskov checks, law proof checks, Gallina emission, `where T : ISized` dictionary passing, and `T.Size(in value)` / `value.Size()` dispatch. [Interface resolution](../language/first-release.md#interface-constraints-and-dispatch)
-- Multi-module `import Module.Path;` (`elaborate(..., imports=...)`, `elaborate_package(modules)`) with topological sort, cycle refusal, `public`/`private` enforcement, underscore-safe module names (`A.B` -> `HoldFast_A_B`, `A_B` -> `HoldFastEncoded_415f42`), defining-module provenance across private transitive helpers, and plain/aliased/selective imports.
+### Types, calls and proofs
 
-Callables keep explicit arity (`Fn() -> Unit` ≠ `Fn(Unit) -> Unit`). Inference uses bounded structural unification (with occurs/scope checks) and bounded conversion; residual obligations need explicit proofs, and exhaustion/unsupported constructs/unfinished proofs fail at source sites.
+- Generic telescopes can bind types and ghost values. The elaborator keeps
+  parameters rigid inside the declaration and instantiates them explicitly or
+  through bounded unification at calls. Mathematical `definition` bodies
+  can compute with ghost indices. Executable bodies cannot use erased values or
+  specification-only operations.
+- Predicative `Type` and `Type<n>` levels 0 through 8, dependent
+  `Fn` signatures, type-valued parameters and computed types use
+  capture-avoiding substitution. Universes must match exactly. Proof
+  polymorphism uses an explicit `<P : Prop>` binder.
+- Expected types guide lambdas, immutable locals, tuples and omitted generic
+  arguments. `_` requests inference. Unresolved or escaping metavariables
+  fail the check. Calls keep their declared arity, so `Fn() -> Unit`
+  and `Fn(Unit) -> Unit` are distinct.
+- A call can use a positional prefix followed by labels in declaration order.
+  The checker instantiates types and preconditions left to right. Named
+  `Fn` parameters can accept labels. A function passed to a plain
+  callable type must accept any argument allowed by that type.
+- The prototype checks unary effect-free contracted callbacks supplied as
+  named functions or contracted parameters. Their requirements and guarantees
+  must satisfy the receiving contract. Aliases, captures and nonempty callback
+  effects need the broader callable checker.
+- `requires` and multiple `ensures` clauses express assumptions
+  and guarantees. Proofs can use immutable locals, existential witnesses,
+  inductive matches and `assert ... by` with a term, tuple of facts or
+  block. Equality in expression position returns `bool`. Equality in
+  proposition position denotes an equality proposition.
+- Natural recursion on a smaller `Succ` binder lowers to Gallina
+  `fix`. Definitions and functions can name the decreasing parameter.
+  Recursive calls must retain the generic arguments and fully apply the
+  recursive definition. Represented packet calls must form an acyclic graph.
+  [Proof replay](#commands-and-acceptance) · [Packet qualification](../language/first-release.md#first-slice-qualification)
 
-Implementation spans [`elaborate.py`](../../tools/toolchain/elaborate.py) and submodules [`elaborate_types.py`](../../tools/toolchain/elaborate_types.py), [`elaborate_protocol.py`](../../tools/toolchain/elaborate_protocol.py), [`elaborate_strings.py`](../../tools/toolchain/elaborate_strings.py), [`elaborate_whnf.py`](../../tools/toolchain/elaborate_whnf.py), [`elaborate_intrinsics.py`](../../tools/toolchain/elaborate_intrinsics.py), [`elaborate_solver.py`](../../tools/toolchain/elaborate_solver.py), [`elaborate_proofs.py`](../../tools/toolchain/elaborate_proofs.py), [`elaborate_patterns.py`](../../tools/toolchain/elaborate_patterns.py), [`elaborate_statements.py`](../../tools/toolchain/elaborate_statements.py), and [`elaborate_declarations.py`](../../tools/toolchain/elaborate_declarations.py), enforcing finite source/depth/work/reduction/output limits, pre-emission schema/digest/span/identifier validation, hygienic naming, and zero raw-Gallina/axiom/hole escapes.
+### Values and control flow
+
+- The mathematical carriers include `Nat`, `bool`, Unicode scalar
+  `char`, `Unit`, fixed-width words, products, `Vec<T, n>`
+  and `Seq<T>`. Structural equality also covers non-dependent nominal
+  records and unions. Word operations use the declared width in literal and
+  conversion checks. Partial operations need bounds such as masks, widenings,
+  branch guards or explicit requirements. Wrapping, saturating and checked
+  variants are available where defined by the primitive. [Primitive semantics](../language/first-release.md#primitive-semantics)
+- Regular and raw UTF-8 literals lower to byte vectors of at most 256 bytes.
+  `TextBuilder<capacity>` supports the format specifiers `:x2`,
+  `:x4`, `:x8`, `:d` and `:b`. When used with a byte
+  vector, the caller proves `ValidUtf8(bytes.Model)`. Interpolation holes
+  evaluate once from left to right under the builder loan before the capacity
+  check. Exhaustion sets `Fits` false and preserves prior bytes.
+  [Bytes and text](../language/first-release.md#bytes-and-text)
+- Typed required-static constants use earlier constants and pure calls on
+  static arguments or parameters. Their dependencies must qualify before
+  reduction, including those in dead branches. Runtime calls to `const`
+  functions are permitted. Their `const` parameters must receive static
+  arguments, including through callable values.
+  [Required-static rules](../language/surface-grammar.md#required-static-constants) · [Frozen tables](#frozen-static-tables)
+- Exhaustive matches cover the supported scalars, natural vectors, products,
+  and nominal records and unions. Patterns can use literals, tuple and
+  constructor patterns, declaration-order labels and bounded `Nat`
+  patterns. A match can state a dependent motive with `as name : Type`.
+  Irrefutable product and record patterns also work in `let` bindings.
+- Conditional expressions, pattern tests and `let ... else` carry
+  facts and bindings into the appropriate branch. Postfix `?` propagates
+  through the checked two-variant `Option<T>` and `Result<T, E>`
+  shapes, including in a short-circuited operand. Extract earlier sibling
+  calls, moves and blocks to locals before propagation. Compound pattern tests
+  in Boolean expressions require read-only calls. Executable bodies must
+  handle or explicitly transfer `Result<T, E>` values on each
+  reachable path. Proof assertions supply no runtime handling credit.
+  [Pattern scope](../language/surface-grammar.md#pattern-test-scope) · [Failure semantics](../language/reference.md#errors-and-failure)
+- Mutable locals, fields and indexed targets support assignment and compound
+  assignment. Non-terminal branches carry the new state into subsequent
+  statements. Bounded `foreach` and `while` loops support checked
+  invariants, decreasing measures and exits in the supported fragment.
+  Symbolic ranges use folds, counters and contiguous fill rules. Symbolic
+  `while` uses a decreasing bound as fuel. Some early exits and
+  writebacks require explicit control flow.
+- The `|>` pipeline binds its left operand once as the value of `$`.
+  The placeholder works in calls, labeled arguments and expressions, including
+  `move $` and `in $`. A `using let` or `using var`
+  declaration schedules disposal in reverse declaration order on fallthrough,
+  early return and propagation after initialization. The checker refuses
+  escaping borrows, moves or returns of managed resources and loop exits that
+  cross a `using` boundary. [Scoped cleanup](../language/first-release.md#scoped-cleanup-and-receiver-calls)
+
+### Nominal types, resources and modules
+
+- Nominal records use ordinary products or dependent pairs in Gallina.
+  Properties are read-only, and record methods can use an implicit receiver.
+  When changing a field with `with`, include fields whose dependent
+  types change. A `distinct Name = T` wrapper has a transparent Gallina
+  carrier and its own constructor, `Value` projection and optional
+  invariant and members.
+- Record construction and updates establish invariants. An `open` block
+  can lift selected invariant clauses for an update. The block must restore
+  them before completion and refuses an early exit. Proofs over a record receive
+  its invariant as a premise, and
+  successful initialization establishes it for an `out` parameter.
+- The `Span<byte>`, `Slots<T, capacity>` and pure sequence carriers
+  expose abstract models, checked indexing, slicing and updates in their
+  supported fragment. Vector reads use a proof-backed `Fin` index.
+  `old(...)` selects entry-state facts, and a `ref` span or slot
+  parameter automatically preserves its descriptor. General deferred
+  `restores` predicates are unsupported.
+  [Resource and loan semantics](../language/reference.md#loans-and-parameter-modes)
+- Slot relocation splits the checked operation into
+  `CopyRepresentation` and `TransferType<T>`. The checker uses
+  region-wide bounds and vacancy facts independent of capacity. Moving an
+  initialized region requires source write permission, and publishing the
+  initialized destination prefix requires read permission.
+  [Relocation contract](../language/first-release.md#relocation-and-storage-reuse)
+- Path-sensitive initialization tracks `out` parameters through
+  branches, loops and exits. Reads and partial mutations need a prior
+  initialization. `ensures` observes the final value. A standalone
+  `Unit` call can introduce a fresh `out var` through a concrete
+  update.
+- Ownership transfers require `move`. Shared and exclusive loans
+  restrict conflicting access until their last use and permit access to
+  disjoint sibling fields. Mutations invalidate overlapping mutable facts and
+  preserve checked snapshots and disjoint facts. Receiver reservations for
+  implicit `ref` interface calls and `slots.Write(...)` can permit
+  temporary reads while evaluating arguments and check remaining overlaps at
+  activation. [Borrow analysis](../language/core-design.md#borrow-analysis-promotion) · [Two-phase receiver borrows](../language/core-design.md#two-phase-receiver-borrows)
+- Closed effects track reads, writes and calls. Named effect sets can combine
+  entries, prohibit effects and bound a local block. File-private and
+  package-internal nonrecursive functions can infer effects from calls with
+  closed footprints. Inference tracks transient writes and resolved call
+  identities across imports. Indirect calls outside the inferred fragment,
+  public callables and `const` runtime functions need declared bounds
+  for the effects they track. [Package effect contracts](../language/first-release.md#package-effect-contracts)
+- Explicit nonoverlapping interface implementations check requirements,
+  guarantees and abstract proof laws. `where T : ISized` supplies a
+  checked dictionary for static or receiver dispatch. Blanket and computed
+  implementation heads are unsupported.
+  [Interface resolution](../language/first-release.md#interface-constraints-and-dispatch)
+- Plain, aliased and selective imports resolve across an acyclic module graph
+  with checked visibility. Emission distinguishes lookalike module spellings,
+  including `A.B` and `A_B`. Locked source provenance follows the
+  defining module, including through private helpers.
+  [Locked packages](#locked-mathematical-packages)
 
 ## Natural arithmetic
 
-Checks [Nat requirements](../language/reference.md#expressions-and-operators) at `-`, `/`, `%` (incl. `(-)(a, b)`) using closed values, branch guards, and `requires` (e.g., `requires used <= total` for `total - used`), stopping on unproved premises (`Nat.SaturatingSub(a, b)` is total). Unconstrained function values wrap in a body-checking lambda.
+Subtraction, division and remainder on `Nat` need a checked premise.
+For example, `requires used <= total` supplies the bound for
+`total - used`. Closed operands and branch facts can also establish
+the bound. The checker reports a missing premise at the operation.
+`Nat.SaturatingSub(a, b)` is total. Unconstrained function values for
+partial operations still check the resulting body.
+[Natural operation rules](../language/reference.md#expressions-and-operators)
 
 ## Frozen static tables
 
-Mathematical `const` supports length-indexed static scalar/nested vectors and UTF-8 string `Vec<Nat, n>` (`"é"` -> `[195, 169]`; target `usize` is 64-bit). Initializers require empty transitive effects (incl. helpers, receivers, both conditional branches, and HOF callbacks), budget <= 64 vector slots across all dimensions (two 31-element rows = 64; empty = 0), and symbolic deferral until closed specialization. Emits `_freeze` equality (checked by Rocq conversion) plus `holdfast_freeze_observe` transport; [locked builds](#locked-mathematical-packages) bind frontend, parser, target, and transitive sources.
+A mathematical `const` can store a static vector of scalars, a nested
+vector or a string represented as UTF-8 bytes. The initializer requires empty
+transitive effects, including helper calls, receivers, both conditional
+branches and callbacks. The 64-slot budget counts vector elements at all
+levels. Two 31-element rows use 64 slots, counting both rows as outer elements.
+Symbolic initializers defer evaluation until closed specialization.
+
+Emission includes a `_freeze` equality checked by Rocq conversion and
+a `holdfast_freeze_observe` transport term. Locked builds bind the
+frontend, parser, target and transitive sources.
+[Locked builds](#locked-mathematical-packages)
 
 ## Commands and acceptance
 
-[Playground console](playground.md#dependent-mathematics-increment) uses the bounded closed-expression evaluator. `holdfast-parser elaborate SOURCE` parses/elaborates via guest dispatch (`--output FILE` publishes atomically after validation, refusing aliases and preserving targets on error; `--help` lists limits).
+Run `holdfast-parser elaborate SOURCE` to parse and elaborate a module.
+Use `--output FILE` to publish atomically after validation. Publication
+refuses source aliases and preserves the existing output on an elaboration
+error. The playground console uses the bounded closed-expression evaluator.
+[Playground console](playground.md#dependent-mathematics-increment)
 
-`holdfast-parser elaborate-qualify` builds the pinned parser, elaborates examples + independent positives/negatives, compiles with locked Rocq, and runs `rocqchk -silent -o`, binding source/elaborator/parser/local-checker/auditor/Python/version digests and the locked OCaml/Zarith/GMP runtime TCB (`runtime_tcb`). Inputs are screened for forbidden bidi and non-whitespace control characters at the lexer/parser boundary, emitted Gallina is checked against the minimal CIC kernel profile and critical-bug applicability register, `Set Printing All.` canonical statement digests (`statements_sha256`) accompany `Print Assumptions`, and `rocqchk` executes in a scrubbed environment verifying its `CONTEXT SUMMARY` (late input edits withdraw receipts; assumption audits accept only recognized closed-context output; negatives must fail semantically, not at parse/tooling).
+Run `holdfast-parser elaborate-qualify` to build the pinned parser and
+replay the examples and independent controls in the locked Rocq environment.
+The replay checks Gallina against the minimal CIC profile, compares canonical
+statements, audits assumptions and runs `rocqchk -silent -o` in a scrubbed
+environment. Refusal controls must reach their intended semantic failures.
+The report binds the source, parser, elaborator, proof tools and OCaml, Zarith
+and GMP runtime. A late input change withdraws the receipt.
+[Kernel qualification](../assurance/verification-strategy.md)
 
-Each `assert` (incl. `by` steps) emits a span-indexed Gallina definition audited for assumptions even if unused later. The `Nat` bound checker weakens local/branch comparisons (`if (n < 5)` -> `n <= 4` true, `n > 3` false), joins transitivity (`n < m` + false `k < m` -> `n < k`), preserves strict/non-strict bounds under common addends via Rocq monotonicity proofs, and cancels common addends (`base + used < base + limit` -> `used < limit` true, `limit <= used` false) up to 256 candidate joins per assertion (exhaustion reports outstanding proposition at source, provable with `by`). Equality and propositional goals additionally run `VersionedEGraph.saturate_equalizer`, reflective `NatPolyEqualizer`, and `PropositionalPrechecker`, while multi-fact `by (h1, h2, ...)` discharges goals using the supplied facts, all emitting axiom-free Rocq terms.
+Each `assert`, including its `by` steps, emits a span-indexed
+Gallina definition for the assumption audit. The natural-bound checker
+combines comparisons in scope, including negated guards, through Rocq
+monotonicity and transitivity lemmas. Inside the true branch of
+`if (n < 5)`, it can derive `n <= 4`. In the other branch, it
+can derive `5 <= n`. An arithmetic assertion can also use a bound
+obtained by adding or canceling a common addend. The checker tries up to
+256 candidate joins per assertion. Exhaustion leaves an outstanding
+proposition at the assertion, where an explicit `by` proof can supply
+it.
 
-Host tests cover polymorphism, inference, dependent substitution, vector lengths/`At`, HOF constraints, proof composition, conversion, determinism, hygiene, negatives (unequal indices, wrong domains, false proofs, non-propositions, universes, occurs/scope, ambiguous holes, missing bodies, stale/bad protocol, unsupported syntax, limits), and atomic CLI behavior; native qualification runs real parser + kernel replay.
+Equality and propositional checks also use bounded e-graph saturation,
+reflective natural semiring normalization and propositional search. A
+`by (h1, h2, ...)` proof can supply several facts. The generated term
+is the subject of replay.
+
+Run `holdfast-parser check-arithmetic SOURCE` to replay the supported
+word-operation equations. Each emitted theorem equates a checked operation to
+`Ok` of the ordinary operation, including shift-count checking for
+`WrappingShiftLeft`. The replay covers closed operands at all widths,
+exhaustive one-byte symbolic cases and supported wider symbolic operations
+under checked guards. Wider cases include signed and unsigned addition,
+subtraction, quotient and remainder, signed negation, and supported shifts.
+Unsupported operands receive no equation verdict.
+[Replay fixtures](../../tools/toolchain/elaboration_check.py)
 
 ## Named goals
 
-Native checking reports `?name` sites (`assert n == 4 by ?bound;` -> `Eq(Nat, n, 4)`) with expected type, locals, branch facts, local loans, and return type (checked via fresh metas for missing values; any goal blocks compilation, eval, and package builds; siblings can unify types or report unavailable; earlier blocking errors leave partial inspection up to 128 sites and 65,536 UTF-8 bytes). [Playground reports](playground.md#browser-behavior) follow active buffers; copy/cleanup/returned-view judgments keep their [resource obligations](../language/core-design.md#typed-holes-and-invalidation).
+The native checker reports `?name` sites with an expected type and the
+local context, including branch facts, loans and the enclosing return type.
+For example, `assert n == 4 by ?bound;` expects `Eq(Nat, n, 4)`.
+Other sites can constrain the inferred type. Earlier errors can leave an
+incomplete report. Inspection is limited to 128 sites and 65,536 UTF-8 bytes.
+
+Outstanding goals block compilation, evaluation and package builds. The
+playground ties reports to the active buffer. Goal inspection retains the
+obligations imposed by copying, cleanup and returned views.
+[Playground reports](playground.md#browser-behavior) · [Diagnostic contract](../language/core-design.md#typed-holes-and-invalidation)
 
 ## Locked mathematical packages
 
-Batch builds compose `math-2` packages on `rocq-gallina` ([import rules](../language/first-release.md#modules-and-packages)) from `<name>/<revision>/holdfast-package.toml` (names, edition, target, relative `modules`/`dependencies`/`inputs`; [example](../../examples/packages/scale/v1/holdfast-package.toml)):
+The batch builder composes `math-2` packages for the
+`rocq-gallina` target. Each package manifest lives at
+`<name>/<revision>/holdfast-package.toml` and declares its modules,
+dependencies and inputs relative to the package. A lock binds those manifests
+and exact files, the selected revisions, the parser and elaborator, and the
+target configuration.
+[Example manifest](../../examples/packages/scale/v1/holdfast-package.toml) · [Package contract](../language/first-release.md#modules-and-packages)
 
 ```console
 python tools/run.py holdfast-parser lock-package examples/packages scale v1 --output scale.lock
 python tools/run.py holdfast-parser build-package examples/packages scale.lock --output scale.json
 ```
 
-Locks bind manifests, file digests, modules, revisions, dependencies (single revision per diamond; imports restricted to self and direct deps), parser/elaborator, and target config; package-instance digests stamp nominal declarations across sibling/transitive closures. Builds re-read inputs before emitting ordered module/lock/source/instance/Gallina digests (optional bundle maps full module names to Gallina files; missing revisions, undeclared imports, owner collisions, cycles, and stale locks fail; root packages enforce [default authoring checks](authoring-tools.md#locked-package-authoring); capped at 64 packages, 256 files, 16 MiB inputs, 32 MiB Gallina). [Package contract](../language/first-release.md#modules-and-packages)
+Dependencies must resolve to one revision per package. A module can import
+from its own package or a direct dependency. Instance digests distinguish
+nominal declarations across package closures. The builder checks missing
+inputs, undeclared imports, ownership collisions, cycles and stale locks,
+then rereads inputs before publication. It also checks canonical layout for
+the root package. [Locked package authoring](authoring-tools.md#locked-package-authoring)
+
+The optional bundle maps full module names to generated Gallina and binds the
+ordered module, lock, source, instance and output digests. Limits are 64
+packages, 256 files, 16 MiB of input and 32 MiB of Gallina.
 
 ## Try the mathematical fragment
 
-[Bounded word counter](../../examples/word_count.hf) borrows validated UTF-8 per lookup, allocates new keys in a 3-byte builder (`red`, `red`, `blue` -> 2 `red`s + `KeyBytesFull` intact; other cases test scratch reuse, 2-slot exhaustion, and 2-byte `é`), replayed by `elaborate-qualify` ([release contract](../language/first-release.md) governs represented storage).
-
-Run from repo root (`python3` on Linux):
+Run these commands from the repository root. On Linux use `python3`.
 
 ```console
 python tools/run.py holdfast-parser elaborate examples/dependent.hf
 python tools/run.py holdfast-parser elaborate-qualify
 ```
 
-[Dependent example](../../examples/dependent.hf) combines generic identity, HOFs, inferred vector lengths, `Fin` lookup, dependent callables, and equality proofs (`elaborate` needs locked parser; `elaborate-qualify` adds locked Rocq kernel verdict). Generic `<TElement, ghost Nat length>` defaults to `Type` and infers arguments (`_` for holes; contextual `value => ...` / `(l, r) => ...` lambdas; `=> expr;` bodies; `Fn(Nat length, Vec<Nat, length> values) -> Vec<Nat, length>`). `.Item1`/`.Item2`... project tuple components; `Vec<TElement, length>` (`VNil`, `VCons`, `Fin`, `FZero`, `FSucc`, `At`) is purely mathematical (use `Succ(length)` / `1 + length` for definitional successor; arbitrary math needs theorems); `proof` blocks use `assert` / `by` lemma steps; concrete projections/lookups compute, and `type[Eq<T>(left, right)]` passes proof values.
+The dependent example infers vector lengths and type arguments, passes and
+returns higher-order functions, and uses `Fin` to check vector lookup.
+Its proof blocks use `assert` and `by`. It also shows how to pass
+an equality proposition with `type[Eq<T>(left, right)]`.
+The first command prints Gallina. The second runs the kernel replay suite.
+[Dependent example](../../examples/dependent.hf)
+
+The bounded word counter borrows a validated UTF-8 input for each lookup.
+With three bytes of key storage, `red`, `red`, `blue`
+records two occurrences of `red` and returns `KeyBytesFull`
+for `blue`, leaving existing keys and counts intact. Other replay
+cases cover input reuse, two-slot exhaustion and a two-byte UTF-8 key.
+[Word counter](../../examples/word_count.hf) · [Represented storage](../language/first-release.md)
