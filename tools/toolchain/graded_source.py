@@ -4473,14 +4473,14 @@ class _PersistentRocqSession:
         return budget
 
     def _wait_sentinel(self, out_start: int, marker: int) -> None:
-        sentinel = f"     = (tt, {marker})"
+        expected_output = f"     = (tt, {marker})"
         budget = self._remaining(self._top_cmd)
         deadline_ts = time.monotonic() + budget
         with self._cond:
             scan_idx = out_start
             while not self._closed:
                 while scan_idx < len(self._out_lines):
-                    if sentinel in self._out_lines[scan_idx]:
+                    if expected_output in self._out_lines[scan_idx]:
                         return
                     scan_idx += 1
                 if self._stdout_eof:

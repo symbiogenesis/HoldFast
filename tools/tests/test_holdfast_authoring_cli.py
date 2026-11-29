@@ -145,8 +145,8 @@ def _refusals_preserve_files() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-style-refusal-") as directory:
         root = Path(directory)
         source, output = root / "source.hf", root / "output.v"
-        sentinel = b"previous generated artifact"
-        output.write_bytes(sentinel)
+        previous_output = b"previous generated artifact"
+        output.write_bytes(previous_output)
         for raw in (b"module M;public Nat Broken()=>true;",
                     b"module M; public Nat Broken()=>1__000;",
                     b"module M; public Nat Broken(ref Nat value)=>value;",
@@ -156,7 +156,7 @@ def _refusals_preserve_files() -> None:
                 code, stdout, _ = _call(["emit", str(source), "--output", str(output), *options])
                 ensure(code == 1 and not stdout and source.read_bytes() == raw,
                        "invalid source was formatted or emitted")
-                ensure(output.read_bytes() == sentinel, "invalid source replaced generated output")
+                ensure(output.read_bytes() == previous_output, "invalid source replaced generated output")
         source.write_bytes(_COMPACT)
         for destination in (source, root / "absent" / "output.v", root):
             for options in ([], ["--format", "write"]):
@@ -173,7 +173,7 @@ def _refusals_preserve_files() -> None:
             code, _, errors = _call(["emit", str(source), "--output", str(output)])
         ensure(code == 1 and "injected replacement failure" in errors,
                "output publication failure was not diagnosed")
-        ensure(source.read_bytes() == _COMPACT and output.read_bytes() == sentinel,
+        ensure(source.read_bytes() == _COMPACT and output.read_bytes() == previous_output,
                "failed output publication changed input or output")
         ensure(not list(root.glob(".*.tmp")), "failed publication leaked temporary files")
 
@@ -215,15 +215,15 @@ def _explicit_write_publication_failures() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-explicit-publication-") as directory:
         root = Path(directory)
         source, output = root / "source.hf", root / "output.v"
-        sentinel = b"previous generated artifact"
+        previous_output = b"previous generated artifact"
         denied = b"module M;public Nat bad()=>1_000;"
         source.write_bytes(denied)
-        output.write_bytes(sentinel)
+        output.write_bytes(previous_output)
         code, stdout, errors = _call(["emit", str(source), "--format", "write",
                                      "--deny", "HOLDFAST100", "--output", str(output)])
         ensure(code == 1 and not stdout and "error HOLDFAST100:" in errors,
                "denied explicit-format emission did not report the original finding")
-        ensure(source.read_bytes() == denied and output.read_bytes() == sentinel,
+        ensure(source.read_bytes() == denied and output.read_bytes() == previous_output,
                "denied explicit-format emission published source or output")
 
         source.write_bytes(_COMPACT)
@@ -239,7 +239,7 @@ def _explicit_write_publication_failures() -> None:
                                          "--output", str(output)])
         ensure(code == 1 and not stdout and "after source formatting" in errors,
                "post-format output publication failure was reported as success")
-        ensure(source.read_bytes() == _FORMATTED and output.read_bytes() == sentinel,
+        ensure(source.read_bytes() == _FORMATTED and output.read_bytes() == previous_output,
                "post-format failure lost the published source or predecessor output")
         ensure(not list(root.glob(".*.tmp")), "post-format failure leaked pending files")
         code, stdout, errors = _call(["emit", str(source), "--output", str(output)])
