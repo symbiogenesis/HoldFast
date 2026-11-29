@@ -23,7 +23,7 @@ _BASE_ROCQ_PATH = _TOOLS_DIR / "rocq" / "prepare_and_inspect.v"
 
 
 @dataclass(frozen=True)
-class PrepCase:
+class PrepareAndInspectCase:
     """Inhabited entry state for PrepareAndInspect."""
 
     case_id: str
@@ -108,7 +108,7 @@ class NegativeNeighborCase:
     neighbor_id: str
     description: str
     expected_rule: str
-    case: PrepCase
+    case: PrepareAndInspectCase
     spec: FixtureSpec
 
 
@@ -173,7 +173,7 @@ def visited_count_oracle(n: int, controls: Sequence[InspectAction]) -> int:
     return visited
 
 
-def independent_oracle(case: PrepCase, *, bound_cap: int | None = None) -> OracleExpectation:
+def independent_oracle(case: PrepareAndInspectCase, *, bound_cap: int | None = None) -> OracleExpectation:
     """Compute expected destination bytes, audit count, and exit from the contract alone."""
     n_cap = case.capacity if bound_cap is None else min(case.capacity, bound_cap)
     s = len(case.source_bytes)
@@ -261,8 +261,8 @@ def independent_oracle(case: PrepCase, *, bound_cap: int | None = None) -> Oracl
     )
 
 
-def _execute_candidate_run(
-    case: PrepCase,
+def _run_candidate(
+    case: PrepareAndInspectCase,
     spec: FixtureSpec,
     *,
     secret_override: int | None = None,
@@ -617,15 +617,15 @@ def _execute_candidate_run(
     )
 
 
-def verify_fixture_variant(case: PrepCase, spec: FixtureSpec) -> VerificationVerdict:
+def verify_fixture_variant(case: PrepareAndInspectCase, spec: FixtureSpec) -> VerificationVerdict:
     """Verify a candidate fixture variant, including relational public observation noninterference."""
-    primary = _execute_candidate_run(case, spec)
+    primary = _run_candidate(case, spec)
     if not primary.accepted:
         return primary
 
     # Relational noninterference check across two distinct secret scalar values with identical public inputs.
-    run_s0 = _execute_candidate_run(case, spec, secret_override=0)
-    run_s1 = _execute_candidate_run(case, spec, secret_override=1)
+    run_s0 = _run_candidate(case, spec, secret_override=0)
+    run_s1 = _run_candidate(case, spec, secret_override=1)
     if (
         run_s0.outcome_kind != run_s1.outcome_kind
         or run_s0.reason != run_s1.reason
@@ -657,7 +657,7 @@ def verify_fixture_variant(case: PrepCase, spec: FixtureSpec) -> VerificationVer
     return primary
 
 
-def assert_oracle_agreement(case: PrepCase, verdict: VerificationVerdict, *, bound_cap: int | None = None) -> None:
+def assert_oracle_agreement(case: PrepareAndInspectCase, verdict: VerificationVerdict, *, bound_cap: int | None = None) -> None:
     """Verify exact agreement between candidate verdict and independent oracle expectation."""
     exp = independent_oracle(case, bound_cap=bound_cap)
     if not verdict.accepted:
@@ -702,10 +702,10 @@ def assert_oracle_agreement(case: PrepCase, verdict: VerificationVerdict, *, bou
             raise AssertionError(f"{case.case_id}: FillCallback appeared after CopyCallback")
 
 
-def frozen_positive_cases() -> tuple[PrepCase, ...]:
+def frozen_positive_cases() -> tuple[PrepareAndInspectCase, ...]:
     """Return frozen inhabited positive cases covering all required boundaries and branches."""
     return (
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="ready_tag1_ordinary",
             description="N=4, s=4, n=2, valid header tag=1, nonzero residue scrubbed, frame preserved",
             capacity=4,
@@ -718,7 +718,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
             secret=42,
             frame=(11, 22, 33),
         ),
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="ready_tag2_full_span",
             description="Full span n=s=N=4, valid header tag=2, distinguishable bytes",
             capacity=4,
@@ -731,7 +731,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
             secret=7,
             frame=(55, 66),
         ),
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="ready_break_early",
             description="Inspection break at index 1 stops audit at 2 while preserving full 5-byte copy",
             capacity=6,
@@ -744,7 +744,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
             secret=0,
             frame=(100,),
         ),
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="ready_continue_all",
             description="Inspection continue across all 3 visited elements",
             capacity=5,
@@ -757,7 +757,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
             secret=1,
             frame=(88, 99),
         ),
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="ready_propagated_mode",
             description="Result-propagated header check mode agrees on Ready witness",
             capacity=4,
@@ -771,7 +771,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
             frame=(3, 6, 9),
             propagated=True,
         ),
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="rejected_view_not_requested",
             description="Valid header with keep_view=False restores workspace and returns ViewNotRequested",
             capacity=4,
@@ -784,7 +784,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
             secret=12,
             frame=(14, 15),
         ),
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="rejected_source_too_short",
             description="n > s with n <= N returns SourceTooShort, zero dst, audit=0, 0 reads",
             capacity=6,
@@ -797,7 +797,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
             secret=5,
             frame=(21, 22),
         ),
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="rejected_too_large",
             description="n <= s with n > N returns TooLarge, zero dst, audit=0, 0 reads",
             capacity=3,
@@ -810,7 +810,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
             secret=3,
             frame=(23, 24),
         ),
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="rejected_both_bounds_precedence",
             description="When both n > s and n > N fail, SourceTooShort takes precedence",
             capacity=2,
@@ -823,7 +823,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
             secret=8,
             frame=(25, 26),
         ),
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="rejected_empty_span_invalid_header",
             description="Empty span n=0 returns InvalidHeader with zero reads and zero dst",
             capacity=4,
@@ -836,7 +836,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
             secret=0,
             frame=(27, 28),
         ),
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="rejected_truncated_1byte_header",
             description="1-byte span fails header check with InvalidHeader and audit=0",
             capacity=4,
@@ -849,7 +849,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
             secret=0,
             frame=(29, 30),
         ),
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="rejected_bad_header_tag",
             description="Invalid header tag=9 fails descriptor_check with InvalidHeader and audit=0",
             capacity=4,
@@ -862,7 +862,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
             secret=0,
             frame=(31, 32),
         ),
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="rejected_bad_header_len_propagated",
             description="Invalid header len_field > n fails via propagated Result with InvalidHeader",
             capacity=4,
@@ -876,7 +876,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
             frame=(33, 34),
             propagated=True,
         ),
-        PrepCase(
+        PrepareAndInspectCase(
             case_id="ready_nonuniform_slack_residue",
             description="Nonuniform source bytes, nonzero residue, and tail zeros with slack N=6, n=4",
             capacity=6,
@@ -894,7 +894,7 @@ def frozen_positive_cases() -> tuple[PrepCase, ...]:
 
 def frozen_negative_neighbors() -> tuple[NegativeNeighborCase, ...]:
     """Return all intended negative neighbors mapped to their exact first refusing obligation rule."""
-    base_ready = PrepCase(
+    base_ready = PrepareAndInspectCase(
         case_id="neg_base_ready",
         description="Inhabited valid baseline for negative neighbor perturbations",
         capacity=4,
@@ -907,7 +907,7 @@ def frozen_negative_neighbors() -> tuple[NegativeNeighborCase, ...]:
         secret=0,
         frame=(11, 22, 33),
     )
-    full_span = PrepCase(
+    full_span = PrepareAndInspectCase(
         case_id="neg_full_span",
         description="Full span n=s=N=4 so inclusive copy guard exposes index n",
         capacity=4,
@@ -920,7 +920,7 @@ def frozen_negative_neighbors() -> tuple[NegativeNeighborCase, ...]:
         secret=0,
         frame=(1, 2),
     )
-    short_src = PrepCase(
+    short_src = PrepareAndInspectCase(
         case_id="neg_short_src",
         description="s=2 < n=3 <= N=4 for dropped source-extent guard",
         capacity=4,
@@ -933,7 +933,7 @@ def frozen_negative_neighbors() -> tuple[NegativeNeighborCase, ...]:
         secret=0,
         frame=(1, 2),
     )
-    too_large_src = PrepCase(
+    too_large_src = PrepareAndInspectCase(
         case_id="neg_too_large",
         description="n=4 > N=3 with n <= s=5 for omitted finish on too_large",
         capacity=3,
@@ -946,7 +946,7 @@ def frozen_negative_neighbors() -> tuple[NegativeNeighborCase, ...]:
         secret=0,
         frame=(1, 2),
     )
-    continue_loop = PrepCase(
+    continue_loop = PrepareAndInspectCase(
         case_id="neg_continue_loop",
         description="3-byte valid input with VisitContinue at index 0",
         capacity=4,
@@ -1034,7 +1034,7 @@ def frozen_negative_neighbors() -> tuple[NegativeNeighborCase, ...]:
             neighbor_id="propagated_error_keeps_open_token",
             description="Propagate InvalidHeader error with PreparationOpen instead of PreparationClosed",
             expected_rule="required-exit-token-closed",
-            case=PrepCase(
+            case=PrepareAndInspectCase(
                 case_id="neg_bad_hdr_prop",
                 description="Propagated bad header exit leaving PreparationOpen",
                 capacity=4,
@@ -1265,7 +1265,7 @@ def run_repair_scenario(
 ) -> ScenarioReport:
     """Execute one repair-protocol scenario with separate replay, review, and repair metrics."""
     base_spec = FixtureSpec(f"baseline_{scenario}")
-    base_case = PrepCase(
+    base_case = PrepareAndInspectCase(
         case_id=f"{scenario}_boundary",
         description="Boundary witness at n = N",
         capacity=capacity,
@@ -1292,7 +1292,7 @@ def run_repair_scenario(
         if old_verdict_under_new.outcome_kind != "Rejected" or old_verdict_under_new.reason != "TooLarge":
             raise AssertionError("tightened bound did not reject prior n=N witness with TooLarge")
 
-        repaired_case = PrepCase(
+        repaired_case = PrepareAndInspectCase(
             case_id="semantic_change_repaired",
             description=f"Repaired witness at n = {tightened}",
             capacity=capacity,
@@ -1477,7 +1477,7 @@ def run_spec(spec: Mapping[str, object]) -> dict[str, object]:
     mode = str(spec.get("mode", "trial"))
     if mode == "case":
         capacity = _int_field(spec, "capacity", 4)
-        case = PrepCase(
+        case = PrepareAndInspectCase(
             case_id=str(spec.get("case_id", "spec_case")),
             description=str(spec.get("description", "JSON spec case")),
             capacity=capacity,
