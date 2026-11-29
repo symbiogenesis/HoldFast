@@ -39,7 +39,7 @@ public definition Update CountWord<ghost Nat length>(
                 Counted(table with { Keys = stored, First = entry })
             else Counted(table with { Keys = stored, Second = entry });
 
-private definition Update CountNext<ghost Nat length>(Update previous, in Vec<Nat, length> word)
+private definition Update CountAfterSuccess<ghost Nat length>(Update previous, in Vec<Nat, length> word)
     requires ValidUtf8(word.Model) =>
     match (previous) {
         Counted(table) => CountWord(table, in word),
@@ -52,9 +52,9 @@ public Update ReuseScratch()
     var scratch = "a";
     let first = CountWord(EmptyTable(), in scratch);
     scratch = "b";
-    let second = CountNext(first, in scratch);
+    let second = CountAfterSuccess(first, in scratch);
     scratch = "a";
-    return CountNext(second, in scratch);
+    return CountAfterSuccess(second, in scratch);
 }
 
 private definition bool SameTable(WordTable left, WordTable right) =>
@@ -62,7 +62,7 @@ private definition bool SameTable(WordTable left, WordTable right) =>
     && left.Keys.WrittenBytes == right.Keys.WrittenBytes
     && left.First == right.First && left.Second == right.Second;
 
-public definition bool ScratchAndSlots() =>
+public definition bool ScratchKeysSurviveAndFullTableRefusesInsert() =>
     let next = "c" in
     match (ReuseScratch()) {
         Counted(table) => table.Keys.WrittenBytes == "ab".Model
@@ -77,16 +77,16 @@ public definition bool ScratchAndSlots() =>
     };
 
 public lemma ScratchKeysSurviveAndSlotsDoNotOverflow()
-    ensures ScratchAndSlots()
+    ensures ScratchKeysSurviveAndFullTableRefusesInsert()
     proof
     {
-        assert ScratchAndSlots();
+        assert ScratchKeysSurviveAndFullTableRefusesInsert();
     }
 
-public definition bool RedRedBlue() =>
+public definition bool FullKeyStorageAllowsCountingExistingWord() =>
     let red = "red" in
     let blue = "blue" in
-    let twice = CountNext(CountWord(EmptyTable(), in red), in red) in
+    let twice = CountAfterSuccess(CountWord(EmptyTable(), in red), in red) in
     match (twice) {
         Counted(table) => table.Keys.WrittenBytes == "red".Model
             && table.First == Entry(0, 3, 2) && table.Second.Count == 0
@@ -99,7 +99,7 @@ public definition bool RedRedBlue() =>
         EntriesFull(_) => false,
     };
 
-public definition bool ExhaustedBytes() =>
+public definition bool KeyByteExhaustionPreservesTable() =>
     let accented = "é" in
     let extra = "cat" in
     match (CountWord(EmptyTable(), in accented)) {
@@ -113,10 +113,10 @@ public definition bool ExhaustedBytes() =>
     };
 
 public lemma ExhaustionPreservesTable()
-    ensures RedRedBlue()
-    ensures ExhaustedBytes()
+    ensures FullKeyStorageAllowsCountingExistingWord()
+    ensures KeyByteExhaustionPreservesTable()
     proof
     {
-        assert RedRedBlue();
-        assert ExhaustedBytes();
+        assert FullKeyStorageAllowsCountingExistingWord();
+        assert KeyByteExhaustionPreservesTable();
     }
