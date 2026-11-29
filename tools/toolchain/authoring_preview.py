@@ -17,25 +17,25 @@ class NoComparisonEditError(ValueError):
     """The selected comparison has no supported source-preserving edit."""
 
 
-def _meaning(value: object) -> object:
+def _normalized_syntax(value: object) -> object:
     """Compare checked syntax modulo grouping and Boolean equality identities."""
     if isinstance(value, ast.Expression):
         if value.kind == "group":
-            return _meaning(value.children[0])
+            return _normalized_syntax(value.children[0])
         if value.kind == "binary" and value.value == "==":
             for index in (1, 0):
                 literal = value.children[index]
                 while literal.kind == "group":
                     literal = literal.children[0]
                 if literal.kind == "bool":
-                    operand = _meaning(value.children[1 - index])
+                    operand = _normalized_syntax(value.children[1 - index])
                     return operand if literal.value is True else ("unary", "!", (operand,), ())
-        return value.kind, value.value, tuple(_meaning(child) for child in value.children), _meaning(value.labels)
+        return value.kind, value.value, tuple(_normalized_syntax(child) for child in value.children), _normalized_syntax(value.labels)
     if is_dataclass(value) and not isinstance(value, type):
-        return type(value).__name__, tuple((field.name, _meaning(getattr(value, field.name)))
+        return type(value).__name__, tuple((field.name, _normalized_syntax(getattr(value, field.name)))
                                            for field in fields(value) if field.name != "site")
     if isinstance(value, tuple):
-        return tuple(_meaning(child) for child in value)
+        return tuple(_normalized_syntax(child) for child in value)
     return value
 
 
@@ -86,7 +86,7 @@ def preview(source: bytes, line: int, column: int) -> dict[str, object]:
     candidate = source[:first] + replacement + source[last:]
     parsed = holdfast.parse_module(candidate)
     holdfast._translate(candidate, parsed)
-    if _meaning(original) != _meaning(parsed):
+    if _normalized_syntax(original) != _normalized_syntax(parsed):
         raise ValueError("Boolean comparison preview changed checked syntax meaning")
     current = inspection.producer_identity()
     if current != cast("dict[str, object]", publication["binding"])["producer"]:

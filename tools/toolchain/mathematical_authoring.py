@@ -20,19 +20,19 @@ def _start(node: Node) -> int:
 
 
 @dataclass(frozen=True)
-class Part:
+class _LayoutToken:
     start: int
     spelling: bytes
-    before: int
-    comment: bool
+    line_breaks_before: int
+    is_comment: bool
 
 
-def _attached(parts: list[Part], index: int) -> tuple[bytes, ...]:
+def _attached_doc_comments(layout_tokens: list[_LayoutToken], index: int) -> tuple[bytes, ...]:
     comments = []
-    while index and parts[index].before == 1:
+    while index and layout_tokens[index].line_breaks_before == 1:
         index -= 1
-        previous = parts[index]
-        if not previous.spelling.startswith(b"///") or (index and not previous.before):
+        previous = layout_tokens[index]
+        if not previous.spelling.startswith(b"///") or (index and not previous.line_breaks_before):
             break
         comments.append(previous.spelling)
     return tuple(reversed(comments))
@@ -42,7 +42,7 @@ def _attached(parts: list[Part], index: int) -> tuple[bytes, ...]:
 class Document:
     source: bytes
     ast: Node
-    parts: list[Part]
+    layout_tokens: list[_LayoutToken]
     parsed: Node
     documentation: dict[int, tuple[bytes, ...]]
 
@@ -52,18 +52,18 @@ class Document:
         ranges = cast("Sequence[Sequence[int]]", parsed.pop("layout"))
         ast = cast("Node", parsed["ast"])
         declarations = {_start(node) for node in nodes(ast) if "modifiers" in node}
-        parts: list[Part] = []
+        layout_tokens: list[_LayoutToken] = []
         documentation = {}
         cursor = 0
         for start, end in ranges:
             gap = source[cursor:start]
             breaks = gap.count(b"\n") + gap.count(b"\r") - gap.count(b"\r\n")
             value = source[start:end]
-            parts.append(Part(start, value, min(breaks, 2), value.startswith((b"//", b"/*"))))
+            layout_tokens.append(_LayoutToken(start, value, min(breaks, 2), value.startswith((b"//", b"/*"))))
             if start in declarations:
-                documentation[start] = _attached(parts, len(parts) - 1)
+                documentation[start] = _attached_doc_comments(layout_tokens, len(layout_tokens) - 1)
             cursor = end
-        return cls(source, ast, parts, parsed, documentation)
+        return cls(source, ast, layout_tokens, parsed, documentation)
 
     def render(self) -> bytes:
         roles: dict[int, str] = {}
@@ -84,40 +84,41 @@ class Document:
             elif kind == "impl":
                 impl_target_ends.add(cast("Sequence[int]", cast("Node", item["target"])["span"])[1])
         if impl_target_ends:
-            for part in self.parts:
-                if part.start + len(part.spelling) in impl_target_ends:
-                    roles[part.start] = "impl_target_end"
+            for token in self.layout_tokens:
+                if token.start + len(token.spelling) in impl_target_ends:
+                    roles[token.start] = "impl_target_end"
         top_level = {_start(item) for item in cast("Sequence[Node]", self.ast["declarations"])}
         sections = set()
-        for index, part in enumerate(self.parts):
-            if part.start in top_level:
+        for index, token in enumerate(self.layout_tokens):
+            if token.start in top_level:
                 first = index
-                while first and self.parts[first - 1].comment and self.parts[first - 1].before:
+                while (first and self.layout_tokens[first - 1].is_comment
+                       and self.layout_tokens[first - 1].line_breaks_before):
                     first -= 1
                 sections.add(first)
 
         result = bytearray()
         depth = 0
-        for index, part in enumerate(self.parts):
-            value = part.spelling
+        for index, token in enumerate(self.layout_tokens):
+            value = token.spelling
             if value == b"}":
                 depth -= 1
             if index:
-                previous = self.parts[index - 1]
+                previous = self.layout_tokens[index - 1]
                 left = previous.spelling
                 breaks = int(value in (b"{", b"}", b"else") or left in (b"{", b"}", b";"))
                 if value in (b";", b",", b")", b"]"):
                     breaks = 0
-                if roles.get(part.start) == "contract" or (value != b";" and previous.start + len(left) in after_contract):
+                if roles.get(token.start) == "contract" or (value != b";" and previous.start + len(left) in after_contract):
                     breaks = 1
-                if part.comment or previous.comment:
-                    breaks = part.before
+                if token.is_comment or previous.is_comment:
+                    breaks = token.line_breaks_before
                 if index in sections:
                     breaks = 2
                 if breaks:
-                    indent = depth + int(roles.get(part.start) == "contract")
+                    indent = depth + int(roles.get(token.start) == "contract")
                     result.extend(b"\n" * breaks + b"    " * indent)
-                elif _space(previous, part, roles):
+                elif _needs_space(previous, token, roles):
                     result.extend(b" ")
             result.extend(value)
             if len(result) >= MAX_SOURCE_BYTES:
@@ -128,8 +129,8 @@ class Document:
         return bytes(result)
 
 
-def _space(left: Part, right: Part, roles: dict[int, str]) -> bool:
-    if left.comment or right.comment:
+def _needs_space(left: _LayoutToken, right: _LayoutToken, roles: dict[int, str]) -> bool:
+    if left.is_comment or right.is_comment:
         return True
     before, after = left.spelling, right.spelling
     if before == b"?" and after in (b"?", b"."):
@@ -157,7 +158,7 @@ def format_document(compiled: parser.Build, original: Document) -> tuple[bytes, 
     if candidate == original.source:
         return original.source, original
     checked = Document.read(compiled, candidate)
-    if ([part.spelling for part in original.parts] != [part.spelling for part in checked.parts]
+    if ([token.spelling for token in original.layout_tokens] != [token.spelling for token in checked.layout_tokens]
             or list(original.documentation.values()) != list(checked.documentation.values())
             or strip_spans(original.ast) != strip_spans(checked.ast)):
         raise HoldFastError("format", 1, 1, "formatting changed tokens, comments, documentation or syntax")
@@ -228,7 +229,7 @@ def annotation_findings(compiled: parser.Build, source: bytes) -> tuple[Finding,
             candidates.append((first, end_application, "explicit generic arguments"))
     findings: list[Finding] = []
     for first, last, description in candidates:
-        if any(part.comment and first <= part.start < last for part in document.parts):
+        if any(token.is_comment and first <= token.start < last for token in document.layout_tokens):
             continue
         candidate = source[:first] + source[last:]
         try:

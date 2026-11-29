@@ -13,7 +13,7 @@ from tests.harness import Case, ensure, raises
 from toolchain import bsp, packages
 
 
-def _graph(directory: Path) -> bsp.Workspace:
+def _graph(directory: Path) -> bsp.BuildGraph:
     root = Path(__file__).resolve().parents[2]
     workspace = directory / "project with spaces"
     shutil.copytree(root / "examples/packages", workspace)
@@ -23,7 +23,7 @@ def _graph(directory: Path) -> bsp.Workspace:
         lock = directory / f"{name}.lock"
         lock.write_text(json.dumps(closure.lock), encoding="utf-8")
         locks.append(lock)
-    return bsp.Workspace(root, workspace, locks, directory)
+    return bsp.BuildGraph(root, workspace, locks, directory)
 
 
 def _targets_and_changes() -> None:
@@ -36,8 +36,8 @@ def _targets_and_changes() -> None:
         if not isinstance(targets, list) or len(targets) != 3:
             raise AssertionError("lost locked configuration")
         root, provider, standalone = (next(item for item in targets if item["id"]["uri"] == uri) for uri in
-                                      (graph.configs[0].target("scale"), graph.configs[0].target("weights"),
-                                       graph.configs[1].target("weights")))
+                                      (graph.configurations[0].target_uri("scale"), graph.configurations[0].target_uri("weights"),
+                                       graph.configurations[1].target_uri("weights")))
         ensure(root["dependencies"] == [provider["id"]] and standalone["id"] != provider["id"],
                "dependencies or configuration identities crossed locks")
         ensure(not provider["capabilities"]["canCompile"] and standalone["capabilities"]["canCompile"],
@@ -53,19 +53,19 @@ def _targets_and_changes() -> None:
 def _publication() -> None:
     with TemporaryDirectory() as temporary:
         graph = _graph(Path(temporary))
-        config = graph.configs[1]
+        config = graph.configurations[1]
         closure = packages.resolve(graph.workspace, "weights", "v1", {})
         source = closure.sources["Weights.Measure"]
         gold = "Module Compiled. End Compiled.\n"
         digest = hashlib.sha256(gold.encode()).hexdigest()
         receipt = {"instance": closure.scopes["Weights.Measure"].instance,
                    "source_sha256": hashlib.sha256(source).hexdigest(), "gallina_sha256": digest}
-        batch: bsp.Object = {"status": "elaborated", "lock_sha256": config.digest,
+        batch: bsp.Object = {"status": "elaborated", "lock_sha256": config.lock_digest,
                              "build_order": ["Weights.Measure"], "modules": {"Weights.Measure": receipt}}
         staging = Path(temporary) / "staging"
         staging.mkdir()
         path = staging / "bundle.json"
-        bundle = {"schema": 1, "lock_sha256": config.digest, "modules": {"Weights.Measure": gold}}
+        bundle = {"schema": 1, "lock_sha256": config.lock_digest, "modules": {"Weights.Measure": gold}}
         path.write_text(json.dumps(bundle), encoding="utf-8")
         data, outputs = graph.prepare_outputs(config, staging, batch)
         ensure(data["batch"] == batch and outputs == {"Weights.Measure": digest}, "lost batch verdict")
@@ -83,13 +83,13 @@ def _publication() -> None:
 def _cancel_and_join() -> None:
     with TemporaryDirectory() as temporary:
         graph = _graph(Path(temporary))
-        target = {"uri": graph.configs[0].target("scale")}
+        target = {"uri": graph.configurations[0].target_uri("scale")}
         replies: list[bsp.Object] = []
-        server = bsp.Server(graph, replies.append)
+        server = bsp.BuildServer(graph, replies.append)
         server.phase = "ready"
         started, release = threading.Event(), threading.Event()
 
-        def running(_graph: bsp.Workspace, _config: bsp.Config, _directory: Path,
+        def running(_graph: bsp.BuildGraph, _config: bsp.LockedConfiguration, _directory: Path,
                     cancel: threading.Event) -> tuple[int, bsp.Object]:
             started.set()
             ensure(release.wait(3), "starved build worker")
@@ -105,19 +105,19 @@ def _cancel_and_join() -> None:
             release.set()
             server.stop()
         ensure(len(replies) == 1 and bsp._object(replies[0]["result"]).get("statusCode") == 3
-               and not graph.outputs, "cancelled worker published artifacts or succeeded")
+               and not graph.generated_digests, "cancelled worker published artifacts or succeeded")
 
 
 def _malformed_lock() -> None:
     with TemporaryDirectory() as temporary:
         graph = _graph(Path(temporary))
-        del graph.configs[0].lock["packages"]
+        del graph.configurations[0].lock["packages"]
         replies: list[bsp.Object] = []
-        server = bsp.Server(graph, replies.append)
+        server = bsp.BuildServer(graph, replies.append)
         server.phase = "ready"
         for method in ("buildTarget/sources", "buildTarget/compile"):
             server.handle({"jsonrpc": "2.0", "id": 1, "method": method,
-                           "params": {"targets": [{"uri": graph.configs[0].target("scale")}]}})
+                           "params": {"targets": [{"uri": graph.configurations[0].target_uri("scale")}]}})
             ensure("error" in replies[-1] and server.active is None, "invalid lock escaped request handling")
         server.handle({"jsonrpc": "2.0", "id": 2, "method": "build/shutdown"})
         ensure(replies[-1] == {"jsonrpc": "2.0", "id": 2, "result": None}, "malformed lock stopped BSP")

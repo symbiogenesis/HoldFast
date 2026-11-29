@@ -19,17 +19,17 @@ def _producer(compiled: parser.Build) -> dict[str, str]:
             "python": sys.version, "implementation": sys.implementation.name}
 
 
-def _tree(value: parser.Json, group_operand: tuple[int, int] | None = None) -> parser.Json:
+def _syntax_without_spans(value: parser.Json, group_operand: tuple[int, int] | None = None) -> parser.Json:
     if isinstance(value, list):
-        return [_tree(item, group_operand) for item in value]
+        return [_syntax_without_spans(item, group_operand) for item in value]
     if isinstance(value, dict):
         if group_operand and value.get("kind") == "binary" and value.get("span") == list(group_operand):
-            return {"kind": "group", "value": _tree(value)}
-        return {key: _tree(item, group_operand) for key, item in value.items() if key != "span"}
+            return {"kind": "group", "value": _syntax_without_spans(value)}
+        return {key: _syntax_without_spans(item, group_operand) for key, item in value.items() if key != "span"}
     return value
 
 
-def _gallina(translation: mathematical.Compilation, source: bytes) -> str:
+def _gallina_without_source_digest(translation: mathematical.Compilation, source: bytes) -> str:
     identity = f"Source SHA256: {hashlib.sha256(source).hexdigest()} *)\n"
     header, separator, body = translation.gallina.partition(identity)
     if not separator:
@@ -53,8 +53,8 @@ def preview(compiled: parser.Build, source: bytes, line: int, column: int) -> di
     candidate = source[:start] + replacement + source[end:]
     parsed = parser.parse_source(compiled, candidate, surface=True)
     rechecked = mathematical.inspect_source(candidate, parsed)
-    if (_tree(original["ast"], (start, end)) != _tree(parsed["ast"])
-            or _gallina(checked, source) != _gallina(rechecked, candidate)):
+    if (_syntax_without_spans(original["ast"], (start, end)) != _syntax_without_spans(parsed["ast"])
+            or _gallina_without_source_digest(checked, source) != _gallina_without_source_digest(rechecked, candidate)):
         raise ValueError("grouping changed the checked mathematical program")
     if _producer(compiled) != producer:
         raise ValueError("mathematical preview producer changed during checking")

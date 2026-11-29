@@ -23,8 +23,11 @@ from toolchain.protocol_json import MAX_BODY_BYTES, decode_message, encode_messa
 type Object = dict[str, object]
 type Send = Callable[[Object], None]
 VERSION = "2.1.1"
-MAX_CONFIGS = 8
+MAX_CONFIGURATIONS = 8
 BUILD_SECONDS = 180
+COMPILE_OK = 1
+COMPILE_ERROR = 2
+COMPILE_CANCELLED = 3
 # A JSON string can encode each input byte using a six-byte Unicode escape.
 MAX_BUNDLE = 6 * packages.MAX_GENERATED_BYTES + MAX_BODY_BYTES
 
@@ -41,68 +44,68 @@ def _require(condition: bool, message: str) -> None:
 
 
 @dataclass(frozen=True)
-class Config:
-    path: Path
-    digest: str
+class LockedConfiguration:
+    lock_path: Path
+    lock_digest: str
     name: str
     revision: str
     lock: Object
 
-    def target(self, name: str) -> str:
-        return f"holdfast-build:{self.digest}/{name}"
+    def target_uri(self, name: str) -> str:
+        return f"holdfast-build:{self.lock_digest}/{name}"
 
-    def check(self, workspace: Path, producer: Object) -> None:
-        if sha256_bytes(packages._read(self.path, packages.MAX_INPUT_BYTES)) != self.digest:
+    def check_current(self, workspace: Path, producer: Object) -> None:
+        if sha256_bytes(packages._read(self.lock_path, packages.MAX_INPUT_BYTES)) != self.lock_digest:
             raise ValueError("package lock changed; reopen the workspace")
         packages.resolve(workspace, self.name, self.revision, producer, locked=self.lock)
 
 
-class Workspace:
+class BuildGraph:
     def __init__(self, root: Path, workspace: Path, locks: list[Path], store: Path) -> None:
         self.root = root
         self.workspace = workspace.resolve(strict=True)
         self.store = store
-        self.configs: list[Config] = []
-        self.outputs: dict[str, dict[str, str]] = {}
-        if not 1 <= len(locks) <= MAX_CONFIGS:
+        self.configurations: list[LockedConfiguration] = []
+        self.generated_digests: dict[str, dict[str, str]] = {}
+        if not 1 <= len(locks) <= MAX_CONFIGURATIONS:
             raise ValueError("supply one to eight package locks")
         for path in locks:
             raw, lock, name, revision = packages.read_lock(path)
-            config = Config(path.resolve(strict=True), sha256_bytes(raw), name, revision, lock)
-            if any(config.digest == prior.digest for prior in self.configs):
+            config = LockedConfiguration(path.resolve(strict=True), sha256_bytes(raw), name, revision, lock)
+            if any(config.lock_digest == prior.lock_digest for prior in self.configurations):
                 raise ValueError("duplicate package configuration")
-            self.configs.append(config)
+            self.configurations.append(config)
 
-    def check(self, configs: list[Config]) -> None:
+    def check_configurations(self, configurations: list[LockedConfiguration]) -> None:
         with parser.cached_build(self.root) as compiled:
             producer = packages._producer(self.root, compiled)
-            for config in configs:
-                config.check(self.workspace, producer)
+            for config in configurations:
+                config.check_current(self.workspace, producer)
 
     def targets(self) -> Object:
-        self.check(self.configs)
+        self.check_configurations(self.configurations)
         targets: list[Object] = []
-        for config in self.configs:
+        for config in self.configurations:
             for name, value in _object(config.lock["packages"]).items():
                 row = _object(value)
                 directory = self.workspace / name / str(row["revision"])
                 targets.append({
-                    "id": {"uri": config.target(name)}, "displayName": f"{name}@{row['revision']}",
+                    "id": {"uri": config.target_uri(name)}, "displayName": f"{name}@{row['revision']}",
                     "baseDirectory": directory.as_uri(), "tags": ["library"], "languageIds": ["holdfast"],
-                    "dependencies": [{"uri": config.target(dep)} for dep in sorted(_object(row["dependencies"]))],
+                    "dependencies": [{"uri": config.target_uri(dep)} for dep in sorted(_object(row["dependencies"]))],
                     "capabilities": {"canCompile": name == config.name},
                     "dataKind": "holdfast-locked-package",
-                    "data": {"lockUri": config.path.as_uri(), "lockSha256": config.digest,
+                    "data": {"lockUri": config.lock_path.as_uri(), "lockSha256": config.lock_digest,
                              "edition": row["edition"], "target": row["target"], "instance": row["instance"],
                              "inputs": row["files"], "producer": config.lock["producer"]},
                 })
         return {"targets": targets}
 
-    def select(self, params: Object) -> list[tuple[Config, str]]:
+    def select_targets(self, params: Object) -> list[tuple[LockedConfiguration, str]]:
         identifiers = params.get("targets")
-        if not isinstance(identifiers, list) or not 1 <= len(identifiers) <= MAX_CONFIGS * packages.MAX_PACKAGES:
+        if not isinstance(identifiers, list) or not 1 <= len(identifiers) <= MAX_CONFIGURATIONS * packages.MAX_PACKAGES:
             raise ValueError("expected a bounded, nonempty target selection")
-        available = {config.target(name): (config, name) for config in self.configs
+        available = {config.target_uri(name): (config, name) for config in self.configurations
                      for name in _object(config.lock.get("packages"))}
         selected = []
         seen: set[str] = set()
@@ -115,29 +118,29 @@ class Workspace:
         return selected
 
     def sources(self, params: Object) -> Object:
-        selected = self.select(params)
-        self.check(list({config.digest: config for config, _ in selected}.values()))
+        selected = self.select_targets(params)
+        self.check_configurations(list({config.lock_digest: config for config, _ in selected}.values()))
         items: list[Object] = []
         for config, name in selected:
             row = _object(_object(config.lock["packages"])[name])
             base = self.workspace / name / str(row["revision"])
             files: list[Object] = []
-            generated = self.outputs.get(config.digest, {})
+            generated = self.generated_digests.get(config.lock_digest, {})
             for module, relative in _object(row["modules"]).items():
                 files.append({"uri": (base / str(relative)).as_uri(), "kind": 1, "generated": False})
                 if module in generated:
-                    path = self.store / config.digest / f"{module}.v"
+                    path = self.store / config.lock_digest / f"{module}.v"
                     if sha256_bytes(packages._read(path, packages.MAX_GENERATED_BYTES)) != generated[module]:
                         raise ValueError("generated source changed after compilation")
                     files.append({"uri": path.as_uri(), "kind": 1, "generated": True})
-            items.append({"target": {"uri": config.target(name)}, "sources": files, "roots": [base.as_uri()]})
+            items.append({"target": {"uri": config.target_uri(name)}, "sources": files, "roots": [base.as_uri()]})
         return {"items": items}
 
-    def prepare_outputs(self, config: Config, directory: Path, batch: Object) -> tuple[Object, dict[str, str]]:
+    def prepare_outputs(self, config: LockedConfiguration, directory: Path, batch: Object) -> tuple[Object, dict[str, str]]:
         raw = packages._read(directory / "bundle.json", MAX_BUNDLE)
         bundle = _object(json.loads(raw, object_pairs_hook=unique_object))
-        if (batch.get("status") != "elaborated" or batch.get("lock_sha256") != config.digest
-                or bundle.get("schema") != 1 or bundle.get("lock_sha256") != config.digest):
+        if (batch.get("status") != "elaborated" or batch.get("lock_sha256") != config.lock_digest
+                or bundle.get("schema") != 1 or bundle.get("lock_sha256") != config.lock_digest):
             raise ValueError("batch verdict does not match the selected lock")
         outputs = _object(bundle.get("modules"))
         receipts = _object(batch.get("modules"))
@@ -163,7 +166,7 @@ class Workspace:
                 raise ValueError("batch output does not match the locked module and artifact identities")
             (directory / f"{module}.v").write_bytes(data)
             digests[module] = digest
-        destination = self.store / config.digest
+        destination = self.store / config.lock_digest
         if destination.exists():
             for path in directory.iterdir():
                 if path.read_bytes() != packages._read(destination / path.name, MAX_BUNDLE):
@@ -172,9 +175,11 @@ class Workspace:
                 "bundleSha256": sha256_bytes(raw)}, digests
 
 
-def _run_batch(graph: Workspace, config: Config, directory: Path, cancel: threading.Event) -> tuple[int, Object]:
+def _run_batch(
+    graph: BuildGraph, config: LockedConfiguration, directory: Path, cancel: threading.Event,
+) -> tuple[int, Object]:
     command = [sys.executable, str(graph.root / "tools/run.py"), "holdfast-parser", "build-package",
-               str(graph.workspace), str(config.path), "--output", str(directory / "bundle.json")]
+               str(graph.workspace), str(config.lock_path), "--output", str(directory / "bundle.json")]
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr, subprocess.Popen(
         command, cwd=graph.root, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
         start_new_session=True,
@@ -183,7 +188,7 @@ def _run_batch(graph: Workspace, config: Config, directory: Path, cancel: thread
         try:
             while process.poll() is None:
                 if cancel.wait(0.05):
-                    return 3, {"message": "build cancelled"}
+                    return COMPILE_CANCELLED, {"message": "build cancelled"}
                 if time.monotonic() >= deadline:
                     raise ValueError("batch build exceeded its time budget")
         finally:
@@ -196,13 +201,13 @@ def _run_batch(graph: Workspace, config: Config, directory: Path, cancel: thread
                 process.wait(timeout=10)
         if process.returncode:
             stderr.seek(0)
-            return 2, {"exitCode": process.returncode, "message": stderr.read(4096).decode("utf-8", "replace").strip()}
+            return COMPILE_ERROR, {"exitCode": process.returncode, "message": stderr.read(4096).decode("utf-8", "replace").strip()}
         stdout.seek(0)
-        return 1, decode_message(stdout.read(MAX_BODY_BYTES + 1))
+        return COMPILE_OK, decode_message(stdout.read(MAX_BODY_BYTES + 1))
 
 
-class Server:
-    def __init__(self, graph: Workspace, send: Send) -> None:
+class BuildServer:
+    def __init__(self, graph: BuildGraph, send: Send) -> None:
         self.graph, self.send = graph, send
         self.phase = "new"
         self.lock = threading.Lock()
@@ -217,7 +222,7 @@ class Server:
             self.worker.join()
 
     def compile(self, request: object, params: Object) -> None:
-        selected = self.graph.select(params)
+        selected = self.graph.select_targets(params)
         if len(selected) != 1 or selected[0][0].name != selected[0][1] or params.get("arguments"):
             raise ValueError("compile one configured root with its exact locked arguments")
         origin = params.get("originId")
@@ -235,23 +240,24 @@ class Server:
                     staging = Path(temporary)
                     status, data = _run_batch(self.graph, config, staging, cancelled)
                     digests: dict[str, str] = {}
-                    if status == 1 and not cancelled.is_set():
+                    if status == COMPILE_OK and not cancelled.is_set():
                         data, digests = self.graph.prepare_outputs(config, staging, data)
-                        self.graph.check([config])
+                        self.graph.check_configurations([config])
                     with self.lock:
                         if cancelled.is_set():
-                            status, data = 3, {"message": "build cancelled"}
-                        elif status == 1:
-                            destination = self.graph.store / config.digest
+                            status, data = COMPILE_CANCELLED, {"message": "build cancelled"}
+                        elif status == COMPILE_OK:
+                            destination = self.graph.store / config.lock_digest
                             if not destination.exists():
                                 staging.rename(destination)
-                            self.graph.outputs[config.digest] = digests
+                            self.graph.generated_digests[config.lock_digest] = digests
                         result.update(statusCode=status, data=data)
                         self.send({"jsonrpc": "2.0", "id": request, "result": result})
                         self.active = None
             except (OSError, RuntimeError, TypeError, ValueError, subprocess.SubprocessError) as error:
                 with self.lock:
-                    result.update(statusCode=3 if cancelled.is_set() else 2, data={"message": str(error)[:4096]})
+                    result.update(statusCode=COMPILE_CANCELLED if cancelled.is_set() else COMPILE_ERROR,
+                                      data={"message": str(error)[:4096]})
                     self.send({"jsonrpc": "2.0", "id": request, "result": result})
                     self.active = None
 
@@ -325,7 +331,7 @@ def serve(root: Path, workspace: Path, locks: list[Path], source: BinaryIO, outp
             output.flush()
 
     with tempfile.TemporaryDirectory(prefix="holdfast-bsp-") as tmp:
-        server = Server(Workspace(root, workspace, locks, Path(tmp)), send)
+        server = BuildServer(BuildGraph(root, workspace, locks, Path(tmp)), send)
         try:
             while (frame := read_frame(source)) is not None:
                 code = server.handle(decode_message(frame))
