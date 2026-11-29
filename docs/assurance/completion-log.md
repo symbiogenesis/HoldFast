@@ -158,6 +158,12 @@ The [authored example](../../examples/pure.hf) and independent expected
 terms exercise the fragment. Boolean equality binds operands once to keep emitted
 text linear in source size.
 
+The [pure syntax decoder](../../tools/toolchain/ast.py) reuses expression field
+sets and computes source positions only for nodes that use them. Alternating
+WSL ARM64 runs on captured checked parser responses cut median decode and
+elaboration CPU time by 12–32% on three authored examples and a 400-function
+module, with identical located syntax and Gallina.
+
 Focused `test_holdfast`, command-lane tests and typecheck passed on the integrated
 implementation. The exact-revision Host CI verdict and every-lane Guest CI dispatch
 are retained by the October 31 fanout handoff; Guest CI supplies no verdict
@@ -429,6 +435,13 @@ ID. On Windows, median CPU time for a two-module package fell from 9.72 to
 4.17 ms on the first build and to 2.08 ms on warm builds, with identical checked
 output. Replaying 43,391 comparison shapes captured from the packet validator
 took 24.28 ms of median WSL CPU time, down from 48.34 ms, with equal results.
+
+The [elaborator protocol](../../tools/toolchain/elaborate_protocol.py) memoizes
+positions for repeated diagnostics within one source. Seven alternating warm
+Windows runs of the packet validator reduced median elaboration from 1.756 s
+to 1.470 s. Checked output, diagnostics and work budgets agree on 249 fixtures.
+Reusing the scalar type set brings median packet-validator syntax snapshot
+copying from 13.725 ms to 8.731 ms, with equal copied trees.
 
 Landed: Tier A. Full review of the schema-2 protocol validator, bidirectional
 elaborator, Gallina emission, independent host controls and 142-case native
@@ -3677,6 +3690,11 @@ terminal bounds, compiling verified traces and bounds into distinct Gallina
 modules replayed in Rocq 9.3.0 + `rocqchk`. Concrete CHERI lowering and service
 integration remain open.
 [Handler law controls](../../tools/tests/test_holdfast_handler_laws.py)
+
+The generated trace test audits ten fully qualified theorems in one Rocq
+compilation. It reuses the shared replay helper and independently checks the
+same four compiled libraries with `rocqchk`. A warm replay cuts the prover
+process count from four to two.
 
 <a id="q25bh-qualify-the-five-cell-and-interference-law-packages"></a>
 
