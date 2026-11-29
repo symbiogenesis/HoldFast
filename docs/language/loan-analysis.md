@@ -224,6 +224,14 @@ writeback after an early return and includes the fallthrough exit.
 [Lending filter source](../../tools/tests/fixtures/lending-filter-return.hf) ·
 [Lending filter replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_filter_return)
 
+A lending filter can return a view and initialize a separate `out` parameter.
+The hit initializes the selected index before returning the view. Exhaustion,
+including an empty range, initializes the index on the fallthrough path. The
+checker applies the same initialization obligation to early and fallthrough
+returns in a `while` loop.
+[Parameter modes](reference.md#loans-and-parameter-modes) ·
+[Initialization replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_loop_out_initialization)
+
 Symbolic mutable `Span<byte>` collection iteration supports successive
 top-level Boolean guards whose true branches end with `break` or `continue`.
 An explicit `else` can pair a `break` on one branch with a `continue` on the

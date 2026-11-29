@@ -1087,6 +1087,7 @@ class _BorrowMixin:
                         )
                     val_t = self.check(val_node, ret_type, cur_env)
                     self._consume_call_updates(cur_env, stmt)
+                self._check_out_on_return(ret_type, stmt)
                 if self.active_using_cleanups:
                     val_t, cur_env = self._apply_using_cleanups(val_t, ret_type, cur_env, stmt)
                 return make_ret(val_t, cur_env), cur_env, "return"
@@ -1482,12 +1483,13 @@ class _BorrowMixin:
                     state_names, extended, _Binding(s_v, cont_state_t), _BOOL
                 )
                 sym_env = {**extended, **unpacked, **loop_env_ext}
-                sym_cond = self.check(cond_node, _BOOL, sym_env) if cond_node is not None else None
                 saved_fl = len(self.active_facts)
-                if sym_cond is not None:
-                    self.active_facts.append(sym_cond)
-                self.active_facts.extend(self._assume_loop_invariants(contracts, sym_env))
+                entry_uninitialized = set(self.uninitialized_out_params)
                 try:
+                    sym_cond = self.check(cond_node, _BOOL, sym_env) if cond_node is not None else None
+                    if sym_cond is not None:
+                        self.active_facts.append(sym_cond)
+                    self.active_facts.extend(self._assume_loop_invariants(contracts, sym_env))
                     body_acc, _, _ = self._elaborate_returning_block(
                         body_stmts,
                         sym_env,
@@ -1498,6 +1500,7 @@ class _BorrowMixin:
                         state_names=state_names,
                     )
                 finally:
+                    self.uninitialized_out_params = entry_uninitialized
                     del self.active_facts[saved_fl:]
                 keep_state = _term("inr", ret_pack_t, cont_state_t, s_v)
                 active_step = _term("if", acc_type, sym_cond, body_acc, keep_state) if sym_cond is not None else body_acc
@@ -1547,7 +1550,6 @@ class _BorrowMixin:
             _, post_unpacked = self._unpack_names_with_head(state_names, extended, _Binding(cont_s, cont_state_t), _BOOL)
             fall_env = dict(extended)
             fall_env.update(post_unpacked)
-            saved_uninit = set(self.uninitialized_out_params)
             fall_b = self.block(
                 {"kind": "block", "span": statement["span"], "statements": rest_statements},
                 fall_env,
@@ -1555,7 +1557,6 @@ class _BorrowMixin:
                 facts=facts,
             )
             fall_refs = dict(self.final_ref_bindings)
-            _ = saved_uninit
             right_fin = _term("lam", cont_state_t, fall_b.term, value=cont_s.value)
 
             if ref_snap_names:

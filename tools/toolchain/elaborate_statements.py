@@ -281,6 +281,16 @@ class _StatementsMixin:
             return ". For a fallible constructor, return the completed value in the success case"
         return ""
 
+    def _check_out_on_return(self: _Elaborator, result_type: _Term, site: Node) -> None:
+        if self.uninitialized_out_params:
+            names = ", ".join(sorted(self.uninitialized_out_params))
+            raise self.fail(
+                "type",
+                f"cannot return before 'out' parameter '{names}' is initialized"
+                + self._fallible_out_hint(result_type),
+                site,
+            )
+
     def _is_propagatable_union(self: _Elaborator, value_type: _Term) -> bool:
         resolved = self.whnf(value_type)
         head, _ = self.spine(resolved)
@@ -3104,13 +3114,6 @@ class _StatementsMixin:
                             ret_stmt,
                         )
                     if ret_stmt["value"] is None:
-                        if self.uninitialized_out_params:
-                            uninit_list = ", ".join(sorted(self.uninitialized_out_params))
-                            raise self.fail(
-                                "type",
-                                f"cannot return before 'out' parameter '{uninit_list}' is initialized",
-                                ret_stmt,
-                            )
                         ret_b = _Binding(_term("unit"), _UNIT)
                         self.unify(ret_b.type, ret_type)
                     else:
@@ -3124,6 +3127,7 @@ class _StatementsMixin:
                             )
                         self._check_span_view_use(ret_term, then_env, ret_stmt, use="return", baseline=sym_env)
                         ret_b = _Binding(ret_term, ret_type)
+                    self._check_out_on_return(ret_b.type, ret_stmt)
                     then_env = self._leave_statement_scope(pre_env.keys(), then_env)
                 finally:
                     self.active_facts.pop()
@@ -4438,13 +4442,7 @@ class _StatementsMixin:
                             cur_stmt,
                         )
                     if cur_stmt["value"] is None:
-                        if self.uninitialized_out_params:
-                            uninit_list = ", ".join(sorted(self.uninitialized_out_params))
-                            raise self.fail(
-                                "type",
-                                f"cannot return before 'out' parameter '{uninit_list}' is initialized",
-                                cur_stmt,
-                            )
+                        self._check_out_on_return(_UNIT, cur_stmt)
                         value = _Binding(_term("unit"), _UNIT)
                         if expected is not None:
                             self.unify(value.type, expected)
@@ -4486,14 +4484,7 @@ class _StatementsMixin:
                         )
                     self._check_span_view_use(result.term, extended, cur_stmt, use="return")
                     self._check_return_region(value_node, extended, cur_stmt)
-                    if self.uninitialized_out_params:
-                        uninit_list = ", ".join(sorted(self.uninitialized_out_params))
-                        raise self.fail(
-                            "type",
-                            f"cannot return before 'out' parameter '{uninit_list}' is initialized"
-                            + self._fallible_out_hint(result.type),
-                            cur_stmt,
-                        )
+                    self._check_out_on_return(result.type, cur_stmt)
                     if self.active_using_cleanups:
                         wrapped_ret, extended = self._apply_using_cleanups(result.term, result.type, extended, cur_stmt)
                         result = _Binding(wrapped_ret, result.type)
