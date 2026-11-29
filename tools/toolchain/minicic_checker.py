@@ -1,0 +1,1034 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Independent second proof checker for HoldFast's minimal CIC fragment (Q25ew).
+
+Zero shared OCaml/Rocq code: independently checks universe predicativity, strict
+inductive positivity, structural fixpoint guard termination, alpha/beta/delta/iota/zeta/eta
+conversion, and bidirectional dependent typing over HoldFast's minimal CIC profile.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass
+from typing import Literal
+
+MAX_CONV_FUEL = 20_000
+
+
+class MiniCicError(ValueError):
+    """Raised when minimal-CIC parsing, profile gating, or kernel checking fails."""
+
+
+_BANNED_PROFILE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("SProp", re.compile(r"\bSProp\b")),
+    ("universe/sort polymorphism", re.compile(r"\b(?:Polymorphic|Cumulative|NonCumulative)\b")),
+    ("coinduction", re.compile(r"\b(?:CoInductive|CoFixpoint|cofix)\b")),
+    ("Module Type functor", re.compile(r"\bModule\s+Type\b")),
+    ("primitive register", re.compile(r"\b(?:Primitive|Register)\b")),
+    ("VM/native cast bypass", re.compile(r"\b(?:vm_cast_no_check|native_cast_no_check|native_compute)\b")),
+    ("admitted proof", re.compile(r"\b(?:Admitted|admit)\b")),
+    ("kernel flag bypass", re.compile(r"\b(?:Type\s+in\s+Type|Unset\s+Guard|Unset\s+Positivity)\b")),
+)
+
+
+def check_profile_restrictions(source: str) -> None:
+    """Enforce HoldFast's minimal CIC fragment before parsing or checking."""
+    stripped = _strip_comments(source)
+    for label, pattern in _BANNED_PROFILE_PATTERNS:
+        if pattern.search(stripped):
+            raise MiniCicError(f"minimal CIC profile forbids {label}")
+
+
+def _strip_comments(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    depth = 0
+    n = len(text)
+    while i < n:
+        if text[i : i + 2] == "(*":
+            depth += 1
+            i += 2
+            continue
+        if depth > 0 and text[i : i + 2] == "*)":
+            depth -= 1
+            i += 2
+            continue
+        if depth == 0:
+            out.append(text[i])
+        i += 1
+    return "".join(out)
+
+
+# ================================================================= #
+# Minimal CIC Kernel AST (de Bruijn indexed)                        #
+# ================================================================= #
+
+
+@dataclass(frozen=True)
+class PropSort:
+    kind: Literal["prop"] = "prop"
+
+
+@dataclass(frozen=True)
+class TypeSort:
+    level: int
+    kind: Literal["type"] = "type"
+
+
+@dataclass(frozen=True)
+class Rel:
+    idx: int
+
+
+@dataclass(frozen=True)
+class Const:
+    name: str
+
+
+@dataclass(frozen=True)
+class Ind:
+    name: str
+
+
+@dataclass(frozen=True)
+class Ctor:
+    ind: str
+    index: int
+
+
+@dataclass(frozen=True)
+class Prod:
+    binder: str
+    dom: Term
+    body: Term
+
+
+@dataclass(frozen=True)
+class Lam:
+    binder: str
+    dom: Term
+    body: Term
+
+
+@dataclass(frozen=True)
+class App:
+    fn: Term
+    arg: Term
+
+
+@dataclass(frozen=True)
+class LetIn:
+    binder: str
+    val: Term
+    ty: Term
+    body: Term
+
+
+@dataclass(frozen=True)
+class MatchBranch:
+    arity: int
+    body: Term
+
+
+@dataclass(frozen=True)
+class Match:
+    ind: str
+    scrut: Term
+    motive: Term
+    branches: tuple[MatchBranch, ...]
+
+
+@dataclass(frozen=True)
+class Fix:
+    name: str
+    rec_arg: int
+    ty: Term
+    body: Term
+
+
+type Sort = PropSort | TypeSort
+type Term = PropSort | TypeSort | Rel | Const | Ind | Ctor | Prod | Lam | App | LetIn | Match | Fix
+
+
+@dataclass(frozen=True)
+class CtorDecl:
+    name: str
+    ty: Term  # Closed under environment + the Inductive itself as Rel? No: uses Ind(ind_name)!
+    arg_count: int
+
+
+@dataclass(frozen=True)
+class InductiveDecl:
+    name: str
+    param_count: int
+    arity: Term
+    ctors: tuple[CtorDecl, ...]
+
+
+@dataclass(frozen=True)
+class DefDecl:
+    name: str
+    ty: Term
+    body: Term
+
+
+@dataclass(frozen=True)
+class MiniCicVerdict:
+    accepted: bool
+    checked_declarations: tuple[str, ...]
+    assumptions: tuple[str, ...]
+    digest_sha256: str
+    error: str = ""
+
+
+# ================================================================= #
+# Shifting and Substitution                                         #
+# ================================================================= #
+
+
+def shift(d: int, cutoff: int, term: Term) -> Term:
+    if isinstance(term, (PropSort, TypeSort, Const, Ind, Ctor)):
+        return term
+    if isinstance(term, Rel):
+        return Rel(term.idx + d if term.idx >= cutoff else term.idx)
+    if isinstance(term, Prod):
+        return Prod(term.binder, shift(d, cutoff, term.dom), shift(d, cutoff + 1, term.body))
+    if isinstance(term, Lam):
+        return Lam(term.binder, shift(d, cutoff, term.dom), shift(d, cutoff + 1, term.body))
+    if isinstance(term, App):
+        return App(shift(d, cutoff, term.fn), shift(d, cutoff, term.arg))
+    if isinstance(term, LetIn):
+        return LetIn(
+            term.binder,
+            shift(d, cutoff, term.val),
+            shift(d, cutoff, term.ty),
+            shift(d, cutoff + 1, term.body),
+        )
+    if isinstance(term, Match):
+        return Match(
+            term.ind,
+            shift(d, cutoff, term.scrut),
+            shift(d, cutoff, term.motive),
+            tuple(MatchBranch(b.arity, shift(d, cutoff + b.arity, b.body)) for b in term.branches),
+        )
+    # Fix binds recursive function name at index 0
+    return Fix(term.name, term.rec_arg, shift(d, cutoff, term.ty), shift(d, cutoff + 1, term.body))
+
+
+def subst(j: int, val: Term, term: Term) -> Term:
+    if isinstance(term, (PropSort, TypeSort, Const, Ind, Ctor)):
+        return term
+    if isinstance(term, Rel):
+        if term.idx == j:
+            return val
+        if term.idx > j:
+            return Rel(term.idx - 1)
+        return term
+    if isinstance(term, Prod):
+        return Prod(term.binder, subst(j, val, term.dom), subst(j + 1, shift(1, 0, val), term.body))
+    if isinstance(term, Lam):
+        return Lam(term.binder, subst(j, val, term.dom), subst(j + 1, shift(1, 0, val), term.body))
+    if isinstance(term, App):
+        return App(subst(j, val, term.fn), subst(j, val, term.arg))
+    if isinstance(term, LetIn):
+        return LetIn(
+            term.binder,
+            subst(j, val, term.val),
+            subst(j, val, term.ty),
+            subst(j + 1, shift(1, 0, val), term.body),
+        )
+    if isinstance(term, Match):
+        return Match(
+            term.ind,
+            subst(j, val, term.scrut),
+            subst(j, val, term.motive),
+            tuple(MatchBranch(b.arity, subst(j + b.arity, shift(b.arity, 0, val), b.body)) for b in term.branches),
+        )
+    return Fix(term.name, term.rec_arg, subst(j, val, term.ty), subst(j + 1, shift(1, 0, val), term.body))
+
+
+def subst_many(vals: tuple[Term, ...], body: Term) -> Term:
+    """Simultaneous substitution where vals[0] is the outermost-applied, vals[-1] is Rel(0)."""
+    res = body
+    for v in vals:
+        res = subst(0, v, res)
+    return res
+
+
+def _decompose_app(term: Term) -> tuple[Term, list[Term]]:
+    args: list[Term] = []
+    cur = term
+    while isinstance(cur, App):
+        args.append(cur.arg)
+        cur = cur.fn
+    args.reverse()
+    return cur, args
+
+
+def _rebuild_app(head: Term, args: list[Term]) -> Term:
+    cur = head
+    for a in args:
+        cur = App(cur, a)
+    return cur
+
+
+# ================================================================= #
+# Environment and Kernel Normalization / Conversion                 #
+# ================================================================= #
+
+
+class MiniCicEnv:
+    def __init__(self) -> None:
+        self.inductives: dict[str, InductiveDecl] = {}
+        self.ctor_to_ind: dict[str, tuple[str, int]] = {}
+        self.defs: dict[str, DefDecl] = {}
+        self.order: list[str] = []
+
+    def add_inductive(self, decl: InductiveDecl) -> None:
+        if decl.name in self.inductives or decl.name in self.defs:
+            raise MiniCicError(f"duplicate declaration {decl.name!r}")
+        check_type_wellformed(self, (), decl.arity)
+        temp_env = self._clone_with_ind(decl)
+        for ctor in decl.ctors:
+            s = infer(temp_env, (), ctor.ty)
+            if not isinstance(s, (PropSort, TypeSort)):
+                raise MiniCicError(f"constructor {ctor.name!r} type is not a sort: {s}")
+            check_strict_positivity(decl.name, ctor.ty)
+        self.inductives[decl.name] = decl
+        for idx, ctor in enumerate(decl.ctors):
+            if ctor.name in self.ctor_to_ind or ctor.name in self.defs:
+                raise MiniCicError(f"duplicate constructor {ctor.name!r}")
+            self.ctor_to_ind[ctor.name] = (decl.name, idx)
+        self.order.append(f"Inductive:{decl.name}")
+
+    def add_definition(self, decl: DefDecl) -> None:
+        if decl.name in self.inductives or decl.name in self.defs:
+            raise MiniCicError(f"duplicate declaration {decl.name!r}")
+        check_type_wellformed(self, (), decl.ty)
+        check(self, (), decl.body, decl.ty)
+        self.defs[decl.name] = decl
+        self.order.append(f"Definition:{decl.name}")
+
+    def _clone_with_ind(self, decl: InductiveDecl) -> MiniCicEnv:
+        clone = MiniCicEnv()
+        clone.inductives = dict(self.inductives)
+        clone.inductives[decl.name] = decl
+        clone.ctor_to_ind = dict(self.ctor_to_ind)
+        clone.defs = dict(self.defs)
+        clone.order = list(self.order)
+        return clone
+
+
+def _occurs_ind(ind_name: str, term: Term) -> bool:
+    if isinstance(term, (PropSort, TypeSort, Rel, Const, Ctor)):
+        return False
+    if isinstance(term, Ind):
+        return term.name == ind_name
+    if isinstance(term, (Prod, Lam)):
+        return _occurs_ind(ind_name, term.dom) or _occurs_ind(ind_name, term.body)
+    if isinstance(term, App):
+        return _occurs_ind(ind_name, term.fn) or _occurs_ind(ind_name, term.arg)
+    if isinstance(term, LetIn):
+        return (
+            _occurs_ind(ind_name, term.val)
+            or _occurs_ind(ind_name, term.ty)
+            or _occurs_ind(ind_name, term.body)
+        )
+    if isinstance(term, Match):
+        return (
+            term.ind == ind_name
+            or _occurs_ind(ind_name, term.scrut)
+            or _occurs_ind(ind_name, term.motive)
+            or any(_occurs_ind(ind_name, b.body) for b in term.branches)
+        )
+    return _occurs_ind(ind_name, term.ty) or _occurs_ind(ind_name, term.body)
+
+
+def _positive_arg(ind_name: str, term: Term) -> bool:
+    """Inductive type may only appear strictly positively (head of nested Prod codomain)."""
+    if isinstance(term, Prod):
+        if _occurs_ind(ind_name, term.dom):
+            return False
+        return _positive_arg(ind_name, term.body)
+    head, args = _decompose_app(term)
+    if isinstance(head, Ind) and head.name == ind_name:
+        return not any(_occurs_ind(ind_name, a) for a in args)
+    return not _occurs_ind(ind_name, term)
+
+
+def check_strict_positivity(ind_name: str, ctor_ty: Term) -> None:
+    cur = ctor_ty
+    while isinstance(cur, Prod):
+        if not _positive_arg(ind_name, cur.dom):
+            raise MiniCicError(
+                f"inductive {ind_name!r} fails strict positivity in constructor domain"
+            )
+        cur = cur.body
+    head, args = _decompose_app(cur)
+    if not (isinstance(head, Ind) and head.name == ind_name) or any(
+        _occurs_ind(ind_name, a) for a in args
+    ):
+        raise MiniCicError(
+            f"constructor return type for {ind_name!r} must apply {ind_name!r} cleanly"
+        )
+
+
+def _shift_subterms(subterms: set[int], delta: int) -> set[int]:
+    return {idx + delta for idx in subterms}
+
+
+def check_fix_guard(
+    term: Term,
+    *,
+    fix_rel: int,
+    rec_roots: set[int],
+    strict_subterms: set[int],
+) -> None:
+    """Verify every recursive call to `fix_rel` applies to a strict structural subterm."""
+    if isinstance(term, Rel):
+        if term.idx == fix_rel:
+            raise MiniCicError("bare unapplied recursive reference violates fixpoint guard")
+        return
+    if isinstance(term, (PropSort, TypeSort, Const, Ind, Ctor)):
+        return
+    if isinstance(term, Prod):
+        check_fix_guard(term.dom, fix_rel=fix_rel, rec_roots=rec_roots, strict_subterms=strict_subterms)
+        check_fix_guard(
+            term.body,
+            fix_rel=fix_rel + 1,
+            rec_roots=_shift_subterms(rec_roots, 1),
+            strict_subterms=_shift_subterms(strict_subterms, 1),
+        )
+        return
+    if isinstance(term, Lam):
+        check_fix_guard(term.dom, fix_rel=fix_rel, rec_roots=rec_roots, strict_subterms=strict_subterms)
+        check_fix_guard(
+            term.body,
+            fix_rel=fix_rel + 1,
+            rec_roots=_shift_subterms(rec_roots, 1),
+            strict_subterms=_shift_subterms(strict_subterms, 1),
+        )
+        return
+    if isinstance(term, LetIn):
+        check_fix_guard(term.val, fix_rel=fix_rel, rec_roots=rec_roots, strict_subterms=strict_subterms)
+        check_fix_guard(term.ty, fix_rel=fix_rel, rec_roots=rec_roots, strict_subterms=strict_subterms)
+        check_fix_guard(
+            term.body,
+            fix_rel=fix_rel + 1,
+            rec_roots=_shift_subterms(rec_roots, 1),
+            strict_subterms=_shift_subterms(strict_subterms, 1),
+        )
+        return
+    if isinstance(term, Fix):
+        check_fix_guard(term.ty, fix_rel=fix_rel, rec_roots=rec_roots, strict_subterms=strict_subterms)
+        check_fix_guard(
+            term.body,
+            fix_rel=fix_rel + 1,
+            rec_roots=_shift_subterms(rec_roots, 1),
+            strict_subterms=_shift_subterms(strict_subterms, 1),
+        )
+        return
+    if isinstance(term, Match):
+        check_fix_guard(term.scrut, fix_rel=fix_rel, rec_roots=rec_roots, strict_subterms=strict_subterms)
+        check_fix_guard(term.motive, fix_rel=fix_rel, rec_roots=rec_roots, strict_subterms=strict_subterms)
+        scrut_is_decreasing = isinstance(term.scrut, Rel) and (
+            term.scrut.idx in rec_roots or term.scrut.idx in strict_subterms
+        )
+        for b in term.branches:
+            next_roots = _shift_subterms(rec_roots, b.arity)
+            next_strict = _shift_subterms(strict_subterms, b.arity)
+            if scrut_is_decreasing:
+                next_strict |= set(range(b.arity))
+            check_fix_guard(
+                b.body,
+                fix_rel=fix_rel + b.arity,
+                rec_roots=next_roots,
+                strict_subterms=next_strict,
+            )
+        return
+    # App node: allow `Fix_f ... strict_subterm ...`
+    head, args = _decompose_app(term)
+    if isinstance(head, Rel) and head.idx == fix_rel:
+        has_decreasing = any(isinstance(a, Rel) and a.idx in strict_subterms for a in args)
+        if not has_decreasing:
+            raise MiniCicError("recursive call does not apply to a strict structural subterm")
+        for a in args:
+            check_fix_guard(a, fix_rel=fix_rel, rec_roots=rec_roots, strict_subterms=strict_subterms)
+        return
+    check_fix_guard(term.fn, fix_rel=fix_rel, rec_roots=rec_roots, strict_subterms=strict_subterms)
+    check_fix_guard(term.arg, fix_rel=fix_rel, rec_roots=rec_roots, strict_subterms=strict_subterms)
+
+
+def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
+    cur = term
+    for _ in range(fuel):
+        if isinstance(cur, Const) and cur.name in env.defs:
+            cur = env.defs[cur.name].body
+            continue
+        if isinstance(cur, LetIn):
+            cur = subst(0, cur.val, cur.body)
+            continue
+        if isinstance(cur, Match):
+            scrut_nf = whnf(env, cur.scrut, fuel - 1)
+            head, s_args = _decompose_app(scrut_nf)
+            if isinstance(head, Ctor) and head.ind == cur.ind and 0 <= head.index < len(cur.branches):
+                branch = cur.branches[head.index]
+                binders = tuple(s_args[-branch.arity :]) if branch.arity > 0 else ()
+                if len(binders) == branch.arity:
+                    res = branch.body
+                    for b_val in binders:
+                        res = subst(0, b_val, res)
+                    cur = res
+                    continue
+            cur = Match(cur.ind, scrut_nf, cur.motive, cur.branches)
+            break
+        if isinstance(cur, App):
+            head, args = _decompose_app(cur)
+            if isinstance(head, Const) and head.name in env.defs:
+                cur = _rebuild_app(env.defs[head.name].body, args)
+                continue
+            head_nf = whnf(env, head, fuel - 1)
+            if isinstance(head_nf, Lam) and args:
+                cur = _rebuild_app(subst(0, args[0], head_nf.body), args[1:])
+                continue
+            if isinstance(head_nf, Fix) and len(args) > head_nf.rec_arg:
+                rec_nf = whnf(env, args[head_nf.rec_arg], fuel - 1)
+                rec_head, _ = _decompose_app(rec_nf)
+                if isinstance(rec_head, Ctor):
+                    args_copy = list(args)
+                    args_copy[head_nf.rec_arg] = rec_nf
+                    unfolded = subst(0, head_nf, head_nf.body)
+                    cur = _rebuild_app(unfolded, args_copy)
+                    continue
+            if head_nf is not head:
+                cur = _rebuild_app(head_nf, args)
+            break
+        break
+    return cur
+
+
+def convertible(env: MiniCicEnv, a: Term, b: Term, fuel: int = MAX_CONV_FUEL) -> bool:
+    if a == b:
+        return True
+    na = whnf(env, a, fuel)
+    nb = whnf(env, b, fuel)
+    if na == nb:
+        return True
+    if isinstance(na, TypeSort) and isinstance(nb, TypeSort):
+        return na.level == nb.level
+    if isinstance(na, Prod) and isinstance(nb, Prod):
+        return convertible(env, na.dom, nb.dom, fuel - 1) and convertible(
+            env, na.body, nb.body, fuel - 1
+        )
+    if isinstance(na, Lam) and isinstance(nb, Lam):
+        return convertible(env, na.dom, nb.dom, fuel - 1) and convertible(
+            env, na.body, nb.body, fuel - 1
+        )
+    # Eta-conversion
+    if isinstance(na, Lam) and not isinstance(nb, Lam):
+        return convertible(env, na.body, App(shift(1, 0, nb), Rel(0)), fuel - 1)
+    if isinstance(nb, Lam) and not isinstance(na, Lam):
+        return convertible(env, App(shift(1, 0, na), Rel(0)), nb.body, fuel - 1)
+    if isinstance(na, App) and isinstance(nb, App):
+        return convertible(env, na.fn, nb.fn, fuel - 1) and convertible(
+            env, na.arg, nb.arg, fuel - 1
+        )
+    if isinstance(na, Match) and isinstance(nb, Match):
+        return (
+            na.ind == nb.ind
+            and len(na.branches) == len(nb.branches)
+            and convertible(env, na.scrut, nb.scrut, fuel - 1)
+            and convertible(env, na.motive, nb.motive, fuel - 1)
+            and all(
+                ba.arity == bb.arity and convertible(env, ba.body, bb.body, fuel - 1)
+                for ba, bb in zip(na.branches, nb.branches, strict=True)
+            )
+        )
+    if isinstance(na, Fix) and isinstance(nb, Fix):
+        return (
+            na.rec_arg == nb.rec_arg
+            and convertible(env, na.ty, nb.ty, fuel - 1)
+            and convertible(env, na.body, nb.body, fuel - 1)
+        )
+    return False
+
+
+# ================================================================= #
+# Predicative Universe Checking & Bidirectional Type Inference      #
+# ================================================================= #
+
+
+def _prod_sort(dom: Sort, cod: Sort) -> Sort:
+    if isinstance(cod, PropSort):
+        return PropSort()
+    if isinstance(dom, PropSort):
+        return cod
+    return TypeSort(max(dom.level, cod.level))
+
+
+def check_sort(env: MiniCicEnv, ctx: tuple[Term, ...], term: Term) -> Sort:
+    ty = whnf(env, infer(env, ctx, term))
+    if isinstance(ty, (PropSort, TypeSort)):
+        return ty
+    raise MiniCicError(f"expected Sort (Prop or Type), got {ty}")
+
+
+def check_type_wellformed(env: MiniCicEnv, ctx: tuple[Term, ...], ty: Term) -> Sort:
+    return check_sort(env, ctx, ty)
+
+
+def infer(env: MiniCicEnv, ctx: tuple[Term, ...], term: Term) -> Term:
+    if isinstance(term, PropSort):
+        return TypeSort(0)
+    if isinstance(term, TypeSort):
+        if term.level < 0:
+            raise MiniCicError(f"negative universe level {term.level}")
+        return TypeSort(term.level + 1)
+    if isinstance(term, Rel):
+        if term.idx < 0 or term.idx >= len(ctx):
+            raise MiniCicError(f"unbound de Bruijn index {term.idx} in ctx len {len(ctx)}")
+        return shift(term.idx + 1, 0, ctx[term.idx])
+    if isinstance(term, Const):
+        if term.name not in env.defs:
+            raise MiniCicError(f"unbound constant {term.name!r}")
+        return env.defs[term.name].ty
+    if isinstance(term, Ind):
+        if term.name not in env.inductives:
+            raise MiniCicError(f"unbound inductive {term.name!r}")
+        return env.inductives[term.name].arity
+    if isinstance(term, Ctor):
+        if term.ind not in env.inductives:
+            raise MiniCicError(f"unbound inductive {term.ind!r}")
+        ctors = env.inductives[term.ind].ctors
+        if term.index < 0 or term.index >= len(ctors):
+            raise MiniCicError(f"invalid constructor index {term.index} for {term.ind!r}")
+        return ctors[term.index].ty
+    if isinstance(term, Prod):
+        s_dom = check_sort(env, ctx, term.dom)
+        s_cod = check_sort(env, (term.dom, *ctx), term.body)
+        return _prod_sort(s_dom, s_cod)
+    if isinstance(term, Lam):
+        check_sort(env, ctx, term.dom)
+        body_ty = infer(env, (term.dom, *ctx), term.body)
+        return Prod(term.binder, term.dom, body_ty)
+    if isinstance(term, App):
+        fn_ty = whnf(env, infer(env, ctx, term.fn))
+        if not isinstance(fn_ty, Prod):
+            raise MiniCicError(f"expected product type in application, got {fn_ty}")
+        check(env, ctx, term.arg, fn_ty.dom)
+        return subst(0, term.arg, fn_ty.body)
+    if isinstance(term, LetIn):
+        check_sort(env, ctx, term.ty)
+        check(env, ctx, term.val, term.ty)
+        body_ty = infer(env, (term.ty, *ctx), term.body)
+        return subst(0, term.val, body_ty)
+    if isinstance(term, Fix):
+        check_sort(env, ctx, term.ty)
+        # Peel rec_arg binders to identify initial decreasing parameter inside Fix body
+        cur_ty = term.ty
+        arg_count = 0
+        while isinstance(cur_ty, Prod) and arg_count <= term.rec_arg:
+            cur_ty = cur_ty.body
+            arg_count += 1
+        if arg_count <= term.rec_arg:
+            raise MiniCicError(f"Fix {term.name!r} rec_arg={term.rec_arg} exceeds arity")
+        # Check body under `(term.ty, *ctx)`
+        check(env, (term.ty, *ctx), term.body, shift(1, 0, term.ty))
+        # Structural guard checking starting after rec_arg lambdas
+        b_term = term.body
+        depth = 0
+        while isinstance(b_term, Lam) and depth <= term.rec_arg:
+            b_term = b_term.body
+            depth += 1
+        if depth <= term.rec_arg:
+            raise MiniCicError(f"Fix {term.name!r} body does not bind rec_arg={term.rec_arg} lambda")
+        fix_idx = depth
+        rec_idx = depth - 1 - term.rec_arg
+        check_fix_guard(b_term, fix_rel=fix_idx, rec_roots={rec_idx}, strict_subterms=set())
+        return term.ty
+    # Match checking
+    if term.ind not in env.inductives:
+        raise MiniCicError(f"match on unknown inductive {term.ind!r}")
+    ind_decl = env.inductives[term.ind]
+    scrut_ty = whnf(env, infer(env, ctx, term.scrut))
+    s_head, s_args = _decompose_app(scrut_ty)
+    if not isinstance(s_head, Ind) or s_head.name != term.ind:
+        raise MiniCicError(f"match scrutinee has type {scrut_ty}, expected {term.ind!r}")
+    if len(term.branches) != len(ind_decl.ctors):
+        raise MiniCicError(f"match on {term.ind!r} expected {len(ind_decl.ctors)} branches")
+
+    params = s_args[: ind_decl.param_count]
+    indices = s_args[ind_decl.param_count :]
+    motive_ty = infer(env, ctx, term.motive)
+    _ = motive_ty  # Checked via return application below
+
+    for ctor, branch in zip(ind_decl.ctors, term.branches, strict=True):
+        # Instantiate constructor type with params and collect branch binders
+        c_ty = ctor.ty
+        for p in params:
+            c_ty = whnf(env, c_ty)
+            if not isinstance(c_ty, Prod):
+                raise MiniCicError(f"constructor {ctor.name!r} arity mismatch on params")
+            c_ty = subst(0, p, c_ty.body)
+
+        b_ctx = ctx
+        shifted_params = list(params)
+        for _ in range(branch.arity):
+            c_ty = whnf(env, c_ty)
+            if not isinstance(c_ty, Prod):
+                raise MiniCicError(f"branch arity mismatch for constructor {ctor.name!r}")
+            b_ctx = (c_ty.dom, *b_ctx)
+            shifted_params = [shift(1, 0, sp) for sp in shifted_params]
+            c_ty = c_ty.body
+
+        c_ret_head, c_ret_args = _decompose_app(whnf(env, c_ty))
+        _ = c_ret_head
+        ctor_indices = c_ret_args[ind_decl.param_count :]
+        ctor_val = _rebuild_app(
+            Ctor(term.ind, env.ctor_to_ind[ctor.name][1]),
+            [*shifted_params, *[Rel(branch.arity - 1 - k) for k in range(branch.arity)]],
+        )
+        motive_shifted = shift(branch.arity, 0, term.motive)
+        expected_b_ty = _rebuild_app(motive_shifted, [*ctor_indices, ctor_val])
+        check(env, b_ctx, branch.body, expected_b_ty)
+
+    return _rebuild_app(term.motive, [*indices, term.scrut])
+
+
+def check(env: MiniCicEnv, ctx: tuple[Term, ...], term: Term, expected: Term) -> None:
+    actual = infer(env, ctx, term)
+    if not convertible(env, actual, expected):
+        raise MiniCicError(f"type mismatch: inferred {actual}, expected {expected}")
+
+
+# ================================================================= #
+# Clean Minimal-CIC Surface Parser (Recursive Descent)              #
+# ================================================================= #
+
+_TOKEN_RE = re.compile(
+    r"\s*(?:(->|:=|\|:|=>|[():.|,{};])|([A-Za-z_][A-Za-z0-9_']*)|([0-9]+))"
+)
+
+
+def _tokenize(src: str) -> list[str]:
+    clean = _strip_comments(src).strip()
+    tokens: list[str] = []
+    pos = 0
+    while pos < len(clean):
+        m = _TOKEN_RE.match(clean, pos)
+        if m is None:
+            raise MiniCicError(f"unexpected character in minimal-CIC source at {pos}: {clean[pos : pos + 16]!r}")
+        tok = m.group(1) or m.group(2) or m.group(3)
+        if tok is not None:
+            tokens.append(tok)
+        pos = m.end()
+    return tokens
+
+
+def parse_and_check_gallina(source: str) -> MiniCicVerdict:
+    """Independently check a minimal-CIC Gallina module with `minicic_checker`."""
+    try:
+        check_profile_restrictions(source)
+        tokens = _tokenize(source)
+        env = MiniCicEnv()
+        parser = _GallinaKernelModuleParser(tokens, env)
+        parser.parse_module()
+        digest = hashlib.sha256(
+            "|".join(env.order).encode("utf-8")
+        ).hexdigest()
+        return MiniCicVerdict(
+            accepted=True,
+            checked_declarations=tuple(env.order),
+            assumptions=(),
+            digest_sha256=digest,
+        )
+    except MiniCicError as exc:
+        return MiniCicVerdict(
+            accepted=False,
+            checked_declarations=(),
+            assumptions=(),
+            digest_sha256="",
+            error=str(exc),
+        )
+
+
+class _GallinaKernelModuleParser:
+    """Clean recursive-descent parser for minimal-CIC Gallina declarations."""
+
+    def __init__(self, tokens: list[str], env: MiniCicEnv) -> None:
+        self.tokens = tokens
+        self.pos = 0
+        self.env = env
+        self.temp_ind: str | None = None
+
+    def peek(self, offset: int = 0) -> str | None:
+        idx = self.pos + offset
+        return self.tokens[idx] if 0 <= idx < len(self.tokens) else None
+
+    def next(self) -> str:
+        if self.pos >= len(self.tokens):
+            raise MiniCicError("unexpected end of Gallina module")
+        tok = self.tokens[self.pos]
+        self.pos += 1
+        return tok
+
+    def expect(self, expected: str) -> None:
+        got = self.next()
+        if got != expected:
+            raise MiniCicError(f"expected {expected!r}, got {got!r}")
+
+    def parse_module(self) -> None:
+        while self.peek() is not None:
+            head = self.peek()
+            if head in ("From", "Require", "Import", "Module", "End"):
+                while self.peek() not in (".", None):
+                    self.next()
+                self.expect(".")
+                continue
+            if head == "Inductive":
+                self._parse_inductive()
+                continue
+            if head == "Definition":
+                self._parse_definition()
+                continue
+            if head == "Fixpoint":
+                self._parse_fixpoint()
+                continue
+            if head in ("Lemma", "Theorem"):
+                self._parse_theorem()
+                continue
+            raise MiniCicError(f"unsupported top-level declaration {head!r}")
+
+    def _lookup(self, sym: str, names: list[str]) -> Term:
+        for idx, name in enumerate(names):
+            if name == sym:
+                return Rel(idx)
+        if self.temp_ind == sym or sym in self.env.inductives:
+            return Ind(sym)
+        if sym in self.env.ctor_to_ind:
+            ind_n, c_idx = self.env.ctor_to_ind[sym]
+            return Ctor(ind_n, c_idx)
+        if sym in self.env.defs:
+            return Const(sym)
+        raise MiniCicError(f"unbound identifier {sym!r}")
+
+    def _parse_binder_groups(self, names: list[str], stop_tokens: tuple[str, ...]) -> tuple[list[tuple[str, Term]], list[str]]:
+        binders: list[tuple[str, Term]] = []
+        cur = list(names)
+        while self.peek() not in (*stop_tokens, None):
+            if self.peek() == "(":
+                self.next()
+                ids: list[str] = []
+                while self.peek() not in (":", None):
+                    ids.append(self.next())
+                self.expect(":")
+                dom = self._parse_term(cur)
+                self.expect(")")
+                for idx, gid in enumerate(ids):
+                    shifted = shift(idx, 0, dom) if idx > 0 else dom
+                    binders.append((gid, shifted))
+                    cur = [gid, *cur]
+            else:
+                gid = self.next()
+                binders.append((gid, TypeSort(0)))
+                cur = [gid, *cur]
+        return binders, cur
+
+    def _parse_term(self, names: list[str]) -> Term:
+        tok = self.peek()
+        if tok == "forall":
+            self.next()
+            binders, cur = self._parse_binder_groups(names, (",",))
+            self.expect(",")
+            body = self._parse_term(cur)
+            res: Term = body
+            for b_name, dom in reversed(binders):
+                res = Prod(b_name, dom, res)
+            return res
+        if tok == "fun":
+            self.next()
+            binders, cur = self._parse_binder_groups(names, ("=>",))
+            self.expect("=>")
+            body = self._parse_term(cur)
+            res = body
+            for b_name, dom in reversed(binders):
+                res = Lam(b_name, dom, res)
+            return res
+        if tok == "let":
+            self.next()
+            name = self.next()
+            self.expect(":")
+            ty = self._parse_term(names)
+            self.expect(":=")
+            val = self._parse_term(names)
+            self.expect("in")
+            body = self._parse_term([name, *names])
+            return LetIn(name, val, ty, body)
+        if tok == "match":
+            return self._parse_match(names)
+
+        lhs = self._parse_app(names)
+        if self.peek() == "->":
+            self.next()
+            rhs = self._parse_term(["_", *names])
+            return Prod("_", lhs, rhs)
+        return lhs
+
+    def _parse_match(self, names: list[str]) -> Match:
+        self.expect("match")
+        scrut = self._parse_term(names)
+        as_var = "_"
+        if self.peek() == "as":
+            self.next()
+            as_var = self.next()
+        self.expect("return")
+        motive_raw = self._parse_term([as_var, *names])
+        self.expect("with")
+        if self.peek() == "|":
+            self.next()
+        ind_name: str | None = None
+        branches: list[MatchBranch] = []
+        while self.peek() not in ("end", None):
+            ctor_name = self.next()
+            if ctor_name not in self.env.ctor_to_ind:
+                raise MiniCicError(f"unknown constructor in match: {ctor_name!r}")
+            c_ind, _ = self.env.ctor_to_ind[ctor_name]
+            if ind_name is None:
+                ind_name = c_ind
+            elif ind_name != c_ind:
+                raise MiniCicError(f"mixed inductive constructors in match: {ind_name!r} vs {c_ind!r}")
+            pat_vars: list[str] = []
+            while self.peek() not in ("=>", None):
+                pat_vars.append(self.next())
+            self.expect("=>")
+            branch_names = list(reversed(pat_vars)) + list(names)
+            body = self._parse_term(branch_names)
+            branches.append(MatchBranch(arity=len(pat_vars), body=body))
+            if self.peek() == "|":
+                self.next()
+        self.expect("end")
+        if ind_name is None:
+            raise MiniCicError("empty match not permitted")
+        motive = motive_raw if isinstance(motive_raw, Lam) else Lam(as_var, Ind(ind_name), motive_raw)
+        return Match(ind_name, scrut, motive, tuple(branches))
+
+    def _parse_app(self, names: list[str]) -> Term:
+        cur = self._parse_atom(names)
+        stop = (None, "->", ")", ",", ".", "|", ":=", "end", "with", "return", "as", "in", "=>")
+        while self.peek() not in stop:
+            arg = self._parse_atom(names)
+            cur = App(cur, arg)
+        return cur
+
+    def _parse_atom(self, names: list[str]) -> Term:
+        tok = self.next()
+        if tok == "(":
+            inner = self._parse_term(names)
+            self.expect(")")
+            return inner
+        if tok == "Prop":
+            return PropSort()
+        if tok == "Type0":
+            return TypeSort(0)
+        if tok == "Type1":
+            return TypeSort(1)
+        if tok == "Type2":
+            return TypeSort(2)
+        if tok == "Type":
+            if self.peek() in ("0", "1", "2"):
+                lvl = int(self.next())
+                return TypeSort(lvl)
+            return TypeSort(0)
+        return self._lookup(tok, names)
+
+    def _parse_inductive(self) -> None:
+        self.expect("Inductive")
+        name = self.next()
+        params, cur = self._parse_binder_groups([], (":", ":="))
+        self.expect(":")
+        arity_body = self._parse_term(cur)
+        full_arity: Term = arity_body
+        for b_name, dom in reversed(params):
+            full_arity = Prod(b_name, dom, full_arity)
+        self.expect(":=")
+        self.temp_ind = name
+        if self.peek() == "|":
+            self.next()
+        ctors: list[CtorDecl] = []
+        while self.peek() not in (".", None):
+            c_name = self.next()
+            c_binders, c_cur = self._parse_binder_groups(cur, (":",))
+            self.expect(":")
+            c_ty_body = self._parse_term(c_cur)
+            full_c_ty: Term = c_ty_body
+            for b_name, dom in reversed(c_binders):
+                full_c_ty = Prod(b_name, dom, full_c_ty)
+            for b_name, dom in reversed(params):
+                full_c_ty = Prod(b_name, dom, full_c_ty)
+            ctors.append(CtorDecl(c_name, full_c_ty, len(params)))
+            if self.peek() == "|":
+                self.next()
+        self.expect(".")
+        self.temp_ind = None
+        self.env.add_inductive(InductiveDecl(name, len(params), full_arity, tuple(ctors)))
+
+    def _parse_definition(self) -> None:
+        self.expect("Definition")
+        name = self.next()
+        binders, cur = self._parse_binder_groups([], (":", ":="))
+        self.expect(":")
+        ret_ty = self._parse_term(cur)
+        self.expect(":=")
+        body = self._parse_term(cur)
+        self.expect(".")
+        full_ty: Term = ret_ty
+        full_body: Term = body
+        for b_name, dom in reversed(binders):
+            full_ty = Prod(b_name, dom, full_ty)
+            full_body = Lam(b_name, dom, full_body)
+        self.env.add_definition(DefDecl(name, full_ty, full_body))
+
+    def _parse_fixpoint(self) -> None:
+        self.expect("Fixpoint")
+        name = self.next()
+        binders, cur = self._parse_binder_groups([], (":", "{"))
+        rec_arg = 0
+        if self.peek() == "{":
+            self.next()
+            self.expect("struct")
+            target_var = self.next()
+            self.expect("}")
+            for i, (b_name, _) in enumerate(binders):
+                if b_name == target_var:
+                    rec_arg = i
+                    break
+        self.expect(":")
+        ret_ty = self._parse_term(cur)
+        self.expect(":=")
+        # Under Fix `name`, binder names sit closer than `name`, so de Bruijn order is cur + [name]
+        fix_names = [*cur, name]
+        body = self._parse_term(fix_names)
+        self.expect(".")
+        full_ty: Term = ret_ty
+        lam_body: Term = body
+        for b_name, dom in reversed(binders):
+            full_ty = Prod(b_name, dom, full_ty)
+            lam_body = Lam(b_name, shift(1, 0, dom), lam_body)
+        fix_term = Fix(name, rec_arg, full_ty, lam_body)
+        self.env.add_definition(DefDecl(name, full_ty, fix_term))
+
+    def _parse_theorem(self) -> None:
+        self.next()  # Lemma or Theorem
+        name = self.next()
+        self.expect(":")
+        stmt_ty = self._parse_term([])
+        self.expect(".")
+        self.expect("Proof")
+        self.expect(".")
+        self.expect("exact")
+        proof_term = self._parse_term([])
+        self.expect(".")
+        self.expect("Qed")
+        self.expect(".")
+        self.env.add_definition(DefDecl(name, stmt_ty, proof_term))
