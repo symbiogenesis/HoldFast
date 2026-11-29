@@ -239,8 +239,10 @@ open until the parent's acceptance conditions are met.
   - **Start** Reuse the existing [closed footprint elaboration](docs/assurance/completion-log.md#q25al-elaborate-consuming-ownership-owned-parameters-and-move-transfers-general-in-ref-runtime-value-loans-and-closed-effects-footprints-reads-writes-calls) and [locked package closure](#q25ax). Bind the inferred summaries through [checked frontend correspondence](#q25at).
   - **Check** Exercise [package effect contracts](docs/language/first-release.md#package-effect-contracts) through a locked package and an independent importing client. Infer read, write and named call bounds for eligible direct helpers across sibling modules. Verify effect identity under import aliases and distinguish same-spelled callables from different modules. Reject omitted export bounds, out-of-package access to an `internal` helper, and recursive and indirect calls without explicit bounds.
   - Replay a provider that reads one `ref` input and writes another. Move the work into unannotated sibling helpers, keep the exported bound fixed and replay the unchanged client with the provider implementation opaque. Require the old lock and receipts to fail freshness against the revised closure. In the neighboring revision, write and restore the input covered only by `reads`. Reject that body under the old bound. Widen the provider's bound and refuse the unchanged client's call at its effect check. Replay a client whose bound covers the new write.
-  - The locked mathematical trial infers sibling-helper effects, resolves named calls across import aliases and replays the opaque client across the refactor. The controls exercise stale evidence, effect widening, callable identity and package visibility. Mandatory release export bounds and checked frontend correspondence remain open. [Partial evidence](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages).
-  - Discarding a record method's result still charges its declared receiver read in the provider and importing package. [Locked receiver-effect replay](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages)
+  - [x] **Q25ex · Qualify locked mathematical package effect inference**
+    - The locked build checks sibling-helper inference, aliased callable identities, opaque client replay across the provider refactor and record receiver footprints. Opt-in package policy checks exported functions and public methods of public records. [Landing evidence](docs/assurance/completion-log.md#q25ex-qualify-locked-mathematical-package-effect-inference).
+  - [ ] **Q25ey · Bind mandatory release effects to checked frontend evidence**
+    - Require explicit export bounds in the release build and bind the inferred and explicit footprints to checked frontend correspondence for the independent release client. [Frontend qualification](#q25at).
 
 <a id="q25ay"></a>
 
@@ -993,14 +995,14 @@ the [release milestones](#current-execution) to judge readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,649.9 |
-| Total estimate range h | 13,485.9–35,813.9 |
-| Completed scope h | 1,717.9 |
-| Complete by estimate % | 7.0 |
-| Remaining h | 22,932 |
-| Open class I h | 2,832 |
+| Total estimate range h | 13,495.9–35,803.9 |
+| Completed scope h | 1,741.9 |
+| Complete by estimate % | 7.1 |
+| Remaining h | 22,908 |
+| Open class I h | 2,808 |
 | Open class X h | 20,100 |
-| Retained completion estimate h | 1,714.5 |
-| Unmeasured completed items | 57 |
+| Retained completion estimate h | 1,738.5 |
+| Unmeasured completed items | 58 |
 <!-- estimate-summary:end -->
 
 The table counts each checklist leaf once. Completed work contributes actual
@@ -1148,7 +1150,8 @@ changes, refresh the table with `python tools/run.py check --fix`.
 | Q25ej | X | 480 | 240–720 | n/a | n/a |
 | Q25ek | X | 320 | 160–480 | n/a | n/a |
 | Q25el | I | 40 | 24–56 | n/a | n/a |
-| Q25em | I | 56 | 32–80 | n/a | n/a |
+| Q25ex | I | 24 | 14–34 | n/a | n/a |
+| Q25ey | I | 32 | 18–46 | n/a | n/a |
 | Q25en | I | 64 | 40–88 | n/a | n/a |
 | Q25eo | I | 72 | 44–100 | n/a | n/a |
 | Q25ep | I | 88 | 56–120 | n/a | n/a |

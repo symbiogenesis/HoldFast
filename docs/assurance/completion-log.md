@@ -2751,6 +2751,14 @@ on its Python import path.
 
 ## Q25em · Qualify closed effect inference within release packages
 
+The [locked mathematical package trial](#q25ex-qualify-locked-mathematical-package-effect-inference)
+qualifies source-level effects. Mandatory release export bounds and checked
+frontend correspondence remain open.
+
+<a id="q25ex-qualify-locked-mathematical-package-effect-inference"></a>
+
+## Q25ex · Qualify locked mathematical package effect inference
+
 The locked mathematical build checks calls to unannotated package-internal
 sibling helpers. Splitting the provider into separate read and write helpers
 retains the exported bound. An importing proof replays against both provider
@@ -2770,7 +2778,13 @@ and an importing record. A caller can discard a read-free method, and the
 importing result law replays in Rocq with the provider method opaque and zero
 assumptions. [Locked effect replay](../../tools/tests/test_holdfast_package_effects.py)
 
-Mandatory release export bounds and checked frontend correspondence remain open.
+The opt-in package policy checks a public record method's authored bound and
+named calls. A method routed through the allowed wrapper passes. Omitting the
+empty bound or calling the prohibited routine directly refuses the locked
+build and preserves the last successful bundle. A private method and a
+method on a private record may omit the bound in this fixture. The locked
+upgrade and package policy suites pass on WSL.
+[Package policy replay](../../tools/tests/test_holdfast_flow_effects.py)
 
 <a id="q25be-qualify-the-six-graded-foundation-law-packages"></a>
 
