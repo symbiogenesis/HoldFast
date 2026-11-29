@@ -3,6 +3,7 @@
 
 import argparse
 import contextlib
+import dataclasses
 import json
 import shutil
 import subprocess
@@ -997,6 +998,18 @@ def _run_check_pool(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def _json_safe(value: object) -> object:
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        value = dataclasses.asdict(value)
+    if isinstance(value, bytes):
+        return value.hex()
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
+
+
 def _run_emit_dwarf(args: argparse.Namespace) -> dict[str, object]:
     bundle = dwarf_debug.emit_packet_debug_bundle(args.control, args.output)
     readelf_bin = shutil.which("readelf")
@@ -1027,7 +1040,7 @@ def _run_emit_dwarf(args: argparse.Namespace) -> dict[str, object]:
         "executable_sha256": bundle.executable_sha256,
         "sidecar_sha256": bundle.sidecar_sha256,
         "source_sha256": bundle.source_sha256,
-        "verification": verified,
+        "verification": _json_safe(verified),
         "simulator": simulator_info,
     }
 
@@ -1035,12 +1048,16 @@ def _run_emit_dwarf(args: argparse.Namespace) -> dict[str, object]:
 def _run_verify_dwarf(args: argparse.Namespace) -> dict[str, object]:
     readelf_bin = shutil.which("readelf")
     readelf_exe = args.readelf if args.readelf is not None else (Path(readelf_bin) if readelf_bin is not None else None)
-    return dwarf_debug.verify_dwarf_sidecar(
+    verified = dwarf_debug.verify_dwarf_sidecar(
         args.sidecar,
         args.manifest,
         args.executable,
         readelf_path=readelf_exe,
     )
+    return {
+        "accepted": True,
+        "verification": _json_safe(verified),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
