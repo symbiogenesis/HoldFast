@@ -433,7 +433,9 @@ public definition Fn(Nat length @ NatExact(0),
         consumer = """module DependentClient;
 import DependentProvider as Provider;
 public definition Vec<Nat, (n + n)> Route(Nat n @ NatExact(0), Vec<Nat, (n + n)> values @ NatExact(1)) =>
-    Provider.PreserveLength()(n + n)((copy @ NatExact(1)) => copy, values);
+    let Fn(Vec<Nat, (n + n)> input @ NatExact(1)) -> Vec<Nat, (n + n)> transform @ NatExact(1) =
+        (copy @ NatExact(1)) => copy
+    in Provider.PreserveLength()(n + n)(transform, values);
 """
         lock = workspace / "holdfast.lock.json"
         bundle = workspace / "checked.json"

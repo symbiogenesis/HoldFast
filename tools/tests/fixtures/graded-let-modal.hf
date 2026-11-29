@@ -22,3 +22,11 @@ definition Vec<Nat, (n + n)> Relay(
     Vec<Nat, (n + n)> values @ NatExact(1, 0)
 ) =>
     let call @ NatExact(1, 0) = route in call(n + n, values);
+
+definition Vec<Nat, (n + n)> LocalCallback(
+    Nat n @ NatExact(0, 4),
+    Vec<Nat, (n + n)> values @ NatExact(1, 0)
+) =>
+    let Fn(Vec<Nat, (n + n)> input @ NatExact(1)) -> Vec<Nat, (n + n)> call @ NatExact(1, 0) =
+        (value @ NatExact(1)) => value
+    in call(values);

@@ -2906,7 +2906,11 @@ class _CoreLowerer:
                 raise self.protocol.error("grade", f"duplicate or invalid graded binder '{bname}'", binding)
             analyzer = _IRAnalyzer(self.domain)
             analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
-            rhs_term = self._lower_expr(cast("Node", binding["value"]), env, gvars)
+            ann_ty = (
+                self._lower_type(cast("Node", binding["type"]), env, gvars)
+                if binding.get("type") is not None else None
+            )
+            rhs_term = self._lower_expr(cast("Node", binding["value"]), env, gvars, expected_ty=ann_ty)
             rhs_ty, _, _ = analyzer.infer(rhs_term)
             if bname is None:
                 pat = cast("Node", binding["pattern"])
@@ -2917,10 +2921,7 @@ class _CoreLowerer:
                 if pat["kind"] == "tuple_pattern":
                     return self._lower_tuple_unpack(pat, rhs_term, rhs_ty, body_node, expected_ty, env, gvars)
                 raise self.protocol.error("unsupported", f"unsupported let pattern '{pat['kind']}'", pat)
-            ann_ty = (
-                self._lower_type(cast("Node", binding["type"]), env, gvars)
-                if binding.get("type") is not None else rhs_ty
-            )
+            ann_ty = rhs_ty if ann_ty is None else ann_ty
             s_g, r_g, explicit_r = self._parse_grade_ann(
                 cast("Node | None", binding.get("grade")), binding, gvars, allow_omitted=False,
             )

@@ -19,9 +19,11 @@ explicit natural-grade annotations before emitting the checked module. A pure
 definition can use `NatExact` or `NatBound` across its graded dependency
 closure. The replay checks annotated dependent functions, type-valued
 polymorphic definitions over predicative `Type` / `Type<n>` universes,
-applications of earlier named definitions, natural indices, natural `let`
-bindings and indexed records in the supported fragment. A canonical `Box` can be constructed, opened, and passed or returned across
-graded callable and public locked-module interfaces. Its grade and payload
+applications of earlier named definitions, natural indices, `let` bindings
+and indexed records in the supported fragment. A typed `let` supplies its
+declared callable type to an initializer lambda, including the dependent types
+of its parameters and result. A canonical `Box` can be constructed, opened, and
+passed or returned across graded callable and public locked-module interfaces. Its grade and payload
 remain distinct in the checked source, and callers of definitions that accept
 or return a graded `Box` must themselves be grade-checked.
 A grade unsupported by replay produces a located refusal before publication.
