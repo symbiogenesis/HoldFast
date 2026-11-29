@@ -6052,7 +6052,7 @@ Proof.
       Hlen_eq : length bs = length fields,
       Hext : CRecordExtendEnv _ bs fields body_env,
       Htb_eq : cty_alpha_eq t_b (lift_cty 0 (length fields) mot),
-      Hfa_rec : CRecordFieldAllows s fields (firstn (length fields) u_b) |- _ =>
+      Hfa_rec : CRecordFieldAllows s (rev fields) (firstn (length fields) u_b) |- _ =>
         destruct (IHCoreDerives1 env_a eq_refl Hsafe) as [[tr' w' vs'] [Hscr' [Htr [Hw' [qs Hvs']]]]];
         cbn [cresult_type ccomp_demand ctype_demand_row subst_tvar_in_cty] in Htr, Hw', Hvs';
         destruct (cty_alpha_eq_CRecord_inv D tr' id
@@ -6086,11 +6086,12 @@ Proof.
            rewrite vec_subst_firstn_prefix in Hfr by lia;
            apply branch_rel_allows; exact Hfr);
         assert (Hfa_map : CRecordFieldAllows s
-                            (map (fun '(fn, fg, ft) => (fn, fg, subst_tvar_in_cty (length env_a) (lift_cty 0 (length env_a) U) ft)) fields)
+                            (map (fun '(fn, fg, ft) => (fn, fg, subst_tvar_in_cty (length env_a) (lift_cty 0 (length env_a) U) ft)) (rev fields))
                             (firstn (length fields) u_b)) by
           (clear - Hfa_rec; induction Hfa_rec; cbn; [apply CRecordAllowsNil | apply CRecordAllowsCons; assumption]);
-        assert (Hallows2 : CRecordFieldAllows s fields' (firstn (length fields') ub2)) by
-          (rewrite (Forall2_length Hfs_a); eapply record_allows_mono; [exact Hfa_map | exact Hfa2 | exact Hfs_sub]);
+        assert (Hallows2 : CRecordFieldAllows s (rev fields') (firstn (length fields') ub2)) by
+          (rewrite (Forall2_length Hfs_a); eapply record_allows_mono;
+           [exact Hfa_map | exact Hfa2 | rewrite map_rev; apply Forall2_rev_preserves; exact Hfs_sub]);
         pose proof (core_derives_lengths D _ _ _ H) as [Hlen_w _];
         pose proof (core_derives_lengths D _ _ _ H0) as [Hlen_ub _];
         pose proof (ctype_demand_length D _ _ _ Hmot) as Hlen_vm;

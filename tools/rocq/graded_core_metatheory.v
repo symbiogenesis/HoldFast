@@ -3222,7 +3222,7 @@ Proof.
     + exact Hext2.
     + rewrite e. apply (IHCoreDerives2 _ (Nat.iter (length fields) ren_shift rho) (Nat.iter (length fields) Tvec_cons Tvec) RE2).
     + rewrite length_map, <- ren_lift_iter_cty. apply ren_cty_alpha_eq; exact c1.
-    + rewrite length_map, Hfirst. apply ren_record_field_allows; exact c2.
+    + rewrite length_map, Hfirst, <- map_rev. apply ren_record_field_allows; exact c2.
   - (* CoreSubgrade *)
     eapply CoreSubgrade.
     + apply (IHCoreDerives _ rho Tvec RE).
@@ -8709,6 +8709,13 @@ Proof.
   constructor; [exact H | exact H0].
 Qed.
 
+Lemma Forall2_rev_preserves {A B : Type} (R : A -> B -> Prop) xs ys :
+  Forall2 R xs ys -> Forall2 R (rev xs) (rev ys).
+Proof.
+  intro H. induction H; cbn; [constructor |].
+  apply Forall2_app; [exact IHForall2 | repeat constructor; assumption].
+Qed.
+
 Lemma record_allows_mono : forall (D : JoinDomain) (s : grade D) fields fields1 us1 us2,
   CRecordFieldAllows s fields us2 ->
   Forall2 (@allows D) us1 us2 ->
@@ -9113,7 +9120,7 @@ Proof.
       Hlen_fs_eq : length bs = length fields,
       Hext : CRecordExtendEnv env bs fields body_env,
       Htb_eq : cty_alpha_eq t_b (lift_cty 0 (length fields) mot),
-      Hfa_rec : CRecordFieldAllows s fields (firstn (length fields) u_b) |- _ =>
+      Hfa_rec : CRecordFieldAllows s (rev fields) (firstn (length fields) u_b) |- _ =>
         destruct (IHCoreDerives1 _ Hrel) as [[tr1 w1 vs1] [Hscr1 [Htr [Hw Hvs]]]];
         cbn in Htr, Hw, Hvs;
         destruct tr1 as [| | | | | | | | | | | id1 fields1 |]; unfold cty_alpha_eq in Htr; cbn in Htr; try discriminate;
@@ -9126,13 +9133,13 @@ Proof.
         destruct (record_extend_demand_rel D env bs fields body_env env1 fields1 Hext Hrel Hfs_a) as [body_env1 [Hext1 Hrel_ext]];
         destruct (IHCoreDerives2 _ Hrel_ext) as [[tb1 ub1 vb1] [Hbod1 [Htb [Hub Hvb]]]];
         cbn in Htb, Hub, Hvb;
-        assert (Hallows1 : CRecordFieldAllows s fields1 (firstn (length fields1) ub1)) by
+        assert (Hallows1 : CRecordFieldAllows s (rev fields1) (firstn (length fields1) ub1)) by
           (assert (Hfa : Forall2 (@allows D) (firstn (length fields) ub1) (firstn (length fields) u_b)) by
              (apply branch_rel_allows in Hub; clear - Hub; revert ub1 u_b Hub;
               induction (length fields) as [| n IH]; intros [| a u1] [| b u2] H; cbn;
               try apply Forall2_nil; inversion H; subst; apply Forall2_cons; [assumption | apply IH; assumption]);
            rewrite (Forall2_length Hfs_a);
-           eapply record_allows_mono; [exact Hfa_rec | exact Hfa | exact Hfs_a]);
+           eapply record_allows_mono; [exact Hfa_rec | exact Hfa | apply Forall2_rev_preserves; exact Hfs_a]);
         eexists; split; [| split; [| split]];
         [ eapply CoreMatchRecord; [exact Hsne | exact Hscr1 | exact Hmot1 | exact Hlen_fs | exact Hext1 | exact Hbod1
                                   | eapply cty_alpha_eq_trans; [exact Htb | rewrite (Forall2_length Hfs_a); exact Htb_eq]
@@ -12321,7 +12328,7 @@ Proof.
       Hlen_eq : length bs = length fields,
       Hext : CRecordExtendEnv _ bs fields body_env,
       Htb_eq : cty_alpha_eq t_b (lift_cty 0 (length fields) mot),
-      Hfa_rec : CRecordFieldAllows s fields (firstn (length fields) u_b) |- _ =>
+      Hfa_rec : CRecordFieldAllows s (rev fields) (firstn (length fields) u_b) |- _ =>
         destruct (IHCoreDerives1 env_a eq_refl Hsafe) as [[tr' w' vs'] [Hscr' [Htr [Hw' Hvs']]]];
         cbn [cresult_type ccomp_demand ctype_demand_row subst_cidx_in_cty] in Htr, Hw', Hvs';
         destruct (cty_alpha_eq_CRecord_inv D tr' id
@@ -12355,11 +12362,12 @@ Proof.
            rewrite vec_subst_firstn_prefix in Hfr by lia;
            apply branch_rel_allows; exact Hfr);
         assert (Hfa_map : CRecordFieldAllows s
-                            (map (fun '(fn, fg, ft) => (fn, fg, subst_cidx_in_cty (length env_a) (lift_cidx 0 (length env_a) idx) ft)) fields)
+                            (map (fun '(fn, fg, ft) => (fn, fg, subst_cidx_in_cty (length env_a) (lift_cidx 0 (length env_a) idx) ft)) (rev fields))
                             (firstn (length fields) u_b)) by
           (clear - Hfa_rec; induction Hfa_rec; cbn; [apply CRecordAllowsNil | apply CRecordAllowsCons; assumption]);
-        assert (Hallows2 : CRecordFieldAllows s fields' (firstn (length fields') ub2)) by
-          (rewrite (Forall2_length Hfs_a); eapply record_allows_mono; [exact Hfa_map | exact Hfa2 | exact Hfs_sub]);
+        assert (Hallows2 : CRecordFieldAllows s (rev fields') (firstn (length fields') ub2)) by
+          (rewrite (Forall2_length Hfs_a); eapply record_allows_mono;
+           [exact Hfa_map | exact Hfa2 | rewrite map_rev; apply Forall2_rev_preserves; exact Hfs_sub]);
         eexists; split; [| split; [| split]];
         [ rewrite Hlen_ext, <- Hlen_eq, <- lift_cidx_add in Hbod2;
           eapply CoreMatchRecord; [exact Hsne | exact Hscr' | exact Hv_mot' | exact Hlen_fs | exact Hext' | exact Hbod2 | exact Htb2_eq | exact Hallows2]
@@ -13509,7 +13517,7 @@ Proof.
         | apply (map_crecord_extend _ _ _ Hidem); exact Hext
         | exact IHCoreDerives2
         | rewrite length_map, map_lift_cty; apply map_cty_alpha_eq; assumption
-        | rewrite length_map, <- map_firstn; apply map_crecord_field_allows; assumption ]
+        | rewrite length_map, <- map_firstn, <- map_rev; apply map_crecord_field_allows; assumption ]
     end.
   - eapply CoreSubgrade; [exact IHCoreDerives | apply map_subty; eassumption | apply (map_ctype_demand A B m Hidem); eassumption].
   - lazymatch goal with
