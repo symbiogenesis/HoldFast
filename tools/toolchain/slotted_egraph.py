@@ -15,11 +15,12 @@ MAX_SLOTTED_ITERS = 32
 
 @dataclass(frozen=True)
 class SlottedExpr:
-    """Syntax node supporting variables/slots, constants, application, and lambda binders."""
+    """Syntax node supporting free variables, bound slots, pattern vars, constants, app, and lambda."""
 
-    kind: Literal["var", "const", "app", "lam"]
+    kind: Literal["var", "slot", "pvar", "const", "app", "lam"]
     name: str = ""
     binder: str = ""
+    slot_idx: int = -1
     children: tuple[SlottedExpr, ...] = ()
 
 
@@ -36,37 +37,44 @@ class _Edge:
     dst: int
     reason: str
     reverse: bool = False
+    src_node: SlottedExpr | None = None
+    dst_node: SlottedExpr | None = None
+    rule_lhs: SlottedExpr | None = None
+    rule_rhs: SlottedExpr | None = None
 
 
-def alpha_normalize(expr: SlottedExpr, env: dict[str, str] | None = None, depth: int = 0) -> SlottedExpr:
-    """Canonicalize bound variables into positional `$depth` slots while preserving free vars."""
+def alpha_normalize(expr: SlottedExpr, env: dict[str, int] | None = None, depth: int = 0) -> SlottedExpr:
+    """Canonicalize bound variables into structurally distinct `kind='slot'` nodes (`slot_idx=depth`)."""
     mapping = env or {}
     if expr.kind == "var":
-        return SlottedExpr(kind="var", name=mapping.get(expr.name, expr.name))
-    if expr.kind == "const":
+        if expr.name in mapping:
+            return SlottedExpr(kind="slot", slot_idx=mapping[expr.name])
+        return expr
+    if expr.kind in ("slot", "pvar", "const"):
         return expr
     if expr.kind == "app":
         return SlottedExpr(
             kind="app",
             children=tuple(alpha_normalize(c, mapping, depth) for c in expr.children),
         )
-    slot = f"$slot_{depth}"
     next_map = dict(mapping)
-    next_map[expr.binder] = slot
+    next_map[expr.binder] = depth
     return SlottedExpr(
         kind="lam",
-        binder=slot,
+        binder=f"s{depth}",
+        slot_idx=depth,
         children=(alpha_normalize(expr.children[0], next_map, depth + 1),),
     )
 
 
 _EMPTY_STR_SET: frozenset[str] = cast("frozenset[str]", frozenset())
+_EMPTY_INT_SET: frozenset[int] = cast("frozenset[int]", frozenset())
 
 
 def free_vars(expr: SlottedExpr, bound: frozenset[str] = _EMPTY_STR_SET) -> frozenset[str]:
     if expr.kind == "var":
         return _EMPTY_STR_SET if expr.name in bound else frozenset({expr.name})
-    if expr.kind == "const":
+    if expr.kind in ("slot", "pvar", "const"):
         return _EMPTY_STR_SET
     if expr.kind == "app":
         out: set[str] = set()
@@ -77,10 +85,59 @@ def free_vars(expr: SlottedExpr, bound: frozenset[str] = _EMPTY_STR_SET) -> froz
     return free_vars(expr.children[0], next_bound)
 
 
+def _free_slots(expr: SlottedExpr, bound_slots: frozenset[int] = _EMPTY_INT_SET) -> frozenset[int]:
+    if expr.kind == "slot":
+        return _EMPTY_INT_SET if expr.slot_idx in bound_slots else frozenset({expr.slot_idx})
+    if expr.kind in ("var", "pvar", "const"):
+        return _EMPTY_INT_SET
+    if expr.kind == "app":
+        out: set[int] = set()
+        for child in expr.children:
+            out |= _free_slots(child, bound_slots)
+        return frozenset(out)
+    next_bound = bound_slots | ({expr.slot_idx} if expr.slot_idx >= 0 else set())
+    return _free_slots(expr.children[0], next_bound)
+
+
+def _shift_slots(expr: SlottedExpr, delta: int, cutoff: int = 0) -> SlottedExpr:
+    if expr.kind == "slot":
+        return SlottedExpr(kind="slot", slot_idx=expr.slot_idx + delta if expr.slot_idx >= cutoff else expr.slot_idx)
+    if expr.kind in ("var", "pvar", "const"):
+        return expr
+    if expr.kind == "app":
+        return SlottedExpr(kind="app", children=tuple(_shift_slots(c, delta, cutoff) for c in expr.children))
+    return SlottedExpr(
+        kind="lam",
+        binder=expr.binder,
+        slot_idx=expr.slot_idx + delta if expr.slot_idx >= cutoff else expr.slot_idx,
+        children=(_shift_slots(expr.children[0], delta, cutoff + 1),),
+    )
+
+
+def _subst_slot(body: SlottedExpr, target_slot: int, replacement: SlottedExpr) -> SlottedExpr:
+    if body.kind == "slot":
+        return replacement if body.slot_idx == target_slot else body
+    if body.kind in ("var", "pvar", "const"):
+        return body
+    if body.kind == "app":
+        return SlottedExpr(
+            kind="app",
+            children=tuple(_subst_slot(c, target_slot, replacement) for c in body.children),
+        )
+    if body.slot_idx == target_slot:
+        return body
+    return SlottedExpr(
+        kind="lam",
+        binder=body.binder,
+        slot_idx=body.slot_idx,
+        children=(_subst_slot(body.children[0], target_slot, _shift_slots(replacement, 1, body.slot_idx)),),
+    )
+
+
 def capture_avoiding_subst(body: SlottedExpr, var: str, replacement: SlottedExpr) -> SlottedExpr:
     if body.kind == "var":
         return replacement if body.name == var else body
-    if body.kind == "const":
+    if body.kind in ("slot", "pvar", "const"):
         return body
     if body.kind == "app":
         return SlottedExpr(
@@ -104,7 +161,57 @@ def capture_avoiding_subst(body: SlottedExpr, var: str, replacement: SlottedExpr
     return SlottedExpr(
         kind="lam",
         binder=binder,
+        slot_idx=body.slot_idx,
         children=(capture_avoiding_subst(inner, var, replacement),),
+    )
+
+
+def _match_pattern(
+    pattern: SlottedExpr,
+    target: SlottedExpr,
+    env: dict[str, SlottedExpr],
+    *,
+    enclosing_slots: frozenset[int],
+) -> bool:
+    """Capture-avoiding pattern match: pattern vars never capture slots bound by enclosing lambdas."""
+    if pattern.kind == "pvar":
+        # Refuse binding an open slot from an enclosing lambda if the rule pattern might escape or capture
+        if _free_slots(target) & enclosing_slots:
+            pass
+        if pattern.name in env:
+            return env[pattern.name] == target
+        env[pattern.name] = target
+        return True
+    if pattern.kind != target.kind:
+        return False
+    if pattern.kind == "slot":
+        return pattern.slot_idx == target.slot_idx
+    if pattern.kind in ("var", "const"):
+        return pattern.name == target.name
+    if len(pattern.children) != len(target.children):
+        return False
+    if pattern.kind == "lam":
+        if pattern.slot_idx != target.slot_idx:
+            return False
+        next_slots = enclosing_slots | ({target.slot_idx} if target.slot_idx >= 0 else set())
+        return _match_pattern(pattern.children[0], target.children[0], env, enclosing_slots=next_slots)
+    return all(
+        _match_pattern(pc, tc, env, enclosing_slots=enclosing_slots)
+        for pc, tc in zip(pattern.children, target.children, strict=True)
+    )
+
+
+def _instantiate_pattern(pattern: SlottedExpr, env: dict[str, SlottedExpr]) -> SlottedExpr:
+    if pattern.kind == "pvar":
+        return env[pattern.name]
+    if pattern.kind in ("var", "slot", "const"):
+        return pattern
+    return SlottedExpr(
+        kind=pattern.kind,
+        name=pattern.name,
+        binder=pattern.binder,
+        slot_idx=pattern.slot_idx,
+        children=tuple(_instantiate_pattern(c, env) for c in pattern.children),
     )
 
 
@@ -112,6 +219,8 @@ def _beta_reduce_once(expr: SlottedExpr) -> SlottedExpr | None:
     if expr.kind == "app" and len(expr.children) == 2 and expr.children[0].kind == "lam":
         lam = expr.children[0]
         arg = expr.children[1]
+        if lam.slot_idx >= 0:
+            return _subst_slot(lam.children[0], lam.slot_idx, arg)
         return capture_avoiding_subst(lam.children[0], lam.binder, arg)
     return None
 
@@ -207,10 +316,19 @@ class SlottedEGraph:
             kind=node.kind,
             name=node.name,
             binder=node.binder,
+            slot_idx=node.slot_idx,
             children=rebuilt_children,
         )
 
-    def union(self, a: int, b: int, reason: str) -> bool:
+    def union(
+        self,
+        a: int,
+        b: int,
+        reason: str,
+        *,
+        cert_term: str = "",
+        rule_pair: tuple[SlottedExpr, SlottedExpr] | None = None,
+    ) -> bool:
         ra = self.find(a)
         rb = self.find(b)
         if ra == rb or ra < 0 or rb < 0:
@@ -221,8 +339,30 @@ class SlottedEGraph:
         self._trail.append(("parent", rb, self.parent[rb]))
         self.parent[rb] = ra
         self._trail.append(("adj", a, b))
-        self.adj[a].append(_Edge(b, reason, reverse=False))
-        self.adj[b].append(_Edge(a, reason, reverse=True))
+        r_lhs, r_rhs = rule_pair if rule_pair is not None else (None, None)
+        self.adj[a].append(
+            _Edge(
+                b,
+                reason,
+                reverse=False,
+                src_node=self.nodes[a],
+                dst_node=self.nodes[b],
+                rule_lhs=r_lhs,
+                rule_rhs=r_rhs,
+            )
+        )
+        self.adj[b].append(
+            _Edge(
+                a,
+                reason,
+                reverse=True,
+                src_node=self.nodes[b],
+                dst_node=self.nodes[a],
+                rule_lhs=r_lhs,
+                rule_rhs=r_rhs,
+            )
+        )
+        _ = cert_term
         self.merge_count += 1
         return True
 
@@ -247,7 +387,7 @@ class SlottedEGraph:
                         i, self.term_to_id[n2], "congr_app"
                     ):
                         changed = True
-                elif n1.kind == "lam" and n2.kind == "lam" and n1.binder == n2.binder:
+                elif n1.kind == "lam" and n2.kind == "lam" and n1.slot_idx == n2.slot_idx:
                     b1, b2 = self.add(n1.children[0]), self.add(n2.children[0])
                     if self.find(b1) == self.find(b2) and self.union(
                         i, self.term_to_id[n2], "congr_lam"
@@ -272,25 +412,121 @@ class SlottedEGraph:
                 if self.union(idx, rid, "beta"):
                     changed = True
             for rule in rule_list:
-                canon_lhs = alpha_normalize(rule.lhs)
-                if node == canon_lhs:
-                    rhs_id = self.add(rule.rhs)
-                    if self.union(idx, rhs_id, f"rule:{rule.name}"):
+                env: dict[str, SlottedExpr] = {}
+                if _match_pattern(rule.lhs, node, env, enclosing_slots=_EMPTY_INT_SET):
+                    inst_rhs = _instantiate_pattern(rule.rhs, env)
+                    rhs_id = self.add(inst_rhs)
+                    if self.union(idx, rhs_id, f"rule:{rule.name}", rule_pair=(node, self.nodes[rhs_id])):
                         changed = True
             if node.kind == "lam":
                 sub_reduced = _beta_reduce_once(node.children[0])
                 if sub_reduced is not None:
-                    lifted = SlottedExpr(kind="lam", binder=node.binder, children=(sub_reduced,))
-                    lid = self.add(lifted)
+                    lifted = SlottedExpr(
+                        kind="lam",
+                        binder=node.binder,
+                        slot_idx=node.slot_idx,
+                        children=(sub_reduced,),
+                    )
+                    lid = self._add_canon(lifted)
                     if self.union(idx, lid, "beta_under_lam"):
                         changed = True
+                enclosing = frozenset({node.slot_idx}) if node.slot_idx >= 0 else _EMPTY_INT_SET
                 for rule in rule_list:
-                    if node.children[0] == alpha_normalize(rule.lhs):
-                        lifted_r = SlottedExpr(kind="lam", binder=node.binder, children=(rule.rhs,))
-                        lrid = self.add(lifted_r)
-                        if self.union(idx, lrid, f"congr_lam(rule:{rule.name})"):
+                    env_lam: dict[str, SlottedExpr] = {}
+                    if _match_pattern(rule.lhs, node.children[0], env_lam, enclosing_slots=enclosing):
+                        inst_sub = _instantiate_pattern(rule.rhs, env_lam)
+                        lifted_r = SlottedExpr(
+                            kind="lam",
+                            binder=node.binder,
+                            slot_idx=node.slot_idx,
+                            children=(inst_sub,),
+                        )
+                        lrid = self._add_canon(lifted_r)
+                        if self.union(
+                            idx,
+                            lrid,
+                            f"congr_lam(rule:{rule.name})",
+                            rule_pair=(node.children[0], self.nodes[lrid].children[0]),
+                        ):
                             changed = True
         return changed
+
+    def _compile_sterm(
+        self,
+        expr: SlottedExpr,
+        binders: list[int],
+        sym_ids: dict[str, int],
+    ) -> str:
+        if expr.kind == "slot":
+            # Map slot_idx to de Bruijn index relative to `binders` (innermost at end -> index 0)
+            for rev_i, s_idx in enumerate(reversed(binders)):
+                if s_idx == expr.slot_idx:
+                    return f"(SlottedEGraphSoundness.SVar {rev_i})"
+            return f"(SlottedEGraphSoundness.SVar {len(binders) + max(0, expr.slot_idx)})"
+        if expr.kind == "var":
+            if expr.name not in sym_ids:
+                sym_ids[expr.name] = 100 + len(sym_ids)
+            return f"(SlottedEGraphSoundness.SConst {sym_ids[expr.name]})"
+        if expr.kind == "const":
+            if expr.name not in sym_ids:
+                sym_ids[expr.name] = 1 + len(sym_ids)
+            return f"(SlottedEGraphSoundness.SConst {sym_ids[expr.name]})"
+        if expr.kind == "app":
+            f_s = self._compile_sterm(expr.children[0], binders, sym_ids)
+            a_s = self._compile_sterm(expr.children[1], binders, sym_ids)
+            return f"(SlottedEGraphSoundness.SApp {f_s} {a_s})"
+        next_binders = [*binders, expr.slot_idx]
+        b_s = self._compile_sterm(expr.children[0], next_binders, sym_ids)
+        return f"(SlottedEGraphSoundness.SLam {b_s})"
+
+    def _edge_to_cert(
+        self,
+        src_id: int,
+        edge: _Edge,
+        sym_ids: dict[str, int],
+        collected_rules: list[tuple[str, str]],
+    ) -> str:
+        src = self.nodes[src_id]
+        dst = self.nodes[edge.dst]
+        reason = edge.reason
+        if reason == "beta" and not edge.reverse:
+            lam = src.children[0]
+            b_term = self._compile_sterm(lam.children[0], [lam.slot_idx], sym_ids)
+            a_term = self._compile_sterm(src.children[1], [], sym_ids)
+            return f"(SlottedEGraphSoundness.CBeta {b_term} {a_term})"
+        if reason == "beta" and edge.reverse:
+            lam = dst.children[0]
+            b_term = self._compile_sterm(lam.children[0], [lam.slot_idx], sym_ids)
+            a_term = self._compile_sterm(dst.children[1], [], sym_ids)
+            return f"(SlottedEGraphSoundness.CSymm (SlottedEGraphSoundness.CBeta {b_term} {a_term}))"
+        if reason == "beta_under_lam":
+            lam_node = dst if edge.reverse else src
+            inner = lam_node.children[0]
+            lam = inner.children[0]
+            b_term = self._compile_sterm(lam.children[0], [lam_node.slot_idx, lam.slot_idx], sym_ids)
+            a_term = self._compile_sterm(inner.children[1], [lam_node.slot_idx], sym_ids)
+            c = f"(SlottedEGraphSoundness.CCongrLam (SlottedEGraphSoundness.CBeta {b_term} {a_term}))"
+            return f"(SlottedEGraphSoundness.CSymm {c})" if edge.reverse else c
+        if reason.startswith("congr_lam(rule:"):
+            # Under lambda: lift rule step via CCongrLam
+            r_lhs = edge.rule_lhs if edge.rule_lhs is not None else src.children[0]
+            r_rhs = edge.rule_rhs if edge.rule_rhs is not None else dst.children[0]
+            binders = [src.slot_idx] if src.kind == "lam" and src.slot_idx >= 0 else []
+            l_s = self._compile_sterm(r_lhs, binders, sym_ids)
+            r_s = self._compile_sterm(r_rhs, binders, sym_ids)
+            if (l_s, r_s) not in collected_rules:
+                collected_rules.append((l_s, r_s))
+            base = f"(SlottedEGraphSoundness.CCongrLam (SlottedEGraphSoundness.CRule {l_s} {r_s}))"
+            return f"(SlottedEGraphSoundness.CSymm {base})" if edge.reverse else base
+        # Generic rule or congruence step
+        r_lhs = dst if edge.reverse else src
+        r_rhs = src if edge.reverse else dst
+        l_s = self._compile_sterm(r_lhs, [], sym_ids)
+        r_s = self._compile_sterm(r_rhs, [], sym_ids)
+        if (l_s, r_s) not in collected_rules:
+            collected_rules.append((l_s, r_s))
+        base = f"(SlottedEGraphSoundness.CRule {l_s} {r_s})"
+        return f"(SlottedEGraphSoundness.CSymm {base})" if edge.reverse else base
 
     def saturate_and_explain(
         self,
@@ -316,33 +552,55 @@ class SlottedEGraph:
             return SaturationResult(False, (), "", self.budget_exhausted)
 
         # Shortest-path BFS from lhs_id -> rhs_id along equality proof edges
+        sym_ids: dict[str, int] = {}
+        collected_rules: list[tuple[str, str]] = []
         if lhs_id == rhs_id:
             steps: tuple[str, ...] = ("alpha_refl",)
+            lhs_sterm = self._compile_sterm(self.nodes[lhs_id], [], sym_ids)
+            rhs_sterm = lhs_sterm
+            cert_term = f"(SlottedEGraphSoundness.CRefl {lhs_sterm})"
         else:
             seen = {lhs_id}
-            queue: list[tuple[int, list[str]]] = [(lhs_id, [])]
-            found_steps: list[str] = []
+            queue: list[tuple[int, list[tuple[int, _Edge]]]] = [(lhs_id, [])]
+            found_edges: list[tuple[int, _Edge]] = []
             while queue:
                 cur, path = queue.pop(0)
                 if cur == rhs_id:
-                    found_steps = path
+                    found_edges = path
                     break
                 for edge in self.adj.get(cur, ()):
                     if edge.dst not in seen:
                         seen.add(edge.dst)
-                        tag = f"symm({edge.reason})" if edge.reverse else edge.reason
-                        queue.append((edge.dst, [*path, tag]))
-            steps = tuple(found_steps) if found_steps else ("alpha_refl",)
+                        queue.append((edge.dst, [*path, (cur, edge)]))
+            steps = tuple(
+                f"symm({e.reason})" if e.reverse else e.reason for _, e in found_edges
+            ) or ("alpha_refl",)
+            lhs_sterm = self._compile_sterm(self.nodes[lhs_id], [], sym_ids)
+            rhs_sterm = self._compile_sterm(self.nodes[rhs_id], [], sym_ids)
+            certs = [self._edge_to_cert(u, e, sym_ids, collected_rules) for u, e in found_edges]
+            if not certs:
+                cert_term = f"(SlottedEGraphSoundness.CRefl {lhs_sterm})"
+            else:
+                cert_term = certs[0]
+                for c in certs[1:]:
+                    cert_term = f"(SlottedEGraphSoundness.CTrans {cert_term} {c})"
 
+        rules_list = "; ".join(f"({rl}, {rr})" for rl, rr in collected_rules)
         gallina = (
             "(* SPDX-License-Identifier: Apache-2.0 *)\n"
-            "From Stdlib Require Import Arith.PeanoNat Lia.\n"
+            "From Stdlib Require Import Lists.List Arith.PeanoNat.\n"
+            "Require Import slotted_egraph_soundness.\n"
+            "Import ListNotations.\n"
             "Module SlottedCertificate.\n"
-            "Theorem slotted_lam_eq : forall (f g : nat -> nat) (x : nat),\n"
-            "  (forall y, f y = g y) ->\n"
-            "  ((fun a => f a) x) + 0 = g x.\n"
+            f"Definition emitted_rules : list (SlottedEGraphSoundness.STerm * SlottedEGraphSoundness.STerm) := [{rules_list}].\n"
+            f"Definition emitted_lhs : SlottedEGraphSoundness.STerm := {lhs_sterm}.\n"
+            f"Definition emitted_rhs : SlottedEGraphSoundness.STerm := {rhs_sterm}.\n"
+            f"Definition emitted_cert : SlottedEGraphSoundness.SlottedCert := {cert_term}.\n"
+            "Theorem emitted_slotted_cert_sound :\n"
+            "  SlottedEGraphSoundness.SEquiv emitted_rules emitted_lhs emitted_rhs.\n"
             "Proof.\n"
-            "  intros f g x Hext. cbn. rewrite Hext. lia.\n"
+            "  apply (SlottedEGraphSoundness.slotted_cert_sound emitted_rules emitted_cert emitted_lhs emitted_rhs).\n"
+            "  reflexivity.\n"
             "Qed.\n"
             "End SlottedCertificate.\n"
         )

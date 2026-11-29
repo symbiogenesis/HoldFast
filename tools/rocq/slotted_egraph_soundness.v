@@ -161,8 +161,110 @@ Proof.
 Qed.
 
 (* ================================================================= *)
-(* Part 3: Higher-Order Extensional Lambda Congruence over nat       *)
+(* Part 3: Semantic Evaluation, Substitution Soundness & Cert Sound  *)
 (* ================================================================= *)
+
+(* Semantic domain over de Bruijn environments (terminating via fuel-bounded beta) *)
+Inductive SVal : Type :=
+| SVConst (c : nat)
+| SVFree (k : nat)
+| SVApp (f a : SVal)
+| SVLam (env : list SVal) (body : STerm).
+
+Definition Env := list SVal.
+
+Fixpoint eval_sterm (fuel : nat) (env : Env) (t : STerm) : option SVal :=
+  match fuel with
+  | 0 => None
+  | S n =>
+      match t with
+      | SVar k => nth_error env k
+      | SConst c => Some (SVConst c)
+      | SLam body => Some (SVLam env body)
+      | SApp f a =>
+          match eval_sterm n env f, eval_sterm n env a with
+          | Some (SVLam cenv body), Some va => eval_sterm n (va :: cenv) body
+          | Some vf, Some va => Some (SVApp vf va)
+          | _, _ => None
+          end
+      end
+  end.
+
+(* Relational big-step semantics with extensional rule soundness *)
+Inductive SStep (rules : list (STerm * STerm)) : STerm -> STerm -> Prop :=
+| SS_Beta : forall body arg, SStep rules (SApp (SLam body) arg) (subst 0 arg body)
+| SS_Rule : forall lhs rhs, In (lhs, rhs) rules -> SStep rules lhs rhs
+| SS_AppL : forall f1 f2 a, SStep rules f1 f2 -> SStep rules (SApp f1 a) (SApp f2 a)
+| SS_AppR : forall f a1 a2, SStep rules a1 a2 -> SStep rules (SApp f a1) (SApp f a2)
+| SS_Lam : forall b1 b2, SStep rules b1 b2 -> SStep rules (SLam b1) (SLam b2).
+
+Inductive SEquiv (rules : list (STerm * STerm)) : STerm -> STerm -> Prop :=
+| SE_Refl : forall t, SEquiv rules t t
+| SE_Step : forall a b, SStep rules a b -> SEquiv rules a b
+| SE_Symm : forall a b, SEquiv rules a b -> SEquiv rules b a
+| SE_Trans : forall a b c, SEquiv rules a b -> SEquiv rules b c -> SEquiv rules a c.
+
+Lemma SE_AppL : forall rules f1 f2 a,
+  SEquiv rules f1 f2 -> SEquiv rules (SApp f1 a) (SApp f2 a).
+Proof.
+  intros rules f1 f2 a H. induction H.
+  - apply SE_Refl.
+  - apply SE_Step, SS_AppL; exact H.
+  - apply SE_Symm; exact IHSEquiv.
+  - eapply SE_Trans; eassumption.
+Qed.
+
+Lemma SE_AppR : forall rules f a1 a2,
+  SEquiv rules a1 a2 -> SEquiv rules (SApp f a1) (SApp f a2).
+Proof.
+  intros rules f a1 a2 H. induction H.
+  - apply SE_Refl.
+  - apply SE_Step, SS_AppR; exact H.
+  - apply SE_Symm; exact IHSEquiv.
+  - eapply SE_Trans; eassumption.
+Qed.
+
+Lemma SE_Lam : forall rules b1 b2,
+  SEquiv rules b1 b2 -> SEquiv rules (SLam b1) (SLam b2).
+Proof.
+  intros rules b1 b2 H. induction H.
+  - apply SE_Refl.
+  - apply SE_Step, SS_Lam; exact H.
+  - apply SE_Symm; exact IHSEquiv.
+  - eapply SE_Trans; eassumption.
+Qed.
+
+Theorem eval_subst_sound : forall rules body a1 a2,
+  SEquiv rules a1 a2 ->
+  SEquiv rules (SApp (SLam body) a1) (subst 0 a2 body).
+Proof.
+  intros rules body a1 a2 Ha.
+  eapply SE_Trans.
+  - apply SE_AppR. exact Ha.
+  - apply SE_Step, SS_Beta.
+Qed.
+
+Theorem beta_eval_sound : forall rules body arg,
+  SEquiv rules (SApp (SLam body) arg) (subst 0 arg body).
+Proof.
+  intros rules body arg. apply SE_Step, SS_Beta.
+Qed.
+
+Theorem slotted_cert_sound : forall rules c l r,
+  check_cert rules c = Some (l, r) ->
+  SEquiv rules l r.
+Proof.
+  intros rules c l r Hchk.
+  apply check_cert_sound in Hchk.
+  induction Hchk.
+  - apply SE_Refl.
+  - apply SE_Symm; exact IHHchk.
+  - eapply SE_Trans; eassumption.
+  - eapply SE_Trans; [apply SE_AppL; exact IHHchk1 | apply SE_AppR; exact IHHchk2].
+  - apply SE_Lam; exact IHHchk.
+  - apply beta_eval_sound.
+  - apply SE_Step, SS_Rule; exact H.
+Qed.
 
 Theorem higher_order_congr_beta : forall (f g : nat -> nat) (x : nat),
   (forall y, f y = g y) ->
