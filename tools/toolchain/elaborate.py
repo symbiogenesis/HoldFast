@@ -124,6 +124,7 @@ __all__ = [
 
 
 _EMPTY_INT_FROZENSET: frozenset[int] = frozenset[int]()
+_SYNTAX_SCALAR_TYPES = frozenset({str, int, bool, float, type(None)})
 
 
 class _Elaborator(
@@ -3116,7 +3117,7 @@ def _detach_parsed(value: object) -> object:
         return {k: _detach_parsed(v) for k, v in cast("dict[object, object]", value).items()}
     if kind is list:
         return [_detach_parsed(item) for item in cast("list[object]", value)]
-    if kind in {str, int, bool, float, type(None)}:
+    if kind in _SYNTAX_SCALAR_TYPES:
         return value
     return copy.deepcopy(value)
 
