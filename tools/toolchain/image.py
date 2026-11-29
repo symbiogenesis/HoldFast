@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Minimal position-fixed ELF64 RISC-V executable writer.
-
-Emits `PT_LOAD` segments at their physical addresses along with `.symtab`,
-`.strtab`, and `.shstrtab` sections (`tohost`, `begin_signature`, `end_signature`,
-and program symbols) for the simulator's ELF loader.
+"""Write fixed-address RISC-V ELF64 with physical PT_LOAD segments and .symtab, .strtab and
+.shstrtab for tohost, signature bounds and program symbols used by the simulator's loader.
 """
 
 import struct
@@ -62,10 +59,7 @@ class _Strtab:
 
 def write_elf(path: Path, sections: list[Section], symbols: dict[str, tuple[str, int]],
               entry: int) -> None:
-    """Write `sections` as one ELF64 executable.
-
-    `symbols` maps a name to its emitted section and absolute address.
-    """
+    """Emit ELF64 sections. Symbols map names to sections and absolute addresses."""
     # Keep empty sections that define symbols so those symbols have section indices.
     named = {section for section, _ in symbols.values()}
     sections = [s for s in sections if s.data or s.name in named]
@@ -90,14 +84,12 @@ def write_elf(path: Path, sections: list[Section], symbols: dict[str, tuple[str,
                               (STB_GLOBAL << 4) | STT_NOTYPE, 0,
                               index_of[section], value, 0)
 
-    # Lay out section data after the ELF and program headers. Append the symbol
-    # table, the string tables and the section headers in that order.
+    # After ELF/program headers, emit section data, symbols, strings and section headers in order.
     offset = EHDR_SIZE + PHDR_SIZE * len(sections)
     blobs: list[tuple[int, bytes]] = []
     sh_offsets: list[int] = []
     for section in sections:
-        # Keep file offsets sixteen-byte aligned. The headers below declare
-        # only the alignment the section's absolute address also satisfies.
+        # Align file offsets to 16 bytes. Declare only alignment also satisfied by the absolute address.
         offset = _align_up(offset, 16)
         sh_offsets.append(offset)
         blobs.append((offset, bytes(section.data)))

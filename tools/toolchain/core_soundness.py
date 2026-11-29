@@ -564,8 +564,7 @@ class CoreSoundnessChecker:
                     if target_ret is None:
                         errors.append(f"{step.label}: ExitReturnedLoan requires an active shared escaping loan")
                         continue
-                    # Remove target_ret from pre-exit list so CReturnLoan inserts it once cleanly,
-                    # closing any local loans and preserving OwnerSuspended on its parent.
+                    # Remove target_ret so CReturnLoan inserts it once, closes local loans and keeps the parent OwnerSuspended.
                     loans = [ln for ln in loans if ln.loan_id != target_ret.loan_id]
                     close_local_loans_and_duties("ExitReturnedLoan", target_ret.loan_id)
                     loans = [target_ret, *loans]

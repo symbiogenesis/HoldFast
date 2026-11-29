@@ -1,12 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Bounded grade-directed program synthesis with Rocq verification (Q25ca).
-
-Synthesizes graded programs over a typed component library and graded context
-under a finite :class:`SynthesisBudget`, pruning resource-invalid branches
-immediately, rejecting well-typed but behaviorally wrong candidates against an
-optional specification/oracle, replaying accepted candidates through Rocq (zero
-axioms), and returning explicit :class:`SynthesisResidual` results on failure
-or budget exhaustion.
+"""Synthesize graded programs from typed components and a graded context (Q25ca).
+Prune grade violations, check the optional behavior oracle and replay successes in Rocq
+with zero axioms. Return SynthesisResidual on failure or SynthesisBudget exhaustion.
 """
 
 import hashlib
@@ -558,8 +553,7 @@ def synthesize(
     bounded_grades = resolved_domain in (gi.InferenceDomain.NAT_BOUND, gi.InferenceDomain.AFFINE)
     presence_grades = resolved_domain == gi.InferenceDomain.PRESENCE
 
-    # Keep an unconsumed iterator per goal and fork it for each branch. Only
-    # matching components are buffered, and an early success can stop the scan.
+    # Fork the goal's unconsumed iterator per branch. Buffer only matches and stop on success.
     direct_components: dict[gc.CombinatorType, Iterator[Component]] = {}
     applicable_components: dict[
         gc.CombinatorType, Iterator[tuple[Component, list[tuple[int, gc.CombinatorType]]]]

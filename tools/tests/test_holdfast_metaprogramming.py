@@ -311,7 +311,7 @@ def _hygienic_construction_and_cbv() -> None:
 
 
 def _independent_wire_oracle_encode(variant: str, values: dict[str, int | bytes], capacity: int) -> bytes:
-    """Independent reference byte oracle for Packet: TagPing (0x01) or TagData (0x02 + u8 len + bytes)."""
+    """Independent Packet bytes for TagPing (0x01) and TagData (0x02 + u8 length + bytes)."""
     if variant == "TagPing":
         return b"\x01"
     if variant == "TagData":
@@ -323,7 +323,7 @@ def _independent_wire_oracle_encode(variant: str, values: dict[str, int | bytes]
 
 
 def _codec_derivation_and_independent_oracle() -> None:
-    """Derive codec, elaborate HoldFast output, check concrete wire bytes, negative cases, and wrong-pair oracle."""
+    """Derive and elaborate codecs, then check wire bytes, refusals and a wrong codec pair."""
     source = b"""module Net.Wire;
 
 public union Packet
@@ -459,8 +459,7 @@ private union HiddenPacket
             derivation.decode_bytes(bad_wire)
         ensure(bad_err.exception.kind == "wire_mismatch", f"unexpected error for {bad_wire!r}")
 
-    # 7. Mutated mutually-agreeing wrong encoder/decoder (uses tag 0x7F and swapped order)
-    # passes self-roundtrip, proving the independent concrete byte oracle is what catches it.
+    # 7. Matching wrong codecs (tag 0x7F, swapped order) pass roundtrip. Only the byte oracle fails.
     def wrong_mutated_encode(variant: str, values: dict[str, int | bytes]) -> bytes:
         if variant == "TagPing":
             return b"\x7E"

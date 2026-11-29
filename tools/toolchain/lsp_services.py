@@ -142,8 +142,7 @@ def _span(snapshot: SourceSnapshot, lines: list[str], name: str,
             or (start and (text[start - 1].isascii() and (text[start - 1].isalnum() or text[start - 1] == "_")))
             or (end < len(text) and (text[end].isascii() and (text[end].isalnum() or text[end] == "_")))):
         raise InspectionError("Pure prototype inspection identifier differs from source")
-    # The compiler's sites count normalized Unicode code points. Only the shared
-    # source adapter converts those units to LSP's UTF-16 coordinates.
+    # Convert normalized Unicode code-point sites to LSP UTF-16 only in the shared adapter.
     first = snapshot.diagnostic_position(line, column)
     last = snapshot.diagnostic_position(line, column + len(name))
     return (first["line"], first["character"]), (last["line"], last["character"])
@@ -180,8 +179,7 @@ def _validate(snapshot: SourceSnapshot, raw: dict[str, object]) -> Inspection | 
             raise InspectionError("Pure prototype inspection declarations are unordered or duplicated")
         type_hint = None
         if kind == "variable":
-            # The compiler records each checked local type and whether an
-            # explicit annotation supplied it. The adapter never infers a type.
+            # The compiler supplies local types and whether they were annotated. This adapter projects both.
             if detail != f"{name}: {value_type.result}":
                 raise InspectionError("Invalid pure prototype inferred local type")
             type_hint = f": {value_type.result}"
@@ -304,8 +302,7 @@ def _validate(snapshot: SourceSnapshot, raw: dict[str, object]) -> Inspection | 
             completions.append((start, candidates))
     literal_completions: list[tuple[Position, Position, tuple[int, ...]]] = []
     if "literal_completions" in record:
-        # Reuse the compiler token producer to bind complete literal tokens;
-        # the resolver owns type, scope and static eligibility decisions.
+        # Bind whole literals with the compiler tokenizer. The resolver decides type, scope and static eligibility.
         choices_raw = record["literal_completions"]
         if (not isinstance(choices_raw, list)
                 or len(choices_raw) + len(completions) > MAX_OCCURRENCES):

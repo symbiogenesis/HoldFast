@@ -54,10 +54,8 @@ def _summary(pairs: list[Object]) -> Object:
 def measure(source: bytes, producer: str, *, samples: int = DEFAULT_SAMPLES,
             warmups: int = DEFAULT_WARMUPS,
             clock: Callable[[], int] = time.perf_counter_ns) -> Object:
-    """Measure translation only; compare every result and validate every traced run.
-
-    Recorder construction, trace export/validation and report publication lie outside
-    each timed interval. Warmups execute both paths and are excluded from summaries.
+    """Time translation only and verify all results and traced runs.
+    Exclude recorder setup, export/validation, publication and warmups of both paths.
     """
     _limits(samples, warmups)
     _require(isinstance(producer, str) and _SHA256.fullmatch(producer) is not None,

@@ -164,7 +164,7 @@ def _compiler_fixture(directory: Path, files: dict[str, object], trace_lines: li
 def _execution_variants(
     directory: Path, mutations: Iterable[str], *, available: bool = False,
 ) -> Iterator[tuple[str, dict[str, object], Callable[[Path], Path]]]:
-    """Start each control with the same report and restore any files edited by the previous control."""
+    """Restore modified files and the original report between controls."""
     baseline = _execution_fixture(directory, available=available)
     originals: dict[Path, bytes] = {}
 

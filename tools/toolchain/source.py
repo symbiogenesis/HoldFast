@@ -48,7 +48,7 @@ class SourceSnapshot:
 
     @cached_property
     def _line_starts(self) -> tuple[int, ...]:
-        """UTF-8 offsets of lines delimited by CRLF, CR or LF, including the final empty line."""
+        """UTF-8 line offsets for CRLF, CR or LF, including the final empty line."""
         return (0, *(match.end() for match in re.finditer(rb"\r\n|[\r\n]", self.source)))
 
     @cached_property

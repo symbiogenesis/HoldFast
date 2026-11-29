@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check pure HoldFast declarations and translate them to Gallina.
-
-The Rocq-extracted parser supplies syntax to the name and type checker.
-See the [pure prototype](../../docs/tooling/pure-prototype.md) for its scope.
+"""Typecheck Rocq-parsed pure HoldFast and emit Gallina.
+[Pure subset](../../docs/tooling/pure-prototype.md)
 """
 
 import hashlib
@@ -205,8 +203,7 @@ class _Elaborator:
 
     def __init__(self, facts: Facts | None = None, *, decisions: Decisions | None = None) -> None:
         self.functions: dict[str, _Signature] = {}
-        # Checked functions can refer only to already declared constants, and
-        # later declarations add fresh names to the module scope.
+        # Functions see earlier constants only. Later declarations add fresh names.
         self.constants: dict[str, _Local] = {}
         self.static_work = MAX_STATIC_WORK
         self.guard_evaluation_exhausted = False
@@ -534,8 +531,7 @@ class _Elaborator:
             if local.static is not None:
                 return replace(defined, gallina=term, depth=1, boolean=bool(local.static.value))
             return replace(defined, gallina=term, depth=1)
-        # Specialization may expand a short source argument into a large term.
-        # Bound retained siblings before building the application's joined text.
+        # Budget retained specialized arguments before joining them. Short source arguments can expand.
         collected: list[_Expression] = []
         argument_bytes = 0
         for child in expression.children:
@@ -800,8 +796,7 @@ def _translate(source: bytes, module: syntax.Module, facts: Facts | None = None,
                                    declaration.name.site.line, declaration.name.site.column):
                 definition = (elaborator.constant(declaration) if isinstance(declaration, syntax.Constant)
                               else elaborator.function(declaration))
-        # Emission is ASCII: identifiers are ASCII and comments are not emitted.
-        # Account for separators and the footer before retaining another definition.
+        # ASCII identifiers and omitted comments keep output ASCII. Budget separators and footer before another definition.
         output_bytes += len(definition) + (2 if definitions else 0)
         if output_bytes > MAX_OUTPUT_BYTES:
             raise _error("limit", "pure translation exceeds its output byte budget", declaration.name.site)
@@ -847,10 +842,8 @@ def translate(source: bytes, *, trace: Recorder | None = None) -> Translation:
 
 
 def evaluate(source: bytes, expression: str, value_type: ValueType) -> StaticEvaluation:
-    """Check the original source and one closed compiler constant initializer.
-
-    The [playground contract](../../docs/tooling/playground.md#browser-behavior)
-    restricts this development service to the existing bounded static evaluator.
+    """Check the source and evaluate one closed constant with the bounded static evaluator.
+    [Playground contract](../../docs/tooling/playground.md#browser-behavior)
     """
     global _LAST_ELABORATED  # noqa: PLW0603
     key = _budget_key(source)
@@ -883,8 +876,7 @@ def evaluate(source: bytes, expression: str, value_type: ValueType) -> StaticEva
     try:
         result = elaborator._constant(parsed.declarations[0], {}).static
     except HoldFastError as error:
-        # Evaluation may visit an earlier function's source site. Anchor the
-        # refusal to this console invocation instead of relabeling that site.
+        # A refusal points to the console invocation even when evaluation reaches earlier function code.
         raise HoldFastError(error.kind, 1, 1,
                         f"expression: {error.message}") from error
     if result is None:

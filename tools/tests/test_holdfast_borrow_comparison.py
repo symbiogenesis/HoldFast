@@ -148,7 +148,7 @@ def _direct_indexed_borrows() -> None:
             "cannot prove Seq index is within Seq.Count bounds",
             "out-of-bounds indexed local borrow should fail",
         )
-        # 8. Joined branch where else writes values[k] without i != k and a is read after join
+        # 8. After an else write to values[k] without i != k, read a after the join.
         _check_invalid_direct(
             compiled,
             source.replace(b"if (i < 3 && j < 3 && k < 3 && i != k) {", b"if (i < 3 && j < 3 && k < 3) {"),

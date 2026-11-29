@@ -1,10 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Assurance presets, mixed-assurance linking, and evidence policy enforcement.
-
-Implements the assurance policy contract defined in
-`docs/extensions/assurance-profiles.md` over locked HoldFast package closures
-from `tools/toolchain/packages.py`, `tools/toolchain/solver_ledger.py`, and
-`tools/toolchain/rocq_cache.py`.
+"""Enforce [assurance policy](../../docs/extensions/assurance-profiles.md) over locked closures
+using [packages](packages.py), [solver ledgers](solver_ledger.py) and [Rocq caches](rocq_cache.py).
 """
 
 import hashlib
@@ -1418,7 +1414,7 @@ def verify_evidence_freshness(
     current_closure_sha256: str,
     policy: AssurancePolicy,
 ) -> tuple[bool, str]:
-    """Verify that a prior assurance report remains current for the active lock, closure, and policy."""
+    """Recheck assurance against the current lock, closure and policy."""
     if report_dict.get("status") != "accepted":
         return False, "stale or unestablished evidence: prior report was not accepted"
     if report_dict.get("lock_sha256") != current_lock_sha256:

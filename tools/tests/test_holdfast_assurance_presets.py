@@ -168,8 +168,7 @@ public u32 Ordinary(u32 x)
         ensure(_find_claim(safe_rep, "App", "UseCore", "ensures").status == "established",
                "proved contract under safe should be established")
 
-        # Contracted accepts when selected claim (App.UseCore) has a proved contract,
-        # while unselected App.Ordinary keeps its ordinary baseline interface.
+        # Contracted needs a proved App.UseCore contract. Unselected App.Ordinary keeps its baseline interface.
         contracted_ok = assurance_presets.parse_policy({
             "preset": "contracted",
             "selected_claims": ["App.UseCore", "Core.Math.Identity"],

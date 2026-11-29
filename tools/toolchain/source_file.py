@@ -19,8 +19,7 @@ class SourceFile:
 
 
 def _identity(value: os.stat_result) -> tuple[int, int, int, int]:
-    # Compare identity, size, mtime and bytes. Windows path and descriptor
-    # stats can report different ctime values for the same file.
+    # Compare identity, size, mtime and bytes. Windows can disagree on ctime across path and descriptor.
     return value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns
 
 

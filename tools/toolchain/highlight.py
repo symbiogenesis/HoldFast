@@ -115,8 +115,7 @@ def tree_sitter_grammar(root: Path) -> str:
                       "DECIMAL": "$.number", "NUMBER": "$.number", "STRING": "$.string",
                       "INTERPOLATED_STRING": "$.interpolated_string", "CHARACTER": "$.character",
                       "LIFETIME": "$.lifetime", "HOLE": "$.hole", "SHARED": '"shared"', "EOF": ""})
-    # The secondary lexer uses a single identifier token for both annotation modes.
-    # Their Menhir rule heads therefore share the same lexical representation.
+    # Both annotation mode heads lex as the same identifier token in the secondary lexer.
     terminals["s_type_identifier"] = terminals["s_plain_value_identifier"] = terminals["ANNOTATION_NAME"]
     emitted: dict[str, str] = {}
     pending: list[tuple[str, tuple[str, ...]]] = []
@@ -192,8 +191,7 @@ def tree_sitter_grammar(root: Path) -> str:
         else:
             value = _js_call("choice", *options)
         emitted[instances[(name, args)]] = value
-    # Nullable owner productions are expanded at their call sites; Tree-sitter
-    # permits empty matches only in the start rule.
+    # Expand nullable owner rules at call sites. Tree-sitter allows empty matches only at the start.
     names: set[str] = set()
     for _ in range(len(emitted)):
         found = {name for name, value in emitted.items() if _is_nullable(value, names)}

@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Independent expected syntax and rejection cases for HoldFast's wider surface.
-
-These cases describe source behavior, not semantic acceptance. In particular,
-unknown names, duplicate declarations and invalid resource use must still parse.
+"""Independent wider-syntax expectations. Unknown names, duplicate declarations and invalid
+resource use still parse.
 """
 
 from collections.abc import Callable, Iterator
@@ -4831,8 +4829,7 @@ def _generic_probe_limits(parse: Callable[[bytes], dict[str, Json]]) -> None:
     nested = b"F<T>()"
     for _ in range(79):
         nested = b"F<(" + nested + b")>()"
-    # F<A<B>>() includes a three-token unsuccessful nested probe (nine total).
-    # Outer comparisons add a five-token unsuccessful probe across comments.
+    # F<A<B>>() adds a three-token failed nested probe (nine total). Outer comparisons probe five across comments.
     base = (nested + b";") * 8 + b"F<A<B>>();Outer(F /* comment */ <\n T, A > value);"
     base_count = 8 * (7 * 80 * 80 - 80) // 2 + 9 + 5
     for count in (199_999, 200_000, 200_001):

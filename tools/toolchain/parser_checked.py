@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Build, qualify, and run the Rocq-extracted pure parser.
-
-See the [parser contract](../../docs/tooling/parser.md) for the grammar, proof,
-extraction, and runtime checks.
+"""Build, qualify and run the Rocq-extracted pure parser.
+[Grammar, proof, extraction and runtime checks](../../docs/tooling/parser.md)
 """
 
 import atexit

@@ -384,8 +384,7 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _error(self, status: int, message: str) -> None:
-        # Drain an ordinary bounded body before closing, so Windows can deliver
-        # the error response without resetting a connection with unread bytes.
+        # Drain the bounded body before closing to prevent a Windows reset before the error response.
         lengths = self.headers.get_all("Content-Length", [])
         if (not self._body_read and len(lengths) == 1 and lengths[0].isascii()
                 and lengths[0].isdecimal() and len(lengths[0]) <= 8

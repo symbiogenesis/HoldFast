@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run isolated property tests for source coordinates, editor overlays, and formatting.
-
-See [Generated development tests](../../docs/tooling/tooling-protocols.md#generated-development-tests)
-for the independent oracles, bounds, and failure replay.
+"""Isolate coordinate, editor-overlay and formatting property tests.
+[Oracles, bounds and failure replay](../../docs/tooling/tooling-protocols.md#generated-development-tests)
 """
 
 import contextlib
@@ -86,11 +84,8 @@ class OracleLine:
 
 
 class OracleTextModel:
-    """Independent scalar-traversal and explicit UTF-16 coordinate/edit oracle.
-
-    Computes line breaks, UTF-8 byte boundaries, UTF-16 unit counts, line-end
-    clamping, and sequential ranged edits directly from Unicode scalar values
-    without calling any `SourceSnapshot` helper.
+    """Derive line breaks, UTF-8 boundaries, UTF-16 counts, clamping and sequential edits
+    from Unicode scalars, independently of SourceSnapshot.
     """
 
     def __init__(

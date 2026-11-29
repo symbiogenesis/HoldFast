@@ -116,8 +116,7 @@ def _strict_response_json() -> None:
             raw = b'{"schema":1,"ast":' + b"[" * depth + b"0" + b"]" * depth + b"}"
             with patch.object(parser.json, "loads", side_effect=AssertionError("unbounded JSON decoding")):
                 _expect_failure(compiled, subprocess.CompletedProcess([], 0, raw, b""), "nesting bound")
-        # Brackets, escaped quotes and escaped backslashes inside a JSON string
-        # consume no container budget, regardless of their byte count.
+        # Brackets, escaped quotes and escaped backslashes in strings use no JSON container budget.
         spelling = '[{\\"' * (parser.MAX_RESPONSE_DEPTH + 1)
         escaped = {**ast, "description": spelling}
         with patch.object(parser.subprocess, "run", return_value=_response({"schema": 1, "ast": escaped})):

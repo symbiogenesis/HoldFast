@@ -15,8 +15,7 @@ from toolchain.elaborate_types import GallinaOrigin
 
 def _coordinates() -> None:
     source = "x\r\n🧭 y\rc".encode()
-    # Generated order visits c (2,0), then y (1,3). Two UTF-16 units in
-    # the generated prefix end the first mapped segment at column 2.
+    # Generated order is c (2,0), then y (1,3). The two-unit UTF-16 prefix ends at column 2.
     origins = [GallinaOrigin(1, 1, (10, 11), (10, 11), "declaration"),
                GallinaOrigin(3, 1, (8, 9), (8, 9), "word-equation")]
     record = json.loads(maps._source_map("in #1.hf", source, "stub\n🗺\n\nabc\n", origins))

@@ -402,8 +402,7 @@ def _absolute_read_deadline() -> None:
             with socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=2) as connection:
                 connection.sendall(prefix)
                 start = time.monotonic()
-                # Keep traffic inside the inactivity timeout while exceeding the
-                # whole-request deadline; the service must still release its slot.
+                # Exceed the request deadline without timing out on inactivity. The server still frees the slot.
                 for _ in range(6):
                     time.sleep(0.06)
                     try:

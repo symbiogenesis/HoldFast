@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Canonical 32-bit instruction encodings and register tables for the purecap assembler.
-
-Loads the generated instruction encoding table (`tools/generated/dialect-table.json`)
-along with the authored `fence` row and register/CSR/SCR name mappings used by
-[asm.py](asm.py).
+"""Load canonical 32-bit encodings from the [generated table](../generated/dialect-table.json).
+Supply the authored fence row and register/CSR/SCR names to [asm.py](asm.py).
 """
 
 import json
@@ -26,7 +23,7 @@ ABI_NAMES = (
 
 
 def _registers() -> dict[str, int]:
-    """Build the lookup table mapping `xN`, `cN`, `cxN`, ABI, and `c`-prefixed ABI register names to indices `0..31`."""
+    """Map xN, cN, cxN, ABI and c-prefixed ABI register names to 0..31."""
     table: dict[str, int] = {}
     for number, abi in enumerate(ABI_NAMES):
         table[f"x{number}"] = number
@@ -76,10 +73,8 @@ class AsmError(Exception):
 
 @dataclass(frozen=True)
 class Slot:
-    """Bit-field placement and range rules for one instruction operand.
-
-    `pieces` holds `(word_hi, word_lo, src_hi, src_lo)` bit slices; `align` is the
-    required power-of-two alignment factor (`1` when unshifted).
+    """Operand bit slices (word_hi, word_lo, src_hi, src_lo) and power-of-two alignment.
+    Unshifted operands use align=1.
     """
 
     kind: str
@@ -123,7 +118,7 @@ KINDS: Final[dict[str, str]] = {
 
 
 def _fence() -> Row:
-    """Return the authored `fence` row (whose unstructured assembly clause in the model omits operand slots)."""
+    """Authored fence row fills operand slots absent from the model's assembly clause."""
     return Row(
         ctor="FENCE",
         site="model/model/extensions/I/base_insts.sail",

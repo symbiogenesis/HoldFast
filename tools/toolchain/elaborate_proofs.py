@@ -46,8 +46,7 @@ _MAX_NAT_BOUND_JOINS = 256
 class _ProofsMixin:
     def constant_value(self: _Elaborator, node: Node, environment: dict[str, _Binding]) -> tuple[_Binding, _Term]:
         previous = self.static_forbidden
-        # Retain the surrounding bindings while checking the whole initializer.
-        # Fresh lambda/function locals are distinct from its runtime inputs.
+        # Check the whole initializer under surrounding bindings, keeping fresh callable locals distinct.
         self.static_forbidden = (set() if previous is None else previous) | {
             id(binding) for binding in environment.values() if not binding.constant}
         try:
@@ -966,8 +965,7 @@ class _ProofsMixin:
                     callable_type = self.constants[head.value].type
                     proof = _constant(name)
                     for arg in args:
-                        # Only the declared callable's binders also belong to its guarantee.
-                        # Arguments to a returned function cannot discharge a proof premise.
+                        # Guarantees bind only the declared callable's arguments. Returned functions' arguments cannot discharge premises.
                         if signature.kind != "pi" or callable_type.kind != "pi" or signature.value != callable_type.value:
                             break
                         proof = _app(proof, arg)

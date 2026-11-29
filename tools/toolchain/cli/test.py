@@ -49,9 +49,8 @@ LANE: Lane = "host" if sys.platform == "win32" else "guest"
 
 TESTS = Path(__file__).resolve().parents[2] / "tests"
 
-# Top-level declaration marking a test module's cases as independent across shards.
-# The parent process scans the module source with `_DECLARED`, and the worker verifies
-# that the imported module's attribute matches.
+# Mark a module safe to shard by case. The worker checks the attribute against
+# the parent's _DECLARED source scan.
 INDEPENDENT = "INDEPENDENT_CASES"
 _DECLARED = re.compile(rf"(?m)^{INDEPENDENT} = True$")
 
@@ -70,11 +69,8 @@ class ModuleReport(Reporter):
 
 
 def _lanes() -> frozenset[Lane]:
-    """Return the `Case.lane` values runnable in this process.
-
-    Admits `"any"` and the current platform lane (`"host"` on Windows, `"guest"` on
-    Linux), plus `"toolchain"` on a Linux guest when the expected opam switch is
-    installed.
+    """Allow any and the current OS lane (host on Windows, guest on Linux).
+    Allow toolchain on Linux with the expected opam switch.
     """
     lanes: set[Lane] = {"any", LANE}
     if LANE == "guest" and env.SAIL_SWITCH in switches():
@@ -93,11 +89,9 @@ def _module_names(only: str | None) -> list[str]:
 
 
 def _load(name: str, split: bool | None = None) -> list[Case] | str:
-    """Import a test module inside a worker and return its validated `Case` list or an error string.
-
-    Importing inside the worker allows cases to carry unpicklable closures and keeps
-    module patches isolated. When `split` is not `None`, verifies that the module's
-    runtime `INDEPENDENT_CASES` attribute matches the source scan.
+    """Import a test module in its worker and return validated cases or an error.
+    Worker imports support unpicklable closures and isolate patches. When split is set,
+    require runtime INDEPENDENT_CASES to agree with the source scan.
     """
     try:
         module = importlib.import_module(f"tests.{name}")
@@ -158,7 +152,7 @@ def _fanout_count(raw: str, total_modules: int, worker_budget: int, *, heavy: bo
 def _run_cases(name: str, cases: list[Case] | str, slow: bool,
                lanes: frozenset[Lane], case_shard: Shard | None = None, *,
                emit: bool = True) -> ModuleReport:
-    """Run a module's selected cases (or the case shard's stride before `--slow` and lane filtering)."""
+    """Run selected cases, applying the shard stride before slow and lane filters."""
     rep = ModuleReport()
     if isinstance(cases, str):
         rep.failure_messages.append(cases)
@@ -198,8 +192,7 @@ def _run_cases(name: str, cases: list[Case] | str, slow: bool,
 def _run_module(name: str, slow: bool, lanes: frozenset[Lane], shard: Shard | None = None,
                 splits: frozenset[str] = frozenset(), *,
                 worker_shard: Shard | None = None) -> ModuleReport:
-    """Load and run one module, retaining its captured output on failure. Under `shard`,
-    a module named in `splits` runs that shard's share of its cases."""
+    """Run a module (or its case shard for split modules) and retain output on failure."""
     split = name in splits
     started = time.perf_counter()
     output = StringIO()
@@ -263,10 +256,7 @@ def _merge_reports(name: str, parts: list[ModuleReport]) -> ModuleReport:
 def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         shard: Shard | None = None, record: Path | None = None,
         require_toolchain: bool = False) -> Reporter:
-    """Run the selected test suite and return the aggregated `Reporter`.
-
-    If `record` is set, writes per-module case counts and durations to that path.
-    """
+    """Run the suite and aggregate its verdicts. Optional record gets module counts and durations."""
     if jobs is not None and jobs < 1:
         raise ValueError("jobs must be positive")
     if only is not None and shard is not None:
@@ -284,8 +274,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         except ValueError as err:
             rep.report("tests", "invalid partition:", [str(err)])
             return rep
-        # Partition over all modules before separating split modules so adding
-        # INDEPENDENT_CASES to a module does not shift other modules between shards.
+        # Partition all modules first so enabling case sharding leaves other module assignments stable.
         sources = {name: _module_source(name) for name in names}
         splits = frozenset(name for name, raw in sources.items() if _DECLARED.search(raw) is not None)
         whole = set(selected) - splits

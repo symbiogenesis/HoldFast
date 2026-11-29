@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check generated Menhir sentences against independent AST and span oracles.
-
-See [Generated syntax campaigns](../../docs/tooling/parser.md#generated-syntax-campaigns)
-for the bounds, renderer, controls, and replay format.
+"""Compare generated Menhir parses with independent AST and span oracles.
+[Bounds, renderer, controls and replay](../../docs/tooling/parser.md#generated-syntax-campaigns)
 """
 
 import copy
@@ -575,11 +573,8 @@ class _OracleNode:
 
 
 class IndependentPureAstOracle:
-    """Independent recursive-descent and precedence-climbing AST/span oracle for `file`.
-
-    Constructs the expected schema-1 JSON syntax tree and half-open UTF-8 byte
-    spans directly from `independent_tokenize(source)` without calling `holdfast.ast`
-    or `holdfast_parser`.
+    """Build independent schema-1 JSON ASTs and half-open UTF-8 spans from independent_tokenize
+    via recursive descent and precedence climbing.
     """
 
     def __init__(self, source: bytes) -> None:
@@ -1267,7 +1262,7 @@ def apply_seeded_fault(
     ast = cast("dict[str, Json]", corrupted["ast"])
 
     if fault_name == "right-associative-subtraction-or-division-action":
-        # Rotate left-associative (a - b) - c or (a / b) / c into a - (b - c):
+        # Reassociate subtraction or division to the right.
         def rotate(node: Json) -> None:
             if isinstance(node, list):
                 for item in node:
@@ -1312,7 +1307,7 @@ def apply_seeded_fault(
         return corrupted
 
     if fault_name == "trailing-comma-span-or-arity-corruption":
-        # When a parameter list has a trailing comma in source, extend the last parameter's span to include the comma:
+        # Include the trailing comma in the last parameter's span.
         comma_after_param = False
         for idx, tok in enumerate(rendered.tokens):
             if (

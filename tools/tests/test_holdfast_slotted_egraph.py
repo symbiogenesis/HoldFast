@@ -53,7 +53,7 @@ def _slotted_saturation_and_rocq_replay() -> None:
     res_alpha = eg.saturate_and_explain(lam_x, lam_y)
     ensure(res_alpha.equivalent and res_alpha.proof_steps == ("alpha_refl",), "alpha-equivalent lambdas should share e-class")
 
-    # 2. Capture-avoidance check: (lam x. x) vs (lam x. free_y) and free var named "$slot_0" must NEVER collide
+    # Keep bound x, free_y and a free name "$slot_0" distinct.
     id_lam = SlottedExpr("lam", binder="x", children=(SlottedExpr("var", name="x"),))
     const_lam = SlottedExpr("lam", binder="x", children=(SlottedExpr("var", name="free_y"),))
     res_cap = eg.saturate_and_explain(id_lam, const_lam)

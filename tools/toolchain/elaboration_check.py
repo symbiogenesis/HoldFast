@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check emitted Gallina with Menhir input and Rocq replay.
-
-Each attempt retains its source, syntax, Gallina, process logs, and input
-identities. See the [elaboration contract](../../docs/tooling/elaboration-prototype.md)
-for the checks and their scope.
+"""Retain source, Menhir syntax, Gallina, process logs and input identities for Rocq replay.
+[Elaboration contract](../../docs/tooling/elaboration-prototype.md)
 """
 
 import copy

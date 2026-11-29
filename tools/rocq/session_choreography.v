@@ -6,9 +6,7 @@ Import ListNotations.
 (* Dependent linear session types and verified choreographies for [quotients-relational-sessions](../../docs/extensions/quotients-relational-sessions.md#dependent-session-types-and-choreographies). *)
 Module SessionChoreography.
 
-(* ================================================================= *)
-(* Part 1: Priority-Ordered Linear Session Types and Duality         *)
-(* ================================================================= *)
+(* Priority-Ordered Linear Session Types and Duality *)
 
 Inductive PayloadTy : Type :=
 | PNat
@@ -63,9 +61,7 @@ Proof.
   - destruct Hord as [Hp [Hl Hr]]. split; [exact Hp | split; [apply IHl | apply IHr]; assumption].
 Qed.
 
-(* ================================================================= *)
-(* Part 2: Global Choreographies and Endpoint Projection (EPP)       *)
-(* ================================================================= *)
+(* Global Choreographies and Endpoint Projection (EPP) *)
 
 Definition RoleId := nat.
 
@@ -132,9 +128,7 @@ Proof.
     rewrite !Nat.eqb_refl. cbn. rewrite IHHwf1, IHHwf2. reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 3: Synchronized Operational Step and Deadlock Freedom        *)
-(* ================================================================= *)
+(* Synchronized Operational Step and Deadlock Freedom *)
 
 Inductive step_pair : SessionType * SessionType -> SessionType * SessionType -> Prop :=
 | Step_CommAB : forall ty p k1 k2,
@@ -214,11 +208,8 @@ Proof.
     split; [exact Hl' | apply prio_ordered_dual; exact Hl'].
 Qed.
 
-(* Concrete CopyRingService choreography: Client (0) <-> Service (1)
-   1. Client sends PCapToken (prio 1)
-   2. Client selects Commit vs Cancel (prio 2)
-      - Commit: Service replies PVerdict (prio 3) -> End
-      - Cancel: Service replies PBool ack (prio 3) -> End *)
+(* Client 0 sends PCapToken, then chooses Commit or Cancel. Service 1 replies
+   PVerdict on Commit or PBool ack on Cancel, then ends. Priorities are 1, 2, 3. *)
 Definition copy_ring_proto : GlobalProto :=
   GComm 0 1 PCapToken 1
     (GChoice 0 1 2
@@ -247,9 +238,7 @@ Proof.
   constructor.
 Qed.
 
-(* ================================================================= *)
-(* Part 4: Multi-Channel Priority Deadlock Freedom & Refinements     *)
-(* ================================================================= *)
+(* Multi-Channel Priority Deadlock Freedom & Refinements *)
 
 (* Dependent payload refinement predicate *)
 Definition PayloadPred (ty : PayloadTy) (v : nat) : Prop :=
@@ -292,8 +281,7 @@ Definition two_proc_channel_sync (p1 p2 : list ChanAction) (ch : ChanId) : Prop 
   | _, _ => False
   end.
 
-(* A 2-channel priority inversion deadlocks: P1 waits on ch0(prio 2) then ch1(prio 1),
-   while P2 waits on ch1(prio 1) then ch0(prio 2): neither ch0 nor ch1 can sync at head! *)
+(* P1 starts on ch0 (priority 2), P2 on ch1 (priority 1). Neither head can sync. *)
 Definition cycle_p1 : list ChanAction := [mkChanAction 0 2 true; mkChanAction 1 1 false].
 Definition cycle_p2 : list ChanAction := [mkChanAction 1 1 true; mkChanAction 0 2 false].
 
@@ -305,8 +293,7 @@ Proof.
   split; intro H; exact H.
 Qed.
 
-(* When two dual processes have matching minimum head priority on the same channel,
-   synchronization succeeds immediately without priority inversion. *)
+(* Dual heads on the same channel and minimum priority synchronize immediately. *)
 Definition dual_action_lists (p1 p2 : list ChanAction) : Prop :=
   match p1, p2 with
   | [], [] => True

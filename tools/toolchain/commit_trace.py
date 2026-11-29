@@ -21,8 +21,7 @@ RECORD_RE = re.compile(r"^(?:I \d+ [0-9A-F]{16} [0-9A-F]{8}"
                        r"|[RW] [0-9A-F]+ \d+ [01] [0-9A-F]+"
                        r"|T [01] \d+)$")
 
-# Strip the retirement counter from `I <order> ...` so traces remain comparable
-# across executors that enter through different reset sequences.
+# Strip I's retirement counter so differing reset sequences can still compare.
 _RETIREMENT_ORDER_RE = re.compile(r"^I \d+ ")
 
 

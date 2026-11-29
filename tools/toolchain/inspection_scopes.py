@@ -9,10 +9,8 @@ from toolchain.source import SourceSnapshot
 
 def scopes(document: SourceSnapshot, raw: object, syntax: list[dict[str, object]],
            symbols: list[object], occurrences: list[object], identity: str) -> list[dict[str, object]]:
-    """Validate resolver scope decisions against the complete checked syntax inventory.
-
-    The [inspection contract](../../docs/tooling/tooling-protocols.md#pure-development-snapshot-increment)
-    owns these structural links; this adapter performs no name resolution.
+    """Match resolver scope decisions to the complete checked syntax inventory.
+    [Structural scope links](../../docs/tooling/tooling-protocols.md#pure-development-snapshot-increment)
     """
     if not isinstance(raw, dict) or set(raw) != {"scopes", "symbols", "occurrences"}:
         raise ValueError("invalid pure inspection scope decisions")

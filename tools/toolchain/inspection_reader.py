@@ -298,11 +298,9 @@ class Reader:
 
 
 def read(publication: bytes, source: bytes, *, binding: dict[str, object]) -> Reader:
-    """Verify a current serialized snapshot before offline fact queries.
-
-    The caller supplies the current compiler/configuration/target binding; the
-    [consumer contract](../../docs/tooling/tooling-protocols.md#pure-development-snapshot-increment)
-    distinguishes this structural reader from a source-correspondence proof.
+    """Verify a serialized snapshot before offline queries using the caller's current
+    compiler/configuration/target binding.
+    [Structural reader contract](../../docs/tooling/tooling-protocols.md#pure-development-snapshot-increment)
     """
     if len(source) > MAX_SOURCE_BYTES:
         raise ValueError("inspection source exceeds consumer byte bound")

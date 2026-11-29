@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The type gate's bounded execution, structured policy and coverage controls.
-
-Configuration fixtures preserve reviewed acceptance and refusal cases while
-schemas own shape decisions and diagnostic wording. The remaining controls hold
-explicit filename coverage, suppression scope and platform-import behavior.
+"""Test bounded execution, configuration and coverage of the type gate.
+Schemas own shape decisions and wording. Controls cover filenames, suppressions and platforms.
 """
 
 import json
@@ -66,8 +63,7 @@ def _parse_ruff() -> None:
 
 
 def _summarize_ordering() -> None:
-    # Codes sort by falling count and then by code; within one code the tool's own
-    # order is preserved.
+    # Sort by descending count then code, keeping tool order within each code.
     rep = Reporter()
     findings = [("B900", "b-one"), ("A100", "a-one"), ("B900", "b-two"),
                 ("A100", "a-two"), ("C500", "c-one")]
@@ -96,8 +92,7 @@ def _summarize_truncation() -> None:
 
 
 def _summarize_counts_findings_not_lines() -> None:
-    # `rep.findings` counts findings rather than output lines: rule headers add lines
-    # below `PER_RULE`, and truncation collapses excess findings into one tail line.
+    # findings counts entries. Headers add lines below PER_RULE and truncation combines excess entries.
     rep = Reporter()
     findings = [("A100", "a-one"), ("A100", "a-two"), ("B900", "b-one")]
     typecheck._summarize(rep, "stub", "finding(s):", findings, "clean")
@@ -228,8 +223,7 @@ def _failed_check_requires_a_diagnostic() -> None:
 
 
 def _pin_gate_refusals() -> None:
-    # A drifted version and an absent tool are each one worded finding, and neither
-    # lets the check run at all.
+    # A missing or mismatched tool gives one finding and blocks the check.
     rep = _run_stub_checker(_checker_stub_body(0, finding=False), "1.0.0")
     joined = "\n".join(rep.out)
     ensure("version(s) other than the pinned one:" in joined
@@ -275,11 +269,9 @@ _TY_TOML = Path(typecheck.__file__).resolve().parents[2] / "ty.toml"
 _ALL_ERROR = '[rules]\nall = "error"\n'
 _ENV = '\n[environment]\npython-platform = "linux"\nextra-paths = ["."]\n'
 _SRC = '\n[src]\nexclude = ["**/__pycache__/**"]\nrespect-ignore-files = false\n'
-# The tables beside `[rules]` that the gate requires, `[src]` last so that a case
-# can append a key to it.
+# Required tables beside [rules]. Keep [src] last to append a key in a control.
 _HELD = _ENV + _SRC
-# The smallest ty.toml the gate admits: the tables it holds exactly, and the two
-# environment values it holds.
+# Minimal valid ty.toml with exact tables and both environment values.
 _ADMITTED = _ALL_ERROR + _HELD
 
 
@@ -863,8 +855,7 @@ def _file_suppressions_refused() -> None:
 
 
 def _ruff_ignore_reaches_one_line() -> None:
-    # Verify that `ignore[...]` suppresses only the immediately following logical line
-    # (or bracketed/same-line target), leaving all other E711 sites active.
+    # Suppress only the target logical line (including bracketed or same-line forms). Keep other E711s.
     lines = (
         "x = y = None",                          # 1
         "# ruff: ignore[E711]",                  # 2
@@ -1032,8 +1023,7 @@ def _unadmitted(site: str, test: str, names: str = "fcntl") -> str:
 
 
 def _imports_refused_outside_functions() -> None:
-    # Reject banned imports outside functions unless guarded by an admitted `sys.platform`
-    # check that excludes at least one platform.
+    # Outside functions, banned imports need an admitted guard excluding at least one platform.
     refused = {
         "receiver.py": "if args.platform == 'linux':\n    import fcntl\n",
         "fromsys.py": "from sys import platform\n\nif platform == 'linux':\n    import fcntl\n",
@@ -1227,7 +1217,7 @@ def _imports_refused_where_the_running_platform_lacks_them() -> None:
 
 
 def _imports_fail_closed() -> None:
-    # Fail closed when `ruff.toml` lacks a valid banned-import list or when a candidate module cannot be read or parsed.
+    # Refuse invalid banned-import policy or unreadable/unparseable modules.
     for config, expected in ((None, "cannot be read"),
                              ("[lint\n", "cannot be read"),
                              ('[lint]\nselect = ["ANN"]\n', "to None;"),
@@ -1371,9 +1361,8 @@ _SEPARABLE = {"_tkinter": _TCL_TK, "tkinter": _TCL_TK,
 
 
 def _banned_list_covers_what_cannot_be_imported() -> None:
-    # Every stdlib module that fails to import on this platform (excluding optional C
-    # extensions) but resolves under `ty` on both platforms must be covered by
-    # `banned-module-level-imports` in `ruff.toml`.
+    # List platform-missing stdlib imports that ty resolves on both platforms in
+    # banned-module-level-imports. Exclude optional C extensions.
     def omitted(missing: str | None) -> bool:
         return missing is not None and sysconfig.get_config_var(
             f"MODULE_{missing.upper()}_STATE") not in {None, "n/a"}
@@ -1457,8 +1446,7 @@ def _live_runs(root: Path, tracked: frozenset[str]) -> Reporter:
 
 
 def _live_tree_reaches_every_tracked_module() -> None:
-    # Verify that `ty` and `ruff` check every tracked module in the live repository,
-    # and fail closed when a checker is missing or has a version mismatch.
+    # Cover every tracked module with ty and ruff. Missing or mismatched tools must refuse.
     root = Path(typecheck.__file__).resolve().parents[3]
     tracked = typecheck._tracked(root)
     ensure({"toolchain/cli/typecheck.py", "tests/test_typecheck.py"} <= tracked,

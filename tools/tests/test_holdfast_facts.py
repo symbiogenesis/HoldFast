@@ -50,8 +50,7 @@ def _expected() -> dict[str, object]:
         ("Other", "function", "public Nat Other(Nat Step)", 15, 12),
         ("Step", "parameter", "Step: Nat", 15, 22),
     ]
-    # Separate branch y declarations and separate x parameters intentionally use
-    # distinct IDs; the last call uses the function, its argument the parameter.
+    # Branch y's and function x's need distinct IDs. The last call resolves a function and a parameter.
     uses: list[tuple[int, int, int, bool]] = [
         (0, 2, 12, True), (1, 2, 21, True), (2, 3, 7, True),
         (1, 3, 11, False), (2, 4, 10, False),

@@ -262,8 +262,8 @@ def _inflated_neighbor_cannot_hide_runtime_shadow() -> None:
     local_value = source.index(b"Limit", local_name)
     terminal = source.index(b"return", local)
     returned = source.index(b"Copy", terminal)
-    # The omitted ordinary binding would shadow the global constant at the next
-    # initializer. Widening its neighbor must not make that input look static.
+    # The omitted ordinary binding would shadow the constant. Widening its neighbor
+    # must still leave the next initializer nonstatic.
     saved = node("let", statement, hidden_end, name=name("saved", statement + 4),
                  value=node("nat", zero, zero + 1, value="0"))
     constant = node("constant_local", local, source.index(b";", local) + 1,

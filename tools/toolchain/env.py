@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Guest build environment, opam switch configuration, and per-lane build paths.
-
-Proof-environment settings shared with static and proof checks live in
-[proofenv.py](proofenv.py) and are re-exported here.
-"""
+"""Configure guest builds, opam and lane paths. Re-export shared settings from [proofenv.py](proofenv.py)."""
 
 import os
 import sys

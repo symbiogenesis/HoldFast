@@ -103,10 +103,8 @@ def _transcript(value: object) -> Object:
 
 
 def validate(document: object, executable: Path) -> Object:
-    """Recheck retained observations and current identities without rerunning a reader.
-
-    These checks detect stale or inconsistent data and authenticate no transcript.
-    A fresh external observation still requires the qualification command.
+    """Check retained observations for staleness and consistency against current identities.
+    Transcript authentication and fresh observations require separate evidence.
     """
     fields = {"schema", "scope", "accepted", "reader", "harness_sha256", "version", "trace",
               "source", "producer_sha256", "negative_controls", "queries", "binding_sha256"}
@@ -237,10 +235,8 @@ def check_version(version: object) -> None:
 
 
 def qualify(executable: Path) -> Object:
-    """Compare independently chosen nanosecond rows with an actual external importer.
-
-    The command accepts an existing pinned binary and performs no downloads. Only
-    a completely validated deterministic fixture reaches the external reader.
+    """Validate the deterministic fixture, then compare its independent nanosecond rows
+    with an existing pinned importer supplied by the caller.
     """
     executable = executable.resolve(strict=True)
     reader, harness = reader_identity(executable), harness_identity()

@@ -44,7 +44,7 @@ def _coordinate_oracle_and_utf16_controls() -> None:
         )) + newline
         oracle = OracleTextModel.from_text(text)
         ensure(len(oracle.lines) == 6, f"expected 6 lines for {newline!r}, got {len(oracle.lines)}")
-        # In the comment, the emoji starts at column 3. It spans two UTF-16 units and four UTF-8 bytes.
+        # The emoji starts at column 3 and spans two UTF-16 units or four UTF-8 bytes.
         ensure(oracle.expected_position_byte_offset(0, 3) == 3, "UTF-16 start of emoji should be byte 3")
         ensure(oracle.expected_position_byte_offset(0, 4) is None, "interior surrogate offset must fail closed")
         ensure(oracle.expected_position_byte_offset(0, 5) == 7, "after 4-byte emoji should be byte 7")

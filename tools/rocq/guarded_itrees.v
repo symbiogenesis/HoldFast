@@ -6,9 +6,7 @@ Import ListNotations.
 (* Step-indexed Interaction Trees in minimal CIC (strictly avoiding coinductive primitives) for [credits-reactive-layouts](../../docs/extensions/credits-reactive-layouts.md#guarded-interaction-trees). *)
 Module GuardedITrees.
 
-(* ================================================================= *)
-(* Part 1: Parameterized Event Interface & Inductive Horizon ITrees  *)
-(* ================================================================= *)
+(* Parameterized Event Interface & Inductive Horizon ITrees *)
 
 Inductive EchoEvent : Type -> Type :=
 | EvRecvPacket : EchoEvent nat
@@ -45,13 +43,13 @@ Fixpoint approx {E : Type -> Type} {R : Type} (n : nat) (t : ITree E R) : ITree 
       end
   end.
 
-(* Coherent family of finite approximations — models coinductive ITrees in minimal CIC *)
+(* Coherent finite approximations model coinductive ITrees in minimal CIC. *)
 Record CoherentITree (E : Type -> Type) (R : Type) : Type := mkCoherentITree {
   it_at : nat -> ITree E R;
   it_coh : forall n, approx n (it_at (S n)) = it_at n;
 }.
 
-(* Productive guarded loop unrolling indexed by explicit fuel (no CoFixpoint). *)
+(* Fuel-indexed guarded unrolling stays productive without CoFixpoint. *)
 Inductive StepF (E : Type -> Type) (S R : Type) : Type :=
 | SRet (r : R)
 | STau (next : S)
@@ -72,7 +70,6 @@ Fixpoint guarded_iter {E : Type -> Type} {S R : Type} (fuel : nat) (body : S -> 
       end
   end.
 
-(* Pointwise approximation on non-branching `ITVis` continuations is proved via `eutt_n` below *)
 Theorem guarded_iter_ret_approx : forall (E : Type -> Type) (St R : Type) n (body : St -> StepF E St R) st r,
   body st = SRet r ->
   approx (S n) (guarded_iter (S (S n)) body st) = guarded_iter (S n) body st.
@@ -80,12 +77,9 @@ Proof.
   intros E St R n body st r Hret. cbn. rewrite Hret. reflexivity.
 Qed.
 
-(* Note: `approx n (guarded_iter (S n) ...)` holds pointwise; full extensional equality on
-   `ITVis` continuations uses `eutt_n` (avoiding `funext` in minimal CIC!). *)
+(* Use eutt_n for pointwise approximation on nonbranching ITVis continuations without funext. *)
 
-(* ================================================================= *)
-(* Part 2: Weak Horizon Equivalence Up To Finite Tau Steps           *)
-(* ================================================================= *)
+(* Weak Horizon Equivalence Up To Finite Tau Steps *)
 
 Fixpoint peel_tau {E : Type -> Type} {R : Type} (budget : nat) (t : ITree E R) : ITree E R :=
   match budget with
@@ -204,9 +198,7 @@ Proof.
   - destruct e; cbn [eutt_n echo_vis_match]; [intro p; apply IH | split; [reflexivity | apply IH]].
 Qed.
 
-(* ================================================================= *)
-(* Part 3: Event Handler Interpretation & Productive Echo Service    *)
-(* ================================================================= *)
+(* Event Handler Interpretation & Productive Echo Service *)
 
 Record EchoHandler : Type := mkEchoHandler {
   recv_next : nat -> nat;

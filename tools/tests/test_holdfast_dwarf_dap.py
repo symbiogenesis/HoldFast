@@ -41,7 +41,7 @@ def _refusal(action: Callable[[], object], expected_fragment: str) -> None:
 
 def _rewrite_elf_section(elf_bytes: bytes, section_name: str, new_data: bytes, *,
                          new_flags: int | None = None) -> bytes:
-    """Return a copy of an ELF64 sidecar with one section's payload (and optional flags) mutated."""
+    """Copy an ELF64 sidecar with one section's payload and optionally flags changed."""
     e_shoff = struct.unpack_from("<Q", elf_bytes, 40)[0]
     e_shnum, e_shstrndx = struct.unpack_from("<HH", elf_bytes, 60)
     _, _, _, _, str_off, str_size, *_ = struct.unpack_from(
@@ -76,7 +76,7 @@ def _rewrite_elf_section(elf_bytes: bytes, section_name: str, new_data: bytes, *
 
 
 def _rebind_sidecar_manifest(bundle: dwarf_debug.DwarfBundle, sidecar_bytes: bytes) -> None:
-    """Rewrite sidecar bytes and update manifest sidecar digest so DWARF parser checks run directly."""
+    """Update the digest with mutated sidecar bytes to reach the DWARF parser."""
     bundle.sidecar_path.write_bytes(sidecar_bytes)
     manifest = json.loads(bundle.manifest_path.read_text(encoding="utf-8"))
     manifest["sidecar"]["size"] = len(sidecar_bytes)

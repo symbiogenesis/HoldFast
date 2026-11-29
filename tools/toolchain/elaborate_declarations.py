@@ -143,13 +143,9 @@ class _DeclarationsMixin:
         goal: _Term,
         fact_bools: list[_Term],
     ) -> tuple[_Term, bool]:
-        """Close a solver-discharged goal into the statement the solver established.
-
-        The goal is quantified over its declaration binders. When it also mentions
-        elaboration-local variables, such as symbolic loop states, every fact the
-        solver could see becomes an explicit premise over those variables, so the
-        statement records the discharged verification condition rather than a
-        stronger claim. Returns the statement and whether generalization occurred.
+        """Generalize a solver result over declaration binders.
+        For elaboration locals such as loop states, include every visible fact as a premise
+        so the statement matches the discharged condition. Return it and whether it generalized.
         """
         bound = {cast("int", v.value) for v in binders}
         extra_ids = set(self.free(goal)) - bound
@@ -183,10 +179,8 @@ class _DeclarationsMixin:
         reason: str,
         generic_count: int,
     ) -> _Term:
-        """Emit an explicit, counted assumption for an obligation without a kernel proof.
-
-        The kernel sees the real statement; `Print Assumptions` names the axiom, and
-        the preceding marker records its source location and reason for the ledger.
+        """Emit a counted axiom with the original obligation.
+        Print Assumptions names it. Its marker supplies the ledger's location and reason.
         """
         self.complete(statement)
         axiom = f"holdfast_solver_{emitted}"

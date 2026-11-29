@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Proof-toolchain paths, filesystem classification, and worktree Git overlays.
-
-Shared by [env.py](env.py) and [corpus.py](corpus.py) without
-importing model-build state from [env.py](env.py).
+"""Share proof paths, filesystem checks and Git overlays with [env.py](env.py) and
+[corpus.py](corpus.py) independently of model builds.
 """
 
 import os
@@ -64,11 +62,9 @@ def _gitdir_pointer(root: Path) -> str | None:
 
 
 def lane_of(root: Path, *, declared: bool = True) -> str:
-    """Return the worktree lane name for `root`, or `""` for the primary worktree.
-
-    Honors `VOS_LANE` when `declared=True`. Otherwise inspects `.git`: if it is a
-    pointer file targeting `<repo>/.git/worktrees/<name>`, returns `<name>` in
-    lowercase (distinguishing linked worktrees from submodules under `.git/modules/`).
+    """Resolve a lowercase worktree lane or return "" for the primary checkout.
+    With declared=True, honor VOS_LANE. Otherwise recognize .git/worktrees/<name> pointers.
+    Submodule pointers use .git/modules.
     """
     if declared:
         override = os.environ.get("VOS_LANE")
@@ -87,7 +83,7 @@ def build_root() -> Path:
 
 
 def lane_dir(root: Path, lane: str) -> Path:
-    """Return `root / f"lane-{lane}"` for a named worktree lane, or `root` for the primary worktree."""
+    """Use lane-<lane> under root for a linked worktree, or root for the primary."""
     return root / f"lane-{lane}" if lane else root
 
 
@@ -97,7 +93,7 @@ def lane_root(lane: str) -> Path:
 
 
 def mount_type(mountinfo: str, path: PurePosixPath | str) -> str:
-    """Return the filesystem type of the longest mount point in `mountinfo` prefixing `path`, or `""`."""
+    """Filesystem type at the longest mountinfo path prefix, or ""."""
     wanted = PurePosixPath(path).as_posix()
     best, kind = -1, ""
     for line in mountinfo.splitlines():
@@ -172,10 +168,8 @@ def rocqchk_command() -> list[str]:
 
 
 def git_dir(root: Path) -> Path | None:
-    """Translate a Windows-created linked worktree's `.git` pointer via `wslpath` when running in WSL.
-
-    Returns `VOS_GIT_DIR` when set, the translated Linux path when `.git` contains a
-    Windows drive path (`C:/...`), or `None` when no translation is needed.
+    """Use VOS_GIT_DIR if set, or translate a Windows drive .git pointer via wslpath in WSL.
+    Return None when translation is unnecessary.
     """
     override = os.environ.get("VOS_GIT_DIR")
     if bool(override):

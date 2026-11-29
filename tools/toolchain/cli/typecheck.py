@@ -39,8 +39,8 @@ PER_RULE = 8
 # Bound every subprocess, including version probes, so a stalled checker is reported.
 TIMEOUT = 120
 
-# Stay below CreateProcess's 32,767 UTF-16-code-unit limit, executable and quotes
-# included. The same modest command bound is safe on the supported Linux hosts.
+# Bound commands within CreateProcess's 32,767 UTF-16 units, including executable and quotes.
+# The same cap fits supported Linux hosts.
 COMMAND_LIMIT = 30_000
 TY_UNSET = frozenset({"TY_LOG", "TY_LOG_PROFILE"})
 
@@ -55,9 +55,8 @@ BANNED = ("lint", "flake8-tidy-imports", "banned-module-level-imports")
 FILE_NOQA = re.compile(r"#\s*(?:ruff|flake8)\s*:\s*(?i:noqa)")
 # Rules allowed in a file-level noqa comment (N999 applies to the filename, not lines).
 FILE_SCOPED = frozenset({"N999"})
-# Multi-line or file-wide Ruff (`file-ignore`, `disable`, `enable`) and isort
-# (`skip_file`, `off`, `on`) suppression directives. Single-line `ignore` and
-# `skip` directives are not matched.
+# Match multiline/file-wide Ruff (file-ignore, disable, enable) and isort (skip_file, off, on)
+# directives. Single-line ignore and skip stay outside this match.
 FILE_RANGE = re.compile(r"#\s*(?:ruff\s*:\s*(?:disable|enable|file-ignore)\b"
                         r"|(?:ruff\s*:\s*)?isort\s*:\s*(?:skip_file|off|on)\b)")
 
@@ -263,11 +262,9 @@ def _settings(config: Path) -> list[str]:
 
 
 def _user_config() -> Path | None:
-    """Return the user-level `ty/ty.toml` path if one exists in the standard config directory.
-
-    `ty` merges user-level configuration from `%APPDATA%\\ty\\ty.toml` (or
-    `~/AppData/Roaming/ty/ty.toml`) on Windows and `$XDG_CONFIG_HOME/ty/ty.toml`
-    (or `~/.config/ty/ty.toml`) on Linux and macOS.
+    """Locate user ty.toml.
+    Windows uses %APPDATA%\\ty\\ty.toml or ~/AppData/Roaming/ty/ty.toml.
+    Linux and macOS use $XDG_CONFIG_HOME/ty/ty.toml or ~/.config/ty/ty.toml.
     """
     if sys.platform == "win32":
         base = os.environ.get("APPDATA", "")
@@ -288,14 +285,14 @@ def _user_config() -> Path | None:
 
 
 def _tracked(root: Path) -> frozenset[str]:
-    """Return indexed Python files under `tools/` that exist in the working tree, relative to `tools/`."""
+    """Existing indexed Python files relative to the tools directory."""
     return frozenset(path.removeprefix(TOOLS) for path in corpus_mod.read_index(root).files
                      if path.startswith(TOOLS) and path.endswith(MODULE_SUFFIXES)
                      and (root / path).is_file())
 
 
 def _run_ty(rep: Reporter, root: Path, tracked: frozenset[str] | None) -> None:
-    """Run `ty` on `tracked` across `TY_PLATFORMS` after validating `tools/ty.toml` and blocking user config/`PYTHONPATH` overrides (stripping `TY_UNSET` env vars)."""
+    """Run ty per TY_PLATFORMS after validating [ty.toml](../../ty.toml) and clearing TY_UNSET user overrides."""
     tools = root / "tools"
     held = ", all rules at error"
     if refused := _settings(tools / "ty.toml"):
@@ -325,7 +322,9 @@ def _run_ty(rep: Reporter, root: Path, tracked: frozenset[str] | None) -> None:
 
 
 def _file_suppressions(tools: Path, tracked: frozenset[str]) -> list[str]:
-    """Tokenize `tracked` `tools` modules (ignoring strings, fail-closed on read/tokenize error) to reject `FILE_RANGE` or unrestricted `FILE_NOQA` suppressions outside `FILE_SCOPED`."""
+    """Tokenize tracked tools modules. Refuse unreadable sources and FILE_RANGE or unrestricted
+    FILE_NOQA outside FILE_SCOPED. Ignore strings.
+    """
     findings: list[str] = []
     for module in sorted(tracked):
         try:
@@ -432,7 +431,7 @@ def _literal(node: ast.expr) -> str | None:
 
 def _literals(node: ast.expr, kinds: tuple[type[ast.Tuple | ast.List | ast.Set], ...]
               ) -> list[str] | None:
-    """Return the string elements of a tuple, list, or set literal of strings, else `None`."""
+    """Extract literal tuple/list/set strings, or return None."""
     if not isinstance(node, kinds):
         return None
     values = [element.value for element in node.elts
@@ -441,11 +440,9 @@ def _literals(node: ast.expr, kinds: tuple[type[ast.Tuple | ast.List | ast.Set],
 
 
 def _platform_value(test: ast.expr, platform: str) -> bool | None:
-    """Evaluate a `sys.platform` guard expression for `platform`, or return `None` if unrecognized.
-
-    Supports `==` and `!=` against a string literal, `in` and `not in` against a
-    tuple/list/set of string literals, `.startswith()` with a string literal or
-    tuple of string literals, and boolean combinations (`not`, `and`, `or`) thereof.
+    """Evaluate a supported sys.platform guard or return None.
+    Allow literal-string equality and inequality, membership in literal string tuples/lists/sets,
+    startswith with a string or string tuple, and not/and/or combinations.
     """
     match test:
         case ast.UnaryOp(op=ast.Not(), operand=operand):
@@ -473,7 +470,7 @@ def _platform_value(test: ast.expr, platform: str) -> bool | None:
 
 
 class Site(NamedTuple):
-    """A non-function-scoped import of a banned module, the platforms reaching it, and its nearest `sys.platform` guard."""
+    """Banned import outside functions, reachable platforms and nearest sys.platform guard."""
     line: int
     names: list[str]
     reach: frozenset[str]
@@ -481,11 +478,8 @@ class Site(NamedTuple):
 
 
 def _platform_imports(tree: ast.Module, banned: frozenset[str]) -> list[Site]:
-    """Collect imports of `banned` modules outside function bodies and the `TY_PLATFORMS` reaching each.
-
-    Skips function and lambda bodies, narrows reachable platforms across recognized
-    `if` guards on `sys.platform`, and conservatively propagates the enclosing
-    reachability through unrecognized guards and other statements.
+    """Collect banned imports outside functions and lambdas with their reachable TY_PLATFORMS.
+    Narrow reachability for recognized sys.platform guards and propagate it elsewhere.
     """
     found: list[Site] = []
     stack: list[tuple[ast.AST, frozenset[str], ast.expr | None]] = [
@@ -528,7 +522,9 @@ def _unfound(names: list[str]) -> list[str]:
 
 
 def _run_imports(rep: Reporter, root: Path, tracked: frozenset[str]) -> None:
-    """Require top-level Ruff-banned imports to be function-scoped or platform-guarded (covering class/`if` bodies missed by TID253/PLC0415 across `TY_PLATFORMS` and missing host modules)."""
+    """Check banned imports outside functions, including class and if bodies missed by TID253/PLC0415.
+    Recognized guards can exclude a platform.
+    """
     tools = root / "tools"
     banned, unread = _banned(tools / "ruff.toml")
     if unread:

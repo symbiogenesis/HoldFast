@@ -1677,8 +1677,7 @@ def _fill_omitted_r_and_pi(
         return t
 
     def sync_lambda_r_to_expected(t: IRTerm, exp: IRTy) -> tuple[IRTerm, IRTy]:
-        # When expected Pi omits r (e.g. from parameter annotation without explicit r),
-        # match expected Pi's r to lambda's inferred r so closed check passes exact r!
+        # If the expected Pi omits r, use the lambda's inferred r for the exact closed check.
         if isinstance(t, IRLam) and isinstance(exp, IRPi):
             dom_f = t.dom
             old = analyzer.env_types.get(t.uid)
@@ -3584,8 +3583,7 @@ class _CoreLowerer:
         # Fill omitted r values inside the IR so Rocq source_check_core verifies exact (s, r) everywhere
         filled_term, filled_exp, uid_aliases = _fill_omitted_r_and_pi(solved_term, solved_exp, self.domain)
 
-        # Extract updated open_body / open_ret / open_params from filled_term
-        # Peel BOTH declaration binders AND leading top-level curried lambdas!
+        # Extract body, result and parameters by peeling declaration binders and leading curried lambdas.
         cur_t: IRTerm = filled_term
         cur_e: IRTy = filled_exp
         open_env_entries: list[tuple[int, IRTy, str]] = []
@@ -3619,8 +3617,8 @@ class _CoreLowerer:
         open_body_filled = cur_t
         open_ret_filled = cur_e
 
-        # Record any extra trailing Pi params behind non-modal-elim bodies (e.g. `Specialize`, `StereoRoute`, `Shape`),
-        # leaving LetBox/LetPair dependent motives unpeeled for result_type_uses.
+        # Collect trailing Pis, e.g. for Specialize, StereoRoute or Shape. Retain LetBox/LetPair
+        # motives for result_type_uses.
         trailing_pi_params: list[tuple[int, str, list[int], GExpr, GExpr | None, bool, IRTy]] = []
         if not isinstance(open_body_filled, (IRLetBox, IRLetPair)):
             probe_e = open_ret_filled
@@ -5033,8 +5031,8 @@ def check(
             "annotation_type_uses": t_ann,
         })
 
-    # If `result` had trailing Pi params (e.g., `Shape` returns `Fn(Vec<Nat, n+n>) -> Vec<Nat, n+n>`),
-    # report `result_type_uses` on the innermost return codomain matching old projection conventions!
+    # Report result_type_uses on the innermost codomain after trailing Pis, e.g. Shape's
+    # Fn(Vec<Nat, n+n>) -> Vec<Nat, n+n>.
     if selected.trailing_pi_params:
         an_res = _IRAnalyzer(effective_domain)
         cod_ir = selected.ir_expected

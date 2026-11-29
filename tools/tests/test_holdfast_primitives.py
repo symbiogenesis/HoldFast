@@ -1,13 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare static and Gallina fixed-width integer and `char` primitives.
-
-The reference implements the [primitive contract](../../docs/language/first-release.md#primitive-semantics)
-using Python integers and `Fraction`. It also records the implementations' total
-results for out-of-domain inputs to partial operations.
-
-The toolchain cases replay one `eq_refl` definition per sampled result with the
-locked prover. The fault cases compile each placeholder with its prelude
-dependencies and require a sampled result check to detect the fault.
+"""Compare static and Gallina integer and char primitives against Python integers and Fraction.
+The [primitive contract](../../docs/language/first-release.md#primitive-semantics) defines the domains.
+Record total results off-domain. Replay one eq_refl per sample with the locked prover.
+Each fault control compiles a placeholder with its prelude and must fail a sample check.
 """
 
 import itertools
@@ -68,8 +63,7 @@ _USIZE = _WIDTHS["usize"]
 _SCALAR_MAX = 0x10FFFF
 _SURROGATES = range(0xD800, 0xE000)
 
-# An outcome: an integer, a Boolean, ("nat", n), ("char", c),
-# ("ok", value) or ("err", constructor name).
+# Outcomes: int, bool, ("nat", n), ("char", c), ("ok", value) or ("err", constructor name).
 type Outcome = object
 
 
@@ -184,8 +178,7 @@ _SHIFTS = ("shl", "shr", "wrap_shl", "chk_shl", "chk_shr")
 
 @dataclass(frozen=True)
 class _Row:
-    """One sampled application: the evaluator's constant, its arguments and the
-    reference outcome, with the value width of an integer or `Ok` result."""
+    """Sampled constant, arguments, reference outcome and integer or Ok result width."""
 
     name: str
     arguments: tuple[tuple[str, int], ...]

@@ -129,10 +129,8 @@ class Snapshot:
 
 def inspect(source: bytes, *, uri: str = "memory:holdfast", configuration: str = CONFIGURATION,
             target: str = TARGET) -> Snapshot:
-    """Build a complete source-preserving snapshot using the isolated pure fact producer.
-
-    The [inspection contract](../../docs/tooling/tooling-protocols.md#compiler-inspection-api)
-    defines this diagnostic view's boundary. Wider syntax and proof views are unavailable.
+    """Build a source-preserving snapshot with the isolated pure fact producer.
+    [Inspection API scope](../../docs/tooling/tooling-protocols.md#compiler-inspection-api)
     """
     document = SourceSnapshot(uri, 1, source.decode("utf-8"), 1)
     binding = _binding(document, configuration, target)

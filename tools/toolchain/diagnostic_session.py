@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Stateful, generation-tracked contextual diagnostic and proof-replay session.
-
-Provides generation-bound tracking for typed holes, inline assertions, budget
-exhaustion residuals, copy-guard/cleanup/post-match loan conflicts, search-off
-Rocq 9.3.0 kernel replay of saved certificates, and opaque-provider refactor
-evaluation.
+"""Track typed holes, inline assertions, budget residuals and copy-guard, cleanup and post-match
+loan conflicts by generation. Replay saved proofs in Rocq 9.3.0 with search disabled
+and evaluate refactors against opaque providers.
 """
 
 from __future__ import annotations
@@ -1402,7 +1399,7 @@ class DiagnosticSession:
             sym for sym in _OPAQUE_RE.findall(cand_client_gallina) if sym.startswith(base_prefix)
         )
 
-        # Build suffix -> emitted name maps so private decl index shifts do not look like proof diffs.
+        # Match emitted names by suffix to ignore private declaration index shifts in proof diffs.
         def by_suffix(defs: Mapping[str, tuple[str, str]], prefix: str) -> dict[str, str]:
             mapping: dict[str, str] = {}
             for full_name in defs:
@@ -1470,8 +1467,7 @@ class DiagnosticSession:
         cand_mod_match = _MODULE_HEADER_RE.search(cand_client_gallina)
         cand_mod_name = cand_mod_match.group(1) if cand_mod_match is not None else client_name
 
-        # Build a Rocq replay script that checks each baseline proof body (with only
-        # provider/client symbol indices remapped) directly against the candidate interface.
+        # Replay baseline proof bodies against the candidate interface, remapping only provider/client indices.
         end_marker = f"\n\nEnd {cand_mod_name}."
         end_idx = cand_client_gallina.rfind(end_marker)
         prefix_body = cand_client_gallina[:end_idx] if end_idx != -1 else cand_client_gallina

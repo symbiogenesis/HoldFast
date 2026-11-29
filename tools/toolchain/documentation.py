@@ -77,10 +77,8 @@ class DocumentationSource:
         return Documentation(text.decode("utf-8"), start, self.ends[last], declaration)
 
     def validate(self, value: object, name: Name, kind: str) -> str:
-        """Check a comment witness against bytes and its compiler-selected name site.
-
-        The bounded identifier prefix check binds the declaration anchor to that
-        symbol. It supplies no parsing, type checking or name-resolution verdict.
+        """Bind comment bytes to a compiler-selected declaration via its bounded identifier prefix.
+        Parsing, typing and resolution come from the compiler.
         """
         if not isinstance(value, dict) or set(value) != {"text", "span", "declaration"}:
             raise ValueError("invalid documentation fact fields")
@@ -98,8 +96,7 @@ class DocumentationSource:
         target = self.offset(name.site)
         if not offset < target:
             raise ValueError("documentation declaration does not precede its name")
-        # Comments may occur inside an already selected pure declaration prefix.
-        # Only line-comment trivia exists in this executable subset.
+        # Selected declaration prefixes can contain comments. This subset supports only line-comment trivia.
         prefix = re.sub(rb"//[^\r\n]*", b"", self.source[offset:target])
         qualifier = rb"const\s+" if kind == "constant" else rb"(?:const\s+)?"
         if re.fullmatch(rb"public\s+" + qualifier + rb"(?:Nat|bool)\s+", prefix) is None:

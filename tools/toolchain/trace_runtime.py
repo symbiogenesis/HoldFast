@@ -35,10 +35,8 @@ def configured_shared_library() -> Path | None:
 
 
 def installation_files() -> dict[str, Path]:
-    """Select stdlib, bytecode, extensions, archives and Python shared libraries.
-
-    Third-party package trees and operating-system libraries are outside this
-    inventory. Bytecode is included because imports can execute cached code.
+    """Inventory stdlib, bytecode (imports may execute it), extensions, archives and Python
+    shared libraries. Third-party packages and OS libraries are out of scope.
     """
     standard = Path(sysconfig.get_path("stdlib"))
     if not standard.is_dir():

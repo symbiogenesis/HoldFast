@@ -43,10 +43,8 @@ def _nat_library() -> tuple[gs.Component, ...]:
 
 def _test_grade_pruning_and_oracle_selection() -> None:
     lib = _nat_library()
-    # Goal: Nat from x @ NatExact(2), where oracle requires f(x) == 2 * x + 1!
-    # Well-typed candidates like add(x, x) or inc(x) fail either grade exactness (inc(x) only uses x once!)
-    # or behavioral oracle (add(x, x) == 2*x != 2*x + 1).
-    # Synthesis must prune inc(x) by NatExact, reject add(x, x) via oracle, and find inc(add(x, x))!
+    # For x @ NatExact(2), require f(x) == 2 * x + 1. Prune inc(x) for using x once,
+    # reject add(x, x) via the oracle, and find inc(add(x, x)).
     x = gs.ContextVar("x", gc.NAT_TYPE, allowance=2)
     res = gs.synthesize(
         gc.NAT_TYPE,

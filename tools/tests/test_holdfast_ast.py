@@ -164,8 +164,7 @@ def _expression_body_uncovered_tokens() -> None:
 
 def _independent_translation() -> None:
     source = b"module M; public Nat F() { return 1 + 2 * 3; }"
-    # These terms, source offsets and precedence are selected without invoking
-    # either parser or the native decoder to construct an expected tree.
+    # Hand-author expected terms, offsets and precedence independently of both parsers and the decoder.
     tree = _fixture(source, _node("binary", 34, 43, operator=_name("+", 36),
                                 left=_node("nat", 34, 35, value="1"),
                                 right=_node("binary", 38, 43, operator=_name("*", 40),

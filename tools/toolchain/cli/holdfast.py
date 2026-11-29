@@ -523,8 +523,7 @@ def main(argv: list[str] | None = None) -> int:
         if candidate != source.data:
             translation = translate(candidate)
         if args.command != "fmt" and not args.no_lint:
-            # A denied lint keeps the original source unchanged, so its locations
-            # must describe that original snapshot, not the uncommitted layout.
+            # A denied lint points to the preserved original snapshot.
             try:
                 findings = lint_source(source.data)
             except HoldFastError as error:

@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Located pure HoldFast syntax and strict decoding of the native parser protocol.
-
-Decoding checks the protocol and its source binding. It does not establish lexer
-correctness or correspondence between source grammar and the returned tree.
+"""Decode located pure syntax, checking protocol and source binding.
+Lexer correctness and grammar correspondence need separate evidence.
 """
 
 import bisect

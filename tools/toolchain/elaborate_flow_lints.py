@@ -16,8 +16,7 @@ report = report_lint
 
 def observe(compiler: _Elaborator, code: str, node: Node, message: str | None) -> None:
     key = code, node_offset(node)
-    # One source site can be checked at several iterations or branch states.
-    # Require agreement before reporting a finding for the source site.
+    # Report a site only if every checked iteration or branch agrees.
     previous = compiler.flow_lint_observations.setdefault(key, message)
     if previous != message:
         compiler.flow_lint_observations[key] = None

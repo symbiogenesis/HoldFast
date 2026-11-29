@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Derived distributive modality combinators over graded structures (Q25bz).
-
-Inspects declared ``Pair``/``record``, ``Sum``/``union``, and ``Box`` structures
-together with grade domain rules (contraction/``Dup``, weakening, and semiring
-distributivity), enforces resource/authority boundaries, and emits inspectable
-HoldFast source alongside replayable Rocq proofs audited for zero axioms.
+"""Derive distributive combinators for Pair/record, Sum/union and Box (Q25bz).
+Check contraction (Dup), weakening, semiring distributivity and authority boundaries.
+Emit HoldFast source and replayable, zero-axiom Rocq proofs.
 """
 
 import hashlib

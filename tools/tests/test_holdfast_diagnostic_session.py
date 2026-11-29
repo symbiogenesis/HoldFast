@@ -337,7 +337,7 @@ public Nat Joined(Nat n, Nat m, Nat k) {
     gen2_result = session.check_current(_ROOT, replay_rocq=True)
     ensure(gen2_result.generation == 2 and gen2_result.status == "unresolved", f"unexpected gen2: {gen2_result}")
 
-    # Late gen1 worker reply arrives after gen2 is active: must be dropped and never resurrect evidence.
+    # Drop late gen1 replies once gen2 is active to avoid reviving stale evidence.
     accepted = session.submit_worker_result(gen1_result)
     ensure(not accepted, "late previous-generation result was accepted")
     ensure(session.dropped_stale_replies == 1, f"expected dropped_stale_replies == 1, got {session.dropped_stale_replies}")

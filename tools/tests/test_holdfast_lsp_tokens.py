@@ -108,9 +108,8 @@ def _unicode_comments_and_newline_units() -> None:
         ensure(_tokens(text) == {"data": [
             3, 11, 4, 0, 1, 0, 9, 5, 1, 3, 0, 10, 5, 1, 2,
         ]}, "comments, supplementary text or newline encoding invented or moved semantic tokens")
-    # The projection converts compiler code-point sites through the shared source
-    # adapter. This independent witness isolates that unit conversion without
-    # giving the comment a fact in the real compiler fixture above.
+    # Isolate compiler code-point conversion in the shared adapter using a witness outside
+    # the real fixture's compiler facts.
     text = "// 😀 Echo"
     raw: dict[str, object] = {"status": "ok", "symbols": [
         {"name": "Echo", "kind": "function", "detail": "public Nat Echo()",

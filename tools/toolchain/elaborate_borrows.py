@@ -949,7 +949,7 @@ class _BorrowMixin:
             self.partially_moved_fields.pop(owner, None)
 
     def _is_reborrow_assignment(self: _Elaborator, target_name: str, val_node: Node) -> bool:
-        """True when ``cursor = ref ...`` / ``cursor = shared ref ...`` / ``cursor = in ...`` rebinds a var cursor."""
+        """Detect var cursor rebinding with ref, shared ref or in."""
         if target_name not in self.var_local_depths:
             return False
         if target_name not in self.local_borrows and target_name not in self.indexed_local_borrows:
@@ -1042,10 +1042,8 @@ class _BorrowMixin:
         snap_names: tuple[str, ...] = (),
         state_names: tuple[str, ...] = (),
     ) -> tuple[_Term, dict[str, _Binding], str | None]:
-        """Elaborate statements that may return early or fall through into a sum accumulator.
-
-        Returns ``(acc_term, env_after, terminal_ctrl)`` where ``acc_term`` has type
-        ``sum (prod ret_type snap_type) (prod bool state_type)`` when non-terminal.
+        """Elaborate early returns and fallthrough. Return (acc_term, env_after, terminal_ctrl).
+        Nonterminal acc_term has type sum (prod ret_type snap_type) (prod bool state_type).
         """
         ret_pack_t = self._pack_state_type(ret_type, snap_names, environment)
         cont_state_t = self._pack_state_type(_BOOL, state_names, environment)
@@ -1907,8 +1905,7 @@ class _BorrowMixin:
             _constant("Slots_CanRead"), _constant("Slots_CanWrite"),
         }:
             return True
-        # Check if every occurrence of the written owner inside `fact` is proved disjoint
-        # (e.g. a different record field or a provably unequal index)
+        # Require every fact occurrence of the written owner to be disjoint (field or unequal index).
         accesses: list[tuple[tuple[str, ...], _Term | None]] = []
         self._collect_fact_owner_accesses(fact, written_owner, written_var_ids, accesses, environment)
         if not accesses:

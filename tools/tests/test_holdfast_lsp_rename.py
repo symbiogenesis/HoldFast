@@ -77,8 +77,7 @@ def _preview_and_scope() -> None:
 
 
 def _capture_and_namespaces() -> None:
-    # The local may shadow a module constant, so an unchanged use of that
-    # constant can be captured while the edited source still checks.
+    # A renamed local can capture a module constant's untouched use while the edit still checks.
     text = ("// \U0001f600\r\nmodule Rename;\r\n"
             "public const Nat Other = 10; public Nat F(Nat input) { let value = input; "
             "return value + Other; }\r\n")

@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Exact-image ELF64 RISC-V DWARF v4 debug sidecar emitter and verifier.
-
-Emits non-allocatable (`SHF_ALLOC = 0`) DWARF v4 debug sections and a SHA-256
-`.note.gnu.build-id` note bound to a packet control's assembled executable ELF
-and manifest, keeping all debug metadata outside execution SRAM per R-13-010c.
+"""Emit and verify ELF64 RISC-V DWARF v4 sidecars for exact packet images.
+Non-allocatable sections (SHF_ALLOC = 0) keep debug data outside execution SRAM.
+Bind the executable and manifest with a SHA-256 .note.gnu.build-id (R-13-010c).
 """
 
 import json

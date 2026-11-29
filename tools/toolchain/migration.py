@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare pure-syntax consumers against independent fixture expectations.
-
-The report compares acceptance categories, semantic diagnostic locations,
-and Gallina digests. See the [parser contract](../../docs/tooling/parser.md).
+"""Compare pure consumers to independent acceptance, diagnostic-site and Gallina digest expectations.
+[Parser contract](../../docs/tooling/parser.md)
 """
 
 import hashlib

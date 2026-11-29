@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Replay packet-validator Rocq source proofs, C lowering (optional VerifiedOS CompCert replay), and handwritten Sail controls.
-
-See [first-slice qualification](../../docs/language/first-release.md#first-slice-qualification) for evidence scope and limits.
+"""Replay validator Rocq proofs, C lowering, optional VerifiedOS CompCert and Sail controls.
+[Evidence scope](../../docs/language/first-release.md#first-slice-qualification)
 """
 
 import copy
@@ -65,8 +64,7 @@ ARTIFACT_BYTES: Final = 256 * 1024 * 1024
 PURECAP_CASES: Final = (("pass", "pass", 0), ("bounds-trap", "trap", cd.TRAP_BASE + 28),
                        ("tag-trap", "trap", cd.TRAP_BASE + 28),
                        ("perm-trap", "trap", cd.TRAP_BASE + 28), ("writable-view", "fail", 2))
-# Canonical instruction families for the handwritten capability controls and their
-# startup and trap code. The assembler's table also covers the vector configuration.
+# Handwritten control, startup and trap instruction families. The assembler also supports vector configuration.
 PURECAP_CONTROL_ROWS: Final = tuple(dialect.TABLE[name] for name in (
     "addi", "addiw", "andi", "auipcc", "beq", "bne", "candperm", "cgetlen", "cgetperm", "cgettag",
     "cincoffsetimm", "cjal", "cjalr", "cmove", "csetaddr", "csetbounds", "cspecialrw",
@@ -1665,8 +1663,9 @@ def lower_to_c(
     source: bytes, parsed: object, *, perturb_check: int = 0, checked: CheckedElaboration | None = None,
     observations: list[dict[str, object]] | None = None,
 ) -> tuple[str, int]:
-    """Check required callables (`ValidationError`, `ValidatedPacket`, `WritePacket8`, `CopyPacketToDst`,
-    `ComputePacketChecksum`, `PrepareAndValidatePacket`), carrier laws, and 7 scenario theorems, then lower to `verifiedos-scalar-source-v1` C.
+    """Check the frozen ValidationError, ValidatedPacket, WritePacket8, CopyPacketToDst,
+    ComputePacketChecksum and PrepareAndValidatePacket signatures, carrier laws and seven
+    scenarios before verifiedos-scalar-source-v1 C lowering.
     """
     if checked is None:
         checked = holdfast_elaborate.elaborate(source, parsed)
@@ -2091,7 +2090,7 @@ def _check_purecap_control_image(raw: bytes) -> memoryview:
 
 
 def _purecap_cheri_asm_stream(mode: str) -> str:
-    """Copy a packet fixture, narrow its payload view, and check live capability fields and traps."""
+    """Copy the fixture, narrow its payload view and check live capability fields and traps."""
     # Expanded permission bit 1 grants data loads. The regression mask also leaves data stores enabled.
     view_mask = "0xFF7" if mode == "writable-view" else "0x002"
     tail_op = {

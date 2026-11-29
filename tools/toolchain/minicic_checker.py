@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Independent second proof checker for HoldFast's minimal CIC fragment (Q25ew).
-
-Zero shared OCaml/Rocq code: independently checks universe predicativity, strict
-inductive positivity, structural fixpoint guard termination, alpha/beta/delta/iota/zeta/eta
-conversion, and bidirectional dependent typing over HoldFast's minimal CIC profile.
+"""Independently check minimal CIC (Q25ew) with no shared OCaml/Rocq code.
+Check predicativity, strict positivity, structural fixpoint termination,
+alpha/beta/delta/iota/zeta/eta conversion and bidirectional dependent typing.
 """
 
 from __future__ import annotations
@@ -899,8 +897,8 @@ def infer(env: MiniCicEnv, ctx: tuple[Term, ...], term: Term) -> Term:
     index_binders = arity_binders[ind_decl.param_count :]
 
     if term.motive_is_return_type:
-        # Plain non-dependent `return T`: T was parsed under `[as_var, *names]` where as_var was unused (`_`)
-        # Build `fun (idx_0 : ...) ... (scrut : Ind params idx...) => T`
+        # T in a nondependent return was parsed with unused as_var (_). Build
+        # fun (idx_0 : ...) ... (scrut : Ind params idx...) => T.
         if not isinstance(term.motive, Lam):
             raise MiniCicError("internal match return-type wrapper must be Lam")
         ret_body = term.motive.body
@@ -1287,7 +1285,7 @@ class _GallinaKernelModuleParser:
             param_count = self.env.inductives[c_ind].param_count
             expected_arity = self.env.inductives[c_ind].ctors[c_idx].arg_count
             if len(pat_vars) == param_count + expected_arity and param_count > 0:
-                # Rocq allows `| mkpair _ _ a b => ...` or `| myinl _ => ...` (wildcard param patterns)
+                # Rocq permits wildcard parameters, e.g. mkpair _ _ a b or myinl _.
                 pat_vars = pat_vars[param_count:]
             elif len(pat_vars) != expected_arity:
                 raise MiniCicError(
@@ -1374,7 +1372,7 @@ class _GallinaKernelModuleParser:
                 full_c_ty = Prod(b_name, dom, full_c_ty)
             for b_name, dom in reversed(params):
                 full_c_ty = Prod(b_name, dom, full_c_ty)
-            # Count all non-parameter Prod binders (handles both `(x : T)` binders and `A -> B -> ...` arrows)
+            # Count non-parameter Prod binders, including named binders and arrows.
             total_prods = 0
             probe = full_c_ty
             while isinstance(probe, Prod):
@@ -1423,7 +1421,7 @@ class _GallinaKernelModuleParser:
         self.expect(":")
         ret_ty = self._parse_term(cur)
         self.expect(":=")
-        # Under Fix `name`, binder names sit closer than `name`, so de Bruijn order is cur + [name]
+        # Fix binders precede name in de Bruijn order, so use cur + [name].
         fix_names = [*cur, local_name]
         body = self._parse_term(fix_names)
         self.expect(".")

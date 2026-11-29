@@ -82,9 +82,8 @@ def diagnose(source: bytes) -> dict[str, object] | None:
                 or type(result["line"]) is not int or type(result["column"]) is not int):
             _invalid("invalid pure diagnostic worker result")
         encode_message(result)
-        # Malformed producer sites are worker failures, not refused client edits.
-        # Validate through the shared coordinate adapter so failed publication
-        # cannot mark an otherwise valid client overlay out of synchronization.
+        # Treat malformed producer sites as worker failures. Validate coordinates in the shared
+        # adapter so failed publication preserves client overlay synchronization.
         snapshot = SourceSnapshot("untitled:diagnostic-worker", 1, source.decode("utf-8"), 1)
         snapshot.diagnostic_position(result["line"], result["column"])
     except subprocess.TimeoutExpired:
@@ -136,8 +135,7 @@ def _error(request_id: object, code: int, message: str) -> dict[str, object]:
     try:
         encode_message(reply)
     except (FrameError, UnicodeError):
-        # Some valid requests leave less space for an error envelope than their
-        # ID needs. Retain correlation whenever even the shortest refusal fits.
+        # Preserve the request ID when the shortest refusal fits the frame.
         reply = {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32803, "message": ""}}
         try:
             encode_message(reply)
@@ -245,8 +243,7 @@ class Server:
                 text = (source[:first] + text.encode("utf-8") + source[last:]).decode("utf-8")
             elif set(change) != {"text"}:
                 _invalid("invalid complete content replacement")
-            # Every intermediate is bounded. Nothing becomes current, and no
-            # generation is consumed, until all ordered edits have succeeded.
+            # Bound every intermediate. Publish and consume a generation only after all edits succeed.
             candidate = replace(old, version=version, text=text, generation=self.generation + 1)
         return self._new_snapshot(old.uri, version, candidate.text)
 
@@ -348,8 +345,7 @@ class Server:
             reply: dict[str, object] = {"jsonrpc": "2.0", "id": request_id, "result": result}
             encode_message(reply)
         except (InspectionError, FrameError, OSError, subprocess.SubprocessError):
-            # Keep the error envelope smaller than the smallest valid document
-            # request, including when a string ID nearly fills the frame budget.
+            # Keep errors below the smallest valid request, even with a near-limit string ID.
             return _error(request_id, -32803, "Inspection failed or exceeded bounds")
         else:
             if token_result is not None:
@@ -499,8 +495,7 @@ class Server:
                 version = _integer(document.get("version"))
                 if version <= self.received_versions[uri]:
                     _invalid("document version must strictly increase")
-                # Remember newer received versions even if their text is refused.
-                # Only a newer full update can resynchronize the document.
+                # Track newer refused versions. Resynchronization needs a still-newer full update.
                 self.received_versions[uri] = version
                 snapshot = self._apply_changes(old, version, params.get("contentChanges"))
             self._inspection_cache.pop(uri, None)

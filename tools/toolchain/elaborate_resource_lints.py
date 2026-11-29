@@ -64,8 +64,7 @@ def lint_effect_entries(elab: _Elaborator, clause: Node) -> None:
 def lint_unused_effects(
     elab: _Elaborator, clause: Node, body: Node, reads: set[str], writes: set[str], *, public: bool,
 ) -> None:
-    # With no calls or member access in the body, no opaque invocation or
-    # getter can account for an effect absent from the checked footprint.
+    # Without calls or members, no opaque invocation or getter can explain an unrecorded effect.
     if any(node["kind"] in {"call", "member", "lambda", "typed_lambda"} for node in _walk(body)):
         return
     code = "HOLDFAST134" if public else "HOLDFAST119"

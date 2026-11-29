@@ -24,10 +24,8 @@ _KINDS = {"file": "module", "let": "binding", "constant_local": "local-constant"
 
 
 def nodes(source: bytes, response: object, identity: str) -> list[dict[str, object]]:
-    """Validate source correspondence and flatten only the declared pure syntax fields.
-
-    The [pure inspection contract](../../docs/tooling/tooling-protocols.md#pure-development-snapshot-increment)
-    owns this presentation schema; compiler implementation objects are not serialized.
+    """Validate source correspondence and project only declared pure syntax fields.
+    [Presentation schema](../../docs/tooling/tooling-protocols.md#pure-development-snapshot-increment)
     """
     ast.decode(source, response)
     module = cast("dict[str, object]", cast("dict[str, object]", response)["ast"])

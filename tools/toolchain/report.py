@@ -1,10 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Structured reporting for static checks and test runners.
-
-Each rule records a single verdict line: `ok <rule>: ...` when clean, or
-`FAIL <rule>: <count> <label>` followed by seven-space-indented finding lines.
-Output is accumulated in memory so callers can inspect `findings` and `out`
-directly before printing.
+"""Collect verdicts in memory for inspection before printing.
+Each rule prints ok <rule>: ... or FAIL <rule>: <count> <label>. Findings indent seven spaces.
 """
 
 from collections.abc import Iterable
@@ -26,11 +22,8 @@ class Reporter:
 
     def report(self, rule: str, label: str, items: Iterable[object],
                ok: str = "", pad: str = "", count: int | None = None) -> None:
-        """Record one rule's verdict.
-
-        Falsy items in `items` are ignored. `count` overrides `len(found)` when
-        `items` is a grouped summary (such as [toolchain/cli/typecheck.py](cli/typecheck.py)'s
-        per-rule sample cap) rather than one line per finding.
+        """Record a rule verdict, skipping falsy items. Override len(found) with count for grouped
+        findings such as the [type gate](cli/typecheck.py)'s capped samples.
         """
         found = [str(i) for i in items if i]
         if found:

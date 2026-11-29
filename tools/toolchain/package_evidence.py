@@ -947,8 +947,7 @@ def compare_locked_packages(
         if batch is not None:
             batch.close()
 
-    # If requires changed without any witness proving compatibility or client check catching it,
-    # flag precondition change as a breaking risk unless witnesses passed or were explicitly checked.
+    # Flag changed requires when compatibility witnesses and client checks leave it unreviewed.
     if diff_summary["requires_changes"] and not domain_witnesses and not vacuous_domain:
         breaking_reasons.append(
             "precondition changed on " + ", ".join(cast("list[str]", diff_summary["requires_changes"]))

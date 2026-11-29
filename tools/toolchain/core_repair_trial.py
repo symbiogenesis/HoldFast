@@ -154,7 +154,7 @@ class ScenarioReport:
 
 
 def descriptor_check_oracle(prefix: Sequence[int], n: int) -> bool:
-    """Declared independent header validity predicate: tag in {1, 2}, n >= 2, len_field <= n."""
+    """Validate headers independently with tag in {1, 2}, n >= 2 and len_field <= n."""
     if n < 2 or len(prefix) < 2:
         return False
     tag = prefix[0]

@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Handler capture, resumption, suspension, and cancellation verifier (Q25bf).
-
-Implements executable verification and Gallina replay emission against
-[handlers-async](../../docs/extensions/handlers-async.md#proof-and-admission-obligations)
-and `tools/rocq/handler_async_laws.v`.
+"""Check handler capture, resumption, suspension and cancellation (Q25bf).
+Emit [Gallina replay](../rocq/handler_async_laws.v) for the
+[handler contract](../../docs/extensions/handlers-async.md#proof-and-admission-obligations).
 """
 
 from __future__ import annotations

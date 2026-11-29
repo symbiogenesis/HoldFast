@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Build and exercise HoldFast's syntax-only Menhir development parser.
-
-The parser is a native-lane build product. Its JSON syntax tree is no type,
-elaboration, checked-parser or source-correspondence verdict.
+"""Build and exercise the native syntax-only Menhir parser.
+Its JSON reports trees. Typing, elaboration, checked parsing and source correspondence are separate judgments.
 """
 
 import atexit
@@ -60,8 +58,7 @@ GENERATION_FLAGS = ("--strict", "--infer", "--explain")
 BUILD_TIMEOUT = 120
 PARSE_TIMEOUT = 15
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
-# A syntax edge can add a node object and a child-list container. The response
-# envelope, located names and span arrays require the remaining four levels.
+# Allow an object and child list per edge, plus four levels for envelope, located names and spans.
 MAX_RESPONSE_DEPTH = 2 * MAX_SYNTAX_DEPTH + 4
 CACHE_RECEIPT_BYTES = 65_536
 _CACHE_ENTRY = re.compile(r"entry-[0-9a-f]{64}-[0-9a-f]{32}")
@@ -363,11 +360,9 @@ def _compile_cache_entry(root: Path, entry: Path, inputs: dict[str, str], tools:
 
 @contextlib.contextmanager
 def cached_build(root: Path) -> Generator[Build]:
-    """Lease an immutable ordinary-use build; qualification keeps using fresh builds.
-
-    Retain only the current generation and generations with live users. A unique
-    OS-backed lease for each user allows concurrent readers and recovers after a
-    crashed user. The cache lock serializes construction, publication and pruning.
+    """Lease an immutable ordinary-use build. Qualification builds fresh.
+    OS-backed leases protect concurrent readers and release on crash. Keep current and leased
+    generations. The cache lock serializes building, publication and pruning.
     """
     cache = _cache_root(root)
     with contextlib.ExitStack() as lease:

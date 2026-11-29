@@ -1,16 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Proof-producing congruence closure and arithmetic certificate builders.
+"""Bounded engines build axiom-free Gallina for independent Rocq 9.3.0 replay.
 
-Implements three untrusted, bounded proof-skeleton engines that reconstruct
-axiom-free Gallina terms for independent checking by the Rocq 9.3.0 kernel:
-
-- ``VersionedEGraph``: branch-scoped congruence closure with trail-backed
-  ``push_version`` / ``pop_version`` isolation and shortest-path proof
-  reconstruction using ``Refl``, ``Symm``, ``Trans``, and ``Congr``.
-- ``NatDifferenceLogicProver``: weighted difference-logic prover over Peano ``nat``
-  comparisons and guarded offsets, including unreachable-branch contradictions.
-- ``FixedWidthIntOrderProver``: order and contradiction prover over signed and
-  unsigned fixed-width machine integers (``u8``..``i64``, ``usize``).
+- VersionedEGraph uses trail-backed branch versions and shortest Refl/Symm/Trans/Congr proofs.
+- NatDifferenceLogicProver handles Peano comparisons, guarded offsets and unreachable branches.
+- FixedWidthIntOrderProver proves order and contradictions for signed and unsigned words
+  (u8 through i64 and usize).
 """
 
 from collections import defaultdict, deque
@@ -1564,7 +1558,7 @@ class NatDifferenceLogicProver:
                 u, v, _term("nat", value=m), _term("nat", value=kr), refl, edge.proof,
             )
 
-        # Adapt canonical (u + req_kl <= v + kr) back to raw syntax (Succ, commuted addends, or <).
+        # Restore raw Succ, commuted additions or < from canonical <=.
         rhs_w = self.elab.whnf(raw_rhs)
         rh_head, rh_args = self.elab.spine(rhs_w)
         cur_rhs = _apps(_constant("+"), v, _term("nat", value=kr)) if kr > 0 else v
@@ -1627,7 +1621,7 @@ class NatDifferenceLogicProver:
     def find_contradiction(
         self, goal: _Term, environment: dict[str, _Binding], facts: tuple[_Binding, ...], max_joins: int,
     ) -> _Term | None:
-        """Detect a positive-weight cycle ``a + k <= a`` (``k >= 1``) and emit a kernel proof of ``goal``."""
+        """Prove goal from a positive-weight cycle a + k <= a with k >= 1."""
         edges = self._harvest_edges(environment, facts)
         if not edges:
             return None
@@ -1866,7 +1860,7 @@ class FixedWidthIntOrderProver:
         facts: tuple[_Binding, ...],
         max_steps: int = MAX_INT_ORDER_STEPS,
     ) -> _Term | None:
-        """Detect a strict cycle ``x < x`` on any integer type and emit a kernel proof of ``goal``."""
+        """Prove goal from x < x on any integer type."""
         for spec in _INT_SPECS.values():
             edges = self._harvest(spec, environment, facts)
             if not edges:
@@ -1957,7 +1951,7 @@ class NatPolynomialEqualityProver:
             if root in seen_roots:
                 return
             seen_roots.add(root)
-            # Prefer a small Nat literal in the e-class if one exists so e.g. a == 2 folds a + a == 4.
+            # Prefer small Nat literals for folding, e.g. a == 2 gives a + a == 4.
             chosen = r
             for member_id in egraph.classes.get(root, ()):
                 m_node = egraph.nodes[member_id]

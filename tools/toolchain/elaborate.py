@@ -1,10 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Bounded, untrusted elaboration of mathematical HoldFast into CIC terms.
-
-The surface parser owns syntax. This consumer checks its exact-source protocol,
-then proposes terms for independent kernel checking; it supplies neither checked
-parsing nor an independent source semantics. Vec is a recursive product family,
-Fin an indexed inductive, and lookup recurses structurally on the finite index.
+"""Elaborate mathematical HoldFast to CIC for independent kernel checking.
+This bounded, untrusted consumer checks the surface parser's exact-source protocol.
+Checked parsing and source semantics have separate producers. Vec uses recursive products,
+Fin is indexed, and lookup recurses on the finite index.
 """
 
 import copy
@@ -1152,8 +1150,7 @@ class _Elaborator(
             raise self.fail("unsupported", "adapting higher-order callback contracts requires a direct checked wrapper")
         if left == right:
             return
-        # Decimal literals abbreviate constructor chains; expose one successor
-        # when an inferred predecessor is constrained by a concrete index.
+        # Expose one successor from a decimal literal when a concrete index constrains the predecessor.
         for literal, successor in ((left, right), (right, left)):
             if (literal.kind == "nat" and cast("int", literal.value) > 0
                     and successor.kind == "app" and successor.args[0] == _constant("Succ")):
@@ -3209,8 +3206,7 @@ def _elaborate_module(
                 elaborator.package_instance = package_scope.instance
                 elaborator.package_edition = package_scope.edition
                 module_key = f"{package_scope.instance}_{module_key}"
-                # Keep prelude binders shared. User binders from each locked module
-                # occupy a disjoint sequence independent of graph traversal order.
+                # Share prelude binders. Locked modules get disjoint user binders independent of graph order.
                 namespace = int.from_bytes(hashlib.sha256(module_key.encode("ascii")).digest())
                 elaborator.binder_stride = 1 << 256
                 if any(mod.serial % elaborator.binder_stride == namespace for mod in available_modules.values()):
@@ -3695,10 +3691,8 @@ def _console_value(elaborator: _Elaborator, declaration: Node,
 
 def evaluate(source: bytes, parsed: object, expression: str, value_type: ValueType,
              *, parse: Callable[[bytes], object]) -> StaticEvaluation:
-    """Reduce one source-bound console constant in the checked module's environment.
-
-    The [mathematical console contract](../../docs/tooling/elaboration-prototype.md#commands-and-acceptance)
-    uses the native parser and bounded constant reducer.
+    """Reduce one source-bound console constant in the checked environment.
+    [Native parser and bounded reduction](../../docs/tooling/elaboration-prototype.md#commands-and-acceptance)
     """
     _, elaborator = _checked_elaboration(source, parsed)
     if value_type not in {"Nat", "bool"}:

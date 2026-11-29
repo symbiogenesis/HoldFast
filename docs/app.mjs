@@ -3097,8 +3097,7 @@ const HOLDFAST_GRAMMAR_TYPE_KEYWORD_SET = new Set(HOLDFAST_GRAMMAR.typeKeywords)
 const HOLDFAST_GRAMMAR_CONSTANT_SET = new Set(HOLDFAST_GRAMMAR.constants);
 
 const MATH_MULTI_SYMBOLS = [...HOLDFAST_GRAMMAR.multiOperators];
-// Follow the [expression rule](language/surface-grammar.md#bindings-match-arms-and-generic-calls)
-// for the argument forms the preview supports.
+// [Supported preview arguments](language/surface-grammar.md#bindings-match-arms-and-generic-calls)
 const MATH_GENERIC_FOLLOW_SYMBOLS = new Set([
   "(", ")", "]", "}", ":", ";", ",", ".", "?", "==", "!=", "|", "|>", "^", "&&", "||", "&", "[",
   "=>", "<", "<=", ">=",
@@ -5536,8 +5535,7 @@ function readFormatTemplate(source, start, line, column, depth) {
   throw new HoldFastError("syntax", line, column, "unterminated format string");
 }
 
-// Make names from successful pattern tests available to the static check
-// of later conjuncts. A null entry records a name without a runtime value.
+// Later conjuncts can check pattern-bound names. Null denotes an unknown runtime value.
 function guardScope(condition, env) {
   const scope = new Map(env);
   function declare(node) {
@@ -5854,13 +5852,13 @@ class MathElaborator {
     }
   }
 
-  // Infer enough operand types to check skipped Boolean branches without executing calls.
+  // Infer types for skipped Boolean operands without executing calls.
   scalarType(expr, env) {
     this.step(expr.site);
     if (expr.kind === "nat") return "Nat";
     if (expr.kind === "bool") return "bool";
     if (expr.kind === "name") {
-      // A local value can be a placeholder or a sample for a symbolic parameter.
+      // Symbolic locals can hold placeholders or samples.
       if (env.has(expr.name)) return null;
       if (this.constants.has(expr.name)) {
         const value = this.constants.get(expr.name);
@@ -6920,7 +6918,7 @@ function initPlaygroundUi() {
     if (token) sessionStorage.setItem("holdfast-playground-token", token);
     else token = sessionStorage.getItem("holdfast-playground-token") || "";
   } catch {
-    /* A tab with storage disabled can still use its launch fragment. */
+    /* Launch fragments work without tab storage. */
   }
   if (location.hash && location.hash.includes("token=")) {
     history.replaceState(null, "", location.pathname + location.search);
@@ -7222,7 +7220,7 @@ function initPlaygroundUi() {
     try {
       await api("/api/close", { session }, options);
     } catch {
-      /* The local server expires sessions whose close request fails. */
+      /* The server expires sessions after failed close requests. */
     }
   }
 

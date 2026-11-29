@@ -40,7 +40,7 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def read_bounded(stream: _ReadableBytes, limit: int, *, chunk_size: int = 65_536) -> bytes:
-    """Read up to ``limit + 1`` bytes in bounded chunks to avoid huge read allocations."""
+    """Read at most limit + 1 bytes in bounded chunks."""
     chunks: list[bytes] = []
     total = 0
     while total <= limit:
@@ -53,7 +53,7 @@ def read_bounded(stream: _ReadableBytes, limit: int, *, chunk_size: int = 65_536
 
 
 def is_racily_clean(info: os.stat_result, now_ns: int) -> bool:
-    """Return True only when a regular file's timestamps are strictly older than the racy window."""
+    """Require a regular file with timestamps strictly older than the racy window."""
     latest = max(info.st_mtime_ns, info.st_ctime_ns)
     return stat.S_ISREG(info.st_mode) and now_ns - latest >= RACILY_CLEAN_NS
 

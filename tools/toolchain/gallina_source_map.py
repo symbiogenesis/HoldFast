@@ -63,8 +63,7 @@ def _coordinates(source: bytes, offsets: set[int]) -> dict[int, tuple[int, int]]
 
 def _source_map(name: str, source: bytes, gallina: str, origins: list[GallinaOrigin]) -> bytes:
     lines = gallina.split("\n")
-    # A generated-only segment also prevents readers carrying the last matching
-    # entry across an empty line or into the synthesized prelude or footer.
+    # Generated-only segments end mappings at blank lines and synthesized prelude/footer boundaries.
     mappings = ["A"] * len(lines)
     positions = _coordinates(source, {origin.source[0] for origin in origins})
     previous_line, previous_column = 0, 0

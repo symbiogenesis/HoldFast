@@ -10,11 +10,9 @@ from pathlib import Path
 
 @contextmanager
 def atomic_path(path: Path) -> Generator[Path]:
-    """Replace on success and preserve the primary failure while cleaning up.
-
+    """Replace on success. On failure, try cleanup and propagate the original exception.
     The caller owns containment, parent creation, serialization and synchronization.
-    Close every handle to the yielded path before returning, including on Windows.
-    Cleanup is best effort after failure; the original exception always propagates.
+    Close all handles to the yielded path before return, including on Windows.
     """
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.",
                                      suffix=".tmp", delete=False) as stream:

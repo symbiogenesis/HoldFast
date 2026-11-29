@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Bounded, read-only Debug Adapter Protocol (DAP) stdio server over Sail + DWARF.
-
-Provides length-framed UTF-8 JSON DAP lifecycle, breakpoints, stack frames,
-scopes, CHERI capability observations, erased ghost-term visibility, and
-read-only evaluation over [simulator_debug.py](simulator_debug.py) and
-[dwarf_debug.py](dwarf_debug.py).
+"""Serve bounded, read-only DAP as length-framed UTF-8 JSON.
+Support lifecycle, breakpoints, frames, scopes, CHERI capabilities, erased ghosts and
+read-only evaluation via [simulator_debug.py](simulator_debug.py) and [dwarf_debug.py](dwarf_debug.py).
 """
 
 import json

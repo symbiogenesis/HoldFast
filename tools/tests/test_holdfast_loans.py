@@ -397,8 +397,7 @@ def _scoped_ancestor_escapes() -> None:
 
 
 def _branch_local_names_and_moved_returns() -> None:
-    # Identical resource spellings on exclusive paths denote different loans.
-    # Both paths move parent and wrapper handles, then drop the original names.
+    # Same spellings on exclusive paths denote distinct loans. Both paths move both handles, then drop their old names.
     graph = Graph("choose", (
         Node("choose", successors=("lend", "reject")),
         Node("lend", Borrow(Loan("parent", "workspace", _BYTES, "exclusive")), ("lendMove",)),
@@ -569,9 +568,8 @@ def _complete_exploration_and_budgets() -> None:
 
 
 def _generated_branch_demand_oracle() -> None:
-    # Independent finite model: only explicit reads demand the shared loan.
-    # A parent write before that path's last read conflicts; an audit-field
-    # write never does. The sibling's reads must not affect either decision.
+    # Model shared demand from explicit reads on this path only. A parent write before
+    # its last read conflicts. Audit-field writes are disjoint.
     alternatives = tuple(product(("use", "write", "audit", "idle"), repeat=2))
 
     def event(operation: str) -> Event:
@@ -611,8 +609,7 @@ def _generated_branch_demand_oracle() -> None:
 
 
 def _malformed_records_and_edges() -> None:
-    # Deliberately cross the annotated API boundary: malformed supplied facts
-    # must refuse the whole analysis rather than leak an incidental Python error.
+    # Malformed facts across the API boundary must refuse the analysis without leaking Python errors.
     def supplied(value: object) -> object:
         return value
 
@@ -751,8 +748,7 @@ def _selective_invariant_lifting() -> None:
 
 
 def _cfg_join_merging_and_bounded_loops() -> None:
-    # Twelve if/else joins represent 4,096 paths. Merging compatible states keeps
-    # this graph within the default path limit.
+    # Merge 4,096 paths from twelve joins within the default path limit.
     nodes: list[Node] = []
     for idx in range(12):
         split = f"split_{idx}"
@@ -2285,8 +2281,7 @@ def _symbolic_index_projections_and_disjointness() -> None:
     ensure(any(o.kind == "overlap" for o in row_vs_cell.obligations),
            f"whole row vs cell with only col disequality did not leave overlap obligation: {row_vs_cell}")
 
-    # InvalidateSymbol drops facts involving the invalidated symbol while keeping unrelated facts,
-    # and freezes active loans mentioning that symbol.
+    # InvalidateSymbol drops dependent facts and freezes dependent active loans.
     invalidated = analyze(grid_owner, _graph(
         AssumeDistinctIndices("@r1", "@r2"),
         AssumeDistinctIndices("@c1", "@c2"),
@@ -3037,7 +3032,7 @@ def _field_cursor_3span_and_certificate() -> None:
            and decoded["paths"][0]["issues"][0]["live_use_node"] == "n2",
            f"unexpected certificate export: {decoded}")
 
-    # 4. Targeted state merging: identical live loan origins used at different branches merge into 1 path.
+    # 4. Merge identical live-loan origins across branch uses.
     diamond = analyze(_OWNERS, Graph("split", (
         Node("split", Borrow(Loan("reader", "workspace", _BYTES)), ("left", "right")),
         Node("left", Use("reader"), ("join",)),

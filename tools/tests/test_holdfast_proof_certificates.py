@@ -341,7 +341,7 @@ def _slotted_egraph_unit_cases() -> None:
         "higher-order slotted congruence proof has wrong type",
     )
 
-    # Capture-avoidance control: (fun x => f x x) must NOT merge with (fun y => f y x).
+    # Capture control: keep (fun x => f x x) distinct from (fun y => f y x).
     lam_diag = _term("lam", _NAT, _apps(f, x, x), value=x.value)
     lam_free = _term("lam", _NAT, _apps(f, y, x), value=y.value)
     ensure(not eg.equivalent(lam_diag, lam_free), "slotted e-graph conflated bound slot with free variable")

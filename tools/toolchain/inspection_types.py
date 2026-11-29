@@ -11,10 +11,8 @@ KINDS = frozenset({"nat", "bool", "name", "call", "binary", "unary", "group"})
 
 def expressions(document: SourceSnapshot, raw: object, syntax: list[dict[str, object]],
                 symbols: list[object], occurrences: list[object]) -> list[dict[str, object]]:
-    """Join complete checker decisions to syntax nodes without running type inference.
-
-    The [pure inspection contract](../../docs/tooling/tooling-protocols.md#pure-development-snapshot-increment)
-    owns the typed overlay and its snapshot-scoped node identities.
+    """Join existing checker decisions to syntax, with no inference.
+    [Typed overlay and node identities](../../docs/tooling/tooling-protocols.md#pure-development-snapshot-increment)
     """
     if not isinstance(raw, list) or len(raw) > MAX_EXPRESSIONS:
         raise ValueError("pure inspection expression decisions are missing or over budget")

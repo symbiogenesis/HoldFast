@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Independent mathematical syntax fixtures and semantic/protocol neighbors.
-
-The fixture writer spells each selected syntax role explicitly. It invokes
-neither parser nor production decoder to obtain the expected located tree.
+"""Author expected located syntax roles and semantic/protocol neighbors independently
+of both parsers and the production decoder.
 """
 
 import copy
@@ -1446,10 +1444,8 @@ def _definitional_conversion() -> None:
     source, response = fixture.response()
     emitted = elaborate(source, response).gallina
     ensure("Corelib.Init.Logic.eq_refl" in emitted, "definitional equality lost its proof constructor")
-    # Nat.add recurses on its first operand: n + 0 is stuck for arbitrary n,
-    # so definitional type conversion must still reject Vec<Nat, n + 0> as Vec<Nat, n>.
-    # Propositional Equalizer proofs synthesize explicit Rocq terms rather than
-    # widening definitional conversion or inventing arithmetic axioms.
+    # Nat.add recurses on its first operand, so variable n + 0 cannot convert to n in Vec lengths.
+    # Equalizer proves the equality in Rocq with unchanged conversion and no arithmetic axioms.
     wrong = _Fixture()
     wrong.definition(
         "ZeroOnRightType",

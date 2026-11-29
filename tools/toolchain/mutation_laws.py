@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Cell, dynamic borrow, snapshot, sharing, atomic counter, and exit law checker (Q25bh).
-
-Checks concrete protocols and qualification neighbors against
-[interior-mutability](../../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)
-and compiles accepted protocols into Gallina replay modules verified against
-`tools/rocq/mutation_cell_laws.v`.
+"""Check cell, dynamic borrow, snapshot, sharing, atomic counter and exit protocols (Q25bh).
+Emit Gallina for accepted cases for [kernel replay](../rocq/mutation_cell_laws.v).
+[Interior-mutability cases](../../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)
 """
 
 from __future__ import annotations

@@ -40,10 +40,8 @@ def _normalized_syntax(value: object) -> object:
 
 
 def preview(source: bytes, line: int, column: int) -> dict[str, object]:
-    """Propose one checked HOLDFAST103 edit at a one-based compiler operator site.
-
-    The [authoring contract](../../docs/tooling/authoring-tools.md#checked-boolean-comparison-previews)
-    owns the supported rewrite and the source-preserving publication boundary.
+    """Propose one checked HOLDFAST103 edit at a one-based operator site.
+    [Rewrite and publication contract](../../docs/tooling/authoring-tools.md#checked-boolean-comparison-previews)
     """
     if any(type(value) is not int or value < 1 for value in (line, column)):
         raise ValueError("preview requires positive integer compiler coordinates")

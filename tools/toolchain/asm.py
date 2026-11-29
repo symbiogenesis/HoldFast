@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""In-tree assembler for the frozen purecap dialect.
-
-Parses assembly source, resolves `.text` and `.data` layout to a fixed point,
-expands pseudo-instructions, encodes canonical 32-bit words via
-[dialect.py](dialect.py), and writes a position-fixed ELF64 executable via
-[image.py](image.py).
+"""Assemble the frozen purecap dialect. Resolve text/data layout to a fixed point, expand
+pseudoinstructions, encode 32-bit words via [dialect.py](dialect.py) and emit fixed ELF64
+via [image.py](image.py).
 """
 
 import operator
@@ -156,10 +153,8 @@ class Assembler:
     # -- layout -------------------------------------------------------------
 
     def assemble(self) -> tuple[list[image.Section], dict[str, tuple[str, int]], int]:
-        """Lay out the program to a fixed point, then encode it.
-
-        Iterates because symbol-valued `li` lengths can cross materialization
-        boundaries; all other items have fixed sizes, so layout settles in two rounds.
+        """Iterate layout before encoding because symbol-valued li can change width.
+        Fixed-size layouts settle in two rounds.
         """
         definitions: dict[str, AssemblyItem] = {}
         for item in self.items:
@@ -198,8 +193,7 @@ class Assembler:
             if blob is None:
                 continue
             gap = item.address - (section.addr + len(section.data))
-            # A negative gap produces empty padding and would misplace the item.
-            # Reject it even under `python -O`.
+            # Reject negative gaps even under python -O. Empty padding would misplace the item.
             if gap < 0:
                 raise self._error(item.line, f"layout moved backwards by {-gap} bytes "
                                              f"placing {item.text or item.kind}")
@@ -329,8 +323,7 @@ class Assembler:
         if spec in ("imm", "sym"):
             return [self._eval(text, item, pc)]
         if spec == "v0":
-            # This form spells out v0 in assembly. The encoding fixes the bit,
-            # so the operand contributes no value to the encoder.
+            # Assembly spells out v0. Its encoding bit is fixed.
             if text.lower() != "v0":
                 raise self._error(item.line, f"{item.text} takes the mask register "
                                              f"spelled v0, given {text!r}")
@@ -688,8 +681,7 @@ def _expand_ret(asm: Assembler, item: AssemblyItem, _pc: int) -> list[Instr]:
 
 
 def _expand_cjr(asm: Assembler, item: AssemblyItem, _pc: int) -> list[Instr]:
-    """`cjr` rather than `jr`, beside `cjal` and `cjalr`: the jump is the
-    capability form, there being no integer one to distinguish it from."""
+    """Use cjr alongside cjal and cjalr. This dialect has only the capability jump."""
     _require_operand_count(asm, item, 1)
     return [("cjalr", [0, asm._register(item.args[0], item), 0])]
 

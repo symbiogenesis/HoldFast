@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Diagnostic component timings recorded alongside a command's report.
-
-When `VOS_GATE_TIMINGS` names an output path, a command claims and removes the
-variable from `os.environ` (so child processes do not overwrite their parent's
-file) and writes its timing entries as JSON. Timings are purely diagnostic:
-I/O errors are ignored and never affect a command's report or exit code.
+"""Write diagnostic timing JSON to VOS_GATE_TIMINGS if set.
+Remove the variable before launching children to protect the parent's output.
+Ignore timing I/O errors to preserve the command verdict.
 """
 
 import json

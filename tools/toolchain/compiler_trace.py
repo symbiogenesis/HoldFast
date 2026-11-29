@@ -257,9 +257,8 @@ def _natural(value: object) -> bool:
 
 
 def validate(document: object, source: bytes, producer: str, *, require_complete: bool = True) -> Object:
-    """Check event structure and freshness before handing a recording to a viewer.
-
-    Hash bindings detect changed data; they supply no producer authentication.
+    """Validate event structure and freshness before viewing. Hashes detect changes.
+    Producer authentication requires separate evidence.
     """
     _require(isinstance(document, dict), "trace must be an object")
     data = cast("Object", document)

@@ -1,11 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Solver-trust ledger for elaborated HoldFast Gallina and its kernel assumption audit.
-
-The mathematical elaborator emits an obligation it cannot kernel-prove as a named
-`holdfast_solver_*` axiom carrying the real statement, preceded by a marker naming its
-export, source location and reason. This module reads that ledger from emitted
-text and checks that `Print Assumptions` reports exactly those axioms and nothing
-else. A non-empty ledger is never acceptance evidence.
+"""Audit solver-trusted obligations in elaborated Gallina.
+Each holdfast_solver_* axiom states an obligation without a kernel proof. Its marker gives
+export, location and reason. Print Assumptions must report exactly the ledger axioms.
+Acceptance requires an empty ledger.
 """
 
 import hashlib
@@ -137,7 +134,7 @@ _ROCQ_STRING_RE = re.compile(r'""|"')
 
 
 def _strip_rocq_scan(text: str, *, strip_strings: bool, both: bool = False) -> tuple[str, str]:
-    """Strip nested Rocq ``(* ... *)`` comments and optionally string literals at C regex speed."""
+    """Strip nested Rocq comments and optional string literals using compiled regexes."""
     out_comments: list[str] = []
     out_both: list[str] = [] if both else out_comments
     pos = 0
@@ -263,12 +260,8 @@ class TrustedObligation:
 
 
 def ledger(gallina: str) -> tuple[TrustedObligation, ...]:
-    """Return every solver-trusted obligation declared in emitted Gallina.
-
-    Every `Axiom` in the text must be a marked solver-trust axiom; unledgered
-    assumptions (`Parameter`, `Conjecture`, ...), `Admitted`/`admit`,
-    kernel-soundness-bypassing directives (`Unset Guard Checking`, etc.), and
-    excluded CIC kernel features refuse.
+    """Read marked solver-trust axioms from Gallina. Refuse unmarked axioms, other assumptions
+    (Parameter, Conjecture), admissions, guard bypasses and unsupported CIC features.
     """
     stripped, stripped_no_strings = _strip_rocq_scan(gallina, strip_strings=False, both=True)
     _check_profile_stripped(stripped_no_strings)
@@ -298,10 +291,8 @@ def ledger(gallina: str) -> tuple[TrustedObligation, ...]:
 
 def audit(output: str, audited: int, module: str,
           entries: tuple[TrustedObligation, ...]) -> list[str]:
-    """Check `Print Assumptions` output for `audited` exports against the ledger.
-
-    Returns the sorted ledger axioms the kernel reported. Any other assumption,
-    a missing report or a ledger axiom no export depends on refuses.
+    """Return sorted ledger axioms reported by Print Assumptions for audited exports.
+    Refuse extra assumptions, missing reports and axioms used by no export.
     """
     lines = [line.rstrip() for line in output.splitlines() if line.strip()]
     reports = sum(1 for line in lines if line in {"Closed under the global context", "Axioms:"})

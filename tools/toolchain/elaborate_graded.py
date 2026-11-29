@@ -156,7 +156,7 @@ class _GradedMixin:
             f"({self.render(one_term)}) ({self.render(add_term)}) "
             f"({self.render(mul_term)}) ({self.render(admits_term)})."
         )
-        # Emit reflexive sanity check on domain identity law (0 + 1 = 1 mod admits / carrier refl)
+        # Check domain identity 0 + 1 = 1 by carrier reflexivity under admits.
         self.output.append(
             f"Theorem {const_name}_admits_refl_zero : "
             f"holdfast_dg_admits {const_name} (holdfast_dg_zero {const_name}) "
@@ -243,15 +243,11 @@ class _GradedMixin:
             for gp in generics
         )
 
-        # Distinguish uniform parameters (before first index constructor mismatch or Type/grade generics)
-        # from indices by inspecting constructor result clauses.
         type_emitted = f"{self.emission_prefix}_d{len(self.output)}_{name}"
-        # Parameterize the Coq Inductive type by all non-value-index generics (type/grade params),
-        # or inspect whether constructor results vary the last generics (GADT / Nat index like Vec<T, n>).
+        # An explicit constructor result can vary trailing indices, as in Vec<T, n>.
         has_indexed_results = any(c.get("result") is not None for c in constructors)
         if has_indexed_results:
-            # Determine split: non-type/value generics (or last generics whose result expr differs per ctor)
-            # Strategy: type & grade generics are Inductive parameters; trailing Nat/ghost/value indices become Inductive indices!
+            # Use the leading type and grade generics as uniform parameters.
             param_split = 0
             for idx, gp in enumerate(generics):
                 if gp["mode"] in {"type", "grade"}:
@@ -269,8 +265,8 @@ class _GradedMixin:
         provisional_sig = self.wrap("pi", param_vars, ind_sort)
         self.globals[name] = _Binding(_constant(type_emitted), provisional_sig, len(generic_vars))
         self.constants[type_emitted] = self.globals[name]
-        # Inside constructors, `generic_env` has all `generic_vars` (parameters + index placeholders).
-        # Result clause `Vec<T, n + 1>` uses `generic_env` or constructor parameter vars!
+        # Constructor generic_env includes parameters and index placeholders. A result such as
+        # Vec<T, n + 1> may also use constructor parameters.
 
         seen_ctors: set[str] = set()
         parsed_ctors: list[tuple[Node, str, list[str], list[_Term], tuple[str | None, ...], _Term, tuple[_Term, ...]]] = []
@@ -388,7 +384,7 @@ class _GradedMixin:
             # Register global constructor binding with wrapper Definition taking ALL HoldFast generics if nullary or extra indices
             free_extra_cnt = ctor_info.ctor_binding.generics - len(param_vars)
             wrapper_const = f"{self.emission_prefix}_d{len(self.output)}_{cname}"
-            # Wrapper accepts generic_vars (so `VNil<Nat>()` passes all generic_vars!) and passes needed param_vars + free_extra + field_vars to raw_ctor!
+            # The wrapper takes generic_vars and passes param_vars, free extras and fields to raw_ctor.
             seen_g_set = {cast("int", pv.value) for pv in param_vars}
             free_extra_vars: list[_Term] = []
             for t in [*[self.types[cast("int", fv.value)] for fv in field_vars], ret_ty]:
@@ -396,8 +392,8 @@ class _GradedMixin:
                     if fid not in seen_g_set and fid in {cast("int", iv.value) for iv in index_vars}:
                         seen_g_set.add(fid)
                         free_extra_vars.append(_term("var", value=fid))
-            # If user wrote `VNil<Nat>()`, generic_vars has `[T, ...]` where only `T` was passed before index!
-            # When result clause specifies all indices, constructor takes `[T]` (`len(param_vars)`) + `free_extra_vars`!
+            # For VNil<Nat>(), explicit results supply the indices. Pass T (one param_var)
+            # plus free_extra_vars to the constructor.
             ctor_all_gens = [*param_vars, *free_extra_vars]
             _ = free_extra_cnt
             w_args = ctor_all_gens + field_vars
@@ -679,7 +675,7 @@ class _GradedMixin:
             return
         ret_ty = cur
         erased_name = f"{self.emission_prefix}_erased_{decl_name}"
-        # Only drop dead binders whose domain is Nat or bool and not used in any live body/type.
+        # Drop an unused Nat or bool binder only if no live body or type uses it.
         erased_pairs: list[tuple[int, str, _Term, bool]] = [
             (vid, vname, ty, dead and self.whnf(ty) in {_NAT, _BOOL})
             for vid, vname, ty, dead in param_vars

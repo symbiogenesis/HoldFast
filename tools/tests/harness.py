@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Shared test cases and assertions.
-
-Each `test_*.py` module exports `cases()` to register its cases with the
+"""Shared cases and assertions. Each test module exports cases() for the
 [behavioral runner](../README.md#validation-profiles).
 """
 
@@ -19,11 +17,9 @@ type Lane = Literal["any", "host", "guest", "toolchain"]
 
 @dataclass(frozen=True)
 class Case:
-    """A single test case (`fn` returns `None` on pass and raises on failure).
-
-    `slow` cases require `--slow`. `any` runs on either platform, `host` runs on
-    Windows, and `guest` runs on Linux, including WSL. `toolchain` also requires
-    the Sail opam switch on Linux.
+    """A test passes by returning None and fails by raising.
+    Slow cases need --slow. Any runs on either OS, host on Windows, guest on Linux/WSL.
+    The toolchain lane also needs the Sail opam switch on Linux.
     """
 
     name: str

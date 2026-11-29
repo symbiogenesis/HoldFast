@@ -24,11 +24,7 @@ type Table = dict[str, tuple[Handler, str]]
 def dispatch(doc: str | None, table: Table, argv: list[str] | None,
              flags: Callable[[str, argparse.ArgumentParser], None] | None = None,
              prog: str | None = None) -> int:
-    """Parse a command's subcommands and invoke the selected handler.
-
-    If provided, `flags(name, subparser)` registers subcommand-specific arguments as
-    each subparser is built.
-    """
+    """Dispatch subcommands. Optional flags(name, subparser) registers their arguments."""
     parser = argparse.ArgumentParser(
         suggest_on_error=True, prog=prog, description=(doc or "").splitlines()[0] if bool(doc) else None)
     subs = parser.add_subparsers(dest="command", required=True)

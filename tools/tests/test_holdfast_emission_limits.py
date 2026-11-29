@@ -59,8 +59,7 @@ def _specialization_and_wide_siblings_stop_early() -> None:
     ensure((error.line, error.column) == (7, 47),
            "specialization did not locate the expanding source expression")
 
-    # Every closed F2 call expands, despite its short source spelling. Retained
-    # siblings must exhaust the budget before checking a later invalid actual.
+    # Closed F2 calls expand. Retained siblings must exhaust budget before the later bad argument.
     parameters = ", ".join(f"Nat p{index}" for index in range(32))
     source = (_expanding_source(2) + f"public Nat First({parameters}) => p0;\n"
               + "public Nat Run(Nat x) => First("

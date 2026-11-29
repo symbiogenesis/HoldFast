@@ -10,8 +10,7 @@ from toolchain import parser
 
 
 def qualify(root: Path, node: Path) -> dict[str, object]:
-    # Repeated concrete word literals exercise the Gallina emitter's sharing
-    # pass, which prepends local declarations and moves every authored site.
+    # Repeated word literals trigger sharing declarations before every authored Gallina site.
     module = ("module Map;\r\n"
               "/* 🗺 */ public definition u32 Sum() => /* 🧭 */ 1u32 + 2u32;\r\n"
               "public definition u32 Diff() => 7u32 - 4u32;\r\n"
@@ -30,8 +29,7 @@ def qualify(root: Path, node: Path) -> dict[str, object]:
             return next(i for i, line in enumerate(lines) if line.startswith(prefix))
 
         first = find("Definition holdfast_d0_Sum ")
-        # The prelude contains its own lemmas. Identify the synthesized theorem
-        # from the independently counted source bytes and the spelling in Gallina.
+        # Distinguish the synthesized theorem from prelude lemmas via independent source bytes and Gallina spelling.
         operation = b"1u32 + 2u32"
         start = source.index(operation)
         proof = find(f"Lemma holdfast_word_{start}_{start + len(operation)}_0 ")

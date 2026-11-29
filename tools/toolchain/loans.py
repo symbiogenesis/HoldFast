@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Infer loan ends and report conflicts and obligations over supplied flow facts.
-
-See the [loan diagnostic contract](../../docs/language/loan-analysis.md) for
-the graph inputs, abstract interpretation, and limits of the result.
+"""Infer loan ends from flow facts and report conflicts and obligations.
+[Inputs, analysis and limits](../../docs/language/loan-analysis.md)
 """
 
 import re
@@ -98,10 +96,9 @@ class Bind:
 
 @dataclass(frozen=True)
 class Use:
-    """Read through retained loans, or read an owner root; not just a name mention.
-
-    Binding, moving and returning descriptors retain their demands without this
-    implicit read. This distinction makes suspended-parent diagnostics explicit.
+    """Read through retained loans or from an owner root.
+    Binding, moving and returning descriptors retain demands without reading,
+    so suspended-parent diagnostics distinguish access from retention.
     """
 
     name: str
@@ -941,8 +938,7 @@ def _compute_cfg_demand_sites(
             new_first: dict[str, str] = {}
             new_last: dict[str, str] = {}
             for succ in node.successors:
-                # Order source locations within one traversal of a natural loop.
-                # Liveness and must-demand still account for the back edges.
+                # Order sites within one loop traversal. Liveness and must-demand still follow back edges.
                 if succ in dominators[node.name]:
                     continue
                 for resource_name, target_node in first_demand[succ].items():
@@ -1221,8 +1217,7 @@ class _State:
         )
 
     def merge_evidence(self, other: _State) -> bool:
-        # The join key already fixes every retained input to the remaining CFG.
-        # Combine the reports from earlier paths without combining grants.
+        # The join key fixes future CFG inputs. Merge incoming reports and keep grants separate.
         self.budget.spend(len(other.nodes) + len(other.issues)
                           + len(other.obligations) + len(other.restorations))
         before = (len(self.nodes), len(self.issues), len(self.obligations), len(self.restorations))
@@ -2023,8 +2018,7 @@ class _State:
     def finalize(self, terminal: Node) -> PathReport:
         for pair in sorted(self.opened):
             self.issue(terminal, "unclosed-invariant", *self._invariant_resources(pair))
-        # Retaining a descendant retains every ancestor's restoration duty and
-        # scope. An unscoped descriptor cannot launder a scoped parent grant.
+        # Retaining a descendant retains ancestor restoration duties and scopes, even via an unscoped descriptor.
         for name in sorted(self.ancestors(self.returned)):
             if self.loans[name].scoped:
                 self._issue_loan(terminal, "scoped-loan-escape", name)
@@ -2275,14 +2269,12 @@ def export_loan_certificate(report: Report) -> dict[str, object]:
 
 
 def analyze(owners: tuple[Owner, ...], graph: Graph, limits: Limits | None = None) -> Report:
-    """Return a deterministic diagnostic over supplied abstract inputs without I/O, or raise `AnalysisRefusalError`.
+    """Compute deterministic, I/O-free diagnostics or raise AnalysisRefusalError.
+    Clean reports still owe source interpretation and restoration. Exhaustion discards all paths.
 
-    Leaves source-interpretation and restoration obligations unresolved even on empty issue sets,
-    and discards all path results on budget exhaustion instead of returning a partial prefix.
-
-    Example: ``analyze((Owner("input", borrowed=True),), Graph("lend", (
+    analyze((Owner("input", borrowed=True),), Graph("lend", (
     Node("lend", Borrow(Loan("view", "input", Place("input"))), ("read",)),
-    Node("read", Use("view")),)))`` proposes ending ``view`` after ``read``.
+    Node("read", Use("view")),)))  # End view after read.
     """
     if limits is None:
         limits = Limits()
@@ -2376,8 +2368,7 @@ def analyze(owners: tuple[Owner, ...], graph: Graph, limits: Limits | None = Non
         node = nodes[node_name]
         state.step(node, demanded_after[node_name])
         if not node.successors:
-            # Each terminal has a unique nearest upstream join (or the entry).
-            # A fixpoint revisit updates only that join environment's prior report.
+            # A terminal belongs to its nearest join or entry. A revisit replaces only that environment's report.
             terminal_reports[node_name, join_env] = state.finalize(node)
             if len(terminal_reports) > limits.paths:
                 raise AnalysisRefusalError("complete path budget exhausted")
@@ -3770,7 +3761,7 @@ class _FunctionLowerer:
         if left is None or right is None:
             return None
 
-        # Check `a + m <= b` / `b >= a + m` / `a + m < b` / `b > a + m` when offset > 0 (or `<`).
+        # Infer a != b from a + m < b, or from a + m <= b with positive m. Accept reversed forms.
         if not negated and op in {"<=", ">=", "<", ">"}:
             add_pair: tuple[tuple[str, int | None, str | None], str, bool] | None = None
             if op in {"<=", "<"} and (add_info := self._extract_add_offset(left)) is not None and _is_ident(right):
@@ -4348,8 +4339,7 @@ class _FunctionLowerer:
                     self._bind_loan_handle(receiver_loan.name, footprint, signature.mode)
                     captured_handles.append(receiver_loan.name)
 
-        # Evaluate arguments in source order. Reuse matching handles or create
-        # scoped loans, then demand them together at the call.
+        # Evaluate arguments in order, reusing handles or creating scoped loans. Demand them together at call time.
         for arg_index, arg in enumerate(args):
             prev_site = self.current_site
             self.current_site = arg

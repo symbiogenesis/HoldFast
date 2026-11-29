@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Load tracked Markdown docs and Git index state once (raw text, line offsets, code masks, headings, and non-code `<a id="...">` anchors)."""
+"""Index tracked Markdown text, offsets, code masks, headings, non-code bookmarks and Git state."""
 
 import bisect
 import os
@@ -15,8 +15,7 @@ from toolchain import proofenv
 if TYPE_CHECKING:
     from markdown_it import MarkdownIt
 
-# Semantic readers retain their prescribed line forms. General Markdown structure
-# comes from the shared CommonMark parser, without serializing its tokens to disk.
+# Preserve semantic readers' line forms. Use in-memory CommonMark tokens for structure.
 ANCHOR_RE = re.compile(r'<a id="([^"]+)"')
 
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -26,13 +25,11 @@ _SPACE_RE = re.compile(r"\s+")
 
 @cache
 def _markdown() -> MarkdownIt:
-    # The launcher imports corpus to find its root before entering the locked
-    # environment. Resolve third-party parser code only when a document is read.
+    # The launcher imports corpus before entering the locked environment. Defer parser imports until read.
     from markdown_it import MarkdownIt  # noqa: PLC0415
 
-    # Structural readers need block maps and the unexpanded inline token's
-    # content, never its children. Keep the same block grammar and normalization;
-    # omitting inline expansion avoids parsing every document's links twice.
+    # Structural readers need block maps and unexpanded inline content. Keep the shared
+    # grammar and normalization, and parse inline links only once.
     return MarkdownIt("commonmark", {"html": True}).enable("table").disable("inline")
 
 
@@ -69,9 +66,9 @@ def _syntax(lines: list[str]) -> tuple[list[bool], list[tuple[int, str]], list[H
 
 
 def slug(heading: str) -> str:
-    """A heading's fragment id: tags and backticks vanish, punctuation vanishes,
-    spaces hyphenate. Markdown makes no distinction between a slug and a declared
-    bookmark, so a link may name either."""
+    """Strip tags, backticks and punctuation, and hyphenate spaces.
+    Links can target the resulting slug or a declared bookmark.
+    """
     text = _TAG_RE.sub("", heading).replace("`", "").strip().lower()
     return _SPACE_RE.sub("-", _PUNCT_RE.sub("", text))
 
@@ -174,7 +171,7 @@ class Corpus:
 
 
 def git_environment(root: Path) -> dict[str, str] | None:
-    """Return env dict adding [proofenv.py](proofenv.py)'s WSL worktree overlay (`GIT_DIR`/`GIT_WORK_TREE` for Windows `.git` pointers), or `None`."""
+    """WSL Git environment for Windows worktree pointers, or None. [Overlay](proofenv.py)"""
     overlay = proofenv.git_env(root)
     return {**os.environ, **overlay} if overlay else None
 
@@ -207,7 +204,7 @@ def find_root(start: Path | None = None) -> Path:
 
 @dataclass(frozen=True)
 class Index:
-    """Index membership and gitlink pins (`files` keeps all entries incl. deleted/unmerged in Git order; `indexed` holds stage-zero blobs only)."""
+    """Git-ordered files include deleted/unmerged entries. Indexed paths have stage-zero blobs. Gitlinks carry pins."""
 
     files: tuple[str, ...]
     gitlinks: dict[str, str]
@@ -215,7 +212,7 @@ class Index:
 
 
 def read_index(root: Path) -> Index:
-    """Read `files`, stage-zero `indexed` membership, and `gitlinks` in one Git call without parsing docs or stat'ing the worktree."""
+    """Read files, stage-zero membership and gitlink pins in one Git call without touching worktree files."""
     files: list[str] = []
     gitlinks: dict[str, str] = {}
     indexed: set[str] = set()
@@ -225,8 +222,7 @@ def read_index(root: Path) -> Index:
         mode, oid, stage = staged.split()
         if stage == "0" and mode != GITLINK_MODE:
             indexed.add(path)
-        # A conflict lists each stage separately. Retain the first entry's kind
-        # and pin, as load does, rather than silently choosing the last side.
+        # On conflict, keep the first stage's kind and pin, matching load.
         if path in seen:
             continue
         seen.add(path)
@@ -238,9 +234,8 @@ def read_index(root: Path) -> Index:
 
 
 def load(root: Path) -> Corpus:
-    """Load tracked Markdown docs and `gitlinks` via `git ls-files`, skipping deleted worktree paths so checks report them cleanly."""
-    # Read file membership, gitlink paths and pinned commits in one listing.
-    # Gitlinks resolve for link and pin checks even when submodules are uninitialized.
+    """Load tracked Markdown and gitlinks. Leave deleted paths for rule-specific reporting."""
+    # One listing supplies membership and gitlink pins, even for uninitialized submodules.
     index = read_index(root)
     names: list[str] = []
     tracked: list[str] = []
@@ -256,7 +251,6 @@ def load(root: Path) -> Corpus:
         try:
             docs.append(_read(root / n, n))
         except FileNotFoundError:
-            # Treat deletion after listing like any missing file: let each rule
-            # report its absence rather than aborting the corpus load.
+            # Let each rule report files deleted after listing without aborting corpus loading.
             continue
     return Corpus(root, docs, index.gitlinks, sorted(tracked), set(index.indexed))

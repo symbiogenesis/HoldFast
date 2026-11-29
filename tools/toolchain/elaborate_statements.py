@@ -49,8 +49,7 @@ class _StatementsMixin:
         if not self.in_executable_function or self.in_inline_proof:
             yield
             return
-        # A proof sees the current values and permissions. Only its stated facts
-        # may reach the next runtime statement, including when a binder name is reused.
+        # Proofs see current values and permissions. Export only stated facts, even with reused binder names.
         mutable, borrows, views = self.mutable_locals, self.local_borrows, self.slice_views
         own_updates = self.slice_view_own_updates
         indexed_borrows, peers = self.indexed_local_borrows, self.indexed_borrow_peers
@@ -1914,8 +1913,7 @@ class _StatementsMixin:
         saved_mutable = set(self.mutable_locals)
         saved_lifted = {k: set(v) for k, v in self.lifted_invariants.items()}
         saved_active_facts = list(self.active_facts)
-        # Remove facts originating from the lifted invariant clauses during the scope body,
-        # while retaining pre-scope Slots_LivePrefix / Slots_VacantRange facts on the entry record term.
+        # Drop lifted invariant facts. Keep entry-record Slots_LivePrefix and Slots_VacantRange facts.
         lifted_by_target: dict[str, set[str]] = {}
         lifted_fact_terms: set[_Term] = set()
         pre_scope_slot_facts: list[_Term] = []
@@ -3650,8 +3648,7 @@ class _StatementsMixin:
             index = _app(_constant("nat_to_usize"), ordinal)
             if (lends_span and coll_name is not None and coll_name != var_name
                     and coll_name not in self.local_borrows and coll_name not in self.slice_views):
-                # The model writes through the element at the scope exit. Any
-                # other access would require checked alias liveness and restoration.
+                # Write through the element at exit. Other access needs checked alias liveness and restoration.
                 aliases = self._symbolic_span_aliases(coll_name, extended)
                 suspended = aliases | {coll_name}
                 owner_access = next(

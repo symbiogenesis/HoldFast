@@ -1,11 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Symbolic grade constraint solver and Rocq certificate generator.
-
-Supports ``NatExact``, ``NatBound``, ``Presence``, ``Linear``, and ``Affine``
-domains, canonical polynomial normalization, equality/inequality propagation,
-minimal satisfying assignments for bounded domains, explicit residual goals for
-ambiguous/non-linear/underconstrained/inconsistent/budget-exhausted cases, and
-zero-axiom Rocq replay audited via :mod:`toolchain.solver_ledger`.
+"""Solve NatExact, NatBound, Presence, Linear and Affine constraints and emit Rocq certificates.
+Normalize polynomials, propagate bounds/equalities and minimize bounded assignments.
+Report residuals for ambiguity, nonlinearity, underconstraint, inconsistency and exhaustion.
+[Solver ledger](solver_ledger.py) audits zero-axiom replay.
 """
 
 from __future__ import annotations
@@ -490,10 +487,7 @@ def _resolve_linear_equality(
     pr: Poly,
     domain: InferenceDomain,
 ) -> tuple[bool, dict[int | str, int], tuple[int | str, GradeExpr] | None, str | None]:
-    """Try to solve or refute a linear equality ``pl == pr``.
-
-    Returns ``(resolved, new_concrete, new_symbolic, inconsistency_msg)``.
-    """
+    """Solve or refute pl == pr. Return resolution, new assignments, new symbolic constraints and error."""
     lin_l = _poly_linear(pl)
     lin_r = _poly_linear(pr)
     if lin_l is None or lin_r is None:
@@ -598,7 +592,7 @@ def _presence_propagate(
                         forced = True
                 if forced:
                     continue
-            # 1 <= rhs -> if rhs is single monomial (v1 * ... * vk), all vi = 1.
+            # For a single Presence monomial, 1 <= v1 * ... * vk forces each vi = 1.
             if cl == 1 and len(pr) == 1:
                 mono = next(iter(pr))
                 if mono:
@@ -1281,7 +1275,7 @@ def solve_constraints(
                         progress = True
                         continue
 
-                # In bounded domains, sum(c_i * x_i) + const_l <= const_r with const_l == const_r forces x_i = 0.
+                # Equal constants in sum(c_i * x_i) + const_l <= const_r force bounded x_i to zero.
                 if (
                     item.op == "le"
                     and resolved_domain in {InferenceDomain.NAT_BOUND, InferenceDomain.AFFINE}
@@ -1401,13 +1395,13 @@ def solve_constraints(
     # Resolve any remaining bounded inequalities when domain admits minimal satisfying assignments.
     if active and not domain_is_exact(resolved_domain):
         if resolved_domain == InferenceDomain.PRESENCE:
-            # In Presence, remaining bounded le constraints `x <= y` or `x <= 1` can take minimal 0.
+            # In Presence, remaining x <= y or x <= 1 permits zero.
             bounded_ok = True
             trial = dict(concrete)
             for v in sorted(all_meta_ids, key=_var_sort_key):
                 if v not in trial and v not in symbolic:
                     trial[v] = 0
-            # Only accept minimal 0 assignment if NO variable appears in an unresolved `eq` or lower-bound `1 <= ...`.
+            # Assign zero only to variables outside unresolved equalities and lower bounds.
             if any(item.op == "eq" for item in active):
                 bounded_ok = False
             else:
@@ -1420,7 +1414,7 @@ def solve_constraints(
             if bounded_ok and not any(
                 isinstance(item.lhs, GradeLit) and item.lhs.value > 0 for item in active
             ):
-                # Ensure variables in active `x <= y` have an explicit upper bound rather than free `x <= y`.
+                # Variables in active x <= y need an explicit upper bound.
                 has_free_var_pair = any(
                     isinstance(item.lhs, GradeVar) and isinstance(item.rhs, GradeVar)
                     for item in active
@@ -1502,8 +1496,7 @@ def solve_constraints(
             steps_used=steps,
         )
 
-    # For bounded domains, any declared meta whose constraints were all universally
-    # satisfied (e.g. `0 <= m`) receives its minimal satisfying assignment `0`.
+    # Assign 0 to bounded metas with universally satisfied constraints, e.g. 0 <= m.
     if not domain_is_exact(resolved_domain):
         for m in metas:
             if m.id not in concrete and m.id not in symbolic:

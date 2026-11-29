@@ -310,7 +310,7 @@ public lemma KeptBound()
         solver_ledger.audit(report, 2, subject, ())
         rocq_cache.check_kernel(directory, ["HoldFastPrelude", "Composed"] if used_prelude else ["Composed"])
 
-        # The producer's precondition would pass if the checker used the returned function's argument as the seed.
+        # Using the returned function's argument as seed would incorrectly satisfy the producer precondition.
         client.write_text(original + returned_reader_bound.replace("Measure.MakeReader(Measure.Seed())", "Measure.MakeReader(0)"))
         _command("fmt", client, "--syntax-only")
         _command("build-package", workspace, _lock(workspace), "--output", bundle,
@@ -430,8 +430,8 @@ Print Assumptions calibrated_reading.
 
 def _telemetry_combinator_trial() -> None:
     """Compare one-shot telemetry envelopes at the same locked source and kernel endpoint."""
-    # The outer envelope is consumed once. Both revisions must retain every input
-    # counter unmodified at the specified inner grade, with zero proof assumptions.
+    # Consume the envelope once. Both revisions retain unchanged counters at the inner grade
+    # with zero proof assumptions.
     revisions = (2, 3)
     minimum_saved_declarations = 1
     source = (TOOLS / "tests/fixtures/graded-telemetry-counter.hf").read_text(encoding="utf-8")

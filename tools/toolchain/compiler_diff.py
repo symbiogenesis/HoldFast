@@ -57,18 +57,12 @@ _ASM_ERROR_RE = re.compile(r"^(.*?):(\d+): (.*)$", re.DOTALL)
 
 
 def normalize(stream: str) -> str:
-    """Normalize CompCert's tab separators for the assembler's space-delimited syntax.
-
-    The emitted fragments contain no literal tabs inside strings.
-    """
+    """Normalize CompCert tabs to spaces. Its string literals contain no tabs."""
     return stream.replace("\t", " ")
 
 
 def _split(raw: str) -> tuple[list[str], str]:
-    """Split off labels and comments so the scan can check the instruction separately.
-
-    Preserve the colon on numeric labels for refusal diagnostics.
-    """
+    """Isolate the instruction. Keep numeric label colons for refusals."""
     text = raw.split("#", 1)[0].split("//", 1)[0].strip()
     labels: list[str] = []
     while text:
@@ -81,8 +75,7 @@ def _split(raw: str) -> tuple[list[str], str]:
 
 
 def _head(raw: str) -> tuple[str, str] | None:
-    """A line's mnemonic or directive and its operand text, or `None` for a line carrying
-    neither."""
+    """Mnemonic or directive plus operands, or None."""
     _, text = _split(raw)
     if not text:
         return None
@@ -105,10 +98,7 @@ def _directive_refusal(head: str, rest: str, number: int) -> Refusal | None:
 
 
 def refusals(stream: str) -> list[Refusal]:
-    """Return lines of `stream` refused by name pre-layout (mnemonics vs dialect/pseudos; directives parsed alone).
-
-    Operand refusals requiring layout are left to `assemble`.
-    """
+    """Refuse unknown mnemonics or directives before layout. Assemble checks operands."""
     found: list[Refusal] = []
     for number, raw in enumerate(normalize(stream).splitlines(), 1):
         labels, text = _split(raw)
@@ -204,10 +194,8 @@ def compose(stream: str, prologue: str = PROLOGUE) -> str:
 
 def assemble(stream: str, name: str, elf: Path, prologue: str = PROLOGUE, *,
              labels: dict[str, tuple[str, int]] | None = None) -> tuple[list[Refusal], int]:
-    """Assemble `stream` under `prologue` into `elf`, returning `(refusals, byte_count)`.
-
-    Scans dialect/directives first so all name refusals are reported together, then runs
-    layout/encoding to report operand refusals; writes `elf` only when refusals is empty.
+    """Assemble prologue plus stream and return (refusals, byte_count).
+    Collect all dialect/directive refusals before layout and operand checks. Write ELF only on success.
     """
     found = refusals(stream)
     if found:
@@ -237,8 +225,7 @@ def assemble(stream: str, name: str, elf: Path, prologue: str = PROLOGUE, *,
 
 
 def _layout_refusal(exc: AsmError, stream: str, offset: int) -> Refusal:
-    """An assembler diagnostic over the composite, named by the stream's own line;
-    `offset` is the line count of the harness prologue ahead of the stream."""
+    """Report a composite diagnostic at its stream-relative line, excluding offset prologue lines."""
     message = str(exc)
     matched = _ASM_ERROR_RE.match(message)
     if matched is None:
@@ -261,10 +248,7 @@ def _layout_refusal(exc: AsmError, stream: str, offset: int) -> Refusal:
 
 @dataclass(frozen=True)
 class PreprocessingResult:
-    """Self-contained translation unit (`ccomp -E` for `.c` in source dir; verbatim copy for `.i`).
-
-    Digest covers the transitive include closure.
-    """
+    """Run ccomp -E on .c in its source directory or copy .i verbatim. Digest all includes."""
 
     argv: tuple[str, ...]
     cwd: str
@@ -328,10 +312,8 @@ class CompilationResult:
 def compile_c(ccomp: list[str], source: Path, fresh: Path,
               timeout: int = COMPILE_TIMEOUT, *,
               observations: list[dict[str, object]] | None = None) -> CompilationResult:
-    """Preprocess once and run `ccomp -S` in isolated dir `fresh` (not an OS sandbox).
-
-    Deletes stale/partial `.s` first since exclusive file creation refuses existing output;
-    argv uses paths relative to `fresh` while preprocessing runs in the source directory.
+    """Preprocess in the source directory, then run ccomp -S with paths relative to fresh.
+    This is directory isolation. Remove stale or partial .s files for exclusive creation.
     """
     fresh = fresh.resolve()
     fresh.mkdir(parents=True, exist_ok=True)
@@ -385,10 +367,7 @@ _FAILURE_RE = re.compile(r"FAILURE: (\d+)")
 
 
 def htif_verdict(output: str, returncode: int) -> tuple[str, int | None, str]:
-    """Read the harness result reported by the simulator.
-
-    Codes below `TRAP_BASE` are return values. Codes from `TRAP_BASE` encode trap causes.
-    """
+    """Decode simulator verdicts below TRAP_BASE as returns and the rest as traps."""
     failed = _FAILURE_RE.search(output)
     if failed:
         code = int(failed.group(1))
@@ -403,10 +382,9 @@ def htif_verdict(output: str, returncode: int) -> tuple[str, int | None, str]:
 
 
 def cap_roundtrip(records: list[str]) -> bool:
-    """Find a stored capability read back intact in normalized commit records.
-
-    Any write to a candidate's eight-byte granule invalidates it. Reject malformed
-    memory records because they can hide an intervening write.
+    """Find an intact capability store/read pair in normalized commits.
+    A write to its eight-byte granule invalidates the candidate. Refuse malformed memory records
+    that could hide such writes.
     """
     written: dict[int, str] = {}
     for record in records:
@@ -432,9 +410,8 @@ def cap_roundtrip(records: list[str]) -> bool:
 def run_image(simulator: list[str], profile: Path, elf: Path, workdir: Path,
               timeout: int = RUN_TIMEOUT, inst_limit: int = INST_LIMIT, *,
               observations: list[dict[str, object]] | None = None) -> SimulatorResult:
-    """Execute `elf` on `simulator` as `run.py model corpus` does, keeping HTIF console logs separate from commit traces.
-
-    Optional `observations` retains the command, separate stdout/stderr streams, and combined process log.
+    """Simulate elf as run.py model corpus does, separating HTIF from commit traces.
+    Optional observations retain the command and separate and combined process streams.
     """
     term = workdir / f"{elf.stem}.term"
     term.unlink(missing_ok=True)
@@ -466,10 +443,9 @@ def run_image(simulator: list[str], profile: Path, elf: Path, workdir: Path,
 
 @dataclass(frozen=True)
 class Program:
-    """Input program (`name`, `pattern`, `text`, `checks`, expected `main` return).
-
-    Failing checks return their 1-based index; `expect` is 0 for normal programs or the
-    perturbed check index for off-by-one negative controls."""
+    """Failing checks return a one-based index. Set expect to zero normally and to the perturbed
+    check's index for an off-by-one control.
+    """
 
     name: str
     pattern: str
@@ -495,7 +471,7 @@ _TERMINATED_RE = re.compile(
 def interpret_c(ccomp: list[str], source: Path, fresh: Path,
                 timeout: int = COMPILE_TIMEOUT, *, expected_sha256: str = "",
                 observations: list[dict[str, object]] | None = None) -> InterpreterResult:
-    """Run `ccomp -interp` in `fresh`; returns exit code only on a single termination (else `None`)."""
+    """Return ccomp -interp's exit code only for a single termination."""
     fresh = fresh.resolve()
     prepared = preprocess_c(ccomp, source, fresh, timeout, observations=observations)
     argv = [*ccomp, "-interp", prepared.path.name]
@@ -540,8 +516,9 @@ class Report:
 
 
 def target_program_exit_code(simulation: SimulatorResult | None) -> int | None:
-    """What the image says `main` returned: 0 on success, the code below `TRAP_BASE`
-    on a failed check, and nothing for a trap or a run with no verdict."""
+    """Observed main result: zero on success, a failure code below TRAP_BASE,
+    or None for a trap or missing verdict.
+    """
     if simulation is None:
         return None
     if simulation.verdict == "pass":
@@ -552,8 +529,7 @@ def target_program_exit_code(simulation: SimulatorResult | None) -> int | None:
 
 
 def as_expected(report: Report) -> bool:
-    """Whether the program ended where its source says it ends: every check held for an
-    ordinary program, and the one moved check failed for a perturbed twin."""
+    """All checks held for a normal program or only the perturbed check failed."""
     if report.expect == 0:
         return report.verdict == "pass"
     return report.verdict == "fail" and target_program_exit_code(report.simulation) == report.expect
@@ -564,9 +540,8 @@ def run_program(program: Program, ccomp: list[str], workdir: Path,
                 compile_timeout: int = COMPILE_TIMEOUT, run_timeout: int = RUN_TIMEOUT,
                 inst_limit: int = INST_LIMIT, interp: bool = False,
                 observations: list[dict[str, object]] | None = None) -> Report:
-    """Compile, scan, assemble, and simulate `program`, returning the first failing stage.
-
-    With `interp`, also checks `ccomp -interp` and classifies differing `main` results as `source-disagrees`.
+    """Return the first failure in compile, scan, assembly or simulation.
+    With interp, a differing ccomp -interp main result gives source-disagrees.
     """
     source = workdir / f"{program.name}.c"
     source.write_text(program.source, encoding="utf-8", newline="\n")
