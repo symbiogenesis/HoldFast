@@ -1,0 +1,1467 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Assurance presets, mixed-assurance linking, and evidence policy enforcement.
+
+Implements the assurance policy contract defined in
+`docs/extensions/assurance-profiles.md` over locked HoldFast package closures
+from `tools/toolchain/packages.py`, `tools/toolchain/solver_ledger.py`, and
+`tools/toolchain/rocq_cache.py`.
+"""
+
+import hashlib
+import json
+import re
+import subprocess
+import tomllib
+from collections import deque
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, cast
+
+from toolchain import packages, parser, proofenv, rocq_cache, solver_ledger
+from toolchain.ast import HoldFastError
+from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError
+from toolchain.elaborate_types import CheckedElaboration
+
+Preset = Literal["safe", "contracted", "complete"]
+ClaimStatus = Literal["established", "checked-on-success", "conditional", "unestablished"]
+PendingGoalPolicy = Literal["reject", "allow-scratch"]
+AxiomPolicy = Literal["reject", "allow-conditional"]
+ReportStatus = Literal["accepted", "refused"]
+
+_VALID_PRESETS: frozenset[str] = frozenset({"safe", "contracted", "complete"})
+_PRESET_RANK: dict[str, int] = {"safe": 0, "contracted": 1, "complete": 2}
+_VALID_ENDPOINTS: frozenset[str] = frozenset({
+    "source-verified",
+    "artifact-connected",
+    "production-qualified",
+    "production-qualified-image",
+})
+_DEFAULT_SCOPE: dict[Preset, str] = {
+    "safe": "baseline",
+    "contracted": "selected-contracts",
+    "complete": "release-implementation-closure",
+}
+_DEFAULT_REQUIRED_PROPERTIES: dict[Preset, tuple[str, ...]] = {
+    "safe": ("type-safety", "ownership", "effects"),
+    "contracted": ("type-safety", "ownership", "effects", "selected-contracts"),
+    "complete": ("memory-safety", "functional", "bounded-memory"),
+}
+_STATUS_LABEL: dict[ClaimStatus, str] = {
+    "established": "Established",
+    "checked-on-success": "Checked on success",
+    "conditional": "Conditional",
+    "unestablished": "Unestablished",
+}
+_FLAT_POLICY_KEYS: frozenset[str] = frozenset({
+    "preset",
+    "scope",
+    "required_properties",
+    "pending_required_goals",
+    "project_added_axioms",
+    "approved_environment",
+    "endpoint",
+    "selected_claims",
+    "external_assumptions",
+})
+_SECTIONED_POLICY_KEYS: frozenset[str] = frozenset({
+    "authoring",
+    "assurance",
+    "execution",
+    "evidence",
+})
+_CONTRACT_CLAUSE_ROLES: frozenset[str] = frozenset({
+    "ensures",
+    "restores",
+    "invariant",
+    "theorem",
+    "lemma",
+})
+_HOLDFAST_MODULE_RE = re.compile(r"^Module (HoldFastPackage_\w+)\.$", re.MULTILINE)
+_ASSUMPTION_INPUT_NAMES: frozenset[str] = frozenset({
+    "assumptions.json",
+    "external-assumptions.json",
+    "assurance.toml",
+})
+
+
+def _canonical_sha256(value: object) -> str:
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _require_str(raw: object, field: str) -> str:
+    if not isinstance(raw, str):
+        raise TypeError(f"expected string for policy field {field!r}, got {type(raw).__name__}")
+    if not raw.strip():
+        raise ValueError(f"policy field {field!r} must be a non-empty string")
+    return raw
+
+
+def _require_str_tuple(raw: object, field: str) -> tuple[str, ...]:
+    if not isinstance(raw, (list, tuple)):
+        raise TypeError(f"expected list or tuple of strings for policy field {field!r}")
+    items: list[str] = []
+    for index, element in enumerate(raw):
+        if not isinstance(element, str):
+            raise TypeError(
+                f"expected string at {field}[{index}], got {type(element).__name__}"
+            )
+        if not element.strip():
+            raise ValueError(f"policy field {field}[{index}] must be non-empty")
+        items.append(element)
+    return tuple(items)
+
+
+def _require_mapping(raw: object, label: str) -> Mapping[str, object]:
+    if not isinstance(raw, Mapping):
+        raise TypeError(f"expected mapping for {label}, got {type(raw).__name__}")
+    return cast("Mapping[str, object]", raw)
+
+
+@dataclass(frozen=True)
+class AssurancePolicy:
+    """Validated assurance preset and evidence policy configuration."""
+
+    preset: Preset
+    scope: str
+    required_properties: tuple[str, ...]
+    pending_required_goals: PendingGoalPolicy
+    project_added_axioms: AxiomPolicy
+    approved_environment: tuple[str, ...]
+    endpoint: str = "source-verified"
+    selected_claims: tuple[str, ...] = ()
+    external_assumptions: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "preset": self.preset,
+            "scope": self.scope,
+            "required_properties": list(self.required_properties),
+            "pending_required_goals": self.pending_required_goals,
+            "project_added_axioms": self.project_added_axioms,
+            "approved_environment": list(self.approved_environment),
+            "endpoint": self.endpoint,
+            "selected_claims": list(self.selected_claims),
+            "external_assumptions": list(self.external_assumptions),
+        }
+
+
+@dataclass(frozen=True)
+class ClaimRecord:
+    """Machine-readable evidence record attached to one declaration claim."""
+
+    package: str
+    module: str
+    declaration: str
+    clause_role: str
+    status: ClaimStatus
+    endpoint: str
+    assumptions: tuple[str, ...]
+    assumption_paths: tuple[str, ...]
+    establishing_outcome: str | None
+    binding_sha256: str
+    reason: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "package": self.package,
+            "module": self.module,
+            "declaration": self.declaration,
+            "clause_role": self.clause_role,
+            "status": self.status,
+            "endpoint": self.endpoint,
+            "assumptions": list(self.assumptions),
+            "assumption_paths": list(self.assumption_paths),
+            "establishing_outcome": self.establishing_outcome,
+            "binding_sha256": self.binding_sha256,
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True)
+class AssuranceReport:
+    """Full assurance evaluation verdict for a locked package closure."""
+
+    status: ReportStatus
+    preset: Preset
+    endpoint: str
+    lock_sha256: str
+    closure_sha256: str
+    claims: tuple[ClaimRecord, ...]
+    violations: tuple[str, ...]
+    coverage: dict[str, object]
+    dependency_edges: tuple[dict[str, object], ...]
+    policy: dict[str, object]
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "status": self.status,
+            "preset": self.preset,
+            "endpoint": self.endpoint,
+            "lock_sha256": self.lock_sha256,
+            "closure_sha256": self.closure_sha256,
+            "claims": [claim.to_dict() for claim in self.claims],
+            "violations": list(self.violations),
+            "coverage": self.coverage,
+            "dependency_edges": [dict(edge) for edge in self.dependency_edges],
+            "policy": self.policy,
+        }
+
+
+@dataclass(frozen=True)
+class _DeclaredAssumption:
+    name: str
+    provenance: str
+    kind: str
+    declarations: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _ExportedDecl:
+    package: str
+    module: str
+    declaration: str
+    kind: str
+    result_type: str | None
+    has_requires: bool
+    has_effects: bool
+    ensures_nodes: tuple[dict[str, object], ...]
+    restores_nodes: tuple[dict[str, object], ...]
+    invariant_nodes: tuple[dict[str, object], ...]
+    validating_outcome: str | None
+    signature_sha256: str
+    decl_span: tuple[int, int]
+    called_names: frozenset[str]
+
+
+def parse_policy(raw: Mapping[str, object]) -> AssurancePolicy:
+    """Validate and normalize an assurance policy from a TOML or dictionary mapping."""
+    table = _require_mapping(raw, "assurance policy")
+    keys = {str(key) for key in table}
+    if "assurance" in table:
+        if unknown_sections := keys - _SECTIONED_POLICY_KEYS:
+            raise ValueError(f"unsupported sectioned policy table(s): {sorted(unknown_sections)}")
+        assurance = _require_mapping(table["assurance"], "assurance section")
+        flat: dict[str, object] = {str(k): v for k, v in assurance.items()}
+        if "evidence" in table:
+            evidence = _require_mapping(table["evidence"], "evidence section")
+            for k, v in evidence.items():
+                if str(k) == "endpoint" and "endpoint" not in flat:
+                    flat["endpoint"] = v
+    else:
+        if unknown := keys - _FLAT_POLICY_KEYS:
+            raise ValueError(f"unsupported policy field(s): {sorted(unknown)}")
+        flat = {str(k): v for k, v in table.items()}
+
+    if "preset" not in flat:
+        raise ValueError("policy must specify 'preset'")
+    raw_preset = _require_str(flat["preset"], "preset")
+    if raw_preset not in _VALID_PRESETS:
+        raise ValueError(f"unknown assurance preset {raw_preset!r}; expected one of {sorted(_VALID_PRESETS)}")
+    preset = cast("Preset", raw_preset)
+
+    if unknown_inner := set(flat) - _FLAT_POLICY_KEYS:
+        raise ValueError(f"unsupported policy field(s): {sorted(unknown_inner)}")
+
+    scope = _require_str(flat["scope"], "scope") if "scope" in flat else _DEFAULT_SCOPE[preset]
+
+    required_properties = (
+        _require_str_tuple(flat["required_properties"], "required_properties")
+        if "required_properties" in flat
+        else _DEFAULT_REQUIRED_PROPERTIES[preset]
+    )
+
+    raw_pending = (
+        _require_str(flat["pending_required_goals"], "pending_required_goals")
+        if "pending_required_goals" in flat
+        else "reject"
+    )
+    if raw_pending == "reject":
+        pending_required_goals: PendingGoalPolicy = "reject"
+    elif raw_pending == "allow-scratch":
+        pending_required_goals = "allow-scratch"
+    else:
+        raise ValueError(
+            f"invalid pending_required_goals {raw_pending!r}; expected 'reject' or 'allow-scratch'"
+        )
+
+    raw_axioms = (
+        _require_str(flat["project_added_axioms"], "project_added_axioms")
+        if "project_added_axioms" in flat
+        else "reject"
+    )
+    if raw_axioms == "reject":
+        project_added_axioms: AxiomPolicy = "reject"
+    elif raw_axioms == "allow-conditional":
+        project_added_axioms = "allow-conditional"
+    else:
+        raise ValueError(
+            f"invalid project_added_axioms {raw_axioms!r}; expected 'reject' or 'allow-conditional'"
+        )
+
+    approved_environment = (
+        _require_str_tuple(flat["approved_environment"], "approved_environment")
+        if "approved_environment" in flat
+        else ()
+    )
+
+    endpoint = _require_str(flat["endpoint"], "endpoint") if "endpoint" in flat else "source-verified"
+    if endpoint not in _VALID_ENDPOINTS:
+        raise ValueError(
+            f"unsupported evidence endpoint {endpoint!r}; expected one of {sorted(_VALID_ENDPOINTS)}"
+        )
+
+    selected_claims = (
+        _require_str_tuple(flat["selected_claims"], "selected_claims")
+        if "selected_claims" in flat
+        else ()
+    )
+    external_assumptions = (
+        _require_str_tuple(flat["external_assumptions"], "external_assumptions")
+        if "external_assumptions" in flat
+        else ()
+    )
+
+    return AssurancePolicy(
+        preset=preset,
+        scope=scope,
+        required_properties=required_properties,
+        pending_required_goals=pending_required_goals,
+        project_added_axioms=project_added_axioms,
+        approved_environment=approved_environment,
+        endpoint=endpoint,
+        selected_claims=selected_claims,
+        external_assumptions=external_assumptions,
+    )
+
+
+def _node_name(node: object) -> str | None:
+    if not isinstance(node, dict):
+        return None
+    text = node.get("text")
+    if isinstance(text, str):
+        return text
+    inner = node.get("name")
+    if isinstance(inner, dict):
+        return _node_name(inner)
+    return None
+
+
+def _return_type_name(result_node: object) -> str | None:
+    if not isinstance(result_node, dict):
+        return None
+    if result_node.get("kind") == "type":
+        return _node_name(result_node.get("name"))
+    return None
+
+
+def _contains_constructor_pattern(node: object, target_ctors: frozenset[str]) -> bool:
+    stack: list[object] = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            if current.get("kind") == "constructor_pattern":
+                cname = _node_name(current.get("name"))
+                if cname in target_ctors:
+                    return True
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+    return False
+
+
+def _is_true_literal(node: object) -> bool:
+    return bool(isinstance(node, dict) and node.get("kind") == "bool" and node.get("value") is True)
+
+
+def _detect_validating_outcome(
+    decl: dict[str, object],
+    ensures_nodes: tuple[dict[str, object], ...],
+) -> str | None:
+    if decl.get("kind") != "function" or not ensures_nodes:
+        return None
+    ret = _return_type_name(decl.get("result"))
+    if ret == "Result":
+        success_ctor, failure_ctor = "Ok", "Err"
+    elif ret == "Option":
+        success_ctor, failure_ctor = "Some", "None"
+    else:
+        return None
+
+    for ens_node in ensures_nodes:
+        val = ens_node.get("value")
+        if not isinstance(val, dict):
+            continue
+        val_kind = val.get("kind")
+        if val_kind == "match_expression":
+            cases = val.get("cases")
+            if not isinstance(cases, list):
+                continue
+            has_success = False
+            preserves_failure = False
+            for case in cases:
+                if not isinstance(case, dict):
+                    continue
+                pat = case.get("pattern")
+                arm_val = case.get("value")
+                if _contains_constructor_pattern(pat, frozenset({success_ctor})):
+                    has_success = True
+                elif (
+                    _contains_constructor_pattern(pat, frozenset({failure_ctor}))
+                    or (isinstance(pat, dict) and pat.get("kind") == "wildcard_pattern")
+                ) and (_is_true_literal(arm_val) or isinstance(arm_val, dict)):
+                    preserves_failure = True
+            if has_success and preserves_failure:
+                return success_ctor
+        elif val_kind == "binary":
+            op = _node_name(val.get("operator"))
+            left = val.get("left")
+            if op == "==>" and _contains_constructor_pattern(left, frozenset({success_ctor})):
+                return success_ctor
+    return None
+
+
+def _span_tuple(node: Mapping[str, object]) -> tuple[int, int]:
+    span = node.get("span")
+    if isinstance(span, list) and len(span) == 2 and isinstance(span[0], int) and isinstance(span[1], int):
+        return span[0], span[1]
+    return 0, 0
+
+
+def _line_of_offset(source: bytes, offset: int) -> int:
+    return source[:offset].count(b"\n") + 1
+
+
+def _collect_module_exports(
+    package_name: str,
+    module_name: str,
+    source: bytes,
+    ast: dict[str, object],
+) -> tuple[_ExportedDecl, ...]:
+    exports: list[_ExportedDecl] = []
+    declarations = ast.get("declarations")
+    if not isinstance(declarations, list):
+        return ()
+
+    def visit_decl(decl: dict[str, object], prefix: str = "") -> None:
+        modifiers = decl.get("modifiers")
+        is_public = isinstance(modifiers, list) and "public" in modifiers
+        kind = str(decl.get("kind", ""))
+        raw_name = _node_name(decl.get("name"))
+        if kind == "impl":
+            target = _node_name(decl.get("target")) or "Impl"
+            iface = _node_name(decl.get("interface")) or "Interface"
+            nested = decl.get("declarations")
+            if isinstance(nested, list):
+                for item in nested:
+                    if isinstance(item, dict):
+                        visit_decl(item, prefix=f"{target}:{iface}.")
+            return
+        if raw_name is None:
+            return
+        full_name = f"{prefix}{raw_name}"
+        if kind in {"record", "distinct", "interface"}:
+            nested = decl.get("declarations")
+            if isinstance(nested, list):
+                for item in nested:
+                    if isinstance(item, dict):
+                        visit_decl(item, prefix=f"{full_name}.")
+        if not is_public:
+            return
+        if kind not in {"function", "definition", "theorem", "lemma", "constant", "property", "record", "distinct"}:
+            return
+        raw_contracts = decl.get("contracts")
+        contracts = raw_contracts if isinstance(raw_contracts, list) else []
+        ensures_nodes: list[dict[str, object]] = []
+        restores_nodes: list[dict[str, object]] = []
+        invariant_nodes: list[dict[str, object]] = []
+        has_requires = False
+        has_effects = False
+        for item in contracts:
+            if not isinstance(item, dict):
+                continue
+            ckind = item.get("kind")
+            if ckind == "effects":
+                has_effects = True
+            elif ckind == "contract":
+                role = item.get("role")
+                if role == "requires":
+                    has_requires = True
+                elif role == "ensures":
+                    ensures_nodes.append(item)
+                elif role == "restores":
+                    restores_nodes.append(item)
+                elif role == "invariant":
+                    invariant_nodes.append(item)
+        sig_payload = {
+            "kind": kind,
+            "name": full_name,
+            "result": decl.get("result"),
+            "parameters": decl.get("parameters"),
+            "contracts": [source[s:e].decode("utf-8", errors="replace") for s, e in (_span_tuple(c) for c in contracts if isinstance(c, dict))],
+        }
+        exports.append(
+            _ExportedDecl(
+                package=package_name,
+                module=module_name,
+                declaration=full_name,
+                kind=kind,
+                result_type=_return_type_name(decl.get("result")),
+                has_requires=has_requires,
+                has_effects=has_effects,
+                ensures_nodes=tuple(ensures_nodes),
+                restores_nodes=tuple(restores_nodes),
+                invariant_nodes=tuple(invariant_nodes),
+                validating_outcome=_detect_validating_outcome(decl, tuple(ensures_nodes)),
+                signature_sha256=_canonical_sha256(sig_payload),
+                decl_span=_span_tuple(decl),
+                called_names=frozenset(_collect_called_names(decl)),
+            )
+        )
+
+    for decl in declarations:
+        if isinstance(decl, dict):
+            visit_decl(decl)
+    return tuple(exports)
+
+
+def _collect_module_imports(ast: dict[str, object]) -> tuple[str, ...]:
+    declarations = ast.get("declarations")
+    if not isinstance(declarations, list):
+        return ()
+    imported: list[str] = []
+    for decl in declarations:
+        if isinstance(decl, dict) and decl.get("kind") == "import":
+            name = _node_name(decl.get("name"))
+            if name is not None:
+                imported.append(name)
+    return tuple(imported)
+
+
+def _collect_called_names(ast: dict[str, object]) -> set[str]:
+    names: set[str] = set()
+    stack: list[object] = [ast]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            kind = current.get("kind")
+            if kind == "call":
+                callee = current.get("callee")
+                if isinstance(callee, dict):
+                    if callee.get("kind") == "member":
+                        mname = _node_name(callee.get("name"))
+                        if mname is not None:
+                            names.add(mname)
+                    else:
+                        cname = _node_name(callee)
+                        if cname is not None:
+                            names.add(cname)
+            elif kind in {"name", "import_item"}:
+                n = _node_name(current)
+                if n is not None:
+                    names.add(n)
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+    return names
+
+
+def _load_package_metadata(
+    workspace: Path,
+    lock: Mapping[str, object],
+) -> tuple[dict[str, str], dict[str, tuple[_DeclaredAssumption, ...]], list[str]]:
+    """Read declared package preset hints and external assumptions from locked input files."""
+    pkg_presets: dict[str, str] = {}
+    pkg_assumptions: dict[str, tuple[_DeclaredAssumption, ...]] = {}
+    errors: list[str] = []
+    raw_packages = cast("Mapping[str, Mapping[str, object]]", lock["packages"])
+    resolved_ws = workspace.resolve(strict=True)
+    for pkg_name, entry in sorted(raw_packages.items()):
+        revision = str(entry["revision"])
+        files_map = cast("Mapping[str, str]", entry["files"])
+        declared_list: list[_DeclaredAssumption] = []
+        base = resolved_ws / pkg_name / revision
+        for rel_path in sorted(files_map):
+            if rel_path not in _ASSUMPTION_INPUT_NAMES:
+                continue
+            input_path = base / rel_path
+            if rel_path.endswith(".toml"):
+                data = tomllib.loads(input_path.read_text(encoding="utf-8"))
+            else:
+                parsed_json = json.loads(input_path.read_text(encoding="utf-8"))
+                if not isinstance(parsed_json, dict):
+                    errors.append(f"package '{pkg_name}' input '{rel_path}' must be a JSON object")
+                    continue
+                data = parsed_json
+            if "preset" in data:
+                p_val = data["preset"]
+                if not isinstance(p_val, str) or p_val not in _VALID_PRESETS:
+                    errors.append(f"package '{pkg_name}' declares invalid preset {p_val!r} in {rel_path}")
+                else:
+                    pkg_presets[pkg_name] = p_val
+            raw_assumptions = data.get("assumptions", [])
+            if not isinstance(raw_assumptions, list):
+                errors.append(f"package '{pkg_name}' assumptions in {rel_path} must be a list")
+                continue
+            for item in raw_assumptions:
+                if not isinstance(item, dict):
+                    errors.append(f"package '{pkg_name}' contains malformed assumption entry in {rel_path}")
+                    continue
+                name = item.get("name")
+                provenance = item.get("provenance")
+                kind = item.get("kind", "external")
+                decls = item.get("declarations", [])
+                if not isinstance(name, str) or not name.strip():
+                    errors.append(f"package '{pkg_name}' declares an assumption without a name in {rel_path}")
+                    continue
+                if not isinstance(provenance, str) or not provenance.strip():
+                    errors.append(
+                        f"hidden assumption '{name}' in package '{pkg_name}' lacks provenance in {rel_path}"
+                    )
+                    continue
+                if not isinstance(kind, str) or kind not in {"environment", "external", "project-axiom"}:
+                    errors.append(f"assumption '{name}' in '{pkg_name}' has invalid kind {kind!r}")
+                    continue
+                if not isinstance(decls, list) or any(not isinstance(d, str) for d in decls):
+                    errors.append(f"assumption '{name}' in '{pkg_name}' has invalid declarations filter")
+                    continue
+                declared_list.append(
+                    _DeclaredAssumption(
+                        name=name,
+                        provenance=provenance,
+                        kind=kind,
+                        declarations=tuple(decls),
+                    )
+                )
+        pkg_assumptions[pkg_name] = tuple(declared_list)
+    return pkg_presets, pkg_assumptions, errors
+
+
+def _dependency_paths(
+    start_pkg: str,
+    target_pkg: str,
+    pkg_deps: Mapping[str, Sequence[str]],
+) -> tuple[str, ...]:
+    if start_pkg == target_pkg:
+        return (start_pkg,)
+    paths: list[str] = []
+    queue: deque[list[str]] = deque([[start_pkg]])
+    while queue:
+        path = queue.popleft()
+        tail = path[-1]
+        for nxt in pkg_deps.get(tail, ()):
+            if nxt in path:
+                continue
+            candidate = [*path, nxt]
+            if nxt == target_pkg:
+                paths.append(" -> ".join(candidate))
+            else:
+                queue.append(candidate)
+    return tuple(sorted(set(paths)))
+
+
+def _is_selected(module_name: str, decl_name: str, selected_claims: tuple[str, ...]) -> bool:
+    qualified = f"{module_name}.{decl_name}"
+    return any(
+        spec in {module_name, qualified} or qualified.startswith(f"{spec}.")
+        for spec in selected_claims
+    )
+
+
+def _match_ledger_obligation(
+    obligation: solver_ledger.TrustedObligation,
+    prefix_to_module: Mapping[str, str],
+    exports_by_module: Mapping[str, tuple[_ExportedDecl, ...]],
+    sources: Mapping[str, bytes],
+) -> tuple[str, _ExportedDecl | None, str | None]:
+    """Identify the owning module and exported declaration (if any) for a ledger axiom."""
+    owner_module = ""
+    for prefix, mod_name in prefix_to_module.items():
+        if obligation.export.startswith(prefix):
+            owner_module = mod_name
+            break
+    if not owner_module:
+        return "", None, None
+    source = sources[owner_module]
+    tail = obligation.export[len(f"{next(p for p, m in prefix_to_module.items() if m == owner_module)}"):]
+    match = re.match(r"d\d+_(.+)$", tail)
+    stem = match.group(1) if match is not None else tail
+    base_decl = re.sub(r"_(?:ensures_\d+|restores_\d+_[A-Za-z0-9_]+)$", "", stem)
+    for exp in exports_by_module.get(owner_module, ()):
+        clause_role: str | None = None
+        if "_ensures_" in stem and (
+            exp.declaration == base_decl
+            or exp.declaration.replace(".", "_").replace(":", "_") == base_decl
+        ):
+            clause_role = "ensures"
+        elif "_restores_" in stem and exp.declaration == base_decl:
+            clause_role = "restores"
+        elif exp.kind in {"theorem", "lemma"} and exp.declaration == base_decl:
+            clause_role = "theorem"
+        else:
+            for c_node in (*exp.ensures_nodes, *exp.restores_nodes, *exp.invariant_nodes):
+                start, _ = _span_tuple(c_node)
+                if _line_of_offset(source, start) == obligation.line:
+                    clause_role = str(c_node.get("role", "ensures"))
+                    break
+            if clause_role is None and exp.kind in {"theorem", "lemma"}:
+                d_start, d_end = exp.decl_span
+                if _line_of_offset(source, d_start) <= obligation.line <= _line_of_offset(source, d_end):
+                    clause_role = str(exp.kind)
+        if clause_role is not None:
+            return owner_module, exp, clause_role
+    return owner_module, None, None
+
+
+def _replay_outputs_in_rocq(
+    outputs: Mapping[str, CheckedElaboration],
+) -> tuple[list[str], dict[str, tuple[solver_ledger.TrustedObligation, ...]]]:
+    """Compile and kernel-verify every elaborated Gallina unit in Rocq 9.3.0 + rocqchk."""
+    errors: list[str] = []
+    ledgers: dict[str, tuple[solver_ledger.TrustedObligation, ...]] = {}
+    compiler = [*proofenv.rocq_command(), "-q"]
+    solver_ledger.check_prover_flags(compiler)
+    batch = rocq_cache.BatchChecker(prefix="holdfast-assurance-replay-")
+    all_allowed_axioms: list[str] = []
+    try:
+        work_dir = batch.work_dir
+        used_any_prelude = False
+        for index, (mod_name, output) in enumerate(outputs.items()):
+            entries = solver_ledger.ledger(output.gallina)
+            ledgers[mod_name] = entries
+            unit_stem = batch.unique_stem(f"AssuranceUnit{index}")
+            unit_text, used_prelude = rocq_cache.use_cached_prelude(
+                output.gallina, work_dir, compiler=compiler
+            )
+            if used_prelude:
+                used_any_prelude = True
+            (work_dir / f"{unit_stem}.v").write_text(unit_text, encoding="utf-8")
+            compiled = subprocess.run(
+                [*compiler, f"{unit_stem}.v"],
+                cwd=work_dir,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=180,
+            )
+            if compiled.returncode != 0:
+                detail = (compiled.stderr or compiled.stdout).strip()
+                errors.append(f"Rocq compilation failed for module '{mod_name}': {detail[-1000:]}")
+                continue
+            pkg_mods = _HOLDFAST_MODULE_RE.findall(output.gallina)
+            if len(pkg_mods) != 1:
+                errors.append(f"module '{mod_name}' emitted unexpected HoldFastPackage wrapper count")
+                continue
+            pkg_mod = pkg_mods[0]
+            exports = solver_ledger.math_exports(output.gallina)
+            if exports:
+                audit_stem = batch.unique_stem(f"AssuranceAudit{index}")
+                audit_lines = [f"Require Import {unit_stem}.", "Set Printing All."]
+                audit_lines.extend(f"Print Assumptions {unit_stem}.{pkg_mod}.{exp}." for exp in exports)
+                audit_script = "\n".join(audit_lines) + "\n"
+                (work_dir / f"{audit_stem}.v").write_text(audit_script, encoding="utf-8")
+                audited = subprocess.run(
+                    [*compiler, f"{audit_stem}.v"],
+                    cwd=work_dir,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    check=False,
+                    timeout=180,
+                )
+                if audited.returncode != 0:
+                    detail = (audited.stderr or audited.stdout).strip()
+                    errors.append(f"Rocq assumption audit failed for '{mod_name}': {detail[-1000:]}")
+                    continue
+                try:
+                    solver_ledger.audit(audited.stdout, len(exports), pkg_mod, entries)
+                except ValueError as err:
+                    errors.append(f"Rocq assumption mismatch for '{mod_name}': {err}")
+                    continue
+            all_allowed_axioms.extend(f"{unit_stem}.{pkg_mod}.{entry.axiom}" for entry in entries)
+            batch.register(unit_stem)
+        if used_any_prelude:
+            batch.register("HoldFastPrelude")
+        if not errors and batch.units:
+            try:
+                rocq_cache.check_kernel(
+                    work_dir,
+                    batch.units,
+                    timeout=180,
+                    allowed_axioms=all_allowed_axioms,
+                )
+            except (RuntimeError, ValueError) as err:
+                errors.append(f"rocqchk kernel audit failed: {err}")
+    finally:
+        batch.close()
+    return errors, ledgers
+
+
+def _check_flag_only_downgrade(
+    previous_report: Mapping[str, object],
+    policy: AssurancePolicy,
+    lock_sha256: str,
+    current_contract_sigs: set[tuple[str, str, str]],
+) -> list[str]:
+    violations: list[str] = []
+    prev_preset_raw = previous_report.get("preset")
+    if not isinstance(prev_preset_raw, str) or prev_preset_raw not in _PRESET_RANK:
+        return violations
+    prev_claims_raw = previous_report.get("claims")
+    prev_claims = prev_claims_raw if isinstance(prev_claims_raw, list) else []
+    prev_contract_claims = [
+        c
+        for c in prev_claims
+        if isinstance(c, Mapping) and c.get("clause_role") in _CONTRACT_CLAUSE_ROLES
+    ]
+    prev_unestablished = [
+        c
+        for c in prev_contract_claims
+        if c.get("status") == "unestablished"
+    ]
+    prev_lock = previous_report.get("lock_sha256")
+    same_lock = prev_lock == lock_sha256
+
+    if prev_preset_raw in {"complete", "contracted"} and policy.preset == "safe":
+        prev_keys = {
+            (str(c.get("module", "")), str(c.get("declaration", "")), str(c.get("clause_role", "")))
+            for c in prev_contract_claims
+        }
+        if same_lock or (prev_keys and prev_keys <= current_contract_sigs):
+            violations.append(
+                f"flag-only downgrade refused: cannot switch from '{prev_preset_raw}' to 'safe' "
+                "without an explicit source/lock contract change"
+            )
+    elif _PRESET_RANK[policy.preset] < _PRESET_RANK[prev_preset_raw] and same_lock:
+        violations.append(
+            f"flag-only downgrade refused: cannot weaken preset from '{prev_preset_raw}' to "
+            f"'{policy.preset}' without changing the locked package sources"
+        )
+    if prev_unestablished and same_lock and policy.to_dict() != previous_report.get("policy"):
+        violations.append(
+            "flag-only downgrade refused: cannot weaken or drop an unestablished exported clause "
+            "via policy flags alone"
+        )
+    return violations
+
+
+def evaluate_package_assurance(
+    root: Path,
+    workspace: Path,
+    lock_path: Path,
+    policy: AssurancePolicy,
+    *,
+    replay: bool = False,
+    previous_report: Mapping[str, object] | None = None,
+) -> AssuranceReport:
+    """Evaluate a locked HoldFast package closure under the given assurance policy."""
+    raw_lock, lock_obj, root_pkg, root_rev = packages.read_lock(lock_path)
+    lock_sha256 = hashlib.sha256(raw_lock).hexdigest()
+
+    with parser.cached_build(root) as compiled:
+        closure = packages.resolve(
+            workspace,
+            root_pkg,
+            root_rev,
+            packages._producer(root, compiled),
+            locked=lock_obj,
+        )
+        parsed_asts: dict[str, dict[str, object]] = {}
+        for mod_name, source in closure.sources.items():
+            parsed = parser.parse_source(compiled, source, surface=True)
+            ast_raw = parsed["ast"]
+            if not isinstance(ast_raw, dict):
+                raise TypeError(f"expected parsed AST table for module '{mod_name}'")
+            parsed_asts[mod_name] = dict(ast_raw)
+
+    closure_sha256 = _canonical_sha256({
+        "root": closure.lock["root"],
+        "packages": closure.lock["packages"],
+        "producer": closure.lock["producer"],
+    })
+    raw_packages = cast("Mapping[str, Mapping[str, object]]", closure.lock["packages"])
+
+    module_to_pkg: dict[str, str] = {}
+    pkg_deps: dict[str, list[str]] = {}
+    dependency_edges: list[dict[str, object]] = []
+    for pkg_name, pkg_entry in sorted(raw_packages.items()):
+        mods = cast("Mapping[str, str]", pkg_entry["modules"])
+        for mod_name in mods:
+            module_to_pkg[mod_name] = pkg_name
+        deps = cast("Mapping[str, str]", pkg_entry["dependencies"])
+        pkg_deps[pkg_name] = sorted(deps)
+        for dep_name, dep_rev in sorted(deps.items()):
+            dependency_edges.append({
+                "from": pkg_name,
+                "to": dep_name,
+                "revision": dep_rev,
+                "kind": "package-dependency",
+            })
+
+    exports_by_module: dict[str, tuple[_ExportedDecl, ...]] = {}
+    mod_imports: dict[str, tuple[str, ...]] = {}
+    for mod_name, ast in parsed_asts.items():
+        exports_by_module[mod_name] = _collect_module_exports(
+            module_to_pkg[mod_name], mod_name, closure.sources[mod_name], ast
+        )
+        mod_imports[mod_name] = _collect_module_imports(ast)
+
+    # Transitive module imports for assumption propagation.
+    reachable_mods: dict[str, set[str]] = {}
+    for mod_name in parsed_asts:
+        seen: set[str] = {mod_name}
+        stack = list(mod_imports[mod_name])
+        while stack:
+            dep_mod = stack.pop()
+            if dep_mod not in seen:
+                seen.add(dep_mod)
+                stack.extend(mod_imports.get(dep_mod, ()))
+        reachable_mods[mod_name] = seen
+
+    pkg_presets, pkg_assumptions, metadata_errors = _load_package_metadata(workspace, closure.lock)
+    violations: list[str] = list(metadata_errors)
+
+    current_contract_sigs: set[tuple[str, str, str]] = set()
+    for mod_exports in exports_by_module.values():
+        for exp in mod_exports:
+            for node in exp.ensures_nodes:
+                current_contract_sigs.add((exp.module, exp.declaration, str(node.get("role", "ensures"))))
+            for _node in exp.restores_nodes:
+                current_contract_sigs.add((exp.module, exp.declaration, "restores"))
+            for _node in exp.invariant_nodes:
+                current_contract_sigs.add((exp.module, exp.declaration, "invariant"))
+            if exp.kind in {"theorem", "lemma"}:
+                current_contract_sigs.add((exp.module, exp.declaration, exp.kind))
+
+    if previous_report is not None:
+        violations.extend(
+            _check_flag_only_downgrade(previous_report, policy, lock_sha256, current_contract_sigs)
+        )
+
+    if policy.preset == "complete" and policy.pending_required_goals != "reject":
+        violations.append("complete preset requires pending_required_goals = 'reject'")
+
+    outputs: dict[str, CheckedElaboration] = {}
+    elaboration_error: str | None = None
+    open_hole_modules: set[str] = set()
+    try:
+        _, _, outputs = packages.checked_modules(root, workspace, lock_path)
+    except OpenGoalsError as err:
+        elaboration_error = f"open typed hole refuses package acceptance: {err.message}"
+        violations.append(elaboration_error)
+        open_hole_modules.update(parsed_asts)
+    except AssertionGoalError as err:
+        elaboration_error = (
+            f"unresolved assertion goal refuses package acceptance: expected {err.goal.expected}"
+        )
+        violations.append(elaboration_error)
+        open_hole_modules.update(parsed_asts)
+    except HoldFastError as err:
+        elaboration_error = f"elaboration error: {err.message}"
+        violations.append(elaboration_error)
+        for mod_name in parsed_asts:
+            if f"module '{mod_name}'" in err.message:
+                open_hole_modules.add(mod_name)
+        if not open_hole_modules:
+            open_hole_modules.update(parsed_asts)
+
+    ledgers_by_module: dict[str, tuple[solver_ledger.TrustedObligation, ...]] = {}
+    if outputs:
+        if replay:
+            replay_errors, ledgers_by_module = _replay_outputs_in_rocq(outputs)
+            violations.extend(replay_errors)
+        else:
+            for mod_name, output in outputs.items():
+                try:
+                    ledgers_by_module[mod_name] = solver_ledger.ledger(output.gallina)
+                except ValueError as err:
+                    violations.append(f"Gallina ledger audit failed for '{mod_name}': {err}")
+
+    prefix_to_module = {
+        f"holdfast_m{closure.scopes[m].instance}_{m.encode('ascii').hex()}_": m
+        for m in closure.sources
+    }
+
+    # Map every ledgered solver-trust obligation to its owning module and declaration.
+    unestablished_clauses: dict[tuple[str, str, str], list[solver_ledger.TrustedObligation]] = {}
+    internal_solver_axioms: dict[str, list[solver_ledger.TrustedObligation]] = {}
+    for mod_name, entries in ledgers_by_module.items():
+        for entry in entries:
+            owner_mod, exp, clause_role = _match_ledger_obligation(
+                entry, prefix_to_module, exports_by_module, closure.sources
+            )
+            if not owner_mod:
+                owner_mod = mod_name
+            if exp is not None and clause_role is not None:
+                key = (owner_mod, exp.declaration, clause_role)
+                bucket = unestablished_clauses.setdefault(key, [])
+                if entry not in bucket:
+                    bucket.append(entry)
+            else:
+                owner_pkg = module_to_pkg[owner_mod]
+                bucket = internal_solver_axioms.setdefault(owner_pkg, [])
+                if entry not in bucket:
+                    bucket.append(entry)
+
+    for (owner_mod, decl_name, clause_role), entries in sorted(unestablished_clauses.items()):
+        axiom_names = ", ".join(entry.axiom for entry in entries)
+        violations.append(
+            f"unestablished exported {clause_role} on '{owner_mod}.{decl_name}' "
+            f"(discharged by untrusted solver axiom {axiom_names}); refused under '{policy.preset}'"
+        )
+
+    # Validate package-declared external/environment assumptions and internal solver axioms.
+    # Record approved conditional assumptions per (pkg, decl_filter_or_None).
+    approved_pkg_assumptions: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
+    for pkg_name, declared_items in sorted(pkg_assumptions.items()):
+        paths_from_root = _dependency_paths(root_pkg, pkg_name, pkg_deps)
+        path_desc = paths_from_root[0] if paths_from_root else pkg_name
+        for item in declared_items:
+            in_env = item.name in policy.approved_environment or item.provenance in policy.approved_environment
+            in_ext = item.name in policy.external_assumptions or item.provenance in policy.external_assumptions
+            if item.kind == "project-axiom" or item.provenance == "project-axiom":
+                if policy.project_added_axioms == "reject" and not in_env:
+                    violations.append(
+                        f"project-added axiom '{item.name}' in '{pkg_name}' (path: {path_desc}) "
+                        "is rejected by policy"
+                    )
+                    continue
+                if not (in_env or in_ext):
+                    violations.append(
+                        f"unapproved axiom '{item.name}' in '{pkg_name}' (provenance '{item.provenance}') "
+                        f"via {path_desc}"
+                    )
+                    continue
+            elif not (in_env or in_ext):
+                violations.append(
+                    f"unapproved external assumption '{item.name}' in '{pkg_name}' "
+                    f"(provenance '{item.provenance}') via {path_desc}"
+                )
+                continue
+            approved_pkg_assumptions.setdefault(pkg_name, []).append((item.name, item.declarations))
+
+    for owner_pkg, solver_entries in sorted(internal_solver_axioms.items()):
+        paths_from_root = _dependency_paths(root_pkg, owner_pkg, pkg_deps)
+        path_desc = paths_from_root[0] if paths_from_root else owner_pkg
+        for entry in solver_entries:
+            in_env = entry.axiom in policy.approved_environment
+            in_ext = entry.axiom in policy.external_assumptions
+            if policy.preset == "complete" and policy.project_added_axioms == "reject" and not in_env:
+                violations.append(
+                    f"complete policy rejects solver/project axiom '{entry.axiom}' in '{owner_pkg}' "
+                    f"(path: {path_desc})"
+                )
+                continue
+            if policy.project_added_axioms == "reject" and not in_env:
+                violations.append(
+                    f"policy rejects project-added solver axiom '{entry.axiom}' in '{owner_pkg}' "
+                    f"(path: {path_desc})"
+                )
+                continue
+            if not (in_env or in_ext):
+                violations.append(
+                    f"hidden solver assumption '{entry.axiom}' in '{owner_pkg}' (path: {path_desc}) "
+                    "is outside approved_environment and external_assumptions"
+                )
+                continue
+            approved_pkg_assumptions.setdefault(owner_pkg, []).append((entry.axiom, ()))
+
+    policy_dict = policy.to_dict()
+    policy_sha256 = _canonical_sha256(policy_dict)
+
+    def claim_binding(exp: _ExportedDecl, clause_role: str) -> str:
+        output = outputs.get(exp.module)
+        gallina_sha = (
+            hashlib.sha256(output.gallina.encode("utf-8")).hexdigest() if output is not None else ""
+        )
+        return _canonical_sha256({
+            "lock_sha256": lock_sha256,
+            "closure_sha256": closure_sha256,
+            "package_instance": closure.scopes[exp.module].instance,
+            "source_sha256": hashlib.sha256(closure.sources[exp.module]).hexdigest(),
+            "gallina_sha256": gallina_sha,
+            "policy_sha256": policy_sha256,
+            "endpoint": policy.endpoint,
+            "package": exp.package,
+            "module": exp.module,
+            "declaration": exp.declaration,
+            "clause_role": clause_role,
+            "signature_sha256": exp.signature_sha256,
+        })
+
+    def _transitive_decl_calls(exp: _ExportedDecl, reachable: set[str]) -> set[str]:
+        calls = set(exp.called_names)
+        visited_decls: set[tuple[str, str]] = {(exp.module, exp.declaration)}
+        pending_names = list(calls)
+        while pending_names:
+            target = pending_names.pop()
+            short = target.rsplit(".", 1)[-1]
+            for rmod in reachable:
+                for candidate in exports_by_module.get(rmod, ()):
+                    key = (candidate.module, candidate.declaration)
+                    if key in visited_decls:
+                        continue
+                    cand_short = candidate.declaration.rsplit(".", 1)[-1]
+                    if candidate.declaration in {target, short} or cand_short in {target, short}:
+                        visited_decls.add(key)
+                        for nxt in candidate.called_names:
+                            if nxt not in calls:
+                                calls.add(nxt)
+                                pending_names.append(nxt)
+        return calls
+
+    def propagated_assumptions(exp: _ExportedDecl) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        found_assumptions: list[str] = []
+        found_paths: list[str] = []
+        caller_pkg = exp.package
+        reachable = reachable_mods.get(exp.module, {exp.module})
+        transitive_calls = _transitive_decl_calls(exp, reachable)
+        for dep_mod in sorted(reachable):
+            dep_pkg = module_to_pkg[dep_mod]
+            for assumption_name, decl_filter in approved_pkg_assumptions.get(dep_pkg, ()):
+                applies = False
+                if not decl_filter:
+                    applies = True
+                elif exp.module == dep_mod:
+                    applies = exp.declaration in decl_filter or f"{exp.module}.{exp.declaration}" in decl_filter
+                else:
+                    applies = any(
+                        target in transitive_calls
+                        or target.rsplit(".", 1)[-1] in transitive_calls
+                        for target in decl_filter
+                    )
+                if applies:
+                    if assumption_name not in found_assumptions:
+                        found_assumptions.append(assumption_name)
+                    for path_str in _dependency_paths(caller_pkg, dep_pkg, pkg_deps):
+                        if path_str not in found_paths:
+                            found_paths.append(path_str)
+        return tuple(found_assumptions), tuple(found_paths)
+
+    claims: list[ClaimRecord] = []
+    missing_coverage: list[str] = []
+
+    for mod_name in closure.sources:
+        for exp in exports_by_module.get(mod_name, ()):
+            binding = claim_binding(exp, "ensures")
+            has_contract = bool(exp.ensures_nodes or exp.restores_nodes or exp.invariant_nodes or exp.kind in {"theorem", "lemma"})
+            assumptions, assumption_paths = propagated_assumptions(exp)
+
+            if exp.module in open_hole_modules and elaboration_error is not None:
+                claims.append(
+                    ClaimRecord(
+                        package=exp.package,
+                        module=exp.module,
+                        declaration=exp.declaration,
+                        clause_role="ensures" if has_contract else "baseline",
+                        status="unestablished",
+                        endpoint=policy.endpoint,
+                        assumptions=assumptions,
+                        assumption_paths=assumption_paths,
+                        establishing_outcome=None,
+                        binding_sha256=binding,
+                        reason=elaboration_error,
+                    )
+                )
+                continue
+
+            if has_contract:
+                clause_roles: list[str] = []
+                if exp.kind in {"theorem", "lemma"}:
+                    clause_roles.append(exp.kind)
+                if exp.ensures_nodes and exp.kind not in {"theorem", "lemma"}:
+                    clause_roles.append("ensures")
+                if exp.restores_nodes:
+                    clause_roles.append("restores")
+                if exp.invariant_nodes:
+                    clause_roles.append("invariant")
+
+                for role in clause_roles:
+                    role_binding = claim_binding(exp, role)
+                    if (exp.module, exp.declaration, role) in unestablished_clauses:
+                        entries = unestablished_clauses[(exp.module, exp.declaration, role)]
+                        claims.append(
+                            ClaimRecord(
+                                package=exp.package,
+                                module=exp.module,
+                                declaration=exp.declaration,
+                                clause_role=role,
+                                status="unestablished",
+                                endpoint=policy.endpoint,
+                                assumptions=tuple(e.axiom for e in entries),
+                                assumption_paths=(),
+                                establishing_outcome=None,
+                                binding_sha256=role_binding,
+                                reason=f"unproved exported {role}: {entries[0].reason}",
+                            )
+                        )
+                    elif role == "ensures" and exp.validating_outcome is not None:
+                        status: ClaimStatus = "conditional" if assumptions else "checked-on-success"
+                        claims.append(
+                            ClaimRecord(
+                                package=exp.package,
+                                module=exp.module,
+                                declaration=exp.declaration,
+                                clause_role=role,
+                                status=status,
+                                endpoint=policy.endpoint,
+                                assumptions=assumptions,
+                                assumption_paths=assumption_paths,
+                                establishing_outcome=exp.validating_outcome,
+                                binding_sha256=role_binding,
+                                reason=(
+                                    f"validating wrapper proves {exp.validating_outcome} branch; "
+                                    "failure branch and effects preserved"
+                                ),
+                            )
+                        )
+                    elif assumptions:
+                        claims.append(
+                            ClaimRecord(
+                                package=exp.package,
+                                module=exp.module,
+                                declaration=exp.declaration,
+                                clause_role=role,
+                                status="conditional",
+                                endpoint=policy.endpoint,
+                                assumptions=assumptions,
+                                assumption_paths=assumption_paths,
+                                establishing_outcome="conditional-proof",
+                                binding_sha256=role_binding,
+                                reason=f"discharged conditionally on {', '.join(assumptions)}",
+                            )
+                        )
+                    else:
+                        claims.append(
+                            ClaimRecord(
+                                package=exp.package,
+                                module=exp.module,
+                                declaration=exp.declaration,
+                                clause_role=role,
+                                status="established",
+                                endpoint=policy.endpoint,
+                                assumptions=(),
+                                assumption_paths=(),
+                                establishing_outcome="kernel-proof",
+                                binding_sha256=role_binding,
+                                reason="discharged by kernel-checked proof",
+                            )
+                        )
+                continue
+
+            # No explicit ensures/invariant/theorem contract: check contracted/complete requirements.
+            is_callable = exp.kind in {"function", "definition"}
+            selected_missing = (
+                policy.preset == "contracted"
+                and is_callable
+                and _is_selected(exp.module, exp.declaration, policy.selected_claims)
+            )
+            complete_missing = (
+                policy.preset == "complete"
+                and is_callable
+                and "functional" in policy.required_properties
+                and not assumptions
+            )
+            pkg_hint = pkg_presets.get(exp.package)
+            mixed_safe_missing = (
+                policy.preset == "complete"
+                and pkg_hint == "safe"
+                and is_callable
+                and not assumptions
+            )
+            if selected_missing or complete_missing or mixed_safe_missing:
+                if selected_missing:
+                    reason = (
+                        f"contracted policy requires explicit contract on selected declaration "
+                        f"'{exp.module}.{exp.declaration}'"
+                    )
+                else:
+                    reason = (
+                        f"complete policy requires functional contract/evidence on reachable "
+                        f"declaration '{exp.module}.{exp.declaration}' (package '{exp.package}' "
+                        f"preset={pkg_hint or 'uncontracted'})"
+                    )
+                violations.append(reason)
+                missing_coverage.append(f"{exp.module}.{exp.declaration}")
+                claims.append(
+                    ClaimRecord(
+                        package=exp.package,
+                        module=exp.module,
+                        declaration=exp.declaration,
+                        clause_role="baseline",
+                        status="unestablished",
+                        endpoint=policy.endpoint,
+                        assumptions=assumptions,
+                        assumption_paths=assumption_paths,
+                        establishing_outcome=None,
+                        binding_sha256=binding,
+                        reason=reason,
+                    )
+                )
+            elif assumptions:
+                claims.append(
+                    ClaimRecord(
+                        package=exp.package,
+                        module=exp.module,
+                        declaration=exp.declaration,
+                        clause_role="baseline",
+                        status="conditional",
+                        endpoint=policy.endpoint,
+                        assumptions=assumptions,
+                        assumption_paths=assumption_paths,
+                        establishing_outcome="baseline-safety",
+                        binding_sha256=binding,
+                        reason=f"baseline safety conditional on {', '.join(assumptions)}",
+                    )
+                )
+            else:
+                claims.append(
+                    ClaimRecord(
+                        package=exp.package,
+                        module=exp.module,
+                        declaration=exp.declaration,
+                        clause_role="baseline",
+                        status="established",
+                        endpoint=policy.endpoint,
+                        assumptions=(),
+                        assumption_paths=(),
+                        establishing_outcome="baseline-safety",
+                        binding_sha256=binding,
+                        reason="baseline type, ownership, and effect safety established",
+                    )
+                )
+
+    if policy.preset == "contracted" and policy.selected_claims:
+        known_targets = {
+            f"{exp.module}.{exp.declaration}"
+            for mod_exps in exports_by_module.values()
+            for exp in mod_exps
+        }
+        known_modules = set(closure.sources)
+        violations.extend(
+            f"selected claim target '{spec}' not found in locked package closure"
+            for spec in policy.selected_claims
+            if spec not in known_modules and not any(t == spec or t.startswith(f"{spec}.") for t in known_targets)
+        )
+
+    # Build coverage matrix summary over reachable modules, dependencies, and assumptions.
+    counts: dict[str, int] = {
+        "established": 0,
+        "checked-on-success": 0,
+        "conditional": 0,
+        "unestablished": 0,
+    }
+    all_assumptions: set[str] = set()
+    all_paths: set[str] = set()
+    per_module: dict[str, dict[str, object]] = {}
+    for mod_name in sorted(closure.sources):
+        mod_claims = [c for c in claims if c.module == mod_name]
+        mod_counts: dict[str, int] = dict.fromkeys(counts, 0)
+        mod_assumptions: set[str] = set()
+        for c in mod_claims:
+            counts[c.status] += 1
+            mod_counts[c.status] += 1
+            all_assumptions.update(c.assumptions)
+            mod_assumptions.update(c.assumptions)
+            all_paths.update(c.assumption_paths)
+        per_module[mod_name] = {
+            "package": module_to_pkg[mod_name],
+            "instance": closure.scopes[mod_name].instance,
+            "claims_total": len(mod_claims),
+            "by_status": mod_counts,
+            "assumptions": sorted(mod_assumptions),
+            "effects_checked": mod_name in outputs,
+        }
+
+    coverage: dict[str, object] = {
+        "preset": policy.preset,
+        "endpoint": policy.endpoint,
+        "required_properties": list(policy.required_properties),
+        "reachable_packages": sorted(raw_packages),
+        "reachable_modules": sorted(closure.sources),
+        "claim_counts": counts,
+        "assumptions": sorted(all_assumptions),
+        "assumption_paths": sorted(all_paths),
+        "modules": per_module,
+        "missing_coverage": sorted(set(missing_coverage)),
+    }
+
+    has_unestablished = any(c.status == "unestablished" for c in claims)
+    dedup_violations = tuple(dict.fromkeys(violations))
+    status: ReportStatus = "refused" if (dedup_violations or has_unestablished) else "accepted"
+
+    return AssuranceReport(
+        status=status,
+        preset=policy.preset,
+        endpoint=policy.endpoint,
+        lock_sha256=lock_sha256,
+        closure_sha256=closure_sha256,
+        claims=tuple(claims),
+        violations=dedup_violations,
+        coverage=coverage,
+        dependency_edges=tuple(dependency_edges),
+        policy=policy_dict,
+    )
+
+
+def verify_evidence_freshness(
+    report_dict: Mapping[str, object],
+    current_lock_sha256: str,
+    current_closure_sha256: str,
+    policy: AssurancePolicy,
+) -> tuple[bool, str]:
+    """Verify that a prior assurance report remains current for the active lock, closure, and policy."""
+    if report_dict.get("status") != "accepted":
+        return False, "stale or unestablished evidence: prior report was not accepted"
+    if report_dict.get("lock_sha256") != current_lock_sha256:
+        return False, "stale evidence: package lock digest changed"
+    if report_dict.get("closure_sha256") != current_closure_sha256:
+        return False, "stale evidence: dependency closure digest changed"
+    if report_dict.get("preset") != policy.preset:
+        return False, "stale evidence: assurance preset changed"
+    if report_dict.get("endpoint") != policy.endpoint:
+        return False, "stale evidence: evidence endpoint changed"
+    prior_policy = report_dict.get("policy")
+    if isinstance(prior_policy, Mapping) and dict(prior_policy) != policy.to_dict():
+        return False, "stale evidence: assurance policy configuration changed"
+    raw_claims = report_dict.get("claims")
+    if isinstance(raw_claims, list):
+        for item in raw_claims:
+            if isinstance(item, Mapping) and item.get("status") == "unestablished":
+                return False, "unestablished claim invalidates evidence freshness"
+    return True, "evidence is fresh and bound to current lock, closure, policy, and endpoint"
+
+
+def licenses_optimization(claim: ClaimRecord, current_binding_sha256: str) -> bool:
+    """Return True only when an established claim matches the active exact build binding."""
+    if not current_binding_sha256:
+        return False
+    return claim.status == "established" and claim.binding_sha256 == current_binding_sha256
+
+
+def format_declaration_evidence(claim: ClaimRecord) -> str:
+    """Format evidence-beside-declaration comment text for any of the four claim statuses."""
+    label = _STATUS_LABEL[claim.status]
+    parts = [
+        f"// Evidence: {label}",
+        f"subject: {claim.module}.{claim.declaration} ({claim.clause_role})",
+        f"endpoint: {claim.endpoint}",
+        f"build: {claim.binding_sha256[:12]}",
+    ]
+    if claim.status == "checked-on-success":
+        outcome = claim.establishing_outcome or "success"
+        parts.append(f"outcome: {outcome}")
+        parts.append("assumptions: failure branch and effects remain in interface")
+    elif claim.status == "conditional":
+        assumptions_text = ", ".join(claim.assumptions) if claim.assumptions else "external"
+        parts.append(f"assumptions: {assumptions_text}")
+        if claim.assumption_paths:
+            parts.append(f"paths: {', '.join(claim.assumption_paths)}")
+    elif claim.status == "established":
+        assumptions_text = ", ".join(claim.assumptions) if claim.assumptions else "none"
+        parts.append(f"assumptions: {assumptions_text}")
+    else:
+        parts.append(f"reason: {claim.reason}")
+    return "; ".join(parts) + "."

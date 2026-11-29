@@ -1,0 +1,768 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Behavioral tests for assurance presets, mixed-assurance linking, and policy refusals."""
+
+import json
+import tomllib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import (
+    assurance_presets,
+    mathematical_authoring,
+    packages,
+    parser,
+)
+
+INDEPENDENT_CASES = True
+
+ROOT = TOOLS.parent
+
+
+def _write_pkg(
+    workspace: Path,
+    name: str,
+    revision: str,
+    deps: dict[str, str],
+    modules: dict[str, str],
+    *,
+    extra_inputs: dict[str, bytes] | None = None,
+) -> Path:
+    base = workspace / name / revision
+    base.mkdir(parents=True, exist_ok=True)
+    mod_entries: list[str] = []
+    for index, (mod_name, source_text) in enumerate(modules.items()):
+        rel = f"mod_{index}.hf"
+        (base / rel).write_text(source_text, encoding="utf-8")
+        mod_entries.append(f'"{mod_name}" = "{rel}"\n')
+    input_names: list[str] = []
+    if extra_inputs is not None:
+        for rel, content in sorted(extra_inputs.items()):
+            (base / rel).write_bytes(content)
+            input_names.append(rel)
+    inputs_toml = ", ".join(f'"{item}"' for item in input_names)
+    deps_toml = "".join(f'{dep} = "{rev}"\n' for dep, rev in sorted(deps.items()))
+    manifest = (
+        f'name = "{name}"\n'
+        f'revision = "{revision}"\n'
+        f'edition = "math-2"\n'
+        f'target = "rocq-gallina"\n'
+        f"inputs = [{inputs_toml}]\n"
+        f"[modules]\n"
+        + "".join(mod_entries)
+        + f"[dependencies]\n{deps_toml}"
+    )
+    (base / packages.MANIFEST).write_text(manifest, encoding="utf-8")
+    return base
+
+
+def _lock_root(workspace: Path, root_pkg: str, root_rev: str, lock_path: Path, *, format_root: bool = True) -> None:
+    if format_root:
+        manifest = tomllib.loads((workspace / root_pkg / root_rev / packages.MANIFEST).read_text(encoding="utf-8"))
+        with parser.cached_build(ROOT) as compiled:
+            for rel in manifest["modules"].values():
+                path = workspace / root_pkg / root_rev / rel
+                path.write_bytes(mathematical_authoring.format_syntax(compiled, path.read_bytes()))
+    packages.lock_package(ROOT, workspace, root_pkg, root_rev, lock_path)
+
+
+def _find_claim(report: assurance_presets.AssuranceReport, module: str, declaration: str, clause_role: str | None = None) -> assurance_presets.ClaimRecord:
+    for claim in report.claims:
+        if claim.module == module and claim.declaration == declaration and (
+            clause_role is None or claim.clause_role == clause_role
+        ):
+            return claim
+    raise AssertionError(f"missing claim for {module}.{declaration} ({clause_role})")
+
+
+def _policy_parsing_and_validation() -> None:
+    safe = assurance_presets.parse_policy({"preset": "safe"})
+    ensure(safe.preset == "safe" and safe.endpoint == "source-verified", f"unexpected safe policy: {safe}")
+    toml_policy = tomllib.loads("""
+[assurance]
+preset = "complete"
+scope = "release-implementation-closure"
+required_properties = ["memory-safety", "functional"]
+pending_required_goals = "reject"
+project_added_axioms = "reject"
+approved_environment = ["spec/environment-assumptions"]
+
+[evidence]
+endpoint = "production-qualified-image"
+""")
+    complete = assurance_presets.parse_policy(toml_policy)
+    ensure(
+        complete.preset == "complete"
+        and complete.endpoint == "production-qualified-image"
+        and complete.approved_environment == ("spec/environment-assumptions",),
+        f"unexpected sectioned policy parse: {complete}",
+    )
+    for bad_value in (
+        {"preset": "strict"},
+        {"preset": "safe", "endpoint": "unqualified-bytes"},
+        {"preset": "safe", "pending_required_goals": "ignore"},
+        {"preset": "safe", "project_added_axioms": "trust-all"},
+        {"preset": "safe", "unknown_key": 1},
+        {"scope": "baseline"},
+    ):
+        with raises(ValueError, msg=f"accepted invalid policy value {bad_value!r}"):
+            assurance_presets.parse_policy(bad_value)
+    for bad_type in (
+        {"preset": 123},
+        {"preset": "safe", "required_properties": "functional"},
+        {"preset": "safe", "approved_environment": [1]},
+        {"preset": "safe", "selected_claims": "Main.Fn"},
+    ):
+        with raises(TypeError, msg=f"accepted invalid policy type {bad_type!r}"):
+            assurance_presets.parse_policy(bad_type)
+
+
+def _presets_safe_contracted_complete_with_replay() -> None:
+    with TemporaryDirectory() as tmp:
+        ws = Path(tmp)
+        _write_pkg(
+            ws,
+            "verified-core",
+            "v1",
+            {},
+            {
+                "Core.Math": """module Core.Math;
+public definition u32 Identity(u32 x)
+    effects none
+    ensures result == x
+    => x;
+public definition u32 Helper(u32 x) effects none => x;
+""",
+            },
+        )
+        _write_pkg(
+            ws,
+            "app",
+            "v1",
+            {"verified-core": "v1"},
+            {
+                "App": """module App;
+import Core.Math as Core;
+public u32 UseCore(u32 x)
+    effects calls(Core.Identity)
+    ensures result == x
+{
+    let r = Core.Identity(x);
+    return r;
+}
+public u32 Ordinary(u32 x)
+    effects calls(Core.Helper)
+    => Core.Helper(x);
+""",
+            },
+        )
+        lock = ws / "lock.json"
+        _lock_root(ws, "app", "v1", lock)
+
+        # Safe accepts both uncontracted Ordinary and proved UseCore.
+        safe_pol = assurance_presets.parse_policy({"preset": "safe"})
+        safe_rep = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, safe_pol, replay=True)
+        ensure(safe_rep.status == "accepted", f"safe policy refused valid closure: {safe_rep.violations}")
+        ensure(_find_claim(safe_rep, "App", "Ordinary", "baseline").status == "established",
+               "ordinary function under safe should have established baseline")
+        ensure(_find_claim(safe_rep, "App", "UseCore", "ensures").status == "established",
+               "proved contract under safe should be established")
+
+        # Contracted accepts when selected claim (App.UseCore) has a proved contract,
+        # while unselected App.Ordinary keeps its ordinary baseline interface.
+        contracted_ok = assurance_presets.parse_policy({
+            "preset": "contracted",
+            "selected_claims": ["App.UseCore", "Core.Math.Identity"],
+        })
+        contracted_rep = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, contracted_ok, replay=True)
+        ensure(contracted_rep.status == "accepted", f"contracted refused valid selection: {contracted_rep.violations}")
+
+        # Contracted refuses when an uncontracted function is placed in selected_claims.
+        contracted_bad = assurance_presets.parse_policy({
+            "preset": "contracted",
+            "selected_claims": ["App.Ordinary"],
+        })
+        contracted_bad_rep = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, contracted_bad)
+        ensure(contracted_bad_rep.status == "refused", "contracted accepted uncontracted selected claim")
+        ensure(_find_claim(contracted_bad_rep, "App", "Ordinary").status == "unestablished",
+               "selected uncontracted claim was not marked unestablished")
+
+        # Complete refuses because Core.Math.Helper and App.Ordinary lack functional contracts.
+        complete_pol = assurance_presets.parse_policy({"preset": "complete"})
+        complete_bad = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol)
+        ensure(complete_bad.status == "refused", "complete accepted missing functional coverage")
+        ensure(bool(complete_bad.coverage["missing_coverage"]), "complete report omitted missing coverage")
+
+        # Upgrading Core.Math.Helper and App.Ordinary to proved contracts passes Complete + Rocq 9.3.0 + rocqchk.
+        _write_pkg(
+            ws,
+            "verified-core",
+            "v1",
+            {},
+            {
+                "Core.Math": """module Core.Math;
+public definition u32 Identity(u32 x)
+    effects none
+    ensures result == x
+    => x;
+public definition u32 Helper(u32 x)
+    effects none
+    ensures result == x
+    => x;
+""",
+            },
+        )
+        _write_pkg(
+            ws,
+            "app",
+            "v1",
+            {"verified-core": "v1"},
+            {
+                "App": """module App;
+import Core.Math as Core;
+public u32 UseCore(u32 x)
+    effects calls(Core.Identity)
+    ensures result == x
+{
+    let r = Core.Identity(x);
+    return r;
+}
+public u32 Ordinary(u32 x)
+    effects calls(Core.Helper)
+    ensures result == x
+{
+    let r = Core.Helper(x);
+    return r;
+}
+""",
+            },
+        )
+        _lock_root(ws, "app", "v1", lock)
+        complete_ok = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol, replay=True)
+        ensure(complete_ok.status == "accepted", f"complete refused fully proved closure: {complete_ok.violations}")
+        ensure(complete_ok.coverage["claim_counts"] == {
+            "established": 4,
+            "checked-on-success": 0,
+            "conditional": 0,
+            "unestablished": 0,
+        }, f"unexpected complete claim counts: {complete_ok.coverage}")
+        encoded = json.dumps(complete_ok.to_dict())
+        ensure('"status": "accepted"' in encoded, "AssuranceReport.to_dict() was not clean JSON")
+
+
+def _all_four_statuses_and_evidence_formatting() -> None:
+    with TemporaryDirectory() as tmp:
+        ws = Path(tmp)
+        hal_assumptions = json.dumps({
+            "assumptions": [
+                {
+                    "name": "BoundedClockTick",
+                    "provenance": "spec/environment-assumptions",
+                    "kind": "environment",
+                    "declarations": ["ReadClock"],
+                }
+            ]
+        }).encode("utf-8")
+        _write_pkg(
+            ws,
+            "hal",
+            "v1",
+            {},
+            {
+                "Hal": """module Hal;
+public definition u32 ReadClock(u32 seed)
+    effects none
+    ensures result == seed
+    => seed;
+""",
+            },
+            extra_inputs={"assumptions.json": hal_assumptions},
+        )
+        _write_pkg(
+            ws,
+            "svc",
+            "v1",
+            {"hal": "v1"},
+            {
+                "Svc": """module Svc;
+import Hal as H;
+public u32 PureId(u32 x)
+    effects none
+    ensures result == x
+    => x;
+public Result<u32, bool> ValidatePos(u32 x)
+    effects none
+    ensures match (result) { Ok(v) => v > 0u32, Err(_) => true, }
+{
+    if (x > 0u32) {
+        return Ok(x);
+    }
+    return Err(false);
+}
+public u32 SampleClock(u32 x)
+    effects calls(H.ReadClock)
+    ensures result == x
+{
+    let r = H.ReadClock(x);
+    return r;
+}
+""",
+            },
+        )
+        lock = ws / "lock.json"
+        _lock_root(ws, "svc", "v1", lock)
+        pol = assurance_presets.parse_policy({
+            "preset": "complete",
+            "approved_environment": ["spec/environment-assumptions"],
+        })
+        rep = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol, replay=True)
+        ensure(rep.status == "accepted", f"expected accepted report with approved env assumption: {rep.violations}")
+
+        c_est = _find_claim(rep, "Svc", "PureId", "ensures")
+        c_chk = _find_claim(rep, "Svc", "ValidatePos", "ensures")
+        c_cond = _find_claim(rep, "Svc", "SampleClock", "ensures")
+        ensure(c_est.status == "established", f"expected established, got {c_est}")
+        ensure(c_chk.status == "checked-on-success" and c_chk.establishing_outcome == "Ok",
+               f"expected checked-on-success (Ok), got {c_chk}")
+        ensure(c_cond.status == "conditional" and "BoundedClockTick" in c_cond.assumptions,
+               f"expected conditional with BoundedClockTick, got {c_cond}")
+        ensure("svc -> hal" in c_cond.assumption_paths,
+               f"missing dependency path svc -> hal in {c_cond.assumption_paths}")
+
+        # Produce an unestablished claim via solver-trusted exported ensures.
+        _write_pkg(
+            ws,
+            "svc",
+            "v1",
+            {"hal": "v1"},
+            {
+                "Svc": """module Svc;
+public u32 SolverOnly(u32 a, u32 b)
+    requires a <= 10u32
+    requires b <= 10u32
+    ensures result <= 20u32
+    => a + b;
+""",
+            },
+        )
+        _lock_root(ws, "svc", "v1", lock)
+        refused = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol)
+        c_unest = _find_claim(refused, "Svc", "SolverOnly", "ensures")
+        ensure(c_unest.status == "unestablished", f"expected unestablished, got {c_unest}")
+
+        t_est = assurance_presets.format_declaration_evidence(c_est)
+        t_chk = assurance_presets.format_declaration_evidence(c_chk)
+        t_cond = assurance_presets.format_declaration_evidence(c_cond)
+        t_unest = assurance_presets.format_declaration_evidence(c_unest)
+        ensure("Evidence: Established" in t_est and "endpoint: source-verified" in t_est, t_est)
+        ensure("Evidence: Checked on success" in t_chk and "outcome: Ok" in t_chk, t_chk)
+        ensure("Evidence: Conditional" in t_cond and "BoundedClockTick" in t_cond and "svc -> hal" in t_cond, t_cond)
+        ensure("Evidence: Unestablished" in t_unest and "reason:" in t_unest, t_unest)
+
+
+def _q25bq_refusals_and_downgrade_and_freshness() -> None:
+    with TemporaryDirectory() as tmp:
+        ws = Path(tmp)
+        # 1. Unproved/solver-trusted exported ensures refused under ALL presets, including safe.
+        _write_pkg(
+            ws,
+            "solverpkg",
+            "v1",
+            {},
+            {
+                "SolverMod": """module SolverMod;
+public u32 BoundedSum(u32 a, u32 b)
+    requires a <= 10u32
+    requires b <= 10u32
+    ensures result <= 20u32
+    => a + b;
+""",
+            },
+        )
+        lock = ws / "lock.json"
+        _lock_root(ws, "solverpkg", "v1", lock)
+        for preset_name in ("safe", "contracted", "complete"):
+            pol = assurance_presets.parse_policy({"preset": preset_name})
+            rep = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol, replay=True)
+            ensure(rep.status == "refused", f"preset {preset_name} accepted solver-trusted exported ensures")
+            claim = _find_claim(rep, "SolverMod", "BoundedSum", "ensures")
+            ensure(claim.status == "unestablished", f"wrong status under {preset_name}: {claim}")
+            ensure(not assurance_presets.licenses_optimization(claim, claim.binding_sha256),
+                   "unestablished claim must never license optimization")
+
+        # 2. Flag-only downgrade refusal vs explicit source/lock contract change.
+        _write_pkg(
+            ws,
+            "contractpkg",
+            "v1",
+            {},
+            {
+                "ContractMod": """module ContractMod;
+public definition u32 Id(u32 x)
+    effects none
+    ensures result == x
+    => x;
+""",
+            },
+        )
+        _lock_root(ws, "contractpkg", "v1", lock)
+        complete_pol = assurance_presets.parse_policy({"preset": "complete"})
+        safe_pol = assurance_presets.parse_policy({"preset": "safe"})
+        prev_complete = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol)
+        ensure(prev_complete.status == "accepted", f"expected accepted complete baseline: {prev_complete.violations}")
+
+        downgraded = assurance_presets.evaluate_package_assurance(
+            ROOT, ws, lock, safe_pol, previous_report=prev_complete.to_dict()
+        )
+        ensure(downgraded.status == "refused", "flag-only downgrade from complete to safe was accepted")
+        ensure(any("flag-only downgrade" in v for v in downgraded.violations),
+               f"missing downgrade violation: {downgraded.violations}")
+
+        # Explicit source + lock change removing the exported contract succeeds under safe.
+        _write_pkg(
+            ws,
+            "contractpkg",
+            "v1",
+            {},
+            {"ContractMod": "module ContractMod;\npublic u32 Id(u32 x) effects none => x;\n"},
+        )
+        _lock_root(ws, "contractpkg", "v1", lock)
+        explicit_safe = assurance_presets.evaluate_package_assurance(
+            ROOT, ws, lock, safe_pol, previous_report=prev_complete.to_dict()
+        )
+        ensure(explicit_safe.status == "accepted", f"explicit source contract removal refused: {explicit_safe.violations}")
+
+        # 3. Open typed hole & unresolved assertion refusal (even with allow-scratch).
+        _write_pkg(
+            ws,
+            "holepkg",
+            "v1",
+            {},
+            {
+                "HoleMod": """module HoleMod;
+public u32 WithHole(u32 x)
+    effects none
+    ensures result == x
+    => ?missing;
+""",
+            },
+        )
+        _lock_root(ws, "holepkg", "v1", lock, format_root=False)
+        for pending in ("reject", "allow-scratch"):
+            pol = assurance_presets.parse_policy({"preset": "safe", "pending_required_goals": pending})
+            rep = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol)
+            ensure(rep.status == "refused", f"open typed hole accepted with pending={pending}")
+            ensure(_find_claim(rep, "HoleMod", "WithHole").status == "unestablished",
+                   "open hole claim not marked unestablished")
+
+        _write_pkg(
+            ws,
+            "assertpkg",
+            "v1",
+            {},
+            {
+                "AssertMod": """module AssertMod;
+public u32 BadAssert(u32 x) effects none {
+    assert x == x + 1u32;
+    return x;
+}
+""",
+            },
+        )
+        _lock_root(ws, "assertpkg", "v1", lock)
+        rep_assert = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, safe_pol)
+        ensure(rep_assert.status == "refused", "unresolved assertion goal accepted")
+        ensure(_find_claim(rep_assert, "AssertMod", "BadAssert").status == "unestablished",
+               "unresolved assertion claim not marked unestablished")
+
+        # 4. Unapproved transitive internal solver axiom & hidden external assumption.
+        _write_pkg(
+            ws,
+            "leaf-axiom",
+            "v1",
+            {},
+            {
+                "LeafAx": """module LeafAx;
+internal u32 InternalSolver(u32 a, u32 b)
+    requires a <= 10u32
+    requires b <= 10u32
+    ensures result <= 20u32
+    => a + b;
+public definition u32 Id(u32 x)
+    effects none
+    ensures result == x
+    => x;
+""",
+            },
+        )
+        _write_pkg(
+            ws,
+            "top-axiom",
+            "v1",
+            {"leaf-axiom": "v1"},
+            {
+                "TopAx": """module TopAx;
+import LeafAx as L;
+public u32 Run(u32 x)
+    effects calls(L.Id)
+    ensures result == x
+    => L.Id(x);
+""",
+            },
+        )
+        _lock_root(ws, "top-axiom", "v1", lock)
+        rep_ax = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol)
+        ensure(rep_ax.status == "refused", "complete accepted transitive project/solver axiom")
+        ensure(any("leaf-axiom" in v and "axiom" in v.lower() for v in rep_ax.violations),
+               f"missing transitive axiom violation: {rep_ax.violations}")
+
+        # Hidden assumption (no provenance / unapproved provenance) rejected.
+        hidden_input = json.dumps({
+            "assumptions": [{"name": "SecretHardwareQuirk", "provenance": ""}]
+        }).encode("utf-8")
+        _write_pkg(
+            ws,
+            "hiddenpkg",
+            "v1",
+            {},
+            {"Hidden": "module Hidden;\npublic u32 F(u32 x) effects none ensures result == x => x;\n"},
+            extra_inputs={"assumptions.json": hidden_input},
+        )
+        _lock_root(ws, "hiddenpkg", "v1", lock)
+        rep_hidden = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, safe_pol)
+        ensure(rep_hidden.status == "refused", "hidden assumption without provenance was accepted")
+
+        # 5. Stale evidence freshness & licenses_optimization after proof removal / changes.
+        _write_pkg(
+            ws,
+            "optpkg",
+            "v1",
+            {},
+            {
+                "OptMod": """module OptMod;
+public u32 Fast(u32 x)
+    effects none
+    ensures result == x
+    => x;
+""",
+            },
+        )
+        _lock_root(ws, "optpkg", "v1", lock)
+        rep_opt = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol, replay=True)
+        ensure(rep_opt.status == "accepted", f"expected accepted optpkg: {rep_opt.violations}")
+        claim_opt = _find_claim(rep_opt, "OptMod", "Fast", "ensures")
+        ensure(assurance_presets.licenses_optimization(claim_opt, claim_opt.binding_sha256),
+               "established current claim should license optimization")
+        fresh_ok, _ = assurance_presets.verify_evidence_freshness(
+            rep_opt.to_dict(), rep_opt.lock_sha256, rep_opt.closure_sha256, complete_pol
+        )
+        ensure(fresh_ok, "current report should verify fresh")
+
+        for label, args in (
+            ("lock change", ("0" * 64, rep_opt.closure_sha256, complete_pol)),
+            ("closure change", (rep_opt.lock_sha256, "1" * 64, complete_pol)),
+            ("preset change", (rep_opt.lock_sha256, rep_opt.closure_sha256, safe_pol)),
+            (
+                "endpoint change",
+                (
+                    rep_opt.lock_sha256,
+                    rep_opt.closure_sha256,
+                    assurance_presets.parse_policy({"preset": "complete", "endpoint": "artifact-connected"}),
+                ),
+            ),
+        ):
+            is_fresh, reason = assurance_presets.verify_evidence_freshness(rep_opt.to_dict(), *args)
+            ensure(not is_fresh, f"freshness check passed despite {label}: {reason}")
+
+        # Removing proof invalidates optimization licensing.
+        _write_pkg(
+            ws,
+            "optpkg",
+            "v1",
+            {},
+            {"OptMod": "module OptMod;\npublic u32 Fast(u32 x) effects none => x;\n"},
+        )
+        _lock_root(ws, "optpkg", "v1", lock)
+        rep_after = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, safe_pol)
+        claim_after = _find_claim(rep_after, "OptMod", "Fast")
+        ensure(not assurance_presets.licenses_optimization(claim_opt, claim_after.binding_sha256),
+               "stale optimization license survived proof removal")
+
+
+def _q25bp_mixed_assurance_linking() -> None:
+    with TemporaryDirectory() as tmp:
+        ws = Path(tmp)
+        # 1. Safe caller -> Complete provider with precondition discharge + Validating wrapper.
+        _write_pkg(
+            ws,
+            "verified-lib",
+            "v1",
+            {},
+            {
+                "Lib": """module Lib;
+public u32 GuardedCopy(u32 x)
+    effects none
+    requires x > 0u32
+    ensures result == x
+    => x;
+public Result<u32, bool> ValidateNonZero(u32 x)
+    effects none
+    ensures match (result) { Ok(v) => v > 0u32, Err(_) => true, }
+{
+    if (x > 0u32) {
+        return Ok(x);
+    }
+    return Err(false);
+}
+""",
+            },
+        )
+        _write_pkg(
+            ws,
+            "safe-caller",
+            "v1",
+            {"verified-lib": "v1"},
+            {
+                "Caller": """module Caller;
+import Lib as L;
+public u32 CallValidated(u32 x) effects calls(L.ValidateNonZero, L.GuardedCopy) {
+    match (L.ValidateNonZero(x)) {
+        Ok(v) => {
+            if (v > 0u32) {
+                return L.GuardedCopy(v);
+            }
+            return 0u32;
+        },
+        Err(_) => {
+            return 0u32;
+        },
+    }
+}
+""",
+            },
+        )
+        lock = ws / "lock.json"
+        _lock_root(ws, "safe-caller", "v1", lock)
+        safe_pol = assurance_presets.parse_policy({"preset": "safe"})
+        rep_safe = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, safe_pol, replay=True)
+        ensure(rep_safe.status == "accepted", f"safe caller -> complete provider failed: {rep_safe.violations}")
+        wrapper_claim = _find_claim(rep_safe, "Lib", "ValidateNonZero", "ensures")
+        ensure(wrapper_claim.status == "checked-on-success" and wrapper_claim.establishing_outcome == "Ok",
+               f"expected checked-on-success on validating wrapper: {wrapper_claim}")
+        ensure(not assurance_presets.licenses_optimization(wrapper_claim, wrapper_claim.binding_sha256),
+               "checked-on-success must not license unconditional optimization")
+
+        # 2. Complete caller -> Safe provider cannot invent stronger guarantees or bypass missing contracts.
+        _write_pkg(
+            ws,
+            "safe-provider",
+            "v1",
+            {},
+            {"SafeLib": "module SafeLib;\npublic u32 RawStep(u32 x) effects none => x;\n"},
+            extra_inputs={"assurance.toml": b'preset = "safe"\n'},
+        )
+        _write_pkg(
+            ws,
+            "complete-caller",
+            "v1",
+            {"safe-provider": "v1"},
+            {
+                "StrongClient": """module StrongClient;
+import SafeLib as S;
+public u32 Invented(u32 x)
+    effects calls(S.RawStep)
+    ensures result == x
+    => S.RawStep(x);
+""",
+            },
+        )
+        _lock_root(ws, "complete-caller", "v1", lock)
+        complete_pol = assurance_presets.parse_policy({"preset": "complete"})
+        rep_invented = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol)
+        ensure(rep_invented.status == "refused", "complete caller invented guarantee from uncontracted safe provider")
+
+        # Even without inventing an ensures clause on StrongClient, complete refuses safe-provider under complete closure.
+        _write_pkg(
+            ws,
+            "complete-caller",
+            "v1",
+            {"safe-provider": "v1"},
+            {
+                "StrongClient": """module StrongClient;
+import SafeLib as S;
+public u32 Forward(u32 x)
+    effects calls(S.RawStep)
+    => S.RawStep(x);
+""",
+            },
+        )
+        _lock_root(ws, "complete-caller", "v1", lock)
+        rep_mixed_bad = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol)
+        ensure(rep_mixed_bad.status == "refused", "complete accepted safe-marked dependency without functional contracts")
+
+        # 3. Foreign-boundary invalidation across transitive dependency edge.
+        foreign_v1 = json.dumps({
+            "assumptions": [{"name": "ForeignAbiV1", "provenance": "spec/foreign-c", "declarations": ["ReadPort"]}]
+        }).encode("utf-8")
+        _write_pkg(
+            ws,
+            "ffi",
+            "v1",
+            {},
+            {"Ffi": "module Ffi;\npublic definition u32 ReadPort(u32 p) effects none ensures result == p => p;\n"},
+            extra_inputs={"assumptions.json": foreign_v1},
+        )
+        _write_pkg(
+            ws,
+            "mid",
+            "v1",
+            {"ffi": "v1"},
+            {"Mid": "module Mid;\nimport Ffi as F;\npublic definition u32 Proxy(u32 p) effects calls(F.ReadPort) ensures result == p => F.ReadPort(p);\n"},
+        )
+        _write_pkg(
+            ws,
+            "top",
+            "v1",
+            {"mid": "v1"},
+            {"Top": "module Top;\nimport Mid as M;\npublic u32 Entry(u32 p) effects calls(M.Proxy) ensures result == p { let r = M.Proxy(p); return r; }\n"},
+        )
+        _lock_root(ws, "top", "v1", lock)
+        pol_env = assurance_presets.parse_policy({
+            "preset": "complete",
+            "approved_environment": ["spec/foreign-c"],
+        })
+        rep_ffi_v1 = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol_env, replay=True)
+        ensure(rep_ffi_v1.status == "accepted", f"expected accepted conditional foreign closure: {rep_ffi_v1.violations}")
+        top_claim = _find_claim(rep_ffi_v1, "Top", "Entry", "ensures")
+        ensure(top_claim.status == "conditional" and "top -> mid -> ffi" in top_claim.assumption_paths,
+               f"expected transitive path 'top -> mid -> ffi', got {top_claim}")
+
+        # Update foreign boundary assumption -> invalidates prior freshness and binding.
+        foreign_v2 = json.dumps({
+            "assumptions": [{"name": "ForeignAbiV2", "provenance": "spec/foreign-c", "declarations": ["ReadPort"]}]
+        }).encode("utf-8")
+        _write_pkg(
+            ws,
+            "ffi",
+            "v1",
+            {},
+            {"Ffi": "module Ffi;\npublic definition u32 ReadPort(u32 p) effects none ensures result == p => p;\n"},
+            extra_inputs={"assumptions.json": foreign_v2},
+        )
+        _lock_root(ws, "top", "v1", lock)
+        rep_ffi_v2 = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol_env)
+        ensure(rep_ffi_v2.status == "accepted", f"expected accepted v2 foreign closure: {rep_ffi_v2.violations}")
+        fresh_v1, _ = assurance_presets.verify_evidence_freshness(
+            rep_ffi_v1.to_dict(), rep_ffi_v2.lock_sha256, rep_ffi_v2.closure_sha256, pol_env
+        )
+        ensure(not fresh_v1, "foreign boundary change did not invalidate prior evidence freshness")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("assurance-policy-parsing-and-validation", _policy_parsing_and_validation, lane="toolchain"),
+        Case("presets-safe-contracted-complete-rocq-replay", _presets_safe_contracted_complete_with_replay, lane="toolchain"),
+        Case("claim-statuses-and-evidence-beside-declaration", _all_four_statuses_and_evidence_formatting, lane="toolchain"),
+        Case("q25bq-assurance-policy-refusals-and-freshness", _q25bq_refusals_and_downgrade_and_freshness, lane="toolchain"),
+        Case("q25bp-mixed-assurance-linking-and-foreign-boundary", _q25bp_mixed_assurance_linking, lane="toolchain"),
+    ]
