@@ -294,6 +294,58 @@ Proof. reflexivity. Qed.
                 ensure(status == 1 and not output and failure in error, error)
 
 
+def _graded_let_modal() -> None:
+    source = TOOLS / "tests" / "fixtures" / "graded-let-modal.hf"
+    raw = source.read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory(prefix="holdfast-graded-let-modal-") as temporary:
+        directory = Path(temporary)
+        candidate = directory / source.name
+        proof = directory / "Generated.v"
+        for domain, packed_allowance in (("NatExact", 1), ("NatBound", 2)):
+            text = raw.replace("NatExact(1, 2)", f"{domain}({packed_allowance}, 2)").replace("NatExact", domain)
+            candidate.write_text(text, encoding="utf-8")
+            status, gallina, error = _elaborate_command(candidate)
+            ensure(status == 0 and all(f"Graded replay {name} {domain}: SHA256" in gallina
+                                       for name in ("Unpack", "CopyAndOpen", "Relay")), error)
+            unit_text, _ = rocq_cache.use_cached_prelude(gallina + """
+Import HoldFast_GradedLetModal.
+Example unpack_doubles : forall n, holdfast_d3_Unpack (holdfast_d1_Box_ctor nat 2 n) = n + n.
+Proof. reflexivity. Qed.
+Example copied_box_keeps_values : forall n (values : holdfast_Vec nat n),
+  holdfast_d4_CopyAndOpen (holdfast_d1_Box_ctor nat 2 n) values = (n + n, values).
+Proof. reflexivity. Qed.
+Example copied_callback_keeps_index :
+  forall (route : forall i, holdfast_Vec nat i -> holdfast_Vec nat i) n (values : holdfast_Vec nat (n + n)),
+  holdfast_d5_Relay route n values = route (n + n) values.
+Proof. reflexivity. Qed.
+""", directory)
+            proof.write_text(unit_text, encoding="utf-8")
+            replay = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
+                                    capture_output=True, text=True, encoding="utf-8", check=False, timeout=30)
+            ensure(replay.returncode == 0, replay.stderr)
+
+            for name, expected_demand, index_uses in (
+                ("CopyAndOpen", [("packed", packed_allowance, 2), ("values", 1, 0)], 1),
+                ("Relay", [("route", 1, 0), ("n", 0, 4), ("values", 1, 0)], 2),
+            ):
+                status, output, error = _source_command(candidate, name, "--domain", domain)
+                ensure(status == 0, error)
+                result = json.loads(output)
+                ensure(_demand(result["binders"]) == expected_demand, f"wrong local binding demands for {name}")
+                index, values = result["binders"][-2:]
+                row = [{"name": index["name"], "uses": index_uses, "span": index["span"]}]
+                ensure(values["annotation_type_uses"] == result["result_type_uses"] == row,
+                       f"wrong dependent rows after local binding in {name}")
+
+            for before, after, failure in (
+                (f"copy @ {domain}(1, 0)", f"copy @ {domain}(0, 0)", "computation demand"),
+                (f"n @ {domain}(0, 4)", f"n @ {domain}(0, 3)", "type-use demand"),
+            ):
+                candidate.write_text(text.replace(before, after), encoding="utf-8")
+                status, output, error = _elaborate_command(candidate)
+                ensure(status == 1 and not output and failure in error, error)
+
+
 def _source_replay() -> None:
     source = TOOLS / "tests" / "fixtures" / "graded-dependent.hf"
     raw = source.read_bytes()
@@ -1043,6 +1095,7 @@ def cases() -> list[Case]:
                  lane="toolchain"),
             Case("graded let sequences the initializer and substitutes independent type demand", _graded_let,
                  lane="toolchain"),
+            Case("graded locals keep Box and dependent callback types", _graded_let_modal, lane="toolchain"),
             Case("default elaboration checks source grades before Gallina emission", _default_source_replay, lane="toolchain"),
             Case("explicit (s, r) type grades and Presence domain source replay", _type_grades_and_presence_replay,
                  lane="toolchain"),
