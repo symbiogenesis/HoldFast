@@ -22,7 +22,13 @@ polymorphic definitions over predicative `Type` / `Type<n>` universes,
 applications of earlier named definitions, natural indices, `let` bindings
 and indexed records in the supported fragment. A typed `let` supplies its
 declared callable type to an initializer lambda, including the dependent types
-of its parameters and result. A canonical `Box` can be constructed, opened, and
+of its parameters and result. A tuple supplies its component types to lambdas
+in each position. In an indexed record match, those types follow the motive
+specialized for the branch. The locked frame client checks the resulting
+callables with exact and bounded natural allowances and replays the emitted
+product's behavior in Rocq. [Locked frame controls](../../tools/tests/test_holdfast_graded_client.py)
+
+A canonical `Box` can be constructed, opened, and
 passed or returned across graded callable and public locked-module interfaces. Its grade and payload
 remain distinct in the checked source, and callers of definitions that accept
 or return a graded `Box` must themselves be grade-checked.

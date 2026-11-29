@@ -528,6 +528,105 @@ Print Assumptions route_preserves_values.
                "updated provider type demand reused the old client receipt")
 
 
+def _locked_indexed_record_callbacks() -> None:
+    provider = """module FrameProvider;
+public definition Vec<Nat, (length + length)> Keep(Nat length @ NatExact(0),
+    Vec<Nat, (length + length)> input @ NatExact(1)) => input;
+"""
+    consumer = """module FrameClient;
+import FrameProvider as Provider;
+record Frame(Nat Extent, Vec<Nat, (Extent + Extent)> Samples);
+public definition (Fn(Vec<Nat, (n + n)> input @ NatExact(1)) -> Vec<Nat, (n + n)>, Nat,
+    Fn(Vec<Nat, (n + n)> input @ NatExact(1)) -> Vec<Nat, (n + n)>)
+UseFrame(Nat n @ NatExact(0, 10), Vec<Nat, (n + n)> samples @ NatExact(0)) =>
+    match (Frame(n, samples)) as whole :
+        (Fn(Vec<Nat, (whole.Extent + whole.Extent)> input @ NatExact(1)) -> Vec<Nat, (whole.Extent + whole.Extent)>,
+        Nat, Fn(Vec<Nat, (whole.Extent + whole.Extent)> input @ NatExact(1)) -> Vec<Nat, (whole.Extent + whole.Extent)>) {
+        Frame(extent, payload) => ((copy @ NatExact(1)) => Provider.Keep(extent, copy), 7,
+            (again @ NatExact(1)) => Provider.Keep(extent, again)),
+    };
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-indexed-record-callbacks-") as temporary:
+        workspace = Path(temporary)
+        lib = _write(workspace, "library", "v1", {}, "FrameProvider") / "module.hf"
+        client = _write(workspace, "main", "v1", {"library": "v1"}, "FrameClient") / "module.hf"
+        lock = workspace / "holdfast.lock.json"
+        bundle = workspace / "checked.json"
+        lock_command = ["lock-package", str(workspace), "main", "v1", "--output", str(lock)]
+        build_command = ["build-package", str(workspace), str(lock), "--output", str(bundle)]
+
+        def relock() -> None:
+            status, _, error = _parser_command(lock_command)
+            ensure(status == 0, error)
+
+        for domain in ("NatExact", "NatBound"):
+            if domain == "NatExact":
+                provider_source, consumer_source = provider, consumer
+            else:
+                provider_source, consumer_source = (
+                    source.replace("NatExact(1)", "NatBound(2)").replace("NatExact", "NatBound")
+                    for source in (provider, consumer)
+                )
+            lib.write_text(provider_source, encoding="utf-8")
+            client.write_text(consumer_source, encoding="utf-8")
+            _fmt(client)
+            relock()
+            status, _, error = _parser_command(build_command)
+            ensure(status == 0, error)
+            checked = bundle.read_bytes()
+            modules = json.loads(checked)["modules"]
+            emitted = str(modules["FrameClient"])
+            ensure(f"Graded replay Keep {domain}: SHA256" in str(modules["FrameProvider"])
+                   and f"Graded replay UseFrame {domain}: SHA256" in emitted,
+                   "locked frame build omitted provider or caller replay")
+
+            [module_name] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
+            [use_frame] = re.findall(r"^Definition (\S+_UseFrame) :", emitted, re.MULTILINE)
+            proof, _ = rocq_cache.use_cached_prelude(emitted + f"""
+Import {module_name}.
+Theorem frame_callbacks_preserve_input :
+  forall n (samples inputs : @holdfast_Vec nat (n + n)),
+    let fields := {use_frame} n samples in
+    fst fields inputs = inputs /\\
+    fst (snd fields) = 7 /\\
+    snd (snd fields) inputs = inputs.
+Proof. repeat split; reflexivity. Qed.
+Print Assumptions frame_callbacks_preserve_input.
+""", workspace)
+            unit = f"Frame{domain}"
+            (workspace / f"{unit}.v").write_text(proof, encoding="utf-8")
+            replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
+                                    capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+            solver_ledger.audit(replay.stdout, 1, unit, ())
+            rocq_cache.check_kernel(workspace, [unit])
+
+            advertised = 1 if domain == "NatExact" else 2
+            for original, replacement, diagnostic in (
+                (f"again @ {domain}({advertised})", f"again @ {domain}(0)", "computation demand"),
+                (f"n @ {domain}(0, 10)", f"n @ {domain}(0, 9)", "type-use demand (expected 9, got 10)"),
+                ("whole.Extent + whole.Extent", "whole.Extent + 1", "declared dependent type"),
+            ):
+                ensure(original in consumer_source, f"missing frame control {original!r}")
+                client.write_text(consumer_source.replace(original, replacement, 1), encoding="utf-8")
+                _fmt(client)
+                relock()
+                status, output, error = _parser_command(build_command)
+                ensure(status == 1 and not output and diagnostic in error, error)
+                ensure(bundle.read_bytes() == checked, "invalid frame client replaced the checked bundle")
+
+            client.write_text(consumer_source, encoding="utf-8")
+            _fmt(client)
+            relock()
+            lib.write_text(provider_source.replace(f"input @ {domain}({advertised})", f"input @ {domain}(0)"),
+                           encoding="utf-8")
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and "stale" in error, error)
+            relock()
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and "computation demand" in error, error)
+            ensure(bundle.read_bytes() == checked, "invalid frame dependency replaced the checked bundle")
+
+
 def _locked_graded_box_import() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-graded-box-import-") as temporary:
         workspace = Path(temporary)
@@ -1010,6 +1109,8 @@ def cases() -> list[Case]:
                  lane="toolchain"),
             Case("dependent partial calls infer callback types through a locked import",
                  _locked_dependent_partial_callback, lane="toolchain"),
+            Case("indexed record motives type tuples of callbacks through a locked import",
+                 _locked_indexed_record_callbacks, lane="toolchain"),
             Case("graded type-polymorphic calls through a locked import", _locked_graded_type_import,
                  lane="toolchain"),
             Case("graded box callable and locked module interfaces", _locked_graded_box_import,
