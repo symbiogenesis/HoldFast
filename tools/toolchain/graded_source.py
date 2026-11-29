@@ -2715,9 +2715,8 @@ class _CoreLowerer:
                       and (spec := self._resolve_record_spec(path, callee)) is not None):
                     fnames = [f[0] for f in spec.fields]
                     if field in fnames:
-                        fidx = fnames.index(field)
-                        arg_node = cast("Node", cast("list[Node]", target["arguments"])[fidx]["value"])
-                        return self._lower_idx(arg_node, env, gvars)
+                        values = self._record_constructor_values(spec, cast("list[Node]", target["arguments"]), target)
+                        return self._lower_idx(values[fnames.index(field)], env, gvars)
             # Case: var.Field
             if target["kind"] == "name":
                 vname = _name(target)
@@ -3029,7 +3028,8 @@ class _CoreLowerer:
                         and (spec := self._resolve_record_spec(path, callee)) is not None):
                     fnames = [f[0] for f in spec.fields]
                     if fname in fnames:
-                        return self._lower_expr(cast("Node", cast("list[Node]", target["arguments"])[fnames.index(fname)]["value"]), env, gvars)
+                        values = self._record_constructor_values(spec, cast("list[Node]", target["arguments"]), target)
+                        return self._lower_expr(values[fnames.index(fname)], env, gvars)
             dotted = _IntrinsicsMixin._dotted_member_path(node)
             if dotted is not None and dotted.split(".", 1)[0] not in env:
                 resolved = self._resolve_callable_import(dotted, node)
@@ -3121,16 +3121,8 @@ class _CoreLowerer:
         analyzer = _IRAnalyzer(self.domain)
         labeled = False
         for argument in arguments:
-            label = argument.get("label")
-            if label is not None:
-                labeled = True
-                if not isinstance(function_type, IRPi) or function_type.label is None:
-                    raise self.protocol.error("name", "unnamed callable parameters do not accept argument labels", argument)
-                spelling = _name(label)
-                if spelling != function_type.label:
-                    raise self.protocol.error("name", f"expected argument label '{function_type.label}', got '{spelling}'", argument)
-            elif labeled:
-                raise self.protocol.error("name", "positional arguments cannot follow a named argument", argument)
+            label = function_type.label if isinstance(function_type, IRPi) else None
+            labeled = self._check_argument_label(argument, label, labeled)
             expected = function_type.dom if isinstance(function_type, IRPi) else None
             value = self._lower_expr(cast("Node", argument["value"]), env, gvars, expected_ty=expected)
             if isinstance(expected, IRSigma) and expected.nominal_name is not None:
@@ -3143,10 +3135,30 @@ class _CoreLowerer:
                 function_type = analyzer._app_ty(function_type.dom, function_type.cod, value, function_type.uid)
         return function, function_type
 
+    def _check_argument_label(self, argument: Node, expected: str | None, labeled: bool) -> bool:
+        label = argument.get("label")
+        if label is None:
+            if labeled:
+                raise self.protocol.error("name", "positional arguments cannot follow a named argument", argument)
+            return False
+        if expected is None:
+            raise self.protocol.error("name", "unnamed callable parameters do not accept argument labels", argument)
+        if (spelling := _name(label)) != expected:
+            raise self.protocol.error("name", f"expected argument label '{expected}', got '{spelling}'", argument)
+        return True
+
     def _positional_constructor_values(self, arguments: list[Node]) -> list[Node]:
         for argument in arguments:
             if argument.get("label") is not None:
                 raise self.protocol.error("unsupported", "labeled constructor arguments are not supported in graded checking", argument)
+        return [cast("Node", argument["value"]) for argument in arguments]
+
+    def _record_constructor_values(self, spec: _RecordSpec, arguments: list[Node], site: Node) -> list[Node]:
+        if len(arguments) != len(spec.fields):
+            raise self.protocol.error("grade", f"record '{spec.name}' expects {len(spec.fields)} arguments", site)
+        labeled = False
+        for argument, (field_name, _, _, _, _) in zip(arguments, spec.fields, strict=True):
+            labeled = self._check_argument_label(argument, field_name, labeled)
         return [cast("Node", argument["value"]) for argument in arguments]
 
     def _lower_dependent_record_constructor(
@@ -3158,8 +3170,6 @@ class _CoreLowerer:
         env: Mapping[str, tuple[int, str, IRTy]],
         gvars: Mapping[str, int],
     ) -> IRPair:
-        if len(args) != 2:
-            raise self.protocol.error("grade", f"record '{spec.name}' expects 2 arguments", site)
         ty = self._dependent_record_type(spec, type_args, site, env, gvars)
         fst = self._lower_expr(args[0], env, gvars, expected_ty=ty.fst_ty)
         snd_expected = _IRAnalyzer(self.domain)._app_ty(ty.fst_ty, ty.snd_ty, fst, ty.uid)
@@ -3190,7 +3200,7 @@ class _CoreLowerer:
             if (bname is not None and (spec := self._resolve_record_spec(bname, base)) is not None
                     and spec.is_dependent_pair and spec.element_uid is not None):
                 targs = cast("list[Node]", callee["arguments"])
-                args = self._positional_constructor_values(arguments)
+                args = self._record_constructor_values(spec, arguments, node)
                 return self._lower_dependent_record_constructor(spec, targs, args, node, env, gvars), None
             if bname is not None and (bname in self.ctor_to_union or bname.rsplit(".", 1)[-1] in self.ctor_to_union):
                 args = self._positional_constructor_values(arguments)
@@ -3224,11 +3234,9 @@ class _CoreLowerer:
         if cname is not None:
             short_c = cname.rsplit(".", 1)[-1]
             if (spec := self._resolve_record_spec(cname, callee)) is not None:
-                args = self._positional_constructor_values(arguments)
+                args = self._record_constructor_values(spec, arguments, node)
                 if spec.is_dependent_pair:
                     return self._lower_dependent_record_constructor(spec, [], args, node, env, gvars), None
-                if len(args) != len(spec.fields):
-                    raise self.protocol.error("grade", f"record '{cname}' expects {len(spec.fields)} arguments", node)
                 rec_fields = tuple(
                     (idx, fg, ft, self._lower_expr(arg, env, gvars, expected_ty=ft))
                     for idx, ((_, _, _, fg, ft), arg) in enumerate(zip(spec.fields, args, strict=True))
@@ -3263,6 +3271,26 @@ class _CoreLowerer:
             analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
             fn_ty, _, _ = analyzer.infer(fn_term)
         return self._lower_call_arguments(fn_term, fn_ty, arguments, env, gvars)
+
+    def _record_pattern_arguments(self, spec: _RecordSpec, pattern: Node) -> list[Node]:
+        arguments = cast("list[Node]", pattern["arguments"])
+        if len(arguments) != len(spec.fields):
+            raise self.protocol.error("grade", f"record '{spec.name}' expects {len(spec.fields)} pattern arguments", pattern)
+        labeled = False
+        fields: list[Node] = []
+        for argument, (field_name, _, _, _, _) in zip(arguments, spec.fields, strict=True):
+            if argument["kind"] == "labeled_pattern":
+                labeled = True
+                if (spelling := _name(argument["label"])) != field_name:
+                    raise self.protocol.error(
+                        "name", f"expected pattern field label '{field_name}', got '{spelling}'", argument,
+                    )
+                fields.append(cast("Node", argument["pattern"]))
+            else:
+                if labeled:
+                    raise self.protocol.error("name", "positional pattern arguments cannot follow a labeled pattern argument", argument)
+                fields.append(argument)
+        return fields
 
     def _lower_single_constructor_unpack(
         self,
@@ -3388,13 +3416,17 @@ class _CoreLowerer:
                         f"inferred graded type differs from the declared dependent type ('{pat_cname}' vs '{record_name}')",
                         pat,
                     )
-                pargs = cast("list[Node]", pat["arguments"])
+                pargs = (self._record_pattern_arguments(pat_record, pat) if pat_record is not None
+                         else cast("list[Node]", pat["arguments"]))
             elif pat["kind"] == "tuple_pattern":
                 pargs = cast("list[Node]", pat["patterns"])
             else:
                 raise self.protocol.error("grade", "expected constructor or tuple pattern for pair", pat)
             if len(pargs) != 2:
                 raise self.protocol.error("grade", "pair pattern requires 2 binders", pat)
+            for argument in pargs:
+                if argument["kind"] != "binding_pattern":
+                    raise self.protocol.error("unsupported", "graded pair patterns require binding patterns", argument)
             xname = _name(pargs[0]["name"])
             yname = _name(pargs[1]["name"])
             xuid = self._fresh_uid()

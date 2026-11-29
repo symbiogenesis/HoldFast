@@ -722,10 +722,10 @@ public definition Frame<t> Keep(Type t @ NatExact(0), Frame<t> frame @ NatExact(
     consumer = """module FrameClient;
 import FrameProvider as Provider;
 public definition Provider.Frame<A> Build<A>(Nat n @ NatExact(1), Vec<A, (n + n)> samples @ NatExact(1)) =>
-    Provider.Keep(type A, Provider.Frame<A>(n, samples));
+    Provider.Keep(type A, Provider.Frame<A>(n, Samples: samples));
 public definition (Nat, Vec<A, (frame.Extent + frame.Extent)>) Read<A>(Provider.Frame<A> frame @ NatExact(1)) =>
     match (frame) as whole : (Nat, Vec<A, (whole.Extent + whole.Extent)>) {
-        Provider.Frame(extent, payload) => (extent, payload),
+        Provider.Frame(Extent: extent, Samples: payload) => (extent, payload),
     };
 """
     located = re.compile(r"^build-package:[1-9]\d*:[1-9]\d*: \w+: module 'FrameClient':", re.MULTILINE)
@@ -777,8 +777,14 @@ Print Assumptions polymorphic_frame_round_trip.
             rocq_cache.check_kernel(workspace, [unit])
 
             for original, replacement, diagnostic in (
-                ("Provider.Frame<A>(n, samples)", "Provider.Frame<Nat>(n, samples)", "declared dependent type"),
-                ("Provider.Frame<A>(n, samples)", "Provider.Frame(n, samples)", "requires one explicit element type"),
+                ("Provider.Frame<A>(n, Samples: samples)", "Provider.Frame<Nat>(n, Samples: samples)", "declared dependent type"),
+                ("Provider.Frame<A>(n, Samples: samples)", "Provider.Frame(n, Samples: samples)", "requires one explicit element type"),
+                ("(n, Samples: samples)", "(n, Extent: samples)", "expected argument label 'Samples', got 'Extent'"),
+                ("(n, Samples: samples)", "(Extent: n, samples)", "positional arguments cannot follow a named argument"),
+                ("(Extent: extent, Samples: payload)", "(Samples: extent, Extent: payload)",
+                 "expected pattern field label 'Extent', got 'Samples'"),
+                ("(Extent: extent, Samples: payload)", "(Extent: extent, payload)",
+                 "positional pattern arguments cannot follow a labeled pattern argument"),
                 (f"frame @ {domain}({allowance})", f"frame @ {domain}(0)", "computation demand"),
             ):
                 ensure(original in consumer_source, f"missing polymorphic frame control {original!r}")
@@ -798,6 +804,13 @@ Print Assumptions polymorphic_frame_round_trip.
             ensure(status == 1 and not output and located.search(error) is not None
                    and "declared dependent type" in error, error)
             ensure(bundle.read_bytes() == checked, "invalid polymorphic frame provider replaced the checked bundle")
+
+            lib.write_text(provider_source.replace("> Samples", "> Payload"), encoding="utf-8")
+            relock()
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and located.search(error) is not None
+                   and "expected argument label 'Payload', got 'Samples'" in error, error)
+            ensure(bundle.read_bytes() == checked, "incompatible provider field rename replaced the checked bundle")
 
 
 def _locked_graded_box_import() -> None:
