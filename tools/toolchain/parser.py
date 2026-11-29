@@ -170,7 +170,7 @@ _TOOLCHAIN_CACHE_LOCK = threading.Lock()
 _TOOLCHAIN_CACHE: tuple[tuple[object, ...], dict[str, object]] | None = None
 
 
-def _stat_sig(path: Path) -> tuple[int, int, int, int] | None:
+def _tool_file_metadata(path: Path) -> tuple[int, int, int, int] | None:
     try:
         st = path.stat()
     except OSError:
@@ -183,13 +183,13 @@ def _cached_toolchain(root: Path) -> dict[str, object]:
     if not (_unpatched("_toolchain", _REAL_TOOLCHAIN) and _unpatched("_run", _REAL_RUN) and _unpatched("_digest", _REAL_DIGEST)):
         return _toolchain(root)
     bin_dir = _sail_bin()
-    lock_sig = _stat_sig(root / "tools/opam/sail.lock")
-    if bin_dir is None or lock_sig is None:
+    lock_metadata = _tool_file_metadata(root / "tools/opam/sail.lock")
+    if bin_dir is None or lock_metadata is None:
         return _toolchain(root)
-    sigs = tuple(_stat_sig(bin_dir / name) for name in ("menhir", "ocamlc", "ocamllex", "ocamlrun"))
-    if any(sig is None for sig in sigs):
+    tool_metadata = tuple(_tool_file_metadata(bin_dir / name) for name in ("menhir", "ocamlc", "ocamllex", "ocamlrun"))
+    if any(metadata is None for metadata in tool_metadata):
         return _toolchain(root)
-    cache_key: tuple[object, ...] = (env.SAIL_SWITCH, str(bin_dir), lock_sig, sigs)
+    cache_key: tuple[object, ...] = (env.SAIL_SWITCH, str(bin_dir), lock_metadata, tool_metadata)
     with _TOOLCHAIN_CACHE_LOCK:
         if _TOOLCHAIN_CACHE is not None and _TOOLCHAIN_CACHE[0] == cache_key:
             return _TOOLCHAIN_CACHE[1].copy()
@@ -588,11 +588,11 @@ def _verify_executable(compiled: Build) -> None:
         st = compiled.executable.stat()
     except OSError as error:
         raise ValueError("native parser executable is missing") from error
-    stat_sig = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    executable_metadata = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
     exe_key = str(compiled.executable)
     with _VERIFIED_EXE_LOCK:
         cached = _VERIFIED_EXECUTABLES.get(exe_key)
-    if cached == (expected, stat_sig):
+    if cached == (expected, executable_metadata):
         return
     if _digest(compiled.executable) != expected:
         with _VERIFIED_EXE_LOCK:
@@ -600,7 +600,7 @@ def _verify_executable(compiled: Build) -> None:
         _reset_worker_if_executable(compiled.executable)
         raise ValueError("native parser executable changed after its build")
     with _VERIFIED_EXE_LOCK:
-        _VERIFIED_EXECUTABLES[exe_key] = (expected, stat_sig)
+        _VERIFIED_EXECUTABLES[exe_key] = (expected, executable_metadata)
 
 
 def _read_batch_line(proc: subprocess.Popen[bytes], buf: bytearray) -> tuple[bytes, bytes]:
@@ -732,7 +732,7 @@ def parse_source(compiled: Build, source: bytes, *, surface: bool = False, layou
     return decode_response(source, done.returncode, done.stdout, done.stderr, surface=surface or layout, layout=layout)
 
 
-def _body(result: dict[str, Json]) -> dict[str, Json]:
+def _returned_expression(result: dict[str, Json]) -> dict[str, Json]:
     ast = _object(result["ast"], "file")
     functions = ast.get("declarations")
     if not isinstance(functions, list) or not functions:
@@ -743,19 +743,19 @@ def _body(result: dict[str, Json]) -> dict[str, Json]:
     return _object(terminal.get("value"), "expression")
 
 
-def _shape(value: dict[str, Json]) -> Json:
+def _expression_shape(value: dict[str, Json]) -> Json:
     kind = value.get("kind")
     if kind in {"nat", "bool"}:
         return [kind, value.get("value")]
     if kind == "binary":
         operator = _object(value.get("operator"), "operator")
-        return [operator.get("text"), _shape(_object(value.get("left"), "left expression")),
-                _shape(_object(value.get("right"), "right expression"))]
+        return [operator.get("text"), _expression_shape(_object(value.get("left"), "left expression")),
+                _expression_shape(_object(value.get("right"), "right expression"))]
     if kind == "unary":
         operator = _object(value.get("operator"), "unary operator")
-        return [operator.get("text"), _shape(_object(value.get("value"), "unary expression"))]
+        return [operator.get("text"), _expression_shape(_object(value.get("value"), "unary expression"))]
     if kind == "group":
-        return ["group", _shape(_object(value.get("value"), "group expression"))]
+        return ["group", _expression_shape(_object(value.get("value"), "group expression"))]
     raise ValueError(f"unexpected fixture expression: {kind}")
 
 
@@ -915,7 +915,7 @@ def _extended_expression_fixture(compiled: Build) -> str:
                                "right": {"kind": "nat", "span": [two, two + 1], "value": "2"}},
                       "right": {"kind": "bool", "span": [true, true + 4], "value": True}},
         }
-        if _body(parse_source(compiled, source)) != expected:
+        if _returned_expression(parse_source(compiled, source)) != expected:
             raise ValueError("extended expression precedence or original operator/operand byte spans differ")
         source = (b"// caf\xc3\xa9" + newline + b"module M; public Nat F() { return 20 / // / %"
                   + newline + b"3 % 2 * 4; }")
@@ -938,12 +938,12 @@ def _extended_expression_fixture(compiled: Build) -> str:
                      "right": {"kind": "nat", "span": [two, two + 1], "value": "2"}},
             "right": {"kind": "nat", "span": [four, four + 1], "value": "4"},
         }
-        if _body(parse_source(compiled, source)) != expected:
+        if _returned_expression(parse_source(compiled, source)) != expected:
             raise ValueError("division/remainder associativity or original operator/operand byte spans differ")
     return "extended-expression-precedence-and-original-byte-spans"
 
 
-def _fixtures(compiled: Build) -> list[str]:
+def _run_pure_fixtures(compiled: Build) -> list[str]:
     """Expected pure trees selected by the independent grammar reviewer."""
     passed: list[str] = [_concise_fixture(compiled), _constant_callable_fixture(compiled),
                         _typed_local_fixture(compiled), _extended_expression_fixture(compiled)]
@@ -970,7 +970,7 @@ def _fixtures(compiled: Build) -> list[str]:
                          for operator in (b"==", b"!=", b"<", b"<=", b">", b">="))
     for expression, expected in expressions:
         result = parse_source(compiled, prefix + expression + b"; }")
-        if _shape(_body(result)) != expected:
+        if _expression_shape(_returned_expression(result)) != expected:
             raise ValueError(f"independent AST oracle failed: {expression!r}")
         passed.append(f"expression:{expression.decode()}")
     source = prefix + b"1 + 2 * 3; }"
@@ -983,7 +983,7 @@ def _fixtures(compiled: Build) -> list[str]:
     passed.append("independent-spans-and-trivia")
     utf8 = b"// caf\xc3\xa9\r\nmodule M;\r\npublic Nat F() { return 0001; }\r\n"
     located = parse_source(compiled, utf8)
-    if _object(located["ast"], "file").get("span") != [10, 52] or _body(located).get("span") != [45, 49]:
+    if _object(located["ast"], "file").get("span") != [10, 52] or _returned_expression(located).get("span") != [45, 49]:
         raise ValueError("UTF-8/CRLF original-byte spans differ")
     passed.append("original-byte-spans")
     source = b"module M; public Nat as(Nat as) { return as; }"
@@ -996,7 +996,7 @@ def _fixtures(compiled: Build) -> list[str]:
     if (_object(function.get("name"), "pure function name").get("text") != "as"
             or not isinstance(parameters, list) or len(parameters) != 1
             or _object(_object(parameters[0], "pure parameter").get("name"), "pure parameter name").get("text") != "as"
-            or _object(_body(pure_identifier).get("name"), "pure returned identifier").get("text") != "as"):
+            or _object(_returned_expression(pure_identifier).get("name"), "pure returned identifier").get("text") != "as"):
         raise ValueError("surface match keyword changed a pure identifier")
     passed.append("pure-identifier-as")
     for word in (b"null", b"lifts", b"open", b"trait", b"operation"):
@@ -1010,7 +1010,7 @@ def _fixtures(compiled: Build) -> list[str]:
         if (_object(function.get("name"), "pure function name").get("text") != word.decode()
                 or not isinstance(parameters, list) or len(parameters) != 1
                 or _object(_object(parameters[0], "pure parameter").get("name"), "pure parameter name").get("text") != word.decode()
-                or _object(_body(pure_identifier).get("name"), "pure returned identifier").get("text") != word.decode()):
+                or _object(_returned_expression(pure_identifier).get("name"), "pure returned identifier").get("text") != word.decode()):
             raise ValueError("surface-only reserved word changed pure identifier AST roles")
         passed.append("pure-identifier-" + word.decode())
     # These are deliberately invalid programs accepted as syntax.
@@ -1110,7 +1110,7 @@ def qualify(root: Path) -> dict[str, object]:
         raise ValueError("qualification inputs changed between fresh builds")
     if any(first_outputs[name] != second_outputs[name] for name in GENERATED):
         raise ValueError("fresh parser regeneration changed generated bytes")
-    passed = _fixtures(first)
+    passed = _run_pure_fixtures(first)
     surface_passed = holdfast_surface.qualify(lambda source: parse_source(first, source, surface=True))
     surface_passed.append(_surface_layout_fixture(first))
     example_path = root / "examples/pure.hf"

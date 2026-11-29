@@ -74,15 +74,15 @@ def _proof_footprint() -> None:
     with patch.object(checked, "INTERPRETER_SHA256", checked._sha256(original)), \
             patch.object(checked, "CANDIDATE_SHA256", checked._sha256(candidate)), \
             patch.object(checked, "REFERENCE_SHA256", checked._sha256(reference)):
-        ensure(checked._proof_openings(original) == candidate, "repair changed more than proof openings")
-        ensure(checked._proof_openings(original, reference=True) == reference, "diagnostic twin changed terms")
+        ensure(checked._repair_interpreter_proof_openings(original) == candidate, "repair changed more than proof openings")
+        ensure(checked._repair_interpreter_proof_openings(original, reference=True) == reference, "diagnostic twin changed terms")
         for source in (original + b"changed", candidate):
             with raises(ValueError, msg="repair accepted different or already modified source") as raised:
-                checked._proof_openings(source)
+                checked._repair_interpreter_proof_openings(source)
             ensure("unsupported" in str(raised.exception), "unsupported source repair lost its cause")
         with patch.object(checked, "CANDIDATE_SHA256", "0" * 64):
             with raises(ValueError, msg="unexpected repaired bytes accepted") as raised:
-                checked._proof_openings(original)
+                checked._repair_interpreter_proof_openings(original)
             ensure("reviewed candidate" in str(raised.exception), "changed repair digest lost its cause")
 
 
@@ -112,22 +112,22 @@ def _validator_items_map_footprint() -> None:
     )
     with patch.object(checked, "VALIDATOR_COMPLETE_SHA256", checked._sha256(original)), \
             patch.object(checked, "VALIDATOR_COMPLETE_CANDIDATE_SHA256", checked._sha256(candidate)):
-        ensure(checked._validator_items_map(original) == candidate, "items_map repair changed unexpected bytes")
-        ensure(checked._validator_items_map(original, reference=True) == original, "reference items_map changed")
+        ensure(checked._repair_validator_items_map(original) == candidate, "items_map repair changed unexpected bytes")
+        ensure(checked._repair_validator_items_map(original, reference=True) == original, "reference items_map changed")
         for source in (original + b"changed", candidate):
             with raises(ValueError, msg="Validator_complete repair accepted unexpected source") as raised:
-                checked._validator_items_map(source)
+                checked._repair_validator_items_map(source)
             ensure("unsupported" in str(raised.exception), "unsupported Validator_complete source lost its cause")
         with patch.object(checked, "VALIDATOR_COMPLETE_CANDIDATE_SHA256", "0" * 64):
             with raises(ValueError, msg="unexpected Validator_complete repaired bytes accepted") as raised:
-                checked._validator_items_map(original)
+                checked._repair_validator_items_map(original)
             ensure("reviewed candidate" in str(raised.exception), "changed Validator_complete digest lost its cause")
 
 
-def _pure_grammar_view_and_assumptions() -> None:
+def _checked_grammar_sources_and_assumptions() -> None:
     root = Path(__file__).resolve().parents[2]
     mly_text = (root / "tools/toolchain/parser/parser.mly").read_text(encoding="utf-8")
-    pure_mly, token_stub = checked._pure_grammar_view(mly_text)
+    pure_mly, token_stub = checked._emit_checked_grammar_sources(mly_text)
     ensure(pure_mly == checked.HOLDFAST_PURE_GRAMMAR_MLY, "pure grammar view differed from checked specification")
     ensure("type token =" in token_stub and "let generic_application_prefix _ _ : unit = raise Error" in token_stub,
            "token stub omitted token definitions or prefix entry")
@@ -136,7 +136,7 @@ def _pure_grammar_view_and_assumptions() -> None:
         mly_text.replace("%token MODULE ", "%token "),
     ):
         with raises(ValueError, msg="drifted parser.mly pure grammar skeleton accepted"):
-            checked._pure_grammar_view(mutated)
+            checked._emit_checked_grammar_sources(mutated)
     closed = "Closed under the global context\n" * len(checked.THEOREMS)
     checked._check_closed_assumptions(closed, len(checked.THEOREMS))
     for unclosed in ("Axioms:\nAut.Gram.token : Type\n", "Closed under the global context\n"):
@@ -389,7 +389,7 @@ def cases() -> list[Case]:
             Case("immutable-source-and-version-controls", _archive_controls),
             Case("proof-opening-byte-footprint", _proof_footprint),
             Case("validator-items-map-byte-footprint", _validator_items_map_footprint),
-            Case("pure-grammar-view-and-closed-assumptions", _pure_grammar_view_and_assumptions),
+            Case("pure-grammar-view-and-closed-assumptions", _checked_grammar_sources_and_assumptions),
             Case("bounded-command-and-negative-verdict-controls", _process_controls),
             Case("locked-generator-and-prover-controls", _toolchain_controls),
             Case("changed-probes-and-transcripts-refuse", _changed_observations),
