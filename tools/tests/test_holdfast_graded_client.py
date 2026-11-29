@@ -714,6 +714,92 @@ Print Assumptions frame_round_trip.
             ensure(bundle.read_bytes() == checked, "invalid frame dependency replaced the checked bundle")
 
 
+def _locked_polymorphic_indexed_record() -> None:
+    provider = """module FrameProvider;
+public record Frame<T>(Nat Extent, Vec<T, (Extent + Extent)> Samples);
+public definition Frame<t> Keep(Type t @ NatExact(0), Frame<t> frame @ NatExact(1)) => frame;
+"""
+    consumer = """module FrameClient;
+import FrameProvider as Provider;
+public definition Provider.Frame<A> Build<A>(Nat n @ NatExact(1), Vec<A, (n + n)> samples @ NatExact(1)) =>
+    Provider.Keep(type A, Provider.Frame<A>(n, samples));
+public definition (Nat, Vec<A, (frame.Extent + frame.Extent)>) Read<A>(Provider.Frame<A> frame @ NatExact(1)) =>
+    match (frame) as whole : (Nat, Vec<A, (whole.Extent + whole.Extent)>) {
+        Provider.Frame(extent, payload) => (extent, payload),
+    };
+"""
+    located = re.compile(r"^build-package:[1-9]\d*:[1-9]\d*: \w+: module 'FrameClient':", re.MULTILINE)
+    with tempfile.TemporaryDirectory(prefix="holdfast-polymorphic-indexed-record-") as temporary:
+        workspace = Path(temporary)
+        lib = _write(workspace, "library", "v1", {}, "FrameProvider") / "module.hf"
+        client = _write(workspace, "main", "v1", {"library": "v1"}, "FrameClient") / "module.hf"
+        lock = workspace / "holdfast.lock.json"
+        bundle = workspace / "checked.json"
+        lock_command = ["lock-package", str(workspace), "main", "v1", "--output", str(lock)]
+        build_command = ["build-package", str(workspace), str(lock), "--output", str(bundle)]
+
+        def relock() -> None:
+            _fmt(client)
+            status, _, error = _parser_command(lock_command)
+            ensure(status == 0, error)
+
+        for domain, allowance in (("NatExact", 1), ("NatBound", 2)):
+            provider_source = provider.replace("NatExact(1)", f"{domain}({allowance})").replace("NatExact", domain)
+            consumer_source = consumer.replace("NatExact(1)", f"{domain}({allowance})")
+            lib.write_text(provider_source, encoding="utf-8")
+            client.write_text(consumer_source, encoding="utf-8")
+            relock()
+            status, _, error = _parser_command(build_command)
+            ensure(status == 0, error)
+            checked = bundle.read_bytes()
+            modules = json.loads(checked)["modules"]
+            emitted = str(modules["FrameClient"])
+            ensure(f"Graded replay Keep {domain}: SHA256" in str(modules["FrameProvider"])
+                   and all(f"Graded replay {name} {domain}: SHA256" in emitted for name in ("Build", "Read")),
+                   "locked polymorphic record build omitted provider or caller replay")
+
+            [module_name] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
+            [build] = re.findall(r"^Definition (\S+_Build) :", emitted, re.MULTILINE)
+            [read] = re.findall(r"^Definition (\S+_Read) :", emitted, re.MULTILINE)
+            proof, _ = rocq_cache.use_cached_prelude(emitted + f"""
+Import {module_name}.
+Theorem polymorphic_frame_round_trip :
+  forall (A : Type) n (samples : @holdfast_Vec A (n + n)),
+    {read} A ({build} A n samples) = (n, samples).
+Proof. reflexivity. Qed.
+Print Assumptions polymorphic_frame_round_trip.
+""", workspace)
+            unit = f"PolymorphicFrame{domain}"
+            (workspace / f"{unit}.v").write_text(proof, encoding="utf-8")
+            replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
+                                    capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+            solver_ledger.audit(replay.stdout, 1, unit, ())
+            rocq_cache.check_kernel(workspace, [unit])
+
+            for original, replacement, diagnostic in (
+                ("Provider.Frame<A>(n, samples)", "Provider.Frame<Nat>(n, samples)", "declared dependent type"),
+                ("Provider.Frame<A>(n, samples)", "Provider.Frame(n, samples)", "requires one explicit element type"),
+                (f"frame @ {domain}({allowance})", f"frame @ {domain}(0)", "computation demand"),
+            ):
+                ensure(original in consumer_source, f"missing polymorphic frame control {original!r}")
+                client.write_text(consumer_source.replace(original, replacement, 1), encoding="utf-8")
+                relock()
+                status, output, error = _parser_command(build_command)
+                ensure(status == 1 and not output and located.search(error) is not None and diagnostic in error, error)
+                ensure(bundle.read_bytes() == checked, "invalid polymorphic frame client replaced the checked bundle")
+
+            client.write_text(consumer_source, encoding="utf-8")
+            relock()
+            lib.write_text(provider_source.replace("Extent + Extent", "Extent + 1"), encoding="utf-8")
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and "stale" in error, error)
+            relock()
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and located.search(error) is not None
+                   and "declared dependent type" in error, error)
+            ensure(bundle.read_bytes() == checked, "invalid polymorphic frame provider replaced the checked bundle")
+
+
 def _locked_graded_box_import() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-graded-box-import-") as temporary:
         workspace = Path(temporary)
@@ -1282,6 +1368,8 @@ def cases() -> list[Case]:
                  _locked_indexed_record_callbacks, lane="toolchain"),
             Case("exported indexed records retain their identity and extent through locked builds",
                  _locked_exported_indexed_record, lane="toolchain"),
+            Case("exported indexed records retain type arguments and extent through locked builds",
+                 _locked_polymorphic_indexed_record, lane="toolchain"),
             Case("graded type-polymorphic calls through a locked import", _locked_graded_type_import,
                  lane="toolchain"),
             Case("graded box callable and locked module interfaces", _locked_graded_box_import,
