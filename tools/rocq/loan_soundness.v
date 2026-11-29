@@ -1999,6 +1999,91 @@ Proof.
     exists p, cf; split; [reflexivity | now apply fact_holds_b_sound].
 Qed.
 
+Fixpoint exec_cfg_path (st : machine_state) (cfg : polonius_cfg)
+    (pt : point_id) (successors : list point_id) : option (point_id * machine_state) :=
+  match successors with
+  | [] => if existsb (Nat.eqb pt) (cfg_exits cfg) then Some (pt, st) else None
+  | next :: rest =>
+      if existsb (Nat.eqb pt) (cfg_exits cfg) then None
+      else match find_cfg_node cfg pt with
+      | None => None
+      | Some node =>
+          if existsb (Nat.eqb next) (cn_succs node) then
+            match cn_instr node with
+            | INop => exec_cfg_path st cfg next rest
+            | IStep op =>
+                match exec_step st op with
+                | Some st' => exec_cfg_path st' cfg next rest
+                | None => None
+                end
+            end
+          else None
+      end
+  end.
+
+Lemma exec_cfg_path_sound : forall cfg successors pt st exit st_final,
+  state_wf st ->
+  exec_cfg_path st cfg pt successors = Some (exit, st_final) ->
+  cfg_path cfg pt exit /\ In exit (cfg_exits cfg) /\ state_wf st_final.
+Proof.
+  intros cfg successors; induction successors as [| next rest IH];
+    intros pt st exit st_final Hwf Hexec; cbn in Hexec.
+  - destruct (existsb (Nat.eqb pt) (cfg_exits cfg)) eqn:Hexit; [| discriminate].
+    inversion Hexec; subst. apply existsb_exists in Hexit as [x [Hin Heq]].
+    apply Nat.eqb_eq in Heq; subst. split; [constructor | split; assumption].
+  - destruct (existsb (Nat.eqb pt) (cfg_exits cfg)); [discriminate |].
+    destruct (find_cfg_node cfg pt) as [node |] eqn:Hnode; [| discriminate].
+    destruct (existsb (Nat.eqb next) (cn_succs node)) eqn:Hnext; [| discriminate].
+    apply existsb_exists in Hnext as [x [Hin Heq]]. apply Nat.eqb_eq in Heq; subst x.
+    assert (Hedge : cfg_edge cfg pt next) by (exists node; auto).
+    destruct (cn_instr node) as [| op].
+    + destruct (IH _ _ _ _ Hwf Hexec) as [Hpath Hfinal].
+      split; [econstructor; eassumption | exact Hfinal].
+    + destruct (exec_step st op) as [st' |] eqn:Hstep; [| discriminate].
+      assert (Hwf' : state_wf st') by
+        (eapply step_preserves_state_wf; [exact Hwf | constructor; exact Hstep]).
+      destruct (IH _ _ _ _ Hwf' Hexec) as [Hpath Hfinal].
+      split; [econstructor; eassumption | exact Hfinal].
+Qed.
+
+Definition check_scoped_loan_exit (st : machine_state) (cfg : polonius_cfg)
+    (successors : list point_id) (restored : list loan_id) : option (point_id * machine_state) :=
+  if state_wf_b st && check_polonius_closure cfg &&
+     forallb (polonius_node_consistent cfg) (cfg_nodes cfg) then
+    match exec_cfg_path st cfg (cfg_entry cfg) successors with
+    | Some (exit, st_final) =>
+        if forallb (fun l => match lookup_loan (st_loans st_final) l with
+                             | None => true | Some _ => false end) restored
+        then Some (exit, st_final)
+        else None
+    | None => None
+    end
+  else None.
+
+Theorem check_scoped_loan_exit_sound : forall st cfg successors restored exit st_final,
+  check_scoped_loan_exit st cfg successors restored = Some (exit, st_final) ->
+  exec_cfg_path st cfg (cfg_entry cfg) successors = Some (exit, st_final) /\
+  cfg_path cfg (cfg_entry cfg) exit /\ In exit (cfg_exits cfg) /\ state_wf st_final /\
+  (forall l, In l restored -> lookup_loan (st_loans st_final) l = None).
+Proof.
+  intros st cfg successors restored exit st_final Hcheck.
+  unfold check_scoped_loan_exit in Hcheck.
+  destruct (state_wf_b st && check_polonius_closure cfg &&
+            forallb (polonius_node_consistent cfg) (cfg_nodes cfg)) eqn:Hcfg; [| discriminate].
+  destruct (exec_cfg_path st cfg (cfg_entry cfg) successors) as [[done out] |] eqn:Hexec;
+    [| discriminate].
+  destruct (forallb (fun l => match lookup_loan (st_loans out) l with
+                             | None => true | Some _ => false end) restored) eqn:Hrest;
+    [| discriminate].
+  inversion Hcheck; subst done out.
+  apply andb_true_iff in Hcfg as [Hcfg _]. apply andb_true_iff in Hcfg as [Hwf _].
+  apply state_wf_b_sound in Hwf.
+  destruct (exec_cfg_path_sound _ _ _ _ _ _ Hwf Hexec) as [Hpath [Hexit Hfinal]].
+  split_and; [reflexivity | exact Hpath | exact Hexit | exact Hfinal |].
+  intros l Hin. apply forallb_forall with (x := l) in Hrest; [| exact Hin].
+  destruct (lookup_loan (st_loans st_final) l); [discriminate | reflexivity].
+Qed.
+
 (* Concrete positive and negative certificate sanity examples *)
 
 Definition ex_union_init_mem : memory :=

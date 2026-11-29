@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """Audit mechanized GrTT metatheory, symbolic semiring polymorphism, and erasure proofs."""
 
+import json
 import subprocess
 import tempfile
 import time
 from functools import partial
 from pathlib import Path
+from typing import cast
 
 from tests.harness import TOOLS, Case, ensure
-from tests.test_holdfast_graded import _replay
-from toolchain import proofenv, rocq_cache
+from tests.test_holdfast_graded import _replay, _source_command
+from toolchain import proofenv, rocq_cache, solver_ledger
 
 _METATHEORY_PROOFS = (
     "derives_allows_mono",
@@ -102,9 +104,14 @@ _GRADED_CORE_TYPE_SUBST_PROOFS = (
 _GRADED_CORE_ERASURE_PROOFS = (
     "core_erasure_simulation",
     "core_closed_erasure_sound",
+    "core_source_erasure_sound",
+    "core_source_sub_erasure_sound",
     "core_zero_var_non_interference",
     "core_cbv_erasure_sound",
     "core_skip_subst_agrees",
+)
+_GRADED_CORE_ERASURE_DEPENDENCIES = (
+    "graded_pure", "graded_domains", "graded_core", "graded_core_source", "graded_core_metatheory",
 )
 
 
@@ -116,6 +123,75 @@ def _replay_grtt_core(*, batch: rocq_cache.BatchChecker | None = None) -> None:
         ("graded_pure", "graded_domains"),
         batch=batch,
     )
+
+
+def _source_erasure_replay() -> None:
+    source = """module GradedSourceErasure;
+
+record Box<T, grade q : NatExact>(T Value @ q);
+
+definition Nat Run(Nat ignored @ NatExact(0), Nat seed @ NatExact(2)) =>
+    ((Fn(Nat x @ NatExact(2)) -> Nat callback @ NatExact(1)) => callback(seed))(
+        (Nat value @ NatExact(2)) =>
+            match (Box<Nat, 2>(value)) as whole : Nat { Box(x) => x + x, }
+    );
+"""
+    compiler = [*proofenv.rocq_command(), "-q"]
+    with tempfile.TemporaryDirectory(prefix="holdfast-graded-source-erasure-") as temporary:
+        directory = Path(temporary)
+        rocq_cache.materialize_repo_units(
+            TOOLS.parent, directory, (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure"),
+            compiler=compiler,
+        )
+        for domain, check, bridge, law in (
+            ("NatExact", "source_check_closed", "core_source_erasure_sound", "nat_exact_erasure"),
+            ("NatBound", "source_check_core_sub []", "core_source_sub_erasure_sound", "nat_bound_erasure"),
+        ):
+            candidate = directory / f"{domain}.hf"
+            text = source.replace("NatExact", domain)
+            if domain == "NatBound":
+                text = text.replace("seed @ NatBound(2)", "seed @ NatBound(3)")
+            candidate.write_text(text, encoding="utf-8")
+            status, output, error = _source_command(candidate, "Run", "--domain", domain)
+            ensure(status == 0, error)
+            certificate = cast("str", json.loads(output)["gallina"])
+            proof = directory / f"{domain}Replay.v"
+            proof.write_text(certificate + f"""
+Require Import graded_core_metatheory graded_core_erasure.
+Import GradedCoreMetatheory GradedCoreErasure.
+
+Definition call : cterm _D :=
+  CApp (CApp source_closed_term_1 (CNatVal (CIdxLit 42))) (CNatVal (CIdxLit 3)).
+
+Example call_checked : {check} call CNat = Ok [[]; []; []].
+Proof. vm_compute. reflexivity. Qed.
+
+Example call_original : eval_cterm 32 [] call = Some (RNat 6).
+Proof. vm_compute. reflexivity. Qed.
+
+Example unused_argument_erased :
+  match erase_cterm [] call with
+  | ECApp (ECApp (ECLam false _) ECErased) (ECNat (CIdxLit 3)) => true
+  | _ => false
+  end = true.
+Proof. vm_compute. reflexivity. Qed.
+
+Theorem call_erased : eval_ecterm 32 [] (erase_cterm [] call) = Some (EVNat 6).
+Proof.
+  assert (Hwf : erasure_wf_cterm [] call) by (cbn; tauto).
+  destruct ({bridge} _D 32 call CNat [[]; []; []] (RNat 6)
+      {law} call_checked Hwf call_original) as (ev & Heval & Hvalue).
+  cbn in Hvalue. inversion Hvalue; subst; exact Heval.
+Qed.
+
+Redirect "Assumptions{domain}" Print Assumptions call_erased.
+""", encoding="utf-8")
+            replay = subprocess.run([*compiler, proof.name], cwd=directory, capture_output=True,
+                                    text=True, encoding="utf-8", check=False, timeout=30)
+            ensure(replay.returncode == 0, replay.stderr)
+            assumptions = (directory / f"Assumptions{domain}.out").read_text(encoding="utf-8")
+            solver_ledger.audit(assumptions, 1, proof.stem, ())
+        rocq_cache.check_kernel(directory, ["NatExactReplay", "NatBoundReplay"])
 
 
 def _q25cb_substitution_skipping_benchmark() -> None:
@@ -210,7 +286,10 @@ def cases() -> list[Case]:
              lane="toolchain"),
         Case("unified GradedCore CBV erasure, non-interference, and Q25cb skipping",
              partial(_replay, "graded_core_erasure", "GradedCoreErasure", _GRADED_CORE_ERASURE_PROOFS,
-                     ("graded_pure", "graded_domains", "graded_core", "graded_core_metatheory"), batch=batch),
+                     _GRADED_CORE_ERASURE_DEPENDENCIES, batch=batch),
+             lane="toolchain"),
+        Case("graded source evaluator and erasure agree through a higher-order box call",
+             _source_erasure_replay,
              lane="toolchain"),
         Case("kernel check metatheory, semiring, and erasure proofs with rocqchk",
              batch.verify_all,

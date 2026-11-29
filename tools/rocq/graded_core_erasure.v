@@ -1,8 +1,8 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import List Arith.PeanoNat Arith.Compare_dec Bool.Bool Lia.
-Require Import graded_domains graded_core graded_core_metatheory.
-Import ListNotations GradedDomains GradedCore GradedCoreMetatheory.
+Require Import graded_pure graded_domains graded_core graded_core_source graded_core_metatheory.
+Import ListNotations GradedDomains GradedCore GradedCoreSource GradedCoreMetatheory.
 
 Module GradedCoreErasure.
 
@@ -5017,6 +5017,37 @@ Proof.
   intros D fuel t j v ED Hd Hwf Hev.
   eapply core_erasure_simulation; [exact ED | exact Hd | exact Hwf | | exact Hev].
   repeat split; intros y e Hlk; destruct y; discriminate.
+Qed.
+
+Theorem core_source_erasure_sound : forall (D : JoinDomain) fuel (t : cterm D) expected rows v,
+  ErasureDomain D ->
+  source_check_closed t expected = Ok rows ->
+  erasure_wf_cterm [] t ->
+  eval_cterm fuel [] t = Some v ->
+  exists ev,
+    eval_ecterm fuel [] (erase_cterm [] t) = Some ev /\
+    ValRel (eval_dcty 0 [] expected) v ev.
+Proof.
+  intros D fuel t expected rows v ED Hcheck Hwf Heval.
+  apply source_check_closed_sound in Hcheck as (j & exp_row & Hderives & _ & Hty & _).
+  rewrite <- (eval_dcty_alpha_eq D (cresult_type j) expected 0 [] Hty).
+  exact (core_closed_erasure_sound D fuel t j v ED Hderives Hwf Heval).
+Qed.
+
+Theorem core_source_sub_erasure_sound : forall (D : JoinDomain) fuel (t : cterm D) expected rows v,
+  ErasureDomain D ->
+  source_check_core_sub [] t expected = Ok rows ->
+  erasure_wf_cterm [] t ->
+  eval_cterm fuel [] t = Some v ->
+  exists ev,
+    eval_ecterm fuel [] (erase_cterm [] t) = Some ev /\
+    ValRel (eval_dcty 0 [] expected) v ev.
+Proof.
+  intros D fuel t expected rows v ED Hcheck Hwf Heval.
+  apply source_check_core_sub_sound in Hcheck as (j & exp_row & _ & Hderives & _ & Hsub & _).
+  destruct (core_closed_erasure_sound D fuel t j v ED Hderives Hwf Heval) as (ev & Herase & Hrel).
+  exists ev. split; [exact Herase |].
+  eapply ValRel_subty; [exact ED | eapply Subty_eval_dcty; exact Hsub | exact Hrel].
 Qed.
 
 Corollary core_zero_computation_irrelevance : forall (D : JoinDomain) fuel (theta : list (@dcty D)) env t j rho erho v,

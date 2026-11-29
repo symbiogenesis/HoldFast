@@ -2888,12 +2888,16 @@ class _CoreLowerer:
             )
         if kind == "let_expression":
             binding = cast("Node", node["binding"])
-            bkind = binding["kind"]
             body_node = cast("Node", node["body"])
-            if bkind == "let_pattern":
+            bname = None if binding["kind"] == "let_pattern" else _name(binding["name"])
+            if bname is not None and (bname == "_" or bname in env):
+                raise self.protocol.error("grade", f"duplicate or invalid graded binder '{bname}'", binding)
+            analyzer = _IRAnalyzer(self.domain)
+            analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
+            rhs_term = self._lower_expr(cast("Node", binding["value"]), env, gvars)
+            rhs_ty, _, _ = analyzer.infer(rhs_term)
+            if bname is None:
                 pat = cast("Node", binding["pattern"])
-                rhs_term = self._lower_expr(cast("Node", binding["value"]), env, gvars)
-                rhs_ty, _, _ = _IRAnalyzer(self.domain).infer(rhs_term)
                 if pat["kind"] == "constructor_pattern":
                     return self._lower_single_constructor_unpack(
                         pat, rhs_term, rhs_ty, body_node, expected_ty, env, gvars,
@@ -2901,11 +2905,6 @@ class _CoreLowerer:
                 if pat["kind"] == "tuple_pattern":
                     return self._lower_tuple_unpack(pat, rhs_term, rhs_ty, body_node, expected_ty, env, gvars)
                 raise self.protocol.error("unsupported", f"unsupported let pattern '{pat['kind']}'", pat)
-            bname = _name(binding["name"])
-            if bname == "_" or bname in env:
-                raise self.protocol.error("grade", f"duplicate or invalid graded binder '{bname}'", binding)
-            rhs_term = self._lower_expr(cast("Node", binding["value"]), env, gvars)
-            rhs_ty, _, _ = _IRAnalyzer(self.domain).infer(rhs_term)
             ann_ty = (
                 self._lower_type(cast("Node", binding["type"]), env, gvars)
                 if binding.get("type") is not None else rhs_ty
