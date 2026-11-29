@@ -58,11 +58,11 @@
                 </button>
                 <div class="nav-more-menu" role="menu">
                     <a href="#verification" role="menuitem">Verification Pipeline</a>
-                    <a href="#specifications" role="menuitem">Documentation</a>
+                    <a href="./documentation/" role="menuitem">Documentation</a>
                     <div class="menu-divider"></div>
-                    <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md" target="_blank" rel="noopener noreferrer" role="menuitem">Language Reference ↗</a>
-                    <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/surface-grammar.md" target="_blank" rel="noopener noreferrer" role="menuitem">Surface Grammar ↗</a>
-                    <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md" target="_blank" rel="noopener noreferrer" role="menuitem">Dependent Elaborator ↗</a>
+                    <a href="./language/reference/" role="menuitem">Language Reference</a>
+                    <a href="./language/surface-grammar/" role="menuitem">Surface Grammar</a>
+                    <a href="./tooling/elaboration-prototype/" role="menuitem">Dependent Elaborator</a>
                     <a href="https://github.com/symbiogenesis/HoldFast" target="_blank" rel="noopener noreferrer" role="menuitem">GitHub Repository ↗</a>
                 </div>
             </div>
@@ -498,7 +498,7 @@
                         <span class="eyebrow">AUTHORING TOOLS</span>
                         <button id="check-authoring" class="button button-quiet" type="button">Check style</button>
                     </div>
-                    <p class="panel-description"><a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/authoring-tools.md" target="_blank" rel="noopener noreferrer">Style rules ↗</a> for names, documentation, Boolean comparisons, and bindings.</p>
+                    <p class="panel-description"><a href="./tooling/authoring-tools/">Style rules</a> for names, documentation, Boolean comparisons, and bindings.</p>
                     <div id="authoring-summary" class="output-summary" aria-live="polite">Choose Check style to see findings.</div>
                     <div id="authoring-findings" aria-label="Advisory style findings"></div>
                     <div class="panel-heading preview-heading">
@@ -553,7 +553,7 @@ public lemma SameValue() ensures PreservedValue() == 42
                     <div class="pillar-foot">
                         <button type="button" class="card-action-btn" data-load-example="dependent">Load Proof ↑</button>
                         <button type="button" class="card-action-btn" data-load-example="vectors">Safe Vec ↑</button>
-                        <a class="spec-deep-link" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md" target="_blank" rel="noopener noreferrer">Elaborator spec ↗</a>
+                        <a class="spec-deep-link" href="./tooling/elaboration-prototype/">Elaborator spec</a>
                     </div>
                 </article>
 
@@ -578,7 +578,7 @@ public lemma SameValue() ensures PreservedValue() == 42
 }</code></pre>
                     <div class="pillar-foot">
                         <button type="button" class="card-action-btn" data-load-example="formatting">Load Formatting ↑</button>
-                        <a class="spec-deep-link" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/surface-grammar.md" target="_blank" rel="noopener noreferrer">Surface grammar ↗</a>
+                        <a class="spec-deep-link" href="./language/surface-grammar/">Surface grammar</a>
                     </div>
                 </article>
 
@@ -605,7 +605,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                     <div class="pillar-foot">
                         <button type="button" class="card-action-btn" data-load-example="ergonomics">Load Records ↑</button>
                         <button type="button" class="card-action-btn" data-load-example="generic">Higher-Order Fn ↑</button>
-                        <a class="spec-deep-link" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md" target="_blank" rel="noopener noreferrer">Reference ↗</a>
+                        <a class="spec-deep-link" href="./language/reference/">Reference</a>
                     </div>
                 </article>
 
@@ -630,7 +630,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                     <div class="pillar-foot">
                         <button type="button" class="card-action-btn" data-load-example="constants">Load Constants ↑</button>
                         <button type="button" class="card-action-btn" data-load-example="bindings">Load Bindings ↑</button>
-                        <a class="spec-deep-link" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/surface-grammar.md#required-static-constants" target="_blank" rel="noopener noreferrer">Constant syntax ↗</a>
+                        <a class="spec-deep-link" href="./language/surface-grammar/#required-static-constants">Constant syntax</a>
                     </div>
                 </article>
             </div>
@@ -665,7 +665,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                         </span>
                     </summary>
                     <p class="tour-body">
-                        Mark loan arguments with <code>in</code>, <code>ref</code>, or <code>out</code>, and ownership transfers with <code>move</code>. A method declaration supplies its receiver’s mode. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md#loans-and-parameter-modes" target="_blank" rel="noopener noreferrer">Loan rules ↗</a>
+                        Mark loan arguments with <code>in</code>, <code>ref</code>, or <code>out</code>, and ownership transfers with <code>move</code>. A method declaration supplies its receiver’s mode. <a href="./language/reference/#loans-and-parameter-modes">Loan rules</a>
                     </p>
                     <pre class="compact-code"><code>public u32 SumInitializedBounds()
 {
@@ -694,7 +694,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                         </span>
                     </summary>
                     <p class="tour-body">
-                        The <code>open</code> block lifts the listed invariant clauses during an update. The closing brace requires each lifted clause to hold again. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md#contracts" target="_blank" rel="noopener noreferrer">Contract rules ↗</a>
+                        The <code>open</code> block lifts the listed invariant clauses during an update. The closing brace requires each lifted clause to hold again. <a href="./language/reference/#contracts">Contract rules</a>
                     </p>
                     <pre class="compact-code"><code>public RangeWindow RebalanceWindow()
 {
@@ -728,7 +728,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                         </span>
                     </summary>
                     <p class="tour-body">
-                        A half-open <code>low..high</code> range bounds a <code>foreach</code> loop. A <code>while</code> loop states its invariant and decreasing measure. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md#statements-and-control-flow" target="_blank" rel="noopener noreferrer">Loop rules ↗</a>
+                        A half-open <code>low..high</code> range bounds a <code>foreach</code> loop. A <code>while</code> loop states its invariant and decreasing measure. <a href="./language/reference/#statements-and-control-flow">Loop rules</a>
                     </p>
                     <pre class="compact-code"><code>public usize CountUpTo(usize limit)
     requires limit &lt;= 8usize
@@ -765,8 +765,8 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                 </summary>
                 <div class="ref-disclosure-body">
                     <div class="spec-pills">
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md" target="_blank" rel="noopener noreferrer">Syntax, operator precedence, and implementation status ↗</a>
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/surface-grammar.md" target="_blank" rel="noopener noreferrer">Surface grammar ↗</a>
+                        <a href="./language/reference/">Syntax, operator precedence, and implementation status</a>
+                        <a href="./language/surface-grammar/">Surface grammar</a>
                     </div>
                 </div>
             </details>
@@ -779,12 +779,12 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                     <h2 id="verification-title">What the playground checks</h2>
                 </div>
                 <p class="section-sub">
-                    The browser translates pure modules and previews supported mathematical inputs. Run <code>python tools/run.py holdfast-playground</code> to use the local mathematical elaborator. Use the <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md" target="_blank" rel="noopener noreferrer">Rocq replay commands ↗</a> to check emitted proofs.
+                    The browser translates pure modules and previews supported mathematical inputs. Run <code>python tools/run.py holdfast-playground</code> to use the local mathematical elaborator. Use the <a href="./tooling/elaboration-prototype/">Rocq replay commands</a> to check emitted proofs.
                 </p>
             </div>
 
             <div class="pipeline-strip" aria-label="HoldFast development tools">
-                <a class="pipeline-step" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/parser.md" target="_blank" rel="noopener noreferrer">
+                <a class="pipeline-step" href="./tooling/parser/">
                     <div class="pipeline-step-head">
                         <span class="step-num">01</span>
                         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true" focusable="false">
@@ -794,7 +794,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                     <strong>Surface parser</strong>
                     <span>Menhir recognizes syntax before name resolution.</span>
                 </a>
-                <a class="pipeline-step" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/lsp-prototype.md" target="_blank" rel="noopener noreferrer">
+                <a class="pipeline-step" href="./tooling/lsp-prototype/">
                     <div class="pipeline-step-head">
                         <span class="step-num">02</span>
                         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true" focusable="false">
@@ -805,7 +805,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                     <strong>Editor tools</strong>
                     <span>Formatting, style checks, and navigation for pure modules.</span>
                 </a>
-                <a class="pipeline-step" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md" target="_blank" rel="noopener noreferrer">
+                <a class="pipeline-step" href="./tooling/elaboration-prototype/">
                     <div class="pipeline-step-head">
                         <span class="step-num">03</span>
                         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true" focusable="false">
@@ -816,7 +816,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                     <strong>Mathematical elaborator</strong>
                     <span>Emit Gallina for supported types, functions, and proofs.</span>
                 </a>
-                <a class="pipeline-step" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/assurance/verification-strategy.md" target="_blank" rel="noopener noreferrer">
+                <a class="pipeline-step" href="./assurance/verification-strategy/">
                     <div class="pipeline-step-head">
                         <span class="step-num">04</span>
                         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true" focusable="false">
@@ -846,6 +846,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                         <a href="./graded-types/">Graded types</a>
                         <a href="./dependent-types/">Dependent types</a>
                         <a href="./formal-verification/">Formal verification</a>
+                        <a href="./documentation/">Documentation index</a>
                     </div>
                 </nav>
                 <div class="spec-col">
@@ -853,13 +854,13 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                         <svg viewBox="0 0 18 18" width="16" height="16" fill="none" aria-hidden="true" focusable="false">
                             <path d="M2.5 3.5H7.5C8.33 3.5 9 4.17 9 5V14.5C9 13.8 8.4 13.25 7.75 13.25H2.5V3.5ZM15.5 3.5H10.5C9.67 3.5 9 4.17 9 5V14.5C9 13.8 9.6 13.25 10.25 13.25H15.5V3.5Z" stroke="#8faeff" stroke-width="1.35" stroke-linejoin="round" />
                         </svg>
-                        <span>Language (<code>docs/language/</code>)</span>
+                        <span>Language</span>
                     </h3>
                     <div class="spec-pills">
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md" target="_blank" rel="noopener noreferrer" title="Declarations, types, loans, contracts, expressions, patterns, proofs">Language Reference ↗</a>
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/first-release.md" target="_blank" rel="noopener noreferrer" title="Primitive semantics, module rules, ownership libraries, first-slice qualification">First-Release Boundary ↗</a>
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/core-design.md" target="_blank" rel="noopener noreferrer" title="Explicit loan/mutation calculus, refinement tier, proof obligations">Core Design &amp; Loans ↗</a>
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/surface-grammar.md" target="_blank" rel="noopener noreferrer" title="Concrete syntax, operator precedence, patterns, constants, ergonomics">Surface Grammar ↗</a>
+                        <a href="./language/reference/" title="Declarations, types, loans, contracts, expressions, patterns, proofs">Language Reference</a>
+                        <a href="./language/first-release/" title="Primitive semantics, module rules, ownership libraries, first-slice qualification">First-Release Boundary</a>
+                        <a href="./language/core-design/" title="Explicit loan/mutation calculus, refinement tier, proof obligations">Core Design &amp; Loans</a>
+                        <a href="./language/surface-grammar/" title="Concrete syntax, operator precedence, patterns, constants, ergonomics">Surface Grammar</a>
                     </div>
                 </div>
                 <div class="spec-col">
@@ -868,13 +869,13 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                             <rect x="2.5" y="3.25" width="13" height="11.5" rx="2.2" stroke="#86cbf7" stroke-width="1.35" />
                             <path d="M5.5 7.25L7.75 9.25L5.5 11.25M9.25 11.25H12.25" stroke="#86cbf7" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
                         </svg>
-                        <span>Tooling &amp; IDE (<code>docs/tooling/</code>)</span>
+                        <span>Tooling &amp; IDE</span>
                     </h3>
                     <div class="spec-pills">
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md" target="_blank" rel="noopener noreferrer" title="Generic dependent mathematics, first-class proofs, Rocq kernel replay">Mathematical Elaborator ↗</a>
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/playground.md" target="_blank" rel="noopener noreferrer" title="Browser playground contract, console reducer, and security boundary">Playground Contract ↗</a>
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/lsp-prototype.md" target="_blank" rel="noopener noreferrer" title="LSP diagnostics, hover, definition, references, symbols, inlay hints, formatting">LSP Server Prototype ↗</a>
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/authoring-tools.md" target="_blank" rel="noopener noreferrer" title="Canonical formatting, compiler lints, and checked edit previews">Authoring Tools ↗</a>
+                        <a href="./tooling/elaboration-prototype/" title="Generic dependent mathematics, first-class proofs, Rocq kernel replay">Mathematical Elaborator</a>
+                        <a href="./tooling/playground/" title="Browser playground contract, console reducer, and security boundary">Playground Contract</a>
+                        <a href="./tooling/lsp-prototype/" title="LSP diagnostics, hover, definition, references, symbols, inlay hints, formatting">LSP Server Prototype</a>
+                        <a href="./tooling/authoring-tools/" title="Canonical formatting, compiler lints, and checked edit previews">Authoring Tools</a>
                     </div>
                 </div>
                 <div class="spec-col">
@@ -886,10 +887,10 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                         <span>Assurance &amp; Roadmap</span>
                     </h3>
                     <div class="spec-pills">
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/assurance/verification-strategy.md" target="_blank" rel="noopener noreferrer" title="Kernel-honest elaboration boundary, permanent exclusions, tool qualification">Verification Strategy ↗</a>
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/assurance/compiler-route-contract.md" target="_blank" rel="noopener noreferrer" title="Retained compiler route and source-to-artifact correspondence">Compiler Route ↗</a>
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/extensions/README.md" target="_blank" rel="noopener noreferrer" title="Graded foundation, handlers/async, interior mutability, metaprogramming">Extension Dossiers ↗</a>
-                        <a href="https://github.com/symbiogenesis/HoldFast/blob/main/PLAN.md" target="_blank" rel="noopener noreferrer" title="Backlog, delivery stages, and acceptance criteria">Project plan ↗</a>
+                        <a href="./assurance/verification-strategy/" title="Kernel-honest elaboration boundary, permanent exclusions, tool qualification">Verification Strategy</a>
+                        <a href="./assurance/compiler-route-contract/" title="Retained compiler route and source-to-artifact correspondence">Compiler Route</a>
+                        <a href="./extensions/" title="Graded foundation, handlers/async, interior mutability, metaprogramming">Extension Dossiers</a>
+                        <a href="./plan/" title="Backlog, delivery stages, and acceptance criteria">Project plan</a>
                     </div>
                 </div>
             </div>

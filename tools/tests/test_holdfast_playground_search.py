@@ -1,26 +1,39 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check the HTML, sitemap and links in the published Playground artifact."""
+"""Check the generated GitHub Pages artifact, including its Markdown articles."""
 
+from dataclasses import dataclass
+from functools import cache
 from html.parser import HTMLParser
+from pathlib import PurePosixPath
 from typing import override
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 from xml.etree import ElementTree
 
 from tests.harness import TOOLS, Case, ensure
+from toolchain.corpus import read_index
+from toolchain.site import SiteFile, build_site
 
 _SITE = "https://symbiogenesis.github.io/HoldFast/"
+_REPO = "https://github.com/symbiogenesis/HoldFast"
 _TOPICS = {
     "borrow-checking/": ("borrow checking", "#argument-modes"),
     "graded-types/": ("graded types", "?example=vectors#playground"),
     "dependent-types/": ("dependent types", "?example=vectors#playground"),
     "formal-verification/": ("formal verification", "?example=dependent#playground"),
 }
-_DOCS = TOOLS.parent / "docs"
+_ROOT = TOOLS.parent
 _PREVIEW = "playground-preview.png"
 
 
+@dataclass
+class _Code:
+    language: str
+    text: str = ""
+    highlighted: bool = False
+
+
 class _Page(HTMLParser):
-    def __init__(self, path: str) -> None:
+    def __init__(self, source: bytes) -> None:
         super().__init__()
         self.canonical: list[str] = []
         self.descriptions: list[str] = []
@@ -29,12 +42,15 @@ class _Page(HTMLParser):
         self.links: set[str] = set()
         self.resources: set[str] = set()
         self.ids: set[str] = set()
+        self.code: list[_Code] = []
+        self.tables = 0
         self.heading_count = 0
         self.scripts = 0
         self.title = ""
         self.heading = ""
         self._text_tag = ""
-        self.feed((_DOCS / path / "index.html").read_text(encoding="utf-8"))
+        self._code: _Code | None = None
+        self.feed(source.decode("utf-8"))
         self.close()
 
     @override
@@ -48,6 +64,16 @@ class _Page(HTMLParser):
             self.heading_count += 1
         if tag == "script":
             self.scripts += 1
+        if tag == "table":
+            self.tables += 1
+        classes = (values.get("class") or "").split()
+        if tag == "code":
+            language = next((name.removeprefix("language-") for name in classes if name.startswith("language-")), "")
+            if language:
+                self._code = _Code(language)
+                self.code.append(self._code)
+        if tag == "span" and self._code is not None and any(name.startswith("tok-") for name in classes):
+            self._code.highlighted = True
         if tag == "meta":
             content = values.get("content") or ""
             if values.get("name") == "description":
@@ -70,6 +96,8 @@ class _Page(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag == self._text_tag:
             self._text_tag = ""
+        if tag == "code":
+            self._code = None
 
     @override
     def handle_data(self, data: str) -> None:
@@ -77,11 +105,49 @@ class _Page(HTMLParser):
             self.title += data
         if self._text_tag == "h1":
             self.heading += data
+        if self._code is not None:
+            self._code.text += data
+
+
+@cache
+def _artifact() -> dict[str, SiteFile]:
+    return build_site(_ROOT)
+
+
+@cache
+def _pages() -> dict[str, _Page]:
+    return {path.removesuffix("index.html"): _Page(asset.body)
+            for path, asset in _artifact().items() if path.endswith("index.html")}
+
+
+def _expected_routes() -> set[str]:
+    routes = {"", "documentation/", "plan/"}
+    for name in read_index(_ROOT).indexed:
+        if not name.startswith("docs/") or not name.endswith(".md") or name == "docs/README.md":
+            continue
+        path = PurePosixPath(name).relative_to("docs")
+        if path.name in {"README.md", "index.md"}:
+            routes.add(path.parent.as_posix() + "/")
+        else:
+            routes.add(path.with_suffix("").as_posix() + "/")
+    return routes
+
+
+def _local_link(url: str, reference: str) -> tuple[str, str] | None:
+    site = urlsplit(_SITE)
+    target = urlsplit(urljoin(url, reference))
+    if target.netloc != site.netloc:
+        return None
+    ensure(target.path.startswith(site.path), f"{url}: {reference} escapes the Pages mount")
+    return unquote(target.path.removeprefix(site.path)), unquote(target.fragment)
 
 
 def _published_pages() -> None:
-    site = urlsplit(_SITE)
-    pages = {path: _Page(path) for path in ("", *_TOPICS)}
+    pages = _pages()
+    expected = _expected_routes()
+    ensure(set(pages) == expected,
+           f"missing page routes {expected - pages.keys()}, unexpected routes {pages.keys() - expected}")
+    ensure(not any(path.endswith(".md") for path in _artifact()), "the artifact contains Markdown alongside HTML")
     titles: set[str] = set()
     descriptions: set[str] = set()
     for path, page in pages.items():
@@ -96,28 +162,30 @@ def _published_pages() -> None:
                    f"{url}: meta robots blocks indexing or discovery")
         ensure(page.social.get("og:url") == url and page.social.get("og:image") == _SITE + _PREVIEW,
                f"{url}: social card has the wrong page URL or preview image")
+        ensure(not path or not page.scripts, f"{url}: article must render without scripts")
         titles.add(page.title.strip())
         descriptions.update(page.descriptions)
         for reference in page.links | page.resources:
-            target = urlsplit(urljoin(url, reference))
-            if target.netloc != site.netloc:
+            local = _local_link(url, reference)
+            if local is None:
                 continue
-            ensure(target.path.startswith(site.path), f"{url}: {reference} escapes the Pages mount")
-            relative = target.path.removeprefix(site.path)
-            destination = _DOCS / relative
-            if destination.is_dir():
-                destination /= "index.html"
-            ensure(destination.is_file(), f"{url}: missing published target {reference}")
-            if target.fragment and relative in pages:
-                ensure(target.fragment in pages[relative].ids, f"{url}: missing fragment in {reference}")
+            relative, fragment = local
+            if relative and relative + "/" in pages:
+                relative += "/"
+            route = relative.removesuffix("index.html")
+            destination = route + "index.html" if route in pages else relative
+            ensure(destination in _artifact(), f"{url}: missing published target {reference}")
+            if fragment and route in pages:
+                ensure(fragment in pages[route].ids, f"{url}: missing fragment in {reference}")
 
     ensure(len(titles) == len(descriptions) == len(pages), "search titles and descriptions must be unique")
     links = {urljoin(_SITE, link) for link in pages[""].links}
+    for route in ("documentation/", "language/reference/", "tooling/elaboration-prototype/", "plan/"):
+        ensure(_SITE + route in links, f"the Playground has no crawlable link to {route}")
     for path, (topic, example) in _TOPICS.items():
         url = _SITE + path
         page = pages[path]
         ensure(url in links, f"the Playground has no crawlable link to {url}")
-        ensure(page.scripts == 0, f"{url}: a guide must render without scripts")
         ensure(topic in page.title.casefold() and topic in " ".join(page.heading.casefold().split()),
                f"{url}: title and heading should identify the topic")
         guide_links = {urljoin(url, link) for link in page.links}
@@ -127,15 +195,35 @@ def _published_pages() -> None:
             ensure(_SITE + related in guide_links, f"{url}: missing link to the {related} guide")
 
 
+def _markdown_rendering() -> None:
+    pages = _pages()
+    guide = pages["borrow-checking/"]
+    ensure({"disjoint-loans", "example-of-borrowing-two-elements-of-the-same-vector"} <= guide.ids,
+           "guide must retain the existing explicit ID and the Markdown heading slug")
+    ensure(guide.tables >= 2, "guide terms and loan modes must render as tables")
+    code_source = (_ROOT / "docs/borrow-checking/index.md").read_text(encoding="utf-8")
+    fence = code_source.partition("\n```hf\n")[2].partition("\n```")[0]
+    ensure(bool(fence), "the Markdown guide must carry its HoldFast example")
+    ensure(any(code.language == "holdfast" and code.highlighted and code.text.rstrip("\n") == fence
+               for code in guide.code), "highlighting must preserve the HoldFast fence's code text")
+    guide_links = {urljoin(_SITE + "borrow-checking/", link) for link in guide.links}
+    ensure(_SITE + "language/reference/#loans-and-parameter-modes" in guide_links,
+           "links to published Markdown must target the rendered page and fragment")
+    fixture = "tools/tests/fixtures/nested-indexed-invalidation.hf"
+    ensure(_REPO + "/blob/main/" + fixture in guide_links, "links to source code must lead to the GitHub file")
+    reference = pages["language/reference/"]
+    ensure(any(code.language == "text" and not code.highlighted and code.text.strip() for code in reference.code),
+           "plain-text fences must remain readable without syntax token spans")
+
+
 def _sitemap_and_preview() -> None:
-    # This is a checked-in static artifact, parsed from the local checkout.
-    sitemap = ElementTree.fromstring((_DOCS / "sitemap.xml").read_bytes())  # noqa: S314
+    sitemap = ElementTree.fromstring(_artifact()["sitemap.xml"].body)  # noqa: S314
     namespace = {"site": "http://www.sitemaps.org/schemas/sitemap/0.9"}
     urls = [node.text for node in sitemap.findall("site:url/site:loc", namespace)]
-    expected = {_SITE, *(_SITE + path for path in _TOPICS)}
+    expected = {_SITE + path for path in _expected_routes()}
     ensure(len(urls) == len(expected) and set(urls) == expected,
            "the sitemap must list each canonical Playground page exactly once")
-    preview = (_DOCS / _PREVIEW).read_bytes()
+    preview = _artifact()[_PREVIEW].body
     ensure(preview.startswith(b"\x89PNG\r\n\x1a\n"), "the social preview must be a PNG")
     ensure(preview[12:16] == b"IHDR"
            and int.from_bytes(preview[16:20]) == 1200 and int.from_bytes(preview[20:24]) == 630,
@@ -144,4 +232,5 @@ def _sitemap_and_preview() -> None:
 
 def cases() -> list[Case]:
     return [Case("crawlable-playground-pages-and-links", _published_pages),
+            Case("markdown-site-tables-code-and-links", _markdown_rendering),
             Case("playground-sitemap-and-preview-assets", _sitemap_and_preview)]
