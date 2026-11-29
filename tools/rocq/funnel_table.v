@@ -2,7 +2,7 @@
 
 (* Fixed-capacity Funnel Hashing (Farach-Colton, Krapivin, Kuszmaul) for HoldFast's zero-heap static storage (slots stay immovable once written). *)
 
-From Stdlib Require Import List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import List Arith.PeanoNat Bool.Bool.
 Import ListNotations.
 
 Module FunnelTable.
@@ -116,15 +116,18 @@ Qed.
 Lemma nth_error_set_slot_same : forall {A : Type} (xs : list A) idx val,
   idx < length xs -> nth_error (set_slot xs idx val) idx = Some val.
 Proof.
-  intros A xs; induction xs as [|x xs IH]; intros [|j] val Hlen; simpl in *; try lia.
+  intros A xs; induction xs as [|x xs IH]; intros [|j] val Hlen; simpl in *.
+  - inversion Hlen.
+  - inversion Hlen.
   - reflexivity.
-  - apply IH. lia.
+  - apply IH. apply Nat.succ_lt_mono. exact Hlen.
 Qed.
 
 Lemma nth_error_set_slot_other : forall {A : Type} (xs : list A) idx j val,
   j <> idx -> nth_error (set_slot xs idx val) j = nth_error xs j.
 Proof.
-  intros A xs; induction xs as [|x xs IH]; intros [|idx'] [|j'] val Hneq; simpl in *; auto; try lia.
+  intros A xs; induction xs as [|x xs IH]; intros [|idx'] [|j'] val Hneq; simpl in *; auto;
+    try contradiction; apply IH; congruence.
 Qed.
 
 Lemma nth_error_Some_lt : forall {A : Type} (xs : list A) idx (v : A),
@@ -145,13 +148,23 @@ Proof.
   - contradiction.
   - apply in_app_iff in Hin as [Hhere | Hrest].
     + destruct buckets as [|buckets']; simpl in Hhere; [contradiction|].
-      apply in_seq in Hhere.
+      apply in_seq in Hhere as [Hlo Hhi].
       assert (Hmod : h lvl k mod S buckets' < S buckets').
       { apply Nat.mod_upper_bound. discriminate. }
       assert (Hmul : (h lvl k mod S buckets' + 1) * b <= S buckets' * b).
-      { apply Nat.mul_le_mono_r. lia. }
-      rewrite Nat.mul_add_distr_r, Nat.mul_1_l in Hmul. lia.
-    + apply IH in Hrest. lia.
+      { apply Nat.mul_le_mono_r. rewrite Nat.add_1_r. exact Hmod. }
+      rewrite Nat.mul_add_distr_r, Nat.mul_1_l in Hmul.
+      split.
+      * eapply Nat.le_trans; [apply Nat.le_add_r | exact Hlo].
+      * eapply Nat.lt_le_trans; [exact Hhi |].
+        rewrite Nat.add_assoc, <- (Nat.add_assoc off (_ * b) b).
+        eapply Nat.le_trans; [apply Nat.add_le_mono_l; exact Hmul |].
+        rewrite <- Nat.add_assoc. apply Nat.add_le_mono_l, Nat.le_add_r.
+    + apply IH in Hrest as [Hlo Hhi].
+      split.
+      * eapply Nat.le_trans; [apply Nat.le_add_r | exact Hlo].
+      * eapply Nat.lt_le_trans; [exact Hhi |].
+        rewrite Nat.add_assoc. apply Nat.le_refl.
 Qed.
 
 Theorem probe_indices_in_bounds : forall {K : Type} (L : FunnelLayout) (h : nat -> K -> nat) k idx,
@@ -159,8 +172,9 @@ Theorem probe_indices_in_bounds : forall {K : Type} (L : FunnelLayout) (h : nat 
 Proof.
   intros K L h k idx Hin. unfold probe_sequence, capacity in *.
   apply in_app_iff in Hin as [Hlvls | Hov].
-  - apply probe_levels_in_bounds in Hlvls. lia.
-  - apply in_seq in Hov. lia.
+  - apply probe_levels_in_bounds in Hlvls as [_ Hhi].
+    eapply Nat.lt_le_trans; [exact Hhi | apply Nat.le_add_r].
+  - apply in_seq in Hov as [_ Hhi]. exact Hhi.
 Qed.
 
 (* ------------------------------------------------------------------ *)
@@ -170,22 +184,29 @@ Qed.
 Lemma prefix_slots_step_le : forall b ls i,
   prefix_slots b ls i + nth i ls 0 * b <= prefix_slots b ls (S i).
 Proof.
-  intros b ls; induction ls as [|buckets rest IH]; intros [|i']; simpl; try lia.
-  specialize (IH i'). lia.
+  intros b ls; induction ls as [|buckets rest IH]; intros [|i']; simpl.
+  - apply Nat.le_refl.
+  - apply Nat.le_refl.
+  - apply Nat.le_add_r.
+  - rewrite <- Nat.add_assoc. apply Nat.add_le_mono_l. apply IH.
 Qed.
 
 Lemma prefix_slots_mono : forall b ls i j,
   i <= j -> prefix_slots b ls i <= prefix_slots b ls j.
 Proof.
-  intros b ls i j Hij. induction Hij as [|j' Hij' IH]; [lia|].
-  pose proof (prefix_slots_step_le b ls j'). lia.
+  intros b ls i j Hij. induction Hij as [|j' Hij' IH]; [apply Nat.le_refl |].
+  eapply Nat.le_trans; [exact IH |].
+  eapply Nat.le_trans; [apply Nat.le_add_r | apply prefix_slots_step_le].
 Qed.
 
 Lemma prefix_slots_le_total : forall b ls i,
   prefix_slots b ls i <= level_total_slots b ls.
 Proof.
-  intros b ls; induction ls as [|buckets rest IH]; intros [|i']; simpl; try lia.
-  specialize (IH i'). lia.
+  intros b ls; induction ls as [|buckets rest IH]; intros [|i']; simpl.
+  - apply Nat.le_refl.
+  - apply Nat.le_refl.
+  - apply Nat.le_0_l.
+  - apply Nat.add_le_mono_l. apply IH.
 Qed.
 
 Theorem level_ranges_disjoint : forall (L : FunnelLayout) i j,
@@ -195,12 +216,8 @@ Theorem level_ranges_disjoint : forall (L : FunnelLayout) i j,
 Proof.
   intros L i j Hij. unfold level_offset, level_size.
   split.
-  - pose proof (prefix_slots_step_le (beta L) (levels L) i) as Hstep.
-    pose proof (prefix_slots_mono (beta L) (levels L) (S i) j ltac:(lia)) as Hmono.
-    lia.
-  - pose proof (prefix_slots_step_le (beta L) (levels L) j) as Hstep.
-    pose proof (prefix_slots_le_total (beta L) (levels L) (S j)) as Htot.
-    lia.
+  - eapply Nat.le_trans; [apply prefix_slots_step_le | apply prefix_slots_mono; exact Hij].
+  - eapply Nat.le_trans; [apply prefix_slots_step_le | apply prefix_slots_le_total].
 Qed.
 
 (* ------------------------------------------------------------------ *)
@@ -228,7 +245,7 @@ Theorem insert_preserves_length : forall {K V : Type} (eqb : K -> K -> bool)
 Proof.
   intros K V eqb L h t k v t' Hlen Hins.
   unfold funnel_insert in Hins.
-  apply insert_seq_preserves_length in Hins. lia.
+  apply insert_seq_preserves_length in Hins. rewrite Hins. exact Hlen.
 Qed.
 
 Lemma insert_seq_only_writes_empty : forall {K V : Type} (eqb : K -> K -> bool)
@@ -359,12 +376,11 @@ Lemma probe_levels_length_le : forall {K : Type} b (h : nat -> K -> nat) k ls lv
   length (probe_levels b h k ls lvl off) <= length ls * b.
 Proof.
   intros K b h k ls; induction ls as [|buckets rest IH]; intros lvl off; simpl.
-  - lia.
+  - apply Nat.le_refl.
   - rewrite length_app.
     destruct buckets as [|buckets'].
-    + simpl. specialize (IH (S lvl) (off + 0)). lia.
-    + rewrite length_seq. specialize (IH (S lvl) (off + S buckets' * b)).
-      simpl in IH. simpl. lia.
+    + simpl. eapply Nat.le_trans; [apply IH | apply Nat.le_add_l].
+    + rewrite length_seq. simpl. apply Nat.add_le_mono_l. apply IH.
 Qed.
 
 Theorem probe_steps_bounded : forall {K : Type} (L : FunnelLayout) (h : nat -> K -> nat) k,
@@ -372,7 +388,7 @@ Theorem probe_steps_bounded : forall {K : Type} (L : FunnelLayout) (h : nat -> K
 Proof.
   intros K L h k. unfold probe_sequence.
   rewrite length_app, length_seq.
-  pose proof (probe_levels_length_le (beta L) h k (levels L) 0 0). lia.
+  apply Nat.add_le_mono_r. apply probe_levels_length_le.
 Qed.
 
 (* ------------------------------------------------------------------ *)

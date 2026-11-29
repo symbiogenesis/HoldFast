@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
 Import ListNotations.
 
 (* Declarative bit-level layout and lens algebra for [credits-reactive-layouts](../../docs/extensions/credits-reactive-layouts.md#declarative-bit-level-layouts). *)
@@ -33,7 +33,9 @@ Proof.
   destruct (Nat.leb (br_off r2) idx) eqn:Hlo;
     destruct (Nat.ltb idx (br_off r2 + br_width r2)) eqn:Hhi; cbn; try reflexivity.
   apply Nat.leb_le in Hlo. apply Nat.ltb_lt in Hhi.
-  destruct Hdisj as [H12 | H21]; lia.
+  destruct Hdisj as [H12 | H21]; exfalso; apply (Nat.lt_irrefl idx).
+  - eapply Nat.lt_le_trans; [exact (proj2 H1) | eapply Nat.le_trans; [exact H12 | exact Hlo]].
+  - eapply Nat.lt_le_trans; [exact Hhi | eapply Nat.le_trans; [exact H21 | exact (proj1 H1)]].
 Qed.
 
 (* Abstract bit memory mapping bit index -> bit value *)
@@ -62,7 +64,7 @@ Definition set_bits (r : BitRange) (v : nat) (mem : BitMem) : BitMem :=
 
 Lemma pow2_nonzero : forall k, Nat.pow 2 k <> 0.
 Proof.
-  induction k as [| k IH]; cbn; lia.
+  intro k. apply Nat.pow_nonzero. discriminate.
 Qed.
 
 Lemma pow2_succ_step : forall off w mem,
@@ -78,10 +80,11 @@ Theorem get_bits_ext : forall w off m1 m2,
 Proof.
   induction w as [| w IH]; intros off m1 m2 Hext; cbn.
   - reflexivity.
-  - rewrite (Hext off ltac:(lia) ltac:(lia)).
+  - rewrite (Hext off (Nat.le_refl off) (Nat.lt_add_pos_r _ _ (Nat.lt_0_succ w))).
     rewrite (IH (S off) m1 m2).
     + reflexivity.
-    + intros k Hlo Hhi. apply Hext; lia.
+    + intros k Hlo Hhi. apply Hext;
+        [eapply Nat.le_trans; [apply Nat.le_succ_diag_r | exact Hlo] | rewrite Nat.add_succ_comm in Hhi; exact Hhi].
 Qed.
 
 Theorem get_set_other : forall r1 r2 v mem,
@@ -93,7 +96,7 @@ Proof.
   intros k Hlo Hhi.
   unfold set_bits.
   assert (Hr2 : in_range k r2 = true).
-  { unfold in_range. rewrite Bool.andb_true_iff, Nat.leb_le, Nat.ltb_lt. lia. }
+  { unfold in_range. rewrite Bool.andb_true_iff, Nat.leb_le, Nat.ltb_lt. split; assumption. }
   assert (Hout : in_range k r1 = false).
   { apply ranges_disjoint_excl with (r1 := r2).
     - destruct Hdisj; [right | left]; assumption.
@@ -122,16 +125,22 @@ Proof.
   set (a := Nat.div (Nat.div q 2) m).
   set (b := Nat.div q 2 mod m).
   assert (Hq : q = (b * 2 + q mod 2) + a * (2 * m)).
-  { pose proof (Nat.div_mod q 2 ltac:(lia)) as H1.
+  { pose proof (Nat.div_mod q 2 ltac:(discriminate)) as H1.
     pose proof (Nat.div_mod (Nat.div q 2) m Hm) as H2.
-    unfold a, b in *. lia. }
+    fold a b in H2. rewrite H2 in H1.
+    rewrite Nat.mul_add_distr_l, (Nat.mul_comm 2 (m * a)), (Nat.mul_comm 2 b) in H1.
+    rewrite (Nat.mul_comm m a), <- Nat.mul_assoc, (Nat.mul_comm m 2) in H1.
+    rewrite <- Nat.add_assoc, (Nat.add_comm (a * (2 * m))) in H1.
+    exact H1. }
   replace (q mod (2 * m)) with (((b * 2 + q mod 2) + a * (2 * m)) mod (2 * m)) by (f_equal; symmetry; exact Hq).
   rewrite Nat.Div0.mod_add.
   rewrite (Nat.mod_small (b * 2 + q mod 2) (2 * m)).
-  - unfold b. lia.
+  - unfold b. rewrite Nat.add_comm, Nat.mul_comm. reflexivity.
   - assert (Hb : b < m) by (apply Nat.mod_upper_bound; exact Hm).
-    assert (Hr : q mod 2 < 2) by (apply Nat.mod_upper_bound; lia).
-    lia.
+    assert (Hr : q mod 2 < 2) by (apply Nat.mod_upper_bound; discriminate).
+    eapply Nat.lt_le_trans; [apply Nat.add_lt_mono_l; exact Hr |].
+    replace (b * 2 + 2) with (S b * 2) by (cbn; rewrite Nat.add_comm; reflexivity).
+    rewrite (Nat.mul_comm 2 m). apply Nat.mul_le_mono_r. exact Hb.
 Qed.
 
 Lemma read_set_bits_exact : forall w off base v mem,
@@ -144,15 +153,20 @@ Proof.
   - cbn [read_bits_from].
     assert (Hin : in_range off (mkBitRange base (off - base + S w)) = true).
     { unfold in_range. cbn [br_off br_width].
-      rewrite Bool.andb_true_iff, Nat.leb_le, Nat.ltb_lt. lia. }
+      rewrite Bool.andb_true_iff, Nat.leb_le, Nat.ltb_lt.
+      split; [exact Hle |].
+      rewrite Nat.add_assoc, (Nat.add_comm base (off - base)), Nat.sub_add by exact Hle.
+      apply Nat.lt_add_pos_r, Nat.lt_0_succ. }
     unfold set_bits at 1. rewrite Hin. cbn [br_off].
-    assert (Hrange : off - base + S w = S off - base + w) by lia.
+    assert (Hrange : off - base + S w = S off - base + w).
+    { rewrite Nat.add_succ_r, <- Nat.add_succ_l, <- (Nat.sub_succ_l base off Hle). reflexivity. }
     rewrite Hrange.
-    rewrite IH by lia.
-    replace (S off - base) with (S (off - base)) by lia.
+    rewrite IH by (apply le_S; exact Hle).
+    replace (S off - base) with (S (off - base)) by (symmetry; apply Nat.sub_succ_l; exact Hle).
     set (q := Nat.div v (Nat.pow 2 (off - base))).
     assert (Hpow_eq : Nat.div v (Nat.pow 2 (S (off - base))) = Nat.div q 2).
-    { unfold q. replace (Nat.pow 2 (S (off - base))) with (Nat.pow 2 (off - base) * 2) by (cbn; lia).
+    { unfold q. replace (Nat.pow 2 (S (off - base))) with (Nat.pow 2 (off - base) * 2)
+        by (cbn [Nat.pow]; rewrite Nat.mul_comm; reflexivity).
       rewrite Nat.Div0.div_div. reflexivity. }
     rewrite Hpow_eq.
     change (Nat.pow 2 (S w)) with (2 * Nat.pow 2 w).
@@ -164,7 +178,7 @@ Theorem get_set_same : forall r v mem,
 Proof.
   intros [off width] v mem.
   unfold get_bits; cbn.
-  pose proof (read_set_bits_exact width off off v mem ltac:(lia)) as H.
+  pose proof (read_set_bits_exact width off off v mem (Nat.le_refl off)) as H.
   rewrite Nat.sub_diag in H. cbn [Nat.pow] in H. rewrite Nat.div_1_r in H.
   exact H.
 Qed.
@@ -187,7 +201,7 @@ Proof.
   unfold mask_declared.
   assert (Hsome : existsb (in_range k) fields = true).
   { apply existsb_exists. exists r. split; [exact HIn |].
-    unfold in_range. rewrite Bool.andb_true_iff, Nat.leb_le, Nat.ltb_lt. lia. }
+    unfold in_range. rewrite Bool.andb_true_iff, Nat.leb_le, Nat.ltb_lt. split; assumption. }
   rewrite Hsome. reflexivity.
 Qed.
 
@@ -212,7 +226,7 @@ Theorem cheri_cap_disjoint_from_header : forall hdr cap,
   ranges_disjoint hdr cap.
 Proof.
   intros hdr cap Hhdr Hcap _.
-  left. lia.
+  left. eapply Nat.le_trans; [exact Hhdr | exact Hcap].
 Qed.
 
 End LayoutLenses.

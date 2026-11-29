@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
 Import ListNotations.
 
 (* Unified linear resource credits and AARA amortized potential in Delta for [credits-reactive-layouts](../../docs/extensions/credits-reactive-layouts.md#unified-linear-resource-credits). *)
@@ -40,9 +40,14 @@ Theorem credit_soundness : forall pre op post,
   pre >= op_steps op + post.
 Proof.
   intros pre op post HJ.
-  induction HJ; cbn; try lia.
-  assert (Hmul : k * op_steps body <= k * step_cost) by (apply Nat.mul_le_mono_l; lia).
-  lia.
+  induction HJ; cbn.
+  - apply Nat.le_refl.
+  - rewrite Nat.add_comm. apply Nat.le_refl.
+  - eapply Nat.le_trans; [| exact IHHJ1].
+    rewrite <- Nat.add_assoc. apply -> Nat.add_le_mono_l. exact IHHJ2.
+  - rewrite (Nat.add_comm (k * step_cost) rem), (Nat.add_comm (k * op_steps body) rem).
+    apply -> Nat.add_le_mono_l. apply Nat.mul_le_mono_l.
+    rewrite Nat.add_0_r in IHHJ. exact IHHJ.
 Qed.
 
 Theorem credit_frame_rule : forall pre post frame op,
@@ -63,7 +68,7 @@ Theorem credit_conservation : forall pre op post,
 Proof.
   intros pre op post HJ.
   pose proof (credit_soundness pre op post HJ) as H.
-  lia.
+  eapply Nat.le_trans; [apply Nat.le_add_l | exact H].
 Qed.
 
 Theorem credit_split : forall a b op1 op2 post1 post2,
@@ -95,7 +100,7 @@ Theorem finite_credit_implies_termination : forall pre op,
 Proof.
   intros pre op HJ.
   pose proof (credit_soundness pre op 0 HJ) as H.
-  lia.
+  rewrite Nat.add_0_r in H. exact H.
 Qed.
 
 Theorem loop_exec_bounded_by_credits : forall step_cost pre post,
@@ -103,7 +108,8 @@ Theorem loop_exec_bounded_by_credits : forall step_cost pre post,
   post <= pre.
 Proof.
   intros step_cost pre post Hexec.
-  induction Hexec; lia.
+  induction Hexec; [apply Nat.le_refl |].
+  subst. eapply Nat.le_trans; [exact IHHexec | apply Nat.le_sub_l].
 Qed.
 
 (* Unified Linear Credit + Amortized Potential Judgment: PotentialJudg pre phi op post phi' *)
@@ -126,10 +132,13 @@ Theorem potential_judg_sound : forall pre phi op post phi',
 Proof.
   intros pre phi op post phi' HJ.
   induction HJ; cbn.
-  - pose proof (credit_soundness pre op post H). lia.
-  - lia.
-  - lia.
-  - lia.
+  - apply credit_soundness in H.
+    apply -> Nat.add_le_mono_r. exact H.
+  - rewrite (Nat.add_comm amt pre), <- !Nat.add_assoc, (Nat.add_comm phi amt), !Nat.add_assoc. apply Nat.le_refl.
+  - rewrite Nat.add_assoc. apply Nat.le_refl.
+  - eapply Nat.le_trans; [| exact IHHJ1].
+    rewrite <- !Nat.add_assoc. apply -> Nat.add_le_mono_l.
+    rewrite <- Nat.add_assoc in IHHJ2. exact IHHJ2.
 Qed.
 
 (* ================================================================= *)
@@ -161,7 +170,7 @@ Theorem two_stack_enqueue_amortized : forall x q,
   1 + queue_phi (q_enqueue x q) = 2 + queue_phi q.
 Proof.
   intros x [front back].
-  unfold queue_phi, q_enqueue; cbn. lia.
+  unfold queue_phi, q_enqueue; cbn. reflexivity.
 Qed.
 
 Theorem two_stack_dequeue_amortized : forall q res cost,
@@ -177,9 +186,9 @@ Proof.
   unfold q_dequeue_step, queue_phi in *; cbn in *.
   destruct back as [| hb tb].
   - destruct (rev front) as [| hf tf] eqn:Hrev.
-    + inversion Heq; subst. cbn. lia.
-    + inversion Heq; subst. cbn. lia.
-  - inversion Heq; subst. cbn. lia.
+    + inversion Heq; subst. cbn. apply Nat.le_refl.
+    + inversion Heq; subst. cbn. rewrite Nat.add_0_r. apply Nat.le_refl.
+  - inversion Heq; subst. cbn. apply Nat.le_refl.
 Qed.
 
 Theorem two_stack_enqueue_potential_judg : forall x q,
@@ -187,10 +196,9 @@ Theorem two_stack_enqueue_potential_judg : forall x q,
 Proof.
   intros x [front back].
   unfold queue_phi, q_enqueue; cbn.
-  replace (S (length front)) with (length front + 1) by lia.
   eapply PJ_Seq.
   - apply PJ_Base. exact (CJ_Tick 1 1).
-  - exact (PJ_Deposit 0 (length front) 1).
+  - rewrite <- (Nat.add_1_r (length front)). replace 1 with (1 + 0) by reflexivity. exact (PJ_Deposit 0 (length front) 1).
 Qed.
 
 Theorem two_stack_dequeue_potential_judg : forall q res cost,
@@ -210,33 +218,34 @@ Proof.
   cbv zeta in Hle.
   set (phi_after := match res with None => queue_phi q | Some (_, q') => queue_phi q' end) in *.
   exists (queue_phi q), (OpSeq (OpTick 0) (OpSeq (OpTick cost) (OpTick 0))).
-  split; [cbn; lia |].
+  split; [cbn; apply Nat.add_0_r |].
   split; [| exact Hle].
   eapply PJ_Seq.
   - assert (Hrel : PotentialJudg (1 + queue_phi q) (queue_phi q) (OpTick 0) (1 + queue_phi q + queue_phi q) 0).
-    { replace (queue_phi q) with (queue_phi q + 0) at 2 by lia.
+    { replace (queue_phi q) with (queue_phi q + 0) at 2 by (apply Nat.add_0_r).
       exact (PJ_Release (1 + queue_phi q) 0 (queue_phi q)). }
     exact Hrel.
   - eapply PJ_Seq.
     + apply PJ_Base.
       set (avail := 1 + queue_phi q + queue_phi q).
+      assert (Hcost_le : cost <= avail).
+      { unfold avail. eapply Nat.le_trans; [eapply Nat.le_trans; [apply Nat.le_add_r | exact Hle] | apply Nat.le_add_r]. }
       assert (Havail : avail = cost + (avail - cost)).
-      { unfold avail. lia. }
+      { rewrite Nat.add_comm. symmetry. apply Nat.sub_add. exact Hcost_le. }
       exact (eq_ind (cost + (avail - cost))
         (fun x => CreditJudg x (OpTick cost) (avail - cost))
         (CJ_Tick cost (avail - cost))
         avail (eq_sym Havail)).
     + set (avail := 1 + queue_phi q + queue_phi q - cost).
       assert (Hdep : PotentialJudg avail 0 (OpTick 0) (avail - phi_after) phi_after).
-      { assert (Hge : avail >= phi_after) by (unfold avail; lia).
-        assert (Heq_sum : avail = phi_after + (avail - phi_after)) by lia.
-        assert (Hphi : phi_after = 0 + phi_after) by lia.
+      { assert (Hge : avail >= phi_after).
+        { unfold avail. apply Nat.le_add_le_sub_r.
+          eapply Nat.le_trans; [rewrite Nat.add_comm; exact Hle | apply Nat.le_add_r]. }
+        assert (Heq_sum : avail = phi_after + (avail - phi_after)).
+        { rewrite Nat.add_comm. symmetry. apply Nat.sub_add. exact Hge. }
         exact (eq_ind (phi_after + (avail - phi_after))
           (fun x => PotentialJudg x 0 (OpTick 0) (avail - phi_after) phi_after)
-          (eq_ind (0 + phi_after)
-            (fun y => PotentialJudg (phi_after + (avail - phi_after)) 0 (OpTick 0) (avail - phi_after) y)
-            (PJ_Deposit (avail - phi_after) 0 phi_after)
-            phi_after (eq_sym Hphi))
+          (PJ_Deposit (avail - phi_after) 0 phi_after)
           avail (eq_sym Heq_sum)). }
       exact Hdep.
 Qed.

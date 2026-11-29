@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
 Import ListNotations.
 
 (* Step-indexed Interaction Trees in minimal CIC (strictly avoiding coinductive primitives) for [credits-reactive-layouts](../../docs/extensions/credits-reactive-layouts.md#guarded-interaction-trees). *)
@@ -134,30 +134,31 @@ Lemma eutt_n_mono : forall R n m (t1 t2 : ITree EchoEvent R),
   m <= n -> eutt_n n t1 t2 -> eutt_n m t1 t2.
 Proof.
   intros R n. induction n as [| n IH]; intros m t1 t2 Hle Heq.
-  - assert (m = 0) by lia. subst. exact I.
+  - apply Nat.le_0_r in Hle as ->. exact I.
   - destruct m as [| m']; [exact I |].
+    apply le_S_n in Hle.
     destruct t1 as [| r1 | k1 | A1 e1 k1]; destruct t2 as [| r2 | k2 | A2 e2 k2]; cbn in *;
       try contradiction; try trivial;
-      try (apply IH; [lia | exact Heq]).
+      try (apply IH; [exact Hle | exact Heq]).
     destruct e1, e2; cbn in *; try contradiction.
-    + intro p. apply IH; [lia | apply Heq].
-    + destruct Heq as [-> Hk]. split; [reflexivity | apply IH; [lia | exact Hk]].
+    + intro p. apply IH; [exact Hle | apply Heq].
+    + destruct Heq as [-> Hk]. split; [reflexivity | apply IH; [exact Hle | exact Hk]].
 Qed.
 
 Theorem eutt_n_tau_l : forall R n (k t : ITree EchoEvent R),
   eutt_n (S n) k t -> eutt_n n (ITTau k) t.
 Proof.
   intros R n. induction n as [| n IH]; intros k t H; [exact I |].
-  destruct t as [| rt | kt | At et ft].
-  - cbn [eutt_n]. exact (eutt_n_mono R (S (S n)) n k ITFuelOut ltac:(lia) H).
-  - cbn [eutt_n]. exact (eutt_n_mono R (S (S n)) n k (ITRet rt) ltac:(lia) H).
+  destruct t as [| rk | kt | At et ft].
+  - cbn [eutt_n]. exact (eutt_n_mono R (S (S n)) n k ITFuelOut (le_S _ _ (Nat.le_succ_diag_r n)) H).
+  - cbn [eutt_n]. exact (eutt_n_mono R (S (S n)) n k (ITRet rk) (le_S _ _ (Nat.le_succ_diag_r n)) H).
   - cbn [eutt_n].
-    destruct k as [| rk | kk | Ak ek fk]; cbn in H.
-    + exact (eutt_n_mono R (S n) n ITFuelOut kt ltac:(lia) H).
-    + exact (eutt_n_mono R (S n) n (ITRet rk) kt ltac:(lia) H).
+    destruct k as [| rk' | kk | Ak ek fk]; cbn in H.
+    + exact (eutt_n_mono R (S n) n ITFuelOut kt (Nat.le_succ_diag_r n) H).
+    + exact (eutt_n_mono R (S n) n (ITRet rk') kt (Nat.le_succ_diag_r n) H).
     + exact (IH kk kt H).
-    + exact (eutt_n_mono R (S n) n (ITVis ek fk) kt ltac:(lia) H).
-  - cbn [eutt_n]. exact (eutt_n_mono R (S (S n)) n k (ITVis et ft) ltac:(lia) H).
+    + exact (eutt_n_mono R (S n) n (ITVis ek fk) kt (Nat.le_succ_diag_r n) H).
+  - cbn [eutt_n]. exact (eutt_n_mono R (S (S n)) n k (ITVis et ft) (le_S _ _ (Nat.le_succ_diag_r n)) H).
 Qed.
 
 Theorem eutt_n_tau_r : forall R n (t k : ITree EchoEvent R),
@@ -165,15 +166,15 @@ Theorem eutt_n_tau_r : forall R n (t k : ITree EchoEvent R),
 Proof.
   intros R n. induction n as [| n IH]; intros t k H; [exact I |].
   destruct t as [| rt | kt | At et ft].
-  - cbn [eutt_n]. exact (eutt_n_mono R (S (S n)) n ITFuelOut k ltac:(lia) H).
-  - cbn [eutt_n]. exact (eutt_n_mono R (S (S n)) n (ITRet rt) k ltac:(lia) H).
+  - cbn [eutt_n]. exact (eutt_n_mono R (S (S n)) n ITFuelOut k (le_S _ _ (Nat.le_succ_diag_r n)) H).
+  - cbn [eutt_n]. exact (eutt_n_mono R (S (S n)) n (ITRet rt) k (le_S _ _ (Nat.le_succ_diag_r n)) H).
   - cbn [eutt_n].
     destruct k as [| rk | kk | Ak ek fk]; cbn in H.
-    + exact (eutt_n_mono R (S n) n kt ITFuelOut ltac:(lia) H).
-    + exact (eutt_n_mono R (S n) n kt (ITRet rk) ltac:(lia) H).
+    + exact (eutt_n_mono R (S n) n kt ITFuelOut (Nat.le_succ_diag_r n) H).
+    + exact (eutt_n_mono R (S n) n kt (ITRet rk) (Nat.le_succ_diag_r n) H).
     + exact (IH kt kk H).
-    + exact (eutt_n_mono R (S n) n kt (ITVis ek fk) ltac:(lia) H).
-  - cbn [eutt_n]. exact (eutt_n_mono R (S (S n)) n (ITVis et ft) k ltac:(lia) H).
+    + exact (eutt_n_mono R (S n) n kt (ITVis ek fk) (Nat.le_succ_diag_r n) H).
+  - cbn [eutt_n]. exact (eutt_n_mono R (S (S n)) n (ITVis et ft) k (le_S _ _ (Nat.le_succ_diag_r n)) H).
 Qed.
 
 Theorem bind_ret_l : forall n A B (x : A) (f : A -> ITree EchoEvent B),

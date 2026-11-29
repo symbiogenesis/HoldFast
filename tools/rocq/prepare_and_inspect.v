@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
 Import ListNotations.
 
 (* Composed synchronous qualification fixture PrepareAndInspect for [core-design](../../docs/language/core-design.md#composed-qualification-fixture). *)
@@ -283,10 +283,10 @@ Lemma firstn_nth_extend : forall xs i,
   firstn (S i) xs = firstn i xs ++ [nth i xs 0].
 Proof.
   induction xs as [| x xs' IH]; intros [| i'] Hlt; cbn in *.
-  - lia.
-  - lia.
+  - inversion Hlt.
+  - inversion Hlt.
   - reflexivity.
-  - f_equal. apply IH. lia.
+  - f_equal. apply IH. apply Nat.succ_lt_mono. exact Hlt.
 Qed.
 
 Lemma firstn_set_nth_prefix : forall xs i v,
@@ -294,10 +294,10 @@ Lemma firstn_set_nth_prefix : forall xs i v,
   firstn (S i) (set_nth xs i v) = firstn i xs ++ [v].
 Proof.
   induction xs as [| x xs' IH]; intros [| i'] v Hlt; cbn in *.
-  - lia.
-  - lia.
+  - inversion Hlt.
+  - inversion Hlt.
   - reflexivity.
-  - f_equal. apply IH. lia.
+  - f_equal. apply IH. apply Nat.succ_lt_mono. exact Hlt.
 Qed.
 
 Lemma fill_zero_from_spec : forall count start buf,
@@ -306,7 +306,7 @@ Lemma fill_zero_from_spec : forall count start buf,
 Proof.
   induction count as [| count' IH]; intros start buf Hlen; cbn.
   - rewrite app_nil_r.
-    replace start with (length buf) by lia.
+    replace start with (length buf) by (rewrite <- Hlen, Nat.add_0_r; reflexivity).
     symmetry. apply firstn_exact_len.
   - destruct (fill_zero_from (S start) count' (set_nth buf start 0)) as [buf2 tr2] eqn:Hrec.
     cbn.
@@ -314,9 +314,9 @@ Proof.
     { rewrite Hrec. reflexivity. }
     rewrite <- Hrec_fst.
     rewrite IH.
-    + rewrite firstn_set_nth_prefix by lia.
+    + rewrite firstn_set_nth_prefix by (rewrite <- Hlen; apply Nat.lt_add_pos_r, Nat.lt_0_succ).
       rewrite <- app_assoc. reflexivity.
-    + rewrite set_nth_length. lia.
+    + rewrite set_nth_length, <- Hlen, Nat.add_succ_r, Nat.add_succ_l. reflexivity.
 Qed.
 
 Lemma fill_zero_from_trace_counts : forall count start buf,
@@ -335,7 +335,7 @@ Proof.
     repeat split.
     + constructor; [exact I | constructor; [exact I | exact Hno]].
     + exact Hcopy.
-    + lia.
+    + f_equal. exact Hfill.
 Qed.
 
 Lemma copy_prefix_from_spec : forall count start N input,
@@ -345,10 +345,15 @@ Lemma copy_prefix_from_spec : forall count start N input,
   firstn (start + count) input ++ repeat 0 (N - (start + count)).
 Proof.
   induction count as [| count' IH]; intros start N input Hsin HN; cbn.
-  - replace (start + 0) with start by lia. reflexivity.
+  - rewrite Nat.add_0_r. reflexivity.
   - assert (Hlen_pre : length (firstn start input) = start).
-    { rewrite length_firstn. lia. }
-    assert (HN_sub : N - start = S (N - S start)) by lia.
+    { rewrite length_firstn. apply Nat.min_l.
+      eapply Nat.le_trans; [apply Nat.le_add_r | exact Hsin]. }
+    assert (HltN : start < N).
+    { eapply Nat.lt_le_trans; [apply Nat.lt_add_pos_r, Nat.lt_0_succ | exact HN]. }
+    assert (HN_sub : N - start = S (N - S start)).
+    { rewrite Nat.sub_succ_r. destruct (N - start) eqn:Hd;
+        [apply Nat.sub_0_le in Hd; exfalso; eapply Nat.lt_irrefl; eapply Nat.lt_le_trans; [exact HltN | exact Hd] | reflexivity]. }
     rewrite HN_sub. cbn [repeat].
     assert (Hset :
       set_nth (firstn start input ++ 0 :: repeat 0 (N - S start)) start (nth start input 0) =
@@ -358,17 +363,16 @@ Proof.
     replace (firstn start input ++ nth start input 0 :: repeat 0 (N - S start))
       with ((firstn start input ++ [nth start input 0]) ++ repeat 0 (N - S start))
       by (rewrite <- app_assoc; reflexivity).
-    rewrite <- firstn_nth_extend by lia.
+    rewrite <- firstn_nth_extend by
+      (eapply Nat.lt_le_trans; [apply Nat.lt_add_pos_r, Nat.lt_0_succ | exact Hsin]).
     destruct (copy_prefix_from (S start) count' input (firstn (S start) input ++ repeat 0 (N - S start)))
       as [buf2 tr2] eqn:Hrec.
     cbn.
     assert (Hfst : fst (copy_prefix_from (S start) count' input (firstn (S start) input ++ repeat 0 (N - S start))) = buf2).
     { rewrite Hrec. reflexivity. }
     rewrite <- Hfst.
-    replace (N - S start) with (N - (S start)) by lia.
-    rewrite IH by lia.
-    replace (S start + count') with (start + S count') by lia.
-    reflexivity.
+    rewrite IH by (rewrite Nat.add_succ_l, <- Nat.add_succ_r; assumption).
+    rewrite Nat.add_succ_l, <- Nat.add_succ_r. reflexivity.
 Qed.
 
 Lemma copy_prefix_from_trace_counts : forall count start input buf,
@@ -384,7 +388,7 @@ Proof.
     rewrite Hrec in IH. cbn in IH.
     destruct IH as [Hfill Hcopy].
     unfold count_events in *; cbn in *.
-    split; [exact Hfill | lia].
+    split; [exact Hfill | f_equal; exact Hcopy].
 Qed.
 
 Lemma inspect_prefix_from_spec : forall count i controls ws,
@@ -392,11 +396,11 @@ Lemma inspect_prefix_from_spec : forall count i controls ws,
   mkWorkspace (ws_bytes ws) (ws_audit ws + visited_count_from i count controls).
 Proof.
   induction count as [| count' IH]; intros i controls [bs aud]; cbn.
-  - f_equal. lia.
+  - rewrite Nat.add_0_r. reflexivity.
   - destruct (nth i controls VisitNext); cbn.
-    + rewrite IH. cbn. f_equal. lia.
-    + f_equal. lia.
-    + rewrite IH. cbn. f_equal. lia.
+    + rewrite IH. cbn. rewrite Nat.add_succ_r. reflexivity.
+    + rewrite Nat.add_succ_r, Nat.add_0_r. reflexivity.
+    + rewrite IH. cbn. rewrite Nat.add_succ_r. reflexivity.
 Qed.
 
 Lemma propagated_equiv : forall N ws0 input n controls keep_view secret frame tok,
@@ -477,16 +481,19 @@ Proof.
   subst filled_bytes.
   destruct (n <=? length input) eqn:Hns; cbn [negb].
   - apply Nat.leb_le in Hns.
-    assert (HnN : n > N) by lia.
+    assert (HnN : n > N).
+    { destruct Hbad as [Hgt | Hgt]; [| exact Hgt].
+      exfalso. eapply Nat.lt_irrefl. eapply Nat.lt_le_trans; [exact Hgt | exact Hns]. }
     destruct (n <=? N) eqn:HnN_b.
-    + apply Nat.leb_le in HnN_b. lia.
+    + apply Nat.leb_le in HnN_b.
+      exfalso. eapply Nat.lt_irrefl. eapply Nat.lt_le_trans; [exact HnN | exact HnN_b].
     + cbn. rewrite finish_token_closed.
       repeat split; try reflexivity; try exact Hfill_tr.
-      intro Hcon. lia.
+      intro Hcon. exfalso. eapply Nat.lt_irrefl. eapply Nat.lt_le_trans; [exact Hcon | exact Hns].
   - apply Nat.leb_gt in Hns.
     cbn. rewrite finish_token_closed.
     repeat split; try reflexivity; try exact Hfill_tr.
-    intro Hle. lia.
+    intro Hle. exfalso. eapply Nat.lt_irrefl. eapply Nat.lt_le_trans; [exact Hns | exact Hle].
 Qed.
 
 Theorem ready_preserves_copied_prefix_and_tail_zeros :
@@ -527,7 +534,7 @@ Proof.
   rewrite inspect_prefix_from_spec in Hready. cbn in Hready.
   inversion Hready; subst m prefix tok'.
   assert (Hlen_pre : length (firstn n input) = n).
-  { rewrite length_firstn. lia. }
+  { rewrite length_firstn. apply Nat.min_l. exact Hns. }
   assert (Hfirst : firstn n (firstn n input ++ repeat 0 (N - n)) = firstn n input).
   { rewrite <- Hlen_pre at 1. apply firstn_app_exact. }
   assert (Hskip : skipn n (firstn n input ++ repeat 0 (N - n)) = repeat 0 (N - n)).
@@ -574,16 +581,19 @@ Proof.
       { intros tr_out ->. split.
         - exists fill_trace, copy_trace. repeat split; assumption.
         - intros _ _. unfold count_events in *.
-          rewrite !filter_app, !length_app. lia. }
+          rewrite !filter_app, !length_app, Hcopy_no_fill, Hfill_no_copy, Hcopy_cnt, Hfill_cnt, Nat.add_0_r.
+          split; reflexivity. }
       destruct (descriptor_check (firstn n copied_bytes) n); cbn [negb].
       * destruct keep_view; cbn; apply Htr_eq; reflexivity.
       * cbn. apply Htr_eq. reflexivity.
     + split.
       * exists fill_trace, []. cbn. split; [rewrite app_nil_r; reflexivity | split; [exact Hfill_no_copy | reflexivity]].
-      * intros _ HleN. apply Nat.leb_gt in HnN. lia.
+      * intros _ HleN. apply Nat.leb_gt in HnN.
+        exfalso. eapply Nat.lt_irrefl. eapply Nat.lt_le_trans; [exact HnN | exact HleN].
   - split.
     + exists fill_trace, []. cbn. split; [rewrite app_nil_r; reflexivity | split; [exact Hfill_no_copy | reflexivity]].
-    + intros Hles _. apply Nat.leb_gt in Hns. lia.
+    + intros Hles _. apply Nat.leb_gt in Hns.
+      exfalso. eapply Nat.lt_irrefl. eapply Nat.lt_le_trans; [exact Hns | exact Hles].
 Qed.
 
 Theorem public_observation_noninterference :

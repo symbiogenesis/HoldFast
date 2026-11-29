@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
 Import ListNotations.
 
 (* Explicit bounded-pool library, quiescence gate, generation stamps, and
@@ -93,7 +93,7 @@ Proof.
   intros A idx1 idx2 f xs.
   revert idx1 idx2.
   induction xs as [| y rest IH]; intros [| k1] [| k2] Hneq; cbn in *; auto;
-    try contradiction; apply IH; lia.
+    try contradiction; apply IH; congruence.
 Qed.
 
 (* ================================================================= *)
@@ -136,14 +136,22 @@ Proof.
   - discriminate.
   - destruct s as [gs | gs bs rs ep | gs rs].
     + inversion Hfind; subst.
-      replace (idx - idx) with 0 by lia.
-      cbn. split; [lia | split; [lia | reflexivity]].
+      rewrite Nat.sub_diag.
+      cbn. split; [apply Nat.le_refl | split; [apply Nat.lt_0_succ | reflexivity]].
     + specialize (IH (S offset) idx g Hfind) as [Hle [Hlt Hnth]].
-      replace (idx - offset) with (S (idx - S offset)) by lia.
-      cbn. split; [lia | split; [lia | exact Hnth]].
+      assert (Hsub : idx - offset = S (idx - S offset)).
+      { rewrite Nat.sub_succ_r. destruct (idx - offset) eqn:Hd;
+          [apply Nat.sub_0_le in Hd; exfalso; eapply Nat.lt_irrefl; eapply Nat.lt_le_trans; [exact Hle | exact Hd] | reflexivity]. }
+      rewrite Hsub.
+      cbn. split; [eapply Nat.le_trans; [apply Nat.le_succ_diag_r | exact Hle] |].
+      split; [apply -> Nat.succ_lt_mono; exact Hlt | exact Hnth].
     + specialize (IH (S offset) idx g Hfind) as [Hle [Hlt Hnth]].
-      replace (idx - offset) with (S (idx - S offset)) by lia.
-      cbn. split; [lia | split; [lia | exact Hnth]].
+      assert (Hsub : idx - offset = S (idx - S offset)).
+      { rewrite Nat.sub_succ_r. destruct (idx - offset) eqn:Hd;
+          [apply Nat.sub_0_le in Hd; exfalso; eapply Nat.lt_irrefl; eapply Nat.lt_le_trans; [exact Hle | exact Hd] | reflexivity]. }
+      rewrite Hsub.
+      cbn. split; [eapply Nat.le_trans; [apply Nat.le_succ_diag_r | exact Hle] |].
+      split; [apply -> Nat.succ_lt_mono; exact Hlt | exact Hnth].
 Qed.
 
 Definition alloc (p : Pool) (init_bytes : list nat) : AllocOutcome :=
@@ -321,7 +329,7 @@ Proof.
   rewrite Hnth.
   unfold slot_quiescent.
   destruct Hbad as [Hgt | [r [Hin [Hpid Hidx]]]].
-  - destruct readers as [| r']; [lia |].
+  - destruct readers as [| r']; [inversion Hgt |].
     cbn. reflexivity.
   - assert (Hex : has_surviving_ref_for_slot (p_id p) idx (p_refs p) = true).
     { unfold has_surviving_ref_for_slot.
@@ -560,7 +568,7 @@ Proof.
   - unfold read_slot, st4, p4; cbn [sys_pool p_slots p_id].
     rewrite Hp3_id, Hpid, Nat.eqb_refl.
     erewrite nth_error_update_nth_same; [| exact Hnth_p3].
-    assert (Hneq : Nat.eqb (h_gen h) (S (h_gen h)) = false) by (apply Nat.eqb_neq; lia).
+    assert (Hneq : Nat.eqb (h_gen h) (S (h_gen h)) = false) by (apply Nat.eqb_neq; apply Nat.neq_succ_diag_r).
     rewrite Hneq. reflexivity.
   - unfold st4, p4; cbn [sys_pool p_slots].
     rewrite Hp3_epoch.
