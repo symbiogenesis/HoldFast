@@ -125,6 +125,7 @@ __all__ = [
 
 _EMPTY_INT_FROZENSET: frozenset[int] = frozenset[int]()
 _SYNTAX_SCALAR_TYPES = frozenset({str, int, bool, float, type(None)})
+_REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 
 class _Elaborator(
@@ -3254,7 +3255,7 @@ def _elaborate_module(
 
         with phase("resolve-and-elaborate"), ExitStack() as grade_stack:
             grade_replay = graded_source.ModuleReplay(
-                Path(__file__).resolve().parents[2],
+                _REPOSITORY_ROOT,
                 protocol,
                 root,
                 grade_stack,
