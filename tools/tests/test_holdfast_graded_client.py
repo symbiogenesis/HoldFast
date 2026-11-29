@@ -507,7 +507,7 @@ Print Assumptions route_preserves_values.
         ensure(status == 1 and not output and "stale" in error, error)
         relock()
         status, output, error = _parser_command(build_command)
-        ensure(status == 1 and not output and "computation demand or natural-index checking" in error, error)
+        ensure(status == 1 and not output and "differs from the declared dependent type" in error, error)
         ensure(bundle.read_bytes() == checked, "incompatible provider extent replaced the checked bundle")
 
         client.write_text(consumer.replace("Nat, (n + n)", "Nat, ((n + n) + (n + n))"), encoding="utf-8")
