@@ -240,6 +240,14 @@ early, ordinary and zero-trip exits.
 [Source](../../tools/tests/fixtures/returning-while-view.hf) ·
 [Replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_while_view)
 
+A returning `while` can also carry a mutable `Span<byte>` parameter. Active
+iterations require a positive termination measure. Each continuing path must
+preserve the invariant and strictly decrease that measure. The mathematical
+replay checks descriptor restoration, the updated prefix and untouched bytes,
+and caller reuse on early, ordinary and zero-iteration exits.
+[Source](../../tools/tests/fixtures/returning-while-span.hf) ·
+[Replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_while_span)
+
 Symbolic mutable `Span<byte>` collection iteration supports successive
 top-level Boolean guards whose true branches end with `break` or `continue`.
 An explicit `else` can pair a `break` on one branch with a `continue` on the

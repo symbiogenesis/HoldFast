@@ -3851,9 +3851,19 @@ borrow and changes a separate owner's counter. Independent Rocq equations
 check the returned byte, counter and untouched sibling on early, ordinary
 and zero-iteration exits. The replay has closed assumptions under `rocqchk`.
 Replacing the early return with a borrow from an unrelated input region
-refuses at that return. Descriptor restoration for a mutable `Span` carried
-through the generalized loop and admitted represented exits remain open.
+refuses at that return.
 [Early-return region replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_while_view)
+
+HoldFast `7841745` checks active-iteration measure positivity, invariant
+preservation and continuing-path decrease for a returning `while`. HoldFast
+`af7bbdc` checks counters after each branch of a joined update. The carried
+mutable `Span<byte>` fixture replays its descriptor, written prefix,
+untouched bytes and subsequent caller write in Rocq with closed assumptions.
+The controls refuse a stalled path, a zero active measure, an invariant that
+fails after an update and descriptor changes on either continuation or return.
+The evidence covers the emitted mathematical carrier. Admitted represented
+exits remain open.
+[Carried span replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_while_span)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
