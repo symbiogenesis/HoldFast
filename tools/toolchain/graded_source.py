@@ -4608,9 +4608,9 @@ class ModuleReplay:
         self.shared_context = shared_context
         self.custom_domains: dict[str, CustomDomainSpec] = dict(custom_domains or {})
         declarations = cast("list[Node]", syntax["declarations"])
-        self.record_names = {_name(node["name"]) for node in declarations if node["kind"] == "record"}
-        self.union_names = {_name(node["name"]) for node in declarations if node["kind"] == "union"}
-        self.inductive_names = {_name(node["name"]) for node in declarations if node["kind"] == "inductive"}
+        self.modal_type_names = {"bool", *(
+            _name(node["name"]) for node in declarations if node["kind"] in {"record", "union", "inductive"}
+        )}
         self.union_ctor_names = {
             _name(ctor["name"])
             for node in declarations if node["kind"] == "union"
@@ -4682,10 +4682,10 @@ class ModuleReplay:
                             box_interface = True
                     elif (path in self.modal_definitions
                           or path in self.union_ctor_names
-                          or ((imported := resolve_import(path)) is not None and imported[1].modal)):
+                          or ((imported := resolve_import(path)) is not None and imported[1].modal)
+                          or (node["kind"] == "type" and path in self.modal_type_names)):
                         modal = True
-            if (node["kind"] in {"if_expression", "bool", "match_expression", "tuple", "tuple_type"}
-                    or (node["kind"] == "type" and _name(node["name"]) in (self.record_names | self.union_names | self.inductive_names | {"bool"}))):
+            elif node["kind"] in {"if_expression", "bool", "match_expression", "tuple", "tuple_type"}:
                 modal = True
 
         if not annotations:
