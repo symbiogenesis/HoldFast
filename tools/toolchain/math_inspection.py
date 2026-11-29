@@ -4,7 +4,7 @@
 import json
 import re
 import sys
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -12,7 +12,7 @@ from typing import cast
 from toolchain import elaborate, packages, parser, solver_ledger, surface, trace_runtime
 from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, position
 from toolchain.elaborate_types import GallinaOrigin, Node
-from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.hashing import file_sha256, sha256_bytes, toolchain_source_hashes
 from toolchain.jsonutil import unique_object
 from toolchain.package_navigation import Navigation, Site
 from toolchain.schema import validate
@@ -66,33 +66,21 @@ def _encoded(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
 
 
-def _python_sources(directory: Path) -> Iterator[Path]:
-    for path in sorted(directory.iterdir()):
-        if path.is_dir(follow_symlinks=False):
-            yield from _python_sources(path)
-        elif path.suffix == ".py" and path.is_file():
-            yield path
-
-
 def compiler_dependency_hashes(root: Path, compiled: parser.Build | None = None) -> dict[str, str]:
     """Hash local compiler, parser, and lock inputs without using platform-specific stat helpers."""
-    toolchain_dir = root / "tools/toolchain"
-    paths: list[Path] = sorted(_python_sources(toolchain_dir)) if toolchain_dir.is_dir() else []
-    parser_dir = toolchain_dir / "parser"
-    if parser_dir.is_dir():
-        paths.extend(sorted(path for path in parser_dir.iterdir() if path.is_file()))
-    for rel in (
-        "tools/opam/rocq.lock",
-        "tools/opam/sail.lock",
-        "tools/pyproject.toml",
-        "tools/uv.lock",
-    ):
-        candidate = root / rel
-        if candidate.is_file():
-            paths.append(candidate)
-    if SCHEMA_PATH.is_file():
-        paths.append(SCHEMA_PATH)
-    hashes = {path.resolve().relative_to(root.resolve()).as_posix(): file_sha256(path) for path in paths}
+    optional = (
+        root / "tools/opam/rocq.lock",
+        root / "tools/opam/sail.lock",
+        root / "tools/pyproject.toml",
+        root / "tools/uv.lock",
+        SCHEMA_PATH,
+    )
+    hashes = toolchain_source_hashes(
+        root,
+        root / "tools/toolchain",
+        optional_files=optional,
+        resolve_paths=True,
+    )
     if compiled is not None:
         hashes["holdfast-parser"] = file_sha256(compiled.executable)
         hashes["ocamlrun"] = parser.interpreter_digest(compiled)

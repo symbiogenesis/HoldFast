@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import cast
 
 from toolchain import trace_runtime
-from toolchain.hashing import file_sha256
+from toolchain.hashing import file_sha256, toolchain_source_hashes
 from toolchain.jsonutil import canonical_bytes, exceeds_nesting, json_digest, unique_object
 
 MAX_EVENTS = 4096
@@ -113,12 +113,8 @@ def _runtime_identity(root: Path) -> Object:
 def producer_identity() -> str:
     """Bind local implementation, dependency locks and selected runtime executables."""
     root = Path(__file__).resolve().parents[1]
-    paths = sorted((root / "toolchain").rglob("*.py"))
-    paths.extend(sorted((root / "toolchain" / "parser").glob("*")))
-    owners = ("run.py", "pyproject.toml", "uv.lock", "opam/rocq.lock", "opam/sail.lock")
-    inputs = {path.relative_to(root).as_posix(): file_sha256(path)
-              for path in paths if path.is_file()}
-    inputs.update({name: file_sha256(root / name) for name in owners})
+    owners = tuple(root / name for name in ("run.py", "pyproject.toml", "uv.lock", "opam/rocq.lock", "opam/sail.lock"))
+    inputs = toolchain_source_hashes(root, root / "toolchain", required_files=owners)
     native = _runtime_identity(root.parent)
     return json_digest({"files": inputs, "host": _python_identity(), "native": native})
 
