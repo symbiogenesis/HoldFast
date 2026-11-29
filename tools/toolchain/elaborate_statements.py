@@ -2482,9 +2482,9 @@ class _StatementsMixin:
         environment: dict[str, _Binding],
         facts: tuple[_Binding, ...],
         *,
-        terminal_break: list[_Term] | None = None,
+        guarded_breaks: list[_Term] | None = None,
     ) -> tuple[dict[str, _Binding], str | None]:
-        after, control = self._non_returning_statements(block_node, environment, facts, terminal_break=terminal_break)
+        after, control = self._non_returning_statements(block_node, environment, facts, guarded_breaks=guarded_breaks)
         return self._leave_statement_scope(environment.keys(), after), control
 
     def _non_returning_statements(
@@ -2493,7 +2493,7 @@ class _StatementsMixin:
         environment: dict[str, _Binding],
         facts: tuple[_Binding, ...],
         *,
-        terminal_break: list[_Term] | None = None,
+        guarded_breaks: list[_Term] | None = None,
     ) -> tuple[dict[str, _Binding], str | None]:
         self.node(block_node, "block")
         statements = self.nodes(block_node["statements"])
@@ -2661,11 +2661,11 @@ class _StatementsMixin:
                             if ctrl is not None:
                                 return extended, ctrl
                         continue
-                    continues_early = False
-                    if terminal_break is not None and else_block is None:
+                    consumed_tail = False
+                    if guarded_breaks is not None and else_block is None:
                         then_statements = self.nodes(then_block["statements"])
-                        continues_early = bool(then_statements) and then_statements[-1]["kind"] == "continue"
-                        if continues_early:
+                        consumed_tail = bool(then_statements) and then_statements[-1]["kind"] in {"break", "continue"}
+                        if consumed_tail:
                             # Only the path that stays in this iteration executes the remaining body.
                             else_block = {
                                 "kind": "block", "span": block_node["span"], "statements": statements[index + 1 :],
@@ -2728,12 +2728,14 @@ class _StatementsMixin:
                         else:
                             restored_indexed[bk] = orig_info
                     self.indexed_local_borrows = restored_indexed
-                    rejoins_at_header = continues_early and then_ctrl == "continue" and else_ctrl is None
-                    if then_ctrl != else_ctrl and not rejoins_at_header:
-                        if (terminal_break is None or statement is not statements[-1]
-                                or {then_ctrl, else_ctrl} != {None, "break"}):
+                    if then_ctrl != else_ctrl:
+                        terminal_split = statement is statements[-1] and {then_ctrl, else_ctrl} == {None, "break"}
+                        if guarded_breaks is None or not (consumed_tail or terminal_split):
                             raise self.fail("unsupported", "a conditional loop exit needs an explicit control-flow result", statement)
-                        terminal_break.append(condition if then_ctrl == "break" else self._negate_bool_term(condition))
+                        if then_ctrl == "break":
+                            guarded_breaks.append(condition)
+                        elif else_ctrl == "break":
+                            guarded_breaks.append(self._negate_bool_term(condition))
                     self.uninitialized_out_params = then_uninit | else_uninit
                     for k, orig_b in list(extended.items()):
                         tb = then_env.get(k, orig_b)
@@ -2747,7 +2749,7 @@ class _StatementsMixin:
                             )
                     if then_ctrl is not None and then_ctrl == else_ctrl:
                         return extended, then_ctrl
-                    if rejoins_at_header:
+                    if consumed_tail:
                         return extended, None
                     continue
                 if kind == "block":
@@ -3680,18 +3682,18 @@ class _StatementsMixin:
             prior_element_write = lends_span and var_name in self.runtime_writes
             if lends_span:
                 self.runtime_writes.discard(var_name)
-            terminal_break: list[_Term] | None = [] if lends_span else None
+            guarded_breaks: list[_Term] | None = [] if lends_span else None
             stop_after = None
             try:
                 before_sym_m = self._eval_loop_decreases(contracts, sym_env)
                 after_sym, control = self._elaborate_non_returning_block(
-                    body_node, sym_env, facts, terminal_break=terminal_break,
+                    body_node, sym_env, facts, guarded_breaks=guarded_breaks,
                 )
                 if span_owner is not None:
                     if control == "break":
                         stop_after = _term("bool", value=1)
-                    elif terminal_break is not None and terminal_break:
-                        stop_after = terminal_break[0]
+                    elif guarded_breaks is not None and guarded_breaks:
+                        [stop_after] = guarded_breaks
                 writes_element = after_sym[var_name].term != elem_var or (
                     lends_span and var_name in self.runtime_writes
                 )
