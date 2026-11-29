@@ -54,3 +54,12 @@ public PairCursor MutateViaGat(owned PairCursor cursor, byte updated)
     slot = updated;
     return cur;
 }
+
+public Unit RewritePair(ref PairCursor cursor, byte firstValue, byte secondValue)
+{
+    let first = PairCursor.NextMut(ref cursor);
+    first = firstValue;
+    let second = PairCursor.NextMut(ref cursor);
+    second = secondValue;
+    return ();
+}

@@ -152,6 +152,7 @@ class _Elaborator(
         self.graded_box_export: graded_source.BoxExport | None = None
         self.checked_receivers: dict[tuple[int, ...], loans._Receiver | None] = {}
         self.checked_scalar_calls: set[tuple[int, ...]] = set()
+        self.checked_returned_ref_args: dict[tuple[int, ...], int] = {}
         self.scalar_callables: set[str] = set()
         self.require_word_proofs = False
         self.uses_extent_bound = False

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check the HoldFast endpoint of the nested-row borrowing comparison."""
+"""Check the source borrowing comparisons and their model observations."""
 
 import os
 import re
@@ -255,6 +255,60 @@ Definition direct_slots_ref : holdfast_Slots byte 4 -> _ -> _ -> byte := {read_s
         solver_ledger.audit(replay.stdout, len(exports), "HoldFast_DirectIndexedBorrows", entries)
 
 
+def _lending_pair_cursor() -> None:
+    source = (TOOLS / "tests" / "fixtures" / "lending-iterator-gat.hf").read_bytes()
+    first_write = b"    first = firstValue;\n"
+    second_grant = b"    let second = PairCursor.NextMut(ref cursor);\n"
+    original = first_write + second_grant
+    ensure(source.count(original) == 1, "the cursor client must write before lending again")
+    invalid = source.replace(original, second_grant + first_write)
+    with parser.cached_build(TOOLS.parent) as compiled:
+        gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
+        with raises(HoldFastError, msg="the retained associated item must prevent lending again") as failure:
+            elaborate(invalid, parser.parse_source(compiled, invalid, surface=True))
+        line = invalid[:invalid.index(second_grant)].count(b"\n") + 1
+        error = failure.exception
+        ensure(error.kind == "type" and (error.line, error.column) == (line, second_grant.index(b"ref cursor") + 1)
+               and "borrow conflicts with a live exclusive loan of 'cursor'" in error.message
+               and f"created at line {line - 1}, column" in error.message
+               and f"next live use at line {line + 1}, column 5" in error.message,
+               f"wrong refusal for retention across the second lend: {error}")
+
+    definitions = {
+        label: re.findall(rf"^Definition (holdfast_d\d+_{label}) :", gallina, re.MULTILINE)[0]
+        for label in ("RewritePair_post_cursor", "impl_MutLendingIterator_NextMut",
+                      "PairCursor_First", "PairCursor_Second", "PairCursor_Step", "PairCursor_ctor")
+    }
+    ctor = definitions["PairCursor_ctor"]
+    post = definitions["RewritePair_post_cursor"]
+    unfolded = ", ".join(definitions.values())
+    proof = rf"""
+Import HoldFast_LendingIteratorGat.
+Local Definition trial_byte (n : nat) := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
+Theorem lending_pair_writeback : forall first second step first_value second_value,
+  {post} ({ctor} first second step) first_value second_value =
+  if holdfast_int_eq 0 step (trial_byte 0)
+  then {ctor} first_value second_value (trial_byte 1)
+  else {ctor} first second_value step.
+Proof.
+  intros. unfold {unfolded}. cbn [fst snd].
+  lazymatch goal with
+  | |- ?observed = _ =>
+      lazymatch observed with
+      | context [holdfast_int_eq 0 step ?zero] =>
+          replace (trial_byte 0) with zero by reflexivity;
+          destruct (holdfast_int_eq 0 step zero) eqn:step_zero
+      end
+  end;
+    cbn [fst snd]; try rewrite step_zero; reflexivity.
+Qed.
+"""
+    exports = [*solver_ledger.math_exports(gallina), "lending_pair_writeback"]
+    audit = "".join(f"Print Assumptions {name}.\n" for name in exports)
+    rocq_cache.replay_gallina("LendingPairCursor", gallina, proof + audit,
+                             expected_reports=len(exports), audit_module="HoldFast_LendingIteratorGat")
+
+
 def _pinned_rustc_available() -> list[str] | None:
     compiler = ["rustc", f"+{holdfast_borrow_compare.NIGHTLY}"]
     try:
@@ -278,6 +332,7 @@ def _comparison_fixture_contracts() -> None:
     expected_fixture_cfgs: dict[str, set[str | None]] = {
         "subslice_disjoint_writeback.rs": {"direct", "coincident", None},
         "multidim_index_borrows.rs": {"direct", "coincident", None},
+        "lending_pair_cursor.rs": {None, "retained_item"},
         "exclusive_conditional_return.rs": {None, "live_conflict"},
         "shared_mut_stable_element.rs": {"direct", None},
         "tag_preserving_union_mut.rs": {"direct", "coincident", None},
@@ -459,6 +514,8 @@ def cases() -> list[Case]:
         Case("guarded nested-row invalidation with peer and frame replay", _nested_indexed_invalidation,
              lane="toolchain"),
         Case("direct local indexed borrows with path-sensitive separation", _direct_indexed_borrows,
+             lane="toolchain"),
+        Case("associated-item lending restores the cursor before the next grant", _lending_pair_cursor,
              lane="toolchain"),
         Case("Wave 2 HoldFast comparison fixtures elaborate cleanly", _holdfast_comparison_fixtures_elaborate,
              lane="toolchain"),

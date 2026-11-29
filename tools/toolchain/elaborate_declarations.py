@@ -2610,6 +2610,7 @@ class _DeclarationsMixin:
         )
         lowerer.checked_receivers = self.checked_receivers
         lowerer.checked_scalar_calls = self.checked_scalar_calls
+        lowerer.checked_returned_ref_args = self.checked_returned_ref_args
         if self.in_executable_function:
             lowerer.result_bindings = dict(self.result_bindings)
             for param in self.nodes(fn_node["parameters"]):
