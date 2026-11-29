@@ -3173,9 +3173,22 @@ seven. The theorem has closed assumptions and passes `rocqchk`.
 Changing a callback allowance, the index's type-use allowance or the motive
 refuses the candidate. A modified provider fails freshness under the old
 lock and reaches the grade refusal under a fresh lock. The last successful
-bundle survives these failures. Correspondence for exported dependent record
-interfaces and release erasure remains open.
+bundle survives these failures. Release erasure remains open.
 [Locked callback replay](../../tools/tests/test_holdfast_graded_client.py#_locked_indexed_record_callbacks)
+
+<a id="q25fc-complete-checked-graded-frontend-correspondence"></a>
+
+## Q25fc · Complete checked graded frontend correspondence
+
+Locked `NatExact` and `NatBound` clients construct a qualified record with a
+natural index and a vector of that extent. An imported callable returns the
+record for dependent elimination. Replay binds the record's declaration and
+provider source. Rocq and `rocqchk` check the round-trip equations with zero
+assumptions. The build refuses a same-shaped local record, excess computation
+demand, a wrong extent, a stale lock and an incompatible relocked provider.
+The previous bundle survives these refusals. Release erasure, broader domains
+and unresolved obligations remain open.
+[Exported record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_exported_indexed_record)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
@@ -3993,8 +4006,7 @@ swapped-branch `bool_neg_swapped`, `pair_fst`, `pair_snd`, `bot_elim`, recursive
 `rocqchk`, while `Type : Type`, large inductives, informative `Prop` elimination,
 hidden delta-negative inductives, non-positive inductives, wrong-argument
 fixpoints, duplicate match branches, swapped `mypair` extractions, `SProp`,
-`CoInductive`, `Admitted`, and `Axiom` are refused. Full-package bundle
-verification remains open.
+`CoInductive`, `Admitted`, and `Axiom` are refused.
 [MiniCIC checker controls](../../tools/tests/test_holdfast_minicic_checker.py)
 
 The checker shares one comment-stripped source between profile validation and
@@ -4002,6 +4014,15 @@ tokenization, returns the original term for zero-distance binder shifts, and
 uses the same substitution routine for constructor matches. Median guest CPU
 time per dual-kernel fixture check fell from 1.085 to 1.026 ms across 15
 alternating batches of 80 checks with identical verdicts.
+
+A closed three-unit Gallina package imports a transitive definition and
+proves a consumer equality. The Python checker, Rocq 9.3.0 and `rocqchk` check
+the same bytes, including CRLF input, with zero assumptions. The command
+records replay order and source digests and checks dependency scope and `Qed`
+opacity. Ordinary generated package bundles still require a producer within
+this Gallina profile.
+[Package checker contract](../extensions/proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker) ·
+[Package replay controls](../../tools/tests/test_holdfast_minicic_checker.py)
 
 <a id="q25as-prove-the-synchronous-core-interpretation-and-composition-laws"></a>
 

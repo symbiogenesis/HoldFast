@@ -450,6 +450,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - Exact and bounded locked builds check a dependent record match that returns a product of contextual callbacks. Rocq checks the returned functions and intervening value against the resolved provider. [Landing evidence](docs/assurance/completion-log.md#q25fb-qualify-contextual-callbacks-in-indexed-record-results).
   - [ ] **Q25fc · Complete checked graded frontend correspondence**
     - Bind the remaining projections and evidence to the checked source interpretation and release erasure. Qualify the exported dependent record interfaces, unresolved obligations and broader domain reconstruction under the parent checks.
+    - Exact and bounded locked builds check an exported natural/vector record through qualified construction, a provider call and dependent elimination. Independent equations replay with zero assumptions. [Partial evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence).
 
 <a id="q25bk"></a>
 
@@ -654,7 +655,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 - [ ] **Q25ew · Qualify independent minimal-CIC second proof checker**
   - **Owner:** `kernel-diversity`. **Start:** Enforced minimal-CIC profile restrictions. **Check:** Run an independent non-OCaml kernel verifying predicative universes, strict positivity, structural fixpoint guards, conversion, and dual-kernel agreement with Rocq under the [independent checker contract](docs/extensions/proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker).
-  - `tools/rocq/minicic_spec.v` (`MiniCicSpec`, 11 zero-axiom theorems under `rocqchk`), `tools/toolchain/minicic_checker.py` (`holdfast-parser check-minicic`), dual-kernel byte-for-byte corpus agreement with Rocq 9.3.0, adversarial soundness refusals, and [MiniCIC checker controls](tools/tests/test_holdfast_minicic_checker.py) pass locally; full-package bundle verification remains open. [Partial evidence](docs/assurance/completion-log.md#q25ew-qualify-independent-minimal-cic-second-proof-checker).
+  - The independent checker and Rocq replay the same closed, scoped minimal-CIC package bytes. Missing, extra, cyclic and unscoped dependencies are refused. Ordinary generated package bundles require a compatible minimal-CIC producer. [Partial evidence](docs/assurance/completion-log.md#q25ew-qualify-independent-minimal-cic-second-proof-checker).
 
 ### Deferred numerical workload selection
 
