@@ -2,13 +2,16 @@
 """Exercise independent packet-call observations on normalized commit records."""
 
 from tests.harness import Case, ensure, raises
-from toolchain import packet_entry
+from toolchain import dialect, packet_entry
 
 START = 0x8000_0000
 ENTRY = START + 8
 RETURN = START + 12
+TEXT = range(START, START + 32)
 STACK = 0x8000_9000
 CALLER_SP = STACK + 0x80
+LINK_BITS = 0xC800_0000_0000_0000 | RETURN
+RETURN_INSTRUCTION = f"I {ENTRY + 8:016X} {dialect.encode('cjalr', [0, 1, 0], ENTRY + 8):08X}"
 ARENA = STACK + 0x100
 OUT = STACK + 0x200
 DST = STACK + 0x300
@@ -36,8 +39,9 @@ def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
            short_read: bool = False, short_write: bool = False) -> list[str]:
     records = [
         f"I {START:016X} 00000000",
+        f"X 1 1 {LINK_BITS:016X}",
         *(f"X {reg} 1 {0xC800_0000_0000_0000 | address:016X}"
-          for reg, address in ((1, RETURN), (2, CALLER_SP), (10, ARENA), (11, OUT), (12, DST), (13, PKT))),
+          for reg, address in ((2, CALLER_SP), (10, ARENA), (11, OUT), (12, DST), (13, PKT))),
         *_stores(DST, _words((8, 64), (8, 64), (8, 10), (4, 1), (4, 1), (4, 1))),
         *_stores(PKT, _words((8, 128), (8, 128), (8, 8), (4, 1), (4, 1), (4, 1))),
         *_stores(ARENA + 64, [(0, bytes(8)), (8, b"\xc3\0")]),
@@ -65,12 +69,13 @@ def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
         records.extend(result)
     if tag:
         records.append(f"W {OUT + 16:X} 8 1 {view_cursor:016X}")
+    records.append(RETURN_INSTRUCTION)
     records.append(f"I {RETURN:016X} 00000000")
     return records
 
 
 def _boundary() -> None:
-    report = packet_entry.observe(_trace(), SYMBOLS, range(START, START + 16), 4)
+    report = packet_entry.observe(_trace(), SYMBOLS, TEXT, 4)
     ensure(report["calls"] == [
         {"case": "empty", "resume_pc": RETURN, "input": "56005a0100000000",
          "before": "0000000000000000c300", "after": "56005a0100000000c300", "error": 0, "copied": 0,
@@ -93,7 +98,7 @@ def _boundary() -> None:
         (_trace()[:-1], "incomplete validator calls"),
     ):
         with raises(ValueError, msg=f"accepted a trace with {detail}") as failure:
-            packet_entry.observe(records, SYMBOLS, range(START, START + 16), 4)
+            packet_entry.observe(records, SYMBOLS, TEXT, 4)
         ensure(detail in str(failure.exception), f"refused for unrelated reason, expected {detail}")
 
 
@@ -104,28 +109,26 @@ def _ordered_framing() -> None:
     for early_access in (f"R {ARENA + 128:X} 4 0 015A0056", f"W {ARENA + 64:X} 1 0 00"):
         premature = [*records[:first_metadata_read], early_access, *records[first_metadata_read:]]
         with raises(ValueError, msg="early backing access passed with otherwise complete footprints") as failure:
-            packet_entry.observe(premature, SYMBOLS, range(START, START + 16), 4)
+            packet_entry.observe(premature, SYMBOLS, TEXT, 4)
         ensure("backing access precedes framing metadata reads" in str(failure.exception), str(failure.exception))
 
     missing_base = [record for record in records if record != pkt_base]
     with raises(ValueError, msg="backing access passed without a packet base read") as failure:
-        packet_entry.observe(missing_base, SYMBOLS, range(START, START + 16), 4)
+        packet_entry.observe(missing_base, SYMBOLS, TEXT, 4)
     ensure("backing access precedes framing metadata reads" in str(failure.exception), str(failure.exception))
 
     split_base = [f"R {PKT + 8:X} 4 0 00000080", f"R {PKT + 12:X} 4 0 00000000"]
     base_read = records.index(pkt_base)
     split = [*records[:base_read], *split_base, *records[base_read + 1:]]
-    ensure(packet_entry.observe(split, SYMBOLS, range(START, START + 16), 4)
-           == packet_entry.observe(records, SYMBOLS, range(START, START + 16), 4),
+    ensure(packet_entry.observe(split, SYMBOLS, TEXT, 4) == packet_entry.observe(records, SYMBOLS, TEXT, 4),
            "two narrower reads cover the same framing field")
 
 
 def _shared_descriptor() -> None:
     records = _trace()
-    returned = records[-1]
     restore = _stores(PKT, _words((8, 64))) + _stores(PKT, _words((8, 128)))
     with raises(ValueError, msg="a transient write to the shared packet descriptor passed") as failure:
-        packet_entry.observe([*records[:-1], *restore, returned], SYMBOLS, range(START, START + 16), 4)
+        packet_entry.observe([*records[:-2], *restore, *records[-2:]], SYMBOLS, TEXT, 4)
     ensure("write to shared packet descriptor" in str(failure.exception), str(failure.exception))
 
 
@@ -138,7 +141,28 @@ def _caller_frame() -> None:
         ([f"X 2 1 {0xC900_0000_0000_0000 | CALLER_SP:016X}"], "stack capability was not restored"),
     ):
         with raises(ValueError, msg=f"call passed with {detail}") as failure:
-            packet_entry.observe([*records[:-1], *change, records[-1]], SYMBOLS, range(START, START + 16), 4)
+            packet_entry.observe([*records[:-2], *change, *records[-2:]], SYMBOLS, TEXT, 4)
+        ensure(detail in str(failure.exception), str(failure.exception))
+
+
+def _return_sentry() -> None:
+    records = _trace()
+    lost_tag = f"X 1 0 {LINK_BITS:016X}"
+    changed_bits = f"X 1 1 {LINK_BITS ^ (1 << 56):016X}"
+    restored = f"X 1 1 {LINK_BITS:016X}"
+    other_register = dialect.encode("cjalr", [0, 5, 0], ENTRY + 8)
+    other_jump = f"I {ENTRY + 8:016X} {other_register:08X}"
+
+    ensure(packet_entry.observe([*records[:-2], lost_tag, restored, *records[-2:]], SYMBOLS, TEXT, 4)
+           == packet_entry.observe(records, SYMBOLS, TEXT, 4), "the original sentry can be restored before return")
+    for trace, detail in (
+        ([*records[:-2], lost_tag, *records[-2:]], "return sentry was not restored"),
+        ([*records[:-2], changed_bits, *records[-2:]], "return sentry was not restored"),
+        ([*records[:-2], changed_bits, records[-2], restored, records[-1]], "return sentry was not restored"),
+        ([*records[:-2], other_jump, records[-1]], "caller resumed without the ABI return instruction"),
+    ):
+        with raises(ValueError, msg=f"call passed with {detail}") as failure:
+            packet_entry.observe(trace, SYMBOLS, TEXT, 4)
         ensure(detail in str(failure.exception), str(failure.exception))
 
 
@@ -146,4 +170,5 @@ def cases() -> list[Case]:
     return [Case("validator-return-proves-neither-htif-success-nor-a-caller-assertion", _boundary),
             Case("observed-framing-reads-precede-backing-access", _ordered_framing),
             Case("validator-never-writes-the-shared-packet-descriptor", _shared_descriptor),
-            Case("validator-preserves-the-caller-frame-and-stack-capability", _caller_frame)]
+            Case("validator-preserves-the-caller-frame-and-stack-capability", _caller_frame),
+            Case("validator-resumes-the-caller-through-the-original-sentry", _return_sentry)]

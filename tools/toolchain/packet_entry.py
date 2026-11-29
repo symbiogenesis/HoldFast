@@ -5,6 +5,7 @@ import struct
 from dataclasses import asdict, dataclass, field
 from itertools import pairwise
 
+from toolchain import dialect
 from toolchain.compiler_diff import STACK_BYTES
 
 ENTRY = "PrepareAndValidatePacket"
@@ -14,6 +15,7 @@ SPAN_LAYOUT = struct.Struct("<QQQIII")
 FRAMING_FIELD_OFFSETS = range(8, 24)  # The scalar descriptor's base and length fields.
 OUTCOME_LAYOUT = struct.Struct("<IIQ")
 RESULT_BYTES = OUTCOME_LAYOUT.size + SPAN_LAYOUT.size
+RETURN_WORD = dialect.encode("cjalr", [0, 1, 0], 0)
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,7 @@ class SpanDescriptor:
 class ActiveCall:
     scenario: PacketScenario
     return_pc: int
+    return_sentry: tuple[int, int]
     stack_capability: tuple[int, int]
     writable_extents: tuple[range, ...]
     arena: int
@@ -126,8 +129,8 @@ class ActiveCall:
         }
         writable_extents = (range(stack.start, stack_pointer),
                             *(range(start, start + size) for start, size in arguments))
-        return cls(scenario, return_pc, registers[2], writable_extents, arena, result_address, dst_address,
-                   pkt_address, dst, pkt, unread_framing_addresses)
+        return cls(scenario, return_pc, registers[1], registers[2], writable_extents, arena, result_address,
+                   dst_address, pkt_address, dst, pkt, unread_framing_addresses)
 
     def record_access(self, kind: str, start: int, data: bytes, tag: str, memory: dict[int, int]) -> None:
         end = start + len(data)
@@ -155,8 +158,11 @@ class ActiveCall:
             self.tagged_result_store |= bool(result_offsets) and tag == "1"
 
     def finish(self, memory: dict[int, int], registers: dict[int, tuple[int, int]],
-               expected_mismatches: tuple[str, ...]) -> dict[str, object]:
+               sentry_used: tuple[int, int] | None, expected_mismatches: tuple[str, ...]) -> dict[str, object]:
         case = self.scenario
+        _require(sentry_used is not None, f"{case.name}: caller resumed without the ABI return instruction")
+        _require(sentry_used == registers.get(1) == self.return_sentry,
+                 f"{case.name}: return sentry was not restored")
         _require(registers.get(2) == self.stack_capability, f"{case.name}: stack capability was not restored")
         _require(len(self.result_stores) == RESULT_BYTES and not self.tagged_result_store,
                  f"{case.name}: result fields were incomplete or had a tagged store")
@@ -206,6 +212,7 @@ def observe(records: list[str], symbols: dict[str, tuple[str, int]], text: range
     memory: dict[int, int] = {}
     calls: list[dict[str, object]] = []
     active: ActiveCall | None = None
+    sentry_used = None
     for record in records:
         parts = record.split()
         kind = parts[0]
@@ -213,11 +220,12 @@ def observe(records: list[str], symbols: dict[str, tuple[str, int]], text: range
             pc = int(parts[1], 16)
             if active is not None and pc == active.return_pc:
                 expected = final_mismatches if len(calls) + 1 == count else ()
-                calls.append(active.finish(memory, registers, expected))
+                calls.append(active.finish(memory, registers, sentry_used, expected))
                 active = None
             if pc == entry:
                 _require(active is None and len(calls) < count, "unexpected validator entry")
                 active = ActiveCall.begin(SCENARIOS[len(calls)], registers, memory, stack, text)
+            sentry_used = registers.get(1) if int(parts[2], 16) == RETURN_WORD else None
         elif kind == "X":
             registers[int(parts[1])] = (int(parts[2]), int(parts[3], 16))
         elif kind in {"R", "W"}:

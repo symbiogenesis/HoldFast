@@ -529,7 +529,11 @@ by restoration before return.
 
 During each observed call, stores must stay in the callee's development stack
 below the entry stack pointer or within a writable argument. Return must
-restore the tagged stack capability, including its recorded bits.
+restore the tagged stack capability, including its recorded bits. The last
+retired instruction before the caller resumes must be the scalar ABI return
+through the original tagged sentry. The observer compares the sentry bits at
+entry, at that instruction and at caller resumption.
+[Frame and call contract](../assurance/compiler-route-contract.md#route-boundaries-and-closed-emission-family)
 
 Each frozen input also specifies the complete byte footprint. Framing refusals
 have empty backing footprints. Other exits read the expected header and payload
