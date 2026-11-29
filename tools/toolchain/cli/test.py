@@ -92,14 +92,6 @@ def _module_names(only: str | None) -> list[str]:
     return names
 
 
-def _declares(name: str) -> bool:
-    """Whether a test module's source declares `INDEPENDENT_CASES = True`."""
-    try:
-        return _DECLARED.search((TESTS / f"{name}.py").read_text(encoding="utf-8")) is not None
-    except OSError, UnicodeDecodeError:
-        return False
-
-
 def _load(name: str, split: bool | None = None) -> list[Case] | str:
     """Import a test module inside a worker and return its validated `Case` list or an error string.
 
@@ -141,33 +133,24 @@ _HEAVY_RE = re.compile(
 _CASE_RE = re.compile(r"\bCase\(")
 
 
-def _module_profile(name: str) -> tuple[int, int]:
-    """Estimate execution weight and case count for LPT scheduling and internal fan-out."""
-    path = TESTS / f"{name}.py"
+def _module_source(name: str) -> str:
     try:
-        raw = path.read_text(encoding="utf-8")
+        return (TESTS / f"{name}.py").read_text(encoding="utf-8")
     except OSError, UnicodeDecodeError:
-        return 0, 0
-    multiplier = 6 if _HEAVY_RE.search(raw) is not None else 1
+        return ""
+
+
+def _fanout_count(raw: str, total_modules: int, worker_budget: int, *, heavy: bool) -> int:
+    if worker_budget <= 1 or _DECLARED.search(raw) is None:
+        return 1
     case_count = len(_CASE_RE.findall(raw))
-    return len(raw) * multiplier, case_count
-
-
-def _fanout_count(name: str, total_modules: int, worker_budget: int, case_count: int) -> int:
-    if worker_budget <= 1 or not _declares(name):
-        return 1
-    try:
-        raw = (TESTS / f"{name}.py").read_text(encoding="utf-8")
-    except OSError, UnicodeDecodeError:
-        return 1
-    size = len(raw)
     if total_modules == 1:
         return min(worker_budget, max(1, case_count))
-    if size > 80_000 and worker_budget >= 6:
+    if len(raw) > 80_000 and worker_budget >= 6:
         return min(6, worker_budget, max(1, case_count))
-    if size > 40_000 and worker_budget >= 4:
+    if len(raw) > 40_000 and worker_budget >= 4:
         return min(4, worker_budget, max(1, case_count))
-    if _HEAVY_RE.search(raw) is not None and worker_budget >= 4 and case_count >= 4:
+    if heavy and worker_budget >= 4 and case_count >= 4:
         return min(4, max(2, worker_budget // 3), case_count)
     return 1
 
@@ -293,6 +276,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
 
     names = _module_names(only)
     splits = frozenset[str]()
+    sources: dict[str, str] = {}
     if shard is not None:
         total = len(names)
         try:
@@ -302,8 +286,9 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             return rep
         # Partition over all modules before separating split modules so adding
         # INDEPENDENT_CASES to a module does not shift other modules between shards.
-        splits = frozenset(name for name in names if _declares(name))
-        whole = [name for name in selected if name not in splits]
+        sources = {name: _module_source(name) for name in names}
+        splits = frozenset(name for name, raw in sources.items() if _DECLARED.search(raw) is not None)
+        whole = set(selected) - splits
         rep.line(f"shard {shard}: {len(whole)} of {total - len(splits)} modules"
                  + (f", and its share of the cases of {len(splits)} more" if splits else "")
                  + "; every shard must pass")
@@ -329,8 +314,10 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         worker_budget = jobs or default_jobs
         work_entries: list[tuple[int, int, str, Shard | None]] = []
         for module_index, name in enumerate(names):
-            weight, case_count = _module_profile(name)
-            fanout = _fanout_count(name, len(names), worker_budget, case_count) if shard is None else 1
+            raw = _module_source(name) if shard is None else sources[name]
+            heavy = _HEAVY_RE.search(raw) is not None
+            weight = len(raw) * (6 if heavy else 1)
+            fanout = _fanout_count(raw, len(names), worker_budget, heavy=heavy) if shard is None else 1
             if fanout > 1:
                 per_slice = max(1, weight // fanout)
                 work_entries.extend(
@@ -339,6 +326,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                 )
             else:
                 work_entries.append((weight, module_index, name, None))
+        sources.clear()
         scheduled_order = sorted(
             range(len(work_entries)),
             key=lambda idx: (-work_entries[idx][0], work_entries[idx][1]),

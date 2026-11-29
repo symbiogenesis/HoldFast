@@ -729,24 +729,27 @@ def _replay_outputs_in_rocq(
     try:
         work_dir = batch.work_dir
         used_any_prelude = False
-        tasks: list[tuple[int, str, CheckedElaboration, str, str, tuple[solver_ledger.TrustedObligation, ...]]] = []
+        tasks: list[tuple[str, str, str, int]] = []
         for index, (mod_name, output) in enumerate(outputs.items()):
-            entries = solver_ledger.ledger(output.gallina)
-            ledgers[mod_name] = entries
-            unit_stem = batch.unique_stem(f"AssuranceUnit{index}")
-            audit_stem = batch.unique_stem(f"AssuranceAudit{index}")
+            ledgers[mod_name] = solver_ledger.ledger(output.gallina)
+            unit_stem = f"AssuranceUnit{index}"
             unit_text, used_prelude = rocq_cache.use_cached_prelude(
                 output.gallina, work_dir, compiler=compiler
             )
             if used_prelude:
                 used_any_prelude = True
+            pkg_mods = _HOLDFAST_MODULE_RE.findall(output.gallina)
+            pkg_mod = pkg_mods[0] if len(pkg_mods) == 1 else ""
+            exports = solver_ledger.math_exports(output.gallina) if pkg_mod else []
+            if exports:
+                unit_text += "\nSet Printing All.\n" + "".join(
+                    f"Print Assumptions {pkg_mod}.{exp}.\n" for exp in exports
+                )
             (work_dir / f"{unit_stem}.v").write_text(unit_text, encoding="utf-8")
-            tasks.append((index, mod_name, output, unit_stem, audit_stem, entries))
+            tasks.append((mod_name, unit_stem, pkg_mod, len(exports)))
 
-        def compile_and_audit(
-            item: tuple[int, str, CheckedElaboration, str, str, tuple[solver_ledger.TrustedObligation, ...]],
-        ) -> tuple[str | None, str | None]:
-            _idx, mod_name, output, unit_stem, audit_stem, entries = item
+        def compile_and_audit(item: tuple[str, str, str, int]) -> str | None:
+            mod_name, unit_stem, pkg_mod, export_count = item
             compiled = subprocess.run(
                 [*compiler, f"{unit_stem}.v"],
                 cwd=work_dir,
@@ -758,34 +761,15 @@ def _replay_outputs_in_rocq(
             )
             if compiled.returncode != 0:
                 detail = (compiled.stderr or compiled.stdout).strip()
-                return f"Rocq compilation failed for module '{mod_name}': {detail[-1000:]}", None
-            pkg_mods = _HOLDFAST_MODULE_RE.findall(output.gallina)
-            if len(pkg_mods) != 1:
-                return f"module '{mod_name}' emitted unexpected HoldFastPackage wrapper count", None
-            pkg_mod = str(pkg_mods[0])
-            exports = solver_ledger.math_exports(output.gallina)
-            if exports:
-                audit_lines = [f"Require Import {unit_stem}.", "Set Printing All."]
-                audit_lines.extend(f"Print Assumptions {unit_stem}.{pkg_mod}.{exp}." for exp in exports)
-                audit_script = "\n".join(audit_lines) + "\n"
-                (work_dir / f"{audit_stem}.v").write_text(audit_script, encoding="utf-8")
-                audited = subprocess.run(
-                    [*compiler, f"{audit_stem}.v"],
-                    cwd=work_dir,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=False,
-                    timeout=180,
-                )
-                if audited.returncode != 0:
-                    detail = (audited.stderr or audited.stdout).strip()
-                    return f"Rocq assumption audit failed for '{mod_name}': {detail[-1000:]}", None
+                return f"Rocq compilation failed for module '{mod_name}': {detail[-1000:]}"
+            if not pkg_mod:
+                return f"module '{mod_name}' emitted unexpected HoldFastPackage wrapper count"
+            if export_count:
                 try:
-                    solver_ledger.audit(audited.stdout, len(exports), pkg_mod, entries)
+                    solver_ledger.audit(compiled.stdout, export_count, pkg_mod, ledgers[mod_name])
                 except ValueError as err:
-                    return f"Rocq assumption mismatch for '{mod_name}': {err}", None
-            return None, pkg_mod
+                    return f"Rocq assumption mismatch for '{mod_name}': {err}"
+            return None
 
         if len(tasks) <= 1:
             unit_results = [compile_and_audit(item) for item in tasks]
@@ -794,15 +778,12 @@ def _replay_outputs_in_rocq(
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 unit_results = list(pool.map(compile_and_audit, tasks))
 
-        for (_idx, _mod_name, _output, unit_stem, _audit_stem, entries), (err_msg, pkg_mod) in zip(
-            tasks, unit_results, strict=True
-        ):
+        for (mod_name, unit_stem, pkg_mod, _), err_msg in zip(tasks, unit_results, strict=True):
             if err_msg is not None:
                 errors.append(err_msg)
                 continue
-            if pkg_mod is not None:
-                all_allowed_axioms.extend(f"{unit_stem}.{pkg_mod}.{entry.axiom}" for entry in entries)
-                batch.register(unit_stem)
+            all_allowed_axioms.extend(f"{unit_stem}.{pkg_mod}.{entry.axiom}" for entry in ledgers[mod_name])
+            batch.register(unit_stem)
         if used_any_prelude:
             batch.register("HoldFastPrelude")
         if not errors and batch.units:
