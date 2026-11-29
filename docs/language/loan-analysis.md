@@ -235,12 +235,17 @@ joins early-returned values and writebacks with the fallthrough exit.
 [Lending filter source](../../tools/tests/fixtures/lending-filter-return.hf) ·
 [Lending filter replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_filter_return)
 
-Symbolic mutable `Span<byte>` collection iteration supports a single guarded
-`break` without an explicit `else` before the end of the body. The break path
-writes back the element and skips the remaining statements. The other path
-executes the remaining body and restores its element loan before the next grant.
+Symbolic mutable `Span<byte>` collection iteration supports successive top-level
+Boolean guards without an explicit `else`, ending their true branches with
+`break` or `continue`. A taken guard restores the element loan with any changes
+and skips the rest of that iteration. A `break` also leaves later elements
+untouched. The false branch checks later guards. Every back edge restores the
+element loan before the next grant.
+Rocq checks the returned count, the owner bytes after either break, normal
+completion and empty iteration, and the frame outside the iterated range.
 [Guarded break source](../../tools/tests/fixtures/lending-span-guarded-break.hf) ·
-[Guarded break replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_guarded_break)
+[Mixed exit source](../../tools/tests/fixtures/lending-span-mixed-exits.hf) ·
+[Mixed exit replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_mixed_exits)
 
 ### Symbolic Span separation
 
@@ -258,7 +263,7 @@ Conditional slice selection (`0` surviving write at `1` on true, `1` surviving w
 
 Symbolic range loops keep a shared view at index 3 while writing 9 across `[0, n)`: `n <= 3` proves disjointness, whereas `n <= 4` fails at return (`.Fill` uses the same half-open rule, incl. empty and view-adjacent fills); Rocq checks original/updated bytes and unchanged error state. [HoldFast source](../../tools/tests/fixtures/loop-view-return.hf) · [Kernel replay](../../tools/tests/test_holdfast_loan_returns.py#_loop_view_return)
 
-`foreach (ref byte element in values)` over symbolic-length `Span<byte>` lends elements in order and restores on writeback; terminal/unconditional `break` writes back the breaking element, freezes later iterations, checks both invariants, and restores (competing accesses, non-terminal `break`, and retained views fail). [Lending source and replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_iteration) · [Early break replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_break)
+`foreach (ref byte element in values)` over symbolic-length `Span<byte>` lends elements in order and restores on writeback. A `break` writes back the breaking element, checks the exit invariant, and freezes later iterations. Competing accesses and retained views fail. [Lending source and replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_iteration) · [Early break replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_break)
 
 A guarded `if (condition) { ...; continue; }` writes back the current element
 before lending the next one. Only the fallthrough path executes the rest of the

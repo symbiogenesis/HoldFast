@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0
+module LendingSpanMixedExits;
+
+public Nat RewriteMarkedBytes(ref Span<byte> values)
+    effects writes(values)
+    requires values.CanRead && values.CanWrite
+{
+    var visits = 0;
+    foreach (ref byte element in values) {
+        if (element == 0u8) {
+            element = 9u8;
+            break;
+        }
+        if (element == 2u8) {
+            element = 7u8;
+            continue;
+        }
+        if (element == 3u8) {
+            element = 8u8;
+            break;
+        }
+        element = 1u8;
+        visits += 1;
+    }
+    return visits;
+}

@@ -927,6 +927,103 @@ Proof. vm_compute. repeat split; reflexivity. Qed.
     ], batch=batch)
 
 
+def _lending_span_mixed_exits(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    source = (TOOLS / "tests" / "fixtures" / "lending-span-mixed-exits.hf").read_bytes()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+        gallina = elaborate(source, parsed).gallina
+        marker = b"let observed = values[0usize];"
+        conflicting = source.replace(
+            b"    requires values.CanRead", b"    requires values.Length == 4usize\n    requires values.CanRead",
+        ).replace(b"            element = 8u8;", b"            " + marker + b"\n            element = 8u8;")
+        invalid_invariant = source.replace(b"in values) {", b"in values) invariant visits == 0 {").replace(
+            b"            element = 8u8;", b"            element = 8u8;\n            visits = 1;",
+        ).replace(b"        visits += 1;\n", b"")
+        with raises(HoldFastError, msg="an owner read reached a live element loan on the later break path") as failure:
+            elaborate(conflicting, parser.parse_source(compiled, conflicting, surface=True))
+        read_line = next(number for number, line in enumerate(conflicting.splitlines(), 1) if marker in line)
+        ensure(failure.exception.kind == "type" and failure.exception.line == read_line
+               and "cannot access suspended Span owner 'values'" in failure.exception.message,
+               f"wrong location or refusal for a competing owner read: {failure.exception}")
+        with raises(HoldFastError, msg="a later break bypassed its loop invariant") as failure:
+            elaborate(invalid_invariant, parser.parse_source(compiled, invalid_invariant, surface=True))
+        ensure(failure.exception.kind == "type" and "could not be established on loop break" in failure.exception.message,
+               f"wrong refusal for an invalid break invariant: {failure.exception}")
+
+    lowered = loans.lower_function(parsed)
+    [grant] = [node.event.loan for node in lowered.graph.nodes if isinstance(node.event, loans.Borrow)]
+    writes = [node.name for node in lowered.graph.nodes
+              if node.event == loans.Access(grant.place, "write", via=grant.name)]
+    report = loans.analyze(lowered.owners, lowered.graph)
+    ensure(len(writes) == 4 and {end for path in report.paths for end in path.restorations} == {
+        loans.Restoration(node, grant.name, grant.parent, grant.place) for node in writes
+    } and all(not path.issues and not path.retained_loans for path in report.paths),
+        "every last write must restore the element loan before the loop exit or next grant")
+
+    [client] = re.findall(r"^Definition (holdfast_d\d+_RewriteMarkedBytes) :", gallina, re.MULTILINE)
+    proof = rf"""
+From Stdlib Require Import Arith.PeanoNat Lists.List.
+Import HoldFast_LendingSpanMixedExits ListNotations.
+Local Definition trial_word := holdfast_int 0.
+Local Definition trial_span := holdfast_Span trial_word.
+Local Definition trial_index := holdfast_nat_to_usize.
+Local Definition trial_byte n := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
+Local Definition trial_read := holdfast_Span_Read trial_word.
+Local Definition trial_length values := holdfast_int_to_nat 4 (holdfast_Span_Length trial_word values).
+Local Definition trial_write := holdfast_Span_Write trial_word.
+Local Definition trial_step i (state : trial_span * (nat * bool)) :=
+  if snd (snd state) then state
+  else
+    let index := trial_index i in
+    let is_byte n := holdfast_int_eq 0 (trial_read (fst state) index) (trial_byte n) in
+    let replacement :=
+      if is_byte 0 then trial_byte 9 else if is_byte 2 then trial_byte 7
+      else if is_byte 3 then trial_byte 8 else trial_byte 1 in
+    let visits := fst (snd state) in
+    let count := if is_byte 0 then visits else if is_byte 2 then visits else if is_byte 3 then visits else visits + 1 in
+    let stop := if is_byte 0 then true else if is_byte 2 then false else is_byte 3 in
+    (trial_write (fst state) index replacement, (count, stop)).
+Local Definition trial_fold values n :=
+  holdfast_NatFold (trial_span * (nat * bool)) trial_step (values, (0, false)) n.
+Local Lemma trial_fold_frame : forall values n k,
+  (forall i, i < n -> holdfast_int_ne 4 (trial_index i) k = true) ->
+  trial_read (fst (trial_fold values n)) k = trial_read values k.
+Proof.
+  intros values n. induction n as [|n IH]; intros k separate; [reflexivity|].
+  change (trial_read (fst (trial_step n (trial_fold values n))) k = trial_read values k).
+  unfold trial_step. destruct (snd (snd (trial_fold values n))); cbn [fst].
+  - apply IH. intros i earlier. apply separate. now apply Nat.lt_lt_succ_r.
+  - unfold trial_read, trial_write. rewrite holdfast_Span_Read_write_other_ne.
+    + apply IH. intros i earlier. apply separate. now apply Nat.lt_lt_succ_r.
+    + apply separate, Nat.lt_succ_diag_r.
+Qed.
+Theorem mixed_lending_exit_frame : forall values k,
+  (forall i, i < trial_length values -> holdfast_int_ne 4 (trial_index i) k = true) ->
+  trial_read ({client}_post_values values) k = trial_read values k.
+Proof.
+  intros values k separate.
+  change (trial_read (fst (trial_fold values (trial_length values))) k = trial_read values k).
+  now apply trial_fold_frame.
+Qed.
+Local Definition trial_observe (n : nat) (bytes : list nat) :=
+  let initial := holdfast_mk_span trial_word (trial_index 17) (trial_index n) true true true holdfast_bs_empty in
+  let positions := [0; 1; 2; 3; 4] in
+  let values := fold_left (fun s i => trial_write s (trial_index i) (trial_byte (nth i bytes 0))) positions initial in
+  let post := {client}_post_values values in
+  ({client} values, map (fun i => holdfast_int_to_nat 0 (trial_read post (trial_index i))) positions).
+Example mixed_lending_exit_observations :
+  map (fun n => trial_observe n [2; 4; 3; 0; 80]) [0; 1; 2; 3; 4; 5] =
+    [(0, [2; 4; 3; 0; 80]); (0, [7; 4; 3; 0; 80]); (1, [7; 1; 3; 0; 80]);
+     (1, [7; 1; 8; 0; 80]); (1, [7; 1; 8; 0; 80]); (1, [7; 1; 8; 0; 80])] /\
+  trial_observe 5 [4; 0; 2; 3; 8] = (1, [1; 9; 2; 3; 8]) /\
+  trial_observe 4 [5; 2; 6; 2; 8] = (2, [1; 7; 1; 7; 8]).
+Proof. vm_compute. repeat split; reflexivity. Qed.
+"""
+    _replay_view_proof(gallina, proof, "LendingSpanMixedExits", [
+        "mixed_lending_exit_frame", "mixed_lending_exit_observations",
+    ], batch=batch)
+
+
 def _replay_lending_source_graph(
     lowered: loans.LoweredFunction, *, batch: rocq_cache.BatchChecker | None = None,
 ) -> None:
@@ -2167,6 +2264,8 @@ def cases() -> list[Case]:
              _lending_span_break, lane="toolchain"),
         Case("guarded lending break skips the remaining Span iteration body",
              _lending_span_guarded_break, lane="toolchain"),
+        Case("successive guarded break and continue restore the Span element on every path",
+             _lending_span_mixed_exits, lane="toolchain"),
         Case("lending filtering range loop with early borrowed view return",
              _lending_filter_return, lane="toolchain"),
         Case("simultaneous exclusive disjoint sub-slice writeback",
