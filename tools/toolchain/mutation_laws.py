@@ -1,0 +1,2196 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Cell, dynamic borrow, snapshot, sharing, atomic counter, and exit law checker (Q25bh).
+
+Checks concrete protocols and qualification neighbors against
+[interior-mutability](../../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)
+and compiles accepted protocols into Gallina replay modules verified against
+`tools/rocq/mutation_cell_laws.v`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+U64_MAX = (1 << 64) - 1
+
+type ClauseKind = Literal["val_min", "val_max", "aux_eq", "aux_min", "owner_preserved"]
+type ExitKind = Literal[
+    "return",
+    "break",
+    "continue",
+    "propagate_err",
+    "await",
+    "cancel",
+    "suspend",
+    "discard",
+]
+type ResourceKind = Literal[
+    "scalar",
+    "capability",
+    "exclusive_loan",
+    "open_debt",
+    "guard",
+    "local_cell",
+    "borrow_cell",
+    "frame",
+    "closure",
+    "continuation",
+]
+
+
+@dataclass(frozen=True)
+class ClauseDecl:
+    """One named invariant conjunct on a cell's payload."""
+
+    cid: int
+    name: str
+    kind: ClauseKind
+    bound: int = 0
+
+
+@dataclass(frozen=True)
+class CellRecordData:
+    """Concrete record stored inside a local or borrow cell."""
+
+    val: int = 0
+    aux: int = 0
+    owner_id: int = 0
+    has_owner: bool = False
+
+
+@dataclass(frozen=True)
+class ResourceNode:
+    """Transitive resource tree for Capture/Dup/Dispose/Suspend/Transfer/Share checks."""
+
+    kind: ResourceKind
+    value: int = 0
+    mutable: bool = False
+    cell_id: int = 0
+    scope: int = 0
+    guard_id: int = 0
+    is_write: bool = False
+    children: tuple[ResourceNode, ...] = ()
+
+
+@dataclass(frozen=True)
+class GrantDecl:
+    """Component footprint grant declaration for manifest join checks."""
+
+    component: str
+    footprint: str
+    access: Literal["non_atomic", "atomic"] = "non_atomic"
+
+
+@dataclass(frozen=True)
+class MutationDiagnostic:
+    """One structured premise refusal or qualification diagnostic."""
+
+    code: str
+    message: str
+    premise: str
+
+
+@dataclass(frozen=True)
+class MutationStep:
+    """One concrete step in a cell/borrow/snapshot/sharing/counter/exit protocol."""
+
+    op: str
+    args: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class MutationScenario:
+    """A full concrete protocol trace to verify and optionally compile to Gallina."""
+
+    name: str
+    steps: tuple[MutationStep, ...]
+    expected_accepted: bool = True
+    expected_error_code: str | None = None
+    compile_gallina: bool = True
+
+
+@dataclass(frozen=True)
+class MutationVerdict:
+    """Verification outcome and compiled Gallina replay module (when accepted)."""
+
+    name: str
+    accepted: bool
+    diagnostics: tuple[MutationDiagnostic, ...]
+    emitted_gallina: str
+    summary: dict[str, object]
+
+
+@dataclass(frozen=True)
+class QualificationEntry:
+    """One qualification case outcome compared against its expected decision."""
+
+    case_id: str
+    expected_accepted: bool
+    expected_error_code: str | None
+    verdict: MutationVerdict
+    matched_expectation: bool
+
+
+@dataclass(frozen=True)
+class QualificationReport:
+    """Aggregate report across all built-in qualification cases and neighbors."""
+
+    all_passed: bool
+    entries: tuple[QualificationEntry, ...]
+
+
+def _clause_holds(clause: ClauseDecl, rec: CellRecordData) -> bool:
+    if clause.kind == "val_min":
+        return rec.val >= clause.bound
+    if clause.kind == "val_max":
+        return rec.val <= clause.bound
+    if clause.kind == "aux_eq":
+        return rec.aux == clause.bound
+    if clause.kind == "aux_min":
+        return rec.aux >= clause.bound
+    return rec.has_owner and rec.owner_id == clause.bound
+
+
+def _all_clauses_hold(clauses: Sequence[ClauseDecl], rec: CellRecordData) -> bool:
+    return all(_clause_holds(c, rec) for c in clauses)
+
+
+def _unlifted_clauses_hold(
+    clauses: Sequence[ClauseDecl],
+    lifted: Sequence[int],
+    rec: CellRecordData,
+) -> bool:
+    lifted_set = set(lifted)
+    return all(_clause_holds(c, rec) for c in clauses if c.cid not in lifted_set)
+
+
+def _lifted_clauses_hold(
+    clauses: Sequence[ClauseDecl],
+    lifted: Sequence[int],
+    rec: CellRecordData,
+) -> bool:
+    lifted_set = set(lifted)
+    return all(_clause_holds(c, rec) for c in clauses if c.cid in lifted_set)
+
+
+def _resource_has_cell(node: ResourceNode) -> bool:
+    if node.kind in ("local_cell", "borrow_cell"):
+        return True
+    return any(_resource_has_cell(ch) for ch in node.children)
+
+
+def _resource_has_cap_or_frame_or_loan(node: ResourceNode) -> bool:
+    if node.kind in ("capability", "frame", "exclusive_loan", "local_cell", "borrow_cell"):
+        return True
+    return any(_resource_has_cap_or_frame_or_loan(ch) for ch in node.children)
+
+
+def _resource_has_open_debt_or_guard(node: ResourceNode) -> bool:
+    if node.kind in ("open_debt", "guard"):
+        return True
+    return any(_resource_has_open_debt_or_guard(ch) for ch in node.children)
+
+
+def _resource_dup(node: ResourceNode) -> bool:
+    if node.kind == "scalar":
+        return True
+    if node.kind in ("frame", "closure", "continuation"):
+        return all(_resource_dup(ch) for ch in node.children)
+    return False
+
+
+def _resource_dispose(node: ResourceNode) -> bool:
+    if node.kind in ("open_debt", "guard"):
+        return False
+    if node.kind in ("scalar", "capability", "exclusive_loan"):
+        return True
+    return all(_resource_dispose(ch) for ch in node.children)
+
+
+def _resource_suspend(node: ResourceNode) -> bool:
+    if node.kind in ("exclusive_loan", "open_debt", "guard"):
+        return False
+    if node.kind in ("scalar", "capability"):
+        return True
+    return all(_resource_suspend(ch) for ch in node.children)
+
+
+def _resource_transfer(node: ResourceNode) -> bool:
+    return _resource_suspend(node)
+
+
+def _resource_share(node: ResourceNode) -> bool:
+    if node.kind == "scalar":
+        return True
+    if node.kind in ("closure", "continuation"):
+        return all(_resource_share(ch) for ch in node.children)
+    return False
+
+
+@dataclass
+class _LocalCellState:
+    name: str
+    cell_id: int
+    supports_empty: bool
+    clauses: tuple[ClauseDecl, ...]
+    mask: Literal["Closed", "Open"]
+    open_scope: int | None
+    lifted: tuple[int, ...]
+    content: CellRecordData | None
+    reentry_active: bool = False
+    open_close_trace: list[tuple[CellRecordData, int, tuple[int, ...], CellRecordData]] = field(
+        default_factory=list
+    )
+    replace_trace: list[tuple[CellRecordData, CellRecordData]] = field(default_factory=list)
+    open_entry_content: CellRecordData | None = None
+
+
+@dataclass
+class _BorrowCellState:
+    name: str
+    cell_id: int
+    state: Literal["Idle", "Readers", "Writer"]
+    val: CellRecordData
+    max_readers: int
+    next_id: int
+    clauses: tuple[ClauseDecl, ...]
+    readers: list[int] = field(default_factory=list)
+    writer: int | None = None
+    initial_val: CellRecordData = field(default_factory=CellRecordData)
+    trace: list[tuple[str, str, int | None, int, CellRecordData, list[int], int | None, int]] = (
+        field(default_factory=list)
+    )
+
+
+@dataclass
+class _PacketState:
+    name: str
+    cell_id: int
+    event_id: int
+    payload: tuple[int, ...]
+    published: bool = False
+    writer_live: bool = False
+    active_readers: set[str] = field(default_factory=set)
+    dma_holders: set[str] = field(default_factory=set)
+
+
+@dataclass
+class _SnapshotState:
+    name: str
+    cell_id: int
+    event_id: int
+    payload: tuple[int, ...]
+
+
+@dataclass
+class _CountCellState:
+    name: str
+    cell_id: int
+    generation: int
+    committed: int
+    allowances: dict[int, int] = field(default_factory=dict)
+    committed_reqs: set[int] = field(default_factory=set)
+    retired_gens: set[int] = field(default_factory=set)
+    initial_generation: int = 0
+    commit_order: list[tuple[int, int, int]] = field(default_factory=list)
+    stale_check: tuple[int, int] | None = None
+
+
+@dataclass
+class _CountHandleState:
+    name: str
+    cell_id: int
+    generation: int
+    index: int
+
+
+@dataclass
+class _ChildState:
+    name: str
+    status: Literal["pending", "running", "committed", "cancelled", "err", "failed"]
+    joined: bool = False
+    verdict_checked: bool = False
+
+
+def _sanitize_ident(raw: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", raw)
+    if not cleaned or not cleaned[0].isalpha():
+        return f"P_{cleaned}"
+    return cleaned
+
+
+def _as_int(val: object, default: int = 0) -> int:
+    if isinstance(val, bool):
+        return int(val)
+    if isinstance(val, int):
+        return val
+    if isinstance(val, str):
+        return int(val)
+    return default
+
+
+def _as_bool(val: object, default: bool = False) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, int):
+        return val != 0
+    if isinstance(val, str):
+        return val.lower() in {"1", "true", "yes"}
+    return default
+
+
+def _as_int_tuple(val: object) -> tuple[int, ...]:
+    if not isinstance(val, (list, tuple)):
+        return ()
+    return tuple(_as_int(x) for x in val)
+
+
+def _parse_clauses(raw: object) -> tuple[ClauseDecl, ...]:
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    out: list[ClauseDecl] = []
+    for idx, item in enumerate(raw):
+        if isinstance(item, ClauseDecl):
+            out.append(item)
+            continue
+        if not isinstance(item, Mapping):
+            continue
+        raw_kind = str(item.get("kind", "val_min"))
+        kind: ClauseKind = (
+            raw_kind
+            if raw_kind in ("val_min", "val_max", "aux_eq", "aux_min", "owner_preserved")
+            else "val_min"
+        )
+        out.append(
+            ClauseDecl(
+                cid=_as_int(item.get("cid"), idx),
+                name=str(item.get("name", f"clause_{idx}")),
+                kind=kind,
+                bound=_as_int(item.get("bound"), 0),
+            )
+        )
+    return tuple(out)
+
+
+def _parse_record(args: Mapping[str, object], prefix: str = "") -> CellRecordData:
+    raw_rec = args.get(f"{prefix}record") if prefix else args.get("record")
+    if isinstance(raw_rec, CellRecordData):
+        return raw_rec
+    if isinstance(raw_rec, Mapping):
+        return CellRecordData(
+            val=_as_int(raw_rec.get("val"), 0),
+            aux=_as_int(raw_rec.get("aux"), 0),
+            owner_id=_as_int(raw_rec.get("owner_id"), 0),
+            has_owner=_as_bool(raw_rec.get("has_owner"), False),
+        )
+    return CellRecordData(
+        val=_as_int(args.get(f"{prefix}val"), 0),
+        aux=_as_int(args.get(f"{prefix}aux"), 0),
+        owner_id=_as_int(args.get(f"{prefix}owner_id"), 0),
+        has_owner=_as_bool(args.get(f"{prefix}has_owner"), False),
+    )
+
+
+def _parse_resource(raw: object) -> ResourceNode:
+    if isinstance(raw, ResourceNode):
+        return raw
+    if not isinstance(raw, Mapping):
+        return ResourceNode(kind="scalar", value=_as_int(raw, 0))
+    raw_kind = str(raw.get("kind", "scalar"))
+    kind: ResourceKind = (
+        raw_kind
+        if raw_kind
+        in (
+            "scalar",
+            "capability",
+            "exclusive_loan",
+            "open_debt",
+            "guard",
+            "local_cell",
+            "borrow_cell",
+            "frame",
+            "closure",
+            "continuation",
+        )
+        else "scalar"
+    )
+    raw_children = raw.get("children", ())
+    children = (
+        tuple(_parse_resource(ch) for ch in raw_children)
+        if isinstance(raw_children, (list, tuple))
+        else ()
+    )
+    return ResourceNode(
+        kind=kind,
+        value=_as_int(raw.get("value"), 0),
+        mutable=_as_bool(raw.get("mutable"), False),
+        cell_id=_as_int(raw.get("cell_id"), 0),
+        scope=_as_int(raw.get("scope"), 0),
+        guard_id=_as_int(raw.get("guard_id"), 0),
+        is_write=_as_bool(raw.get("is_write"), False),
+        children=children,
+    )
+
+
+def _coq_list_nat(vals: Sequence[int]) -> str:
+    if not vals:
+        return "[]"
+    return "[" + "; ".join(str(v) for v in vals) + "]"
+
+
+def _coq_record(rec: CellRecordData) -> str:
+    b = "true" if rec.has_owner else "false"
+    return f"(MutationCellLaws.mkCellRecord {rec.val} {rec.aux} {rec.owner_id} {b})"
+
+
+def _coq_clauses(clauses: Sequence[ClauseDecl]) -> str:
+    parts: list[str] = []
+    for cl in clauses:
+        if cl.kind == "val_min":
+            pred = f"(fun r => Nat.leb {cl.bound} (MutationCellLaws.cr_val r))"
+        elif cl.kind == "val_max":
+            pred = f"(fun r => Nat.leb (MutationCellLaws.cr_val r) {cl.bound})"
+        elif cl.kind == "aux_eq":
+            pred = f"(fun r => Nat.eqb (MutationCellLaws.cr_aux r) {cl.bound})"
+        elif cl.kind == "aux_min":
+            pred = f"(fun r => Nat.leb {cl.bound} (MutationCellLaws.cr_aux r))"
+        else:
+            pred = (
+                f"(fun r => MutationCellLaws.cr_has_owner r && "
+                f"Nat.eqb (MutationCellLaws.cr_owner_id r) {cl.bound})"
+            )
+        parts.append(f"({cl.cid}, {pred})")
+    return "[" + "; ".join(parts) + "]"
+
+
+def _coq_resource(node: ResourceNode) -> str:
+    if node.kind == "scalar":
+        return f"(MutationCellLaws.RScalar {node.value})"
+    if node.kind == "capability":
+        m = "true" if node.mutable else "false"
+        return f"(MutationCellLaws.RCapability {node.value} {m})"
+    if node.kind == "exclusive_loan":
+        return f"(MutationCellLaws.RExclusiveLoan {node.cell_id})"
+    if node.kind == "open_debt":
+        return f"(MutationCellLaws.ROpenDebt {node.cell_id} {node.scope})"
+    if node.kind == "guard":
+        w = "true" if node.is_write else "false"
+        return f"(MutationCellLaws.RGuard {node.cell_id} {node.guard_id} {w})"
+    if node.kind == "local_cell":
+        inner = _coq_resource(node.children[0]) if node.children else "(MutationCellLaws.RScalar 0)"
+        return f"(MutationCellLaws.RLocalCell {node.cell_id} {inner})"
+    if node.kind == "borrow_cell":
+        inner = _coq_resource(node.children[0]) if node.children else "(MutationCellLaws.RScalar 0)"
+        return f"(MutationCellLaws.RBorrowCell {node.cell_id} {inner})"
+    if node.kind == "frame":
+        inner_list = "; ".join(_coq_resource(c) for c in node.children)
+        return f"(MutationCellLaws.RFrame [{inner_list}])"
+    if node.kind == "closure":
+        inner_list = "; ".join(_coq_resource(c) for c in node.children)
+        return f"(MutationCellLaws.RClosure [{inner_list}])"
+    inner = _coq_resource(node.children[0]) if node.children else "(MutationCellLaws.RScalar 0)"
+    return f"(MutationCellLaws.RContinuation {inner})"
+
+
+class MutationCellChecker:
+    """Checks the five cell/interference law packages and compiles accepted protocols to Gallina."""
+
+    def load_spec(self, source: Path | str | Mapping[str, object]) -> MutationScenario:
+        """Load a JSON spec file, JSON string, or mapping into a ``MutationScenario``."""
+        raw: object
+        if isinstance(source, Path):
+            raw = json.loads(source.read_text(encoding="utf-8"))
+        elif isinstance(source, str):
+            candidate = Path(source)
+            if candidate.is_file():
+                raw = json.loads(candidate.read_text(encoding="utf-8"))
+            else:
+                raw = json.loads(source)
+        else:
+            raw = source
+        if not isinstance(raw, Mapping):
+            raise ValueError("mutation law spec must be a JSON object")
+        name = str(raw.get("name", "SpecProtocol"))
+        raw_steps = raw.get("steps")
+        if not isinstance(raw_steps, list):
+            raise ValueError(f"spec {name!r} must provide a list of 'steps'")
+        steps: list[MutationStep] = []
+        for idx, item in enumerate(raw_steps):
+            if not isinstance(item, Mapping):
+                raise ValueError(f"step {idx} in {name!r} must be a JSON object")
+            op = str(item.get("op", ""))
+            if not op:
+                raise ValueError(f"step {idx} in {name!r} is missing 'op'")
+            args = {k: v for k, v in item.items() if k != "op"}
+            steps.append(MutationStep(op=op, args=args))
+        raw_err = raw.get("expected_error_code")
+        return MutationScenario(
+            name=name,
+            steps=tuple(steps),
+            expected_accepted=_as_bool(raw.get("expected_accepted"), True),
+            expected_error_code=str(raw_err) if raw_err is not None else None,
+            compile_gallina=_as_bool(raw.get("compile_gallina"), True),
+        )
+
+    def run_spec(self, spec: Path | str | Mapping[str, object] | MutationScenario) -> MutationVerdict:
+        """Load (if needed) and verify a protocol specification."""
+        scenario = spec if isinstance(spec, MutationScenario) else self.load_spec(spec)
+        return self.verify(scenario)
+
+    def verify(self, scenario: MutationScenario) -> MutationVerdict:
+        """Check every step in ``scenario`` and compile accepted protocols into Gallina."""
+        diags: list[MutationDiagnostic] = []
+        local_cells: dict[str, _LocalCellState] = {}
+        borrow_cells: dict[str, _BorrowCellState] = {}
+        packets: dict[str, _PacketState] = {}
+        snapshots: dict[str, _SnapshotState] = {}
+        count_cells: dict[str, _CountCellState] = {}
+        handles: dict[str, _CountHandleState] = {}
+        children: dict[str, _ChildState] = {}
+        move_tokens: dict[str, tuple[str, CellRecordData, int]] = {}
+        guard_owners: dict[str, tuple[str, Literal["read", "write"], int]] = {}
+        pending_verdicts: set[str] = set()
+        historical_loads: dict[str, int] = {}
+        snap_checks: list[tuple[_SnapshotState, _PacketState, int]] = []
+        share_checks: list[ResourceNode] = []
+        checked_exits: list[ExitKind] = []
+        verified_ops: list[str] = []
+
+        def fail(code: str, msg: str, premise: str) -> None:
+            diags.append(MutationDiagnostic(code=code, message=msg, premise=premise))
+
+        for step in scenario.steps:
+            op = step.op
+            args = step.args
+            verified_ops.append(op)
+
+            if op == "init_local_cell":
+                cname = str(args.get("cell", "cell0"))
+                rec = _parse_record(args)
+                clauses = _parse_clauses(args.get("clauses"))
+                if not _all_clauses_hold(clauses, rec):
+                    fail(
+                        "cell-initial-invariant-invalid",
+                        f"{cname}: initial value fails declared cell invariant",
+                        "MUT-CELL initial invariant",
+                    )
+                    continue
+                local_cells[cname] = _LocalCellState(
+                    name=cname,
+                    cell_id=_as_int(args.get("cell_id"), len(local_cells) + 1),
+                    supports_empty=_as_bool(args.get("supports_empty"), False),
+                    clauses=clauses,
+                    mask="Closed",
+                    open_scope=None,
+                    lifted=(),
+                    content=rec,
+                )
+
+            elif op == "cell_open":
+                cname = str(args.get("cell", "cell0"))
+                lc = local_cells.get(cname)
+                if lc is None:
+                    fail("cell-unknown", f"unknown local cell {cname!r}", "MUT-CELL lookup")
+                    continue
+                if lc.mask == "Open":
+                    fail(
+                        "cell-reopen-refused",
+                        f"{cname}: cannot reopen cell while scope {lc.open_scope} is active",
+                        "MUT-CELL open mask exclusion",
+                    )
+                    continue
+                if lc.content is None:
+                    fail(
+                        "cell-empty-cannot-open",
+                        f"{cname}: cannot open Empty cell",
+                        "MUT-CELL Full state required",
+                    )
+                    continue
+                lc.mask = "Open"
+                lc.open_scope = _as_int(args.get("scope"), 1)
+                lc.lifted = _as_int_tuple(args.get("lifted"))
+                lc.open_entry_content = lc.content
+
+            elif op == "cell_write_open":
+                cname = str(args.get("cell", "cell0"))
+                lc = local_cells.get(cname)
+                if lc is None or lc.mask != "Open" or lc.content is None:
+                    fail(
+                        "cell-not-open",
+                        f"{cname}: write requires an active open invariant",
+                        "MUT-CELL open state",
+                    )
+                    continue
+                rec = _parse_record(args)
+                if not _unlifted_clauses_hold(lc.clauses, lc.lifted, rec):
+                    fail(
+                        "cell-unlifted-invariant-violated",
+                        f"{cname}: open write invalidated an unlifted conjunct without re-establishing it",
+                        "MUT-CELL selective conjunct preservation",
+                    )
+                    continue
+                lc.content = rec
+
+            elif op == "cell_close":
+                cname = str(args.get("cell", "cell0"))
+                lc = local_cells.get(cname)
+                if lc is None or lc.mask != "Open" or lc.content is None or lc.open_scope is None:
+                    fail(
+                        "cell-missing-close-debt",
+                        f"{cname}: no live CloseDebt to consume",
+                        "MUT-CELL close debt linearity",
+                    )
+                    continue
+                if not _lifted_clauses_hold(lc.clauses, lc.lifted, lc.content):
+                    fail(
+                        "cell-lifted-invariant-violated",
+                        f"{cname}: lifted conjunct does not hold at close",
+                        "MUT-CELL close invariant proof",
+                    )
+                    continue
+                if not _unlifted_clauses_hold(lc.clauses, lc.lifted, lc.content):
+                    fail(
+                        "cell-unlifted-invariant-violated",
+                        f"{cname}: unlifted conjunct failed before close",
+                        "MUT-CELL unlifted invariant",
+                    )
+                    continue
+                if lc.open_entry_content is not None:
+                    lc.open_close_trace.append(
+                        (lc.open_entry_content, lc.open_scope, lc.lifted, lc.content)
+                    )
+                lc.mask = "Closed"
+                lc.open_scope = None
+                lc.lifted = ()
+                lc.open_entry_content = None
+
+            elif op == "cell_replace":
+                cname = str(args.get("cell", "cell0"))
+                lc = local_cells.get(cname)
+                if lc is None or lc.mask != "Closed" or lc.content is None:
+                    fail(
+                        "cell-replace-invalid-state",
+                        f"{cname}: replace requires a Closed Full cell",
+                        "MUT-CELL replace",
+                    )
+                    continue
+                rec_new = _parse_record(args)
+                if not _all_clauses_hold(lc.clauses, rec_new):
+                    fail(
+                        "cell-replace-invariant-violated",
+                        f"{cname}: replacement value fails cell invariant",
+                        "MUT-CELL replace invariant",
+                    )
+                    continue
+                old_rec = lc.content
+                lc.content = rec_new
+                lc.replace_trace.append((old_rec, rec_new))
+                tok = str(args.get("move_token", f"{cname}_old"))
+                move_tokens[tok] = (cname, old_rec, 1)
+
+            elif op == "cell_return_displaced":
+                tok = str(args.get("move_token", "cell0_old"))
+                copies = _as_int(args.get("copies"), 1)
+                entry = move_tokens.get(tok)
+                if entry is None:
+                    fail(
+                        "cell-missing-move-token",
+                        f"displaced value {tok!r} is missing or already moved",
+                        "MUT-CELL linear move",
+                    )
+                    continue
+                cname, old_rec, remaining = entry
+                if copies <= 0 or copies > remaining:
+                    fail(
+                        "cell-double-move-split",
+                        f"{cname}: returning {copies} copies of displaced value fails linear move split ({remaining} available)",
+                        "MUT-CELL replace single-move linearity",
+                    )
+                    continue
+                move_tokens[tok] = (cname, old_rec, remaining - copies)
+
+            elif op == "cell_take":
+                cname = str(args.get("cell", "cell0"))
+                lc = local_cells.get(cname)
+                if lc is None or lc.mask != "Closed":
+                    fail("cell-take-invalid", f"{cname}: take requires Closed cell", "MUT-CELL take")
+                    continue
+                if not lc.supports_empty:
+                    fail(
+                        "cell-take-unsupported",
+                        f"{cname}: take requires invariant supporting Empty",
+                        "MUT-CELL take eligibility",
+                    )
+                    continue
+                if lc.content is None:
+                    fail("cell-take-empty", f"{cname}: cell is already Empty", "MUT-CELL take Full")
+                    continue
+                tok = str(args.get("move_token", f"{cname}_taken"))
+                move_tokens[tok] = (cname, lc.content, 1)
+                lc.content = None
+
+            elif op == "cell_put":
+                cname = str(args.get("cell", "cell0"))
+                lc = local_cells.get(cname)
+                if lc is None or lc.mask != "Closed" or not lc.supports_empty:
+                    fail("cell-put-invalid", f"{cname}: put requires Closed Empty-capable cell", "MUT-CELL put")
+                    continue
+                rec_new = _parse_record(args)
+                if lc.content is not None:
+                    if _as_bool(args.get("expect_installed"), False):
+                        fail(
+                            "cell-put-occupied",
+                            f"{cname}: put on occupied cell returned unconsumed replacement",
+                            "MUT-CELL put occupancy",
+                        )
+                    continue
+                if not _all_clauses_hold(lc.clauses, rec_new):
+                    fail("cell-put-invariant-violated", f"{cname}: put value fails invariant", "MUT-CELL put")
+                    continue
+                lc.content = rec_new
+
+            elif op == "cell_reenter":
+                cname = str(args.get("cell", "cell0"))
+                lc = local_cells.get(cname)
+                if lc is not None and lc.mask == "Open":
+                    via = str(args.get("via", "pure-looking getter"))
+                    fail(
+                        "cell-reentrant-access-under-open-invariant",
+                        f"{cname}: reentrant access via {via} conflicts with open invariant",
+                        "MUT-CELL open-invariant callback non-reentry",
+                    )
+
+            elif op == "escape_view":
+                cname = str(args.get("cell", "cell0"))
+                carrier = str(args.get("carrier", "wrapper"))
+                fail(
+                    "cell-view-escape-scope-closure",
+                    f"{cname}: returned scoped view retained in {carrier} fails scope closure",
+                    "MUT-CELL / MUT-SHARE result capture exclusion",
+                )
+
+            elif op == "init_borrow_cell":
+                cname = str(args.get("cell", "bcell0"))
+                rec = _parse_record(args)
+                clauses = _parse_clauses(args.get("clauses"))
+                if not _all_clauses_hold(clauses, rec):
+                    fail(
+                        "borrow-initial-invariant-invalid",
+                        f"{cname}: initial borrow cell value fails invariant",
+                        "MUT-BORROW initial invariant",
+                    )
+                    continue
+                borrow_cells[cname] = _BorrowCellState(
+                    name=cname,
+                    cell_id=_as_int(args.get("cell_id"), len(borrow_cells) + 1),
+                    state="Idle",
+                    val=rec,
+                    max_readers=_as_int(args.get("max_readers"), 4),
+                    next_id=1,
+                    clauses=clauses,
+                    initial_val=rec,
+                )
+
+            elif op == "try_read":
+                cname = str(args.get("cell", "bcell0"))
+                bc = borrow_cells.get(cname)
+                if bc is None:
+                    fail("borrow-unknown", f"unknown borrow cell {cname!r}", "MUT-BORROW lookup")
+                    continue
+                gname = str(args.get("guard", f"{cname}_r{bc.next_id}"))
+                expect_outcome = str(args.get("expect", "ok"))
+                if bc.state == "Writer":
+                    if expect_outcome == "ok":
+                        fail(
+                            "borrow-conflict-writer-active",
+                            f"{cname}: try_read returned BorrowConflict while writer active",
+                            "MUT-BORROW writer exclusion",
+                        )
+                    else:
+                        vname = str(args.get("verdict", gname))
+                        pending_verdicts.add(vname)
+                        bc.trace.append(
+                            ("try_read_conflict", bc.state, None, bc.next_id, bc.val, list(bc.readers), bc.writer, bc.max_readers)
+                        )
+                    continue
+                if len(bc.readers) >= bc.max_readers:
+                    if expect_outcome == "ok":
+                        fail(
+                            "borrow-reader-capacity-exhausted",
+                            f"{cname}: reader capacity ({bc.max_readers}) exhausted without wraparound",
+                            "MUT-BORROW bounded reader capacity",
+                        )
+                    else:
+                        vname = str(args.get("verdict", gname))
+                        pending_verdicts.add(vname)
+                        bc.trace.append(
+                            ("try_read_capacity", bc.state, None, bc.next_id, bc.val, list(bc.readers), bc.writer, bc.max_readers)
+                        )
+                    continue
+                if expect_outcome != "ok":
+                    fail(
+                        "borrow-unexpected-success",
+                        f"{cname}: expected {expect_outcome} but try_read succeeded",
+                        "MUT-BORROW outcome",
+                    )
+                    continue
+                gid = bc.next_id
+                bc.next_id += 1
+                bc.state = "Readers"
+                bc.readers.append(gid)
+                guard_owners[gname] = (cname, "read", gid)
+                bc.trace.append(
+                    ("try_read", "Readers", gid, bc.next_id, bc.val, list(bc.readers), None, bc.max_readers)
+                )
+
+            elif op == "try_write":
+                cname = str(args.get("cell", "bcell0"))
+                bc = borrow_cells.get(cname)
+                if bc is None:
+                    fail("borrow-unknown", f"unknown borrow cell {cname!r}", "MUT-BORROW lookup")
+                    continue
+                gname = str(args.get("guard", f"{cname}_w{bc.next_id}"))
+                expect_outcome = str(args.get("expect", "ok"))
+                if bc.state != "Idle":
+                    if expect_outcome == "ok":
+                        fail(
+                            "borrow-conflict-active-borrow",
+                            f"{cname}: try_write returned BorrowConflict in state {bc.state}",
+                            "MUT-BORROW reader/writer exclusion",
+                        )
+                    else:
+                        vname = str(args.get("verdict", gname))
+                        pending_verdicts.add(vname)
+                        bc.trace.append(
+                            ("try_write_conflict", bc.state, None, bc.next_id, bc.val, list(bc.readers), bc.writer, bc.max_readers)
+                        )
+                    continue
+                if expect_outcome != "ok":
+                    fail(
+                        "borrow-unexpected-success",
+                        f"{cname}: expected {expect_outcome} but try_write succeeded",
+                        "MUT-BORROW outcome",
+                    )
+                    continue
+                gid = bc.next_id
+                bc.next_id += 1
+                bc.state = "Writer"
+                bc.writer = gid
+                guard_owners[gname] = (cname, "write", gid)
+                bc.trace.append(
+                    ("try_write", "Writer", gid, bc.next_id, bc.val, [], gid, bc.max_readers)
+                )
+
+            elif op == "release_read":
+                cname = str(args.get("cell", "bcell0"))
+                gname = str(args.get("guard", ""))
+                bc = borrow_cells.get(cname)
+                gentry = guard_owners.get(gname)
+                if bc is None or gentry is None or gentry[0] != cname or gentry[1] != "read":
+                    fail(
+                        "borrow-forged-or-duplicate-guard-release",
+                        f"{cname}: forged, mismatched, or duplicate release of read guard {gname!r}",
+                        "MUT-BORROW sealed guard linearity",
+                    )
+                    continue
+                gid = gentry[2]
+                if bc.state != "Readers" or gid not in bc.readers:
+                    fail(
+                        "borrow-forged-or-duplicate-guard-release",
+                        f"{cname}: read guard {gname!r} (id={gid}) is not active",
+                        "MUT-BORROW exact guard decrement",
+                    )
+                    continue
+                bc.readers.remove(gid)
+                del guard_owners[gname]
+                if not bc.readers:
+                    bc.state = "Idle"
+                bc.trace.append(
+                    ("release_read", bc.state, gid, bc.next_id, bc.val, list(bc.readers), None, bc.max_readers)
+                )
+
+            elif op == "release_write":
+                cname = str(args.get("cell", "bcell0"))
+                gname = str(args.get("guard", ""))
+                bc = borrow_cells.get(cname)
+                gentry = guard_owners.get(gname)
+                if bc is None or gentry is None or gentry[0] != cname or gentry[1] != "write":
+                    fail(
+                        "borrow-forged-or-duplicate-guard-release",
+                        f"{cname}: forged or duplicate release of write guard {gname!r}",
+                        "MUT-BORROW write guard linearity",
+                    )
+                    continue
+                gid = gentry[2]
+                if bc.state != "Writer" or bc.writer != gid:
+                    fail(
+                        "borrow-forged-or-duplicate-guard-release",
+                        f"{cname}: write guard {gname!r} does not match active writer",
+                        "MUT-BORROW write guard identity",
+                    )
+                    continue
+                new_rec = _parse_record(args) if ("val" in args or "record" in args) else bc.val
+                if not _all_clauses_hold(bc.clauses, new_rec):
+                    fail(
+                        "borrow-write-invariant-violated",
+                        f"{cname}: updated value at write guard release violates cell invariant",
+                        "MUT-BORROW release_write invariant",
+                    )
+                    continue
+                bc.val = new_rec
+                bc.writer = None
+                bc.state = "Idle"
+                del guard_owners[gname]
+                bc.trace.append(
+                    ("release_write", "Idle", gid, bc.next_id, bc.val, [], None, bc.max_readers)
+                )
+
+            elif op == "consume_verdict":
+                vname = str(args.get("verdict", ""))
+                pending_verdicts.discard(vname)
+
+            elif op == "silent_promote_failed":
+                vname = str(args.get("verdict", "borrow_or_capacity_err"))
+                fail(
+                    "exit-silent-failed-promotion",
+                    f"{vname}: silent promotion of BorrowConflict/CapacityExhausted to Failed violates outcome policy",
+                    "MUT-EXIT task outcome policy",
+                )
+
+            elif op == "init_packet":
+                pname = str(args.get("packet", "pkt0"))
+                packets[pname] = _PacketState(
+                    name=pname,
+                    cell_id=_as_int(args.get("cell_id"), len(packets) + 1),
+                    event_id=_as_int(args.get("event_id"), 1),
+                    payload=_as_int_tuple(args.get("payload")),
+                    published=_as_bool(args.get("published"), False),
+                    writer_live=_as_bool(args.get("writer_live"), False),
+                )
+
+            elif op == "take_snapshot":
+                pname = str(args.get("packet", "pkt0"))
+                sname = str(args.get("snapshot", "snap0"))
+                pkt = packets.get(pname)
+                if pkt is None:
+                    fail("snapshot-unknown-packet", f"unknown packet {pname!r}", "MUT-SNAPSHOT")
+                    continue
+                snapshots[sname] = _SnapshotState(
+                    name=sname,
+                    cell_id=pkt.cell_id,
+                    event_id=pkt.event_id,
+                    payload=pkt.payload,
+                )
+
+            elif op == "replace_packet":
+                pname = str(args.get("packet", "pkt0"))
+                pkt = packets.get(pname)
+                if pkt is None:
+                    fail("snapshot-unknown-packet", f"unknown packet {pname!r}", "MUT-SNAPSHOT")
+                    continue
+                pkt.event_id += 1
+                pkt.payload = _as_int_tuple(args.get("payload"))
+
+            elif op == "read_snapshot":
+                sname = str(args.get("snapshot", "snap0"))
+                idx = _as_int(args.get("index"), 0)
+                snap = snapshots.get(sname)
+                if snap is None or idx < 0 or idx >= len(snap.payload):
+                    fail(
+                        "snapshot-index-out-of-bounds",
+                        f"{sname}: snapshot index {idx} out of bounds",
+                        "MUT-SNAPSHOT bound",
+                    )
+
+            elif op == "read_current":
+                pname = str(args.get("packet", "pkt0"))
+                idx = _as_int(args.get("index"), 0)
+                pkt = packets.get(pname)
+                if pkt is None:
+                    fail("snapshot-unknown-packet", f"unknown packet {pname!r}", "MUT-SNAPSHOT")
+                    continue
+                if pkt.writer_live:
+                    fail(
+                        "snapshot-current-under-writer",
+                        f"{pname}: current read under live writer lacks exclusion",
+                        "MUT-SNAPSHOT exclusion",
+                    )
+                    continue
+                if idx < 0 or idx >= len(pkt.payload):
+                    sname = str(args.get("snapshot", ""))
+                    if sname and sname in snapshots:
+                        snap_checks.append((snapshots[sname], _PacketState(
+                            name=pkt.name,
+                            cell_id=pkt.cell_id,
+                            event_id=pkt.event_id,
+                            payload=pkt.payload,
+                        ), idx))
+                    fail(
+                        "snapshot-current-bound-invalidated",
+                        f"{pname}: current index {idx} invalidated after length change to {len(pkt.payload)}",
+                        "MUT-SNAPSHOT fresh bound and resource predicate",
+                    )
+
+            elif op == "record_snapshot_comparison":
+                sname = str(args.get("snapshot", "snap0"))
+                pname = str(args.get("packet", "pkt0"))
+                idx = _as_int(args.get("index"), 0)
+                snap = snapshots.get(sname)
+                pkt = packets.get(pname)
+                if snap is None or pkt is None:
+                    fail("snapshot-unknown", "missing snapshot or packet", "MUT-SNAPSHOT")
+                    continue
+                if idx < 0 or idx >= len(snap.payload):
+                    fail("snapshot-index-out-of-bounds", f"{sname}: invalid snapshot index {idx}", "MUT-SNAPSHOT")
+                    continue
+                if idx < len(pkt.payload):
+                    fail("snapshot-expected-current-invalidation", f"{pname}: expected index {idx} to be invalidated", "MUT-SNAPSHOT")
+                    continue
+                snap_checks.append((
+                    snap,
+                    _PacketState(pkt.name, pkt.cell_id, pkt.event_id, pkt.payload),
+                    idx,
+                ))
+
+            elif op == "copy_nonatomic_payload":
+                pname = str(args.get("packet", "pkt0"))
+                pkt = packets.get(pname)
+                if pkt is None or pkt.writer_live:
+                    fail(
+                        "snapshot-nonatomic-copy-under-writer",
+                        f"{pname}: non-atomic payload copy under live writer fails exclusive-access premise (seq counters cannot repair)",
+                        "MUT-SNAPSHOT / MUT-PUBLISH exclusive access",
+                    )
+
+            elif op == "publish_spsc":
+                pname = str(args.get("packet", "pkt0"))
+                pkt = packets.get(pname)
+                if pkt is None:
+                    fail("publish-unknown-packet", f"unknown packet {pname!r}", "MUT-PUBLISH")
+                    continue
+                pkt.writer_live = False
+                pkt.published = True
+
+            elif op == "spsc_acquire_reader":
+                pname = str(args.get("packet", "pkt0"))
+                rname = str(args.get("reader", "r0"))
+                pkt = packets.get(pname)
+                if pkt is None or not pkt.published:
+                    fail("publish-not-published", f"{pname}: reader acquire before publication", "MUT-PUBLISH")
+                    continue
+                pkt.active_readers.add(rname)
+
+            elif op == "spsc_release_reader":
+                pname = str(args.get("packet", "pkt0"))
+                rname = str(args.get("reader", "r0"))
+                pkt = packets.get(pname)
+                if pkt is None or rname not in pkt.active_readers:
+                    fail("publish-unknown-reader", f"{pname}: unknown reader {rname!r}", "MUT-PUBLISH")
+                    continue
+                pkt.active_readers.remove(rname)
+
+            elif op == "spsc_reclaim_write":
+                pname = str(args.get("packet", "pkt0"))
+                pkt = packets.get(pname)
+                if pkt is None:
+                    fail("publish-unknown-packet", f"unknown packet {pname!r}", "MUT-PUBLISH")
+                    continue
+                if pkt.active_readers or pkt.dma_holders:
+                    fail(
+                        "publish-early-reclaim-active-holders",
+                        f"{pname}: cannot reclaim write while readers/DMA holders remain active",
+                        "MUT-PUBLISH reader/DMA quiescence",
+                    )
+                    continue
+                pkt.published = False
+                pkt.writer_live = True
+
+            elif op == "check_dup":
+                node = _parse_resource(args.get("resource"))
+                if not _resource_dup(node):
+                    if _resource_has_cell(node):
+                        fail(
+                            "share-dup-rejects-captured-owner",
+                            "callback/closure transitively captures cell/owner and fails Dup regardless of grade",
+                            "MUT-SHARE transitive Dup",
+                        )
+                    else:
+                        fail(
+                            "share-dup-rejected",
+                            "resource is not transitively duplicable",
+                            "MUT-SHARE transitive Dup",
+                        )
+
+            elif op == "check_share":
+                node = _parse_resource(args.get("resource"))
+                if not _resource_share(node):
+                    if _resource_has_cap_or_frame_or_loan(node):
+                        fail(
+                            "share-rejects-capability-or-frame",
+                            "Share rejects capabilities, mutable capabilities, frames, exclusive loans, and local/borrow cells",
+                            "MUT-SHARE transitive Share",
+                        )
+                    else:
+                        fail("share-rejected", "resource is not Share-eligible", "MUT-SHARE")
+                else:
+                    share_checks.append(node)
+
+            elif op == "check_dispose":
+                node = _parse_resource(args.get("resource"))
+                if not _resource_dispose(node):
+                    fail(
+                        "share-dispose-forbids-open-obligation",
+                        "Dispose rejects open debts or live guards",
+                        "MUT-SHARE transitive Dispose",
+                    )
+
+            elif op == "check_suspend":
+                node = _parse_resource(args.get("resource"))
+                if not _resource_suspend(node):
+                    fail(
+                        "share-suspend-rejected",
+                        "Suspend rejects open debts, live guards, or exclusive loans",
+                        "MUT-SHARE transitive Suspend",
+                    )
+
+            elif op == "check_transfer":
+                node = _parse_resource(args.get("resource"))
+                if not _resource_transfer(node):
+                    fail(
+                        "share-transfer-rejected",
+                        "Transfer rejects non-quiescent state (open debt, guard, or loan)",
+                        "MUT-SHARE transitive Transfer",
+                    )
+
+            elif op == "init_count_cell":
+                cname = str(args.get("cell", "cc0"))
+                gen = _as_int(args.get("generation"), 1)
+                count_cells[cname] = _CountCellState(
+                    name=cname,
+                    cell_id=_as_int(args.get("cell_id"), len(count_cells) + 1),
+                    generation=gen,
+                    committed=_as_int(args.get("committed"), 0),
+                    initial_generation=gen,
+                )
+
+            elif op == "issue_handle":
+                cname = str(args.get("cell", "cc0"))
+                hname = str(args.get("handle", "h0"))
+                cc = count_cells.get(cname)
+                if cc is None:
+                    fail("count-unknown-cell", f"unknown count cell {cname!r}", "MUT-ATOMIC")
+                    continue
+                handles[hname] = _CountHandleState(
+                    name=hname,
+                    cell_id=cc.cell_id,
+                    generation=cc.generation,
+                    index=_as_int(args.get("index"), 0),
+                )
+
+            elif op == "issue_allowance":
+                cname = str(args.get("cell", "cc0"))
+                req = _as_int(args.get("req"), 1)
+                amount = _as_int(args.get("amount"), 0)
+                cc = count_cells.get(cname)
+                if cc is None:
+                    fail("count-unknown-cell", f"unknown count cell {cname!r}", "MUT-ATOMIC")
+                    continue
+                if amount < 0:
+                    fail("count-negative-allowance", "allowance must be nonnegative", "MUT-ATOMIC")
+                    continue
+                if req in cc.allowances or req in cc.committed_reqs:
+                    fail("count-duplicate-request", f"duplicate request id {req}", "MUT-ATOMIC")
+                    continue
+                outstanding = sum(cc.allowances.values())
+                if cc.committed + outstanding + amount > U64_MAX:
+                    fail(
+                        "count-u64-overflow",
+                        f"{cname}: committed ({cc.committed}) + outstanding ({outstanding}) + {amount} exceeds U64_MAX",
+                        "MUT-ATOMIC U64_MAX conservation",
+                    )
+                    continue
+                cc.allowances[req] = amount
+
+            elif op == "check_below_limit":
+                cname = str(args.get("cell", "cc0"))
+                cc = count_cells.get(cname)
+                if cc is not None:
+                    historical_loads[cname] = cc.committed
+
+            elif op == "commit_add":
+                cname = str(args.get("cell", "cc0"))
+                hname = str(args.get("handle", "h0"))
+                req = _as_int(args.get("req"), 1)
+                cc = count_cells.get(cname)
+                h = handles.get(hname)
+                if cc is None:
+                    fail("count-unknown-cell", f"unknown count cell {cname!r}", "MUT-ATOMIC")
+                    continue
+                if h is None or h.cell_id != cc.cell_id or h.generation != cc.generation:
+                    fail(
+                        "count-stale-generation-handle",
+                        f"{cname}: handle {hname!r} fails generation/rights retirement premise (even with matching scalar index)",
+                        "MUT-PUBLISH / R-12-099 generation retirement",
+                    )
+                    continue
+                if req in cc.committed_reqs:
+                    fail(
+                        "count-double-consume-addonce",
+                        f"{cname}: AddOnce token for req={req} already consumed",
+                        "MUT-ATOMIC linear AddOnce consumption",
+                    )
+                    continue
+                if req not in cc.allowances:
+                    fail(
+                        "count-unbudgeted-add",
+                        f"{cname}: commit_add without AddOnce allowance (historical load cannot exclude concurrent overflow)",
+                        "MUT-ATOMIC AddOnce conservation",
+                    )
+                    continue
+                amt = cc.allowances.pop(req)
+                cc.committed += amt
+                cc.committed_reqs.add(req)
+                cc.commit_order.append((req, amt, h.index))
+
+            elif op == "cancel_precommit":
+                cname = str(args.get("cell", "cc0"))
+                req = _as_int(args.get("req"), 1)
+                cc = count_cells.get(cname)
+                if cc is None:
+                    fail("count-unknown-cell", f"unknown count cell {cname!r}", "MUT-EXIT")
+                    continue
+                if req in cc.committed_reqs:
+                    if _as_bool(args.get("expect_cancelled"), False):
+                        fail(
+                            "exit-postcommit-too-late",
+                            f"{cname}: req={req} already committed; postcommit cancel must return too_late without decrement",
+                            "MUT-EXIT / R-12-097 postcommit too_late",
+                        )
+                    continue
+                cc.allowances.pop(req, None)
+
+            elif op == "retire_generation":
+                cname = str(args.get("cell", "cc0"))
+                cc = count_cells.get(cname)
+                if cc is None:
+                    fail("count-unknown-cell", f"unknown count cell {cname!r}", "MUT-PUBLISH")
+                    continue
+                if cc.allowances:
+                    fail(
+                        "count-retire-with-live-allowances",
+                        f"{cname}: cannot retire generation with outstanding allowances",
+                        "MUT-PUBLISH generation quiescence",
+                    )
+                    continue
+                cc.retired_gens.add(cc.generation)
+                cc.generation += 1
+                cc.committed = 0
+                cc.committed_reqs.clear()
+
+            elif op == "lower_atomic":
+                inst = str(args.get("instruction", "AMOADD.d"))
+                if inst not in ("AMOADD.d", "AMOADD.w"):
+                    fail(
+                        "atomic-unsupported-lowering",
+                        f"unsupported atomic lowering {inst!r}; target requires exact admitted Zaamo/Zabha op",
+                        "MUT-ATOMIC exact-op lowering",
+                    )
+
+            elif op == "check_manifest_join":
+                raw_grants = args.get("grants", ())
+                grants: list[GrantDecl] = []
+                if isinstance(raw_grants, (list, tuple)):
+                    for g in raw_grants:
+                        if isinstance(g, Mapping):
+                            acc_raw = str(g.get("access", "non_atomic"))
+                            acc: Literal["non_atomic", "atomic"] = (
+                                "atomic" if acc_raw == "atomic" else "non_atomic"
+                            )
+                            grants.append(
+                                GrantDecl(
+                                    component=str(g.get("component", "c")),
+                                    footprint=str(g.get("footprint", "fp")),
+                                    access=acc,
+                                )
+                            )
+                by_fp: dict[str, list[GrantDecl]] = {}
+                for g in grants:
+                    by_fp.setdefault(g.footprint, []).append(g)
+                for fp, group in by_fp.items():
+                    non_atomic_comps = {g.component for g in group if g.access == "non_atomic"}
+                    if len(non_atomic_comps) > 1:
+                        fail(
+                            "manifest-overlapping-nonatomic-grants",
+                            f"footprint {fp!r} has overlapping non-atomic grants across {sorted(non_atomic_comps)}",
+                            "R-05-096b manifest join",
+                        )
+
+            elif op == "register_child":
+                ch_name = str(args.get("child", "child0"))
+                raw_st = str(args.get("status", "running"))
+                status: Literal["pending", "running", "committed", "cancelled", "err", "failed"] = (
+                    raw_st
+                    if raw_st in ("pending", "running", "committed", "cancelled", "err", "failed")
+                    else "running"
+                )
+                children[ch_name] = _ChildState(name=ch_name, status=status)
+
+            elif op == "join_child":
+                ch_name = str(args.get("child", "child0"))
+                ch = children.get(ch_name)
+                if ch is not None:
+                    ch.joined = True
+
+            elif op == "parent_reuse_buffer":
+                ch_name = str(args.get("child", "child0"))
+                ch = children.get(ch_name)
+                if ch is not None and not ch.joined:
+                    fail(
+                        "exit-pre-join-parent-reuse",
+                        f"parent cannot reuse buffer before joining child {ch_name!r}",
+                        "MUT-EXIT terminal join before reuse",
+                    )
+
+            elif op == "check_exit":
+                raw_k = str(args.get("kind", "return"))
+                ekind: ExitKind = (
+                    raw_k
+                    if raw_k
+                    in (
+                        "return",
+                        "break",
+                        "continue",
+                        "propagate_err",
+                        "await",
+                        "cancel",
+                        "suspend",
+                        "discard",
+                    )
+                    else "return"
+                )
+                open_cells = [c.name for c in local_cells.values() if c.mask == "Open"]
+                if open_cells:
+                    fail(
+                        "exit-open-invariant-debt",
+                        f"cannot perform {ekind} while CloseDebt is open on {open_cells}",
+                        "MUT-EXIT closed-invariant requirement",
+                    )
+                    continue
+                if guard_owners:
+                    fail(
+                        "exit-open-borrow-guard",
+                        f"cannot perform {ekind} while borrow guards {sorted(guard_owners)} remain open",
+                        "MUT-EXIT guard closure",
+                    )
+                    continue
+                if ekind in ("await", "cancel", "suspend", "discard"):
+                    unretired = [
+                        (c.name, sorted(c.allowances))
+                        for c in count_cells.values()
+                        if c.allowances
+                    ]
+                    if unretired:
+                        fail(
+                            "exit-unretired-allowance",
+                            f"cannot perform {ekind} with unretired AddOnce allowances {unretired}",
+                            "MUT-EXIT allowance retirement",
+                        )
+                        continue
+                unjoined = [c.name for c in children.values() if not c.joined]
+                if ekind in ("return", "propagate_err", "cancel") and unjoined:
+                    fail(
+                        "exit-unjoined-child",
+                        f"cannot perform {ekind} with unjoined children {unjoined}",
+                        "MUT-EXIT child terminal join",
+                    )
+                    continue
+                if pending_verdicts:
+                    fail(
+                        "exit-unconsumed-verdict",
+                        f"missing mandatory verdict elimination for {sorted(pending_verdicts)}",
+                        "MUT-EXIT mandatory verdict elimination",
+                    )
+                    continue
+                checked_exits.append(ekind)
+
+            else:
+                fail("unknown-op", f"unsupported mutation protocol op {op!r}", "protocol schema")
+
+        accepted = not diags
+        gallina = ""
+        if accepted and scenario.compile_gallina:
+            gallina = self._compile_gallina(
+                scenario_name=scenario.name,
+                local_cells=local_cells,
+                borrow_cells=borrow_cells,
+                snap_checks=snap_checks,
+                count_cells=count_cells,
+                handles=handles,
+                share_checks=share_checks,
+                checked_exits=checked_exits,
+                verified_ops=verified_ops,
+            )
+
+        return MutationVerdict(
+            name=scenario.name,
+            accepted=accepted,
+            diagnostics=tuple(diags),
+            emitted_gallina=gallina,
+            summary={
+                "ops_count": len(verified_ops),
+                "local_cells": sorted(local_cells),
+                "borrow_cells": sorted(borrow_cells),
+                "count_cells": {k: v.committed for k, v in count_cells.items()},
+                "checked_exits": checked_exits,
+            },
+        )
+
+    def _compile_gallina(
+        self,
+        *,
+        scenario_name: str,
+        local_cells: Mapping[str, _LocalCellState],
+        borrow_cells: Mapping[str, _BorrowCellState],
+        snap_checks: Sequence[tuple[_SnapshotState, _PacketState, int]],
+        count_cells: Mapping[str, _CountCellState],
+        handles: Mapping[str, _CountHandleState],
+        share_checks: Sequence[ResourceNode],
+        checked_exits: Sequence[ExitKind],
+        verified_ops: Sequence[str],
+    ) -> str:
+        mod_name = _sanitize_ident(scenario_name)
+        lines: list[str] = [
+            "(* SPDX-License-Identifier: Apache-2.0 *)",
+            "From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool NArith.BinNat Lia.",
+            "Import ListNotations.",
+            "Require Import mutation_cell_laws.",
+            f"Module MutationProtocol_{mod_name}.",
+            f"Definition protocol_step_count : nat := {len(verified_ops)}.",
+        ]
+        proved_targets: list[tuple[str, str]] = []
+
+        def emit_thm(thm_name: str, prop_expr: str, body: Sequence[str]) -> None:
+            lines.append(f"Theorem {thm_name} :")
+            lines.append(f"  {prop_expr}.")
+            lines.extend(body)
+            lines.append("Qed.")
+            proved_targets.append((thm_name, f"({prop_expr})"))
+
+        for cname, lc in local_cells.items():
+            cid_ident = _sanitize_ident(cname)
+            clauses_coq = _coq_clauses(lc.clauses)
+            lines.append(f"Definition clauses_{cid_ident} : list MutationCellLaws.Clause := {clauses_coq}.")
+            se = "true" if lc.supports_empty else "false"
+            for idx, (r0, scope, lifted, r1) in enumerate(lc.open_close_trace):
+                c0 = (
+                    f"(MutationCellLaws.mkLocalCell {lc.cell_id} {se} "
+                    f"MutationCellLaws.MaskClosed (MutationCellLaws.CellFull {_coq_record(r0)}))"
+                )
+                lifted_coq = _coq_list_nat(lifted)
+                c_open = (
+                    f"(MutationCellLaws.mkLocalCell {lc.cell_id} {se} "
+                    f"(MutationCellLaws.MaskOpen {scope} {lifted_coq}) (MutationCellLaws.CellFull {_coq_record(r0)}))"
+                )
+                debt = f"(MutationCellLaws.mkCloseDebt {lc.cell_id} {scope} {lifted_coq})"
+                c_mid = (
+                    f"(MutationCellLaws.mkLocalCell {lc.cell_id} {se} "
+                    f"(MutationCellLaws.MaskOpen {scope} {lifted_coq}) (MutationCellLaws.CellFull {_coq_record(r1)}))"
+                )
+                c_closed = (
+                    f"(MutationCellLaws.mkLocalCell {lc.cell_id} {se} "
+                    f"MutationCellLaws.MaskClosed (MutationCellLaws.CellFull {_coq_record(r1)}))"
+                )
+                emit_thm(
+                    f"cell_{cid_ident}_open_close_{idx}",
+                    (
+                        f"MutationCellLaws.lc_mask {c_closed} = MutationCellLaws.MaskClosed /\\ "
+                        f"MutationCellLaws.lc_content {c_closed} = MutationCellLaws.CellFull {_coq_record(r1)} /\\ "
+                        f"MutationCellLaws.all_clauses_hold_b clauses_{cid_ident} {_coq_record(r1)} = true"
+                    ),
+                    [
+                        "Proof.",
+                        "  exact (MutationCellLaws.mut_cell_open_close_preserves_inv",
+                        f"    clauses_{cid_ident} {c0} {scope} {lifted_coq} {_coq_record(r0)}",
+                        f"    {c_open} {debt} {c_mid} {_coq_record(r1)} {c_closed}",
+                        "    eq_refl eq_refl eq_refl eq_refl eq_refl eq_refl).",
+                    ],
+                )
+            for idx, (r_old, r_new) in enumerate(lc.replace_trace):
+                c_before = (
+                    f"(MutationCellLaws.mkLocalCell {lc.cell_id} {se} "
+                    f"MutationCellLaws.MaskClosed (MutationCellLaws.CellFull {_coq_record(r_old)}))"
+                )
+                c_after = (
+                    f"(MutationCellLaws.mkLocalCell {lc.cell_id} {se} "
+                    f"MutationCellLaws.MaskClosed (MutationCellLaws.CellFull {_coq_record(r_new)}))"
+                )
+                mres = f"(MutationCellLaws.mkMoveResult {c_after} {_coq_record(r_old)} 0 1 1 0)"
+                emit_thm(
+                    f"cell_{cid_ident}_replace_{idx}",
+                    (
+                        f"MutationCellLaws.mr_displaced {mres} = {_coq_record(r_old)} /\\ "
+                        f"MutationCellLaws.lc_content (MutationCellLaws.mr_cell {mres}) = MutationCellLaws.CellFull {_coq_record(r_new)} /\\ "
+                        f"MutationCellLaws.all_clauses_hold_b clauses_{cid_ident} {_coq_record(r_new)} = true /\\ "
+                        f"MutationCellLaws.mr_copies_in_cell_old {mres} + MutationCellLaws.mr_copies_returned_old {mres} = 1 /\\ "
+                        f"MutationCellLaws.mr_copies_in_cell_new {mres} + MutationCellLaws.mr_copies_returned_new {mres} = 1 /\\ "
+                        f"MutationCellLaws.mr_copies_in_cell_old {mres} = 0 /\\ "
+                        f"MutationCellLaws.mr_copies_returned_old {mres} = 1 /\\ "
+                        f"MutationCellLaws.mr_copies_in_cell_old {mres} + MutationCellLaws.mr_copies_returned_old {mres} <> 2"
+                    ),
+                    [
+                        "Proof.",
+                        "  exact (MutationCellLaws.mut_cell_replace_moves_once",
+                        f"    clauses_{cid_ident} {c_before} {_coq_record(r_old)} {_coq_record(r_new)} {mres}",
+                        "    eq_refl eq_refl).",
+                    ],
+                )
+
+        for cname, bc in borrow_cells.items():
+            b_ident = _sanitize_ident(cname)
+            lines.append(
+                f"Definition borrow_init_{b_ident} : MutationCellLaws.BorrowCell := "
+                f"MutationCellLaws.mkBorrowCell (MutationCellLaws.BIdle {_coq_record(bc.initial_val)}) "
+                f"{bc.max_readers} 1."
+            )
+            cur_st_expr = f"(MutationCellLaws.BIdle {_coq_record(bc.initial_val)})"
+            cur_nid = 1
+            for idx, (kind, st_name, _gid, nid, rec, readers, writer, max_r) in enumerate(bc.trace):
+                prev_cell = f"(MutationCellLaws.mkBorrowCell {cur_st_expr} {max_r} {cur_nid})"
+                if st_name == "Idle":
+                    next_st_expr = f"(MutationCellLaws.BIdle {_coq_record(rec)})"
+                elif st_name == "Readers":
+                    next_st_expr = f"(MutationCellLaws.BReaders {_coq_record(rec)} {_coq_list_nat(readers)})"
+                else:
+                    w_val = writer if writer is not None else 0
+                    next_st_expr = f"(MutationCellLaws.BWriter {_coq_record(rec)} {w_val})"
+                if kind == "try_write_conflict":
+                    thm = f"borrow_{b_ident}_step_{idx}_write_conflict"
+                    if st_name == "Readers":
+                        emit_thm(
+                            thm,
+                            f"MutationCellLaws.borrow_try_write {prev_cell} = MutationCellLaws.BBorrowConflict",
+                            [
+                                "Proof.",
+                                f"  exact (proj1 (MutationCellLaws.mut_borrow_readers_exclude_writer {prev_cell} {_coq_record(rec)} {_coq_list_nat(readers)} eq_refl)).",
+                            ],
+                        )
+                    else:
+                        w_id = writer if writer is not None else 0
+                        emit_thm(
+                            thm,
+                            f"MutationCellLaws.borrow_try_write {prev_cell} = MutationCellLaws.BBorrowConflict",
+                            [
+                                "Proof.",
+                                f"  exact (proj1 (proj2 (MutationCellLaws.mut_borrow_writer_excludes_all {prev_cell} {_coq_record(rec)} {w_id} 0 eq_refl))).",
+                            ],
+                        )
+                elif kind == "try_read_conflict":
+                    w_id = writer if writer is not None else 0
+                    emit_thm(
+                        f"borrow_{b_ident}_step_{idx}_read_conflict",
+                        f"MutationCellLaws.borrow_try_read {prev_cell} = MutationCellLaws.BBorrowConflict",
+                        [
+                            "Proof.",
+                            f"  exact (proj1 (MutationCellLaws.mut_borrow_writer_excludes_all {prev_cell} {_coq_record(rec)} {w_id} 0 eq_refl)).",
+                        ],
+                    )
+                elif kind == "try_read_capacity":
+                    emit_thm(
+                        f"borrow_{b_ident}_step_{idx}_capacity",
+                        f"MutationCellLaws.borrow_try_read {prev_cell} = MutationCellLaws.BCapacityExhausted",
+                        ["Proof. reflexivity."],
+                    )
+                elif kind == "release_read" and st_name == "Idle" and len(readers) == 0:
+                    emit_thm(
+                        f"borrow_{b_ident}_step_{idx}_idle",
+                        f"MutationCellLaws.bc_state (MutationCellLaws.mkBorrowCell {next_st_expr} {max_r} {nid}) = MutationCellLaws.BIdle {_coq_record(rec)}",
+                        ["Proof. reflexivity."],
+                    )
+                elif st_name == "Idle":
+                    emit_thm(
+                        f"borrow_{b_ident}_step_{idx}_wf",
+                        f"MutationCellLaws.borrow_wf (MutationCellLaws.mkBorrowCell {next_st_expr} {max_r} {nid})",
+                        ["Proof. exact I."],
+                    )
+                elif st_name == "Writer":
+                    emit_thm(
+                        f"borrow_{b_ident}_step_{idx}_wf",
+                        f"MutationCellLaws.borrow_wf (MutationCellLaws.mkBorrowCell {next_st_expr} {max_r} {nid})",
+                        ["Proof. unfold MutationCellLaws.borrow_wf; cbn; lia."],
+                    )
+                else:
+                    emit_thm(
+                        f"borrow_{b_ident}_step_{idx}_wf",
+                        f"MutationCellLaws.borrow_wf (MutationCellLaws.mkBorrowCell {next_st_expr} {max_r} {nid})",
+                        [
+                            "Proof.",
+                            "  unfold MutationCellLaws.borrow_wf; cbn.",
+                            "  repeat split.",
+                            "  - discriminate.",
+                            "  - lia.",
+                            "  - repeat constructor; intro Hin; cbn in Hin; intuition lia.",
+                            "  - intros g Hg; cbn in Hg; intuition lia.",
+                        ],
+                    )
+                cur_st_expr = next_st_expr
+                cur_nid = nid
+
+        for idx, (snap, pkt, qidx) in enumerate(snap_checks):
+            xs0 = _coq_list_nat(snap.payload)
+            xs1 = _coq_list_nat(pkt.payload)
+            emit_thm(
+                f"snapshot_check_{idx}",
+                (
+                    f"let s := MutationCellLaws.mkSnapshot {snap.cell_id} {snap.event_id} {xs0} in "
+                    f"let cur' := MutationCellLaws.mkCurrentPacket {pkt.cell_id} {pkt.event_id} {xs1} in "
+                    f"MutationCellLaws.snap_index_valid s {qidx} /\\ "
+                    f"nth_error (MutationCellLaws.snap_payload s) {qidx} <> None /\\ "
+                    f"~ MutationCellLaws.current_index_valid cur' {qidx} /\\ "
+                    f"nth_error (MutationCellLaws.cur_payload cur') {qidx} = None /\\ "
+                    "~ MutationCellLaws.snapshot_matches_current s cur'"
+                ),
+                [
+                    "Proof.",
+                    f"  apply (MutationCellLaws.mut_snapshot_stable_but_current_invalidated {snap.cell_id} {snap.event_id} {pkt.event_id} {xs0} {xs1} {qidx}); cbn; lia.",
+                ],
+            )
+
+        for cname, cc in count_cells.items():
+            cc_ident = _sanitize_ident(cname)
+            total_committed = cc.committed
+            emit_thm(
+                f"count_{cc_ident}_conservation",
+                f"({total_committed}%N <= MutationCellLaws.U64_MAX)%N",
+                ["Proof. unfold MutationCellLaws.U64_MAX. lia."],
+            )
+            if len(cc.commit_order) == 2:
+                (r1, a1, i1), (r2, a2, i2) = cc.commit_order
+                if r1 != r2 and a1 + a2 <= U64_MAX:
+                    emit_thm(
+                        f"count_{cc_ident}_two_add_commutes",
+                        (
+                            f"let cc0 := MutationCellLaws.mkCountCellState {cc.cell_id} {cc.initial_generation} 0%N [] true in "
+                            f"let h1 := MutationCellLaws.mkCountHandle {cc.cell_id} {cc.initial_generation} {i1} in "
+                            f"let h2 := MutationCellLaws.mkCountHandle {cc.cell_id} {cc.initial_generation} {i2} in "
+                            "exists cc_i1 cc_i2 cc_a1 cc_a2 cc_b1 cc_b2, "
+                            f"MutationCellLaws.cc_issue_allowance cc0 {r1} {a1}%N = Some cc_i1 /\\ "
+                            f"MutationCellLaws.cc_issue_allowance cc_i1 {r2} {a2}%N = Some cc_i2 /\\ "
+                            f"MutationCellLaws.cc_commit_add cc_i2 h1 {r1} = Some cc_a1 /\\ "
+                            f"MutationCellLaws.cc_commit_add cc_a1 h2 {r2} = Some cc_a2 /\\ "
+                            f"MutationCellLaws.cc_commit_add cc_i2 h2 {r2} = Some cc_b1 /\\ "
+                            f"MutationCellLaws.cc_commit_add cc_b1 h1 {r1} = Some cc_b2 /\\ "
+                            f"MutationCellLaws.cc_committed cc_a2 = ({a1} + {a2})%N /\\ "
+                            "MutationCellLaws.cc_committed cc_a2 = MutationCellLaws.cc_committed cc_b2"
+                        ),
+                        [
+                            "Proof.",
+                            f"  destruct (MutationCellLaws.mut_count_cell_two_add_commutes {cc.initial_generation} {cc.cell_id} {r1} {r2} {i1} {i2} {a1}%N {a2}%N)",
+                            "    as [cc_i1 [cc_i2 [cc_a1 [cc_a2 [cc_b1 [cc_b2 H]]]]]].",
+                            "  - lia.",
+                            "  - unfold MutationCellLaws.U64_MAX. lia.",
+                            "  - exists cc_i1, cc_i2, cc_a1, cc_a2, cc_b1, cc_b2. tauto.",
+                        ],
+                    )
+            if cc.retired_gens:
+                old_gen = min(cc.retired_gens)
+                matching_handles = [h for h in handles.values() if h.cell_id == cc.cell_id]
+                idx_val = matching_handles[0].index if matching_handles else 0
+                emit_thm(
+                    f"count_{cc_ident}_generation_retired",
+                    (
+                        f"let cc_new := MutationCellLaws.mkCountCellState {cc.cell_id} {old_gen + 1} 0%N [] true in "
+                        f"let h_old := MutationCellLaws.mkCountHandle {cc.cell_id} {old_gen} {idx_val} in "
+                        "MutationCellLaws.handle_valid cc_new h_old = false /\\ "
+                        "MutationCellLaws.cc_commit_add cc_new h_old 1 = None"
+                    ),
+                    [
+                        "Proof.",
+                        "  exact (MutationCellLaws.mut_generation_retirement_rejects_stale",
+                        f"    (MutationCellLaws.mkCountCellState {cc.cell_id} {old_gen} 0%N [] true)",
+                        f"    (MutationCellLaws.mkCountCellState {cc.cell_id} {old_gen + 1} 0%N [] true)",
+                        f"    (MutationCellLaws.mkCountHandle {cc.cell_id} {old_gen} {idx_val})",
+                        f"    (MutationCellLaws.mkCountHandle {cc.cell_id} {old_gen + 1} {idx_val})",
+                        "    1 eq_refl eq_refl eq_refl eq_refl).",
+                    ],
+                )
+
+        for idx, node in enumerate(share_checks):
+            emit_thm(
+                f"share_eligible_{idx}",
+                f"MutationCellLaws.val_share {_coq_resource(node)} = true",
+                ["Proof. reflexivity."],
+            )
+
+        coq_exit_map: dict[ExitKind, str] = {
+            "return": "MutationCellLaws.ExitReturn",
+            "break": "MutationCellLaws.ExitBreak",
+            "continue": "MutationCellLaws.ExitContinue",
+            "propagate_err": "MutationCellLaws.ExitPropagateErr",
+            "await": "MutationCellLaws.ExitAwait",
+            "cancel": "MutationCellLaws.ExitCancel",
+            "suspend": "MutationCellLaws.ExitSuspend",
+            "discard": "MutationCellLaws.ExitDiscard",
+        }
+        for idx, ek in enumerate(checked_exits):
+            emit_thm(
+                f"exit_closed_{idx}",
+                f"MutationCellLaws.exit_allowed {coq_exit_map[ek]} (MutationCellLaws.mkExitEnv [] [] [] []) = true",
+                ["Proof. reflexivity."],
+            )
+
+        if proved_targets:
+            conj = " /\\ ".join(prop for _, prop in proved_targets)
+            lines.extend([
+                f"Theorem protocol_sound : {conj}.",
+                "Proof.",
+            ])
+            nested = proved_targets[-1][0]
+            for thm_name, _ in reversed(proved_targets[:-1]):
+                nested = f"(conj {thm_name} {nested})"
+            lines.append(f"  exact {nested}.")
+            lines.append("Qed.")
+        else:
+            lines.extend([
+                "Theorem protocol_sound : protocol_step_count = protocol_step_count.",
+                "Proof. reflexivity. Qed.",
+            ])
+
+        lines.append(f"End MutationProtocol_{mod_name}.")
+        return "\n".join(lines) + "\n"
+
+    def build_qualification_scenarios(self) -> tuple[MutationScenario, ...]:
+        """Return all positive and negative neighbor scenarios from interior-mutability.md."""
+        clauses_pos = [
+            {"cid": 0, "name": "ValPos", "kind": "val_min", "bound": 1},
+            {"cid": 1, "name": "AuxFixed", "kind": "aux_eq", "bound": 7},
+        ]
+        return (
+            # 1a. Local replace returns owner by move (positive)
+            MutationScenario(
+                name="LocalReplaceMoveOnce",
+                steps=(
+                    MutationStep("init_local_cell", {"cell": "c1", "cell_id": 1, "val": 10, "aux": 7, "clauses": clauses_pos}),
+                    MutationStep("cell_replace", {"cell": "c1", "val": 20, "aux": 7, "move_token": "old1"}),
+                    MutationStep("cell_return_displaced", {"move_token": "old1", "copies": 1}),
+                    MutationStep("check_exit", {"kind": "return"}),
+                ),
+                expected_accepted=True,
+            ),
+            # 1b. Local replace returning a second copy fails split (negative)
+            MutationScenario(
+                name="LocalReplaceDoubleReturn",
+                steps=(
+                    MutationStep("init_local_cell", {"cell": "c1", "cell_id": 1, "val": 10, "aux": 7, "clauses": clauses_pos}),
+                    MutationStep("cell_replace", {"cell": "c1", "val": 20, "aux": 7, "move_token": "old1"}),
+                    MutationStep("cell_return_displaced", {"move_token": "old1", "copies": 2}),
+                ),
+                expected_accepted=False,
+                expected_error_code="cell-double-move-split",
+                compile_gallina=False,
+            ),
+            # 1c. Selective open/write/close preserves unlifted clause (positive)
+            MutationScenario(
+                name="LocalCellSelectiveOpenClose",
+                steps=(
+                    MutationStep("init_local_cell", {"cell": "c1", "cell_id": 1, "val": 10, "aux": 7, "clauses": clauses_pos}),
+                    MutationStep("cell_open", {"cell": "c1", "scope": 1, "lifted": [0]}),
+                    MutationStep("cell_write_open", {"cell": "c1", "val": 25, "aux": 7}),
+                    MutationStep("cell_close", {"cell": "c1"}),
+                    MutationStep("check_exit", {"kind": "return"}),
+                ),
+                expected_accepted=True,
+            ),
+            # 2. Two readers then writer -> BorrowConflict, releasing both restores Idle (positive)
+            MutationScenario(
+                name="BorrowTwoReadersWriterConflictRestoreIdle",
+                steps=(
+                    MutationStep("init_borrow_cell", {"cell": "b1", "cell_id": 2, "max_readers": 2, "val": 5, "aux": 7, "clauses": clauses_pos}),
+                    MutationStep("try_read", {"cell": "b1", "guard": "r1"}),
+                    MutationStep("try_read", {"cell": "b1", "guard": "r2"}),
+                    MutationStep("try_write", {"cell": "b1", "guard": "w_fail", "expect": "conflict", "verdict": "v_conflict"}),
+                    MutationStep("consume_verdict", {"verdict": "v_conflict"}),
+                    MutationStep("release_read", {"cell": "b1", "guard": "r1"}),
+                    MutationStep("release_read", {"cell": "b1", "guard": "r2"}),
+                    MutationStep("check_exit", {"kind": "return"}),
+                ),
+                expected_accepted=True,
+            ),
+            # 3. Writer updates then returns Err (valid updated state, guard released before propagation)
+            MutationScenario(
+                name="BorrowWriterUpdateThenErr",
+                steps=(
+                    MutationStep("init_borrow_cell", {"cell": "b1", "cell_id": 3, "max_readers": 2, "val": 5, "aux": 7, "clauses": clauses_pos}),
+                    MutationStep("try_write", {"cell": "b1", "guard": "w1"}),
+                    MutationStep("release_write", {"cell": "b1", "guard": "w1", "val": 42, "aux": 7}),
+                    MutationStep("check_exit", {"kind": "propagate_err"}),
+                ),
+                expected_accepted=True,
+            ),
+            # 4a. Child returns borrow/capacity error locally handled (positive)
+            MutationScenario(
+                name="ChildBorrowErrorLocalHandling",
+                steps=(
+                    MutationStep("init_borrow_cell", {"cell": "b1", "cell_id": 4, "max_readers": 1, "val": 5, "aux": 7, "clauses": clauses_pos}),
+                    MutationStep("try_read", {"cell": "b1", "guard": "r1"}),
+                    MutationStep("try_read", {"cell": "b1", "expect": "capacity", "verdict": "v_cap"}),
+                    MutationStep("consume_verdict", {"verdict": "v_cap"}),
+                    MutationStep("release_read", {"cell": "b1", "guard": "r1"}),
+                    MutationStep("check_exit", {"kind": "return"}),
+                ),
+                expected_accepted=True,
+            ),
+            # 4b. Silent Failed promotion violates outcome policy (negative)
+            MutationScenario(
+                name="ChildBorrowErrorSilentFailedPromotion",
+                steps=(
+                    MutationStep("silent_promote_failed", {"verdict": "CapacityExhausted"}),
+                ),
+                expected_accepted=False,
+                expected_error_code="exit-silent-failed-promotion",
+                compile_gallina=False,
+            ),
+            # 5a. Snapshot length 3, replace length 1 -> snapshot index 2 valid (positive)
+            MutationScenario(
+                name="SnapshotHistoryLen3ReplaceLen1",
+                steps=(
+                    MutationStep("init_packet", {"packet": "p1", "cell_id": 5, "event_id": 1, "payload": [10, 20, 30]}),
+                    MutationStep("take_snapshot", {"packet": "p1", "snapshot": "s1"}),
+                    MutationStep("replace_packet", {"packet": "p1", "payload": [99]}),
+                    MutationStep("read_snapshot", {"snapshot": "s1", "index": 2}),
+                    MutationStep("record_snapshot_comparison", {"snapshot": "s1", "packet": "p1", "index": 2}),
+                    MutationStep("check_exit", {"kind": "return"}),
+                ),
+                expected_accepted=True,
+            ),
+            # 5b. Snapshot length 3, replace length 1, access current index 2 (negative)
+            MutationScenario(
+                name="SnapshotCurrentIndexInvalidated",
+                steps=(
+                    MutationStep("init_packet", {"packet": "p1", "cell_id": 5, "event_id": 1, "payload": [10, 20, 30]}),
+                    MutationStep("take_snapshot", {"packet": "p1", "snapshot": "s1"}),
+                    MutationStep("replace_packet", {"packet": "p1", "payload": [99]}),
+                    MutationStep("read_snapshot", {"snapshot": "s1", "index": 2}),
+                    MutationStep("read_current", {"packet": "p1", "snapshot": "s1", "index": 2}),
+                ),
+                expected_accepted=False,
+                expected_error_code="snapshot-current-bound-invalidated",
+                compile_gallina=False,
+            ),
+            # 6. Hide owner in cell inside unrestricted callback fails Dup (negative)
+            MutationScenario(
+                name="HideOwnerInCellInsideCallback",
+                steps=(
+                    MutationStep(
+                        "check_dup",
+                        {
+                            "grade": "unrestricted",
+                            "resource": {
+                                "kind": "closure",
+                                "children": [
+                                    {
+                                        "kind": "local_cell",
+                                        "cell_id": 6,
+                                        "children": [{"kind": "capability", "value": 1, "mutable": True}],
+                                    }
+                                ],
+                            },
+                        },
+                    ),
+                ),
+                expected_accepted=False,
+                expected_error_code="share-dup-rejects-captured-owner",
+                compile_gallina=False,
+            ),
+            # 7. Return view in nested wrapper or continuation fails scope closure (negative)
+            MutationScenario(
+                name="ReturnViewInNestedWrapper",
+                steps=(
+                    MutationStep("escape_view", {"cell": "c1", "carrier": "nested continuation"}),
+                ),
+                expected_accepted=False,
+                expected_error_code="cell-view-escape-scope-closure",
+                compile_gallina=False,
+            ),
+            # 8. Reenter same cell via pure-looking getter under open invariant (negative)
+            MutationScenario(
+                name="ReenterCellViaPureGetter",
+                steps=(
+                    MutationStep("init_local_cell", {"cell": "c1", "cell_id": 8, "val": 10, "aux": 7, "clauses": clauses_pos}),
+                    MutationStep("cell_open", {"cell": "c1", "scope": 1, "lifted": [0]}),
+                    MutationStep("cell_reenter", {"cell": "c1", "via": "pure_getter"}),
+                ),
+                expected_accepted=False,
+                expected_error_code="cell-reentrant-access-under-open-invariant",
+                compile_gallina=False,
+            ),
+            # 9. Cancel or await with open write invariant / guard (negative)
+            MutationScenario(
+                name="AwaitWithOpenWriteInvariant",
+                steps=(
+                    MutationStep("init_local_cell", {"cell": "c1", "cell_id": 9, "val": 10, "aux": 7, "clauses": clauses_pos}),
+                    MutationStep("cell_open", {"cell": "c1", "scope": 1, "lifted": [0]}),
+                    MutationStep("check_exit", {"kind": "await"}),
+                ),
+                expected_accepted=False,
+                expected_error_code="exit-open-invariant-debt",
+                compile_gallina=False,
+            ),
+            # 10a. Read immutable published packet, reclaim after holders end (positive)
+            MutationScenario(
+                name="SpscPublishAndQuiescentReclaim",
+                steps=(
+                    MutationStep("init_packet", {"packet": "spsc", "cell_id": 10, "payload": [1, 2], "writer_live": True}),
+                    MutationStep("publish_spsc", {"packet": "spsc"}),
+                    MutationStep("spsc_acquire_reader", {"packet": "spsc", "reader": "rx1"}),
+                    MutationStep("spsc_release_reader", {"packet": "spsc", "reader": "rx1"}),
+                    MutationStep("spsc_reclaim_write", {"packet": "spsc"}),
+                    MutationStep("check_exit", {"kind": "return"}),
+                ),
+                expected_accepted=True,
+            ),
+            # 10b. Early reclaim while reader active fails (negative)
+            MutationScenario(
+                name="SpscEarlyReclaimFails",
+                steps=(
+                    MutationStep("init_packet", {"packet": "spsc", "cell_id": 10, "payload": [1, 2], "writer_live": True}),
+                    MutationStep("publish_spsc", {"packet": "spsc"}),
+                    MutationStep("spsc_acquire_reader", {"packet": "spsc", "reader": "rx1"}),
+                    MutationStep("spsc_reclaim_write", {"packet": "spsc"}),
+                ),
+                expected_accepted=False,
+                expected_error_code="publish-early-reclaim-active-holders",
+                compile_gallina=False,
+            ),
+            # 11. Copy non-atomic payload under live writer (negative)
+            MutationScenario(
+                name="CopyNonAtomicPayloadUnderWriter",
+                steps=(
+                    MutationStep("init_packet", {"packet": "p1", "cell_id": 11, "payload": [1, 2], "writer_live": True}),
+                    MutationStep("copy_nonatomic_payload", {"packet": "p1", "use_seq_counter": True}),
+                ),
+                expected_accepted=False,
+                expected_error_code="snapshot-nonatomic-copy-under-writer",
+                compile_gallina=False,
+            ),
+            # 12a. Two additions with conserved allowances 3 and 2 -> 5 (positive)
+            MutationScenario(
+                name="CountCellTwoAdditionsConserved",
+                steps=(
+                    MutationStep("init_count_cell", {"cell": "cc1", "cell_id": 12, "generation": 1}),
+                    MutationStep("issue_handle", {"cell": "cc1", "handle": "h1", "index": 0}),
+                    MutationStep("issue_handle", {"cell": "cc1", "handle": "h2", "index": 1}),
+                    MutationStep("issue_allowance", {"cell": "cc1", "req": 1, "amount": 3}),
+                    MutationStep("issue_allowance", {"cell": "cc1", "req": 2, "amount": 2}),
+                    MutationStep("commit_add", {"cell": "cc1", "handle": "h1", "req": 1}),
+                    MutationStep("commit_add", {"cell": "cc1", "handle": "h2", "req": 2}),
+                    MutationStep("lower_atomic", {"instruction": "AMOADD.d"}),
+                    MutationStep("check_exit", {"kind": "return"}),
+                ),
+                expected_accepted=True,
+            ),
+            # 12b. Second commit_add with same allowance fails linear consumption (negative)
+            MutationScenario(
+                name="CountCellDoubleConsumeAddOnce",
+                steps=(
+                    MutationStep("init_count_cell", {"cell": "cc1", "cell_id": 12, "generation": 1}),
+                    MutationStep("issue_handle", {"cell": "cc1", "handle": "h1", "index": 0}),
+                    MutationStep("issue_allowance", {"cell": "cc1", "req": 1, "amount": 3}),
+                    MutationStep("commit_add", {"cell": "cc1", "handle": "h1", "req": 1}),
+                    MutationStep("commit_add", {"cell": "cc1", "handle": "h1", "req": 1}),
+                ),
+                expected_accepted=False,
+                expected_error_code="count-double-consume-addonce",
+                compile_gallina=False,
+            ),
+            # 13. Check counter below limit, add without allowance (negative)
+            MutationScenario(
+                name="CountCellUnbudgetedAddAfterLoad",
+                steps=(
+                    MutationStep("init_count_cell", {"cell": "cc1", "cell_id": 13, "generation": 1}),
+                    MutationStep("issue_handle", {"cell": "cc1", "handle": "h1", "index": 0}),
+                    MutationStep("check_below_limit", {"cell": "cc1"}),
+                    MutationStep("commit_add", {"cell": "cc1", "handle": "h1", "req": 99}),
+                ),
+                expected_accepted=False,
+                expected_error_code="count-unbudgeted-add",
+                compile_gallina=False,
+            ),
+            # 14a. Precommit vs postcommit cancel (positive)
+            MutationScenario(
+                name="CountCellPrecommitCancel",
+                steps=(
+                    MutationStep("init_count_cell", {"cell": "cc1", "cell_id": 14, "generation": 1}),
+                    MutationStep("issue_allowance", {"cell": "cc1", "req": 1, "amount": 4}),
+                    MutationStep("cancel_precommit", {"cell": "cc1", "req": 1}),
+                    MutationStep("check_exit", {"kind": "cancel"}),
+                ),
+                expected_accepted=True,
+            ),
+            # 14b. Pre-join parent reuse fails ownership (negative)
+            MutationScenario(
+                name="ParentPreJoinBufferReuse",
+                steps=(
+                    MutationStep("register_child", {"child": "worker1", "status": "running"}),
+                    MutationStep("parent_reuse_buffer", {"child": "worker1"}),
+                ),
+                expected_accepted=False,
+                expected_error_code="exit-pre-join-parent-reuse",
+                compile_gallina=False,
+            ),
+            # 15. Capability-bearing frame in shared cell fails Share (negative)
+            MutationScenario(
+                name="ShareRejectsCapabilityFrame",
+                steps=(
+                    MutationStep(
+                        "check_share",
+                        {
+                            "resource": {
+                                "kind": "closure",
+                                "children": [
+                                    {
+                                        "kind": "frame",
+                                        "children": [{"kind": "capability", "value": 7, "mutable": True}],
+                                    }
+                                ],
+                            }
+                        },
+                    ),
+                ),
+                expected_accepted=False,
+                expected_error_code="share-rejects-capability-or-frame",
+                compile_gallina=False,
+            ),
+            # 16. Generic CAS, LR/SC loop, or widened sub-word AMO rejected (negative)
+            MutationScenario(
+                name="UnsupportedGenericCasLowering",
+                steps=(
+                    MutationStep("lower_atomic", {"instruction": "CAS"}),
+                ),
+                expected_accepted=False,
+                expected_error_code="atomic-unsupported-lowering",
+                compile_gallina=False,
+            ),
+            # 17. Both components accept with overlapping non-atomic grants (negative)
+            MutationScenario(
+                name="OverlappingNonAtomicManifestJoin",
+                steps=(
+                    MutationStep(
+                        "check_manifest_join",
+                        {
+                            "grants": [
+                                {"component": "producer", "footprint": "pkt_buf", "access": "non_atomic"},
+                                {"component": "consumer", "footprint": "pkt_buf", "access": "non_atomic"},
+                            ]
+                        },
+                    ),
+                ),
+                expected_accepted=False,
+                expected_error_code="manifest-overlapping-nonatomic-grants",
+                compile_gallina=False,
+            ),
+            # 18. Observe completion and reuse old generation handle with matching scalar index (negative)
+            MutationScenario(
+                name="StaleGenerationHandleReuse",
+                steps=(
+                    MutationStep("init_count_cell", {"cell": "cc1", "cell_id": 18, "generation": 1}),
+                    MutationStep("issue_handle", {"cell": "cc1", "handle": "h_old", "index": 0}),
+                    MutationStep("issue_allowance", {"cell": "cc1", "req": 1, "amount": 2}),
+                    MutationStep("commit_add", {"cell": "cc1", "handle": "h_old", "req": 1}),
+                    MutationStep("retire_generation", {"cell": "cc1"}),
+                    MutationStep("issue_handle", {"cell": "cc1", "handle": "h_new", "index": 0}),
+                    MutationStep("issue_allowance", {"cell": "cc1", "req": 2, "amount": 2}),
+                    MutationStep("commit_add", {"cell": "cc1", "handle": "h_old", "req": 2}),
+                ),
+                expected_accepted=False,
+                expected_error_code="count-stale-generation-handle",
+                compile_gallina=False,
+            ),
+            # 19. Ignore child failure or borrow/capacity result (negative)
+            MutationScenario(
+                name="IgnoreBorrowVerdictAtExit",
+                steps=(
+                    MutationStep("init_borrow_cell", {"cell": "b1", "cell_id": 19, "max_readers": 1, "val": 5, "aux": 7, "clauses": clauses_pos}),
+                    MutationStep("try_read", {"cell": "b1", "guard": "r1"}),
+                    MutationStep("try_write", {"cell": "b1", "expect": "conflict", "verdict": "ignored_conflict"}),
+                    MutationStep("release_read", {"cell": "b1", "guard": "r1"}),
+                    MutationStep("check_exit", {"kind": "return"}),
+                ),
+                expected_accepted=False,
+                expected_error_code="exit-unconsumed-verdict",
+                compile_gallina=False,
+            ),
+        )
+
+    def run_qualification_suite(self) -> QualificationReport:
+        """Run all built-in qualification scenarios and compare against expected verdicts."""
+        entries: list[QualificationEntry] = []
+        all_ok = True
+        for scenario in self.build_qualification_scenarios():
+            verdict = self.verify(scenario)
+            codes = {d.code for d in verdict.diagnostics}
+            if scenario.expected_accepted:
+                matched = verdict.accepted and not verdict.diagnostics
+            else:
+                matched = (not verdict.accepted) and (
+                    scenario.expected_error_code is None or scenario.expected_error_code in codes
+                )
+            if not matched:
+                all_ok = False
+            entries.append(
+                QualificationEntry(
+                    case_id=scenario.name,
+                    expected_accepted=scenario.expected_accepted,
+                    expected_error_code=scenario.expected_error_code,
+                    verdict=verdict,
+                    matched_expectation=matched,
+                )
+            )
+        return QualificationReport(all_passed=all_ok, entries=tuple(entries))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entry point supporting ``--spec FILE`` JSON inspection or built-in qualification."""
+    parser = argparse.ArgumentParser(description="Verify HoldFast cell and interference laws")
+    parser.add_argument("--spec", type=Path, help="optional JSON scenario specification")
+    parsed = parser.parse_args(list(argv) if argv is not None else None)
+    checker = MutationCellChecker()
+    if parsed.spec is not None:
+        verdict = checker.run_spec(parsed.spec)
+        payload: dict[str, object] = {
+            "name": verdict.name,
+            "accepted": verdict.accepted,
+            "diagnostics": [
+                {"code": d.code, "message": d.message, "premise": d.premise}
+                for d in verdict.diagnostics
+            ],
+            "summary": verdict.summary,
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0 if verdict.accepted else 1
+    report = checker.run_qualification_suite()
+    payload = {
+        "all_passed": report.all_passed,
+        "cases": [
+            {
+                "case_id": e.case_id,
+                "expected_accepted": e.expected_accepted,
+                "accepted": e.verdict.accepted,
+                "matched": e.matched_expectation,
+                "codes": [d.code for d in e.verdict.diagnostics],
+            }
+            for e in report.entries
+        ],
+    }
+    print(json.dumps(payload, indent=2, sort_keys=True))
+    return 0 if report.all_passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -1,0 +1,380 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for Rocq MutationCellLaws proofs and cell/interference law checker (Q25bh)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+from pathlib import Path
+
+from tests.harness import TOOLS, Case, ensure
+from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain.mutation_laws import (
+    MutationCellChecker,
+    MutationScenario,
+    MutationStep,
+)
+from toolchain.mutation_laws import (
+    main as mutation_cli_main,
+)
+
+INDEPENDENT_CASES = True
+
+_MUTATION_PROOFS = (
+    "mut_cell_open_close_preserves_inv",
+    "mut_cell_reopen_refused",
+    "mut_cell_replace_moves_once",
+    "mut_cell_take_put_roundtrip",
+    "mut_borrow_readers_exclude_writer",
+    "mut_borrow_writer_excludes_all",
+    "mut_borrow_capacity_no_wrap",
+    "mut_borrow_release_restores_idle",
+    "mut_snapshot_stable_but_current_invalidated",
+    "mut_share_rejects_shared_capability",
+    "mut_dup_rejects_cell_with_owner",
+    "mut_count_cell_conserves_bound",
+    "mut_count_cell_two_add_commutes",
+    "mut_generation_retirement_rejects_stale",
+    "mut_exit_forbids_open_debt_or_guard",
+    "mut_exit_await_forbids_unretired_token",
+)
+
+
+def _rocq_mutation_cell_proofs() -> None:
+    rocq_source = (TOOLS / "rocq" / "mutation_cell_laws.v").read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_source)
+    ensure(not solver_ledger.ledger(rocq_source), "mutation_cell_laws.v must declare zero axioms")
+
+    compiler = [*proofenv.rocq_command(), "-q"]
+    with tempfile.TemporaryDirectory(prefix="holdfast-mutlaws-") as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(
+            directory,
+            [("mutation_cell_laws.v", rocq_source.encode("utf-8"))],
+            compiler=compiler,
+        )
+        audit_file = directory / "AuditMutationLaws.v"
+        audit_lines = ["Require Import mutation_cell_laws."]
+        audit_lines.extend(
+            f"Print Assumptions MutationCellLaws.{name}." for name in _MUTATION_PROOFS
+        )
+        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
+        report = subprocess.run(
+            [*compiler, audit_file.name],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout=180,
+        )
+        solver_ledger.audit(report.stdout, len(_MUTATION_PROOFS), "MutationCellLaws", ())
+        reported_axioms = rocq_cache.check_kernel(directory, ["mutation_cell_laws"])
+        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+
+
+def _compiled_protocols_rocq_replay() -> None:
+    checker = MutationCellChecker()
+    clauses = [
+        {"cid": 0, "name": "ValPos", "kind": "val_min", "bound": 1},
+        {"cid": 1, "name": "AuxFixed", "kind": "aux_eq", "bound": 7},
+    ]
+
+    s_cell = MutationScenario(
+        name="CellSelectiveAndReplace",
+        steps=(
+            MutationStep("init_local_cell", {"cell": "c1", "cell_id": 1, "val": 10, "aux": 7, "clauses": clauses}),
+            MutationStep("cell_open", {"cell": "c1", "scope": 1, "lifted": [0]}),
+            MutationStep("cell_write_open", {"cell": "c1", "val": 33, "aux": 7}),
+            MutationStep("cell_close", {"cell": "c1"}),
+            MutationStep("cell_replace", {"cell": "c1", "val": 50, "aux": 7, "move_token": "old1"}),
+            MutationStep("cell_return_displaced", {"move_token": "old1", "copies": 1}),
+            MutationStep("check_exit", {"kind": "return"}),
+        ),
+    )
+    s_borrow = MutationScenario(
+        name="BorrowReadersConflictIdle",
+        steps=(
+            MutationStep("init_borrow_cell", {"cell": "b1", "cell_id": 2, "max_readers": 2, "val": 5, "aux": 7, "clauses": clauses}),
+            MutationStep("try_read", {"cell": "b1", "guard": "r1"}),
+            MutationStep("try_read", {"cell": "b1", "guard": "r2"}),
+            MutationStep("try_write", {"cell": "b1", "expect": "conflict", "verdict": "vc"}),
+            MutationStep("consume_verdict", {"verdict": "vc"}),
+            MutationStep("try_read", {"cell": "b1", "expect": "capacity", "verdict": "vcap"}),
+            MutationStep("consume_verdict", {"verdict": "vcap"}),
+            MutationStep("release_read", {"cell": "b1", "guard": "r1"}),
+            MutationStep("release_read", {"cell": "b1", "guard": "r2"}),
+            MutationStep("check_exit", {"kind": "return"}),
+        ),
+    )
+    s_snap_count = MutationScenario(
+        name="SnapshotAndCountGen",
+        steps=(
+            MutationStep("init_packet", {"packet": "p1", "cell_id": 3, "event_id": 1, "payload": [10, 20, 30]}),
+            MutationStep("take_snapshot", {"packet": "p1", "snapshot": "s1"}),
+            MutationStep("replace_packet", {"packet": "p1", "payload": [99]}),
+            MutationStep("record_snapshot_comparison", {"snapshot": "s1", "packet": "p1", "index": 2}),
+            MutationStep("init_count_cell", {"cell": "cc1", "cell_id": 4, "generation": 1}),
+            MutationStep("issue_handle", {"cell": "cc1", "handle": "h1", "index": 0}),
+            MutationStep("issue_handle", {"cell": "cc1", "handle": "h2", "index": 1}),
+            MutationStep("issue_allowance", {"cell": "cc1", "req": 1, "amount": 3}),
+            MutationStep("issue_allowance", {"cell": "cc1", "req": 2, "amount": 2}),
+            MutationStep("commit_add", {"cell": "cc1", "handle": "h1", "req": 1}),
+            MutationStep("commit_add", {"cell": "cc1", "handle": "h2", "req": 2}),
+            MutationStep("retire_generation", {"cell": "cc1"}),
+            MutationStep("check_share", {"resource": {"kind": "closure", "children": [{"kind": "scalar", "value": 5}]}}),
+            MutationStep("check_exit", {"kind": "await"}),
+        ),
+    )
+
+    verdicts = [checker.verify(s) for s in (s_cell, s_borrow, s_snap_count)]
+    for v in verdicts:
+        ensure(v.accepted and v.emitted_gallina, f"{v.name} must compile to Gallina: {v.diagnostics}")
+        solver_ledger.check_kernel_profile(v.emitted_gallina)
+        ensure(not solver_ledger.ledger(v.emitted_gallina), f"{v.name} must declare zero axioms")
+
+    gallinas = [v.emitted_gallina for v in verdicts]
+    ensure(len(set(gallinas)) == 3, "distinct protocols must compile to distinct Gallina modules")
+
+    base_rocq = (TOOLS / "rocq" / "mutation_cell_laws.v").read_bytes()
+    compiler = [*proofenv.rocq_command(), "-q"]
+    with tempfile.TemporaryDirectory(prefix="holdfast-mutlaws-replay-") as tmp:
+        directory = Path(tmp)
+        units = [
+            ("mutation_cell_laws.v", base_rocq),
+            ("mut_proto_cell.v", verdicts[0].emitted_gallina.encode("utf-8")),
+            ("mut_proto_borrow.v", verdicts[1].emitted_gallina.encode("utf-8")),
+            ("mut_proto_snap_count.v", verdicts[2].emitted_gallina.encode("utf-8")),
+        ]
+        rocq_cache.materialize_units(directory, units, compiler=compiler)
+        audit_file = directory / "AuditProtocols.v"
+        audit_file.write_text(
+            "Require Import mut_proto_cell mut_proto_borrow mut_proto_snap_count.\n"
+            "Print Assumptions MutationProtocol_CellSelectiveAndReplace.protocol_sound.\n"
+            "Print Assumptions MutationProtocol_BorrowReadersConflictIdle.protocol_sound.\n"
+            "Print Assumptions MutationProtocol_SnapshotAndCountGen.protocol_sound.\n",
+            encoding="utf-8",
+        )
+        report = subprocess.run(
+            [*compiler, audit_file.name],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout=180,
+        )
+        solver_ledger.audit(report.stdout, 3, "MutationProtocol_Compiled", ())
+        reported_axioms = rocq_cache.check_kernel(
+            directory,
+            [
+                "mutation_cell_laws",
+                "mut_proto_cell",
+                "mut_proto_borrow",
+                "mut_proto_snap_count",
+            ],
+        )
+        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+
+
+def _qualification_suite_and_controls() -> None:
+    checker = MutationCellChecker()
+    report = checker.run_qualification_suite()
+    ensure(
+        report.all_passed,
+        "qualification suite mismatch: "
+        + ", ".join(
+            f"{e.case_id}(expected={e.expected_accepted}/{e.expected_error_code}, got={e.verdict.accepted}/{[d.code for d in e.verdict.diagnostics]})"
+            for e in report.entries
+            if not e.matched_expectation
+        ),
+    )
+    ensure(len(report.entries) >= 24, "expected full positive and negative neighbor coverage")
+
+
+def _adversarial_negative_controls() -> None:
+    checker = MutationCellChecker()
+    clauses = [{"cid": 0, "name": "ValPos", "kind": "val_min", "bound": 1}, {"cid": 1, "name": "Aux7", "kind": "aux_eq", "bound": 7}]
+
+    # 1. Double replace return
+    v_double_rep = checker.verify(
+        MutationScenario(
+            name="NegDoubleReplace",
+            steps=(
+                MutationStep("init_local_cell", {"cell": "c1", "val": 5, "aux": 7, "clauses": clauses}),
+                MutationStep("cell_replace", {"cell": "c1", "val": 9, "aux": 7, "move_token": "m1"}),
+                MutationStep("cell_return_displaced", {"move_token": "m1", "copies": 1}),
+                MutationStep("cell_return_displaced", {"move_token": "m1", "copies": 1}),
+            ),
+        )
+    )
+    ensure(
+        not v_double_rep.accepted and any(d.code == "cell-double-move-split" for d in v_double_rep.diagnostics),
+        "double displaced return must fail linear split",
+    )
+
+    # 2. Reader capacity exhaustion (no wraparound)
+    v_cap = checker.verify(
+        MutationScenario(
+            name="NegCapExhausted",
+            steps=(
+                MutationStep("init_borrow_cell", {"cell": "b1", "max_readers": 1, "val": 5, "aux": 7, "clauses": clauses}),
+                MutationStep("try_read", {"cell": "b1", "guard": "r1"}),
+                MutationStep("try_read", {"cell": "b1", "guard": "r2", "expect": "ok"}),
+            ),
+        )
+    )
+    ensure(
+        not v_cap.accepted and any(d.code == "borrow-reader-capacity-exhausted" for d in v_cap.diagnostics),
+        "exceeding max_readers must fail without wraparound",
+    )
+
+    # 3. Forged and double guard release
+    v_forged = checker.verify(
+        MutationScenario(
+            name="NegForgedGuard",
+            steps=(
+                MutationStep("init_borrow_cell", {"cell": "b1", "max_readers": 2, "val": 5, "aux": 7, "clauses": clauses}),
+                MutationStep("try_read", {"cell": "b1", "guard": "r1"}),
+                MutationStep("release_read", {"cell": "b1", "guard": "forged_guard"}),
+            ),
+        )
+    )
+    ensure(
+        not v_forged.accepted
+        and any(d.code == "borrow-forged-or-duplicate-guard-release" for d in v_forged.diagnostics),
+        "forged guard release must fail",
+    )
+    v_dup_rel = checker.verify(
+        MutationScenario(
+            name="NegDoubleGuardRelease",
+            steps=(
+                MutationStep("init_borrow_cell", {"cell": "b1", "max_readers": 2, "val": 5, "aux": 7, "clauses": clauses}),
+                MutationStep("try_read", {"cell": "b1", "guard": "r1"}),
+                MutationStep("release_read", {"cell": "b1", "guard": "r1"}),
+                MutationStep("release_read", {"cell": "b1", "guard": "r1"}),
+            ),
+        )
+    )
+    ensure(
+        not v_dup_rel.accepted
+        and any(d.code == "borrow-forged-or-duplicate-guard-release" for d in v_dup_rel.diagnostics),
+        "duplicate guard release must fail",
+    )
+
+    # 4. Cancel/await with open write guard
+    v_await_guard = checker.verify(
+        MutationScenario(
+            name="NegAwaitOpenWriteGuard",
+            steps=(
+                MutationStep("init_borrow_cell", {"cell": "b1", "max_readers": 2, "val": 5, "aux": 7, "clauses": clauses}),
+                MutationStep("try_write", {"cell": "b1", "guard": "w1"}),
+                MutationStep("check_exit", {"kind": "cancel"}),
+            ),
+        )
+    )
+    ensure(
+        not v_await_guard.accepted and any(d.code == "exit-open-borrow-guard" for d in v_await_guard.diagnostics),
+        "cancel with open write guard must fail",
+    )
+
+    # 5. Reopen local cell & unlifted conjunct violation
+    v_reopen = checker.verify(
+        MutationScenario(
+            name="NegReopenCell",
+            steps=(
+                MutationStep("init_local_cell", {"cell": "c1", "val": 5, "aux": 7, "clauses": clauses}),
+                MutationStep("cell_open", {"cell": "c1", "scope": 1, "lifted": [0]}),
+                MutationStep("cell_open", {"cell": "c1", "scope": 2, "lifted": [1]}),
+            ),
+        )
+    )
+    ensure(not v_reopen.accepted and any(d.code == "cell-reopen-refused" for d in v_reopen.diagnostics), "reopen refused")
+
+    v_unlifted = checker.verify(
+        MutationScenario(
+            name="NegUnliftedWrite",
+            steps=(
+                MutationStep("init_local_cell", {"cell": "c1", "val": 5, "aux": 7, "clauses": clauses}),
+                MutationStep("cell_open", {"cell": "c1", "scope": 1, "lifted": [0]}),
+                MutationStep("cell_write_open", {"cell": "c1", "val": 10, "aux": 99}),
+            ),
+        )
+    )
+    ensure(
+        not v_unlifted.accepted and any(d.code == "cell-unlifted-invariant-violated" for d in v_unlifted.diagnostics),
+        "unlifted conjunct violation must fail at write",
+    )
+
+    # 6. U64_MAX overflow on CountCell allowance issue
+    v_overflow = checker.verify(
+        MutationScenario(
+            name="NegCountOverflow",
+            steps=(
+                MutationStep("init_count_cell", {"cell": "cc1", "generation": 1}),
+                MutationStep("issue_allowance", {"cell": "cc1", "req": 1, "amount": (1 << 64) - 2}),
+                MutationStep("issue_allowance", {"cell": "cc1", "req": 2, "amount": 5}),
+            ),
+        )
+    )
+    ensure(
+        not v_overflow.accepted and any(d.code == "count-u64-overflow" for d in v_overflow.diagnostics),
+        "U64_MAX overflow must fail at allowance issue",
+    )
+
+
+def _spec_json_roundtrip() -> None:
+    checker = MutationCellChecker()
+    with tempfile.TemporaryDirectory(prefix="holdfast-mutspec-") as tmp:
+        d = Path(tmp)
+        pos_spec = d / "pos.json"
+        pos_spec.write_text(
+            json.dumps({
+                "name": "JsonPositiveBorrow",
+                "steps": [
+                    {"op": "init_borrow_cell", "cell": "b1", "max_readers": 2, "val": 10, "aux": 7},
+                    {"op": "try_read", "cell": "b1", "guard": "r1"},
+                    {"op": "try_read", "cell": "b1", "guard": "r2"},
+                    {"op": "try_write", "cell": "b1", "expect": "conflict", "verdict": "v_c"},
+                    {"op": "consume_verdict", "verdict": "v_c"},
+                    {"op": "release_read", "cell": "b1", "guard": "r1"},
+                    {"op": "release_read", "cell": "b1", "guard": "r2"},
+                    {"op": "check_exit", "kind": "return"},
+                ],
+            }),
+            encoding="utf-8",
+        )
+        verdict = checker.run_spec(pos_spec)
+        ensure(verdict.accepted and "MutationProtocol_JsonPositiveBorrow" in verdict.emitted_gallina, "positive JSON spec failed")
+        ensure(mutation_cli_main(["--spec", str(pos_spec)]) == 0, "CLI --spec positive must exit 0")
+
+        neg_spec = d / "neg.json"
+        neg_spec.write_text(
+            json.dumps({
+                "name": "JsonNegativeShare",
+                "steps": [
+                    {
+                        "op": "check_share",
+                        "resource": {
+                            "kind": "closure",
+                            "children": [{"kind": "capability", "value": 3, "mutable": True}],
+                        },
+                    }
+                ],
+            }),
+            encoding="utf-8",
+        )
+        neg_verdict = checker.run_spec(neg_spec)
+        ensure(not neg_verdict.accepted and neg_verdict.diagnostics[0].code == "share-rejects-capability-or-frame", "negative JSON spec must reject")
+        ensure(mutation_cli_main(["--spec", str(neg_spec)]) == 1, "CLI --spec negative must exit 1")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("Rocq MutationCellLaws proofs under minimal CIC and rocqchk", _rocq_mutation_cell_proofs, lane="toolchain"),
+        Case("compiled cell/borrow/snapshot/counter protocols replay in Rocq and rocqchk", _compiled_protocols_rocq_replay, lane="toolchain"),
+        Case("qualification suite positive and negative neighbors", _qualification_suite_and_controls),
+        Case("adversarial negative controls across all five mutation law packages", _adversarial_negative_controls),
+        Case("--spec JSON load/run/CLI roundtrip", _spec_json_roundtrip),
+    ]
