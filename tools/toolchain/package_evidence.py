@@ -1,0 +1,1008 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Compare locked HoldFast package closures for contract, assumption, and replay evidence."""
+
+import json
+import re
+import subprocess
+from collections import deque
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import cast
+
+from toolchain import (
+    contract_diff,
+    elaborate,
+    packages,
+    parser,
+    proofenv,
+    rocq_cache,
+    solver_ledger,
+)
+from toolchain.ast import HoldFastError
+from toolchain.elaborate_types import CheckedElaboration, PackageScope
+from toolchain.hashing import sha256_bytes
+from toolchain.parser import Json
+from toolchain.syntax_campaigns import strip_spans
+
+type Object = dict[str, object]
+
+_VALID_ENDPOINTS = ("source-verified",)
+_EMISSION_PREFIX_RE = re.compile(r"^holdfast_m[0-9a-f]+(?:_[0-9a-f]+)?_(?:d\d+_)?")
+_EMISSION_OWNER_RE = re.compile(r"^holdfast_m(?P<instance>[0-9a-f]+)_(?P<mod_hex>[0-9a-f]+)_")
+_MODULE_NAME_RE = re.compile(r"^Module ([^\s.]+)\.$", re.MULTILINE)
+_OPAQUE_RE = re.compile(r"^Opaque (\w+)\.$", re.MULTILINE)
+_ASSUMPTION_NAME_RE = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_'.]*) :")
+_TEMPLATE_DEF_RE = re.compile(r"\{def:([A-Za-z0-9_]+)\}")
+
+
+@dataclass(frozen=True)
+class DomainWitness:
+    """One concrete legal-input probe checked against baseline and candidate preconditions."""
+
+    name: str
+    module: str
+    declaration: str
+    call_args_hf: str
+    expected_admitted: bool = True
+
+
+def _normalize_export_name(export: str) -> str:
+    return _EMISSION_PREFIX_RE.sub("", export)
+
+
+def _normalize_rocq_axiom(axiom: str) -> str:
+    _, _, tail = axiom.partition(".")
+    if not tail:
+        return axiom
+    if tail.startswith("holdfast_solver_"):
+        return "holdfast_solver_" + _normalize_export_name(tail.removeprefix("holdfast_solver_"))
+    return tail
+
+
+def _package_dependency_paths(closure: packages.Closure) -> dict[str, list[str]]:
+    root_name = cast("list[object]", closure.lock["root"])[0]
+    if not isinstance(root_name, str):
+        return {}
+    pkg_table = cast("dict[str, Object]", closure.lock["packages"])
+    paths: dict[str, list[str]] = {root_name: [root_name]}
+    queue: deque[str] = deque([root_name])
+    while queue:
+        current = queue.popleft()
+        entry = pkg_table.get(current, {})
+        deps = entry.get("dependencies", {})
+        if not isinstance(deps, dict):
+            continue
+        for dep in sorted(cast("dict[str, object]", deps)):
+            if dep not in paths:
+                paths[dep] = [*paths[current], dep]
+                queue.append(dep)
+    return paths
+
+
+def _module_owners(closure: packages.Closure) -> dict[str, str]:
+    owners: dict[str, str] = {}
+    pkg_table = cast("dict[str, Object]", closure.lock["packages"])
+    for pkg_name, entry in pkg_table.items():
+        mods = entry.get("modules", {})
+        if isinstance(mods, dict):
+            for mod_name in cast("dict[str, object]", mods):
+                owners[mod_name] = pkg_name
+    return owners
+
+
+def _public_declarations_in_ast(ast: contract_diff.Node) -> dict[str, contract_diff.Node]:
+    declarations: dict[str, contract_diff.Node] = {}
+    for raw_decl in cast("Sequence[contract_diff.Node]", ast["declarations"]):
+        modifiers = raw_decl.get("modifiers")
+        if not isinstance(modifiers, list) or "public" not in modifiers:
+            continue
+        name_node = raw_decl.get("name")
+        if isinstance(name_node, dict) and isinstance(name_text := name_node.get("text"), str):
+            declarations[name_text] = raw_decl
+    return declarations
+
+
+def _effect_item_signature(node: Json) -> tuple[bool, str]:
+    if isinstance(node, dict):
+        if node.get("kind") == "unary":
+            op = node.get("operator")
+            if isinstance(op, dict) and op.get("text") == "!":
+                inner = node.get("value")
+                return True, json.dumps(strip_spans(inner), sort_keys=True, separators=(",", ":"))
+        if node.get("kind") == "name":
+            name_node = node.get("name")
+            if isinstance(name_node, dict) and name_node.get("text") == "none":
+                return False, "__none__"
+    return False, json.dumps(strip_spans(node), sort_keys=True, separators=(",", ":"))
+
+
+def _extract_effect_sets(contracts: object) -> tuple[set[str], set[str], bool]:
+    positive: set[str] = set()
+    prohibited: set[str] = set()
+    has_clause = False
+    if not isinstance(contracts, list):
+        return positive, prohibited, has_clause
+    for item in contracts:
+        if not isinstance(item, dict) or item.get("kind") != "effects":
+            continue
+        has_clause = True
+        values = item.get("values")
+        if not isinstance(values, list):
+            continue
+        for eff_item in cast("list[Json]", values):
+            is_neg, sig = _effect_item_signature(eff_item)
+            if is_neg:
+                prohibited.add(sig)
+            elif sig != "__none__":
+                positive.add(sig)
+    return positive, prohibited, has_clause
+
+
+def _analyze_effects_delta(before_contracts: object, after_contracts: object) -> dict[str, bool]:
+    b_pos, b_neg, b_has = _extract_effect_sets(before_contracts)
+    a_pos, a_neg, a_has = _extract_effect_sets(after_contracts)
+    widened = bool(a_pos - b_pos) or (b_has and not a_has)
+    prohibition_removed = bool(b_neg - a_neg)
+    narrowed = bool(b_pos - a_pos) or bool(a_neg - b_neg)
+    return {
+        "effects_widened": widened,
+        "prohibition_removed": prohibition_removed,
+        "effects_narrowed": narrowed and not widened and not prohibition_removed,
+    }
+
+
+def _collect_assumptions(
+    closure: packages.Closure,
+    outputs: dict[str, CheckedElaboration],
+) -> tuple[list[Object], list[str]]:
+    """Collect transitive solver and unledgered assumption entries attributed across the DAG."""
+    owners = _module_owners(closure)
+    dep_paths = _package_dependency_paths(closure)
+    instance_mod_lookup: dict[tuple[str, str], tuple[str, str]] = {}
+    for mod_name, pkg_name in owners.items():
+        scope = closure.scopes.get(mod_name)
+        if scope is not None:
+            instance_mod_lookup[scope.instance, mod_name.encode("ascii").hex()] = (pkg_name, mod_name)
+
+    entries: list[Object] = []
+    errors: list[str] = []
+    seen_axioms: set[str] = set()
+
+    for mod_name in closure.sources:
+        gallina = outputs[mod_name].gallina
+        try:
+            ledger_entries = solver_ledger.ledger(gallina)
+        except ValueError as err:
+            pkg_name = owners.get(mod_name, "<unknown>")
+            path = dep_paths.get(pkg_name, [pkg_name])
+            errors.append(f"{pkg_name}/{mod_name}: {err}")
+            entries.append({
+                "package": pkg_name,
+                "module": mod_name,
+                "export": "<unledgered>",
+                "normalized_export": "<unledgered>",
+                "axiom": "<unledgered>",
+                "line": 1,
+                "column": 1,
+                "reason": str(err),
+                "dependency_path": path,
+                "unledgered": True,
+            })
+            continue
+
+        for item in ledger_entries:
+            if item.axiom in seen_axioms:
+                continue
+            seen_axioms.add(item.axiom)
+            owner_pkg = owners.get(mod_name, "<unknown>")
+            owner_mod = mod_name
+            if (match := _EMISSION_OWNER_RE.match(item.export)) is not None:
+                found = instance_mod_lookup.get((match["instance"], match["mod_hex"]))
+                if found is not None:
+                    owner_pkg, owner_mod = found
+            path = dep_paths.get(owner_pkg, [owner_pkg])
+            entries.append({
+                "package": owner_pkg,
+                "module": owner_mod,
+                "export": item.export,
+                "normalized_export": _normalize_export_name(item.export),
+                "axiom": item.axiom,
+                "line": item.line,
+                "column": item.column,
+                "reason": item.reason,
+                "dependency_path": path,
+                "unledgered": False,
+            })
+
+    return entries, errors
+
+
+def _assumption_key(entry: Mapping[str, object]) -> tuple[object, ...]:
+    return (
+        entry.get("package"),
+        entry.get("module"),
+        entry.get("normalized_export"),
+        entry.get("reason"),
+        entry.get("unledgered"),
+    )
+
+
+def _parse_print_assumptions(output: str, allowed_raw: set[str]) -> tuple[list[str], list[str]]:
+    """Extract all axioms reported by `Print Assumptions` and flag any unledgered ones."""
+    reported: set[str] = set()
+    unledgered: set[str] = set()
+    in_axioms = False
+    has_axiom = False
+    for raw_line in output.splitlines():
+        line = raw_line.rstrip()
+        if not line.strip():
+            continue
+        if line in {"Closed under the global context", "Axioms:"}:
+            in_axioms = line == "Axioms:"
+            has_axiom = False
+            continue
+        if line[0].isspace():
+            continue
+        match = _ASSUMPTION_NAME_RE.match(line)
+        if match is not None and in_axioms:
+            name = match["name"]
+            reported.add(name)
+            if name not in allowed_raw:
+                unledgered.add(name)
+            has_axiom = True
+        else:
+            in_axioms = False
+            has_axiom = False
+    _ = has_axiom
+    return sorted(reported), sorted(unledgered)
+
+
+def _render_rocq_snippet(gallina: str, module_name: str, snippet: str) -> str:
+    rendered = snippet.replace("{module}", module_name)
+
+    def _replace_def(match: re.Match[str]) -> str:
+        short = match.group(1)
+        candidates = cast("list[str]", re.findall(rf"^Definition (\w+_{re.escape(short)}) :", gallina, re.MULTILINE))
+        if len(candidates) == 1:
+            return candidates[0]
+        return match.group(0)
+
+    return _TEMPLATE_DEF_RE.sub(_replace_def, rendered)
+
+
+def _replay_gallina_in_rocq(
+    gallina: str,
+    *,
+    stem: str,
+    extra_rocq: str | None = None,
+) -> tuple[bool, list[str], str | None]:
+    """Compile Gallina in Rocq 9.3.0, audit assumptions, and verify with `rocqchk`."""
+    try:
+        ledger_entries = solver_ledger.ledger(gallina)
+    except ValueError as err:
+        return False, [], f"Gallina ledger/profile check failed: {err}"
+
+    mod_match = _MODULE_NAME_RE.search(gallina)
+    if mod_match is None:
+        return False, [], "could not locate generated Rocq module name"
+    rocq_module = mod_match.group(1)
+
+    extra = ""
+    if extra_rocq is not None and extra_rocq.strip():
+        extra = "\n" + _render_rocq_snippet(gallina, rocq_module, extra_rocq).rstrip() + "\n"
+    if "Print Assumptions" not in extra:
+        exports = solver_ledger.math_exports(gallina)
+        if exports:
+            extra += "\n" + "\n".join(f"Print Assumptions {rocq_module}.{exp}." for exp in exports) + "\n"
+
+    compiler = [*proofenv.rocq_command(), "-q"]
+    allowed_raw = {f"{rocq_module}.{entry.axiom}" for entry in ledger_entries}
+    allowed_chk = [f"{stem}.{rocq_module}.{entry.axiom}" for entry in ledger_entries]
+
+    with TemporaryDirectory(prefix="holdfast-pkg-evidence-") as tmp:
+        directory = Path(tmp)
+        unit_text, used_prelude = rocq_cache.use_cached_prelude(gallina + extra, directory, compiler=compiler)
+        (directory / f"{stem}.v").write_text(unit_text, encoding="utf-8")
+        try:
+            proc = subprocess.run(
+                [*compiler, f"{stem}.v"],
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=180,
+            )
+        except (OSError, subprocess.TimeoutExpired) as err:
+            return False, [], f"Rocq execution failed: {err}"
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip()
+            return False, [], f"Rocq compilation failed: {detail[-2000:]}"
+
+        reported, unledgered = _parse_print_assumptions(proc.stdout, allowed_raw)
+        if unledgered:
+            return False, reported, f"unledgered kernel assumptions reported: {unledgered}"
+
+        units = ["HoldFastPrelude", stem] if used_prelude else [stem]
+        try:
+            rocq_cache.check_kernel(directory, units, allowed_axioms=allowed_chk)
+        except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as err:
+            return False, reported, f"rocqchk verification failed: {err}"
+
+    return True, reported, None
+
+
+def _elaborate_client_against_closure(
+    root: Path,
+    closure: packages.Closure,
+    outputs: dict[str, CheckedElaboration],
+    *,
+    client_source: bytes | None,
+    client_module: str | None,
+) -> tuple[CheckedElaboration | None, str | None, str | None]:
+    """Elaborate a frozen client module against a locked closure with sealed provider bodies."""
+    if client_source is None:
+        if client_module is None:
+            return None, None, "no client_source or client_module specified"
+        if client_module not in outputs:
+            return None, client_module, f"client module '{client_module}' not found in package closure"
+        return outputs[client_module], client_module, None
+
+    try:
+        with parser.cached_build(root) as compiled:
+            client_parsed = parser.parse_source(compiled, client_source, surface=True)
+            probe_ast = client_parsed.get("ast")
+            name_node = probe_ast.get("name") if isinstance(probe_ast, dict) else None
+            parsed_name = name_node.get("text") if isinstance(name_node, dict) else None
+            if not isinstance(parsed_name, str):
+                return None, client_module, "client source does not declare a module name"
+            if client_module is not None and parsed_name != client_module:
+                return None, parsed_name, f"client module '{parsed_name}' does not match '{client_module}'"
+            target_mod = parsed_name
+
+            if target_mod in closure.sources and closure.sources[target_mod] == client_source:
+                return outputs[target_mod], target_mod, None
+
+            modules: list[tuple[bytes, object]] = []
+            scopes = dict(closure.scopes)
+            replaced = False
+            for mod_name, mod_src in closure.sources.items():
+                if mod_name == target_mod:
+                    modules.append((client_source, client_parsed))
+                    replaced = True
+                else:
+                    modules.append((mod_src, parser.parse_source(compiled, mod_src, surface=True)))
+            if not replaced:
+                modules.append((client_source, client_parsed))
+                scopes[target_mod] = PackageScope(
+                    sha256_bytes(b"frozen-client-probe"),
+                    frozenset({target_mod, *closure.sources.keys()}),
+                    "math-2",
+                )
+            rebuilt = elaborate.elaborate_package(
+                modules,
+                scopes=scopes,
+                require_word_proofs=True,
+                output_limit=packages.MAX_GENERATED_BYTES,
+            )
+            return rebuilt[target_mod], target_mod, None
+    except (ValueError, TypeError, HoldFastError, OSError) as err:
+        return None, client_module, str(err)
+
+
+def _resolve_witness_target_module(
+    witness: DomainWitness,
+    closure: packages.Closure,
+    outputs: dict[str, CheckedElaboration],
+) -> tuple[str | None, str | None]:
+    if witness.module:
+        if witness.module not in closure.sources:
+            return None, f"witness '{witness.name}' targets missing module '{witness.module}'"
+        return witness.module, None
+
+    matches: list[str] = []
+    for mod_name, checked in outputs.items():
+        tree = cast("contract_diff.Node", json.loads(checked.syntax))
+        pub_decls = _public_declarations_in_ast(cast("contract_diff.Node", tree["ast"]))
+        if witness.declaration in pub_decls:
+            matches.append(mod_name)
+    if len(matches) == 1:
+        return matches[0], None
+    if not matches:
+        return None, f"witness '{witness.name}' declaration '{witness.declaration}' not found as public export"
+    return None, f"witness '{witness.name}' declaration '{witness.declaration}' is ambiguous across {matches}"
+
+
+def _build_witness_probe_source(witness: DomainWitness, target_mod: str, probe_mod: str) -> bytes:
+    short_mod = target_mod.rsplit(".", 1)[-1]
+    body = witness.call_args_hf.strip()
+    if ";" in body:
+        uses_qualified = f"{short_mod}." in body
+        import_line = f"import {target_mod};" if uses_qualified else f"import {target_mod} {{ {witness.declaration} }};"
+        probe_body = body
+    elif body.startswith(f"{short_mod}.{witness.declaration}("):
+        import_line = f"import {target_mod};"
+        probe_body = f"let _witness = {body};"
+    elif body.startswith(f"{witness.declaration}("):
+        import_line = f"import {target_mod} {{ {witness.declaration} }};"
+        probe_body = f"let _witness = {body};"
+    else:
+        import_line = f"import {target_mod} {{ {witness.declaration} }};"
+        probe_body = f"let _witness = {witness.declaration}({body});"
+    text = (
+        f"module {probe_mod};\n"
+        f"{import_line}\n"
+        f"public lemma WitnessAdmission()\n"
+        f"    ensures true\n"
+        f"    proof\n"
+        f"    {{\n"
+        f"        {probe_body}\n"
+        f"        assert true;\n"
+        f"    }}\n"
+    )
+    return text.encode("utf-8")
+
+
+def _evaluate_witness(
+    root: Path,
+    closure: packages.Closure,
+    outputs: dict[str, CheckedElaboration],
+    witness: DomainWitness,
+    *,
+    replay_rocq: bool,
+    index: int,
+) -> tuple[bool, str | None]:
+    target_mod, target_err = _resolve_witness_target_module(witness, closure, outputs)
+    if target_mod is None:
+        return False, target_err
+    probe_mod = f"HoldFastWitnessProbe{index}"
+    probe_src = _build_witness_probe_source(witness, target_mod, probe_mod)
+    checked, _, err = _elaborate_client_against_closure(
+        root,
+        closure,
+        outputs,
+        client_source=probe_src,
+        client_module=probe_mod,
+    )
+    if checked is None:
+        return False, err
+    if replay_rocq:
+        replayed, _, replay_err = _replay_gallina_in_rocq(checked.gallina, stem=f"WitnessProbe{index}")
+        if not replayed:
+            return False, replay_err
+    return True, None
+
+
+def _detect_vacuous_domains(
+    closure: packages.Closure,
+    outputs: dict[str, CheckedElaboration],
+    side: str,
+) -> list[Object]:
+    findings: list[Object] = []
+    owners = _module_owners(closure)
+    for mod_name, checked in outputs.items():
+        source_text = closure.sources[mod_name].decode("utf-8", errors="replace")
+        for (code, offset), message in sorted(checked.semantic_lints.items()):
+            if code != "HOLDFAST116":
+                continue
+            if "caller domain empty" not in message and "antecedent is impossible" not in message:
+                continue
+            prefix = source_text[:offset]
+            line = prefix.count("\n") + 1
+            col = offset - prefix.rfind("\n")
+            findings.append({
+                "side": side,
+                "package": owners.get(mod_name, "<unknown>"),
+                "module": mod_name,
+                "code": code,
+                "line": line,
+                "column": col,
+                "message": message,
+            })
+    return findings
+
+
+def _load_checked_closure(
+    root: Path,
+    workspace: Path,
+    lock_path: Path,
+) -> tuple[bytes, packages.Closure, dict[str, CheckedElaboration]] | str:
+    try:
+        return packages.checked_modules(root, workspace, lock_path)
+    except (ValueError, TypeError, HoldFastError, OSError) as err:
+        return str(err)
+
+
+def _refusal_report(
+    refusal_reasons: list[str],
+    *,
+    baseline_error: str | None = None,
+    candidate_error: str | None = None,
+) -> Object:
+    return {
+        "schema": 1,
+        "endpoint": "source-verified",
+        "verdict": "refused-stale-or-invalid",
+        "refusal_reasons": refusal_reasons,
+        "breaking_reasons": [],
+        "trust_violations": [],
+        "risk_flags": ["stale-or-invalid-input"],
+        "baseline_error": baseline_error,
+        "candidate_error": candidate_error,
+        "baseline_lock_sha256": None,
+        "candidate_lock_sha256": None,
+        "baseline_root": None,
+        "candidate_root": None,
+        "contract_diff": {
+            "shared_modules": [],
+            "added_modules": [],
+            "removed_modules": [],
+            "modules": {},
+            "added_public": {},
+            "removed_public": {},
+            "changed_public": {},
+            "type_changes": [],
+            "requires_changes": [],
+            "ensures_changes": [],
+            "restores_changes": [],
+            "effects_changes": [],
+            "resolution_changes": {},
+            "effects_widened": False,
+            "prohibition_removed": False,
+            "public_contract_changed": False,
+        },
+        "assumption_ledger": {
+            "baseline": [],
+            "candidate": [],
+            "added_assumptions": [],
+            "removed_assumptions": [],
+            "unchanged_signature_trust_expanded": False,
+        },
+        "client_replay": {
+            "requested": False,
+            "client_module": None,
+            "baseline_client_replayed": None,
+            "candidate_client_replayed": None,
+            "baseline_client_error": None,
+            "candidate_client_error": None,
+            "baseline_opaque_definitions": [],
+            "candidate_opaque_definitions": [],
+            "baseline_kernel_assumptions": [],
+            "candidate_kernel_assumptions": [],
+            "added_kernel_assumptions": [],
+            "removed_kernel_assumptions": [],
+        },
+        "domain_checks": {
+            "vacuous_domain": False,
+            "vacuous_domain_findings": [],
+            "witnesses": [],
+            "dropped_witnesses": [],
+        },
+    }
+
+
+def _aggregate_contract_diffs(
+    baseline_closure: packages.Closure,
+    baseline_outputs: dict[str, CheckedElaboration],
+    candidate_closure: packages.Closure,
+    candidate_outputs: dict[str, CheckedElaboration],
+) -> tuple[Object, set[str], list[str]]:
+    b_mods = set(baseline_closure.sources)
+    c_mods = set(candidate_closure.sources)
+    shared_modules = sorted(b_mods & c_mods)
+    added_modules = sorted(c_mods - b_mods)
+    removed_modules = sorted(b_mods - c_mods)
+
+    module_diffs: dict[str, Object] = {}
+    added_public: dict[str, object] = {}
+    removed_public: dict[str, object] = {}
+    changed_public: dict[str, object] = {}
+    resolution_changes: dict[str, object] = {}
+    type_changes: list[str] = []
+    requires_changes: list[str] = []
+    ensures_changes: list[str] = []
+    restores_changes: list[str] = []
+    effects_changes: list[str] = []
+    risk_flags: set[str] = set()
+    breaking_reasons: list[str] = []
+    effects_widened = False
+    prohibition_removed = False
+
+    for mod in shared_modules:
+        b_tree = cast("contract_diff.Node", json.loads(baseline_outputs[mod].syntax))
+        c_tree = cast("contract_diff.Node", json.loads(candidate_outputs[mod].syntax))
+        mod_diff = contract_diff.compare(
+            baseline_closure.sources[mod],
+            b_tree,
+            candidate_closure.sources[mod],
+            c_tree,
+        )
+        module_diffs[mod] = mod_diff
+        summary = cast("Object", mod_diff.get("review_summary", {}))
+        mod_flags = cast("list[str]", summary.get("risk_flags", []))
+        risk_flags.update(mod_flags)
+
+        for name, decl in cast("dict[str, object]", mod_diff.get("added", {})).items():
+            added_public[f"{mod}.{name}"] = decl
+        for name, decl in cast("dict[str, object]", mod_diff.get("removed", {})).items():
+            qname = f"{mod}.{name}"
+            removed_public[qname] = decl
+            breaking_reasons.append(f"public declaration '{qname}' was removed")
+        if mod_diff.get("resolution"):
+            resolution_changes[mod] = mod_diff["resolution"]
+
+        for name, delta in cast("dict[str, contract_diff.Changes]", mod_diff.get("changed", {})).items():
+            qname = f"{mod}.{name}"
+            changed_public[qname] = delta
+            if "contracts" in delta:
+                b_contracts = delta["contracts"].get("before")
+                c_contracts = delta["contracts"].get("after")
+                b_roles = contract_diff._contract_roles(b_contracts)
+                c_roles = contract_diff._contract_roles(c_contracts)
+                if b_roles.get("requires", []) != c_roles.get("requires", []):
+                    requires_changes.append(qname)
+                if b_roles.get("ensures", []) != c_roles.get("ensures", []):
+                    ensures_changes.append(qname)
+                if b_roles.get("restores", []) != c_roles.get("restores", []):
+                    restores_changes.append(qname)
+                    breaking_reasons.append(f"restores clause changed on '{qname}'")
+                if b_roles.get("effects", []) != c_roles.get("effects", []):
+                    effects_changes.append(qname)
+                    eff_delta = _analyze_effects_delta(b_contracts, c_contracts)
+                    if eff_delta["effects_widened"]:
+                        effects_widened = True
+                        risk_flags.add("effects-widened")
+                        breaking_reasons.append(f"effects widened on '{qname}'")
+                    if eff_delta["prohibition_removed"]:
+                        prohibition_removed = True
+                        risk_flags.add("prohibition-removed")
+                        breaking_reasons.append(f"effect prohibition ('!') removed on '{qname}'")
+            if "value" in delta or "canceled_by" in delta:
+                effects_changes.append(qname)
+                effects_widened = True
+                risk_flags.add("effect-set-changed")
+                breaking_reasons.append(f"effect set '{qname}' changed")
+            remaining = set(delta) - {"contracts", "value", "canceled_by"}
+            if remaining:
+                type_changes.append(qname)
+                breaking_reasons.append(f"public signature/type changed on '{qname}': {', '.join(sorted(remaining))}")
+
+    for mod in added_modules:
+        tree = cast("contract_diff.Node", json.loads(candidate_outputs[mod].syntax))
+        pub_decls = _public_declarations_in_ast(cast("contract_diff.Node", tree["ast"]))
+        for name, decl in pub_decls.items():
+            added_public[f"{mod}.{name}"] = strip_spans(decl)
+
+    for mod in removed_modules:
+        tree = cast("contract_diff.Node", json.loads(baseline_outputs[mod].syntax))
+        pub_decls = _public_declarations_in_ast(cast("contract_diff.Node", tree["ast"]))
+        for name, decl in pub_decls.items():
+            qname = f"{mod}.{name}"
+            removed_public[qname] = strip_spans(decl)
+            risk_flags.add("public-declaration-removed")
+            breaking_reasons.append(f"public module '{mod}' (export '{name}') was removed")
+
+    public_contract_changed = bool(added_public or removed_public or changed_public)
+    diff_summary: Object = {
+        "shared_modules": shared_modules,
+        "added_modules": added_modules,
+        "removed_modules": removed_modules,
+        "modules": module_diffs,
+        "added_public": added_public,
+        "removed_public": removed_public,
+        "changed_public": changed_public,
+        "type_changes": sorted(set(type_changes)),
+        "requires_changes": sorted(set(requires_changes)),
+        "ensures_changes": sorted(set(ensures_changes)),
+        "restores_changes": sorted(set(restores_changes)),
+        "effects_changes": sorted(set(effects_changes)),
+        "resolution_changes": resolution_changes,
+        "effects_widened": effects_widened,
+        "prohibition_removed": prohibition_removed,
+        "public_contract_changed": public_contract_changed,
+    }
+    return diff_summary, risk_flags, breaking_reasons
+
+
+def compare_locked_packages(
+    root: Path,
+    baseline_ws: Path,
+    baseline_lock: Path,
+    candidate_ws: Path,
+    candidate_lock: Path,
+    *,
+    client_source: bytes | None = None,
+    client_module: str | None = None,
+    client_rocq_check: str | None = None,
+    domain_witnesses: Sequence[DomainWitness] = (),
+    replay_rocq: bool = True,
+) -> Object:
+    """Compare two locked HoldFast package closures at the `source-verified` endpoint."""
+    b_loaded = _load_checked_closure(root, baseline_ws, baseline_lock)
+    c_loaded = _load_checked_closure(root, candidate_ws, candidate_lock)
+    if isinstance(b_loaded, str) or isinstance(c_loaded, str):
+        reasons: list[str] = []
+        b_err = b_loaded if isinstance(b_loaded, str) else None
+        c_err = c_loaded if isinstance(c_loaded, str) else None
+        if b_err is not None:
+            reasons.append(f"baseline lock/elaboration failed: {b_err}")
+        if c_err is not None:
+            reasons.append(f"candidate lock/elaboration failed: {c_err}")
+        return _refusal_report(reasons, baseline_error=b_err, candidate_error=c_err)
+
+    b_raw, b_closure, b_outputs = b_loaded
+    c_raw, c_closure, c_outputs = c_loaded
+
+    diff_summary, risk_flags, breaking_reasons = _aggregate_contract_diffs(
+        b_closure, b_outputs, c_closure, c_outputs,
+    )
+
+    b_assumptions, b_ledger_errs = _collect_assumptions(b_closure, b_outputs)
+    c_assumptions, c_ledger_errs = _collect_assumptions(c_closure, c_outputs)
+    b_keys = {_assumption_key(item) for item in b_assumptions}
+    c_keys = {_assumption_key(item) for item in c_assumptions}
+    added_assumptions = [item for item in c_assumptions if _assumption_key(item) not in b_keys]
+    removed_assumptions = [item for item in b_assumptions if _assumption_key(item) not in c_keys]
+    public_contract_changed = bool(diff_summary["public_contract_changed"])
+    unchanged_signature_trust_expanded = (not public_contract_changed) and bool(added_assumptions)
+
+    trust_violations: list[Object] = []
+    for item in added_assumptions:
+        path_str = " -> ".join(cast("list[str]", item["dependency_path"]))
+        trust_violations.append({
+            "package": item["package"],
+            "module": item["module"],
+            "export": item["export"],
+            "axiom": item["axiom"],
+            "reason": item["reason"],
+            "dependency_path": item["dependency_path"],
+            "summary": (
+                f"package '{item['package']}' ({item['module']}.{item['normalized_export']}) "
+                f"introduced assumption via {path_str}: {item['reason']}"
+            ),
+        })
+    if added_assumptions:
+        risk_flags.add("trust-expanded")
+    if unchanged_signature_trust_expanded:
+        risk_flags.add("unchanged-signature-trust-expanded")
+
+    refusal_reasons: list[str] = []
+    if c_ledger_errs or b_ledger_errs:
+        refusal_reasons.extend(
+            f"unledgered or prohibited Gallina assumption: {err}"
+            for err in (*b_ledger_errs, *c_ledger_errs)
+        )
+
+    # Frozen opaque-client replay.
+    client_requested = client_source is not None or client_module is not None
+    b_client_replayed: bool | None = None
+    c_client_replayed: bool | None = None
+    b_client_err: str | None = None
+    c_client_err: str | None = None
+    b_opaque: list[str] = []
+    c_opaque: list[str] = []
+    b_kernel_ax: list[str] = []
+    c_kernel_ax: list[str] = []
+    resolved_client_mod = client_module
+
+    if client_requested:
+        b_checked, b_mod, b_elab_err = _elaborate_client_against_closure(
+            root, b_closure, b_outputs, client_source=client_source, client_module=client_module,
+        )
+        c_checked, c_mod, c_elab_err = _elaborate_client_against_closure(
+            root, c_closure, c_outputs, client_source=client_source, client_module=client_module,
+        )
+        resolved_client_mod = b_mod or c_mod or client_module
+        if b_checked is None:
+            b_client_replayed = False
+            b_client_err = b_elab_err
+            refusal_reasons.append(f"baseline frozen client elaboration failed: {b_elab_err}")
+        else:
+            b_opaque = sorted(_OPAQUE_RE.findall(b_checked.gallina))
+            if replay_rocq:
+                b_client_replayed, b_kernel_ax, b_client_err = _replay_gallina_in_rocq(
+                    b_checked.gallina, stem="BaselineClient", extra_rocq=client_rocq_check,
+                )
+                if not b_client_replayed:
+                    refusal_reasons.append(f"baseline frozen client Rocq replay failed: {b_client_err}")
+
+        if c_checked is None:
+            c_client_replayed = False
+            c_client_err = c_elab_err
+            breaking_reasons.append(f"frozen client elaboration failed on candidate: {c_elab_err}")
+        else:
+            c_opaque = sorted(_OPAQUE_RE.findall(c_checked.gallina))
+            if replay_rocq:
+                c_client_replayed, c_kernel_ax, c_client_err = _replay_gallina_in_rocq(
+                    c_checked.gallina, stem="CandidateClient", extra_rocq=client_rocq_check,
+                )
+                if not c_client_replayed:
+                    breaking_reasons.append(f"frozen opaque client proof failed on candidate: {c_client_err}")
+
+    b_norm_ax = {_normalize_rocq_axiom(ax) for ax in b_kernel_ax}
+    c_norm_ax = {_normalize_rocq_axiom(ax) for ax in c_kernel_ax}
+    added_kernel_ax = sorted(c_norm_ax - b_norm_ax)
+    removed_kernel_ax = sorted(b_norm_ax - c_norm_ax)
+
+    # Caller-domain vacuity and witness checks.
+    vacuous_findings = [
+        *_detect_vacuous_domains(b_closure, b_outputs, "baseline"),
+        *_detect_vacuous_domains(c_closure, c_outputs, "candidate"),
+    ]
+    vacuous_domain = bool(vacuous_findings)
+    if vacuous_domain:
+        risk_flags.add("vacuous-domain")
+        refusal_reasons.extend(
+            f"{finding['side']} {finding['module']}:{finding['line']}:{finding['column']} "
+            f"({finding['code']}): {finding['message']}"
+            for finding in vacuous_findings
+        )
+
+    witness_results: list[Object] = []
+    dropped_witnesses: list[str] = []
+    for idx, witness in enumerate(domain_witnesses):
+        b_ok, b_w_err = _evaluate_witness(
+            root, b_closure, b_outputs, witness, replay_rocq=replay_rocq, index=idx,
+        )
+        c_ok, c_w_err = _evaluate_witness(
+            root, c_closure, c_outputs, witness, replay_rocq=replay_rocq, index=idx,
+        )
+        dropped = b_ok and not c_ok and witness.expected_admitted
+        if dropped:
+            dropped_witnesses.append(witness.name)
+            risk_flags.add("witness-dropped")
+            breaking_reasons.append(
+                f"domain witness '{witness.name}' admitted by baseline was rejected by candidate: {c_w_err}"
+            )
+        elif witness.expected_admitted and not b_ok:
+            refusal_reasons.append(
+                f"expected legal baseline witness '{witness.name}' was rejected: {b_w_err}"
+            )
+        elif not witness.expected_admitted and c_ok:
+            risk_flags.add("negative-witness-admitted")
+            breaking_reasons.append(
+                f"negative witness '{witness.name}' was unexpectedly admitted by candidate"
+            )
+        witness_results.append({
+            "name": witness.name,
+            "module": witness.module,
+            "declaration": witness.declaration,
+            "expected_admitted": witness.expected_admitted,
+            "baseline_admitted": b_ok,
+            "candidate_admitted": c_ok,
+            "baseline_error": b_w_err,
+            "candidate_error": c_w_err,
+            "dropped": dropped,
+        })
+
+    # If requires changed without any witness proving compatibility or client check catching it,
+    # flag precondition change as a breaking risk unless witnesses passed or were explicitly checked.
+    if diff_summary["requires_changes"] and not domain_witnesses and not vacuous_domain:
+        breaking_reasons.append(
+            "precondition changed on " + ", ".join(cast("list[str]", diff_summary["requires_changes"]))
+            + " without domain witnesses confirming compatibility"
+        )
+    if diff_summary["ensures_changes"] and not client_requested:
+        breaking_reasons.append(
+            "postcondition changed on " + ", ".join(cast("list[str]", diff_summary["ensures_changes"]))
+            + " without frozen opaque client replay"
+        )
+
+    if refusal_reasons:
+        verdict = "refused-stale-or-invalid"
+    elif breaking_reasons:
+        verdict = "breaking-contract-change"
+    elif trust_violations or added_kernel_ax:
+        verdict = "trust-policy-violation"
+    else:
+        verdict = "compatible-source-verified"
+
+    return {
+        "schema": 1,
+        "endpoint": "source-verified",
+        "verdict": verdict,
+        "refusal_reasons": refusal_reasons,
+        "breaking_reasons": breaking_reasons,
+        "trust_violations": trust_violations,
+        "risk_flags": sorted(risk_flags),
+        "baseline_lock_sha256": packages._sha(b_raw),
+        "candidate_lock_sha256": packages._sha(c_raw),
+        "baseline_root": b_closure.lock["root"],
+        "candidate_root": c_closure.lock["root"],
+        "contract_diff": diff_summary,
+        "assumption_ledger": {
+            "baseline": b_assumptions,
+            "candidate": c_assumptions,
+            "added_assumptions": added_assumptions,
+            "removed_assumptions": removed_assumptions,
+            "unchanged_signature_trust_expanded": unchanged_signature_trust_expanded,
+        },
+        "client_replay": {
+            "requested": client_requested,
+            "client_module": resolved_client_mod,
+            "baseline_client_replayed": b_client_replayed,
+            "candidate_client_replayed": c_client_replayed,
+            "baseline_client_error": b_client_err,
+            "candidate_client_error": c_client_err,
+            "baseline_opaque_definitions": b_opaque,
+            "candidate_opaque_definitions": c_opaque,
+            "baseline_kernel_assumptions": b_kernel_ax,
+            "candidate_kernel_assumptions": c_kernel_ax,
+            "added_kernel_assumptions": added_kernel_ax,
+            "removed_kernel_assumptions": removed_kernel_ax,
+        },
+        "domain_checks": {
+            "vacuous_domain": vacuous_domain,
+            "vacuous_domain_findings": vacuous_findings,
+            "witnesses": witness_results,
+            "dropped_witnesses": dropped_witnesses,
+        },
+    }
+
+
+def format_human(report: Mapping[str, object]) -> str:
+    """Render a concise maintenance review summary from `compare_locked_packages` output."""
+    verdict = report.get("verdict", "unknown")
+    endpoint = report.get("endpoint", "source-verified")
+    flags = cast("list[str]", report.get("risk_flags", []))
+    diff = cast("Mapping[str, object]", report.get("contract_diff", {}))
+    ledger = cast("Mapping[str, object]", report.get("assumption_ledger", {}))
+    replay = cast("Mapping[str, object]", report.get("client_replay", {}))
+    domain = cast("Mapping[str, object]", report.get("domain_checks", {}))
+
+    lines = [
+        f"Package evidence review ({endpoint})",
+        f"  verdict  : {verdict}",
+        f"  baseline : {report.get('baseline_root')} ({report.get('baseline_lock_sha256')})",
+        f"  candidate: {report.get('candidate_root')} ({report.get('candidate_lock_sha256')})",
+        "  risks    : " + (", ".join(flags) if flags else "none detected"),
+    ]
+
+    refusals = cast("list[str]", report.get("refusal_reasons", []))
+    if refusals:
+        lines.append("Refusals:")
+        lines.extend(f"  - {item}" for item in refusals)
+
+    breaking = cast("list[str]", report.get("breaking_reasons", []))
+    if breaking:
+        lines.append("Breaking changes:")
+        lines.extend(f"  - {item}" for item in breaking)
+
+    trust = cast("list[Mapping[str, object]]", report.get("trust_violations", []))
+    if trust:
+        lines.append(
+            "Trust policy violations"
+            + (" (unchanged signature trust expanded):" if ledger.get("unchanged_signature_trust_expanded") else ":")
+        )
+        for item in trust:
+            path = " -> ".join(cast("list[str]", item.get("dependency_path", [])))
+            lines.append(
+                f"  - {item.get('package')}/{item.get('module')}.{item.get('export')} "
+                f"via [{path}]: {item.get('reason')}"
+            )
+
+    if diff.get("shared_modules") or diff.get("added_modules") or diff.get("removed_modules"):
+        lines.append(
+            f"Modules: shared={len(cast('list[object]', diff.get('shared_modules', [])))}, "
+            f"added={cast('list[str]', diff.get('added_modules', []))}, "
+            f"removed={cast('list[str]', diff.get('removed_modules', []))}"
+        )
+
+    if replay.get("requested"):
+        lines.append(
+            f"Opaque client replay ({replay.get('client_module')}): "
+            f"baseline={replay.get('baseline_client_replayed')}, "
+            f"candidate={replay.get('candidate_client_replayed')}"
+        )
+
+    witnesses = cast("list[Mapping[str, object]]", domain.get("witnesses", []))
+    if witnesses or domain.get("vacuous_domain"):
+        dropped = cast("list[str]", domain.get("dropped_witnesses", []))
+        lines.append(
+            f"Domain checks: vacuous={domain.get('vacuous_domain')}, "
+            f"witnesses={len(witnesses)}, dropped={dropped}"
+        )
+
+    return "\n".join(lines)
