@@ -52,6 +52,7 @@ ASSETS = {"/": ("index.html", "text/html; charset=utf-8"),
           "/sitemap.xml": ("sitemap.xml", "application/xml; charset=utf-8"),
           "/borrow-checking/": ("borrow-checking/index.html", "text/html; charset=utf-8"),
           "/graded-types/": ("graded-types/index.html", "text/html; charset=utf-8"),
+          "/dependent-types/": ("dependent-types/index.html", "text/html; charset=utf-8"),
           "/formal-verification/": ("formal-verification/index.html", "text/html; charset=utf-8")}
 
 

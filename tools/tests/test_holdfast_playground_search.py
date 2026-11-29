@@ -12,6 +12,7 @@ _SITE = "https://symbiogenesis.github.io/HoldFast/"
 _TOPICS = {
     "borrow-checking/": ("borrow checking", "#argument-modes"),
     "graded-types/": ("graded types", "?example=vectors#playground"),
+    "dependent-types/": ("dependent types", "?example=vectors#playground"),
     "formal-verification/": ("formal verification", "?example=dependent#playground"),
 }
 _DOCS = TOOLS.parent / "docs"
@@ -28,6 +29,8 @@ class _Page(HTMLParser):
         self.links: set[str] = set()
         self.resources: set[str] = set()
         self.ids: set[str] = set()
+        self.heading_count = 0
+        self.scripts = 0
         self.title = ""
         self.heading = ""
         self._text_tag = ""
@@ -41,6 +44,10 @@ class _Page(HTMLParser):
             self.ids.add(identifier)
         if tag in {"title", "h1"}:
             self._text_tag = tag
+        if tag == "h1":
+            self.heading_count += 1
+        if tag == "script":
+            self.scripts += 1
         if tag == "meta":
             content = values.get("content") or ""
             if values.get("name") == "description":
@@ -80,7 +87,8 @@ def _published_pages() -> None:
     for path, page in pages.items():
         url = _SITE + path
         ensure(page.canonical == [url], f"{url}: canonical URL differs from its Pages route")
-        ensure(bool(page.title.strip()) and bool(page.heading.strip()), f"{url}: missing title or heading")
+        ensure(bool(page.title.strip()) and page.heading_count == 1 and bool(page.heading.strip()),
+               f"{url}: expected a title and exactly one main heading")
         ensure(len(page.descriptions) == 1 and bool(page.descriptions[0].strip()),
                f"{url}: expected a single nonempty description")
         for directive in page.robots:
@@ -109,10 +117,14 @@ def _published_pages() -> None:
         url = _SITE + path
         page = pages[path]
         ensure(url in links, f"the Playground has no crawlable link to {url}")
+        ensure(page.scripts == 0, f"{url}: a guide must render without scripts")
         ensure(topic in page.title.casefold() and topic in " ".join(page.heading.casefold().split()),
                f"{url}: title and heading should identify the topic")
-        ensure(_SITE + example in {urljoin(url, link) for link in page.links},
-               f"{url}: missing link to the matching Playground example")
+        guide_links = {urljoin(url, link) for link in page.links}
+        ensure(_SITE in guide_links, f"{url}: missing link to the Playground home page")
+        ensure(_SITE + example in guide_links, f"{url}: missing link to the matching Playground example")
+        for related in _TOPICS.keys() - {path}:
+            ensure(_SITE + related in guide_links, f"{url}: missing link to the {related} guide")
 
 
 def _sitemap_and_preview() -> None:
