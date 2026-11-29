@@ -39,7 +39,7 @@ def _rocq_session_choreography_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "session_choreography.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "session_choreography.v must declare zero axioms")
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("session_choreography.v", rocq_source.encode("utf-8"))],
         audit_imports=("session_choreography",),
         theorem_refs=[f"SessionChoreography.{name}" for name in _SESSION_PROOFS],
@@ -136,7 +136,7 @@ def _compiled_choreography_rocq_replay() -> None:
     solver_ledger.check_kernel_profile(g2)
 
     base_rocq = (TOOLS / "rocq" / "session_choreography.v").read_bytes()
-    reported, _, _ = rocq_cache.verify_coq_units(
+    reported, _, _ = rocq_cache.verify_gallina_units(
         [
             ("session_choreography.v", base_rocq),
             ("emit_copy_ring.v", g1.encode("utf-8")),

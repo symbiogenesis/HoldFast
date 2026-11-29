@@ -44,7 +44,7 @@ def _rocq_mutation_cell_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "mutation_cell_laws.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "mutation_cell_laws.v must declare zero axioms")
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("mutation_cell_laws.v", rocq_source.encode("utf-8"))],
         audit_imports=("mutation_cell_laws",),
         theorem_refs=[f"MutationCellLaws.{name}" for name in _MUTATION_PROOFS],
@@ -119,7 +119,7 @@ def _compiled_protocols_rocq_replay() -> None:
     ensure(len(set(gallinas)) == 3, "distinct protocols must compile to distinct Gallina modules")
 
     base_rocq = (TOOLS / "rocq" / "mutation_cell_laws.v").read_bytes()
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [
             ("mutation_cell_laws.v", base_rocq),
             ("mut_proto_cell.v", verdicts[0].emitted_gallina.encode("utf-8")),

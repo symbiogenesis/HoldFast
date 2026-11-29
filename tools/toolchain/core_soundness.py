@@ -162,58 +162,58 @@ class _CompiledUnit:
     step_tactics: tuple[str, ...]
 
 
-def _coq_bool(flag: bool) -> str:
+def _render_bool(flag: bool) -> str:
     return "true" if flag else "false"
 
 
-def _coq_nat_list(items: Sequence[int]) -> str:
+def _render_nat_list(items: Sequence[int]) -> str:
     if not items:
         return "[]"
     return "[" + "; ".join(str(x) for x in items) + "]"
 
 
-def _coq_store(store: dict[int, int]) -> str:
+def _render_store(store: dict[int, int]) -> str:
     if not store:
         return "[]"
     return "[" + "; ".join(f"({k}, {v})" for k, v in sorted(store.items())) + "]"
 
 
-def _coq_init_map(init_map: dict[int, InitState]) -> str:
+def _render_init_map(init_map: dict[int, InitState]) -> str:
     if not init_map:
         return "[]"
     return "[" + "; ".join(f"({k}, SyncCore.{v})" for k, v in sorted(init_map.items())) + "]"
 
 
-def _coq_owner_map(owners: dict[int, OwnerMode]) -> str:
+def _render_owner_map(owners: dict[int, OwnerMode]) -> str:
     if not owners:
         return "[]"
     return "[" + "; ".join(f"({k}, SyncCore.{v})" for k, v in sorted(owners.items())) + "]"
 
 
-def _coq_loans(loans: Sequence[_LoanState]) -> str:
+def _render_loans(loans: Sequence[_LoanState]) -> str:
     if not loans:
         return "[]"
     entries = [
-        f"(SyncCore.mkLoan {ln.loan_id} {ln.parent} {_coq_bool(ln.shared)} "
-        f"{_coq_bool(ln.local)} {_coq_bool(ln.active)} {ln.duty_id})"
+        f"(SyncCore.mkLoan {ln.loan_id} {ln.parent} {_render_bool(ln.shared)} "
+        f"{_render_bool(ln.local)} {_render_bool(ln.active)} {ln.duty_id})"
         for ln in loans
     ]
     return "[" + "; ".join(entries) + "]"
 
 
-def _coq_delta(
+def _render_delta(
     init_map: dict[int, InitState],
     owners: dict[int, OwnerMode],
     loans: Sequence[_LoanState],
     duties: Sequence[int],
 ) -> str:
     return (
-        f"(SyncCore.mkDelta {_coq_init_map(init_map)} {_coq_owner_map(owners)} "
-        f"{_coq_loans(loans)} {_coq_nat_list(duties)})"
+        f"(SyncCore.mkDelta {_render_init_map(init_map)} {_render_owner_map(owners)} "
+        f"{_render_loans(loans)} {_render_nat_list(duties)})"
     )
 
 
-def _sanitize_ident(raw: str) -> str:
+def _sanitize_gallina_identifier(raw: str) -> str:
     cleaned = "".join(ch if (ch.isalnum() or ch == "_") else "_" for ch in raw)
     if not cleaned or cleaned[0].isdigit():
         return f"P_{cleaned}"
@@ -299,10 +299,10 @@ class CoreSoundnessChecker:
                     if step.claims_init_loc is not None and init_map.get(step.claims_init_loc, "Uninit") != "Init":
                         # Inline proof cannot initialize runtime storage; track for required_init_locs check.
                         pass
-                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    d_term = _render_delta(init_map, owners, loans, duties)
                     tac = "apply SyncCore.CJ_InlineProof; cbn; split; reflexivity."
                     compiled_units.append((
-                        f"(SyncCore.CInlineProof {step.proof_id} {_coq_bool(step.post_ok)})",
+                        f"(SyncCore.CInlineProof {step.proof_id} {_render_bool(step.post_ok)})",
                         "SyncCore.eff_empty",
                         d_term,
                         "ExitNormal",
@@ -367,7 +367,7 @@ class CoreSoundnessChecker:
                     owners.setdefault(step.loc, "OwnerOwned")
                     current_facts[step.loc] = step.value
                     actual_writes.append(step.loc)
-                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    d_term = _render_delta(init_map, owners, loans, duties)
                     tac = (
                         "apply SyncCore.CJ_Write; "
                         "[(exact (proj1 (SyncCore.can_discharge_reflect SyncCore.AuthMemoryLoan (SyncCore.gam_auths prog_gam)) eq_refl)) "
@@ -402,7 +402,7 @@ class CoreSoundnessChecker:
                         errors.append(f"{step.label}: undeclared read effect on location {step.loc}")
                         continue
                     actual_reads.append(step.loc)
-                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    d_term = _render_delta(init_map, owners, loans, duties)
                     tac = (
                         "apply SyncCore.CJ_Read; "
                         "[(exact (proj1 (SyncCore.can_discharge_reflect SyncCore.AuthMemoryLoan (SyncCore.gam_auths prog_gam)) eq_refl)) "
@@ -449,10 +449,10 @@ class CoreSoundnessChecker:
                             actual_writes.append(w)
                     actual_calls.append(step.op_id)
                     sig_ops[step.op_id] = (step.required_auth, step.op_reads, step.op_writes)
-                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    d_term = _render_delta(init_map, owners, loans, duties)
                     op_eff_expr = (
-                        f"(SyncCore.mkEffects {_coq_nat_list(step.op_reads)} "
-                        f"{_coq_nat_list(step.op_writes)} [])"
+                        f"(SyncCore.mkEffects {_render_nat_list(step.op_reads)} "
+                        f"{_render_nat_list(step.op_writes)} [])"
                     )
                     tac = (
                         f"apply SyncCore.CJ_Call with (op_eff := {op_eff_expr}); "
@@ -481,10 +481,10 @@ class CoreSoundnessChecker:
                         duties.insert(0, step.duty_id)
                         owners[step.parent] = "OwnerSuspended"
                         ln_term = (
-                            f"(SyncCore.mkLoan {ln.loan_id} {ln.parent} {_coq_bool(ln.shared)} "
+                            f"(SyncCore.mkLoan {ln.loan_id} {ln.parent} {_render_bool(ln.shared)} "
                             f"true true {ln.duty_id})"
                         )
-                        d_term = _coq_delta(init_map, owners, loans, duties)
+                        d_term = _render_delta(init_map, owners, loans, duties)
                         compiled_units.append((
                             f"(SyncCore.CAcquireLoan {ln_term})",
                             "SyncCore.eff_empty",
@@ -524,7 +524,7 @@ class CoreSoundnessChecker:
                         ln.active and ln.parent == closed.parent for ln in loans
                     ):
                         owners[closed.parent] = "OwnerOwned"
-                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    d_term = _render_delta(init_map, owners, loans, duties)
                     compiled_units.append((
                         f"(SyncCore.CCloseLoan {step.loan_id})",
                         "SyncCore.eff_empty",
@@ -573,7 +573,7 @@ class CoreSoundnessChecker:
                     ln_term = (
                         f"(SyncCore.mkLoan {target_ret.loan_id} {target_ret.parent} true false true {target_ret.duty_id})"
                     )
-                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    d_term = _render_delta(init_map, owners, loans, duties)
                     tac = (
                         f"apply SyncCore.CJ_ReturnLoan with (d' := {d_term}); "
                         f"[reflexivity | reflexivity | reflexivity | reflexivity | cbn; split; reflexivity]."
@@ -588,7 +588,7 @@ class CoreSoundnessChecker:
                     ))
                 elif step.exit_kind in ("ExitResultErr", "ExitBreak", "ExitContinue"):
                     close_local_loans_and_duties(step.exit_kind, None)
-                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    d_term = _render_delta(init_map, owners, loans, duties)
                     if step.exit_kind == "ExitResultErr":
                         cmd_s = f"(SyncCore.CErr {step.exit_code})"
                         ctor = "SyncCore.CJ_Err"
@@ -610,7 +610,7 @@ class CoreSoundnessChecker:
                         errors.append(
                             f"{step.label}: unclosed local loan(s) {active_local} / duties {duties} at ExitNormal"
                         )
-                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    d_term = _render_delta(init_map, owners, loans, duties)
                     compiled_units.append((
                         "SyncCore.CNoop",
                         "SyncCore.eff_empty",
@@ -723,10 +723,10 @@ class CoreSoundnessChecker:
             unit_stem = f"sync_core_prog_{idx}"
             units.append((f"{unit_stem}.v", verdict.emitted_gallina.encode("utf-8")))
             unit_names.append(unit_stem)
-            mod_name = f"SyncCoreProg_{_sanitize_ident(verdict.name)}"
+            mod_name = f"SyncCoreProg_{_sanitize_gallina_identifier(verdict.name)}"
             theorem_refs.append(f"{mod_name}.prog_sound")
 
-        reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        reported_axioms, _, _ = rocq_cache.verify_gallina_units(
             units,
             audit_imports=unit_names,
             theorem_refs=theorem_refs,
@@ -750,26 +750,26 @@ class CoreSoundnessChecker:
         final_loans: Sequence[_LoanState],
         final_duties: Sequence[int],
     ) -> str:
-        mod_name = f"SyncCoreProg_{_sanitize_ident(program.name)}"
+        mod_name = f"SyncCoreProg_{_sanitize_gallina_identifier(program.name)}"
         init_owners = (
             program.initial_owners
             if program.initial_owners is not None
             else {loc: cast("OwnerMode", "OwnerOwned") for loc in sorted(set(program.initial_store) | set(program.initial_init))}
         )
         sig_entries = [
-            f"({op}, (SyncCore.{auth}, SyncCore.mkEffects {_coq_nat_list(rds)} {_coq_nat_list(wrs)} []))"
+            f"({op}, (SyncCore.{auth}, SyncCore.mkEffects {_render_nat_list(rds)} {_render_nat_list(wrs)} []))"
             for op, (auth, rds, wrs) in sorted(sig_ops.items())
         ]
         sig_expr = "SyncCore.mkSigma [" + "; ".join(sig_entries) + "]"
         auths_expr = "[" + "; ".join(f"SyncCore.{a}" for a in program.held_auths) + "]"
         gam_expr = f"SyncCore.mkGamma [] {auths_expr}"
-        st0_expr = _coq_store(program.initial_store)
-        d0_expr = _coq_delta(program.initial_init, init_owners, (), ())
+        st0_expr = _render_store(program.initial_store)
+        d0_expr = _render_delta(program.initial_init, init_owners, (), ())
         decl_eff_expr = (
-            f"SyncCore.mkEffects {_coq_nat_list(program.declared_reads)} "
-            f"{_coq_nat_list(program.declared_writes)} {_coq_nat_list(program.declared_calls)}"
+            f"SyncCore.mkEffects {_render_nat_list(program.declared_reads)} "
+            f"{_render_nat_list(program.declared_writes)} {_render_nat_list(program.declared_calls)}"
         )
-        d_final_expr = _coq_delta(final_init, final_owners, final_loans, final_duties)
+        d_final_expr = _render_delta(final_init, final_owners, final_loans, final_duties)
 
         if not compiled_units:
             cmd_expr = "SyncCore.CNoop"

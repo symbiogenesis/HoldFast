@@ -28,7 +28,7 @@ def _rocq_guarded_itree_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "guarded_itrees.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "guarded_itrees.v must declare zero axioms")
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("guarded_itrees.v", rocq_source.encode("utf-8"))],
         audit_imports=("guarded_itrees",),
         theorem_refs=[f"GuardedITrees.{name}" for name in _ITREE_PROOFS],
@@ -87,7 +87,7 @@ def _emitted_service_rocq_replay() -> None:
         ("emitted_echo", verdict1.emitted_gallina, "AuditEmittedITree.v"),
         ("emitted_heartbeat", verdict2.emitted_gallina, "AuditEmittedITree2.v"),
     ):
-        reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        reported_axioms, _, _ = rocq_cache.verify_gallina_units(
             [
                 ("guarded_itrees.v", base_rocq),
                 (f"{unit_stem}.v", emitted.encode("utf-8")),

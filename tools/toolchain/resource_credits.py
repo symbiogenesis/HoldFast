@@ -105,7 +105,7 @@ class CreditChecker:
         if errors:
             return CreditVerdict(False, initial_credits, balance, potential, bounded_steps, "", tuple(errors))
 
-        op_expr, proof_expr = self._compile_steps_to_rocq(steps, initial_credits, initial_potential)
+        op_expr, proof_expr = self._render_credit_derivation(steps, initial_credits, initial_potential)
         gallina = (
             "(* SPDX-License-Identifier: Apache-2.0 *)\n"
             "From Stdlib Require Import Arith.PeanoNat.\n"
@@ -134,19 +134,20 @@ class CreditChecker:
             errors=(),
         )
 
-    def _compile_steps_to_rocq(
+    def _render_credit_derivation(
         self,
         steps: tuple[CostStep, ...],
-        init_c: int,
-        init_p: int,
+        initial_credits: int,
+        initial_potential: int,
     ) -> tuple[str, str]:
         if not steps:
             return (
                 "ResourceCredits.OpNoop",
-                f"exact (ResourceCredits.PJ_Base {init_c} {init_c} {init_p} ResourceCredits.OpNoop (ResourceCredits.CJ_Noop {init_c})).",
+                f"exact (ResourceCredits.PJ_Base {initial_credits} {initial_credits} {initial_potential} "
+                f"ResourceCredits.OpNoop (ResourceCredits.CJ_Noop {initial_credits})).",
             )
-        bal = init_c
-        pot = init_p
+        bal = initial_credits
+        pot = initial_potential
         compiled: list[tuple[str, int, int, int, int, str]] = []
         for s in steps:
             b0, p0 = bal, pot

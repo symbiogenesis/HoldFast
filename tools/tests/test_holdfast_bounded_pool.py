@@ -42,7 +42,7 @@ def _rocq_bounded_pool_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "bounded_pool.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "bounded_pool.v must declare zero axioms")
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("bounded_pool.v", rocq_source.encode("utf-8"))],
         audit_imports=("bounded_pool",),
         theorem_refs=[f"BoundedPool.{name}" for name in _POOL_PROOFS],

@@ -335,7 +335,7 @@ class MiniCicEnv:
     def add_inductive(self, decl: InductiveDecl) -> None:
         if self.contains(decl.name):
             raise MiniCicError(f"duplicate declaration {decl.name!r}")
-        check_type_wellformed(self, (), decl.arity)
+        check_well_formed_type(self, (), decl.arity)
         arity_binders, ind_sort = _decompose_arity(self, decl.arity)
         if decl.param_count < 0 or decl.param_count > len(arity_binders):
             raise MiniCicError(
@@ -391,7 +391,7 @@ class MiniCicEnv:
     def add_definition(self, decl: DefDecl) -> None:
         if self.contains(decl.name):
             raise MiniCicError(f"duplicate declaration {decl.name!r}")
-        check_type_wellformed(self, (), decl.ty)
+        check_well_formed_type(self, (), decl.ty)
         check(self, (), decl.body, decl.ty)
         self.defs[decl.name] = decl
         self.order.append(f"Definition:{decl.name}")
@@ -792,7 +792,7 @@ def check_sort(env: MiniCicEnv, ctx: tuple[Term, ...], term: Term) -> Sort:
     raise MiniCicError(f"expected Sort (Prop or Type), got {ty}")
 
 
-def check_type_wellformed(env: MiniCicEnv, ctx: tuple[Term, ...], ty: Term) -> Sort:
+def check_well_formed_type(env: MiniCicEnv, ctx: tuple[Term, ...], ty: Term) -> Sort:
     return check_sort(env, ctx, ty)
 
 

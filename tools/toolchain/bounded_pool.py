@@ -170,26 +170,26 @@ class _SimPool:
         }
 
 
-def _sanitize_ident(name: str) -> str:
+def _sanitize_gallina_identifier(name: str) -> str:
     cleaned = _IDENT_RE.sub("_", name).strip("_")
     return cleaned or "Trace"
 
 
-def _coq_nat_list(values: Sequence[int]) -> str:
+def _render_nat_list(values: Sequence[int]) -> str:
     if not values:
         return "[]"
     return "[" + "; ".join(str(v) for v in values) + "]"
 
 
-def _coq_handle(h: HandleSpec) -> str:
+def _render_handle(h: HandleSpec) -> str:
     return f"(BoundedPool.mkHandle {h.pool_id} {h.idx} {h.gen})"
 
 
-def _coq_ref(r: _SimRef) -> str:
+def _render_surviving_ref(r: _SimRef) -> str:
     return f"(BoundedPool.mkSurvivingRef {r.pool_id} {r.idx} {r.gen} {r.epoch})"
 
 
-def _coq_pool_from_dict(raw: Mapping[str, object]) -> str:
+def _render_pool(raw: Mapping[str, object]) -> str:
     pool_id = _as_int(raw.get("pool_id"), "pool_id")
     capacity = _as_int(raw.get("capacity"), "capacity")
     epoch = _as_int(raw.get("epoch"), "epoch")
@@ -211,7 +211,7 @@ def _coq_pool_from_dict(raw: Mapping[str, object]) -> str:
             data = [_as_int(b, "byte") for b in raw_bytes]
             readers = _as_int(item.get("readers", 0), "readers")
             s_epoch = _as_int(item.get("epoch", 0), "epoch")
-            slot_terms.append(f"(BoundedPool.SlotLive {gen} {_coq_nat_list(data)} {readers} {s_epoch})")
+            slot_terms.append(f"(BoundedPool.SlotLive {gen} {_render_nat_list(data)} {readers} {s_epoch})")
         else:
             readers = _as_int(item.get("readers", 0), "readers")
             slot_terms.append(f"(BoundedPool.SlotQuarantined {gen} {readers})")
@@ -550,11 +550,11 @@ class BoundedPoolChecker:
             solver_ledger.check_kernel_profile(gallina)
             if solver_ledger.ledger(gallina):
                 raise ValueError(f"{module_name}: emitted Gallina must declare zero axioms")
-            unit_stem = f"trace_{_sanitize_ident(module_name).lower()}"
+            unit_stem = f"trace_{_sanitize_gallina_identifier(module_name).lower()}"
             units.append((f"{unit_stem}.v", gallina.encode("utf-8")))
             imports.append(unit_stem)
             theorem_refs.extend(f"{unit_stem}.{module_name}.{target}" for target in audited_targets)
-        reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        reported_axioms, _, _ = rocq_cache.verify_gallina_units(
             units,
             audit_imports=imports,
             theorem_refs=theorem_refs,
@@ -724,7 +724,7 @@ class BoundedPoolChecker:
 
         kind = step.kind
         if kind == "alloc":
-            op_term = f"(BoundedPool.OpAlloc {step.pool_id} {_coq_nat_list(step.data)})"
+            op_term = f"(BoundedPool.OpAlloc {step.pool_id} {_render_nat_list(step.data)})"
             for slot in pool.slots:
                 if slot.state == "free":
                     slot.state = "live"
@@ -739,15 +739,15 @@ class BoundedPoolChecker:
                 return (None, "ErrInvalidSlot", f"{kind} requires a handle", None)
             h = step.handle
             if kind == "write":
-                op_term = f"(BoundedPool.OpWrite {step.pool_id} {_coq_handle(h)} {_coq_nat_list(step.data)})"
+                op_term = f"(BoundedPool.OpWrite {step.pool_id} {_render_handle(h)} {_render_nat_list(step.data)})"
             elif kind == "read":
-                op_term = f"(BoundedPool.OpRead {step.pool_id} {_coq_handle(h)})"
+                op_term = f"(BoundedPool.OpRead {step.pool_id} {_render_handle(h)})"
             elif kind == "borrow_reader":
-                op_term = f"(BoundedPool.OpBorrowReader {step.pool_id} {_coq_handle(h)})"
+                op_term = f"(BoundedPool.OpBorrowReader {step.pool_id} {_render_handle(h)})"
             elif kind == "end_reader":
-                op_term = f"(BoundedPool.OpEndReader {step.pool_id} {_coq_handle(h)})"
+                op_term = f"(BoundedPool.OpEndReader {step.pool_id} {_render_handle(h)})"
             else:
-                op_term = f"(BoundedPool.OpCopyToOwned {step.pool_id} {_coq_handle(h)})"
+                op_term = f"(BoundedPool.OpCopyToOwned {step.pool_id} {_render_handle(h)})"
 
             if h.pool_id != pool.pool_id:
                 return (
@@ -782,7 +782,7 @@ class BoundedPoolChecker:
             if step.handle is None:
                 return (None, "ErrInvalidSlot", "release requires a handle", None)
             h = step.handle
-            op_term = f"(BoundedPool.OpRelease {step.pool_id} {_coq_handle(h)})"
+            op_term = f"(BoundedPool.OpRelease {step.pool_id} {_render_handle(h)})"
             if h.pool_id != pool.pool_id:
                 return (
                     op_term,
@@ -848,8 +848,8 @@ class BoundedPoolChecker:
                 gen=step.ref_gen,
                 epoch=step.ref_epoch,
             )
-            coq_ctor = "OpAddSurvivingRef" if kind == "add_surviving_ref" else "OpDropSurvivingRef"
-            op_term = f"(BoundedPool.{coq_ctor} {step.pool_id} {_coq_ref(ref)})"
+            gallina_constructor = "OpAddSurvivingRef" if kind == "add_surviving_ref" else "OpDropSurvivingRef"
+            op_term = f"(BoundedPool.{gallina_constructor} {step.pool_id} {_render_surviving_ref(ref)})"
             if ref.pool_id != pool.pool_id:
                 return (op_term, "ErrCrossPool", "surviving ref pool mismatch", None)
             if kind == "add_surviving_ref":
@@ -905,7 +905,7 @@ class BoundedPoolChecker:
         if step.slot_idx is None:
             return (None, "ErrInvalidSlot", "overwrite_scratch requires slot_idx", None)
         idx = step.slot_idx
-        op_term = f"(BoundedPool.OpOverwriteScratch {step.pool_id} {idx} {_coq_nat_list(step.data)})"
+        op_term = f"(BoundedPool.OpOverwriteScratch {step.pool_id} {idx} {_render_nat_list(step.data)})"
         if idx < 0 or idx >= len(pool.slots):
             return (op_term, "ErrInvalidSlot", f"slot index {idx} out of bounds", None)
         slot = pool.slots[idx]
@@ -939,7 +939,7 @@ class BoundedPoolChecker:
         pre_hazard_world_pools: Sequence[dict[str, object]],
         pre_hazard_owned: tuple[int, ...],
     ) -> tuple[str, str, tuple[str, ...]]:
-        mod_name = f"BoundedPoolTrace_{_sanitize_ident(spec.name)}"
+        mod_name = f"BoundedPoolTrace_{_sanitize_gallina_identifier(spec.name)}"
         init_pools_expr = (
             "[" + "; ".join(f"(BoundedPool.init_pool {m.pool_id} {m.capacity})" for m in manifests) + "]"
         )
@@ -957,10 +957,10 @@ class BoundedPoolChecker:
         targets: list[str] = []
 
         if accepted:
-            final_pools_expr = "[" + "; ".join(_coq_pool_from_dict(p) for p in final_pools) + "]"
+            final_pools_expr = "[" + "; ".join(_render_pool(p) for p in final_pools) + "]"
             lines.extend([
                 "Definition expected_world : BoundedPool.WorldState :=",
-                f"  BoundedPool.mkWorld {final_pools_expr} {_coq_nat_list(owned_bytes)}.",
+                f"  BoundedPool.mkWorld {final_pools_expr} {_render_nat_list(owned_bytes)}.",
                 "Theorem trace_replay :",
                 "  BoundedPool.eval_trace init_world trace_ops = BoundedPool.TraceAccepted expected_world.",
                 "Proof.",
@@ -981,7 +981,7 @@ class BoundedPoolChecker:
             if owned_bytes:
                 lines.extend([
                     "Theorem trace_owned_bytes_preserved :",
-                    f"  BoundedPool.w_owned expected_world = {_coq_nat_list(owned_bytes)}.",
+                    f"  BoundedPool.w_owned expected_world = {_render_nat_list(owned_bytes)}.",
                     "Proof.",
                     "  exact eq_refl.",
                     "Qed.",
@@ -1007,12 +1007,12 @@ class BoundedPoolChecker:
                     if hazard_prefix_ops
                     else "[]"
                 )
-                pre_pools_expr = "[" + "; ".join(_coq_pool_from_dict(p) for p in pre_hazard_world_pools) + "]"
+                pre_pools_expr = "[" + "; ".join(_render_pool(p) for p in pre_hazard_world_pools) + "]"
                 lines.extend([
                     f"Definition hazard_prefix : list BoundedPool.PoolOp :=\n  {prefix_expr}.",
-                    f"Definition pre_hazard_world : BoundedPool.WorldState :=\n  BoundedPool.mkWorld {pre_pools_expr} {_coq_nat_list(pre_hazard_owned)}.",
-                    f"Definition hazard_pool : BoundedPool.Pool :=\n  {_coq_pool_from_dict(hazard_snapshot)}.",
-                    f"Definition hazard_ref : BoundedPool.SurvivingRef :=\n  {_coq_ref(hazard_ref)}.",
+                    f"Definition pre_hazard_world : BoundedPool.WorldState :=\n  BoundedPool.mkWorld {pre_pools_expr} {_render_nat_list(pre_hazard_owned)}.",
+                    f"Definition hazard_pool : BoundedPool.Pool :=\n  {_render_pool(hazard_snapshot)}.",
+                    f"Definition hazard_ref : BoundedPool.SurvivingRef :=\n  {_render_surviving_ref(hazard_ref)}.",
                     "Theorem trace_restore_hazard_prefix :",
                     "  BoundedPool.eval_trace init_world hazard_prefix = BoundedPool.TraceAccepted pre_hazard_world.",
                     "Proof.",

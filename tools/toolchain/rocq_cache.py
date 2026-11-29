@@ -663,7 +663,7 @@ class BatchChecker:
         self._temp_dir = None
 
 
-def verify_coq_units(
+def verify_gallina_units(
     units: Sequence[tuple[str, bytes]],
     *,
     audit_imports: Sequence[str],

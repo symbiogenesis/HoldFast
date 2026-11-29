@@ -34,7 +34,7 @@ def _rocq_quotient_transfer_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "quotient_transfer.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "quotient_transfer.v must declare zero axioms")
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("quotient_transfer.v", rocq_source.encode("utf-8"))],
         audit_imports=("quotient_transfer",),
         theorem_refs=[f"QuotientTransfer.{name}" for name in _QUOTIENT_PROOFS],
@@ -70,7 +70,7 @@ def _elaborated_quotient_rocq_replay() -> None:
     ensure(not solver_ledger.ledger(verdict1.emitted_gallina), "emitted quotient 1 must declare zero axioms")
     ensure(not solver_ledger.ledger(verdict2.emitted_gallina), "emitted quotient 2 must declare zero axioms")
 
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [
             ("quotient_transfer.v", base_rocq.encode("utf-8")),
             ("emitted_mod2.v", verdict1.emitted_gallina.encode("utf-8")),

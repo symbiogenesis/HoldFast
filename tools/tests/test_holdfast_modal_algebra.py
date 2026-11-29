@@ -50,7 +50,7 @@ def _rocq_modal_adjoint_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "modal_adjoint.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "modal_adjoint.v must declare zero axioms")
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("modal_adjoint.v", rocq_source.encode("utf-8"))],
         audit_imports=("modal_adjoint",),
         theorem_refs=[f"ModalAdjoint.{name}" for name in _MODAL_ADJOINT_PROOFS],

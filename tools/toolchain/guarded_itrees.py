@@ -114,7 +114,7 @@ def simulate_finite_horizon(
         return ITreeVerdict(False, True, tuple(observed), "", tuple(errors))
 
     events_sorted = sorted(handled_events)
-    gallina = _compile_itree_gallina(body, events_sorted)
+    gallina = _emit_itree_gallina(body, events_sorted)
     return ITreeVerdict(
         accepted=True,
         productive=True,
@@ -124,12 +124,12 @@ def simulate_finite_horizon(
     )
 
 
-def _sanitized_ident(raw: str) -> str:
+def _sanitize_gallina_identifier(raw: str) -> str:
     cleaned = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in raw)
     return cleaned or "ev"
 
 
-def _compile_copattern_to_stepf(
+def _render_copattern_step(
     node: CopatternNode,
     event_ctor: dict[str, str],
 ) -> tuple[str, int]:
@@ -146,18 +146,18 @@ def _compile_copattern_to_stepf(
     if node.kind == "seq":
         for ch in node.children:
             if ch.kind in ("vis", "tau"):
-                return _compile_copattern_to_stepf(ch, event_ctor)
+                return _render_copattern_step(ch, event_ctor)
         return "GuardedITrees.STau tt", 1
     if node.kind == "branch":
         for ch in node.children:
             if ch.kind in ("vis", "tau"):
-                return _compile_copattern_to_stepf(ch, event_ctor)
+                return _render_copattern_step(ch, event_ctor)
         return "GuardedITrees.SRet tt", 0
     return "GuardedITrees.SRet tt", 0
 
 
-def _compile_itree_gallina(body: CopatternNode, events: list[str]) -> str:
-    ev_ctors = {ev: f"SEv_{_sanitized_ident(ev)}" for ev in events}
+def _emit_itree_gallina(body: CopatternNode, events: list[str]) -> str:
+    ev_ctors = {ev: f"SEv_{_sanitize_gallina_identifier(ev)}" for ev in events}
     ctor_defs = "\n".join(f"| {ctor} : ServiceEvent unit" for ctor in ev_ctors.values())
     if not ctor_defs:
         ctor_defs = "| SEv_Idle : ServiceEvent unit"

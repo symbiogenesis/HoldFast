@@ -35,7 +35,7 @@ def _rocq_staged_polymorphism_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "staged_polymorphism.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "staged_polymorphism.v must declare zero axioms")
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("staged_polymorphism.v", rocq_source.encode("utf-8"))],
         audit_imports=("staged_polymorphism",),
         theorem_refs=[f"StagedPolymorphism.{name}" for name in _STAGED_POLY_PROOFS],

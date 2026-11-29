@@ -319,7 +319,7 @@ class _ChildState:
     verdict_checked: bool = False
 
 
-def _sanitize_ident(raw: str) -> str:
+def _sanitize_gallina_identifier(raw: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9_]", "_", raw)
     if not cleaned or not cleaned[0].isalpha():
         return f"P_{cleaned}"
@@ -439,18 +439,18 @@ def _parse_resource(raw: object) -> ResourceNode:
     )
 
 
-def _coq_list_nat(vals: Sequence[int]) -> str:
+def _render_nat_list(vals: Sequence[int]) -> str:
     if not vals:
         return "[]"
     return "[" + "; ".join(str(v) for v in vals) + "]"
 
 
-def _coq_record(rec: CellRecordData) -> str:
+def _render_cell_record(rec: CellRecordData) -> str:
     b = "true" if rec.has_owner else "false"
     return f"(MutationCellLaws.mkCellRecord {rec.val} {rec.aux} {rec.owner_id} {b})"
 
 
-def _coq_clauses(clauses: Sequence[ClauseDecl]) -> str:
+def _render_clauses(clauses: Sequence[ClauseDecl]) -> str:
     parts: list[str] = []
     for cl in clauses:
         if cl.kind == "val_min":
@@ -470,7 +470,7 @@ def _coq_clauses(clauses: Sequence[ClauseDecl]) -> str:
     return "[" + "; ".join(parts) + "]"
 
 
-def _coq_resource(node: ResourceNode) -> str:
+def _render_resource(node: ResourceNode) -> str:
     if node.kind == "scalar":
         return f"(MutationCellLaws.RScalar {node.value})"
     if node.kind == "capability":
@@ -484,18 +484,18 @@ def _coq_resource(node: ResourceNode) -> str:
         w = "true" if node.is_write else "false"
         return f"(MutationCellLaws.RGuard {node.cell_id} {node.guard_id} {w})"
     if node.kind == "local_cell":
-        inner = _coq_resource(node.children[0]) if node.children else "(MutationCellLaws.RScalar 0)"
+        inner = _render_resource(node.children[0]) if node.children else "(MutationCellLaws.RScalar 0)"
         return f"(MutationCellLaws.RLocalCell {node.cell_id} {inner})"
     if node.kind == "borrow_cell":
-        inner = _coq_resource(node.children[0]) if node.children else "(MutationCellLaws.RScalar 0)"
+        inner = _render_resource(node.children[0]) if node.children else "(MutationCellLaws.RScalar 0)"
         return f"(MutationCellLaws.RBorrowCell {node.cell_id} {inner})"
     if node.kind == "frame":
-        inner_list = "; ".join(_coq_resource(c) for c in node.children)
+        inner_list = "; ".join(_render_resource(c) for c in node.children)
         return f"(MutationCellLaws.RFrame [{inner_list}])"
     if node.kind == "closure":
-        inner_list = "; ".join(_coq_resource(c) for c in node.children)
+        inner_list = "; ".join(_render_resource(c) for c in node.children)
         return f"(MutationCellLaws.RClosure [{inner_list}])"
-    inner = _coq_resource(node.children[0]) if node.children else "(MutationCellLaws.RScalar 0)"
+    inner = _render_resource(node.children[0]) if node.children else "(MutationCellLaws.RScalar 0)"
     return f"(MutationCellLaws.RContinuation {inner})"
 
 
@@ -1426,7 +1426,7 @@ class MutationCellChecker:
         accepted = not diags
         gallina = ""
         if accepted and scenario.compile_gallina:
-            gallina = self._compile_gallina(
+            gallina = self._emit_gallina(
                 scenario_name=scenario.name,
                 local_cells=local_cells,
                 borrow_cells=borrow_cells,
@@ -1452,7 +1452,7 @@ class MutationCellChecker:
             },
         )
 
-    def _compile_gallina(
+    def _emit_gallina(
         self,
         *,
         scenario_name: str,
@@ -1465,7 +1465,7 @@ class MutationCellChecker:
         checked_exits: Sequence[ExitKind],
         verified_ops: Sequence[str],
     ) -> str:
-        mod_name = _sanitize_ident(scenario_name)
+        mod_name = _sanitize_gallina_identifier(scenario_name)
         lines: list[str] = [
             "(* SPDX-License-Identifier: Apache-2.0 *)",
             "From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool NArith.BinNat Lia.",
@@ -1484,60 +1484,60 @@ class MutationCellChecker:
             proved_targets.append((thm_name, f"({prop_expr})"))
 
         for cname, lc in local_cells.items():
-            cid_ident = _sanitize_ident(cname)
-            clauses_coq = _coq_clauses(lc.clauses)
-            lines.append(f"Definition clauses_{cid_ident} : list MutationCellLaws.Clause := {clauses_coq}.")
+            cid_ident = _sanitize_gallina_identifier(cname)
+            clauses_term = _render_clauses(lc.clauses)
+            lines.append(f"Definition clauses_{cid_ident} : list MutationCellLaws.Clause := {clauses_term}.")
             se = "true" if lc.supports_empty else "false"
             for idx, (r0, scope, lifted, r1) in enumerate(lc.open_close_trace):
                 c0 = (
                     f"(MutationCellLaws.mkLocalCell {lc.cell_id} {se} "
-                    f"MutationCellLaws.MaskClosed (MutationCellLaws.CellFull {_coq_record(r0)}))"
+                    f"MutationCellLaws.MaskClosed (MutationCellLaws.CellFull {_render_cell_record(r0)}))"
                 )
-                lifted_coq = _coq_list_nat(lifted)
+                lifted_term = _render_nat_list(lifted)
                 c_open = (
                     f"(MutationCellLaws.mkLocalCell {lc.cell_id} {se} "
-                    f"(MutationCellLaws.MaskOpen {scope} {lifted_coq}) (MutationCellLaws.CellFull {_coq_record(r0)}))"
+                    f"(MutationCellLaws.MaskOpen {scope} {lifted_term}) (MutationCellLaws.CellFull {_render_cell_record(r0)}))"
                 )
-                debt = f"(MutationCellLaws.mkCloseDebt {lc.cell_id} {scope} {lifted_coq})"
+                debt = f"(MutationCellLaws.mkCloseDebt {lc.cell_id} {scope} {lifted_term})"
                 c_mid = (
                     f"(MutationCellLaws.mkLocalCell {lc.cell_id} {se} "
-                    f"(MutationCellLaws.MaskOpen {scope} {lifted_coq}) (MutationCellLaws.CellFull {_coq_record(r1)}))"
+                    f"(MutationCellLaws.MaskOpen {scope} {lifted_term}) (MutationCellLaws.CellFull {_render_cell_record(r1)}))"
                 )
                 c_closed = (
                     f"(MutationCellLaws.mkLocalCell {lc.cell_id} {se} "
-                    f"MutationCellLaws.MaskClosed (MutationCellLaws.CellFull {_coq_record(r1)}))"
+                    f"MutationCellLaws.MaskClosed (MutationCellLaws.CellFull {_render_cell_record(r1)}))"
                 )
                 emit_thm(
                     f"cell_{cid_ident}_open_close_{idx}",
                     (
                         f"MutationCellLaws.lc_mask {c_closed} = MutationCellLaws.MaskClosed /\\ "
-                        f"MutationCellLaws.lc_content {c_closed} = MutationCellLaws.CellFull {_coq_record(r1)} /\\ "
-                        f"MutationCellLaws.all_clauses_hold_b clauses_{cid_ident} {_coq_record(r1)} = true"
+                        f"MutationCellLaws.lc_content {c_closed} = MutationCellLaws.CellFull {_render_cell_record(r1)} /\\ "
+                        f"MutationCellLaws.all_clauses_hold_b clauses_{cid_ident} {_render_cell_record(r1)} = true"
                     ),
                     [
                         "Proof.",
                         "  exact (MutationCellLaws.mut_cell_open_close_preserves_inv",
-                        f"    clauses_{cid_ident} {c0} {scope} {lifted_coq} {_coq_record(r0)}",
-                        f"    {c_open} {debt} {c_mid} {_coq_record(r1)} {c_closed}",
+                        f"    clauses_{cid_ident} {c0} {scope} {lifted_term} {_render_cell_record(r0)}",
+                        f"    {c_open} {debt} {c_mid} {_render_cell_record(r1)} {c_closed}",
                         "    eq_refl eq_refl eq_refl eq_refl eq_refl eq_refl).",
                     ],
                 )
             for idx, (r_old, r_new) in enumerate(lc.replace_trace):
                 c_before = (
                     f"(MutationCellLaws.mkLocalCell {lc.cell_id} {se} "
-                    f"MutationCellLaws.MaskClosed (MutationCellLaws.CellFull {_coq_record(r_old)}))"
+                    f"MutationCellLaws.MaskClosed (MutationCellLaws.CellFull {_render_cell_record(r_old)}))"
                 )
                 c_after = (
                     f"(MutationCellLaws.mkLocalCell {lc.cell_id} {se} "
-                    f"MutationCellLaws.MaskClosed (MutationCellLaws.CellFull {_coq_record(r_new)}))"
+                    f"MutationCellLaws.MaskClosed (MutationCellLaws.CellFull {_render_cell_record(r_new)}))"
                 )
-                mres = f"(MutationCellLaws.mkMoveResult {c_after} {_coq_record(r_old)} 0 1 1 0)"
+                mres = f"(MutationCellLaws.mkMoveResult {c_after} {_render_cell_record(r_old)} 0 1 1 0)"
                 emit_thm(
                     f"cell_{cid_ident}_replace_{idx}",
                     (
-                        f"MutationCellLaws.mr_displaced {mres} = {_coq_record(r_old)} /\\ "
-                        f"MutationCellLaws.lc_content (MutationCellLaws.mr_cell {mres}) = MutationCellLaws.CellFull {_coq_record(r_new)} /\\ "
-                        f"MutationCellLaws.all_clauses_hold_b clauses_{cid_ident} {_coq_record(r_new)} = true /\\ "
+                        f"MutationCellLaws.mr_displaced {mres} = {_render_cell_record(r_old)} /\\ "
+                        f"MutationCellLaws.lc_content (MutationCellLaws.mr_cell {mres}) = MutationCellLaws.CellFull {_render_cell_record(r_new)} /\\ "
+                        f"MutationCellLaws.all_clauses_hold_b clauses_{cid_ident} {_render_cell_record(r_new)} = true /\\ "
                         f"MutationCellLaws.mr_copies_in_cell_old {mres} + MutationCellLaws.mr_copies_returned_old {mres} = 1 /\\ "
                         f"MutationCellLaws.mr_copies_in_cell_new {mres} + MutationCellLaws.mr_copies_returned_new {mres} = 1 /\\ "
                         f"MutationCellLaws.mr_copies_in_cell_old {mres} = 0 /\\ "
@@ -1547,29 +1547,29 @@ class MutationCellChecker:
                     [
                         "Proof.",
                         "  exact (MutationCellLaws.mut_cell_replace_moves_once",
-                        f"    clauses_{cid_ident} {c_before} {_coq_record(r_old)} {_coq_record(r_new)} {mres}",
+                        f"    clauses_{cid_ident} {c_before} {_render_cell_record(r_old)} {_render_cell_record(r_new)} {mres}",
                         "    eq_refl eq_refl).",
                     ],
                 )
 
         for cname, bc in borrow_cells.items():
-            b_ident = _sanitize_ident(cname)
+            b_ident = _sanitize_gallina_identifier(cname)
             lines.append(
                 f"Definition borrow_init_{b_ident} : MutationCellLaws.BorrowCell := "
-                f"MutationCellLaws.mkBorrowCell (MutationCellLaws.BIdle {_coq_record(bc.initial_val)}) "
+                f"MutationCellLaws.mkBorrowCell (MutationCellLaws.BIdle {_render_cell_record(bc.initial_val)}) "
                 f"{bc.max_readers} 1."
             )
-            cur_st_expr = f"(MutationCellLaws.BIdle {_coq_record(bc.initial_val)})"
+            cur_st_expr = f"(MutationCellLaws.BIdle {_render_cell_record(bc.initial_val)})"
             cur_nid = 1
             for idx, (kind, st_name, _gid, nid, rec, readers, writer, max_r) in enumerate(bc.trace):
                 prev_cell = f"(MutationCellLaws.mkBorrowCell {cur_st_expr} {max_r} {cur_nid})"
                 if st_name == "Idle":
-                    next_st_expr = f"(MutationCellLaws.BIdle {_coq_record(rec)})"
+                    next_st_expr = f"(MutationCellLaws.BIdle {_render_cell_record(rec)})"
                 elif st_name == "Readers":
-                    next_st_expr = f"(MutationCellLaws.BReaders {_coq_record(rec)} {_coq_list_nat(readers)})"
+                    next_st_expr = f"(MutationCellLaws.BReaders {_render_cell_record(rec)} {_render_nat_list(readers)})"
                 else:
                     w_val = writer if writer is not None else 0
-                    next_st_expr = f"(MutationCellLaws.BWriter {_coq_record(rec)} {w_val})"
+                    next_st_expr = f"(MutationCellLaws.BWriter {_render_cell_record(rec)} {w_val})"
                 if kind == "try_write_conflict":
                     thm = f"borrow_{b_ident}_step_{idx}_write_conflict"
                     if st_name == "Readers":
@@ -1578,7 +1578,7 @@ class MutationCellChecker:
                             f"MutationCellLaws.borrow_try_write {prev_cell} = MutationCellLaws.BBorrowConflict",
                             [
                                 "Proof.",
-                                f"  exact (proj1 (MutationCellLaws.mut_borrow_readers_exclude_writer {prev_cell} {_coq_record(rec)} {_coq_list_nat(readers)} eq_refl)).",
+                                f"  exact (proj1 (MutationCellLaws.mut_borrow_readers_exclude_writer {prev_cell} {_render_cell_record(rec)} {_render_nat_list(readers)} eq_refl)).",
                             ],
                         )
                     else:
@@ -1588,7 +1588,7 @@ class MutationCellChecker:
                             f"MutationCellLaws.borrow_try_write {prev_cell} = MutationCellLaws.BBorrowConflict",
                             [
                                 "Proof.",
-                                f"  exact (proj1 (proj2 (MutationCellLaws.mut_borrow_writer_excludes_all {prev_cell} {_coq_record(rec)} {w_id} 0 eq_refl))).",
+                                f"  exact (proj1 (proj2 (MutationCellLaws.mut_borrow_writer_excludes_all {prev_cell} {_render_cell_record(rec)} {w_id} 0 eq_refl))).",
                             ],
                         )
                 elif kind == "try_read_conflict":
@@ -1598,7 +1598,7 @@ class MutationCellChecker:
                         f"MutationCellLaws.borrow_try_read {prev_cell} = MutationCellLaws.BBorrowConflict",
                         [
                             "Proof.",
-                            f"  exact (proj1 (MutationCellLaws.mut_borrow_writer_excludes_all {prev_cell} {_coq_record(rec)} {w_id} 0 eq_refl)).",
+                            f"  exact (proj1 (MutationCellLaws.mut_borrow_writer_excludes_all {prev_cell} {_render_cell_record(rec)} {w_id} 0 eq_refl)).",
                         ],
                     )
                 elif kind == "try_read_capacity":
@@ -1610,7 +1610,7 @@ class MutationCellChecker:
                 elif kind == "release_read" and st_name == "Idle" and len(readers) == 0:
                     emit_thm(
                         f"borrow_{b_ident}_step_{idx}_idle",
-                        f"MutationCellLaws.bc_state (MutationCellLaws.mkBorrowCell {next_st_expr} {max_r} {nid}) = MutationCellLaws.BIdle {_coq_record(rec)}",
+                        f"MutationCellLaws.bc_state (MutationCellLaws.mkBorrowCell {next_st_expr} {max_r} {nid}) = MutationCellLaws.BIdle {_render_cell_record(rec)}",
                         ["Proof. reflexivity."],
                     )
                 elif st_name == "Idle":
@@ -1643,8 +1643,8 @@ class MutationCellChecker:
                 cur_nid = nid
 
         for idx, (snap, pkt, qidx) in enumerate(snap_checks):
-            xs0 = _coq_list_nat(snap.payload)
-            xs1 = _coq_list_nat(pkt.payload)
+            xs0 = _render_nat_list(snap.payload)
+            xs1 = _render_nat_list(pkt.payload)
             emit_thm(
                 f"snapshot_check_{idx}",
                 (
@@ -1663,7 +1663,7 @@ class MutationCellChecker:
             )
 
         for cname, cc in count_cells.items():
-            cc_ident = _sanitize_ident(cname)
+            cc_ident = _sanitize_gallina_identifier(cname)
             total_committed = cc.committed
             emit_thm(
                 f"count_{cc_ident}_conservation",
@@ -1724,11 +1724,11 @@ class MutationCellChecker:
         for idx, node in enumerate(share_checks):
             emit_thm(
                 f"share_eligible_{idx}",
-                f"MutationCellLaws.val_share {_coq_resource(node)} = true",
+                f"MutationCellLaws.val_share {_render_resource(node)} = true",
                 ["Proof. reflexivity."],
             )
 
-        coq_exit_map: dict[ExitKind, str] = {
+        exit_constructors: dict[ExitKind, str] = {
             "return": "MutationCellLaws.ExitReturn",
             "break": "MutationCellLaws.ExitBreak",
             "continue": "MutationCellLaws.ExitContinue",
@@ -1741,7 +1741,7 @@ class MutationCellChecker:
         for idx, ek in enumerate(checked_exits):
             emit_thm(
                 f"exit_closed_{idx}",
-                f"MutationCellLaws.exit_allowed {coq_exit_map[ek]} (MutationCellLaws.mkExitEnv [] [] [] []) = true",
+                f"MutationCellLaws.exit_allowed {exit_constructors[ek]} (MutationCellLaws.mkExitEnv [] [] [] []) = true",
                 ["Proof. reflexivity."],
             )
 

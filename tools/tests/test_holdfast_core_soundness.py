@@ -38,7 +38,7 @@ def _rocq_sync_core_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "sync_core.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "sync_core.v must declare zero axioms")
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("sync_core.v", rocq_source.encode("utf-8"))],
         audit_imports=("sync_core",),
         theorem_refs=[f"SyncCore.{name}" for name in _SYNC_CORE_PROOFS],

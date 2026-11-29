@@ -307,8 +307,8 @@ class SlottedEGraph:
             self.node_size.pop()
             self.term_to_id.pop(node, None)
 
-    def find(self, eid: int) -> int:
-        cur: int = eid
+    def find(self, node_id: int) -> int:
+        cur: int = node_id
         while True:
             parent_id: int = self.parent[cur]
             if parent_id == cur:
@@ -320,14 +320,14 @@ class SlottedEGraph:
         if existing is not None:
             return self.find(existing)
         canon = alpha_normalize(expr)
-        return self._add_canon(canon)
+        return self._add_canonical_term(canon)
 
-    def _add_canon(self, canon: SlottedExpr) -> int:
+    def _add_canonical_term(self, canon: SlottedExpr) -> int:
         if canon in self.term_to_id:
             return self.find(self.term_to_id[canon])
         child_size = 0
         for child in canon.children:
-            self._add_canon(child)
+            self._add_canonical_term(child)
             if child in self.term_to_id:
                 child_size += self.node_size[self.term_to_id[child]]
         if canon in self.term_to_id:
@@ -335,20 +335,20 @@ class SlottedEGraph:
         if len(self.nodes) >= MAX_SLOTTED_NODES:
             self.budget_exhausted = True
             return self.find(0) if self.nodes else -1
-        eid = len(self.nodes)
+        node_id = len(self.nodes)
         self.nodes.append(canon)
-        self.parent.append(eid)
+        self.parent.append(node_id)
         self.class_size.append(1)
         self.node_size.append(1 + child_size)
-        self.term_to_id[canon] = eid
-        return eid
+        self.term_to_id[canon] = node_id
+        return node_id
 
-    def _best_node(self, eid: int, best_of_root: dict[int, int] | None = None) -> SlottedExpr:
-        root = self.find(eid)
+    def _best_node(self, node_id: int, best_of_root: dict[int, int] | None = None) -> SlottedExpr:
+        root = self.find(node_id)
         if best_of_root is not None and root in best_of_root:
             return self.nodes[best_of_root[root]]
-        best_idx = eid
-        best_sz = self.node_size[eid]
+        best_idx = node_id
+        best_sz = self.node_size[node_id]
         for idx in range(len(self.nodes)):
             if self.find(idx) == root and self.node_size[idx] < best_sz:
                 best_idx = idx
@@ -482,7 +482,7 @@ class SlottedEGraph:
                 return changed
             rebuilt = self._rebuild_with_best_children(node, best_of_root)
             if rebuilt != node:
-                rb_id = self._add_canon(rebuilt)
+                rb_id = self._add_canonical_term(rebuilt)
                 if self.union(idx, rb_id, "congr_rebuild"):
                     changed = True
             reduced = _beta_reduce_once(node)
@@ -506,7 +506,7 @@ class SlottedEGraph:
                         slot_idx=node.slot_idx,
                         children=(sub_reduced,),
                     )
-                    lid = self._add_canon(lifted)
+                    lid = self._add_canonical_term(lifted)
                     if self.union(idx, lid, "beta_under_lam"):
                         changed = True
                 enclosing = frozenset({node.slot_idx}) if node.slot_idx >= 0 else _EMPTY_INT_SET
@@ -520,7 +520,7 @@ class SlottedEGraph:
                             slot_idx=node.slot_idx,
                             children=(inst_sub,),
                         )
-                        lrid = self._add_canon(lifted_r)
+                        lrid = self._add_canonical_term(lifted_r)
                         if self.union(
                             idx,
                             lrid,
@@ -530,7 +530,7 @@ class SlottedEGraph:
                             changed = True
         return changed
 
-    def _compile_sterm(
+    def _render_slotted_term(
         self,
         expr: SlottedExpr,
         binders: list[int],
@@ -551,14 +551,14 @@ class SlottedEGraph:
                 sym_ids[expr.name] = 1 + len(sym_ids)
             return f"(SlottedEGraphSoundness.SConst {sym_ids[expr.name]})"
         if expr.kind == "app":
-            f_s = self._compile_sterm(expr.children[0], binders, sym_ids)
-            a_s = self._compile_sterm(expr.children[1], binders, sym_ids)
-            return f"(SlottedEGraphSoundness.SApp {f_s} {a_s})"
+            function_term = self._render_slotted_term(expr.children[0], binders, sym_ids)
+            argument_term = self._render_slotted_term(expr.children[1], binders, sym_ids)
+            return f"(SlottedEGraphSoundness.SApp {function_term} {argument_term})"
         next_binders = [*binders, expr.slot_idx]
-        b_s = self._compile_sterm(expr.children[0], next_binders, sym_ids)
-        return f"(SlottedEGraphSoundness.SLam {b_s})"
+        body_term = self._render_slotted_term(expr.children[0], next_binders, sym_ids)
+        return f"(SlottedEGraphSoundness.SLam {body_term})"
 
-    def _edge_to_cert(
+    def _render_edge_certificate(
         self,
         src_id: int,
         edge: _Edge,
@@ -570,20 +570,20 @@ class SlottedEGraph:
         reason = edge.reason
         if reason == "beta" and not edge.reverse:
             lam = src.children[0]
-            b_term = self._compile_sterm(lam.children[0], [lam.slot_idx], sym_ids)
-            a_term = self._compile_sterm(src.children[1], [], sym_ids)
+            b_term = self._render_slotted_term(lam.children[0], [lam.slot_idx], sym_ids)
+            a_term = self._render_slotted_term(src.children[1], [], sym_ids)
             return f"(SlottedEGraphSoundness.CBeta {b_term} {a_term})"
         if reason == "beta" and edge.reverse:
             lam = dst.children[0]
-            b_term = self._compile_sterm(lam.children[0], [lam.slot_idx], sym_ids)
-            a_term = self._compile_sterm(dst.children[1], [], sym_ids)
+            b_term = self._render_slotted_term(lam.children[0], [lam.slot_idx], sym_ids)
+            a_term = self._render_slotted_term(dst.children[1], [], sym_ids)
             return f"(SlottedEGraphSoundness.CSymm (SlottedEGraphSoundness.CBeta {b_term} {a_term}))"
         if reason == "beta_under_lam":
             lam_node = dst if edge.reverse else src
             inner = lam_node.children[0]
             lam = inner.children[0]
-            b_term = self._compile_sterm(lam.children[0], [lam_node.slot_idx, lam.slot_idx], sym_ids)
-            a_term = self._compile_sterm(inner.children[1], [lam_node.slot_idx], sym_ids)
+            b_term = self._render_slotted_term(lam.children[0], [lam_node.slot_idx, lam.slot_idx], sym_ids)
+            a_term = self._render_slotted_term(inner.children[1], [lam_node.slot_idx], sym_ids)
             c = f"(SlottedEGraphSoundness.CCongrLam (SlottedEGraphSoundness.CBeta {b_term} {a_term}))"
             return f"(SlottedEGraphSoundness.CSymm {c})" if edge.reverse else c
         if reason.startswith("congr_lam(rule:"):
@@ -591,8 +591,8 @@ class SlottedEGraph:
             r_lhs = edge.rule_lhs if edge.rule_lhs is not None else src.children[0]
             r_rhs = edge.rule_rhs if edge.rule_rhs is not None else dst.children[0]
             binders = [src.slot_idx] if src.kind == "lam" and src.slot_idx >= 0 else []
-            l_s = self._compile_sterm(r_lhs, binders, sym_ids)
-            r_s = self._compile_sterm(r_rhs, binders, sym_ids)
+            l_s = self._render_slotted_term(r_lhs, binders, sym_ids)
+            r_s = self._render_slotted_term(r_rhs, binders, sym_ids)
             if (l_s, r_s) not in collected_rules:
                 collected_rules.append((l_s, r_s))
             base = f"(SlottedEGraphSoundness.CCongrLam (SlottedEGraphSoundness.CRule {l_s} {r_s}))"
@@ -600,8 +600,8 @@ class SlottedEGraph:
         # Generic rule or congruence step
         r_lhs = dst if edge.reverse else src
         r_rhs = src if edge.reverse else dst
-        l_s = self._compile_sterm(r_lhs, [], sym_ids)
-        r_s = self._compile_sterm(r_rhs, [], sym_ids)
+        l_s = self._render_slotted_term(r_lhs, [], sym_ids)
+        r_s = self._render_slotted_term(r_rhs, [], sym_ids)
         if (l_s, r_s) not in collected_rules:
             collected_rules.append((l_s, r_s))
         base = f"(SlottedEGraphSoundness.CRule {l_s} {r_s})"
@@ -635,7 +635,7 @@ class SlottedEGraph:
         collected_rules: list[tuple[str, str]] = []
         if lhs_id == rhs_id:
             steps: tuple[str, ...] = ("alpha_refl",)
-            lhs_sterm = self._compile_sterm(self.nodes[lhs_id], [], sym_ids)
+            lhs_sterm = self._render_slotted_term(self.nodes[lhs_id], [], sym_ids)
             rhs_sterm = lhs_sterm
             cert_term = f"(SlottedEGraphSoundness.CRefl {lhs_sterm})"
         else:
@@ -654,9 +654,9 @@ class SlottedEGraph:
             steps = tuple(
                 f"symm({e.reason})" if e.reverse else e.reason for _, e in found_edges
             ) or ("alpha_refl",)
-            lhs_sterm = self._compile_sterm(self.nodes[lhs_id], [], sym_ids)
-            rhs_sterm = self._compile_sterm(self.nodes[rhs_id], [], sym_ids)
-            certs = [self._edge_to_cert(u, e, sym_ids, collected_rules) for u, e in found_edges]
+            lhs_sterm = self._render_slotted_term(self.nodes[lhs_id], [], sym_ids)
+            rhs_sterm = self._render_slotted_term(self.nodes[rhs_id], [], sym_ids)
+            certs = [self._render_edge_certificate(u, e, sym_ids, collected_rules) for u, e in found_edges]
             if not certs:
                 cert_term = f"(SlottedEGraphSoundness.CRefl {lhs_sterm})"
             else:

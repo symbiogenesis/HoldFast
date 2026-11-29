@@ -47,7 +47,7 @@ def _rocq_handler_async_laws_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "handler_async_laws.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "handler_async_laws.v must declare zero axioms")
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("handler_async_laws.v", rocq_source.encode("utf-8"))],
         audit_imports=("handler_async_laws",),
         theorem_refs=[f"HandlerAsyncLaws.{name}" for name in _HANDLER_ASYNC_PROOFS],
@@ -78,7 +78,7 @@ def _emitted_handler_async_rocq_replay() -> None:
         ("HandlerAsyncSpec_OneShotLoanAndDelayWitness", ("spec_computed_matches", "spec_bound_sound", "spec_cont_linear")),
         ("HandlerAsyncSpec_IncarnationAndCancelArbitration", ("spec_computed_matches", "spec_bound_sound", "spec_incarnation_retired", "spec_spawn_after_latch")),
     )
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [
             ("handler_async_laws.v", (TOOLS / "rocq" / "handler_async_laws.v").read_bytes()),
             *[(f"{stem}.v", verdict.emitted_gallina.encode("utf-8"))

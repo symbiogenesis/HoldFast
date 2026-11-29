@@ -230,7 +230,7 @@ def compute_bounds(spec: BoundSpec) -> ComputedBounds:
     )
 
 
-def _sanitized_ident(raw: str) -> str:
+def _sanitize_gallina_identifier(raw: str) -> str:
     cleaned = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in raw)
     if not cleaned or cleaned[0].isdigit():
         return f"Spec_{cleaned}"
@@ -458,7 +458,7 @@ class HandlerAsyncChecker:
                 errors=tuple(errors),
             )
 
-        gallina = self._compile_to_gallina(
+        gallina = self._emit_gallina(
             parsed,
             computed=computed,
             cancel_replies=tuple(cancel_replies),
@@ -822,7 +822,7 @@ class HandlerAsyncChecker:
             )
         return computed
 
-    def _compile_to_gallina(
+    def _emit_gallina(
         self,
         spec: HandlerAsyncSpec,
         *,
@@ -831,7 +831,7 @@ class HandlerAsyncChecker:
         exhausted_count: int,
         unstarted_cancelled: tuple[str, ...],
     ) -> str:
-        mod_name = f"HandlerAsyncSpec_{_sanitized_ident(spec.name)}"
+        mod_name = f"HandlerAsyncSpec_{_sanitize_gallina_identifier(spec.name)}"
         b = spec.bounds
         children_lit = "; ".join(str(x) for x in b.b_children_terminal)
         stack_items = [
@@ -867,7 +867,7 @@ class HandlerAsyncChecker:
         )
         if first_cont_cap is not None and first_cont_act is not None:
             cap_res_lit = "; ".join(
-                self._res_to_rocq(r) for r in first_cont_cap.resources
+                self._render_resource(r) for r in first_cont_cap.resources
             )
             inv_lit = f"(HandlerAsyncLaws.mkHandle {first_cont_cap.inv_slot} {first_cont_cap.inv_incarnation})"
             if first_cont_act.kind == "resume":
@@ -978,7 +978,7 @@ class HandlerAsyncChecker:
             f"End {mod_name}.\n"
         )
 
-    def _res_to_rocq(self, res: ResourceSpec) -> str:
+    def _render_resource(self, res: ResourceSpec) -> str:
         if res.kind == "shared_cap":
             return f"(HandlerAsyncLaws.RKSharedCap {res.res_id})"
         if res.kind == "pinned_loan":

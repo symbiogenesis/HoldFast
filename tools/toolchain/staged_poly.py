@@ -22,7 +22,7 @@ class EffectRow:
     def union(self, other: EffectRow) -> EffectRow:
         return EffectRow(self.effects | other.effects)
 
-    def is_sub(self, bound: EffectRow) -> bool:
+    def is_subset(self, bound: EffectRow) -> bool:
         return self.effects.issubset(bound.effects)
 
     def is_pure(self) -> bool:
@@ -80,7 +80,7 @@ def _sha256_payload(payload: object) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _allows_mut(mode: ConcreteMode) -> bool:
+def _allows_mutation(mode: ConcreteMode) -> bool:
     return mode in ("ref", "owned")
 
 
@@ -111,7 +111,7 @@ class StagingSpecializer:
                         f"{template.name}: mutation requires 'writes' in effect upper bound"
                     )
                 if op.mode_ref == template.mode_param:
-                    disallowed = [m for m in template.allowed_modes if not _allows_mut(m)]
+                    disallowed = [m for m in template.allowed_modes if not _allows_mutation(m)]
                     if disallowed:
                         errors.append(
                             f"{template.name}: unconstrained mode parameter `{template.mode_param}` "
@@ -147,7 +147,7 @@ class StagingSpecializer:
             errors.append(
                 f"{template.name}: mode {mode_arg!r} violates allowed set {template.allowed_modes}"
             )
-        if not effects_arg.is_sub(template.max_effects):
+        if not effects_arg.is_subset(template.max_effects):
             errors.append(
                 f"{template.name}: concrete effects {sorted(effects_arg.effects)} exceed bound "
                 f"{sorted(template.max_effects.effects)}"
@@ -156,7 +156,7 @@ class StagingSpecializer:
             if op.kind == "read" and "reads" not in effects_arg.effects:
                 errors.append(f"{template.name}: specialization uses 'reads' missing from {sorted(effects_arg.effects)}")
             if op.kind == "mut_write":
-                if not _allows_mut(mode_arg):
+                if not _allows_mutation(mode_arg):
                     errors.append(f"{template.name}: specialization mode {mode_arg!r} cannot mutate {op.target!r}")
                 if "writes" not in effects_arg.effects:
                     errors.append(f"{template.name}: specialization uses 'writes' missing from {sorted(effects_arg.effects)}")

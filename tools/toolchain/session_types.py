@@ -277,7 +277,7 @@ def check_multichannel_deadlock_free(
     return (not diags, tuple(diags))
 
 
-def _payload_to_rocq(payload: str) -> str:
+def _render_payload_type(payload: str) -> str:
     if payload in ("CapToken", "PCapToken"):
         return "SessionChoreography.PCapToken"
     if payload in ("Verdict", "PVerdict"):
@@ -287,18 +287,18 @@ def _payload_to_rocq(payload: str) -> str:
     return "SessionChoreography.PNat"
 
 
-def _compile_global_proto(choreo: GlobalChoreography, role_ids: dict[str, int]) -> str:
+def _render_global_protocol(choreo: GlobalChoreography, role_ids: dict[str, int]) -> str:
     if isinstance(choreo, GlobalEnd):
         return "SessionChoreography.GEnd"
     if isinstance(choreo, GlobalComm):
         return (
             f"(SessionChoreography.GComm {role_ids[choreo.sender]} {role_ids[choreo.receiver]} "
-            f"{_payload_to_rocq(choreo.payload)} {choreo.prio} "
-            f"{_compile_global_proto(choreo.cont, role_ids)})"
+            f"{_render_payload_type(choreo.payload)} {choreo.prio} "
+            f"{_render_global_protocol(choreo.cont, role_ids)})"
         )
     branch_list = list(choreo.branches.values())
-    left = _compile_global_proto(branch_list[0], role_ids) if branch_list else "SessionChoreography.GEnd"
-    right = _compile_global_proto(branch_list[1], role_ids) if len(branch_list) > 1 else left
+    left = _render_global_protocol(branch_list[0], role_ids) if branch_list else "SessionChoreography.GEnd"
+    right = _render_global_protocol(branch_list[1], role_ids) if len(branch_list) > 1 else left
     return (
         f"(SessionChoreography.GChoice {role_ids[choreo.decider]} {role_ids[choreo.other]} "
         f"{choreo.prio} {left} {right})"
@@ -327,7 +327,7 @@ def emit_session_gallina(name: str, choreo: GlobalChoreography) -> str:
     if len(sorted_roles) != 2:
         raise ValueError(f"binary choreography requires 2 roles, got {sorted_roles}")
     role_ids = {r: i for i, r in enumerate(sorted_roles)}
-    proto_term = _compile_global_proto(choreo, role_ids)
+    proto_term = _render_global_protocol(choreo, role_ids)
     return (
         "(* SPDX-License-Identifier: Apache-2.0 *)\n"
         "From Stdlib Require Import Arith.PeanoNat.\n"

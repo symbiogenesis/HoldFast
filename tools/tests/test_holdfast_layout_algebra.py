@@ -23,7 +23,7 @@ def _rocq_layout_lenses_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "layout_lenses.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "layout_lenses.v must declare zero axioms")
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("layout_lenses.v", rocq_source.encode("utf-8"))],
         audit_imports=("layout_lenses",),
         theorem_refs=[f"LayoutLenses.{name}" for name in _LAYOUT_PROOFS],
@@ -61,7 +61,7 @@ def _lens_runtime_cheri_and_rocq_replay() -> None:
     ensure(lens.get(updated, "flags") == 0x1F, "frame law violated on sibling bitfield")
 
     base_rocq = (TOOLS / "rocq" / "layout_lenses.v").read_bytes()
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [
             ("layout_lenses.v", base_rocq),
             ("emitted_layout.v", verdict.emitted_gallina.encode("utf-8")),

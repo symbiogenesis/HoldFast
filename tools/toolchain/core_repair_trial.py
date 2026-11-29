@@ -1236,7 +1236,7 @@ def replay_scenario_in_rocq(
         raise ValueError(f"{module_name} must not declare solver-trust axioms")
 
     base_bytes = _BASE_ROCQ_PATH.read_bytes()
-    reported_axioms, compile_ns, chk_ns = rocq_cache.verify_coq_units(
+    reported_axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
         [
             ("prepare_and_inspect.v", base_bytes),
             (f"{unit_name}.v", gallina.encode("utf-8")),
