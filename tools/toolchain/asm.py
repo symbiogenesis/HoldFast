@@ -51,7 +51,7 @@ _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\",
 
 
 @dataclass
-class Item:
+class AssemblyItem:
     """One parsed assembly item (`insn`, `data`, `align`, `space`, `label`, or `equ`)."""
 
     kind: str                       # insn | data | align | space | label | equ
@@ -72,7 +72,7 @@ class Assembler:
         self.text_base = text_base
         self.data_base = data_base
         self.externals: dict[str, int] = dict(externals or {})
-        self.items: list[Item] = []
+        self.items: list[AssemblyItem] = []
         self.symbols: dict[str, int] = {}
         self.symbol_section: dict[str, str] = {}
         self.constant_lines: dict[str, list[int]] = {}
@@ -95,8 +95,8 @@ class Assembler:
                 label = LABEL_RE.match(text)
                 if not label:
                     break
-                self.items.append(Item("label", lineno, self.section,
-                                       text=label.group(1)))
+                self.items.append(AssemblyItem("label", lineno, self.section,
+                                               text=label.group(1)))
                 text = text[label.end():].strip()
             if not text:
                 continue
@@ -105,8 +105,8 @@ class Assembler:
             if head.startswith("."):
                 self._directive(head, rest, lineno)
             else:
-                self.items.append(Item("insn", lineno, self.section,
-                                       text=head, args=_split_operands(rest)))
+                self.items.append(AssemblyItem("insn", lineno, self.section,
+                                               text=head, args=_split_operands(rest)))
 
     def _directive(self, name: str, rest: str, lineno: int) -> None:
         args = _split_operands(rest)
@@ -124,29 +124,29 @@ class Assembler:
         elif name in (".equ", ".set"):
             if len(args) != 2:
                 raise self._error(lineno, f"{name} takes a name and a value")
-            self.items.append(Item("equ", lineno, self.section, text=args[0],
-                                   args=args[1:]))
+            self.items.append(AssemblyItem("equ", lineno, self.section, text=args[0],
+                                           args=args[1:]))
         elif name in _DATA_WIDTHS:
             width = _DATA_WIDTHS[name]
-            self.items.append(Item("data", lineno, self.section, text=name,
-                                   args=args, size=width * len(args)))
+            self.items.append(AssemblyItem("data", lineno, self.section, text=name,
+                                           args=args, size=width * len(args)))
         elif name in (".ascii", ".asciz", ".string"):
             # Terminate each argument separately. `.asciz "a", "b"` emits `a\0b\0`.
             tail = b"" if name == ".ascii" else b"\0"
             blob = b"".join(_string(a, lineno, self) + tail for a in args)
-            self.items.append(Item("data", lineno, self.section, text=".bytes",
-                                   args=[str(b) for b in blob], size=len(blob)))
+            self.items.append(AssemblyItem("data", lineno, self.section, text=".bytes",
+                                           args=[str(b) for b in blob], size=len(blob)))
         elif name in (".space", ".zero"):
             if not args:
                 raise self._error(lineno, f"{name} takes a size")
-            self.items.append(Item("space", lineno, self.section, args=args))
+            self.items.append(AssemblyItem("space", lineno, self.section, args=args))
         elif name in (".align", ".p2align", ".balign"):
             if not args:
                 raise self._error(lineno, f"{name} takes a boundary")
             if len(args) != 1:
                 raise self._error(lineno, f"{name} takes only a boundary; explicit fill is unsupported")
-            self.items.append(Item("align", lineno, self.section, text=name,
-                                   args=args))
+            self.items.append(AssemblyItem("align", lineno, self.section, text=name,
+                                           args=args))
         else:
             raise self._error(lineno, f"no directive {name}")
 
@@ -161,7 +161,7 @@ class Assembler:
         Iterates because symbol-valued `li` lengths can cross materialization
         boundaries; all other items have fixed sizes, so layout settles in two rounds.
         """
-        definitions: dict[str, Item] = {}
+        definitions: dict[str, AssemblyItem] = {}
         for item in self.items:
             if item.kind not in ("label", "equ"):
                 continue
@@ -194,7 +194,7 @@ class Assembler:
 
         for item in self.items:
             section = sections[item.section]
-            blob = self._bytes(item)
+            blob = self._encode_item(item)
             if blob is None:
                 continue
             gap = item.address - (section.addr + len(section.data))
@@ -217,7 +217,7 @@ class Assembler:
             return None
         return lines[max(0, bisect_left(lines, use_line) - 1)]
 
-    def _ordered_constants(self) -> list[Item]:
+    def _ordered_constants(self) -> list[AssemblyItem]:
         definitions = {item.line: item for item in self.items if item.kind == "equ"}
         order = TopologicalSorter[int]()
         for line, item in definitions.items():
@@ -231,7 +231,7 @@ class Assembler:
             names = " -> ".join(definitions[line].text for line in cycle)
             raise self._error(cycle[0], f"cyclic constant definition: {names}") from None
 
-    def _evaluate_constants(self, definitions: list[Item]) -> None:
+    def _evaluate_constants(self, definitions: list[AssemblyItem]) -> None:
         for item in definitions:
             self.constant_values[item.line] = self._eval(item.args[0], item, item.address)
 
@@ -254,7 +254,7 @@ class Assembler:
                 item.size = (-here) % boundary
             cursor[item.section] = here + item.size
 
-    def _bytes(self, item: Item) -> bytes | None:
+    def _encode_item(self, item: AssemblyItem) -> bytes | None:
         if item.kind in ("label", "equ"):
             return None
         if item.kind == "align" and item.section == ".text" and item.size:
@@ -286,16 +286,16 @@ class Assembler:
 
     # -- instructions -------------------------------------------------------
 
-    def _expand(self, item: Item, pc: int) -> list[tuple[str, list[int]]]:
+    def _expand(self, item: AssemblyItem, pc: int) -> list[tuple[str, list[int]]]:
         """One source instruction as the sequence of encodable ones it is."""
         name = item.text
-        if name in PSEUDOS:
-            return PSEUDOS[name](self, item, pc)
+        if name in PSEUDO_INSTRUCTIONS:
+            return PSEUDO_INSTRUCTIONS[name](self, item, pc)
         if name not in dialect.TABLE:
             raise self._error(item.line, f"no instruction {name}")
         return [(name, self._operands(name, item, pc))]
 
-    def _operands(self, name: str, item: Item, pc: int) -> list[int]:
+    def _operands(self, name: str, item: AssemblyItem, pc: int) -> list[int]:
         wanted = dialect.signature(name)
         given = item.args
         # Supply an empty operand for an omitted trailing vector mask.
@@ -309,7 +309,7 @@ class Assembler:
             out += self._operand(spec, text, item, pc)
         return out
 
-    def _operand(self, spec: str, text: str, item: Item, pc: int) -> list[int]:
+    def _operand(self, spec: str, text: str, item: AssemblyItem, pc: int) -> list[int]:
         text = text.strip()
         if spec == "reg":
             return [self._register(text, item)]
@@ -369,7 +369,7 @@ class Assembler:
             return [self._eval(offset, item, pc) if offset else 0, base]
         raise AssertionError(f"no operand kind {spec}")
 
-    def _register(self, text: str, item: Item) -> int:
+    def _register(self, text: str, item: AssemblyItem) -> int:
         key = text.strip().lower()
         if key not in dialect.REGISTERS:
             raise self._error(item.line, f"no register {text}")
@@ -377,14 +377,14 @@ class Assembler:
 
     # -- expressions --------------------------------------------------------
 
-    def _eval(self, text: str, item: Item, here: int) -> int:
+    def _eval(self, text: str, item: AssemblyItem, here: int) -> int:
         tokens = _tokenize(text, self, item.line)
         value, rest = _expr(tokens, 0, self, item, here)
         if rest != len(tokens):
             raise self._error(item.line, f"trailing input in {text!r}")
         return value
 
-    def value_of(self, name: str, item: Item, here: int) -> int:
+    def value_of(self, name: str, item: AssemblyItem, here: int) -> int:
         if name == ".":
             return here
         if name in self.symbols:
@@ -429,7 +429,7 @@ def _tokenize(text: str, asm: Assembler, line: int) -> list[Token]:
     return tokens
 
 
-def _atom(tokens: list[Token], at: int, asm: Assembler, item: Item,
+def _atom(tokens: list[Token], at: int, asm: Assembler, item: AssemblyItem,
           here: int) -> tuple[int, int]:
     if at >= len(tokens):
         raise asm._error(item.line, "expression ended early")
@@ -460,7 +460,7 @@ def _atom(tokens: list[Token], at: int, asm: Assembler, item: Item,
     raise asm._error(item.line, f"cannot read {text!r} here")
 
 
-def _expr(tokens: list[Token], at: int, asm: Assembler, item: Item, here: int,
+def _expr(tokens: list[Token], at: int, asm: Assembler, item: AssemblyItem, here: int,
           min_precedence: int = 1) -> tuple[int, int]:
     left, at = _atom(tokens, at, asm, item, here)
     while at < len(tokens):
@@ -528,47 +528,47 @@ def _string(text: str, line: int, asm: Assembler) -> bytes:
 # Pseudo-instructions
 
 
-type Pseudo = Callable[[Assembler, Item, int], list[Instr]]
+type PseudoInstructionExpander = Callable[[Assembler, AssemblyItem, int], list[Instr]]
 
 
-def _sign12(value: int) -> int:
+def _sign_extend_low_12_bits(value: int) -> int:
     return ((value & 0xFFF) ^ 0x800) - 0x800
 
 
-def _materialize(rd: int, value: int, out: list[Instr]) -> None:
+def _materialize_immediate(rd: int, value: int, out: list[Instr]) -> None:
     """Append the shortest `lui`/`addiw`/`slli`/`addi` sequence materializing 64-bit `value` into `rd`."""
     value = ((value & MASK64) ^ (1 << 63)) - (1 << 63)     # to signed 64
     if -(1 << 31) <= value < (1 << 31):
         hi20 = ((value + 0x800) >> 12) & 0xFFFFF
-        lo12 = _sign12(value)
+        lo12 = _sign_extend_low_12_bits(value)
         if hi20:
             # Pass `lui`'s 20-bit immediate as signed to match the model's `hex_bits_signed_20` slot.
             out.append(("lui", [rd, hi20 - (1 << 20) if hi20 >> 19 else hi20]))
         if lo12 or not hi20:
             out.append(("addiw", [rd, rd if hi20 else 0, lo12]))
         return
-    lo12 = _sign12(value)
+    lo12 = _sign_extend_low_12_bits(value)
     high = ((value + 0x800) & MASK64) >> 12
     trailing = (high & -high).bit_length() - 1
     shift = 12 + trailing
     high >>= trailing
     high = (high ^ (1 << (63 - shift))) - (1 << (63 - shift))   # sign-extend
-    _materialize(rd, high, out)
+    _materialize_immediate(rd, high, out)
     out.append(("slli", [rd, rd, shift]))
     if lo12:
         out.append(("addi", [rd, rd, lo12]))
 
 
-def _p_li(asm: Assembler, item: Item, pc: int) -> list[Instr]:
+def _expand_li(asm: Assembler, item: AssemblyItem, pc: int) -> list[Instr]:
     if len(item.args) != 2:
         raise asm._error(item.line, "li takes a register and a value")
     rd = asm._register(item.args[0], item)
     out: list[Instr] = []
-    _materialize(rd, asm._eval(item.args[1], item, pc), out)
+    _materialize_immediate(rd, asm._eval(item.args[1], item, pc), out)
     return out
 
 
-def _p_la(asm: Assembler, item: Item, pc: int) -> list[Instr]:
+def _expand_la(asm: Assembler, item: AssemblyItem, pc: int) -> list[Instr]:
     """Expand `la cd, symbol` into PC-relative `auipcc` + `cincoffsetimm`."""
     if len(item.args) != 2:
         raise asm._error(item.line, "la takes a register and a symbol")
@@ -576,46 +576,46 @@ def _p_la(asm: Assembler, item: Item, pc: int) -> list[Instr]:
     delta = asm._eval(item.args[1], item, pc) - pc
     hi20 = ((delta + 0x800) >> 12) & 0xFFFFF
     return [("auipcc", [cd, hi20 - (1 << 20) if hi20 >> 19 else hi20]),
-            ("cincoffsetimm", [cd, cd, _sign12(delta)])]
+            ("cincoffsetimm", [cd, cd, _sign_extend_low_12_bits(delta)])]
 
 
-def _arity(asm: Assembler, item: Item, count: int) -> None:
+def _require_operand_count(asm: Assembler, item: AssemblyItem, count: int) -> None:
     if len(item.args) != count:
         raise asm._error(item.line,
                          f"{item.text} takes {count} operands, given {len(item.args)}")
 
 
-def _p_nop(asm: Assembler, item: Item, _pc: int) -> list[Instr]:
-    _arity(asm, item, 0)
+def _expand_nop(asm: Assembler, item: AssemblyItem, _pc: int) -> list[Instr]:
+    _require_operand_count(asm, item, 0)
     return [("addi", [0, 0, 0])]
 
 
-def _p_mv(asm: Assembler, item: Item, _pc: int) -> list[Instr]:
-    _arity(asm, item, 2)
+def _expand_mv(asm: Assembler, item: AssemblyItem, _pc: int) -> list[Instr]:
+    _require_operand_count(asm, item, 2)
     return [("addi", [asm._register(item.args[0], item),
                       asm._register(item.args[1], item), 0])]
 
 
-def _p_not(asm: Assembler, item: Item, _pc: int) -> list[Instr]:
-    _arity(asm, item, 2)
+def _expand_not(asm: Assembler, item: AssemblyItem, _pc: int) -> list[Instr]:
+    _require_operand_count(asm, item, 2)
     return [("xori", [asm._register(item.args[0], item),
                       asm._register(item.args[1], item), -1])]
 
 
-def _p_neg(asm: Assembler, item: Item, _pc: int) -> list[Instr]:
-    _arity(asm, item, 2)
+def _expand_neg(asm: Assembler, item: AssemblyItem, _pc: int) -> list[Instr]:
+    _require_operand_count(asm, item, 2)
     return [("sub", [asm._register(item.args[0], item), 0,
                      asm._register(item.args[1], item)])]
 
 
-def _p_seqz(asm: Assembler, item: Item, _pc: int) -> list[Instr]:
-    _arity(asm, item, 2)
+def _expand_seqz(asm: Assembler, item: AssemblyItem, _pc: int) -> list[Instr]:
+    _require_operand_count(asm, item, 2)
     return [("sltiu", [asm._register(item.args[0], item),
                        asm._register(item.args[1], item), 1])]
 
 
-def _p_snez(asm: Assembler, item: Item, _pc: int) -> list[Instr]:
-    _arity(asm, item, 2)
+def _expand_snez(asm: Assembler, item: AssemblyItem, _pc: int) -> list[Instr]:
+    _require_operand_count(asm, item, 2)
     return [("sltu", [asm._register(item.args[0], item), 0,
                       asm._register(item.args[1], item)])]
 
@@ -624,7 +624,7 @@ def _p_snez(asm: Assembler, item: Item, _pc: int) -> list[Instr]:
 _FENCE_BITS = {"i": 8, "o": 4, "r": 2, "w": 1}
 
 
-def _fence_set(asm: Assembler, item: Item, text: str) -> int:
+def _fence_set(asm: Assembler, item: AssemblyItem, text: str) -> int:
     text = text.strip().lower()
     if not text:
         return 0b1111
@@ -633,16 +633,16 @@ def _fence_set(asm: Assembler, item: Item, text: str) -> int:
     return asm._eval(text, item, item.address)
 
 
-def _p_fence(asm: Assembler, item: Item, _pc: int) -> list[Instr]:
+def _expand_fence(asm: Assembler, item: AssemblyItem, _pc: int) -> list[Instr]:
     if len(item.args) not in (0, 2):
         raise asm._error(item.line, "fence takes two ordering sets, or none")
     pred, succ = [*item.args, "", ""][:2]
     return [("fence", [_fence_set(asm, item, pred), _fence_set(asm, item, succ)])]
 
 
-def _branch_zero(mnemonic: str, *, swap: bool) -> Pseudo:
-    def build(asm: Assembler, item: Item, pc: int) -> list[Instr]:
-        _arity(asm, item, 2)
+def _branch_zero(mnemonic: str, *, swap: bool) -> PseudoInstructionExpander:
+    def build(asm: Assembler, item: AssemblyItem, pc: int) -> list[Instr]:
+        _require_operand_count(asm, item, 2)
         reg = asm._register(item.args[0], item)
         target = asm._eval(item.args[1], item, pc)
         operands = [0, reg, target] if swap else [reg, 0, target]
@@ -650,56 +650,56 @@ def _branch_zero(mnemonic: str, *, swap: bool) -> Pseudo:
     return build
 
 
-def _branch_swapped(mnemonic: str) -> Pseudo:
-    def build(asm: Assembler, item: Item, pc: int) -> list[Instr]:
-        _arity(asm, item, 3)
+def _branch_swapped(mnemonic: str) -> PseudoInstructionExpander:
+    def build(asm: Assembler, item: AssemblyItem, pc: int) -> list[Instr]:
+        _require_operand_count(asm, item, 3)
         return [(mnemonic, [asm._register(item.args[1], item),
                             asm._register(item.args[0], item),
                             asm._eval(item.args[2], item, pc)])]
     return build
 
 
-def _p_csrr(asm: Assembler, item: Item, pc: int) -> list[Instr]:
-    _arity(asm, item, 2)
+def _expand_csrr(asm: Assembler, item: AssemblyItem, pc: int) -> list[Instr]:
+    _require_operand_count(asm, item, 2)
     return [("csrrs", [asm._register(item.args[0], item),
                        *asm._operand("csr", item.args[1], item, pc), 0])]
 
 
-def _p_csrw(asm: Assembler, item: Item, pc: int) -> list[Instr]:
-    _arity(asm, item, 2)
+def _expand_csrw(asm: Assembler, item: AssemblyItem, pc: int) -> list[Instr]:
+    _require_operand_count(asm, item, 2)
     return [("csrrw", [0, *asm._operand("csr", item.args[0], item, pc),
                        asm._register(item.args[1], item)])]
 
 
-def _p_j(asm: Assembler, item: Item, pc: int) -> list[Instr]:
-    _arity(asm, item, 1)
+def _expand_j(asm: Assembler, item: AssemblyItem, pc: int) -> list[Instr]:
+    _require_operand_count(asm, item, 1)
     return [("cjal", [0, asm._eval(item.args[0], item, pc)])]
 
 
-def _p_call(asm: Assembler, item: Item, pc: int) -> list[Instr]:
-    _arity(asm, item, 1)
+def _expand_call(asm: Assembler, item: AssemblyItem, pc: int) -> list[Instr]:
+    _require_operand_count(asm, item, 1)
     return [("cjal", [1, asm._eval(item.args[0], item, pc)])]
 
 
-def _p_ret(asm: Assembler, item: Item, _pc: int) -> list[Instr]:
+def _expand_ret(asm: Assembler, item: AssemblyItem, _pc: int) -> list[Instr]:
     """Jump through the backward-edge sentry without writing a link register."""
-    _arity(asm, item, 0)
+    _require_operand_count(asm, item, 0)
     return [("cjalr", [0, 1, 0])]
 
 
-def _p_cjr(asm: Assembler, item: Item, _pc: int) -> list[Instr]:
+def _expand_cjr(asm: Assembler, item: AssemblyItem, _pc: int) -> list[Instr]:
     """`cjr` rather than `jr`, beside `cjal` and `cjalr`: the jump is the
     capability form, there being no integer one to distinguish it from."""
-    _arity(asm, item, 1)
+    _require_operand_count(asm, item, 1)
     return [("cjalr", [0, asm._register(item.args[0], item), 0])]
 
 
-PSEUDOS: Final[dict[str, Pseudo]] = {
-    "nop": _p_nop, "mv": _p_mv, "not": _p_not, "neg": _p_neg,
-    "seqz": _p_seqz, "snez": _p_snez,
-    "li": _p_li, "la": _p_la, "fence": _p_fence,
-    "csrr": _p_csrr, "csrw": _p_csrw,
-    "j": _p_j, "call": _p_call, "ret": _p_ret, "cjr": _p_cjr,
+PSEUDO_INSTRUCTIONS: Final[dict[str, PseudoInstructionExpander]] = {
+    "nop": _expand_nop, "mv": _expand_mv, "not": _expand_not, "neg": _expand_neg,
+    "seqz": _expand_seqz, "snez": _expand_snez,
+    "li": _expand_li, "la": _expand_la, "fence": _expand_fence,
+    "csrr": _expand_csrr, "csrw": _expand_csrw,
+    "j": _expand_j, "call": _expand_call, "ret": _expand_ret, "cjr": _expand_cjr,
     "beqz": _branch_zero("beq", swap=False), "bnez": _branch_zero("bne", swap=False),
     "blez": _branch_zero("bge", swap=True), "bgez": _branch_zero("bge", swap=False),
     "bltz": _branch_zero("blt", swap=False), "bgtz": _branch_zero("blt", swap=True),

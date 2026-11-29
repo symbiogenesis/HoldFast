@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from toolchain import asm, dialect, image, trace
+from toolchain import asm, commit_trace, dialect, image
 from toolchain.dialect import AsmError
 from toolchain.hashing import file_sha256, sha256_bytes
 
@@ -95,12 +95,12 @@ def _directive_refusal(head: str, rest: str, number: int) -> Refusal | None:
     try:
         asm.Assembler(f"{head} {rest}".strip(), "stream")
     except AsmError as exc:
-        said = str(exc).partition(": ")[2] or str(exc)
-        if said.startswith("no directive"):
+        message = str(exc).partition(": ")[2] or str(exc)
+        if message.startswith("no directive"):
             return Refusal("directive", head, number)
-        if said.startswith("no section"):
+        if message.startswith("no section"):
             return Refusal("section", rest.partition(",")[0].strip(), number)
-        return Refusal("operand", head, number, said)
+        return Refusal("operand", head, number, message)
     return None
 
 
@@ -123,7 +123,7 @@ def refusals(stream: str) -> list[Refusal]:
             refused = _directive_refusal(head, rest, number)
             if refused is not None:
                 found.append(refused)
-        elif head not in asm.PSEUDOS and head not in dialect.TABLE:
+        elif head not in asm.PSEUDO_INSTRUCTIONS and head not in dialect.TABLE:
             found.append(Refusal("mnemonic", head, number))
     return found
 
@@ -239,10 +239,10 @@ def assemble(stream: str, name: str, elf: Path, prologue: str = PROLOGUE, *,
 def _layout_refusal(exc: AsmError, stream: str, offset: int) -> Refusal:
     """An assembler diagnostic over the composite, named by the stream's own line;
     `offset` is the line count of the harness prologue ahead of the stream."""
-    said = str(exc)
-    matched = _ASM_ERROR_RE.match(said)
+    message = str(exc)
+    matched = _ASM_ERROR_RE.match(message)
     if matched is None:
-        return Refusal("operand", "?", 0, said)
+        return Refusal("operand", "?", 0, message)
     number = int(matched.group(2)) - offset
     message = matched.group(3)
     lines = normalize(stream).splitlines()
@@ -260,7 +260,7 @@ def _layout_refusal(exc: AsmError, stream: str, offset: int) -> Refusal:
 
 
 @dataclass(frozen=True)
-class Preprocessed:
+class PreprocessingResult:
     """Self-contained translation unit (`ccomp -E` for `.c` in source dir; verbatim copy for `.i`).
 
     Digest covers the transitive include closure.
@@ -269,7 +269,7 @@ class Preprocessed:
     argv: tuple[str, ...]
     cwd: str
     exit_code: int
-    said: str
+    output: str
     path: Path
     source_sha256: str
     sha256: str
@@ -277,7 +277,7 @@ class Preprocessed:
 
 def preprocess_c(ccomp: list[str], source: Path, fresh: Path,
                  timeout: int = COMPILE_TIMEOUT, *,
-                 observations: list[dict[str, object]] | None = None) -> Preprocessed:
+                 observations: list[dict[str, object]] | None = None) -> PreprocessingResult:
     source, fresh = source.resolve(), fresh.resolve()
     fresh.mkdir(parents=True, exist_ok=True)
     unit = fresh / f"{source.stem}.i"
@@ -290,44 +290,44 @@ def preprocess_c(ccomp: list[str], source: Path, fresh: Path,
             if source != unit:
                 unit.unlink(missing_ok=True)
                 unit.write_bytes(raw)
-            return Preprocessed((), str(source.parent), 0, "already preprocessed", unit, digest, digest)
+            return PreprocessingResult((), str(source.parent), 0, "already preprocessed", unit, digest, digest)
         unit.unlink(missing_ok=True)
         done = subprocess.run(argv, cwd=source.parent, capture_output=True, encoding="utf-8",
                               errors="replace", timeout=timeout, check=False)
         _observe_process(list(argv), done, fresh / f"{source.stem}.preprocess.log",
                          observations, source.parent)
-        said = (done.stderr + done.stdout).strip()[:600]
+        output = (done.stderr + done.stdout).strip()[:600]
         if done.returncode != 0 or not unit.is_file():
-            return Preprocessed(argv, str(source.parent), done.returncode,
-                                said or "preprocessor wrote nothing", unit, digest, "")
+            return PreprocessingResult(argv, str(source.parent), done.returncode,
+                                       output or "preprocessor wrote nothing", unit, digest, "")
         if source.read_bytes() != raw:
-            return Preprocessed(argv, str(source.parent), -1,
-                                "source changed during preprocessing", unit, digest, "")
-        return Preprocessed(argv, str(source.parent), 0, said, unit, digest,
-                            file_sha256(unit))
+            return PreprocessingResult(argv, str(source.parent), -1,
+                                       "source changed during preprocessing", unit, digest, "")
+        return PreprocessingResult(argv, str(source.parent), 0, output, unit, digest,
+                                   file_sha256(unit))
     except subprocess.TimeoutExpired:
-        said = f"preprocessor had no exit within {timeout}s"
+        output = f"preprocessor had no exit within {timeout}s"
     except (OSError, ValueError) as err:
-        said = f"could not preprocess: {err}"
-    return Preprocessed(argv, str(source.parent), -1, said, unit, digest, "")
+        output = f"could not preprocess: {err}"
+    return PreprocessingResult(argv, str(source.parent), -1, output, unit, digest, "")
 
 
 @dataclass(frozen=True)
-class Compiled:
-    """One `ccomp -S`: how it was asked, what it said, and the stream it wrote."""
+class CompilationResult:
+    """Command, process output and assembly from one CompCert compilation."""
 
     argv: tuple[str, ...]
     exit_code: int
-    said: str
+    output: str
     stream: str | None
     stream_sha256: str
-    lines: int
-    preprocessed: Preprocessed
+    assembly_line_count: int
+    preprocessed: PreprocessingResult
 
 
 def compile_c(ccomp: list[str], source: Path, fresh: Path,
               timeout: int = COMPILE_TIMEOUT, *,
-              observations: list[dict[str, object]] | None = None) -> Compiled:
+              observations: list[dict[str, object]] | None = None) -> CompilationResult:
     """Preprocess once and run `ccomp -S` in isolated dir `fresh` (not an OS sandbox).
 
     Deletes stale/partial `.s` first since exclusive file creation refuses existing output;
@@ -341,63 +341,63 @@ def compile_c(ccomp: list[str], source: Path, fresh: Path,
     prepared = preprocess_c(ccomp, source, fresh, timeout, observations=observations)
     argv = [*ccomp, "-S", prepared.path.name, "-o", out.name]
     if not prepared.sha256:
-        return Compiled(tuple(argv), prepared.exit_code, prepared.said, None, "", 0, prepared)
-    said = ""
+        return CompilationResult(tuple(argv), prepared.exit_code, prepared.output, None, "", 0, prepared)
+    output = ""
     exit_code = -1
     try:
         done = subprocess.run(argv, cwd=fresh, capture_output=True, encoding="utf-8",
                               errors="replace", timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        said = f"no exit within {timeout}s"
+        output = f"no exit within {timeout}s"
     except OSError as err:
-        said = f"could not run: {err}"
+        output = f"could not run: {err}"
     else:
         _observe_process(argv, done, fresh / f"{source.stem}.compile.log", observations, fresh)
         exit_code = done.returncode
-        said = (done.stderr + done.stdout).strip()[:600]
+        output = (done.stderr + done.stdout).strip()[:600]
     try:
         if file_sha256(prepared.path) != prepared.sha256:
-            return Compiled(tuple(argv), -1, "preprocessed input changed during compilation",
-                            None, "", 0, prepared)
+            return CompilationResult(tuple(argv), -1, "preprocessed input changed during compilation",
+                                     None, "", 0, prepared)
     except (OSError, ValueError) as err:
-        return Compiled(tuple(argv), -1, str(err), None, "", 0, prepared)
+        return CompilationResult(tuple(argv), -1, str(err), None, "", 0, prepared)
     if exit_code != 0 or not out.is_file():
-        return Compiled(tuple(argv), exit_code, said or "(wrote nothing)", None, "", 0, prepared)
+        return CompilationResult(tuple(argv), exit_code, output or "(wrote nothing)", None, "", 0, prepared)
     raw = out.read_bytes()
     stream = raw.decode("utf-8", errors="replace")
-    return Compiled(tuple(argv), 0, said, stream, sha256_bytes(raw), len(stream.splitlines()), prepared)
+    return CompilationResult(tuple(argv), 0, output, stream, sha256_bytes(raw), len(stream.splitlines()), prepared)
 
 
 @dataclass(frozen=True)
-class Ran:
-    """One emulator run under the corpus's two questions, and the third reading."""
+class SimulatorResult:
+    """The simulator verdict, commit-trace summary and terminal output."""
 
     verdict: str
-    code: int | None
-    records: int
-    digest: str
+    htif_code: int | None
+    record_count: int
+    trace_digest: str
     cap_roundtrip: bool
-    emitted: bytes
+    terminal_output: bytes
     detail: str
 
 
 _FAILURE_RE = re.compile(r"FAILURE: (\d+)")
 
 
-def htif_verdict(said: str, returncode: int) -> tuple[str, int | None, str]:
+def htif_verdict(output: str, returncode: int) -> tuple[str, int | None, str]:
     """Read the harness result reported by the simulator.
 
     Codes below `TRAP_BASE` are return values. Codes from `TRAP_BASE` encode trap causes.
     """
-    failed = _FAILURE_RE.search(said)
+    failed = _FAILURE_RE.search(output)
     if failed:
         code = int(failed.group(1))
         if code >= TRAP_BASE:
             return "trap", code, f"HTIF {code}: cause {code - TRAP_BASE} reached the handler"
         return "fail", code, f"HTIF {code}: main returned {code}"
-    if returncode == 0 and re.search(r"^SUCCESS\s*$", said, re.MULTILINE):
+    if returncode == 0 and re.search(r"^SUCCESS\s*$", output, re.MULTILINE):
         return "pass", 0, "HTIF 0"
-    if "trap loop" in said:
+    if "trap loop" in output:
         return "no-verdict", None, "the emulator detected a trap loop"
     return "no-verdict", None, f"rc={returncode}, no HTIF verdict"
 
@@ -413,7 +413,7 @@ def cap_roundtrip(records: list[str]) -> bool:
         parts = record.split()
         if not parts or parts[0] not in ("W", "R"):
             continue
-        if trace.COMMIT_RE.fullmatch(record) is None:
+        if commit_trace.RECORD_RE.fullmatch(record) is None:
             return False
         address, width = int(parts[1], 16), int(parts[2])
         if width <= 0 or len(parts[4]) != width * 2:
@@ -431,7 +431,7 @@ def cap_roundtrip(records: list[str]) -> bool:
 
 def run_image(simulator: list[str], profile: Path, elf: Path, workdir: Path,
               timeout: int = RUN_TIMEOUT, inst_limit: int = INST_LIMIT, *,
-              observations: list[dict[str, object]] | None = None) -> Ran:
+              observations: list[dict[str, object]] | None = None) -> SimulatorResult:
     """Execute `elf` on `simulator` as `run.py model corpus` does, keeping HTIF console logs separate from commit traces.
 
     Optional `observations` retains the command, separate stdout/stderr streams, and combined process log.
@@ -444,19 +444,19 @@ def run_image(simulator: list[str], profile: Path, elf: Path, workdir: Path,
         done = subprocess.run(argv, capture_output=True, encoding="utf-8",
                               errors="replace", timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        return Ran("no-verdict", None, 0, "", False, b"",
-                   f"no HTIF write within {timeout}s")
+        return SimulatorResult("no-verdict", None, 0, "", False, b"",
+                               f"no HTIF write within {timeout}s")
     except OSError as err:
-        return Ran("no-verdict", None, 0, "", False, b"", f"the emulator could not run: {err}")
-    said = done.stdout + done.stderr
+        return SimulatorResult("no-verdict", None, 0, "", False, b"", f"the emulator could not run: {err}")
+    output = done.stdout + done.stderr
     _observe_process(argv, done, workdir / f"{elf.stem}.sail.log", observations)
-    records = trace.normalize_commit(said.splitlines())
-    emitted = term.read_bytes() if term.is_file() else b""
-    verdict, code, detail = htif_verdict(said, done.returncode)
+    records = commit_trace.normalize_records(output.splitlines())
+    terminal_output = term.read_bytes() if term.is_file() else b""
+    verdict, code, detail = htif_verdict(output, done.returncode)
     if verdict == "pass" and not records:
         verdict, code, detail = "no-verdict", None, "HTIF 0 without a commit trace"
-    return Ran(verdict, code, len(records), trace.digest(records), cap_roundtrip(records),
-               emitted, detail)
+    return SimulatorResult(verdict, code, len(records), commit_trace.digest(records), cap_roundtrip(records),
+                           terminal_output, detail)
 
 
 # =====================================================================================
@@ -479,13 +479,13 @@ class Program:
 
 
 @dataclass(frozen=True)
-class Interpreted:
-    """CompCert `ccomp -interp` reference run reading the source `main` return value."""
+class InterpreterResult:
+    """The CompCert process status and interpreted program exit code."""
 
     argv: tuple[str, ...]
     exit_code: int
-    code: int | None
-    said: str
+    program_exit_code: int | None
+    output: str
 
 
 _TERMINATED_RE = re.compile(
@@ -494,31 +494,31 @@ _TERMINATED_RE = re.compile(
 
 def interpret_c(ccomp: list[str], source: Path, fresh: Path,
                 timeout: int = COMPILE_TIMEOUT, *, expected_sha256: str = "",
-                observations: list[dict[str, object]] | None = None) -> Interpreted:
+                observations: list[dict[str, object]] | None = None) -> InterpreterResult:
     """Run `ccomp -interp` in `fresh`; returns exit code only on a single termination (else `None`)."""
     fresh = fresh.resolve()
     prepared = preprocess_c(ccomp, source, fresh, timeout, observations=observations)
     argv = [*ccomp, "-interp", prepared.path.name]
     if not prepared.sha256 or (expected_sha256 and prepared.sha256 != expected_sha256):
-        return Interpreted(tuple(argv), -1, None,
-                           prepared.said if not prepared.sha256 else "preprocessed input changed")
+        return InterpreterResult(tuple(argv), -1, None,
+                                 prepared.output if not prepared.sha256 else "preprocessed input changed")
     try:
         done = subprocess.run(argv, cwd=fresh, capture_output=True, encoding="utf-8",
                               errors="replace", timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        return Interpreted(tuple(argv), -1, None, f"no exit within {timeout}s")
+        return InterpreterResult(tuple(argv), -1, None, f"no exit within {timeout}s")
     except OSError as err:
-        return Interpreted(tuple(argv), -1, None, f"could not run: {err}")
+        return InterpreterResult(tuple(argv), -1, None, f"could not run: {err}")
     _observe_process(argv, done, fresh / f"{source.stem}.interpret.log", observations, fresh)
-    said = done.stdout + done.stderr
+    output = done.stdout + done.stderr
     if (not prepared.path.is_file()
             or file_sha256(prepared.path) != prepared.sha256):
-        return Interpreted(tuple(argv), -1, None, "preprocessed input changed during interpretation")
+        return InterpreterResult(tuple(argv), -1, None, "preprocessed input changed during interpretation")
     ended = _TERMINATED_RE.findall(done.stdout)
     code = int(ended[0]) if len(ended) == 1 else None
     if code is not None and done.returncode != (code & 0xFF):
         code = None
-    return Interpreted(tuple(argv), done.returncode, code, said.strip()[-600:])
+    return InterpreterResult(tuple(argv), done.returncode, code, output.strip()[-600:])
 
 
 @dataclass(frozen=True)
@@ -529,25 +529,25 @@ class Report:
     pattern: str
     source_sha256: str
     checks: int
-    compiled: Compiled | None
+    compiled: CompilationResult | None
     refusals: tuple[Refusal, ...]
     image_bytes: int
-    ran: Ran | None
+    simulation: SimulatorResult | None
     verdict: str
     detail: str
     expect: int = 0
-    interpreted: Interpreted | None = None
+    interpreted: InterpreterResult | None = None
 
 
-def target_code(ran: Ran | None) -> int | None:
+def target_program_exit_code(simulation: SimulatorResult | None) -> int | None:
     """What the image says `main` returned: 0 on success, the code below `TRAP_BASE`
     on a failed check, and nothing for a trap or a run with no verdict."""
-    if ran is None:
+    if simulation is None:
         return None
-    if ran.verdict == "pass":
+    if simulation.verdict == "pass":
         return 0
-    if ran.verdict == "fail" and ran.code is not None and ran.code < TRAP_BASE:
-        return ran.code
+    if simulation.verdict == "fail" and simulation.htif_code is not None and simulation.htif_code < TRAP_BASE:
+        return simulation.htif_code
     return None
 
 
@@ -556,7 +556,7 @@ def as_expected(report: Report) -> bool:
     ordinary program, and the one moved check failed for a perturbed twin."""
     if report.expect == 0:
         return report.verdict == "pass"
-    return report.verdict == "fail" and target_code(report.ran) == report.expect
+    return report.verdict == "fail" and target_program_exit_code(report.simulation) == report.expect
 
 
 def run_program(program: Program, ccomp: list[str], workdir: Path,
@@ -578,14 +578,14 @@ def run_program(program: Program, ccomp: list[str], workdir: Path,
                                expected_sha256=compiled.preprocessed.sha256, observations=observations)
                    if interp and compiled.stream is not None else None)
 
-    def report(compiled: Compiled | None, found: tuple[Refusal, ...], size: int,
-               ran: Ran | None, verdict: str, detail: str) -> Report:
+    def report(compiled: CompilationResult | None, found: tuple[Refusal, ...], size: int,
+               simulation: SimulatorResult | None, verdict: str, detail: str) -> Report:
         return Report(program.name, program.pattern, digest, program.checks, compiled,
-                      found, size, ran, verdict, detail, program.expect, interpreted)
+                      found, size, simulation, verdict, detail, program.expect, interpreted)
 
     if compiled.stream is None:
         return report(compiled, (), 0, None, "ccomp-refused",
-                      f"ccomp exited {compiled.exit_code}: {compiled.said}")
+                      f"ccomp exited {compiled.exit_code}: {compiled.output}")
     elf = workdir / f"{program.name}.elf"
     found, size = assemble(compiled.stream, program.name, elf)
     if found:
@@ -596,11 +596,11 @@ def run_program(program: Program, ccomp: list[str], workdir: Path,
     if simulator is None:
         return report(compiled, (), size, None, "assembled",
                       f"{size} bytes of image; {waits}")
-    ran = run_image(simulator, profile, elf, workdir, run_timeout, inst_limit,
+    simulation = run_image(simulator, profile, elf, workdir, run_timeout, inst_limit,
                     observations=observations)
-    target = target_code(ran)
-    if interpreted is not None and target is not None and interpreted.code != target:
-        return report(compiled, (), size, ran, "source-disagrees",
+    target = target_program_exit_code(simulation)
+    if interpreted is not None and target is not None and interpreted.program_exit_code != target:
+        return report(compiled, (), size, simulation, "source-disagrees",
                       f"the image's main returned {target}; the interpreter reports "
-                      f"{interpreted.code}")
-    return report(compiled, (), size, ran, ran.verdict, ran.detail)
+                      f"{interpreted.program_exit_code}")
+    return report(compiled, (), size, simulation, simulation.verdict, simulation.detail)

@@ -12,7 +12,7 @@ from toolchain.elaborate_types import _BOOL, _NAT, _apps, _Binding, _constant, _
 from toolchain.proof_certificates import (
     MAX_POLY_DEGREE,
     MAX_POLY_VARS,
-    NatPolyEqualizer,
+    NatPolynomialEqualityProver,
     PropositionalPrechecker,
     VersionedEGraph,
 )
@@ -470,7 +470,7 @@ public u32 FnAssertByEGraph(u32 x, u32 y, u32 z)
 def _mizar_unit_limits() -> None:
     proto = _SurfaceSyntaxDecoder(b"module MizarLimits;")
     elab = _Elaborator(proto)
-    poly = NatPolyEqualizer(elab)
+    poly = NatPolynomialEqualityProver(elab)
 
     # Exceeding MAX_POLY_VARS must fail closed cleanly (return None).
     many_l = _term("nat", value=0)
@@ -480,7 +480,7 @@ def _mizar_unit_limits() -> None:
         elab.constants[f"v_{idx}"] = elaborate._Binding(sym, _NAT)
         many_l = _apps(_constant("+"), many_l, sym)
         many_r = _apps(_constant("+"), sym, many_r)
-    ensure(poly.prove_equal(many_l, many_r) is None, "NatPolyEqualizer accepted expression past MAX_POLY_VARS")
+    ensure(poly.prove_equal(many_l, many_r) is None, "NatPolynomialEqualityProver accepted expression past MAX_POLY_VARS")
 
     # Exceeding MAX_POLY_DEGREE must fail closed cleanly (return None).
     x = _constant("v_0")
@@ -490,7 +490,7 @@ def _mizar_unit_limits() -> None:
     ensure(poly.prove_equal(high_deg, high_deg) is not None, "identical high-degree reflexive check should use Refl")
     ensure(
         poly.prove_equal(_apps(_constant("+"), high_deg, _term("nat", value=0)), high_deg) is None,
-        "NatPolyEqualizer accepted polynomial past MAX_POLY_DEGREE",
+        "NatPolynomialEqualityProver accepted polynomial past MAX_POLY_DEGREE",
     )
 
     # PropositionalPrechecker tableau refuses tautologies above MAX_PRECHECKER_ATOMS (5).

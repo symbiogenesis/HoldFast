@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from toolchain import asm, compiler_diff, dialect, first_slice, image, trace
+from toolchain import asm, commit_trace, compiler_diff, dialect, first_slice, image
 from toolchain.hashing import file_sha256
 
 CONTROLS = ("pass", "bounds-trap", "tag-trap", "perm-trap")
@@ -20,7 +20,7 @@ TRACE_LIMIT = 128 * 1024
 class Site:
     line: int
     word: int
-    item: asm.Item
+    item: asm.AssemblyItem
 
 
 @dataclass(frozen=True)
@@ -34,7 +34,7 @@ def _retirements(data: bytes, sites: dict[int, Site], limit: int) -> list[Retire
     pc: int | None = None
     effects: list[str] = []
     for row in data.decode("ascii").splitlines():
-        if trace.COMMIT_RE.fullmatch(row) is None:
+        if commit_trace.RECORD_RE.fullmatch(row) is None:
             raise ValueError("malformed Sail commit record")
         fields = row.split()
         if fields[0] == "I":
@@ -117,10 +117,10 @@ class Session:
         self._check_files()
         data = trace_file.read_bytes()
         records = _retirements(data, self.sites, limit)
-        said = (process.stdout + process.stderr).decode("utf-8")
+        transcript = (process.stdout + process.stderr).decode("utf-8")
         terminal = None
-        if any(row.lstrip().startswith(("SUCCESS", "FAILURE")) for row in said.splitlines()):
-            _, terminal, _ = first_slice._simulator_transcript(data.decode("ascii") + said, process.returncode)
+        if any(row.lstrip().startswith(("SUCCESS", "FAILURE")) for row in transcript.splitlines()):
+            _, terminal, _ = first_slice.validate_simulator_transcript(data.decode("ascii") + transcript, process.returncode)
         elif process.returncode != 0 or (stop_pc is None and len(records) != limit):
             raise ValueError("Sail execution ended before the requested stop")
         return records, terminal

@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 
-from toolchain.compiler_trace import MAX_TIME, _BaseChromeRecorder
+from toolchain.compiler_trace import MAX_TIME, TraceEventBuffer
 from toolchain.jsonutil import json_digest as digest
 
 type Object = dict[str, object]
@@ -29,7 +29,7 @@ def subjects(receipt: Object) -> str:
         "toolchain", "source_sha256", "gallina_sha256", "lowered_c_sha256")})
 
 
-class Recorder(_BaseChromeRecorder):
+class Recorder(TraceEventBuffer):
     def __init__(self, clock: Callable[[], int] = time.perf_counter_ns, *, limit: int = len(PHASES)) -> None:
         if type(limit) is not int or not 1 <= limit <= len(PHASES):
             raise ValueError("invalid packet trace limit")

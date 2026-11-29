@@ -25,7 +25,7 @@ def _run(command: list[str], *, environment: dict[str, str] | None = None,
     return result.stdout
 
 
-def _elf(path: Path) -> tuple[bool, Path | None]:
+def _read_elf_loader_info(path: Path) -> tuple[bool, Path | None]:
     """Read the dynamic and interpreter program headers of a supported ELF64 image."""
     with path.open("rb") as stream:
         header = stream.read(64)
@@ -58,7 +58,7 @@ def _elf(path: Path) -> tuple[bool, Path | None]:
     return dynamic, loader
 
 
-def _linked(output: bytes) -> list[Path]:
+def _parse_loader_dependencies(output: bytes) -> list[Path]:
     if output.strip() == b"statically linked":
         return []
     paths: list[Path] = []
@@ -78,22 +78,22 @@ def _linked(output: bytes) -> list[Path]:
     return paths
 
 
-def _resolve_images(roots: set[Path], loader: Path, environment: dict[str, str],
-                    files: dict[str, Path], *, directory: Path | None = None) -> dict[str, list[str]]:
+def _resolve_native_dependencies(roots: set[Path], loader: Path, environment: dict[str, str],
+                                 files: dict[str, Path], *, directory: Path | None = None) -> dict[str, list[str]]:
     if environment.get("LD_PRELOAD", "") or environment.get("LD_AUDIT", ""):
         raise ValueError("packet runtime loader injection is outside the selected profile")
     resolutions: dict[str, list[str]] = {}
     for path in sorted(roots):
         files[str(path)] = path
-        dynamic, interpreter = _elf(path)
+        dynamic, interpreter = _read_elf_loader_info(path)
         if dynamic:
             selected = interpreter or loader
             files[str(selected)] = selected
             lookup = _run([str(selected), "--list", str(path)], environment={**environment, "LC_ALL": "C"},
                           directory=directory)
-            linked = _linked(lookup)
-            files.update({str(item): item for item in linked})
-            resolutions[str(path)] = [str(item) for item in linked]
+            dependencies = _parse_loader_dependencies(lookup)
+            files.update({str(item): item for item in dependencies})
+            resolutions[str(path)] = [str(item) for item in dependencies]
     return resolutions
 
 
@@ -136,14 +136,14 @@ def identity(parser: Path, prover_files: dict[str, str], proof_directory: Path) 
     roots.update(Path(name) for name in prover_files if name.endswith(".cmxs") or re.search(r"\.so(?:\.[0-9]+)*$", name))
     if len(roots) > MAX_ROOTS:
         raise ValueError("packet runtime native roots exceed the inventory limit")
-    _, default_loader = _elf(rocq)
+    _, default_loader = _read_elf_loader_info(rocq)
     if default_loader is None:
         raise ValueError("packet prover has no selected native loader")
     files = {str(path): path for path in bytecode}
     files["/etc/ld.so.cache"] = Path("/etc/ld.so.cache")
-    host = _resolve_images({bytecode_interpreter(parser)}, default_loader, dict(os.environ), files)
-    dispatch = _resolve_images({Path(opam)}, default_loader, dict(os.environ), files, directory=proof_directory)
-    switch = _resolve_images(roots, default_loader, environment, files, directory=proof_directory)
+    host = _resolve_native_dependencies({bytecode_interpreter(parser)}, default_loader, dict(os.environ), files)
+    dispatch = _resolve_native_dependencies({Path(opam)}, default_loader, dict(os.environ), files, directory=proof_directory)
+    switch = _resolve_native_dependencies(roots, default_loader, environment, files, directory=proof_directory)
     lookup_inputs = {key: value for key, value in environment.items()
                      if key.startswith(("LD_", "OCAML", "CAML_", "COQ", "ROCQ"))}
     descriptor = {"python": trace_runtime.identity(), "flags": str(sys.flags), "sys_path": sys.path,

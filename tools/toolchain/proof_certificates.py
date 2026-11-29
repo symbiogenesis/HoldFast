@@ -7,9 +7,9 @@ axiom-free Gallina terms for independent checking by the Rocq 9.3.0 kernel:
 - ``VersionedEGraph``: branch-scoped congruence closure with trail-backed
   ``push_version`` / ``pop_version`` isolation and shortest-path proof
   reconstruction using ``Refl``, ``Symm``, ``Trans``, and ``Congr``.
-- ``NatDifferenceProver``: weighted difference-logic prover over Peano ``nat``
+- ``NatDifferenceLogicProver``: weighted difference-logic prover over Peano ``nat``
   comparisons and guarded offsets, including unreachable-branch contradictions.
-- ``FixedIntOrderProver``: order and contradiction prover over signed and
+- ``FixedWidthIntOrderProver``: order and contradiction prover over signed and
   unsigned fixed-width machine integers (``u8``..``i64``, ``usize``).
 """
 
@@ -640,7 +640,7 @@ class VersionedEGraph:
             ac_specs[f"int_or_{spec.name}"] = (spec, "holdfast_int_or_comm", "holdfast_int_or_assoc")
             ac_specs[f"int_xor_{spec.name}"] = (spec, "holdfast_int_xor_comm", "holdfast_int_xor_assoc")
 
-        poly_eq = NatPolyEqualizer(self.elab)
+        polynomial_prover = NatPolynomialEqualityProver(self.elab)
 
         for _ in range(max_rounds):
             before_merges = self.merge_count
@@ -821,7 +821,7 @@ class VersionedEGraph:
                     if nid in seen_nat:
                         continue
                     seen_nat.add(nid)
-                    sig = poly_eq.polynomial_key(self, self.nodes[nid])
+                    sig = polynomial_prover.polynomial_key(self, self.nodes[nid])
                     if sig is not None:
                         poly_buckets[sig].append(nid)
                 for group in poly_buckets.values():
@@ -833,7 +833,7 @@ class VersionedEGraph:
                         if self.find(other_nid) == self.find(rep_nid):
                             continue
                         other_node = self.nodes[other_nid]
-                        if (poly_p := poly_eq.prove_equal_mod_egraph(self, rep_node, other_node)) is not None:
+                        if (poly_p := polynomial_prover.prove_equal_mod_egraph(self, rep_node, other_node)) is not None:
                             self.assert_equality(_NAT, rep_node, other_node, poly_p)
 
             if self.merge_count == before_merges:
@@ -1275,14 +1275,14 @@ class _OrderGraphSearch:
 
 
 @dataclass(frozen=True)
-class _NatDiffEdge:
+class _NatDifferenceEdge:
     src: _Term
     dst: _Term
     weight: int  # Represents src + weight <= dst when weight >= 0, or src <= dst + (-weight) when weight < 0.
     proof: _Term
 
 
-class NatDifferenceProver:
+class NatDifferenceLogicProver:
     """Bounded proof-producing difference-logic reconstructor over Peano ``nat``."""
 
     def __init__(self, elaborator: _Elaborator) -> None:
@@ -1314,7 +1314,7 @@ class NatDifferenceProver:
         strict: bool,
         witness: _Term,
         is_ltb_term: bool,
-    ) -> _NatDiffEdge | None:
+    ) -> _NatDifferenceEdge | None:
         truth = _term("bool", value=1)
         lhs_w = self.elab.whnf(raw_lhs)
         rhs_w = self.elab.whnf(raw_rhs)
@@ -1399,13 +1399,13 @@ class NatDifferenceProver:
             else:
                 return None
 
-        return _NatDiffEdge(u, v, delta, cur_p)
+        return _NatDifferenceEdge(u, v, delta, cur_p)
 
     def _harvest_edges(
         self, environment: dict[str, _Binding], facts: tuple[_Binding, ...],
-    ) -> list[_NatDiffEdge]:
+    ) -> list[_NatDifferenceEdge]:
         scoped = self.elab._expand_fact_bindings((*facts, *environment.values()))
-        edges: list[_NatDiffEdge] = []
+        edges: list[_NatDifferenceEdge] = []
         nodes: set[_Term] = set()
         for fact in scoped:
             ext = self.elab._extract_equality(fact.type)
@@ -1454,13 +1454,13 @@ class NatDifferenceProver:
                     nodes.update((edge.src, edge.dst))
         zero = _term("nat", value=0)
         edges.extend(
-            _NatDiffEdge(zero, node, 0, _app(_constant("holdfast_nat_zero_leb"), node))
+            _NatDifferenceEdge(zero, node, 0, _app(_constant("holdfast_nat_zero_leb"), node))
             for node in sorted(nodes, key=repr)
             if node != zero
         )
         return edges
 
-    def _compose_edges(self, e1: _NatDiffEdge, e2: _NatDiffEdge) -> _NatDiffEdge | None:
+    def _compose_edges(self, e1: _NatDifferenceEdge, e2: _NatDifferenceEdge) -> _NatDifferenceEdge | None:
         if e1.dst != e2.src:
             return None
         truth = _term("bool", value=1)
@@ -1469,7 +1469,7 @@ class NatDifferenceProver:
         w1, w2 = e1.weight, e2.weight
         if w1 == 0 and w2 == 0:
             p = _apps(_constant("holdfast_nat_leb_trans"), u, w, v, e1.proof, e2.proof)
-            return _NatDiffEdge(u, v, 0, p)
+            return _NatDifferenceEdge(u, v, 0, p)
         if w1 >= 0 and w2 >= 0:
             p1 = _app(_apps(_constant("holdfast_nat_leb_add0_r"), u, w), e1.proof) if w1 == 0 else e1.proof
             p2 = _app(_apps(_constant("holdfast_nat_leb_add0_r"), w, v), e2.proof) if w2 == 0 else e2.proof
@@ -1477,7 +1477,7 @@ class NatDifferenceProver:
                 _constant("holdfast_nat_leb_shift_trans"),
                 u, w, v, _term("nat", value=w1), _term("nat", value=w2), p1, p2,
             )
-            return _NatDiffEdge(u, v, w1 + w2, p)
+            return _NatDifferenceEdge(u, v, w1 + w2, p)
         if w1 >= 0 and w2 < 0:
             k, m = w1, -w2
             p1 = _app(_apps(_constant("holdfast_nat_leb_add0_r"), u, w), e1.proof) if k == 0 else e1.proof
@@ -1488,12 +1488,12 @@ class NatDifferenceProver:
                 )
                 if k == m:
                     p = _app(_apps(_constant("holdfast_nat_leb_drop0_r"), u, v), p)
-                return _NatDiffEdge(u, v, k - m, p)
+                return _NatDifferenceEdge(u, v, k - m, p)
             p = _apps(
                 _constant("holdfast_nat_leb_shift_cancel_l"),
                 u, w, v, _term("nat", value=k), _term("nat", value=m), p1, e2.proof, refl,
             )
-            return _NatDiffEdge(u, v, k - m, p)
+            return _NatDifferenceEdge(u, v, k - m, p)
         if w1 < 0 and w2 >= 0:
             m, k = -w1, w2
             p2 = _app(_apps(_constant("holdfast_nat_leb_add0_r"), w, v), e2.proof) if k == 0 else e2.proof
@@ -1504,22 +1504,22 @@ class NatDifferenceProver:
                 )
                 if k == m:
                     p = _app(_apps(_constant("holdfast_nat_leb_drop0_r"), u, v), p)
-                return _NatDiffEdge(u, v, k - m, p)
+                return _NatDifferenceEdge(u, v, k - m, p)
             p = _apps(
                 _constant("holdfast_nat_leb_cancel_shift_l"),
                 u, w, v, _term("nat", value=m), _term("nat", value=k), e1.proof, p2, refl,
             )
-            return _NatDiffEdge(u, v, k - m, p)
+            return _NatDifferenceEdge(u, v, k - m, p)
         m1, m2 = -w1, -w2
         p = _apps(
             _constant("holdfast_nat_leb_neg_trans"),
             u, w, v, _term("nat", value=m1), _term("nat", value=m2), e1.proof, e2.proof,
         )
-        return _NatDiffEdge(u, v, -(m1 + m2), p)
+        return _NatDifferenceEdge(u, v, -(m1 + m2), p)
 
     def _finish_goal(
         self,
-        edge: _NatDiffEdge,
+        edge: _NatDifferenceEdge,
         raw_lhs: _Term,
         raw_rhs: _Term,
         strict: bool,
@@ -1617,8 +1617,8 @@ class NatDifferenceProver:
         return p
 
     @staticmethod
-    def _record_better(best: dict[_Term, object], edge: _NatDiffEdge) -> bool:
-        prev = cast("_NatDiffEdge | None", best.get(edge.dst))
+    def _record_better(best: dict[_Term, object], edge: _NatDifferenceEdge) -> bool:
+        prev = cast("_NatDifferenceEdge | None", best.get(edge.dst))
         if prev is None or edge.weight > prev.weight:
             best[edge.dst] = edge
             return True
@@ -1639,7 +1639,7 @@ class NatDifferenceProver:
         if zero in adj:
             starts.append(zero)
 
-        def _check(edge: _NatDiffEdge) -> _Term | None:
+        def _check(edge: _NatDifferenceEdge) -> _Term | None:
             if edge.src == edge.dst and edge.weight >= 1:
                 return _apps(
                     _constant("holdfast_nat_leb_add_contra"),
@@ -1685,7 +1685,7 @@ class NatDifferenceProver:
         if not edges:
             return None
         u, _ = self._decompose_nat(raw_lhs)
-        refl_u = _NatDiffEdge(u, u, 0, _app(_constant("holdfast_nat_leb_refl"), u))
+        refl_u = _NatDifferenceEdge(u, u, 0, _app(_constant("holdfast_nat_leb_refl"), u))
         if (direct := self._finish_goal(refl_u, raw_lhs, raw_rhs, strict, is_ltb)) is not None:
             return direct
         adj = _OrderGraphSearch.build_adj(edges, lambda e: e.src)
@@ -1709,7 +1709,7 @@ class _IntOrderEdge:
     proof: _Term
 
 
-class FixedIntOrderProver:
+class FixedWidthIntOrderProver:
     """Bounded proof-producing order and contradiction prover for fixed-width integers."""
 
     def __init__(self, elaborator: _Elaborator) -> None:
@@ -1899,10 +1899,10 @@ class FixedIntOrderProver:
 
 
 type _Poly = dict[tuple[int, ...], int]
-type _BoolSkel = tuple[object, ...]
+type _BooleanSkeleton = tuple[object, ...]
 
 
-class NatPolyEqualizer:
+class NatPolynomialEqualityProver:
     """Reflective ``Nat`` semiring polynomial normalizer and e-graph bridge."""
 
     def __init__(self, elaborator: _Elaborator) -> None:
@@ -2171,8 +2171,8 @@ class PropositionalPrechecker:
             return False
 
     @staticmethod
-    def _parse_skel(term: _Term, resolve: Callable[[_Term], _Term], spine: Callable[[_Term], tuple[_Term, list[_Term]]],
-                    depth: int = 0) -> _BoolSkel:
+    def _parse_skeleton(term: _Term, resolve: Callable[[_Term], _Term], spine: Callable[[_Term], tuple[_Term, list[_Term]]],
+                    depth: int = 0) -> _BooleanSkeleton:
         t = resolve(term)
         if depth > 24:
             return ("atom", t)
@@ -2180,65 +2180,65 @@ class PropositionalPrechecker:
             return ("lit", bool(t.value))
         h, args = spine(t)
         if h == _constant("!") and len(args) == 1:
-            return ("not", PropositionalPrechecker._parse_skel(args[0], resolve, spine, depth + 1))
+            return ("not", PropositionalPrechecker._parse_skeleton(args[0], resolve, spine, depth + 1))
         if h == _constant("&&") and len(args) == 2:
             return (
                 "and",
-                PropositionalPrechecker._parse_skel(args[0], resolve, spine, depth + 1),
-                PropositionalPrechecker._parse_skel(args[1], resolve, spine, depth + 1),
+                PropositionalPrechecker._parse_skeleton(args[0], resolve, spine, depth + 1),
+                PropositionalPrechecker._parse_skeleton(args[1], resolve, spine, depth + 1),
             )
         if h == _constant("||") and len(args) == 2:
             return (
                 "or",
-                PropositionalPrechecker._parse_skel(args[0], resolve, spine, depth + 1),
-                PropositionalPrechecker._parse_skel(args[1], resolve, spine, depth + 1),
+                PropositionalPrechecker._parse_skeleton(args[0], resolve, spine, depth + 1),
+                PropositionalPrechecker._parse_skeleton(args[1], resolve, spine, depth + 1),
             )
         if h == _constant("==>") and len(args) == 2:
             return (
                 "imp",
-                PropositionalPrechecker._parse_skel(args[0], resolve, spine, depth + 1),
-                PropositionalPrechecker._parse_skel(args[1], resolve, spine, depth + 1),
+                PropositionalPrechecker._parse_skeleton(args[0], resolve, spine, depth + 1),
+                PropositionalPrechecker._parse_skeleton(args[1], resolve, spine, depth + 1),
             )
         if h in {_constant("eq_bool"), _constant("<==>")} and len(args) == 2:
             return (
                 "iff",
-                PropositionalPrechecker._parse_skel(args[0], resolve, spine, depth + 1),
-                PropositionalPrechecker._parse_skel(args[1], resolve, spine, depth + 1),
+                PropositionalPrechecker._parse_skeleton(args[0], resolve, spine, depth + 1),
+                PropositionalPrechecker._parse_skeleton(args[1], resolve, spine, depth + 1),
             )
         if h == _constant("ne_bool") and len(args) == 2:
             return (
                 "xor",
-                PropositionalPrechecker._parse_skel(args[0], resolve, spine, depth + 1),
-                PropositionalPrechecker._parse_skel(args[1], resolve, spine, depth + 1),
+                PropositionalPrechecker._parse_skeleton(args[0], resolve, spine, depth + 1),
+                PropositionalPrechecker._parse_skeleton(args[1], resolve, spine, depth + 1),
             )
         return ("atom", t)
 
     @staticmethod
-    def _skel_atoms(skel: _BoolSkel, out: list[_Term], seen: set[_Term]) -> None:
-        tag = skel[0]
+    def _skeleton_atoms(skeleton: _BooleanSkeleton, out: list[_Term], seen: set[_Term]) -> None:
+        tag = skeleton[0]
         if tag == "atom":
-            atom = cast("_Term", skel[1])
+            atom = cast("_Term", skeleton[1])
             if atom not in seen:
                 seen.add(atom)
                 out.append(atom)
         elif tag == "not":
-            PropositionalPrechecker._skel_atoms(cast("_BoolSkel", skel[1]), out, seen)
+            PropositionalPrechecker._skeleton_atoms(cast("_BooleanSkeleton", skeleton[1]), out, seen)
         elif tag in {"and", "or", "imp", "iff", "xor"}:
-            PropositionalPrechecker._skel_atoms(cast("_BoolSkel", skel[1]), out, seen)
-            PropositionalPrechecker._skel_atoms(cast("_BoolSkel", skel[2]), out, seen)
+            PropositionalPrechecker._skeleton_atoms(cast("_BooleanSkeleton", skeleton[1]), out, seen)
+            PropositionalPrechecker._skeleton_atoms(cast("_BooleanSkeleton", skeleton[2]), out, seen)
 
     @staticmethod
-    def _eval_skel(skel: _BoolSkel, assign: dict[_Term, bool]) -> bool | None:
-        tag = skel[0]
+    def _evaluate_skeleton(skeleton: _BooleanSkeleton, assign: dict[_Term, bool]) -> bool | None:
+        tag = skeleton[0]
         if tag == "lit":
-            return cast("bool", skel[1])
+            return cast("bool", skeleton[1])
         if tag == "atom":
-            return assign.get(cast("_Term", skel[1]))
+            return assign.get(cast("_Term", skeleton[1]))
         if tag == "not":
-            v = PropositionalPrechecker._eval_skel(cast("_BoolSkel", skel[1]), assign)
+            v = PropositionalPrechecker._evaluate_skeleton(cast("_BooleanSkeleton", skeleton[1]), assign)
             return None if v is None else (not v)
-        lv = PropositionalPrechecker._eval_skel(cast("_BoolSkel", skel[1]), assign)
-        rv = PropositionalPrechecker._eval_skel(cast("_BoolSkel", skel[2]), assign)
+        lv = PropositionalPrechecker._evaluate_skeleton(cast("_BooleanSkeleton", skeleton[1]), assign)
+        rv = PropositionalPrechecker._evaluate_skeleton(cast("_BooleanSkeleton", skeleton[2]), assign)
         if tag == "and":
             if lv is False or rv is False:
                 return False
@@ -2258,17 +2258,17 @@ class PropositionalPrechecker:
         return lv != rv
 
     @staticmethod
-    def _rebuild_skel(skel: _BoolSkel, subst: dict[_Term, _Term]) -> _Term:
-        tag = skel[0]
+    def _rebuild_skeleton(skeleton: _BooleanSkeleton, subst: dict[_Term, _Term]) -> _Term:
+        tag = skeleton[0]
         if tag == "lit":
-            return _term("bool", value=int(cast("bool", skel[1])))
+            return _term("bool", value=int(cast("bool", skeleton[1])))
         if tag == "atom":
-            atom = cast("_Term", skel[1])
+            atom = cast("_Term", skeleton[1])
             return subst.get(atom, atom)
         if tag == "not":
-            return _app(_constant("!"), PropositionalPrechecker._rebuild_skel(cast("_BoolSkel", skel[1]), subst))
-        left = PropositionalPrechecker._rebuild_skel(cast("_BoolSkel", skel[1]), subst)
-        right = PropositionalPrechecker._rebuild_skel(cast("_BoolSkel", skel[2]), subst)
+            return _app(_constant("!"), PropositionalPrechecker._rebuild_skeleton(cast("_BooleanSkeleton", skeleton[1]), subst))
+        left = PropositionalPrechecker._rebuild_skeleton(cast("_BooleanSkeleton", skeleton[1]), subst)
+        right = PropositionalPrechecker._rebuild_skeleton(cast("_BooleanSkeleton", skeleton[2]), subst)
         op = {
             "and": "&&",
             "or": "||",
@@ -2281,26 +2281,26 @@ class PropositionalPrechecker:
     def _prove_tableau(
         self,
         goal: _Term,
-        goal_skel: _BoolSkel | None,
+        goal_skeleton: _BooleanSkeleton | None,
         goal_target: bool | None,
-        hyps: list[tuple[_BoolSkel, _Term, bool]],
+        hyps: list[tuple[_BooleanSkeleton, _Term, bool]],
     ) -> _Term | None:
         if not self._goal_supports_contra(goal):
             return None
         atoms: list[_Term] = []
         seen_atoms: set[_Term] = set()
-        if goal_skel is not None:
-            self._skel_atoms(goal_skel, atoms, seen_atoms)
+        if goal_skeleton is not None:
+            self._skeleton_atoms(goal_skeleton, atoms, seen_atoms)
         if len(atoms) > MAX_PRECHECKER_ATOMS:
             return None
 
         # Select relevant hypotheses without exceeding MAX_PRECHECKER_ATOMS.
-        selected: list[tuple[_BoolSkel, _Term, bool]] = []
-        if goal_skel is not None:
+        selected: list[tuple[_BooleanSkeleton, _Term, bool]] = []
+        if goal_skeleton is not None:
             hyp_info = []
             for hs, hp, hexp in hyps:
                 ha: list[_Term] = []
-                self._skel_atoms(hs, ha, set())
+                self._skeleton_atoms(hs, ha, set())
                 hyp_info.append((hs, hp, hexp, ha))
             changed = True
             while changed:
@@ -2318,44 +2318,44 @@ class PropositionalPrechecker:
         else:
             for hs, hp, hexp in hyps:
                 ha = []
-                self._skel_atoms(hs, ha, set())
+                self._skeleton_atoms(hs, ha, set())
                 new_atoms = [a for a in ha if a not in seen_atoms]
                 if len(atoms) + len(new_atoms) <= MAX_PRECHECKER_ATOMS:
                     atoms.extend(new_atoms)
                     seen_atoms.update(new_atoms)
                     selected.append((hs, hp, hexp))
 
-        if not atoms and goal_skel is None and not selected:
+        if not atoms and goal_skeleton is None and not selected:
             return None
 
         # Fast truth-table validity check before constructing any Gallina term.
         n_atoms = len(atoms)
         for mask in range(1 << n_atoms):
             assign = {atoms[i]: bool((mask >> i) & 1) for i in range(n_atoms)}
-            if all(self._eval_skel(hs, assign) == hexp for hs, _, hexp in selected):
-                if goal_skel is None or goal_target is None:
+            if all(self._evaluate_skeleton(hs, assign) == hexp for hs, _, hexp in selected):
+                if goal_skeleton is None or goal_target is None:
                     return None
-                if self._eval_skel(goal_skel, assign) != goal_target:
+                if self._evaluate_skeleton(goal_skeleton, assign) != goal_target:
                     return None
 
         def solve(
             idx: int,
             assign: dict[_Term, bool],
             subst: dict[_Term, _Term],
-            cur_hyps: list[tuple[_BoolSkel, _Term, bool]],
+            cur_hyps: list[tuple[_BooleanSkeleton, _Term, bool]],
         ) -> _Term | None:
             cur_goal = (
-                _apps(_constant("Eq"), _BOOL, self._rebuild_skel(goal_skel, subst), _term("bool", value=int(goal_target)))
-                if goal_skel is not None and goal_target is not None
+                _apps(_constant("Eq"), _BOOL, self._rebuild_skeleton(goal_skeleton, subst), _term("bool", value=int(goal_target)))
+                if goal_skeleton is not None and goal_target is not None
                 else goal
             )
             for hs, hp, hexp in cur_hyps:
-                val = self._eval_skel(hs, assign)
+                val = self._evaluate_skeleton(hs, assign)
                 if val is not None and val != hexp:
                     lemma = "holdfast_false_true_elim" if hexp else "holdfast_false_elim"
                     return _apps(_constant(lemma), cur_goal, hp)
-            if goal_skel is not None and goal_target is not None:
-                gval = self._eval_skel(goal_skel, assign)
+            if goal_skeleton is not None and goal_target is not None:
+                gval = self._evaluate_skeleton(goal_skeleton, assign)
                 if gval is not None and gval == goal_target:
                     return _apps(_constant("Refl"), _BOOL, _term("bool", value=int(goal_target)))
             if idx >= n_atoms:
@@ -2374,27 +2374,27 @@ class PropositionalPrechecker:
             h_false_id = cast("int", h_false.value)
 
             goal_b = cur_goal
-            if goal_skel is not None and goal_target is not None:
-                g_expr_b = self._rebuild_skel(goal_skel, {**subst, atom: b_var})
+            if goal_skeleton is not None and goal_target is not None:
+                g_expr_b = self._rebuild_skeleton(goal_skeleton, {**subst, atom: b_var})
                 goal_b = _apps(_constant("Eq"), _BOOL, g_expr_b, _term("bool", value=int(goal_target)))
 
-            def specialize_hyps(repl: _Term, eq_proof: _Term) -> list[tuple[_BoolSkel, _Term, bool]]:
-                next_hyps: list[tuple[_BoolSkel, _Term, bool]] = []
+            def specialize_hyps(repl: _Term, eq_proof: _Term) -> list[tuple[_BooleanSkeleton, _Term, bool]]:
+                next_hyps: list[tuple[_BooleanSkeleton, _Term, bool]] = []
                 for hs, hp, hexp in cur_hyps:
                     ha: list[_Term] = []
-                    self._skel_atoms(hs, ha, set())
+                    self._skeleton_atoms(hs, ha, set())
                     if atom not in ha:
                         next_hyps.append((hs, hp, hexp))
                         continue
-                    h_orig = self._rebuild_skel(hs, {})
-                    h_b = self._rebuild_skel(hs, {atom: b_var})
-                    h_new = self._rebuild_skel(hs, {atom: repl})
+                    h_orig = self._rebuild_skeleton(hs, {})
+                    h_b = self._rebuild_skeleton(hs, {atom: b_var})
+                    h_new = self._rebuild_skeleton(hs, {atom: repl})
                     lam = _term("lam", _BOOL, h_b, value=b_id)
                     p_congr = _apps(_constant("Congr"), _BOOL, _BOOL, atom, repl, lam, eq_proof)
                     p_sym = _apps(_constant("Symm"), _BOOL, h_orig, h_new, p_congr)
                     p_new = _apps(_constant("Trans"), _BOOL, h_new, h_orig, _term("bool", value=int(hexp)), p_sym, hp)
-                    new_skel = self._parse_skel(h_new, self.elab.resolve, self.elab.spine)
-                    next_hyps.append((new_skel, p_new, hexp))
+                    new_skeleton = self._parse_skeleton(h_new, self.elab.resolve, self.elab.spine)
+                    next_hyps.append((new_skeleton, p_new, hexp))
                 return next_hyps
 
             yes_proof = solve(idx + 1, {**assign, atom: True}, {**subst, atom: true_t}, specialize_hyps(true_t, h_true))
@@ -2421,7 +2421,7 @@ class PropositionalPrechecker:
         pos: dict[_Term, _Term] = {}
         neg: dict[_Term, _Term] = {}
         eq_facts: list[tuple[_Term, _Term, _Term, _Term]] = []
-        raw_hyps: list[tuple[_BoolSkel, _Term, bool]] = []
+        raw_hyps: list[tuple[_BooleanSkeleton, _Term, bool]] = []
         contra: list[tuple[_Term, _Term, _Term]] = []
         can_contra = self._goal_supports_contra(goal)
 
@@ -2511,7 +2511,7 @@ class PropositionalPrechecker:
                     imp_expr = _apps(_constant("==>"), a_t, b_t)
                     imp_p = _apps(_constant("holdfast_implies_of_pi"), a_t, b_t, fact.term)
                     record_pos(imp_expr, imp_p)
-                    raw_hyps.append((self._parse_skel(imp_expr, self.elab.resolve, self.elab.spine), imp_p, True))
+                    raw_hyps.append((self._parse_skeleton(imp_expr, self.elab.resolve, self.elab.spine), imp_p, True))
                 continue
             ext = self.elab._extract_equality(fact.type)
             if ext is None:
@@ -2535,24 +2535,24 @@ class PropositionalPrechecker:
             vw = self.elab.whnf(v)
             if vw == truth:
                 record_pos(u, fact.term)
-                raw_hyps.append((self._parse_skel(u, self.elab.resolve, self.elab.spine), fact.term, True))
+                raw_hyps.append((self._parse_skeleton(u, self.elab.resolve, self.elab.spine), fact.term, True))
             elif uw == truth:
                 sym_p = _apps(_constant("Symm"), _BOOL, u, v, fact.term)
                 record_pos(v, sym_p)
-                raw_hyps.append((self._parse_skel(v, self.elab.resolve, self.elab.spine), sym_p, True))
+                raw_hyps.append((self._parse_skeleton(v, self.elab.resolve, self.elab.spine), sym_p, True))
             elif vw == false_t:
                 record_neg(u, fact.term)
-                raw_hyps.append((self._parse_skel(u, self.elab.resolve, self.elab.spine), fact.term, False))
+                raw_hyps.append((self._parse_skeleton(u, self.elab.resolve, self.elab.spine), fact.term, False))
             elif uw == false_t:
                 sym_p = _apps(_constant("Symm"), _BOOL, u, v, fact.term)
                 record_neg(v, sym_p)
-                raw_hyps.append((self._parse_skel(v, self.elab.resolve, self.elab.spine), sym_p, False))
+                raw_hyps.append((self._parse_skeleton(v, self.elab.resolve, self.elab.spine), sym_p, False))
             else:
                 ur = self.elab.resolve(u)
                 vr = self.elab.resolve(v)
                 eqb_p = _apps(_constant("holdfast_eq_bool_of_eq"), ur, vr, fact.term)
                 record_pos(_apps(_constant("eq_bool"), ur, vr), eqb_p)
-                raw_hyps.append((self._parse_skel(_apps(_constant("eq_bool"), ur, vr), self.elab.resolve, self.elab.spine), eqb_p, True))
+                raw_hyps.append((self._parse_skeleton(_apps(_constant("eq_bool"), ur, vr), self.elab.resolve, self.elab.spine), eqb_p, True))
 
         # Phase 1: Bounded unit-propagation natural deduction.
         steps = 0
@@ -2640,12 +2640,12 @@ class PropositionalPrechecker:
                     egraph.intern(args[0])
                     egraph.intern(args[1])
                 egraph.saturate_equalizer()
-                poly_eq = NatPolyEqualizer(self.elab)
+                polynomial_prover = NatPolynomialEqualityProver(self.elab)
                 for t, neg_p in diseqs:
                     dh, da = self.elab.spine(t)
                     u, v = da[0], da[1]
                     if dh == _constant("eq_nat"):
-                        eq_p = egraph.explain(_NAT, u, v) or poly_eq.prove_equal_mod_egraph(egraph, u, v)
+                        eq_p = egraph.explain(_NAT, u, v) or polynomial_prover.prove_equal_mod_egraph(egraph, u, v)
                         if eq_p is not None:
                             return _apps(_constant("holdfast_nat_eq_contra"), goal, u, v, eq_p, neg_p)
                     elif dh in {_constant("eq_bool"), _constant("<==>")}:
@@ -2722,22 +2722,22 @@ class PropositionalPrechecker:
                 want_true = gr == truth
                 if (direct := build_goal_direct(gl, want_true)) is not None:
                     return direct
-                skel = self._parse_skel(gl, self.elab.resolve, self.elab.spine)
-                return self._prove_tableau(goal, skel, want_true, raw_hyps)
+                skeleton = self._parse_skeleton(gl, self.elab.resolve, self.elab.spine)
+                return self._prove_tableau(goal, skeleton, want_true, raw_hyps)
             if gl in {truth, false_t}:
                 want_true = gl == truth
                 if (direct := build_goal_direct(gr, want_true)) is not None:
                     return _apps(_constant("Symm"), _BOOL, gr, gl, direct)
                 flipped = _apps(_constant("Eq"), _BOOL, gr, gl)
-                skel = self._parse_skel(gr, self.elab.resolve, self.elab.spine)
-                if (tab := self._prove_tableau(flipped, skel, want_true, raw_hyps)) is not None:
+                skeleton = self._parse_skeleton(gr, self.elab.resolve, self.elab.spine)
+                if (tab := self._prove_tableau(flipped, skeleton, want_true, raw_hyps)) is not None:
                     return _apps(_constant("Symm"), _BOOL, gr, gl, tab)
                 return None
             # Propositional equivalence between two bool expressions (e.g. De Morgan).
             eqb_expr = _apps(_constant("eq_bool"), gl, gr)
             eqb_goal = _apps(_constant("Eq"), _BOOL, eqb_expr, truth)
-            skel = self._parse_skel(eqb_expr, self.elab.resolve, self.elab.spine)
-            if (tab := self._prove_tableau(eqb_goal, skel, True, raw_hyps)) is not None:
+            skeleton = self._parse_skeleton(eqb_expr, self.elab.resolve, self.elab.spine)
+            if (tab := self._prove_tableau(eqb_goal, skeleton, True, raw_hyps)) is not None:
                 return _apps(_constant("holdfast_eq_bool_true"), gl, gr, tab)
             return None
 

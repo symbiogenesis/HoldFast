@@ -24,6 +24,7 @@ from filelock import FileLock
 
 from toolchain import (
     HoldFastError,
+    commit_trace,
     corpus,
     dialect,
     env,
@@ -36,7 +37,6 @@ from toolchain import (
     proofenv,
     rocq_cache,
     solver_ledger,
-    trace,
 )
 from toolchain import compiler_diff as cd
 from toolchain import (
@@ -477,7 +477,7 @@ def _stream_identity(stdout: str, stderr: str) -> dict[str, object]:
             for key, value in ((f"{name}_bytes", len(raw)), (f"{name}_sha256", _sha256(raw)))}
 
 
-def _retained_stdout(step: dict[str, object], *, raw: bytes | None = None) -> bytes:
+def _read_retained_stdout(step: dict[str, object], *, raw: bytes | None = None) -> bytes:
     """Recover the explicitly bound stdout prefix without filtering process diagnostics."""
     if raw is None:
         raw = Path(str(step["log"])).read_bytes()
@@ -491,12 +491,12 @@ def _retained_stdout(step: dict[str, object], *, raw: bytes | None = None) -> by
     return stdout
 
 
-def _simulator_transcript(said: str, returncode: int, *,
-                          text: memoryview | None = None) -> tuple[str, int | None, list[str]]:
+def validate_simulator_transcript(transcript: str, returncode: int, *,
+                                  text: memoryview | None = None) -> tuple[str, int | None, list[str]]:
     """Require one unambiguous terminal verdict and validate each declared trace row."""
     terminals: list[str] = []
     instruction_order = -1
-    for raw in said.splitlines():
+    for raw in transcript.splitlines():
         line = raw.rstrip()
         if line.lstrip().startswith(("SUCCESS", "FAILURE")):
             terminal = re.fullmatch(r"(?:SUCCESS|FAILURE: ([0-9]+)(?: \(0x([0-9a-fA-F]{8})\))?)", line)
@@ -510,7 +510,7 @@ def _simulator_transcript(said: str, returncode: int, *,
             continue
         if terminals:
             raise ValueError("first-slice simulator commit record follows its terminal verdict")
-        if not line.isascii() or trace.COMMIT_RE.fullmatch(line) is None:
+        if not line.isascii() or commit_trace.RECORD_RE.fullmatch(line) is None:
             raise ValueError("first-slice simulator commit record is malformed")
         if parts[0] == "I":
             order = int(parts[1])
@@ -532,12 +532,12 @@ def _simulator_transcript(said: str, returncode: int, *,
             width = int(parts[2])
             if width < 1 or len(parts[4]) != width * 2:
                 raise ValueError("first-slice simulator memory record width differs from its value")
-    if len(terminals) != 1 or "trap loop" in said or instruction_order < 0:
+    if len(terminals) != 1 or "trap loop" in transcript or instruction_order < 0:
         raise ValueError("first-slice simulator transcript lacks an unambiguous completed execution")
     verdict, code, _ = cd.htif_verdict("\n".join(terminals), returncode)
     if verdict == "no-verdict":
         raise ValueError("first-slice simulator process contradicts its terminal verdict")
-    return verdict, code, trace.normalize_commit(said.splitlines())
+    return verdict, code, commit_trace.normalize_records(transcript.splitlines())
 
 
 def _corrupted_proof(gallina: str) -> str:
@@ -557,7 +557,7 @@ def _check_corruption_refusal(gallina: str, code: int, transcript: str) -> None:
         raise ValueError("first-slice proof-corruption control did not reach its intended type refusal")
 
 
-def _retained_steps(report: dict[str, object], directory: Path, artifacts: dict[str, object]) -> str:
+def _verify_retained_proof_steps(report: dict[str, object], directory: Path, artifacts: dict[str, object]) -> str:
     """Bind every declared process observation and the required local proof steps."""
     steps = report.get("steps")
     if not isinstance(steps, list) or not steps or len(steps) > ARTIFACT_ENTRIES:
@@ -608,7 +608,7 @@ def _retained_steps(report: dict[str, object], directory: Path, artifacts: dict[
                 raise ValueError("first-slice receipt proof command differs from its declared subject")
             if name in covered:
                 raise ValueError("first-slice receipt repeats a required proof observation")
-            covered[name] = _retained_stdout(step)
+            covered[name] = _read_retained_stdout(step)
             if refused:
                 _check_corruption_refusal((directory / "FirstSlice.v").read_text(encoding="utf-8"),
                                           code, Path(log).read_text(encoding="utf-8"))
@@ -617,8 +617,8 @@ def _retained_steps(report: dict[str, object], directory: Path, artifacts: dict[
     return covered["FirstSlice.assumptions.log"].decode("utf-8")
 
 
-def _retained_controls(report: dict[str, object], directory: Path,
-                       artifacts: dict[str, object]) -> None:
+def _verify_retained_negative_controls(report: dict[str, object], directory: Path,
+                                       artifacts: dict[str, object]) -> None:
     """Require the declared capacity and semantic-refusal coverage without replay."""
     capacity = report.get("capacity_invariance")
     fields = {"small_capacity", "large_capacity", "obligation_count", "work_steps",
@@ -665,8 +665,8 @@ def _retained_controls(report: dict[str, object], directory: Path,
         seen.add(name)
 
 
-def _retained_simulator_process(process: object, elf: Path, simulator: str, profile: str,
-                                artifacts: dict[str, object], text: memoryview) -> tuple[str, int | None, list[str]]:
+def _verify_retained_simulator_process(process: object, elf: Path, simulator: str, profile: str,
+                                       artifacts: dict[str, object], text: memoryview) -> tuple[str, int | None, list[str]]:
     log = elf.with_suffix(".sail.log")
     command = [simulator, "--config", profile, "--trace-commit", "--inst-limit", str(cd.INST_LIMIT),
                "--terminal-log", str(elf.with_suffix(".term")), str(elf)]
@@ -678,12 +678,12 @@ def _retained_simulator_process(process: object, elf: Path, simulator: str, prof
     raw = log.read_bytes()
     if _sha256(raw) != artifacts[str(log)]:
         raise ValueError("first-slice receipt simulator log changed")
-    _retained_stdout(process, raw=raw)
-    return _simulator_transcript(raw.decode("utf-8"), process["returncode"], text=text)
+    _read_retained_stdout(process, raw=raw)
+    return validate_simulator_transcript(raw.decode("utf-8"), process["returncode"], text=text)
 
 
-def _retained_execution(report: dict[str, object], directory: Path,
-                        artifacts: dict[str, object]) -> dict[str, object] | None:
+def _verify_retained_execution(report: dict[str, object], directory: Path,
+                               artifacts: dict[str, object]) -> dict[str, object] | None:
     """Reconstruct retained simulator observations and bind optional compiler coverage."""
     execution, runs = report.get("execution_inputs"), report.get("purecap_cheri_runs")
     if not isinstance(execution, dict) or not isinstance(execution.get("files"), dict):
@@ -703,7 +703,7 @@ def _retained_execution(report: dict[str, object], directory: Path,
             elf = directory / f"purecap_{mode}.elf"
             retained_image = elf.read_bytes()
             control_text = _check_purecap_control_image(retained_image)
-            observation = _retained_simulator_process(row["process"], elf, simulator, profile, artifacts, control_text)
+            observation = _verify_retained_simulator_process(row["process"], elf, simulator, profile, artifacts, control_text)
             observed_verdict, observed_code, records = observation
             regenerated = Path(temporary) / elf.name
             refused, image_bytes = cd.assemble(_purecap_cheri_asm_stream(mode), elf.stem, regenerated)
@@ -711,13 +711,13 @@ def _retained_execution(report: dict[str, object], directory: Path,
                     or (observed_verdict, observed_code) != (verdict, code) or not records
                     or row.get("verdict") != verdict or type(row.get("code")) is not int or row["code"] != code
                     or type(row.get("records")) is not int or row["records"] != len(records)
-                    or row.get("trace_digest") != trace.digest(records)
+                    or row.get("trace_digest") != commit_trace.digest(records)
                     or row.get("cap_roundtrip") is not cd.cap_roundtrip(records)
                     or type(row.get("image_bytes")) is not int or row["image_bytes"] != image_bytes):
                 raise ValueError("first-slice receipt capability image, trace or verdict changed")
             if mode == "pass":
-                _retained_scalar_cold_branch(report.get("scalar_cold_branch"), directory, artifacts,
-                                             simulator, profile, retained_image, observation)
+                _verify_retained_scalar_cold_branch(report.get("scalar_cold_branch"), directory, artifacts,
+                                                    simulator, profile, retained_image, observation)
     compiler = report.get("compcert_sail")
     available = execution.get("compcert_available")
     if (type(available) is not bool or not isinstance(compiler, dict)
@@ -751,11 +751,11 @@ def _retained_execution(report: dict[str, object], directory: Path,
             or any(type(row.get(key)) is not int for row in controls
                    for key in ("check_id", "target_code", "interp_code"))):
         raise ValueError("first-slice receipt perturbed compiler coverage is incomplete")
-    return _retained_compiler(compiler, files, directory, artifacts)
+    return _verify_retained_compilation(compiler, files, directory, artifacts)
 
 
-def _retained_compiler(compiler: dict[str, object], files: dict[str, object], directory: Path,
-                       artifacts: dict[str, object]) -> dict[str, object]:
+def _verify_retained_compilation(compiler: dict[str, object], files: dict[str, object], directory: Path,
+                                 artifacts: dict[str, object]) -> dict[str, object]:
     """Bind each compiler reading and target verdict to retained process subjects."""
     programs = compiler.get("programs")
     expected = {"first_slice": 0, **{label: check for check, label in PERTURBED_CASES}}
@@ -812,20 +812,20 @@ def _retained_compiler(compiler: dict[str, object], files: dict[str, object], di
                         or type(process.get("returncode")) is not int or process["returncode"] < 0
                         or (not log.endswith(".sail.log") and process["returncode"] != process_exit)):
                     raise ValueError("first-slice receipt compiler process subject or verdict changed")
-                stdout = _retained_stdout(process).decode("utf-8")
+                stdout = _read_retained_stdout(process).decode("utf-8")
                 observed[log] = stdout
                 if log.endswith(".interpret.log"):
                     ended = cd._TERMINATED_RE.findall(stdout)
                     if len(ended) != 1 or int(ended[0]) != expected[name]:
                         raise ValueError("first-slice receipt interpreter transcript contradicts its verdict")
                 elif log.endswith(".sail.log"):
-                    said = Path(log).read_bytes().decode("utf-8")
-                    verdict, code, records = _simulator_transcript(said, process["returncode"], text=text)
+                    transcript = Path(log).read_bytes().decode("utf-8")
+                    verdict, code, records = validate_simulator_transcript(transcript, process["returncode"], text=text)
                     if ((verdict, code) != ("pass" if expected[name] == 0 else "fail", expected[name])
                             or not records):
                         raise ValueError("first-slice receipt compiler target transcript contradicts its verdict")
                     if name == "first_slice" and (compiler.get("sail_records") != len(records)
-                            or compiler.get("sail_trace_digest") != trace.digest(records)
+                            or compiler.get("sail_trace_digest") != commit_trace.digest(records)
                             or compiler.get("sail_cap_roundtrip") is not cd.cap_roundtrip(records)):
                         raise ValueError("first-slice receipt compiler target summary changed")
             regenerated = Path(temporary) / elf.name
@@ -863,8 +863,8 @@ def _reconstruct_lowering(
     return _lowering_provenance(checked, generated, operations), compiler_sources
 
 
-def _retained_proof(root: Path, report: dict[str, object], directory: Path,
-                    artifacts: dict[str, object]) -> None:
+def _verify_retained_proof(root: Path, report: dict[str, object], directory: Path,
+                           artifacts: dict[str, object]) -> None:
     """Recheck retained declarations and assumption ledgers without native proof replay."""
     for field, path in (("source", root / EXAMPLE), ("gallina", directory / "FirstSlice.v"),
                          ("lowered_c", directory / "first_slice.c")):
@@ -894,7 +894,7 @@ def _retained_proof(root: Path, report: dict[str, object], directory: Path,
     )
     if (directory / "FirstSliceAssumptions.v").read_text(encoding="utf-8") != expected_query:
         raise ValueError("first-slice receipt assumption query omits or changes an audited export")
-    assumption_output = _retained_steps(report, directory, artifacts)
+    assumption_output = _verify_retained_proof_steps(report, directory, artifacts)
     trusted = solver_ledger.ledger(gallina)
     reported, statements_sha256 = solver_ledger.parse_full_audit(
         assumption_output, len(exports), modules[0], trusted,
@@ -1186,27 +1186,27 @@ _SPAN_INSTANCE_METHODS = frozenset({
 })
 
 
-def _span_recv(expr: dict[str, object]) -> dict[str, object]:
+def _span_receiver(expr: dict[str, object]) -> dict[str, object]:
     callee = cast("dict[str, object]", expr["callee"])
     return _unwrap_arg(callee["value"])
 
 
-def _is_span_call(expr: dict[str, object], *methods: str) -> str | None:
+def _span_call_method(expr: dict[str, object], *methods: str) -> str | None:
     if expr.get("kind") != "call":
         return None
     callee = expr.get("callee")
     if not isinstance(callee, dict) or callee.get("kind") != "member":
         return None
-    recv = callee.get("value")
-    mname = _node_text(callee.get("name"))
-    if isinstance(recv, dict) and recv.get("kind") == "name" and _node_text(recv) == "Span":
-        ok = mname == "AllocZeroed"
+    receiver = callee.get("value")
+    method_name = _node_text(callee.get("name"))
+    if isinstance(receiver, dict) and receiver.get("kind") == "name" and _node_text(receiver) == "Span":
+        ok = method_name == "AllocZeroed"
     else:
-        ok = mname in _SPAN_INSTANCE_METHODS
+        ok = method_name in _SPAN_INSTANCE_METHODS
     if not ok:
         return None
-    if not methods or mname in methods:
-        return mname
+    if not methods or method_name in methods:
+        return method_name
     return None
 
 
@@ -1268,7 +1268,7 @@ def _lower_function_to_c(
             _, tname = _type_info(ty_node)
             return (tname == "Span"), _c_scalar_type(tname)
         val = cast("dict[str, object]", stmt.get("value", {}))
-        if _is_span_call(val) is not None:
+        if _span_call_method(val) is not None:
             return True, "struct holdfast_span_byte"
         vkind = str(val.get("kind", ""))
         if vkind == "nat":
@@ -1301,10 +1301,10 @@ def _lower_function_to_c(
                 if is_span:
                     add_local_span(vname)
                     val = cast("dict[str, object]", st.get("value", {}))
-                    if _is_span_call(val, "Slice") == "Slice":
-                        recv = _span_recv(val)
-                        if recv.get("kind") == "name":
-                            slice_parents[vname] = _node_text(recv)
+                    if _span_call_method(val, "Slice") == "Slice":
+                        receiver = _span_receiver(val)
+                        if receiver.get("kind") == "name":
+                            slice_parents[vname] = _node_text(receiver)
                 else:
                     add_local_scalar(c_ty, vname)
             elif skind == "foreach":
@@ -1376,7 +1376,7 @@ def _lower_function_to_c(
         if kind == "call":
             callee = _unwrap_arg(node["callee"])
             if callee.get("kind") == "member":
-                return "int" if _is_span_call(node, "Disjoint") is not None else "unsigned long"
+                return "int" if _span_call_method(node, "Disjoint") is not None else "unsigned long"
             name = _node_text(callee)
             return "int" if name in ctor_map else _c_scalar_type(function_results[resolve_call(node)])
         raise ValueError(f"unsupported scalar argument {node!r} in {fname}")
@@ -1431,11 +1431,11 @@ def _lower_function_to_c(
                 return observed(node, checked_op, width, f"({c_type})({checked_op}({promoted})({operand}))")
             return f"{op}{lower_expr(node.get('value'), prefix)}"
         if ekind == "member":
-            mname = _node_text(node.get("name"))
+            method_name = _node_text(node.get("name"))
             rname = _node_text(node.get("value"))
-            c_field = {"Length": "length", "Base": "base", "Tag": "tag"}.get(mname)
+            c_field = {"Length": "length", "Base": "base", "Tag": "tag"}.get(method_name)
             if c_field is None:
-                raise ValueError(f"unsupported member {mname!r} in {fname}")
+                raise ValueError(f"unsupported member {method_name!r} in {fname}")
             return f"{rname}->{c_field}" if rname in ptr_spans else f"{rname}.{c_field}"
         if ekind == "index":
             s_ptr = span_ptr_expr(cast("dict[str, object]", node.get("value")))
@@ -1472,10 +1472,10 @@ def _lower_function_to_c(
             args = [_unwrap_arg(a) for a in cast("list[object]", node.get("arguments", []))]
             if callee.get("kind") == "member":
                 rname = _node_text(callee.get("value"))
-                mname = _node_text(callee.get("name"))
-                if mname == "Disjoint":
-                    return f"holdfast_span_disjoint({span_ptr_expr(_span_recv(node))}, {span_ptr_expr(args[0])})"
-                if rname == "usize" and mname == "From":
+                method_name = _node_text(callee.get("name"))
+                if method_name == "Disjoint":
+                    return f"holdfast_span_disjoint({span_ptr_expr(_span_receiver(node))}, {span_ptr_expr(args[0])})"
+                if rname == "usize" and method_name == "From":
                     return f"(unsigned long){lower_expr(args[0], prefix)}"
             if callee.get("kind") == "name":
                 cname = _node_text(callee)
@@ -1487,19 +1487,19 @@ def _lower_function_to_c(
         raise ValueError(f"unsupported expression in {fname}: {node!r}")
 
     def lower_span_init(dst_ptr: str, expr: dict[str, object], prefix: list[str]) -> list[str]:
-        mname = _is_span_call(expr)
+        method_name = _span_call_method(expr)
         args = [_unwrap_arg(a) for a in cast("list[object]", expr.get("arguments", []))]
-        if mname == "AllocZeroed":
+        if method_name == "AllocZeroed":
             return [f"holdfast_span_alloc_zeroed({backing}, {dst_ptr}, {', '.join(ordered(args, prefix))});"]
-        if mname == "Slice":
-            return [f"holdfast_span_slice({dst_ptr}, {', '.join(ordered([_span_recv(expr), *args], prefix))});"]
-        if mname in ("Invalidate", "ReadOnly"):
-            c_fn = "holdfast_span_invalidate" if mname == "Invalidate" else "holdfast_span_readonly"
-            inner = _span_recv(expr)
-            if _is_span_call(inner) is not None:
+        if method_name == "Slice":
+            return [f"holdfast_span_slice({dst_ptr}, {', '.join(ordered([_span_receiver(expr), *args], prefix))});"]
+        if method_name in ("Invalidate", "ReadOnly"):
+            c_fn = "holdfast_span_invalidate" if method_name == "Invalidate" else "holdfast_span_readonly"
+            inner = _span_receiver(expr)
+            if _span_call_method(inner) is not None:
                 return [*lower_span_init(dst_ptr, inner, prefix), f"{c_fn}({dst_ptr}, {dst_ptr});"]
             return [f"{c_fn}({dst_ptr}, {span_ptr_expr(inner)});"]
-        raise ValueError(f"unsupported Span initializer {mname!r} in {fname}")
+        raise ValueError(f"unsupported Span initializer {method_name!r} in {fname}")
 
     def compound_rhs(st: dict[str, object], read: str, prefix: list[str]) -> str:
         op, width = integer_operation(st)
@@ -1545,26 +1545,26 @@ def _lower_function_to_c(
                     raise ValueError(f"unsupported assignment target in {fname}: {target!r}")
             elif skind == "expression_statement":
                 val = cast("dict[str, object]", st.get("value", {}))
-                mname = _is_span_call(val)
+                method_name = _span_call_method(val)
                 args = [_unwrap_arg(a) for a in cast("list[object]", val.get("arguments", []))]
-                if mname == "Fill":
-                    s_ptr = span_ptr_expr(_span_recv(val))
+                if method_name == "Fill":
+                    s_ptr = span_ptr_expr(_span_receiver(val))
                     scalars = ", ".join(ordered(args, prefix))
                     out_lines.append(f"{indent}holdfast_span_fill({backing}, {s_ptr}, {s_ptr}, {scalars});")
-                elif mname == "CopyPrefix":
-                    recv_node = _span_recv(val)
-                    d_ptr = span_ptr_expr(recv_node)
+                elif method_name == "CopyPrefix":
+                    receiver_node = _span_receiver(val)
+                    d_ptr = span_ptr_expr(receiver_node)
                     s_ptr = span_ptr_expr(args[0])
                     out_lines.append(f"{indent}holdfast_span_copy_prefix({backing}, {d_ptr}, {d_ptr}, {s_ptr}, {lower_expr(args[1], prefix)});")
-                    target_node = recv_node
+                    target_node = receiver_node
                     if target_node.get("kind") == "name":
                         view_nm = _node_text(target_node)
                         if view_nm in slice_parents:
                             parent_nm = slice_parents[view_nm]
                             p_ptr = parent_nm if parent_nm in ptr_spans else f"&{parent_nm}"
                             out_lines.append(f"{indent}holdfast_span_restore({p_ptr}, {p_ptr}, {d_ptr});")
-                elif mname == "Restore":
-                    p_ptr = span_ptr_expr(_span_recv(val))
+                elif method_name == "Restore":
+                    p_ptr = span_ptr_expr(_span_receiver(val))
                     v_ptr = span_ptr_expr(args[0])
                     out_lines.append(f"{indent}holdfast_span_restore({p_ptr}, {p_ptr}, {v_ptr});")
                 else:
@@ -2221,15 +2221,15 @@ def _run_scalar_cold_branch(simulator: list[str], profile: Path, directory: Path
     elf.parent.mkdir()
     elf.write_bytes(mutant)
     observations: list[dict[str, object]] = []
-    ran = cd.run_image(simulator, profile, elf, elf.parent, observations=observations)
-    if ran.verdict != "pass" or not observations:
-        raise ValueError(f"purecap error-branch control lost its passing execution: {ran.detail}")
+    simulation = cd.run_image(simulator, profile, elf, elf.parent, observations=observations)
+    if simulation.verdict != "pass" or not observations:
+        raise ValueError(f"purecap error-branch control lost its passing execution: {simulation.detail}")
     return {"pc": pc, "word": SCALAR_COLD_BRANCH_WORD, "process": observations[0]}
 
 
-def _retained_scalar_cold_branch(row: object, directory: Path, artifacts: dict[str, object],
-                                 simulator: str, profile: str, original: bytes,
-                                 passing: tuple[str, int | None, list[str]]) -> None:
+def _verify_retained_scalar_cold_branch(row: object, directory: Path, artifacts: dict[str, object],
+                                        simulator: str, profile: str, original: bytes,
+                                        passing: tuple[str, int | None, list[str]]) -> None:
     """Recheck the exact one-word mutation, scalar refusal and unchanged passing trace."""
     word = SCALAR_COLD_BRANCH_WORD
     mutant, pc = _cold_branch_image(original, word)
@@ -2245,8 +2245,8 @@ def _retained_scalar_cold_branch(row: object, directory: Path, artifacts: dict[s
             raise
     else:
         raise ValueError("purecap error-branch control unexpectedly passed the scalar profile")
-    if _retained_simulator_process(row.get("process"), elf, simulator, profile, artifacts,
-                                   _linked_text(mutant)) != passing:
+    if _verify_retained_simulator_process(row.get("process"), elf, simulator, profile, artifacts,
+                                          _linked_text(mutant)) != passing:
         raise ValueError("purecap error-branch control changed the passing Sail trace")
 
 
@@ -2501,18 +2501,18 @@ def _qualify_attempt(
             raise ValueError(f"purecap_{mode} assembly refused: {refusals}")
         _check_purecap_control_image(asm_elf.read_bytes())
         processes: list[dict[str, object]] = []
-        ran = cd.run_image(simulator, profile, asm_elf, directory, observations=processes)
-        if ran.verdict != expected_verdict or ran.code != expected_code:
+        simulation = cd.run_image(simulator, profile, asm_elf, directory, observations=processes)
+        if simulation.verdict != expected_verdict or simulation.htif_code != expected_code:
             raise ValueError(
                 f"purecap_{mode} expected ({expected_verdict}, {expected_code}), "
-                f"got ({ran.verdict}, {ran.code}): {ran.detail}"
+                f"got ({simulation.verdict}, {simulation.htif_code}): {simulation.detail}"
             )
         purecap_runs[mode] = {
-            "verdict": ran.verdict,
-            "code": ran.code,
-            "records": ran.records,
-            "trace_digest": ran.digest,
-            "cap_roundtrip": ran.cap_roundtrip,
+            "verdict": simulation.verdict,
+            "code": simulation.htif_code,
+            "records": simulation.record_count,
+            "trace_digest": simulation.trace_digest,
+            "cap_roundtrip": simulation.cap_roundtrip,
             "image_bytes": img_bytes,
             "process": processes[0],
         }
@@ -2523,54 +2523,54 @@ def _qualify_attempt(
     ccomp_evidence: dict[str, object] = {"available": resolved_ccomp is not None}
     if resolved_ccomp is not None:
         ccomp_cmd = [str(resolved_ccomp), "-fverifiedos-typed", "-dclight"]
-        main_prog = cd.Program("first_slice", "given", c_source, check_count, 0)
+        main_program = cd.Program("first_slice", "given", c_source, check_count, 0)
         main_processes: list[dict[str, object]] = []
-        main_rep = cd.run_program(main_prog, ccomp_cmd, directory, simulator, profile, "", interp=True,
-                                  observations=main_processes)
+        main_report = cd.run_program(main_program, ccomp_cmd, directory, simulator, profile, "",
+                                     interp=True, observations=main_processes)
         if (
-            main_rep.verdict != "pass"
-            or main_rep.interpreted is None
-            or main_rep.interpreted.code != 0
-            or main_rep.ran is None
-            or main_rep.compiled is None
+            main_report.verdict != "pass"
+            or main_report.interpreted is None
+            or main_report.interpreted.program_exit_code != 0
+            or main_report.simulation is None
+            or main_report.compiled is None
         ):
             raise ValueError(
-                f"CompCert/Sail execution of first_slice.c failed: verdict={main_rep.verdict}, "
-                f"detail={main_rep.detail}, interp={main_rep.interpreted}"
+                f"CompCert/Sail execution of first_slice.c failed: verdict={main_report.verdict}, "
+                f"detail={main_report.detail}, interp={main_report.interpreted}"
             )
         clight_file = directory / "first_slice" / "first_slice.light.c"
         if not clight_file.is_file():
             raise ValueError("CompCert -dclight did not emit first_slice.light.c")
 
         programs: list[dict[str, object]] = [{
-            "name": main_prog.name, "expect": 0, "source_sha256": main_rep.source_sha256,
-            "preprocessed_sha256": main_rep.compiled.preprocessed.sha256,
-            "image_bytes": main_rep.image_bytes, "processes": main_processes,
+            "name": main_program.name, "expect": 0, "source_sha256": main_report.source_sha256,
+            "preprocessed_sha256": main_report.compiled.preprocessed.sha256,
+            "image_bytes": main_report.image_bytes, "processes": main_processes,
         }]
         perturbed_runs: list[dict[str, object]] = []
         for check_id, label in PERTURBED_CASES:
-            p_src, p_checks = lower_to_c(source, parsed, perturb_check=check_id, checked=translated)
-            p_prog = cd.Program(label, "given", p_src, p_checks, check_id)
+            control_source, control_check_count = lower_to_c(source, parsed, perturb_check=check_id, checked=translated)
+            control_program = cd.Program(label, "given", control_source, control_check_count, check_id)
             processes: list[dict[str, object]] = []
-            p_rep = cd.run_program(p_prog, ccomp_cmd, directory, simulator, profile, "", interp=True,
-                                   observations=processes)
-            if (not cd.as_expected(p_rep) or p_rep.interpreted is None or p_rep.interpreted.code != check_id
-                    or p_rep.compiled is None):
+            control_report = cd.run_program(control_program, ccomp_cmd, directory, simulator, profile, "",
+                                            interp=True, observations=processes)
+            if (not cd.as_expected(control_report) or control_report.interpreted is None
+                    or control_report.interpreted.program_exit_code != check_id or control_report.compiled is None):
                 raise ValueError(
                     f"perturbed C control {label} (check {check_id}) did not fail as expected: "
-                    f"verdict={p_rep.verdict}, detail={p_rep.detail}, interp={p_rep.interpreted}"
+                    f"verdict={control_report.verdict}, detail={control_report.detail}, interp={control_report.interpreted}"
                 )
             perturbed_runs.append({
                 "name": label,
                 "check_id": check_id,
-                "verdict": p_rep.verdict,
-                "target_code": cd.target_code(p_rep.ran),
-                "interp_code": p_rep.interpreted.code,
+                "verdict": control_report.verdict,
+                "target_code": cd.target_program_exit_code(control_report.simulation),
+                "interp_code": control_report.interpreted.program_exit_code,
             })
             programs.append({
-                "name": label, "expect": check_id, "source_sha256": p_rep.source_sha256,
-                "preprocessed_sha256": p_rep.compiled.preprocessed.sha256,
-                "image_bytes": p_rep.image_bytes, "processes": processes,
+                "name": label, "expect": check_id, "source_sha256": control_report.source_sha256,
+                "preprocessed_sha256": control_report.compiled.preprocessed.sha256,
+                "image_bytes": control_report.image_bytes, "processes": processes,
             })
 
         ccomp_evidence.update({
@@ -2578,18 +2578,18 @@ def _qualify_attempt(
             "ccomp_sha256": file_sha256(resolved_ccomp),
             "clight_path": str(clight_file),
             "clight_sha256": file_sha256(clight_file),
-            "asm_sha256": main_rep.compiled.stream_sha256,
-            "asm_lines": main_rep.compiled.lines,
-            "interp_exit_code": main_rep.interpreted.code,
-            "sail_verdict": main_rep.verdict,
-            "sail_records": main_rep.ran.records,
-            "sail_trace_digest": main_rep.ran.digest,
-            "sail_cap_roundtrip": main_rep.ran.cap_roundtrip,
+            "asm_sha256": main_report.compiled.stream_sha256,
+            "asm_lines": main_report.compiled.assembly_line_count,
+            "interp_exit_code": main_report.interpreted.program_exit_code,
+            "sail_verdict": main_report.verdict,
+            "sail_records": main_report.simulation.record_count,
+            "sail_trace_digest": main_report.simulation.trace_digest,
+            "sail_cap_roundtrip": main_report.simulation.cap_roundtrip,
             "perturbed_controls": perturbed_runs,
             "programs": programs,
         })
 
-    entry_observations = _retained_execution(
+    entry_observations = _verify_retained_execution(
         {"execution_inputs": _execution_inputs(ccomp_path), "purecap_cheri_runs": purecap_runs,
          "scalar_cold_branch": scalar_cold_branch, "compcert_sail": ccomp_evidence}, directory, dict(_artifacts(directory)))
     inventory = build_foundation_inventory()
@@ -2599,7 +2599,7 @@ def _qualify_attempt(
         else f"{len(trusted)} solver-trusted axioms; no other assumptions"
     )
     return {
-        # Harness steps ran; acceptance additionally needs an empty solver-trust ledger.
+        # Acceptance also requires an empty solver-trust ledger.
         "status": "passed",
         "accepted": not trusted,
         "source": str(source_path),
@@ -2778,7 +2778,7 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
     output_directory = _receipt_directory(directory_name, _work_root(root), "slice-")
     if _artifacts(output_directory) != artifacts:
         raise ValueError("first-slice receipt outputs changed")
-    _retained_proof(root, receipt, output_directory, artifacts)
+    _verify_retained_proof(root, receipt, output_directory, artifacts)
     timeline_path = output_directory / packet_trace.FILENAME
     if "compiler_trace" in receipt or str(timeline_path) in artifacts:
         if receipt.get("compiler_trace") != str(timeline_path) or timeline_path.stat().st_size > packet_trace.MAX_BYTES:
@@ -2792,8 +2792,8 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
     for name, digest in compiler_sources.items():
         if artifacts.get(str(output_directory / f"{name}.c")) != digest:
             raise ValueError(f"retained compiler source {name}.c differs from the checked lowering")
-    _retained_controls(receipt, output_directory, artifacts)
-    entry_observations = _retained_execution(receipt, output_directory, artifacts)
+    _verify_retained_negative_controls(receipt, output_directory, artifacts)
+    entry_observations = _verify_retained_execution(receipt, output_directory, artifacts)
     if CheckedElaboration.encode_syntax(receipt.get("target_entry_observations")) != (
             CheckedElaboration.encode_syntax(entry_observations)):
         raise ValueError("first-slice receipt target entry observations differ from retained traces")

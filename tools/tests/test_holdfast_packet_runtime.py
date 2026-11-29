@@ -39,10 +39,10 @@ def _elf_contract() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         target = Path(temporary) / "binary"
         target.write_bytes(_elf_fixture(b"/loader\0"))
-        ensure(packet_runtime._elf(target) == (True, Path("/loader")), "wrong interpreter selection")
+        ensure(packet_runtime._read_elf_loader_info(target) == (True, Path("/loader")), "wrong interpreter selection")
         for invalid in (_elf_fixture(b"relative\0"), _elf_fixture(b"/missing-nul"), b"\x7fELF"):
             target.write_bytes(invalid)
-            _refuses(lambda: packet_runtime._elf(target))
+            _refuses(lambda: packet_runtime._read_elf_loader_info(target))
         target.write_bytes(b"#!/switch/ocamlrun\ncompiled bytecode")
         ensure(parser.bytecode_interpreter(target) == Path("/switch/ocamlrun"), "bytecode interpreter omitted")
         target.write_bytes(b"#!ocamlrun\n")
@@ -57,20 +57,20 @@ def _transitive_bindings() -> None:
             path.write_bytes(path.name.encode())
         files: dict[str, Path] = {}
         listing = f"linux-vdso.so.1 (0x10)\nlibgmp.so => {library} (0x20)\n{loader} (0x30)".encode()
-        with patch.object(packet_runtime, "_elf", return_value=(True, loader)), \
+        with patch.object(packet_runtime, "_read_elf_loader_info", return_value=(True, loader)), \
                 patch.object(packet_runtime, "_run", return_value=listing):
-            selected = packet_runtime._resolve_images({worker}, loader, {}, files)
+            selected = packet_runtime._resolve_native_dependencies({worker}, loader, {}, files)
             ensure(selected == {str(worker): [str(library), str(loader)]}
                    and set(files.values()) == {worker, loader, library}, "native closure omitted dependencies")
             prior = trace_runtime.file_identity(files)
             library.write_bytes(b"same version, changed contents")
             ensure(trace_runtime.file_identity(files) != prior, "changed native dependency retained its binding")
-            _refuses(lambda: packet_runtime._resolve_images({worker}, loader, {"LD_PRELOAD": "injected"}, {}))
+            _refuses(lambda: packet_runtime._resolve_native_dependencies({worker}, loader, {"LD_PRELOAD": "injected"}, {}))
             library.unlink()
             _refuses(lambda: trace_runtime.file_identity(files))
         for raw in (b"", b"libgmp.so => not found", b"libgmp.so => relative (0x12)"):
-            _refuses(partial(packet_runtime._linked, raw))
-        ensure(packet_runtime._linked(b"statically linked\n") == [], "valid static runtime omitted")
+            _refuses(partial(packet_runtime._parse_loader_dependencies, raw))
+        ensure(packet_runtime._parse_loader_dependencies(b"statically linked\n") == [], "valid static runtime omitted")
 
 
 def cases() -> list[Case]:

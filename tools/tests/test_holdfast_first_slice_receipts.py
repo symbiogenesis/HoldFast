@@ -696,7 +696,7 @@ def _retained_coverage() -> None:
                 report["gallina_sha256"] = slice_harness._sha256(path.read_bytes())
             artifacts: dict[str, object] = dict(slice_harness._artifacts(outputs))
             with raises(ValueError, msg=f"rehashed {mutation} concealed incomplete local proof coverage"):
-                slice_harness._retained_proof(root, report, outputs, artifacts)
+                slice_harness._verify_retained_proof(root, report, outputs, artifacts)
 
 
 def _process_streams() -> None:
@@ -708,7 +708,7 @@ def _process_streams() -> None:
         for trusted in (False, True):
             report = _proof_fixture(root, outputs, trusted=trusted, assumption_stderr=warning)
             artifacts: dict[str, object] = dict(slice_harness._artifacts(outputs))
-            slice_harness._retained_proof(root, report, outputs, artifacts)
+            slice_harness._verify_retained_proof(root, report, outputs, artifacts)
             ensure((outputs / "FirstSlice.assumptions.log").read_bytes().endswith(warning),
                    "stderr warning was discarded from the retained transcript")
         report = _proof_fixture(root, outputs, assumption_stderr=warning)
@@ -721,7 +721,7 @@ def _process_streams() -> None:
             rows = cast("list[dict[str, object]]", damaged["steps"])
             rows[1][field] = changed
             with raises(ValueError, msg=f"tampered assumption stream {field} was accepted"):
-                slice_harness._retained_proof(root, damaged, outputs, artifacts)
+                slice_harness._verify_retained_proof(root, damaged, outputs, artifacts)
         for mutation in ("missing-stream-identity", "duplicate-observation", "warning-on-stdout"):
             damaged = copy.deepcopy(report)
             rows = cast("list[dict[str, object]]", damaged["steps"])
@@ -734,7 +734,7 @@ def _process_streams() -> None:
                 rows[1].update(stdout_bytes=len(raw), stdout_sha256=slice_harness._sha256(raw),
                                stderr_bytes=0, stderr_sha256=slice_harness._sha256(b""))
             with raises(ValueError, msg=f"{mutation} concealed malformed stdout or provenance"):
-                slice_harness._retained_proof(root, damaged, outputs, artifacts)
+                slice_harness._verify_retained_proof(root, damaged, outputs, artifacts)
         stdout, stderr = "Closed under the global context\n", "diagnostic λ\n"
         command = ["independent-command"]
         completed = subprocess.CompletedProcess(command, 0, stdout, stderr)
@@ -760,14 +760,14 @@ def _process_streams() -> None:
         rows = cast("list[dict[str, object]]", report["steps"])
         rows.append(probe)
         artifacts = dict(slice_harness._artifacts(outputs))
-        slice_harness._retained_proof(root, report, outputs, artifacts)
+        slice_harness._verify_retained_proof(root, report, outputs, artifacts)
         for field, changed in (("directory", str(root)), ("exit", True), ("exit", 1),
                                ("status", "skipped"), ("status", "failed"),
                                ("cwd", str(outputs)), ("returncode", 0)):
             damaged = copy.deepcopy(report)
             cast("list[dict[str, object]]", damaged["steps"])[-1][field] = changed
             with raises(ValueError, msg=f"malformed replay-probe {field} was accepted"):
-                slice_harness._retained_proof(root, damaged, outputs, artifacts)
+                slice_harness._verify_retained_proof(root, damaged, outputs, artifacts)
 
 
 def _corruption_control_subjects() -> None:
@@ -811,7 +811,7 @@ def _corruption_control_subjects() -> None:
                                    stdout_bytes=len(diagnostic), stdout_sha256=slice_harness._sha256(diagnostic))
             artifacts: dict[str, object] = dict(slice_harness._artifacts(outputs))
             try:
-                slice_harness._retained_proof(root, report, outputs, artifacts)
+                slice_harness._verify_retained_proof(root, report, outputs, artifacts)
             except ValueError as error:
                 ensure(mutation != "none", f"intended type refusal was rejected: {error}")
             else:
@@ -891,7 +891,7 @@ def _control_coverage() -> None:
                 rows[0]["column"] = 100_000
             artifacts: dict[str, object] = dict(slice_harness._artifacts(outputs))
             try:
-                slice_harness._retained_controls(report, outputs, artifacts)
+                slice_harness._verify_retained_negative_controls(report, outputs, artifacts)
             except ValueError as error:
                 ensure(mutation != "none", f"complete retained controls refused: {error}")
             else:
@@ -902,7 +902,7 @@ def _control_coverage() -> None:
             damaged = copy.deepcopy(report)
             damaged["steps"] = [step for step in steps if Path(str(step["log"])).name != name]
             with raises(ValueError, msg=f"omitted capacity process {name} was accepted"):
-                slice_harness._retained_proof(root, damaged, outputs, dict(slice_harness._artifacts(outputs)))
+                slice_harness._verify_retained_proof(root, damaged, outputs, dict(slice_harness._artifacts(outputs)))
 
 
 def _live_control_location() -> None:
@@ -992,7 +992,7 @@ def _execution_coverage() -> None:
                     True if mutation == "promoted-compiler" else 0)
             artifacts: dict[str, object] = dict(slice_harness._artifacts(directory))
             try:
-                slice_harness._retained_execution(report, directory, artifacts)
+                slice_harness._verify_retained_execution(report, directory, artifacts)
             except (ValueError, TypeError, OSError) as error:
                 ensure(mutation != "none", f"complete execution coverage refused: {error}")
             else:
@@ -1031,7 +1031,7 @@ def _scalar_cold_branch_coverage() -> None:
                 process.update(log_sha256=hashlib.sha256(raw).hexdigest(),
                                stdout_sha256=hashlib.sha256(raw[:int(str(process["stdout_bytes"]))]).hexdigest())
             with raises(ValueError, msg=f"rehashed cold-branch control accepted {mutation}") as raised:
-                slice_harness._retained_execution(report, directory, dict(slice_harness._artifacts(directory)))
+                slice_harness._verify_retained_execution(report, directory, dict(slice_harness._artifacts(directory)))
             ensure(refusals[mutation] in str(raised.exception), f"{mutation} reached the wrong cold-branch refusal")
 
 
@@ -1071,7 +1071,7 @@ def _compiler_coverage() -> None:
                 name = "first_slice.light.c" if mutation == "missing-clight" else "first_slice.s"
                 edit(directory / "first_slice" / name).unlink()
             try:
-                slice_harness._retained_execution(report, directory, dict(slice_harness._artifacts(directory)))
+                slice_harness._verify_retained_execution(report, directory, dict(slice_harness._artifacts(directory)))
             except (ValueError, TypeError, OSError) as error:
                 ensure(mutation != "none", f"complete optional compiler coverage refused: {error}")
             else:
@@ -1135,7 +1135,7 @@ def _compiler_process_coverage() -> None:
                 control[-2]["returncode"] = 0
             elif mutation != "none":
                 process = processes[-2 if mutation.startswith("interpreter-") else -1]
-                stdout = slice_harness._retained_stdout(process).decode()
+                stdout = slice_harness._read_retained_stdout(process).decode()
                 stderr = "diagnostic \u03bb\n"
                 if mutation == "interpreter-verdict":
                     stdout = "Time 42: program terminated (exit code = 7)\n"
@@ -1155,7 +1155,7 @@ def _compiler_process_coverage() -> None:
                                stdout_sha256=hashlib.sha256(stdout.encode()).hexdigest(), stderr_bytes=len(stderr.encode()),
                                stderr_sha256=hashlib.sha256(stderr.encode()).hexdigest())
             try:
-                slice_harness._retained_execution(report, directory, dict(slice_harness._artifacts(directory)))
+                slice_harness._verify_retained_execution(report, directory, dict(slice_harness._artifacts(directory)))
             except (ValueError, TypeError, OSError) as error:
                 ensure(mutation != "none", f"complete compiler processes refused: {error}")
             else:
@@ -1193,7 +1193,7 @@ def _simulator_transcript_integrity() -> None:
             else:
                 runs = cast("dict[str, dict[str, object]]", fixture["purecap_cheri_runs"])
                 original = cast("dict[str, object]", runs[subject]["process"])
-            original_stdout = slice_harness._retained_stdout(original).decode("utf-8")
+            original_stdout = slice_harness._read_retained_stdout(original).decode("utf-8")
             for mutation in mutations:
                 report = copy.deepcopy(fixture)
                 if subject.startswith("compiler"):
@@ -1270,7 +1270,7 @@ def _simulator_transcript_integrity() -> None:
                 process.update(log_sha256=hashlib.sha256(raw).hexdigest(),
                                **slice_harness._stream_identity(stdout, stderr))
                 try:
-                    slice_harness._retained_execution(report, directory, dict(slice_harness._artifacts(directory)))
+                    slice_harness._verify_retained_execution(report, directory, dict(slice_harness._artifacts(directory)))
                 except (ValueError, TypeError, OSError) as error:
                     ensure(mutation not in valid,
                            f"valid {subject} simulator transcript refused: {error}")
@@ -1293,9 +1293,9 @@ def _compiler_observations() -> None:
                 Path(argv[-1]).write_bytes((working / argv[-3]).read_bytes())
             elif "-S" in argv:
                 (working / argv[-1]).write_bytes(b".text\n.globl main\nmain:\nli a0, 7\nret\n")
-            said = ("Time 1: program terminated (exit code = 7)\n" if "-interp" in argv else
-                    "I 1 0000000080000000 00000013\nFAILURE: 7\n" if "--config" in argv else stdout)
-            return subprocess.CompletedProcess(argv, 7 if "-interp" in argv else int("--config" in argv), said, stderr)
+            process_stdout = ("Time 1: program terminated (exit code = 7)\n" if "-interp" in argv else
+                              "I 1 0000000080000000 00000013\nFAILURE: 7\n" if "--config" in argv else stdout)
+            return subprocess.CompletedProcess(argv, 7 if "-interp" in argv else int("--config" in argv), process_stdout, stderr)
 
         observations: list[dict[str, object]] = []
         program = slice_harness.cd.Program("independent", "given", "int main(void) { return 7; }\n", 1, 7)
@@ -1303,7 +1303,7 @@ def _compiler_observations() -> None:
             report = slice_harness.cd.run_program(program, ["ccomp", "-dclight"], directory, ["simulator"],
                                                   directory / "profile.json", "", interp=True, observations=observations)
         ensure(slice_harness.cd.as_expected(report) and report.interpreted is not None
-               and report.interpreted.code == 7 and len(observations) == 4,
+               and report.interpreted.program_exit_code == 7 and len(observations) == 4,
                "observing compiler stages changed interpretation or lost a process")
         for observation in observations:
             log = Path(str(observation["log"]))
@@ -1311,7 +1311,7 @@ def _compiler_observations() -> None:
             ensure(observation["log_sha256"] == hashlib.sha256(raw).hexdigest()
                    and observation["stderr_bytes"] == len(stderr.encode()) and raw.endswith(stderr.encode()),
                    "compiler observation truncated or misbound diagnostics")
-            slice_harness._retained_stdout(observation)
+            slice_harness._read_retained_stdout(observation)
         ensure([Path(str(row["log"])).name for row in observations] == [
             "independent.preprocess.log", "independent.compile.log",
             "independent.interpret.log", "independent.sail.log"], "compiler process order is incomplete")
@@ -1323,7 +1323,7 @@ def _compiler_observations() -> None:
             same = slice_harness.cd.preprocess_c(["ccomp"], unit, unit.parent)
             stale = slice_harness.cd.interpret_c(["ccomp"], unit, directory / "stale.interp", expected_sha256="0" * 64)
         ensure(same.sha256 == hashlib.sha256(unit.read_bytes()).hexdigest()
-               and stale.code is None and not invoke.called,
+               and stale.program_exit_code is None and not invoke.called,
                "in-place .i input was lost or an unbound input reached the interpreter")
 
         def failed_interpreter(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -1335,7 +1335,7 @@ def _compiler_observations() -> None:
         with patch.object(slice_harness.cd.subprocess, "run", side_effect=failed_interpreter):
             interpreted = slice_harness.cd.interpret_c(["ccomp"], directory / "independent/independent.i",
                                                        directory / "refused.interp")
-        ensure(interpreted.code is None and interpreted.exit_code == 1,
+        ensure(interpreted.program_exit_code is None and interpreted.exit_code == 1,
                "failed interpreter process promoted a printed termination to a source verdict")
 
 
@@ -1348,7 +1348,7 @@ def _simulator_observation() -> None:
         completed = subprocess.CompletedProcess(["simulator"], 0, stdout, stderr)
         with patch.object(slice_harness.cd.subprocess, "run", return_value=completed) as run:
             result = slice_harness.cd.run_image(["simulator"], profile, elf, directory, observations=observations)
-        ensure(result.verdict == "pass" and result.records == 1 and len(observations) == 1,
+        ensure(result.verdict == "pass" and result.record_count == 1 and len(observations) == 1,
                "retaining a simulator observation changed its verdict or lost its process")
         row = observations[0]
         raw = (stdout + stderr).encode()
