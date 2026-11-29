@@ -24,7 +24,9 @@ from typing import cast
 from toolchain import (
     migration,
     proofenv,
+    pyversion,
     solver_ledger,
+    toolenv,
 )
 from toolchain import (
     parser as holdfast_parser,
@@ -1701,7 +1703,11 @@ def _run_wsl_probe(command: list[str], cwd: Path) -> tuple[int, bytes, bytes]:
 def _probe_wsl_checked_cache(inputs_digest: str, wanted: dict[str, str], cwd: Path) -> tuple[int, bytes, bytes]:
     """Check the guest ext4 runtime cache without touching /mnt/c or importing toolchain."""
     fast_script = """import hashlib, json, os, pathlib, sys
-digest, wanted = sys.argv[1], json.loads(sys.argv[2])
+minor, digest, raw_inputs = sys.argv[1:]
+if '.'.join(map(str, sys.version_info[:2])) != minor:
+    sys.stderr.write(f'the tools require Python {minor} from tools/pyproject.toml; found {sys.version.split()[0]}\\n')
+    raise SystemExit(2)
+wanted = json.loads(raw_inputs)
 root = pathlib.Path(os.environ.get('VOS_BUILD_ROOT') or '/root/build') / 'holdfast-parser-checked-runtime' / 'builds' / digest
 receipt_path = root / 'receipt.json'
 if not receipt_path.is_file():
@@ -1721,8 +1727,8 @@ if not isinstance(outputs, dict) or not exe.is_file() or hashlib.sha256(exe.read
     raise SystemExit(2)
 print(f"{exe} {outputs['holdfast-parser']}")"""
     return _run_wsl_probe(
-        ["wsl", "-u", "root", "--cd", "/root", "-e", "/root/build/venv-linux/bin/python",
-         "-c", fast_script, inputs_digest, json.dumps(wanted, sort_keys=True)],
+        ["wsl", "-u", "root", "--cd", "/root", "-e", "python3", "-c", fast_script,
+         pyversion.supported_minor(cwd), inputs_digest, json.dumps(wanted, sort_keys=True)],
         cwd,
     )
 
@@ -1761,16 +1767,11 @@ def _ensure_worker_command(repo: Path) -> list[str]:
             raise RuntimeError(f"WSL checked parser setup exited {returncode}: {detail}")
         if returncode != 0:
             script = (
-                "import sys; sys.path.insert(0, 'tools'); "
                 "from pathlib import Path; "
                 "from toolchain import parser_checked; "
                 "parser_checked.print_guest_executable(Path.cwd())"
             )
-            returncode, out_bytes, err_bytes = _run_wsl_probe(
-                ["wsl", "-u", "root", "-e", "/usr/bin/env", "OPAMROOT=/root/.opam",
-                 "/root/build/venv-linux/bin/python", "-c", script],
-                repo,
-            )
+            returncode, out_bytes, err_bytes = _run_wsl_probe(toolenv.wsl_python_command(script), repo)
         if returncode != 0:
             detail = (err_bytes or out_bytes).decode("utf-8", errors="replace").strip()
             if "changed after its build" in detail:

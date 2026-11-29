@@ -369,6 +369,8 @@ def _win32_fast_probe_and_fallback() -> None:
     calls_hit, cmd_hit = _run_case([_FakeProbe(0, f"{exe} {digest}\n".encode(), b"")])
     ensure(len(calls_hit) == 1 and "--cd" in calls_hit[0] and "/root" in calls_hit[0],
            "win32 cache hit did not use single --cd /root probe")
+    ensure(calls_hit[0][6:8] == ["python3", "-c"],
+           "win32 cache probe bypassed the configured WSL Python")
     ensure(cmd_hit == ["wsl", "-u", "root", "--cd", "/root", "-e", exe, "--batch"],
            f"win32 batch command did not isolate guest cwd: {cmd_hit!r}")
 
@@ -378,6 +380,8 @@ def _win32_fast_probe_and_fallback() -> None:
     ])
     ensure(len(calls_miss) == 2 and "OPAMROOT=/root/.opam" in calls_miss[1],
            "win32 cache miss did not fall back to full guest build probe")
+    ensure(calls_miss[1][6:8] == ["python3", "-c"] and "toolenv.bootstrap" in calls_miss[1][8],
+           "win32 build probe bypassed the checkout's locked WSL environment")
     ensure(cmd_miss == cmd_hit, "win32 fallback produced a different batch command")
 
     with raises(ValueError, msg="tampered cache executable was accepted on fast probe") as raised:

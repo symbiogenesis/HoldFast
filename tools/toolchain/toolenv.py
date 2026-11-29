@@ -186,14 +186,23 @@ def _sync_environment(root: Path, target: Path, token: str, child_env: dict[str,
     return 0
 
 
-def _dispatch(python_exe: Path, script: Path, argv: list[str], child_env: dict[str, str]) -> int:
+def _dispatch(python_exe: Path, script: Path | str, argv: list[str], child_env: dict[str, str]) -> int:
     command = [str(python_exe), str(script), *argv]
     if sys.platform != "win32":
         os.execve(str(python_exe), command, child_env)  # noqa: S606
     return subprocess.run(command, env=child_env, check=False).returncode
 
 
-def bootstrap(root: Path, argv: list[str]) -> int | None:
+def wsl_python_command(probe: str, *args: str) -> list[str]:
+    """Run a checkout-relative probe with the guest's locked Python environment."""
+    setup = "import sys; sys.path.insert(0, 'tools'); "
+    entry = (setup + "from pathlib import Path; from toolchain import toolenv; "
+             "raise SystemExit(toolenv.bootstrap(Path.cwd(), sys.argv[2:], probe=sys.argv[1]))")
+    return ["wsl", "-u", "root", "-e", "/usr/bin/env", "OPAMROOT=/root/.opam",
+            "python3", "-c", entry, setup + probe, *args]
+
+
+def bootstrap(root: Path, argv: list[str], *, probe: str | None = None) -> int | None:
     """Synchronize before dispatch; children inherit the settled environment."""
     try:
         pyversion.require_supported(root)
@@ -211,7 +220,7 @@ def bootstrap(root: Path, argv: list[str]) -> int | None:
         os.environ.setdefault("PYTHONPYCACHEPREFIX", str(pycache))
         if sys.pycache_prefix is None:
             sys.pycache_prefix = str(pycache)
-    if Path(sys.prefix) == target and os.environ.get(READY) == token:
+    if probe is None and Path(sys.prefix) == target and os.environ.get(READY) == token:
         return None
     child_env = os.environ.copy()
     child_env.pop("VIRTUAL_ENV", None)
@@ -224,6 +233,8 @@ def bootstrap(root: Path, argv: list[str]) -> int | None:
     try:
         if not _environment_is_current(target, token) and (code := _sync_environment(root, target, token, child_env)) != 0:
             return code
+        if probe is not None:
+            return _dispatch(_venv_python(target), "-c", [probe, *argv], child_env)
         return _dispatch(_venv_python(target), root / "tools" / "run.py", argv, child_env)
     except OSError as err:
         print(f"the tools environment could not be started: {err}", file=sys.stderr)

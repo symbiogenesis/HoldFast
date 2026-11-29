@@ -110,14 +110,14 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
         py_exe.parent.mkdir(parents=True)
         py_exe.write_bytes(b"")
         sync_calls: list[list[str]] = []
-        dispatch_calls: list[tuple[Path, list[str], str]] = []
+        dispatch_calls: list[tuple[Path, Path | str, list[str], str]] = []
 
         def fake_sync(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
             sync_calls.append(cmd)
             return subprocess.CompletedProcess(cmd, 0)
 
-        def fake_dispatch(exe: Path, _script: Path, argv: list[str], env_map: dict[str, str]) -> int:
-            dispatch_calls.append((exe, argv, env_map[toolenv.READY]))
+        def fake_dispatch(exe: Path, script: Path | str, argv: list[str], env_map: dict[str, str]) -> int:
+            dispatch_calls.append((exe, script, argv, env_map[toolenv.READY]))
             return 0
 
         with (patch.object(toolenv.pyversion, "require_supported"),
@@ -134,6 +134,9 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
             (repo / toolenv.LOCK).write_text("version = 3\n", encoding="utf-8")
             ensure(toolenv.bootstrap(repo, ["gate"]) == 0, "re-sync bootstrap failed")
             ensure(len(sync_calls) == 2, "lockfile edit did not invalidate warm environment token")
+            ensure(toolenv.bootstrap(repo, ["arg"], probe="pass") == 0, "locked probe failed to dispatch")
+            ensure(dispatch_calls[-1][:3] == (py_exe, "-c", ["pass", "arg"]) and len(sync_calls) == 2,
+                   "locked probe did not reuse the settled interpreter")
 
 
 def cases() -> list[Case]:

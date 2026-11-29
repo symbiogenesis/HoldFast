@@ -15,7 +15,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import cast
 
-from toolchain import trace_runtime
+from toolchain import toolenv, trace_runtime
 from toolchain.hashing import file_sha256, toolchain_source_hashes
 from toolchain.jsonutil import canonical_bytes, exceeds_nesting, json_digest, unique_object
 
@@ -81,13 +81,12 @@ def _runtime_identity(root: Path) -> Object:
         return _native_runtime_identity(parser_pid)
     if sys.platform != "win32":
         raise ValueError("unsupported trace runtime platform")
-    script = ("import json, sys; sys.path.insert(0, 'tools'); "
+    script = ("import json; "
               "from toolchain.compiler_trace import _native_runtime_identity; "
               "print(json.dumps(_native_runtime_identity(int(sys.argv[1])), sort_keys=True))")
     try:
         result = subprocess.run(
-            ["wsl", "-u", "root", "-e", "/usr/bin/env", "OPAMROOT=/root/.opam",
-             "/root/build/venv-linux/bin/python", "-c", script, str(parser_pid)],
+            toolenv.wsl_python_command(script, str(parser_pid)),
             cwd=root, stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=180)
     except subprocess.SubprocessError as error:
         raise ValueError("checked parser runtime identity is unavailable") from error
