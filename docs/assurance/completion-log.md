@@ -2947,6 +2947,15 @@ Correspondence to an emitted target remains open.
 [Erasure theorems](../../tools/rocq/graded_core_erasure.v) ·
 [Stateful source replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_cbv_erasure_replay)
 
+`erased_core_cbv_observations_agree` allows different returned values for
+zero-use arguments when runs agree on each argument's effects, final state,
+failure and retained values. Exact and bounded source replay check the
+ordered effects, final state and result for both success and failure. The
+control that changes a retained value changes the observed result. The law
+uses the modeled argument runners and awaits correspondence to target exits.
+[Observation law](../../tools/rocq/graded_core_erasure.v) ·
+[Stateful controls](../../tools/tests/test_holdfast_graded_metatheory.py#_source_cbv_erasure_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3222,6 +3231,16 @@ identical Gallina and zero-axiom Rocq 9.3.0 / `rocqchk` replay.
 <a id="q25cc-compare-borrow-checking-alternatives-on-held-out-clients"></a>
 
 ## Q25cc · Compare borrow-checking alternatives on held-out clients
+
+The lending cursor grants two exclusive associated items in sequence. The
+positive client writes through the first item before the second grant.
+The invalid edit defers that write, so the ordinary HoldFast build identifies
+the second grant, first grant and later use. All four pinned Rust modes accept
+the sequential write and reject the retained loan at the second grant. Ante
+reports this case as unsupported. The generated HoldFast model replays the
+writeback and untouched fields for arbitrary byte values in both initial
+cursor states, with closed assumptions. Independent-client qualification remains
+open. [Lending cursor comparison](../../tools/tests/test_holdfast_borrow_comparison.py#_lending_pair_cursor)
 
 The nested-row trial starts with three nonempty rows, borrows one of the
 first two, clears a different row under `i < 2 && j < 2 && i != j`, then
