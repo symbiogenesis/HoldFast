@@ -151,11 +151,10 @@ def _caller_frame() -> None:
 def _scalar_argument_access() -> None:
     records = _trace()
     result_read = f"R {OUT:X} 4 0 00000001"
-    frame_value = f"{CALLER_SP - 8:X} 8 1 {0xC800_0000_0000_0000 | CALLER_SP:016X}"
-    allowed = [*records[:-2], f"W {frame_value}", f"R {frame_value}", result_read, *records[-2:]]
+    allowed = [*records[:-2], result_read, *records[-2:]]
     ensure(packet_entry.observe(allowed, SYMBOLS, TEXT, 4)
            == packet_entry.observe(records, SYMBOLS, TEXT, 4),
-           "the callee frame permits tagged spills and initialized scalar results can be read")
+           "initialized scalar results can be read")
 
     active_start = records.index(f"I {ENTRY:016X} 00000000") + 1
     for index, change, detail in (
@@ -167,6 +166,36 @@ def _scalar_argument_access() -> None:
     ):
         with raises(ValueError, msg=f"call passed with {detail}") as failure:
             packet_entry.observe([*records[:index], change, *records[index:]], SYMBOLS, TEXT, 4)
+        ensure(detail in str(failure.exception), str(failure.exception))
+
+
+def _callee_frame_spills() -> None:
+    records = _trace()
+    entry = records.index(f"I {ENTRY:016X} 00000000")
+    slot = CALLER_SP - 16
+    bits = 0xC800_0000_0000_0000 | CALLER_SP
+    store = f"I {ENTRY + 12:016X} {dialect.encode('sc', [2, -16, 2], ENTRY + 12):08X}"
+    load = f"I {ENTRY + 16:016X} {dialect.encode('lc', [5, -16, 2], ENTRY + 16):08X}"
+    store_byte = f"I {ENTRY + 20:016X} {dialect.encode('sb', [2, -16, 2], ENTRY + 20):08X}"
+    spill = f"W {slot:X} 8 1 {bits:016X}"
+    reload = f"R {slot:X} 8 1 {bits:016X}"
+    cleared_reload = f"R {slot:X} 8 0 {bits:016X}"
+    same_byte_store = f"W {slot:X} 1 0 {bits & 0xFF:02X}"
+    for effects in ((store, spill, load, reload), (store, spill, store_byte, same_byte_store, load, cleared_reload)):
+        ensure(packet_entry.observe([*records[:-2], *effects, *records[-2:]], SYMBOLS, TEXT, 4)
+               == packet_entry.observe(records, SYMBOLS, TEXT, 4), "a spill must recover its last bytes and tag")
+
+    for effects, detail in (
+        ((load, reload), "read of uninitialized callee frame bytes"),
+        ((store, spill, load, f"R {slot:X} 8 1 {bits ^ 1:016X}"), "contradicts recorded bytes"),
+        ((store, spill, load, cleared_reload), "callee frame reload tag disagrees with the last store"),
+        ((store, spill, store_byte, same_byte_store, load, reload),
+         "callee frame reload tag disagrees with the last store"),
+        ((load, spill), "tagged callee frame write has no capability spill"),
+    ):
+        with raises(ValueError, msg=f"call passed with {detail}") as failure:
+            packet_entry.observe([*records[:entry], store, spill, *records[entry:-2], *effects, *records[-2:]],
+                                 SYMBOLS, TEXT, 4)
         ensure(detail in str(failure.exception), str(failure.exception))
 
 
@@ -198,4 +227,5 @@ def cases() -> list[Case]:
             Case("validator-preserves-the-caller-frame-and-stack-capability", _caller_frame),
             Case("validator-keeps-scalar-arguments-untagged-and-initializes-results-before-reading",
                  _scalar_argument_access),
+            Case("validator-initializes-callee-frame-and-reloads-spill-bytes-and-tags", _callee_frame_spills),
             Case("validator-resumes-the-caller-through-the-original-sentry", _return_sentry)]

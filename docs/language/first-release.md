@@ -531,8 +531,11 @@ a write followed by restoration before return.
 During each observed call, each read must fit within the callee's development
 stack below the entry stack pointer or within one argument. Each store must fit
 within the same stack extent or within one writable argument. Scalar argument
-accesses carry an untagged memory value. The stack allows tagged spills. Return
-restores the tagged stack capability, including its recorded bits. The last
+accesses carry an untagged memory value. The call must write each callee-frame
+byte before reading it. The observer checks the bytes and tags of capability
+reloads against the preceding stores. An overlapping scalar store clears the
+spill tag even if it preserves all the bits. Return restores the tagged stack
+capability, including its recorded bits. The last
 retired instruction before the caller resumes must be the scalar ABI return
 through the original tagged sentry. The observer compares the sentry bits at
 entry, at that instruction and at caller resumption.

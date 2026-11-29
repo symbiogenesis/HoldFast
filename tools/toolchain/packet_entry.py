@@ -16,6 +16,9 @@ FRAMING_FIELD_OFFSETS = range(8, 24)  # The scalar descriptor's base and length 
 OUTCOME_LAYOUT = struct.Struct("<IIQ")
 RESULT_BYTES = OUTCOME_LAYOUT.size + SPAN_LAYOUT.size
 RETURN_WORD = dialect.encode("cjalr", [0, 1, 0], 0)
+SPILL_LOAD = dialect.TABLE["lc"]
+SPILL_STORE = dialect.TABLE["sc"]
+SPILL_BYTES = 8
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,8 @@ class ActiveCall:
     reads: set[int] = field(default_factory=set)
     writes: set[int] = field(default_factory=set)
     result_stores: set[int] = field(default_factory=set)
+    frame_stores: set[int] = field(default_factory=set)
+    tagged_spills: set[int] = field(default_factory=set)
 
     @classmethod
     def begin(cls, scenario: PacketScenario, registers: dict[int, tuple[int, int]], memory: dict[int, int],
@@ -132,7 +137,7 @@ class ActiveCall:
         return cls(scenario, return_pc, registers[1], registers[2], frame, writable_arguments,
                    arena, result_address, dst_address, pkt_address, dst, pkt, unread_framing_addresses)
 
-    def record_access(self, kind: str, start: int, data: bytes, tag: str, memory: dict[int, int]) -> None:
+    def record_access(self, kind: str, word: int, start: int, data: bytes, tag: str, memory: dict[int, int]) -> None:
         end = start + len(data)
         in_frame = self.frame.start <= start and end <= self.frame.stop
         in_writable_argument = any(extent.start <= start and end <= extent.stop for extent in self.writable_arguments)
@@ -151,18 +156,40 @@ class ActiveCall:
                      f"{self.scenario.name}: write to shared packet descriptor at {start:#x}")
             _require(in_frame or in_writable_argument,
                      f"{self.scenario.name}: write outside the callee frame and writable arguments at {start:#x}")
-        _require(in_frame or tag == "0", f"{self.scenario.name}: tagged scalar argument access at {start:#x}")
+        if in_frame:
+            self.record_frame_access(kind, word, start, end, tag)
+        else:
+            _require(tag == "0", f"{self.scenario.name}: tagged scalar argument access at {start:#x}")
         if kind == "R":
             _require(self.result_stores.issuperset(result_offsets),
                      f"{self.scenario.name}: read of uninitialized result bytes at {start:#x}")
-            if not in_frame:
-                _require(data == _read_memory_bytes(memory, start, len(data)),
-                         f"{self.scenario.name}: read at {start:#x} contradicts recorded bytes")
+            _require(data == _read_memory_bytes(memory, start, len(data)),
+                     f"{self.scenario.name}: read at {start:#x} contradicts recorded bytes")
             self.reads.update(arena_offsets)
             self.unread_framing_addresses.difference_update(range(start, end))
         else:
             self.writes.update(arena_offsets)
             self.result_stores.update(result_offsets)
+
+    def record_frame_access(self, kind: str, word: int, start: int, end: int, tag: str) -> None:
+        case = self.scenario.name
+        spill = start % SPILL_BYTES == 0 and end - start == SPILL_BYTES
+        if kind == "R":
+            _require(self.frame_stores.issuperset(range(start, end)),
+                     f"{case}: read of uninitialized callee frame bytes at {start:#x}")
+            capability_load = dialect.matches_encoding(SPILL_LOAD, word)
+            expected_tag = capability_load and start in self.tagged_spills
+            _require((not capability_load or spill) and (tag == "1") == expected_tag,
+                     f"{case}: callee frame reload tag disagrees with the last store at {start:#x}")
+            return
+        if tag == "1":
+            _require(spill and dialect.matches_encoding(SPILL_STORE, word),
+                     f"{case}: tagged callee frame write has no capability spill at {start:#x}")
+            self.tagged_spills.add(start)
+        else:
+            first = start - start % SPILL_BYTES
+            self.tagged_spills.difference_update(range(first, end, SPILL_BYTES))
+        self.frame_stores.update(range(start, end))
 
     def finish(self, memory: dict[int, int], registers: dict[int, tuple[int, int]],
                sentry_used: tuple[int, int] | None, expected_mismatches: tuple[str, ...]) -> dict[str, object]:
@@ -219,6 +246,7 @@ def observe(records: list[str], symbols: dict[str, tuple[str, int]], text: range
     calls: list[dict[str, object]] = []
     active: ActiveCall | None = None
     sentry_used = None
+    word = 0
     for record in records:
         parts = record.split()
         kind = parts[0]
@@ -231,7 +259,8 @@ def observe(records: list[str], symbols: dict[str, tuple[str, int]], text: range
             if pc == entry:
                 _require(active is None and len(calls) < count, "unexpected validator entry")
                 active = ActiveCall.begin(SCENARIOS[len(calls)], registers, memory, stack, text)
-            sentry_used = registers.get(1) if int(parts[2], 16) == RETURN_WORD else None
+            word = int(parts[2], 16)
+            sentry_used = registers.get(1) if word == RETURN_WORD else None
         elif kind == "X":
             registers[int(parts[1])] = (int(parts[2]), int(parts[3], 16))
         elif kind in {"R", "W"}:
@@ -240,7 +269,7 @@ def observe(records: list[str], symbols: dict[str, tuple[str, int]], text: range
             data = bytes.fromhex(parts[4])[::-1]
             _require(len(data) == size, "memory event extent differs from its value")
             if active is not None:
-                active.record_access(kind, start, data, parts[3], memory)
+                active.record_access(kind, word, start, data, parts[3], memory)
             if kind == "W" and start < stack.stop and stack.start < start + size:
                 for at in range(max(start, stack.start), min(start + size, stack.stop)):
                     memory[at] = data[at - start]
