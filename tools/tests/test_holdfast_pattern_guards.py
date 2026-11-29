@@ -13,7 +13,7 @@ from toolchain import (
     solver_ledger,
 )
 from toolchain.ast import HoldFastError
-from toolchain.elaborate_protocol import _Protocol
+from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 
 ROOT = TOOLS.parent
 
@@ -39,7 +39,7 @@ def _replay_gallina(
 
 def _protocol_unit_cases() -> None:
     expr_src = b"match (x) { == y when z => 1 }"
-    _Protocol(expr_src).visit({
+    _SurfaceSyntaxDecoder(expr_src).visit({
         "kind": "match_expression",
         "span": [0, len(expr_src)],
         "value": {"kind": "name", "span": [7, 8], "name": {"text": "x", "span": [7, 8]}},
@@ -58,7 +58,7 @@ def _protocol_unit_cases() -> None:
     }, (0, len(expr_src)))
 
     stmt_src = b"match (x) { _ when z => return; }"
-    _Protocol(stmt_src).visit({
+    _SurfaceSyntaxDecoder(stmt_src).visit({
         "kind": "match",
         "span": [0, len(stmt_src)],
         "value": {"kind": "name", "span": [7, 8], "name": {"text": "x", "span": [7, 8]}},
@@ -74,7 +74,7 @@ def _protocol_unit_cases() -> None:
 
     bad_pin_src = b"match (x) { != y => 1 }"
     with raises(HoldFastError, msg="tampered pin operator accepted") as err_pin:
-        _Protocol(bad_pin_src).visit({
+        _SurfaceSyntaxDecoder(bad_pin_src).visit({
             "kind": "match_expression",
             "span": [0, len(bad_pin_src)],
             "value": {"kind": "name", "span": [7, 8], "name": {"text": "x", "span": [7, 8]}},
@@ -94,7 +94,7 @@ def _protocol_unit_cases() -> None:
 
     bad_guard_src = b"match (x) { _ then z => 1 }"
     with raises(HoldFastError, msg="tampered guard keyword accepted") as err_guard:
-        _Protocol(bad_guard_src).visit({
+        _SurfaceSyntaxDecoder(bad_guard_src).visit({
             "kind": "match_expression",
             "span": [0, len(bad_guard_src)],
             "value": {"kind": "name", "span": [7, 8], "name": {"text": "x", "span": [7, 8]}},

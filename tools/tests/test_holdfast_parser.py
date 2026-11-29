@@ -265,7 +265,7 @@ def _qualification_freshness() -> None:
 
             with patch.object(parser, "_work_root", return_value=root), \
                     patch.object(parser, "build", return_value=compiled), \
-                    patch.object(parser, "_fixtures", return_value=["independent"]), \
+                    patch.object(parser, "_run_pure_fixtures", return_value=["independent"]), \
                     patch.object(parser, "_surface_layout_fixture", return_value="original-surface-tokens-and-comments"), \
                     patch.object(parser.holdfast_surface, "qualify", return_value=["surface-independent"]), \
                     patch.object(parser, "parse_source", side_effect=parse_example), \
@@ -298,7 +298,7 @@ def _constant_callable_oracle_required() -> None:
         with patch.object(parser, "_concise_fixture", return_value="concise"), \
                 patch.object(parser, "_constant_callable_fixture", side_effect=ValueError("constant role changed")) as oracle:
             with raises(ValueError, msg="constant callable syntax oracle was bypassed") as raised:
-                parser._fixtures(compiled)
+                parser._run_pure_fixtures(compiled)
             ensure(str(raised.exception) == "constant role changed", "constant oracle failure was replaced")
         oracle.assert_called_once_with(compiled)
 
@@ -312,7 +312,7 @@ def _extended_expression_oracle_required() -> None:
                 patch.object(parser, "_extended_expression_fixture",
                              side_effect=ValueError("operator span changed")) as oracle:
             with raises(ValueError, msg="extended expression syntax oracle was bypassed") as raised:
-                parser._fixtures(compiled)
+                parser._run_pure_fixtures(compiled)
             ensure(str(raised.exception) == "operator span changed", "extended expression oracle failure was replaced")
         oracle.assert_called_once_with(compiled)
 

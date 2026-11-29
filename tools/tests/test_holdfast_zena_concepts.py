@@ -7,7 +7,7 @@ from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import elaborate, mathematical_authoring, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.elaborate import _Elaborator
-from toolchain.elaborate_protocol import _Protocol
+from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 
 
 def _replay_gallina(
@@ -34,7 +34,7 @@ def _replay_gallina(
 
 def _protocol_unit_cases() -> None:
     distinct_src = b"module P; public distinct Port = u16;"
-    _Protocol(distinct_src).visit({
+    _SurfaceSyntaxDecoder(distinct_src).visit({
         "kind": "surface_file",
         "span": [0, len(distinct_src)],
         "name": {"text": "P", "span": [7, 8]},
@@ -50,14 +50,14 @@ def _protocol_unit_cases() -> None:
         }],
     }, (0, len(distinct_src)))
     pipe_src = b"x |> $"
-    _Protocol(pipe_src).visit({
+    _SurfaceSyntaxDecoder(pipe_src).visit({
         "kind": "pipe",
         "span": [0, len(pipe_src)],
         "left": {"kind": "name", "span": [0, 1], "name": {"text": "x", "span": [0, 1]}},
         "right": {"kind": "pipe_placeholder", "span": [5, 6]},
     }, (0, len(pipe_src)))
     using_src = b"using let h = 1;"
-    _Protocol(using_src).visit({
+    _SurfaceSyntaxDecoder(using_src).visit({
         "kind": "using",
         "span": [0, len(using_src)],
         "binding": {
@@ -122,7 +122,7 @@ public lemma DistinctIdentity(u16 raw, Nat n)
     )
 
     # Verify derived mode crossing agrees on distinct wrappers of copy scalars.
-    proto_elab = _Elaborator(_Protocol(source))
+    proto_elab = _Elaborator(_SurfaceSyntaxDecoder(source))
     _ = proto_elab
 
     checked_exports = [

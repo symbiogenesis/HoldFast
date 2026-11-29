@@ -99,7 +99,7 @@ def _failed_surface_qualification() -> None:
         latest.write_text('{"status":"passed"}', encoding="utf-8")
         with patch.object(parser, "_work_root", return_value=root), \
                 patch.object(parser, "build", return_value=compiled), \
-                patch.object(parser, "_fixtures", return_value=["pure-passed"]), \
+                patch.object(parser, "_run_pure_fixtures", return_value=["pure-passed"]), \
                 patch.object(parser.holdfast_surface, "qualify", side_effect=ValueError("surface oracle differs")):
             with raises(ValueError, msg="failed surface oracle produced passing qualification") as raised:
                 parser.qualify(root)

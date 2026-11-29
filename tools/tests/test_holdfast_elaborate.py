@@ -17,7 +17,7 @@ from toolchain import elaborate_types as terms
 from toolchain.ast import HoldFastError
 from toolchain.elaborate import elaborate, elaborate_package
 from toolchain.elaborate_holes import OpenGoalsError
-from toolchain.elaborate_protocol import _Protocol
+from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 from toolchain.mathematical import inspect_source
 
 type Node = dict[str, object]
@@ -751,12 +751,12 @@ def _generic_application_source_binding() -> None:
     forged.definition("Wrong", _NAT, (), _binary("+", generic_value, _natural(1)))
     _refuses(forged, "protocol", "invalid following token")
 
-    def application_with_suffix(suffix: str) -> tuple[_Protocol, Node, int]:
+    def application_with_suffix(suffix: str) -> tuple[_SurfaceSyntaxDecoder, Node, int]:
         fixture = _Fixture("GenericSuffix")
         application = generic_value(fixture)
         fixture.write(suffix)
         source = fixture.text.encode()
-        return _Protocol(source), application, len(source)
+        return _SurfaceSyntaxDecoder(source), application, len(source)
 
     for token in ("(", ")", "[", "]", "}", ":", ";", ",", ".", "?", "==", "!=", "|", "^",
                   "&&", "||", "&", "=>", "<", "<=", ">=", "is", "as"):
@@ -7339,7 +7339,7 @@ def _consuming_ownership_general_loans_and_closed_effects() -> None:
 
 
 def _unbounded_naturals() -> None:
-    elaborator = language._Elaborator(language._Protocol(b""))
+    elaborator = language._Elaborator(language._SurfaceSyntaxDecoder(b""))
     value = elaborator.fresh(terms._NAT)
     budget = terms._term("nat", value=elaborator.natural_limit())
     ensure(not elaborator._prove_comparison("le", None, value, budget, []),
@@ -7391,7 +7391,7 @@ def _partial_natural_arithmetic() -> None:
 
 
 def _speculative_normalization_rollback() -> None:
-    elaborator = language._Elaborator(language._Protocol(b""))
+    elaborator = language._Elaborator(language._SurfaceSyntaxDecoder(b""))
     unknown = elaborator.meta(terms._NAT, {})
     zero, one, two = (terms._term("nat", value=value) for value in range(3))
     addition = terms._apps(terms._constant("+"), unknown, zero)

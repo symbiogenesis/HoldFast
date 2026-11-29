@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
-class _TypeRegionQual:
+class _TypeRegionQualifiers:
     """Region and borrow-mode metadata captured alongside an elaborated type."""
 
     modifier: str | None = None
@@ -46,19 +46,19 @@ class _TypeRegionQual:
 
 
 @dataclass(frozen=True)
-class _CallableRegionSig:
+class _CallableRegionSignature:
     """Signature-level region, variance, and outlives summary for a callable."""
 
     region_params: tuple[str, ...]
-    param_quals: tuple[_TypeRegionQual, ...]
-    return_qual: _TypeRegionQual
+    parameter_qualifiers: tuple[_TypeRegionQualifiers, ...]
+    return_qualifiers: _TypeRegionQualifiers
     outlives: tuple[tuple[str, str], ...]
     fn_mode: str = "Fn"
     prophecy_param_indices: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
-class _AssocTypeSpec:
+class _AssociatedTypeSpec:
     """Interface-level associated type or GAT specification."""
 
     name: str
@@ -69,7 +69,7 @@ class _AssocTypeSpec:
 
 
 @dataclass(frozen=True)
-class _ImplAssocTypeDef:
+class _AssociatedTypeDefinition:
     """Concrete associated type / GAT definition inside an impl block."""
 
     name: str
@@ -77,7 +77,7 @@ class _ImplAssocTypeDef:
     region_params: tuple[str, ...]
     rhs_type: _Term
     rhs_node: Node
-    qual: _TypeRegionQual
+    qual: _TypeRegionQualifiers
 
 
 class _BorrowMixin:
@@ -90,10 +90,10 @@ class _BorrowMixin:
         self.consumed_fnonce_vars: set[str] = set()
         self.active_lambda_fn_mode: str | None = None
         self.in_callable_signature_kind: str | None = None
-        self.fn_region_signatures: dict[str, _CallableRegionSig] = {}
-        self.var_region_signatures: dict[int, _CallableRegionSig] = {}
+        self.fn_region_signatures: dict[str, _CallableRegionSignature] = {}
+        self.var_region_signatures: dict[int, _CallableRegionSignature] = {}
         self.declared_region_outlives: set[tuple[str, str]] = set()
-        self.current_fn_return_qual: _TypeRegionQual | None = None
+        self.current_fn_return_qualifiers: _TypeRegionQualifiers | None = None
         self.current_fn_ref_owners: list[tuple[str, _Term]] = []
         self.current_fn_ref_owner_type: _Term | None = None
         self.current_fn_prophecy_region: str | None = None
@@ -102,12 +102,12 @@ class _BorrowMixin:
         self.type_region_params: dict[str, tuple[str, ...]] = {}
         self.record_field_borrows: dict[str, tuple[tuple[str, str | None, str | None], ...]] = {}
         self.union_ctor_borrows: dict[str, dict[str, tuple[tuple[str, str | None, str | None], ...]]] = {}
-        self.term_type_regions: dict[int, _TypeRegionQual] = {}
-        self.local_type_regions: dict[str, _TypeRegionQual] = {}
+        self.term_type_regions: dict[int, _TypeRegionQualifiers] = {}
+        self.local_type_regions: dict[str, _TypeRegionQualifiers] = {}
 
-        self.interface_assoc_types: dict[str, dict[str, _AssocTypeSpec]] = {}
-        self.active_assoc_types: dict[str, tuple[_AssocTypeSpec, _Term]] = {}
-        self.impl_assoc_types: dict[tuple[str, tuple[_Term, ...]], dict[str, _ImplAssocTypeDef]] = {}
+        self.interface_assoc_types: dict[str, dict[str, _AssociatedTypeSpec]] = {}
+        self.active_assoc_types: dict[str, tuple[_AssociatedTypeSpec, _Term]] = {}
+        self.impl_assoc_types: dict[tuple[str, tuple[_Term, ...]], dict[str, _AssociatedTypeDefinition]] = {}
 
         self.exclusive_borrow_exprs: dict[int, tuple[str, tuple[str, ...], str | None, Node]] = {}
         self.prophecy_borrows: dict[str, tuple[tuple[str, ...], _Term, _Term]] = {}
@@ -139,7 +139,7 @@ class _BorrowMixin:
         self.consumed_fnonce_vars.clear()
         self.active_lambda_fn_mode = None
         self.declared_region_outlives.clear()
-        self.current_fn_return_qual = None
+        self.current_fn_return_qualifiers = None
         self.current_fn_ref_owners.clear()
         self.current_fn_ref_owner_type = None
         self.current_fn_prophecy_region = None
@@ -218,7 +218,7 @@ class _BorrowMixin:
     # Region extraction, variance, outlives, and Polonius checking
     # ------------------------------------------------------------------
 
-    def _extract_type_region_qual(self: _Elaborator, type_node: Node) -> _TypeRegionQual:
+    def _extract_type_region_qualifiers(self: _Elaborator, type_node: Node) -> _TypeRegionQualifiers:
         cur = type_node
         while cur["kind"] in {"group_type", "type_argument"}:
             cur = self.node(cur["type"])
@@ -228,8 +228,8 @@ class _BorrowMixin:
             if cur.get("lifetime") is not None:
                 lt_node = self.node(cur["lifetime"], "lifetime")
                 lt = self.lifetime_name(lt_node["name"])
-            inner_q = self._extract_type_region_qual(self.node(cur["type"]))
-            return _TypeRegionQual(
+            inner_q = self._extract_type_region_qualifiers(self.node(cur["type"]))
+            return _TypeRegionQualifiers(
                 modifier=modifier,
                 region=lt or inner_q.region,
                 nominal_type=inner_q.nominal_type,
@@ -242,18 +242,18 @@ class _BorrowMixin:
                 if arg["kind"] == "lifetime":
                     t_regs.append(self.lifetime_name(arg["name"]))
                 else:
-                    sub_q = self._extract_type_region_qual(arg)
+                    sub_q = self._extract_type_region_qualifiers(arg)
                     if sub_q.region is not None:
                         t_regs.append(sub_q.region)
                     t_regs.extend(sub_q.type_regions)
             prim_reg = t_regs[0] if len(t_regs) == 1 else None
-            return _TypeRegionQual(
+            return _TypeRegionQualifiers(
                 modifier=None,
                 region=prim_reg,
                 nominal_type=tname,
                 type_regions=tuple(t_regs),
             )
-        return _TypeRegionQual()
+        return _TypeRegionQualifiers()
 
     def _compute_record_region_variances(
         self: _Elaborator,
@@ -359,8 +359,8 @@ class _BorrowMixin:
 
     def _check_region_assignable(
         self: _Elaborator,
-        expected_qual: _TypeRegionQual,
-        actual_qual: _TypeRegionQual,
+        expected_qual: _TypeRegionQualifiers,
+        actual_qual: _TypeRegionQualifiers,
         site_node: Node,
         *,
         outlives: set[tuple[str, str]] | None = None,
@@ -421,7 +421,7 @@ class _BorrowMixin:
         site_node: Node,
     ) -> None:
         """Verify returned borrow/value region outlives the declared return region."""
-        ret_q = self.current_fn_return_qual
+        ret_q = self.current_fn_return_qualifiers
         if ret_q is None or ret_q.region is None or ret_q.region == "'_":
             return
         unw = self._unwrap_group(value_node)
@@ -433,7 +433,7 @@ class _BorrowMixin:
             vname = self.name(unw["name"])
             if vname in self.local_type_regions:
                 act_mod = self.local_type_regions[vname].modifier or act_mod
-        actual_q = _TypeRegionQual(
+        actual_q = _TypeRegionQualifiers(
             modifier=act_mod,
             region=actual_regs[0],
             nominal_type=ret_q.nominal_type,
@@ -456,8 +456,8 @@ class _BorrowMixin:
         self.current_fn_ref_owners.clear()
         self.current_fn_ref_owner_type = None
         self.current_fn_prophecy_region = None
-        ret_qual = self._extract_type_region_qual(result_node)
-        self.current_fn_return_qual = ret_qual
+        ret_qual = self._extract_type_region_qualifiers(result_node)
+        self.current_fn_return_qualifiers = ret_qual
         ref_ret_region = self._find_exclusive_return_region(result_node)
         if ref_ret_region is None or ref_ret_region == "'_":
             return
@@ -1588,7 +1588,7 @@ class _BorrowMixin:
         iface_identity: str,
         mnode: Node,
         generic_env: dict[str, _Binding],
-    ) -> _AssocTypeSpec:
+    ) -> _AssociatedTypeSpec:
         aname = self.name(mnode["name"])
         if aname in self.interface_assoc_types.get(iface_identity, {}):
             raise self.fail("name", f"duplicate associated type '{aname}' in interface '{iface_name}'", mnode)
@@ -1609,7 +1609,7 @@ class _BorrowMixin:
             self.active_regions = prev_regions
         full_kind = self.wrap("pi", gvars, kind_term) if gvars else kind_term
         abs_var = self.fresh(full_kind)
-        spec = _AssocTypeSpec(
+        spec = _AssociatedTypeSpec(
             name=aname,
             generic_vars=tuple(gvars),
             region_params=tuple(sorted(reg_names)),
@@ -1628,7 +1628,7 @@ class _BorrowMixin:
         impl_env: dict[str, _Binding],
         target_types: tuple[_Term, ...],
         node: Node,
-    ) -> dict[str, _ImplAssocTypeDef]:
+    ) -> dict[str, _AssociatedTypeDefinition]:
         expected_specs = self.interface_assoc_types.get(iface_identity, {})
         for req_aname in expected_specs:
             if req_aname not in impl_assoc_nodes:
@@ -1637,7 +1637,7 @@ class _BorrowMixin:
                     f"impl of '{iface_name}' is missing required associated type '{req_aname}'",
                     node,
                 )
-        resolved: dict[str, _ImplAssocTypeDef] = {}
+        resolved: dict[str, _AssociatedTypeDefinition] = {}
         for aname, anode in impl_assoc_nodes.items():
             if anode["definition"] is None:
                 raise self.fail("type", f"impl associated type '{aname}' requires a concrete type definition", anode)
@@ -1657,7 +1657,7 @@ class _BorrowMixin:
                 if target_types and "This" not in a_env:
                     a_env["This"] = _Binding(target_types[0], _SORT)
                 def_node = self.node(anode["definition"])
-                qual = self._extract_type_region_qual(def_node)
+                qual = self._extract_type_region_qualifiers(def_node)
                 # Note: if Item<region 'next> = ref<'next> byte, record prophecy owner if Self is known
                 saved_owners = list(self.current_fn_ref_owners)
                 saved_pack = self.current_fn_ref_owner_type
@@ -1680,7 +1680,7 @@ class _BorrowMixin:
             if spec is not None:
                 full_rhs = self.wrap("lam", gvars, rhs_type) if gvars else rhs_type
                 self.active_assoc_types[f"This.{aname}"] = (spec, full_rhs)
-            resolved[aname] = _ImplAssocTypeDef(
+            resolved[aname] = _AssociatedTypeDefinition(
                 name=aname,
                 generic_vars=tuple(gvars),
                 region_params=tuple(sorted(reg_names)),
@@ -1864,7 +1864,7 @@ class _BorrowMixin:
             written_var_ids |= self.free(environment[written_owner].term)
         # Collect aliased shared_ref bindings sharing the same owner or region
         alias_names = {written_owner}
-        written_reg = self.local_type_regions.get(written_owner, _TypeRegionQual()).region
+        written_reg = self.local_type_regions.get(written_owner, _TypeRegionQualifiers()).region
         for bname, (_mode, oname, _fp) in self.local_borrows.items():
             if oname == written_owner:
                 alias_names.add(bname)
@@ -1992,7 +1992,7 @@ class _BorrowMixin:
     ) -> None:
         """Thread store updates across all ``shared ref`` aliases so subsequent reads observe writes."""
         self._refresh_local_borrows(updated, site_node)
-        written_reg = self.local_type_regions.get(written_owner, _TypeRegionQual()).region
+        written_reg = self.local_type_regions.get(written_owner, _TypeRegionQualifiers()).region
         if written_reg is not None and written_owner in updated:
             for alias, rq in self.local_type_regions.items():
                 if (
@@ -2297,7 +2297,7 @@ class _BorrowMixin:
     ) -> None:
         """Discharge overlap, footprint-containment, restoration, and returned-loan-lifetime obligations."""
         closure = self._region_outlives_closure()
-        ret_qual = self.current_fn_return_qual
+        ret_qual = self.current_fn_return_qualifiers
         ret_region = ret_qual.region if ret_qual is not None else None
         for path in report.paths:
             for ob in path.obligations:
@@ -2384,8 +2384,8 @@ class _BorrowMixin:
     ) -> None:
         _, raw_region_params = self._extract_regions(generics)
         region_params = tuple(sorted(raw_region_params))
-        param_quals = tuple(self._extract_type_region_qual(self.node(p["type"])) for p in parameters)
-        ret_qual = self._extract_type_region_qual(result_node)
+        parameter_qualifiers = tuple(self._extract_type_region_qualifiers(self.node(p["type"])) for p in parameters)
+        ret_qual = self._extract_type_region_qualifiers(result_node)
         prop_indices = tuple(
             idx
             for idx, (p, _pv) in enumerate(zip(parameters, param_vars, strict=False))
@@ -2396,10 +2396,10 @@ class _BorrowMixin:
                 and self._extract_type_region(self.node(p["type"])) == self.current_fn_prophecy_region
             )
         )
-        sig = _CallableRegionSig(
+        sig = _CallableRegionSignature(
             region_params=region_params,
-            param_quals=param_quals,
-            return_qual=ret_qual,
+            parameter_qualifiers=parameter_qualifiers,
+            return_qualifiers=ret_qual,
             outlives=tuple(sorted(self.declared_region_outlives)),
             fn_mode="Fn",
             prophecy_param_indices=prop_indices,
@@ -2407,7 +2407,7 @@ class _BorrowMixin:
         self.fn_region_signatures[emitted] = sig
         self.callable_region_vars_by_emitted[emitted] = region_params
         self.callable_return_source_names[self.name(fn_node["name"])] = (
-            self._extract_type_region_qual(result_node).nominal_type
+            self._extract_type_region_qualifiers(result_node).nominal_type
         ) or ""
 
     def _check_call_regions(
@@ -2423,7 +2423,7 @@ class _BorrowMixin:
             return None, False
         region_map: dict[str, str] = {}
         closure = self._region_outlives_closure()
-        for idx, (pqual, arg_node) in enumerate(zip(sig.param_quals, arguments, strict=False)):
+        for idx, (pqual, arg_node) in enumerate(zip(sig.parameter_qualifiers, arguments, strict=False)):
             _ = idx
             arg_val = self._unwrap_group(self.node(arg_node["value"]))
             actual_regs = self._infer_arg_regions(arg_val, environment)
@@ -2452,7 +2452,7 @@ class _BorrowMixin:
                     f"call violates region outlives bound '{sup}: {sub}' ({rsup} does not outlive {rsub})",
                     call_site,
                 )
-        ret_r = sig.return_qual.region
+        ret_r = sig.return_qualifiers.region
         mapped_ret = region_map.get(ret_r, ret_r) if ret_r is not None else None
         return mapped_ret, bool(sig.prophecy_param_indices)
 

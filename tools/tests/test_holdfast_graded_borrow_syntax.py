@@ -8,7 +8,7 @@ from typing import cast
 from tests.harness import Case, ensure, raises
 from toolchain import HoldFastError, parser, surface
 from toolchain import syntax_campaigns as campaigns
-from toolchain.elaborate_protocol import _Protocol, syntax_nodes
+from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder, syntax_nodes
 from toolchain.elaborate_types import Node
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def _parse_surface(compiled: parser.Build, source: bytes, *, protocol: bool = True) -> dict[str, parser.Json]:
     result = parser.parse_source(compiled, source, surface=True)
     if protocol:
-        _Protocol(source).decode(result)
+        _SurfaceSyntaxDecoder(source).decode(result)
     return result
 
 
@@ -184,8 +184,8 @@ public record GradedStruct<grade s : NatExact, grade r : NatExact, grade q : Nat
         tampered = copy.deepcopy(result)
         target = next(n for n in _nodes(tampered["ast"], kind) if "grade" in n)
         target["grade"] = {"kind": "name", "span": [0, 1], "name": {"text": "x", "span": [0, 1]}}
-        with raises(HoldFastError, msg=f"forged {kind} grade escaped _Protocol") as raised:
-            _Protocol(source).decode(tampered)
+        with raises(HoldFastError, msg=f"forged {kind} grade escaped _SurfaceSyntaxDecoder") as raised:
+            _SurfaceSyntaxDecoder(source).decode(tampered)
         ensure(raised.exception.kind == "protocol", f"wrong error kind for forged {kind} grade")
 
 
@@ -296,8 +296,8 @@ public shared ref<'a> byte UseSharedRef<region 'a>(
         "operator": raw_name_expr["name"],
         "value": raw_name_expr,
     }
-    with raises(HoldFastError, msg="forged shared_ref unary escaped _Protocol") as raised:
-        _Protocol(bad_source).decode(bad_res_forged)
+    with raises(HoldFastError, msg="forged shared_ref unary escaped _SurfaceSyntaxDecoder") as raised:
+        _SurfaceSyntaxDecoder(bad_source).decode(bad_res_forged)
     ensure(raised.exception.kind == "protocol", "wrong error kind for forged shared_ref")
 
 

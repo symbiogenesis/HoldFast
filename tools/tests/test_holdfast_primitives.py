@@ -26,7 +26,7 @@ from unittest.mock import patch
 from tests.harness import Case, ensure
 from toolchain import elaborate_whnf, env, proofenv, rocq_cache
 from toolchain.elaborate import _Elaborator
-from toolchain.elaborate_protocol import _Protocol
+from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 from toolchain.elaborate_types import (
     _GALLINA,
     _INT_SPECS,
@@ -239,7 +239,7 @@ class _Evaluator:
     """The elaborator's static reducer, with a fresh budget for every application."""
 
     def __init__(self) -> None:
-        self.elaborator = _Elaborator(_Protocol(b"module Primitives;"))
+        self.elaborator = _Elaborator(_SurfaceSyntaxDecoder(b"module Primitives;"))
 
     def run(self, name: str, *arguments: _Term) -> _Term:
         self.elaborator.work = 200_000

@@ -1109,7 +1109,7 @@ def _strip_comments_and_actions(body: str) -> str:
     return "".join(out)
 
 
-def _pure_grammar_view(mly_text: str) -> tuple[str, str]:
+def _emit_checked_grammar_sources(mly_text: str) -> tuple[str, str]:
     """Verify the pure grammar skeleton in parser.mly and emit HoldFastPureGrammar.mly and a token stub."""
     header, sep, body = mly_text.partition("\n%%\n")
     if sep != "\n%%\n":
@@ -1160,7 +1160,7 @@ let format_expression _ _ : Ast.node * int * bool = raise Error
     return HOLDFAST_PURE_GRAMMAR_MLY, token_stub
 
 
-def _proof_openings(source: bytes, *, reference: bool = False) -> bytes:
+def _repair_interpreter_proof_openings(source: bytes, *, reference: bool = False) -> bytes:
     """Move only the three reviewed commands, or omit them in the diagnostic twin."""
     if _sha256(source) != INTERPRETER_SHA256:
         raise ValueError("unsupported Menhir Interpreter source; compatibility repair refused")
@@ -1188,7 +1188,7 @@ def _proof_openings(source: bytes, *, reference: bool = False) -> bytes:
     return candidate
 
 
-def _validator_items_map(source: bytes, *, reference: bool = False) -> bytes:
+def _repair_validator_items_map(source: bytes, *, reference: bool = False) -> bytes:
     """Keep IsItemsMap abstract in is_validator_forall_items so rocqchk does not unroll items_map."""
     if _sha256(source) != VALIDATOR_COMPLETE_SHA256:
         raise ValueError("unsupported Menhir Validator_complete source; items_map repair refused")
@@ -1444,9 +1444,9 @@ def _stage(sources: dict[str, bytes], directory: Path, *, reference: bool) -> No
         if path in LICENSES:
             relative = "LICENSE.generator" if path == "LICENSE" else "LICENSE.support"
         if relative == "Interpreter.v":
-            content = _proof_openings(source, reference=reference)
+            content = _repair_interpreter_proof_openings(source, reference=reference)
         elif relative == "Validator_complete.v":
-            content = _validator_items_map(source, reference=reference)
+            content = _repair_validator_items_map(source, reference=reference)
         else:
             content = source
         (directory / relative).write_bytes(content)
@@ -1660,7 +1660,7 @@ def _build_runtime(repo: Path, cache: Path, directory: Path,
         _compile(stage_dir, steps)
         publish_report(stamp_path, menhirlib_stamp)
     mly_source = _read_file_bytes(repo / "tools/toolchain/parser/parser.mly").decode("utf-8")
-    pure_mly, token_stub = _pure_grammar_view(mly_source)
+    pure_mly, token_stub = _emit_checked_grammar_sources(mly_source)
     _compile_grammar_and_extract(stage_dir, pure_mly, steps)
     _compile_checked_executable(repo, stage_dir, token_stub, steps)
     _require(_runtime_inputs(repo) == wanted, "checked parser runtime inputs changed during build")
@@ -1905,7 +1905,7 @@ def qualify(root: Path, *, archive: Path | None = None) -> dict[str, object]:
             contents = _archive(archive, directory)
             sources = _release_sources(contents)
             mly_source = (root / "tools/toolchain/parser/parser.mly").read_text(encoding="utf-8")
-            pure_mly, token_stub = _pure_grammar_view(mly_source)
+            pure_mly, token_stub = _emit_checked_grammar_sources(mly_source)
             candidate, reference = directory / "candidate", directory / "reference"
             _stage(sources, candidate, reference=False)
             _stage(sources, reference, reference=True)
@@ -1987,7 +1987,7 @@ def qualify(root: Path, *, archive: Path | None = None) -> dict[str, object]:
                 executable=checked_exe,
                 receipt={"generated_sha256": {"holdfast-parser": file_sha256(checked_exe)}},
             )
-            passed_fixtures = holdfast_parser._fixtures(checked_build)
+            passed_fixtures = holdfast_parser._run_pure_fixtures(checked_build)
             if (root / "tools/toolchain/parser/parser.mly").is_file():
                 _install_runtime_build(root, candidate, contents)
                 reset_checked_worker()

@@ -32,7 +32,7 @@ from toolchain.elaborate_proofs import _ProofsMixin
 from toolchain.elaborate_protocol import (
     _IDENTIFIER,
     _OPERATORS,
-    _Protocol,
+    _SurfaceSyntaxDecoder,
 )
 from toolchain.elaborate_solver import _SolverMixin
 from toolchain.elaborate_statements import _StatementsMixin
@@ -115,7 +115,7 @@ __all__ = [
     "Elaboration",
     "Node",
     "_Elaborator",
-    "_Protocol",
+    "_SurfaceSyntaxDecoder",
     "_checked_elaboration",
     "elaborate",
     "elaborate_package",
@@ -141,7 +141,7 @@ class _Elaborator(
     _ContractLintsMixin,
     _DeclarationsMixin,
 ):
-    def __init__(self, protocol: _Protocol, *, _build_builtin_seed: bool = False) -> None:
+    def __init__(self, protocol: _SurfaceSyntaxDecoder, *, _build_builtin_seed: bool = False) -> None:
         builtins = None if _build_builtin_seed else self._builtin_seed()
         self.protocol = protocol
         self._init_graded_state()
@@ -323,7 +323,7 @@ class _Elaborator(
     @cache
     def _builtin_seed() -> _Elaborator:
         """Build the fixed symbol and binder tables once for isolated copies."""
-        return _Elaborator(_Protocol(b""), _build_builtin_seed=True)
+        return _Elaborator(_SurfaceSyntaxDecoder(b""), _build_builtin_seed=True)
 
     def fail(self, kind: str, message: str, node: Node | None = None) -> HoldFastError:
         return self.protocol.error(kind, message, self.site if node is None else node)
@@ -2615,7 +2615,7 @@ class _Elaborator(
                     self.mutable_locals.add(name)
                 if is_shared_ref_param:
                     self.shared_ref_locals.add(name)
-                self.local_type_regions[name] = self._extract_type_region_qual(param_type_node)
+                self.local_type_regions[name] = self._extract_type_region_qualifiers(param_type_node)
                 if is_out_param:
                     self.out_param_names.add(name)
                     self.uninitialized_out_params.add(name)
@@ -3147,7 +3147,7 @@ class _PreparedModule:
 
 
 def _prepare_module(source: bytes, parsed: object) -> _PreparedModule:
-    protocol = _Protocol(source)
+    protocol = _SurfaceSyntaxDecoder(source)
     try:
         snapshot = _detach_parsed(parsed)
         root = protocol.decode(snapshot)
@@ -3399,7 +3399,7 @@ def elaborate(
             infer_grades=infer_grades,
             enable_zero_type_use_skip=enable_zero_type_use_skip,
         )[0]
-    protocol = _Protocol(source)
+    protocol = _SurfaceSyntaxDecoder(source)
     module = _Elaborator(protocol).name(protocol.decode(parsed)["name"])
     return elaborate_package([*imports, (source, parsed)], require_word_proofs=require_word_proofs)[module]
 
@@ -3621,7 +3621,7 @@ def check_client_upgrade(
     """Elaborate the same importing clients and fixed dependencies against two module revisions."""
     def describe(module: tuple[bytes, object]) -> tuple[str, set[str]]:
         source, parsed = module
-        protocol = _Protocol(source)
+        protocol = _SurfaceSyntaxDecoder(source)
         ast = protocol.decode(parsed)
         probe = _Elaborator(protocol)
         return probe.name(ast["name"]), {
@@ -3665,7 +3665,7 @@ def check_client_upgrade(
     }
 
 
-def _console_initializer(elaborator: _Elaborator, protocol: _Protocol, parsed: object,
+def _console_initializer(elaborator: _Elaborator, protocol: _SurfaceSyntaxDecoder, parsed: object,
                          prefix_bytes: int, expression_bytes: int) -> Node:
     root = protocol.decode(parsed)
     declarations = elaborator.nodes(root["declarations"])
@@ -3711,7 +3711,7 @@ def evaluate(source: bytes, parsed: object, expression: str, value_type: ValueTy
         raise HoldFastError("limit", 1, 1, "expression: exceeds 4096 UTF-8 bytes")
     prefix = f"module Playground;\npublic const {value_type} __holdfast_console_result =\n".encode()
     probe = prefix + raw + b"\n;"
-    protocol = _Protocol(probe)
+    protocol = _SurfaceSyntaxDecoder(probe)
     try:
         declaration = _console_initializer(elaborator, protocol, parse(probe), len(prefix), len(raw))
     except HoldFastError as error:

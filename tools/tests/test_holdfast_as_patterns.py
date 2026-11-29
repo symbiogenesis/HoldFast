@@ -13,7 +13,7 @@ from toolchain import (
     solver_ledger,
 )
 from toolchain.ast import HoldFastError
-from toolchain.elaborate_protocol import _Protocol
+from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 
 ROOT = TOOLS.parent
 
@@ -39,7 +39,7 @@ def _replay_gallina(
 
 def _protocol_unit_cases() -> None:
     expr_src = b"match (x) { Some(v) as whole => 1 }"
-    _Protocol(expr_src).visit({
+    _SurfaceSyntaxDecoder(expr_src).visit({
         "kind": "match_expression",
         "span": [0, len(expr_src)],
         "value": {"kind": "name", "span": [7, 8], "name": {"text": "x", "span": [7, 8]}},
@@ -67,7 +67,7 @@ def _protocol_unit_cases() -> None:
     }, (0, len(expr_src)))
 
     graded_src = b"match (x) { (a, b) as pair @ q => a }"
-    _Protocol(graded_src).visit({
+    _SurfaceSyntaxDecoder(graded_src).visit({
         "kind": "match_expression",
         "span": [0, len(graded_src)],
         "value": {"kind": "name", "span": [7, 8], "name": {"text": "x", "span": [7, 8]}},
@@ -95,7 +95,7 @@ def _protocol_unit_cases() -> None:
 
     bad_kw_src = b"match (x) { Some(v) to whole => 1 }"
     with raises(HoldFastError, msg="tampered 'as' keyword accepted") as err_kw:
-        _Protocol(bad_kw_src).visit({
+        _SurfaceSyntaxDecoder(bad_kw_src).visit({
             "kind": "match_expression",
             "span": [0, len(bad_kw_src)],
             "value": {"kind": "name", "span": [7, 8], "name": {"text": "x", "span": [7, 8]}},
@@ -131,7 +131,7 @@ def _protocol_unit_cases() -> None:
         pat_end = src.index(b" =>")
         name_start = src.index(binder_text.encode())
         with raises(HoldFastError, msg=f"invalid as_pattern {label} accepted") as raised:
-            _Protocol(src).visit({
+            _SurfaceSyntaxDecoder(src).visit({
                 "kind": "match_expression",
                 "span": [0, len(src)],
                 "value": {"kind": "name", "span": [7, 8], "name": {"text": "x", "span": [7, 8]}},
