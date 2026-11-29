@@ -414,7 +414,7 @@ Abstraction hides target details from authors, not from the proof chain: source 
 
 Schematic bounded-buffer interface:
 
-```text
+```hf
 interface IBufferStorage {
     type Index;
     definition bool Owns(This target, Seq<byte> contents);
@@ -592,7 +592,7 @@ sequence models and bounded iteration.
 
 A parser returns a runtime-discovered length paired with erased evidence, borrowed from its input:
 
-```text
+```hf
 public record PacketView<region 'source>(
     usize Consumed,                          // represented: the bytes the header occupied
     in<'source> Span<byte> Payload,          // a subslice of the source, never outliving it
@@ -608,7 +608,7 @@ public Result<PacketView<'input>, ParseError> ParsePrefix(in Span<byte> input)
 
 The caller's loan ends at the view's last use, branch by branch:
 
-```text
+```hf
 match (ParsePrefix(in frame))
 {
     Ok(packet) => {
@@ -625,7 +625,7 @@ match (ParsePrefix(in frame))
 
 Restoration is inferred from control flow, and the author writes neither a callback nor a `restore` call. An element loan ends at its last use, and elaboration rebuilds the container from the value the element then holds:
 
-```text
+```hf
 public Unit SetFirst<ghost Nat count>(ref Span<byte, count> target, byte value)
     requires target.Length > 0
     effects writes(target)
@@ -642,7 +642,7 @@ the lender receives when the loan ends. In this design, `restores` states that
 predicate and `final(slot)` denotes the value the caller leaves in the slot.
 [Comparable Rust proof constructs](#what-the-rust-verifiers-contribute)
 
-```text
+```hf
 public Result<ref<'table> Value, TableFull> FindOrInsert<ghost Nat capacity>(
     ref Table<Key, Value, capacity> table, Key key)
     effects writes(table)
@@ -664,7 +664,7 @@ records which shared return and loop-carried reborrow cases have executable evid
 
 A signature can also lend part of a record. `Log` names two views: its initialized entries, and a tail granting a write to the next slot and permission only to increase the length. Appending then needs only the tail, so loans on existing entries survive it. That is the case [Goose's append](#research-that-changes-the-experiments) types as a write at the current length:
 
-```text
+```hf
 public record Log<T, ghost Nat capacity>
 {
     private usize length;
@@ -695,7 +695,7 @@ In the bounded library proposal, `SetFirst` lowers to `Build.with_element` (`Wit
 
 An initialization operation returns a different state rather than letting a caller assert that uninitialized memory is readable:
 
-```text
+```hf
 public Buffer<byte, count, Initialized> Initialize<ghost Nat count>(
     owned Buffer<byte, count, Uninitialized> storage, byte value)
     effects writes(storage)
@@ -704,7 +704,7 @@ public Buffer<byte, count, Initialized> Initialize<ghost Nat count>(
 
 Inside a caller:
 
-```text
+```hf
 let zeroed = Initialize(move storage, 0);   // storage is consumed; only the initialized buffer is readable
 ```
 
@@ -712,7 +712,7 @@ The runtime length and storage handle remain real data, and for VerifiedOS the h
 
 When a bounded container maintains multiple coupled field invariants across a multi-step update or bulk relocation, declaration `invariant` clauses can carry explicit clause names and an `open (...) lifts ...` block can selectively lift only the conjuncts that the block temporarily invalidates:
 
-```text
+```hf
 public record BoundedBuffer<T, ghost Nat capacity>
     invariant LengthBound: Nat(length) <= capacity
     invariant InitializedPrefix: slots.Slice(0, Nat(length)).IsInitialized
@@ -745,7 +745,7 @@ This generic method requires an element relocation law for `T` (destination inva
 
 A protocol exposes a different kind of erased evidence, with an explicit result case for each resource state:
 
-```text
+```hf
 public union PublishResult<ghost Identity id>
 {
     Success(tracked PublishPermit<id, Published> permit);
@@ -765,7 +765,7 @@ public PublishResult<id> TryPublish<ghost Identity id>(
 
 A library supplies a grade domain as a sealed record of carrier, operations, admission order, laws and interpretation, which [the graded foundation](../extensions/graded-foundation.md#dimensions-and-lawful-domains) specifies. Its first exact domain reads:
 
-```text
+```hf
 public domain NatExact
 {
     carrier Nat;
@@ -795,7 +795,7 @@ public Unit MapInto<ghost Nat count, captures C>(
 
 An effect declares each operation's reply and how many times a handler may resume it. A handler that resumes twice must be able to duplicate everything the continuation retains:
 
-```text
+```hf
 public effect Choose
 {
     bool Choose() resumes(0..2);
@@ -819,7 +819,7 @@ public usize BestScore<captures C, ghost SearchBudget budget>(
 
 Inside a caller:
 
-```text
+```hf
 let header = packet.Header;                              // a value copy, so duplicable
 let Fn() -> usize effects(Choose) score = () => Score(header, Choose());
 let best = BestScore(in score);
@@ -848,7 +848,7 @@ a second resumption cannot duplicate it; no grade repairs that. Every captured
 continuation is resumed, disposed or moved into the handler's result, and none is
 dropped. `dispose` runs the continuation's declared cleanup:
 
-```text
+```hf
 public effect Reject
 {
     never Reject(ParseError error);          // no reply exists, so a handler can only dispose
@@ -857,7 +857,7 @@ public effect Reject
 
 Inside a caller:
 
-```text
+```hf
 let checked = handle (Validate(ref packet))
 {
     Reject(error) with k => { dispose k; return Err(error); },   // ends k's loans, erases, examines verdicts
@@ -871,7 +871,7 @@ let checked = handle (Validate(ref packet))
 
 Optional multi-shot/async research example outside the first release (preceded by the concrete service trial), illustrating [the composition review's client](../extensions/full-language-review.md#composed-client-and-inhabited-entry): runtime-length packet, multi-shot handler over a duplicable header copy, and cancellable atomic-counter commit under a unique allowance.
 
-```text
+```hf
 public union Delivery<ghost Nat n>
 {
     Accepted(owned Packet<n> packet, Added<n> receipt);
@@ -923,7 +923,7 @@ Calling an `async` function constructs a dormant computation without executing e
 
 Cells expose only their proved operations:
 
-```text
+```hf
 stats.Update((ref Stats s) => { s.Accepted += 1; });       // local: the view cannot escape, suspend or reenter
 
 if (settings.TryWrite((ref Settings s) => { s.Retries = 3; }) is Err(BorrowConflict))

@@ -80,7 +80,7 @@ A **staged template** declares compile-time stage parameters `(mode m, effects E
 constrained by explicit lattice bounds and effect upper bounds, using
 strict two-level type theory (2LTT):
 
-```text
+```hf
 template fn Get<mode m in [In, Ref], effects E <= {reads(self)}>
   (m Buffer self, usize idx) -> m Element effects E;
 ```

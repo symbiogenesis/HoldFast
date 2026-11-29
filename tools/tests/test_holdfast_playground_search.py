@@ -9,6 +9,8 @@ from typing import override
 from urllib.parse import unquote, urljoin, urlsplit
 from xml.etree import ElementTree
 
+from markdown_it import MarkdownIt
+
 from tests.harness import TOOLS, Case, ensure
 from toolchain.corpus import read_index
 from toolchain.site import SiteFile, build_site
@@ -43,6 +45,7 @@ class _Page(HTMLParser):
         self.resources: set[str] = set()
         self.ids: set[str] = set()
         self.code: list[_Code] = []
+        self.captions: list[str] = []
         self.tables = 0
         self.heading_count = 0
         self.scripts = 0
@@ -58,8 +61,10 @@ class _Page(HTMLParser):
         values = dict(attrs)
         if (identifier := values.get("id")) is not None:
             self.ids.add(identifier)
-        if tag in {"title", "h1"}:
+        if tag in {"title", "h1", "figcaption"}:
             self._text_tag = tag
+        if tag == "figcaption":
+            self.captions.append("")
         if tag == "h1":
             self.heading_count += 1
         if tag == "script":
@@ -105,6 +110,8 @@ class _Page(HTMLParser):
             self.title += data
         if self._text_tag == "h1":
             self.heading += data
+        if self._text_tag == "figcaption":
+            self.captions[-1] += data
         if self._code is not None:
             self._code.text += data
 
@@ -212,8 +219,16 @@ def _markdown_rendering() -> None:
     fixture = "tools/tests/fixtures/nested-indexed-invalidation.hf"
     ensure(_REPO + "/blob/main/" + fixture in guide_links, "links to source code must lead to the GitHub file")
     reference = pages["language/reference/"]
-    ensure(any(code.language == "text" and not code.highlighted and code.text.strip() for code in reference.code),
-           "plain-text fences must remain readable without syntax token spans")
+    reference_source = (_ROOT / "docs/language/reference.md").read_text(encoding="utf-8")
+    reference_fences = [token.content for token in MarkdownIt().parse(reference_source) if token.type == "fence"]
+    ensure(bool(reference_fences) and reference.code == [
+        _Code("holdfast", text, highlighted=True) for text in reference_fences
+    ], "reference examples must render as highlighted HoldFast and preserve their source text")
+    ensure(reference.captions == ["HoldFast"] * len(reference_fences),
+           "reference examples must display the HoldFast language label")
+    strategy = pages["assurance/verification-strategy/"]
+    ensure(any(code.language == "text" and not code.highlighted and code.text.startswith("Authored source closure")
+               for code in strategy.code), "plain-text diagrams must render without syntax token spans")
 
 
 def _sitemap_and_preview() -> None:

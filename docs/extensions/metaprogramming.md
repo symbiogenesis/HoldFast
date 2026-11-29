@@ -50,7 +50,7 @@ application preserves the requirements on remaining inputs. Replacing such an
 interface with an ordinary runtime-parameter function type is refused when that
 would permit a caller to omit a required static argument.
 
-```text
+```hf
 public const Nat Square(Nat value) => value * value;
 public Nat ApplyGain(const Nat gain, Nat sample) {
     const Nat multiplier = Square(gain);
@@ -134,7 +134,7 @@ optimization, a caller's proof or an accepted `requires`/`ensures` declaration.
 This proposed library API uses ordinary
 [generic-call syntax](../language/surface-grammar.md#bindings-match-arms-and-generic-calls).
 
-```text
+```hf
 let schema = Meta.SchemaOf<Packet<Capacity>>();
 let codec = Meta.DeriveCodec(schema, wireFormat);
 let specialized = Meta.Specialize(copyDefinition, Capacity);

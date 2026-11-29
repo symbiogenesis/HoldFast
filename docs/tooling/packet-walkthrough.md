@@ -75,7 +75,7 @@ before the return. Even when index zero exists and the binding is mutable,
 `.ReadOnly()` has removed write permission. The diagnostic names
 `Span.CanWrite`.
 
-```dafny
+```hf
 if (payloadLen > 0) { payloadView[0] = 0x00; }
 ```
 

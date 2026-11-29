@@ -125,7 +125,7 @@ Composition fixes activation order without unplanned wakeups, poll-spins, or wor
 
 Static types distinguish `await dormant` (sequential execution in current task) from `await child` (observing/joining a registered child); neither creates concurrency, extends lifetime, or grants a fresh cancellation budget. Directly awaited helpers may use caller handler capabilities while the enclosing lexical scope/frame stay live (never relaxing the ban on spawned children capturing outer capabilities); invariants and default dynamic guards close before direct await, even when immediately ready.
 
-```text
+```hf
 async Result<Data, Error> Load()
 {
     return await ReadAndValidate();
