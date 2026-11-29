@@ -8,9 +8,10 @@
 
 ## Common boundary
 
-The [graded](graded-foundation.md), [handler and async](handlers-async.md) and
-[mutability](interior-mutability.md) designs share the same checked interpretation.
-The [admission requirements](#frontend-admission) apply to their composition.
+The graded, control and mutability designs require a common checked
+interpretation for their composition. [Graded foundation](graded-foundation.md) ·
+[Handler and async rules](handlers-async.md) · [Mutability contract](interior-mutability.md) ·
+[Frontend admission](#frontend-admission)
 
 ## Composed client and inhabited entry
 
@@ -20,13 +21,29 @@ qualifies a synchronous buffer operation and an independent package first. The
 [first async service](handlers-async.md#qualification) exercises sequential
 async composition and one child before optional cloning or a concurrent counter.
 
-The client uses one declared child slot, a private packet frame and the mutability dossier's scalar accepted-byte counter. Its packet has represented length `n`, capacity `N`, and immutable `xs` satisfying `length(xs)=n` and `n<=N`. The child owns the packet, live frame identity/generation, request identity and a linear allowance to add `n`. Other children require disjoint frames/allowances. The counter stores no capability.
+The client uses one child slot, a private packet frame and a scalar accepted-byte
+counter. Its packet has represented length `n`, capacity `N` and immutable
+`xs` satisfying `length(xs) = n` and `n <= N`. The child owns the packet and
+frame for its current generation, its request identity and one allowance to add
+`n`. Additional children need disjoint frames and their own allowances.
+[Counter contract](interior-mutability.md#concrete-scalar-service-and-composed-client)
 
-A source-level witness chooses `N=4`, `n=2`, `xs=[1,2]`, initialized backing `[1,2,0,0]`, a free slot, zero counter and allowance two. These are examples, not profile constants. The counter reserves range for all outstanding allowances; each increment consumes its allowance. A pure callback `f(xs,b)` sums the snapshot independently of its represented public Boolean. Its stable environment requires a separate duplication law, captures no packet owner, borrow guard or single-use verdict, and permits two invocations under the foundation's separate type-dependency rules.
+One source-level witness uses `N = 4`, `n = 2`, `xs = [1, 2]`, initialized
+backing `[1, 2, 0, 0]`, a free slot, a zero counter and an allowance of two.
+The counter reserves range for every outstanding allowance and consumes each
+allowance at increment. A pure callback sums `xs` for either value of its public
+Boolean argument. A `Dup` derivation must admit its snapshot capture and a
+separate grade check must allow the two invocations.
 
-A bounded choice handler resumes with `false` then `true`, producing `(3,3)` for this witness. Each resumption retains only the duplicable snapshot; the exclusive packet/frame owner stays outside the delimiter. Control and grade proofs must establish capture and demand, beyond lexical free-variable analysis. The child then reaches a cancellation checkpoint and, if live and uncancelled, performs its one atomic increment: the commit point. Terminal publication and scope join follow the control protocol.
+A bounded choice handler resumes with `false` and then `true`, producing
+`(3, 3)`. Each resumption retains only the duplicable snapshot. The exclusive
+packet and frame owners stay outside the delimiter. The child reaches its final
+cancellation checkpoint and commits at the atomic increment if the checkpoint
+permits ordinary execution. The child then publishes its terminal result for
+the scope to collect.
 
-The witness inhabits only the proposed source data/protocol model. No checked inhabitant of the concrete CHERI separation-logic interpretation is supplied.
+This witness inhabits the source protocol model. Qualification still requires an
+entry witness in the concrete CHERI resource interpretation.
 
 ## Paths the join must preserve
 
@@ -35,19 +52,22 @@ The witness inhabits only the proposed source data/protocol model. No checked in
 | Ready result, no cancellation | The ready await still performs its semantic checkpoint. Both callback uses are accounted; the counter increment consumes the allowance once; the parent releases the private frame only after observing the terminal result and discharging held references. |
 | Pending result | The bounded frame stores represented state and the declared continuation point, then returns at a syntactic poll site. Only the admitted reaction graph can resume it. The counter and allowance remain unchanged before commit. |
 | Cancel before start | The registered scope still owns the dormant child's captured packet and allowance. Typed cleanup returns or disposes of them and publishes `cancelled`; a request alone does not free the frame. |
-| Cancellation observed at a pre-commit checkpoint | The checkpoint selects cleanup. The counter is unchanged, the unused allowance is returned, and the cancellation result is observed before safe reuse. |
+| Cancellation observed at a pre-commit checkpoint | The checkpoint selects cleanup. The counter keeps its value, the request's unused allowance retires, and the parent observes the cancellation result before safe reuse. |
 | Request arrives after the last pre-commit checkpoint | Arrival alone does not accept cancellation. If the bounded commit region reaches the atomic update before the request is handled, the post-commit observation returns `too_late` and follows normal completion. |
-| Cancel after commit | The operation answers `too_late` and finishes its normal terminal protocol. The counter is not decremented; the consumed allowance is not returned as unused. |
+| Cancel after commit | The operation answers `too_late` and finishes its normal terminal protocol. The increment remains committed and the allowance stays spent. |
 | Full child/frame pool | Binding returns the mandatory capacity verdict and the unstarted computation's resources. No implicit wait or borrowing from another pool occurs. |
 | Child failure or cleanup failure | The owning scope observes the declared result. A fail-stop/restart path uses the platform's revocation and containment obligations; safety cannot depend on running ordinary source cleanup after a crash. |
 
-The control bound includes parent-child order, checkpoint delay, cleanup, device quiescence and terminal publication, covering decision delay plus the selected cancelled/committed suffix and separately ordinary execution. This example supplies no numeric target. Public witness values and schedule choices establish no confidential-input observation or constant-time result.
+The control bound accounts for parent-child order, delivery and checkpoint
+delay, cleanup, applicable device quiescence and terminal publication. Both
+ordinary execution and the decision delay plus the selected terminal suffix
+need target bounds. A separate relational theorem must establish claims about
+confidential inputs.
 
 ## Well-formed neighbors and their judging premise
 
-These are proposed semantic judgments, not results from an executable frontend.
-Each neighbor retains the client's supported syntax and well-typed ordinary
-data while changing the stated resource premise.
+Each proposed rejection case keeps the client's syntax and ordinary data valid
+and changes the stated resource premise.
 
 | Neighbor | Required refusal |
 | --- | --- |
@@ -62,13 +82,23 @@ data while changing the stated resource premise.
 
 ## Conservative connection to the synchronous slice
 
-Restrict syntax/representation to the [core](../language/core-design.md): stable data, flow-sensitive loans, explicit exits and existing callback contracts, without handlers, async, cancellation or concurrent cells. Select domains/structural rules for those uses without weakening `Delta`; preserve runtime lengths, tags and represented values through erasure.
+Restrict syntax and representation to the synchronous core's stable data,
+flow-sensitive loans, explicit exits and callback contracts. Erasure must
+preserve runtime lengths, tags and represented values. [Core design](../language/core-design.md)
 
-Conservativity must map derivations and executions to the core with identical entry/exit interpretation, effects and observations, introducing no control/memory operations or lost loan/verdict duties. Substitution, reindexing, preservation, erasure, interference and every exit must commute with the projection. Qualification requires the conservativity theorem and a concrete returned-view law.
+The conservativity theorem maps extension derivations and executions to the
+core with the same resource accounts, effects and observations, including
+control and memory operations, loan restoration and verdict handling.
+Substitution, reindexing, preservation, erasure, interference and exit laws
+must commute with the projection. Qualification also needs a concrete
+returned-view law.
 
 ## The representation the composed duties are stated over
 
-All composed duties use one byte-and-capability carrier: memory regions and tagged capabilities over the Coq definitions emitted by Sail (R-05-019b). Grades, proofs and counter allowances are erased; frames, child slots, continuations and completion records occupy ordinary storage. The [concrete foundation](../../PLAN.md#shared-foundation-and-retained-route) supplies the `byte-instance` and `scoped-resources` laws.
+State all composed duties over memory regions and tagged capabilities in the
+Rocq definitions emitted by Sail under R-05-019b. Erase grades, proofs and
+counter allowances. Represent frames, child slots, continuations and
+completion records in ordinary storage. [Concrete foundation](../../PLAN.md#shared-foundation-and-retained-route)
 
 | Composed duty | What it states over that carrier | The missing constant that would discharge it |
 | --- | --- | --- |

@@ -6,79 +6,67 @@
 
 ## Scope and boundary
 
-HoldFast keeps its [orthogonal semantic dimensions](graded-foundation.md#dimensions-and-lawful-domains)
-distinct in semantics while reducing surface signature proliferation through two
-complementary mechanisms:
+The modal design gives loan modes, locality, aliasing, contention and
+portability a common order. It pairs that order with a capture set for each
+binding. The staged design uses mode and effect-row parameters to share a
+single definition across several concrete interfaces.
 
-1. **Modal and adjoint unification** folds parameter loan modes (`in`, `ref`,
-   `out`, `owned`), region/locality placement (`'r`), closure capture sets
-   (`captures C`), contention/portability properties, and handler capabilities
-   into one structured product modal lattice plus adjoint `Lock`/`Unlock`
-   modalities over [GradedCore](graded-foundation.md#scope-and-research-boundary).
-2. **Two-level compile-time polymorphism (2LTT staging)** abstracts over modal
-   coordinates (`mode m`) and closed effect rows (`effects E`) strictly at
-   compile time, specializing all call sites to monomorphic zero-cost machine
-   signatures with proof-carrying specialization receipts.
-
-These extensions never weaken [core soundness](../language/core-design.md#decision-and-boundary):
-modes never synthesize exclusive runtime permission without linear/fractional
-witnesses in `Delta`, and mode/effect polymorphism introduces zero runtime
-dictionaries or dynamic dispatch.
+Specialization resolves these parameters before runtime and produces a
+monomorphic signature. The prototype checks the specialization and records its
+inputs in a digest. Represented runtime lowering remains open under
+[Q25eo](../../PLAN.md#q25eo). Exclusive access still requires the
+[resource evidence](graded-foundation.md#resource-and-computation-interface)
+carried in `Delta`.
 
 <a id="modal-and-adjoint-unification"></a>
 
 ## Modal and adjoint unification
 
-A HoldFast modal coordinate is a five-axis product ordered componentwise by
-weakening subtyping (`a <= b` means a value of mode `a` is valid where mode `b`
-is expected):
+Order the five modal axes componentwise. The relation `a <= b` means a value
+of mode `a` can be used where mode `b` is expected.
 
 | Axis | Subtyping order (`from <= to`) | Role in HoldFast |
 | --- | --- | --- |
-| `Locality` | `Global <= Local` | Globals enter region-scoped blocks; `Local` (`'r`) never escapes to `Global` without mode crossing |
-| `Uniqueness` | `Unique <= Aliased` | Exclusive (`ref`/`owned`) relaxes to shared (`in`), never vice versa |
-| `Linearity` | `Many <= Once` | Repeatable values coerce to affine/linear consumers, never `Once` to `Many` |
+| `Locality` | `Global <= Local` | Global values can be used in region-scoped blocks. Local values require a crossing proof to escape. |
+| `Uniqueness` | `Unique <= Aliased` | Unique values can satisfy an aliased interface. A loan still requires its own resource evidence. |
+| `Linearity` | `Many <= Once` | A repeatable value can satisfy a single-use interface. |
 | `Contention` | `Contended <= Shared <= Uncontended` | Thread-safe contended access coerces down to single-task uncontended use |
-| `Portability` | `Portable <= Nonportable` | Portable captures cross `spawn` boundaries cleanly; `Nonportable` stays task-local |
+| `Portability` | `Portable <= Nonportable` | Crossing a `spawn` boundary requires portable captures and the task's transfer premises. |
 
-Each mode-bearing binding also carries an explicit reachability capture set
-`C : CaptureSet` over capability/place identifiers. Lowering from HoldFast's
-[synchronous modes](../language/core-design.md#decision-and-boundary) and
-[handler capabilities](handlers-async.md#boundary-and-shared-resource-interface)
-follows a deterministic projection:
+Each binding also carries `C : CaptureSet`, the reachable capability and place
+identities. A closure crossing to `Global` or `Portable` needs every capture
+to satisfy the destination mode. [Handler capture rules](handlers-async.md#boundary-and-shared-resource-interface)
 
-- `owned T`: `Global`, `Unique`, `Once`, `Uncontended`, `Portable` (for pure values).
-- `in<'r> T`: `Aliased`, `Many`, bounded by `'r` (`Local` when `'r` is stack/frame-scoped).
-- `ref<'r> T`: `Unique`, `Once` (exclusive borrow linear within `'r`), `Uncontended`, `Nonportable`.
-- `captures C`: records exact reachable free capabilities; migrating a closure to
-  `Global` or `Portable` requires every element of `C` to satisfy subtyping or mode-cross.
+The prototype projects synchronous modes into the following coordinates.
+
+| Surface mode | Locality | Uniqueness | Linearity | Contention | Portability |
+| --- | --- | --- | --- | --- | --- |
+| `owned T` | `Global` | `Unique` | `Once` | `Uncontended` | `Portable` for pure values, else `Nonportable` |
+| `in T` | `Local` if region-scoped, else `Global` | `Aliased` | `Many` | `Shared` | `Portable` if global and pure, else `Nonportable` |
+| `ref T` or `out T` | `Local` if region-scoped, else `Global` | `Unique` | `Once` | `Uncontended` | `Nonportable` |
 
 ### Mode crossing and adjoint boundaries
 
-Mode crossing (`can_cross(shape, from_mode, to_mode)`) relaxes restricted
-modal axes safely when value representation guarantees semantic irrelevance:
+Mode crossing uses the representation to justify a mode change beyond ordinary
+subtyping. The scalar model admits crossing on all five axes. The flat immutable
+model admits crossing on locality, linearity, contention and portability while
+still enforcing the uniqueness order. Mutable references and capabilities
+follow ordinary subtyping. An admitted representation and resource theorem
+must justify classifying an actual value as an authority-free scalar or
+immutable value.
 
-- `ShapeScalar` (machine integers, `bool`, zero-sized tokens) and
-  `ShapeImmutableFlat` cross safely across `Locality`/`Linearity`/`Contention`/`Portability`
-  from `Local`/`Once`/`Nonportable` toward `Global`/`Many`/`Portable`
-  (`ShapeImmutableFlat` still enforces `uniq_le` so `Aliased` never forges `Unique`).
-- `ShapeMutableRef` and `ShapeCapability` (CHERI authorities, linear handler
-  resumptions, exclusive loans) are strictly refused from mode-crossing
-  `Local -> Global` or `Aliased -> Unique`, preventing region or authority escape.
-
-Adjoint `lock_mode` / `unlock_mode` (`Lock(C, m)` / `Unlock(m)`) form a verified
-Galois connection (`lock_unlock_galois`, `unlock_lock_counit`, `lock_unlock_unit`)
-connecting external host contexts (`Global`, unrestricted) to region-delimited
-local blocks (`Local`, capture-tracked) and unify handler `perform` capabilities
-with reachability typing.
+In the Rocq model, `lock_mode` sets locality to `Local` and `unlock_mode` sets
+it to `Global`. The other four axes stay fixed. `lock_unlock_galois` proves the
+adjunction, and the unit and counit are `lock_unlock_unit` and
+`unlock_lock_counit`. Connecting this model to region-delimited code and handler
+capabilities requires the source and resource proofs.
 
 <a id="two-level-staged-polymorphism"></a>
 
 ## Two-level compile-time mode and effect-row polymorphism
 
-A **staged template** declares compile-time stage parameters `(mode m, effects E)`
-constrained by explicit lattice bounds and effect upper bounds, using
-strict two-level type theory (2LTT):
+A staged template declares compile-time mode and effect parameters. This
+schematic signature uses an explicit set of modes and an effect upper bound.
 
 ```hf
 template fn Get<mode m in [In, Ref], effects E <= {reads(self)}>
@@ -94,16 +82,17 @@ template fn Get<mode m in [In, Ref], effects E <= {reads(self)}>
   exclusive/mutating operation (`SEMutWrite`) unless every
   admitted mode instantiation allows mutation (`unconstrained_mode_cannot_mutate`),
   and rejects any effect not permitted by `max_eff`.
-- **Pure specialization:** Instantiating `E = {}` produces an object function with
-  verified zero runtime effects (`pure_instantiation_has_no_effects`) and binds a
-  deterministic SHA-256 `SpecializationReceipt`.
+- **Pure specialization.** A specialization at `E = {}` succeeds only when
+  the body requires no effects. `pure_instantiation_has_no_effects` checks the
+  modeled result, and the Python prototype records the accepted specialization
+  in a deterministic SHA-256 `SpecializationReceipt`.
 
 ## Proof obligations
 
 | Obligation | Required artifact and refusal predicate |
 | --- | --- |
 | `MA-lattice` | Partial-order (`refl`, `antisym`, `trans`) and join/meet semilattice laws over the five mode axes, `lock_unlock_galois`, and `CaptureSet` inclusion; reject any non-monotonic coercion. |
-| `MA-crossing` | Prove `ShapeScalar` / `ShapeImmutableFlat` safe `Local -> Global` crossing (`mode_cross_scalar_global`, `mode_cross_immutable_flat_local_to_global`), `Aliased -> Unique` refusal, and `ShapeMutableRef` / `ShapeCapability` crossing refusal across `Local -> Global`. |
+| `MA-crossing` | Prove `ShapeScalar` / `ShapeImmutableFlat` safe `Local -> Global` crossing (`mode_cross_scalar_global`, `mode_cross_immutable_flat_local_to_global`), `Aliased -> Unique` refusal for `ShapeImmutableFlat`, and `Local -> Global` refusal for `ShapeMutableRef` and `ShapeCapability`. |
 | `MA-capture-escape` | Prove `modal_typed_closure_valid` and `local_capture_cannot_escape_global` so no `Local` capture identifier escapes into a `Global`-moded closure; reject escape at the binding/return span. |
 | `SP-staging` | Prove `stage_var_not_stage_free`, `specialize_ty_stage_free`, and `erased_object_stage_free` so runtime code never depends on unresolved stage variables. |
 | `SP-preservation` | Prove symbolic template well-typedness implies well-typedness of every constraint-satisfying monomorphic instance (`instantiate_preserves_typing`); reject unconstrained `Unique`/mutation access. |

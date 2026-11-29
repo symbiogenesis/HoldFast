@@ -6,19 +6,11 @@
 
 ## Scope and boundary
 
-Three higher-level specification and protocol mechanisms target verification
-expressiveness and cryptographic/multi-compartment OS assurance while
-preserving HoldFast's zero-axiom [minimal CIC profile](../assurance/verification-strategy.md#research-and-semantic-boundaries):
-
-1. **Surface quotients, AdapTT functorial casts, and Trocq parametricity transfer**
-   let libraries expose extensional mathematical APIs over concrete machine
-   representations without adding `propext`, `funext`, UIP, or univalence axioms.
-2. **First-class relational and information-flow contracts (IFC)** elevate
-   secret/public security labels and constant-time leakage obligations (`EvBranch`,
-   `EvAddr`) into language contracts checked via self-composed product programs.
-3. **Dependent linear session types and verified choreographies** replace ad-hoc
-   protocol token plumbing with dual endpoints, global choreographies, endpoint
-   projection (EPP), and static priority ordering for deadlock freedom.
+These prototypes use the [minimal CIC profile](../assurance/verification-strategy.md#research-and-semantic-boundaries)
+to check three kinds of specification. Quotients and proof transfer relate
+mathematical interfaces to concrete representations. Relational contracts compare
+observations from two executions. Session choreographies describe communication
+for both endpoints and support static checks for deadlock freedom.
 
 <a id="surface-quotients-adaptt-and-trocq-transfer"></a>
 
@@ -28,11 +20,12 @@ preserving HoldFast's zero-axiom [minimal CIC profile](../assurance/verification
   elaborates into a partial equivalence relation (`PER`) on `Rep` paired with
   respectfulness obligations (`Respectful f`) for every lifted operation.
   Non-respectful operations (`non_respectful_mod_refused`, e.g., exposing raw
-  integer identity across a `mod 2` quotient) fail kernel replay cleanly.
+  integer identity across a `mod 2` quotient) fail the respectfulness obligation.
 - **AdapTT functorial representation casts:** Representation changes between an
   erased mathematical view and a packed runtime representation use explicit
-  `RepCast A B` records proving `cast_id` and `cast_comp` coherence so
-  verified transforms erase to no-op wrappers after elaboration.
+  `RepCast A B` records. Each cast preserves its declared representation
+  invariant, and the proofs check identity and composition. Any erasure or
+  change to a runtime representation requires its own lowering evidence.
 - **Trocq witness hierarchy without axioms:** Following Trocq's modular
   parametricity hierarchy, parametric relations carry a class index
   `R0 <= R1 <= R2a <= R2b <= R3 <= R4` (`R0`: bare relation, `R1`: left map,
@@ -45,9 +38,10 @@ preserving HoldFast's zero-axiom [minimal CIC profile](../assurance/verification
 
 ## Relational contracts and constant-time information flow
 
-HoldFast extends single-execution `requires`/`ensures` with **relational
-security labels** (`Public <= Secret`), **`relational ensures`**, and
-policy-gated **`declassify(expr, policy_id)`**:
+The proposed surface adds `Public <= Secret` labels, `relational ensures`
+and policy-gated `declassify(expr, policy_id)` to single-execution contracts.
+The prototype checks the modeled commands and observations below. The
+[target integration item](../../PLAN.md#q25eq) owns the TAL lowering.
 
 - **Noninterference:** Expressions and commands typed under `CTIfcTyped` (including
   bounded `SRepeat` loops and `SLoad`) with a label environment bridged to
@@ -55,22 +49,22 @@ policy-gated **`declassify(expr, policy_id)`**:
   `low_equiv` preservation (`typed_noninterference`).
 - **Constant-time leakage trace:** Operational semantics instruments an explicit
   leakage trace `LeakTrace` recording `EvBranch bool` and `EvAddr nat`. Programs
-  free of `Secret` branch conditions and `Secret` memory indices satisfy
-  `ct_leakage_equiv` under every pair of low-equivalent secret inputs; secret
-  branching produces a concrete counterexample (`secret_branch_breaks_ct`) and
-  compile-time refusal.
+  accepted by the constant-time typing rules have equal modeled traces from
+  low-equivalent initial states (`ct_leakage_equiv`). The secret-branch control
+  exhibits distinct branch observations when public data agrees
+  (`secret_branch_breaks_ct`).
 - **Product-program elaboration:** Self-composition generates a deterministic
   single-program product goal checked directly by Rocq (`product_soundness` and
   `DeclassIfcTyped` / `declassify_delimited_noninterference` for authorized
-  releases) and paired with a constant-time TAL obligation manifest for target emission.
+  releases). The emitted obligation manifest records what target lowering must prove.
 
 <a id="dependent-session-types-and-choreographies"></a>
 
 ## Dependent linear session types and choreographies
 
-Multi-compartment protocols (including `CopyRingService` commit/cancel state
-machines under `R-12-097`) are authored either as dual local session types or as
-a single **global choreography**:
+The session prototype models dual local endpoints and a single global
+choreography for both endpoints. Its `CopyRingService` example covers the
+commit/cancel protocol under `R-12-097`.
 
 - **Session constructors and duality:** Endpoints use `SSend(ty, prio, k)`,
   `SRecv(ty, prio, k)`, `SOffer(prio, left, right)`, `SSelect(prio, left, right)`,
@@ -82,8 +76,9 @@ a single **global choreography**:
   terminate or a synchronized communication step is enabled.
 - **Endpoint projection (EPP):** Projecting a well-formed two-party global
   choreography (`project A g` and `project B g`) produces exact syntactic duals
-  (`project_binary_dual`). Linear endpoint checking enforces protocol completion
-  to `SEnd` across normal, error, and `R-12-097` cancellation exits.
+  (`project_binary_dual`). Linear endpoint checking requires consumption through
+  `SEnd` on each represented branch, including those for normal, error and
+  cancellation outcomes.
 
 ## Proof obligations
 

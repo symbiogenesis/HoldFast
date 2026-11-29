@@ -19,22 +19,14 @@ that image. [Frontend admission](full-language-review.md#frontend-admission)
 The [graded research comparison](../assurance/verification-strategy.md#reading-the-graded-type-claims)
 describes the roles and limits of GrTT, GraD and the Agda erasure development.
 The [source replay](../tooling/elaboration-prototype.md#pure-graded-source-replay)
-checks a pure fragment with `NatExact`, `NatBound`, general modal semirings and
-Boolean `Presence`, including graded boxes, indexed sums, type-grade variables
-and dependent records. On the Rocq kernel side, dedicated closed-assumption developments mechanize the
-GrTT structural and substitution metatheory (`weakening`, `exchange`,
-simultaneous value and type-variable substitution, and the explicit `(s, r)` core
-calculus), symbolic semiring polymorphism, CBV erasure with non-interference,
-verified zero-type-use substitution skipping, and the unified `GradedCore` /
-`JoinDomain` calculus (`core_weakening`, `core_exchange`,
-`core_value_substitution`, `core_subgrade_admissible`,
-`core_grade_substitution`, `core_zero_type_use_irrelevance`,
-`core_type_substitution`, `core_erasure_simulation`,
-`core_closed_erasure_sound`, `core_zero_var_non_interference`,
-`core_cbv_erasure_sound`, and `core_skip_subst_agrees`) with
-frontend `domain`/`inductive`/`<grade q : D>`
-elaboration, Rocq-replayed constraint inference, derived modality combinators,
-and bounded grade-directed synthesis.
+checks computation and type demand in a pure fragment that includes graded
+boxes, indexed sums and dependent records. Rocq developments prove structural
+rules, simultaneous substitution, symbolic grade normalization, and call-by-value
+erasure for the modeled fragments. The frontend also supports trial domain and
+inductive declarations, grade polymorphism, proof-producing constraint inference,
+derived combinators and bounded synthesis. The
+[qualification plan](../../PLAN.md#q25be) tracks the remaining connection to
+source and target semantics.
 [GrTT metatheory](../../tools/rocq/graded_metatheory.v) ·
 [Unified graded core](../../tools/rocq/graded_core.v) ·
 [Unified core metatheory](../../tools/rocq/graded_core_metatheory.v) ·
@@ -56,11 +48,26 @@ and bounded grade-directed synthesis.
 | `NatExact`/`NatBound` with separate type use | Qualify boxes, dependent data, and arithmetic with checked domain laws, usage-aware CBV interpretation, and exact-source correspondence; link demand to trace properties, compare dependency rows against the simplest sound account, and show dependency/parametricity/authoring benefit. |
 | General domains | Show an analysis natural domains cannot express cleanly and prove its interpretation and composition laws. |
 
-Before a trial, freeze benefit thresholds and budgets for annotations, proof/review/repair effort, diagnostics, checking time, and memory. Separate demand reconstruction, constraint search, and certificate/kernel replay; track fresh vs changed-input runs, open goals, and budget refusals under unchanged behavior, preconditions, and endpoint (accounting setup/maintenance separately from recurring benefit) via [the validation handoff](../../AGENTS.md#tool-execution-and-validation). Missing laws or exhausted budgets keep claims open; separate unsupported inputs from semantic refusals; domain extensions also require measured benefit.
+Before the trial, freeze thresholds and budgets for annotations, proof, review,
+repair, diagnostics, checking time and memory. Use the same behavior,
+preconditions and endpoint for each candidate. Record demand reconstruction,
+constraint search and kernel replay costs on fresh and changed inputs. Measure
+setup and maintenance separately from recurring work. Report open goals, budget
+exhaustion, unsupported inputs and semantic refusals separately. A domain
+extension needs all required laws and measured benefit.
 
 To qualify [GrTT's distinction](../assurance/verification-strategy.md#reading-the-graded-type-claims), replay an index unused computationally that contributes to later declarations and result types, testing both an allowance-violating computation edit and a computation-preserving type-dependency edit across callable and locked module boundaries, naming affected bindings and retained telescope rows.
 
-Gerty's [substitution-skipping optimization](../assurance/verification-strategy.md#reading-the-graded-type-claims) is separate and optional (requiring proved zero-type-use irrelevance, agreement with ordinary substitution, and net checking speedup including solver cost inside an already justified graded build—never commissioning a speed-only tool or relying on donor timings). Pure `NatExact` proves zero-type-demand substitution preserves inferred types and counts; [CBV erasure and skipping](../../tools/rocq/graded_erasure.v) proves `apply_nat_skip_agrees`, `apply_type_skip_agrees`, `let_nat_skip_agrees` (with a 40-binder deep-telescope check), `erasure_simulation`, `closed_erasure_sound`, `zero_computation_irrelevance`, and `zero_var_non_interference` under closed assumptions, and `tools/toolchain/elaborate.py` integrates checked zero-type-use `substitute()` short-circuiting with exact-equality and multi-binder benchmark checks (`_q25cb_zero_type_use_skip_and_benchmark`). [Irrelevance theorem](../../tools/rocq/graded_type_irrelevance.v) · [Metatheory audit](../../tools/tests/test_holdfast_graded_metatheory.py) · [Frontend skip benchmark](../../tools/tests/test_holdfast_graded.py#_q25cb_zero_type_use_skip_and_benchmark)
+Substitution skipping is an optional optimization for a build that already
+benefits from graded checking. Require a proof of zero-type-use irrelevance,
+agreement with ordinary substitution and a measured net speedup including
+constraint solving. The pure `NatExact` trial proves that skipping preserves
+inferred types and demand in its modeled cases and checks the frontend on a
+multi-binder fixture. [Research comparison](../assurance/verification-strategy.md#reading-the-graded-type-claims) ·
+[Irrelevance theorem](../../tools/rocq/graded_type_irrelevance.v) ·
+[CBV erasure and skipping](../../tools/rocq/graded_erasure.v) ·
+[Metatheory audit](../../tools/tests/test_holdfast_graded_metatheory.py) ·
+[Frontend skip benchmark](../../tools/tests/test_holdfast_graded.py#_q25cb_zero_type_use_skip_and_benchmark)
 
 ### Audio routing candidate
 
@@ -77,11 +84,30 @@ Both checkers reject specializing to the old period; graded checking also reject
 
 ### Conditional usability producers
 
-Granule's [derived distributive combinators](https://arxiv.org/abs/2112.14966) and [grade-directed synthesis](https://doi.org/10.1007/978-3-031-57262-3_4) produce ordinary checked terms (no HoldFast compatibility/correctness evidence or donor code is incorporated). The prototype modules `tools/toolchain/graded_combinators.py` (`derive-combinator`) and `tools/toolchain/graded_synthesis.py` (`synthesize-graded`) implement structure-checked distributive combinator derivation and resource-pruned bounded synthesis with behavioral oracle rejection, zero-axiom Rocq replay, and negative controls; wider client-benefit adoption still requires a named client with repetitive conversions or bounded synthesis vs proved combinators/existing proof search: fixing constructors/direction/premises for derivation (not assuming `Box_q (F A) <-> F (Box_q A)`), fixing grammar/components/behavior/budget for synthesis (failed search proves no impossibility), preserving captures/ownership/phase/effects and assumption audits, and testing valid clients, invalid `Dup`/domain premises, changed bindings, well-typed wrong candidates, and bounded failure while measuring recurring benefit vs total checking cost. Derived combinators follow [the generation contract](metaprogramming.md#qualification). [Extension plan](../../PLAN.md#language-extensions)
+HoldFast's `derive-combinator` and `synthesize-graded` prototypes produce terms
+for ordinary checking and Rocq replay. The former derives distributive
+combinators over supported structures. The latter prunes a bounded search
+using resource requirements and checks candidates against a behavioral oracle.
+The designs draw on Granule research. [Derived combinators](https://arxiv.org/abs/2112.14966) ·
+[Grade-directed synthesis](https://doi.org/10.1007/978-3-031-57262-3_4)
+
+Wider adoption needs a named client with recurring conversions or a use for
+bounded synthesis. Freeze the constructors, direction and premises for each
+derivation. For synthesis, freeze the grammar, components, expected behavior
+and budget. Test preservation of captures, ownership, phase and effects. Include
+a changed binding, a missing `Dup` or domain premise, a well-typed wrong
+candidate and an exhausted search. Compare recurring effort and total checking
+cost against existing combinators or proof search. [Generation contract](metaprogramming.md#qualification) ·
+[Extension plan](../../PLAN.md#language-extensions)
 
 ## Dimensions and lawful domains
 
-Judgments fix `S` (definitions, universes, grade identities, primitive contracts, logic, representation, observation model) and name the elaborated term checked under CIC `Type i : Type (i+1)` cumulativity (no `Type : Type`, conversion extensions, global UIP, proof irrelevance, or extensionality axioms; transports need accepted terms and assumption audits). Rocq 9.3.0's native `SProp` and sort polymorphism provide an opt-in representation for strictly proof-irrelevant erased witnesses (`ghost` propositions whose elimination never drives runtime control flow) without global UIP or banned `-allow-rewrite-rules`, keeping `Prop`/`Type` separation intact.
+Each judgment fixes the definitions, universes, grade identities, primitive
+contracts, logic, representation and observation model in `S`. It names the
+elaborated term checked in the [minimal CIC profile](../assurance/verification-strategy.md#research-and-semantic-boundaries).
+Universe levels retain `Type i : Type (i+1)`. Transports need checked terms and
+assumption audits. `SProp` and sort polymorphism are research options outside the
+current profile.
 
 | Dimension | Meaning | Evidence it cannot replace |
 | --- | --- | --- |
@@ -108,7 +134,20 @@ Domain D:
   InterpretUse, InterpretTypeUse, CheckCertificate and soundness obligations
 ```
 
-`q <=D q'` admits demand `q` under allowance `q'` (exact-use requires equality; promotion/motive scaling assumes commutative `*`, while noncommutative domains need `GF-domain` ordered actions; custom ops need composition laws; incomparable branches need proved bounds or result-indexed contracts; products need compatible subject/trace interpretations). `NatExact` uses `(`+`, `*`, `=`)`; `NatBound` uses `<=`; Boolean presence uses `(`or`, `and`)` (`1+1=1`). [Rocq domain trial](../../tools/rocq/graded_domains.v) verifies these three ordered semiring records alongside `JoinDomain` (`NatExactJoin`, `NatBoundJoin`, `PresenceJoin`, `LinearDomain`, `AffineDomain`, `SecurityLoHi`), symbolic `GradeExpr` polynomial normalization, row certificates, and substitution across exact-to-bound and bound-to-presence maps; [proof/qualification obligations](#proof-and-qualification-obligations) govern source use. Zero-use erasure requires excluding relevant observations (nontriviality/positivity/no-zero-divisors alone are insufficient); exact cardinality needs faithful counts without relaxing zero/two to one; uniqueness needs spatial exclusivity; security needs relational observation laws (idempotent `1` gives none).
+`q <=D q'` admits demand `q` under allowance `q'`. `NatExact` and `NatBound`
+use natural addition and multiplication, with equality and `<=` respectively.
+Boolean presence uses `or` and `and`, so `1 + 1 = 1`. The Rocq domain trial checks
+these records alongside `JoinDomain`, symbolic grade normalization, row
+certificates and substitution across exact-to-bound and bound-to-presence maps.
+[Rocq domain trial](../../tools/rocq/graded_domains.v)
+
+Promotion and motive scaling here use commutative multiplication. A
+noncommutative domain needs ordered actions. Custom operations need composition
+laws, incomparable branches need a proved bound or result-indexed contract, and
+product domains need compatible demand and trace interpretations. Erasure needs
+an observation theorem, exact cardinality needs faithful counts, uniqueness
+needs spatial exclusivity, and security needs relational laws.
+[Qualification obligations](#proof-and-qualification-obligations)
 
 ## Stable telescope and dependency bookkeeping
 
@@ -147,9 +186,24 @@ APP: J(M; w; a+b; Gamma |- f : Pi x:(s,r) A.B)
      J(M; w+s*z; b+r*z; Gamma |- f v : B[v/x])
 ```
 
-Application type use is `b+r*z` from substituting `v` for `x` in `B` (reconstructed under conversion rules; [substitution/resource obligations](#proof-and-qualification-obligations) cover closure envs and call modes). HoldFast evaluates left-to-right by value: effectful arguments elaborate as `bind x <- c; call f x` (evaluating `c` once for its trace/effects/exit before applying `x`, so zero use never erases effects/failures/verdicts and two uses never re-evaluate `c`; reordering across handlers/mutation/checkpoints requires proof).
+Application type use is `b+r*z` from substituting `v` for `x` in `B` (reconstructed under conversion rules; [substitution/resource obligations](#proof-and-qualification-obligations) cover closure envs and call modes). HoldFast evaluates arguments once from left to right. An effectful argument
+elaborates as `bind x <- c; call f x` and retains its trace, effects and exit
+even if the function discards `x`. Multiple uses reuse the evaluated value.
+Moving an evaluation across handlers, mutation or checkpoints requires proof.
 
-The Rocq CBV trial connects exact/bounded natural-lambda grades to an instrumented state/event model (exact vs bounded argument-value reads; prefix preservation on first failure; [execution model](../../tools/rocq/graded_cbv.v)); the scoped-span trial instantiates argument transitions on `Span<byte>` proving descriptor preservation and untouched-byte framing ([scoped argument model](../../tools/rocq/graded_cbv_span.v), [`GF-cbv`](#proof-and-qualification-obligations)); the dependent box model ties checked elimination to arithmetic and specialized vector identities ([dependent box interpretation](../../tools/rocq/graded_modal_cbv.v)). Torczon et al. ([OOPSLA 2024](https://doi.org/10.1145/3689750), [extended](https://arxiv.org/abs/2311.11795v2)) mechanize CBPV clock-effect/coeffect soundness preserving unused-result effects (`GF-cbv` and `GF-control-mutation` remain HoldFast's dependent/mutable/handler debts; artifact unread); Lorenzen et al. ([ICFP 2024, §5.1](https://antonlorenzen.de/papers/oxidizing-ocaml-modal-memory-management.pdf)) forbid promoting a repeatedly callable opener's returned handle without value-only promotion (`Box_q` likewise promotes evaluated pure values only, never dropping acquisition/cleanup/effects or forging `Dup`).
+The Rocq call-by-value trial relates exact and bounded natural grades to reads
+of evaluated arguments and preserves the event prefix on failure. A scoped span
+trial proves descriptor preservation and framing of untouched bytes. A dependent
+box trial relates elimination to arithmetic and specialized vector identities.
+[Execution model](../../tools/rocq/graded_cbv.v) ·
+[Scoped argument model](../../tools/rocq/graded_cbv_span.v) ·
+[Dependent box interpretation](../../tools/rocq/graded_modal_cbv.v)
+
+The research models motivate preserving argument effects and promoting only
+evaluated pure values in `Box_q`. HoldFast needs its own dependent, mutable and
+handler laws for those rules. [CBPV effects and coeffects](https://doi.org/10.1145/3689750) ·
+[Value-only promotion](https://antonlorenzen.de/papers/oxidizing-ocaml-modal-memory-management.pdf) ·
+[Proof obligations](#proof-and-qualification-obligations)
 
 ### Substitution and structural rules
 
@@ -202,7 +256,12 @@ S; M; Gamma; Delta_in |- c : Exit(A,Q)
 Q(tag,value) = Delta_out for that represented exit
 ```
 
-Generated theorems relate entry, elaborated execution, and every exit in the anchor (`Delta` holds ownership, loans/restoration, protocols, effect/security rights; `Own(id,shape,snapshot)` is an interface predicate rather than a CHERI primitive; identity grants no authority; `Q` carries transferred captures and branch discriminants until joined/restored; first release uses fixed synchronous modes, while `Suspend`, concurrent `Share`, and multi-shot `Dup` enter only in commissioned extensions):
+Generated theorems relate entry, elaborated execution and each exit in the
+selected interpretation. `Delta` carries owners, loans, restoration duties,
+protocols and effect or security rights. `Own(id,shape,snapshot)` describes an
+ownership predicate in that interpretation. `Q` retains captures and branch
+discriminants until a join or restoration discharges them. `Suspend`, concurrent
+`Share` and multi-shot `Dup` require separately qualified extensions.
 
 | Interface obligation | Required evidence |
 | --- | --- |
@@ -213,11 +272,25 @@ Generated theorems relate entry, elaborated execution, and every exit in the anc
 | `Transfer(domain,Delta)` | Cross-domain permission/representation transport preserving exclusivity, lifetime, publication order, and manifest join. |
 | `Share(protocol,Delta)` | Concurrent ops preserve invariant under interference and pinned memory model (shared handles grant only declared ops). |
 
-`Dispose` is an explicit effectful/write transition (erasure does not zero registers/spills); mandatory verdict elimination obeys [R-05-097–R-05-100](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-097) and source ownership connects to [R-05-096a](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-096a) (grades never derive overlapping permissions). Sequencing composes transitions, concatenates traces, and unions effects; repeated callbacks/resumptions require repeatability contracts, separated `Delta_i`, and per-call trace laws (grades prove neither trace counts, order, termination, nor machine call counts; multi-shot capture needs `Dup` for the entire context even on pure arguments). Mutation updates owner snapshots (shape changes consume old owners; historical copies stay stale until re-related; open-cell suspension needs stronger protocols; grades authorize no shared mutable capabilities or unsupported atomics).
+`Dispose` accounts for explicit cleanup and writes, including zeroing covered
+registers or spills when required. Verdict elimination follows
+[R-05-097 through R-05-100](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-097).
+Source ownership retains the exclusive-access requirements of
+[R-05-096a](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-096a).
+
+Sequencing composes transitions, concatenates traces and unions effects.
+Repeated callbacks or resumptions need repeatability contracts, separated
+`Delta_i` and per-call trace laws. A multi-shot capture needs `Dup` for the
+whole context, even for pure arguments. Mutation updates the current owner
+snapshot, and a shape change consumes the old owner. A historical copy needs
+fresh evidence before it describes the current contents.
+[Cell and snapshot rules](interior-mutability.md#snapshots-and-dependent-indices)
 
 ## Schematic derivations and invalid neighbors
 
-Hand derivations for the extensible proposal (not executed checker outputs; negatives preserve valid representations/resources and fail at the named premise rather than syntax errors):
+These hand derivations illustrate the proposed rules. The invalid variants
+preserve unrelated representations and resources so each reaches its stated
+failing premise.
 
 ### Pure dependent identity
 
@@ -240,7 +313,18 @@ A pure callback over an immutable 2-byte snapshot runs twice in order (`CallCoun
 
 ## Inference, specialization and admission
 
-[The staging contract](metaprogramming.md#evaluation-and-phase-boundaries) keeps compile-time availability independent of `u,v,p,rho`: zero grades/ghosts do not make runtime values static; materialized constants and generated syntax undergo all `Dup`/`Dispose`/ownership checks. First release uses bidirectional checking with fixed modes and bounded refinements; the extensible proposal adds domain IDs and grade variables/constraints (rules propose demands; checked CIC terms prove equalities/orders without promising principal grades or completeness across symbolic multiplication/recursors). Constraint results bind proposition, dictionary, substitutions, and replayable proof (timeouts/unknowns/failed reconstruction leave open goals without weakening exacts to bounds; grade-polymorphic defs check explicit constraints at every public call; runtime indices stay represented and cannot select layout retroactively).
+Compile-time availability is independent of grade, phase and representation.
+Materialized constants and generated syntax still undergo resource checks.
+[Staging contract](metaprogramming.md#evaluation-and-phase-boundaries)
+
+The first release selects natural domains, bidirectional checking, fixed
+ownership modes and bounded refinements. The broader design adds domain
+identities, grade variables and constraints. Typing rules propose demand, and
+checked CIC terms prove the required equalities and orderings. Each successful
+constraint result binds its proposition, domain dictionary, substitutions and
+replayable proof. Unresolved or timed-out searches leave open obligations under
+the declared grade. Check public polymorphic calls against their explicit
+constraints and keep runtime indices represented.
 
 **Derived mode crossing:** following OxCaml's [Data Race Freedom à la Mode](https://doi.org/10.1145/3704859) (POPL 2025) and [Mode Crossing](https://doi.org/10.1145/3828681) (ICFP 2026) (see [the research survey](../assurance/verification-strategy.md#dependent-types-effects-and-ergonomics)), types with checked deeply immutable, authority-free representations (scalars, closed non-dependent pure records, unions, tuples, and immutable snapshots) cross locality, duplication (`Dup`), bulk relocation, and read-sharing modes automatically via structural fixed-point derivation. Authority-bearing handles, exclusive loans, mutable cells, unconstrained generics, and linear tokens never cross modes silently, and every crossing rule remains backed by a checked representation and resource theorem.
 

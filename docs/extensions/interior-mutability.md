@@ -43,7 +43,16 @@ close: Open(c, scope, s) * Representation(c, s') * invariant(s')
        * CloseDebt(c, scope) -> Closed(c, s')
 ```
 
-These proof transitions cannot extract resources from duplicable propositions. Prove exclusive opening permission, a mask preventing reopening, and absence of overlapping representation permissions outside the region. When a record or cell declaration factors its invariant into named conjuncts (`invariant Clause: P`), [`open (ref ...) lifts Clause, ... { ... }`](../language/surface-grammar.md#resource-contracts-and-lexical-handler-capabilities) refines `Open` and `CloseDebt(c, scope, lifted)` to open only the listed conjuncts: unlifted conjuncts remain active without re-proof across writes to disjoint or non-invalidating fields, any write that invalidates an unlifted conjunct must immediately re-establish it at that write, and `close` requires re-proving only the lifted conjuncts at the closing brace while refusing early exits (`return`, `break`, `continue`, `?`), suspension, handler capture or whole-receiver calls while `CloseDebt` is live. Nested openings follow an acyclic order over nonconflicting footprints; the frame rule and interference preserve unborrowed resources.
+Opening requires exclusive permission, a mask that prevents reentry and
+separation from overlapping representation permissions outside the block.
+With named invariant clauses, `open (ref ...) lifts Clause, ... { ... }` opens
+only the listed clauses and records them in `CloseDebt(c, scope, lifted)`. An
+unlifted clause stays active. A write that invalidates it must re-establish it
+at that write. Reprove the lifted clauses at the closing brace. While the debt
+is live, the block forbids early exits (`return`, `break`, `continue`, `?`),
+suspension, handler capture and whole-receiver calls. Nested openings follow
+an acyclic order over nonconflicting footprints, with a frame law to preserve
+unborrowed resources. [Selective invariant syntax](../language/surface-grammar.md#resource-contracts-and-lexical-handler-capabilities)
 
 A local opening permits no interfering activation before close. A concurrent invariant opens only for a proved logically atomic operation or a proved exclusive ownership phase; an indivisible AMO does not make surrounding code atomic. Close consumes its debt once, restores the current representation and ends interior loans before return.
 
@@ -67,7 +76,11 @@ A scoped callback cannot suspend, capture control, call unknown/reentrant code, 
 
 ## Checked dynamic borrows
 
-`BorrowCell(d,c,T,I)` supports same-domain aliases with sealed guard identities and represented states `Idle(v)`, `Readers(v,S)` and `Writer(v,g)`: bounded live-reader identities `S` or unique write guard `g`. A bounded count plus accounted guard slots may implement them only with identity correspondence, overflow exclusion and exact decrement proofs. This ordinary local state word is no concurrent lock.
+`BorrowCell(d,c,T,I)` supports aliases within one domain. Its sealed guard
+states are `Idle(v)`, `Readers(v,S)` with a bounded set of live reader identities
+`S`, and `Writer(v,g)` with a unique write guard `g`. A local implementation
+using a counter and guard slots must prove identity correspondence, absence of
+overflow and exact decrement on release.
 
 | Transition | Required result |
 | --- | --- |
@@ -88,7 +101,10 @@ Reader guards permit compatible reads and forbid footprint mutation; writer guar
 
 ## Snapshots and dependent indices
 
-`Snapshot(c,e,x)` relates immutable `x` to observation event `e`; `e` is logical unless explicitly represented, not an implicit version counter. It proves neither `current(c) = x` nor current read/length permission. A concurrent scalar observation describes one linearization point, not a separate payload snapshot.
+`Snapshot(c,e,x)` relates immutable `x` to the value at observation event `e`.
+The event is logical unless the interface explicitly represents it. Using `x`
+as a fact about current contents requires fresh agreement and read permission.
+A concurrent scalar observation describes the scalar at one linearization point.
 
 For a packet with capacity `N`, represented length `n` and `length(xs) = n <= N`, snapshot `n0,xs0` remains stable after replacement with length `n1`. `i < n0` still indexes `xs0`; current access needs fresh permission and `i < n1`. A type-changing shape update consumes the old owner and returns a dependent pair with represented `n1` and erased inequality proof.
 
@@ -148,7 +164,14 @@ Ztso lacks general store-to-later-load ordering. Reclamation needs terminal ackn
 
 ## Concrete scalar service and composed client
 
-Retained for a later concurrent-library experiment (a synchronous local-cell client needs no atomic publication, tasks, or handlers; the cross-feature packet/search/counter fixture is a deferred stress case). `CountCell(c,g)` is an aligned atomic `u64` (zero at generation `g`) summing committed packet lengths without storing payloads, pointers, request IDs, or capabilities (privately injected capabilities and operation rights are required; integer handles in `Gamma` grant neither). `AddOnce(c,g,k,n)` is a unique `Delta` token for live request `k` and represented length `n` (never a copyable grade), conserving `sum(n) <= U64_MAX` across generation `g` by spending on issue and retiring once on cancel/commit (new traffic needs fresh allowance or quiescent generation, never wraparound or load-then-check). Analogous sequential RC pre-allocation ([Evergreen's `starts_owner` / 3-state conservation](../assurance/verification-strategy.md#rust-and-low-level-verification), `count = owners + reserved_clones + retiring_owners`) is distinct from `CountCell`'s Ztso `AMOADD` protocol.
+This later concurrent-library candidate uses an aligned atomic `u64`
+`CountCell(c,g)` to sum committed packet lengths. The counter starts at zero for
+generation `g`, stores only the sum and requires private capabilities and
+operation rights. `AddOnce(c,g,k,n)` is a unique resource token for live request
+`k` and represented length `n`. Issue it only when the committed sum plus all
+outstanding allowances, including `n`, fits in `u64`. Commit consumes the token
+and adds `n` to the sum. Pre-commit cancellation retires it and frees reserved
+range. New traffic needs fresh allowance or a quiescent generation reset.
 
 ```text
 commit_add(private_handle, AddOnce(c,g,k,n), represented n)

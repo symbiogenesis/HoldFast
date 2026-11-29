@@ -7,17 +7,12 @@
 
 ## e-means
 
-Bessa et al. specify and evaluate the algorithm in their
-[e-means paper](https://arxiv.org/html/2611.09501v1).
-
-The method trains k-means clusters using mini-batch exponential moving averages
-of counts and sums, scheduled decay, dead-cluster revival and finalization.
-The authors report matching the held-out loss of 25 Lloyd iterations in
-1.4–2.6 dataset passes, with roughly 10–45× GPU speedups on their evaluated
-configurations. Their GPU measurements use H100s. These results concern cluster
-training; they establish no HoldFast implementation, universal convergence or
-clustering-quality theorem, target timing bound, query-speed improvement or
-inference-throughput improvement.
+e-means trains cluster centroids using mini-batch exponential moving averages
+of counts and sums, scheduled decay, revival of unused clusters and a final
+centroid update. Bessa et al. report matching the test mean squared error of
+25 Flash-KMeans iterations in 1.4–2.6 dataset passes. At that threshold they
+measure 9.5–45.5× wall-clock speedups on their H100 configurations for cluster
+training. [e-means paper, §4.3](https://arxiv.org/html/2611.09501v1#S4.SS3)
 
 A search-index or quantization-codebook client could exercise explicit storage,
 dimension and index invariants, finite iteration, mutable reductions and
@@ -26,13 +21,14 @@ client needs. [VerifiedOS consumer and target assessment](https://github.com/sym
 
 ## Selection and prerequisites
 
-The [first release](../language/first-release.md#primitive-semantics) excludes
-runtime floating point. A faithful
-floating-point client needs a separately reviewed format and operation contract,
-constant/runtime agreement and target correspondence through the
-[required compiler route](../assurance/verification-strategy.md#compiler-route-decision). A fixed-point
-variant instead needs explicit scales, ranges, rounding and overflow behavior,
-and its own accuracy evaluation; the paper's measurements do not transfer to it.
+Runtime floating point is outside the first release. A floating-point pilot
+needs a reviewed numeric format and operation contract, agreement between
+static and runtime evaluation, and target correspondence.
+[Primitive semantics](../language/first-release.md#primitive-semantics) ·
+[Required compiler route](../assurance/verification-strategy.md#compiler-route-decision)
+
+A fixed-point pilot specifies scales, ranges, rounding and overflow behavior
+and measures its accuracy on the selected workload.
 
 Select a pilot only after a named application needs clustering, its input and
 output contract is independently frozen, and the needed represented arithmetic,
@@ -61,12 +57,10 @@ inputs where the selected format admits them. Encode the effective rounding,
 contraction and reassociation choices in the artifact evidence. Compiler options
 and host settings cannot silently weaken the public result guarantee.
 
-For future commissioned SIMD or accelerator numerical pilots, [Kuiper](https://doi.org/10.1145/3808280)
-(Martínez et al., PLDI 2026) demonstrates combining dependent types and separation
-logic for verified high-performance GPU kernels in F*/Pulse, and [Exo 2](https://doi.org/10.1145/3669940.3707218)
-(ASPLOS 2025) demonstrates cursor-based user-schedulable numerical kernels. Both
-address distinct kernels and target models; neither modifies the first-release
-floating-point exclusion or supplies HoldFast's Rocq/CHERI-RISC-V target proofs.
+Kuiper illustrates GPU kernel verification with dependent types and separation
+logic in F*/Pulse. Exo 2 illustrates cursor-based scheduling for numerical
+kernels. A HoldFast pilot must qualify its own arithmetic and target.
+[Kuiper](https://doi.org/10.1145/3808280) · [Exo 2](https://doi.org/10.1145/3669940.3707218)
 
 ## Bounded pilot acceptance
 
@@ -82,9 +76,7 @@ Freeze the following contract before candidate implementation:
 | Independent judgment | Compare with the frozen oracle on tiny exhaustive and representative cases; include equal distances, empty clusters, boundary capacities, invalid shapes and changed-operation controls. Unsupported syntax and compilation failures supply no semantic verdict. |
 | Artifact and benefit | Retain checked source correspondence, required resource/security evidence and exact-artifact lowering through the existing route. Measure authoring/proof cost, memory and target execution separately from clustering loss on held-out data at a declared baseline and threshold. |
 
-A successful pilot establishes only its declared behavior and evidence endpoint.
-Any clustering-quality, convergence, search-recall or compression claim needs its
-own stated metric and evidence. H100 speedup factors supply no HoldFast or VerifiedOS
-performance credit. Upstream source incorporation, if subsequently selected,
-requires its revision-specific licence and dependency review under the
-[working rules](../../AGENTS.md#before-incorporating-an-upstream).
+State the metric and evidence for each claimed result, such as clustering
+quality, convergence, search recall, compression or speed on the selected target.
+Apply the repository's revision-specific license and dependency review before
+incorporating upstream source. [Working rules](../../AGENTS.md#before-incorporating-an-upstream)

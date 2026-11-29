@@ -12,11 +12,10 @@ replacements can author artifacts that the selected backend emits as Rocq terms,
 Clight, machine code or RTL. Proved libraries can remain dependencies behind
 HoldFast interfaces.
 
-When claiming whole-system authorship, declare the source closure: firmware,
-kernel, storage, services, bootstrap and ISA/ABI primitives, plus compiler, proof
-automation and generators when claiming
-toolchain authorship. Remaining first-party handwritten C, Gallina, VST or Sail
-must stay visible. Generated instruction/assembly stubs are permitted, with
+Declare the source closure for a whole-system authorship claim. Include firmware,
+kernel, storage, services, bootstrap and ISA/ABI primitives. A toolchain claim also
+covers compilers, proof automation and generators. Identify any first-party C,
+Gallina, VST or Sail that still requires handwritten maintenance. Generated instruction/assembly stubs are permitted, with
 primitive meaning from the admitted machine and required source/binary evidence;
 inline assembly and foreign stubs grant no semantic exception. Retained libraries
 and imported RTL need explicit dependency boundaries and qualification records.
@@ -28,13 +27,12 @@ manual optimized rewrites and generated-output repairs are excluded. Authored
 algorithm/layout choices need refinement evidence. Arbitrary Gallina computations
 are not presumed efficiently lowerable.
 
-The initial software/proof surface has interpretations in existing admitted
-anchors; selected machine and hardware extensions additionally interpret
-architectural transitions and cycle-level hardware. Each extension retains the
-anchor-admission and replacement gates. Module interfaces state phase/target
-restrictions. Unbounded mathematics needs proved finite runtime representations;
-ghost data supplies no runtime branch,
-allocation, encoding or circuit state.
+The initial software and proof surface uses admitted interpretations. Selected
+machine and hardware extensions add architectural transitions and cycle-level
+hardware under their own admission and replacement criteria. Module interfaces
+state phase and target restrictions. A runtime use of unbounded mathematics
+requires a proved finite representation, and runtime control, allocation, encoding
+and circuit state require represented inputs.
 
 The [metaprogramming contract](metaprogramming.md) supplies explicit static
 computation first and constrains separately selected structural-description and
@@ -79,13 +77,13 @@ owns missing concrete laws; generic separation logic or surface syntax supplies
 no CHERI instance. VST may remain internal. Its replacement needs sound rules and
 connections to the admitted machine logic, preserving every discharged obligation.
 
-The optional full proof-authoring replacement needs inductive/coinductive
-reasoning where used, universes, quantified mathematics, logical relations and
-compiler/hardware metatheory. Retain
-Rocq fallbacks until actual clients express and replay in HoldFast. Reconstruction and
-dependency/assumption audits remain kernel checked. Solvers/AI may propose code,
-invariants, lemmas or optimizations; they confer no acceptance authority, and AI
-availability is no theorem premise.
+A full proof-authoring replacement must cover the selected proofs, including
+inductive reasoning, universes, quantified mathematics, logical relations and
+compiler and hardware metatheory. Reactive proofs need an encoding within the
+accepted kernel profile, such as guarded interaction trees. Keep Rocq-authored
+proofs until the selected clients express and replay their replacements in
+HoldFast. Kernel replay and assumption audits apply to reconstructed evidence,
+including evidence proposed by automation. [Guarded interaction trees](credits-reactive-layouts.md#guarded-interaction-trees)
 
 Rocq/CIC may remain the checker after handwritten Rocq retires; replacing its
 implementation is a separate qualification decision. The
@@ -122,10 +120,10 @@ compiler correctness and self-hosting alone do not qualify them.
 
 ### Optimization stages and evidence
 
-Native compilation stages optimization across intermediate representations;
-direct emission removes the mandatory C stage, not the intermediate languages.
-Keep structured control flow and established type, alias, effect and contract
-facts available for specialization, inlining and justified check elimination.
+Native compilation uses intermediate representations suited to each optimization
+stage and can emit target code directly. Keep structured control flow and proved
+type, alias, effect and contract facts available for specialization, inlining and
+justified check elimination.
 Selected loop, layout and vector transformations need concrete memory and target
 information; instruction selection, allocation, scheduling and local rewrites
 use the appropriate target representations. The scoped compiler package selects
@@ -166,14 +164,12 @@ for native IR optimization passes. Similarly, [Two-Level Staged Closure Eliminat
 first-order IR pre-lowering, and [Exo 2](https://doi.org/10.1145/3669940.3707218)
 (ASPLOS 2025) provides a reference for user-schedulable loop/SIMD/layout schedules
 whose every step must still discharge CHERI authority, leakage, and resource
-preservation in Rocq. A composed
-record identifies each actual input/output, pass and checked theorem application;
-its interfaces preserve the facts later passes consume. A missing step or
-preservation property leaves the artifact incomplete. Proving a relation is
-decidable or checking a compiler's trace against an unproved specification
-supplies no substitute semantic-preservation result. Reuse stays within the
-selected compiler owner and existing interpretations; no parallel certifier is
-commissioned by this reference.
+preservation in Rocq.
+
+A composed record identifies each pass, its inputs and outputs, and the checked
+theorem application that justifies it. Each pass interface preserves the facts
+later passes consume. Acceptance requires semantic preservation for every step
+and every claimed property.
 
 AI/search/scheduling heuristics may propose transforms, but a proved checker or
 reconstructed proof establishes their premises and required preservation. Missing
@@ -206,11 +202,11 @@ the [compiler replacement duties](../assurance/compiler-route-contract.md#condit
 
 ## Machine model
 
-If selected after its own consumer and feasibility decision, the machine subset
-aims to replace Sail authoring and required consumers, beyond
-permanent Sail generation. Its independently reviewed architecture elaborates
-into the accepted kernel theory upstream of compiler/hardware validation. A compiler
-cannot derive its target semantics from its output or the checked implementation.
+The selected machine subset would replace Sail as the maintained architecture
+source and supply its required consumers. Selection requires a consumer and a
+feasibility decision. The independently reviewed architecture elaborates into
+the accepted kernel theory and supplies the semantics used to judge compiler
+and hardware output.
 
 Its scope covers the frozen profile's architectural state and all operations
 reachable in a shipped composition: finite-width integer and floating-point
@@ -227,12 +223,12 @@ that closure and declared instances, without private transcriptions. Resolve the
 [canonical term's open configuration question](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/assurance/canonical-machine-term.md#2-generation-identity)
 before admission. A one-hart term covers only that configuration.
 
-Prove full-selected-scope agreement with pinned Sail-generated definitions, with
-explicit state/observation maps and behavior preservation both ways: failures,
-nondeterminism and required termination/progress. One-way behavior loss/addition
-fails. Stuttering simulation must preserve progress/observations; functional-output
-agreement cannot erase timing/leakage. Review architectural changes separately
-from semantics-preserving migration.
+Prove agreement across the entire selected scope against the pinned Sail
+definitions. Give explicit state and observation maps and preserve behavior in
+both directions, including failures, nondeterminism, termination and required
+progress. A stuttering simulation must preserve progress, timing and leakage
+observations where claimed. Review architecture changes independently of the
+semantics-preserving migration.
 
 Separately transport relational security, preserving public/secret entries,
 admissible contexts, independent executions and permitted observations. Coupling

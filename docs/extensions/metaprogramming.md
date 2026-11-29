@@ -5,12 +5,10 @@
 
 ## Product and scope
 
-The [first supported release](../language/first-release.md#release-boundary) uses ordinary
-total pure computation for required-static constants and finite specialization.
-Its bounded software path needs no general reflection API, user-defined grade
-algebra or contextual code generator. A narrowly scoped derivation may be selected
-only for an actual library client, with an independently fixed input/output
-contract.
+The first-release design uses ordinary total pure computation for
+required-static constants and finite specialization. A selected library
+derivation needs an actual client and an independently specified input and
+output contract. [First-release boundary](../language/first-release.md#release-boundary)
 
 Broader typed introspection, boilerplate derivation and hygienic construction of
 definitions/evidence are later options. Their admission requires a named consumer,
@@ -33,16 +31,11 @@ under declared static requirements. At each demanded instantiation, required-sta
 inputs must resolve to admissible closed values before emitting its specialization;
 an unavailable input leaves a located obligation or refusal, never an implicit
 runtime fallback. Infer routine static arguments from a declared interface; public
-requirements remain explicit. Typed constant declarations use
-[`const T Name = EXPR;`](../language/surface-grammar.md#required-static-constants) as the
-required-static value interface. The same keyword marks a constant-compatible
-function, `const T F(...)`, or a required-static value parameter,
-`T F(const U configuration, V value)`. The function remains callable at runtime;
-the parameter makes its configuration available during compilation. A local
-constant can require a configuration-derived plan during specialization while
-the surrounding function processes runtime data. No separate compile-time-only
-function category or constant-expression wrapper is needed. Generic static
-parameter binders and generation forms retain their own frontend prerequisites.
+requirements remain explicit. A declaration `const T Name = EXPR;` requires a static value. A function
+`const T F(...)` can be called from static expressions and at runtime.
+A parameter `const U configuration` requires a static argument at each call.
+A local constant can compute a plan from that configuration while the enclosing
+function processes runtime data. [Required-static grammar](../language/surface-grammar.md#required-static-constants)
 
 Static parameter requirements belong to callable interfaces, including dependent
 function telescopes and contextual or explicitly typed lambdas. Partial
@@ -91,13 +84,11 @@ the selected target description, never the build host's pointer width or memory
 layout. Static constants used at runtime require checked finite representations.
 Unbounded mathematical values do not acquire a runtime encoding by specialization.
 
-HoldFast's separation between required-static/type-level computation and
-first-order systems execution aligns with **Two-Level Type Theory (2LTT)** and
-closure-free staged compilation (Kovács, [ICFP 2022](https://doi.org/10.1145/3547641)
-and [ICFP 2024](https://doi.org/10.1145/3674648)). Staging-by-evaluation
-eliminates higher-order iterator, stream-fusion, and abstraction closures before
-lowering into first-order systems code while keeping stage boundaries statically
-typed and subject to kernel-checked correspondence and resource rules.
+Two-Level Type Theory and closure-free staged compilation inform the separation
+between static computation and first-order systems execution. A HoldFast lowering
+must show that each specialization preserves typing, behavior and resources.
+[Staging design references](#design-references) ·
+[Mode and effect specialization](modal-staged-polymorphism.md#two-level-compile-time-mode-and-effect-row-polymorphism)
 
 ## Typed introspection and derivation
 
@@ -185,14 +176,11 @@ failure before subsequent work. Two uses of an owned value require its
 duplication evidence. Test the trace, the final cursor, and each returned owner
 for both generated programs under the [call-by-value application rule](graded-foundation.md#functions-and-application).
 
-Qualification must state these obligations over the admitted interpretation chosen
-under the [frontend disposition](full-language-review.md#frontend-admission).
-The selected extension must prove its laws about the checked elaboration image
-in that existing anchor and supply the required source correspondence; neither
-the interpretation commitment nor a register clarification supplies those proofs. The
-[composition review](full-language-review.md#the-representation-the-composed-duties-are-stated-over)
-still owns missing concrete CHERI laws. An intrinsically typed builder or a valid
-CIC output term supplies neither those laws nor checked source correspondence.
+Prove the selected extension laws over the checked elaborated term in its
+admitted interpretation. Establish correspondence with the exact source and
+supply the concrete resource laws required by the generated operations.
+[Frontend admission](full-language-review.md#frontend-admission) ·
+[Concrete resource obligations](full-language-review.md#the-representation-the-composed-duties-are-stated-over)
 
 ## Reproducibility, evidence and diagnostics
 
@@ -230,12 +218,10 @@ canonical machine subject retain their existing roles.
 
 ## Runtime cost
 
-The intended zero-cost property means compile-time evaluator, introspection and
-construction machinery have no required runtime representation or dispatch.
-Erasure and specialization must establish this for the emitted artifact. Explicitly
-requested runtime schemas, registries or dictionaries are ordinary represented
-data with declared size, authority and execution costs. They do not silently appear
-as a fallback when static resolution fails.
+Qualify erasure and specialization by showing that the emitted artifact carries
+no evaluator, introspection or construction machinery. Charge explicitly
+requested runtime schemas, registries and dictionaries for their representation,
+authority and execution. A failed static resolution stops specialization.
 
 Generated algorithms still execute, use storage and can be inefficient. Compare
 equivalent generated and independently authored baselines on the same target:
@@ -262,9 +248,9 @@ with versioned concrete, resolved/typed, elaborated, analysis/proof and lowering
 views, bounded queries/exports and source/image identities. That contract owns
 public schemas, snapshot-scoped handles, partial-result status and consumer
 qualification. LSP, SARIF and SCIP consume projections of the same facts;
-compiler remarks and traces consume their actual pass/phase producers.
-Introspection grants no editor
-workspace access, runtime debug permission or additional proof acceptance path.
+compiler remarks and traces come from the passes and phases they describe.
+Workspace and debugger access follow the tooling authorization rules. Generated
+terms follow the ordinary proof acceptance rules.
 
 ## Design references
 

@@ -1,62 +1,50 @@
 # Slotted e-graphs and independent minimal-CIC kernel diversity
 
-> Design for binder-aware equality saturation via slotted e-graphs and genuine
-> multi-implementation proof-checking diversity over HoldFast's minimal CIC
-> fragment beyond the [first-release verification boundary](../assurance/verification-strategy.md).
+> Design for binder-aware equality saturation and an independent checker for
+> the [minimal CIC fragment](../assurance/verification-strategy.md#research-and-semantic-boundaries).
 
 ## Scope and boundary
 
-Two orthogonal trust- and automation-hardening mechanisms strengthen HoldFast's
-[proof-producing architecture](../assurance/verification-strategy.md#proposed-architecture):
+Slotted e-graphs extend the existing congruence-closure prover with bounded
+reasoning under binders. The mathematical elaborator uses a guarded fallback
+for lambda and beta equalities. [Existing certificates](../../tools/toolchain/proof_certificates.py) · [Qualification record](../assurance/completion-log.md#q25ev-qualify-binder-aware-slotted-e-graph-equality-saturation)
 
-1. **Slotted e-graphs** upgrade bounded congruence closure (complementing
-   [VersionedEGraph](../../tools/toolchain/proof_certificates.py)) to track
-   bound variables natively as explicit **slots**, unifying α-equivalent terms,
-   saturating under `fun x => ...` binders and `.Model.All` quantifiers, and
-   reconstructing capture-avoiding Gallina proof certificates.
-2. **An independent minimal-CIC second proof checker** addresses the shared-TCB
-   weakness noted in the [verification strategy](../assurance/verification-strategy.md#research-and-semantic-boundaries):
-   because `rocq c` and `rocqchk` share Rocq's OCaml implementation, every
-   minimal-CIC module is independently rechecked by a compact, isolated second
-   kernel with zero shared OCaml or Rocq code.
+The independent minimal-CIC checker addresses bugs that `rocq c` and `rocqchk`
+could share because both use Rocq's OCaml implementation. The Python checker
+can recheck selected Gallina units alongside Rocq through `check-minicic --dual`.
+Broader qualification remains open under [Q25ew](../../PLAN.md#q25ew).
 
 <a id="slotted-e-graphs-for-binders"></a>
 
 ## Slotted e-graphs for binder-aware equality saturation
 
-First-order e-graphs duplicate work across α-renamings and cannot reason
-directly beneath binders without fragile de Bruijn shifting leaks. HoldFast's
-slotted e-graph represents each child reference as an `AppliedId(eclass_id, slot_map)`
-with canonical slot normalization:
+HoldFast's slotted e-graph represents bound variables by their binder depth
+in `slot` nodes. Canonical binder names make alpha-equivalent terms share an
+e-class, while free variables retain their spelling.
 
-- **Canonical α-hash-consing:** Inserting `SLam(x, App(f, x))` and
-  `SLam(y, App(f, y))` produces the exact same canonical shape and merges into a
-  single e-class automatically without an explicit α-rewrite rule.
-- **Scoped rollback and budgets:** Trail-backed `push_version` / `pop_version`
-  scopes isolate branch-local equations cleanly while enforcing bounded node,
-  merge, and saturation iteration caps (`MAX_SLOTTED_NODES`,
-  `MAX_SLOTTED_MERGES`, `MAX_SLOTTED_ITERS`).
-- **Certificate soundness:** `explain(lhs, rhs)` extracts a shortest sequence of
-  `CRefl`, `CSymm`, `CTrans`, `CCongrApp`, `CCongrLam`, `CBeta`, and explicit
-  rewrite steps (`CRule`), which reconstructs a standard axiom-free Gallina proof
-  term checked by both Rocq 9.3.0 and the independent minimal-CIC checker.
-  Capture bugs (`lam x. x == lam x. y`) are structurally impossible under
-  verified slot permutations (`slotted_cert_sound`).
+- `fun x => f x` and `fun y => f y` have the same canonical form, so inserting
+  either reuses the same e-class without an alpha-rewrite rule.
+- `push_version` and `pop_version` isolate branch-local equations. Separate
+  caps bound nodes, merges and saturation iterations.
+- `saturate_and_explain(lhs, rhs)` finds a shortest path through recorded
+  equality edges and emits a Gallina certificate for Rocq replay.
+  `slotted_cert_sound` relates the checked certificate to the modeled equality.
+  A negative control checks that `fun x => x` differs from `fun x => y`
+  where `y` is free.
 
 <a id="independent-minimal-cic-second-checker"></a>
 
 ## Independent minimal-CIC second proof checker
 
-Because HoldFast restricts emitted Gallina to a clean, predicative minimal-CIC
-fragment, a standalone second checker fits in a compact, auditable Python module
-with zero external theorem-prover code sharing:
+The standalone Python checker implements a subset of Gallina without sharing
+Rocq code. Its checks include the following features.
 
 - **Enforced minimal-CIC boundary:** Refuses `SProp`, universe/sort
   polymorphism (`Polymorphic`, `Cumulative`, `NonCumulative`),
   `CoInductive`/`CoFixpoint`, `Module Type`, primitive `Register`/`Primitive`,
   `vm_cast_no_check`, `native_cast_no_check`, `native_compute`,
   `Admitted`/`admit`, `Type in Type`, `Unset Guard`/`Unset Positivity`, and
-  unledgered `Axiom`/`Parameter` declarations before parsing.
+  `Axiom`, `Parameter` or `Conjecture` declarations before parsing.
 - **Core trusted checking algorithms:**
   1. **Predicative universe checking:** `Prop : Type(0)`, `Type(i) : Type(i+1)`,
      `Prod(_, Prop) : Prop`, and `Prod(Type(i), Type(j)) : Type(max(i, j))` with
@@ -72,13 +60,12 @@ with zero external theorem-prover code sharing:
      apply a strict structural subterm of the inductive `rec_arg` parameter at
      argument position `rec_arg` (`fix_call_guarded`, `fix_wrong_arg_rejected`),
      rejecting diverging `Fix f (n : nat) := f n` and argument-swapping exploits.
-  4. **Fuel-bounded conversion (`whnf` / `convertible`):** Decides αβδιζ- plus
-     η-conversion along with constructor-indexed `Match` branches and dependent
-     motive instantiation.
+  4. **Fuel-bounded conversion (`whnf` / `convertible`)** checks alpha, beta,
+     delta, iota, zeta and eta conversion, including constructor-indexed `Match`
+     branches and dependent motives. Exhausted fuel leaves the check unresolved.
 
-Dual-kernel verification requires identical acceptance verdicts and closed
-assumption sets from **both** Rocq (`rocq c` + `rocqchk`) and the independent
-minimal-CIC checker.
+Dual-kernel acceptance requires both the independent checker and Rocq
+(`rocq c` and `rocqchk`) to accept the same inputs with empty assumption sets.
 
 ### Local Gallina packages
 
@@ -87,7 +74,7 @@ Supply a root `.v` unit and its reachable local units with repeated
 `Require` declarations resolve qualified references, and `Require Import`
 also exposes the unit's top-level declarations unqualified. The checker
 resolves the dependency graph before checking declarations in each unit.
-Missing units, cycles, unreachable inputs and unledgered assumptions fail.
+Missing units, cycles, unreachable inputs and assumption declarations fail.
 
 ```console
 python tools/run.py holdfast-parser check-minicic Consumer.v --dependency Support.v --dual
@@ -106,7 +93,7 @@ wider checker or a compatible proof-term producer.
 
 | Obligation | Required artifact and refusal predicate |
 | --- | --- |
-| `SE-alpha` | Canonicalize α-equivalent binder terms into distinct `slot` nodes (`slot_idx`); refuse conflating free variables (even `"$slot_0"`) with bound slots. |
+| `SE-alpha` | Give alpha-equivalent terms one canonical form. Keep bound `slot` nodes distinct from free variables, including `"$slot_0"`. |
 | `SE-cert-sound` | Prove `check_cert_sound` and `slotted_cert_sound` over explicit de Bruijn terms (`SEquiv`) and replay reconstructed `SlottedCert` Gallina proofs in Rocq; refuse unproved rewrites and budget overruns. |
 | `SE-capture-avoid` | Prove `eval_subst_sound` and `beta_eval_sound` and reject variable-capture rewrites such as `lam x. x = lam x. y`. |
 | `MC-universes` | Prove `no_type_in_type`, `prod_sort_predicative`, and `large_inductive_rejected`; reject `Type : Type`, impredicative large inductives, `SProp`, and `Polymorphic`. |
@@ -119,7 +106,7 @@ wider checker or a compatible proof-term producer.
 | Component | Artifact | Role |
 | --- | --- | --- |
 | Rocq slotted soundness proof | [slotted_egraph_soundness.v](../../tools/rocq/slotted_egraph_soundness.v) | Zero-axiom `SlottedEGraphSoundness` β/λ-congruence and certificate checker soundness (`rocqchk`) |
-| Slotted e-graph prototype | [slotted_egraph.py](../../tools/toolchain/slotted_egraph.py) | Canonical-slot α-hash-consing, versioned saturation, shortest-path `explain`, and Gallina emitter |
+| Slotted e-graph prototype | [slotted_egraph.py](../../tools/toolchain/slotted_egraph.py) | Canonical-slot α-hash-consing, versioned saturation, shortest-path explanations and Gallina emission |
 | Rocq minimal-CIC spec | [minicic_spec.v](../../tools/rocq/minicic_spec.v) | Zero-axiom `MiniCicSpec` universe non-circularity and negative-inductive refusal specification (`rocqchk`) |
 | Independent second kernel | [minicic_checker.py](../../tools/toolchain/minicic_checker.py) | Standalone minimal-CIC typechecker, Gallina parser, positivity/guard checker, and SHA-256 verdicts |
 | Backlog items | [Q25ev](../../PLAN.md#q25ev) · [Q25ew](../../PLAN.md#q25ew) | Slotted e-graph and independent kernel diversity tracks |

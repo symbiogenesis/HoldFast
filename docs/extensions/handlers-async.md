@@ -5,9 +5,18 @@
 
 ## Boundary and shared resource interface
 
-First release is synchronous. Structured async is a later extension commissioned for a named service after synchronous-component and independent-client gates; its first qualification uses sequential helpers and one structured child (no handler or shared mutable cell required). Handlers begin with deep one-shot continuations (including explicit zero-resumption disposal); runtime multi-shot and shallow rehandling remain deferred research directions whose rules apply only when separately commissioned after showing material benefit over bounded control flow.
+The first release is synchronous. Select structured async for a named service
+after the synchronous component and independent client qualify. Start with
+sequential helpers and one structured child. The initial handler design uses
+deep one-shot continuations, with explicit disposal when a continuation is
+never resumed. Multi-shot and shallow handlers require a separate client and
+measured benefit over bounded control flow.
 
-Async computations own dormant state, compose sequentially, or spawn structured children, realized in VerifiedOS as a finite reaction graph with explicit cleanup and syntactic poll sites. Lowering must prove R-05-100 (no exceptions, unwinding, `longjmp`), R-07-037a (no blocking, internal threads, or inner scheduler), and R-11-006 (schedule obligation); effects confer no ambient authority or dynamic graph changes.
+Async computations can own dormant state, run sequentially or spawn structured
+children. On VerifiedOS, lower them to a finite reaction graph with explicit
+cleanup and poll sites. The lowering proves the exit, cooperative execution
+and scheduling requirements in R-05-100, R-07-037a and R-11-006. Each operation
+uses its declared authority and graph transitions.
 
 ### Interpretation commitment
 
@@ -29,9 +38,16 @@ Suspend(Delta_k, frame, lifetime, Delta_resumed)
   preserves stable storage, closed invariants and restoration at activation
 ```
 
-`Delta_in = Delta_run * Delta_k * Delta_frame` is a proved separating split (including suspended parent permissions and restoration debts); a loan name in `Gamma` grants no access without its `Delta` permission. `Dup` checks nested closures, handlers, and stored continuations transitively; repeated invocations require fresh separated `Delta_i`, and idempotent grades never duplicate owners. Operation contracts supply source event counts separately from use grades and target WCET.
+Prove the separating split `Delta_in = Delta_run * Delta_k * Delta_frame`,
+including suspended parent permissions and restoration debts. Each named loan in
+`Gamma` needs its permission in `Delta`. Check `Dup` through nested closures,
+handlers and stored continuations. Repeated invocations need fresh separated
+`Delta_i`. Operation contracts state source event counts independently of
+graded demand and target worst-case execution time.
 
-Effectful arguments sequence explicitly by value (`bind x <- c; call f(x)` evaluates `c` once with its trace and resource transition; zero use does not erase effects, repeated use does not reevaluate, governed by pure scaling + open CBV bridge; multi-resumption repeats only the captured continuation under its contract).
+The call-by-value rule evaluates an effectful argument once and preserves its
+trace and resource transition. Multi-shot resumption repeats the captured
+continuation under its own contract. [Graded application rule](graded-foundation.md#functions-and-application)
 
 The [synchronous core](../language/core-design.md#loans-and-control-flow) embeds without capture or suspended frames, retaining ordinary returns, resource-indexed errors, and loan restoration (fallible cleanup and suspended loans need extra laws):
 
@@ -98,7 +114,13 @@ Result types/resources may change across branches only if they entail a common p
 
 Live frames occupy preassigned immovable slots holding finite PC state, incarnation, represented environment, handler links, child membership, cancellation latch, bounded mask state, and indexed result slot. Validity restricts reads to initialized variant fields; erasure removes proof obligations while preserving executable bases, extents, tags, and identities. Checked incarnation exhaustion detects stale handles without kernel epochs.
 
-Slots start at incarnation 0, increment per activation, retain their last identity on release, and retire upon reaching max representable incarnation: allocating from a pool with free storage but exhausted incarnations returns `IncarnationExhausted(pool)` with the unchanged dormant computation and input owners (distinguishing permanent retirement from temporary occupancy; restarting a namespace needs a new pool identity or proof all prior capabilities/completions retired).
+A slot assigns incarnation 0 on its first activation and advances the
+incarnation on each later activation. Release retains the last identity and
+retires a slot that has used its maximum incarnation. When storage is free but
+incarnations are exhausted, allocation returns `IncarnationExhausted(pool)`
+and the unchanged dormant computation and input owners. Restarting the
+namespace requires a new pool identity or proof that all previous capabilities
+and completions have retired.
 
 Scopes/continuations own frames; dropping a handle does not detach scope membership. Outside segments, refs name slot + live incarnation under `Suspend` and cannot outlive moving/retiring storage. Handler links are `perform` capabilities, not search positions; returning a frame view transfers a pin/loan until ended (APIs may instead return owners/copies). Inter-core transport needs `Transfer`/`Share`, composition grants, and a publication theorem.
 
@@ -123,7 +145,12 @@ Composition fixes activation order without unplanned wakeups, poll-spins, or wor
 
 ### Sequential async composition
 
-Static types distinguish `await dormant` (sequential execution in current task) from `await child` (observing/joining a registered child); neither creates concurrency, extends lifetime, or grants a fresh cancellation budget. Directly awaited helpers may use caller handler capabilities while the enclosing lexical scope/frame stay live (never relaxing the ban on spawned children capturing outer capabilities); invariants and default dynamic guards close before direct await, even when immediately ready.
+`await dormant` runs a helper sequentially within the current task. `await child`
+observes or joins a child that has already registered. Both use the current
+lifetime and cancellation budget. A directly awaited helper may use the caller's
+handler capabilities while their lexical scope and frame are live. Close open
+invariants and release default dynamic guards before awaiting either kind, even
+when the result is immediately ready.
 
 ```hf
 async Result<Data, Error> Load()
@@ -132,9 +159,35 @@ async Result<Data, Error> Load()
 }
 ```
 
-`ReadAndValidate()` moves captures into a dormant value; `await` executes the caller's checkpoint first (even if ready)—on cancellation, helper `Dispose` cleans up unstarted captures; otherwise the helper runs, saves PC/resources at poll sites on pending (resuming before caller), transfers results/resources on return, and declares any enclosing-failure exit in its contract. Extracting synchronous work into a ready async helper adds an observable checkpoint (preserve behavior via a synchronous helper or unchanged checkpoint placement; test equivalence by latching cancellation before the checkpoint and checking whether the next body write occurs vs clean execution). Specialization accounts for bounded call nesting, local PCs, storage, captures, loans, and cleanup (inlining/out-of-line share one source contract; zero-cost call-graph erasure of unused handler/context capability parameters requires lowering and frame evidence; recursive helpers require static depth bounds and storage/cost proofs; returned views must point into caller backing or outliving pinned regions; resource requests remain explicit and fallible).
+`ReadAndValidate()` moves captures into a dormant value. At the caller's
+checkpoint, accepted cancellation disposes of the unstarted captures. Otherwise
+the helper runs. If pending, it saves its program counter and resources at a
+poll site and resumes before the caller. On return it transfers its result and
+resources. Its contract declares any exit that leaves the enclosing scope.
 
-Caller and helper share the task's cancellation latch and commit phase: precommit helpers cannot silently commit enclosing ops without explicitly consuming the unique commit permission and returning its receipt, after which both follow the bounded postcommit continuation (no rollback by late cancellation; independent service requests keep separate commit/quiescence contracts). Accepted cancellation closes active helper loans and runs helper cleanup before caller cleanup (disposing/transferring dormant values and results once). Cleanup may directly await a cleanup-compatible helper whose effects, storage, and bound were pre-reserved: checkpoints preserve sticky cancellation without abandoning/restarting cleanup or admitting non-cleanup work, spawning, recursion, new commits, or unreserved resources; failures follow bounded recovery/fail-stop without inventing ownership, and finite masks share the task's cancellation bound.
+Even a ready async helper adds a checkpoint when extracted from synchronous
+code. Test an extraction by latching cancellation before that checkpoint and
+checking whether the next body write still occurs. Preserve checkpoint placement
+or extract a synchronous helper when the behavior must stay the same.
+
+Both inline and out-of-line lowering follow the same contract. Specialization
+accounts for call depth, program counters, storage, captures, loans and cleanup.
+Removing unused capability parameters requires lowering and frame evidence.
+Recursive helpers need a static depth bound and storage and cost proofs. Returned
+views require caller backing or pinned storage that outlives them, and resource
+requests expose their failure outcomes.
+
+The caller and helper share a cancellation latch and commit phase. To commit an
+enclosing operation, the helper must consume its unique commit permission and
+return the receipt. Both then follow the bounded postcommit path. Independent
+requests keep their own commit and quiescence contracts.
+
+Accepted cancellation closes active helper loans and runs helper cleanup before
+caller cleanup. It accounts for each dormant value and result once. Cleanup can
+await an admitted helper with reserved effects, storage and work. Checkpoints
+retain the latch and continue that cleanup. The cleanup graph permits only its
+declared operations and excludes spawning, recursion and new commits. Failures
+follow bounded recovery or fail-stop, and masks count against the same task bound.
 
 ### Task completion and scope failure
 
@@ -210,7 +263,24 @@ B_cancel_request(t) = B_decide(t)
 B_terminal(t) >= max(B_normal_from_start(t), B_cancel_request(t))
 ```
 
-In one elapsed time unit, `B_decide` spans request/expiry origin to cancel/commit decision (delivery includes propagation/reoffers; checkpoint includes masks) and suffixes run from there (e.g., delay 5 + committed work 10 + tail 1 = 16, not `max(6, 11)`). Sums conservatively serialize children fixed at cleanup entry (including post-latch registrations; `B_terminal(child)` includes cancel/normal/unstarted/grandchildren; `B_collect` covers parent handling; `B_normal_from_start` includes registration-to-activation delay; release still awaits completion, readers, erasure, revocation, and sweep). Direct awaited helpers add work/waits/checkpoints once to the enclosing task (either expanded or via subgraph summary, never double-counted or resetting masks). Witnesses state units matching [RingContract.v](https://github.com/symbiogenesis/VerifiedOS/blob/main/proofs/RingContract.v) (`cancellation_interval`/`op_max_to_terminal`) and [CopyRingService.v](https://github.com/symbiogenesis/VerifiedOS/blob/main/proofs/CopyRingService.v) (unconnected to HoldFast frames/waits here). Progress assumes admitted WCET, cadence, live generations, bounded quiescence, and delivery without scheduler fairness; unbounded/unavailable peers require failure/teardown branches or no hard progress claim.
+Use the same elapsed-time unit for every term. `B_decide` runs from the request
+or expiry to the decision, including delivery, reoffers, propagation and masks.
+Then add the selected suffix. For example, a decision delay of 5, committed work
+of 10 and tail of 1 give a bound of 16.
+
+Sum child bounds over the children registered at cleanup entry, including those
+registered after the latch. Each child bound covers its descendants and
+unstarted, cancelled and normal paths. `B_collect` covers parent handling, and
+`B_normal_from_start` includes the registration-to-activation delay. Storage
+release also needs completion, reader release, erasure and any revocation and
+sweep. Charge a directly awaited helper once, either as expanded steps or as a
+subgraph summary, under the enclosing task's mask budget.
+
+Progress requires admitted worst-case execution time, activation cadence, live
+generations, bounded quiescence and bounded delivery. An unbounded or unavailable
+peer needs a bounded failure or teardown path for a hard progress claim. Bind
+witness units to the actual service timing contract. [Ring timing model](https://github.com/symbiogenesis/VerifiedOS/blob/main/proofs/RingContract.v) ·
+[Copy service model](https://github.com/symbiogenesis/VerifiedOS/blob/main/proofs/CopyRingService.v)
 
 <a id="qualification"></a>
 

@@ -6,60 +6,47 @@
 
 ## Scope and boundary
 
-Three verification and representation facilities eliminate boilerplate across
-algorithmic termination/cost proofs, infinite reactive OS services, and
-packed CHERI hardware/wire serialization:
+The prototypes address three distinct obligations.
 
-1. **Unified linear resource and amortized time credits in `Delta`** model
-   abstract step/work credits alongside amortized potential functions inside
-   the [resource context](graded-foundation.md#dimensions-and-lawful-domains),
-   unifying `decreases` termination witnesses with `Work`/`PeakFrames` budgets.
-2. **Interaction Trees and copattern guarded recursion** represent potentially
-   non-terminating reactive event loops cleanly inside HoldFast's
-   [cofixpoint-free CIC profile](../assurance/verification-strategy.md#research-and-semantic-boundaries)
-   via fuel/step-indexed ITrees paired with syntactic copattern guardedness.
-3. **Declarative bit-level layout and lens algebra** synthesize checked packed
-   field getters/setters, padding zeroization, and CHERI 16-byte capability
-   granule alignment directly into `.Model` refinement proofs.
+1. Linear credits and amortized potential account for work in the
+   [resource context](graded-foundation.md#dimensions-and-lawful-domains).
+2. Step-indexed interaction trees model reactive loops within the
+   [minimal CIC profile](../assurance/verification-strategy.md#research-and-semantic-boundaries).
+3. Declarative layout lenses describe packed field access, padding and CHERI
+   capability alignment for representation proofs.
 
 <a id="unified-linear-resource-credits"></a>
 
 ## Unified linear resource and amortized time credits
 
-Resource credits extend `Delta` with affine/linear integer tokens `$(n)`
-governed by strict splitting and non-duplication laws:
+Resource credits extend `Delta` with tokens `$(n)` for nonnegative work
+budgets. Each credit can be spent once.
 
-- **Conservation and frame:** `credit_split` partitions credits across
-  subcomputations cleanly without forging (`credit_conservation`); unused
-  credits frame unchanged across calls (`credit_frame_rule`).
-- **Termination unification:** Because every recursive call or loop iteration
-  strictly consumes at least one credit, any finite initial budget gives an
-  immediate termination witness (`finite_credit_implies_termination`,
-  `loop_exec_bounded_by_credits`), uniting structural `decreases` clauses with
-  reaction-graph step bounds.
-- **Amortized potential (`AARA`):** `PotentialJudg` unifies linear credits with
-  potential functions `Phi(state)` (`potential_judg_sound`), including the
-  two-stack queue (`two_stack_enqueue_potential_judg`,
-  `two_stack_dequeue_potential_judg`) so expensive periodic work draws directly
-  from stored potential while preserving constant per-operation interfaces.
+- `credit_split` partitions a budget across subcomputations.
+  `credit_conservation` accounts for spending and `credit_frame_rule` preserves
+  credits outside a call's budget.
+- When every loop iteration or recursive call spends at least one credit, a
+  finite budget bounds the number of iterations or calls. The model checks
+  this connection with `finite_credit_implies_termination` and
+  `loop_exec_bounded_by_credits`.
+- `PotentialJudg` combines credits with stored potential `Phi(state)`.
+  The two-stack queue proofs use that potential to pay for occasional transfers
+  under a constant amortized operation budget.
 
 <a id="guarded-interaction-trees"></a>
 
 ## Interaction trees and copattern guarded recursion
 
-HoldFast bans Rocq's `CoInductive` and `CoFixpoint` mechanisms from its kernel
-profile due to modularity and guard-checker complexity. Reactive services
-instead use **step-indexed Interaction Trees (`ITree E R`)** and **copattern
-guardedness checking**:
+The reactive-service prototype uses finite interaction trees (`ITree E R`)
+and a copattern guardedness check within the cofixpoint-free kernel profile.
 
-- **Step-indexed encoding:** `ITree E R` offers `ITFuelOut`, `ITRet r`, `ITTau k`,
-  and `ITVis e k` parameterized by event signature `E : Type -> Type`;
-  `approx` and `guarded_iter_coherent` model coherent infinite reactive trees
-  structurally over `nat` horizons without `CoFixpoint`.
-- **Productivity without `CoFixpoint`:** `guarded_iter` requires every
-  recursive unfolding to emit an observable `ITTau` or `ITVis` step before
-  re-entering the loop (`guarded_iter_productive`), ensuring structurally
-  decreasing recursion in minimal CIC.
+- `ITree E R` exposes fuel exhaustion (`ITFuelOut`), return (`ITRet r`),
+  an internal step (`ITTau k`) or a visible event (`ITVis e k`). The event
+  signature is `E : Type -> Type`. The model relates runs across finite horizons
+  with `approx` and `guarded_iter_coherent`.
+- `guarded_iter` emits an internal step or a visible event before each recursive
+  unfolding. `guarded_iter_productive` describes the emitted step and the
+  structurally smaller fuel budget.
 - **Trace and handler laws:** Monadic laws (`bind_ret_l`, `bind_ret_r`,
   `bind_assoc`), handler interpretation (`interp_ret`, `interp_bind`), and weak
   equivalence up to finite `ITTau` steps (`eutt_n`, `eutt_n_tau_l`,
@@ -70,18 +57,19 @@ guardedness checking**:
 
 ## Declarative bit-level layout and lens algebra
 
-Packed wire headers and CHERI-capable structures declare field offsets and
-bit widths declaratively rather than hand-writing shift/mask codecs:
+The layout prototype takes field offsets and widths for packed wire headers
+and CHERI-capable structures.
 
 - **Disjointness and bounds:** Every declared field `BitRange { bit_off, bit_width }`
   must have positive width, fit within total layout size, and be pairwise
   disjoint from all sibling fields (`ranges_disjoint`).
 - **CHERI capability alignment:** Fields holding hardware capabilities enforce
-  128-bit (16-byte) offset alignment (`bit_off mod 128 = 0`) and exact 128-bit
-  width so tag-bearing capability stores never tear or alias ordinary scalar fields.
+  a 128-bit (16-byte) alignment and width. The layout proof checks disjointness
+  from scalar fields. The machine interpretation must still establish the
+  behavior and tag effects of capability loads and stores.
 - **Synthesized lens laws:** Bitwise `get_bits` / `set_bits` operations paired
   with `zero_padding` generate closed-context Rocq lemmas for round-trip
-  (`get_set_same`), overwrite idempotence (`set_set_same`), disjoint frame
+  (`get_set_same`), last-write behavior (`set_set_same`), disjoint frame
   preservation (`get_set_other`), and padding confidentiality
   (`zero_padding_clears_pad_bit`).
 
