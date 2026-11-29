@@ -6,7 +6,7 @@ import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import override
+from typing import ClassVar, override
 
 from toolchain import trace_browser
 from toolchain.site import SiteFile, build_site, write_site
@@ -72,7 +72,9 @@ window.addEventListener('load', async () => {
 
 
 class _Handler(SimpleHTTPRequestHandler):
-    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".mjs": "text/javascript"}
+    extensions_map: ClassVar[dict[str, str]] = {
+        **SimpleHTTPRequestHandler.extensions_map, ".mjs": "text/javascript",
+    }
 
     @override
     def log_message(self, format: str, *args: object) -> None:
