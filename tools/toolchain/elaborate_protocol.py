@@ -27,8 +27,10 @@ def syntax_nodes(node: Node) -> Iterator[Node]:
         current = pending.pop()
         yield current
         for value in current.values():
-            children = value if isinstance(value, list) else [value]
-            pending.extend(child for child in children if isinstance(child, dict) and "kind" in child)
+            if isinstance(value, list):
+                pending.extend([child for child in value if isinstance(child, dict) and "kind" in child])
+            elif isinstance(value, dict) and "kind" in value:
+                pending.append(value)
 
 
 _FIELDS: dict[str, set[str]] = {
@@ -114,6 +116,9 @@ _FIELDS: dict[str, set[str]] = {
     "assert": {"value", "by"}, "proof": {"body"},
     "hole": {"name"},
 }
+for _fields in _FIELDS.values():
+    _fields.update(("kind", "span"))
+
 _OPTIONAL_FIELDS = {
     "parameter": {"const"},
     "lambda_parameter": {"const"},
@@ -1164,8 +1169,11 @@ class _Protocol:
         fields = _FIELDS.get(kind)
         if fields is None:
             raise self.error("unsupported", f"'{kind}' is outside mathematical elaboration", node)
-        optional = _OPTIONAL_FIELDS.get(kind, set())
-        if (set(node) - optional != {"kind", "span", *fields}
+        optional = _OPTIONAL_FIELDS.get(kind)
+        actual = set(node)
+        if optional is not None:
+            actual.difference_update(optional)
+        if (actual != fields
                 or ("const" in node and type(node["const"]) is not bool)):
             raise self.error("protocol", f"invalid fields for '{kind}'", node)
         if kind in _SYNTAX_WORDS:
@@ -1175,8 +1183,7 @@ class _Protocol:
                 raise self.error("protocol", f"invalid syntax word for '{kind}.{field}'", node)
         if node.get("const", False) and kind == "lambda_parameter" and node["type"] is None:
             raise self.error("protocol", "a constant lambda parameter requires an explicit type", node)
-        if ("grade" in fields or "grade" in optional) and node.get("grade") is not None:
-            grade = node["grade"]
+        if (grade := node.get("grade")) is not None:
             if not isinstance(grade, dict) or not isinstance(grade.get("kind"), str):
                 raise self.error("protocol", "optional grade must be null or a located syntax node", node)
             self._span(grade.get("span"), span)

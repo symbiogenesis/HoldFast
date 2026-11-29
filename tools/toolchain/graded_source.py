@@ -4662,12 +4662,6 @@ class ModuleReplay:
         annotations: list[Node] = []
         grade_generics: list[Node] = []
         box_uses: list[Node] = []
-        signature = (
-            [*cast("list[Node]", declaration["parameters"]), cast("Node", declaration["result"])]
-            if declaration["kind"] in {"definition", "function"} else []
-        )
-        interface_nodes = {id(node) for part in signature for node in syntax_nodes(part)}
-        box_interface = False
         for node in syntax_nodes(declaration):
             if node["kind"] == "generic_parameter" and node["mode"] == "grade":
                 grade_generics.append(node)
@@ -4682,8 +4676,6 @@ class ModuleReplay:
                     if self._is_box_name(path):
                         box_uses.append(node)
                         modal = True
-                        if id(node) in interface_nodes:
-                            box_interface = True
                     elif (path in self.modal_definitions
                           or path in self.union_ctor_names
                           or ((imported := resolve_import(path)) is not None and imported[1].modal)
@@ -4698,6 +4690,13 @@ class ModuleReplay:
             return set(), None
         if declaration["kind"] not in {"definition", "function", "theorem", "lemma"}:
             raise protocol.error("unsupported", "graded checking supports definitions, functions, theorems, and data declarations", annotations[0])
+
+        signature = (
+            [*cast("list[Node]", declaration["parameters"]), cast("Node", declaration["result"])]
+            if declaration["kind"] in {"definition", "function"} else []
+        )
+        interface_nodes = {id(node) for part in signature for node in syntax_nodes(part)}
+        box_interface = any(id(node) in interface_nodes for node in box_uses)
 
         # Determine domain from explicit parameter/local annotations or <grade q : D> generic!
         domain: GradeDomain | CustomDomainSpec | None = None
