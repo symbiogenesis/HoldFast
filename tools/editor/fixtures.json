@@ -50,6 +50,13 @@
         {"text": "ghost", "scope": "keyword.control.holdfast"},
         {"text": "1", "scope": "constant.numeric.holdfast"}
       ]
+    },
+    {
+      "name": "contextual-shared-name",
+      "source": "module Contextual;\npublic record Data(Nat shared);\n",
+      "scopes": [
+        {"text": "shared", "scope": "source.holdfast", "tree_scope": "variable"}
+      ]
     }
   ],
   "negative": [

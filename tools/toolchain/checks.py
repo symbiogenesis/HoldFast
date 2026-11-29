@@ -734,7 +734,7 @@ def _js_module_findings(rel: str, text: str) -> list[str]:
     declared = _collect_js_declarations(tokens)
     known = declared | _JS_GLOBALS | _JS_KEYWORDS
     if rel == "tools/editor/tree-sitter/grammar.js":
-        known |= {"module", "grammar", "seq", "choice", "optional", "repeat", "repeat1", "token"}
+        known |= {"module", "grammar", "seq", "choice", "optional", "repeat", "repeat1", "token", "alias"}
     paren_stops = frozenset({")"})
     m = len(tokens)
     for idx, (kind, val, ln, cl) in enumerate(tokens):
