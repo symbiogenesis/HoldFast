@@ -936,6 +936,9 @@
                 "null"
               ]
             },
+            "gallina_sha256": {
+              "$ref": "#/$defs/digest"
+            },
             "reason": {
               "type": [
                 "string",

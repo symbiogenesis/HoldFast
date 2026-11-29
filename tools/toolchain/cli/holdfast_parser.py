@@ -555,24 +555,31 @@ def _run_derive_codec(root: Path, args: argparse.Namespace) -> dict[str, object]
 
 def _run_inspect_math(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import math_inspection  # noqa: PLC0415
+    from toolchain.elaborate_types import MAX_OUTPUT_BYTES  # noqa: PLC0415
 
     source = holdfast_parser.read_source(args.source)
     query_req = _load_structured_file(args.query) if args.query is not None else None
+    gallina = None
+    if args.gallina is not None:
+        with args.gallina.open("rb") as stream:
+            gallina = stream.read(MAX_OUTPUT_BYTES + 1)
     if args.snapshot is not None:
+        with args.snapshot.open("rb") as stream:
+            publication = stream.read(math_inspection.MAX_EXPORT_BYTES + 1)
         return math_inspection.verify_and_query_snapshot(
-            args.snapshot.read_bytes(), source, request=query_req,
+            publication, source, request=query_req, gallina=gallina,
         )
     if args.workspace is not None and args.lock is not None:
         snapshot = math_inspection.inspect_locked_package(
             root, args.workspace, args.lock, module=args.module,
         )
     else:
-        snapshot = math_inspection.inspect_math_source(root, source, uri=args.source.as_uri())
+        snapshot = math_inspection.inspect_math_source(root, source, uri=args.source.resolve().as_uri())
     if args.output is not None:
         with atomic_path(args.output) as pending:
             pending.write_bytes(snapshot.publication)
-    if query_req is not None:
-        return snapshot.query(source, query_req)
+    if query_req is not None or gallina is not None:
+        return snapshot.query(source, query_req, gallina=gallina)
     return snapshot.export()
 
 
@@ -1214,6 +1221,7 @@ def main(argv: list[str] | None = None) -> int:
     math_insp.add_argument("--lock", type=Path, help="locked package lockfile")
     math_insp.add_argument("--module", help="target module inside locked package")
     math_insp.add_argument("--snapshot", type=Path, help="verify and query an exported snapshot JSON offline")
+    math_insp.add_argument("--gallina", type=Path, help="verify exact Gallina bytes and enable generated-origin queries")
     math_insp.add_argument("--query", type=Path, help="bounded JSON query request")
     math_insp.add_argument("--output", type=Path, help="atomically export the snapshot JSON")
     diag_sess = commands.add_parser(

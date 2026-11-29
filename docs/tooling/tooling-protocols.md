@@ -220,6 +220,32 @@ Bulk limits: 65,536 B source, 1,024 declarations, 4,096 occurrences, 16,384 conc
 
 [Offline reader](../../tools/toolchain/inspection_reader.py) (`holdfast inspect SOURCE --snapshot EXPORT.json [--query REQUEST.json]`) runs without worker invocation, rechecking URI/digest/config/target/producer, exact concrete reconstruction, handles, tree reciprocity/preorder, spans/spellings, complete inventories, links, and all 15 queries ([tests](../../tools/tests/test_holdfast_inspection_reader.py); structural consumer only).
 
+### Mathematical generated origins
+
+Run `python tools/run.py holdfast-parser inspect-math SOURCE --output EXPORT.json`
+to export the mathematical inspection snapshot. With `--workspace` and `--lock`,
+the selected module supplies the source and Gallina origins. Pass that module's
+authored file as `SOURCE` when querying its snapshot.
+
+For a generated location, run
+`python tools/run.py holdfast-parser inspect-math SOURCE --snapshot EXPORT.json --gallina MODULE.v --query REQUEST.json`.
+The request uses `schema` 1, the `snapshot_sha256` as `snapshot`,
+`operation` equal to `generated-origin` and the zero-based UTF-8 byte position
+as `generated_offset`. Use `module.v` from [source-map export](#generated-source-maps)
+for standalone source or extract the selected module text from the
+[locked build bundle](elaboration-prototype.md#locked-mathematical-packages).
+
+The offline reader compares the exact Gallina digest and checks each origin's
+snippet, ordered line range and source spans. A checked response carries that
+digest and either one origin or an empty `items` array for an unmapped position.
+The origin includes the authored operation and enclosing declaration spans for
+generated arithmetic proofs. Preludes, unmapped compiler helpers, line ends and
+EOF return empty results. Changed output bytes, incomplete elaboration and invalid
+coordinate boundaries refuse. The lookup uses the published elaboration origins
+and runs without a parser, compiler or kernel process.
+[Schema](../../tools/toolchain/math_inspection.schema.json) ·
+[Controls](../../tools/tests/test_holdfast_math_inspection.py)
+
 ## Syntax grammars and highlighting
 
 The distributed [editor syntax assets](highlighting.md) implement this boundary
