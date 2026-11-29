@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import tempfile
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -158,6 +159,25 @@ def _compiler_fixture(directory: Path, files: dict[str, object], trace_lines: li
                          "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
                          "preprocessed_sha256": hashlib.sha256(unit.read_bytes()).hexdigest()})
     return programs
+
+
+def _execution_variants(
+    directory: Path, mutations: Iterable[str], *, available: bool = False,
+) -> Iterator[tuple[str, dict[str, object], Callable[[Path], Path]]]:
+    """Start each control with the same report and restore any files edited by the previous control."""
+    baseline = _execution_fixture(directory, available=available)
+    originals: dict[Path, bytes] = {}
+
+    def edit(path: Path) -> Path:
+        if path not in originals:
+            originals[path] = path.read_bytes()
+        return path
+
+    for mutation in mutations:
+        yield mutation, copy.deepcopy(baseline), edit
+        for path, raw in originals.items():
+            path.write_bytes(raw)
+        originals.clear()
 
 
 def _fixture_lowering(source: bytes, outputs: Path) -> dict[str, object]:
@@ -918,8 +938,7 @@ def _execution_coverage() -> None:
                      "trace-digest", "roundtrip", "image-size", "missing-image", "rehashed-image",
                      "rehashed-trace", "rehashed-verdict", "no-trace", "missing-simulator", "missing-profile",
                      "promoted-compiler", "boolean-available", "unavailable-claims")
-        for mutation in mutations:
-            report = _execution_fixture(directory)
+        for mutation, report, edit in _execution_variants(directory, mutations):
             runs = cast("dict[str, dict[str, object]]", report["purecap_cheri_runs"])
             row = runs["pass"]
             process = cast("dict[str, object]", row["process"])
@@ -934,7 +953,7 @@ def _execution_coverage() -> None:
                 command = cast("list[str]", process["command"])
                 command[{"command": 0, "profile-command": 2, "image-command": -1}[mutation]] = "other-subject"
             elif mutation == "missing-log":
-                log.unlink()
+                edit(log).unlink()
             elif mutation == "log-alias":
                 process["log"] = str(directory / "purecap_bounds-trap.sail.log")
             elif mutation == "log-hash":
@@ -950,15 +969,15 @@ def _execution_coverage() -> None:
                                   "image-size": ("image_bytes", 0)}[mutation]
                 row[field] = changed
             elif mutation == "missing-image":
-                elf.unlink()
+                edit(elf).unlink()
             elif mutation == "rehashed-image":
-                elf.write_bytes(b"substitute image")
+                edit(elf).write_bytes(b"substitute image")
             elif mutation in {"rehashed-trace", "rehashed-verdict", "no-trace"}:
                 raw = log.read_bytes()
                 raw = (raw.replace(b"FEA0825B", b"00000093") if mutation == "rehashed-trace"
                        else raw.replace(b"SUCCESS", b"FAILURE: 7") if mutation == "rehashed-verdict"
                        else b"SUCCESS\n")
-                log.write_bytes(raw)
+                edit(log).write_bytes(raw)
                 process.update(log_sha256=hashlib.sha256(raw).hexdigest(), stdout_bytes=len(raw),
                                stdout_sha256=hashlib.sha256(raw).hexdigest(), stderr_bytes=0,
                                stderr_sha256=hashlib.sha256(b"").hexdigest())
@@ -991,8 +1010,7 @@ def _scalar_cold_branch_coverage() -> None:
     }
     with tempfile.TemporaryDirectory(prefix="holdfast-slice-cold-branch-") as temporary:
         directory = Path(temporary)
-        for mutation, diagnostic in refusals.items():
-            report = _execution_fixture(directory)
+        for mutation, report, edit in _execution_variants(directory, refusals):
             row = cast("dict[str, object]", report["scalar_cold_branch"])
             process = cast("dict[str, object]", row["process"])
             elf = directory / COLD_BRANCH_ELF
@@ -1003,18 +1021,18 @@ def _scalar_cold_branch_coverage() -> None:
             elif mutation == "wrong-word":
                 row["word"] = 0x13
             elif mutation == "passing-image":
-                elf.write_bytes((directory / "purecap_pass.elf").read_bytes())
+                edit(elf).write_bytes((directory / "purecap_pass.elf").read_bytes())
             elif mutation == "passing-command":
                 cast("list[str]", process["command"])[-1] = str(directory / "purecap_pass.elf")
             else:
                 log = elf.with_suffix(".sail.log")
                 raw = log.read_bytes().replace(b"0000000000000042", b"0000000000000043")
-                log.write_bytes(raw)
+                edit(log).write_bytes(raw)
                 process.update(log_sha256=hashlib.sha256(raw).hexdigest(),
                                stdout_sha256=hashlib.sha256(raw[:int(str(process["stdout_bytes"]))]).hexdigest())
             with raises(ValueError, msg=f"rehashed cold-branch control accepted {mutation}") as raised:
                 slice_harness._retained_execution(report, directory, dict(slice_harness._artifacts(directory)))
-            ensure(diagnostic in str(raised.exception), f"{mutation} reached the wrong cold-branch refusal")
+            ensure(refusals[mutation] in str(raised.exception), f"{mutation} reached the wrong cold-branch refusal")
 
 
 def _compiler_coverage() -> None:
@@ -1022,11 +1040,11 @@ def _compiler_coverage() -> None:
           patch.object(slice_harness.packet_entry, "observe", return_value=ENTRY_OBSERVATION)):
         directory = Path(temporary) / "slice-fixture"
         directory.mkdir()
-        for mutation in ("none", "availability", "compiler-path", "compiler-hash", "clight-path", "clight-hash",
-                         "assembly-hash", "assembly-lines", "interp-code", "boolean-code", "sail-verdict",
-                         "trace-count", "trace-digest", "roundtrip", "missing-control", "duplicate-control",
-                         "wrong-control", "target-code", "interp-control-code", "missing-clight", "missing-assembly"):
-            report = _execution_fixture(directory, available=True)
+        mutations = ("none", "availability", "compiler-path", "compiler-hash", "clight-path", "clight-hash",
+                     "assembly-hash", "assembly-lines", "interp-code", "boolean-code", "sail-verdict",
+                     "trace-count", "trace-digest", "roundtrip", "missing-control", "duplicate-control",
+                     "wrong-control", "target-code", "interp-control-code", "missing-clight", "missing-assembly")
+        for mutation, report, edit in _execution_variants(directory, mutations, available=True):
             compiler = cast("dict[str, object]", report["compcert_sail"])
             fields: dict[str, tuple[str, object]] = {
                 "availability": ("available", False), "compiler-path": ("ccomp_path", "other-compiler"),
@@ -1050,7 +1068,8 @@ def _compiler_coverage() -> None:
                     field = {"wrong-control": "name", "target-code": "target_code", "interp-control-code": "interp_code"}[mutation]
                     controls[0][field] = "another-control" if mutation == "wrong-control" else 0
             elif mutation in {"missing-clight", "missing-assembly"}:
-                (directory / "first_slice" / ("first_slice.light.c" if mutation == "missing-clight" else "first_slice.s")).unlink()
+                name = "first_slice.light.c" if mutation == "missing-clight" else "first_slice.s"
+                edit(directory / "first_slice" / name).unlink()
             try:
                 slice_harness._retained_execution(report, directory, dict(slice_harness._artifacts(directory)))
             except (ValueError, TypeError, OSError) as error:
@@ -1071,8 +1090,7 @@ def _compiler_process_coverage() -> None:
           patch.object(slice_harness.packet_entry, "observe", return_value=ENTRY_OBSERVATION)):
         directory = Path(temporary) / "slice-fixture"
         directory.mkdir()
-        for mutation in mutations:
-            report = _execution_fixture(directory, available=True)
+        for mutation, report, edit in _execution_variants(directory, mutations, available=True):
             compiler = cast("dict[str, object]", report["compcert_sail"])
             programs = cast("list[dict[str, object]]", compiler["programs"])
             program = programs[0]
@@ -1104,7 +1122,7 @@ def _compiler_process_coverage() -> None:
                         "effective-input": directory / "first_slice/first_slice.i",
                         "interpreter-input": directory / "first_slice.interp/first_slice.i",
                         "image": directory / "first_slice.elf"}[mutation]
-                path.write_bytes(b"changed retained subject")
+                edit(path).write_bytes(b"changed retained subject")
             elif mutation in {"image-size", "boolean-image-size"}:
                 program["image_bytes"] = 1 if mutation == "image-size" else True
             elif mutation in {"summary-trace", "summary-count", "summary-roundtrip"}:
@@ -1132,7 +1150,7 @@ def _compiler_process_coverage() -> None:
                 else:
                     stdout = "SUCCESS\n"
                 raw = (stdout + stderr).encode()
-                Path(str(process["log"])).write_bytes(raw)
+                edit(Path(str(process["log"]))).write_bytes(raw)
                 process.update(log_sha256=hashlib.sha256(raw).hexdigest(), stdout_bytes=len(stdout.encode()),
                                stdout_sha256=hashlib.sha256(stdout.encode()).hexdigest(), stderr_bytes=len(stderr.encode()),
                                stderr_sha256=hashlib.sha256(stderr.encode()).hexdigest())
