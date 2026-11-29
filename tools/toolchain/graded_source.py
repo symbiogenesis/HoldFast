@@ -3709,6 +3709,14 @@ class _CoreLowerer:
 # ---------------------------------------------------------------------------
 
 
+_CERT_HEADER = (
+    "From Corelib Require Import Init.Datatypes.\n"
+    "From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.\n"
+    "Require Import graded_pure graded_domains graded_core graded_core_source.\n"
+    "Import ListNotations GradedDomains GradedCore GradedCoreSource.\n"
+)
+
+
 def _certificate(
     definitions: list[_Definition],
     source_hash: str,
@@ -3730,10 +3738,7 @@ def _certificate(
         subgraded = spec.subgraded
 
     lines = [
-        "From Corelib Require Import Init.Datatypes.",
-        "From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.",
-        "Require Import graded_pure graded_domains graded_core graded_core_source.",
-        "Import ListNotations GradedDomains GradedCore GradedCoreSource.",
+        _CERT_HEADER.rstrip("\n"),
         f"(* Source SHA256: {source_hash} *)",
     ]
     if provider_receipts is not None and provider_receipts:
@@ -4134,6 +4139,9 @@ def _support(root: Path, compiler: list[str], directory: Path, files: tuple[str,
     )
 
 
+_REAL_SUPPORT = _support
+
+
 def _rocq_top_command(compiler: list[str]) -> list[str] | None:
     if len(compiler) >= 2 and Path(compiler[-2]).name == "rocq" and compiler[-1] == "c":
         return [*compiler[:-1], "top", "-q"]
@@ -4301,6 +4309,230 @@ def _replay_single_session(compiler: list[str], directory: Path, lowerer: _CoreL
             stderr_pipe.close()
 
 
+class _PersistentRocqSession:
+    """Long-lived ``rocq top -q`` worker keeping graded support units loaded across declarations."""
+
+    def __init__(self, top_cmd: list[str], directory: Path) -> None:
+        self._top_cmd = list(top_cmd)
+        self._directory = directory
+        self._cond = threading.Condition()
+        self._lock = threading.Lock()
+        self._out_lines: list[str] = []
+        self._err_lines: list[str] = []
+        self._stdout_eof = False
+        self._closed = False
+        self._seq = 0
+        self._proc = subprocess.Popen(
+            self._top_cmd,
+            cwd=directory,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        if self._proc.stdin is None or self._proc.stdout is None or self._proc.stderr is None:
+            self.close()
+            raise RuntimeError("failed to open rocq top stdio pipes")
+        self._stdin = self._proc.stdin
+        self._stdout = self._proc.stdout
+        self._stderr = self._proc.stderr
+        self._out_thread = threading.Thread(
+            target=self._drain, args=(self._stdout, self._out_lines, True), daemon=True,
+        )
+        self._err_thread = threading.Thread(
+            target=self._drain, args=(self._stderr, self._err_lines, False), daemon=True,
+        )
+        self._out_thread.start()
+        self._err_thread.start()
+        try:
+            self._load_prelude()
+        except BaseException:
+            self.close()
+            raise
+
+    def _load_prelude(self) -> None:
+        self._stdin.write(_CERT_HEADER + "Eval vm_compute in (tt, 0).\n")
+        self._stdin.flush()
+        self._wait_sentinel(0, 0)
+        with self._cond:
+            init_err = "".join(self._err_lines)
+        if "Error:" in init_err:
+            raise RuntimeError(f"graded support prelude failed to load: {init_err.strip()}")
+
+    @property
+    def is_alive(self) -> bool:
+        return not self._closed and self._proc.poll() is None
+
+    def _drain(self, stream: TextIO, lines: list[str], is_stdout: bool) -> None:
+        try:
+            while line := stream.readline():
+                with self._cond:
+                    lines.append(line)
+                    self._cond.notify_all()
+        finally:
+            with self._cond:
+                if is_stdout:
+                    self._stdout_eof = True
+                self._cond.notify_all()
+
+    @staticmethod
+    def _remaining(top_cmd: list[str]) -> float:
+        deadline = REPLAY_DEADLINE.get()
+        budget = 30.0 if deadline is None else min(30.0, deadline - time.monotonic())
+        if budget <= 0:
+            raise subprocess.TimeoutExpired(top_cmd, 0)
+        return budget
+
+    def _wait_sentinel(self, out_start: int, marker: int) -> None:
+        sentinel = f"     = (tt, {marker})"
+        budget = self._remaining(self._top_cmd)
+        deadline_ts = time.monotonic() + budget
+        with self._cond:
+            scan_idx = out_start
+            while not self._closed:
+                while scan_idx < len(self._out_lines):
+                    if sentinel in self._out_lines[scan_idx]:
+                        return
+                    scan_idx += 1
+                if self._stdout_eof:
+                    raise RuntimeError("rocq top exited unexpectedly during graded replay")
+                rem = deadline_ts - time.monotonic()
+                if rem <= 0:
+                    raise subprocess.TimeoutExpired(self._top_cmd, budget)
+                self._cond.wait(timeout=rem)
+            raise RuntimeError("persistent rocq top session was closed")
+
+    def replay(self, lowerer: _CoreLowerer, certificate: str) -> tuple[list[list[object]], str]:
+        with self._lock:
+            if not self.is_alive:
+                raise RuntimeError("persistent rocq top session is not running")
+            if not certificate.startswith(_CERT_HEADER):
+                raise ValueError("certificate missing expected support header")
+            body = certificate[len(_CERT_HEADER) :]
+            self._seq += 1
+            seq = self._seq
+            mod_name = f"_HFReplay_{seq}"
+            try:
+                return self._run_replay_round(lowerer, certificate, body, mod_name, seq)
+            except BaseException:
+                self.close()
+                raise
+
+    def _run_replay_round(
+        self,
+        lowerer: _CoreLowerer,
+        certificate: str,
+        body: str,
+        mod_name: str,
+        seq: int,
+    ) -> tuple[list[list[object]], str]:
+        with self._cond:
+            out_start = len(self._out_lines)
+            err_start = len(self._err_lines)
+        self._stdin.write(
+            f"Module {mod_name}.\n{body}\nCheck source_replays.\n"
+            f"Eval vm_compute in (tt, {2 * seq}).\n"
+        )
+        self._stdin.flush()
+        self._wait_sentinel(out_start, 2 * seq)
+        with self._cond:
+            phase1_out = "".join(self._out_lines[out_start:])
+            phase1_err = "".join(self._err_lines[err_start:])
+        rc = 0 if self._proc.poll() is None else int(self._proc.returncode)
+        if rc == 0 and "Error:" in phase1_err:
+            rc = 1
+        rows = _verdict(
+            lowerer,
+            subprocess.CompletedProcess(self._top_cmd, rc, phase1_out, phase1_err),
+        )
+        if self._proc.poll() is not None:
+            raise RuntimeError("graded source prover exited before row pin")
+        pinned = _pinned_theorems(lowerer, rows)
+        with self._cond:
+            out2_start = len(self._out_lines)
+            err2_start = len(self._err_lines)
+        self._stdin.write(
+            f"{pinned}Check source_rows_match.\nEnd {mod_name}.\n"
+            f"Eval vm_compute in (tt, {2 * seq + 1}).\n"
+        )
+        self._stdin.flush()
+        self._wait_sentinel(out2_start, 2 * seq + 1)
+        with self._cond:
+            phase2_out = "".join(self._out_lines[out2_start:])
+            phase2_err = "".join(self._err_lines[err2_start:])
+        if (
+            self._proc.poll() is not None
+            or "Error:" in phase2_err
+            or "source_rows_match\n     : source_reports =" not in phase2_out
+        ):
+            raise RuntimeError(f"graded demand certificate failed: {phase2_err.strip()}")
+        return rows[-1], certificate + pinned
+
+    def close(self) -> None:
+        with self._cond:
+            if self._closed:
+                return
+            self._closed = True
+            self._cond.notify_all()
+        if self._proc.poll() is None:
+            with suppress(OSError):
+                self._stdin.write("Quit.\n")
+                self._stdin.flush()
+            with suppress(OSError, subprocess.SubprocessError):
+                self._proc.wait(timeout=1)
+        if self._proc.poll() is None:
+            with suppress(OSError):
+                self._proc.kill()
+            with suppress(OSError, subprocess.SubprocessError):
+                self._proc.wait(timeout=2)
+        with suppress(OSError):
+            self._stdin.close()
+        with suppress(OSError):
+            self._stdout.close()
+        with suppress(OSError):
+            self._stderr.close()
+
+
+class SharedReplayContext:
+    """Reusable support directory and persistent ``rocq top`` session shared across graded modules."""
+
+    def __init__(self, stack: ExitStack) -> None:
+        self.stack = stack
+        self.compiler: list[str] = []
+        self.directory: Path | None = None
+        self.hashes: dict[str, str] = {}
+        self.session: _PersistentRocqSession | None = None
+
+    def ensure_support(self, root: Path, protocol: _Protocol, source_node: Node) -> None:
+        if self.directory is None:
+            try:
+                self.compiler = proofenv.rocq_command()
+            except SystemExit as error:
+                raise protocol.error(
+                    "unsupported",
+                    "graded checking requires an available Rocq prover",
+                    source_node,
+                ) from error
+            self.directory = Path(
+                self.stack.enter_context(tempfile.TemporaryDirectory(prefix="holdfast-graded-pkg-"))
+            )
+        if any(name not in self.hashes for name in SUPPORT_FILES):
+            self.hashes.update(_support(root, self.compiler, self.directory, SUPPORT_FILES))
+
+    def get_session(self) -> _PersistentRocqSession | None:
+        if self.directory is None:
+            return None
+        top_cmd = _rocq_top_command(self.compiler)
+        if top_cmd is None:
+            return None
+        if self.session is None or not self.session.is_alive:
+            session = _PersistentRocqSession(top_cmd, self.directory)
+            self.stack.callback(session.close)
+            self.session = session
+        return self.session
+
+
 def _replay(compiler: list[str], directory: Path, lowerer: _CoreLowerer,
             certificate: str) -> tuple[list[list[object]], str]:
     single = _replay_single_session(compiler, directory, lowerer, certificate)
@@ -4379,6 +4611,7 @@ class ModuleReplay:
         infer_grades: bool = False,
         custom_domains: Mapping[str, CustomDomainSpec] | None = None,
         uid_counter: list[int] | None = None,
+        shared_context: SharedReplayContext | None = None,
     ) -> None:
         self.root = root
         self.protocol = protocol
@@ -4387,6 +4620,7 @@ class ModuleReplay:
         self.resolve_box = resolve_box
         self.infer_grades = infer_grades
         self._uid_counter = uid_counter
+        self.shared_context = shared_context
         self.custom_domains: dict[str, CustomDomainSpec] = dict(custom_domains or {})
         declarations = cast("list[Node]", syntax["declarations"])
         self.record_names = {_name(node["name"]) for node in declarations if node["kind"] == "record"}
@@ -4403,6 +4637,7 @@ class ModuleReplay:
         self.compiler: list[str] = []
         self.directory: Path | None = None
         self.hashes: dict[str, str] = {}
+        self.session: _PersistentRocqSession | None = None
         self.receipts: list[str] = []
         self.exports: dict[str, GradeExport] = {}
         self.modal_definitions: set[str] = set()
@@ -4536,19 +4771,53 @@ class ModuleReplay:
         return lowerer.annotations, caller_requirement
 
     def _check_lowerer(self, lowerer: _CoreLowerer, definition: _Definition) -> None:
-        if self.directory is None:
-            try:
-                self.compiler = proofenv.rocq_command()
-            except SystemExit as error:
-                raise self.protocol.error("unsupported", "graded checking requires an available Rocq prover",
-                                          definition.source) from error
-            self.directory = Path(self.stack.enter_context(tempfile.TemporaryDirectory(prefix="holdfast-graded-module-")))
         dependencies = SUPPORT_FILES
-        if any(name not in self.hashes for name in dependencies):
-            self.hashes.update(_support(self.root, self.compiler, self.directory, dependencies))
+        use_persistent = (
+            globals().get("_run_rocq") is _REAL_RUN_ROCQ
+            and globals().get("_support") is _REAL_SUPPORT
+        )
+        if self.shared_context is not None and use_persistent:
+            self.shared_context.ensure_support(self.root, self.protocol, definition.source)
+            self.compiler = self.shared_context.compiler
+            self.directory = self.shared_context.directory
+            self.hashes = self.shared_context.hashes
+        else:
+            if self.directory is None:
+                try:
+                    self.compiler = proofenv.rocq_command()
+                except SystemExit as error:
+                    raise self.protocol.error(
+                        "unsupported",
+                        "graded checking requires an available Rocq prover",
+                        definition.source,
+                    ) from error
+                self.directory = Path(
+                    self.stack.enter_context(tempfile.TemporaryDirectory(prefix="holdfast-graded-module-"))
+                )
+            if any(name not in self.hashes for name in dependencies):
+                self.hashes.update(_support(self.root, self.compiler, self.directory, dependencies))
         source_hash = hashlib.sha256(self.protocol.source).hexdigest()
         certificate = _certificate(lowerer.definitions, source_hash, lowerer.domain, lowerer.provider_receipts)
-        _, checked = _replay(self.compiler, self.directory, lowerer, certificate)
+        checked: str | None = None
+        if use_persistent and certificate.startswith(_CERT_HEADER):
+            if self.shared_context is not None:
+                session = self.shared_context.get_session()
+            else:
+                top_cmd = _rocq_top_command(self.compiler)
+                if top_cmd is not None and self.directory is not None:
+                    if self.session is None or not self.session.is_alive:
+                        new_session = _PersistentRocqSession(top_cmd, self.directory)
+                        self.stack.callback(new_session.close)
+                        self.session = new_session
+                    session = self.session
+                else:
+                    session = None
+            if session is not None:
+                _, checked = session.replay(lowerer, certificate)
+        if checked is None:
+            if self.directory is None:
+                raise RuntimeError("missing graded replay directory")
+            _, checked = _replay(self.compiler, self.directory, lowerer, certificate)
         self.definition_certificates[definition.name] = checked
         evidence = json.dumps({"certificate": checked, "support": {name: self.hashes[name] for name in dependencies}},
                               sort_keys=True, separators=(",", ":"))

@@ -940,6 +940,40 @@ def _q25cb_package_scale_study() -> None:
         ensure(not axioms, f"rocqchk reported unexpected axioms: {axioms}")
 
 
+def _persistent_replay_session_and_recovery() -> None:
+    root = TOOLS.parent
+    bench_hf = TOOLS / "tests" / "fixtures" / "graded-q25cb-benchmark.hf"
+    valid_src = bench_hf.read_bytes()
+    bad_src = valid_src.replace(b"Nat a0 @ NatExact(1, 0)", b"Nat a0 @ NatExact(0, 0)")
+    with hf_parser.cached_build(root) as compiled:
+        valid_parsed = hf_parser.parse_source(compiled, valid_src, surface=True)
+        bad_parsed = hf_parser.parse_source(compiled, bad_src, surface=True)
+
+    persistent_res, _ = hf_elaborate._checked_elaboration(valid_src, valid_parsed)
+    with patch.object(graded_source, "_support", side_effect=graded_source._support):
+        single_res, _ = hf_elaborate._checked_elaboration(valid_src, valid_parsed)
+    ensure(
+        persistent_res.gallina == single_res.gallina,
+        "persistent rocq top session altered graded Gallina receipts compared to single-session replay",
+    )
+
+    with contextlib.ExitStack() as stack:
+        shared = graded_source.SharedReplayContext(stack)
+        first_res, _ = hf_elaborate._checked_elaboration(valid_src, valid_parsed, graded_context=shared)
+        ensure(shared.session is not None and shared.session.is_alive, "expected live shared rocq top session")
+        failed = False
+        try:
+            hf_elaborate._checked_elaboration(bad_src, bad_parsed, graded_context=shared)
+        except hf_elaborate.HoldFastError as error:
+            failed = error.kind == "grade"
+        ensure(failed, "expected grade failure on invalid allowance in shared session")
+        recovered_res, _ = hf_elaborate._checked_elaboration(valid_src, valid_parsed, graded_context=shared)
+        ensure(
+            recovered_res.gallina == first_res.gallina,
+            "shared rocq top session did not recover cleanly after rejected declaration",
+        )
+
+
 def _batch_checker_controls() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-rocq-batch-ctrl-") as temporary:
         base = Path(temporary)
@@ -1055,4 +1089,6 @@ def cases() -> list[Case]:
             Case("Q25cb zero-type-use substitution skipping agreement and multi-binder benchmark",
                  _q25cb_zero_type_use_skip_and_benchmark, lane="toolchain"),
             Case("Q25cb package-scale cross-module skipping study and Rocq replay",
-                 _q25cb_package_scale_study, lane="toolchain")]
+                 _q25cb_package_scale_study, lane="toolchain"),
+            Case("persistent rocq top session matches single-session receipts and recovers on errors",
+                 _persistent_replay_session_and_recovery, lane="toolchain")]
