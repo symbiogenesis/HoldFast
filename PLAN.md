@@ -424,7 +424,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Start with `PreserveLength` in the [dependent example](examples/dependent.hf). Check a zero-use length binder, a once-used vector and partial application at `n + n` for an open index `n`. Bind the result function's domain, codomain and reconstructed dependency rows to the source. Exercise altered allowances and a changed argument or dependency.
   - The opt-in graded source trial replays exact natural demands for dependent functions, box promotion and explicit match motives over natural payloads. Extend checked source correspondence and domain reconstruction from these fragments. [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
   - The bounded natural trial uses the checked `NatBound` order for dependent functions, natural application and modal elimination while retaining exact type-use rows. Indexed records carry their own identity and checked vector extent family into the exact and bounded elimination rules. Bind the supported forms through checked source correspondence. [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - Ordinary replay checks natural `let` bindings, local higher-order calls, `Type`/`Type<n>` type-valued polymorphism and specialization, graded `Box` callable interfaces, first-order and higher-order definitions and callbacks through transitive locked graded imports, and unified `GradedCore` source projection (`tools/toolchain/graded_source.py`, `tools/toolchain/elaborate_graded.py`) with Rocq-checked `(s, r)` binders, structured `grade_error` spans, `domain`/`inductive` elaboration, `<grade q : D>` polymorphism, constraint inference (`tools/toolchain/graded_inference.py`), and CBV erasure verification, requiring grade-checked callers for definitions accepting graded `Box` or callback interfaces. [Current support](docs/tooling/elaboration-prototype.md#default-grade-checking) · [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
+  - Ordinary replay checks natural `let` bindings, local higher-order calls, `Type`/`Type<n>` type-valued polymorphism and specialization, graded `Box` callable interfaces, first-order and higher-order definitions and callbacks through transitive locked graded imports, and unified `GradedCore` source projection (`tools/toolchain/graded_source.py`, `tools/toolchain/elaborate_graded.py`) with Rocq-checked `(s, r)` binders, structured `grade_error` spans, `domain`/`inductive` elaboration, `<grade q : D>` polymorphism, constraint inference (`tools/toolchain/graded_inference.py`), CBV erasure verification, and persistent `rocq top` session reuse (`_PersistentRocqSession` / `SharedReplayContext`) across multi-declaration modules and locked packages, requiring grade-checked callers for definitions accepting graded `Box` or callback interfaces. [Current support](docs/tooling/elaboration-prototype.md#default-grade-checking) · [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
 
 <a id="q25bk"></a>
 
@@ -529,9 +529,9 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25cb"></a>
 
-- [ ] **Q25cb · Trial zero-type-use substitution skipping**
+- [x] **Q25cb · Trial zero-type-use substitution skipping**
   - **Owner:** `substitution-skipping`. **Start:** Proved selected type-use irrelevance and a measured substitution bottleneck. **Check:** Prove the selected skip transformation preserves elaborated meaning and compare total checking work, certificate size and replay cost; a toy speedup or zero annotation alone is insufficient.
-  - For the pure `NatExact` fragment, zero checked type demand leaves the result type and its demand row invariant under substitution (covering both value binders and `TypeVar` binders). `tools/rocq/graded_erasure.v` proves `apply_nat_skip_agrees`, `apply_type_skip_agrees`, and `let_nat_skip_agrees` and replays a 40-binder dependent telescope benchmark (`tools/tests/test_holdfast_graded_metatheory.py`), and `tools/toolchain/elaborate.py` integrates zero-type-use `substitute()` short-circuiting verified with exact-equality and benchmark checks (`tools/tests/test_holdfast_graded.py#_q25cb_zero_type_use_skip_and_benchmark`); wider package-scale cost studies remain open. [Partial evidence](docs/assurance/completion-log.md#q25cb-trial-zero-type-use-substitution-skipping)
+  - For the pure `NatExact` fragment, zero checked type demand leaves the result type and its demand row invariant under substitution (covering both value binders and `TypeVar` binders). `tools/rocq/graded_erasure.v` proves `apply_nat_skip_agrees`, `apply_type_skip_agrees`, and `let_nat_skip_agrees` and replays a 40-binder dependent telescope benchmark (`tools/tests/test_holdfast_graded_metatheory.py`); `tools/toolchain/elaborate_types.py`, `tools/toolchain/elaborate_graded.py`, `tools/toolchain/elaborate.py`, and `tools/toolchain/graded_source.py` combine O(1) `_Term._var_mask` skipping, GC-safe codomain tracking, cross-module `elaborate_package()` propagation, and persistent `rocq top` session reuse, cutting `substitute()` calls by 66.2% on `examples/first_slice.hf` (274,729 to 92,885), 63.6% on `examples/word_count.hf` (39,226 to 14,293), 89.5% on `tools/tests/fixtures/graded-q25cb-benchmark.hf` (362 to 38; replay 5.47s to 4.00s), and 62.1% on a 3-module locked package (`232` to `88` calls) with byte-for-byte identical Gallina and zero-axiom `rocqchk` replay (`tools/tests/test_holdfast_graded.py`). [Landing evidence](docs/assurance/completion-log.md#q25cb-trial-zero-type-use-substitution-skipping)
 
 <a id="q25cc"></a>
 
@@ -577,7 +577,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 - [ ] **Q25eo · Qualify compile-time mode and effect-row polymorphism**
   - **Owner:** `staged-polymorphism`. **Start:** Modal lattice and closed effect footprints. **Check:** Prove two-level stage erasure, specialization preservation, and unconstrained mutation refusal under the [staged polymorphism contract](docs/extensions/modal-staged-polymorphism.md#two-level-staged-polymorphism).
-  - `tools/rocq/staged_polymorphism.v` (`StagedPolymorphism`, 7 zero-axiom theorems under `rocqchk`), `tools/toolchain/staged_poly.py` (`holdfast-parser specialize-staged`), and [Staged polymorphism controls](tools/tests/test_holdfast_staged_poly.py) pass locally; standard library adoption remains open. [Partial evidence](docs/assurance/completion-log.md#q25eo-qualify-compile-time-mode-and-effect-row-polymorphism).
+  - `tools/rocq/staged_polymorphism.v` (`StagedPolymorphism`, 7 zero-axiom theorems under `rocqchk`), `tools/toolchain/staged_poly.py` (`holdfast-parser specialize-staged`) with specialization memoization (6.2x warm speedup across 21 canonical specs) and standard-library collection templates (`Span`, `Seq`, `Slots`, `Vec`), and [Staged polymorphism controls](tools/tests/test_holdfast_staged_poly.py) pass locally; represented runtime lowering remains open. [Partial evidence](docs/assurance/completion-log.md#q25eo-qualify-compile-time-mode-and-effect-row-polymorphism).
 
 <a id="q25ep"></a>
 
@@ -617,9 +617,9 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25ev"></a>
 
-- [ ] **Q25ev · Qualify binder-aware slotted e-graph equality saturation**
+- [x] **Q25ev · Qualify binder-aware slotted e-graph equality saturation**
   - **Owner:** `slotted-egraphs`. **Start:** `VersionedEGraph` and proof-certificate pipeline. **Check:** Prove slotted certificate soundness and run canonical alpha/beta/under-binder saturation with capture-avoidance and rollback controls under the [slotted e-graph contract](docs/extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders).
-  - `tools/rocq/slotted_egraph_soundness.v` (`SlottedEGraphSoundness`, 7 zero-axiom theorems under `rocqchk`), `tools/toolchain/slotted_egraph.py` (`holdfast-parser saturate-slotted`), `SlottedCert` Gallina replay, and [Slotted e-graph controls](tools/tests/test_holdfast_slotted_egraph.py) pass locally; default elaborator wiring remains open. [Partial evidence](docs/assurance/completion-log.md#q25ev-qualify-binder-aware-slotted-e-graph-equality-saturation).
+  - `tools/rocq/slotted_egraph_soundness.v` (`SlottedEGraphSoundness`, 7 zero-axiom theorems under `rocqchk`), `tools/toolchain/slotted_egraph.py` (`holdfast-parser saturate-slotted`) with O(N) congruence/best-node rebuilding and cached `SlottedExpr._hash` (cutting depth=80 saturation from 45.3ms to 0.89ms, 50.9x), default elaborator guarded binder/beta fallback in `tools/toolchain/elaborate_proofs.py` (`_prove_with_slotted_egraph`), `SlottedCert` Gallina replay, and [Slotted e-graph controls](tools/tests/test_holdfast_slotted_egraph.py) pass locally with zero axioms under Rocq 9.3.0 and `rocqchk`. [Landing evidence](docs/assurance/completion-log.md#q25ev-qualify-binder-aware-slotted-e-graph-equality-saturation).
 
 <a id="q25ew"></a>
 
@@ -968,14 +968,14 @@ the [release milestones](#current-execution) to judge readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,649.9 |
-| Total estimate range h | 13,409.9–35,889.9 |
-| Completed scope h | 1,541.9 |
-| Complete by estimate % | 6.3 |
-| Remaining h | 23,108 |
-| Open class I h | 2,928 |
-| Open class X h | 20,180 |
-| Retained completion estimate h | 1,538.5 |
-| Unmeasured completed items | 54 |
+| Total estimate range h | 13,461.9–35,837.9 |
+| Completed scope h | 1,669.9 |
+| Complete by estimate % | 6.8 |
+| Remaining h | 22,980 |
+| Open class I h | 2,832 |
+| Open class X h | 20,148 |
+| Retained completion estimate h | 1,666.5 |
+| Unmeasured completed items | 56 |
 <!-- estimate-summary:end -->
 
 The table counts each checklist leaf once. Completed work contributes actual

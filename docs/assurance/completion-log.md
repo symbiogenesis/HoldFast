@@ -2899,6 +2899,9 @@ polymorphism (`graded-domains-polymorphism.hf`), `inductive` families
 (`graded-inductive-families.hf`), Rocq-checked `(s, r)` binders and
 structured `grade_error` diagnostics, constraint inference
 (`graded_inference.py` + `holdfast-parser --infer-grades`), CBV erasure links,
+persistent `rocq top` session reuse (`_PersistentRocqSession` /
+`SharedReplayContext`, reducing `graded-q25cb-benchmark.hf` replay from 5.47s to
+4.00s with identical certificates and automatic error recovery),
 and an end-to-end graded protocol client (`graded-protocol-client.hf`) across
 `check-grades` and ordinary elaboration.
 [Unified graded replay](../../tools/tests/test_holdfast_graded.py#_domains_and_grade_polymorphism) ·
@@ -2971,15 +2974,21 @@ type-demand row is also unchanged pointwise. The theorem covers natural indices,
 universes and dependent function types under the checked typing rules.
 The [CBV erasure and skipping development](../../tools/rocq/graded_erasure.v)
 proves `apply_nat_skip_agrees`, `apply_type_skip_agrees`, and
-`let_nat_skip_agrees`, [the metatheory test suite](../../tools/tests/test_holdfast_graded_metatheory.py)
-verifies `Q25cbBench.v` on a 40-binder dependent `Pi` telescope under Rocq 9.3.0,
-and `tools/toolchain/elaborate.py` integrates zero-type-use `substitute()`
-short-circuiting verified against full substitution and multi-binder HoldFast
-benchmarks (`graded-q25cb-benchmark.hf`). Wider package-scale replay cost studies
-remain open.
+`let_nat_skip_agrees`, and [the metatheory test suite](../../tools/tests/test_holdfast_graded_metatheory.py)
+verifies `Q25cbBench.v` on a 40-binder dependent `Pi` telescope under Rocq 9.3.0.
+In the frontend, `tools/toolchain/elaborate_types.py`,
+`tools/toolchain/elaborate_graded.py`, `tools/toolchain/elaborate.py`, and
+`tools/toolchain/graded_source.py` combine O(1) `_Term._var_mask` skipping,
+GC-safe codomain tracking, cross-module `elaborate_package()` propagation, and
+persistent `rocq top` session reuse, reducing `substitute()` calls from 274,729
+to 92,885 (-66.2%) on `examples/first_slice.hf`, 39,226 to 14,293 (-63.6%) on
+`examples/word_count.hf`, 362 to 38 (-89.5%; replay 5.47s to 4.00s) on
+`graded-q25cb-benchmark.hf`, and 232 to 88 (-62.1%) on a 3-module locked
+package (`Q25cbProvider -> Q25cbRelay -> Q25cbClient`) with byte-for-byte
+identical Gallina and zero-axiom Rocq 9.3.0 / `rocqchk` replay.
 [Irrelevance proof](../../tools/rocq/graded_type_irrelevance.v) ·
 [Skipping proofs](../../tools/rocq/graded_erasure.v) ·
-[Frontend skip benchmark](../../tools/tests/test_holdfast_graded.py#_q25cb_zero_type_use_skip_and_benchmark)
+[Frontend skip and package study](../../tools/tests/test_holdfast_graded.py)
 
 <a id="q25cc-compare-borrow-checking-alternatives-on-held-out-clients"></a>
 
@@ -3415,8 +3424,11 @@ two-level stage specialization with non-vacuous stage-variable absence checks
 `pure_instantiation_has_no_effects`) over typed `TemplateTyped`/`ObjectTyped`
 judgments with zero axioms under `rocqchk`. `tools/toolchain/staged_poly.py`
 (`holdfast-parser specialize-staged`) performs symbolic template checking,
-unconstrained mutation/effect-escape refusals, and SHA-256 specialization
-receipts. Standard library integration remains open.
+value-keyed specialization memoization (362.7us cold vs 58.5us warm across 21
+canonical specializations, 6.2x speedup), standard-library collection templates
+(`SpanGet`, `SpanSlice`, `SeqGet`, `SlotsGet`, `SlotsWrite`, `VecGet`,
+`VecMap`), unconstrained mutation/effect-escape refusals, and SHA-256
+specialization receipts. Represented runtime lowering remains open.
 [Staged polymorphism controls](../../tools/tests/test_holdfast_staged_poly.py)
 
 <a id="q25ep-qualify-surface-per-quotients-adaptt-casts-and-trocq-transfer"></a>
@@ -3534,10 +3546,16 @@ zero-axiom theorems (`shift_zero_id`, `shift_free_lam_preserves_const`,
 `slotted_cert_sound`, `higher_order_congr_beta`) under `rocqchk`.
 `tools/toolchain/slotted_egraph.py` (`holdfast-parser saturate-slotted`)
 separates bound `slot` nodes from user free variables (preventing `"$slot_0"`
-collisions), supports capture-avoiding `pvar` pattern rewrites, trail-backed
-`push_version`/`pop_version` rollback, beta/rule congruence under lambdas, and
-real `SlottedCert` Gallina proof reconstruction replayed against
-`slotted_egraph_soundness.v` in Rocq. Default elaborator integration remains open.
+collisions), optimizes saturation to O(N) congruence closure and best-node
+rebuilding with cached `SlottedExpr._hash` and `deque` explanation (depth=80
+saturation reduced from 45.3ms to 0.89ms, 50.9x speedup), supports
+capture-avoiding `pvar` pattern rewrites, trail-backed `push_version`/`pop_version`
+rollback, beta/rule congruence under lambdas, and real `SlottedCert` Gallina
+proof reconstruction replayed against `slotted_egraph_soundness.v` in Rocq.
+`tools/toolchain/elaborate_proofs.py` wires `_prove_with_slotted_egraph` as a
+zero-overhead binder/beta fallback in `_prove_with_egraph`, emitting axiom-free
+CIC proof terms verified with `Print Assumptions` and `rocqchk` while refusing
+capture-colliding equalities.
 [Slotted e-graph controls](../../tools/tests/test_holdfast_slotted_egraph.py)
 
 <a id="q25ew-qualify-independent-minimal-cic-second-proof-checker"></a>
