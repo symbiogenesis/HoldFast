@@ -213,6 +213,8 @@ class DapServer:
     def _active_stopped_session(self) -> simulator_debug.Session:
         if self._disconnected or self._terminated or self._exited or self._session is None:
             raise ValueError("no active stopped target")
+        if not self._configured:
+            raise ValueError("DAP target configuration is incomplete")
         if self._session.handle is None or not self._session.connected:
             raise ValueError("stale or disconnected target handle")
         return self._session
@@ -294,6 +296,8 @@ class DapServer:
         cols_start = args.get("columnsStartAt1", True)
         if type(lines_start) is not bool or type(cols_start) is not bool:
             raise ValueError("linesStartAt1 and columnsStartAt1 must be booleans")
+        if args.get("pathFormat", "path") != "path":
+            raise ValueError("only native DAP source paths are supported")
         self._lines_start_at_1 = lines_start
         self._columns_start_at_1 = cols_start
         self._initialized = True
@@ -313,10 +317,7 @@ class DapServer:
             "supportsReadMemoryRequest": False,
             "supportsWriteMemoryRequest": False,
         }
-        return [
-            self._response(req_seq, "initialize", success=True, body=capabilities),
-            self._event("initialized"),
-        ]
+        return [self._response(req_seq, "initialize", success=True, body=capabilities)]
 
     def _on_launch(self, req_seq: int, args: dict[str, object]) -> list[dict[str, object]]:
         if self._launched:
@@ -409,7 +410,7 @@ class DapServer:
         self._variables = cast("list[dwarf_debug.DecodedVariable]", verified["variables"])
         self._launched = True
         self._advance_generation()
-        return [self._response(req_seq, "launch", success=True)]
+        return [self._response(req_seq, "launch", success=True), self._event("initialized")]
 
     def _source_matches(self, source_obj: object) -> bool:
         if not isinstance(source_obj, dict) or self._source_path is None:
@@ -498,8 +499,13 @@ class DapServer:
         return [self._response(req_seq, "setBreakpoints", success=True, body={"breakpoints": results})]
 
     def _on_configuration_done(self, req_seq: int) -> list[dict[str, object]]:
+        if self._configured or self._terminated:
+            raise ValueError("DAP target cannot be configured again")
         self._configured = True
-        return [self._response(req_seq, "configurationDone", success=True)]
+        return [
+            self._response(req_seq, "configurationDone", success=True),
+            *self._stop_events("entry"),
+        ]
 
     def _on_threads(self, req_seq: int) -> list[dict[str, object]]:
         if self._disconnected or self._terminated or self._session is None:
