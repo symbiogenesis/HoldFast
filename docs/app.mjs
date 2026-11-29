@@ -8555,7 +8555,7 @@ function initPlaygroundUi() {
             revealObserver.unobserve(entry.target);
           }
         },
-        { threshold: 0.08 }
+        { threshold: 0.02 }
       );
       revealSections.forEach((section) => revealObserver.observe(section));
     }
