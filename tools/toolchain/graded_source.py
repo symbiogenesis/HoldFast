@@ -2604,7 +2604,8 @@ class _CoreLowerer:
                 callee = cast("Node", target["callee"])
                 if callee["kind"] == "generic_application":
                     base = cast("Node", callee["value"])
-                    if field == "Value" and base["kind"] == "name" and self._is_box_name(_name(base["name"]), base):
+                    box_name = self._callee_path(base)
+                    if field == "Value" and box_name is not None and self._is_box_name(box_name, base):
                         targs = cast("list[Node]", callee["arguments"])
                         q_g = self._parse_gexpr(_type_arg(targs[1]), gvars)
                         arg_val = cast("Node", cast("list[Node]", target["arguments"])[0]["value"])
@@ -2944,7 +2945,8 @@ class _CoreLowerer:
                 callee = cast("Node", target["callee"])
                 if callee["kind"] == "generic_application":
                     base = cast("Node", callee["value"])
-                    if fname == "Value" and base["kind"] == "name" and self._is_box_name(_name(base["name"]), base):
+                    box_name = self._callee_path(base)
+                    if fname == "Value" and box_name is not None and self._is_box_name(box_name, base):
                         targs = cast("list[Node]", callee["arguments"])
                         q_g = self._parse_gexpr(_type_arg(targs[1]), gvars)
                         inner_val = cast("Node", cast("list[Node]", target["arguments"])[0]["value"])

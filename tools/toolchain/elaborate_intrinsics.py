@@ -3548,9 +3548,12 @@ class _IntrinsicsMixin:
             return result
         if kind == "generic_application":
             target = self.node(node["value"])
-            if target["kind"] != "name":
+            target_name = self._dotted_member_path(target)
+            if target_name is None or (target["kind"] == "member" and (
+                target_name.split(".", 1)[0] in environment
+                or (target_name not in self.globals and target_name not in self.inaccessible_private_symbols)
+            )):
                 raise self.fail("unsupported", "explicit generics require a declared callable name")
-            target_name = self.name(target["name"])
             if target_name not in environment and target_name in self.records:
                 binding = self.records[target_name].ctor_binding
             else:

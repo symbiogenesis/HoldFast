@@ -647,10 +647,53 @@ record Box<T, grade q : NatExact>(T Value @ q);
 /// Doubles the value received from the imported box.
 public definition Nat Twice(Provider.Box<Nat, 2> packed @ NatBound(2)) =>
     match (packed) as whole : Nat { Provider.Box(value) => value + value, };
+public definition Nat Read(Nat n @ NatBound(1)) => Provider.Box<Nat, 1>(n).Value;
+public definition Fn(Vec<Nat, (Provider.Box<Nat, 1>(n).Value)> values @ NatBound(1))
+    -> Vec<Nat, (Provider.Box<Nat, 1>(n).Value)>
+Specialize(Nat n @ NatBound(0)) =>
+    (Vec<Nat, (Provider.Box<Nat, 1>(n).Value)> values @ NatBound(1)) => values;
 """, encoding="utf-8")
         _fmt(client)
         relock()
         ensure("NatBound" in receipt(), "repaired bounded client lost its grade receipt")
+        checked = bundle.read_bytes()
+        emitted = str(json.loads(checked)["modules"]["BoxClient"])
+        ensure("Graded replay Read NatBound: SHA256" in emitted
+               and "Graded replay Specialize NatBound: SHA256" in emitted,
+               "qualified Box projections lost their computation or type-use replay")
+        [read_fn] = re.findall(r"^Definition (\S+_Read) :", emitted, re.MULTILINE)
+        [specialize_fn] = re.findall(r"^Definition (\S+_Specialize) :", emitted, re.MULTILINE)
+        [module] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
+        verification, _ = rocq_cache.use_cached_prelude(emitted + f"""
+Import {module}.
+Theorem qualified_box_value : forall n : nat, {read_fn} n = n.
+Proof. reflexivity. Qed.
+Theorem qualified_box_index : forall (n : nat) (values : @holdfast_Vec nat n),
+  {specialize_fn} n values = values.
+Proof. reflexivity. Qed.
+Print Assumptions qualified_box_value.
+Print Assumptions qualified_box_index.
+""", workspace)
+        (workspace / "BoxProjection.v").write_text(verification, encoding="utf-8")
+        replay = subprocess.run([*proofenv.rocq_command(), "-q", "BoxProjection.v"], cwd=workspace,
+                                capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+        solver_ledger.audit(replay.stdout, 2, "qualified Box projection", ())
+
+        source = client.read_text(encoding="utf-8")
+        client.write_text(source.replace("Read(Nat n @ NatBound(1))", "Read(Nat n @ NatBound(0))"),
+                          encoding="utf-8")
+        relock()
+        status, output, error = _parser_command(build_command)
+        ensure(status == 1 and not output and "computation demand" in error, error)
+        ensure(bundle.read_bytes() == checked, "invalid qualified Box projection replaced the bundle")
+
+        before, after = source.rsplit("(n).Value", 1)
+        client.write_text(before + "(n + 1).Value" + after, encoding="utf-8")
+        _fmt(client)
+        relock()
+        status, output, error = _parser_command(build_command)
+        ensure(status == 1 and not output and "declared dependent type" in error, error)
+        ensure(bundle.read_bytes() == checked, "wrong qualified Box index replaced the bundle")
 
 
 def _check_protocol_client_behavior(directory: Path, name: str, gallina: str) -> float:
