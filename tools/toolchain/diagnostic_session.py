@@ -716,11 +716,8 @@ def _find_gallina_command_end(text: str) -> int:
     return -1
 
 
-def _alpha_normalize_gallina(term: str, symbol_map: Mapping[str, str]) -> str:
-    """Normalize local ``holdfast_v*`` binders and remap module symbols for comparison."""
-    remapped = term
-    for old_sym in sorted(symbol_map, key=len, reverse=True):
-        remapped = re.sub(rf"\b{re.escape(old_sym)}\b", symbol_map[old_sym], remapped)
+def _alpha_normalize_gallina(term: str) -> str:
+    """Normalize local ``holdfast_v*`` binders for comparison."""
     seen: dict[str, int] = {}
 
     def replace_var(match: re.Match[str]) -> str:
@@ -731,7 +728,7 @@ def _alpha_normalize_gallina(term: str, symbol_map: Mapping[str, str]) -> str:
             seen[tok] = idx
         return f"v#{idx}"
 
-    return _VAR_BINDER_RE.sub(replace_var, remapped)
+    return _VAR_BINDER_RE.sub(replace_var, term)
 
 
 class DiagnosticSession:
@@ -1487,32 +1484,22 @@ class DiagnosticSession:
         solver_ledger.check_prover_flags(compiler)
         rocqchk_ok = True
         pending_units: list[str] = []
-        any_used_prelude = False
 
         with tempfile.TemporaryDirectory(prefix="holdfast-refactor-eval-") as tmp:
             directory = Path(tmp)
-            for idx, (label, base_name, cand_name) in enumerate(client_goals):
-                _, base_body = base_client_defs[base_name]
-                cand_type, cand_body = cand_client_defs[cand_name]
-                remapped_body = base_body
-                for old_sym in sorted(symbol_remap, key=len, reverse=True):
-                    remapped_body = re.sub(
-                        rf"\b{re.escape(old_sym)}\b", symbol_remap[old_sym], remapped_body
-                    )
-                replay_def_name = f"holdfast_opaque_replay_{idx}"
-                replay_unit = (
-                    f"{prefix_body}\n\n"
-                    f"Definition {replay_def_name} : {cand_type} :=\n  {remapped_body}.\n"
-                    f"{end_marker}\n"
-                    f"Print Assumptions {cand_mod_name}.{replay_def_name}.\n"
-                )
+            any_used_prelude = False
+
+            def replay_goal(stem: str, gallina: str, proof_name: str) -> bool:
+                nonlocal any_used_prelude
                 unit_text, used_prelude = rocq_cache.use_cached_prelude(
-                    replay_unit, directory, compiler=compiler
+                    f"{gallina}\nPrint Assumptions {cand_mod_name}.{proof_name}.\n",
+                    directory,
+                    compiler=compiler,
                 )
-                vpath = directory / f"Replay_{idx}.v"
-                vpath.write_text(unit_text, encoding="utf-8", newline="\n")
+                target = directory / f"{stem}.v"
+                target.write_text(unit_text, encoding="utf-8", newline="\n")
                 res = subprocess.run(
-                    [*compiler, vpath.name],
+                    [*compiler, target.name],
                     cwd=directory,
                     capture_output=True,
                     text=True,
@@ -1520,48 +1507,43 @@ class DiagnosticSession:
                     check=False,
                     timeout=180,
                 )
-                norm_base = _alpha_normalize_gallina(base_body, symbol_remap)
-                norm_cand = _alpha_normalize_gallina(cand_body, {})
-                if res.returncode == 0 and norm_base == norm_cand:
-                    try:
-                        solver_ledger.audit(res.stdout, 1, cand_mod_name, ())
-                        pending_units.append(f"Replay_{idx}")
-                        any_used_prelude = any_used_prelude or used_prelude
+                if res.returncode != 0:
+                    return False
+                try:
+                    solver_ledger.audit(res.stdout, 1, cand_mod_name, ())
+                except (ValueError, RuntimeError):
+                    return False
+                pending_units.append(stem)
+                any_used_prelude = any_used_prelude or used_prelude
+                return True
+
+            remap_patterns = [
+                (re.compile(rf"\b{re.escape(old_sym)}\b"), symbol_remap[old_sym])
+                for old_sym in sorted(symbol_remap, key=len, reverse=True)
+            ]
+            for idx, (label, base_name, cand_name) in enumerate(client_goals):
+                _, remapped_body = base_client_defs[base_name]
+                cand_type, cand_body = cand_client_defs[cand_name]
+                for pattern, replacement in remap_patterns:
+                    remapped_body = pattern.sub(replacement, remapped_body)
+                unchanged = remapped_body == cand_body or (
+                    _alpha_normalize_gallina(remapped_body) == _alpha_normalize_gallina(cand_body)
+                )
+                if unchanged:
+                    replay_def_name = f"holdfast_opaque_replay_{idx}"
+                    replay_unit = (
+                        f"{prefix_body}\n\n"
+                        f"Definition {replay_def_name} : {cand_type} :=\n  {remapped_body}.\n"
+                        f"{end_marker}"
+                    )
+                    if replay_goal(f"Replay_{idx}", replay_unit, replay_def_name):
                         replayed_goals.append(label)
                         continue
-                    except (ValueError, RuntimeError):
-                        pass
-
-                # Baseline proof body did not replay unchanged; verify candidate rediscovered proof.
-                cand_audit = (
-                    f"{cand_client_gallina}\n"
-                    f"Print Assumptions {cand_mod_name}.{cand_name}.\n"
-                )
-                c_text, c_prelude = rocq_cache.use_cached_prelude(
-                    cand_audit, directory, compiler=compiler
-                )
-                cpath = directory / f"Cand_{idx}.v"
-                cpath.write_text(c_text, encoding="utf-8", newline="\n")
-                cres = subprocess.run(
-                    [*compiler, cpath.name],
-                    cwd=directory,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=False,
-                    timeout=180,
-                )
-                if cres.returncode == 0:
-                    try:
-                        solver_ledger.audit(cres.stdout, 1, cand_mod_name, ())
-                        pending_units.append(f"Cand_{idx}")
-                        any_used_prelude = any_used_prelude or c_prelude
-                        rediscovered_goals.append(label)
-                        continue
-                    except (ValueError, RuntimeError):
-                        pass
-                rocqchk_ok = False
-                refused_goals.append(label)
+                if replay_goal(f"Cand_{idx}", cand_client_gallina, cand_name):
+                    rediscovered_goals.append(label)
+                else:
+                    rocqchk_ok = False
+                    refused_goals.append(label)
 
             if pending_units:
                 units = ["HoldFastPrelude", *pending_units] if any_used_prelude else pending_units

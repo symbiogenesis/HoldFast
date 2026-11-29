@@ -6,7 +6,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
-from toolchain import elaborate
+from toolchain import elaborate, rocq_cache
 from toolchain.diagnostic_session import (
     DiagnosticSession,
     SearchBudget,
@@ -394,7 +394,7 @@ public Nat CheckInline()
         f"provider Capacity was not marked Opaque: {report}",
     )
 
-    # Contract reordering / strengthening forces proof rediscovery (old witness fails Rocq typecheck).
+    # Contract strengthening selects a different proof witness.
     trans_base = b"""module Provider;
 public Nat Capacity()
     ensures result >= 1
@@ -414,7 +414,9 @@ public Nat CheckCapacity()
     return 1;
 }
 """
-    trans_report = session.evaluate_private_refactor(_ROOT, trans_base, trans_cand, trans_client)
+    with patch.object(rocq_cache, "use_cached_prelude", wraps=rocq_cache.use_cached_prelude) as prepare:
+        trans_report = session.evaluate_private_refactor(_ROOT, trans_base, trans_cand, trans_client)
+    ensure(prepare.call_count == 1, "the changed goal should only prepare the rediscovered proof for Rocq")
     ensure(trans_report["rocqchk_verified"] is True, f"rediscovery refactor failed rocqchk: {trans_report}")
     ensure(
         trans_report["rediscovered_count"] == 1 and trans_report["replayed_count"] == 0,

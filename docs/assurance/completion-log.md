@@ -2594,6 +2594,16 @@ re-checking (`evaluate_private_refactor`). All seven cases pass in
 [Diagnostic session controls](../../tools/tests/test_holdfast_diagnostic_session.py).
 Deployed target/lowering diagnostics remain open.
 
+Opaque-provider replay checks whether an old witness can count as unchanged
+before compiling it against the current provider. In an eight-goal changed
+dependency fixture, recompilation fell from 16 to eight `rocq c` invocations
+with the same verdict, assumption audits on all credited proofs, and one
+`rocqchk` invocation. In five alternating warm samples on Ubuntu WSL, median
+parent and child CPU time fell from 4.225 s to 2.060 s and median wall time
+fell from 4.313 s to 2.222 s. The preserving refactor used byte-identical
+Rocq scripts and the same `rocqchk` invocation on both versions.
+[Diagnostic session controls](../../tools/tests/test_holdfast_diagnostic_session.py)
+
 <a id="q25co-export-optimization-decisions-and-explanations"></a>
 
 #### Q25co · Export optimization decisions and explanations
