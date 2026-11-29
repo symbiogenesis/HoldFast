@@ -3,7 +3,7 @@
 
 from collections.abc import Callable, Collection, Generator
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain.ast import HoldFastError
@@ -36,6 +36,11 @@ from toolchain.elaborate_types import (
 
 if TYPE_CHECKING:
     from toolchain.elaborate import _Elaborator
+
+
+@dataclass(slots=True)
+class _LendingExit:
+    stop: _Term | None = None
 
 
 class _StatementsMixin:
@@ -2482,9 +2487,9 @@ class _StatementsMixin:
         environment: dict[str, _Binding],
         facts: tuple[_Binding, ...],
         *,
-        guarded_breaks: list[_Term] | None = None,
+        lending_exit: _LendingExit | None = None,
     ) -> tuple[dict[str, _Binding], str | None]:
-        after, control = self._non_returning_statements(block_node, environment, facts, guarded_breaks=guarded_breaks)
+        after, control = self._non_returning_statements(block_node, environment, facts, lending_exit=lending_exit)
         return self._leave_statement_scope(environment.keys(), after), control
 
     def _non_returning_statements(
@@ -2493,7 +2498,7 @@ class _StatementsMixin:
         environment: dict[str, _Binding],
         facts: tuple[_Binding, ...],
         *,
-        guarded_breaks: list[_Term] | None = None,
+        lending_exit: _LendingExit | None = None,
     ) -> tuple[dict[str, _Binding], str | None]:
         self.node(block_node, "block")
         statements = self.nodes(block_node["statements"])
@@ -2662,11 +2667,13 @@ class _StatementsMixin:
                                 return extended, ctrl
                         continue
                     consumed_tail = False
-                    if guarded_breaks is not None and else_block is None:
+                    tail_exit = None
+                    if lending_exit is not None and else_block is None:
                         then_statements = self.nodes(then_block["statements"])
                         consumed_tail = bool(then_statements) and then_statements[-1]["kind"] in {"break", "continue"}
                         if consumed_tail:
-                            # Only the path that stays in this iteration executes the remaining body.
+                            # Elaborate later iteration guards only on the path that reaches them.
+                            tail_exit = _LendingExit()
                             else_block = {
                                 "kind": "block", "span": block_node["span"], "statements": statements[index + 1 :],
                             }
@@ -2692,7 +2699,8 @@ class _StatementsMixin:
                         self.active_facts.append(_app(_constant("!"), condition))
                         try:
                             else_env, else_ctrl = self._elaborate_non_returning_block(
-                                else_block, dict(extended), (*facts, *statement_facts, *no_guard)
+                                else_block, dict(extended), (*facts, *statement_facts, *no_guard),
+                                lending_exit=tail_exit,
                             )
                             else_uninit = set(self.uninitialized_out_params)
                             else_indexed: dict[str, _IndexedLocalBorrow] = dict(self.indexed_local_borrows)
@@ -2730,12 +2738,17 @@ class _StatementsMixin:
                     self.indexed_local_borrows = restored_indexed
                     if then_ctrl != else_ctrl:
                         terminal_split = statement is statements[-1] and {then_ctrl, else_ctrl} == {None, "break"}
-                        if guarded_breaks is None or not (consumed_tail or terminal_split):
+                        if lending_exit is None or not (consumed_tail or terminal_split):
                             raise self.fail("unsupported", "a conditional loop exit needs an explicit control-flow result", statement)
-                        if then_ctrl == "break":
-                            guarded_breaks.append(condition)
+                        if tail_exit is not None and tail_exit.stop is not None:
+                            then_stop = _term("bool", value=int(then_ctrl == "break"))
+                            lending_exit.stop = self._branch_value(
+                                _BOOL, condition, then_stop, tail_exit.stop, yes_guard, no_guard,
+                            )
+                        elif then_ctrl == "break":
+                            lending_exit.stop = condition
                         elif else_ctrl == "break":
-                            guarded_breaks.append(self._negate_bool_term(condition))
+                            lending_exit.stop = self._negate_bool_term(condition)
                     self.uninitialized_out_params = then_uninit | else_uninit
                     for k, orig_b in list(extended.items()):
                         tb = then_env.get(k, orig_b)
@@ -3682,18 +3695,18 @@ class _StatementsMixin:
             prior_element_write = lends_span and var_name in self.runtime_writes
             if lends_span:
                 self.runtime_writes.discard(var_name)
-            guarded_breaks: list[_Term] | None = [] if lends_span else None
+            lending_exit = _LendingExit() if lends_span else None
             stop_after = None
             try:
                 before_sym_m = self._eval_loop_decreases(contracts, sym_env)
                 after_sym, control = self._elaborate_non_returning_block(
-                    body_node, sym_env, facts, guarded_breaks=guarded_breaks,
+                    body_node, sym_env, facts, lending_exit=lending_exit,
                 )
                 if span_owner is not None:
                     if control == "break":
                         stop_after = _term("bool", value=1)
-                    elif guarded_breaks is not None and guarded_breaks:
-                        [stop_after] = guarded_breaks
+                    elif lending_exit is not None:
+                        stop_after = lending_exit.stop
                 writes_element = after_sym[var_name].term != elem_var or (
                     lends_span and var_name in self.runtime_writes
                 )
