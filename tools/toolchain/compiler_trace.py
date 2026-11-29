@@ -119,7 +119,7 @@ def producer_identity() -> str:
     return json_digest({"files": inputs, "host": _python_identity(), "native": native})
 
 
-class _BaseChromeRecorder:
+class TraceEventBuffer:
     """Shared bounded monotonic microsecond Chrome Trace Event buffer."""
 
     def __init__(self, *, max_events: int, clock: Callable[[], int] = time.perf_counter_ns) -> None:
@@ -168,7 +168,7 @@ class _BaseChromeRecorder:
                 "tid": 1, "ts": ts, "args": args}
 
 
-class Recorder(_BaseChromeRecorder):
+class Recorder(TraceEventBuffer):
     """One synchronous worker; bounded complete events retain nested start order."""
 
     def __init__(self, *, max_events: int = MAX_EVENTS,

@@ -14,7 +14,7 @@ import re
 #   R <addr> <width> <tag> <value>         memory read
 #   W <addr> <width> <tag> <value>         memory write
 #   T <interrupt> <cause>                  trap
-COMMIT_RE = re.compile(r"^(?:I \d+ [0-9A-F]{16} [0-9A-F]{8}"
+RECORD_RE = re.compile(r"^(?:I \d+ [0-9A-F]{16} [0-9A-F]{8}"
                        r"|X \d+ [01] [0-9A-F]{16}"
                        r"|S \d+ [01] [0-9A-F]{16}"
                        r"|C [0-9A-F]{3} [0-9A-F]{16}"
@@ -23,16 +23,16 @@ COMMIT_RE = re.compile(r"^(?:I \d+ [0-9A-F]{16} [0-9A-F]{8}"
 
 # Strip the retirement counter from `I <order> ...` so traces remain comparable
 # across executors that enter through different reset sequences.
-ORDER_RE = re.compile(r"^I \d+ ")
+_RETIREMENT_ORDER_RE = re.compile(r"^I \d+ ")
 
 
-def normalize_commit(lines: list[str]) -> list[str]:
+def normalize_records(lines: list[str]) -> list[str]:
     """Filter `lines` to commit-trace records and strip retirement order numbers."""
     records: list[str] = []
     for raw in lines:
         line = raw.rstrip("\n").rstrip()
-        if COMMIT_RE.match(line):
-            records.append(ORDER_RE.sub("I ", line))
+        if RECORD_RE.match(line):
+            records.append(_RETIREMENT_ORDER_RE.sub("I ", line))
     return records
 
 
