@@ -240,7 +240,7 @@ open until the parent's acceptance conditions are met.
   - **Check** Exercise [package effect contracts](docs/language/first-release.md#package-effect-contracts) through a locked package and an independent importing client. Infer read, write and named call bounds for eligible direct helpers across sibling modules. Verify effect identity under import aliases and distinguish same-spelled callables from different modules. Reject omitted export bounds, out-of-package access to an `internal` helper, and recursive and indirect calls without explicit bounds.
   - Replay a provider that reads one `ref` input and writes another. Move the work into unannotated sibling helpers, keep the exported bound fixed and replay the unchanged client with the provider implementation opaque. Require the old lock and receipts to fail freshness against the revised closure. In the neighboring revision, write and restore the input covered only by `reads`. Reject that body under the old bound. Widen the provider's bound and refuse the unchanged client's call at its effect check. Replay a client whose bound covers the new write.
   - [x] **Q25ex · Qualify locked mathematical package effect inference**
-    - The locked build checks sibling-helper inference, aliased callable identities, opaque client replay across the provider refactor and record receiver footprints. Opt-in package policy checks exported functions and public methods of public records. [Landing evidence](docs/assurance/completion-log.md#q25ex-qualify-locked-mathematical-package-effect-inference).
+    - The locked build checks sibling-helper inference, aliased callable identities, opaque client replay across the provider refactor and record receiver footprints. Opt-in package policy checks exported functions and public record methods, including methods reached through a factory. [Landing evidence](docs/assurance/completion-log.md#q25ex-qualify-locked-mathematical-package-effect-inference).
   - [ ] **Q25ey · Bind mandatory release effects to checked frontend evidence**
     - Require explicit export bounds in the release build and bind the inferred and explicit footprints to checked frontend correspondence for the independent release client. [Frontend qualification](#q25at).
 
@@ -446,6 +446,10 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Locked builds resolve qualified generic `Box` constructors in runtime projections and dependent indices. The bounded client replays both emitted equations and preserves its prior bundle when an allowance or index edit is refused. [Qualified projection replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
   - Typed local callables supply the expected parameter type to an untyped lambda binder. Exact and bounded replay preserve the vector extent in the input and result rows, including a callback over an imported dependent callable. [Contextual callback replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
   - A locked client applies an imported dependent callable using its declared labels. Graded replay carries the labels through specialization and refuses an implementation binder name or a positional argument after a label. [Labeled callable replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
+  - [x] **Q25fb · Qualify contextual callbacks in indexed record results**
+    - Exact and bounded locked builds check a dependent record match that returns a product of contextual callbacks. Rocq checks the returned functions and intervening value against the resolved provider. [Landing evidence](docs/assurance/completion-log.md#q25fb-qualify-contextual-callbacks-in-indexed-record-results).
+  - [ ] **Q25fc · Complete checked graded frontend correspondence**
+    - Bind the remaining projections and evidence to the checked source interpretation and release erasure. Qualify the exported dependent record interfaces, unresolved obligations and broader domain reconstruction under the parent checks.
 
 <a id="q25bk"></a>
 
@@ -580,12 +584,10 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25cf · Trial selected loop-carried borrowing**
   - **Owner:** `loop-borrow`. **Start:** Use the symbolic view and lending clients and the borrow comparison. **Check:** Qualify the default lending checker and one selected loop-carried loan shape with loop/exit invariants, termination, initialization and borrow restoration. Replay held-out valid and invalid neighbors using general flow and concrete laws.
   - Check that a loan ending before the back edge allows the next element to be lent. Retain the old loan past the next overlapping grant in a neighbor and require a located refusal. Check restoration at normal completion and early exit, including the empty range.
-  - The default symbolic `Span<byte>` lending loop closes and writes back each element loan per iteration, including unconditional and terminal conditional `break` exits and range loops that return a borrowed `Span<byte>` view early while freezing post-return state with `Unit + R` folding. Extend the remaining carried-loan client shapes to runtime lowering. [Current lending replay](docs/language/loan-analysis.md#lending-filtering-loops-with-borrowed-returns)
-  - Abstract Rocq replay checks connected lending paths through the back edge to declared exits and checks restoration for the nominated loans. The negative controls retain a loan at the overlapping grant or at exit. [Partial evidence](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
-  - The scoped lending trial projects the source control-flow edges and the inferred last-use restoration into Rocq for empty, normal and `break` paths. The abstract replay refuses a retained loan at the next grant or at `break`. [Source graph replay](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
-  - Loan certificates use the same connected entry-to-exit replay and execute the graph's instructions. The lending source witness checks the back edge and `break` and refuses skipped edges, a truncated path and an overlapping owner write. [Connected certificate replay](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
-  - Symbolic `Span<byte>` lending supports a guarded `continue` with branch-specific writeback. Both paths restore the element before the back edge, and Rocq checks the counter, owner bytes and untouched frame. [Guarded continue replay](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
-  - A single guarded `break` before the end of symbolic `Span<byte>` iteration writes back the current element and skips the remaining body. The source graph checks restoration at both writes, and Rocq checks the skipped suffix and untouched frame. [Guarded break replay](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
+  - [x] **Q25ez · Qualify scoped symbolic Span lending at the mathematical endpoint**
+    - The default build replays guarded break and continue paths with element writeback and restoration. Connected loan certificates check regrant and exit on the bounded source graph projection. [Landing evidence](docs/assurance/completion-log.md#q25ez-qualify-scoped-symbolic-span-lending-at-the-mathematical-endpoint).
+  - [ ] **Q25fa · Qualify carried loans and represented lending exits**
+    - Select a held-out carried-loan shape. Bind the source loop invariants and exit derivations to concrete resources and represented lowering, including the existing early borrowed-view return. [Current lending replay](docs/language/loan-analysis.md#lending-filtering-loops-with-borrowed-returns).
 
 <a id="q25cg"></a>
 
@@ -788,9 +790,9 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 
 <a id="q25cs"></a>
 
-- [ ] **Q25cs · Qualify a source debugger through DAP**
+- [x] **Q25cs · Qualify a source debugger through DAP**
   - **Owner:** `holdfast-dap`. **Start:** debug-runtime and holdfast-dwarf. **Check:** Meet the [DAP contract](docs/tooling/tooling-protocols.md#debug-adapter-protocol) for lifecycle, source stepping, scopes/values and stale/unauthorized requests in two clients; reuse the execution producer.
-  - `tools/toolchain/dap_server.py` (`holdfast-parser dap`) serves read-only DAP stdio over `simulator_debug.Session` + verified DWARF sidecars and passes live `sail_riscv_sim` stepping/capability/erased-var/refusal tests in [DWARF/DAP controls](tools/tests/test_holdfast_dwarf_dap.py); two external editor DAP client sessions remain open. [Partial evidence](docs/assurance/completion-log.md#q25cs-qualify-a-source-debugger-through-dap).
+  - Pinned Neovim nvim-dap and Emacs Dape independently exercise the packet-control Sail backend and exact-image DWARF sidecar. The clients check startup, source stepping, scopes and values, stale handles, refused writes and termination. [Landing evidence](docs/assurance/completion-log.md#q25cs-qualify-a-source-debugger-through-dap).
 
 <a id="q25ct"></a>
 
@@ -995,14 +997,14 @@ the [release milestones](#current-execution) to judge readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,649.9 |
-| Total estimate range h | 13,495.9–35,803.9 |
-| Completed scope h | 1,741.9 |
-| Complete by estimate % | 7.1 |
-| Remaining h | 22,908 |
-| Open class I h | 2,808 |
-| Open class X h | 20,100 |
-| Retained completion estimate h | 1,738.5 |
-| Unmeasured completed items | 58 |
+| Total estimate range h | 13,559.9–35,739.9 |
+| Completed scope h | 1,885.9 |
+| Complete by estimate % | 7.7 |
+| Remaining h | 22,764 |
+| Open class I h | 2,696 |
+| Open class X h | 20,068 |
+| Retained completion estimate h | 1,882.5 |
+| Unmeasured completed items | 61 |
 <!-- estimate-summary:end -->
 
 The table counts each checklist leaf once. Completed work contributes actual
@@ -1075,7 +1077,8 @@ changes, refresh the table with `python tools/run.py check --fix`.
 | Q25bg | X | 40 | 22–58 | n/a | n/a |
 | Q25bh | X | 200 | 110–290 | n/a | n/a |
 | Q25bi | I | 32 | 18–46 | n/a | n/a |
-| Q25bj | X | 72 | 40–104 | n/a | n/a |
+| Q25fb | X | 8 | 4–12 | n/a | n/a |
+| Q25fc | X | 64 | 36–92 | n/a | n/a |
 | Q25bk | X | 64 | 36–92 | n/a | n/a |
 | Q25bl | X | 40 | 22–58 | n/a | n/a |
 | Q25bm | X | 48 | 26–70 | n/a | n/a |
@@ -1097,7 +1100,8 @@ changes, refresh the table with `python tools/run.py check --fix`.
 | Q25cc | X | 32 | 16–48 | n/a | n/a |
 | Q25cd | X | 96 | 48–144 | n/a | n/a |
 | Q25ce | X | 96 | 48–144 | n/a | n/a |
-| Q25cf | X | 96 | 48–144 | n/a | n/a |
+| Q25ez | X | 24 | 12–36 | n/a | n/a |
+| Q25fa | X | 72 | 36–108 | n/a | n/a |
 | Q25cg | X | 32 | 16–48 | n/a | n/a |
 | Q25ea | X | 96 | 48–144 | n/a | n/a |
 | Q25ds | I | 24 | 12–36 | n/a | n/a |

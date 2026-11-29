@@ -2781,9 +2781,10 @@ assumptions. [Locked effect replay](../../tools/tests/test_holdfast_package_effe
 The opt-in package policy checks a public record method's authored bound and
 named calls. A method routed through the allowed wrapper passes. Omitting the
 empty bound or calling the prohibited routine directly refuses the locked
-build and preserves the last successful bundle. A private method and a
-method on a private record may omit the bound in this fixture. The locked
-upgrade and package policy suites pass on WSL.
+build and preserves the last successful bundle. Private methods may omit the
+bound in this fixture. An importing package calls a public method on the
+private record returned by an exported factory. Omitting that method's bound
+also refuses the build. The locked upgrade and package policy suites pass on WSL.
 [Package policy replay](../../tools/tests/test_holdfast_flow_effects.py)
 
 <a id="q25be-qualify-the-six-graded-foundation-law-packages"></a>
@@ -3157,6 +3158,24 @@ replacing the prior bundle. All 11 graded-client cases pass in WSL.
 [Locked graded-client replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_declaration_domain)
 
 Target machine lowering and broader arbitrary-domain qualification remain open.
+
+<a id="q25fb-qualify-contextual-callbacks-in-indexed-record-results"></a>
+
+## Q25fb · Qualify contextual callbacks in indexed record results
+
+A locked importing client eliminates an indexed record into a product with
+two callbacks and a natural number. The motive supplies each untyped lambda
+binder with the specialized vector type. In both `NatExact` and `NatBound`,
+the ordinary build binds the provider and client grade replays. Rocq checks
+that both callbacks preserve their input and that the middle component is
+seven. The theorem has closed assumptions and passes `rocqchk`.
+
+Changing a callback allowance, the index's type-use allowance or the motive
+refuses the candidate. A modified provider fails freshness under the old
+lock and reaches the grade refusal under a fresh lock. The last successful
+bundle survives these failures. Correspondence for exported dependent record
+interfaces and release erasure remains open.
+[Locked callback replay](../../tools/tests/test_holdfast_graded_client.py#_locked_indexed_record_callbacks)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
@@ -3646,6 +3665,22 @@ lowering remain open.
 [Guarded break source](../../tools/tests/fixtures/lending-span-guarded-break.hf) ·
 [Loan return replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_guarded_break)
 
+<a id="q25ez-qualify-scoped-symbolic-span-lending-at-the-mathematical-endpoint"></a>
+
+## Q25ez · Qualify scoped symbolic Span lending at the mathematical endpoint
+
+`RewriteMarkedBytes` composes successive guarded `break` and `continue` exits
+in mutable `Span<byte>` lending. The source graph restores the element loan
+at each of the four last writes before an exit or the next grant. Rocq checks
+the count, writeback and untouched frame for empty, exhausted and early paths,
+including breaks at both guards. A competing owner read fails at its source
+line and a false invariant fails on the later break. All 22 native loan-return
+cases pass in WSL. The [connected replay](#q25cf-trial-selected-loop-carried-borrowing)
+checks the bounded source graph projection. Represented lowering and concrete
+resource correspondence remain in the parent milestone.
+[Mixed exit fixture](../../tools/tests/fixtures/lending-span-mixed-exits.hf) ·
+[Source and Rocq replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_mixed_exits)
+
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
 ## Q25eg · Compare locked package guarantees and transitive assumptions
@@ -4086,6 +4121,15 @@ read-only DAP stdio adapter over `simulator_debug.Session` and verified
 `dwarf_debug` sidecars with `Content-Length` framing, read-only capability
 advertisement, `R-15-078`/`R-15-079a` production-target/trigger refusals,
 `.debug_line`-resolved breakpoints, generation-scoped `stackTrace`/`scopes`/`variables`,
-and read-only `evaluate`. Live `sail_riscv_sim` DAP sessions on `pass` and
-`tag-trap` pass locally; two external editor DAP client sessions remain open.
+and read-only `evaluate`. Native DAP controls replay the passing and tag-trap
+images on Sail. Pinned Neovim nvim-dap and Emacs Dape independently launch the
+passing image and place an executable and an unverified comment breakpoint.
+Both observe the configured entry stop, step into and over source instructions
+and out to the caller, inspect the stack, and read the tag, length and
+availability of capability fields. Erased proof values are reported as erased.
+Both clients check expired handles, write refusal and separate exit and
+termination events. Qualification covers the read-only packet assembly
+simulator. The general debug-information producer remains under
+[Q25cq](../../PLAN.md#q25cq).
+[Two-client qualification](../tooling/tooling-protocols.md#packet-debugger-editor-qualification) ·
 [DWARF/DAP controls](../../tools/tests/test_holdfast_dwarf_dap.py)
