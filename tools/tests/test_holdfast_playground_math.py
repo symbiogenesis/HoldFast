@@ -484,7 +484,7 @@ def _playground_formatting_example_assets() -> None:
            "GitHub Pages workflow must pin ubuntu-26.04 rather than ubuntu-latest")
     ensure("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1" in workflow
            and "persist-credentials: false" in workflow
-           and "actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0" in workflow
+           and "actions/configure-pages@" not in workflow
            and "actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0" in workflow
            and "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1" in workflow
            and "upload-artifact@v4" not in workflow
@@ -496,6 +496,12 @@ def _playground_formatting_example_assets() -> None:
            and "needs: build" in deploy
            and "actions/deploy-pages@" in deploy,
            "GitHub Pages deployment must wait for the artifact upload job to finish")
+    ensure("\n      pages:" not in build and "uses: $/.github/actions/setup-toolchain" in build,
+           "GitHub Pages build must use shared tool setup with no Pages permission")
+    preparation = build.find("python tools/run.py holdfast-site --prepare-monaco")
+    generation = build.find("python tools/run.py holdfast-site --output out/site --require-monaco")
+    ensure(0 <= preparation < generation < build.find("actions/upload-pages-artifact@"),
+           "GitHub Pages build must prepare and require the pinned Monaco bundle before upload")
     ensure("PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}" in build
            and "artifact_name: ${{ env.PAGES_ARTIFACT }}" in build
            and "\n          name: ${{ env.PAGES_ARTIFACT }}" in build
