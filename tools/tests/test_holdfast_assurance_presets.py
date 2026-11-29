@@ -2,6 +2,8 @@
 """Behavioral tests for assurance presets, mixed-assurance linking, and policy refusals."""
 
 import json
+import re
+import time
 import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,7 +14,10 @@ from toolchain import (
     mathematical_authoring,
     packages,
     parser,
+    rocq_cache,
+    solver_ledger,
 )
+from toolchain.ast import HoldFastError
 
 INDEPENDENT_CASES = True
 
@@ -73,6 +78,150 @@ def _find_claim(report: assurance_presets.AssuranceReport, module: str, declarat
         ):
             return claim
     raise AssertionError(f"missing claim for {module}.{declaration} ({clause_role})")
+
+
+def _ordinary_service_trial() -> None:
+    service = """module Replies.Service;
+import Replies.Request as Request;
+import Replies.Queue as Queue;
+public Nat ReplyCount(Nat opcode, Nat item, Nat spare)
+{
+    let pending = Queue.Collect(Request.HasBackup(opcode), item, spare);
+    let extra = Queue.ExtraCount(pending);
+    return 1 + extra;
+}
+"""
+    # The protocol reserves one reply for every opcode, and a backup only for opcode two.
+    expected = {0: 3, 1: 3, 2: 4, 3: 3}
+    with TemporaryDirectory() as temporary:
+        workspace = Path(temporary)
+        provider = _write_pkg(workspace, "replies", "v1", {}, {
+            "Replies.Request": """module Replies.Request;
+public definition bool HasBackup(Nat opcode) => opcode == 2;
+""",
+            "Replies.Queue": """module Replies.Queue;
+public union Backup { NoBackup; BackupItem(Nat Item); }
+public record Batch(Nat Primary, Backup Secondary);
+public definition Batch Collect(bool backup, Nat item, Nat spare) =>
+    Batch(item, if (backup) BackupItem(spare) else NoBackup);
+public definition Nat ExtraCount(Batch pending) => match (pending.Secondary) {
+    NoBackup => 0,
+    BackupItem(_) => 1,
+};
+""",
+            "Replies.Service": service,
+        })
+        client = _write_pkg(workspace, "reservation", "v1", {"replies": "v1"}, {
+            "Reservation": """module Reservation;
+import Replies.Service as Service;
+public Nat RequiredSlots(Nat opcode) => Service.ReplyCount(opcode, 17, 29) + 2;
+""",
+        }) / "mod_0.hf"
+        _write_pkg(workspace, "reply-proof", "v1", {"replies": "v1"}, {
+            "ReplyProof": """module ReplyProof;
+import Replies.Service as Service;
+public lemma ReplyHasSlot(Nat opcode, Nat item, Nat spare)
+    ensures Service.ReplyCount(opcode, item, spare) >= 1
+    proof { assert Service.ReplyCount(opcode, item, spare) >= 1; }
+""",
+        })
+        provider_lock = workspace / "provider.json"
+        client_lock = workspace / "client.json"
+        proof_lock = workspace / "proof.json"
+        safe_policy = assurance_presets.parse_policy({"preset": "safe"})
+        contracted_policy = assurance_presets.parse_policy({
+            "preset": "contracted", "selected_claims": ["Replies.Service.ReplyCount"],
+        })
+        _lock_root(workspace, "replies", "v1", provider_lock)
+        _lock_root(workspace, "reservation", "v1", client_lock)
+        _lock_root(workspace, "reply-proof", "v1", proof_lock)
+        ordinary_caller = client.read_bytes()
+
+        start = time.perf_counter()
+        safe = assurance_presets.evaluate_package_assurance(ROOT, workspace, client_lock, safe_policy, replay=True)
+        safe_seconds = time.perf_counter() - start
+        ensure(safe.status == "accepted", f"Safe refused: {safe.violations}")
+        baseline = _find_claim(safe, "Replies.Service", "ReplyCount", "baseline")
+        ensure(baseline.status == "established" and baseline.endpoint == "source-verified", f"{baseline}")
+        ensure(not any(claim.declaration == "ReplyCount" and claim.clause_role == "ensures" for claim in safe.claims),
+               "Safe exported a functional guarantee absent from the service")
+        _, _, safe_outputs = packages.checked_modules(ROOT, workspace, client_lock)
+        try:
+            packages.checked_modules(ROOT, workspace, proof_lock)
+        except HoldFastError as error:
+            ensure("assertion could not be established" in str(error) and "ReplyProof" in str(error), str(error))
+        else:
+            raise AssertionError("the caller proof used an unpublished Safe guarantee")
+
+        service_path = provider / "mod_2.hf"
+        service_path.write_text(service.replace(
+            "Nat spare)\n{", "Nat spare)\n    ensures result >= 1\n{",
+        ).replace("    return 1 + extra;", "    assert 1 + extra >= 1;\n    return 1 + extra;"), encoding="utf-8")
+        _lock_root(workspace, "replies", "v1", provider_lock)
+        _lock_root(workspace, "reservation", "v1", client_lock, format_root=False)
+        _lock_root(workspace, "reply-proof", "v1", proof_lock, format_root=False)
+        ensure(client.read_bytes() == ordinary_caller, "promotion changed the ordinary caller")
+        start = time.perf_counter()
+        contracted = assurance_presets.evaluate_package_assurance(
+            ROOT, workspace, client_lock, contracted_policy, replay=True,
+        )
+        contracted_seconds = time.perf_counter() - start
+        ensure(contracted.status == "accepted", f"Contracted refused: {contracted.violations}")
+        claim = _find_claim(contracted, "Replies.Service", "ReplyCount", "ensures")
+        ensure(claim.status == "established" and claim.endpoint == "source-verified" and not claim.assumptions,
+               f"{claim}")
+        evidence = assurance_presets.format_declaration_evidence(claim)
+        ensure("subject: Replies.Service.ReplyCount (ensures)" in evidence and "endpoint: source-verified" in evidence,
+               evidence)
+        _, _, contracted_outputs = packages.checked_modules(ROOT, workspace, client_lock)
+        _, _, proof_outputs = packages.checked_modules(ROOT, workspace, proof_lock)
+
+        batch = rocq_cache.BatchChecker(prefix="holdfast-ordinary-service-")
+        replay_start = time.perf_counter()
+        service_operations: dict[str, str] = {}
+        client_operations: dict[str, str] = {}
+        try:
+            for stem, outputs in (("Safe", safe_outputs), ("Contracted", contracted_outputs)):
+                gallina = outputs["Reservation"].gallina
+                [module] = re.findall(r"^Module (HoldFastPackage_\w+)\.$", gallina, re.MULTILINE)
+                [operation] = re.findall(r"^Definition (\w+_RequiredSlots) :", gallina, re.MULTILINE)
+                [reply_count] = re.findall(r"^Definition (\w+_ReplyCount) :", gallina, re.MULTILINE)
+                checks = "".join(f"Example slots_{opcode} : {module}.{operation} {opcode} = {slots} := eq_refl.\n"
+                                 for opcode, slots in expected.items())
+                unit, result, _ = batch.compile_gallina(stem, f"{gallina}\n{checks}")
+                ensure(result.returncode == 0, result.stdout + result.stderr)
+                batch.register(unit)
+                service_operations[stem] = f"{unit}.{module}.{reply_count}"
+                client_operations[stem] = f"{unit}.{module}.{operation}"
+
+            unit, result, _ = batch.compile_gallina("SameComputation", f"""Require Safe Contracted.
+Example same_service : forall opcode item spare,
+  {service_operations['Safe']} opcode item spare = {service_operations['Contracted']} opcode item spare
+  := fun _ _ _ => eq_refl.
+Example same_caller : forall opcode,
+  {client_operations['Safe']} opcode = {client_operations['Contracted']} opcode := fun _ => eq_refl.
+""")
+            ensure(result.returncode == 0, result.stdout + result.stderr)
+            batch.register(unit)
+
+            gallina = proof_outputs["ReplyProof"].gallina
+            [module] = re.findall(r"^Module (HoldFastPackage_\w+)\.$", gallina, re.MULTILINE)
+            [operation] = re.findall(r"^Definition (\w+_ReplyCount) :", gallina, re.MULTILINE)
+            [lemma] = re.findall(r"^Definition (\w+_ReplyHasSlot) :", gallina, re.MULTILINE)
+            unit, result, _ = batch.compile_gallina("OpaqueCaller", f"""{gallina}
+Import {module}.
+Opaque {operation}.
+Example promised_slot : forall opcode item spare, Nat.leb 1 ({operation} opcode item spare) = true := {lemma}.
+Print Assumptions promised_slot.
+""")
+            ensure(result.returncode == 0, result.stdout + result.stderr)
+            solver_ledger.audit(result.stdout + result.stderr, 1, module, ())
+            batch.register(unit)
+            batch.verify_all()
+        finally:
+            batch.close()
+        print(f"Q25br source trial: Safe policy={safe_seconds:.3f}s, Contracted policy={contracted_seconds:.3f}s, "
+              f"independent replay={time.perf_counter() - replay_start:.3f}s")
 
 
 def _policy_parsing_and_validation() -> None:
@@ -764,6 +913,7 @@ public u32 Forward(u32 x)
 
 def cases() -> list[Case]:
     return [
+        Case("Q25br ordinary service Safe-to-Contracted trial", _ordinary_service_trial, lane="toolchain"),
         Case("assurance-policy-parsing-and-validation", _policy_parsing_and_validation, lane="toolchain"),
         Case("presets-safe-contracted-complete-rocq-replay", _presets_safe_contracted_complete_with_replay, lane="toolchain"),
         Case("claim-statuses-and-evidence-beside-declaration", _all_four_statuses_and_evidence_formatting, lane="toolchain"),
