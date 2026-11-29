@@ -1,0 +1,437 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Behavioral and Rocq 9.3.0 kernel-replay tests for DiagnosticSession (Q25au)."""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+
+from tests.harness import TOOLS, Case, ensure
+from toolchain import elaborate
+from toolchain.diagnostic_session import (
+    DiagnosticSession,
+    SearchBudget,
+    SessionResult,
+)
+
+INDEPENDENT_CASES = True
+_ROOT = TOOLS.parent
+
+
+def _typed_holes_and_discharge() -> None:
+    source_with_holes = (
+        b"module OpenHoles;\n"
+        b"public lemma Bound(Nat n)\n"
+        b"    requires n == 4\n"
+        b"    ensures n == 4\n"
+        b"    proof {\n"
+        b"        assert n == 4 by ?bound;\n"
+        b"    }\n"
+        b"public definition (Nat, bool) Pair() => (?item, ?item);\n"
+    )
+    session = DiagnosticSession()
+    gen1 = session.update_document(source_with_holes)
+    ensure(gen1 == 1, f"expected initial generation 1, got {gen1}")
+    res1 = session.check_current(_ROOT, replay_rocq=True)
+    ensure(res1.status == "unresolved", f"expected unresolved status for holes, got {res1.status}")
+    ensure(not res1.certificates, "open holes must not emit certificates")
+    ensure(
+        [(g.kind, g.line, g.column, g.proposition, g.status) for g in res1.goals]
+        == [
+            ("hole", 6, 26, "Eq(Nat, n, 4)", "unresolved"),
+            ("hole", 8, 42, "Nat", "unresolved"),
+            ("hole", 8, 49, "bool", "unresolved"),
+        ],
+        f"unexpected hole goal records: {res1.goals}",
+    )
+    ensure(
+        "n: Nat" in res1.goals[0].local_facts and any("Eq(Nat, n, 4)" in f for f in res1.goals[0].local_facts),
+        f"hole local hypotheses lost: {res1.goals[0].local_facts}",
+    )
+    for g in res1.goals:
+        ensure(
+            source_with_holes[g.span[0] : g.span[1]].startswith(b"?"),
+            f"hole span {g.span} did not point to hole token: {source_with_holes[g.span[0] : g.span[1]]!r}",
+        )
+
+    repaired_source = source_with_holes.replace(b" by ?bound", b"").replace(b"(?item, ?item)", b"(4, true)")
+    gen2 = session.update_document(repaired_source)
+    ensure(gen2 == 2, f"expected generation 2 after repair edit, got {gen2}")
+    res2 = session.check_current(_ROOT, replay_rocq=True)
+    ensure(res2.status == "discharged", f"expected discharged after repair, got {res2}")
+    ensure(res2.generation == 2, f"expected generation 2 on result, got {res2.generation}")
+    ensure(bool(res2.certificates), "repaired module did not emit certificates")
+    ensure(
+        all(g.status == "discharged" for g in res2.goals),
+        f"expected all repaired goals discharged: {res2.goals}",
+    )
+
+
+def _loan_conflict_diagnostics() -> None:
+    # 1. Copy-guard loan conflict: live readonly slice on dst conflicts with CopyPrefix update.
+    copy_guard_src = b"""module CopyGuardConflict;
+public byte CopyWithLiveLoan(ref Span<byte> dst, in Span<byte> src)
+    requires dst.CanRead && dst.CanWrite && src.CanRead
+    requires dst.Length >= 8usize && src.Length >= 8usize
+    requires dst.Disjoint(src)
+{
+    let prefix = dst.Slice(0usize, 4usize).ReadOnly();
+    dst.CopyPrefix(src.Slice(0usize, 4usize), 4usize);
+    return prefix[0usize];
+}
+"""
+    # 2. Cleanup conflict: '?' early exit before 'out' PreparationClosed token is initialized.
+    cleanup_src = b"""module CleanupConflict;
+public union PrepStatus { PreparationOpen; PreparationClosed; }
+public Result<Unit, bool> FailCleanup(Result<Unit, bool> step, out PrepStatus token)
+{
+    step?;
+    token = PreparationClosed;
+    return Ok(());
+}
+"""
+    # 3. Post-match loan conflict: Ready view retained after match while parent field is mutated.
+    post_match_src = b"""module PostMatchConflict;
+public record Words(u32 Low, u32 High);
+public union State<T> {
+    Ready(T item);
+    Closed;
+}
+public u32 MutateAfterMatch(ref Words w, bool ok)
+    effects writes(w)
+{
+    let low = in w.Low;
+    let outcome = if (ok) Ready(low) else Closed;
+    match (outcome) {
+        Ready(v) => {
+            w.Low = 9u32;
+            return v;
+        },
+        Closed => {
+            return 0u32;
+        },
+    }
+}
+"""
+    session = DiagnosticSession()
+
+    session.update_document(copy_guard_src)
+    copy_res = session.check_current(_ROOT, replay_rocq=False)
+    ensure(copy_res.status == "refused", f"expected refused for copy-guard conflict: {copy_res}")
+    ensure(len(copy_res.goals) == 1, f"expected 1 copy-guard goal, got {copy_res.goals}")
+    cg = copy_res.goals[0]
+    ensure(cg.kind == "loan-conflict" and cg.status == "refused", f"wrong copy-guard goal: {cg}")
+    ensure(len(cg.conflict_spans) >= 2, f"expected >=2 conflicting spans for copy-guard, got {cg.conflict_spans}")
+    ensure(
+        any("obligation" in fact or "restore" in fact for fact in cg.local_facts),
+        f"missing copy-guard exit/restoration obligation: {cg.local_facts}",
+    )
+
+    session.update_document(cleanup_src)
+    cleanup_res = session.check_current(_ROOT, replay_rocq=False)
+    ensure(cleanup_res.status == "refused", f"expected refused for cleanup conflict: {cleanup_res}")
+    cl = cleanup_res.goals[0]
+    ensure(cl.kind == "loan-conflict" and cl.status == "refused", f"wrong cleanup goal: {cl}")
+    ensure(len(cl.conflict_spans) >= 2, f"expected >=2 conflicting spans for cleanup, got {cl.conflict_spans}")
+    ensure(
+        any("token" in fact and "exit obligation" in fact for fact in cl.local_facts),
+        f"missing cleanup out-param exit obligation: {cl.local_facts}",
+    )
+
+    session.update_document(post_match_src)
+    pm_res = session.check_current(_ROOT, replay_rocq=False)
+    ensure(pm_res.status == "refused", f"expected refused for post-match conflict: {pm_res}")
+    pm = pm_res.goals[0]
+    ensure(pm.kind == "loan-conflict" and pm.status == "refused", f"wrong post-match goal: {pm}")
+    ensure(
+        len(pm.conflict_spans) >= 3,
+        f"expected origin, conflict, and live-use spans for post-match conflict, got {pm.conflict_spans}",
+    )
+    ensure(
+        any("exit restoration" in fact for fact in pm.local_facts),
+        f"missing post-match exit restoration obligation: {pm.local_facts}",
+    )
+
+
+def _budget_exhaustion_and_explicit_lemma() -> None:
+    chain_src = b"""module SearchBudget;
+public Nat BoundedChain(
+    Nat n0, Nat n1, Nat n2, Nat n3,
+    Fn(Nat n) -> type[Eq<bool>(n0 <= n3, true)] supplied)
+{
+    if (n0 <= n1) {
+        if (n1 <= n2) {
+            if (n2 <= n3) {
+                assert n0 <= n3;
+                return n0;
+            } else { return n0; }
+        } else { return n0; }
+    } else { return n0; }
+}
+"""
+    tight = SearchBudget(max_work=200_000, max_reductions=20_000, max_explain_steps=128, max_nat_bound_joins=0)
+    session = DiagnosticSession(budget=tight)
+    session.update_document(chain_src, budget=tight)
+    exhausted = session.check_current(_ROOT, replay_rocq=True)
+    ensure(
+        exhausted.status == "pending-budget-exhausted",
+        f"expected pending-budget-exhausted, got {exhausted}",
+    )
+    ensure(not exhausted.certificates, "exhausted search must never cache a certificate")
+    ensure(len(exhausted.goals) == 1, f"expected 1 residual goal, got {exhausted.goals}")
+    residual = exhausted.goals[0]
+    ensure(
+        residual.kind == "assertion"
+        and residual.status == "pending-budget-exhausted"
+        and residual.proposition == "Eq(bool, <=(n0, n3), true)"
+        and residual.hit_limit is not None
+        and "exhausted 0 Nat bound joins" in residual.hit_limit
+        and any("branch fact <=(n2, n3)" in fact for fact in residual.local_facts),
+        f"budget exhaustion lost residual proposition, branch facts, or hit limit: {residual}",
+    )
+
+    # Supplying sufficient budget discharges and replays cleanly in Rocq 9.3.0.
+    sufficient = SearchBudget(max_work=200_000, max_reductions=20_000, max_explain_steps=128, max_nat_bound_joins=256)
+    session.update_document(chain_src, budget=sufficient)
+    auto_ok = session.check_current(_ROOT, replay_rocq=True)
+    ensure(auto_ok.status == "discharged" and len(auto_ok.certificates) == 1, f"sufficient budget failed: {auto_ok}")
+
+    # Supplying an explicit lemma under the exact same tight budget discharges and replays cleanly.
+    explicit_src = chain_src.replace(b"assert n0 <= n3;", b"assert n0 <= n3 by supplied(n3);")
+    session.update_document(explicit_src, budget=tight)
+    explicit_ok = session.check_current(_ROOT, replay_rocq=True)
+    ensure(
+        explicit_ok.status == "discharged" and len(explicit_ok.certificates) == 1,
+        f"explicit lemma under tight budget failed: {explicit_ok}",
+    )
+    replayed_ok, replay_msg = session.replay_saved_certificate(explicit_ok.certificates[0], explicit_src)
+    ensure(replayed_ok, f"explicit lemma Rocq kernel replay failed: {replay_msg}")
+
+
+def _search_off_certificate_replay() -> None:
+    source = b"""module ReplayOnly;
+public Nat Joined(Nat n, Nat m, Nat k) {
+    if (n < m) {
+        if (k < m) {
+            return n;
+        } else {
+            assert n < k;
+            return n;
+        }
+    } else {
+        return n;
+    }
+}
+"""
+    session = DiagnosticSession()
+    session.update_document(source)
+    checked = session.check_current(_ROOT, replay_rocq=True)
+    ensure(checked.status == "discharged" and len(checked.certificates) == 1, f"expected 1 cert: {checked}")
+    ensure(checked.rediscovered_count == 1 and checked.replayed_count == 0, f"unexpected counts: {checked}")
+    cert = checked.certificates[0]
+
+    # Prove replay_saved_certificate never invokes elaboration/proof search.
+    with patch.object(elaborate, "elaborate", side_effect=AssertionError("proof search ran during replay")):
+        ok, msg = session.replay_saved_certificate(cert, source)
+    ensure(ok, f"search-off replay failed: {msg}")
+    ensure(
+        session.replayed_count == 1 and session.rediscovered_count == 1,
+        f"replay vs rediscovery counts not separated: replayed={session.replayed_count}, "
+        f"rediscovered={session.rediscovered_count}",
+    )
+
+
+def _invalidation_and_force_replay_raw() -> None:
+    # Part A: premise edit with identical assertion text.
+    source = b"""module PremiseInvalidation;
+public Nat Joined(Nat n, Nat m, Nat k) {
+    if (n < m) {
+        if (k < m) {
+            return n;
+        } else {
+            assert n < k;
+            return n;
+        }
+    } else {
+        return n;
+    }
+}
+"""
+    session = DiagnosticSession()
+    session.update_document(source)
+    checked = session.check_current(_ROOT, replay_rocq=True)
+    ensure(checked.status == "discharged" and len(checked.certificates) == 1, f"baseline failed: {checked}")
+    saved_cert = checked.certificates[0]
+
+    mutated = source.replace(b"if (k < m)", b"if (m < k)")
+    session.update_document(mutated)
+    ensure(session.status == "stale-withdrawn", f"expected immediate stale-withdrawn status, got {session.status}")
+    ensure(
+        all(g.status == "stale-withdrawn" for g in session.goals)
+        and all(c.status == "stale-withdrawn" for c in session.certificates),
+        "retained goals or certificates were not immediately withdrawn on premise edit",
+    )
+    ok_mut, msg_mut = session.replay_saved_certificate(saved_cert, mutated)
+    ensure(not ok_mut and "stale-withdrawn" in msg_mut, f"mutated source replayed stale cert: {ok_mut} {msg_mut}")
+
+    # Rocq 9.3.0 kernel itself must reject applying the old certificate to the mutated branch proposition.
+    mutated_prop = "forall n m k, Corelib.Init.Peano.lt n m -> ~ Corelib.Init.Peano.lt m k -> Corelib.Init.Peano.lt n k"
+    raw_ok, raw_msg = session.force_replay_raw(
+        saved_cert,
+        "forall n m k, Nat.ltb n m = true -> Nat.ltb m k = false -> Nat.ltb n k = true",
+    )
+    ensure(not raw_ok and "expected to have type" in raw_msg, f"Rocq accepted old cert on mutated prop: {raw_msg}")
+    _ = mutated_prop
+
+    # Part B: imported dependency edit with identical client source bytes.
+    dep_v1 = b"module Dep;\npublic definition Nat Bound() => 4;\n"
+    dep_v2 = b"module Dep;\npublic definition Nat Bound() => 6;\n"
+    client = b"""module Client;
+import Dep;
+public Nat BoundCheck(Nat n)
+    requires n <= Dep.Bound()
+{
+    assert n <= 5;
+    return n;
+}
+"""
+    dep_session = DiagnosticSession()
+    dep_session.update_document(client, dependencies={"Dep": dep_v1})
+    dep_ok = dep_session.check_current(_ROOT, replay_rocq=True)
+    ensure(dep_ok.status == "discharged" and len(dep_ok.certificates) == 1, f"dep baseline failed: {dep_ok}")
+    dep_cert = dep_ok.certificates[0]
+
+    dep_session.update_document(client, dependencies={"Dep": dep_v2})
+    ensure(dep_session.status == "stale-withdrawn", "dependency edit did not immediately withdraw verdict")
+    ensure(
+        all(c.status == "stale-withdrawn" for c in dep_session.certificates),
+        "dependency edit left retained certificate non-stale",
+    )
+    ok_dep, msg_dep = dep_session.replay_saved_certificate(dep_cert, client, dependencies={"Dep": dep_v2})
+    ensure(not ok_dep and "stale-withdrawn" in msg_dep, f"dependency edit accepted stale cert: {msg_dep}")
+    dep_after = dep_session.check_current(_ROOT, replay_rocq=True)
+    ensure(dep_after.status == "unresolved", f"expected unresolved after weakening dependency, got {dep_after}")
+
+
+def _out_of_order_late_reply_dropped() -> None:
+    good_source = b"""module LateReply;
+public Nat Joined(Nat n, Nat m, Nat k) {
+    if (n < m) {
+        if (k < m) {
+            return n;
+        } else {
+            assert n < k;
+            return n;
+        }
+    } else {
+        return n;
+    }
+}
+"""
+    bad_source = good_source.replace(b"if (k < m)", b"if (m < k)")
+    session = DiagnosticSession()
+    session.update_document(good_source)
+    gen1_result = session.check_current(_ROOT, replay_rocq=True)
+    ensure(gen1_result.generation == 1 and gen1_result.status == "discharged", f"unexpected gen1: {gen1_result}")
+
+    session.update_document(bad_source)
+    gen2_result = session.check_current(_ROOT, replay_rocq=True)
+    ensure(gen2_result.generation == 2 and gen2_result.status == "unresolved", f"unexpected gen2: {gen2_result}")
+
+    # Late gen1 worker reply arrives after gen2 is active: must be dropped and never resurrect evidence.
+    accepted = session.submit_worker_result(gen1_result)
+    ensure(not accepted, "late previous-generation result was accepted")
+    ensure(session.dropped_stale_replies == 1, f"expected dropped_stale_replies == 1, got {session.dropped_stale_replies}")
+    ensure(
+        session.generation == 2
+        and session.status == "unresolved"
+        and not session.certificates
+        and all(g.status == "unresolved" for g in session.goals),
+        f"late reply corrupted current session state: {session.status}, {session.goals}",
+    )
+
+    # Same generation with mismatched closure digest must also be dropped.
+    mismatched_closure = SessionResult(
+        generation=2,
+        status="discharged",
+        closure_sha256="0" * 64,
+        goals=gen1_result.goals,
+        diagnostics=(),
+        certificates=gen1_result.certificates,
+    )
+    ensure(not session.submit_worker_result(mismatched_closure), "mismatched closure reply was accepted")
+    ensure(session.dropped_stale_replies == 2, f"expected dropped_stale_replies == 2, got {session.dropped_stale_replies}")
+
+
+def _private_provider_refactor_opaque_replay() -> None:
+    baseline_provider = b"""module Provider;
+private definition Nat Chosen() => 3;
+public Nat Capacity() ensures result >= 1 { return Chosen(); }
+"""
+    candidate_provider = b"""module Provider;
+private record Limit(Nat Available);
+private definition Nat Chosen() => Limit(4).Available;
+public Nat Capacity() ensures result >= 1 { return Chosen(); }
+"""
+    client_source = b"""module Client;
+import Provider;
+public lemma PublishedLowerBound()
+    ensures (Provider.Capacity() >= 1) == true
+    proof { assert (Provider.Capacity() >= 1) == true; }
+public Nat CheckInline()
+{
+    assert (Provider.Capacity() >= 1) == true;
+    return 1;
+}
+"""
+    session = DiagnosticSession()
+    report = session.evaluate_private_refactor(_ROOT, baseline_provider, candidate_provider, client_source)
+    ensure(report["rocqchk_verified"] is True, f"opaque refactor failed rocqchk: {report}")
+    ensure(report["replayed_count"] == 2 and report["rediscovered_count"] == 0, f"expected 0 rediscovery: {report}")
+    ensure(report["refused_count"] == 0, f"unexpected refused goals: {report}")
+    opaque_syms = report["opaque_provider_symbols"]
+    ensure(
+        isinstance(opaque_syms, list) and any(str(s).endswith("_Capacity") for s in opaque_syms),
+        f"provider Capacity was not marked Opaque: {report}",
+    )
+
+    # Contract reordering / strengthening forces proof rediscovery (old witness fails Rocq typecheck).
+    trans_base = b"""module Provider;
+public Nat Capacity()
+    ensures result >= 1
+{ return 3; }
+"""
+    trans_cand = b"""module Provider;
+public Nat Capacity()
+    ensures result >= 2
+    ensures result >= 1
+{ return 3; }
+"""
+    trans_client = b"""module Client;
+import Provider;
+public Nat CheckCapacity()
+{
+    assert (Provider.Capacity() >= 1) == true;
+    return 1;
+}
+"""
+    trans_report = session.evaluate_private_refactor(_ROOT, trans_base, trans_cand, trans_client)
+    ensure(trans_report["rocqchk_verified"] is True, f"rediscovery refactor failed rocqchk: {trans_report}")
+    ensure(
+        trans_report["rediscovered_count"] == 1 and trans_report["replayed_count"] == 0,
+        f"expected proof rediscovery when contract witness shifted: {trans_report}",
+    )
+
+
+def cases() -> list[Case]:
+    return [
+        Case("typed-holes-contextual-diagnostics-and-discharge", _typed_holes_and_discharge, lane="toolchain"),
+        Case("copy-guard-cleanup-and-post-match-loan-conflicts", _loan_conflict_diagnostics, lane="toolchain"),
+        Case("budget-exhaustion-residual-and-explicit-lemma-replay", _budget_exhaustion_and_explicit_lemma,
+             lane="toolchain"),
+        Case("search-off-saved-certificate-replay", _search_off_certificate_replay, lane="toolchain"),
+        Case("premise-and-dependency-invalidation-with-force-replay-raw", _invalidation_and_force_replay_raw,
+             lane="toolchain"),
+        Case("out-of-order-late-generation-reply-dropped", _out_of_order_late_reply_dropped, lane="toolchain"),
+        Case("private-provider-refactor-opaque-client-replay", _private_provider_refactor_opaque_replay,
+             lane="toolchain"),
+    ]
