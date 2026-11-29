@@ -298,6 +298,14 @@ import Raw.Policy as IO;
 public u32 Run(u32 v)
     effects calls(IO.SafeWrite)
     => IO.SafeWrite(v);
+public record Writer(u32 Value) {
+    private u32 Read() => Value;
+    public u32 DefaultValue() effects none => 0u32;
+    public u32 Write(u32 v) effects calls(IO.SafeWrite) => IO.SafeWrite(v);
+}
+private record Hidden(u32 Value) {
+    public u32 Read() => Value;
+}
 """
         app_file.write_text(safe_app, encoding="utf-8")
         lock, bundle = workspace / "lock.json", workspace / "bundle.json"
@@ -353,6 +361,20 @@ public u32 Run(u32 v) => IO.SafeWrite(v);
             lock_and_build()
         ensure(missing_eff.exception.kind == "type" and "explicit effects clause" in missing_eff.exception.message,
                f"wrong explicit-effects refusal: {missing_eff.exception}")
+
+        for candidate, diagnostic in (
+            (safe_app.replace("DefaultValue() effects none", "DefaultValue()"),
+             "explicit effects clause on public callable 'Writer.DefaultValue'"),
+            (safe_app.replace("Write(u32 v) effects calls(IO.SafeWrite) => IO.SafeWrite(v)",
+                              "Write(u32 v) effects calls(IO.RawWrite) => IO.RawWrite(v)"),
+             "public callable 'Writer.Write' transitively invokes 'RawWrite'"),
+        ):
+            app_file.write_text(candidate, encoding="utf-8")
+            with raises(HoldFastError, msg="public record method bypassed its package policy") as method:
+                lock_and_build()
+            ensure(method.exception.kind == "type" and diagnostic in method.exception.message,
+                   f"wrong public method policy refusal: {method.exception}")
+            ensure(bundle.read_bytes() == initial, "a refused method replaced the retained bundle")
 
         # Unknown policy target must fail explicitly.
         app_file.write_text(safe_app, encoding="utf-8")

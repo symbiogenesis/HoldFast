@@ -312,11 +312,11 @@ and local confinement blocks (`effects (...) { ... }`) let modules encapsulate
 raw primitives behind vetted wrappers without disabling closed package checks.
 An optional `[policy]` table in `holdfast-package.toml` (`forbid_calls`,
 `forbid_effects`, `require_explicit_effects`) is bound into the lockfile and
-enforced across public callables at package build time. Importing clients check
-calls against that published bound with the implementation opaque. Calls use
-the resolved declaration and parameter identities under qualification and import
-aliases. The [footprint rules](reference.md#contracts) define propagation to
-caller places.
+enforced across public callables at package build time, including public
+methods of public records. Importing clients check calls against the published
+bound with the implementation opaque. Calls use the resolved declaration and
+parameter identities under qualification and import aliases. The
+[footprint rules](reference.md#contracts) define propagation to caller places.
 
 ### Public API evolution
 

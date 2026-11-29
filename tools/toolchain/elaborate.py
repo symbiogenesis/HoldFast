@@ -3481,6 +3481,19 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
     return elaborations
 
 
+def _public_policy_callables(elab: _Elaborator) -> Generator[tuple[str, _Term]]:
+    for symbol in sorted(elab.public_symbols):
+        binding = elab.globals.get(symbol)
+        if (binding is not None and binding.term.kind == "const"
+                and str(binding.term.value) in elab.callable_source_names):
+            yield symbol, binding.term
+        record = elab.records.get(symbol)
+        if record is not None:
+            for name, method in sorted(record.methods.items()):
+                if method.private_to is None:
+                    yield f"{symbol}.{name}", method.binding.term
+
+
 def _enforce_package_policies(
     topo: list[str], scopes: dict[str, PackageScope], available: dict[str, _Elaborator],
 ) -> None:
@@ -3519,13 +3532,8 @@ def _enforce_package_policies(
             rules.extend(mod_elab.effect_sets[target_eset].rules)
         if not policy.require_explicit_effects and not rules:
             continue
-        for sym in sorted(elab.public_symbols):
-            binding = elab.globals.get(sym)
-            if binding is None or binding.term.kind != "const":
-                continue
-            emitted = str(binding.term.value)
-            if emitted not in elab.callable_source_names:
-                continue
+        for sym, term in _public_policy_callables(elab):
+            emitted = str(term.value)
             if policy.require_explicit_effects and emitted in elab.untracked_effect_functions:
                 raise HoldFastError(
                     "type",
@@ -3534,9 +3542,9 @@ def _enforce_package_policies(
                     f"module '{mname}': package policy requires an explicit effects clause on public callable '{sym}'",
                 )
             for rule in rules:
-                if binding.term in rule.canceled_by:
+                if term in rule.canceled_by:
                     continue
-                if binding.term in rule.targets:
+                if term in rule.targets:
                     raise HoldFastError(
                         "type",
                         1,
