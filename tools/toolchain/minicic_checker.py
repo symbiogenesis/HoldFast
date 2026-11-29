@@ -284,10 +284,8 @@ def _rebuild_app(head: Term, args: list[Term]) -> Term:
 def _decompose_arity(env: MiniCicEnv, arity: Term) -> tuple[list[tuple[str, Term]], Sort]:
     params: list[tuple[str, Term]] = []
     cur = whnf(env, arity)
-    ctx: tuple[Term, ...] = ()
     while isinstance(cur, Prod):
         params.append((cur.binder, cur.dom))
-        ctx = (cur.dom, *ctx)
         cur = whnf(env, cur.body)
     if not isinstance(cur, (PropSort, TypeSort)):
         raise MiniCicError(f"inductive arity must end in a Sort, got {cur}")
@@ -339,20 +337,20 @@ class MiniCicEnv:
                 raise MiniCicError(
                     f"constructor {ctor.name!r} arg_count={ctor.arg_count} does not match {len(ctor_args)} non-param args"
                 )
-            ctx: tuple[Term, ...] = ()
+            ctx_list: list[Term] = []
             for p_idx, ((_, p_dom), (_, a_dom)) in enumerate(zip(ctor_params, arity_binders[: decl.param_count], strict=True)):
                 if not convertible(temp_env, p_dom, a_dom):
                     raise MiniCicError(
                         f"constructor {ctor.name!r} param {p_idx} domain does not match inductive parameter"
                     )
-                ctx = (p_dom, *ctx)
+                ctx_list.insert(0, p_dom)
             for _, arg_dom in ctor_args:
-                arg_sort = check_sort(temp_env, ctx, arg_dom)
+                arg_sort = check_sort(temp_env, tuple(ctx_list), arg_dom)
                 if isinstance(ind_sort, TypeSort) and isinstance(arg_sort, TypeSort) and arg_sort.level > ind_sort.level:
                     raise MiniCicError(
                         f"constructor {ctor.name!r} argument universe {arg_sort} exceeds inductive universe {ind_sort}"
                     )
-                ctx = (arg_dom, *ctx)
+                ctx_list.insert(0, arg_dom)
             ret_head, ret_args = _decompose_app(ctor_ret)
             if not (isinstance(ret_head, Ind) and ret_head.name == decl.name):
                 raise MiniCicError(f"constructor {ctor.name!r} return type must head with {decl.name!r}")
@@ -868,7 +866,7 @@ def infer(env: MiniCicEnv, ctx: tuple[Term, ...], term: Term) -> Term:
     # Match checking
     scrut_ty = whnf(env, infer(env, ctx, term.scrut))
     s_head, s_args = _decompose_app(scrut_ty)
-    match_ind = term.ind if term.ind else (s_head.name if isinstance(s_head, Ind) else "")
+    match_ind = term.ind or (s_head.name if isinstance(s_head, Ind) else "")
     if match_ind not in env.inductives:
         raise MiniCicError(f"match on unknown inductive {match_ind!r}")
     ind_decl = env.inductives[match_ind]
@@ -924,14 +922,14 @@ def infer(env: MiniCicEnv, ctx: tuple[Term, ...], term: Term) -> Term:
             arg_ctx = ctx
             for p_val in params:
                 _ = p_val
-            c_ctx: tuple[Term, ...] = tuple(reversed([d for _, d in c_params]))
+            c_ctx_list: list[Term] = list(reversed([d for _, d in c_params]))
             for _, arg_dom in c_args:
-                arg_s = check_sort(env, c_ctx, arg_dom)
+                arg_s = check_sort(env, tuple(c_ctx_list), arg_dom)
                 if not isinstance(arg_s, PropSort):
                     raise MiniCicError(
                         f"large elimination of informative Prop inductive {term.ind!r} into {res_sort} is forbidden"
                     )
-                c_ctx = (arg_dom, *c_ctx)
+                c_ctx_list.insert(0, arg_dom)
             _ = arg_ctx
 
     for ctor, branch in zip(ind_decl.ctors, term.branches, strict=True):
@@ -1196,16 +1194,9 @@ class _GallinaKernelModuleParser:
                 self.next()
         self.expect("end")
         if ind_name is None:
-            # Empty match (e.g., on `False`/`mybot`): resolve scrutinee type via local name lookup
-            # or allow inference from the scrutinee expression when available.
-            scrut_head, _ = _decompose_app(scrut)
-            if isinstance(scrut_head, Rel) or isinstance(scrut, Rel):
-                # Fallback: empty match is checked against zero-constructor inductive during infer
-                # Identify unique zero-constructor inductive if scrutinee type is known in AST,
-                # or scan env.inductives when only one empty inductive exists? Better: pass "" and resolve in infer!
-                ind_name = ""
-            else:
-                ind_name = ""
+            # Empty match (e.g., on `False`/`mybot`): empty match resolves against
+            # the zero-constructor inductive during type inference.
+            ind_name = ""
         if ind_name:
             ind_decl = self.env.inductives[ind_name]
             if len(branches_by_idx) != len(ind_decl.ctors):
