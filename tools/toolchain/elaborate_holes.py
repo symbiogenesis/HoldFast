@@ -109,12 +109,13 @@ class OpenGoalsError(HoldFastError):
 
 
 class HoleInspection:
-    def __init__(self, elaborator: _Elaborator, *, budget: int = MAX_GOAL_BYTES) -> None:
+    def __init__(self, elaborator: _Elaborator, *, budget: int | None = None) -> None:
         self.elaborator = elaborator
         self.observations: dict[int, tuple[str | None, str]] = {}
         self.pending_types: dict[int, tuple[int, _Meta, dict[int, str]]] = {}
         self.placeholders: dict[int, str] = {}
-        self.remaining = budget - len(elaborator.protocol.holes) * max(len(_EMPTY), len(_UNREACHED))
+        limit = MAX_GOAL_BYTES if budget is None else budget
+        self.remaining = limit - len(elaborator.protocol.holes) * max(len(_EMPTY), len(_UNREACHED))
 
     def _write(self, chunks: list[str], text: str) -> None:
         self.remaining -= len(text.encode("utf-8"))
