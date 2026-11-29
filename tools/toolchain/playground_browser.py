@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Exercise the generated site's Monaco worker and plain-text mode in Chromium."""
+
+import tempfile
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import override
+
+from toolchain import trace_browser
+from toolchain.site import SiteFile, build_site, write_site
+
+_PROBE = b"""\
+const workers = [];
+window.Worker = class extends window.Worker {
+  constructor(url, options) {
+    super(url, options);
+    const worker = {url: String(url), type: options.type, messages: 0, errors: 0};
+    this.addEventListener('message', () => worker.messages++);
+    this.addEventListener('error', () => worker.errors++);
+    workers.push(worker);
+  }
+};
+const $ = id => document.getElementById(id);
+async function waitFor(predicate) {
+  while (!predicate()) await new Promise(resolve => setTimeout(resolve, 25));
+}
+window.addEventListener('load', async () => {
+  const result = {};
+  const withEditor = location.pathname === '/HoldFast/';
+  try {
+    await waitFor(() => $('connection-label').textContent === 'In-browser engine ready');
+    if (withEditor) {
+      await waitFor(() => document.querySelector('#editor .monaco-editor') && $('source-fallback').hidden);
+      result.styled = Array.from(document.styleSheets).some(sheet => sheet.href?.endsWith('/monaco/editor.css'));
+      const {editor} = await import('./monaco/editor.js');
+      const original = editor.getModels().find(model => model.getLanguageId() === 'holdfast');
+      const modified = editor.createModel(original.getValue() + '\\n// a change', 'holdfast');
+      const container = document.createElement('div');
+      document.body.append(container);
+      const diff = editor.createDiffEditor(container, {dimension: {width: 600, height: 200}});
+      diff.setModel({original, modified});
+      await waitFor(() => diff.getLineChanges()?.length && workers.some(worker => worker.messages > 0));
+      result.worker = workers.some(worker => new URL(worker.url).origin === location.origin &&
+        new URL(worker.url).pathname.endsWith('/monaco/worker.js') && worker.type === 'module' &&
+        worker.messages > 0 && worker.errors === 0);
+      diff.dispose();
+      modified.dispose();
+      container.remove();
+    } else {
+      await waitFor(() => $('editor-notice').textContent.startsWith('Plain-text mode'));
+      result.fallback = !$('source-fallback').hidden && $('editor').hidden;
+    }
+    $('compile-button').click();
+    await waitFor(() => !$('download-output').disabled);
+    result.compiled = true;
+    $('evaluate-button').click();
+    await waitFor(() => $('console-result').textContent.includes('49'));
+    result.evaluated = true;
+    result.sameOrigin = performance.getEntriesByType('resource')
+      .every(entry => new URL(entry.name).origin === location.origin);
+  } catch (error) {
+    result.error = String(error);
+  }
+  const report = document.createElement('pre');
+  report.id = 'holdfast-browser-observation';
+  report.textContent = JSON.stringify(result);
+  document.body.append(report);
+});
+"""
+
+
+class _Handler(SimpleHTTPRequestHandler):
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".mjs": "text/javascript"}
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        """Keep the HTTP fixture quiet."""
+
+
+def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
+    """Serve a Pages-subdirectory build and force failure of the editor module in a second load."""
+    executable = executable.resolve(strict=True)
+    trace_browser.browser_identity(executable, sha256)
+    files = build_site(root, require_monaco=True)
+    html = files["index.html"]
+    files["index.html"] = SiteFile(html.body.replace(b"</head>", b'<script src="./browser-smoke.js"></script>\n</head>'),
+                                   html.content_type)
+    files["browser-smoke.js"] = SiteFile(_PROBE, "text/javascript; charset=utf-8")
+    observations = {}
+    with tempfile.TemporaryDirectory(prefix="holdfast-playground-browser-") as temporary:
+        fixture = Path(temporary)
+        write_site(files, fixture / "HoldFast")
+        write_site({name: asset for name, asset in files.items() if name != "monaco/editor.js"}, fixture / "fallback")
+        handler = partial(_Handler, directory=temporary)
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                for route, expected in (("HoldFast", {"styled": True, "worker": True}),
+                                        ("fallback", {"fallback": True})):
+                    url = f"http://127.0.0.1:{server.server_port}/{route}/"
+                    result = trace_browser.dump_dom(
+                        executable, fixture / f"{route}-profile", url, virtual_time_ms=5000,
+                        extra_args=("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",),
+                    )
+                    observed = trace_browser.read_observation(result.stdout)
+                    expected |= {"compiled": True, "evaluated": True, "sameOrigin": True}
+                    if observed != expected:
+                        raise ValueError(f"unexpected browser smoke observations on {route}: {observed}")
+                    observations[route] = observed
+            finally:
+                server.shutdown()
+                thread.join()
+    trace_browser.browser_identity(executable, sha256)
+    return observations

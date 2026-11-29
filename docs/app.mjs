@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-const MONACO_VERSION = "0.55.1";
-const MONACO_BASE = `https://cdn.jsdelivr.net/npm/monaco-editor@${MONACO_VERSION}/min`;
 const DOCUMENT_URI = "untitled:playground.hf";
 const MAX_SOURCE_BYTES = 65536;
 const MAX_EXPRESSION_DEPTH = 64;
@@ -6864,9 +6862,44 @@ export function createTicketTracker(isSnapshotCurrent = () => true) {
   };
 }
 
-function initPlaygroundUi() {
+async function loadMonacoAssets() {
+  if (!document.getElementById("holdfast-app")?.hasAttribute("data-monaco")) {
+    throw new Error("The verified Monaco bundle is unavailable.");
+  }
+  const stylesheet = document.createElement("link");
+  stylesheet.rel = "stylesheet";
+  stylesheet.href = new URL("./monaco/editor.css", import.meta.url).href;
+  const stylesReady = new Promise((resolve, reject) => {
+    stylesheet.onload = resolve;
+    stylesheet.onerror = () => reject(new Error("Monaco styles could not be loaded."));
+    document.head.append(stylesheet);
+  });
+  window.MonacoEnvironment = {
+    getWorker(_module, label) {
+      return new Worker(new URL("./monaco/worker.js", import.meta.url), { type: "module", name: label });
+    },
+  };
+  let timer;
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Monaco assets took too long to load.")), 15000);
+    });
+    const [editor] = await Promise.race([
+      Promise.all([import("./monaco/editor.js"), stylesReady]),
+      timeout,
+    ]);
+    return editor;
+  } catch (error) {
+    stylesheet.remove();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   const $ = (id) => document.getElementById(id);
-  const MONACO_ROOT = `${MONACO_BASE}/vs`;
+  let monaco = null;
   const topbar = document.querySelector(".topbar");
   if (topbar) {
     new ResizeObserver(() => {
@@ -7072,16 +7105,16 @@ function initPlaygroundUi() {
     $("problem-count").textContent = "0";
     $("problem-count").classList.remove("has-problems");
     $("diagnostics").replaceChildren(element("p", "muted-message", message));
-    if (state.model && window.monaco) {
-      window.monaco.editor.setModelMarkers(state.model, "holdfast", []);
+    if (state.model && monaco) {
+      monaco.editor.setModelMarkers(state.model, "holdfast", []);
     }
   }
 
   function publishDiagnostics(diagnostics, result = null) {
     $("problem-count").textContent = String(diagnostics.length);
     $("problem-count").classList.toggle("has-problems", diagnostics.length > 0);
-    if (state.model && window.monaco) {
-      window.monaco.editor.setModelMarkers(
+    if (state.model && monaco) {
+      monaco.editor.setModelMarkers(
         state.model,
         "holdfast",
         diagnostics.map((diagnostic) => ({
@@ -7089,8 +7122,8 @@ function initPlaygroundUi() {
           message: diagnostic.message,
           severity:
             diagnostic.severity === 2
-              ? window.monaco.MarkerSeverity.Warning
-              : window.monaco.MarkerSeverity.Error,
+              ? monaco.MarkerSeverity.Warning
+              : monaco.MarkerSeverity.Error,
           source: diagnostic.source || "HoldFast compiler",
           code: diagnostic.code,
         }))
@@ -7858,13 +7891,12 @@ function initPlaygroundUi() {
     return (Array.isArray(result) ? result : result ? [result] : [])
       .filter((location) => location.uri === DOCUMENT_URI)
       .map((location) => ({
-        uri: window.monaco.Uri.parse(location.uri),
+        uri: monaco.Uri.parse(location.uri),
         range: lspRangeToMonaco(location.range),
       }));
   }
 
   function registerLanguage() {
-    const monaco = window.monaco;
     monaco.languages.register({ id: "holdfast", extensions: [".hf"] });
     monaco.languages.setLanguageConfiguration("holdfast", {
       comments: {
@@ -8059,61 +8091,15 @@ function initPlaygroundUi() {
 
   async function loadEditor() {
     try {
-      window.MonacoEnvironment = {
-        getWorkerUrl() {
-          return URL.createObjectURL(
-            new Blob(
-              [
-                `self.MonacoEnvironment={baseUrl:${JSON.stringify(MONACO_ROOT + "/../")}};importScripts(${JSON.stringify(MONACO_ROOT + "/base/worker/workerMain.js")});`,
-              ],
-              { type: "text/javascript" }
-            )
-          );
-        },
-      };
-      await new Promise((resolve, reject) => {
-        const script = document.createElement("script");
-        script.src = `${MONACO_ROOT}/loader.js`;
-        const timer = setTimeout(
-          () => reject(new Error("Monaco assets took too long to load.")),
-          12000
-        );
-        script.onload = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        script.onerror = () => {
-          clearTimeout(timer);
-          reject(new Error("Monaco assets could not be loaded."));
-        };
-        document.head.append(script);
-      });
-      window.require.config({ paths: { vs: MONACO_ROOT } });
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error("The code editor took too long to initialize.")),
-          15000
-        );
-        window.require(
-          ["vs/editor/editor.main"],
-          (module) => {
-            clearTimeout(timer);
-            resolve(module);
-          },
-          (error) => {
-            clearTimeout(timer);
-            reject(error);
-          }
-        );
-      });
+      monaco = await loadMonaco();
       registerLanguage();
-      state.model = window.monaco.editor.createModel(
+      state.model = monaco.editor.createModel(
         state.text,
         "holdfast",
-        window.monaco.Uri.parse(DOCUMENT_URI)
+        monaco.Uri.parse(DOCUMENT_URI)
       );
       $("editor").hidden = false;
-      state.editor = window.monaco.editor.create($("editor"), {
+      state.editor = monaco.editor.create($("editor"), {
         model: state.model,
         theme: "holdfast-night",
         automaticLayout: true,
@@ -8152,7 +8138,7 @@ function initPlaygroundUi() {
       });
       state.editor.onDidChangeCursorSelection(sourceSelectionChanged);
       state.editor.addCommand(
-        window.monaco.KeyMod.CtrlCmd | window.monaco.KeyCode.Enter,
+        monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter,
         compile
       );
       $("source-fallback").hidden = true;
@@ -8164,6 +8150,7 @@ function initPlaygroundUi() {
       state.model?.dispose();
       state.editor = null;
       state.model = null;
+      monaco = null;
       $("show-hints").disabled = true;
       $("show-semantics").disabled = true;
       $("editor").hidden = true;
