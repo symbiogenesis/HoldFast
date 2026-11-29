@@ -1564,9 +1564,7 @@ class _BorrowMixin:
                     rp2 = self.fresh(ret_pack_t)
                     _, rsn2 = self._unpack_names_with_head(ref_snap_names, extended, _Binding(rp2, ret_pack_t), ret_type)
                     l_r = _term("lam", ret_pack_t, rsn2[rn].term, value=rp2.value)
-                    cs2 = self.fresh(cont_state_t)
-                    _, _ = self._unpack_names_with_head(state_names, extended, _Binding(cs2, cont_state_t), _BOOL)
-                    r_r = _term("lam", cont_state_t, fb.term, value=cs2.value)
+                    r_r = _term("lam", cont_state_t, fb.term, value=cont_s.value)
                     merged_refs[rn] = _Binding(_term("sum_match", m_r, final_acc, l_r, r_r), r_pack_t)
                 self.final_ref_bindings = merged_refs
             return _Binding(_term("sum_match", final_motive, final_acc, left_fin, right_fin), ret_type)
