@@ -420,7 +420,7 @@ Inductive ShapeKind : Type :=
 Definition can_cross (sh : ShapeKind) (from_m to_m : Mode) : bool :=
   match sh with
   | ShapeScalar => true
-  | ShapeImmutableFlat => uniq_le (m_uniq from_m) (m_uniq to_m) && lin_le (m_lin from_m) (m_lin to_m)
+  | ShapeImmutableFlat => uniq_le (m_uniq from_m) (m_uniq to_m)
   | ShapeMutableRef => mode_le from_m to_m
   | ShapeCapability => mode_le from_m to_m
   end.
@@ -431,6 +431,22 @@ Proof.
   intros m1 m2. reflexivity.
 Qed.
 
+Theorem mode_cross_immutable_flat_local_to_global : forall u l1 l2 c1 c2 p1 p2,
+  can_cross ShapeImmutableFlat
+    (mkMode Local u l1 c1 p1)
+    (mkMode Global u l2 c2 p2) = true.
+Proof.
+  intros u l1 l2 c1 c2 p1 p2. unfold can_cross; cbn. apply uniq_le_refl.
+Qed.
+
+Theorem mode_cross_immutable_flat_aliased_to_unique_refused : forall l1 l2 lc1 lc2 c1 c2 p1 p2,
+  can_cross ShapeImmutableFlat
+    (mkMode l1 Aliased lc1 c1 p1)
+    (mkMode l2 Unique lc2 c2 p2) = false.
+Proof.
+  intros. reflexivity.
+Qed.
+
 Theorem mode_cross_ref_refused : forall u l c p,
   can_cross ShapeMutableRef
     (mkMode Local u l c p)
@@ -439,9 +455,35 @@ Proof.
   intros u l c p. reflexivity.
 Qed.
 
-Inductive ScopeTag : Type :=
-| ScopeLocal
-| ScopeGlobal.
+Definition lock_mode (m : Mode) : Mode :=
+  mkMode Local (m_uniq m) (m_lin m) (m_cont m) (m_port m).
+
+Definition unlock_mode (m : Mode) : Mode :=
+  mkMode Global (m_uniq m) (m_lin m) (m_cont m) (m_port m).
+
+Theorem lock_unlock_galois : forall a b,
+  mode_le (unlock_mode a) b = true <-> mode_le a (lock_mode b) = true.
+Proof.
+  intros [la ua lna ca pa] [lb ub lnb cb pb].
+  unfold mode_le, unlock_mode, lock_mode; cbn.
+  destruct la, lb; cbn; split; intro H; exact H.
+Qed.
+
+Theorem unlock_lock_counit : forall m,
+  mode_le (unlock_mode (lock_mode m)) m = true.
+Proof.
+  intros [l u ln c p].
+  unfold mode_le, unlock_mode, lock_mode; cbn.
+  destruct l; cbn; rewrite uniq_le_refl, lin_le_refl, cont_le_refl, port_le_refl; reflexivity.
+Qed.
+
+Theorem lock_unlock_unit : forall m,
+  mode_le m (lock_mode (unlock_mode m)) = true.
+Proof.
+  intros [l u ln c p].
+  unfold mode_le, unlock_mode, lock_mode; cbn.
+  destruct l; cbn; rewrite uniq_le_refl, lin_le_refl, cont_le_refl, port_le_refl; reflexivity.
+Qed.
 
 Definition cap_is_global (env_loc : CapId -> Locality) (c : CapId) : bool :=
   match env_loc c with
@@ -457,6 +499,18 @@ Definition ClosureValid (env_loc : CapId -> Locality) (target : Mode) (cs : Capt
   | Local => True
   | Global => all_caps_global env_loc cs = true
   end.
+
+Lemma closure_valid_union : forall env_loc m c1 c2,
+  ClosureValid env_loc m c1 ->
+  ClosureValid env_loc m c2 ->
+  ClosureValid env_loc m (cap_union c1 c2).
+Proof.
+  intros env_loc m c1 c2 H1 H2.
+  unfold ClosureValid in *.
+  destruct (m_loc m); [exact I |].
+  unfold cap_union, all_caps_global in *.
+  rewrite forallb_app, H1, H2. reflexivity.
+Qed.
 
 Theorem local_capture_cannot_escape_global : forall env_loc cs c target,
   m_loc target = Global ->
@@ -479,7 +533,9 @@ Inductive ModalExpr : Type :=
 | MEVar (x : nat) (sh : ShapeKind) (m : Mode) (cs : CaptureSet)
 | MELock (cs : CaptureSet) (inner : ModalExpr)
 | MEUnlock (inner : ModalExpr)
-| MEWeaken (target : Mode) (inner : ModalExpr).
+| MEWeaken (target : Mode) (inner : ModalExpr)
+| MEClosure (target : Mode) (cs : CaptureSet) (body : ModalExpr)
+| MECallExcl (fn_e arg_e : ModalExpr).
 
 Inductive ModalTyped (env_loc : CapId -> Locality) :
     ModalExpr -> Mode -> CaptureSet -> Prop :=
@@ -489,20 +545,36 @@ Inductive ModalTyped (env_loc : CapId -> Locality) :
 | MT_Lock : forall cs inner m inner_cs,
     ModalTyped env_loc inner m inner_cs ->
     cap_sub inner_cs cs ->
-    ClosureValid env_loc (mkMode Local (m_uniq m) (m_lin m) (m_cont m) (m_port m)) cs ->
-    ModalTyped env_loc (MELock cs inner)
-      (mkMode Local (m_uniq m) (m_lin m) (m_cont m) (m_port m)) cs
+    ClosureValid env_loc (lock_mode m) cs ->
+    ModalTyped env_loc (MELock cs inner) (lock_mode m) cs
 | MT_Unlock : forall inner m cs,
     ModalTyped env_loc inner m cs ->
-    ClosureValid env_loc
-      (mkMode Global (m_uniq m) (m_lin m) (m_cont m) (m_port m)) cs ->
-    ModalTyped env_loc (MEUnlock inner)
-      (mkMode Global (m_uniq m) (m_lin m) (m_cont m) (m_port m)) cs
+    ClosureValid env_loc (unlock_mode m) cs ->
+    ModalTyped env_loc (MEUnlock inner) (unlock_mode m) cs
 | MT_Weaken : forall inner m1 m2 cs,
     ModalTyped env_loc inner m1 cs ->
     mode_le m1 m2 = true ->
     ClosureValid env_loc m2 cs ->
-    ModalTyped env_loc (MEWeaken m2 inner) m2 cs.
+    ModalTyped env_loc (MEWeaken m2 inner) m2 cs
+| MT_Closure : forall target cs body bm bcs,
+    ModalTyped env_loc body bm bcs ->
+    cap_sub bcs cs ->
+    ClosureValid env_loc target cs ->
+    ModalTyped env_loc (MEClosure target cs body) target cs
+| MT_CallExcl : forall fn_e arg_e mf ma cf ca,
+    ModalTyped env_loc fn_e mf cf ->
+    ModalTyped env_loc arg_e ma ca ->
+    cap_disjoint cf ca ->
+    ClosureValid env_loc (mode_join mf ma) (cap_union cf ca) ->
+    ModalTyped env_loc (MECallExcl fn_e arg_e) (mode_join mf ma) (cap_union cf ca).
+
+Theorem modal_typed_closure_valid : forall env_loc e m cs,
+  ModalTyped env_loc e m cs ->
+  ClosureValid env_loc m cs.
+Proof.
+  intros env_loc e m cs HT.
+  induction HT; assumption.
+Qed.
 
 Theorem modal_subsumption_sound : forall env_loc inner m1 m2 cs,
   ModalTyped env_loc inner m1 cs ->

@@ -128,58 +128,95 @@ Definition stage_mode_allows_mut (allowed : nat -> list ObjMode) (sm : StageMode
   | SMVar v => forall m, In m (allowed v) -> obj_mode_allows_mut m = true
   end.
 
-Definition obj_expr_stage_free (e : ObjExpr) : Prop :=
+Definition stage_mode_is_const (sm : StageMode) : bool :=
+  match sm with
+  | SMConst _ => true
+  | SMVar _ => false
+  end.
+
+Fixpoint stage_eff_is_const (se : StageEff) : bool :=
+  match se with
+  | SEConst _ => true
+  | SEVar _ => false
+  | SEUnion a b => stage_eff_is_const a && stage_eff_is_const b
+  end.
+
+Fixpoint stage_ty_stage_free (ty : StageTy) : bool :=
+  match ty with
+  | STBase _ => true
+  | STRef sm _ => stage_mode_is_const sm
+  | STArrow a se r => stage_ty_stage_free a && stage_eff_is_const se && stage_ty_stage_free r
+  end.
+
+Fixpoint stage_expr_stage_free (e : StageExpr) : bool :=
   match e with
-  | OEUnit => True
-  | OEWord _ => True
-  | OERead _ => True
-  | OEMutWrite _ => True
-  | OEPureOp _ _ => True
-  | OEEffOp _ _ => True
+  | SEUnit => true
+  | SEWord _ => true
+  | SERead sm => stage_mode_is_const sm
+  | SEMutWrite sm => stage_mode_is_const sm
+  | SEPureOp a b => stage_expr_stage_free a && stage_expr_stage_free b
+  | SEEffOp _ body => stage_expr_stage_free body
+  end.
+
+Fixpoint embed_obj_ty (ty : ObjTy) : StageTy :=
+  match ty with
+  | OTBase b => STBase b
+  | OTRef m b => STRef (SMConst m) b
+  | OTArrow a es r => STArrow (embed_obj_ty a) (SEConst es) (embed_obj_ty r)
+  end.
+
+Fixpoint embed_obj_expr (e : ObjExpr) : StageExpr :=
+  match e with
+  | OEUnit => SEUnit
+  | OEWord n => SEWord n
+  | OERead m => SERead (SMConst m)
+  | OEMutWrite m => SEMutWrite (SMConst m)
+  | OEPureOp a b => SEPureOp (embed_obj_expr a) (embed_obj_expr b)
+  | OEEffOp eff body => SEEffOp eff (embed_obj_expr body)
   end.
 
 (* ================================================================= *)
-(* Part 3: Symbolic Template Typing & Object Typing                  *)
+(* Part 3: Symbolic Template Typing & Object Typing (with Types!)    *)
 (* ================================================================= *)
 
 Inductive TemplateTyped (allowed : nat -> list ObjMode) (max_eff : EffSet) :
-    StageExpr -> EffSet -> Prop :=
-| TT_Unit : TemplateTyped allowed max_eff SEUnit []
-| TT_Word : forall n, TemplateTyped allowed max_eff (SEWord n) []
+    StageExpr -> StageTy -> EffSet -> Prop :=
+| TT_Unit : TemplateTyped allowed max_eff SEUnit (STBase TyUnit) []
+| TT_Word : forall n, TemplateTyped allowed max_eff (SEWord n) (STBase TyWord) []
 | TT_Read : forall sm,
     eff_mem EffRead max_eff = true ->
-    TemplateTyped allowed max_eff (SERead sm) [EffRead]
+    TemplateTyped allowed max_eff (SERead sm) (STRef sm TyBuf) [EffRead]
 | TT_MutWrite : forall sm,
     stage_mode_allows_mut allowed sm ->
     eff_mem EffWrite max_eff = true ->
-    TemplateTyped allowed max_eff (SEMutWrite sm) [EffWrite]
+    TemplateTyped allowed max_eff (SEMutWrite sm) (STBase TyUnit) [EffWrite]
 | TT_PureOp : forall a b ea eb,
-    TemplateTyped allowed max_eff a ea ->
-    TemplateTyped allowed max_eff b eb ->
-    TemplateTyped allowed max_eff (SEPureOp a b) (ea ++ eb)
-| TT_EffOp : forall eff body eb,
+    TemplateTyped allowed max_eff a (STBase TyWord) ea ->
+    TemplateTyped allowed max_eff b (STBase TyWord) eb ->
+    TemplateTyped allowed max_eff (SEPureOp a b) (STBase TyWord) (ea ++ eb)
+| TT_EffOp : forall eff body ty eb,
     eff_mem eff max_eff = true ->
-    TemplateTyped allowed max_eff body eb ->
-    TemplateTyped allowed max_eff (SEEffOp eff body) (eff :: eb).
+    TemplateTyped allowed max_eff body ty eb ->
+    TemplateTyped allowed max_eff (SEEffOp eff body) ty (eff :: eb).
 
-Inductive ObjectTyped (eff_bound : EffSet) : ObjExpr -> EffSet -> Prop :=
-| OT_Unit : ObjectTyped eff_bound OEUnit []
-| OT_Word : forall n, ObjectTyped eff_bound (OEWord n) []
+Inductive ObjectTyped (eff_bound : EffSet) : ObjExpr -> ObjTy -> EffSet -> Prop :=
+| OT_Unit : ObjectTyped eff_bound OEUnit (OTBase TyUnit) []
+| OT_Word : forall n, ObjectTyped eff_bound (OEWord n) (OTBase TyWord) []
 | OT_Read : forall m,
     eff_mem EffRead eff_bound = true ->
-    ObjectTyped eff_bound (OERead m) [EffRead]
+    ObjectTyped eff_bound (OERead m) (OTRef m TyBuf) [EffRead]
 | OT_MutWrite : forall m,
     obj_mode_allows_mut m = true ->
     eff_mem EffWrite eff_bound = true ->
-    ObjectTyped eff_bound (OEMutWrite m) [EffWrite]
+    ObjectTyped eff_bound (OEMutWrite m) (OTBase TyUnit) [EffWrite]
 | OT_PureOp : forall a b ea eb,
-    ObjectTyped eff_bound a ea ->
-    ObjectTyped eff_bound b eb ->
-    ObjectTyped eff_bound (OEPureOp a b) (ea ++ eb)
-| OT_EffOp : forall eff body eb,
+    ObjectTyped eff_bound a (OTBase TyWord) ea ->
+    ObjectTyped eff_bound b (OTBase TyWord) eb ->
+    ObjectTyped eff_bound (OEPureOp a b) (OTBase TyWord) (ea ++ eb)
+| OT_EffOp : forall eff body ty eb,
     eff_mem eff eff_bound = true ->
-    ObjectTyped eff_bound body eb ->
-    ObjectTyped eff_bound (OEEffOp eff body) (eff :: eb).
+    ObjectTyped eff_bound body ty eb ->
+    ObjectTyped eff_bound (OEEffOp eff body) ty (eff :: eb).
 
 Definition EnvRespects (allowed : nat -> list ObjMode) (env : StageEnv) : Prop :=
   forall v, In (se_modes env v) (allowed v).
@@ -188,31 +225,43 @@ Definition EnvRespects (allowed : nat -> list ObjMode) (env : StageEnv) : Prop :
 (* Part 4: Stage Specialization & Erasure Safety Theorems            *)
 (* ================================================================= *)
 
-Theorem specialize_mode_closed : forall env sm,
-  exists m : ObjMode, subst_mode env sm = m.
+Theorem stage_var_not_stage_free : forall v,
+  stage_expr_stage_free (SERead (SMVar v)) = false /\
+  stage_eff_is_const (SEVar v) = false.
 Proof.
-  intros env sm. exists (subst_mode env sm). reflexivity.
+  intro v. split; reflexivity.
 Qed.
 
-Theorem specialize_eff_closed : forall env se,
-  exists es : EffSet, subst_eff env se = es.
+Theorem specialize_ty_stage_free : forall env ty,
+  stage_ty_stage_free (embed_obj_ty (specialize_ty env ty)) = true.
 Proof.
-  intros env se. exists (subst_eff env se). reflexivity.
+  intros env ty.
+  induction ty as [b | sm b | a IHa se r IHr]; cbn.
+  - reflexivity.
+  - reflexivity.
+  - rewrite IHa, IHr. reflexivity.
 Qed.
 
 Theorem erased_object_stage_free : forall env e,
-  obj_expr_stage_free (specialize_expr env e).
+  stage_expr_stage_free (embed_obj_expr (specialize_expr env e)) = true.
 Proof.
-  intros env e. destruct (specialize_expr env e); exact I.
+  intros env e.
+  induction e as [| n | sm | sm | a IHa b IHb | eff body IHb]; cbn.
+  - reflexivity.
+  - reflexivity.
+  - reflexivity.
+  - reflexivity.
+  - rewrite IHa, IHb. reflexivity.
+  - exact IHb.
 Qed.
 
 Theorem instantiate_preserves_typing :
-  forall allowed max_eff env e used_eff,
+  forall allowed max_eff env e ty used_eff,
     EnvRespects allowed env ->
-    TemplateTyped allowed max_eff e used_eff ->
-    ObjectTyped max_eff (specialize_expr env e) used_eff.
+    TemplateTyped allowed max_eff e ty used_eff ->
+    ObjectTyped max_eff (specialize_expr env e) (specialize_ty env ty) used_eff.
 Proof.
-  intros allowed max_eff env e used_eff Henv HT.
+  intros allowed max_eff env e ty used_eff Henv HT.
   induction HT; cbn.
   - constructor.
   - constructor.
@@ -226,12 +275,12 @@ Proof.
   - constructor; assumption.
 Qed.
 
-Theorem effect_row_sub_monotonic : forall a b e used,
+Theorem effect_row_sub_monotonic : forall a b e ty used,
   eff_sub a b ->
-  ObjectTyped a e used ->
-  ObjectTyped b e used.
+  ObjectTyped a e ty used ->
+  ObjectTyped b e ty used.
 Proof.
-  intros a b e used Hsub HT.
+  intros a b e ty used Hsub HT.
   induction HT; constructor; try assumption.
   - apply Hsub. exact H.
   - apply Hsub. exact H0.
@@ -240,7 +289,7 @@ Qed.
 
 Theorem unconstrained_mode_cannot_mutate : forall allowed max_eff v,
   In ObjIn (allowed v) ->
-  ~ TemplateTyped allowed max_eff (SEMutWrite (SMVar v)) [EffWrite].
+  ~ TemplateTyped allowed max_eff (SEMutWrite (SMVar v)) (STBase TyUnit) [EffWrite].
 Proof.
   intros allowed max_eff v HIn HT.
   inversion HT as [| | | sm Hallow Heff | |]; subst.
@@ -249,11 +298,11 @@ Proof.
   discriminate.
 Qed.
 
-Theorem pure_instantiation_has_no_effects : forall e used,
-  ObjectTyped [] e used ->
+Theorem pure_instantiation_has_no_effects : forall e ty used,
+  ObjectTyped [] e ty used ->
   used = [].
 Proof.
-  intros e used HT.
+  intros e ty used HT.
   induction HT; cbn in *.
   - reflexivity.
   - reflexivity.

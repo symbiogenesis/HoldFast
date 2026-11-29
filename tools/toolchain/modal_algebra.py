@@ -89,7 +89,7 @@ class Mode:
         if shape == "scalar":
             return True
         if shape == "immutable_flat":
-            return self.uniqueness <= target.uniqueness and self.contention <= target.contention
+            return self.uniqueness <= target.uniqueness
         return self.leq(target)
 
 

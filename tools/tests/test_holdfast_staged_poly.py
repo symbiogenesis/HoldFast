@@ -21,8 +21,8 @@ from toolchain.staged_poly import (
 INDEPENDENT_CASES = True
 
 _STAGED_POLY_PROOFS = (
-    "specialize_mode_closed",
-    "specialize_eff_closed",
+    "stage_var_not_stage_free",
+    "specialize_ty_stage_free",
     "erased_object_stage_free",
     "instantiate_preserves_typing",
     "effect_row_sub_monotonic",

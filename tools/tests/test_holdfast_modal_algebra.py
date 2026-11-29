@@ -38,8 +38,14 @@ _MODAL_ADJOINT_PROOFS = (
     "cap_sub_trans",
     "cap_disjoint_sym",
     "mode_cross_scalar_global",
+    "mode_cross_immutable_flat_local_to_global",
+    "mode_cross_immutable_flat_aliased_to_unique_refused",
     "mode_cross_ref_refused",
+    "lock_unlock_galois",
+    "unlock_lock_counit",
+    "lock_unlock_unit",
     "local_capture_cannot_escape_global",
+    "modal_typed_closure_valid",
     "modal_subsumption_sound",
 )
 
@@ -111,6 +117,27 @@ def _mode_crossing_and_capture_escape() -> None:
     )
 
     ensure(checker.check_crossing(local_scalar, global_portable).accepted, "scalar must cross to Global")
+    local_flat = ModalType(
+        "hdr_bytes",
+        "immutable_flat",
+        Mode(Locality.LOCAL, Uniqueness.UNIQUE, Linearity.ONCE, Contention.UNCONTENDED, Portability.NONPORTABLE),
+    )
+    ensure(
+        checker.check_crossing(local_flat, global_portable).accepted,
+        "immutable_flat must cross Local/Once/Nonportable -> Global/Many/Portable",
+    )
+    aliased_flat = ModalType(
+        "shared_hdr",
+        "immutable_flat",
+        Mode(Locality.GLOBAL, Uniqueness.ALIASED, Linearity.MANY, Contention.SHARED, Portability.PORTABLE),
+    )
+    unique_target = Mode(
+        Locality.GLOBAL, Uniqueness.UNIQUE, Linearity.ONCE, Contention.UNCONTENDED, Portability.PORTABLE
+    )
+    ensure(
+        not checker.check_crossing(aliased_flat, unique_target).accepted,
+        "immutable_flat must refuse Aliased -> Unique",
+    )
     ref_verdict = checker.check_crossing(local_ref, global_portable)
     ensure(not ref_verdict.accepted and ref_verdict.diagnostics[0].code == "modal-illegal-crossing", "ref escaped")
     cap_verdict = checker.check_crossing(local_cap, global_portable)
