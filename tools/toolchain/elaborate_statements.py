@@ -171,6 +171,7 @@ class _StatementsMixin:
     ) -> dict[str, _Binding]:
         for name in environment.keys() - visible:
             self.mutable_locals.discard(name)
+            self.var_local_depths.pop(name, None)
             self.readonly_in_params.discard(name)
             self.local_borrows.pop(name, None)
             self.indexed_local_borrows.pop(name, None)
@@ -2177,17 +2178,17 @@ class _StatementsMixin:
         had_prior = h_name in extended
         prior_binding = extended.get(h_name)
         saved_mut = h_name in self.mutable_locals
-        saved_var = h_name in self.var_locals
+        saved_var_depth = self.var_local_depths.get(h_name)
         saved_borrow = self.local_borrows.pop(h_name, None)
         saved_indexed = self.indexed_local_borrows.pop(h_name, None)
 
         self.bind_local(body_env, h_name, _Binding(init_term, res_type))
         if bkind == "var":
             self.mutable_locals.add(h_name)
-            self.var_locals.add(h_name)
+            self.var_local_depths[h_name] = self.in_loop_depth
         else:
             self.mutable_locals.discard(h_name)
-            self.var_locals.discard(h_name)
+            self.var_local_depths.pop(h_name, None)
 
         def run_cleanup(
             cur_env: dict[str, _Binding], exit_site: Node
@@ -2259,10 +2260,10 @@ class _StatementsMixin:
                 self.mutable_locals.add(h_name)
             else:
                 self.mutable_locals.discard(h_name)
-            if saved_var:
-                self.var_locals.add(h_name)
+            if saved_var_depth is not None:
+                self.var_local_depths[h_name] = saved_var_depth
             else:
-                self.var_locals.discard(h_name)
+                self.var_local_depths.pop(h_name, None)
             outer_env = {k: v for k, v in cur_env.items() if k != h_name}
             if had_prior and prior_binding is not None:
                 outer_env[h_name] = prior_binding

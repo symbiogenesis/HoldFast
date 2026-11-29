@@ -114,7 +114,7 @@ class _BorrowMixin:
         self.prophecy_call_results: dict[int, tuple[tuple[str, ...], _Term, bool]] = {}
         self.shared_ref_parameters: set[int] = set()
         self.shared_ref_locals: set[str] = set()
-        self.var_locals: set[str] = set()
+        self.var_local_depths: dict[str, int] = {}
         self.partially_moved_fields: dict[str, set[tuple[str, ...]]] = {}
         self.shared_mut_written_owners: set[str] = set()
         self.shared_region_aliases: dict[str, list[str]] = {}
@@ -149,7 +149,7 @@ class _BorrowMixin:
         self.prophecy_call_results.clear()
         self.local_type_regions.clear()
         self.shared_ref_locals.clear()
-        self.var_locals.clear()
+        self.var_local_depths.clear()
         self.partially_moved_fields.clear()
         self.shared_mut_written_owners.clear()
         self.shared_region_aliases.clear()
@@ -950,7 +950,7 @@ class _BorrowMixin:
 
     def _is_reborrow_assignment(self: _Elaborator, target_name: str, val_node: Node) -> bool:
         """True when ``cursor = ref ...`` / ``cursor = shared ref ...`` / ``cursor = in ...`` rebinds a var cursor."""
-        if target_name not in self.var_locals:
+        if target_name not in self.var_local_depths:
             return False
         if target_name not in self.local_borrows and target_name not in self.indexed_local_borrows:
             return False
@@ -970,6 +970,12 @@ class _BorrowMixin:
         updated: dict[str, _Binding],
         statement: Node,
     ) -> dict[str, _Binding]:
+        if self.var_local_depths[tname] < self.in_loop_depth:
+            raise self.fail(
+                "unsupported",
+                f"rebinding enclosing borrow '{tname}' across a loop needs a represented loan route",
+                statement,
+            )
         unwrapped = self._unwrap_group(val_node)
         if (
             unwrapped["kind"] == "unary"
@@ -1564,9 +1570,7 @@ class _BorrowMixin:
                     rp2 = self.fresh(ret_pack_t)
                     _, rsn2 = self._unpack_names_with_head(ref_snap_names, extended, _Binding(rp2, ret_pack_t), ret_type)
                     l_r = _term("lam", ret_pack_t, rsn2[rn].term, value=rp2.value)
-                    cs2 = self.fresh(cont_state_t)
-                    _, _ = self._unpack_names_with_head(state_names, extended, _Binding(cs2, cont_state_t), _BOOL)
-                    r_r = _term("lam", cont_state_t, fb.term, value=cs2.value)
+                    r_r = _term("lam", cont_state_t, fb.term, value=cont_s.value)
                     merged_refs[rn] = _Binding(_term("sum_match", m_r, final_acc, l_r, r_r), r_pack_t)
                 self.final_ref_bindings = merged_refs
             return _Binding(_term("sum_match", final_motive, final_acc, left_fin, right_fin), ret_type)
