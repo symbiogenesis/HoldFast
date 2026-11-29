@@ -385,6 +385,11 @@ public u32 BoundedSum(u32 a, u32 b)
             pol = assurance_presets.parse_policy({"preset": preset_name})
             rep = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol, replay=True)
             ensure(rep.status == "refused", f"preset {preset_name} accepted solver-trusted exported ensures")
+            ensure(
+                len(rep.violations) == 1
+                and rep.violations[0].startswith("unestablished exported ensures on 'SolverMod.BoundedSum'"),
+                f"expected policy refusal after successful Rocq replay, got {rep.violations}",
+            )
             claim = _find_claim(rep, "SolverMod", "BoundedSum", "ensures")
             ensure(claim.status == "unestablished", f"wrong status under {preset_name}: {claim}")
             ensure(not assurance_presets.licenses_optimization(claim, claim.binding_sha256),
