@@ -235,6 +235,13 @@ joins early-returned values and writebacks with the fallthrough exit.
 [Lending filter source](../../tools/tests/fixtures/lending-filter-return.hf) ·
 [Lending filter replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_filter_return)
 
+Symbolic mutable `Span<byte>` collection iteration supports a single guarded
+`break` without an explicit `else` before the end of the body. The break path
+writes back the element and skips the remaining statements. The other path
+executes the remaining body and restores its element loan before the next grant.
+[Guarded break source](../../tools/tests/fixtures/lending-span-guarded-break.hf) ·
+[Guarded break replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_guarded_break)
+
 ### Symbolic Span separation
 
 The mathematical frontend checks same-collection indexed call args using scoped arithmetic: exclusive+other indexed args require proved index separation, and distinct slice views require separation in common owner coordinates. Ordered shared/exclusive (`i < j && j < 4`) permits reading `i` while writing `j`; Rocq verifies returned value, writeback, frame, and unchanged failure in `Span<byte>`, while pinned Rust modes reject the direct call and coincident neighbor and pass `split_at_mut`. [HoldFast replay](../../tools/tests/test_holdfast_loans.py#_mixed_indexed_loans) · [Rust fixture](../../tools/tests/fixtures/mixed_indexed_loans.rs)

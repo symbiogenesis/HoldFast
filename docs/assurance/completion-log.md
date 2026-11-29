@@ -3617,6 +3617,17 @@ closed assumptions for the new proofs. Target lowering remains open.
 [Guarded continue source](../../tools/tests/fixtures/lending-span-continue.hf) ·
 [Loan return replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_continue)
 
+`RewriteUntilZero` branches before the end of a symbolic mutable `Span<byte>`
+loop. The source graph restores the element loan at the write on each path.
+Rocq checks the observed counts and bytes on empty, normal and early exits, and
+proves that reads outside the iterated range are unchanged. An overlapping owner
+read on the breaking path fails at its source line, and a false inductive
+invariant is refused. All 21 loan-return cases pass in WSL with closed
+assumptions for the new proofs. Concrete resource transport and represented
+lowering remain open.
+[Guarded break source](../../tools/tests/fixtures/lending-span-guarded-break.hf) ·
+[Loan return replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_guarded_break)
+
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
 ## Q25eg · Compare locked package guarantees and transitive assumptions

@@ -582,6 +582,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - The scoped lending trial projects the source control-flow edges and the inferred last-use restoration into Rocq for empty, normal and `break` paths. The abstract replay refuses a retained loan at the next grant or at `break`. [Source graph replay](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
   - Loan certificates use the same connected entry-to-exit replay and execute the graph's instructions. The lending source witness checks the back edge and `break` and refuses skipped edges, a truncated path and an overlapping owner write. [Connected certificate replay](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
   - Symbolic `Span<byte>` lending supports a guarded `continue` with branch-specific writeback. Both paths restore the element before the back edge, and Rocq checks the counter, owner bytes and untouched frame. [Guarded continue replay](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
+  - A single guarded `break` before the end of symbolic `Span<byte>` iteration writes back the current element and skips the remaining body. The source graph checks restoration at both writes, and Rocq checks the skipped suffix and untouched frame. [Guarded break replay](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
 
 <a id="q25cg"></a>
 
