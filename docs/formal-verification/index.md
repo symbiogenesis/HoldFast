@@ -8,6 +8,7 @@ Write a HoldFast function contract and check its generated proof in Rocq.
 
 [Try the vector proof example](../index.html?example=dependent#playground) ·
 [Trace a loop contract](#contracts) ·
+[Try a weaker contract](#the-specification-gap) ·
 [Replay proofs with Rocq](#kernel-replay)
 
 <a id="what-is-formal-verification"></a>
@@ -57,6 +58,35 @@ public usize CountUpTo(usize limit)
 The full module also shows equality proofs and indexed types.
 [HoldFast source for `CountUpTo`](../../examples/dependent.hf)
 
+## The specification gap
+
+The intended behavior is to count all the way to `limit`. Fix the expected
+result for input `3` at `3` before changing the implementation or contract.
+In the [local Playground](#kernel-replay), select **Dependent functions & length
+proofs** and evaluate `Nat(CountUpTo(3usize))` with result type `Nat`. The original
+function returns `3`.
+
+Replace `CountUpTo` with the version below and select **Compile**. The weaker
+postcondition bounds the result by `limit`, comparing both values as natural
+numbers. Rocq can prove that `0` is at most `limit` for every admitted call.
+
+```hf
+public usize CountUpTo(usize limit)
+    requires limit <= 8usize
+    ensures Nat(result) <= Nat(limit)
+{
+    return 0usize;
+}
+```
+
+Evaluate the same expression again. It gives `0`, which satisfies the bound
+and fails the independent expectation of `3`. Restore `ensures result == limit`
+with the zero-returning body still in place. **Compile** now reports an
+unproved postcondition. HoldFast's qualification workflow uses the same kind of
+check with independently expected bytes and status values.
+[Fedorin on the specification gap](https://danilafe.com/blog/verifiable_language/#the-specification-gap) ·
+[HoldFast contract-weakening probes](../assurance/workflow-contract.md#change-and-weakening-probes)
+
 <a id="lemma-example"></a>
 
 ## Try a formal proof of a vector property
@@ -97,7 +127,8 @@ Rocq's language. The kernel checks that the proof term has the theorem's type.
 
 From the repository root, launch the native Playground and open the printed
 loopback URL. Use `python3` on Linux.
-[Native Playground setup](../tooling/playground.md#scope-and-launch)
+[Native Playground setup](../tooling/playground.md#scope-and-launch) ·
+[Inspect and repair an inline assertion](../tooling/playground.md#repair-an-inline-assertion)
 
 ```shell
 python tools/run.py holdfast-playground
