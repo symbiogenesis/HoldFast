@@ -1,14 +1,12 @@
 # HoldFast language reference
 
-The tables summarize syntax, semantics and prototype support. See the
-[first-release contract](first-release.md) for primitive semantics, module rules and
+See the [first-release contract](first-release.md) for primitives, modules and
 ownership libraries, the [synchronous core](core-design.md) for loan and refinement
 rules, and the [surface grammar](surface-grammar.md) for syntax.
 
 ## How to read this reference
 
-The status column gives the supported form of each construct. A row can carry
-several markers when support varies by form.
+Status markers apply to the indicated forms.
 
 | Marker | Status | Owner |
 | --- | --- | --- |
@@ -17,14 +15,12 @@ several markers when support varies by form.
 | **S** | Parsed as located syntax by the development parser | [Surface grammar](surface-grammar.md#required-syntax) |
 | **D** | Specified by a design contract. Prototype checking may cover narrower forms. | The linked contract |
 
-The mathematical elaborator consumes the surface parser's output and tracks
-solver-discharged obligations in its
-[solver-trust ledger](../tooling/elaboration-prototype.md#supported-mathematical-increment).
-Production requirements are in the [delivery plan](../../PLAN.md#holdfast-first-release-delivery).
+The mathematical elaborator reads surface syntax and records solver-discharged
+obligations in its [solver-trust ledger](../tooling/elaboration-prototype.md#supported-mathematical-increment).
+See the [delivery plan](../../PLAN.md#holdfast-first-release-delivery) for production requirements.
 
-Examples labeled **parsed** are accepted by
-`python tools/run.py holdfast-parser parse --surface FILE`. Examples labeled **design**
-show features outside the relevant prototype's supported subset.
+Run `python tools/run.py holdfast-parser parse --surface FILE` on **parsed**
+examples. **Design** examples exceed the relevant prototype's scope.
 
 ## Lexical structure
 
@@ -37,22 +33,21 @@ show features outside the relevant prototype's supported subset.
 | Integer literals | Decimal, `0x` hexadecimal and `0b` binary digits with `_` [separators](../tooling/authoring-tools.md#numeric-separators); a representation suffix (`0usize`, `0byte`) or the expected type selects the type | P (decimal `Nat`), M |
 | Other literals | `true`, `false`, `()`, characters `'a'` with escapes, strings `"..."`, raw strings `"""..."""` and format templates `$"...{hole}..."`. Character and string contents may be Unicode. [Bytes and text](first-release.md#bytes-and-text) | P (`true`, `false`), M |
 
-Parsing depends on token shape alone. Menhir generates the parser in strict
-mode with zero conflicts. [Syntax constraints](../assurance/verification-strategy.md#permanent-language-exclusions)
-In patterns, a path whose final segment begins with an uppercase letter is a
-constructor. An unqualified name beginning with a lowercase letter or `_`
-binds, except for the wildcard `_`. Any pattern in `match`, `is`, `let`/`var`,
-or `let`/`var ... else` can bind the whole value and its parts with
-`Pattern as name`. The binder can carry an optional `@ grade`. The mathematical
-elaborator accepts this form in ghost and specification contexts, for copyable
-types, and for shared `in` loans. Bound non-copyable handles from a shared loan
-remain read-only. Executable code cannot retain the whole non-copyable value and
-move out a part in the same pattern.
-The mathematical checker rejects a whole-pattern binder whose spelling differs
-only in its initial capitalization from a visible union constructor of the
-matched type. For example, `none => ...` would accept every value of an
-`Option`. Write `None` for the case, `_` for an admissible discard, or a
-distinct binding name to retain the whole value. Parentheses preserve this rule.
+Menhir's strict, conflict-free parser uses token shape alone.
+[Syntax constraints](../assurance/verification-strategy.md#permanent-language-exclusions)
+In patterns, an initial uppercase letter in the final segment names a constructor.
+An unqualified lowercase- or underscore-prefixed name binds, except the wildcard
+`_`. In `match`, `is` and `let`/`var` (including `else`), `Pattern as name`
+binds the whole and its parts. The binder accepts `@ grade`. Mathematical
+elaboration permits the form in ghost or specification contexts, for copyable
+types and for shared `in` loans. Non-copyable handles bound through shared
+loans stay read-only. Executable patterns cannot keep a non-copyable whole
+while moving out a part.
+
+Even in parentheses, the checker rejects a whole-pattern binder that differs
+from a visible constructor of the matched union only in initial capitalization.
+For `Option`, `none` would match every value. Use `None` for the case, `_` for
+a permitted discard, or a distinct name to bind the whole.
 
 ## Declarations
 
@@ -125,8 +120,8 @@ public Nat Total<T>(T first, T second) where T : ISized
     => T.Size(in first) + T.Size(in second);
 ```
 
-Use the implementing type or a receiver value to call an interface method.
-`Size` takes a shared loan, so the call does not require `T` to be copyable.
+Call interface methods through the implementing type or a receiver.
+`Size` borrows its argument, allowing non-copyable `T`.
 [Interface resolution](first-release.md#interface-constraints-and-dispatch)
 
 ## Types
@@ -151,10 +146,10 @@ Use the implementing type or a receiver value to call an interface method.
 | `tracked T` | Erased resource evidence that cannot be copied | S |
 | `Fn`, `FnMut`, `FnOnce` with `captures C` | Shared-call, exclusive-call and consuming-call function types with their capture sets | S |
 
-There are no implicit conversions: use `T.From(x)` for infallible widening and
-`T.TryFrom(x)` for a range-checked `Result`. There is no `null`, `T?` or
-automatic `T`/`Option<T>` conversion
-([exclusions](../assurance/verification-strategy.md#permanent-language-exclusions)).
+Use explicit `T.From(x)` for infallible widening and `T.TryFrom(x)` for a
+range-checked `Result`. The language excludes `null`, `T?` and automatic
+`T`/`Option<T>` conversion.
+[Exclusions](../assurance/verification-strategy.md#permanent-language-exclusions)
 
 **Parsed example** (generic and dependent signatures):
 
@@ -176,9 +171,8 @@ public definition Nat Length<T, ghost Nat n>(Vec<T, n> items) => n;
 | Early-exit guard | `let Some(v) = e else { return ...; }`, whose `else` block must leave the scope | M |
 | Expression-local binding | `let name = e in body` | M |
 
-A local declaration starts with `let`, `var` or `const`. A `let` binding is
-immutable and still permits writes through an exclusive loan it holds. For
-`let` and `var`, mutability and type annotation are independent choices.
+An immutable `let` still permits writes through its exclusive loan. With
+`let` and `var`, mutability and type annotation are independent.
 [Binding table](../assurance/verification-strategy.md#surface-conventions)
 
 **Parsed example** (typed and inferred locals):
@@ -197,7 +191,7 @@ public Nat Sum(Option<Nat> maybe, Nat base)
 
 ## Expressions and operators
 
-The table lists operators from weakest to strongest binding.
+Operators run from weakest to strongest binding.
 [Parser](../../tools/toolchain/parser/parser.mly)
 
 | Level | Operators and forms | Associativity | Status |
@@ -219,27 +213,23 @@ The table lists operators from weakest to strongest binding.
 | 15 | Postfix call `f(...)`, member `.Name`, index `e[i]`, generic `F<T>`, propagation `e?` | Left | P (calls), M |
 | 16 | Literals, names, `$`, `(e)`, tuples, `match`, holes `?name`, operator values `(+)` | n/a | P (literals, names, grouping), M |
 
-Relational comparisons (`<`, `<=`, `>`, `>=`, `==`) chain monotonically in one
-direction (`0 <= i < len`, `hi >= mid > lo`, `a == b == c`), evaluating each
-middle operand once with short-circuit `&&` semantics so side effects, loans,
-and affine expressions never double-evaluate. Mixed directions (such as
-`a < b > c`) and `!=` in chains are rejected syntactically; parenthesize them
-explicitly if intended. Short-circuit `&&` and `||`
-evaluate the right operand only when needed. In expressions such as `Foo<T>.Bar`,
-the token after the complete angle list selects generic application.
+Comparison chains are monotonic (`0 <= i < len`, `hi >= mid > lo`,
+`a == b == c`). They short-circuit like `&&` and evaluate each middle operand
+once, including effects, loans and affine expressions. Mixed directions
+(`a < b > c`) and chained `!=` require explicit parentheses. Both `&&` and
+`||` evaluate the right operand only as needed. The token after the full angle
+list selects generic application in expressions such as `Foo<T>.Bar`.
 [Token-only rule](surface-grammar.md#bindings-match-arms-and-generic-calls)
 
-For represented integers, ordinary `+`, `-` and `*` require a representable
-result. Both `/` and `%` require a nonzero divisor. Signed division also
-requires a representable quotient. The operation and its diagnostic use the
-operand type's limits. Named `Checked*`, `Wrapping*` and `Saturating*` operations
-have their own [primitive semantics](first-release.md#primitive-semantics).
+For represented integers, ordinary `+`, `-`, `*` and signed division
+require representable results. Both `/` and `%` require a nonzero divisor.
+Checks and diagnostics use the operand type's limits. Named `Checked*`,
+`Wrapping*` and `Saturating*` have separate [primitive semantics](first-release.md#primitive-semantics).
 
-For mathematical `Nat`, `a - b` requires evidence that `b <= a`, and both
-`a / b` and `a % b` require evidence that `b != 0`. Use
-`Nat.SaturatingSub(a, b)` to return zero when `b > a`. A quantified natural
-ranges over all natural numbers. Computing a closed term can exceed the
-elaborator's resource limit. [Pure arithmetic checks](../tooling/pure-prototype.md#extended-pure-expressions) ·
+For `Nat`, prove `b <= a` for `a - b` and `b != 0` for `a / b` or `a % b`.
+`Nat.SaturatingSub(a, b)` returns zero when `b > a`. Quantification covers
+all naturals. Closed evaluation remains subject to elaborator resource limits.
+[Pure arithmetic checks](../tooling/pure-prototype.md#extended-pure-expressions) ·
 [Mathematical elaboration](../tooling/elaboration-prototype.md#natural-arithmetic)
 
 | Form | Meaning | Status |
@@ -288,13 +278,13 @@ public Nat Groups(Nat count, Nat size)
 | Assignment | `x = e;`, `x += e;` and the other compound forms, on `var` locals, fields and indexed elements | M |
 | Propagation | `e?` yields the payload of `Ok` or `Some`. On `Err` or `None`, it returns the failure from the enclosing function. | M |
 
-A range loop supplies its bound, a representable increment and its decreasing
-measure; only the functional invariant is authored. Every loop exit closes the
-loans opened in the iteration ([loans and control flow](core-design.md#loans-and-control-flow)).
-The scope of a `using` declaration runs to the end of the enclosing block.
-The managed resource and its loans must remain in scope. The mathematical
-elaborator rejects `break` and `continue` that cross this boundary. Nested
-cleanup runs in reverse declaration order before control leaves the scope.
+A range loop supplies bounds, a representable increment and a decreasing
+measure. Author only its functional invariant. Each exit closes the iteration's
+loans. [Loans and control flow](core-design.md#loans-and-control-flow)
+
+A `using` resource and its loans must stay in scope through the enclosing
+block. Mathematical elaboration rejects `break` and `continue` across that
+boundary. Nested cleanup runs in reverse declaration order before exit.
 
 **Parsed example** (statement match with a nullary case, pin pattern, and `when` guard):
 
@@ -351,18 +341,17 @@ public Nat CountTo(Nat limit)
 | Returned loan `ref<'a> T` or `Result<ref<'table> V, E>` | The caller inherits the loan and its restoration duty. The [mathematical replay](loan-analysis.md#symbolic-span-separation) checks selected exclusive returns. The [synchronous fixture](core-design.md#loans-and-control-flow) returns a shared view. | M (selected forms), D (deferred contracts) |
 | `*p`, `&place`, `p + n`, `p[i]` | Typed pointer and place operations under access contracts | S |
 
-Executable calls that take or return potentially affine values require a
-constructor or a function body checked for executable ownership. A mathematical
-definition that manipulates such values remains available to specifications.
+Executable calls with potentially affine arguments or results require a
+constructor or an ownership-checked body. Specifications may use mathematical
+definitions on those values.
 
-Each ordinary loan argument repeats its mode at the call site. The
-[loan diagnostic](loan-analysis.md) proposes path-specific ends over explicit
+Repeat the mode of each ordinary loan argument at the call site. The
+[loan diagnostic](loan-analysis.md) proposes path-specific ends from explicit
 flow facts. The [synchronous core](core-design.md#loans-and-control-flow) defines
-restoration, iteration boundaries and when a loan can escape. Its
-[receiver rule](core-design.md#two-phase-receiver-borrows) reserves an implicit
-`ref` receiver before argument evaluation and activates the exclusive loan at
-the call. [Borrow-analysis promotion](core-design.md#borrow-analysis-promotion)
-specifies the evidence required to use these rules for source acceptance.
+restoration, iteration boundaries and escapes. An implicit `ref` receiver
+reserves before argument evaluation and becomes exclusive at the call.
+[Receiver rule](core-design.md#two-phase-receiver-borrows) ·
+[Source acceptance evidence](core-design.md#borrow-analysis-promotion)
 
 **Design example** (a place-named result view, after the
 [primary design](../assurance/verification-strategy.md#dependent-results-and-place-named-loans)):
@@ -394,17 +383,13 @@ public Result<PacketView<'input>, ParseError> ParsePrefix(in Span<byte> input)
 | `effects reads(a), writes(b), calls(f)` | Closed upper bound on reads, writes and calls, including transitive callees and captures; supports named effect sets, `\|` unions, `canceled by` encapsulation, and `!` prohibitions | M |
 | `open (ref this, ref d) lifts A, B { ... }` | Opens only the listed invariant conjuncts. Unlifted conjuncts stay in force. The block re-establishes the lifted ones at its closing brace and forbids early exits. | M |
 
-A `ref` view parameter's descriptor metadata (base, length and permissions) is
-preserved by the call as an implied property of the mode; contracts state
-content facts only. Exported `requires` and `ensures` clauses are obligations
-under every preset; an unproved exported promise blocks acceptance. The checker
-unions reads, writes and named calls, maps a callee's parameter effects onto the
-actual places and charges the resulting bound at every call. A write followed
-by restoration is still a write. The first release checks explicit closed
-effect bounds at package exports and supports closed footprint inference for
-eligible file-private and package-internal functions. See
-[package effect contracts](first-release.md#package-effect-contracts) for
-visibility and inference eligibility.
+The `ref` view mode preserves base, length and permissions. Contracts state
+content facts only. Every preset requires proof of exported `requires` and
+`ensures`. Effects union reads, writes and named calls and charge the bound
+at each call, mapping callee parameters to actual places. A restored write
+still counts. The first release requires explicit closed bounds
+on package exports and allows inference for eligible private and internal
+functions. [Package effect contracts](first-release.md#package-effect-contracts)
 
 The `Ok(slot)` pattern introduces `slot` separately in the consequent of each
 clause. [Pattern test scope](surface-grammar.md#pattern-test-scope)
@@ -456,8 +441,8 @@ public record Buffer<ghost Nat capacity>
 | Named hole `?name` | Each occurrence reports its available expected type or proposition and local context. An open goal blocks the build. [Mathematical diagnostics](../tooling/elaboration-prototype.md#named-goals) | M |
 
 Checking tries conversion, resource rules, linear arithmetic, domain lemmas,
-and explicit proof in that order. A timeout or unsupported formula leaves the
-goal unresolved. [Refinement rules](core-design.md#refinement-effects-and-staging) ·
+then explicit proof. Timeouts and unsupported formulas leave open goals.
+[Refinement rules](core-design.md#refinement-effects-and-staging) ·
 [Typed holes and invalidation](core-design.md#typed-holes-and-invalidation)
 
 **Parsed example** (a lemma with an explicit proof):
@@ -475,21 +460,20 @@ public lemma AddZero(Nat n)
 
 ## Errors and failure
 
-Executable failure is an explicit `Result` or `union` case. Under its entry
-conditions, an operation must prove that it cannot trap unexpectedly.
-Environmental faults follow the target's classification.
+Executable failure uses an explicit `Result` or `union` case. Operations prove
+freedom from unexpected traps under their entry conditions. The target classifies
+environmental faults.
 [R-05-100](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-100) ·
 [Loans and control flow](core-design.md#loans-and-control-flow)
-Checked arithmetic and conversions return `Result<T, ArithmeticError>` or
-`Result<T, ConversionError>`. `e?` propagates an `Err` or `None` and keeps the
-function's `out` initialization and cleanup duties. An unexamined `Result` or a
-discarded tracked resource is an error, including `Result<Unit, E>`.
-An executable function that owns a record or tuple containing verdicts owes
-each component separately. An exhaustive union match transfers the obligation
-to the selected payload bindings. Returning a whole aggregate forwards its
-obligations. The prototype accepts transfers to constructors and executable
-parameters with a checked verdict type. Passing a verdict through an abstract
-type parameter requires a resource constraint outside the current fragment.
+Checked arithmetic returns `Result<T, ArithmeticError>` and conversions return
+`Result<T, ConversionError>`. Propagating `Err` or `None` with `e?` preserves
+`out` initialization and cleanup duties. Examine every `Result`, including
+`Result<Unit, E>`, and account for every tracked resource. An executable function
+that owns a record or tuple owes each verdict separately. Exhaustive matches
+transfer obligations to the selected payload bindings. Returning the aggregate
+forwards them. The prototype accepts transfers to constructors and executable
+parameters of checked verdict type. Abstract type parameters need a resource
+constraint outside the current fragment.
 
 **Parsed example** (propagation and a checked operation):
 
@@ -505,11 +489,10 @@ public Result<u32, ArithmeticError> AddTwice(u32 a, u32 b)
 
 ## Extensions outside the first release
 
-The [extension index](../extensions/README.md) lists the designs outside the
-first-release boundary. The [first-release grading contract](first-release.md#default-graded-checking)
-covers the natural domains and separate type-use accounting. The
-[graded selection protocol](../extensions/graded-foundation.md#extension-selection-and-qualification)
-governs additional domains and grade-directed authoring tools.
+See the [extension index](../extensions/README.md) for deferred designs and the
+[first-release grading contract](first-release.md#default-graded-checking) for
+natural domains and separate type-use accounting. Additional domains and
+grade-directed tools follow the [graded selection protocol](../extensions/graded-foundation.md#extension-selection-and-qualification).
 
 | Construct | Extension | Status |
 | --- | --- | --- |

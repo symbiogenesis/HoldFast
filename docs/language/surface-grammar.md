@@ -1,48 +1,41 @@
 # HoldFast development surface grammar
 
-This document specifies located syntax. The [first-release contract](first-release.md#release-boundary)
-selects the synchronous subset and defines [primitive semantics](first-release.md#primitive-semantics)
-and [module rules](first-release.md#modules-and-packages). The
-[language reference](reference.md) describes which constructs each prototype checks.
-
-The [constant syntax](#required-static-constants) covers required-static evaluation
-in the development parser. Generic static parameter binders, derivation registration,
-and quotation/splicing are [metaprogramming designs](../extensions/metaprogramming.md).
+For supported subsets and semantics, see the [language reference](reference.md)
+and first-release [scope](first-release.md#release-boundary), [primitives](first-release.md#primitive-semantics)
+and [modules](first-release.md#modules-and-packages). The parser supports
+[required-static constants](#required-static-constants). Generic static binders,
+derivation registration and quotation/splicing are [metaprogramming designs](../extensions/metaprogramming.md).
 
 ## Entry points
 
-One authored Menhir grammar owns two public entry points. Its internal
-generic-application probe shares the surface entry's generic-argument productions.
-The `file` entry and schema 1 serve the pure prototype and its parser comparison. The
-`surface_file` entry, selected with `holdfast-parser parse --surface SOURCE`, emits
-schema 2 and a `surface_file` node with a module name and declarations. It has no
-translation fallback. Pure translation continues to reject wider constructs.
-All syntax nodes and names carry original-byte, half-open spans; numeric literals
-retain their spelling, including underscores between digits of one base. The
-[separator contract](../tooling/authoring-tools.md#numeric-separators) owns placement and
-suffix boundaries; only actual digits count toward the literal bound. The
-UTF-8, source-byte, literal-digit, delimiter, syntax-depth, duration and output
-bounds apply to both entries. Save source as UTF-8 without an initial byte-order
-mark, which both entries reject at line 1, column 1. Both entries skip `//` line
-comments. The surface entry also skips nested `/* ... */` comments subject to
-the nesting limit.
+One authored Menhir grammar provides two public entries. `file` emits schema 1
+for the pure prototype and parser comparison. `holdfast-parser parse --surface SOURCE`
+selects `surface_file`, emitting schema 2 with a module name and declarations
+in a `surface_file` node. Its generic-argument productions also serve the
+internal application probe. Surface parsing has no translation fallback, and
+pure translation rejects wider constructs.
+
+Both entries retain half-open original-byte spans for nodes and names and
+preserve numeric spellings, including underscores. Only digits count toward
+the literal bound. [Separator and suffix rules](../tooling/authoring-tools.md#numeric-separators)
+Both enforce UTF-8, source-byte, literal-digit, delimiter, syntax-depth, duration
+and output limits and reject an initial byte-order mark at line 1, column 1.
+Both skip `//` comments. Only the surface entry skips nested `/* ... */` comments,
+subject to the nesting limit.
 
 ## Required syntax
 
-The machine and hardware words `machine`, `hardware`, `state`, `register`,
-`transition`, `rule`, `next`, `schedule`, and `cycle` are contextual
-in value positions (`when` is reserved for pattern guards). Ordinary code can use the contextual words as parameter names, local
-bindings, expression names, and members. In a hardware update, `next` precedes
-a named storage place with optional field and index projections.
+`machine`, `hardware`, `state`, `register`, `transition`, `rule`, `next`,
+`schedule` and `cycle` can name parameters, locals, expressions and members.
+`when` is reserved for guards. In a hardware update, `next` precedes a storage
+name with optional field and index projections.
 
-An import takes a module path and an optional namespace alias, as in
-`import Storage.Blocks as Blocks;`. A selective form lists public names between braces and permits a
-per-name alias, as in `import Storage.Blocks { Block, Empty as Free };`. The
-list is nonempty and permits a trailing comma. Each alias is a located identifier. The
-[module contract](first-release.md#modules-and-packages) defines its scope.
+`import Storage.Blocks as Blocks;` aliases a module namespace.
+`import Storage.Blocks { Block, Empty as Free };` selects public names and
+permits per-name aliases. The selection list is nonempty and accepts a trailing
+comma. Aliases are located identifiers. [Import scope](first-release.md#modules-and-packages)
 
-The surface entry recognizes the following forms. Grammar actions construct
-located syntax. Semantic consumers check well-formedness and meaning.
+Grammar actions construct located syntax. Consumers check meaning and well-formedness.
 
 | Area | Syntax acceptance |
 | --- | --- |
@@ -57,28 +50,24 @@ located syntax. Semantic consumers check well-formedness and meaning.
 | Mathematical proofs | Definitions, theorem/lemma statements, proof blocks, assertions with optional `by` expression or block justifications, calculations, quantifiers, inductive/coinductive declarations and constructors, universes and typed holes |
 | Architecture and hardware | Machine/hardware containers, state/register declarations, transitions/rules, guards, next-state assignments and explicit schedules/cycles |
 
-The surface uses type-first declarations and braced containers.
-Generic expressions such as `F<T>(arguments)` and `Foo<T>.Bar` use the
+Declarations are type-first and containers and loop bodies use braces.
+Generic expressions such as `F<T>(arguments)` and `Foo<T>.Bar` follow the
 [token-only angle-argument rule](#bindings-match-arms-and-generic-calls).
-Nested type arguments close with individual `>` tokens. Shifts may use named
-operations. Generic arguments admit values and lifetimes. Parentheses delimit
-relational expressions used as generic values.
-Loop bodies use braces. A function type returning another function type puts that
-result in parentheses. Lambdas use `=>`; function types use `->`. Quantifiers use
-typed binders followed by `=>`. Proof commands end in semicolons. Architecture/hardware
-syntax supplies no transition or circuit interpretation by itself.
+Each nested argument list closes with one `>`. Arguments can be values or
+lifetimes. Parenthesize relational value arguments and use named shift operations.
+Parenthesize callable return types that are themselves callable. Lambdas and
+quantifiers use `=>`, and quantifiers require typed binders. Function types use
+`->`. Proof commands end in semicolons. Architecture and hardware consumers
+must supply transition or circuit interpretations.
 
-Type-first local and callback annotations use bounded lexical lookahead to
-distinguish a qualified, applied or parenthesized type followed by a binder from
-an expression.
-This classification consults token shape, with no symbol table or type judgment.
-It preserves the original lexeme positions and the pure entry's tokenization.
+Bounded, token-only lookahead distinguishes type-first local and callback
+annotations (qualified, applied or parenthesized type followed by a binder)
+from expressions. It preserves lexeme positions and pure-entry tokenization.
 
-The mathematical and machine syntax uses the following spellings.
-`Type<u>` names a universe-indexed type, and `effect E` is a generic
-effect parameter. `rehandle` takes the same body-and-clauses shape as `handle`.
-Inductive/coinductive constructors omit `()` when nullary and may add `: TYPE` before their semicolon to
-state result indices, for example `Nil : Vec<T, 0>;`.
+`Type<u>` names a universe-indexed type, and `effect E` a generic effect
+parameter. `rehandle` shares the body and clause syntax of `handle`.
+Inductive and coinductive constructors omit `()` when nullary and can specify
+result indices with `: TYPE`, as in `Nil : Vec<T, 0>;`.
 
 ```hf
 module Syntax.Examples;
@@ -107,10 +96,9 @@ public hardware RegisterCounter {
 }
 ```
 
-Proof holes and theorem signatures parse without establishing a theorem. The
-[whole-file grammar fixture](../../tools/tests/fixtures/surface.hf) combines
-dependent data, contracts, loans and task cleanup. The independent qualification
-fixtures exercise every feature row above.
+Proof holes and theorem signatures require checking after parsing. The
+[whole-file fixture](../../tools/tests/fixtures/surface.hf) combines dependent
+data, contracts, loans and task cleanup. Independent fixtures cover every row.
 
 <a id="acceptance-and-evidence"></a>
 
@@ -118,45 +106,36 @@ fixtures exercise every feature row above.
 
 ### Composable type and resource syntax
 
-The [graded foundation](../extensions/graded-foundation.md#functions-and-application) and
-[borrow rules](core-design.md#loans-and-control-flow) use the same parameter,
-data and elimination forms throughout the surface:
+These forms serve both the [graded foundation](../extensions/graded-foundation.md#functions-and-application)
+and [borrow rules](core-design.md#loans-and-control-flow).
 
-- Callable types accept the declaration parameter telescope, including optional
-  names, grades and nested ownership modifiers: `Fn(Nat n, byte x @ q) -> Vec<byte, n>`.
-  Every callable parameter is a located `parameter` node with `name`, `type` and
-  `grade` fields; an unnamed argument has a null name. A lambda parameter accepts
-  the same optional use grade, for example `(byte x @ q) => x`. Type-use demands
-  remain inferred under the foundation's rules, not a second authored annotation.
-- `Unit` is the unit type and `()` its value; `(T, U)` and `(x, y)` are product types and
-  values. Parentheses around one type or value only group it. Products contain
-  at least two components and may nest. Type, value and pattern nodes preserve
-  their distinct roles (`type` for `Unit`, `unit`, `unit_pattern`, `tuple_type`,
-  `tuple`, `tuple_pattern`). A product pattern uses existing binding patterns:
-  `(owner, receipt) => ...`. Local elimination uses
-  `let (owner, receipt) = value;`, with an explicit pattern node;
-  `var` supports the same shape. A bare `_` is a `wildcard_pattern`, whose
-  permission to discard a resource is an elaboration obligation.
-  In generic arguments, bare parentheses retain their existing value-expression
-  meaning. Prefix a structural type argument with `type`, as in
-  `Result<type (owned Packet, tracked Receipt), Error>`; a named type such as
-  `Unit` in `Result<Unit, Error>` needs no `type` prefix. This also accepts other
-  type forms and avoids guessing whether `(a, b)` names types or values.
-- Parametric aliases reuse the existing generic telescope:
+- Callable types use the declaration parameter telescope, including optional
+  names, grades and nested ownership modifiers (`Fn(Nat n, byte x @ q) -> Vec<byte, n>`).
+  Located `parameter` nodes carry `name`, `type` and `grade`. Omitted names
+  are null. Lambdas also accept use grades (`(byte x @ q) => x`). The checker
+  infers type-use demands.
+- `Unit` has value `()`. Products such as `(T, U)` and `(x, y)` may nest and
+  need at least two components. Single-component parentheses group. Unit nodes
+  are `type`, `unit` and `unit_pattern`, and product nodes are `tuple_type`,
+  `tuple` and `tuple_pattern`. Use `(owner, receipt) => ...` in a match and
+  `let (owner, receipt) = value;` or `var` for an explicit local pattern.
+  `_` is a `wildcard_pattern` whose discard permission requires elaboration.
+  In generic arguments, parentheses alone denote a value expression. Prefix
+  structural types with `type`, as in `Result<type (owned Packet, tracked Receipt), Error>`.
+  The prefix works with other type forms and is optional for `Result<Unit, Error>`.
+- Parametric aliases use the generic telescope, as in
   `alias Callback<grade q : NatExact> = Fn(byte x @ q) -> byte;`.
-  Named dependent records supply dependent pairs, and indexed unions supply
-  outcome-dependent resources. `Box`, `Result`, `Option`, cells, guards and
-  protocol tokens remain ordinary library types and operations; they acquire
-  no special parser authority or implicit disposal.
+  Dependent records supply pairs and indexed unions supply outcome-dependent
+  resources. `Box`, `Result`, `Option`, cells, guards and protocol tokens
+  use ordinary library types and operations without implicit disposal.
 
-Qualification must compose these forms with place-named loans, captures,
-restoration, nested reborrows, typestate transitions, dynamic-borrow conflict
-branches and cleanup. Independent AST assertions must distinguish parameter
-names from their dependent result indices, attach grades to the correct binder,
-and retain nested pattern/type roles and original byte spans. Refusal fixtures
-cover incomplete binders/grades, malformed products and patterns, and nesting
-exhaustion. Syntax-valid examples of duplication, tracked-token loss, stale
-snapshot use, and borrowing across suspension proceed to semantic checking.
+Compose these forms with place-named loans, captures, restoration, nested
+reborrows, typestate, dynamic-borrow conflicts and cleanup. Independent AST
+assertions distinguish parameters from dependent result indices, check grade
+binding and preserve nested pattern/type roles and original byte spans. Reject
+incomplete binders or grades, malformed products or patterns and nesting
+exhaustion. Leave duplication, tracked-token loss, stale snapshots and loans
+across suspension to semantic checking.
 
 ### Dependent elimination and library interfaces
 
@@ -172,76 +151,63 @@ definition Vec<byte, packet.Length> Contents(Packed<byte> packet) =>
     };
 ```
 
-Both expression matches and statement matches accept the optional
-`as NAME : TYPE` motive. The name binds the scrutinee in the result type; branch
-substitution and resource compatibility remain checking obligations. A located
-`match_motive` node records its `name` and `type`. A match without an annotation
-has a null `motive`. Expression matches use `match_expression` and
-`expression_case` nodes with `pattern`, optional `guard`, and `value` fields; statement matches use
-`match` and `case` nodes with `PATTERN [when EXPR] => { ... }` or `PATTERN [when EXPR] => STMT` arms
-(`case PATTERN:` is refused as syntax). Guard expressions parse as contract expressions (`s_contract_expression`) and require `bool` without mutating loans; guarded arms do not discharge exhaustiveness or cover later arms. Incomplete
-motives and mixed arm delimiters are refused. Expression
-matches compose with calls, operators, lambdas, proofs and nested matches.
+Both match forms accept `as NAME : TYPE`, binding the scrutinee in the motive.
+The located `match_motive` has `name` and `type`. An omitted `motive` is null.
+The checker handles branch substitution and resource compatibility.
 
-Ordinary fields accept the same optional `@ GRADE` as record and constructor
-parameters, before an optional initializer. Their `grade` field is null when
-omitted. Thus a graded box or retained callback environment can use `record`
-presentation without a special storage primitive.
+Expression matches use `match_expression` and `expression_case` with
+`pattern`, optional `guard` and `value`. They work with calls, operators,
+lambdas, proofs and nested matches. Statement matches use `match` and `case`
+with `PATTERN [when EXPR] => STMT` or block arms. The parser rejects
+`case PATTERN:`, incomplete motives and mixed arm delimiters. Guards use
+`s_contract_expression` and require `bool` without loan mutation. A guarded
+arm contributes neither to exhaustiveness nor to coverage of later arms.
 
-Implementation declarations reuse the generic telescope and declaration
-contracts. For example, `impl<T, grade q : NatExact> Box<T, q> : IDup
-where T : IRepeatable<q> { ... }` has one interface bound.
-Their `generics` and `contracts` fields contain the same located nodes as other
-declarations. Generic binding, instance coherence and the supplied laws are
-elaboration obligations. A callable implementation target is parenthesized,
-for example `impl (Fn() -> Nat effects(Read)) : ICallable requires Law() { ... }`, so its effect
-bound stays distinct from implementation contracts.
+Fields and record or constructor parameters accept `@ GRADE` before any
+initializer and store null for an omitted `grade`. Records can represent
+graded boxes and retained callback environments.
+
+Implementations use the declaration `generics` and `contracts` nodes, as in
+`impl<T, grade q : NatExact> Box<T, q> : IDup where T : IRepeatable<q> { ... }`.
+Elaboration checks generic binding, coherence and laws. Parenthesize a callable
+target to delimit its effects, as in
+`impl (Fn() -> Nat effects(Read)) : ICallable requires Law() { ... }`.
 
 ### Generic interface constraints
 
-An interface bound on a generic declaration uses `where T : ISized`.
-Give each constrained type parameter its own `where` clause and list its bounds
-with commas, as in `where T : ISized, IOrdered where U : ISized`.
-Each bound names an interface type, including a qualified name when needed;
-the constrained type parameter supplies `This` implicitly, and any arguments
-inside `<...>` instantiate remaining interface parameters (types, grades, or indices). An expression precondition uses `requires`.
-
-A located `type_constraint` node in the declaration's `contracts` array has a
-located `parameter` identifier and a nonempty `bounds` array of named types.
-The bound list has no trailing comma. Generic binding and witness selection
-follow the [interface resolution rules](first-release.md#interface-constraints-and-dispatch).
+Give each constrained parameter a `where` clause, as in
+`where T : ISized, IOrdered where U : ISized`. Bounds name interfaces, optionally
+qualified, without a final comma. The parameter supplies `This` and `<...>`
+instantiates remaining types, grades or indices. Use `requires` for preconditions.
+A located `type_constraint` in `contracts` stores a located `parameter` and
+nonempty `bounds` array. [Binding and witness resolution](first-release.md#interface-constraints-and-dispatch)
 
 ### Callable types and contracts
 
-Callable types reuse that telescope too, for example
-`Fn<region 'loan>(scoped ref<'loan> T value) -> Unit`. Their optional contracts are
-explicitly delimited after captures and effects:
+Callable types reuse the telescope and put optional contracts after captures
+and effects.
 
 ```hf
 alias Update<T> = Fn<region 'loan>(scoped ref<'loan> T value) -> Unit
     with { requires Valid(value); restores Valid(value); };
 ```
 
-The `with` block contains existing declaration contracts, each terminated by a
-semicolon. `function_type` nodes expose `generics` and `contracts` arrays, empty
-when omitted. Local binders, loan ancestry, scoped escape, callable invocation
-laws and closure disposal require checking; syntax alone grants none of them.
-The delimiters distinguish a callback's contract from its enclosing operation's
-contract without name resolution or a second contract language.
+Each declaration contract in `with` ends in a semicolon. This delimiter
+distinguishes callback and enclosing contracts without name resolution.
+`function_type` stores `generics` and `contracts`, empty when omitted.
+Elaboration checks binders, loan ancestry, escape, invocation and disposal.
 
-Independent fixtures must distinguish the motive binder from branch binders,
-retain dependent indices, field grades, locally bound regions and contract
-ownership, and check original UTF-8 byte spans. Include malformed neighbors and
-syntax-valid examples with incompatible branches, escaping loans or invalid
-grade/resource use. These extensions keep ancillary boxes, cells, guards and protocols
-as ordinary library definitions over shared syntax.
+Independent fixtures distinguish motive and branch binders and check dependent
+indices, field grades, local regions, contract ownership and original UTF-8
+byte spans. Include malformed neighbors and syntax-valid incompatible branches,
+escaping loans and incorrect grade or resource use.
 
 ### Resource contracts and lexical handler capabilities
 
-Effect operations reuse declaration contracts after their optional resumption
-bound and before the terminating semicolon. Their `effect_operation` nodes expose
-a `contracts` array, empty when omitted. The reply type, parameter grades,
-resumption allowance and resource transitions remain separate syntax fields:
+Effect operations put declaration contracts after any resumption bound and
+before the semicolon. An `effect_operation` stores reply type, parameter grades,
+resumption allowance and resource transitions separately. Its `contracts` array
+is empty when omitted.
 
 ```hf
 effect Exchange<T> {
@@ -253,48 +219,39 @@ effect Exchange<T> {
 }
 ```
 
-Record, interface, machine and hardware containers accept the same
-declaration contracts between their generic telescope and opening brace. Their
-`contracts` arrays distinguish container laws from member contracts, for example
+Record, interface, machine and hardware declarations store their own
+`contracts` between the generic telescope and opening brace, as in
 `interface IRepeatable<grade q : NatExact> requires Admits(This, q) { ... }` and
-`record LocalCell<T> invariant Closed(this) { ... }`. Abstract callable
-signatures inside interfaces and modules use ordinary bodyless function
-declarations (`T Read() requires Readable(this) ensures Stable(result);`), and
-interface proof laws use bodyless `lemma`/`theorem` declarations
-(`lemma ReadLaw(Handle target) ensures Owns(target);`). Theorem and lemma
-declarations put `requires` and `decreases` clauses and any generic `where`
-bounds before one or more `ensures` clauses in their `contracts`
-array before `proof { ... }` or `;`; colon-delimited theorem propositions are
-refused. The surface entry reserves `trait`, `operation`, and `handle`. Proof signatures
-require a `lemma` or `theorem` declaration with its contracts. The pure entry
-treats `trait` and `operation` as identifiers. An `invariant` clause may
-carry an optional identifier before a colon (`invariant InitializedPrefix: LivePrefix(this.slots, 0usize, this.length)`),
-adding a located `name` field to the `contract` node while unnamed `invariant`
-clauses omit `name`. An `open` statement names the invariant conjuncts it
-temporarily opens (`open (ref this) lifts InitializedPrefix, VacantSuffix { ... }`,
-allowing one optional trailing comma). Its `open_invariant` node has `resources`,
-a nonempty `lifts` array of located clause identifiers and a `body`; `open`
-without `lifts` is refused. `scope (...) { ... }` remains the structured task
-scope, whose `scope` node has `resources` and `body` and no `lifts` field.
-`open` and `lifts` are reserved keywords in the surface lexer and remain ordinary
-identifiers in the pure entry. These forms only preserve
-proposed obligations; proving invariant preservation, selective conjunct
-independence, lawful grades and operation effects remains an elaboration duty.
+`record LocalCell<T> invariant Closed(this) { ... }`. Interface and module
+callable signatures use bodyless functions
+(`T Read() requires Readable(this) ensures Stable(result);`). Interface laws
+use bodyless `lemma` or `theorem` declarations
+(`lemma ReadLaw(Handle target) ensures Owns(target);`). Lemmas and theorems
+place `requires`, `decreases` and any `where` before one or more `ensures` in
+`contracts`, then end with `proof { ... }` or `;`. Colon-delimited theorem
+propositions are syntax errors. The surface reserves `trait`, `operation`,
+`handle`, `open` and `lifts`. In the pure entry, `trait`, `operation`,
+`open` and `lifts` are identifiers.
 
-The [handler lookup rules](../extensions/handlers-async.md#handler-lookup-capture-and-return)
-permit an explicit name for the perform capability of a handler instance:
-`handle (body()) as chosen { ... }`. The optional `as NAME` follows the handled
-expression and also applies to `handle shallow` and `rehandle`. Each `handle` or
-`rehandle` node has a nullable `capability` field holding the located name. Existing
-unnamed handlers retain null. Qualified calls such as `chosen.Choose()` reuse
-ordinary call/member syntax, without adding another operation primitive.
+`invariant InitializedPrefix: LivePrefix(this.slots, 0usize, this.length)`
+adds a located `name` to its `contract`. Unnamed clauses omit the field.
+`open (ref this) lifts InitializedPrefix, VacantSuffix { ... }` temporarily
+opens a nonempty list of named conjuncts and permits a trailing comma.
+The `open_invariant` node holds `resources`, located identifiers in `lifts`
+and a `body`. The structured task `scope (...) { ... }` node holds only
+`resources` and `body`. Elaboration checks preservation, conjunct
+independence, grade laws and operation effects.
 
-The capability's intended scope is the handled expression; the handler's clauses
-are checked without that capability. Nested bindings, shadowing, forwarding to an
-outer capability and rehandling retain distinct syntax identities. Parsing neither
-resolves those bindings nor permits an escaping capability, duplicate resumption
-or open invariant across capture. Lexical selection, frame identity, `Dup`,
-`Dispose` and restoration remain checking obligations under the linked rules.
+`handle (body()) as chosen { ... }` names a lexical perform capability.
+`as NAME` also follows the expression in `handle shallow` and `rehandle`.
+The `handle` or `rehandle` node stores the located name in `capability` or null
+when omitted. `chosen.Choose()` uses ordinary call/member syntax.
+
+The capability scopes over the handled expression only. Nesting, shadowing,
+outer forwarding and rehandling preserve distinct syntax identities.
+Checking resolves binding, frame identity, escape, resumption, capture across
+open invariants, `Dup`, `Dispose` and restoration.
+[Handler lookup rules](../extensions/handlers-async.md#handler-lookup-capture-and-return)
 
 Independent fixtures must assert operation/container/member contract ownership,
 named and unnamed `invariant` clauses, selective `open (...) lifts ...` clause

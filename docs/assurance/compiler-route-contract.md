@@ -1,31 +1,28 @@
 # Compiler route comparison
 
-HoldFast targets the retained CHERI-C/Clight route. A conditional comparison
-would exercise it and direct capability-aware lowering at the same
-[artifact endpoint](#equivalent-artifact-endpoint). Both routes need the
-canonical machine logic and arbitrary-context proof. Entry requires
-[checked prerequisites and priced work](#re-entry-packages). [Release contract](../language/first-release.md#release-boundary) ·
-[Compiler route decision](verification-strategy.md#compiler-route-decision)
+HoldFast retains CHERI-C/Clight. A conditional comparison with direct capability
+lowering requires a common [artifact endpoint](#equivalent-artifact-endpoint),
+canonical machine logic, arbitrary-context proof and [priced prerequisites](#re-entry-packages).
+[Release contract](../language/first-release.md#release-boundary) ·
+[Route decision](verification-strategy.md#compiler-route-decision)
 
 ## Fixed consumers and common source boundary
 
-Use the parser client P and the held-out staging client S. For each client,
-preserve its initialization, results, reads, callbacks, failures, and ownership
-restoration across both routes. Freeze the emission rules before adapting S.
-[Client definitions](workflow-contract.md#clients-and-baseline-evidence) ·
-[Baseline independence](workflow-contract.md#freeze-and-independence)
+Use parser client P and held-out staging client S. Preserve initialization,
+results, reads, callbacks, failures and ownership restoration. Freeze emission
+before adapting S. [Clients](workflow-contract.md#clients-and-baseline-evidence) ·
+[Independence](workflow-contract.md#freeze-and-independence)
 
-Both routes use the same content-addressed source package, interpreted
-computation, and representation contract. This fixes operation order, runtime
-indices, erased evidence, resource predicates at branches, loop bounds,
-closed effects including the allocation restriction, layout, and ABI. The
-source owners prove parsing, resolution, desugaring, interpretation, and
-erasure. Each route proves that its intermediate representations and helpers
-preserve the source semantics in machine traces, including inputs, outputs,
-I/O, authority, declared refusals and faults, and the applicable leakage and
-cost observations. [Source package](verification-strategy.md#mechanically-produced-evidence)
+A common content-addressed source package, interpretation and representation fix
+operation order, runtime indices, erased evidence, branch resources, loop bounds,
+allocation restrictions, closed effects, layout and ABI. Source owners prove parsing,
+resolution, desugaring, interpretation and erasure. Each route proves its IR and
+helpers preserve machine inputs, outputs, I/O, authority, refusals, faults and
+applicable leakage and cost observations. [Source package](verification-strategy.md#mechanically-produced-evidence)
 
-Maintain the independent manual baseline at the same contract/evidence endpoint; regenerate unoptimized and optimized candidates from authoritative source with matching source changes, inputs, caller grants, primitive contracts, placement, link context, eligible transforms, and evidence duties. Larger grants or weaker failures invalidate comparison.
+Keep an independent manual baseline at the same endpoint. Regenerate unoptimized and optimized builds from authoritative source with matched edits,
+inputs, caller grants, primitive contracts, placement, link context, transforms and evidence. Wider grants or weaker failure behavior invalidate
+comparison.
 
 ## Baseline identity and evidence
 
@@ -33,22 +30,24 @@ Bind each producer's revision, dependency closure, build recipe, theorem subject
 
 ## Equivalent artifact endpoint
 
-The package contains the authored source closure, elaboration and interpretation
-evidence, representation, generated IR, transform records, primitive and ABI
-contracts, final linked image and digest, TAL certificate, and the tier's CIC
-proofs. It also records validation of assembly, relaxation, linking, layout,
-and image construction. Machine theorems refer to the Sail-generated Rocq
-definitions required for hardware refinement under R-05-019b. A separate
-transcription requires an accepted agreement theorem.
+Bind the authored closure, elaboration and interpretation evidence,
+representation, IR, transforms, primitive and ABI contracts, final image and
+digest, TAL certificate and tier CIC proofs. Validate assembly, relaxation,
+linking, layout and image construction. R-05-019b requires the Sail-generated
+Rocq definitions used for hardware refinement. A transcription needs an
+accepted agreement theorem.
 
-Final-image correspondence covers all model/context-permitted behaviors against committed source and declared assumptions: failures, divergence/termination treatment, authority, initialization, and observations (terminating postconditions supply no progress). R-05-024 robust preservation quantifies over adversarial linked contexts (emitted-program induction or hostile-caller samples cannot substitute).
+Prove correspondence for all model- and context-permitted executions under declared assumptions, including failure, divergence and termination,
+authority, initialization and observations. Postconditions alone establish no progress. R-05-024 quantifies over adversarial linked contexts beyond
+emitted-program induction or hostile-caller samples.
 
-R-05-023a requires CIC-checked decompilation into R-13-017's Iris-over-Sail logic (unary safety, universal capability contract, relational constant-time, syntax-directed cost); TAL soundness and deeper tier duties meet the binary under R-05-026. Bounded emission cannot replace this logic, and host SMT/oracle/differential checks supply falsification only.
+R-05-023a requires CIC-checked decompilation into R-13-017's Iris-over-Sail logic for unary safety, universal capability contracts, relational
+constant time and syntax-directed cost. R-05-026 adds TAL soundness and tier duties on the binary. Bounded emission still needs this logic. SMT,
+oracle and differential checks on the host can falsify claims.
 
-Validate, run, and promote each route's exact final image. The routes may
-produce different bytes under the same source contract, assumptions, and
-observations. Changes to bytes, relocations, certificates, source bindings,
-or configuration invalidate the affected evidence and require requalification.
+Validate, run and promote each exact final image. Routes may differ in bytes
+under common contracts, assumptions and observations. Changed bytes, relocations,
+certificates, source bindings or configuration require fresh affected evidence.
 
 The development harness and program share a label namespace. The assembler
 rejects duplicate labels, undefined constants, and cycles in constant
@@ -69,11 +68,16 @@ records from both images. The release image requires its own control.
 
 ### Evidence for each deployed claim
 
-Each shipped claim identifies its public law, exact linked image and entry point, target/ABI, permitted callers/observations, and [endpoint evidence](workflow-contract.md#review-and-evidence-endpoints). Record the TCB, checking kernel, machine/hardware/runtime/FFI premises, checked transforms versus untrusted generation/search tools, and premise-to-claim paths exposing any [assumption change](workflow-contract.md#reviewing-a-public-contract-change).
+Bind each claim's law, exact image and entry point, target/ABI, callers and observations to its
+[evidence](workflow-contract.md#review-and-evidence-endpoints). Record the TCB, kernel, machine/hardware/runtime/FFI premises, checked transforms,
+untrusted tools and premise-to-claim paths for [changed assumptions](workflow-contract.md#reviewing-a-public-contract-change).
 
-For the packet entry point, trace functional result, returned-view authority, and pre-metadata descriptor validation to their proofs; include foreign-input adapter paths in the same evidence and cost ledger. Substituting host execution during trials must flag missing target evidence.
+For the packet, trace results, view authority and pre-metadata descriptor checks to proofs. Include foreign adapters in the evidence and cost ledger.
+Substituting host execution must reveal missing target evidence.
 
-For the importing library, trace one claimed proof/ownership erasure through inlining to admitted machine code, inventorying surviving checks, copies, allocations, refcounts, and indirect calls (`n/a` when outside representation) vs the [matched hand-written baseline](workflow-contract.md#cost-of-the-verified-abstraction) with measured/proved bounds and units (never guessing missing metrics). Each target image tracks its own evidence, assumptions, and costs.
+For the library, trace one proof or ownership erasure through inlining to admitted bytes. Compare surviving checks, copies, allocations, refcounts and
+indirect calls to the [handwritten baseline](workflow-contract.md#cost-of-the-verified-abstraction) using measured or proved bounds and units. Use
+`n/a` where inapplicable. Each image has its own evidence, assumptions and costs.
 
 ## Route boundaries and closed emission family
 
@@ -146,7 +150,7 @@ Attribute capability costs by site (narrowing/derivation, redundant auth ops, ta
 
 ## Negative and disagreement cases
 
-Generate variants recording expected failure layers pre-mutation; source neighbors may fail elaboration, whereas backend/artifact variants must reach downstream checks (syntax errors refute nothing).
+Freeze each mutation's intended failure layer. Source edits may fail elaboration. Backend and artifact edits must reach downstream checks.
 
 | Mutation or disagreement | Required outcome |
 | --- | --- |
@@ -162,11 +166,14 @@ Generate variants recording expected failure layers pre-mutation; source neighbo
 | Routes disagree on status, effects, tags, failures, resources, or observations | Keep both images and debug against common source + Sail (neither route wins by incumbency/brevity) |
 | Routes agree while weakened contract or broken shared parser/layout fails negative tests | Common-mode dependency flagged in manifest; cross-route agreement != independent proof |
 
-Probe independent changes to a client bound, equal-width field interpretation, representation/ABI, and admitted optimization, logging unchanged generic replay, updated instance/client proofs, invalidated certificates, and repair effort (new client byte semantics != generic reuse).
+Vary a bound, equal-width field interpretation, representation/ABI and eligible optimization independently. Log generic replay, updated instance and
+client proofs, stale certificates and repair effort. New byte semantics require new evidence.
 
 ## Pricing and entry conditions
 
-Log human attended hours, agent hours, machine wall, CPU, and RSS separately per complete endpoint with owner-linked `establishment`, `remaining_port`, `shared_maintenance`, and `per_client_repair` (estimates pre-work, measurements at adoption; missing values = `unpriced`; shared items appear once per alternative and once in integrated totals).
+Log attended human and agent hours, machine wall time, CPU and RSS separately. Assign establishment, remaining port, shared upkeep and client repair
+to owners at the full endpoint. Estimate before work, measure at adoption, mark missing costs `unpriced`, and charge shared work once per route and in
+the joint total.
 
 | Obligation | Clight route ownership and credit | Direct route ownership and credit |
 | --- | --- | --- |
@@ -209,9 +216,14 @@ Track owner, inputs, check, consumer, and separated `establishment`/`remaining_p
 | R-18-014 and its refinements | Keep CHERI-CompCert TCB and certifying-Rust duties intact (direct generation counts as neither; replacement requires owner/scope/bootstrap/independence decision) |
 | Typed interoperation and compiler independence | Proved verified-C/Rust linkage; disclosed shared frontend/model/validator/proof deps (distinct binaries alone != independent assurance) |
 
-Review duties: compiler owner (emission/backend), foundation owner (subjects/assumptions), source owner (interpretation/failures), target/admission owner (image/timing); Tier-A reviewer inspects/replays both routes at pinned revisions (inaccessible dependencies block review).
+Reviewers cover emission and backend, foundation subjects and assumptions, source interpretation and failures, and image admission and timing. A Tier
+A reviewer inspects and replays both pinned routes. Inaccessible dependencies block review.
 
-Read file and transitive licences pre-incorporation from the [CompCert/SECOMP record](https://github.com/symbiogenesis/VerifiedOS/blob/main/THIRD-PARTY.md#compcert-and-secomp) and [tool inventory](../../THIRD-PARTY.md#development-tools-contained-by-use), re-reading on pin/file updates across inspection/replay, commercial use, compiler redistribution, preambles, and helpers (this doc grants no licences). Dependency removal requires absence from implementation/proof closure (changing IR leaves reused-pass licences intact); commercial rebuildability still disposes of Clight dual-licensed files, TCB/Rust duties, Velus, and the oracle env.
+Read file and transitive licenses before incorporation and after changes. Check inspection/replay, commercial use, compiler redistribution, preambles
+and helpers. Removal requires absence from the implementation and proof closure. Reused passes keep their terms. Commercial rebuilding must account
+for dual-licensed Clight files, TCB and Rust duties, Vélus and the oracle environment.
+[CompCert/SECOMP](https://github.com/symbiogenesis/VerifiedOS/blob/main/THIRD-PARTY.md#compcert-and-secomp) · [Tool
+inventory](../../THIRD-PARTY.md#development-tools-contained-by-use)
 
 ## Readiness decision
 

@@ -1,14 +1,16 @@
 # HoldFast Completion Log
 
-Landing evidence and partial qualification for HoldFast checklist items. Early
-entries come from [VerifiedOS](https://github.com/symbiogenesis/VerifiedOS).
-See the [plan](../../PLAN.md) for current status.
+Landing and partial qualification evidence. Early entries come from
+[VerifiedOS](https://github.com/symbiogenesis/VerifiedOS). Current status lives in the [plan](../../PLAN.md).
+Hosted CI is user-managed. The plan also owns [estimates and actuals](../../PLAN.md#calibration-record-q25-series).
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
 ## Q19 · Qualify existing proof tooling and one reusable component
 
-Retained the locked batch Rocq workflow (`rocq c` and `rocqchk`); rejected the interactive presentation candidate, declined adopting external library and tactic candidates without a concrete consumer, and canceled the conditional Q19c pilot before execution after Q2c's foundation rejection.
+Retained locked batch Rocq (`rocq c` and `rocqchk`). Rejected interactive
+presentation and declined external libraries and tactics pending a concrete
+consumer. Q2c's foundation rejection canceled Q19c before execution.
 
 Landed: Tier A.
 
@@ -16,7 +18,8 @@ Landed: Tier A.
 
 ## Q20 · Test the combined language and production-artifact goal
 
-Retained the reviewed contract and canceled uncommissioned workflow/promotion trials. Mandatory producer duties remain; no experiment is recorded as executed.
+Retained the reviewed contract and canceled uncommissioned workflow and
+promotion trials before execution. Mandatory producer duties remain.
 
 Landed: Tier A.
 
@@ -24,12 +27,11 @@ Landed: Tier A.
 
 ## Q20a · Author the combined acceptance and benchmark contract
 
-The workflow contract defines both clients, their exit cases, semantic probes,
-evidence identities, and cost thresholds. Independent review covered intended
-outputs, every exit, negative obligations, semantic invalidation, and full-cost
-comparison. Host document checks passed. Proofs, models, and interfaces were
-unchanged. Trial execution requires the copying baselines specified in the
-contract. [Workflow contract](workflow-contract.md)
+The [workflow contract](workflow-contract.md) defines the clients, exits,
+semantic probes, evidence identities and cost thresholds. Independent review
+covered outputs, all exits, negative obligations, invalidation and full costs.
+Host document checks passed with proofs, models and interfaces intact. Trial
+entry requires the contract's copying baselines.
 
 Landed: Tier A.
 
@@ -37,108 +39,139 @@ Landed: Tier A.
 
 ### Q20b · Compare one integrated source and proof workflow on a held-out client
 
-Canceled before execution on 2026-09-26: no qualified presentation environment/generic instance released the trial. Former 14 h, range 8–20 estimate removed without execution credit. Mandatory duties remain; re-entry needs Q19c's conditions and a new suffixed ID.
+Canceled before execution on 2026-09-26 because the presentation environment and
+generic instance had not qualified. Removed 14 h (range 8–20) with zero execution
+credit. Mandatory duties remain. Re-entry requires Q19c's conditions and a new
+suffixed ID.
 
-Landed: Tier A. This is a scope disposition, not successful execution of the canceled trial.
+Landed: Tier A scope disposition.
 
 <a id="q20c-join-the-optimized-artifact-to-its-evidence-and-measure-production-promotion"></a>
 
 #### Q20c · Join the optimized artifact to its evidence and measure production promotion
 
-Canceled before execution on 2026-09-26: workflow/production-evidence prerequisites were unavailable. Former 18 h, range 10–26 estimate removed without execution credit. Required correspondence/validation remain with producers; re-entry needs Q19c's conditions and a new suffixed ID.
+Canceled before execution on 2026-09-26 for missing workflow and production
+evidence. Removed 18 h (range 10–26) with zero execution credit. Producers
+retain correspondence and validation. Re-entry requires Q19c's conditions and
+a new suffixed ID.
 
-Landed: Tier A. This is a scope disposition, not successful execution of the canceled trial.
+Landed: Tier A scope disposition.
 
 <a id="q21-scope-the-unified-language-core-and-compiler-route-comparison"></a>
 
 ### Q21 · Scope the unified language core and compiler-route comparison
 
-Children decline core qualification/paired compiler commissioning, retaining contracts/reopening evidence. Q2c's foundation rejection and Q20a protocol stay the common boundary. Existing compiler duties, parser waypoint and checked-law gate are unchanged; the parent has no estimate/actual.
+The integrated review closed commissioning for core qualification and the
+paired compiler trial. Q2c's foundation rejection, the Q20a protocol,
+compiler duties, parser waypoint and checked-law gate remain. See the children
+for reopening evidence and accounting.
 
-Landed: Tier A. The integrated read distinguishes a commissioning decision from
-an implemented trial or production theorem.
+Landed: Tier A commissioning decision.
 
 <a id="q21a-specify-the-core-design-and-its-qualification-contract"></a>
 
 #### Q21a · Specify the core design and its qualification contract
 
-[The core contract](../language/core-design.md) rejects at unavailable/unpriced returned-view laws and missing frontend admission. Exit, reborrow, cleanup, source and diagnostic-generation obligations remain. Independent/integrated review accepted corrections; closing review is excluded from calibration. No language refutation or implemented metatheory/frontend qualification is established.
+The [core contract](../language/core-design.md) declined commissioning for
+unavailable, unpriced returned-view laws and missing frontend admission. Exit,
+reborrow, cleanup, source and diagnostic-generation obligations remain.
+Independent and integrated review accepted corrections and the conditional
+reopening contract. Calibration excludes closing review.
 
-Landed: Tier A. The reasoned rejection closes this decision while preserving
-its conditional contract and reopening evidence. No metatheory, frontend
-implementation or executed qualification case is claimed.
+Landed: Tier A design disposition. Metatheory and frontend qualification remain open.
 
 <a id="q21b-price-the-compiler-alternatives-and-define-their-artifact-trial"></a>
 
 #### Q21b · Price the compiler alternatives and define their artifact trial
 
-[The route contract](compiler-route-contract.md) rejects commissioning without full-endpoint price for contextual foundation, direct producer and maintenance. Independent/integrated review preserves equivalent endpoints/evidence and mandatory duties. Closing review is excluded from calibration; paired budget is conditional/unbooked. Neither route receives a feasibility, performance or production-theorem verdict.
+The [route contract](compiler-route-contract.md) declined commissioning without
+full-endpoint prices for contextual foundation, direct production and upkeep.
+Independent and integrated review retained equivalent endpoints, evidence and
+mandatory duties. The paired budget is conditional and unbooked. Calibration
+excludes closing review.
 
-Landed: Tier A. The read accepts this commissioning rejection and reopening
-contract. It establishes no performance comparison, route infeasibility, licence
-grant or production theorem.
+Landed: Tier A commissioning disposition. Feasibility, performance, licensing
+and production proofs await their own evidence.
 
 <a id="q25-design-the-full-graded-dependent-language-and-its-control-and-mutation-rules"></a>
 
 ### Q25 · Design the full graded dependent language and its control and mutation rules
 
-The [full-language commitments](verification-strategy.md#full-language-design-commitments), [assurance presets](../extensions/assurance-profiles.md) and [composition review](../extensions/full-language-review.md) are completed design and qualification planning, covered by Q25a–Q25d. They join graded dependent typing, handlers, structured async/cancellation and guarded mutation.
+Q25a–Q25d complete design and qualification planning for graded dependent
+typing, handlers, structured async and cancellation, and guarded mutation.
+[Design commitments](verification-strategy.md#full-language-design-commitments) ·
+[Assurance presets](../extensions/assurance-profiles.md) ·
+[Composition review](../extensions/full-language-review.md)
 
-Frontend commissioning remains blocked by the interpretation commitment and register acts. The bounded-pool amendment, concrete CHERI laws, metatheory, frontend/backend and target qualification remain with their owners. No executed language or production binary is supplied. Children own evidence and actuals; this parent duplicates no estimate or effort, and settled integration supplies host validation.
+Frontend commissioning awaits the interpretation commitment and register acts.
+Owners retain the bounded-pool amendment, CHERI laws, metatheory, frontend,
+backend and target qualification. Children own estimates, actuals and evidence.
+Integrated host validation passed.
 
-Landed: Tier A. The combined design and its recorded acceptance boundaries are read together, including the decisions that keep dependent implementation unopened.
+Landed: Tier A design and qualification plan.
 
 <a id="q25a-specify-the-graded-dependent-foundation"></a>
 
 #### Q25a · Specify the graded dependent foundation
 
-The [foundation dossier](../extensions/graded-foundation.md) specifies grades, dependent contexts and constructors, structural rules and substitution, with explicit inference, specialization, ABI and source-correspondence limits. Its examples separate exact use, erasure and resource authority.
+The [foundation design](../extensions/graded-foundation.md) specifies grades,
+dependent contexts, constructors, structural rules and substitution. It bounds
+inference, specialization, ABI and source correspondence, with examples of exact
+use, erasure and resource authority. Its paper derivations leave soundness, CHERI
+instantiation, executed negatives and binary qualification open.
 
-At `6d0ee4e`, focused checks pass; integration reads the dossier against the strategy, synchronous core, sibling interfaces and register. Paper derivations supply no soundness theorem, concrete CHERI instance, executed negative case or qualified binary. The `GF-*` laws remain implementation obligations. Accounting: 0.2 h author/check actual; Q25d owns shared review, integration and host validation.
+Focused checks passed at `6d0ee4e`. Integration reviewed the strategy,
+synchronous core, sibling interfaces and register. Actual: 0.2 h for authoring
+and checks. Q25d covers shared review and validation.
 
-- Finding: the call-by-name grading reference supplies no proof that effectful
-  arguments execute once under the proposed call-by-value rules. Pure value
-  substitution and explicit effectful binding are separated; `GF-cbv` remains
-  the composed-law obligation. F-353.
+- F-353: call-by-name grading supplies no once-only evaluation proof for
+  effectful call-by-value arguments. Separate pure substitution from explicit
+  effectful binding and prove their composition under `GF-cbv`.
 
-Landed: Tier A. The full read accepts the rule dossier and its explicitly named
-missing laws at Q25a's design predicate. It opens no frontend implementation.
+Landed: Tier A design with `GF-*` laws still due.
 
 <a id="q25b-specify-handlers-and-structured-async-lifecycles"></a>
 
 #### Q25b · Specify handlers and structured async lifecycles
 
-The [control dossier](../extensions/handlers-async.md) specifies handler lookup/capture, resumption/disposal and bounded represented async reactions. Cancellation arrival, decision, commit, terminal publication and reuse are distinct; suffix bounds include child-result collection before cleanup dispatch.
+The [control design](../extensions/handlers-async.md) specifies lookup, capture,
+resumption, disposal and bounded async reactions. It distinguishes cancellation
+arrival, decision, commit, publication and reuse. The suffix bound includes
+child-result collection before cleanup dispatch.
 
-Authoring `9503081` and independent review `1faa273` receive integration corrections to the cancellation bound and checkpoint order. The authored traces remain conditional derivations; `HA-*` laws, target bounds and frontend admission are unimplemented. Accounting: 0.2 h author/check actual; Q25d owns shared review, integration and final host checks. No guest measurement is claimed.
+Integration corrected the cancellation bound and checkpoint order after
+authoring `9503081` and independent review `1faa273`. The traces are conditional.
+`HA-*` laws, target bounds and frontend admission remain open. Actual: 0.2 h
+for authoring and checks. Q25d covers shared review and host validation.
 
-- Two findings.
-  - **Language-frame occupancy needs an explicit inventory disposition.**
-    Q25d must classify it under R-08-046 or amend that entry and its prose before
-    runtime implementation opens. F-354.
-  - **Cancellation delay can precede committed work on one path.** A maximum
-    between those terms omits that path; integration composes the decision
-    prefix with the complete selected suffix, cancelled or committed, in one
-    elapsed-time unit. F-355.
+- F-354: Q25d must classify language-frame occupancy under R-08-046 or amend the
+  inventory and prose before runtime implementation.
+- F-355: cancellation delay can precede committed work. Bound the decision
+  prefix plus the selected complete suffix in one elapsed-time unit.
 
-Landed: Tier A. The full and independent reads accept the lifecycle design after
-the bound and checkpoint-order corrections, with all target laws still explicit.
+Landed: Tier A lifecycle design.
 
 <a id="q25c-specify-interior-mutability-and-interference-guardrails"></a>
 
 #### Q25c · Specify interior mutability and interference guardrails
 
-The [cell dossier](../extensions/interior-mutability.md) specifies local/dynamic-borrow interfaces, invariant access, capture/sharing, publication, quiescence and source exits. `CountCell` conserves `AddOnce` allowances through one AMO commit; capability storage remains private. Functional, race, progress and leakage claims retain separate premises and missing `MUT-*` laws.
+The [cell design](../extensions/interior-mutability.md) specifies local and
+dynamic borrowing, invariant access, capture, sharing, publication, quiescence
+and source exits. `CountCell` conserves `AddOnce` in one AMO commit with private
+capability storage. Functionality, races, progress and leakage have separate
+premises and `MUT-*` obligations.
 
-At `1f2d633`, focused checks pass; independent review and integration correct frame release and initialization/cancellation joins. Concrete CHERI witnesses and source-to-Sail correspondence remain owed; wrappers and grades supply no sharing authority. Accounting: 0.2 h author/check actual; Q25d owns shared review, integration and final host checks. No executed language or guest evidence is claimed.
+Focused checks passed at `1f2d633`. Independent review and integration fixed
+frame release and initialization/cancellation joins. Concrete CHERI witnesses
+and source-to-Sail correspondence remain open. Wrappers and grades convey no
+sharing authority. Actual: 0.2 h for authoring and checks. Q25d covers shared
+review and host validation.
 
-- Finding: the registered-but-unstarted cancellation branch must retain its
-  frame while returned inputs await collection in the reserved cancelled
-  completion record. Integration makes collection and the release gate precede
-  frame reuse. F-356.
+- F-356: cancellation of a registered, unstarted task retains its frame until
+  returned inputs are collected from the reserved completion record and the
+  release gate clears.
 
-Landed: Tier A. The full and independent reads accept the interfaces, counter
-protocol and qualification cases with their unmechanized obligations preserved.
+Landed: Tier A design and qualification cases.
 
 <a id="q25d-review-the-combined-calculus-and-price-its-implementation"></a>
 
@@ -237,11 +270,7 @@ across two fresh builds (`lexer.ml`
 and UTF-8 comment, syntax-vs-semantics separation, and refusal (`syntax`,
 `unsupported`, `encoding`, `limit`) fixtures, plus [examples/pure.hf](../../examples/pure.hf),
 [examples/constants.hf](../../examples/constants.hf) and
-[examples/expressions.hf](../../examples/expressions.hf). Hosted CI remains
-user-managed with no hosted verdict claimed from local execution; Q25h separately
-owns checked parsing and Python-parser retirement. The original 6 h estimate,
-range 4–8, is retained because earlier authoring and qualification intervals were
-shared across parser batches; both calibration columns remain `n/a`.
+[examples/expressions.hf](../../examples/expressions.hf). Q25h owns checked parsing and Python-parser retirement. Authoring and qualification spanned parser batches, so actuals are unavailable.
 
 Landed: Tier A. Independent full reads cover the pure Menhir grammar, AST and
 span construction, resource/depth limits, generator-output terms and local WSL
@@ -300,11 +329,7 @@ parsing (`translate`, `evaluate`, `inspect_source`, `format_source`, `lint_sourc
 on both Ubuntu (`linux`) and Windows (`win32` via `wsl.exe` batch framing with the
 checked parser executable in the guest build directory). The handwritten Python
 `_Parser` is retired (`"python_retired": true`,
-`"host_routes": ["linux", "win32"]`, `"deferred": []`). Hosted CI remains
-user-managed with no hosted pass claimed from local execution, and full-language
-frontend admission retains Q25d's prerequisites. The original 16 h estimate,
-range 8–24, is retained because earlier support-library and migration intervals
-were shared across parser batches; both calibration columns remain `n/a`.
+`"host_routes": ["linux", "win32"]`, `"deferred": []`). Full-language frontend admission retains Q25d's prerequisites. Support and migration spanned parser batches, so actuals are unavailable.
 
 Landed: Tier A. Independent full reads cover the `MenhirLib` support adaptations,
 drift-checked pure grammar view, nine zero-axiom Rocq parser theorems, extracted
@@ -342,10 +367,7 @@ passed the whole-file surface fixture
 preserving all `70` pure fixtures and `173` migration comparisons.
 [Current grammar fixture](../../tools/tests/fixtures/surface.hf)
 
-Syntax parsing grants no elaboration, checked-parser or resource-safety verdict, and hosted CI
-remains user-managed. The original 24 h estimate, range 16–32, is retained because
-surface-grammar extensions were authored across multiple feature batches; both
-calibration columns remain `n/a`.
+Syntax parsing grants no elaboration, checked-parser or resource-safety verdict. Grammar authoring spanned feature batches, so actuals are unavailable.
 
 Landed: Tier A. Full review of the unified Menhir grammar, surface AST schema,
 400 independent surface fixtures, permanent-exclusion refusals and local WSL
@@ -430,11 +452,8 @@ replays all `172` native parser and Rocq kernel cases (`Case000`..`Case171`) in
 `Closed under the global context` (`0` axioms) via `Print Assumptions` and
 recursive `rocqchk` across all compiled libraries plus exact semantic refusal
 categories (`name`, `type`, `inference`, `unsupported`, `protocol`, `limit`) on
-all negative neighbors. Hosted CI remains user-managed with no hosted pass claimed
-from local execution; checked source correspondence and the full production
-frontend remain open. The original 24 h estimate, range 16–32, is retained because
-elaborator increments were shared across multiple batches; both calibration
-columns remain `n/a`.
+all negative neighbors. Checked source correspondence and the full production
+frontend remain open. Elaborator increments spanned batches, so actuals are unavailable.
 
 Elaboration contexts reuse fixed built-in signatures and copy their mutable
 tables. They reserve binder IDs directly when a function type only needs the
@@ -559,12 +578,7 @@ identifier rename with supplementary-character UTF-16 comments, `check_failure`
 unknown-identifier and `unsupported` runtime-constant-argument diagnostics,
 recovery, and clean `shutdown`/`exit`), replaying bidirectional wire transcripts
 (`holdfast-lsp --transcript`) and client observations against independent expected
-oracles in [test_holdfast_lsp_clients.py](../../tools/tests/test_holdfast_lsp_clients.py).
-Hosted CI remains user-managed with no hosted pass claimed from local execution,
-and this increment supplies no wider-language or production qualification. The
-original 6 h estimate, range 4–8, is retained because implementation and
-client-qualification intervals were shared across the LSP batch; both calibration
-columns remain `n/a`.
+oracles in [test_holdfast_lsp_clients.py](../../tools/tests/test_holdfast_lsp_clients.py). Qualification covers pure modules. Implementation and client qualification share LSP batch actuals.
 
 Landed: Tier A. Full review of stdio framing, UTF-8/UTF-16 coordinate conversion,
 atomic overlay rollback, worker isolation and two-client headless qualification
@@ -601,11 +615,7 @@ incrementally renamed (`start` -> `seed` with `includeDeclaration` reference set
 and UTF-16 supplementary-character positions), broken-source (empty/null
 responses) and recovered overlays in
 [test_holdfast_lsp_clients.py](../../tools/tests/test_holdfast_lsp_clients.py) on Windows
-and Ubuntu. Hosted CI remains user-managed with no hosted pass claimed from local
-execution, and this increment supplies no wider-language or production
-qualification. The original 8 h estimate, range 6–10, is retained because
-navigation and client-qualification intervals were shared across the LSP batch;
-both calibration columns remain `n/a`.
+and Ubuntu. Qualification covers pure modules. Navigation and client qualification share LSP batch actuals.
 
 Landed: Tier A. Full review of compiler resolution fact emission, navigation
 projections, snapshot invalidation and two-client headless qualification.
@@ -636,10 +646,7 @@ editor-hint controls ([test_holdfast_authoring.py](../../tools/tests/test_holdfa
 [test_holdfast_lsp_hints.py](../../tools/tests/test_holdfast_lsp_hints.py)), two-client
 LSP qualification (`holdfast-lsp --qualify-clients`), and strict locked native
 generation and kernel replay (`holdfast-parser qualify`, `holdfast-parser elaborate-qualify`)
-pass locally. Hosted CI remains user-managed with no hosted pass claimed from
-local execution. The original 8 h estimate, range 6–10, is retained because
-authoring and hint intervals were shared across batches; both calibration columns
-remain `n/a`.
+pass locally. Authoring and hints share batch actuals.
 
 Landed: Tier A. Full review of concise syntax productions, required-static
 constant evaluation, labeled-call checking and LSP inlay-hint projections.
@@ -666,11 +673,7 @@ Focused constant-composition and output-limit controls
 native pure and surface syntax qualification (`holdfast-parser qualify`), 173-fixture
 migration agreement (`holdfast-parser migration`), and native Rocq kernel replay of
 compositional constant functions and static parameters (`holdfast-parser elaborate-qualify`)
-pass locally. Hosted CI remains user-managed with no hosted pass claimed from
-local execution, and no production frontend, target representation or
-source-correspondence theorem is claimed. The original 16 h estimate, range 8–24,
-is retained because implementation intervals were shared across batches; both
-calibration columns remain `n/a`.
+pass locally. Production frontend, target representation and source correspondence remain open. Implementation spans batch actuals.
 
 Landed: Tier A. Full review of `const` callable and parameter syntax, symbolic
 checking, bounded specialization, editor hover signatures and native kernel replay.
@@ -692,11 +695,7 @@ Independent value, span, malformed-neighbor, suffix/base boundary and digit-limi
 controls ([test_holdfast_separators.py](../../tools/tests/test_holdfast_separators.py)),
 native pure and surface qualification fixtures (`holdfast-parser qualify`),
 173-fixture migration agreement (`holdfast-parser migration`), and Rocq kernel replay
-(`holdfast-parser elaborate-qualify`) pass locally. Hosted CI remains user-managed
-with no hosted pass claimed from local execution; source-correspondence and
-represented-type boundaries are unchanged. The original 12 h estimate, range
-8–16, is retained because implementation intervals were shared across authoring
-batches; both calibration columns remain `n/a`.
+(`holdfast-parser elaborate-qualify`) pass locally. Source-correspondence and represented-type boundaries are unchanged. Implementation spans authoring batch actuals.
 
 Landed: Tier A. Full review of lexer separator rules, pure and mathematical
 literal validation, digit-bound accounting and native parser/kernel qualification.
@@ -772,11 +771,7 @@ formatting edit, verifying formatting idempotence (`[]` on canonical source), an
 checking exact 115-integer (`23` occurrences) semantic-token streams across
 initial, formatted, incrementally renamed, broken (`[]`) and recovered overlays
 in [test_holdfast_lsp_clients.py](../../tools/tests/test_holdfast_lsp_clients.py) on
-Windows and Ubuntu. Hosted CI remains user-managed with no hosted pass claimed
-from local execution, and this increment grants no wider-language or production
-qualification. The original 12 h estimate, range 8–16, is retained because
-implementation and client-qualification intervals were shared across the LSP
-batch; both calibration columns remain `n/a`.
+Windows and Ubuntu. Qualification covers pure modules. Implementation and client qualification share LSP batch actuals.
 
 Landed: Tier A. Full review of isolated formatting proposals, relative UTF-16
 semantic-token encoding, overlay invalidation and two-client headless
@@ -931,9 +926,7 @@ delivery stages closed:
    [HoldFast first-release delivery](../../PLAN.md#holdfast-first-release-delivery) remain
    unpriced until those owners land.
 
-The original 24 h estimate, range 16–32, is retained because earlier authoring
-intervals across `fdddff26` and `eafb9e8f` were not captured as an exclusive
-cumulative actual; both calibration columns remain `n/a`.
+Exclusive authoring time for `fdddff26` and `eafb9e8f` is unavailable.
 
 Landed: Tier A. Full source, contract, theorem-subject, invalid-neighbor and
 foundation-reuse review, plus local `test_holdfast_first_slice`, `holdfast-parser first-slice`,
@@ -980,10 +973,7 @@ texts, `hypothesis` is kept outside
 [tools/pyproject.toml](../../tools/pyproject.toml) and
 [tools/uv.lock](../../tools/uv.lock) as an isolated on-demand instrument while
 the independent models and shrunk explicit regressions remain in the Apache-2.0
-test suite. Hosted CI remains user-managed with no hosted pass claimed from local
-execution. The original 6 h estimate, range 4–8, is retained because
-qualification intervals were shared across the tooling batch; both calibration
-columns remain `n/a`.
+test suite. Qualification shares tooling batch actuals.
 
 Landed: Tier A. Full review of the independent coordinate/overlay/format models,
 seeded-fault kills, shrunk JSON replay fixtures and third-party licensing
@@ -1032,10 +1022,7 @@ three semantic-action/span faults that `--interpret` alone accepts
 verifies deterministic JSON replay in
 [test_holdfast_syntax_campaigns.py](../../tools/tests/test_holdfast_syntax_campaigns.py)
 without random generation, a second grammar, `menhirLib` runtime linking or
-unbounded `--list-errors` enumeration. Hosted CI remains user-managed with no
-hosted pass claimed from local execution. The original 4.5 h estimate, range 3–6,
-is retained because campaign qualification intervals were shared across the
-tooling batch; both calibration columns remain `n/a`.
+unbounded `--list-errors` enumeration. Campaign qualification shares tooling batch actuals.
 
 Landed: Tier A. Full review of the payload renderer, `IndependentPureAstOracle`,
 automaton-vs-action refusal detection, seeded-fault shrinking and deterministic
@@ -1071,10 +1058,7 @@ native generation (`holdfast-parser qualify`), 173-fixture migration agreement
 (`holdfast-parser elaborate-qualify`) pass locally. Represented runtime lowering,
 general `IBoundedIterable<T>` iterator laws and wider borrow/editor projections
 retain their [remaining ergonomics owners](../../PLAN.md#remaining-holdfast-ergonomics)
-after the accepted first slice, and hosted CI remains user-managed. The original
-32 h estimate, range 24–40, is retained because ergonomic syntax and consumer
-migrations were shared across multiple batches; both calibration columns remain
-`n/a`.
+after the accepted first slice. Ergonomic syntax and consumer migrations share batch actuals.
 
 Landed: Tier A. Full review of the generic-call probe, familiar authoring
 productions, pure and mathematical consumer migrations, assist helpers and native
@@ -1115,9 +1099,7 @@ remain outside the demo.
 The November 3 playground fanout journal records the settled local revision,
 comparison base, focused local verdicts and recommended hosted checks. Host and
 Guest CI remain user-managed with no verdict from this session. No push,
-deployment or hosted dispatch is performed. The original 12 h estimate, range
-8–16, is retained because summed active agent-session timing was not captured;
-both calibration columns remain `n/a`.
+deployment or hosted dispatch is performed. Summed active agent-session time is unavailable.
 
 Landed: Tier A. Full source and contract reads, independent review and local
 compiler/protocol/browser evidence accept this bounded development demo.
@@ -1154,9 +1136,7 @@ wider-language, native execution or production qualification.
 The November 3 playground features fanout journal records the settled local
 revision, comparison base, Python/corpus validation and recommended hosted
 selection. Host and Guest CI remain user-managed with no verdict from this
-session; no push or dispatch is performed. The original 8 h estimate, range
-6–10, is retained because complete summed active agent-session intervals were
-not captured; both calibration columns remain `n/a`.
+session; no push or dispatch is performed. Complete summed active agent-session time is unavailable.
 
 Landed: Tier A. Full contract/source review, independent review and focused
 compiler/protocol/browser evidence accept this bounded local increment.
@@ -1183,10 +1163,7 @@ focused HTTP/editor tests, native syntax qualification (`holdfast-parser qualify
 173-fixture migration agreement (`holdfast-parser migration`), headless Edge
 verification in Monaco and plain-text fallback, and native Rocq kernel replay of
 emitted runtime functions and evaluated constants (`holdfast-parser elaborate-qualify`)
-pass locally. Hosted CI remains user-managed with no hosted pass claimed from
-local execution. The original 8 h estimate, range 6–10, is retained because
-expression and playground intervals were shared across batches; both calibration
-columns remain `n/a`.
+pass locally. Expressions and playground work share batch actuals.
 
 Landed: Tier A. Full review of pure operator precedence, short-circuit emission
 and evaluation, formatter/LSP preservation, playground examples and native kernel
@@ -1211,12 +1188,9 @@ real HTTP/LSP integration, native syntax qualification (`holdfast-parser qualify
 173-fixture migration agreement (`holdfast-parser migration`), headless Edge
 verification in Monaco and plain-text fallback, and native Rocq kernel replay of
 runtime and constant quotient/remainder observations
-(`holdfast-parser elaborate-qualify`) pass locally. Hosted CI remains user-managed
-with no hosted pass claimed from local execution, and represented first-release
+(`holdfast-parser elaborate-qualify`) pass locally. Represented first-release
 integer division retains its nonzero-divisor obligation in
-[first-release.md](../language/first-release.md#primitive-semantics). The original
-6 h estimate, range 4–8, is retained because implementation intervals were shared
-across batches; both calibration columns remain `n/a`.
+[first-release.md](../language/first-release.md#primitive-semantics). Implementation spans batch actuals.
 
 Landed: Tier A. Full review of `/` and `%` grammar productions, total `Nat`
 emission and static evaluation, playground integration and native kernel replay.
@@ -1249,10 +1223,7 @@ Independent evaluator, HTTP, lint and CLI controls
 [test_holdfast_generic_naming.py](../../tools/tests/test_holdfast_generic_naming.py),
 [test_holdfast_naming_cli.py](../../tools/tests/test_holdfast_naming_cli.py)), locked
 native parser/elaborator replay (`holdfast-parser elaborate-qualify`), and headless
-Edge verification across Monaco and plain-text fallback pass locally. Hosted CI
-remains user-managed with no hosted pass claimed from local execution. The
-original 16 h estimate, range 12–20, is retained because playground and lint
-intervals were shared across batches; both calibration columns remain `n/a`.
+Edge verification across Monaco and plain-text fallback pass locally. Playground and lint work share batch actuals.
 
 Landed: Tier A. Full review of the playground compiler, closed mathematical
 expression reduction, `HOLDFAST105` generic naming checks, browser transport and
@@ -1293,9 +1264,7 @@ check boundary values, signedness, overflow/zero-divisor/invalid-shift `Err`
 outcomes, non-tautological obligation types and exact `Print Assumptions`
 agreement with `solver_trust`.
 
-The original 24 h estimate, range 16–32, is retained because multi-step
-implementation and kernel-replay intervals were shared across the Q25af–Q25ai
-batch; both calibration columns remain `n/a`.
+Implementation and kernel replay share Q25af–Q25ai batch actuals.
 
 Landed: Tier A. Full review of emitted obligation types, solver-trust ledger
 accounting, bit-list Gallina primitive definitions and local kernel replay.
@@ -1339,9 +1308,7 @@ to the synchronous design:
   and its four perturbed C controls require the currently unavailable local
   CompCert executable.
 
-The original 24 h estimate, range 16–32, is retained because implementation and
-WSL qualification intervals were shared across the Q25af–Q25ai batch; both
-calibration columns remain `n/a`.
+Implementation and WSL qualification share Q25af–Q25ai batch actuals.
 
 Landed: Tier A. Full review of the synchronous validator, format-model
 contracts, negative controls, CompCert/Sail harness and local `holdfast-parser first-slice`
@@ -1374,9 +1341,7 @@ elaborators, formatter and lints:
    `Pattern => expr,` in expression matches).
 
 All examples, playground snippets, tests and documentation are migrated without
-compatibility aliases. The original 16 h estimate, range 12–20, is retained
-because implementation intervals were shared across the Q25af–Q25ai batch; both
-calibration columns remain `n/a`.
+compatibility aliases. Implementation shares Q25af–Q25ai batch actuals.
 
 Landed: Tier A. Full grammar, parser, elaborator, formatter and fixture review.
 
@@ -1400,8 +1365,7 @@ authoring and maintenance costs of arithmetic representability obligations,
 closed `effects` lists and single-tier borrow restrictions together with their
 package-trial measurement obligations.
 
-The original 12 h estimate, range 8–16, is retained because authoring intervals
-were shared across the Q25af–Q25ai batch; both calibration columns remain `n/a`.
+Authoring shares Q25af–Q25ai batch actuals.
 
 Landed: Tier A. Full review of the compact language reference, extension-dossier separation, and first-release authoring-cost documentation.
 
@@ -1447,8 +1411,6 @@ Accepted on 2026-11-08 under the [playground architecture contract](../tooling/p
    [test_holdfast_playground_math.py](../../tools/tests/test_holdfast_playground_math.py)
    verifies differential compilation, evaluation, suggestion, authoring, `Q25ah`,
    and `HOLDFAST105` parity between `browserApi` and `playground_worker.compile_request`.
-
-The original 8 h estimate, range 6–12, is retained with `n/a` calibration columns.
 
 Landed: Tier A. Full review of the unified `docs/` asset root, single-pass worker evaluation, and differential `browserApi` / `playground_worker` parity.
 
@@ -1503,8 +1465,6 @@ Accepted on 2026-11-09 under the [mathematical elaboration contract](../tooling/
    aliases across direct, compound, indexed, exclusive-borrow, and `ref`/`out`
    call mutations while preserving entry `old(...)` facts.
 
-The original 16 h estimate, range 12–20, is retained with `n/a` calibration columns.
-
 Landed: Tier A. Full review of constructive Rocq postcondition synthesis, schema-2 loan lowering, source-bound borrow/mutation-invalidation checking, and 156-fixture zero-axiom Rocq kernel replay.
 
 <a id="q25al-elaborate-consuming-ownership-owned-parameters-and-move-transfers-general-in-ref-runtime-value-loans-and-closed-effects-footprints-reads-writes-calls"></a>
@@ -1548,8 +1508,6 @@ Accepted on 2026-11-09 under the [mathematical elaboration contract](../tooling/
    [test_holdfast_elaborate.py](../../tools/tests/test_holdfast_elaborate.py) verify
    constructive zero-axiom Rocq 9.3.0 replay across all `29` accepted elaboration
    libraries (`166` total replay fixtures).
-
-The original 12 h estimate, range 8–16, is retained with `n/a` calibration columns.
 
 Landed: Tier A. Full review of consuming `owned`/`move` elaboration, general `in`/`ref` runtime value loans, closed `effects` (`reads`/`writes`/`calls`/`none`) checking, and 166-fixture zero-axiom Rocq kernel replay.
 
@@ -2939,8 +2897,8 @@ and returns 6 through the surviving argument in both domains.
 [Erasure theorems](../../tools/rocq/graded_core_erasure.v) ·
 [Source replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_erasure_replay)
 
-Record elimination compares source field allowances with branch demands in
-binding order. The core erasure proof covers records whose zero-use fields
+Record elimination compares field allowances with branch demands in reversed
+binder order. The core erasure proof covers records whose zero-use fields
 differ by position. The ordinary source replay reads the once-used second
 field of `Tagged` and produces 7 before and after erasure, with a placeholder
 for the zero-use first field. Reading that first field refuses at its declared

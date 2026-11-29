@@ -1,18 +1,11 @@
 # HoldFast documentation
 
-Learn the language with examples, look up its syntax and semantics, and run the
-tools that check HoldFast programs and proofs.
-
 ## Language guides
 
-- [Borrow checking](borrow-checking/index.md) covers ownership, shared and
-  exclusive loans, and when borrowed access ends.
-- [Graded types](graded-types/index.md) shows how to express exact and bounded
-  usage, including parameters used only in types.
-- [Dependent types](dependent-types/index.md) demonstrates vectors whose
-  lengths rule out invalid indices during type checking.
-- [Formal verification](formal-verification/index.md) walks through contracts,
-  proof obligations, and kernel replay in Rocq.
+- [Borrow checking](borrow-checking/index.md) covers ownership, loan modes and lifetimes.
+- [Graded types](graded-types/index.md) covers exact, bounded and type-only use.
+- [Dependent types](dependent-types/index.md) uses vector lengths to rule out invalid indices.
+- [Formal verification](formal-verification/index.md) covers contracts, obligations and Rocq replay.
 
 ## Language
 
@@ -55,5 +48,4 @@ The [project plan](../PLAN.md) tracks implementation and release qualification.
 
 ## Extensions
 
-The [extension index](extensions/README.md) links the designs for work outside
-the first-release boundary.
+[Extension designs](extensions/README.md) cover work outside the first release.

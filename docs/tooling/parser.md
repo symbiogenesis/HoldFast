@@ -1,40 +1,35 @@
 # HoldFast development parser qualification
 
-The Rocq-extracted checked parser serves the [pure compiler](pure-prototype.md).
-The Menhir code-backend parser also accepts the wider
-[development surface grammar](../language/surface-grammar.md) and serves the
-[mathematical elaborator](elaboration-prototype.md). Both emit located JSON
-syntax. Separate consumers resolve names, check types and elaborate terms.
+The Rocq-extracted parser serves the pure compiler. The Menhir code backend
+also accepts the wider surface for mathematical elaboration. Both emit located
+JSON syntax for separate resolution, typing and elaboration.
+[Pure compiler](pure-prototype.md) · [Surface grammar](../language/surface-grammar.md) ·
+[Mathematical elaborator](elaboration-prototype.md)
 
 ## Bounded increment
 
-The syntax entries consume the complete source before semantic checking.
-The parser accepts duplicate declarations and `true + 1` as syntax.
-The semantic checker reports those errors.
-Unsupported keywords, invalid UTF-8, incomplete input and resource exhaustion
-produce located refusals. The surface entry uses a bounded, token-only probe for
-generic applications in expressions.
+Entries parse complete files, leaving duplicate declarations and `true + 1`
+for semantic checks. Unsupported keywords, invalid UTF-8, incomplete input
+and resource exhaustion yield located refusals. Surface expression generics
+use a bounded token-only probe.
 [Angle-argument rule](../language/surface-grammar.md#bindings-match-arms-and-generic-calls)
 
-The authored Menhir grammar and OCaml AST types define the syntax tree. Nodes
-carry half-open byte spans in the original source. Diagnostics use one-based
-lines and Unicode code-point columns, treating CRLF and bare CR as line endings.
-Decimal literals retain their source spelling, including leading zeros, within
-the digit limit. Comments may contain UTF-8 text. Identifiers use ASCII. The
-syntax envelope includes a digest of the original bytes.
+The Menhir grammar and OCaml AST define nodes with half-open source byte spans.
+Diagnostics use one-based lines and code-point columns, recognizing LF, CRLF and
+bare CR. The envelope binds the original bytes by digest and preserves decimal
+spelling, including leading zeros within the digit limit. Comments accept UTF-8
+and identifiers use ASCII.
 
 The [Sail snapshot](../../tools/opam/sail.lock) pins the Menhir generator and
 OCaml compiler. Build receipts bind authored inputs, tools, arguments and
 generated files. Generated parser source and binaries stay in native build
 directories. [Generator terms](../../THIRD-PARTY.md#development-parser-generator)
 
-The input must fit the prototype's source-byte and literal-digit limits.
-The driver limits delimiter nesting and raw syntax-tree depth to 256 and
-reports stack exhaustion as a limit refusal. The raw depth includes groups and
-file, function, block and return nodes. The pure AST decoder applies its own
-expression and block/binding depth limits of 64. The command wrapper bounds file
-reads and process duration. Only a successful parse emits the complete located
-syntax tree as deterministic JSON.
+The driver bounds source bytes and literal digits and caps delimiter and raw
+tree depth at 256, including groups, files, functions, blocks and returns.
+Stack exhaustion is a limit refusal. The pure decoder caps expression and
+block/binding depth at 64. The wrapper bounds file reads and runtime. Successful
+parses emit complete, deterministic located JSON.
 
 ## Acceptance and commands
 
@@ -61,19 +56,15 @@ receipt scope and directory, and all generated-output hashes. A missing,
 outdated, or damaged entry is rebuilt. The receipt records only `built` syntax
 tooling; a cache hit supplies no qualification or kernel verdict.
 
-Builders serialize under a cache lock, waiting at most 120 seconds for another
-builder. Construction completes before an atomic current-generation pointer
-publishes it; a failed build or publication preserves the previous pointer.
-Readers lease immutable generation directories through independent OS file
-locks, so concurrent CLI users share a generation and a running playground
-keeps its parser even when edited grammar requires a newer generation.
+Builders wait up to 120 seconds for the cache lock. Publish completed
+generations with an atomic pointer, preserving the previous pointer on failure.
+Independent OS-lock leases let CLI readers share immutable generations and
+keep a running playground's parser available after a grammar edit.
 
-The cache retains its current generation and any older generation still in use.
-Obsolete unused entries and interrupted candidates are removed at the next
-lookup or lease release. A crashed reader releases its OS lock, allowing its
-stale lease to be collected. Cleanup is confined to cache entries; explicit
-`holdfast-parser build` and all qualification paths continue making fresh builds
-outside the cache and retain their existing evidence artifacts.
+Keep the current generation and leased older generations. Reclaim obsolete,
+unused or interrupted entries on lookup or lease release. Reader crashes
+release OS locks for cleanup. Explicit `holdfast-parser build` and qualification
+build fresh outside the cache and retain their evidence.
 
 ## Generated syntax campaigns
 

@@ -1,31 +1,27 @@
 # Pure HoldFast translation prototype
 
-The pure compiler translates explicit `Nat` and `bool` functions and
-constants to Gallina. The [checked parser](parser.md#checked-parser-boundary)
-produces syntax for separate resolution, typing, evaluation and emission.
-Accepted expressions are interpreted by their generated Gallina terms.
-`Nat` and `bool` denote mathematical values. Kernel replay, source
-correspondence and machine-level evidence have separate acceptance checks.
-The [mathematical elaborator](elaboration-prototype.md) covers a wider subset.
+The pure compiler translates explicit `Nat` and `bool` functions and constants
+to Gallina, which interprets accepted expressions as mathematical values.
+The checked parser supplies syntax for resolution, typing, evaluation and
+emission. Kernel replay, source correspondence and machine evidence have
+separate checks. [Checked parser](parser.md#checked-parser-boundary) ·
+[Wider mathematical elaborator](elaboration-prototype.md)
 
 ## Source fragment
 
-Return and parameter types precede the function and binding names. Immutable
-locals use `let` with an optional type. Required-static values use typed
-`const`. Functions use a return block or an expression body. The pure
-checker reports contracts, grades, effects, loans and machine representations as
-unsupported. [Wider surface grammar](../language/surface-grammar.md)
+Write return and parameter types before names, immutable locals with optionally
+typed `let`, and required-static values with typed `const`. Functions use
+return blocks or expression bodies. The pure checker marks contracts, grades,
+effects, loans and machine representations unsupported.
+[Wider surface grammar](../language/surface-grammar.md)
 
-The prototype accepts UTF-8 source with ASCII identifiers and `//` line comments.
-Identifiers match `[A-Za-z_][A-Za-z0-9_]*`, excluding keywords. A reserved
-extension keyword produces an unsupported-feature diagnostic. Decimal
-literals match `[0-9](?:_?[0-9])*` and allow leading zeros. Emission
-normalizes separators and leading zeros. The parsed syntax retains the original
-spelling and source positions.
-Every file contains one named module and at least one function or constant.
-Declarations are resolved in source order. Every parameter and return type is
-explicit. A function can call only earlier functions; recursion and forward calls
-are refused. Local bindings are immutable.
+UTF-8 source accepts `//` comments and ASCII identifiers matching
+`[A-Za-z_][A-Za-z0-9_]*` except keywords. Reserved extension keywords report
+unsupported features. Decimals match `[0-9](?:_?[0-9])*` and allow leading zeros.
+Parsed syntax keeps spelling and positions. Emission normalizes separators and
+leading zeros. Each file has one named module with at least one function or
+constant. Resolve declarations in source order. Calls can target earlier
+functions only.
 
 ```holdfast-check
 module Example;

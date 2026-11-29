@@ -1,29 +1,26 @@
 # HoldFast formatting, documentation and lints
 
-The [pure](pure-prototype.md) and [mathematical](elaboration-prototype.md)
-compilers supply formatters and advisory lints. Checked formatting requires
-the selected compiler to accept the source. Editor formatting and
-`holdfast-parser fmt --syntax-only` require a complete syntax tree
-in their supported subset. [Surface grammar](../language/surface-grammar.md)
+Both compilers offer formatting and advisory lints. Checked formatting requires
+accepted source. Editor formatting and `holdfast-parser fmt --syntax-only`
+require a complete supported syntax tree.
+[Pure compiler](pure-prototype.md) · [Mathematical compiler](elaboration-prototype.md) ·
+[Surface grammar](../language/surface-grammar.md)
 
 ## Common style
 
-- Use four spaces per indentation level, LF newlines and one terminal newline.
-  Opening and closing block braces occupy their own lines; `else` starts a new
-  line. Separate top-level declarations with one blank line and keep attached
-  documentation directly above its declaration.
-- Use one statement per line, one space around binary operators and after commas,
-  no space before a call's opening parenthesis, and a space after control keywords.
-  Grouping parentheses have no internal padding. Preserve the authored choice
-  between a return block and an expression body.
-- Public functions, constants and user-defined types use PascalCase; parameters
-  and local bindings use camelCase. The formatter never renames symbols.
-  Primitive spellings, lifetime identities, grade names and foreign names retain
-  their defining contracts; naming is a suppressible lint, not parsing authority.
-- Declaration contracts occupy separate indented lines before the body. Long
-  signatures and calls may wrap at argument boundaries with one extra indentation
-  level; width is guidance, not a source acceptance limit. Keep ownership, loan,
-  effect and proof annotations visible and in their authored order.
+- Indent four spaces. Use LF and one terminal newline. Put each block brace
+  and `else` on its own line. Separate top-level declarations by one blank
+  line and attach documentation directly above its declaration.
+- Use one statement per line, with spaces around binary operators and after
+  commas and control keywords. Omit space before call parentheses and inside groups.
+  Preserve return blocks and expression bodies as authored.
+- Use PascalCase for public functions, constants and user-defined types and
+  camelCase for parameters and locals. Naming is a suppressible lint. Formatters
+  preserve all names, including primitive, lifetime, grade and foreign names.
+- Indent each contract on its own line before the body. Long signatures and
+  calls may wrap at argument boundaries with one extra indentation level.
+  Width is advisory. Keep ownership, loan, effect and proof annotations visible
+  in authored order.
 - Preserve token spellings, literal representations, comments and documentation
   contents. Do not sort imports, declarations or arguments, insert conversions,
   change parentheses or synthesize proof, resource or disposal operations.
@@ -49,28 +46,25 @@ its digits against the literal limit. Formatters retain the original spelling.
 
 ## Documentation comments
 
-Consecutive `///` lines directly preceding a declaration form its documentation.
-The presentation strips the three slashes and at most one following space.
-The source retains the original text and positions. A blank line, ordinary
-comment or intervening source token breaks attachment. Orphan documentation
-remains a comment. Formatting must preserve attachment and every comment's
-content.
+Consecutive `///` lines directly above a declaration attach as documentation.
+A blank line, ordinary comment or token breaks attachment. Unattached lines
+remain comments. Presentation strips `///` and at most one space. Formatting
+preserves attachment and comment contents, with original source and positions
+retained for display.
 
-The pure compiler attaches documentation to resolved public function and
-constant declarations. Hover presents it as bounded plain text at the
-declaration and its references. XML-looking text stays literal. Documentation
-comments carry no semantic or proof authority.
+Pure hover shows attached documentation for resolved public functions and constants
+at declarations and references. It renders bounded plain text, including XML-like
+content. Documentation has no semantic or proof authority.
 [LSP projection](lsp-prototype.md#pure-navigation-increment)
 
 ### Checked examples in Markdown
 
-Use a `holdfast-check` fence for a complete pure module intended to check.
-Use `holdfast-reject syntax`, `holdfast-reject name` or `holdfast-reject type`
-for a complete refusal example. The repository gate checks the marked source
-through the [pure compiler](pure-prototype.md#source-fragment) and reports the
-document location when it produces a different verdict. Reserve ordinary
-fences for fragments and illustrative syntax. Keep any minimized generated
-failure as a replayable regression in the owning tool's tests.
+For complete pure modules, use `holdfast-check` for success or
+`holdfast-reject syntax`, `holdfast-reject name` or `holdfast-reject type` for
+refusals. The gate checks the expected verdict and locates discrepancies.
+Use ordinary fences for fragments and illustrations. Keep minimized generated
+failures as replayable regressions in the owning tests.
+[Pure compiler](pure-prototype.md#source-fragment)
 
 ## Compiler commands and publication
 
@@ -88,31 +82,25 @@ the same formatter on demand.
 | `holdfast lint SOURCE` | Report the supported lint set without rewriting. |
 | Editor formatting | Offer layout for a complete supported syntax tree, including buffers with semantic errors. The editor applies the proposed edit. |
 
-Pure `check` and `emit` accept `--no-lint` to disable their advisory lints.
-Both commands still perform syntax, type and constant-evaluation checks. A
-style difference fails only when the pure command requests `--format check`
-or `fmt --check`. Source-preserving commands can read a read-only source when
-the requested output location is writable. The compiler checks unsaved editor
-snapshots under their own identity, and the editor owns any source write.
+Pure `check` and `emit` accept `--no-lint`. Syntax, type and constant evaluation
+still run. Style differences fail only with `--format check` or `fmt --check`.
+Source-preserving commands accept read-only inputs with writable output locations.
+Unsaved editor snapshots have their own identity. The editor owns source writes.
 
-For a checked formatting write, validate the complete source, reparse and
-recheck the formatted candidate, establish token/comment preservation and
-idempotence, and publish atomically only to the same unchanged regular source
-file. The formatter refuses symbolic links and changed inputs. Failed syntax or type
-checks, denied lints and invalid output destinations leave source and generated
-output intact. Diagnostics and emitted source hashes bind the compiled snapshot.
-An explicit formatting write recomputes semantic facts and emission from the
-formatted bytes. An I/O failure after the source write may leave a formatted
-file and a failed output publication.
+For checked formatting writes, validate the full source and reparse and recheck
+the candidate for token/comment preservation and idempotence. Publish atomically
+to the same unchanged regular source file. Refuse symlinks and changed inputs.
+Syntax/type failures, denied lints and invalid destinations preserve source and
+output. Recompute semantic facts and emission from formatted bytes. Diagnostics
+and emitted hashes bind the compiled snapshot. A later I/O failure can leave
+formatted source with failed output publication.
 
 ## Lint policy
 
-Lints have stable HoldFast IDs, locations and explicit messages. The mathematical
-checker reports redundant contracts and proof steps, impossible guards, and
-unnecessary effects and loan modes where its checked facts establish the finding.
-The pure checker reports its own naming, documentation and Boolean comparison
-rules. Findings require complete checking of the source. Lints preserve source
-bytes.
+Lints preserve source and require a complete check. Each finding has a stable
+ID, location and message. The mathematical checker uses checked facts for
+contract, proof, guard, effect and loan findings. Pure lints cover naming,
+documentation and Boolean comparisons.
 
 | ID | Advisory finding |
 | --- | --- |

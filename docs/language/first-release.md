@@ -1,115 +1,98 @@
 # HoldFast first supported release
 
-This contract defines the first release's scope, primitive semantics, module
-rules, ownership libraries and acceptance criteria. The
-[language reference](reference.md) describes prototype support. The
-[delivery plan](../../PLAN.md#holdfast-first-release-delivery) tracks implementation.
-The [VerifiedOS requirements register](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/requirements-register.md)
-governs platform admission.
+See the [language reference](reference.md) for prototype support, the
+[delivery plan](../../PLAN.md#holdfast-first-release-delivery) for implementation,
+and the [VerifiedOS requirements register](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/requirements-register.md)
+for platform admission.
 
 ## Release boundary
 
-The first product is a synchronous, bounded systems-language subset connected to
-one retained compiler route. It supports explicit machine representations,
+The first release supports one retained compiler route for a bounded,
+synchronous subset with explicit machine representations,
 records and finite tagged sums, generics, stable dependent lengths and states,
 exhaustive matching, `Option`/`Result`, bounded loops, shared and exclusive loans,
 ownership transfer, resource-aware exits, closed effects and checked contracts.
-The resource discipline includes unrestricted, affine, relevant-verdict and
-linear-obligation cases alongside [graded dependent typing](#default-graded-checking).
-Permissions and disposal rules come from the resource interpretation. Public
-interfaces fix representations, required-static inputs, effects and resource
-contracts. Ordinary local inference preserves those contracts.
+The resource interpretation governs permissions and disposal for unrestricted,
+affine, relevant-verdict and linear-obligation cases alongside
+[graded dependent typing](#default-graded-checking). Public interfaces fix
+representations, required-static inputs, effects and resource contracts.
+Local inference preserves them.
 
-Ordinary `+`, `-` and `*` require proof that the result is representable.
-Automatic checking covers linear facts. Nonlinear facts need an explicit proof
-or a named operation with the intended failure, wrapping, or saturation rule.
-[Primitive semantics](#primitive-semantics) Runtime calls use closed effect footprints, with
-[inference for eligible package-internal helpers](#package-effect-contracts)
-and explicit public bounds. Implicit `ref` receivers use
-[two-phase borrowing](core-design.md#two-phase-receiver-borrows) so argument
-evaluation can read the receiver before the method acquires exclusive access.
-Iteration-local loans end at each iteration boundary under the
-[loop resource rules](core-design.md#loans-and-control-flow), with
-[checked lending and spatial separation](#default-borrow-checking) in the
-ordinary borrow checker.
+Ordinary `+`, `-` and `*` require representable results. The checker handles
+linear facts. Nonlinear facts need explicit proof or a named operation with
+the intended failure, wrapping or saturation rule. [Primitive semantics](#primitive-semantics)
+Runtime calls have closed effects, explicit at exports and inferable for
+[eligible helpers](#package-effect-contracts). Implicit `ref` receivers allow
+argument evaluation to read the receiver before exclusive access.
+[Two-phase borrowing](core-design.md#two-phase-receiver-borrows)
+Iteration-local loans end at each iteration boundary. Ordinary checking
+supports lending and spatial separation.
+[Loop resources](core-design.md#loans-and-control-flow) · [Loan checking](#default-borrow-checking)
 
-Specifications and proofs may use the admitted mathematical definitions and
-libraries in the existing kernel. A mathematical definition's expressiveness
-does not imply a runtime representation or admission to executable type
-conversion. The [mathematical prototype](../tooling/elaboration-prototype.md) retains its
-own supported subset; the [pure prototype](../tooling/pure-prototype.md) and
-[surface parser](surface-grammar.md) retain theirs. Parsing a larger feature does
-not make it part of this release.
+Specifications and proofs use kernel-admitted mathematical definitions and
+libraries. Runtime representation and executable type conversion require
+separate admission. Each tool defines its supported subset independently of
+the release. [Mathematical prototype](../tooling/elaboration-prototype.md) ·
+[Pure prototype](../tooling/pure-prototype.md) · [Surface parser](surface-grammar.md)
 
-All language laws concern the elaborated image in an existing semantic anchor
-under [the untrusted-elaboration boundary](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-020a). Located source
-syntax, binding and resource derivations are inputs to checked interpretation
-and source correspondence, not an independently authoritative operational
-semantics. The kernel must check the interpretation and requested laws for the
-actual source closure. A well-typed generated term alone proves neither intended
-source meaning nor concrete memory safety. Concrete CHERI laws, representation,
-lowering, final bytes and applicable admission remain separate obligations.
+Language laws apply to the elaborated image in an existing semantic anchor.
+Located syntax and binding and resource derivations feed checked interpretation
+and source correspondence. The kernel checks the interpretation and laws for
+the exact source closure. Typing the generated term leaves separate obligations
+for source meaning, concrete CHERI laws, representation, lowering, final bytes
+and admission. [Untrusted-elaboration boundary](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-020a)
 
-The first end-to-end client uses caller-supplied storage and the
-[synchronous core](core-design.md). Bounded pool allocation is a later library
-increment within this software product, requiring its actual allocator, manifest,
-exhaustion and reuse proofs; there is no implicit heap or boxing. The release
-does not require arbitrary grade domains, runtime multi-shot or shallow handlers,
-general reflection/generation, concurrent interior mutation, native self-hosting,
-ISA replacement or hardware authorship. Async and one-shot control capture need
-a separately accepted consumer and their own resource/lowering slice.
+The first client uses caller-supplied storage and the [synchronous core](core-design.md).
+Later bounded pools require an actual allocator, manifest, exhaustion and
+reuse proofs. Heap allocation and boxing are explicit. Arbitrary grade domains,
+runtime multi-shot or shallow handlers, general reflection and generation,
+concurrent interior mutation, native self-hosting, ISA replacement and hardware
+authorship are outside the initial boundary. Async and one-shot capture need a
+separately accepted client and resource and lowering slice.
 
-Selecting an [extension](../extensions/README.md) requires a named client, a
-comparison with the supported subset, an implementation and qualification budget
-and a decision predicate. General grade domains and grade-directed authoring
-tools follow the [graded selection protocol](../extensions/graded-foundation.md#extension-selection-and-qualification).
+An [extension](../extensions/README.md) needs a named client, comparison with
+the supported subset, an implementation and qualification budget and a decision
+predicate. General domains and grade-directed tools follow the
+[graded selection protocol](../extensions/graded-foundation.md#extension-selection-and-qualification).
 
 ### Default graded checking
 
-Ordinary elaboration of graded source reconstructs separate computation and
-type-use demands, including the dependency rows of later declarations. The
-supported domains are `NatExact`, whose computation demand must equal the
-allowance, and `NatBound`, whose computation demand must fit the allowance.
-Both retain exact type-use rows. Dependent functions, applications, graded
-boxes and indexed record construction and elimination carry their demands
-through substitution and checked motives. A checked derivation belongs to the
-resolved source closure. The build rejects a violated allowance and reports
-an unresolved obligation when it cannot reconstruct or replay the derivation.
+Ordinary elaboration reconstructs computation demand and exact type-use rows,
+including later declarations' dependencies. `NatExact` requires demand equal
+to its allowance and `NatBound` requires demand within it. Dependent functions,
+applications, graded boxes and indexed records carry demand through
+substitution and checked motives. Each derivation binds the resolved source
+closure. Invalid allowances fail, and failed reconstruction or replay leaves
+an unresolved obligation.
 [Graded rules and evidence](../extensions/graded-foundation.md#proof-and-qualification-obligations)
 
-Calls preserve ordered evaluation, effects and exits even when the result of
-evaluating an argument has zero computation use. A repeated use reads the
-returned value of a single evaluation. Erasure and runtime admission require
-the corresponding interpretation and representation laws. Read, write and
-restoration authority follow the loan rules.
+Calls preserve evaluation order, effects and exits even for unused arguments.
+Repeated uses read the result of one evaluation. Erasure and admission require
+interpretation and representation laws. Loan rules govern read, write and
+restoration authority.
 [Resource and computation interface](../extensions/graded-foundation.md#resource-and-computation-interface)
 
 ### Default borrow checking
 
-Ordinary elaboration infers loan ends along control-flow paths and uses checked
-facts to establish separation of symbolic footprints in owner coordinates. A
-disjoint write can coexist with a live view, including across a branch join or
-within a bounded loop with a checked footprint. Bounded lending must establish
-the element loan's lifetime, restoration, and the loop and exit invariants.
-Unresolved overlap or restoration produces a located obligation.
+Ordinary elaboration infers path-specific ends and proves symbolic separation
+in owner coordinates. A disjoint write can coexist with a live view across
+joins and inside bounded loops with checked footprints. Bounded lending proves
+element loan lifetime, restoration and loop and exit invariants. Unresolved
+overlap or restoration yields a located obligation.
 [Borrow-analysis promotion](core-design.md#borrow-analysis-promotion)
 
-Qualification demonstrates where the default checker accepts direct source
-that the pinned Rust modes or the implemented Ante subset reject. It records
-passing rewrites and any runtime checks they require. It exercises conditional
-returns, lending iteration and generic composition with the same expected
-behavior and matched evidence endpoints. Claims of improved precision apply to
-the tested workload.
+Compare direct acceptance against the pinned Rust modes and implemented Ante
+subset. Record passing rewrites and their runtime checks. Test conditional
+returns, lending iteration and generic composition with matched behavior and
+evidence endpoints. Precision claims cover the tested workload.
 [Borrowing comparison](loan-analysis.md#conditional-borrowing-comparison)
 
 ## Primitive semantics
 
-Every operation below has the same meaning in constant evaluation and runtime
-code and under every assurance preset. Runtime representations come from the
-selected target, never the build host. The
-[existing integer policy](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-144) requires explicit conversions,
-total ordinary arithmetic and named modular/saturating operations. The language
-binds that policy as follows; the target bridge must prove the binding.
+Constant evaluation, runtime code and all assurance presets share these rules.
+The target determines runtime representations. Its bridge must prove the
+binding to explicit conversions, total ordinary arithmetic and named modular
+and saturating operations. [Integer policy](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-144)
 
 | Surface or operation | First-release meaning |
 | --- | --- |
@@ -127,91 +110,74 @@ binds that policy as follows; the target bridge must prove the binding.
 | Layout and encoding | Scalar representation/alignment is fixed by the target/ABI. Integer-to-byte encoding uses explicitly named little- or big-endian library operations; native record layout and padding never define a wire format. Capability fabrication and implicit pointer/integer conversion remain excluded. |
 | Floating point | Not in this initial runtime release. A future consumer must select formats, NaN/signed-zero/rounding and exception behavior, equality/ordering, constant evaluation and target correspondence together. Parser recognition or existing hardware floating-point instructions supply no HoldFast support claim. |
 
-The [e-means numerical research candidate](../extensions/numerical-workloads.md)
-retains separate consumer and arithmetic qualification gates beyond this runtime
-scope; it adds no primitive or first-release client.
+`e`-means is a deferred research candidate with separate consumer and arithmetic
+qualification. [Numerical workloads](../extensions/numerical-workloads.md)
 
-Fixed-width integer types use width-named spellings (`i8`–`i64`, `u8`–`u64`, `byte = u8`, `usize`) directly without implicit defaults or standard alias imports; there is no implicit prelude or import-order precedence. Explicit arithmetic intrinsics reside under `HoldFast.Numerics` (such as `HoldFast.Numerics.WrappingAdd`).
-
-Named operations require library implementations and checked operation laws.
-Generic operator overloading preserves primitive meanings and explicit conversions.
-Bounds are established by proof or checked APIs.
+Use integer types directly without standard alias imports, a prelude, defaults
+or import-order precedence. Intrinsics live under `HoldFast.Numerics`, as in
+`HoldFast.Numerics.WrappingAdd`. Named operations need implementations and
+checked laws. Generic overloading preserves primitive meanings and explicit
+conversions. Establish bounds by proof or checked APIs.
 
 ### Contextual inference
 
-Local inference removes an annotation only when the selected declaration and
-checking context determine its meaning. Expected types may determine exact
-integer literal representations, generic arguments, lambda parameters and
-stable dependent indices. Range bounds share a selected integer representation:
-`0..buffer.Length` can infer `usize` for the literal from that upper bound.
-A suffix or annotation conflicting with the bound is an error; an already typed
-operand never changes type to make the range fit. Ambiguous runtime widths need
-an annotation, including an otherwise unconstrained `let count = 0;`.
+Omit an annotation when the declaration and context determine it. Expected
+types can fix literal representations, generic arguments, lambda parameters
+and stable dependent indices. Range bounds share one representation.
+`0..buffer.Length` infers `usize` from its upper bound. A conflicting suffix or
+annotation fails, and typed operands keep their type. Annotate ambiguous
+runtime widths, including an unconstrained `let count = 0;`.
 
-In the [packet validator](../../examples/first_slice.hf),
-`let magic = pkt[0];` selects `usize` for the index and `magic != 0x56`
-selects `byte` for the compared literal. The packet C lowerer reads the
-immutable syntax snapshot and literal widths from the checked elaboration.
-Ordinary calls in the executable subset use the declaration sites resolved by
-the checker. Supplying a checked result for different source bytes or a different
-syntax tree fails before emission. Explicit and contextual spellings yield the
-same Gallina terms and packet C code apart from the source digest.
+In the packet validator, `let magic = pkt[0];` selects a `usize` index and
+`magic != 0x56` a `byte` literal. C lowering uses the checked syntax snapshot,
+literal widths and resolved declaration sites for ordinary calls. It rejects
+mismatched source bytes or syntax before emission. Explicit and inferred forms
+produce identical Gallina and packet C apart from the source digest.
+[Packet validator](../../examples/first_slice.hf)
 
-Inferred indices retain stability and representation checks. Inference never
-changes instance coherence, supplies authority, converts an existing value,
-inserts ownership transfer or drops an obligation. An inferred proof is still
-checked evidence; an unresolved goal remains unresolved. Public signatures keep
-reviewed representations, static inputs, resource modes, effects and exits.
-Qualification compares explicit and inferred clients at the same interpretation
-and artifact endpoint, with exact boundary literals, ambiguity, wrong widths,
-unstable indices and stale-source controls. Current pure/mathematical prototypes
-retain their own scalar types; parsing a machine literal or loop supplies no
-represented-inference implementation.
+Inference preserves stability, representation, coherence, authority, value
+types, ownership transfers and proof obligations. Public signatures retain
+reviewed representations, static inputs, modes, effects and exits. Compare
+explicit and inferred clients at the same interpretation and artifact endpoint
+with boundary literals, ambiguity, wrong widths, unstable indices and stale
+sources. The pure and mathematical prototypes have their own scalar support.
+Represented inference requires checking beyond parsing machine literals and loops.
 
 ### Bytes and text
 
-Source files are strict UTF-8. First-release identifiers retain the prototype's
-ASCII identifier alphabet; string contents may contain Unicode. A `char` denotes
-one Unicode scalar value (`U+0000` through `U+10FFFF`, excluding surrogates), with
-a checked finite representation. A string literal denotes its exact UTF-8 bytes
-without normalization, a terminator or implicit allocation. Embedded `U+0000`
-is an ordinary scalar. Literal escapes are `\\`, `\"`, `\'`, `\n`, `\r`, `\t`,
-`\0`, and `\u{H...}` with one through six hexadecimal digits denoting a scalar;
-malformed/unknown escapes, invalid UTF-8 and non-scalar escapes are rejected.
-Character literals decode to exactly one scalar. Raw string literals open with
-three or more double quotes (`"""..."""`) and close with the matching quote
-count without escape processing. Single-line raw strings contain no line breaks
-between delimiters; multi-line raw strings follow the opening delimiter with a
-newline, place the closing delimiter on its own whitespace-indented line, strip
-that closing line's leading horizontal whitespace from every non-empty content
-line (rejecting non-empty content lines with less indentation), exclude the
-opening newline and the newline immediately preceding the closing delimiter, and
-normalize interior line breaks to LF (`\n`). Raw byte data uses byte buffers
-and explicit encoders rather than malformed text literals.
+Source is strict UTF-8 with ASCII identifiers. `char` has a checked finite
+representation for one Unicode scalar (`U+0000` through `U+10FFFF`, excluding
+surrogates). Strings denote exact UTF-8 bytes without normalization, termination
+or implicit allocation. Embedded `U+0000` is an ordinary scalar. Escapes are
+`\\`, `\"`, `\'`, `\n`, `\r`, `\t`, `\0` and `\u{H...}` with one to six
+hex digits for a scalar. Reject unknown, malformed or non-scalar escapes and
+invalid UTF-8. A character literal decodes to exactly one scalar.
 
-The initial text library uses an immutable validated UTF-8 view with represented
-byte extent and the ordinary loan/lifetime contract. Decoding untrusted bytes
-returns either that view with its validity proof or a typed encoding error;
-neither path invents ownership or extends the input's lifetime. A mutable byte
-alias cannot survive beside a validity-dependent immutable text view.
+Raw strings use matching runs of at least three double quotes and process no
+escapes. Single-line strings allow no line breaks. Multiline strings start with
+a newline and end at a delimiter on its own optionally indented line. Strip
+that line's horizontal indentation from every nonempty content line and reject
+shorter indentation. Omit the opening and final newlines and normalize interior
+line breaks to LF. Use buffers and explicit encoders for raw bytes.
 
-`.ByteLength` counts encoded bytes. `ScalarCount` is an explicitly bounded
-traversal; neither claims to count grapheme clusters or display cells. Text has
-no ambiguous integer indexing operation: access its byte view, iterate scalars,
-or use a checked byte-range slice whose endpoints are UTF-8 boundaries. Text
-equality compares exact encoded bytes; canonically equivalent but differently
-encoded scalar sequences remain distinct. Normalization, locale collation and
-grapheme segmentation require separately specified libraries. Runtime-built
-text uses explicit bounded storage, validation, and capacity outcomes. Literal
-backing is read-only and counts toward the composed image. An interpolation
-template belongs to a buffer-writing call such as `builder.Write($"...")`.
-The destination is a `ref TextBuilder<capacity>` or `ref Span<byte>`.
-Each hole resolves a static `IFormat<T>` implementation. `{value:spec}` also
-checks its format specification at compile time. The call returns
-`Result<usize, CapacityError>` and requires no runtime reflection, boxing, or
-ambient locale. When a builder write runs out of capacity, it returns
-`Err(CapacityError)` and preserves the builder's previous length and bytes.
-The span overload declares whether failure rolls back or retains a prefix.
+Decoding returns an immutable UTF-8 view with represented byte extent and a
+validity proof, or a typed encoding error. Ordinary loan rules preserve
+ownership and input lifetime and exclude mutable byte aliases to the live view.
+
+`.ByteLength` counts bytes and bounded `ScalarCount` counts scalars. Use the
+byte view, scalar iteration or checked slices at UTF-8 boundaries. Equality
+compares exact bytes, so different encodings can differ despite canonical
+equivalence. Normalization, locale collation, grapheme segmentation and
+display-cell measurement need separate library rules. Literal backing is
+read-only and counts toward the image. Runtime text requires explicit bounded
+storage, validation and capacity outcomes.
+
+Interpolation such as `builder.Write($"...")` writes to a
+`ref TextBuilder<capacity>` or `ref Span<byte>`. Holes resolve static
+`IFormat<T>` implementations and `{value:spec}` checks the format at compile
+time. The call returns `Result<usize, CapacityError>` without reflection,
+boxing or ambient locale. On `Err(CapacityError)`, the builder keeps its old
+length and bytes. The span overload specifies rollback or prefix retention.
 
 ## Modules and packages
 

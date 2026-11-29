@@ -2,23 +2,17 @@
 
 ## Connect an editor
 
-`python tools/run.py holdfast-lsp` starts a stdio server for the
-[pure Nat/bool compiler](pure-prototype.md). It uses LSP 3.17-compatible
-messages. Its diagnostics and editing services use the compiler's checked
-source and resolution facts.
+`python tools/run.py holdfast-lsp` starts an LSP 3.17-compatible stdio server.
+Diagnostics and edits use checked source and resolution facts.
+[Pure Nat/bool compiler](pure-prototype.md)
 
-To connect a host editor, configure its stdio language-server command as `python`
-followed by the absolute path to `tools/run.py` and the `holdfast-lsp` argument.
-Use `python3` on Linux. Associate HoldFast buffers with language ID `holdfast`
-and the `.hf` extension. No editor extension or automatic registration is
-installed by this command. The server uses open-buffer text and does not read the
-URI's file. Diagnostics and navigation cover only the pure subset linked above.
+Configure stdio with `python` (`python3` on Linux), the absolute path to
+`tools/run.py` and `holdfast-lsp`. Register `.hf` as language `holdfast` in the
+editor without a dedicated extension. Pure diagnostics and navigation use buffers.
 
-For Neovim 0.11's built-in LSP client, adapt these absolute paths in `init.lua`
-and reopen a `.hf` file. This configuration uses the
-[documented client configuration API](https://github.com/neovim/neovim/blob/v0.11.0/runtime/doc/lsp.txt).
-The [client qualifier](#acceptance-and-remaining-qualification) checks
-interoperability with the pinned editors.
+For Neovim 0.11, adapt the path in `init.lua` and reopen a `.hf` file.
+[Neovim configuration API](https://github.com/neovim/neovim/blob/v0.11.0/runtime/doc/lsp.txt) ·
+[Pinned editor qualification](#acceptance-and-remaining-qualification)
 
 ```lua
 vim.filetype.add({ extension = { hf = 'holdfast' } })
@@ -30,21 +24,16 @@ vim.lsp.config['holdfast'] = {
 vim.lsp.enable('holdfast')
 ```
 
-Use the manifest's Python minor version and `python3` on Linux. Prepare the locked
-environment once with `python tools/run.py holdfast-lsp --help` before the editor's
-first connection. In Neovim, `K` shows hover, `grr` finds references, `gO` lists
-document symbols and `:lua vim.lsp.buf.definition()` jumps to a declaration.
-Navigation requires a complete source accepted by the pure checker. Incomplete
-or unsupported code still receives the producer's diagnostic.
-Editors with standard inlay-hint support can also show inferred local `Nat` and
-`bool` types through the [authoring-hint provider](#authoring-hints).
-The [pure editor operations](#pure-editor-operations) supply semantic tokens
-for resolved identifiers, with delta updates for supporting clients, and offer
-the compiler's canonical layout as a formatting edit for the client to apply.
-The [discovery providers](#callable-discovery) offer explicit callable and value
-completion edits and argument-sensitive signature help in completely checked
-pure source. [Single-expression recovery](#single-expression-recovery-completion)
-also supplies bounded value proposals for selected unfinished pure expressions.
+Before connecting, prepare the locked environment with the manifest's Python
+minor version and `python tools/run.py holdfast-lsp --help`. In Neovim, `K`
+shows hover, `grr` finds references, `gO` lists symbols and
+`:lua vim.lsp.buf.definition()` jumps to a declaration. Navigation requires
+accepted pure source. Incomplete or unsupported code receives diagnostics.
+Clients can also request inferred local types, semantic tokens with delta updates,
+explicit formatting edits, callable or value completion and signature help.
+Selected unfinished expressions get bounded value proposals.
+[Hints](#authoring-hints) · [Editor operations](#pure-editor-operations) ·
+[Completion and signatures](#callable-discovery) · [Single-expression recovery](#single-expression-recovery-completion)
 
 ## Interface and bounds
 
@@ -111,14 +100,13 @@ replacement before any subsequent ranged edits can restore synchronization.
 
 ## Pure navigation increment
 
-Navigation uses declaration identities, types and occurrences from a complete
-pure check. Hover shows plain-text signatures or types, labeled as prototype
-information. Go to definition selects the declaration's identifier.
-References stay within the document and honor `includeDeclaration`.
-Document symbols list functions, parameters, constants and locals in source
-order. Distinct bindings have distinct identities, even in sibling branches.
-Identifier ranges are half-open and exclude surrounding comments, punctuation
-and whitespace.
+Navigation uses a complete pure check's declaration identities, types and
+occurrences. Hover labels plain-text signatures and types as prototype
+information. Definition selects the declaration identifier. References stay
+within the document and honor `includeDeclaration`. Symbols list functions,
+parameters, constants and locals in source order. Each binding has a distinct
+identity, even across sibling branches. Half-open identifier ranges exclude
+surrounding comments, punctuation and whitespace.
 
 Requests require an initialized session and a synchronized open document.
 Malformed parameters and unopened documents return `InvalidParams` (`-32602`).

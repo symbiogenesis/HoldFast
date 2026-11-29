@@ -2,52 +2,38 @@
 
 ## Current execution
 
-**The next milestone is acceptance of the packet validator's exact executable.**
-Its source proofs already cover byte values and the returned view with zero
-solver-trusted obligations. [Authored validator](examples/first_slice.hf) · [Artifact acceptance](#q25ba)
+**Next milestone: accept the packet validator's exact executable.** Its source
+proofs cover byte values and the returned view with zero solver-trusted
+obligations. [Authored validator](examples/first_slice.hf) · [Artifact acceptance](#q25ba)
 
-The VerifiedOS producer records at commit
-`e1a50804e5d487500d44bc4e8484adeead307e5c` report a strict Rocq 9.3.0 replay of
-the canonical hart-0 Sail term (`rv64d.v`) with private tag-outcome support.
-The recursive kernel context matches the 31 classified floating-point axioms,
-and the stock and patched emissions have identical readings for all 3,533
-main-module declarations on that support. [Producer record check](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
-
-The VerifiedOS handoff at the `d96368a` HoldFast pin matches 133 frozen
-emitter inputs and the private-support tag replay's 31 classified axioms.
-[Pinned handoff check](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
-
-Two sequential generation runs for each plugin set reproduced the C++ source,
-header and configuration schema. VerifiedOS accepts the comparison for the
-frozen emulator-isolation inputs and requires a repeat for any revised inputs.
+VerifiedOS has checked the private tag-outcome replay and frozen emitter inputs.
+Repeat emulator isolation after any input revision. [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
 [Emulator isolation check](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check)
 
 Resume [Q25am](#q25am) when `machine-logic` supplies Q35p binding qualification,
 Q35o immutable emitter qualification, Q35n and Q35q production support, and
-Q35b's whole-term replay and assumption closure on that support. The decision
-on the 31 floating-point axioms remains open under F-480 (R-05-164).
+Q35b whole-term replay and assumption closure on that support. F-480 (R-05-164)
+owns the open decision on 31 floating-point axioms.
 [Q35 emission requirements](https://github.com/symbiogenesis/VerifiedOS/blob/fd6e2ba3fd862bc3c6baba08bcc772dbf3507ccd/docs/assurance/sail-rocq-emission.md#remaining-acceptance) ·
 [Q35p binding requirements](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/assurance/sail-memory-bindings.md#bound-and-remaining-acceptance)
 
-The retained `holdfast-parser first-slice` result names the blocking producers in
+Find blocking producers in the retained `holdfast-parser first-slice` result at
 `inventory.blocking_dependencies`. [First-slice qualification](docs/language/first-release.md#first-slice-qualification)
 
-Advance graded checking and proof-backed borrowing in parallel with artifact
-qualification. Carry separate computation and type-use demand through callable
-interfaces and dependent eliminators on the ordinary build. Extend the locked
-first-order replay to higher-order and box interfaces, then connect those
-derivations to evaluation and erasure using the graded laws.
-For borrowing, qualify path-specific loan liveness and proof-backed separation
-in owner coordinates on independent clients. Compare direct source, invalid
-edits and safe rewrites against the pinned Rust modes and the implemented Ante
-subset. Extend the checked resource replay to lending and loop exits.
+In parallel, carry separate computation and type-use demand through callable
+interfaces and dependent eliminators in the ordinary build. Extend locked
+first-order replay to higher-order and box interfaces and use the graded laws
+to relate those derivations to evaluation and erasure. On independent borrowing
+clients, qualify path-specific loan liveness and proof-backed separation in owner
+coordinates. Compare direct source, invalid edits and safe rewrites against pinned
+Rust modes and the implemented Ante subset. Extend resource replay to lending
+and loop exits.
 [Graded laws](#q25be) · [Graded frontend](#q25bj) · [Borrow comparison](#q25cc)
 
 ### HoldFast first-release delivery
 
-Start each task when its required interfaces pass their checks. If an input is
-missing, record its owner and the evidence needed to resume. Continue with work
-whose inputs are ready.
+Start tasks when their required interfaces pass. Record missing inputs with
+their owners and the evidence needed to resume.
 
 | Available input | Work it unlocks |
 | --- | --- |
@@ -62,22 +48,21 @@ whose inputs are ready.
 | Frozen copy-service client and qualified baseline | Finish freezing the target envelope before adapting the client. When its packages, libraries and lowering qualify, run the trial and obtain its own admission receipt ([Q25bb](#q25bb)). Close shared coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
 | Independent hosted application and pinned host | Freeze the application, ABI and baseline ([Q25eh](#q25eh)). Use the common language rules and qualify the hosted runtime and bindings through their own evidence endpoint. Exercise the actual application workflow and recovery once those interfaces qualify ([Q25ei](#q25ei)). |
 
-Each item's **Start** and **Check** specify its inputs and acceptance criteria.
-Parser, mathematics and editor qualification can proceed within their frozen
-scope. Broader language and adapter support requires the synchronous component
-and a named consumer that meets the option's entry conditions.
+**Start** and **Check** give each item's inputs and acceptance criteria.
+Parser, mathematics and editor qualification may proceed within frozen scopes.
+Broader language and adapter support requires the synchronous component and an
+eligible named consumer.
 [Release boundary](docs/language/first-release.md#release-boundary) ·
 [Qualification criteria](docs/language/first-release.md#qualification)
 
 ### Feedback while implementing a slice
 
-Start a bug fix with the smallest case that fails through the affected entry point.
-For a contract change, establish an independently expected success and a nearby case
-that reaches the intended refusal. Exercise the consumer that depends on the distinction.
-Keep a minimized generated failure as an ordinary replayable fixture.
+Reproduce bugs with a minimal case through the affected entry point. For
+contract changes, exercise the consumer with an independent success oracle and a
+nearby case reaching the intended refusal. Keep minimized generated failures as
+replayable fixtures.
 
-Use `python tools/run.py` (`python3 tools/run.py` on Linux) with the command that answers
-the question at hand.
+Run commands with `python tools/run.py` (`python3 tools/run.py` on Linux).
 
 | Question | Command and evidence |
 | --- | --- |
@@ -86,32 +71,30 @@ the question at hand.
 | Do the proofs still hold? | `holdfast-parser elaborate-qualify` replays the elaboration fixtures in Rocq. For the validator itself, `holdfast-parser first-slice` produces fresh local proof and execution evidence. [Elaboration replay](docs/tooling/elaboration-prototype.md#commands-and-acceptance) · [First-slice qualification](docs/language/first-release.md#first-slice-qualification) |
 | Does a retained validator receipt still match? | `holdfast-parser first-slice-bindings <receipt.json>` checks identities. A changed proof, compiler or artifact needs fresh evidence from the producer responsible for that claim. [Receipt checks](docs/language/first-release.md#first-slice-qualification) |
 
-Before writing a proof, test or adapter, look for a reusable library law, generator
-or compiler fact. Profile a slow check before optimizing it. Try candidate tools on
-the actual case, such as a solver that can generate a term for kernel replay. Prefer
-the tool that shortens feedback, removes repeated work or catches more defects at the
-same acceptance boundary. Include setup, review and upkeep when adopting a dependency,
-then pin and qualify the selected version. [Tool reuse criteria](docs/assurance/verification-strategy.md#where-time-might-be-saved) ·
+Reuse library laws, generators and compiler facts. Profile slow checks before
+optimizing. Trial tools on the actual case, such as a solver emitting a kernel
+proof. Compare feedback time, repeated work and defect coverage at the same
+acceptance boundary. Account for setup, review and upkeep, then pin and qualify
+new dependencies. [Tool reuse criteria](docs/assurance/verification-strategy.md#where-time-might-be-saved) ·
 [Dependency policy](tools/README.md#dependency-and-version-policy)
 
-Check reported skips against the affected guarantee. Run the owning native or
-independent-client qualification when that guarantee changes. Each client needs
-its own artifact evidence. [Validation profiles](tools/README.md#validation-profiles) ·
+Check skips against the guarantee at issue. Run its native or independent-client
+qualification when the guarantee changes. Require artifact evidence for each
+client. [Validation profiles](tools/README.md#validation-profiles) ·
 [Local handoff](AGENTS.md#tool-execution-and-validation)
 
 <a id="checklist-conventions"></a>
 
 ## Checklist items (Q25 series)
 
-Record status here and keep each leaf's estimate, range, class (`I` for
-implementation, `X` for investigation) and actual hours in its single row in
-the [calibration record](#calibration-record-q25-series). The completed batches
-used parallel agent sessions. Enter `n/a` when a batch's actual hours cannot be
-attributed to a leaf.
+Record status here. Each leaf has one [calibration row](#calibration-record-q25-series)
+with estimate, range, class (`I` implementation, `X` investigation) and actual
+hours. Completed batches used parallel agent sessions. Enter `n/a` for
+unattributable hours.
 
 Link each landed or struck item to one [completion-log](docs/assurance/completion-log.md)
-entry with the exact `Q25* · Title` heading. A partial result keeps its parent
-open until the parent's acceptance conditions are met.
+entry headed with its exact `Q25* · Title`. Keep a parent open until its acceptance
+conditions pass.
 
 ### Shared foundation and retained route
 
@@ -397,16 +380,8 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25be · Qualify the six graded-foundation law packages**
   - **Owner:** `graded-laws`. **Start:** Exercise the pure GF-domain and GF-substitution rules with exact natural grades and a dependent function fixture. Use the qualified synchronous resources and independent graded client as they become available. **Check:** Discharge GF-domain, GF-substitution, GF-elimination, GF-cbv, GF-control-mutation and GF-erasure-source under the [reviewed extension predicates](docs/extensions/full-language-review.md#reviewed-implementation-pricing). Publish the separate law qualification for the [selected first-release fragment](docs/language/first-release.md#default-graded-checking), including source and representation erasure. The combined handler and cell laws retain their wider scope.
   - In the pure investigation, reconstruct separate computation and type demand through binding and elimination. Substitute a stable witness and check the result and every retained dependent declaration row. Replay a binder with zero computation demand and nonzero type demand. Reject an incorrect computation allowance and a stale type-demand certificate. Connect the executable checks to declarative rules in Rocq. [Substitution rules](docs/extensions/graded-foundation.md#substitution-and-structural-rules) · [Pure dependent identity](docs/extensions/graded-foundation.md#pure-dependent-identity)
-  - The pure Rocq trial checks dependent functions, natural-index applications and telescope row substitution with exact natural demand. [Partial evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
-  - The pure Rocq trial also checks `Universe` / `TypeVar` levels, type-valued identity specialization (`ApplyType`) and dependent type-telescope substitution, rejecting self-typing universes, wrong computation allowances and stale type rows; dedicated closed-assumption Rocq developments also prove structural/substitution metatheory and the explicit `(s, r)` core calculus (`tools/rocq/graded_metatheory.v`), the unified `GradedCore` calculus (`tools/rocq/graded_core.v`) with `core_weakening`, `core_exchange`, `core_value_substitution`, `core_subgrade_admissible`, `core_grade_substitution`, and `core_zero_type_use_irrelevance` (`tools/rocq/graded_core_metatheory.v`), `core_type_substitution` (`tools/rocq/graded_core_type_subst.v`), and `GradedCore` CBV erasure, non-interference, and Q25cb skipping (`tools/rocq/graded_core_erasure.v`), symbolic semiring polymorphism (`tools/rocq/graded_semiring.v`), and legacy CBV erasure with non-interference (`tools/rocq/graded_erasure.v`, `tools/rocq/graded_cbv_erasure.v`). Target lowering correspondence remains open. [Partial evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
-  - The ordered domain trial checks `NatExact`, `NatBound`, Boolean presence, `JoinDomain` (`LinearDomain`, `AffineDomain`, `SecurityLoHi`), symbolic `GradeExpr` normalization (`tools/rocq/graded_domains.v`), and general modal semirings (`tools/rocq/graded_modal.v`). Extend the proved demand arithmetic with the remaining target cost and handler/cell composition interpretations. [Domain laws and certificates](docs/extensions/graded-foundation.md#dimensions-and-lawful-domains)
-  - The modal trial checks exact and bounded computation demand for promotion, dependent box elimination, first-class box callable elimination (`Apply` and `LetBoxValue`) and named natural/vector records with additive extent families. Extend the rules to broader indexed data and connect their demands to evaluation and erasure.
-  - The call-by-value trials relate exact and bounded grades to reads of returned argument values. The scoped-span and dependent-box replays preserve the owner descriptor and frame on both exits, retain effects through failure and relate the specialized extent to one argument evaluation. Connect the interpretation to emitted source and the admitted machine resource exits. [Partial evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
-  - Closed exact and bounded source checks now feed the pure call-by-value erasure theorem. The source-generated higher-order box control checks the erased placeholder and the surviving evaluation. [Partial evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
-  - Record elimination aligns field allowances with the reversed order of branch binders. Source replay preserves the used field through erasure and rejects a read of the zero-use field. [Record erasure replay](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
-  - Checked open terms use the reported computation row to relate source and erased environments. A source-generated box provider returns a related callback to an independently checked consumer in both natural domains. [Open erasure replay](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
-  - Exact and bounded source checks feed the effectful call-by-value erasure theorem for natural argument telescopes. The modeled replay preserves argument order, state and the prefix of effects when a zero-use argument fails. [Stateful erasure replay](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
-  - Modeled call-by-value runs with different zero-use return values agree on the ordered effects, final state and result when argument effects, states, failures and retained values agree. [Stateful observation law](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
+  - Pure Rocq replay covers exact natural demand, dependent value and type telescopes, universe levels, structural laws, symbolic semirings and call-by-value erasure. Target lowering correspondence remains open. [Checked laws](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
+  - Extend the checked ordered domains and modal semirings with target cost and handler/cell interpretations. Extend indexed record and box rules to broader indexed data and connect demand, evaluation and erasure. Carry the scoped-span and box results, including frame restoration and failure effects, through source correspondence to admitted resource exits. [Domain laws](docs/extensions/graded-foundation.md#dimensions-and-lawful-domains) · [Source and model replay](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
 
 <a id="q25bf"></a>
 
@@ -437,15 +412,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Qualify grading on the ordinary source and locked-package build paths. Replay the selected exact and bounded dependent, modal and record forms, reject violated allowances and stale source or grade evidence, and check the default behavior under a dependency edit. Bind the grade derivation and emitted interpretation to the same resolved source.
   - Carry checked allowances and type dependencies across local bindings and resolved callable interfaces. Replay a call with a zero-use index that specializes a later parameter and the result. Check both an allowance violation and a provider edit that changes a type-use row while preserving computation demand. Exercise imported declarations through the ordinary locked build. [Grade evidence criteria](docs/extensions/graded-foundation.md#extension-selection-and-qualification)
   - Start with `PreserveLength` in the [dependent example](examples/dependent.hf). Check a zero-use length binder, a once-used vector and partial application at `n + n` for an open index `n`. Bind the result function's domain, codomain and reconstructed dependency rows to the source. Exercise altered allowances and a changed argument or dependency.
-  - The opt-in graded source trial replays exact natural demands for dependent functions, box promotion and explicit match motives over natural payloads. Extend checked source correspondence and domain reconstruction from these fragments. [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - The bounded natural trial uses the checked `NatBound` order for dependent functions, natural application and modal elimination while retaining exact type-use rows. Indexed records carry their own identity and checked vector extent family into the exact and bounded elimination rules. Bind the supported forms through checked source correspondence. [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - Ordinary replay checks natural `let` bindings, local higher-order calls, `Type`/`Type<n>` type-valued polymorphism and specialization, graded `Box` callable interfaces, first-order and higher-order definitions and callbacks through transitive locked graded imports, and unified `GradedCore` source projection (`tools/toolchain/graded_source.py`, `tools/toolchain/elaborate_graded.py`) with Rocq-checked `(s, r)` binders, structured `grade_error` spans, `domain`/`inductive` elaboration, `<grade q : D>` polymorphism, constraint inference (`tools/toolchain/graded_inference.py`), CBV erasure verification, and persistent `rocq top` session reuse (`_PersistentRocqSession` / `SharedReplayContext`) across multi-declaration modules and locked packages, requiring grade-checked callers for definitions accepting graded `Box` or callback interfaces. [Current support](docs/tooling/elaboration-prototype.md#default-grade-checking) · [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - Local graded initializers use the enclosing types when inferring a box payload or callable. The ordinary replay checks dependent rows across a local callback and rejects wrong computation and type-use allowances. [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - A locked `PreserveLength` client specializes a returned callable at `n + n` before checking its inline callback. A provider edit that changes only the type-use row invalidates the lock and requires the caller's type-use evidence to change. [Locked callback replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - A locked client binds an imported `Box` and its declared grade domain to the grade replay. A provider domain edit invalidates the old lock, and rebuilding under the new lock checks the caller's domain before replacing its bundle. [Locked box replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - Locked builds resolve qualified generic `Box` constructors in runtime projections and dependent indices. The bounded client replays both emitted equations and preserves its prior bundle when an allowance or index edit is refused. [Qualified projection replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - Typed local callables supply the expected parameter type to an untyped lambda binder. Exact and bounded replay preserve the vector extent in the input and result rows, including a callback over an imported dependent callable. [Contextual callback replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - A locked client applies an imported dependent callable using its declared labels. Graded replay carries the labels through specialization and refuses an implementation binder name or a positional argument after a label. [Labeled callable replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
+  - Current replay covers exact and bounded domains, checked local and imported callable interfaces, dependent records, box constructors and projections, contextual lambdas and labeled arguments. Dependency edits can invalidate independent type-use rows and declared grade domains, with bundle preservation on refusal. Extend correspondence and domain reconstruction beyond these fragments. [Default support](docs/tooling/elaboration-prototype.md#default-grade-checking) · [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
   - [x] **Q25fb · Qualify contextual callbacks in indexed record results**
     - Exact and bounded locked builds check a dependent record match that returns a product of contextual callbacks. Rocq checks the returned functions and intervening value against the resolved provider. [Landing evidence](docs/assurance/completion-log.md#q25fb-qualify-contextual-callbacks-in-indexed-record-results).
   - [ ] **Q25fc · Complete checked graded frontend correspondence**
@@ -557,23 +524,17 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 - [x] **Q25cb · Trial zero-type-use substitution skipping**
   - **Owner:** `substitution-skipping`. **Start:** Proved selected type-use irrelevance and a measured substitution bottleneck. **Check:** Prove the selected skip transformation preserves elaborated meaning and compare total checking work, certificate size and replay cost; a toy speedup or zero annotation alone is insufficient.
-  - For the pure `NatExact` fragment, zero checked type demand leaves the result type and its demand row invariant under substitution (covering both value binders and `TypeVar` binders). `tools/rocq/graded_erasure.v` proves `apply_nat_skip_agrees`, `apply_type_skip_agrees`, and `let_nat_skip_agrees` and replays a 40-binder dependent telescope benchmark (`tools/tests/test_holdfast_graded_metatheory.py`); `tools/toolchain/elaborate_types.py`, `tools/toolchain/elaborate_graded.py`, `tools/toolchain/elaborate.py`, and `tools/toolchain/graded_source.py` combine O(1) `_Term._var_mask` skipping, GC-safe codomain tracking, cross-module `elaborate_package()` propagation, and persistent `rocq top` session reuse, cutting `substitute()` calls by 66.2% on `examples/first_slice.hf` (274,729 to 92,885), 63.6% on `examples/word_count.hf` (39,226 to 14,293), 89.5% on `tools/tests/fixtures/graded-q25cb-benchmark.hf` (362 to 38; replay 5.47s to 4.00s), and 62.1% on a 3-module locked package (`232` to `88` calls) with byte-for-byte identical Gallina and zero-axiom `rocqchk` replay (`tools/tests/test_holdfast_graded.py`). [Landing evidence](docs/assurance/completion-log.md#q25cb-trial-zero-type-use-substitution-skipping)
+  - Pure `NatExact` replay proves the skip for value and type binders. The implementation reduces substitution calls on the validator, word counter, synthetic telescope and locked package. All four retain identical Gallina and zero-axiom replay. [Measurements and proofs](docs/assurance/completion-log.md#q25cb-trial-zero-type-use-substitution-skipping)
 
 <a id="q25cc"></a>
 
 - [ ] **Q25cc · Compare borrow-checking alternatives on held-out clients**
   - **Owner:** `borrow-comparison`. **Start:** Compare proof-backed disjoint symbolic indices against pinned Rust modes on a paired source fixture. Select held-out clients with independent intended behavior and freeze their baseline before adaptation. **Check:** Run the [borrow comparison boundary](docs/language/loan-analysis.md#conditional-borrowing-comparison) on the default HoldFast build with fixed behavior and evidence endpoints. Include conditional returned borrows, lending iteration and higher-ranked or associated-item composition, comparing pinned default and experimental Rust modes and the implemented Ante subset on matched positives and invalid neighbors. Report unsupported cases and budget exhaustion.
   - Freeze a held-out shared-view client with an owner update after the view's last use on one path and a symbolically disjoint update while the view is live on another. Require the returned value, owner writeback, untouched frame and restoration on every exit. Move a use after a conflicting write and substitute an overlapping footprint in separate invalid edits. Replay both failures at the responsible access. Compare direct acceptance against each pinned Rust mode, and record the annotations, proof terms and dynamic checks required by passing rewrites.
-  - The branch-view trial replays both access orders, writeback and frame on the default mathematical frontend. The pinned Rust modes reject the direct spelling and accept a `split_at_mut` rewrite. Use these controls in the independent trial. [Branch-view replay](docs/language/loan-analysis.md#branch-local-view-use)
+  - Use the branch-view trial's access orders, writeback, frame and passing Rust rewrite in the independent trial. [Branch-view replay](docs/language/loan-analysis.md#branch-local-view-use)
   - Hold two exclusive element loans from one owner under scoped evidence that the indices differ. Write through both and check the restored owner contents. Force the second loan to reuse the first index and require rejection at the call. Report direct Rust acceptance and any safe rewrite separately, including its source edits and required runtime checks.
-  - The symbolic-index trial replays both writes and the frame in the HoldFast mathematical model. All three pinned Rust modes reject the direct indexing form and accept the safe slice API version. [Partial evidence](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
-  - The nested-row and direct indexed local-borrow trials check live `in coll[i]` and `ref coll[i]` element borrows across disjoint owner writes, branch-specific last use, joined branch writebacks and simultaneous exclusive pairs over `Vec<T, n>`, `Seq<T>`, `Span<byte>` and `Slots<T, capacity>` without helper-call workarounds. [Nested row invalidation](docs/language/loan-analysis.md#nested-row-invalidation)
-  - The ordered mixed-loan trial checks a simultaneous shared read and exclusive write at symbolic indices. Use its guard, returned value and frame controls when selecting held-out client cases.
-  - The owner-coordinate trial checks a shared element loan from a composed slice against an exclusive element loan on its owner. Carry the same separation and restoration evidence into selected source control-flow cases. [Partial evidence](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
-  - A composed view can survive earlier owner writes when every reachable history preserves its extent. The paired Rust direct spelling is refused in all four pinned modes. The safe rewrite passes the shared observation oracle. Carry these checks to the held-out comparison.
-  - The conditional-return trials check read-only slices against sibling and joined owner writebacks, including when a common guard chooses the returned slice and the disjoint write. The shared-view and lending filter-return loop trials check returned slices against symbolic prefix fills and mutations. Extend checked source and restoration replay to the remaining higher-ranked clients. [Partial evidence](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
-  - The associated-item lending comparison checks sequential writeback and refuses a retained exclusive item at the next grant in HoldFast and all four pinned Rust modes. Ante reports the case as unsupported. [Lending comparison](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
-  - Use the diagnostic's branch-specific grants when replaying a joined handle and the write that conflicts on just one incoming path. Connect the reported loan ends and conflicts to checked source and restoration derivations. The integrated loan/elaborator checks additionally cover Polonius-style origin/subset/variance checking (`tools/toolchain/regions.py`), exclusive `ref<'a>` returns with prophecy lenses (`tools/toolchain/elaborate_borrows.py`), GAT `LendingIterator` interfaces, `FnMut`/`FnOnce` HRTBs, `shared ref` safe shared mutability with refinement purging and proof-backed tag/capacity preservation, partial field moves with re-initialization, `ProvedFacts`/`path.obligations` enforcement with 3-span diagnostics, zero-axiom Rocq loan soundness and `check_loan_certificate` proofs (`tools/rocq/loan_semantics.v`, `tools/rocq/loan_soundness.v`), and the `comparison_matrix` across Rust (`rustc +nightly-2026-11-20`) and Ante (`tools/toolchain/ante_borrow_compare.py`, `holdfast-borrow-compare`). [Join controls](docs/language/loan-analysis.md#diagnostic-disposition)
+  - Reuse the symbolic-index, nested-row, local shared and exclusive borrow, mixed-loan and owner-coordinate trials. Carry their separation and restoration checks into held-out control-flow cases, including views valid across all prior write histories. [Nested row invalidation](docs/language/loan-analysis.md#nested-row-invalidation) · [Partial evidence](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
+  - Extend checked source and restoration through conditional returns, lending filter-return loops and higher-ranked clients. Use branch-specific grants to test a joined handle whose write conflicts on one incoming path. Connect reported loan ends and conflicts to checked derivations. [Join controls](docs/language/loan-analysis.md#diagnostic-disposition) · [Lending comparison](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
 
 <a id="q25ce"></a>
 

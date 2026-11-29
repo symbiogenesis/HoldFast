@@ -5,21 +5,20 @@
 
 ## Scope and the governing rule
 
-The policy defines three presets for the same language and implementation.
-Every preset requires operation safety and evidence for authored exported
-contracts. **Contracted** and **Complete** add obligations and coverage.
-Library proofs and automation can discharge Complete obligations.
+All three presets require operation safety and evidence for authored exports.
+**Contracted** and **Complete** add obligations and coverage, which library
+proofs and automation can discharge.
 [Preset implementation](../../PLAN.md#q25bo)
 
 > **Optional specifications may be omitted. An exported promise must be discharged before its interface is accepted.**
 
-The policy first applies to the [bounded synchronous release](../language/first-release.md#release-boundary).
-Async, general handlers, extensible grade domains and other extensions need their
-own consumer and qualification; presets cannot enable unsupported features.
+The policy starts with the bounded synchronous release. Async, general handlers,
+extensible grades and other features need separate clients and qualification.
+[Release boundary](../language/first-release.md#release-boundary)
 
-Presets select the evidence required for a source closure. Binary admission
-still follows the platform's [numeric assurance tiers](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-13-011)
-and [certification requirements](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-13-014).
+Presets select evidence for a source closure. Platform tiers and certification
+govern binary admission. [Assurance tiers](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-13-011) ·
+[Certification](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-13-014)
 
 ## Four concerns that one strictness setting conflates
 
@@ -34,32 +33,29 @@ A build reports properties, scope, assumptions and endpoint. Source-level Comple
 
 Shared constructs retain their semantics across presets: overflow, evaluation order, ownership, exits and cancellation belong to the [language rules](../assurance/verification-strategy.md#feature-decisions). A checked operation retains its failure behavior; eliminating its check requires preservation on every admitted input.
 
-Under the [metaprogramming contract](metaprogramming.md), generated definitions,
-specialized instances, descriptors and dependencies need the same evidence.
-Generated theorems require checked evidence and current source/dependency
-correspondence before use, including optimization. Static evaluation cannot erase
-effects, runtime checks or mandatory results merely because a generator or usage
-analysis does not need their values.
+Generated definitions, instances, descriptors and dependencies follow the same
+evidence policy. Validate generated theorems and their source and dependency
+correspondence before use, including optimization. Preserve effects, runtime
+checks and mandatory results even when their values are unused.
+[Metaprogramming contract](metaprogramming.md)
 
 ## The three presets
 
 ### Safe: ordinary programming without optional theorem obligations
 
-Safe requires type, ownership, initialization and effect checks for the
-qualified fragment. Use closed effect bounds and the package policy to constrain
-permitted operations. Prove any required invariant, safety or reuse obligation
-that checking and library contracts leave open, or use an approved boundary.
-Functional specifications and named lemmas are optional where the required
-obligations are discharged. Runtime validation requires an admitted failure
-path and budget for its cost. [Effect rules](../language/first-release.md#package-effect-contracts)
+Safe checks types, ownership, initialization and effects. Closed bounds and
+package policy constrain operations. Discharge open invariant, safety and reuse
+obligations by proof or an approved boundary. Other specifications and named
+lemmas are optional. Runtime validation needs an admitted failure path and a
+cost budget. [Effect rules](../language/first-release.md#package-effect-contracts)
 
 ### Contracted: selected stronger claims become mandatory
 
 Contracted adds selected functional, protocol or resource specifications at
-function, module or package interfaces. Evidence may come from inference,
-verified construction or a checked boundary. The report names the verified
-scope and assumptions, and any required open goal blocks interface acceptance.
-To weaken an exported contract, edit its declaration and recheck its dependents.
+function, module or package interfaces. Discharge them by inference, verified
+construction or a checked boundary and report scope and assumptions. Open
+required goals block acceptance. To weaken an export, edit its declaration
+and recheck dependents.
 
 ### Complete: policy-complete verification over a declared boundary
 
@@ -86,25 +82,22 @@ assumptions. [Assumption policy](https://github.com/symbiogenesis/VerifiedOS/blo
 
 ## Exported contracts and scratch claims
 
-Public `requires` and `ensures` clauses belong to the accepted interface under
-every preset. Callers establish the precondition; the implementation establishes
-the postcondition and safety and resource duties for inputs meeting that
-precondition. Independent review uses valid entry witnesses and distinguishing
-negative cases to detect vacuous service contracts.
+Every preset enforces public `requires` and `ensures`. Callers establish entry
+conditions. For those inputs, implementations establish postconditions, safety
+and resource duties. Independent review detects vacuity using valid entry
+witnesses and distinguishing negative cases.
 
-A checked boundary may establish a precondition or result property on an explicit
-success branch. Its failure branch, effects and cost remain in the interface;
-there is no implicit runtime assertion, trap or unchecked assumption. An external
-interface instead names its assumption and provenance explicitly in the resolved
-declaration and evidence record, within the platform's existing permitted trust
-policy. A preset cannot turn an unproved implementation into such an interface.
+A checked boundary establishes a premise or result on explicit success.
+Its interface includes failure, effects and cost. External interfaces name
+assumptions and provenance in the resolved declaration and evidence record
+under platform trust policy. Presets add no implicit assertions, traps,
+unchecked assumptions or external-interface status.
 
-Exploratory propositions use a non-exported scratch/conjecture channel with source
-context and `Unestablished` status. They cannot use executable `requires`/`ensures`
-spelling, enter interfaces, act as elaboration/optimization facts or automatically
-become runtime checks. An editor may propose a proof or source edit; promotion
-requires the edit, normal checking and current evidence. The current parser and
-mathematical prototype implement no conjecture syntax.
+Scratch propositions carry source context and `Unestablished` status.
+They stay outside executable `requires`/`ensures`, interfaces, elaboration and
+optimization facts and automatic runtime checks. An editor may propose edits
+or proofs, but promotion requires an edit, ordinary checking and current
+evidence. Conjecture syntax remains outside the parser and mathematical prototype.
 
 ## Claim status, and what each status licenses
 

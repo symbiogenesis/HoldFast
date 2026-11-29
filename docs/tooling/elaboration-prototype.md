@@ -2,63 +2,52 @@
 
 ## Elaboration boundary
 
-The mathematical elaborator consumes schema-2 syntax from the
-[Menhir surface parser](parser.md) and translates its supported fragment to
-Gallina. Its source terms are interpreted by that translation. The source
-digest binds exact input bytes. Kernel replay checks the generated term.
+The elaborator interprets supported schema-2 syntax by translating it to
+Gallina. A digest binds the exact source bytes. Kernel replay checks the
+generated term. [Menhir surface parser](parser.md) ·
 [Source and machine correspondence](../extensions/unified-source-contract.md)
 
 The prototype supports type-valued parameters, definitional reduction and
-compositional constants. General descriptor reflection and generated
-declarations are part of the [metaprogramming design](../extensions/metaprogramming.md).
+compositional constants. The metaprogramming design covers general descriptor
+reflection and generated declarations. [Metaprogramming](../extensions/metaprogramming.md)
 
 ## Default grade checking
 
-Ordinary `holdfast-parser elaborate` and locked mathematical builds replay
-explicit natural-grade annotations before emitting the checked module. A pure
-definition can use `NatExact` or `NatBound` across its graded dependency
-closure. The replay checks annotated dependent functions, type-valued
-polymorphic definitions over predicative `Type` / `Type<n>` universes,
-applications of earlier named definitions, natural indices, `let` bindings
-and indexed records in the supported fragment. A typed `let` supplies its
-declared callable type to an initializer lambda, including the dependent types
-of its parameters and result. A tuple supplies its component types to lambdas
-in each position. In an indexed record match, those types follow the motive
-specialized for the branch. The locked frame client checks the resulting
-callables with exact and bounded natural allowances and replays the emitted
-product's behavior in Rocq. [Locked frame controls](../../tools/tests/test_holdfast_graded_client.py)
+Ordinary `holdfast-parser elaborate` and locked builds replay explicit
+`NatExact` or `NatBound` annotations across a pure definition's graded
+dependencies before emission. The fragment covers dependent functions,
+type-valued polymorphism over predicative `Type` / `Type<n>`, calls to earlier
+definitions, natural indices, `let` and indexed records. A typed `let`
+supplies its declared callable type to an initializer lambda, including
+dependent parameter and result types. Tuples supply component types to
+lambdas. Indexed record matches specialize those types by branch motive.
+The locked frame client checks exact and bounded callables and replays the
+emitted product's behavior in Rocq. [Locked frame controls](../../tools/tests/test_holdfast_graded_client.py)
 
 Locked modules can export a nongeneric record with a natural index and a
-natural vector whose extent uses that index. Graded clients construct the
-record through its qualified name, pass and return it through imported
-callables, and specialize dependent match motives from its declared fields.
-The replay binds the record's resolved identity and the provider's exact
-source. It checks the payload extent and refuses an identically shaped record
-from another declaration. [Exported record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_exported_indexed_record)
+natural vector indexed by it. Clients construct it by qualified name, pass
+and return it through imported callables, and specialize match motives from
+its fields. Replay binds declaration identity and exact provider source,
+checks the payload extent and refuses identical shapes from other declarations.
+[Exported record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_exported_indexed_record)
 
-A canonical `Box` can be constructed, opened, and
-passed or returned across graded callable and public locked-module interfaces. Its grade and payload
-remain distinct in the checked source, and callers of definitions that accept
-or return a graded `Box` must themselves be grade-checked.
-A grade unsupported by replay produces a located refusal before publication.
+A canonical `Box` keeps grade and payload distinct. Clients can construct,
+open, pass and return it across graded callables and public locked-module
+interfaces. Calling a graded `Box` or callback interface requires a
+grade-checked caller. Unsupported grades yield located refusals before publication.
 
-Each graded declaration contributes a receipt digest binding the source,
-certificate and Rocq support. The locked build also binds the support sources
-in its producer identity. The `check-grades` command reports the separate demand
-rows and certificate for inspection. A pure graded caller can apply a public
-first-order, type-polymorphic, graded-box or higher-order definition imported
-under its name, module alias or selected alias, and pass imported graded
-definitions as callback values. Replay checks all arguments in the provider's
-grade domain. Nested calls preserve the declared argument labels through
-partial application and dependent specialization. A directly imported
-canonical `Box` uses the grade domain of its resolved declaration. Qualified
-constructor projections use that same
-domain in computation and in natural type indices. The grade receipt binds
-the declaration's locked identity and source digest. Definitions that accept a
-graded callback or use a graded `Box` interface require a grade-checked caller.
-The caller's receipt binds each reached callable provider's locked identity and
-grade receipt, including providers reached through a private helper in another
-module. General grade domains require further qualification.
+Grade receipts bind source, certificate and Rocq support. Locked build identity
+also binds support sources. `check-grades` reports separate demand rows and the
+certificate. Pure graded callers can use public first-order, type-polymorphic,
+box and higher-order definitions by name, module alias or selected alias, and
+pass imported definitions as callbacks. Replay uses the provider's grade
+domain for arguments. Nested calls retain labels through partial application
+and dependent specialization. An imported canonical `Box` and its qualified
+constructor projections use the resolved domain in computation and natural type
+indices. The grade receipt binds the declaration's locked identity and source
+digest. Caller receipts bind every reached provider's locked identity and grade
+receipt, including through private helpers in other modules. General grade
+domains need further qualification.
 [First-release contract](../language/first-release.md#default-graded-checking)
 
 ## Pure graded source replay
@@ -79,38 +68,33 @@ specialized codomain.
 [Application fixture](../../tools/tests/fixtures/graded-application.hf) ·
 [Type-identity fixture](../../tools/tests/fixtures/graded-type-identity.hf)
 
-A natural `let` accepts a stable initializer formed from names, natural
-literals and addition. The checking rule counts that initializer once, checks
-the local's computation allowance against body demand and substitutes the
-initializer into the result type and its type-use row. The rule covers a local
-with zero computation use whose value still determines a later vector extent.
+A natural `let` accepts a stable initializer of names, natural literals and
+addition. Count the initializer once, check the allowance against body demand,
+and substitute into the result type and type-use row. A local with zero
+computation use can still determine a vector extent.
 [Natural let fixture](../../tools/tests/fixtures/graded-let.hf)
 
-The report binds the source digest and declaration span to the generated Rocq
-replay and the digests of its support files. It gives each binder's exact
-computation and type demand, the dependencies in its annotation and the
-dependencies in the final result type. The replay proves equality with the
-reported rows. In `Specialize`, the argument `n + n` contributes zero
-computation uses and four type uses of `n`, with two in the returned parameter
-type and two in the returned result type.
+Reports bind source digest and declaration span to Rocq replay and support
+digests. Replay proves the reported exact computation and type rows, including
+binder annotation and final result dependencies. In `Specialize`, `n + n`
+contributes zero computation uses of `n` and two type uses each in the returned
+parameter and result types.
 [Source fixture](../../tools/tests/fixtures/graded-dependent.hf) ·
 [Core source replay predicate](../../tools/rocq/graded_core_source.v)
 
 ### Bounded natural grades
 
 Run `python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-bounded.hf Specialize --domain NatBound`
-to replay the same fragment with the checked [`NatBound` admission order](../extensions/graded-foundation.md#dimensions-and-lawful-domains).
-Each binder in the selected definition and its dependencies carries an explicit
-`@ NatBound(n)` allowance. Rocq checks that the reconstructed computation demand
-is at most that allowance. The report's `domain` identifies the order and each
-binder's `computation` entry gives its advertised allowance. Application scales
-computation demand by the callee's advertised bound. Type-use counts and
-telescope dependency rows remain exact under either natural domain.
+to replay explicit `@ NatBound(n)` allowances on all binders in the definition
+and its dependencies. Rocq checks reconstructed computation demand against the
+allowance. The report gives the order in `domain` and the advertised allowance
+in each `computation` entry. Calls scale demand by the advertised bound.
+Type-use and telescope rows remain exact in both natural domains.
+[`NatBound` admission order](../extensions/graded-foundation.md#dimensions-and-lawful-domains)
 
-In `Specialize`, `n` has a zero computation bound and four type uses. The
-returned function advertises two uses of `values` and its implementation uses
-the argument once. The replay rejects a third use against that bound and catches
-changed type-demand rows through its row equality certificate.
+In `Specialize`, `n` has computation bound zero and four type uses. The returned
+function uses `values` once against a bound of two. Replay rejects a third use
+and catches changed type rows by equality.
 [Bounded source fixture](../../tools/tests/fixtures/graded-bounded.hf) ·
 [Core source replay predicate](../../tools/rocq/graded_core_source.v)
 
@@ -205,26 +189,19 @@ client. The extension qualification governs the remaining correspondence duties.
 ## Client upgrade replay
 
 `python tools/run.py holdfast-parser check-upgrade old.hf new.hf --client client.hf`
-compares two revisions of the same named module. Supply additional
-`--client` and `--dependency` files as needed. Each client must transitively
-import the module under review. A successful replay records the SHA-256 of
-both revisions and every fixed source. An elaboration failure identifies the
-baseline or candidate, the affected module, and the source position.
-Imported executable function bodies and their post-state computations are opaque
-to clients. A public mathematical `definition` exports its defining equation;
-a `const` function also commits to its static computation. A client may rely
-on those computations or an exported proof without acquiring a dependency on
-the private body of an ordinary function.
+compares revisions of one named module. Repeat `--client` and `--dependency` as
+needed. Each client must transitively import the module. Success records SHA-256
+for both revisions and all fixed sources. Failure names the revision, module
+and position. Clients can rely on exported proofs, public `definition` equations
+and `const` static computations. Imported ordinary function bodies and
+post-state computations are opaque.
 
-For nested calls to imported functions, the checker can pass the proof of an
-inner call's public postcondition to the outer call's guarantee theorem. It
-matches instantiated premises against the client's proof context and the
-guarantees of calls in the goal, within the ordinary elaboration work budget.
-For example, a provider that promises a positive result can feed a function
-that requires and preserves positivity. The client proof uses both exported
-theorems and can replay with both function bodies opaque. For a function
-that returns another function, its contract applies to the original call.
-Each proof premise still needs a witness when the client applies the result.
+Nested imported calls match instantiated premises against local proof context
+and call guarantees in the goal, within the elaboration budget. A provider
+promising positivity can feed a function requiring and preserving it. The
+proof uses both public theorems with both bodies opaque. A function that
+returns a callable contracts the original call. Applying its result still
+requires a witness for each premise.
 
 The result covers the supplied clients in this mathematical fragment. The
 [release contract](../language/first-release.md#public-api-evolution) also
@@ -232,10 +209,9 @@ accounts for separately compiled consumers, ABI, and replayed kernel evidence.
 
 ## Supported mathematical increment
 
-The elaborator accepts the following parts of the development surface grammar.
-It checks exact syntax bytes, elaborates within bounded work and reduction
-budgets, and emits Gallina with hygienic names. Unresolved types, obligations
-and unsupported constructs produce located refusals.
+Elaboration checks exact syntax bytes under work and reduction budgets and emits
+hygienic Gallina names. Unresolved types, obligations and unsupported constructs
+yield located refusals.
 [Surface grammar](../language/surface-grammar.md) · [Elaborator](../../tools/toolchain/elaborate.py)
 
 ### Types, calls and proofs
@@ -381,22 +357,20 @@ and unsupported constructs produce located refusals.
 
 ## Natural arithmetic
 
-Subtraction, division and remainder on `Nat` need a checked premise.
-For example, `requires used <= total` supplies the bound for
-`total - used`. Closed operands and branch facts can also establish
-the bound. The checker reports a missing premise at the operation.
-`Nat.SaturatingSub(a, b)` is total. Unconstrained function values for
-partial operations still check the resulting body.
+`Nat` subtraction, division and remainder need checked premises. For
+`total - used`, `requires used <= total`, closed operands or branch facts
+can prove the bound. Missing premises point to the operation.
+`Nat.SaturatingSub(a, b)` is total. Unconstrained function values still
+check partial operations in their bodies.
 [Natural operation rules](../language/reference.md#expressions-and-operators)
 
 ## Frozen static tables
 
-A mathematical `const` can store a static vector of scalars, a nested
-vector or a string represented as UTF-8 bytes. The initializer requires empty
-transitive effects, including helper calls, receivers, both conditional
-branches and callbacks. The 64-slot budget counts vector elements at all
-levels. Two 31-element rows use 64 slots, counting both rows as outer elements.
-Symbolic initializers defer evaluation until closed specialization.
+A mathematical `const` stores static scalar or nested vectors or UTF-8 byte
+strings. Its initializer requires empty transitive effects across helpers,
+receivers, both branches and callbacks. The 64-slot budget counts every level,
+so two 31-element rows use 64 slots. Symbolic initializers evaluate at closed
+specialization.
 
 Emission includes a `_freeze` equality checked by Rocq conversion and
 a `holdfast_freeze_observe` transport term. Locked builds bind the

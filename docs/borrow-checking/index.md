@@ -4,9 +4,9 @@
 
 # Borrow checking and ownership
 
-Borrow checking is a compile-time analysis that tracks who can use a value, what
-access they have, and how long that access lasts. It can prevent a reference from
-outliving its data or a mutation from invalidating a live reference.
+Borrow checking tracks who can access a value, how, and for how long. At compile
+time, it can catch a reference that outlives its data or a write that invalidates
+a live reference.
 
 [See a borrow checker accept and reject a call](#disjoint-loans) ·
 [See argument modes in the Playground](../index.html#argument-modes)
@@ -17,13 +17,12 @@ outliving its data or a mutation from invalidating a live reference.
 
 | Concept | What the checker tracks |
 | --- | --- |
-| Ownership | The owner controls the resource. Moving ownership transfers that control and makes the moved-from binding unavailable. |
-| Aliasing | Two access paths alias when they refer to overlapping storage. Shared reads can coexist. An exclusive loan suspends competing access to the borrowed storage while it is live. |
-| Lifetime | A borrow grants temporary access while the owner keeps the resource. The borrow must end before the resource it refers to goes away. In HoldFast, the end can depend on which path through the function still uses the loan. |
+| Ownership | Moving transfers control of a resource and makes the original binding unavailable. |
+| Aliasing | Paths alias when they refer to overlapping storage. Shared reads can coexist. A live exclusive loan suspends competing access. |
+| Lifetime | A loan lends access while the owner keeps the resource. It must end before the resource goes away. Its end can vary by control-flow path. |
 
-Readers familiar with Rust's `&T` and `&mut T` will recognize shared and exclusive
-access. HoldFast uses explicit modes on ordinary call arguments so the access
-granted is visible at the call site.
+HoldFast exposes shared and exclusive access, familiar from Rust's `&T` and
+`&mut T`, as explicit modes on call arguments.
 [The Rust Book on references and borrowing](https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html)
 
 <a id="loan-modes"></a>
@@ -32,22 +31,19 @@ granted is visible at the call site.
 
 | Mode | Access rules |
 | --- | --- |
-| `in` grants shared read access | Other shared loans can overlap the same place. An overlapping write must wait for those loans to end. |
-| `ref` grants exclusive access | The callee can read and write an initialized place. Overlapping parent access is suspended until the loan ends. Proven disjoint places can stay available. |
-| `out` lends a place for initialization | The callee establishes an initialized value on every normal return. Reads through the loan require prior initialization. |
-| `move` transfers ownership | A call can consume an argument for an `owned` parameter. The caller's moved-from binding becomes unavailable. |
+| `in` | Share read access. Overlapping writes wait until the loans end. |
+| `ref` | Read and write an initialized place exclusively. Overlapping parent access is suspended. Proven disjoint places remain available. |
+| `out` | Lend storage for initialization on every normal return. Reads require prior initialization. |
+| `move` | Transfer ownership to an `owned` parameter, consuming the caller's binding. |
 
-See the
-[language reference on loans and parameter modes](../language/reference.md#loans-and-parameter-modes)
-for how these rules apply to calls and receivers.
+[Loan modes for calls and receivers](../language/reference.md#loans-and-parameter-modes)
 
 <a id="disjoint-loans"></a>
 
 ## Example of borrowing two elements of the same vector
 
-`ReadAfterClear` gives `ClearPeer` a shared loan of the source row and an
-exclusive loan of the target row. The helper empties the target before reading
-the source, so the two loans must cover different rows.
+`ReadAfterClear` lends the source row for reading and the target row exclusively.
+Because `ClearPeer` empties the target first, the loans must cover different rows.
 
 ```hf
 module NestedIndexedInvalidation;
@@ -68,16 +64,13 @@ public Result<byte, bool> ReadAfterClear(ref Vec<Seq<byte>, 3> rows, Nat i, Nat 
 }
 ```
 
-The range checks restrict both indices to rows 0 and 1. The `i != j` guard
-proves that the loans cover disjoint storage. For `i = 0` and `j = 1`, the
-helper clears row 1 and reads the first byte of row 0 if that row is nonempty.
-Row 2 stays untouched.
+The range checks limit both indices to rows 0 and 1. The `i != j` guard proves
+disjointness. With `i = 0` and `j = 1`, the helper clears row 1, reads the first
+byte of row 0 if present, and leaves row 2 untouched.
 
-Remove only `&& i != j` and the two indices can now name the same in-bounds row.
-The native checker rejects the call at `ref rows[j]` because it cannot prove that
-this loan is disjoint from the shared argument. The regression test checks that
-refusal and independently replays the accepted example's read and writeback
-properties in Rocq.
+Remove `&& i != j` and both indices can name the same row. The native checker
+rejects `ref rows[j]` because disjointness is unproved. The regression test checks
+that refusal and independently replays the accepted read and writeback in Rocq.
 [Complete HoldFast source](../../tools/tests/fixtures/nested-indexed-invalidation.hf) ·
 [Nested-row replay and comparison](../language/loan-analysis.md#nested-row-invalidation)
 
@@ -85,9 +78,8 @@ properties in Rocq.
 
 ## Example of an initialization loan
 
-Here `InitBounds` assigns two outputs. Its `requires` clause limits the input, and
-its `ensures` clauses let the caller reason about the initialized values after the
-call.
+`InitBounds` bounds its input with `requires` and specifies both initialized
+outputs with `ensures`.
 
 ```hf
 module LoanExample;
@@ -110,41 +102,36 @@ public u32 SumInitializedBounds()
 }
 ```
 
-The `out var` arguments create two new locals. After the call, `low` is 11 and
-`high` is 12. The postcondition of `SumInitializedBounds` states their sum. Remove
-`high = low + 1;` and the native checker refuses the return because `high` remains
-uninitialized.
+`out var` creates two locals. The call sets `low` to 11 and `high` to 12, giving
+the postcondition's sum of 23. Remove `high = low + 1;` and the native checker
+refuses the return with `high` uninitialized.
 [Initialization example in the source module](../../examples/dependent.hf)
 
 <a id="loan-ends"></a>
 
 ## When does a borrow end?
 
-The last use of a borrowed view can differ across branches. In `ObserveAndWrite`,
-`selected` is a read-only view of the byte at index `i`. When `readFirst` is true,
-the function reads and saves the byte, ends the loan, then overwrites `values[i]`.
-When `readFirst` is false, the function still needs the view. It writes to
-`values[0]` only if `i != 0` proves that the write touches a different byte.
+In `ObserveAndWrite`, `selected` is a read-only view of `values[i]`. With
+`readFirst` true, the function saves the byte, ends the loan, then overwrites
+`values[i]`. With `readFirst` false, the view stays live, so writing `values[0]`
+requires `i != 0`.
 
-Move the first read of `selected[0usize]` after the overwrite and the checker
-rejects that read. The same conflict occurs on the second path if the write targets
-`values[i]`.
+Move the first read of `selected[0usize]` after the overwrite, or change the
+second path to write `values[i]`. Both edits conflict with the live view.
 [Complete branch example](../../tools/tests/fixtures/branch-view-last-use.hf) ·
 [Branch-local borrowing checks](../language/loan-analysis.md#branch-local-view-use)
 
-A function that returns a borrowed view can instead carry the loan into the caller.
-The packet validator does this on success and returns a read-only slice of the
-destination.
+Returning a borrowed view carries the loan into the caller. On success, the
+packet validator returns a read-only destination slice.
 [Run the packet validator and try a write through its read-only view](../tooling/packet-walkthrough.md#success-returns-a-read-only-view-of-the-destination)
 
 <a id="borrow-local"></a>
 
 ## Check loans with the native tools
 
-Run this command from the repository root to launch the native Playground. Use
-`python3` on Linux. Open the printed URL, load the complete source for an example
-above, and select **Compile**. Apply the edit described in the example and
-compile again to see the diagnostic.
+From the repository root, launch the native Playground with `python` on Windows
+or `python3` on Linux. Open the printed URL and **Compile** a complete example
+above. Apply its edit and compile again to see the diagnostic.
 [Playground launch guide](../tooling/playground.md#scope-and-launch)
 
 ```shell
@@ -152,6 +139,5 @@ python tools/run.py holdfast-playground
 ```
 
 The hosted Playground evaluates supported mathematical examples. Local elaboration
-checks these loans and emits Gallina. Independent replay can then check properties
-of that mathematical model.
+checks these loans and emits Gallina for independent replay of model properties.
 [Replaying proofs with Rocq](../formal-verification/index.md#kernel-replay)

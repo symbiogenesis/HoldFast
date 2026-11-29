@@ -5,32 +5,38 @@
 
 ## Scope and shared interface
 
-Each selected cell, dynamic borrow or concurrent protocol needs a concrete
-consumer and checked representation and operation laws. Sealed interfaces grant
-only their declared operation rights. The [synchronous library contract](../language/first-release.md#ownership-libraries)
-specifies ordinary ownership and loans.
+Cells, dynamic borrows and concurrent protocols need clients and checked
+representation and operation laws. Sealed interfaces grant only declared rights.
+[Ordinary ownership and loans](../language/first-release.md#ownership-libraries)
 
-Use the [resource and computation interface](graded-foundation.md#resource-and-computation-interface): stable `Gamma`, separate computation/type use and dependency rows, and `Delta` for owners, loans and protocols. Outcome-indexed transitions retain captures, effects, event counts, representation and exit duties. This specializes the [synchronous core](../language/core-design.md#judgments-and-interpretations), without a second resource interpretation.
+The core judgment supplies stable `Gamma`, use and dependency rows and `Delta`
+for owners, loans and protocols. Outcome-indexed transitions preserve captures,
+effects, event counts, representation and exit duties.
+[Resource interface](graded-foundation.md#resource-and-computation-interface) ·
+[Core judgments](../language/core-design.md#judgments-and-interpretations)
 
-`Capture`, `Dup`, `Dispose`, `Suspend`, `Transfer` and `Share` need semantic evidence. A grade counts invocations only through its trace interpretation; it creates neither ownership, access authority nor release. `Own(r,shape,snapshot)` belongs in `Delta`; stable identity `r` and historical snapshots may index `Gamma`, never unsynchronized current contents.
+`Capture`, `Dup`, `Dispose`, `Suspend`, `Transfer` and `Share` need resource
+laws. Invocation counts need trace interpretation. `Own(r,shape,snapshot)`
+belongs in `Delta`. Stable identity `r` and historical snapshots can index
+`Gamma`. Current contents require synchronization.
 
 The concurrent candidate uses private packets and tasks with an atomic scalar
-counter. It needs an actual consumer and a proof over the selected memory
-model. [Atomic profile](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-15-026)
+counter. Qualify it with a client and proof over the selected memory model.
+[Atomic profile](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-15-026)
 · [Exclusive-access constraints](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-096a)
 
 ### Interpretation commitment
 
-Local operations use the selected resource logic. Target operations and
-interference refer to the pinned Sail term. Substitution, capture, exit
-preservation and erasure quantify over those computations and their
-representations. [Frontend admission](full-language-review.md#frontend-admission)
+Interpret local operations in the resource logic and target operations and
+interference in pinned Sail. Prove substitution, capture, exit preservation
+and erasure over those computations and representations.
+[Frontend admission](full-language-review.md#frontend-admission)
 
 ## Representation, authority and open invariants
 
 A cell declaration binds identity, domain, fixed footprint/layout, lifetime/generation, contents type, invariant, transitions, interference, operation rights and concrete memory representation. The latter includes CHERI permissions, tags, provenance, temporal state and initialization; naming an invariant proves none of them.
 
-The proposed proof interface is schematic; its arrows relate assertions about the selected anchor computation and grant no independent operational semantics:
+The arrows relate assertions about the selected anchor computation.
 
 ```text
 CellDecl(c, domain, generation, footprint, representation, invariant, protocol)
@@ -43,16 +49,13 @@ close: Open(c, scope, s) * Representation(c, s') * invariant(s')
        * CloseDebt(c, scope) -> Closed(c, s')
 ```
 
-Opening requires exclusive permission, a mask that prevents reentry and
-separation from overlapping representation permissions outside the block.
-With named invariant clauses, `open (ref ...) lifts Clause, ... { ... }` opens
-only the listed clauses and records them in `CloseDebt(c, scope, lifted)`. An
-unlifted clause stays active. A write that invalidates it must re-establish it
-at that write. Reprove the lifted clauses at the closing brace. While the debt
-is live, the block forbids early exits (`return`, `break`, `continue`, `?`),
-suspension, handler capture and whole-receiver calls. Nested openings follow
-an acyclic order over nonconflicting footprints, with a frame law to preserve
-unborrowed resources. [Selective invariant syntax](../language/surface-grammar.md#resource-contracts-and-lexical-handler-capabilities)
+Opening needs exclusive permission, a reentry mask and separation from
+overlapping permissions. `open (ref ...) lifts Clause, ... { ... }` records
+`CloseDebt(c, scope, lifted)`. Restore lifted clauses at the closing brace and
+unlifted clauses at every write that invalidates them. Live debt forbids
+`return`, `break`, `continue`, `?`, suspension, capture and whole-receiver calls.
+Nest in acyclic order over disjoint footprints and frame unborrowed resources.
+[Selective invariant syntax](../language/surface-grammar.md#resource-contracts-and-lexical-handler-capabilities)
 
 A local opening permits no interfering activation before close. A concurrent invariant opens only for a proved logically atomic operation or a proved exclusive ownership phase; an indivisible AMO does not make surrounding code atomic. Close consumes its debt once, restores the current representation and ends interior loans before return.
 
@@ -76,11 +79,10 @@ A scoped callback cannot suspend, capture control, call unknown/reentrant code, 
 
 ## Checked dynamic borrows
 
-`BorrowCell(d,c,T,I)` supports aliases within one domain. Its sealed guard
-states are `Idle(v)`, `Readers(v,S)` with a bounded set of live reader identities
-`S`, and `Writer(v,g)` with a unique write guard `g`. A local implementation
-using a counter and guard slots must prove identity correspondence, absence of
-overflow and exact decrement on release.
+`BorrowCell(d,c,T,I)` supports aliases within a domain. States are `Idle(v)`,
+`Readers(v,S)` for a bounded set of live identities and `Writer(v,g)` for one
+write guard. A counter and guard-slot implementation proves identity
+correspondence, overflow exclusion and exact decrement at release.
 
 | Transition | Required result |
 | --- | --- |
@@ -92,19 +94,17 @@ overflow and exact decrement on release.
 | Release read guard | Consume its identity once, remove exactly that reader, and restore `Idle` only when no reader remains. |
 | Release write guard | End descendants, prove the invariant of the final value, consume guard and close debt, and restore `Idle`. |
 
-Public `with_try_read` and `with_try_write` bracket nonescaping library guards.
-Clients must examine conflict and capacity results. Each successful acquisition
-creates a release obligation. The checker rejects a missing or duplicate
-release, a duplicated guard, or a forged decrement.
+Public `with_try_read` and `with_try_write` bracket nonescaping guards. Examine
+conflict and capacity results and release each guard once. The checker rejects
+duplicated guards, missed or repeated releases and forged decrements.
 
 Reader guards permit compatible reads and forbid footprint mutation; writer guards exclude all overlapping parent, wrapper, device and closure access. Reborrows suspend parents until descendants end. Both scopes forbid suspension/capture, including ready `await`; a future stable read-guard extension needs its own `Suspend`, represented lifetime and cancellation release proof. A conflict branch runs only the sealed state operation, with no callback or second opening.
 
 ## Snapshots and dependent indices
 
-`Snapshot(c,e,x)` relates immutable `x` to the value at observation event `e`.
-The event is logical unless the interface explicitly represents it. Using `x`
-as a fact about current contents requires fresh agreement and read permission.
-A concurrent scalar observation describes the scalar at one linearization point.
+`Snapshot(c,e,x)` records immutable `x` at logical event `e` unless the
+interface represents it. Current facts need fresh agreement and read
+permission. Concurrent scalar observations describe one linearization point.
 
 For a packet with capacity `N`, represented length `n` and `length(xs) = n <= N`, snapshot `n0,xs0` remains stable after replacement with length `n1`. `i < n0` still indexes `xs0`; current access needs fresh permission and `i < n1`. A type-changing shape update consumes the old owner and returns a dependent pair with represented `n1` and erased inequality proof.
 
@@ -164,14 +164,12 @@ Ztso lacks general store-to-later-load ordering. Reclamation needs terminal ackn
 
 ## Concrete scalar service and composed client
 
-This later concurrent-library candidate uses an aligned atomic `u64`
-`CountCell(c,g)` to sum committed packet lengths. The counter starts at zero for
-generation `g`, stores only the sum and requires private capabilities and
-operation rights. `AddOnce(c,g,k,n)` is a unique resource token for live request
-`k` and represented length `n`. Issue it only when the committed sum plus all
-outstanding allowances, including `n`, fits in `u64`. Commit consumes the token
-and adds `n` to the sum. Pre-commit cancellation retires it and frees reserved
-range. New traffic needs fresh allowance or a quiescent generation reset.
+The concurrent candidate sums committed packet lengths in an aligned atomic
+`u64` `CountCell(c,g)`, zeroed per generation and requiring private capabilities
+and operation rights. Issue the unique `AddOnce(c,g,k,n)` for live request
+`k` and represented length `n` only if the sum and all allowances fit in `u64`.
+Commit consumes the token and adds `n`. Precommit cancellation retires the
+token and frees its range. New traffic needs fresh allowance or a quiescent reset.
 
 ```text
 commit_add(private_handle, AddOnce(c,g,k,n), represented n)
@@ -207,9 +205,9 @@ Ordinary outcome-indexed exits restore invariants and end guards without unprove
 
 | Exit or control event | Closure obligation |
 | --- | --- |
-| Fallthrough, ordinary return, `Result` propagation | End descendants, consume close/release debts, establish outcome-tagged cell state and resources (rollback only if contracted). |
+| Fallthrough, return, `Result` propagation | End descendants, discharge close/release debts and establish the outcome's cell state and resources. Roll back only if contracted. |
 | `break`, `continue`, bounded-loop back edge | Close loop-local invariants/guards and restore loop predicate before jump. |
-| Effect operation, callback, reentrant call | Close before any potentially capturing/suspending/reentrant call (certified local callbacks run inside only if contracted free of those effects/captures). |
+| Effect operation, callback, reentrant call | Close before calls that can capture, suspend or reenter. Running a callback while open requires a contract excluding those behaviors. |
 | Ready/pending `await`, cancellation checkpoint | Closed invariants, no default guards, stable frame storage, explicit `Suspend`/cleanup derivation (direct helpers share the task without fresh guard/cancel budgets; ready does not skip checkpoint). |
 | Handler discard / deferred multi-shot | Account for transitive `Dispose` or `Dup` (open debts/guards/allowances fail unsupported discard/duplication). |
 | Accepted cancellation | Enter bounded cleanup with invariant closed, retire/return tokens, join before reuse. |

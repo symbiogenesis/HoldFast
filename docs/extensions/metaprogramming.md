@@ -5,43 +5,38 @@
 
 ## Product and scope
 
-The first-release design uses ordinary total pure computation for
-required-static constants and finite specialization. A selected library
-derivation needs an actual client and an independently specified input and
-output contract. [First-release boundary](../language/first-release.md#release-boundary)
+The first release uses total pure computation for required-static constants
+and finite specialization. Each library derivation needs a client and an
+independent input/output contract. [First-release boundary](../language/first-release.md#release-boundary)
 
-Broader typed introspection, boilerplate derivation and hygienic construction of
-definitions/evidence are later options. Their admission requires a named consumer,
-measured authoring or maintenance benefit over ordinary libraries, and the
-composition proofs for the features actually used. Ordinary clients call generated
-APIs like other library APIs; generation stays visible through navigation,
-diagnostics and inspectable output. The rules below constrain a selected extension
-without making the entire extension a first-release dependency.
+Broader introspection, derivation and hygienic construction of definitions and
+evidence need a named client, measured authoring or maintenance gains over
+ordinary libraries, and composition proofs for the selected features. Clients
+call generated APIs normally. Navigation, diagnostics and inspectable output
+expose generation.
 
-The [mathematical prototype](../tooling/elaboration-prototype.md#supported-mathematical-increment)
-checks type-valued parameters, computed types and bounded definitional
-computation. General introspection and generation require the checked descriptor
-and construction interfaces below. [Frontend admission](full-language-review.md#frontend-admission)
+The mathematical prototype checks type-valued parameters, computed types and
+bounded definitional computation. General introspection and generation need
+checked descriptors and construction.
+[Prototype](../tooling/elaboration-prototype.md#supported-mathematical-increment) ·
+[Frontend admission](full-language-review.md#frontend-admission)
 
 ## Evaluation and phase boundaries
 
-Reuse ordinary total pure functions for mathematical computation, type functions,
-static values and generator libraries. Generic definitions check symbolically
-under declared static requirements. At each demanded instantiation, required-static
-inputs must resolve to admissible closed values before emitting its specialization;
-an unavailable input leaves a located obligation or refusal, never an implicit
-runtime fallback. Infer routine static arguments from a declared interface; public
-requirements remain explicit. A declaration `const T Name = EXPR;` requires a static value. A function
-`const T F(...)` can be called from static expressions and at runtime.
-A parameter `const U configuration` requires a static argument at each call.
-A local constant can compute a plan from that configuration while the enclosing
-function processes runtime data. [Required-static grammar](../language/surface-grammar.md#required-static-constants)
+Use total pure functions for mathematical computation, types, static values
+and generators. Check generics symbolically under declared static requirements.
+Each demanded specialization requires admissible closed inputs before emission.
+Unavailable inputs leave a located goal or refusal. Infer static arguments from
+the interface and declare public requirements explicitly. `const T Name = EXPR;`
+requires a static value. Call `const T F(...)` statically or at runtime.
+`const U configuration` requires a static argument at every call. A local
+constant can compute a plan for the enclosing runtime function.
+[Required-static grammar](../language/surface-grammar.md#required-static-constants)
 
-Static parameter requirements belong to callable interfaces, including dependent
-function telescopes and contextual or explicitly typed lambdas. Partial
-application preserves the requirements on remaining inputs. Replacing such an
-interface with an ordinary runtime-parameter function type is refused when that
-would permit a caller to omit a required static argument.
+Dependent callable telescopes and inferred or explicitly typed lambdas retain
+static parameter requirements. Partial application keeps requirements on
+remaining inputs. Reject conversion to a runtime-parameter callable if it
+would let callers omit a required static argument.
 
 ```hf
 public const Nat Square(Nat value) => value * value;
@@ -53,12 +48,11 @@ public const Nat Gain = 4;
 public Nat Process(Nat sample) => ApplyGain(gain: Gain, sample: sample);
 ```
 
-`Process` uses the computed multiplier with runtime samples. Passing its runtime
-sample as `gain` is refused even if another helper would ignore that input.
-Ordinary admitted total pure helpers remain usable by constant initializers.
-The mathematical frontend freezes scalar and nested vector tables, including
-UTF-8 literal bytes, and emits a conversion proof for the declared
-interpretation. [Frozen static tables](../tooling/elaboration-prototype.md#frozen-static-tables)
+`Process` combines a static multiplier with runtime samples. A runtime sample
+cannot supply `gain`, even to a helper that ignores it. Constant initializers
+can call admitted total pure helpers. The frontend freezes scalar and nested
+vector tables, including UTF-8 literal bytes, and proves conversion to their
+declared interpretation. [Frozen static tables](../tooling/elaboration-prototype.md#frozen-static-tables)
 
 Required-static availability is independent of the
 [foundation's dimensions](graded-foundation.md#dimensions-and-lawful-domains):
@@ -71,18 +65,15 @@ Required-static availability is independent of the
 | Static versus owned | A type or resource description conveys no live memory permission, CHERI capability or protocol token. |
 | Definition versus generated program | The generator's evaluation is distinct from executing the program it constructs. Quoted or constructed target operations are not performed by inspecting their syntax. |
 
-Kernel conversion executes only admitted total pure definitions, retaining CIC's
-universe and equality rules. Introspection queries obtain explicit metadata from
-the frontend; they add no reflective primitive to kernel conversion. General
-proof search and untrusted procedural generation may run with bounded failure
-outside conversion and propose terms for ordinary checking. A timeout supplies no
-equality, inequality or proof; an unfinished result cannot enter an accepted build.
+Kernel conversion runs admitted total pure definitions under CIC's universe and
+equality rules. Introspection reads frontend metadata outside conversion.
+Bounded proof search and untrusted generators propose terms for ordinary
+checking. Timeouts leave unresolved goals and block build acceptance.
 
-Static computation uses declared mathematical or target-specific integer
-semantics. Target widths, endianness, layouts, capability formats and ABI come from
-the selected target description, never the build host's pointer width or memory
-layout. Static constants used at runtime require checked finite representations.
-Unbounded mathematical values do not acquire a runtime encoding by specialization.
+Static computation uses mathematical or declared target integer semantics.
+Widths, endianness, layouts, capability formats and ABI come from the target
+description. Runtime constants, including specialized mathematical values,
+need checked finite representations.
 
 Two-Level Type Theory and closure-free staged compilation inform the separation
 between static computation and first-order systems execution. A HoldFast lowering

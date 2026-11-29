@@ -1,20 +1,17 @@
 # Workflow and artifact comparison
 
-The [release contract](../language/first-release.md#release-boundary) defines
-the language and artifact endpoint. This document defines adoption criteria
-and conditional trials for bounded copying and a private linked queue.
-[PLAN.md](../../PLAN.md) tracks which work is active.
+Adoption criteria and conditional trials for bounded copying and private queues
+use the [release endpoint](../language/first-release.md#release-boundary).
+[PLAN.md](../../PLAN.md) tracks active work.
 
 <a id="commissioning-disposition"></a>
 
 ## Comparison prerequisites
 
-A comparison requires a consumer blocked by the retained route, checked
-primitive and representation laws, reproducible implementations, an independent
-baseline, and an estimate with a stop threshold. Record a new suffixed
-[checklist item](../../PLAN.md#checklist-conventions) before commissioning the
-trial. Artifact comparisons use the pinned Sail model. A replacement model
-requires qualification under the [whole-system contract](../extensions/unified-source-contract.md).
+Commission only with a consumer blocked by the retained route, checked primitive and
+representation laws, reproducible implementations, an independent baseline, and
+an estimate with a stop threshold. Add a suffixed [checklist item](../../PLAN.md#checklist-conventions).
+Use pinned Sail or qualify its replacement under the [whole-system contract](../extensions/unified-source-contract.md).
 
 ## First-release qualification and adoption
 
@@ -26,29 +23,38 @@ Assess the [bounded first release](../language/first-release.md#release-boundary
 | Recurring developer value | Measure authoring, annotation, review, and repair separately across an independent client, contract change, representation change, and semantics-preserving refactor. Record diagnostics/checking latency, resource costs, and unsupported patterns; hidden manual rewrites or repeated proof reconstruction count against the result. Freeze tasks, baseline, and material-benefit criteria before observing results. |
 | Product adoption | Record establishment, shared maintenance, per-client costs, and measured target envelopes. Projected amortization must state workload and uncertainty; two initial small clients need not repay all foundations. Must identify an independently reviewed useful benefit and acceptable recurring cost without weakening mandatory guarantees. |
 
-Candidates must preserve correctness, authority, confidentiality, declared termination/progress, and hard admission limits. Performance comparisons share endpoint and target; selected optimizations may trade code size, cycles, or reserved space inside a separately reviewed envelope—report every affected case/dimension, including regressions. Missing target measurements yield no performance verdict. Do not require universal improvement across metrics or average a safety/hard-budget failure into a passing score.
+Preserve correctness, authority, confidentiality, declared termination and progress, and hard admission limits. Compare performance at the same
+endpoint and target. Optimizations may trade size, cycles or reserved space within a separately reviewed envelope. Report all affected cases and
+dimensions, including regressions. Averages cannot excuse safety or hard-budget failures. A performance verdict requires target data.
 
-[Two-client thresholds](#accounting-and-decision-thresholds) apply to the copying comparison; release adoption freezes workloads, endpoint, resource envelope, and thresholds for the actual clients beforehand.
+Use the [two-client thresholds](#accounting-and-decision-thresholds) for copying. Freeze actual release workloads, endpoint, envelope and adoption
+thresholds before trials.
 
 ### What a caller can prove from the public contract
 
-Before building the held-out package, its author records legal inputs, expected
-observations on each exit, an input that distinguishes two observable outcomes,
-and choices left to the provider. To test the strength of a public law, weaken
-it and find a legal input for which the weaker law permits two outcomes. Check
-that an independent expectation rejects the wrong outcome and that the original
-caller proof loses its guarantee. Restore the law and replay the proof.
-[Wrong-store case](#change-and-weakening-probes)
+Before building, the held-out author freezes legal inputs and resource permissions
+independently of provider preconditions, plus per-exit observations, a distinguishing
+input and provider choices. Weaken a law
+and find a legal input permitting two outcomes. Require the independent expectation
+to reject the wrong result and the original proof to lose its guarantee. Restore
+the law and replay. [Wrong-store case](#change-and-weakening-probes)
 
-Freeze the caller's entry domain and resource permissions independently of provider preconditions. Compatible replacements must prove every old legal call satisfies new preconditions and each reachable exit delivers the promised value, resources, effect bound, and termination. Test this by tightening a precondition just enough to exclude a prior witness (for the validator: a readable 3-byte packet and disjoint writable 8-byte destination; requiring 4 bytes removes the framing-error guarantee and disqualifies the interface).
+For compatibility, prove old legal calls meet new preconditions and that every reachable exit preserves promised values, resources, effects and
+termination. Test a stricter precondition that excludes an old witness. Requiring four readable bytes excludes the validator's legal three-byte packet
+with disjoint writable eight-byte destination and removes its framing-error guarantee.
 
-Supply the caller only the published interface (laws and exposed computational definitions). Build/check the caller before and after private provider representation changes, renewing locks and artifact evidence each time. Record repaired provider laws, caller code/proof edits, and any private facts learned; credit proof reuse only when unchanged caller code/proof replays against the frozen interface ([representation comparison](#representation-transfer-comparison) tracks provider proof work).
+Build the caller using only published laws and computational definitions. Repeat after private representation changes with renewed locks and artifact
+evidence. Log repaired provider laws, caller edits and private facts learned. Credit proof reuse when the unchanged caller code and proof replay.
+[Provider proof work](#representation-transfer-comparison)
 
 ### Reviewing a public contract change
 
-For releases or package upgrades, diff locked interfaces and evidence to identify, per changed claim, the affected caller and gained/lost premise, observable result, or resource (authority, effects, permitted leakage, progress, resource bounds). Track transitive assumption shifts and responsible components separately; an unchanged signature acquiring a trusted foreign dependency must display that path.
+Diff locked interfaces and evidence by changed claim and affected caller. Record gained and lost premises, results, authority, effects, leakage,
+progress and bounds. Show transitive assumption changes and paths, including trusted foreign dependencies added behind an unchanged signature.
 
-Compatibility requires [caller obligations](#what-a-caller-can-prove-from-the-public-contract) under prior assumptions at the claimed endpoint (new premises may be discharged from them with checked evidence; unresolved ones stay open). Intentional trust/behavior changes follow the [public API evolution policy](../language/first-release.md#public-api-evolution); retain independent behavioral review alongside compatibility so weaker-spec passes remain visible.
+Prove [prior caller obligations](#what-a-caller-can-prove-from-the-public-contract) at the claimed endpoint. Discharge new premises from prior
+assumptions with checked evidence or leave them open. Apply [API evolution rules](../language/first-release.md#public-api-evolution) to intentional
+changes. Independent review checks for weaker behavior even when compatibility checks pass.
 
 Exercise both kinds of change across two clients.
 
@@ -64,9 +70,12 @@ Exercise both kinds of change across two clients.
 
 ### Cost of the verified abstraction
 
-Compare the held-out client to a handwritten baseline matching behavior, safety guarantees, and resource bounds on the same target, ABI, and backend config. Inventory erased facts versus surviving operations (incoming checks, failure branches, copies, allocation) tied to lowering and the [admitted image](compiler-route-contract.md#equivalent-artifact-endpoint). Inspect lowered calls (and inlined bodies) for erased proof parameters; any extra argument, stored witness, or branch solely carrying a proof fails erasure.
+Match the handwritten baseline's behavior, guarantees, resource bounds, target, ABI and backend. Trace surviving checks, failure branches, copies and
+allocation to lowering and the [admitted image](compiler-route-contract.md#equivalent-artifact-endpoint). Review lowered calls and inlined bodies. A
+proof-only argument, stored witness or branch fails erasure.
 
-Report code bytes, stack, peak storage, per-case memory traffic, and cycles on agreed success/failure paths with instruments or checked bounds; keep proof-checking time in developer metrics. Missing target measurements or equivalent baselines leave cost comparisons open; apply frozen client thresholds where measured.
+Report code bytes, stack, peak storage, traffic and cycles on agreed exit paths using instruments or checked bounds. Charge proof checking to
+developer effort. Apply frozen thresholds once equivalent baseline and target measurements exist.
 
 ### Representation-transfer comparison
 
@@ -92,11 +101,14 @@ Name experiment author, baseline author, and a reviewer independent of implement
 
 ## Operational subset and observations
 
-The pilot uses sequential, total, bounded byte-buffer code: fixed destination capacity, runtime length, erased bounds evidence, explicit failures, and a callback-shaped scoped loan. Each candidate has one authoritative executable definition and independently reviewed behavior; generated implementations, representations, and proofs carry provenance and are regenerated, never hand-repaired.
+Use total, sequential byte code with fixed destination capacity, runtime length, erased bounds, explicit failures and a scoped callback loan. Each
+candidate has one executable definition and independent behavior review. Track provenance and regenerate generated code, representations and proofs.
 
-Keep runtime branch inputs (lengths, discriminants). The representation relation defines byte order, integer widths/overflow, capability provenance/bounds/permissions, initialization, layout, and abstract-owner/concrete-byte correspondence, connected to admitted CHERI semantics (not generic byte or printer-assigned models).
+Keep runtime lengths and discriminants. Bind byte order, word widths/overflow, capability provenance/bounds/permissions, initialization, layout and
+owner-to-byte correspondence to admitted CHERI semantics.
 
-Freeze declaration-owned capacity `C`, stable readable source extent, exclusive capacity-`C` destination, and disjointness witness for both clients. Verify representations of `C`, indices/lengths, receiver-relative bounds, and unexecutable symbolic overflows; derive target input sizes from the frozen owner without duplicating layout constants.
+Freeze capacity `C`, stable readable source extent, exclusive destination and source/destination disjointness. Check capacity, indices, lengths,
+relative bounds and symbolic overflows. Derive target inputs from the frozen owner to avoid copying layout constants.
 
 ### P: composed positive client
 
@@ -187,7 +199,10 @@ Compare C#/Dafny and Rust/Verus only on matching bounded algorithms/behaviors, l
 
 ### Proof search and replay under change
 
-Before the first edit, freeze interactive inference, batch search, and kernel replay limits, enabled [checking tiers](verification-strategy.md#layered-proof-and-staging), and solver settings; candidate proof-producing or reflective tiers (such as Versioned/Verified E-Graphs and SMTCoq/Trakt/Sniper) remain subject to the same frozen limits, search-off certificate replay checks, and closed-assumption audits. Exhausted searches emit the residual proposition at its source site, local facts, and hit limit so authors can supply a matching lemma. Record time to first feedback, remaining goals, proof diffs, and fresh replay time (hosted apps set custom limits; copying pilot uses [existing thresholds](#accounting-and-decision-thresholds)).
+Before editing, freeze enabled [checking tiers](verification-strategy.md#layered-proof-and-staging), inference, batch search and kernel replay limits,
+and solver settings. Apply the same limits, search-off replay and closed-assumption audits to candidate Versioned/Verified E-Graphs and
+SMTCoq/Trakt/Sniper. Exhaustion reports the proposition, source site, local facts and limit so a lemma can discharge it. Log latency, remaining goals,
+proof diffs and fresh replay time. Hosted apps set their limits. The copying pilot uses [fixed thresholds](#accounting-and-decision-thresholds).
 
 For the packet and independent package trial, track per-goal discharge methods, consumed defs/instances/assumptions, replayable certificates, and exact source/target/checker bindings, exercising:
 
@@ -252,17 +267,24 @@ Apply [Q1's limits](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/i
 
 ## Review and evidence endpoints
 
-Verify that each claimed entry case has a legal witness, that invalid probes fail
-their intended obligation, and that the frozen expectations reject wrong
-outcomes. **Source-verified** requires source proofs. **Artifact-connected**
-adds a checked lowering and link relation to the exact final bytes.
-**Production-qualified** adds admission, resource, security, and target evidence.
-Hardware refinement and silicon measurements have their own evidence endpoints.
+Require legal entry witnesses, intended failures and frozen expectations that
+reject wrong outcomes. **Source-verified** requires source proofs.
+**Artifact-connected** adds checked lowering and linking to exact bytes.
+**Production-qualified** adds admission, resources, security and target evidence.
+Hardware refinement and silicon measurements have separate endpoints.
 
 ## Private linked queue trial
 
-The [post-release trial](../../PLAN.md#q25ea) models an independent FIFO client enqueuing owned values, borrowing the front element, and dequeuing (full enqueue returns offered value preserving queue; public interface exposes capacity, sequence, per-exit ownership). Pool uses address-stable nodes with private capability links (head and tail may alias on a singleton); prove live chain models public sequence, tail terminates it, slots partition into live chain vs free pool, and front views hold a loan on live payload.
+The [post-release trial](../../PLAN.md#q25ea) uses an independent FIFO client that enqueues owned values, borrows the front and dequeues. A full
+enqueue returns the offered value and preserves the queue. Publish capacity, sequence and per-exit ownership. Use address-stable nodes with private
+capability links. Prove the live chain models the sequence, the tail terminates it, live and free slots partition the pool, and front views borrow
+live payloads. Head and tail may alias on a singleton.
 
-Freeze witnesses across empty, singleton (drain, slot reuse for new value, multi-value enqueue/drain), multi-node, and full queues checking FIFO order, returned ownership, and unrelated frame. Exercise live front-view use across removal (require diagnostic naming removal + conflicting view), ending the view pre-removal, corrupting tail-to-freed-singleton (must fail invariant proof), slot-order change (reprove provider laws, replay client unchanged).
+Freeze empty, singleton, multi-node and full witnesses. Drain and reuse a singleton slot, then enqueue and drain multiple values. Check FIFO order,
+returned ownership and the frame. Require a live front borrow to block removal and name both sites. End the borrow and repeat. A tail pointing to a
+freed singleton must fail the invariant. Change slot order, reprove provider laws and replay the unchanged client.
 
-Compare at equal capacity, guarantees, target, and admission against an independent baseline across loads, stores, branches, runtime calls, code bytes, peak storage, capacity checks, abstraction overhead, provider vs caller effort under the [measurement protocol](#measurement-record-and-sampling) with frozen thresholds. Concurrent readers require a separate estimate under [sharing and reclamation rules](../extensions/interior-mutability.md#immutable-publication-and-reclamation) (delayed reader holding published value across writer reuse; linearization, ordering, quiescence; sequential trial keeps links private).
+Match capacity, guarantees, target and admission against an independent baseline. Under the [measurement protocol](#measurement-record-and-sampling),
+freeze thresholds for loads, stores, branches, runtime calls, code bytes, peak storage, capacity checks, overhead and provider/caller effort.
+Concurrent readers need a separate estimate and proof of delayed readers, ordering, linearization and quiescence. [Sharing and
+reclamation](../extensions/interior-mutability.md#immutable-publication-and-reclamation)

@@ -1,51 +1,54 @@
 # HoldFast verification strategy
 
-The [first-release contract](../language/first-release.md) defines the supported
-language and artifact boundary. This document covers how HoldFast's interpretation,
-proofs and compilation fit that boundary. The
-[VerifiedOS requirements register](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/requirements-register.md)
-governs production obligations. [PLAN.md](../../PLAN.md) tracks implementation
-and qualification.
+This strategy connects interpretation, proofs and compilation at the
+[release boundary](../language/first-release.md). The
+[VerifiedOS register](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/requirements-register.md)
+governs production obligations. [PLAN.md](../../PLAN.md) tracks implementation and qualification.
 
 ## Language product contract
 
-HoldFast combines explicit low-level operations and machine-checkable specifications.
-Stable dependent indices describe shapes, types and snapshots. A resource context
-accounts for ownership and mutation through normal and failure exits. The
-[language reference](../language/reference.md) describes the syntax and its
-support in development tools. The [core design](../language/core-design.md) defines
-the intended interpretation and proof obligations.
+HoldFast combines low-level operations with checked specifications. Stable
+indices describe shapes, types and snapshots. Resource contexts track ownership
+and mutation across success and failure. See the [language reference](../language/reference.md)
+for syntax and tool support and the [core design](../language/core-design.md)
+for interpretation and proof obligations.
 
-The bounded release pairs fixed representations and ownership modes with
-ordinary error values and closed effect bounds. Measure the authoring costs of
-representability proofs, transitive effect lists and receiver snapshots in the
-independent package trial. [Release qualification](../language/first-release.md#qualification)
+The release uses fixed representations, ownership modes, error values and closed
+effect bounds. In the independent package trial, measure the cost of
+representability proofs, transitive effect lists and receiver snapshots.
+[Release qualification](../language/first-release.md#qualification)
 · [Adoption criteria](workflow-contract.md#first-release-qualification-and-adoption)
 
 ### Expected developer experience
 
-Authors work with ordinary code and contracts, inferred refinements, and
-explicit assertions and lemmas. The diagnostic for an unresolved goal needs its
-source span, local hypotheses, resource state and expected result. Distinguish
-refutation, unsupported input, and unfinished checking.
+Authors use code, contracts, inferred refinements, assertions and lemmas.
+Unresolved goals report the source span, hypotheses, resource state and expected
+result. Distinguish refutation, unsupported input and unfinished checking.
 [Typed holes and invalidation](../language/core-design.md#typed-holes-and-invalidation)
 
-Batch diagnostics, editor navigation and interchange use semantic facts from
-their source checker. The [tooling contracts](../tooling/tooling-protocols.md)
-define qualified subsets, result identities and independent-client checks.
+Diagnostics, navigation and interchange use checked semantic facts.
+[Tooling contracts](../tooling/tooling-protocols.md) define qualified subsets,
+result identities and independent-client checks.
 
 ### Progress at a component boundary
 
-Public interfaces distinguish safety throughout execution, correctness on
-return, termination of a single call, and ongoing service progress. Two tasks
-waiting for each other can preserve memory permissions and still deadlock.
-The bounded release requires loop termination evidence. A runtime that admits
-divergence must keep potentially divergent calls out of logical conversion
-and account for resources held while waiting. [Release boundary](../language/first-release.md#release-boundary)
+Public interfaces distinguish safety, correctness on return, call termination
+and service progress. Two tasks can preserve permissions while deadlocked.
+Prove loop termination for the bounded release. Keep potentially divergent calls
+out of logical conversion and account for resources held while waiting.
+[Release boundary](../language/first-release.md#release-boundary)
 
-Reactive services must state admissible requests, terminal outcomes, and the scheduler, peer, device, or clock premises ensuring completion. Deadlines also require a clock bound and per-dependency bounds, naming each premise's owner. An implementation withholding admission from all healthy requests fails an available-capacity admission promise. Qualification tests one admitted request to completion and one non-responding-peer execution against promised timeout/recovery if premises hold; if a premise fails, withdraw the progress claim and verify the remaining safety/ownership claims. [Structured async bounds and progress](../extensions/handlers-async.md#bounds-and-progress-premises)
+Reactive services specify admissible requests, terminal outcomes and scheduler,
+peer, device or clock premises for completion. For deadlines, bound the clock and
+each dependency and name premise owners. Refusing all healthy requests violates
+an available-capacity promise. Test one request to completion and one
+non-responding peer against promised timeout and recovery. If a premise fails,
+withdraw progress and verify remaining safety and ownership.
+[Structured async bounds and progress](../extensions/handlers-async.md#bounds-and-progress-premises)
 
-When a remote operation can commit and lose its acknowledgement before retry, an interface promising at-most-once durable effect per logical request must state how request identity survives restarts, how durable state deduplicates retries, and the duplicate-protection window, exercising recovery redelivery across that interval. If outcome resolution is impossible, expose that uncertainty to the caller.
+For at-most-once durable effects after lost acknowledgements, specify persistent
+request identities, durable deduplication and the protection window. Test
+recovery redelivery across that window. Expose unresolvable outcomes to callers.
 
 ## Proposed architecture
 
@@ -64,30 +67,27 @@ Authored source closure and independently reviewed behavior contract
     -> exact bytes with TAL and CIC evidence over pinned Sail
 ```
 
-Each arrow is a proof obligation. The
-[source package](#mechanically-produced-evidence) binds parsing, resolution,
-implicit insertion and desugaring. Representation laws connect the program to
-the selected CHERI model. Hardware refinement meets the same Sail definitions
-independently. [Artifact endpoint](compiler-route-contract.md#equivalent-artifact-endpoint)
+Each arrow requires proof. The [source package](#mechanically-produced-evidence)
+binds frontend steps. Representation laws connect the program to CHERI.
+Hardware refinement independently meets the same Sail definitions.
+[Artifact endpoint](compiler-route-contract.md#equivalent-artifact-endpoint)
 
 ### Development parser and grammar
 
-[Menhir](../tooling/parser.md) produces located syntax trees before resolution,
-checking and elaboration. The checked pure parser's grammar-relative theorems,
-the native parser's wider syntax support and the
-[mathematical elaborator's kernel replay](../tooling/elaboration-prototype.md#commands-and-acceptance)
-have distinct subjects. Broader checked parsing and exact source
-correspondence require their own derivations.
+[Menhir](../tooling/parser.md) locates syntax before resolution, checking and
+elaboration. Pure parsing has grammar-relative theorems. The native parser
+accepts wider syntax, and the [mathematical elaborator](../tooling/elaboration-prototype.md#commands-and-acceptance)
+replays its output in the kernel. Wider checked parsing and source correspondence
+require separate derivations.
 
 <a id="full-language-design-commitments"></a>
 
 ## Extensions and language constraints
 
-The [permanent exclusions](#permanent-language-exclusions) apply across the
-language. The [extension index](../extensions/README.md) links the optional
-designs and the [composition contract](../extensions/full-language-review.md)
-defines how their rules interact. Production support requires concrete resource
-laws, checked correspondence, lowering and admission for the selected feature.
+The [permanent exclusions](#permanent-language-exclusions) also govern the
+[optional extensions](../extensions/README.md). Their
+[composition contract](../extensions/full-language-review.md) defines interactions.
+Production support requires resource laws, correspondence, lowering and admission.
 
 ### Graded dependent foundation
 
@@ -116,25 +116,27 @@ invariants, interference rules and exit behavior.
 
 ## Compiler route decision
 
-The bounded release targets CHERI-C/Clight and the retained CHERI-CompCert
-route. The [route comparison](compiler-route-contract.md) defines the evidence
-a direct explicit-memory capability IR would need. Removing a representation
-step still requires checked source transport, capability preservation, ABI
-and linkage evidence, and the same final-image obligations. Any substitution
-must satisfy the [affected VerifiedOS requirements](compiler-route-contract.md#conditional-amendment-and-reviewer-requirements).
-Native verified self-hosting has its own
-[compiler and bootstrap contract](../extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting).
+The release retains CHERI-C/Clight and CHERI-CompCert. A direct explicit-memory
+capability IR still owes checked source transport, capability preservation,
+ABI, linkage and final-image evidence under the
+[route comparison](compiler-route-contract.md) and
+[VerifiedOS amendment requirements](compiler-route-contract.md#conditional-amendment-and-reviewer-requirements).
+Native self-hosting follows the [bootstrap contract](../extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting).
 
-The [compiler and device producers](https://github.com/symbiogenesis/VerifiedOS/blob/main/PLAN.md)
-own the retained backend, machine connection and functional Rust toolchain.
-The [HoldFast delivery plan](../../PLAN.md#holdfast-first-release-delivery) tracks the
-composition of their evidence with HoldFast's source and artifact receipts.
+[VerifiedOS producers](https://github.com/symbiogenesis/VerifiedOS/blob/main/PLAN.md)
+own the backend, machine connection and functional Rust toolchain.
+The [delivery plan](../../PLAN.md#holdfast-first-release-delivery) joins their
+evidence with HoldFast's source and artifact receipts.
 
 ## Research and semantic boundaries
 
 ### Research Landscape
 
-Decision-oriented survey of primary papers, docs, and repositories from 2024 onward (plus earlier foundational systems); not exhaustive. Links are the read evidence snapshots, not pinned dependencies or reproduced benchmarks. Each entry names its evidence kind (peer-reviewed theorem, maintained tool, artifact deposit, pen-and-paper metatheory) without inferring mechanization from venue. Licences come from each artifact's own file at incorporation, never from ecosystem, sibling, or forge badges ("unread" marks a survey gap, not permission). No surveyed toolchain delivers the requested combination on VerifiedOS's CHERI target; project-fit columns evaluate that target while keeping Rocq proof checking.
+This selective survey cites primary sources from 2024 onward and earlier
+foundations. Entries identify evidence kinds and assess fit for VerifiedOS's
+CHERI target with Rocq. Links record the surveyed evidence. Dependency pins
+and benchmark reproduction require separate work. Check each artifact's own
+license at incorporation. None of the surveyed systems meets the full target.
 
 #### Rust and Low-Level Verification
 

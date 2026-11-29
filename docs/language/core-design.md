@@ -5,34 +5,37 @@
 
 ## Decision and boundary
 
-This synchronous core supplies the design boundary for the
-[first supported software release](first-release.md#release-boundary): stable
-dependent values, sequenced computations, resource-indexed exits, fixed
-representations and a finite loan tree. It covers fallthrough/return, `Result`
-propagation, branch-sensitive returned shared loans, bounded loops with
-`break`/`continue`, disjoint fields and nested reborrowing. The synchronous slice
-uses fixed ownership modes and erased proofs. [Extension designs](../extensions/README.md)
-must preserve its contracts.
+The synchronous core uses stable dependent values, sequenced computations,
+resource-indexed exits, fixed representations and modes, erased proofs and
+a finite loan tree. It covers fallthrough, return, `Result` propagation,
+branch-sensitive shared returns, bounded loops with `break`/`continue`, disjoint
+fields and nested reborrowing. Extensions preserve these contracts.
+[Extension designs](../extensions/README.md)
 
-The [checked elaboration boundary](first-release.md#release-boundary) applies to
-all core judgments. In particular, a returned view needs checked split,
-suspension and restoration laws over the selected resource interpretation.
+Core judgments require checked elaboration. In particular, returned views need
+split, suspension and restoration laws in the selected resource interpretation.
+[Elaboration boundary](first-release.md#release-boundary)
 
-Runtime types are machine integers, bytes, fixed records, finite sums and statically sized buffers. Parameters are explicit and calls resolve statically. Capacities and layouts specialize before emission; runtime lengths and discriminants remain represented. A known total shared-call callback may specialize with its immutable environment and proved representation. General runtime higher-order functions, recursive heap data and dynamic dispatch are excluded.
+Runtime types are machine integers, bytes, fixed records, finite sums and
+statically sized buffers. Calls resolve statically and parameters are explicit.
+Specialization fixes capacities and layouts, retaining runtime lengths and
+discriminants. A known total shared-call callback may specialize with its
+immutable environment and proved representation. General runtime higher-order
+functions, recursive heap data and dynamic dispatch are excluded.
 
-Specifications and proofs may use dependent families and total pure functions under the accepted Rocq terms and assumptions. That expressiveness does not establish a runtime representation.
+Specifications and proofs use Rocq-admitted dependent families and total pure
+functions. Runtime use requires representation laws.
 
-The fixture uses statically sized storage, terminating loops and loans scoped
-to one service activation. Its sequential contract covers bounded execution.
-Revocation, DMA, publication ordering and adversarial contexts require their own
-platform theorems.
+The bounded sequential fixture uses fixed storage, terminating loops and loans
+scoped to one activation. Revocation, DMA, publication ordering and adversarial
+contexts need separate platform theorems.
 
 <a id="inputs-and-their-actual-subjects"></a>
 
 ## Fixture dependencies
 
-Use the [foundation map](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/hardware/cheri-foundation-map.md)
-to identify the concrete laws needed for the qualification fixture below.
+Find the fixture's concrete laws in the
+[CHERI foundation map](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/hardware/cheri-foundation-map.md).
 
 | Input | Inspected subject | Design use and limit |
 | --- | --- | --- |
@@ -40,7 +43,10 @@ to identify the concrete laws needed for the qualification fixture below.
 | [RingContract.v](https://github.com/symbiogenesis/VerifiedOS/blob/main/proofs/RingContract.v) | Generated layouts, operation declarations and status/lifecycle definitions | An extension evaluates layout constants from this owner. The core creates no competing wire enumeration or ring lifecycle. |
 | [CopyRingService.v](https://github.com/symbiogenesis/VerifiedOS/blob/main/proofs/CopyRingService.v) | `svc_op_record`, `service_conjuncts`, `the_staging_buffer_holds_the_declared_payload`, `every_held_reference_is_released_at_cleanup` | These constrain declared capacity and released-reference accounting. The file supplies no byte copying, memory implementation or Ztso refinement. Private staging is a reserved independent consumer, not an implementation baseline. |
 
-The proposed parser-derived extension initializes its fixed private destination whole, copies each admitted input byte once into it and validates that private copy. This development contract exercises [the initialization obligation](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-124), with failure behavior specified below. It does not make the existing header check a complete decoder or make copying an atomic snapshot of a concurrently mutable source.
+The parser-derived extension initializes its entire fixed private destination,
+copies each admitted byte once and validates the copy. The existing header
+check covers only the header, and a concurrently mutable source needs an
+atomic snapshot mechanism beyond copying. [Initialization obligation](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-124)
 
 <a id="reuse-decisions"></a>
 
@@ -59,10 +65,8 @@ See the [elaboration research comparison](../assurance/verification-strategy.md#
 
 ## Judgments and interpretations
 
-These judgments specify evidence about the elaborated computation in the
-selected semantic anchor. Substitution, phase separation, loan and exit
-preservation, and erasure require checked theorems about that computation and
-its correspondence with source.
+Prove substitution, phase separation, loan and exit preservation and erasure
+for the elaborated computation in the selected anchor, with source correspondence.
 
 ```text
 Sigma ; Gamma |- A : Type(u)
@@ -70,11 +74,22 @@ Sigma ; Gamma ; Delta |- v : A [phase p, usage q, captures C, representation rho
 Sigma ; Gamma ; Delta |- c : Exit(A, Q) ! E
 ```
 
-`Sigma` fixes resolution, primitive contracts, logic and representation. `Gamma` contains stable duplicable values, region identities and pure facts; identity grants no access. `Delta` contains represented owners, permissions, suspended parents and restoration duties. A shared descriptor in `Gamma` names a loan whose live permission remains in `Delta`; descriptor duplication creates no ownership or lifetime.
+`Sigma` fixes resolution, primitive contracts, logic and representation.
+`Gamma` holds stable duplicable values, region identities and pure facts.
+`Delta` holds represented owners, permissions, suspended parents and restoration
+duties. A shared descriptor in `Gamma` names a loan. Its live permission stays
+in `Delta`, regardless of descriptor copies.
 
-`Exit(A,Q)` maps each reachable exit of the interpreted image to a result and resource predicate, possibly indexed by a represented tag/scalar, relating the same entry, execution, exit and representation. `E` bounds footprints and named external events. The image evaluates left-to-right by value, short-circuiting is explicit control flow, and getters/conversions/callbacks remain inside the checked interpretation.
+`Exit(A,Q)` maps reachable exits to results and resource predicates, possibly
+indexed by represented tags or scalars. The predicates relate the same entry,
+execution, exit and representation. `E` bounds footprints and named external
+events. The image evaluates by value from left to right, with explicit
+short-circuiting. Its interpretation includes getters, conversions and callbacks.
 
-Splitting uses the selected separation logic's frame rule, separating conjunction and checked entailments. Duplicable Rocq propositions cannot enforce linearity through token fields; interpretation, context analysis and derivations must do so. `Own(region,contents)` needs concrete operation laws before it denotes accepted memory ownership.
+Split resources using the logic's frame rule, separating conjunction and
+checked entailments. Interpretation, context analysis and derivations enforce
+linearity because Rocq token propositions are duplicable. Memory ownership
+`Own(region,contents)` requires concrete operation laws.
 
 | Dimension | Interpretation | Refused implicit conversion |
 | --- | --- | --- |
@@ -84,7 +99,11 @@ Splitting uses the selected separation logic's frame rule, separating conjunctio
 | Representation | Explicit runtime layout or erased checked evidence, fixed at specialization | Erasure cannot remove a runtime length, result tag or represented handle needed by execution. |
 | Dependence | Stable values and justified entry/exit snapshots | Mutable cell contents do not become stable type indices; mutation updates a resource predicate. |
 
-Closures expose call mode (shared/exclusive/consuming), environment representation, transitive captures, effects and per-call contract. This fixture admits total immutable shared-call callbacks. A source invocation count licenses neither consuming-environment duplication nor optimized machine-call counts; mutable/escaping callbacks need further transition and representation rules.
+Closures expose call mode (shared, exclusive or consuming), environment
+representation, transitive captures, effects and per-call contract. The fixture
+admits total immutable shared-call callbacks. Mutable or escaping callbacks need
+transition and representation rules. Environment duplication and optimized
+machine-call bounds need evidence beyond a source invocation count.
 
 ### Kinded authority
 
@@ -96,24 +115,27 @@ Closures expose call mode (shared/exclusive/consuming), environment representati
 | Security permission | Separately proved release/declassification or observation policy | Hardware permissions and effect allowances grant no declassification. |
 | Resource budget | Named trace/cost interpretation and composition theorem | A loop count grants neither ownership nor target WCET. |
 
-The fixture requests memory access, closed effects and an observation relation under public inputs. It has no declassification; a variant must supply a separate security-policy premise. Operation laws cannot replace a missing requested guarantee theorem.
+The fixture requests memory access, closed effects and observations under public
+inputs. A declassifying variant needs a separate security-policy premise. Each
+requested guarantee needs its own theorem.
 
 ### Dependency and joins
 
-A pure dependent function has type `Pi x:A. B(x)` with Rocq-checked universes. A runtime result can have type `Sigma n:RuntimeLength. Payload(n)`, pairing a real scalar with erased evidence. A dependent match retains its discriminant while refining branch facts and resources. An erased existential witness cannot decide executable control flow.
+A pure dependent function has type `Pi x:A. B(x)` with Rocq-checked universes.
+`Sigma n:RuntimeLength. Payload(n)` pairs a runtime scalar with erased evidence.
+A dependent match keeps its discriminant and refines branch facts and resources.
+Executable control flow requires a represented witness.
 
-A write transforms `Own(r,xs)` into `Own(r,update(xs,i,b))` at fixed capacity. A
-shape change consumes the owner and returns a newly indexed owner through a
-proved transition. The fixture uses fixed-size storage. For initialization and
-bulk relocation, see the [ownership library contract](first-release.md#ownership-libraries).
-Entry snapshots are immutable values justified by the entry representation and grant no access while ownership is lent.
+A write maps `Own(r,xs)` to `Own(r,update(xs,i,b))` at fixed capacity.
+Shape changes consume the owner and return a newly indexed one by a proved
+transition. Immutable entry snapshots reflect the entry representation and
+grant no access while ownership is lent. [Initialization and relocation](first-release.md#ownership-libraries)
 
-Branches join by proving a common resource predicate or preserving the
-alternatives in an indexed sum. For example, `Ready(view of dst)` keeps the
-parent footprint suspended, while `Rejected(owner restored)` restores it.
-Equality beyond conversion requires a checked transport. Runtime equality
-requires a decision procedure and its correctness law. Erased witnesses must
-fit the enforced minimal CIC profile and have a separate erasure theorem.
+Join branches under a common resource predicate or preserve alternatives in
+an indexed sum. `Ready(view of dst)` suspends the parent footprint, while
+`Rejected(owner restored)` restores it. Equality beyond conversion needs
+checked transport. Runtime equality needs a proved decision procedure.
+Erased witnesses need minimal CIC terms and an erasure theorem.
 [Kernel profile and staging](../assurance/verification-strategy.md#layered-proof-and-staging)
 
 ## Loans and control flow
@@ -133,14 +155,11 @@ Analysis infers last use within finite control-flow regions and explicit call co
 | Cleanup | A cleanup step that guarantees restoration uses a total, non-failing operation that consumes the exact token and preserves the frame. Fallible cleanup requires an explicit result carrying the residual resources and error. |
 | Abort, panic or target fault | No source abort/unwind primitive. Operations owe absence of unexpected traps under entry premises; environmental faults retain the target contract's classification. |
 
-A builder library can share a checked, bounded rollback operation across failure
-arms. Its input identifies the live initialized prefix and the cleanup tokens
-owned at that point. Its result proves each token was consumed once, in the
-specified order, and returns the restored storage and unrelated frame. A caller
-may use `?` only after the corresponding error arm establishes its promised
-state. An operation whose cleanup can fail uses explicit control flow and returns
-the residual builder and error in a distinct case. A total cleanup interface
-cannot advertise successful restoration on that path.
+A builder can share checked bounded rollback across error arms. It consumes
+the live initialized prefix and each owned cleanup token once in the specified
+order, restoring storage and preserving the frame. Use `?` after establishing
+the promised error state. Fallible cleanup needs explicit control flow and a
+distinct error case with the residual builder.
 
 In this fixture, the only escaping local loan is a shared view into one statically named borrowed parameter or field. Local-stack loans, dynamically untracked owners, self-referential owners and cyclic captures are outside the fragment. The caller ends the view before resuming exclusive access; inference may insert that proof step at last use without source-level manual restoration.
 
@@ -187,18 +206,16 @@ In [first-release qualification](first-release.md#qualification), report unsuppo
 
 ## Refinement, effects and staging
 
-Automatic refinement covers quantifier-free linear integer arithmetic over
-bounded scalars, equality and disequality, finite discriminants, and congruence
-to positive alignment constants known at specialization. Products of
-variables, nonlinear mathematics, and open quantifiers need explicit proof.
-Machine arithmetic uses checked representability laws. Resource rules govern
-initialization and typestate.
+Automatic refinement covers quantifier-free linear arithmetic over bounded
+integers, equality and disequality, finite discriminants and congruence to
+positive static alignment constants. Nonlinear facts, including variable
+products, and open quantifiers need explicit proof. Machine arithmetic checks
+representability. Resource rules govern initialization and typestate.
 [Primitive semantics](first-release.md#primitive-semantics)
 
-Proved library lemmas cover finite `.Model` predicates with supported element
-expressions, subranges, updates, content equality, and splits between live and
-vacant ranges. Sparse ranges remain symbolic in the capacity. Qualification
-compares proofs at capacities 4 and 1,000,000,000 to detect per-element unfolding.
+Library lemmas cover finite `.Model` predicates over supported element
+expressions, subranges, updates, content equality and live/vacant splits.
+Compare capacities 4 and 1,000,000,000 to check that sparse ranges stay symbolic.
 [Capacity-invariance gate](first-release.md#qualification)
 
 The checker tries conversion, resource and capture rules, reconstructed
@@ -206,61 +223,52 @@ arithmetic, domain lemmas, then explicit proof. A timeout, unsupported formula,
 or failed reconstruction leaves an open goal.
 [R-05-017](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-017)
 
-Effects are closed read, write, and call footprints without allocation.
-Sequencing unions the footprints and adds event counts, or combines them under
-proved bounds or indexed counts. Stack slots and specialized closure
-environments retain size and layout obligations. Effect polymorphism and
-handlers require their own rules.
+Effects bound reads, writes and calls and exclude allocation. Sequencing unions
+footprints and composes event counts by addition, proved bounds or indexed
+counts. Stack slots and specialized environments need size and layout laws.
+Effect polymorphism and handlers need separate rules.
 [Extension designs](../extensions/README.md)
 
-Generators record inputs, environment, and outputs for checking and source
-correspondence. Only total pure definitions run in conversion. Required-static
-values specialize layouts while runtime lengths remain represented. Erasure
-must preserve results, effects, control flow, and declared observations.
-Removing unused context or capability parameters and returning tuples directly
-on the stack also need checked lowering, source correspondence, and CHERI
-frame and tag preservation.
+Generators record inputs, environments and outputs for checking and source
+correspondence. Conversion runs only total pure definitions. Required-static
+values specialize layouts and keep runtime lengths represented. Erasure
+preserves results, effects, control flow and observations. Removing unused
+context or capability parameters and returning stack tuples require checked
+lowering, source correspondence and CHERI frame and tag preservation.
 [Staging rules](../extensions/metaprogramming.md)
 
 ### Inline proofs and runtime state
 
-Inline proofs export propositions about values, observations, and snapshots.
-An erased logical snapshot adds no load. A snapshot that reads memory needs
-read authority and contributes to the footprint. An inline proof cannot
-initialize storage, move ownership, close a loan, consume a verdict, or run
-cleanup. Using a transition theorem requires evidence that the operation ran on
-that path.
+Inline proofs establish facts about values, observations and snapshots.
+Erased snapshots add no load. A memory snapshot needs read authority and a
+footprint. Initialization, moves, loan closure, verdict consumption and cleanup
+require executable transitions. A transition theorem needs evidence of execution
+on that path.
 
-For an `out` parameter, qualify a real store followed by a proof of
-initialization. Moving the only initializer into the proof must be refused
-even if the proof establishes the intended postcondition. Exercise the same
-boundary with ownership transfer, loan closure, verdict consumption, receivers,
-and calls to nested helpers.
+Qualify an `out` store followed by proof of initialization. Reject moving the
+only store into the proof even if it establishes the postcondition. Also test
+ownership transfer, loan closure, verdicts, receivers and nested helpers.
 
-With representation, specialization, operations, and optimization fixed,
-swapping equivalent proofs must preserve results, exits, and traces for all
-inputs. The qualification also changes a represented branch condition and
-compares executable sections and the ABI with their build identities.
+With representation, specialization, operations and optimization fixed,
+equivalent proofs preserve all results, exits and traces. Change a represented
+branch condition as a control and compare executable sections, ABI and identities.
 [Artifact cost protocol](../assurance/workflow-contract.md#cost-of-the-verified-abstraction)
 
 ## Composed qualification fixture
 
-`PrepareAndInspect` exercises private copying, scoped inspection, and returned
-views. It needs a concrete input format and an example with a valid header.
-`Workspace` contains statically disjoint fields `bytes : Buffer(N)` and
-`audit : Cell(word)`, with a representable capacity `N` fixed at specialization.
-The caller supplies a represented request length `n` and an initialized,
-immutable source of extent `s`. Check `n <= s` and `n <= N` before source access
-or pointer arithmetic based on `n`. Permissions are sequential.
+`PrepareAndInspect` needs a concrete format and valid header witness.
+`Workspace` has statically disjoint `bytes : Buffer(N)` and `audit : Cell(word)`,
+with representable capacity `N` fixed at specialization. The caller supplies
+represented request length `n` and initialized immutable source of extent `s`.
+Check `n <= s` and `n <= N` before source access or `n`-based pointer arithmetic.
+Permissions are sequential.
 
-Compare the copy, inspection, cleanup, and returned view with an independently
-written baseline. This fixture uses a total, non-failing `finish` operation to
-consume `PreparationOpen` once and return `PreparationClosed`. Qualification
-requires a concrete interpretation and implementation of that transition.
-
-The local Rocq model proves the functional result, trace properties, and token
-closure. `holdfast-parser run-repair-trial` exercises the behavioral oracle,
-negative cases, and repair scenarios. Concrete CHERI qualification remains open.
+Compare copying, inspection, cleanup and returned views with an independent
+baseline. Total `finish` consumes `PreparationOpen` once and returns
+`PreparationClosed`. Qualify its concrete interpretation and implementation.
+Rocq proves modeled results, trace properties and token closure.
+`holdfast-parser run-repair-trial` checks the oracle, negatives and repairs.
+Concrete CHERI qualification remains open.
 [Repair trial evidence](../assurance/completion-log.md#q25av-qualify-the-composed-synchronous-fixture-and-repair-protocol)
 
 ```text
@@ -295,19 +303,16 @@ if keep_view: return Ready(n, a shared prefix loan into the caller's workspace)
 else: return Rejected(view_not_requested)
 ```
 
-Both callbacks are total and effect-free, with disjoint captures. Filling and
-copying finish before inspection. The inspection loop reads its control
-decisions from the public immutable prefix `controls[0..n)`, independent of
-the header verdict. It increments `audit` once per visited index, including
-iterations that break or continue. The bound `n <= N` makes the count
-representable.
+Both callbacks are total and effect-free with disjoint captures. Inspection
+follows filling and copying and reads public immutable `controls[0..n)`
+independently of the header verdict. It increments `audit` per visited index,
+including `break` and `continue`. `n <= N` makes the count representable.
 
-The trace records `ReadInput(i,b)`, `WriteDestination(i,b)`,
-`FillCallback(i)`, and `CopyCallback(i)`. For admitted `n`, read each input
-byte below `n` once in order and finish all fill writes before the first copy
-write. Validate and inspect only the private destination. A checked observation
-projection relates these events to the machine trace when optimized code
-removes helper calls.
+The trace records `ReadInput(i,b)`, `WriteDestination(i,b)`, `FillCallback(i)`
+and `CopyCallback(i)`. For admitted `n`, read each byte below `n` once in
+order and finish fill writes before copying. Validate and inspect only the
+private copy. A checked projection relates these events to the machine trace
+when optimization removes helper calls.
 
 A length refusal leaves the destination zeroed without reading input bytes.
 If both bounds fail, return `source_too_short`. When both bounds pass, the
@@ -338,11 +343,9 @@ The independent behavior review freezes inhabited cases before proof or baseline
 
 ### Intended negative neighbors
 
-Each negative keeps accepted syntax, resolution, and unrelated premises and
-reaches its stated obligation in a well-formed graph. Count a refusal only
-when it identifies that obligation. The local repair trial checks modeled
-negative cases. Release qualification must check the applicable cases again
-through the represented implementation.
+Keep syntax, resolution and unrelated premises valid in each negative graph.
+Count refusals at the stated obligation. Repeat applicable modeled repair
+cases through the represented implementation for release qualification.
 
 | Fixture change | First refusing obligation |
 | --- | --- |
@@ -367,11 +370,10 @@ The observation relation treats input bytes, lengths, inspection controls, `keep
 
 ## Source and compiler boundary
 
-The retained compiler route and any direct-lowering comparison consume the
-same interpreted operation graph and representation contract. They cover
-branches, bounded loops, entry and exit predicates, calls, captures, effects,
-layouts, traces, and requested guarantees. The contract classifies permitted
-refusals and faults and excludes unexpected traps under its entry conditions.
+The retained route and any direct-lowering comparison share the interpreted graph and
+contract for branches, bounded loops, entry and exit predicates, calls,
+captures, effects, layouts, traces and guarantees. The contract classifies
+refusals and faults and rules out unexpected traps under entry conditions.
 [Common source boundary](../assurance/compiler-route-contract.md#fixed-consumers-and-common-source-boundary) ·
 [Measurement contract](../assurance/workflow-contract.md#measurement-record-and-sampling)
 
@@ -417,18 +419,15 @@ Record semantic inputs, not filenames alone; conservatively invalidate the compo
 | Fixture | An inhabited `PreparationOpen` token with a checked total `finish` transition, independent expected behavior and a repair check. |
 | Machine artifacts | Checked lowering, optimization, linkage, final-byte admission and any claimed observation, cost and contextual guarantees. |
 
-See the [delivery plan](../../PLAN.md#holdfast-first-release-delivery) for owners and
-implementation gates. The [packet validator qualification](first-release.md#first-slice-qualification)
-describes the narrower source model and execution controls.
+See the [delivery plan](../../PLAN.md#holdfast-first-release-delivery) for owners
+and gates and the [packet validator qualification](first-release.md#first-slice-qualification)
+for the narrower model and execution controls.
 
 <a id="decision-and-reopening-evidence"></a>
 
 ## Fixture prerequisites
 
-The concrete `Ready` exit must close nested readers, preserve copied bytes and
-the frame, consume the preparation token once, and return the shared prefix with
-its restoration duty. It restores disjoint audit and tail access while the
-overlapping parent stays suspended. Rejected exits restore full ownership. These
-entailments require checked resource laws over the selected CHERI representation.
-Qualification also requires inhabited entry states and well-formed negative
-cases that reach the intended obligations.
+Prove the exit predicates above over the concrete CHERI representation,
+including reader closure, single token consumption, frame preservation, prefix
+suspension and disjoint audit and tail access on `Ready`, and full restoration
+on rejection. Supply inhabited entries and negatives that reach their obligations.

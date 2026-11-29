@@ -2,124 +2,106 @@
 
 ## Scope and launch
 
-Open the [hosted playground](https://symbiogenesis.github.io/HoldFast/) for a
-browser-only preview. Launch `python tools/run.py holdfast-playground` to use the
-native compiler, then open the printed loopback URL. The command runs in WSL on
-Windows. On Linux use `python3`. Use `--port 0` for an available port and
-Ctrl+C to stop the server.
+The [hosted playground](https://symbiogenesis.github.io/HoldFast/) runs in the
+browser. For the native compiler, run `python tools/run.py holdfast-playground`
+and open the printed loopback URL. Windows dispatches to WSL. Use `python3`
+on Linux, `--port 0` for an available port and Ctrl+C to stop.
 
 <a id="single-source-unification-and-worker-efficiency"></a>
 
-The hosted and local pages share [index.html](../index.html),
-[app.mjs](../app.mjs) and [style.css](../style.css). They load pinned Monaco
-assets from jsDelivr and fall back to a plain-text editor if those assets fail.
-Authored source is evaluated in the browser or sent to the authenticated
-loopback service. [Browser editor asset terms](../../THIRD-PARTY.md#browser-editor-assets)
+Both pages load pinned Monaco from jsDelivr with a plain-text fallback.
+Source stays in the browser or goes to the authenticated loopback service.
+[Shared HTML](../index.html) · [Script](../app.mjs) · [Styles](../style.css) ·
+[Browser editor asset terms](../../THIRD-PARTY.md#browser-editor-assets)
 
 ## Language guides and discovery
 
 The playground links to guides for [borrow checking](../borrow-checking/index.md),
 [graded types](../graded-types/index.md), [dependent types](../dependent-types/index.md),
-and [formal verification](../formal-verification/index.md). The guides show
-HoldFast source and link to native checks or browser exercises. Links with
-`?example=<id>#playground` open an example from the editor's catalog. Unknown
-IDs open the default example.
+and [formal verification](../formal-verification/index.md). They pair HoldFast
+source with native checks or browser exercises. `?example=<id>#playground`
+selects a catalog example and falls back to the default for unknown IDs.
 
-The [Pages workflow](../../.github/workflows/pages.yml) builds and publishes
-standalone HTML from the tracked Markdown under `docs/` and the
-[project plan](../../PLAN.md). The [documentation index](../README.md) lists
-guides, references, and tool contracts. Generated pages use the shared
-playground styles, render without JavaScript, and link to the Markdown source
-on GitHub. The build preserves explicit anchors and maps relative links to
-other published Markdown files to their site URLs.
+Pages publishes tracked Markdown under `docs/` and the plan as standalone
+HTML with shared styles and source links. It preserves explicit anchors,
+rewrites relative links to published routes and renders without JavaScript.
+[Workflow](../../.github/workflows/pages.yml) · [Plan](../../PLAN.md) · [Documentation index](../README.md)
 
-Use relative Markdown links when editing an article. Keep existing explicit
-anchors when renaming a heading. A guide can set its page title and search
-description using the `seo-title` and `description` comments before its first
-heading. Label HoldFast code fences `hf`. The build highlights HoldFast syntax
-and uses pinned Pygments for other recognized languages. Unlabeled and `text`
-fences display as plain text.
+Use relative links, keep explicit anchors when renaming headings, and set title
+and search description with `seo-title` and `description` comments before the
+first heading. Label HoldFast fences `hf` for custom highlighting. Pinned
+Pygments handles other recognized languages. Unlabeled and `text` render plain.
 
-Run `python tools/run.py holdfast-site --output out/site` to build a local
-copy in a new directory. The native playground builds the same site on the
-first page request and serves it from memory. [Tool commands](../../tools/README.md#commands)
+Build into a new directory with `python tools/run.py holdfast-site --output out/site`.
+The native playground builds on first request and serves from memory.
+[Tool commands](../../tools/README.md#commands)
 
-The generated sitemap lists the public canonical URLs. Example URLs share
-the home page's canonical URL.
+The sitemap lists public canonical URLs. Example URLs share the home canonical.
 
-After a Pages deployment, fetch the [public sitemap](https://symbiogenesis.github.io/HoldFast/sitemap.xml)
-and verify that it and each listed URL return HTTP 200. Check that each page's
-canonical URL matches the sitemap entry before submitting the sitemap in the
-Search Console URL-prefix property for `https://symbiogenesis.github.io/HoldFast/`.
-A `robots.txt` file would be read at the host root, above the project's Pages
-directory. [Sitemap submission](https://developers.google.com/search/docs/crawling-indexing/sitemaps/build-sitemap#submit-your-sitemap-to-google) ·
+After deployment, verify HTTP 200 for the sitemap and every listed URL. Match
+each page's canonical URL to its sitemap entry, then submit in the Search
+Console URL-prefix property for `https://symbiogenesis.github.io/HoldFast/`.
+Search engines read `robots.txt` above the project directory, at the host root.
+[Public sitemap](https://symbiogenesis.github.io/HoldFast/sitemap.xml) ·
+[Sitemap submission](https://developers.google.com/search/docs/crawling-indexing/sitemaps/build-sitemap#submit-your-sitemap-to-google) ·
 [Crawler file location](https://developers.google.com/crawling/docs/robots-txt/robots-txt-spec#file-location-and-range-of-validity)
 
-Use [URL Inspection](https://support.google.com/webmasters/answer/9012289) to
-check crawl and canonical selection for each guide. Use the
-[Performance report](https://support.google.com/webmasters/answer/7576553) to
-compare impressions, clicks, and average position for each page and query,
-including `borrow checking`, `graded types`, `dependent types`, and
+Check each guide's crawl and canonical selection in URL Inspection. Compare
+impressions, clicks and average position by page and query in the Performance
+report, including `borrow checking`, `graded types`, `dependent types` and
 `formal verification`.
+[URL Inspection](https://support.google.com/webmasters/answer/9012289) ·
+[Performance report](https://support.google.com/webmasters/answer/7576553)
 
 ## Dependent mathematics increment
 
-The native service checks the complete buffer with the cached Menhir surface
-parser and the mathematical elaborator. It displays the pure compiler's Gallina
-when available and the elaborator's Gallina otherwise. The browser-only page
-shows Gallina for the pure subset and an evaluation preview with located,
-unchecked claims for wider source. Interface constraints require the native
-compiler. [Mathematical elaborator](elaboration-prototype.md)
+The native service checks the full buffer with cached Menhir and the mathematical
+elaborator, then displays pure Gallina when available or elaborated Gallina.
+The browser shows pure Gallina or previews wider source with located, unchecked
+claims. Interface constraints need the native compiler.
+[Mathematical elaborator](elaboration-prototype.md)
 
-Each playground compiles one buffer. Use the locked package builder to resolve
-imports from other HoldFast files. The hosted application target has its own
-runtime contract. [Locked packages](elaboration-prototype.md#locked-mathematical-packages) · [Application profile](../language/application-profile.md)
+The playground compiles one buffer. Use the locked package builder for imports
+from other files. The hosted application target has its own runtime contract.
+[Locked packages](elaboration-prototype.md#locked-mathematical-packages) · [Application profile](../language/application-profile.md)
 
-The console evaluates a closed expression in the source context and returns
-a `Nat` or `bool` compile-time value. For example, with
-`public Nat Square(Nat x) => x * x;`, evaluate
+The console evaluates closed expressions in source context to compile-time
+`Nat` or `bool`. With `public Nat Square(Nat x) => x * x;`, evaluate
 `At(VCons(Square(7), VNil<Nat>()), FZero<0>())` to get `49`. The native
-worker checks that the expression forms exactly one synthetic typed constant
-initializer. It refuses declaration injection, runtime dependencies and
-exhausted evaluation budgets. Kernel acceptance requires separate replay.
+worker requires exactly one synthetic typed constant initializer and refuses
+declaration injection, runtime dependencies and budget exhaustion. Kernel
+acceptance requires replay.
 [Replay command](elaboration-prototype.md#commands-and-acceptance)
 
 ## Browser behavior
 
-The page offers examples, live diagnostics, source editing, Gallina output and
-a compile-time console. It also offers explicit downloads of the buffer and
-successful Gallina output. Editing invalidates output and downloads along with
-old diagnostics and inspection. Asynchronous replies bind the source and
-connection, and console replies also bind the expression and result type.
+The editor offers examples, live diagnostics, Gallina, a compile-time console
+and explicit source and successful Gallina downloads. Edits invalidate
+diagnostics, inspection, output and downloads. Replies bind source and connection.
+Console replies add expression and result type.
 
-The local Problems panel highlights each [named goal](elaboration-prototype.md#named-goals)
-and shows its status, expected type and available context. An inline assertion
-that remains unproved has an unresolved marker at `assert`. The marker shows
-the proposition and available local facts, and gives the search limit when it
-was reached. An edit to a premise withdraws the previous result even when the
-assertion text is identical. The native service
-checks its prepared parser, bytecode interpreter, Python executable and
-mathematical frontend inputs around each compile or evaluation. The connected
-page checks that generation every three seconds. A dependency change clears
-the diagnostics and output and expires pending replies. Restart the local
-service to prepare a changed compiler.
+The local Problems panel shows goal position, status, expected type and context.
+Unproved assertions are marked at `assert` with their proposition, local facts
+and exhausted search limit when applicable. Premise edits invalidate the result
+even for identical assertion text. The service checks parser, bytecode
+interpreter, Python and mathematical frontend inputs around compile and evaluate.
+The page polls that generation every three seconds. Dependency changes clear
+diagnostics and output and expire pending replies. Restart to prepare the changed
+compiler. [Named goals](elaboration-prototype.md#named-goals)
 
-Lexical highlighting uses a syntax-only Monarch projection. For sources with
-pure editor support, the page synchronizes versioned overlays with a separate
-LSP session. Formatting returns an edit for the requested buffer version.
-Hover, definition, references, symbols, inlay hints and semantic tokens use
-the [pure language server's capabilities](lsp-prototype.md). Source-derived
-text is rendered as text. Monaco failure leaves compile and evaluate available.
+Monarch supplies lexical highlighting. A separate pure LSP session syncs
+versioned overlays for hover, definition, references, symbols, inlay hints and
+semantic tokens. Formatting returns a version-bound edit. Source-derived
+content renders as text. Compile and evaluate survive Monaco failure.
+[Language server](lsp-prototype.md)
 
 ## Local transport
 
-The server binds IPv4 loopback and checks the exact Host and any supplied
-Origin. On the first page request it builds an in-memory allowlist of site files.
-It applies no-store, no-referrer and framing protections. The
-startup URL carries a random bearer token in its fragment. The page removes
-the fragment and sends the token on every same-origin API request. The
-service accepts source text, with no client selection of executables or disk
-paths.
+The server binds IPv4 loopback, checks exact Host and any supplied Origin,
+and builds an in-memory site-file allowlist at first request. It applies
+no-store, no-referrer and framing protections. The page removes the startup
+URL's random bearer token fragment and sends the token on every same-origin API
+request. Clients supply source text only, with no executable or disk path selection.
 
 Send API requests as UTF-8 JSON POSTs with `Content-Type: application/json`
 and `Authorization: Bearer TOKEN`.

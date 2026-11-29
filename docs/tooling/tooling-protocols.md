@@ -1,96 +1,77 @@
 # HoldFast compiler, editor and debugger interoperability
 
-HoldFast tooling shares compiler facts and exact source identities across
-diagnostics, navigation, explicit edits and proof inspection. The
-[pure language server](lsp-prototype.md) exposes the checked pure subset.
-This document defines the wider protocol and qualification boundaries.
+Diagnostics, navigation, edits and proof inspection share compiler facts and
+exact source identities. The [pure language server](lsp-prototype.md) serves
+the checked pure subset.
 [Release boundary](../language/first-release.md#release-boundary) · [Delivery plan](../../PLAN.md#holdfast-whole-system-authoring-proposal)
 
 ## Standards and shared boundaries
 
-Tools exchange immutable source snapshots and convert coordinates at protocol
-boundaries. Check, emission and build operations follow the
-[source-preserving command policy](authoring-tools.md#compiler-commands-and-publication).
-Formatting applies through an explicit source edit.
+Exchange immutable source snapshots and convert coordinates at protocol
+boundaries. Apply formatting through an explicit edit. Check, emission and
+build follow the [source-preserving command policy](authoring-tools.md#compiler-commands-and-publication).
 
-An adapter needs a named consumer, an identified producer and its own
-qualification. Native DWARF requires an executable producer and defined ABI.
-DAP requires a qualified execution backend and matching debug information
-when debugging native images.
+Qualify each adapter against its named consumer and identified producer.
+Native DWARF needs an executable producer and ABI. Native DAP additionally
+needs a qualified execution backend and matching debug information.
 
-Use the published [LSP specification](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/),
-with interoperability tests for the selected 3.17-compatible feature subset.
-LSP carries JSON-RPC 2.0 messages. DAP uses its own request, response and event
-schema, defined by the [DAP specification](https://microsoft.github.io/debug-adapter-protocol/specification)
-and [protocol schema](https://github.com/microsoft/debug-adapter-protocol/blob/main/debugAdapterProtocol.json).
-Both use length-framed UTF-8 JSON. Pin the exact specifications, schemas and
-client/server revisions in qualification evidence; a moving upstream link is not
-a reproducible dependency pin. Capability exchange describes implemented optional
-services and grants no target authority.
+LSP uses JSON-RPC 2.0. Qualify the selected 3.17-compatible features against the
+[published specification](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/).
+DAP defines its own requests, responses and events. Both use length-framed UTF-8
+JSON. Pin exact specifications, schemas and client/server revisions. Capability
+exchange advertises implemented optional services and grants no target authority.
+[DAP specification](https://microsoft.github.io/debug-adapter-protocol/specification) ·
+[DAP schema](https://github.com/microsoft/debug-adapter-protocol/blob/main/debugAdapterProtocol.json)
 
-The native source-debug contract uses DWARF 5. The packet assembly development
-adapter uses a verified DWARF v4 sidecar. Each format revision requires its own
-qualified readers. [DWARF 5 and its errata](https://dwarfstd.org/dwarf5std.html)
+Qualify readers separately for native DWARF 5 and the packet adapter's verified
+DWARF v4 sidecar. [DWARF 5 and its errata](https://dwarfstd.org/dwarf5std.html) ·
 [Upstream incorporation rules](../../THIRD-PARTY.md)
 
-The compiler owns located syntax, name resolution, types, elaboration and source
-maps. The language server consumes those services; it must not introduce another
-parser, type system or proof acceptance path. Reuse
-[contextual diagnostic judgments](../language/core-design.md#typed-holes-and-invalidation)
-from `core-diagnostics`. The existing Rocq editor and
-[R-05-018a workflow](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-018a) retain their own subject and scope;
-their qualification is not HoldFast-server qualification.
+The compiler is the server's sole source of syntax, resolution, types, elaboration
+and source maps. Reuse `core-diagnostics` judgments. HoldFast-server qualification is
+separate from the Rocq editor and R-05-018a workflow.
+[Contextual diagnostics](../language/core-design.md#typed-holes-and-invalidation) ·
+[R-05-018a](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-018a)
 
-The [compiler-service contract](../extensions/metaprogramming.md#compiler-services-and-runtime-information)
-constrains versioned semantic snapshots selected for analysis, refactoring and generation
-clients. Diagnostics and navigation connect a generated definition to its request,
-generator, concrete instantiation and source inputs; debug mappings additionally
-identify executable sites in the final image. Static generation cannot replace
-these services. An incomplete editor snapshot remains diagnostic data and cannot
-authorize a splice, theorem reuse or production emission.
+Versioned semantic snapshots serve analysis, refactoring and generation. Link
+generated definitions to the request, generator, instantiation and source inputs.
+Debug mappings add final-image sites. Incomplete editor snapshots serve
+diagnostics only and grant no splice, theorem reuse or production emission.
+[Compiler services](../extensions/metaprogramming.md#compiler-services-and-runtime-information)
 
-For interchange exports, use the format's standard metadata where adequate and
-an explicitly hash-bound companion manifest for HoldFast provenance or completion
-facts it cannot carry. The exporter owns the exported-file digest, input closure,
-compiler/configuration/target identities, supported scope and completion status.
-A HoldFast integration wrapper validates these bindings against the requested current
-inputs before handing the projection to a stock consumer. Independent consumers
-qualify format interpretation; the wrapper owns freshness and completion checks
-that those consumers do not implement. A valid format alone supplies neither.
+Exports bind the file digest, input closure, compiler, configuration, target,
+supported scope and completion in standard metadata or a hash-bound manifest.
+The HoldFast wrapper checks freshness and completion against the requested
+inputs before handing the export to an independent consumer for format interpretation.
 
-Host development uses standard input/output connections, keeping logs
-off the protocol stream. A resident VerifiedOS service must use the
-[capability-delegated compartment transport](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/userspace-porting.md#zed-the-reference-editor)
-and supervision model. Scope document access and debug sessions to explicitly
-delegated workspaces and targets. Do not infer file, process, network or hardware
-authority from a URI, workspace setting or client capability. A resident deployment
-fixes its protocol version and feature profile at composition under
-[R-12-043a](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-12-043a), advertises that fixed profile and refuses
-incompatible offers. Capability exchange cannot weaken admission or security.
+Host development uses stdio with separate logs. Resident VerifiedOS services
+use delegated compartment transport and supervision. Scope document and debug
+access to delegated workspaces and targets. URIs, settings and protocol
+capabilities confer no file, process, network or hardware authority. Fix protocol
+and features at composition, advertise that profile and refuse incompatible offers.
+[VerifiedOS transport](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/userspace-porting.md#zed-the-reference-editor) ·
+[R-12-043a](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-12-043a)
 
-Host development implementations remain untrusted diagnostic tools. Before
-admitting any resident attacker-facing endpoint or interchange reader described
-here, enumerate its exact framing, encoding and message-schema profile and
-descriptor identities in the
-[wire-format inventory](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/assurance/wire-format-inventory.md).
-[R-05-042](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-042) requires verified copy-once Narcissus parsers;
-[R-05-043](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-043) retains their required lowering and
-[R-05-046](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-046) independent descriptor review. A bounded JSON
-library or successful protocol transcript discharges none of these duties.
-The [priced conditional host slices](../../PLAN.md#tooling-and-metaprogramming)
-follow the [plan's scope boundary](../../PLAN.md#planning-basis-and-scope);
-they select no resident profile or parser implementation.
+Host development tools provide untrusted diagnostics. Before admitting a resident
+attacker-facing endpoint or interchange reader, inventory exact framing, encoding,
+schema profile and descriptor identities. Admission requires verified copy-once
+Narcissus parsing, its lowering and independent descriptor review. Bounded JSON
+libraries and successful transcripts supply no such evidence.
+[Wire-format inventory](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/assurance/wire-format-inventory.md) ·
+[R-05-042](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-042) ·
+[R-05-043](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-043) ·
+[R-05-046](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-046)
 
-Freeze bounds on header/body bytes, JSON nesting, document/workspace size,
-outstanding requests, result size and worker time before implementation
-qualification. Refuse malformed, truncated or over-budget input with bounded
-errors or a closed session, as the selected protocol permits. Keep request
-correlation, cancellation, shutdown and disconnection separate from worker
-completion. An abandoned or late result never restores current evidence.
+The priced host slices leave resident profiles and parser selection open.
+[Tooling plan](../../PLAN.md#tooling-and-metaprogramming) · [Scope](../../PLAN.md#planning-basis-and-scope)
+
+Before qualification, bound header/body bytes, JSON nesting, document/workspace
+size, outstanding requests, result size and worker time. For malformed, truncated
+or over-budget input, return bounded errors or close the session as permitted.
+Handle request correlation, cancellation, shutdown and disconnect independently of
+worker completion. Discard abandoned and late results.
 
 ## Language Server Protocol
-
-Standard LSP messages provide the following features for the declared subset.
 
 | Surface | Required behavior for the declared supported language subset |
 | --- | --- |
@@ -100,65 +81,51 @@ Standard LSP messages provide the following features for the declared subset.
 | Refactoring | Prepare/perform rename and code actions as source edits tied to the current document versions; reject ambiguous, capturing or stale edits |
 | Proof interaction | Inspect typed holes, local hypotheses, loans/captures, expected exits, theorem subjects and assumptions; show erased/proof information separately from runtime values |
 
-Implement the lifecycle and diagnostics first. Advertise each later provider only
-after its positive and refusal fixtures pass. A syntax-only increment may supply
-syntax diagnostics and syntax symbols, but must label semantic/proof operations
-unsupported. Incomplete editor input may produce partial syntax for navigation;
-it cannot become accepted source or emitted production code.
+Start with lifecycle and diagnostics. Advertise providers after positive and
+refusal fixtures pass. Syntax-only increments can supply diagnostics and symbols
+and mark semantic and proof operations unsupported. Partial syntax from incomplete
+input can support navigation only.
 
-For the [familiar authoring surface](../language/surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration),
-resolved signatures show receiver loan modes/views and explicit argument modes.
-Resource conflicts identify both accesses and the outstanding exit obligation.
-A snapshot suggestion is a version-bound proposed source edit, checked for
-evaluation order, effects and lifetime preservation; it never silently moves an
-argument. Exhaustive `Option`/`Result` templates use current resolved constructors
-and resource-bearing outcomes, and propagation suggestions retain cleanup and
-restoration obligations. Show inferred types on demand without manufacturing
-authority or hiding an unresolved proof. Advertise these semantic features only
-when their actual producer supports them; parser acceptance supplies no resource
-facts, and the [lint and assist helpers](authoring-tools.md#lint-policy) grant
-no extra LSP capability.
+Show resolved receiver modes/views, explicit argument modes and inferred types on
+request. Resource conflicts show both accesses and the exit obligation. Snapshot
+suggestions are version-bound edits that preserve order, effects and lifetimes,
+with argument movement explicit. Exhaustive `Option`/`Result` templates use
+resolved constructors and resource-bearing outcomes. Propagation preserves cleanup
+and restoration. Preserve proof status and authority. Advertise semantic features
+only with a supporting producer.
+[Authoring surface](../language/surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration) ·
+[Lint and assist scope](authoring-tools.md#lint-policy)
 
-Semantic highlighting uses LSP semantic tokens from compiler-resolved facts,
-with a declared token legend and qualified full/range/delta capabilities. Test
-legend interpretation, Unicode coordinates and invalidation after edits; never
-advertise a delta or range provider before its controls pass. Navigation can
-add folding, selection ranges, inlay hints and call/type hierarchies through
-their standard LSP capabilities as their producers become qualified.
+Semantic tokens use compiler-resolved facts and a declared legend. Test legend
+interpretation, Unicode and edit invalidation. Advertise each full, range or
+delta provider after qualification. Qualified producers can add standard folding,
+selection ranges, inlay hints and call/type hierarchies.
 
-Open documents have versioned in-memory overlays; unsaved text takes precedence
-over disk. A result identifies the document version and the generation of the
-source/dependency/tool/configuration closure used to produce it. Conservatively
-invalidate the affected closure until precise dependency analysis is qualified.
-Clear or mark old diagnostics when a file closes or a dependency disappears;
-out-of-order worker replies cannot republish superseded diagnostics or edits.
+Versioned overlays take precedence over disk. Bind results to the document
+version and source/dependency/tool/configuration generation. Invalidate the
+affected closure conservatively until precise dependency analysis qualifies.
+Clear or mark diagnostics on close or dependency removal. Discard superseded replies.
 
-Convert the [parser's half-open UTF-8 byte spans](parser.md#bounded-increment)
-explicitly to LSP's zero-based positions; identify the source API's coordinate
-units rather than copying its one-based diagnostic columns.
-Support UTF-16 positions, the LSP default; use UTF-8 only when negotiated with the
-client. Test non-ASCII comments and supported string syntax, supplementary
-characters and LF/CRLF/bare-CR boundaries, including edits before a diagnostic
-and invalid ranges inside an encoded character. Never reinterpret byte offsets
-as character indices.
+Convert parser half-open UTF-8 byte spans and one-based diagnostic columns to
+zero-based LSP positions in their declared units. Default to UTF-16 and use
+UTF-8 when negotiated. Test non-ASCII comments and supported strings,
+supplementary characters, LF/CRLF/bare-CR, edits before diagnostics and invalid
+ranges inside encoded characters. [Parser coordinates](parser.md#bounded-increment)
 
-Standard diagnostics and hover remain useful without a custom client. Rich proof
-state may use a separately versioned, capability-advertised HoldFast extension with
-an explicit schema, source/dependency identity, statuses and cancellation rules.
-That extension adds presentation, not proof authority. Interactive recovery,
-holes and cached goals cannot satisfy
-[batch acceptance](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-018a). A build command may report a separately
-completed batch verdict only with its exact artifact/environment evidence.
+Keep diagnostics and hover available to standard clients. A richer proof view
+can use a versioned, capability-advertised extension with a schema, source and
+dependency identities, statuses and cancellation. Recovery, holes and cached
+goals are presentation only. Report a completed batch verdict with its exact
+artifact and environment evidence. [Batch acceptance](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-018a)
 
 ## Compiler inspection API
 
-There is no adopted language-independent typed-AST interchange contract for
-HoldFast to implement. [ESTree](https://github.com/estree/estree) describes JavaScript
-syntax; [Clang's interfaces](https://clang.llvm.org/docs/Tooling.html) expose
-Clang-specific information with different stability boundaries. Define HoldFast's
-public views through versioned schemas owned by the compiler services in
-[the metaprogramming contract](../extensions/metaprogramming.md#compiler-services-and-runtime-information).
-Do not expose an accidental serialization of implementation objects as a stable API.
+HoldFast has no language-independent typed-AST interchange contract. ESTree
+describes JavaScript syntax and Clang exposes compiler-specific views with
+different stability boundaries. HoldFast compiler services own versioned schemas
+for their stable public views.
+[ESTree](https://github.com/estree/estree) · [Clang tooling](https://clang.llvm.org/docs/Tooling.html) ·
+[Metaprogramming contract](../extensions/metaprogramming.md#compiler-services-and-runtime-information)
 
 | View | Information to expose for the declared supported subset |
 | --- | --- |
@@ -168,38 +135,31 @@ Do not expose an accidental serialization of implementation objects as a stable 
 | Analysis and proof state | Effects, ownership/loan facts, resource grades, obligations, assumptions, erasure decisions and each result's current status |
 | Lowering | The compiler's own intermediate representations, control/data-flow edges, concrete layouts and source-to-final-instruction mappings when the corresponding backend exists |
 
-Provide bounded queries such as type-at-location, explain-obligation and
-inspect-expansion, and bounded bulk snapshot exports using the same producers.
-Publish a machine-checkable schema, protocol/version policy and independent
-client fixtures before advertising a view. A JSON CLI or local request API can
-carry these views; selecting that transport does not define their semantics.
-LLVM/MLIR representations are exposed only when actually used by a selected
-producer; compatibility exports do not require changing HoldFast's native pipeline.
+Use the same producers for bounded type-at-location, explain-obligation and
+inspect-expansion queries and bulk exports. Before advertising a view, publish
+its machine-checkable schema, version policy and independent client fixtures.
+A JSON CLI or local API can transport these views. Expose LLVM/MLIR
+representations only from producers that use them. Compatibility exports can
+use the native pipeline.
 
-Each response/export binds schema and compiler versions, immutable source and
-dependency identities, configuration, target/ABI and producer stage. Node and
-symbol identifiers declare their scope and lifetime; a node in one snapshot
-cannot silently designate a different node in another. State coordinate units,
-cross-file references, unavailable fields and partial, refused, timed-out and
-successfully checked statuses explicitly. A checked stage is not a whole-build
-or production verdict. Lowering/debug views additionally bind the exact output
-image and layout where they claim executable sites.
+Bind responses and exports to schema/compiler versions, immutable sources and
+dependencies, configuration, target/ABI and producer stage. Declare node and
+symbol ID lifetimes, scope, coordinate units, cross-file references, unavailable
+fields and partial, refused, timed-out and checked statuses. Keep verdicts scoped
+to the checked stage. Claims about executable sites also bind image and layout.
 
-Qualify source-preserving reconstruction, nested scopes and shadowing, inferred
-and explicit arguments, generated origins and erased terms against independently
-expected facts. Change an imported dependency, compiler option and target; reject
-stale queries, edits and cross-snapshot handles. Test malformed schema versions,
-unsupported views, incomplete input and bounded truncation without reporting a
-partial response as complete. The inspection API remains read-only; explicit
-checked-generation requests retain their separate metaprogramming obligations.
+Independently check source reconstruction, nested scopes and shadowing, inferred
+and explicit arguments, generated origins and erasure. Change a dependency,
+compiler option and target to test stale queries, edits and cross-snapshot handles.
+Test malformed versions, unsupported views, incomplete input and truncation
+status. Inspection is read-only. Checked generation retains its own obligations.
 
 ### Pure development snapshot increment
 
-`python tools/run.py holdfast inspect SOURCE` exports a version 7 snapshot
-from the pure resolution worker, which has a five-second time limit. Every
-snapshot binds the exact UTF-8 source, URI, configuration (`pure-default-v1`),
-target (`gallina-pure-v1`) and producer identity. The producer identity also
-covers Python, the compiler, the parser and their locked inputs.
+`python tools/run.py holdfast inspect SOURCE` gives the pure worker five seconds
+to export snapshot schema 7. The snapshot binds exact UTF-8 source, URI,
+`pure-default-v1` configuration, `gallina-pure-v1` target and producer
+identity, including Python, compiler, parser and locked inputs.
 [Schema](../../tools/toolchain/inspection.schema.json) · [Exporter](../../tools/toolchain/inspection.py) · [Resolution worker](lsp-prototype.md#pure-navigation-increment)
 
 A complete snapshot publishes these views. Spans use half-open UTF-8 byte
@@ -213,11 +173,10 @@ offsets. Handles identify nodes, symbols and scopes within one snapshot.
 | `expressions` | Each literal, name, call, operation and group in syntax order, paired with its scalar type. A call has the result type, and its callee has the callable type. |
 | `scopes` | Lexical module, function and block scopes, including expression bodies, with parent, child and declaration links. A named argument has the caller's use scope and links to the callee's parameter. |
 
-`available_from` gives the byte offset at which a declaration becomes visible.
-Parameters enter scope at the start of the body. Locals enter scope after their
-initializers and a function enters the callable namespace after its declaration.
-The producer boundary checks exact source coverage, span order and spelling,
-the shape of types and identities, and completeness of the views.
+`available_from` gives visibility by byte offset. Parameters enter at the body
+start, locals after initializers and callables after their declarations. The
+producer checks source coverage, span order, spelling, type and identity shape,
+and view completeness.
 
 Use `holdfast inspect SOURCE --query REQUEST.json` to query a snapshot. Each
 request includes `schema` 7, the `snapshot` digest and the `operation`. The
@@ -233,28 +192,25 @@ optional `limit` ranges from 1 to 256.
 | `syntax-children`, `expression-type` | Use a `node` handle to list its children or retrieve its expression type. |
 | `scope-symbols` | Use a `scope` handle to list its direct declarations. |
 
-Location queries reject offsets inside UTF-8 characters or CRLF pairs. EOF
-selects no item. Handles from another snapshot and stale bindings are refused.
-A result capped by its query limit reports `partial`, `complete: false` and
-`result-limit`. The CLI exits zero only for `checked`.
+Queries reject offsets inside UTF-8 characters or CRLF, cross-snapshot handles
+and stale bindings. EOF selects nothing. Capped results give `partial`,
+`complete: false` and `result-limit`. Only `checked` exits zero.
 
-Bulk limits are 65,536 source bytes, 1,024 declarations, 4,096 occurrences,
-16,384 concrete pieces, 8,192 syntax nodes, 8,192 expressions, 2,048 scopes and
-1,048,576 output bytes. Unavailable, timed-out, unsupported and refused
-snapshots report their status and reason without complete facts.
+Bulk caps are 65,536 source bytes, 1,024 declarations, 4,096 occurrences,
+16,384 concrete pieces, 8,192 each for syntax nodes and expressions, 2,048
+scopes and 1,048,576 output bytes. Unavailable, timed-out, unsupported and
+refused snapshots give status and reason without complete facts.
 
-Use `holdfast inspect SOURCE --snapshot EXPORT.json [--query REQUEST.json]`
-to read an export without invoking the worker. The offline reader rechecks
-the binding, exact source reconstruction, spans, handles, tree links and each
-view's structural inventory before serving queries.
+`holdfast inspect SOURCE --snapshot EXPORT.json [--query REQUEST.json]` serves
+queries offline after rechecking bindings, exact source reconstruction, spans,
+handles, tree links and each view's structural inventory.
 [Offline reader](../../tools/toolchain/inspection_reader.py) · [Reader controls](../../tools/tests/test_holdfast_inspection_reader.py)
 
 ### Mathematical generated origins
 
-Run `python tools/run.py holdfast-parser inspect-math SOURCE --output EXPORT.json`
-to export the mathematical inspection snapshot. Pass `--workspace` and `--lock` to
-inspect a locked package. Use `--module` to select a module by name. Pass the
-selected module's authored file as `SOURCE` when querying its snapshot.
+Export with `python tools/run.py holdfast-parser inspect-math SOURCE --output EXPORT.json`.
+Use `--workspace` and `--lock` for a locked package and `--module` to select
+by name. Query with the selected module's authored file as `SOURCE`.
 
 For a generated location, run
 `python tools/run.py holdfast-parser inspect-math SOURCE --snapshot EXPORT.json --gallina MODULE.v --query REQUEST.json`.
@@ -264,14 +220,12 @@ as `generated_offset`. Use `module.v` from [source-map export](#generated-source
 for standalone source or extract the selected module text from the
 [locked build bundle](elaboration-prototype.md#locked-mathematical-packages).
 
-The offline reader compares the exact Gallina digest and checks each origin's
-snippet, ordered line range and source spans. A checked response carries that
-digest and either one origin or an empty `items` array for an unmapped position.
-The origin includes the authored operation and enclosing declaration spans for
-generated arithmetic proofs. Preludes, unmapped compiler helpers, line ends and
-EOF return empty results. Changed output bytes, incomplete elaboration and invalid
-coordinate boundaries refuse. The lookup uses the published elaboration origins
-and runs without a parser, compiler or kernel process.
+The offline reader checks the exact Gallina digest and each origin's snippet,
+ordered lines and source spans. A checked response returns the digest and one
+origin or empty `items`. Arithmetic proofs map to operation and enclosing
+declaration spans. Preludes, unmapped helpers, line ends and EOF return empty.
+Changed Gallina, incomplete elaboration and invalid coordinates refuse. Lookup
+uses published origins without a parser, compiler or kernel.
 [Schema](../../tools/toolchain/math_inspection.schema.json) ·
 [Controls](../../tools/tests/test_holdfast_math_inspection.py)
 
@@ -770,20 +724,18 @@ minor version and the locked tool runtime. The command runs with Python's
 `-I` isolation, exact generator pins and an explicit dependency cooldown.
 [Campaign implementation](../../tools/toolchain/generated_tests.py) · [Dependency terms](../../THIRD-PARTY.md#generated-development-tests)
 
-The generator checks expected UTF-8 and UTF-16 coordinates, atomic overlay
-edits and invalidation, current-snapshot requests, and token and comment
-preservation across repeated formatting. Its independent source and overlay
-models compute expectations without the production coordinate or editing
-helpers. An isolated diagnostic stub keeps generated transitions bounded.
-Real producer and protocol controls run separately.
+Check UTF-8 and UTF-16 coordinates, atomic edits and invalidation, current
+snapshots, and token and comment preservation across repeated formatting.
+Independent source and overlay models avoid production coordinate and edit
+helpers. An isolated diagnostic stub bounds transitions. Real producer and
+protocol controls run separately.
 
-The default campaign uses up to 64 examples per property, 32 actions per
-trace, 4,096 UTF-8 bytes per generated document and 60 seconds of wall time
-per campaign process. Reports bind seeds, settings, inputs and tool identities.
-A timeout or replay failure leaves the campaign incomplete. Minimized cases
-replay from explicit data without the original generator. Seeded faults check
-code-point/UTF-16 conversion, sequential edit coordinates and rollback after a
-later invalid edit. [Replay fixtures](../../tools/tests/test_holdfast_generated_tests.py)
+Defaults cap properties at 64 examples, traces at 32 actions, documents at
+4,096 UTF-8 bytes and processes at 60 seconds. Reports bind seeds, settings,
+inputs and tools. Timeouts and replay failures leave the campaign incomplete.
+Minimized data replays without the generator. Seeded faults check code-point
+to UTF-16 conversion, sequential edit coordinates and rollback after a later
+invalid edit. [Replay fixtures](../../tools/tests/test_holdfast_generated_tests.py)
 
 The [native syntax campaigns](parser.md#generated-syntax-campaigns) use Menhir's
 generation and interpreter facilities. Both campaigns exercise development

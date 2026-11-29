@@ -4,10 +4,9 @@
 
 # Dependent types by example
 
-A dependent type can mention a value. In HoldFast, `Vec<Nat, 3>` describes a vector
-of exactly three natural numbers, and `Fin<3>` describes an index below three. A
-function that requires both types can rule out an out-of-bounds lookup during type
-checking.
+A dependent type can mention a value. Pairing a vector of three natural numbers
+(`Vec<Nat, 3>`) with an index below three (`Fin<3>`) rules out out-of-bounds
+lookups during type checking.
 
 [Try safe vector indexing in your browser](../index.html?example=vectors#playground) ·
 [See a dependent function signature](#dependent-functions)
@@ -16,9 +15,9 @@ checking.
 
 ## Length-indexed vectors and bounded indices
 
-The first parameter of `Vec<T, n>` is a type, and the second is a natural number.
-`VNil<T>()` has length zero. Each `VCons` prepends an element and increases the
-length by one. `At` takes an index whose `Fin` bound matches the vector length.
+`Vec<T, n>` takes an element type and a natural length. `VNil<T>()` is empty.
+`VCons` prepends an element and adds one to the length. `At` requires a `Fin`
+index with that length as its bound.
 
 ```hf
 module SafeLookup;
@@ -31,9 +30,8 @@ public definition Nat Read(Fin<3> index) => At(Samples(), index);
 public definition Nat Second() => Read(FSucc(FZero<1>()));
 ```
 
-`FZero<k>()` represents zero in `Fin<k + 1>`. `FSucc` advances both the index and
-its bound. In `Second()`, `FZero<1>()` starts at zero in `Fin<2>`, and `FSucc`
-produces index one in `Fin<3>`. The same encoding appears in the
+`FZero<k>()` is zero in `Fin<k + 1>`. `FSucc` advances both the index and bound.
+In `Second()`, it turns zero in `Fin<2>` into one in `Fin<3>`. See the same encoding in the
 [Idris tutorial on indexed types](https://idris2.readthedocs.io/en/latest/tutorial/typesfuns.html).
 
 <a id="try-indices"></a>
@@ -45,23 +43,20 @@ evaluate these expressions as `Nat` in the console.
 
 | Expression | Result |
 | --- | --- |
-| `Read(FZero<2>())` | Returns `10`. The index is zero and its bound is three. |
-| `Second()` | Returns `20`. The index is one and its bound is three. |
-| `Read(FSucc(FSucc(FZero<0>())))` | Returns `30`. The index is two and its bound is three. |
-| `Read(FZero<3>())` | Fails because the argument has type `Fin<4>` and `Read` requires `Fin<3>`. Even though both types contain zero, the argument must carry the required length. |
+| `Read(FZero<2>())` | `10` at index zero in `Fin<3>`. |
+| `Second()` | `20` at index one in `Fin<3>`. |
+| `Read(FSucc(FSucc(FZero<0>())))` | `30` at index two in `Fin<3>`. |
+| `Read(FZero<3>())` | Refused. Zero belongs to both types, but `Read` requires the length in `Fin<3>`. The argument has type `Fin<4>`. |
 
-For an index from external input, validate that it is below `n` before
-constructing a `Fin<n>`. That type lets the caller pass it to `At` with a
-`Vec<T, n>`.
+For an external index, check that it is below `n` before constructing a
+`Fin<n>` for use with `At` on a `Vec<T, n>`.
 
 <a id="dependent-functions"></a>
 
 ## Dependent functions preserve relationships
 
-In the [dependent functions example](../index.html?example=dependent#playground),
-the input and result of `Copy` share the same length. The type checker infers that
-length from the argument. The relationship holds for every length accepted by the
-definition.
+`Copy` preserves the length for every input. The type checker infers it from
+the argument. [Dependent functions example](../index.html?example=dependent#playground)
 
 ```hf
 public definition Vec<TElement, length>
@@ -69,23 +64,20 @@ public definition Vec<TElement, length>
 ```
 
 The example also passes `length` explicitly to a function whose next argument
-depends on it. In the local Playground, load the same example, change `length: 1`
-to `length: 2` in `Preserved()`, and compile. The native checker rejects the
-one-element vector where the call now requires a vector of length two.
+depends on it. In the local Playground, change `length: 1` to `length: 2` in
+`Preserved()` and compile. The checker rejects the one-element argument.
 [Launch the local Playground](../formal-verification/index.md#kernel-replay).
 
 <a id="type-and-proof"></a>
 
 ## What the type tells you about the program
 
-`Copy`'s signature guarantees that the output has the input's length. The
-`SameValue` lemma establishes a separate fact about one call, that its result
-contains `42`. The browser can evaluate the example. The native elaborator and
-Rocq check its proof.
+`Copy`'s signature guarantees length. The `SameValue` lemma proves that one
+call's result contains `42`. The browser evaluates the example, and the native
+elaborator and Rocq check its proof.
 [Follow the program verification example through Rocq](../formal-verification/index.md).
 
-Dependent types describe relationships among values and types.
-[Graded types](../graded-types/index.md) express how code may use its inputs.
-[Borrow checking](../borrow-checking/index.md) tracks access to owned storage. The
-[HoldFast elaborator guide](../tooling/elaboration-prototype.md) documents
-supported indexed data, dependent functions, and proof terms.
+[Graded types](../graded-types/index.md) specify input usage.
+[Borrow checking](../borrow-checking/index.md) tracks access to owned storage.
+The [HoldFast elaborator guide](../tooling/elaboration-prototype.md) covers
+supported indexed data, dependent functions and proof terms.

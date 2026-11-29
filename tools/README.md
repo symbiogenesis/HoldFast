@@ -1,9 +1,8 @@
 # HoldFast Tools
 
-Run `python tools/run.py` on Windows and `python3 tools/run.py` on Linux. The
-runner dispatches guest commands to WSL on Windows. Use `--help` to list
-commands, or append it to a command to see that command's options. Commands
-listed as Linux or WSL run from a Linux shell with `python3`.
+Run `python tools/run.py` on Windows or `python3 tools/run.py` in a Linux or WSL
+shell. Windows dispatches guest commands to WSL. Use `--help` on the runner
+or a command for its options.
 
 ## Commands
 
@@ -78,28 +77,23 @@ listed as Linux or WSL run from a Linux shell with `python3`.
 | `python tools/run.py holdfast-parser source-map SOURCE --output NEW_DIRECTORY` | guest | Export mathematical Gallina and its [generated-source map](../docs/tooling/tooling-protocols.md#generated-source-maps) for source and proof lookup |
 | `python tools/run.py holdfast-parser packet-example HEX` | guest | Execute the [packet walkthrough](../docs/tooling/packet-walkthrough.md) on up to eight input bytes using the lowered C and a local C11 compiler |
 
-With `prepare`, repeat `--path` to select multiple files. Add `--check` to
-report formatting findings without writing.
+Repeat `prepare --path` for multiple files. Add `--check` for a read-only verdict.
 
-The test runner reports executed and skipped cases separately. It skips slow
-cases by default and skips cases outside the current lane or without the
-required toolchain. The default worker count follows available CPUs and is capped
-at eight on Windows. Use `test --slow` to include slow cases. On Windows, run
-`python3 tools/run.py test` inside WSL to exercise guest and kernel cases.
+Tests report runs and skips separately. They skip other lanes and missing
+toolchains, and include slow cases with `test --slow`. Workers follow available
+CPUs, capped at eight on Windows. Run `python3 tools/run.py test` inside WSL for
+guest and kernel cases.
 
-Run `python tools/run.py holdfast-borrow-compare --measure` to sample the Rust
-analysis in fresh compiler processes for each pinned configuration. The report
-records the first invocation and five subsequent samples after a discarded
-warm-up. Each sample records monotonic elapsed nanoseconds and the compiler's
-raw pass times in seconds and resident memory at pass boundaries in bytes. The
-processes run sequentially with uncontrolled operating-system caches. Accepted
-cases still link and execute their observation tests outside the sampled runs.
+`python tools/run.py holdfast-borrow-compare --measure` samples each pinned Rust
+configuration in sequential fresh processes with uncontrolled OS caches. It
+records the first invocation, discards a warm-up and records five more samples.
+Each reports monotonic elapsed nanoseconds, raw pass seconds and resident bytes
+at pass boundaries. Accepted cases link and run observations outside sampling.
 
 ### Ante borrow comparison
 
-The comparison uses Rust nightly `nightly-2026-11-20` via rustup. To add Ante on
-Linux or WSL, make Cargo and a C compiler available on PATH and prepare an
-upstream checkout outside the tracked HoldFast tree.
+Rust uses rustup's `nightly-2026-11-20`. For Ante on Linux or WSL, put Cargo and a
+C compiler on PATH and check out upstream outside tracked HoldFast files.
 
 ```sh
 git clone https://github.com/jfecher/ante.git /path/to/ante
@@ -109,10 +103,9 @@ python3 tools/run.py holdfast-borrow-compare --nested-rows-only --ante-checkout 
 python3 tools/run.py test --only holdfast_borrow_comparison --require-toolchain
 ```
 
-The comparison report records the Rust and Ante build identities, direct and
-coincident refusals, passing rewrite observations and fixture hashes. The
-behavioral case runs the default HoldFast elaborator and Rocq on the same
-[nested-row trial](../docs/language/loan-analysis.md#nested-row-invalidation).
+The report binds Rust and Ante build identities, direct and coincident refusals,
+passing rewrite observations and fixture hashes. The behavioral case runs the
+default HoldFast elaborator and Rocq. [Nested-row trial](../docs/language/loan-analysis.md#nested-row-invalidation)
 
 The Ubuntu ARM64 replay builds Ante with the Rust toolchain's bundled LLD
 wrapper directory `lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld` on PATH,
@@ -121,62 +114,52 @@ wrapper directory `lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld` on PATH,
 
 ### Copy-service trial replay
 
-Run this opt-in development check from Linux or WSL with a native C compiler on
-PATH. Supply the local VerifiedOS Git directory and the C header from the
-[frozen source-preparation recipe](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/README.md#standalone-source-preparation).
+Run this opt-in check in Linux or WSL with a native C compiler on PATH.
+Supply the local VerifiedOS Git directory and prepared C header.
+[Frozen preparation recipe](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/README.md#standalone-source-preparation)
 
 ```console
 python3 tools/run.py holdfast-copy-trial --verifiedos-git-dir /path/to/VerifiedOS/.git --prepared-header /path/to/prepared/include/copy_service_config.h
 ```
 
-The checker reads pinned source and checks the prepared header digest. The
-[caller fixture](tests/fixtures/q25bb-copy-client.c) runs through the
-[frozen public ABI](tests/fixtures/q25bb-copy-client.h). A positive replay and
-four compiled controls check the observed result, prefix, suffix and refusal
-outputs. The JSON binds the checked inputs, compiler and native images. The
-syntax check uses the target ABI declarations with the native compiler.
-[Q25bb](../PLAN.md#q25bb) still requires caller proof replay, installed target
-execution, measured target costs and exact-image admission.
+The checker reads pinned source and verifies the header digest. It syntax-checks
+target ABI declarations with the native compiler. A positive run and four
+compiled controls check result, prefix, suffix and refusal outputs. JSON binds
+inputs, compiler and native images. Q25bb still needs caller proof replay,
+installed target execution, measured target costs and exact-image admission.
+[Fixture](tests/fixtures/q25bb-copy-client.c) · [Public ABI](tests/fixtures/q25bb-copy-client.h) ·
+[Q25bb](../PLAN.md#q25bb)
 
 ## Validation profiles
 
-`validate` combines the usual `gate` and `test` handoff. It runs one command at a
-time. On Windows, `validate` defaults to eight test workers. On Linux, it uses
-the available CPU count, falling back to eight if the count cannot be determined.
-Use `--jobs N` to select a positive worker count. The gate shares one indexed document corpus between repository
-and Markdown checks. Sequential execution keeps proof and editor checks from
-competing for the editor workers' time budgets.
-Each run writes per-step logs under `out/validation/`. A failed or timed-out step
-stops the profile and prints its log path and a bounded tail for diagnosis.
+`validate` runs `gate` and `test` sequentially to avoid competition for editor
+worker deadlines. The gate shares one document index across repository and
+Markdown checks. Test workers default to eight on Windows and available CPUs
+on Linux, with eight as fallback. Override with positive `--jobs N`. Logs go
+under `out/validation/`. Failure or timeout stops the profile and prints the log
+path and a bounded tail.
 
-`validate --full` requires the pinned Sail and Rocq switches before qualification.
-It includes slow behavioral cases, live editor interoperability, isolated
-generated tests, fresh checked-parser support qualification, syntax campaigns
-and elaboration/kernel replay. Syntax campaigns already include parser
-qualification and the
-[pure parser comparison](../docs/tooling/parser.md#pure-parser-comparison). On
-Windows, the full profile runs the guest behavioral suite in WSL as a separate
-step. On Linux, the local suite supplies guest coverage. The guest test step
-requires the native toolchain. The
-[first-slice qualification](../docs/language/first-release.md#first-slice-qualification)
-defines separate executable and admission evidence.
+`validate --full` requires pinned Sail and Rocq switches. It adds slow tests,
+live editor interoperability, isolated generated tests, fresh checked-parser
+support, syntax campaigns and kernel replay. Campaigns include parser
+qualification and the pure comparison. Native guest tests run separately in
+WSL on Windows and in the local suite on Linux. Executable and admission
+evidence remain separate.
+[Pure parser comparison](../docs/tooling/parser.md#pure-parser-comparison) ·
+[First-slice qualification](../docs/language/first-release.md#first-slice-qualification)
 
-`validate --static` runs only `typecheck` and `markdown`. The broader `gate` also
-checks authored HoldFast examples through the checked parser and therefore needs the
-native runtime, including WSL on Windows. The
-[static CI workflow](../.github/workflows/static.yml) uses the narrower profile
-on Ubuntu and Windows stock runners. It provides automatic Python and Markdown
-regression checks. Hosted execution follows the
-[shared workflow](../AGENTS.md#git-workflow-and-worktrees).
+`validate --static` runs `typecheck` and `markdown`, as on stock Ubuntu and
+Windows CI runners. `gate` also checks authored examples with the native
+checked parser, using WSL on Windows.
+[CI workflow](../.github/workflows/static.yml) · [Git workflow](../AGENTS.md#git-workflow-and-worktrees)
 
 <a id="wsl-guest-layout-and-tuning"></a>
 
 ## WSL guest layout
 
-For a checkout on a Windows drive such as `/mnt/c`, the guest runner keeps
-Python environments and bytecode, parser caches and compiled Rocq support on
-persistent native storage. The default build root is `/root/build`. Set
-`VOS_BUILD_ROOT` inside the guest to select another native build root.
+On Windows mounts such as `/mnt/c`, WSL puts Python environments and bytecode,
+parser caches and compiled Rocq support on persistent native storage. Set guest
+`VOS_BUILD_ROOT` to override `/root/build`.
 
 The primary checkout uses `venv-linux` under that root. Linked worktrees with
 matching tool manifests and locks share an environment under `venvs/`. Host

@@ -5,28 +5,24 @@
 
 ## Scope and research boundary
 
-General domains extend the fixed ownership modes and runtime/erased phases of
-the [synchronous core](../language/core-design.md#judgments-and-interpretations).
-The [resource interface](#resource-and-computation-interface) supplies the common
-premises for [handlers](handlers-async.md) and [mutable cells](interior-mutability.md).
-The [composition contract](full-language-review.md) specifies combined cases.
+General domains extend the fixed modes and phases of the
+[synchronous core](../language/core-design.md#judgments-and-interpretations).
+The [resource interface](#resource-and-computation-interface) serves
+[handlers](handlers-async.md) and [cells](interior-mutability.md), including
+their [combined cases](full-language-review.md).
 
-The judgments below construct evidence about the elaborated image. Substitution,
-structural rules, preservation and erasure are theorems over the selected
-CIC and resource interpretation. The frontend must connect the exact source to
-that image. [Frontend admission](full-language-review.md#frontend-admission)
+The selected CIC and resource interpretation must prove substitution, structural
+rules, preservation and erasure over the elaborated image. The frontend checks
+correspondence to exact source. [Frontend admission](full-language-review.md#frontend-admission)
 
-The [graded research comparison](../assurance/verification-strategy.md#reading-the-graded-type-claims)
-describes the roles and limits of GrTT, GraD and the Agda erasure development.
-The [source replay](../tooling/elaboration-prototype.md#pure-graded-source-replay)
-checks computation and type demand in a pure fragment that includes graded
-boxes, indexed sums and dependent records. Rocq developments prove structural
-rules, simultaneous substitution, symbolic grade normalization, and call-by-value
-erasure for the modeled fragments. The frontend also supports trial domain and
-inductive declarations, grade polymorphism, proof-producing constraint inference,
-derived combinators and bounded synthesis. The
-[qualification plan](../../PLAN.md#q25be) tracks the remaining connection to
-source and target semantics.
+Pure source replay checks computation and type demand for graded boxes,
+indexed sums and dependent records. Rocq proves structural rules, simultaneous
+substitution, symbolic normalization and call-by-value erasure for its modeled
+fragments. The frontend also trials domain and inductive declarations, grade
+polymorphism, proof-producing inference, derived combinators and bounded synthesis.
+[GrTT, GraD and Agda comparison](../assurance/verification-strategy.md#reading-the-graded-type-claims) ·
+[Source replay](../tooling/elaboration-prototype.md#pure-graded-source-replay) ·
+[Source and target qualification](../../PLAN.md#q25be)
 [GrTT metatheory](../../tools/rocq/graded_metatheory.v) ·
 [Unified graded core](../../tools/rocq/graded_core.v) ·
 [Unified core metatheory](../../tools/rocq/graded_core_metatheory.v) ·
@@ -48,22 +44,20 @@ source and target semantics.
 | `NatExact`/`NatBound` with separate type use | Qualify boxes, dependent data, and arithmetic with checked domain laws, usage-aware CBV interpretation, and exact-source correspondence; link demand to trace properties, compare dependency rows against the simplest sound account, and show dependency/parametricity/authoring benefit. |
 | General domains | Show an analysis natural domains cannot express cleanly and prove its interpretation and composition laws. |
 
-Before the trial, freeze thresholds and budgets for annotations, proof, review,
-repair, diagnostics, checking time and memory. Use the same behavior,
-preconditions and endpoint for each candidate. Record demand reconstruction,
-constraint search and kernel replay costs on fresh and changed inputs. Measure
-setup and maintenance separately from recurring work. Report open goals, budget
-exhaustion, unsupported inputs and semantic refusals separately. A domain
-extension needs all required laws and measured benefit.
+Freeze budgets and thresholds for annotations, proof, review, repair,
+diagnostics, time and memory. Match behavior, preconditions and endpoints.
+Measure reconstruction, constraint search and kernel replay on fresh and changed
+inputs, separating setup and maintenance from recurring work. Report open
+goals, exhausted budgets, unsupported inputs and semantic refusals separately.
+Each extension needs the required laws and measured benefit.
 
 To qualify [GrTT's distinction](../assurance/verification-strategy.md#reading-the-graded-type-claims), replay an index unused computationally that contributes to later declarations and result types, testing both an allowance-violating computation edit and a computation-preserving type-dependency edit across callable and locked module boundaries, naming affected bindings and retained telescope rows.
 
-Substitution skipping is an optional optimization for a build that already
-benefits from graded checking. Require a proof of zero-type-use irrelevance,
-agreement with ordinary substitution and a measured net speedup including
-constraint solving. The pure `NatExact` trial proves that skipping preserves
-inferred types and demand in its modeled cases and checks the frontend on a
-multi-binder fixture. [Research comparison](../assurance/verification-strategy.md#reading-the-graded-type-claims) ·
+For qualified graded builds, optional substitution skipping requires
+zero-type-use irrelevance, agreement with ordinary substitution and a net
+speedup including constraint solving. The pure `NatExact` trial proves type
+and demand preservation in modeled cases and checks a multi-binder fixture.
+[Research comparison](../assurance/verification-strategy.md#reading-the-graded-type-claims) ·
 [Irrelevance theorem](../../tools/rocq/graded_type_irrelevance.v) ·
 [CBV erasure and skipping](../../tools/rocq/graded_erasure.v) ·
 [Metatheory audit](../../tools/tests/test_holdfast_graded_metatheory.py) ·
@@ -84,20 +78,18 @@ Both checkers reject specializing to the old period; graded checking also reject
 
 ### Conditional usability producers
 
-HoldFast's `derive-combinator` and `synthesize-graded` prototypes produce terms
-for ordinary checking and Rocq replay. The former derives distributive
-combinators over supported structures. The latter prunes a bounded search
-using resource requirements and checks candidates against a behavioral oracle.
-The designs draw on Granule research. [Derived combinators](https://arxiv.org/abs/2112.14966) ·
+`derive-combinator` derives distributive combinators for supported structures.
+`synthesize-graded` prunes bounded search by resource requirements and checks
+candidates against a behavioral oracle. Both emit terms for ordinary checking
+and Rocq replay. [Granule combinators](https://arxiv.org/abs/2112.14966) ·
 [Grade-directed synthesis](https://doi.org/10.1007/978-3-031-57262-3_4)
 
-Wider adoption needs a named client with recurring conversions or a use for
-bounded synthesis. Freeze the constructors, direction and premises for each
-derivation. For synthesis, freeze the grammar, components, expected behavior
-and budget. Test preservation of captures, ownership, phase and effects. Include
-a changed binding, a missing `Dup` or domain premise, a well-typed wrong
-candidate and an exhausted search. Compare recurring effort and total checking
-cost against existing combinators or proof search. [Generation contract](metaprogramming.md#qualification) ·
+Name a client that needs recurring conversions or bounded synthesis. Freeze
+derivation constructors, direction and premises, or synthesis grammar, components,
+behavior and budget. Test capture, ownership, phase and effect preservation
+with a changed binding, missing `Dup` or domain law, well-typed wrong candidate,
+and exhausted search. Compare recurring effort and total checking cost with
+existing combinators or proof search. [Generation contract](metaprogramming.md#qualification) ·
 [Extension plan](../../PLAN.md#language-extensions)
 
 ## Dimensions and lawful domains

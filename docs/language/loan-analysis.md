@@ -1,86 +1,71 @@
 # HoldFast loan-analysis diagnostic
 
-The loan diagnostic proposes loan ends and reports conflicts and unresolved
-obligations over explicit flow facts. The
-[core promotion contract](core-design.md#borrow-analysis-promotion) specifies the
-additional checks needed for source acceptance.
+The diagnostic proposes loan ends and reports conflicts and obligations from
+explicit flow facts. Source acceptance needs additional checks.
+[Core promotion contract](core-design.md#borrow-analysis-promotion)
 
 ## Input and composition
 
-The Python API consumes an explicit finite control-flow graph with named
-owners, declared field projections, named invariant clauses, shared and
-exclusive loans, and parent links. `lower_function` and `lower_module` build
-graphs from schema-2 surface ASTs. `analyze_function` and `analyze_module`
-combine lowering and analysis.
-Events describe borrowing, receiver reservations and activations, access,
-resource moves, binding capture environments, uses, per-conjunct invariant
-opening and closing (`open ... lifts`),
-outcome-specific returns and unsupported suspension boundaries. Each
-operation's facts are explicit inputs: a library call does not obtain authority
-from its name. Boxes, optional values, cells, callbacks and protocol wrappers use
-the same capture and loan facts, without dedicated cases for their type names.
-Owner identities and field partitions are supplied abstract facts, not inferred
-from source spelling or pointer inequality. Unknown overlap produces an unresolved obligation.
+The Python API accepts a finite control-flow graph with named owners, field
+projections, named invariant clauses and parent-linked shared or exclusive
+loans. `lower_function` and `lower_module` build graphs from schema-2 ASTs.
+`analyze_function` and `analyze_module` combine lowering and analysis.
+Events cover loans, receiver reservation and activation, accesses, moves,
+capture bindings, uses, per-conjunct invariant opening and closing
+(`open ... lifts`), outcome-specific returns and unsupported suspension.
+Boxes, optional values, cells, callbacks and protocol wrappers use the same
+explicit loan and capture facts. Call names, source spelling and pointer
+inequality give no authority, owner identity or field partition. Unknown
+overlap leaves an obligation.
 
-For supported implicit `ref` receivers, the diagnostic models
-[reservation and activation](core-design.md#two-phase-receiver-borrows). In
-`buf.Update(buf.length)`, the receiver is reserved before the read and activated
-after it. A shared view retained into the call conflicts at activation if it
-overlaps the receiver. Single-field receiver views identify a footprint.
-Compound and indexed views conservatively cover the whole receiver.
-[Receiver timing fixtures](../../tools/tests/test_holdfast_loans.py#_located_receiver_timing)
+For supported implicit `ref` calls such as `buf.Update(buf.length)`, reserve
+before the read and activate after it. A live overlapping view conflicts
+at activation. Single-field views use the field's footprint. Compound and
+indexed views cover the whole receiver conservatively.
+[Receiver timing](core-design.md#two-phase-receiver-borrows) ·
+[Fixtures](../../tools/tests/test_holdfast_loans.py#_located_receiver_timing)
 
-Names must be unambiguous within a path. A child loan must stay within its
-parent footprint, and a shared parent can grant only a shared child. Graph
-validation rejects missing references, duplicate node identities, malformed
-edges, self-loops, irreducible cycles, and nodes with no path to a graph exit.
-For supported natural loops, the analyzer iterates the abstract states at the
-header to a fixpoint. The presence of an exit edge is a graph requirement.
-Diagnostic use locations follow forward edges within a loop traversal. The
-fixpoint propagates demand and resource state across back edges.
-Termination of the source loop requires the separate
-[loop resource and termination rules](core-design.md#loans-and-control-flow).
+Names must be unambiguous per path. Children stay within parent footprints
+and shared parents grant only shared children. Validation rejects missing
+references, duplicate node identities, malformed edges, self-loops, irreducible
+cycles and nodes without a path to an exit. Supported natural loops reach a
+header fixpoint by propagating demand and state across back edges. Diagnostic
+locations follow forward edges within a traversal. Source termination has
+separate requirements. [Loop rules](core-design.md#loans-and-control-flow)
 
-The [analyzer](../../tools/toolchain/loans.py) computes backward
-demand over the control-flow graph and performs forward abstract interpretation
-with state merging at control-flow joins and loop headers. Compatible branch
-states merge when the available handles, loan routes and footprints, invariant
-debts, owner availability, and relevant binder history agree. A sequence of
-conditionals whose local loans end before each join therefore needs one state per
-join. `Limits` bounds owners, nodes, captures, and work. Its path limit
-bounds distinct states at a join and the number of terminal reports.
-Exhaustion raises `AnalysisRefusalError` before publishing a result. The
-[promotion contract](core-design.md#borrow-analysis-promotion) governs using
-the diagnostic's findings in a checked source analysis.
+The analyzer combines backward demand with forward abstract interpretation.
+Joins and loop headers merge states with equal handles, loan routes and
+footprints, invariant debts, owner availability and relevant binder history.
+Conditionals with only ended local loans therefore need one state per join.
+`Limits` bounds owners, nodes, captures and work. Its path limit bounds
+distinct join states and terminal reports. Exhaustion raises
+`AnalysisRefusalError` before publication.
+[Analyzer](../../tools/toolchain/loans.py) ·
+[Promotion contract](core-design.md#borrow-analysis-promotion)
 
 ## Inference and obligations
 
-Abstract states along the control-flow graph track their own capture
-environments, active/suspended loans and per-conjunct invariant debt sets,
-and retain separate states when the same handle denotes different grants on
-incoming edges. For equivalent states, the analyzer combines prior issue and
-restoration evidence while sharing the remaining flow. Backward demand follows transitive
-captures and loan ancestry; forward analysis detects competing access, use before
-creation, use after move and invalid reborrows. Loan ends are inferred at last
-use, with descendants ended before ancestors. Each inferred end records a
-restoration obligation with its path and location. It does not prove restoration,
-run cleanup, discard a tracked value or erase a required verdict.
+States track captures, active and suspended loans and per-conjunct debts.
+A handle with different incoming grants retains distinct states. Equivalent
+states share subsequent flow and combine prior issues and restoration evidence.
+Backward demand follows transitive captures and loan ancestry. Forward analysis
+detects competing access, use before creation or after move, and invalid
+reborrows. Infer ends at last use, descendants first. Each end records a
+restoration obligation with path and location. Restoration proof, cleanup,
+tracked disposal and verdict handling remain separate duties.
 
-Access through a loan requires its grant and respects overlapping descendant
-suspension. Declared disjoint fields remain accessible. Unknown projections or
-alias relations produce residual overlap obligations rather than permission.
-A shared loan may escape as a view into a declared borrowed parameter under an
-explicit return summary. That outcome retains the loan and ancestor restoration
-duties, with overlapping parent access suspended. A scoped ancestor also retains
-its scope restriction through moved handles, nested reborrows and wrapper
-captures; returning an unscoped descendant cannot hide that restriction. Its
-error sibling restores locally. Local-owner and exclusive escapes produce
-diagnostics. Closure returns must include their transitive captures. Suspension and open-invariant cases
-remain unsupported or unresolved; syntactic availability is no proof of safety.
+Access needs a grant unsuspended by overlapping descendants. Disjoint fields
+stay accessible, and unknown projections or aliases leave overlap obligations.
+An explicit return summary can transfer a shared view of a declared borrowed
+parameter, retaining ancestor restoration duties and suspending overlapping
+parent access. Scoped ancestry survives moves, nested reborrows, wrapper
+captures and unscoped descendant returns. The error sibling restores locally.
+Local-owner or exclusive escapes produce diagnostics. Returned closures must
+include transitive captures. Suspension and open invariants leave unsupported
+cases or open obligations.
 
-Each report identifies detected conflicts, unresolved obligations, and
-path-specific proposed ends and escapes. Source acceptance still requires
-checked restoration, capture, effect and interpretation proofs.
+Reports record conflicts, obligations and path-specific ends and escapes.
+Source acceptance requires checked restoration, captures, effects and interpretation.
 
 ## Using the diagnostic
 

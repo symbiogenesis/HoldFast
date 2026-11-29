@@ -1,16 +1,13 @@
 # Run the packet validator
 
-Run the [packet validator](../../examples/first_slice.hf) with three inputs to
-see when it preserves the destination, clears it, or returns a read-only view
-of the copied payload.
+Three inputs exercise destination preservation, clearing and a read-only
+payload view. [Packet validator source](../../examples/first_slice.hf)
 
-Run these commands from the repository root. On Windows, `python tools/run.py`
-dispatches to WSL. On Linux, use `python3`. The command parses and elaborates
-the source, then compiles and runs the generated C with a local C11 compiler
-(`cc`). To try an edit, start from a
-fresh copy of the validator for each exercise and pass `--source PATH` to the
-example command. Source errors and unproved packet contracts stop the command
-before execution. The examples below show selected lines of the output.
+Run from the repository root with `python3` on Linux or `python` on Windows
+(WSL). The tool parses and elaborates before compiling and running generated C
+with local C11 `cc`. For each edit, pass a fresh validator copy with
+`--source PATH`. Source errors and unproved contracts stop execution.
+Outputs below are excerpts.
 
 ## A short header leaves the destination intact
 
@@ -18,11 +15,10 @@ before execution. The examples below show selected lines of the output.
 python tools/run.py holdfast-parser packet-example "56 02 6B"
 ```
 
-Each pair is a hexadecimal byte. The header contains the magic value, payload
-length, checksum and flags. This packet supplies only the first three bytes, so
-the length check in `PrepareAndValidatePacket` rejects it. The driver initializes
-eight destination bytes to `CC` and a ninth to `A5` to show whether writes stay
-within the working range.
+Each hex pair is a byte. The header needs magic, payload length, checksum and
+flags, so `PrepareAndValidatePacket` refuses these three bytes. The driver
+sets eight destination bytes to `CC` and a ninth to `A5` to detect writes
+beyond the working range.
 
 ```text
 before CC CC CC CC CC CC CC CC A5
@@ -30,9 +26,8 @@ Err(FramingShort)
 after  CC CC CC CC CC CC CC CC A5
 ```
 
-**Try breaking the guard.** Change `pkt.Length < 4` in that first `if` to
-`pkt.Length < 3`, then rerun the command on your copy. A three-byte packet
-can now reach the read of `pkt[3]`. Look for the missing bounds proof.
+Change the first guard from `pkt.Length < 4` to `pkt.Length < 3` and rerun.
+A three-byte packet reaches `pkt[3]` without a bounds proof.
 
 ## A bad checksum clears the working bytes
 
@@ -40,19 +35,16 @@ can now reach the read of `pkt[3]`. Look for the missing bounds proof.
 python tools/run.py holdfast-parser packet-example "56 02 FF 01 11 22"
 ```
 
-Here the length and flags pass. The validator copies the two payload bytes
-before it checks the checksum. For this payload the checksum is
-`5A ^ 02 ^ 11 ^ 22`, or `6B`. The packet supplies `FF`.
+Length and flags pass. The validator copies the two payload bytes before
+checking the supplied `FF` against `5A ^ 02 ^ 11 ^ 22`, or `6B`.
 
 ```text
 Err(ChecksumRejected)
 after  00 00 00 00 00 00 00 00 A5
 ```
 
-**Try clearing one extra byte.** In the checksum rejection branch, change the
-count in `dst.Fill(0, 8, 0x00)` to `9`. This would wipe the caller's
-`A5` here. It would also exceed the bounds of a destination exactly eight bytes
-long. The checker reports that it cannot prove the fill fits.
+Change `dst.Fill(0, 8, 0x00)` to clear nine bytes. That would wipe the caller's
+`A5` and overrun an eight-byte destination. The checker reports an unproved bound.
 
 ## Success returns a read-only view of the destination
 
@@ -60,9 +52,8 @@ long. The checker reports that it cannot prove the fill fits.
 python tools/run.py holdfast-parser packet-example "56 02 6B 01 11 22"
 ```
 
-This packet supplies the expected checksum, `6B`. The caller can read both
-payload bytes through the returned view, whose offset is relative to the
-destination base.
+The checksum `6B` passes. The caller can read both payload bytes through the
+returned view at offset 4 from the destination base.
 
 ```text
 Ok copied=2 offset=4 length=2 read=1 write=0
@@ -70,18 +61,14 @@ payload 11 22
 after  56 02 6B 01 11 22 00 00 A5
 ```
 
-**Try writing through the view.** In the last two lines of the validator,
-change `let payloadView` to `var payloadView` and insert the following line
-before the return. Even when index zero exists and the binding is mutable,
-`.ReadOnly()` has removed write permission. The diagnostic names
-`Span.CanWrite`.
+Change `let payloadView` to `var payloadView` and insert this write before
+the return. Index zero exists and the binding is mutable, but `.ReadOnly()`
+removed write permission. The diagnostic names `Span.CanWrite`.
 
 ```hf
 if (payloadLen > 0) { payloadView[0] = 0x00; }
 ```
 
-To replay the original source proofs in Rocq and run the Sail capability
-controls, use `python tools/run.py holdfast-parser first-slice`. The
-[first-slice qualification](../language/first-release.md#first-slice-qualification)
-describes what each check establishes and the evidence still needed for the
-target executable.
+Replay the original proofs in Rocq and run Sail capability controls with
+`python tools/run.py holdfast-parser first-slice`.
+[Check scope and remaining target evidence](../language/first-release.md#first-slice-qualification)
