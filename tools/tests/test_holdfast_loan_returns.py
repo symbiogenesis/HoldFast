@@ -1397,6 +1397,78 @@ Proof. vm_compute. repeat split; reflexivity. Qed.
     ], batch=batch)
 
 
+def _returning_loop_out_initialization(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    source = (TOOLS / "tests" / "fixtures" / "lending-filter-out.hf").read_bytes()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
+        for assignment, return_site, name in (
+            (b"            selectedIndex = i;\n", b"return Ok(ByteView(in selected));", "selectedIndex"),
+            (b"    selectedIndex = len;\n", b"return Err(false);", "selectedIndex"),
+            (b"            output = 7u8;\n", b"return 3u8;", "output"),
+            (b"    output = 9u8;\n", b"return 4u8;", "output"),
+        ):
+            ensure(source.count(assignment) == 1, f"expected exactly one assignment {assignment!r}")
+            invalid = source.replace(assignment, b"")
+            with raises(HoldFastError, msg=f"the exit without initializing {name} was accepted") as failure:
+                elaborate(invalid, parser.parse_source(compiled, invalid, surface=True))
+            [site] = [(i, line.index(return_site) + 1)
+                      for i, line in enumerate(invalid.splitlines(), 1) if return_site in line]
+            error = failure.exception
+            ensure(
+                error.kind == "type" and (error.line, error.column) == site
+                and f"cannot return before 'out' parameter '{name}' is initialized" in error.message,
+                f"wrong refusal for uninitialized output: {error}",
+            )
+
+    [filter_bytes] = re.findall(r"^Definition (holdfast_d\d+_FirstNonZeroAndIndex) :", gallina, re.MULTILINE)
+    [view_bytes] = re.findall(r"^Definition (holdfast_d\d+_ByteView_Bytes) :", gallina, re.MULTILINE)
+    [fallback] = re.findall(r"^Definition (holdfast_d\d+_WriteOrFallback) :", gallina, re.MULTILINE)
+    proof = rf"""
+Import HoldFast_LendingFilterOut.
+Local Definition byte := holdfast_int 0.
+Local Definition word n := holdfast_mk_int 4 (holdfast_nat_to_bits 64 n).
+Local Definition octet n := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
+Local Definition read s i := holdfast_int_to_nat 0 (holdfast_Span_Read byte s (word i)).
+Local Definition buffer a b c n :=
+  let initial := holdfast_mk_span byte (word 19) (word n) true true true holdfast_bs_empty in
+  let write s i v := holdfast_Span_Write byte s (word i) (octet v) in
+  write (write (write (write initial 0 a) 1 b) 2 c) 3 61.
+Local Definition shape s :=
+  (holdfast_int_to_nat 4 (holdfast_Span_Base byte s),
+   holdfast_int_to_nat 4 (holdfast_Span_Length byte s),
+   holdfast_Span_Tag byte s, holdfast_Span_CanRead byte s, holdfast_Span_CanWrite byte s).
+Local Definition filter_observation chosen buf :=
+  let view := match {filter_bytes} buf chosen with
+              | inl error => inl error
+              | inr selected =>
+                let bytes := {view_bytes} selected in inr (read bytes 0, shape bytes)
+              end in
+  let post := {filter_bytes}_post_buf buf chosen in
+  let index := holdfast_int_to_nat 4 ({filter_bytes}_post_selectedIndex buf chosen) in
+  (view, index, shape post, (read post 0, read post 1, read post 2, read post 3)).
+Theorem filter_initializes_index_and_restores_owner : forall placeholder,
+  filter_observation placeholder (buffer 5 2 3 3) =
+    (inr (5, (19, 1, true, true, false)), 0, (19, 3, true, true, true), (5, 2, 3, 61)) /\
+  filter_observation placeholder (buffer 0 0 7 3) =
+    (inr (7, (21, 1, true, true, false)), 2, (19, 3, true, true, true), (9, 9, 7, 61)) /\
+  filter_observation placeholder (buffer 0 0 0 3) =
+    (inl false, 3, (19, 3, true, true, true), (9, 9, 9, 61)) /\
+  filter_observation placeholder (buffer 1 2 3 0) =
+    (inl false, 0, (19, 0, true, true, true), (1, 2, 3, 61)).
+Proof. intro placeholder. vm_compute. repeat split; reflexivity. Qed.
+Local Definition fallback_observation placeholder steps early :=
+  ({fallback} placeholder (word steps) early, {fallback}_post_output placeholder (word steps) early).
+Theorem while_initializes_output : forall placeholder,
+  fallback_observation placeholder 3 true = (octet 3, octet 7) /\
+  fallback_observation placeholder 3 false = (octet 4, octet 9) /\
+  fallback_observation placeholder 0 true = (octet 4, octet 9).
+Proof. intro placeholder. vm_compute. repeat split; reflexivity. Qed.
+"""
+    _replay_view_proof(gallina, proof, "LendingFilterOut", [
+        "filter_initializes_index_and_restores_owner", "while_initializes_output",
+    ], batch=batch)
+
+
 def _subslice_disjoint_writeback(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = (TOOLS / "tests" / "fixtures" / "subslice-disjoint-writeback.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
@@ -2374,6 +2446,8 @@ def cases() -> list[Case]:
              _lending_span_mixed_exits, lane="toolchain"),
         Case("lending filtering range loop with early borrowed view return",
              _lending_filter_return, lane="toolchain"),
+        Case("out initialization across early and fallthrough loop returns",
+             _returning_loop_out_initialization, lane="toolchain"),
         Case("simultaneous exclusive disjoint sub-slice writeback",
              _subslice_disjoint_writeback, lane="toolchain"),
         Case("same-index disjoint record fields, 2D borrows, and path-sensitive clear",

@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+module LendingFilterOut;
+
+public record ByteView<region 'owner>(in<'owner> Span<byte> Bytes);
+
+public Result<ByteView<'owner>, bool> FirstNonZeroAndIndex<region 'owner>(
+    ref<'owner> Span<byte> buf,
+    out usize selectedIndex
+)
+    effects writes(buf, selectedIndex)
+    requires buf.CanRead && buf.CanWrite
+{
+    let len = buf.Length;
+    foreach (let i in 0usize..len)
+        invariant buf.CanRead
+        invariant buf.CanWrite
+        invariant buf.Length == len
+    {
+        if (buf[i] != 0u8) {
+            let selected = buf.Slice(i, 1usize).ReadOnly();
+            selectedIndex = i;
+            return Ok(ByteView(in selected));
+        }
+        buf[i] = 9u8;
+    }
+    selectedIndex = len;
+    return Err(false);
+}
+
+public byte WriteOrFallback(out byte output, usize steps, bool early)
+{
+    var i = 0usize;
+    while (i < steps)
+        invariant i <= steps
+        decreases steps - i
+    {
+        if (early) {
+            output = 7u8;
+            return 3u8;
+        }
+        output = 8u8;
+        i = i.WrappingAdd(1usize);
+    }
+    output = 9u8;
+    return 4u8;
+}
