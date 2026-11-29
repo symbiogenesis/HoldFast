@@ -1,0 +1,990 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HoldFast mathematical compiler inspection version 1",
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "span": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "integer",
+          "minimum": 0
+        }
+      ],
+      "items": false,
+      "minItems": 2
+    },
+    "decl_handle": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}:decl:[0-9]+$"
+    },
+    "obl_handle": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}:obl:[0-9]+$"
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "uri",
+        "source_sha256",
+        "dependencies",
+        "producer",
+        "configuration",
+        "target",
+        "coordinate_unit",
+        "symbol_lifetime",
+        "snapshot_sha256"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "dependencies": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/digest"
+          }
+        },
+        "producer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "stage",
+            "version",
+            "dependencies",
+            "python",
+            "implementation",
+            "interpreter_sha256"
+          ],
+          "properties": {
+            "name": {
+              "const": "holdfast-mathematical-elaboration"
+            },
+            "stage": {
+              "const": "mathematical-elaboration"
+            },
+            "version": {
+              "$ref": "#/$defs/digest"
+            },
+            "dependencies": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "$ref": "#/$defs/digest"
+              }
+            },
+            "python": {
+              "type": "string",
+              "minLength": 1
+            },
+            "implementation": {
+              "type": "string",
+              "minLength": 1
+            },
+            "interpreter_sha256": {
+              "$ref": "#/$defs/digest"
+            }
+          }
+        },
+        "configuration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coordinate_unit": {
+          "const": "utf8-byte"
+        },
+        "symbol_lifetime": {
+          "const": "snapshot"
+        },
+        "snapshot_sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "severity",
+        "message",
+        "line",
+        "column",
+        "module",
+        "span"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "module": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "span": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/span"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "concrete": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "text",
+        "span"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "keyword",
+            "identifier",
+            "decimal",
+            "number",
+            "string",
+            "character",
+            "lifetime",
+            "hole",
+            "operator",
+            "punctuation",
+            "whitespace",
+            "line-comment",
+            "documentation-comment",
+            "block-comment"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        }
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type",
+        "modifier",
+        "const",
+        "span"
+      ],
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "modifier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "const": {
+          "type": "boolean"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        }
+      }
+    },
+    "declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "visibility",
+        "module",
+        "span",
+        "name_span",
+        "signature",
+        "parameters",
+        "return_type",
+        "implements"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/decl_handle"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "function",
+            "definition",
+            "theorem",
+            "lemma",
+            "constant",
+            "alias",
+            "property",
+            "record",
+            "distinct",
+            "union",
+            "constructor",
+            "field",
+            "interface",
+            "method",
+            "impl",
+            "implementation",
+            "inductive",
+            "domain",
+            "effect_set",
+            "parameter",
+            "local"
+          ]
+        },
+        "visibility": {
+          "enum": [
+            "public",
+            "internal",
+            "private",
+            "local"
+          ]
+        },
+        "module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "name_span": {
+          "$ref": "#/$defs/span"
+        },
+        "signature": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/parameter"
+          }
+        },
+        "return_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "implements": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/decl_handle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "import_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "alias",
+        "symbol"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "alias": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "symbol": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/decl_handle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "import_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "module",
+        "target_module",
+        "alias",
+        "items",
+        "span"
+      ],
+      "properties": {
+        "module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target_module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "alias": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/import_item"
+          }
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "symbol",
+        "span",
+        "declaration",
+        "module"
+      ],
+      "properties": {
+        "symbol": {
+          "$ref": "#/$defs/decl_handle"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "declaration": {
+          "type": "boolean"
+        },
+        "module": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "resolved": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "module",
+        "declarations",
+        "imports",
+        "references"
+      ],
+      "properties": {
+        "module": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "declarations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/declaration"
+          }
+        },
+        "imports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/import_entry"
+          }
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reference"
+          }
+        }
+      }
+    },
+    "origin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "first_line",
+        "line_count",
+        "end_line",
+        "source_span",
+        "declaration_span",
+        "stage",
+        "declaration",
+        "gallina"
+      ],
+      "properties": {
+        "first_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "line_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "source_span": {
+          "$ref": "#/$defs/span"
+        },
+        "declaration_span": {
+          "$ref": "#/$defs/span"
+        },
+        "stage": {
+          "enum": [
+            "declaration",
+            "inline-assertion",
+            "word-equation"
+          ]
+        },
+        "declaration": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/decl_handle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gallina": {
+          "type": "string"
+        }
+      }
+    },
+    "specialization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "span",
+        "module",
+        "target",
+        "target_name",
+        "type_arguments"
+      ],
+      "properties": {
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target": {
+          "$ref": "#/$defs/decl_handle"
+        },
+        "target_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type_arguments": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "elaboration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gallina_sha256",
+        "origins",
+        "specializations"
+      ],
+      "properties": {
+        "gallina_sha256": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/origin"
+          }
+        },
+        "specializations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/specialization"
+          }
+        }
+      }
+    },
+    "effect_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "declaration",
+        "name",
+        "module",
+        "explicit",
+        "tracked",
+        "untracked",
+        "pure",
+        "reads",
+        "writes",
+        "calls"
+      ],
+      "properties": {
+        "declaration": {
+          "$ref": "#/$defs/decl_handle"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "explicit": {
+          "type": "boolean"
+        },
+        "tracked": {
+          "type": "boolean"
+        },
+        "untracked": {
+          "type": "boolean"
+        },
+        "pure": {
+          "type": "boolean"
+        },
+        "reads": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "obligation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "status",
+        "module",
+        "declaration",
+        "span",
+        "name",
+        "proposition",
+        "context",
+        "emitted"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/obl_handle"
+        },
+        "kind": {
+          "enum": [
+            "hole",
+            "assertion",
+            "theorem",
+            "lemma",
+            "ensures",
+            "restores",
+            "invariant",
+            "word-equation"
+          ]
+        },
+        "status": {
+          "enum": [
+            "discharged",
+            "solver-trusted",
+            "unresolved",
+            "unsupported",
+            "limit",
+            "timeout"
+          ]
+        },
+        "module": {
+          "type": "string",
+          "minLength": 1
+        },
+        "declaration": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/decl_handle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "proposition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "context": {
+          "type": "string"
+        },
+        "emitted": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "assumption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "export",
+        "axiom",
+        "line",
+        "column",
+        "reason"
+      ],
+      "properties": {
+        "export": {
+          "type": "string",
+          "minLength": 1
+        },
+        "axiom": {
+          "type": "string",
+          "minLength": 1
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "analysis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effects",
+        "obligations",
+        "assumptions"
+      ],
+      "properties": {
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/effect_entry"
+          }
+        },
+        "obligations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/obligation"
+          }
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assumption"
+          }
+        }
+      }
+    },
+    "type_at_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "symbol",
+        "name",
+        "kind",
+        "span",
+        "signature",
+        "parameters",
+        "return_type"
+      ],
+      "properties": {
+        "symbol": {
+          "$ref": "#/$defs/decl_handle"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "signature": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/parameter"
+          }
+        },
+        "return_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  },
+  "type": "object",
+  "required": [
+    "schema",
+    "binding",
+    "status",
+    "complete",
+    "diagnostics"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "binding": {
+      "$ref": "#/$defs/binding"
+    },
+    "status": {
+      "enum": [
+        "checked",
+        "open-goals",
+        "unavailable",
+        "refused",
+        "partial"
+      ]
+    },
+    "complete": {
+      "type": "boolean"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagnostic"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "checked"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "complete": {
+            "const": true
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "complete": {
+            "const": false
+          }
+        }
+      }
+    },
+    {
+      "oneOf": [
+        {
+          "required": [
+            "concrete",
+            "resolved",
+            "elaboration",
+            "analysis"
+          ],
+          "properties": {
+            "concrete": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/concrete"
+              }
+            },
+            "resolved": {
+              "$ref": "#/$defs/resolved"
+            },
+            "elaboration": {
+              "$ref": "#/$defs/elaboration"
+            },
+            "analysis": {
+              "$ref": "#/$defs/analysis"
+            }
+          }
+        },
+        {
+          "required": [
+            "operation",
+            "items",
+            "total",
+            "truncated",
+            "reason"
+          ],
+          "properties": {
+            "operation": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "items": {
+              "type": "array",
+              "maxItems": 256,
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/declaration"
+                  },
+                  {
+                    "$ref": "#/$defs/reference"
+                  },
+                  {
+                    "$ref": "#/$defs/type_at_item"
+                  },
+                  {
+                    "$ref": "#/$defs/concrete"
+                  },
+                  {
+                    "$ref": "#/$defs/obligation"
+                  },
+                  {
+                    "$ref": "#/$defs/origin"
+                  },
+                  {
+                    "$ref": "#/$defs/effect_entry"
+                  },
+                  {
+                    "$ref": "#/$defs/assumption"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "unevaluatedProperties": false
+}
