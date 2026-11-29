@@ -3125,6 +3125,13 @@ class _IntrinsicsMixin:
                 self.active_facts.append(self.whnf(inst_ens))
         if prophecy_owners and self._is_prophecy_pair_type(res_type) is not None:
             self._record_prophecy_call_result(res_term, res_type, tuple(prophecy_owners), False)
+            if offset == 0 and len(loan_targets) == len(prophecy_owners) == 1 and concrete_assoc is not None:
+                [owner_index] = loan_targets
+                if mspec.param_modifiers[owner_index] == "ref" and any(
+                    assoc_specs[name].abstract_var == mspec.return_type and definition.qual.modifier == "ref"
+                    for name, definition in concrete_assoc.items() if name in assoc_specs
+                ):
+                    self.checked_returned_ref_args[tuple(cast("list[int]", node["span"]))] = owner_index
         return _Binding(res_term, res_type)
 
     def _elaborate_record_method_call(

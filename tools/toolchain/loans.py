@@ -3092,6 +3092,8 @@ class _FunctionLowerer:
         )
         self.checked_receivers: dict[tuple[int, ...], _Receiver | None] = {}
         self.checked_scalar_calls: set[tuple[int, ...]] = set()
+        self.checked_returned_ref_args: dict[tuple[int, ...], int] = {}
+        self.returned_ref_handles: set[str] = set()
         self.owners: dict[str, Owner] = {}
         self.owner_types: dict[str, str] = {}
         self.owner_type_nodes: dict[str, object] = {}
@@ -4271,6 +4273,8 @@ class _FunctionLowerer:
         call_stability: Stability = "unstable" if self._is_unstable_call(callee) else "stable"
         span = tuple(cast("list[int]", expr.get("span", [])))
         scalar_result = span in self.checked_scalar_calls
+        returned_ref_arg = self.checked_returned_ref_args.get(span)
+        returned_ref_handle: str | None = None
         receiver_site = callee
         if callee.get("kind") == "member":
             recv = _ast_node(callee.get("receiver") or callee["value"])
@@ -4339,7 +4343,7 @@ class _FunctionLowerer:
 
         # Evaluate arguments in source order. Reuse matching handles or create
         # scoped loans, then demand them together at the call.
-        for arg in args:
+        for arg_index, arg in enumerate(args):
             prev_site = self.current_site
             self.current_site = arg
             try:
@@ -4358,7 +4362,8 @@ class _FunctionLowerer:
                     amode = "shared_mut"
                 if amode in {"in", "ref", "out", "shared_mut"}:
                     loan_mode = self._normalize_borrow_mode(amode)
-                    if _is_ident(aval):
+                    retained = arg_index == returned_ref_arg
+                    if not retained and _is_ident(aval):
                         aname = _id_text(aval["name"])
                         if aname in self.handles and self.handle_modes.get(aname) == loan_mode:
                             hname = self.handles[aname]
@@ -4368,10 +4373,16 @@ class _FunctionLowerer:
                             continue
                     current, parent, place = self._resolve_borrow_target(current, aval)
                     tmp_loan = self._fresh_loan("arg")
+                    origin = None
+                    if retained:
+                        origin = self.handle_origins.get(parent) or self.owners[place.owner].origin
                     current = self._emit_borrow_handle(
-                        current, tmp_loan, parent, place, loan_mode, "arg_borrow", scoped=True
+                        current, tmp_loan, parent, place, loan_mode, "arg_borrow", scoped=not retained, origin=origin,
                     )
-                    arg_loans.append((tmp_loan, loan_mode, place, True))
+                    arg_loans.append((tmp_loan, loan_mode, place, not retained))
+                    if retained:
+                        self.returned_ref_handles.add(tmp_loan)
+                        returned_ref_handle = tmp_loan
                 elif amode == "move":
                     if _is_ident(aval):
                         sname = _id_text(aval["name"])
@@ -4420,14 +4431,14 @@ class _FunctionLowerer:
             self.current_site = expr
 
         # At the call execution point, demand all active `in`/`ref`/`out` argument loans.
-        for loan_name, loan_mode, place, is_temp in arg_loans:
+        for loan_name, loan_mode, place, drop_after_call in arg_loans:
             if loan_mode == "shared":
                 current = self._emit(current, Use(loan_name), "call_use")
             else:
                 current = self._emit(
                     current, Access(place, "write", via=loan_name, stability=call_stability), "call_write"
                 )
-            if is_temp:
+            if drop_after_call:
                 if loan_mode == "shared" and self.in_receiver_argument and not scalar_result:
                     captured_handles.append(loan_name)
                 else:
@@ -4446,6 +4457,8 @@ class _FunctionLowerer:
             if receiver_loan.scoped:
                 current = self._emit(current, Drop(receiver_loan.name), "call_receiver_drop")
             self.current_site = expr
+        if returned_ref_handle is not None:
+            return current, (returned_ref_handle,)
         return current, () if scalar_result else tuple(captured_handles)
 
     def _lower_binding(
@@ -4513,7 +4526,13 @@ class _FunctionLowerer:
 
         current, caps = self._lower_expr(current, value_expr, handles_result=id(self.current_site) in self.result_bindings)
         if caps:
-            if len(caps) == 1 and explicit_loan_mode is not None and caps[0] in self.handle_places:
+            if len(caps) == 1 and caps[0] in self.returned_ref_handles and explicit_loan_mode is None:
+                handle = caps[0]
+                self._bind_loan_handle(
+                    handle, self.handle_places[handle], "exclusive", alias=binder_name,
+                    origin=self.handle_origins.get(handle),
+                )
+            elif len(caps) == 1 and explicit_loan_mode is not None and caps[0] in self.handle_places:
                 parent_handle = caps[0]
                 place = self.handle_places[parent_handle]
                 loan_name = self._fresh_binder(binder_name)
