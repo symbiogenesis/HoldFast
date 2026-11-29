@@ -2136,6 +2136,7 @@ class _RecordSpec:
     is_dependent_pair: bool = False
     is_box: bool = False
     box_domain: GradeDomain | CustomDomainSpec | None = None
+    element_uid: int | None = None
 
 
 @dataclass(frozen=True)
@@ -2231,10 +2232,16 @@ def _record_extent(node: Node, field: str) -> bool:
             return False
 
 
-def indexed_record_export(identity: str, source_sha256: str, declaration: Node) -> RecordExport | None:
-    """Export the plain natural/vector record telescope supported across modules."""
+def _indexed_record_element(declaration: Node) -> str | None:
     params = cast("list[Node]", declaration["parameters"])
-    if declaration["generics"] or declaration["contracts"] or len(params) != 2:
+    generics = cast("list[Node]", declaration["generics"])
+    if declaration["contracts"] or len(params) != 2:
+        return None
+    if not generics:
+        element_name = "Nat"
+    elif len(generics) == 1 and generics[0]["mode"] == "type" and generics[0]["type"] is None:
+        element_name = _name(generics[0]["name"])
+    else:
         return None
     length, vector = (cast("Node", param["type"]) for param in params)
     if (any(param.get("grade") is not None for param in params)
@@ -2245,10 +2252,15 @@ def indexed_record_export(identity: str, source_sha256: str, declaration: Node) 
     if len(args) != 2:
         return None
     element = _type_arg(args[0])
-    if element["kind"] != "type" or _name(element["name"]) != "Nat" or element["arguments"]:
+    if element["kind"] != "type" or _name(element["name"]) != element_name or element["arguments"]:
         return None
     length_name = _name(params[0]["name"])
-    if not _record_extent(_type_arg(args[1]), length_name):
+    return element_name if _record_extent(_type_arg(args[1]), length_name) else None
+
+
+def indexed_record_export(identity: str, source_sha256: str, declaration: Node) -> RecordExport | None:
+    """Export a natural-indexed record with a fixed or type-parametric vector."""
+    if _indexed_record_element(declaration) is None:
         return None
     return RecordExport(identity, source_sha256, declaration)
 
@@ -2541,12 +2553,15 @@ class _CoreLowerer:
         fields: list[tuple[str, str, str | None, GExpr, IRTy]] = []
         param_env: dict[str, tuple[int, str, IRTy]] = {}
         rec_gvars: dict[str, int] = {}
-        for gnode in cast("list[Node]", decl["generics"]):
+        generics = cast("list[Node]", decl["generics"])
+        for gnode in generics:
             gname = _name(gnode["name"])
             if gnode["mode"] == "grade":
                 rec_gvars[gname] = len(rec_gvars)
             elif gnode["mode"] == "type":
                 param_env[gname] = (self._fresh_uid(), "val", IRUniv(0))
+        element = _indexed_record_element(decl) if generics else None
+        element_uid = param_env[element][0] if element is not None else None
         is_dep = False
         for param in params:
             pname = _name(param["name"])
@@ -2583,16 +2598,29 @@ class _CoreLowerer:
             first_uid=param_env[fields[0][0]][0] if fields else None,
             is_dependent_pair=(len(fields) == 2 and is_dep),
             is_box=(rname == "Box" and self.box_domain is not None),
+            element_uid=element_uid,
         )
         self.record_specs[identity] = spec
         return spec
 
-    def _dependent_record_type(self, spec: _RecordSpec) -> IRSigma:
+    def _dependent_record_type(
+        self,
+        spec: _RecordSpec,
+        arguments: list[Node],
+        site: Node,
+        env: Mapping[str, tuple[int, str, IRTy]],
+        gvars: Mapping[str, int],
+    ) -> IRSigma:
         if spec.first_uid is None:
             raise RuntimeError("dependent record has no index field")
         uid = self._fresh_uid()
         fst_ty = spec.fields[0][4]
         snd_ty = _subst_uid_ty(spec.fields[1][4], spec.first_uid, rep_idx=IRIdxVar(uid), rep_ty=IRTVar(uid))
+        if spec.element_uid is not None:
+            if len(arguments) != 1:
+                raise self.protocol.error("grade", f"record '{spec.name}' requires one explicit element type", site)
+            element_ty = self._lower_type(_type_arg(arguments[0]), env, gvars)
+            snd_ty = _subst_uid_ty(snd_ty, spec.element_uid, rep_ty=element_ty)
         demand = _IRAnalyzer(self.domain).ty_demand(snd_ty).get(uid, _gzero(self.domain))
         return IRSigma(uid, demand, fst_ty, snd_ty, nominal_name=spec.identity)
 
@@ -2819,7 +2847,7 @@ class _CoreLowerer:
             return IRTVar(uid)
         if (spec := self._resolve_record_spec(tname, node)) is not None:
             if spec.is_dependent_pair:
-                return self._dependent_record_type(spec)
+                return self._dependent_record_type(spec, args, node, env, gvars)
             return IRRecord(
                 spec.rec_id,
                 tuple((idx, fg, ft) for idx, (_, _, _, fg, ft) in enumerate(spec.fields)),
@@ -3121,6 +3149,23 @@ class _CoreLowerer:
                 raise self.protocol.error("unsupported", "labeled constructor arguments are not supported in graded checking", argument)
         return [cast("Node", argument["value"]) for argument in arguments]
 
+    def _lower_dependent_record_constructor(
+        self,
+        spec: _RecordSpec,
+        type_args: list[Node],
+        args: list[Node],
+        site: Node,
+        env: Mapping[str, tuple[int, str, IRTy]],
+        gvars: Mapping[str, int],
+    ) -> IRPair:
+        if len(args) != 2:
+            raise self.protocol.error("grade", f"record '{spec.name}' expects 2 arguments", site)
+        ty = self._dependent_record_type(spec, type_args, site, env, gvars)
+        fst = self._lower_expr(args[0], env, gvars, expected_ty=ty.fst_ty)
+        snd_expected = _IRAnalyzer(self.domain)._app_ty(ty.fst_ty, ty.snd_ty, fst, ty.uid)
+        snd = self._lower_expr(args[1], env, gvars, expected_ty=snd_expected)
+        return IRPair(ty.uid, ty.r, ty.fst_ty, ty.snd_ty, fst, snd, nominal_name=ty.nominal_name)
+
     def _lower_call_expr(
         self,
         node: Node,
@@ -3142,6 +3187,11 @@ class _CoreLowerer:
                 q_g = self._parse_gexpr(_type_arg(targs[1]), gvars)
                 inner_t = self._lower_type(_type_arg(targs[0]), env, gvars)
                 return IRPromote(q_g, self._lower_expr(args[0], env, gvars, expected_ty=inner_t)), None
+            if (bname is not None and (spec := self._resolve_record_spec(bname, base)) is not None
+                    and spec.is_dependent_pair and spec.element_uid is not None):
+                targs = cast("list[Node]", callee["arguments"])
+                args = self._positional_constructor_values(arguments)
+                return self._lower_dependent_record_constructor(spec, targs, args, node, env, gvars), None
             if bname is not None and (bname in self.ctor_to_union or bname.rsplit(".", 1)[-1] in self.ctor_to_union):
                 args = self._positional_constructor_values(arguments)
                 targs = cast("list[Node]", callee["arguments"])
@@ -3175,16 +3225,10 @@ class _CoreLowerer:
             short_c = cname.rsplit(".", 1)[-1]
             if (spec := self._resolve_record_spec(cname, callee)) is not None:
                 args = self._positional_constructor_values(arguments)
+                if spec.is_dependent_pair:
+                    return self._lower_dependent_record_constructor(spec, [], args, node, env, gvars), None
                 if len(args) != len(spec.fields):
                     raise self.protocol.error("grade", f"record '{cname}' expects {len(spec.fields)} arguments", node)
-                if spec.is_dependent_pair:
-                    ty = self._dependent_record_type(spec)
-                    fst = self._lower_expr(args[0], env, gvars, expected_ty=ty.fst_ty)
-                    snd_expected = _IRAnalyzer(self.domain)._app_ty(ty.fst_ty, ty.snd_ty, fst, ty.uid)
-                    snd = self._lower_expr(args[1], env, gvars, expected_ty=snd_expected)
-                    return IRPair(
-                        ty.uid, ty.r, ty.fst_ty, ty.snd_ty, fst, snd, nominal_name=ty.nominal_name,
-                    ), None
                 rec_fields = tuple(
                     (idx, fg, ft, self._lower_expr(arg, env, gvars, expected_ty=ft))
                     for idx, ((_, _, _, fg, ft), arg) in enumerate(zip(spec.fields, args, strict=True))

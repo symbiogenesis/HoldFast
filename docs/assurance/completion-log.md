@@ -1781,6 +1781,17 @@ with zero solver-trusted obligations. Binding matches receipt SHA-256
 The exact admitted image's packet result and view authority remain open.
 [Caller-frame controls](../../tools/tests/test_holdfast_packet_entry.py#_caller_frame)
 
+At HoldFast `e3815cd`, the compiled observer requires the ABI return
+instruction to use the original tagged return sentry. A restored temporary
+change passes. A missing tag, changed bits with the same cursor, restoration
+after the jump and a jump through another register all refuse. The local
+CompCert and Sail replay passes nine calls and seven compiled controls. The
+source replay checks 78 exports and 19 refusals with zero solver-trusted
+obligations. Binding matches receipt SHA-256
+`a1a46be6bee7461ccc7f8a6f5638d4ccf0430d514b8b47156c660793d270d41a`.
+[Return-sentry controls](../../tools/tests/test_holdfast_packet_entry.py#_return_sentry) ·
+[Qualification and binding](../language/first-release.md#first-slice-qualification)
+
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
@@ -2978,6 +2989,16 @@ remains open.
 [Scoped erasure proof](../../tools/rocq/graded_core_cbv_span.v) ·
 [Source replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_cbv_erasure_replay)
 
+HoldFast `fe2e508` connects checked box consumers to the modeled scoped span
+argument. The erasure law preserves the execution, owner descriptor and
+outside bytes for checked consumers that return a natural on argument success.
+Exact and bounded replay covers zero and repeated demand and retains the
+type-only extent occurrences. Independent equations check the written byte,
+ordered restoration and propagated failure. Increasing computation demand
+past the allowance refuses at source checking.
+[Box erasure law](../../tools/rocq/graded_core_cbv_span.v) ·
+[Box replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_box_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3203,6 +3224,14 @@ replay both paths in Rocq and `rocqchk` with zero assumptions. The bounded
 client opens a grade-two payload once. A reduced caller allowance and a
 relocked zero-grade provider result refuse while preserving the prior bundle.
 [Locked box projection replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_result_projection)
+
+HoldFast `19d7fee` checks locked `NatExact` and `NatBound` clients that
+construct, pass and open an exported indexed record whose vector uses one
+explicit element type. Rocq and `rocqchk` check the round trip uniformly over
+the element type with closed assumptions. Invalid type arguments and
+allowances, a stale lock and an incompatible provider extent preserve the
+previous bundle.
+[Polymorphic record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_polymorphic_indexed_record)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
@@ -3745,6 +3774,15 @@ a rebind to a different field both fail at the conflicting operation. A general
 varying-route proof, concrete resources and represented lowering remain open.
 [Carried loan source](../../tools/tests/fixtures/loop-mutable-cursor.hf) ·
 [Carried loan replay](../../tools/tests/test_holdfast_loan_returns.py#_carried_loop_loan)
+
+HoldFast `d7b4d13` checks `out` initialization before each early return from
+the lending filter and preserves the initialization obligation on a loop's
+zero-iteration path. Rocq checks the returned view, selected index, skipped
+byte writes and untouched frame on hits, exhaustion and the empty range.
+The `while` control checks early, ordinary and zero-iteration returns. Four
+missing-assignment variants refuse at their return sites. Both replay
+theorems have closed assumptions and pass `rocqchk`.
+[Lending-exit replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_loop_out_initialization)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 

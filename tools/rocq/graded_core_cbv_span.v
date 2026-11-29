@@ -1,8 +1,10 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import List.
-Require Import graded_domains graded_core graded_cbv graded_cbv_span_carrier graded_cbv_span graded_core_erasure.
-Import ListNotations GradedDomains GradedCore GradedCbv GradedCbvSpan GradedCoreErasure.
+Require Import graded_domains graded_core graded_core_source graded_cbv graded_cbv_span_carrier
+  graded_cbv_span graded_core_metatheory graded_core_erasure.
+Import ListNotations GradedDomains GradedCore GradedCoreSource GradedCbv GradedCbvSpan
+  GradedCoreMetatheory GradedCoreErasure.
 
 Module GradedCoreCbvSpan.
 
@@ -43,6 +45,78 @@ Proof.
       apply frame, outside. now left.
     + split; [exact descriptor |].
       intros index outside. apply frame, outside. now left.
+Qed.
+
+Definition continue_slice_argument (argument : slice_argument) (owner : byte_span)
+    (consume : nat -> option nat) : execution byte_span span_event :=
+  let evaluated := run_slice_argument argument owner in
+  match result evaluated with
+  | Failed _ => evaluated
+  | Returned payload =>
+      {| final_state := final_state evaluated;
+         trace := trace evaluated;
+         result := match consume payload with Some n => Returned n | None => Failed 0 end |}
+  end.
+
+Definition slice_box_env {D : JoinDomain} binder (q : grade D) : cenv D :=
+  [{| cbinder := binder; cannotation := CBox q CNat; ctype_uses := [] |}].
+
+Definition erased_slice_box {D : JoinDomain} (q : grade D) (payload : nat) : @ecval D :=
+  EVBox (if grade_eqb q zero then EVErased else EVNat payload).
+
+Lemma slice_box_env_rel : forall (D : JoinDomain) binder (q : grade D) row payload,
+  EnvRel [DNat] (slice_box_env binder q) row [RBox (RNat payload)] [erased_slice_box q payload].
+Proof.
+  intros D binder q row payload. repeat split.
+  intros [| index] entry found _; [| destruct index; discriminate].
+  inversion found; subst entry.
+  exists (RBox (RNat payload)), (erased_slice_box q payload).
+  repeat split. unfold erased_slice_box. cbn [cannotation eval_dcty skipn].
+  destruct (grade_eqb_spec D q zero); [subst; apply VR_Box_Zero | apply VR_Box; [assumption | constructor]].
+Qed.
+
+Definition evaluate_slice_box {D : JoinDomain} fuel (consumer : cterm D) argument owner :=
+  continue_slice_argument argument owner (fun payload =>
+    match eval_cterm fuel [RBox (RNat payload)] consumer with
+    | Some (RNat value) => Some value
+    | _ => None
+    end).
+
+Definition evaluate_erased_slice_box {D : JoinDomain} fuel binder (q : grade D)
+    (consumer : cterm D) argument owner :=
+  continue_slice_argument argument owner (fun payload =>
+    match eval_ecterm fuel [erased_slice_box q payload] (erase_cterm (slice_box_env binder q) consumer) with
+    | Some (EVNat value) => Some value
+    | _ => None
+    end).
+
+Theorem checked_slice_box_erasure_preserves_owner : forall (D : JoinDomain) fuel binder (q : grade D)
+    (consumer : cterm D) rows argument owner,
+  ErasureDomain D ->
+  source_check_core_sub (slice_box_env binder q) consumer CNat = Ok rows ->
+  erasure_wf_cterm (slice_box_env binder q) consumer ->
+  (forall payload, result (run_slice_argument argument owner) = Returned payload ->
+    exists value, eval_cterm fuel [RBox (RNat payload)] consumer = Some (RNat value)) ->
+  let erased := evaluate_erased_slice_box fuel binder q consumer argument owner in
+  let final := final_state erased in
+  erased = evaluate_slice_box fuel consumer argument owner /\
+  span_descriptor final = span_descriptor owner /\
+  (forall index, holdfast_int_ne 4 (owner_index argument) index = true ->
+    span_read final index = span_read owner index).
+Proof.
+  intros D fuel binder q consumer rows argument owner domain checked well_formed returns.
+  pose proof (scoped_argument_preserves_owner argument owner) as preserved.
+  unfold evaluate_erased_slice_box, evaluate_slice_box, continue_slice_argument.
+  destruct (run_slice_argument argument owner) as [after events outcome].
+  cbn [result trace final_state] in *.
+  destruct outcome as [payload | reason]; cbn [final_state].
+  - destruct (returns payload eq_refl) as [value source].
+    destruct (core_source_open_sub_erasure_sound D fuel [DNat] (slice_box_env binder q)
+      consumer CNat rows _ _ (RNat value) domain checked well_formed
+      (slice_box_env_rel D binder q (hd [] rows) payload) source) as (erased & evaluated & related).
+    inversion related; subst erased.
+    now rewrite source, evaluated.
+  - split; [reflexivity | exact preserved].
 Qed.
 
 End GradedCoreCbvSpan.

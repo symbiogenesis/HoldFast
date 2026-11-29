@@ -24,12 +24,15 @@ lambdas. Indexed record matches specialize those types by branch motive.
 The locked frame client checks exact and bounded callables and replays the
 emitted product's behavior in Rocq. [Locked frame controls](../../tools/tests/test_holdfast_graded_client.py)
 
-Locked modules can export a nongeneric record with a natural index and a
-natural vector indexed by it. Clients construct it by qualified name, pass
-and return it through imported callables, and specialize match motives from
-its fields. Replay binds declaration identity and exact provider source,
-checks the payload extent and refuses identical shapes from other declarations.
-[Exported record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_exported_indexed_record)
+Locked modules can export a record with a natural index and a vector indexed
+by it. The vector element is `Nat` or the record's single type parameter.
+Clients construct it by qualified name, supply the element type for a generic
+constructor, pass and return it through imported callables, and specialize
+match motives from its fields. Replay binds declaration identity and exact
+provider source, checks the element type and extent, and refuses identical
+shapes from other declarations.
+[Exported record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_exported_indexed_record) ·
+[Type-parametric replay](../../tools/tests/test_holdfast_graded_client.py#_locked_polymorphic_indexed_record)
 
 A canonical `Box` keeps grade and payload distinct. Clients can construct,
 open, pass and return it across graded callables and public locked-module
