@@ -19,15 +19,14 @@ class Shard:
     def __str__(self) -> str:
         return f"{self.index}/{self.total}"
 
-    def select[T](self, items: list[T]) -> list[T]:
-        """Stride over discovery order, preserving order within each partition."""
+    def select_modules[T](self, items: list[T]) -> list[T]:
+        """Select modules in discovery order and require every shard to have a module."""
         if self.total > len(items):
             raise ValueError(f"{self.total} shards exceed the {len(items)} available items")
         return items[self.index - 1::self.total]
 
-    def share[T](self, items: list[T]) -> list[T]:
-        """The same stride over a population every shard visits, where a shard's share
-        may be empty: the items at positions j with j % total == index - 1."""
+    def select_cases[T](self, items: list[T]) -> list[T]:
+        """Select a shard's cases from a shared module, allowing an empty selection."""
         return items[self.index - 1::self.total]
 
 

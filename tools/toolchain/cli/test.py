@@ -38,7 +38,7 @@ def switches() -> set[str]:
             check=False,
             timeout=60,
             stdin=subprocess.DEVNULL,
-            env=env.declining_environment(),
+            env=env.opam_probe_environment(),
         )
     except OSError, subprocess.SubprocessError:
         return set()
@@ -156,9 +156,9 @@ def _fanout_count(raw: str, total_modules: int, worker_budget: int, *, heavy: bo
 
 
 def _run_cases(name: str, cases: list[Case] | str, slow: bool,
-               lanes: frozenset[Lane], share: Shard | None = None, *,
+               lanes: frozenset[Lane], case_shard: Shard | None = None, *,
                emit: bool = True) -> ModuleReport:
-    """Run a module's selected cases (or `share`'s stride before `--slow` and lane filtering)."""
+    """Run a module's selected cases (or the case shard's stride before `--slow` and lane filtering)."""
     rep = ModuleReport()
     if isinstance(cases, str):
         rep.failure_messages.append(cases)
@@ -170,7 +170,7 @@ def _run_cases(name: str, cases: list[Case] | str, slow: bool,
 
     listed = len(cases)
     failures: list[str] = []
-    for case in cases if share is None else share.share(cases):
+    for case in cases if case_shard is None else case_shard.select_cases(cases):
         if case.slow and not slow:
             rep.skipped_slow += 1
             continue
@@ -186,7 +186,7 @@ def _run_cases(name: str, cases: list[Case] | str, slow: bool,
     if emit:
         rep.report(name, "failure(s):", failures,
                    ok=f"{rep.cases} case(s)"
-                   + ("" if share is None else f", this shard's share of {listed}"))
+                   + ("" if case_shard is None else f", this shard's share of {listed}"))
         if rep.skipped_slow or rep.skipped_lane:
             rep.line(f"       skipped: {rep.skipped_slow} slow case(s), "
                      f"{rep.skipped_lane} case(s) for unavailable lanes")
@@ -197,25 +197,25 @@ def _run_cases(name: str, cases: list[Case] | str, slow: bool,
 
 def _run_module(name: str, slow: bool, lanes: frozenset[Lane], shard: Shard | None = None,
                 splits: frozenset[str] = frozenset(), *,
-                virtual_shard: Shard | None = None) -> ModuleReport:
+                worker_shard: Shard | None = None) -> ModuleReport:
     """Load and run one module, retaining its captured output on failure. Under `shard`,
     a module named in `splits` runs that shard's share of its cases."""
     split = name in splits
     started = time.perf_counter()
     output = StringIO()
     with redirect_stdout(output), redirect_stderr(output):
-        active_share = virtual_shard if virtual_shard is not None else (shard if split else None)
+        case_shard = worker_shard if worker_shard is not None else (shard if split else None)
         report = _run_cases(
             name,
             _load(name, None if shard is None else split),
             slow,
             lanes,
-            active_share,
-            emit=virtual_shard is None,
+            case_shard,
+            emit=worker_shard is None,
         )
     if report.findings:
         lines = output.getvalue().splitlines()
-        if virtual_shard is None:
+        if worker_shard is None:
             report.out.extend(lines)
         else:
             report.captured_lines.extend(lines)
@@ -231,8 +231,8 @@ def _run_work_item(
     shard: Shard | None,
     splits: frozenset[str],
 ) -> ModuleReport:
-    name, virtual_shard = item
-    return _run_module(name, slow, lanes, shard, splits, virtual_shard=virtual_shard)
+    name, worker_shard = item
+    return _run_module(name, slow, lanes, shard, splits, worker_shard=worker_shard)
 
 
 def _merge_reports(name: str, parts: list[ModuleReport]) -> ModuleReport:
@@ -280,7 +280,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
     if shard is not None:
         total = len(names)
         try:
-            selected = shard.select(names)
+            selected = shard.select_modules(names)
         except ValueError as err:
             rep.report("tests", "invalid partition:", [str(err)])
             return rep
@@ -293,7 +293,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                  + (f", and its share of the cases of {len(splits)} more" if splits else "")
                  + "; every shard must pass")
         names = [name for name in names if name in splits or name in whole]
-    units: list[timings.Unit] = []
+    timing_entries: list[timings.TimingEntry] = []
     executed = skipped_slow = skipped_lane = 0
     if not names:
         rep.report("tests", "empty suite:",
@@ -352,12 +352,12 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             executed += part.cases
             skipped_slow += part.skipped_slow
             skipped_lane += part.skipped_lane
-            units.append({"kind": "module", "name": name, "cases": part.cases,
+            timing_entries.append({"kind": "module", "name": name, "cases": part.cases,
                           "skipped_slow": part.skipped_slow,
                           "skipped_lane": part.skipped_lane,
                           "share": str(shard) if name in splits else None,
                           "seconds": round(part.seconds, 3)})
-    timings.write(record, units)
+    timings.write(record, timing_entries)
     rep.line(f"{executed} case(s) run; {skipped_slow} slow case(s) skipped; "
              f"{skipped_lane} case(s) skipped for unavailable lanes.")
 
@@ -390,6 +390,6 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--only requires a nonempty module-name substring")
 
     report = run(only=args.only, slow=args.slow, jobs=args.jobs, shard=args.shard,
-                 record=timings.claim(), require_toolchain=args.require_toolchain)
+                 record=timings.take_output_path(), require_toolchain=args.require_toolchain)
     print("\n".join(report.out))
     return 1 if report.findings else 0

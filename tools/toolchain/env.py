@@ -33,13 +33,13 @@ SAIL_VERSION = "0.20.3"
 SAIL_SWITCH = f"verifiedos-sail-{SAIL_VERSION}-ocaml-{OCAML_VERSION}"
 
 # Opam environment variables that auto-confirm interactive prompts.
-OPAM_ANSWERS: tuple[str, ...] = ("OPAMYES", "OPAMCONFIRMLEVEL")
+OPAM_AUTO_CONFIRM_VARS: tuple[str, ...] = ("OPAMYES", "OPAMCONFIRMLEVEL")
 
 
-def declining_environment() -> dict[str, str]:
-    """Return `os.environ` without `OPAM_ANSWERS` so read-only `opam` invocations never auto-confirm root upgrades."""
+def opam_probe_environment() -> dict[str, str]:
+    """Build an environment for read-only opam probes with automatic confirmation disabled."""
     return {key: value for key, value in os.environ.items()
-            if key.upper() not in OPAM_ANSWERS}
+            if key.upper() not in OPAM_AUTO_CONFIRM_VARS}
 
 
 @dataclass

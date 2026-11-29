@@ -118,7 +118,7 @@ def pycache_prefix(root: Path, platform_name: str) -> Path | None:
     return None
 
 
-def environment(root: Path, platform_name: str) -> Path:
+def environment_dir(root: Path, platform_name: str) -> Path:
     if platform_name == "linux" and env.filesystem(root.resolve()) in env.CROSS_OS_FILESYSTEMS:
         lane = env.lane_of(root)
         base = env.build_root().resolve()
@@ -127,8 +127,8 @@ def environment(root: Path, platform_name: str) -> Path:
     return root / "out" / f"venv-{platform_name}"
 
 
-def identity(root: Path, platform_name: str) -> str:
-    digest = hashlib.sha256(str(environment(root, platform_name)).encode("utf-8"))
+def environment_token(root: Path, platform_name: str) -> str:
+    digest = hashlib.sha256(str(environment_dir(root, platform_name)).encode("utf-8"))
     for name in (PROJECT, LOCK):
         digest.update((root / name).read_bytes())
     return digest.hexdigest()
@@ -155,7 +155,7 @@ def _venv_python(target: Path) -> Path:
     return target / ("Scripts" if sys.platform == "win32" else "bin") / ("python.exe" if sys.platform == "win32" else "python")
 
 
-def _warm_environment(target: Path, token: str) -> bool:
+def _environment_is_current(target: Path, token: str) -> bool:
     stamp = target / ".holdfast-env-token"
     try:
         return _venv_python(target).is_file() and stamp.read_text(encoding="utf-8").strip() == token
@@ -170,7 +170,7 @@ def _sync_environment(root: Path, target: Path, token: str, child_env: dict[str,
               "tool.uv.required-version, then rerun this command", file=sys.stderr)
         return 1
     with _sync_lock(target):
-        if _warm_environment(target, token):
+        if _environment_is_current(target, token):
             return 0
         sync = subprocess.run(
             [uv, "sync", "--project", str((root / PROJECT).parent), "--locked", "--exact",
@@ -201,8 +201,8 @@ def bootstrap(root: Path, argv: list[str]) -> int | None:
         print(str(err), file=sys.stderr)
         return 1
     try:
-        target = environment(root, sys.platform)
-        token = identity(root, sys.platform)
+        target = environment_dir(root, sys.platform)
+        token = environment_token(root, sys.platform)
         pycache = pycache_prefix(root, sys.platform)
     except (OSError, ValueError) as err:
         print(f"the tools require {PROJECT} and {LOCK}: {err}", file=sys.stderr)
@@ -222,7 +222,7 @@ def bootstrap(root: Path, argv: list[str]) -> int | None:
         child_env.setdefault("PYTHONPYCACHEPREFIX", str(pycache))
     child_env[READY] = token
     try:
-        if not _warm_environment(target, token) and (code := _sync_environment(root, target, token, child_env)) != 0:
+        if not _environment_is_current(target, token) and (code := _sync_environment(root, target, token, child_env)) != 0:
             return code
         return _dispatch(_venv_python(target), root / "tools" / "run.py", argv, child_env)
     except OSError as err:

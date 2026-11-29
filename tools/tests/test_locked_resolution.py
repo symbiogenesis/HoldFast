@@ -89,18 +89,18 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
             ensure(toolenv.pycache_prefix(repo, "win32") is None,
                    "Windows host run unexpectedly redirected pycache")
             with patch.object(toolenv.env, "lane_of", return_value=""):
-                primary = toolenv.environment(repo, "linux")
+                primary = toolenv.environment_dir(repo, "linux")
             with patch.object(toolenv.env, "lane_of", return_value="feature-a"):
-                linked_a = toolenv.environment(repo, "linux")
+                linked_a = toolenv.environment_dir(repo, "linux")
             with patch.object(toolenv.env, "lane_of", return_value="feature-b"):
-                linked_b = toolenv.environment(repo, "linux")
+                linked_b = toolenv.environment_dir(repo, "linux")
             ensure(primary == native_root.resolve() / "venv-linux",
                    "primary checkout changed its expected guest venv path")
             ensure(linked_a == linked_b and linked_a.parent == native_root.resolve() / "venvs",
                    "linked worktrees with identical lockfiles did not share one lock-keyed venv")
             (repo / toolenv.LOCK).write_text("version = 2\n", encoding="utf-8")
             with patch.object(toolenv.env, "lane_of", return_value="feature-b"):
-                linked_updated = toolenv.environment(repo, "linux")
+                linked_updated = toolenv.environment_dir(repo, "linux")
             ensure(linked_updated != linked_b,
                    "changing uv.lock reused the previous lock-keyed venv")
 
@@ -120,7 +120,7 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
             return 0
 
         with (patch.object(toolenv.pyversion, "require_supported"),
-              patch.object(toolenv, "environment", return_value=venv),
+              patch.object(toolenv, "environment_dir", return_value=venv),
               patch.object(toolenv, "pycache_prefix", return_value=None),
               patch.object(toolenv.shutil, "which", return_value="uv"),
               patch.object(toolenv.subprocess, "run", side_effect=fake_sync),

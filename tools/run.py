@@ -46,7 +46,7 @@ def _usage() -> str:
     lines = [__doc__.split("\n\n")[0], "", "commands:"]
     for command in COMMANDS:
         lane = "" if command.lane == "host" else "  [wsl]"
-        lines.append(f"  {command.name:<{width}}  {command.decides}{lane}")
+        lines.append(f"  {command.name:<{width}}  {command.description}{lane}")
     lines += ["",
               "`run.py <command> --help` is that command's own help.",
               "A [wsl] command asked for here is re-launched in the guest."]

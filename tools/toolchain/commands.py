@@ -10,15 +10,15 @@ class Command:
 
     name: str
     module: str
-    decides: str
+    description: str
     lane: str = "host"
-    host_ok: frozenset[str] = field(default_factory=frozenset)
+    host_first_args: frozenset[str] = field(default_factory=frozenset)
 
     def guest_only(self, argv: list[str]) -> bool:
         """Return whether this invocation needs WSL when launched on Windows."""
         if self.lane != "guest":
             return False
-        return not argv or argv[0] not in self.host_ok
+        return not argv or argv[0] not in self.host_first_args
 
 
 COMMANDS: tuple[Command, ...] = (
@@ -46,7 +46,7 @@ COMMANDS: tuple[Command, ...] = (
             "serve pure HoldFast over stdio or run pinned LSP client qualification"),
     Command("holdfast-highlight", "toolchain.cli.holdfast_highlight",
             "generate and qualify syntax-only Tree-sitter and TextMate editor assets",
-            lane="guest", host_ok=frozenset({"check", "generate", "--help", "-h"})),
+            lane="guest", host_first_args=frozenset({"check", "generate", "--help", "-h"})),
     Command("holdfast-playground", "toolchain.cli.holdfast_playground",
             "serve the unified HoldFast browser editor with dependent mathematics", lane="guest"),
     Command("holdfast-site", "toolchain.cli.holdfast_site",
