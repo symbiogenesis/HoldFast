@@ -28,9 +28,9 @@ from toolchain.elaborate_types import (
     _term,
 )
 from toolchain.proof_certificates import (
-    FixedIntOrderProver,
-    NatDifferenceProver,
-    NatPolyEqualizer,
+    FixedWidthIntOrderProver,
+    NatDifferenceLogicProver,
+    NatPolynomialEqualityProver,
     PropositionalPrechecker,
     VersionedEGraph,
 )
@@ -2189,7 +2189,7 @@ class _ProofsMixin:
                 return proof
             relative = common_addend(lower, upper)
             if relative is None:
-                return NatDifferenceProver(self).prove(goal, environment, facts, _MAX_NAT_BOUND_JOINS)
+                return NatDifferenceLogicProver(self).prove(goal, environment, facts, _MAX_NAT_BOUND_JOINS)
             lower, upper, addend, side = relative
             lemma = _constant(f"holdfast_nat_{operator}_add_{side}")
             lifts.append(_apps(lemma, lower, upper, addend))
@@ -2255,7 +2255,7 @@ class _ProofsMixin:
                 if proof is not None:
                     return proof
                 if self.whnf(goal_type) == _NAT:
-                    poly_proof = NatPolyEqualizer(self).prove_equal_mod_egraph(egraph, lhs, rhs)
+                    poly_proof = NatPolynomialEqualityProver(self).prove_equal_mod_egraph(egraph, lhs, rhs)
                     if poly_proof is not None:
                         return poly_proof
             if (slotted_proof := self._prove_with_slotted_egraph(
@@ -2423,7 +2423,7 @@ class _ProofsMixin:
     ) -> _Term | None:
         saved = self.snapshot_metas()
         try:
-            proof = FixedIntOrderProver(self).prove(goal, environment, facts)
+            proof = FixedWidthIntOrderProver(self).prove(goal, environment, facts)
             if proof is not None:
                 return proof
         except HoldFastError:
@@ -2439,7 +2439,7 @@ class _ProofsMixin:
     ) -> _Term | None:
         saved = self.snapshot_metas()
         try:
-            if (nat_contra := NatDifferenceProver(self).find_contradiction(
+            if (nat_contra := NatDifferenceLogicProver(self).find_contradiction(
                 goal, environment, facts, _MAX_NAT_BOUND_JOINS,
             )) is not None:
                 return nat_contra
@@ -2447,7 +2447,7 @@ class _ProofsMixin:
             self.restore_metas(saved)
         self.restore_metas(saved)
         try:
-            if (int_contra := FixedIntOrderProver(self).find_contradiction(
+            if (int_contra := FixedWidthIntOrderProver(self).find_contradiction(
                 goal, environment, facts,
             )) is not None:
                 return int_contra
