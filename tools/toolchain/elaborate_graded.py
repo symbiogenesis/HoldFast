@@ -52,7 +52,7 @@ class _GradedMixin:
         self._domain_prelude_emitted: bool = False
         self.enable_zero_type_use_skip: bool = True
         self.zero_type_use_vars: set[int] = set()
-        self.checked_zero_type_codomains: dict[int, frozenset[int]] = {}
+        self.checked_zero_type_codomains: dict[int, tuple[_Term, frozenset[int]]] = {}
         self.zero_type_use_decl_binders: dict[str, tuple[int, ...]] = {}
         self.substitute_calls: int = 0
         self.substitute_skips: int = 0
@@ -641,9 +641,13 @@ class _GradedMixin:
                 tagged_vars.append(vid)
                 zero_positions.append(pos)
                 frozen = frozenset(tagged_vars)
-                self.checked_zero_type_codomains[id(cod)] = (
-                    self.checked_zero_type_codomains.get(id(cod), frozenset()) | frozen
+                existing_entry = self.checked_zero_type_codomains.get(id(cod))
+                existing_vars = (
+                    existing_entry[1]
+                    if existing_entry is not None and existing_entry[0] is cod
+                    else frozenset()
                 )
+                self.checked_zero_type_codomains[id(cod)] = (cod, existing_vars | frozen)
         self.zero_type_use_decl_binders[decl_name] = tuple(zero_positions)
         if tagged_vars:
             self.zero_type_use_summaries[decl_name] = _ZeroTypeUseSummary(

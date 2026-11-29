@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
 from toolchain import elaborate as hf_elaborate
-from toolchain import graded_source, proofenv, rocq_cache, solver_ledger
+from toolchain import elaborate_types, graded_source, proofenv, rocq_cache, solver_ledger
 from toolchain import parser as hf_parser
 from toolchain.cli.holdfast_parser import main as parser_main
 
@@ -786,6 +786,160 @@ def _q25cb_zero_type_use_skip_and_benchmark() -> None:
         solver_ledger.audit(rc.stdout, len(corresp), "Q25cb CBV erasure", ())
 
 
+def _q25cb_package_scale_study() -> None:
+    root = TOOLS.parent
+    provider_src = (
+        b"// SPDX-License-Identifier: Apache-2.0\n"
+        b"module Q25cbProvider;\n"
+        b"public definition Vec<Nat, (n + n)> PreservePair(\n"
+        b"    Nat n @ NatExact(0, 4),\n"
+        b"    Nat dead_a @ NatExact(0, 0),\n"
+        b"    Nat dead_b @ NatExact(0, 0),\n"
+        b"    Vec<Nat, (n + n)> samples @ NatExact(1, 0)\n"
+        b") => samples;\n"
+        b"public definition Nat MixProvider(\n"
+        b"    Nat x @ NatExact(1, 0),\n"
+        b"    Nat unused @ NatExact(0, 0)\n"
+        b") => x + 1;\n"
+    )
+    relay_src = (
+        b"// SPDX-License-Identifier: Apache-2.0\n"
+        b"module Q25cbRelay;\n"
+        b"import Q25cbProvider { PreservePair, MixProvider };\n"
+        b"public definition Vec<Nat, (m + m)> RelayPair(\n"
+        b"    Nat m @ NatExact(0, 4),\n"
+        b"    Nat unused_r0 @ NatExact(0, 0),\n"
+        b"    Nat unused_r1 @ NatExact(0, 0),\n"
+        b"    Vec<Nat, (m + m)> xs @ NatExact(1, 0)\n"
+        b") => PreservePair(m, 0, 0, xs);\n"
+        b"public definition Nat RelayMix(\n"
+        b"    Nat y @ NatExact(2, 0),\n"
+        b"    Nat dead_r @ NatExact(0, 0)\n"
+        b") => MixProvider(y, dead_r) + MixProvider(y, 0);\n"
+    )
+    client_src = (
+        b"// SPDX-License-Identifier: Apache-2.0\n"
+        b"module Q25cbClient;\n"
+        b"import Q25cbRelay { RelayPair, RelayMix };\n"
+        b"public definition Vec<Nat, (k + k)> RouteClient(\n"
+        b"    Nat k @ NatExact(0, 4),\n"
+        b"    Nat dead_c0 @ NatExact(0, 0),\n"
+        b"    Nat dead_c1 @ NatExact(0, 0),\n"
+        b"    Vec<Nat, (k + k)> buf @ NatExact(1, 0)\n"
+        b") => RelayPair(k, dead_c0, dead_c1, buf);\n"
+        b"public definition Nat TotalClient(\n"
+        b"    Nat z @ NatExact(4, 0),\n"
+        b"    Nat drop_a @ NatExact(0, 0),\n"
+        b"    Nat drop_b @ NatExact(0, 0)\n"
+        b") => RelayMix(z, drop_a) + RelayMix(z, drop_b);\n"
+    )
+
+    with hf_parser.cached_build(root) as compiled:
+        pkg_inputs = [
+            (src, hf_parser.parse_source(compiled, src, surface=True))
+            for src in (provider_src, relay_src, client_src)
+        ]
+        example_parsed = {
+            name: (
+                (root / "examples" / name).read_bytes(),
+                hf_parser.parse_source(compiled, (root / "examples" / name).read_bytes(), surface=True),
+            )
+            for name in ("first_slice.hf", "word_count.hf")
+        }
+
+    scopes = {
+        "Q25cbProvider": elaborate_types.PackageScope("inst_provider", frozenset({"Q25cbProvider"}), "math-2"),
+        "Q25cbRelay": elaborate_types.PackageScope(
+            "inst_relay", frozenset({"Q25cbProvider", "Q25cbRelay"}), "math-2"
+        ),
+        "Q25cbClient": elaborate_types.PackageScope(
+            "inst_client", frozenset({"Q25cbProvider", "Q25cbRelay", "Q25cbClient"}), "math-2"
+        ),
+    }
+
+    telemetry_skip: dict[str, tuple[int, int]] = {}
+    t0 = time.perf_counter()
+    res_skip = hf_elaborate.elaborate_package(
+        pkg_inputs, scopes=scopes, enable_zero_type_use_skip=True, telemetry=telemetry_skip,
+    )
+    dt_skip = time.perf_counter() - t0
+
+    telemetry_noskip: dict[str, tuple[int, int]] = {}
+    t1 = time.perf_counter()
+    res_noskip = hf_elaborate.elaborate_package(
+        pkg_inputs, scopes=scopes, enable_zero_type_use_skip=False, telemetry=telemetry_noskip,
+    )
+    dt_noskip = time.perf_counter() - t1
+
+    for mod_name in ("Q25cbProvider", "Q25cbRelay", "Q25cbClient"):
+        ensure(
+            res_skip[mod_name].gallina == res_noskip[mod_name].gallina,
+            f"Q25cb package skip altered Gallina for {mod_name}",
+        )
+    total_calls_skip = sum(c for c, _ in telemetry_skip.values())
+    total_skips = sum(s for _, s in telemetry_skip.values())
+    total_calls_noskip = sum(c for c, _ in telemetry_noskip.values())
+    ensure(total_skips > 0, f"expected package-wide substitute_skips > 0, got {telemetry_skip}")
+    ensure(
+        telemetry_skip["Q25cbClient"][1] > 0,
+        f"expected cross-module skips in Q25cbClient, got {telemetry_skip}",
+    )
+    ensure(
+        total_calls_skip < total_calls_noskip,
+        f"expected fewer total substitute() calls ({total_calls_skip} vs {total_calls_noskip})",
+    )
+    ensure(dt_skip >= 0.0 and dt_noskip >= 0.0, "invalid Q25cb package elapsed times")
+
+    # Non-graded real systems examples must also produce identical Gallina with fewer substitute() calls.
+    for ex_name, (src, parsed) in example_parsed.items():
+        ex_skip, el_skip = hf_elaborate._checked_elaboration(src, parsed, enable_zero_type_use_skip=True)
+        ex_noskip, el_noskip = hf_elaborate._checked_elaboration(src, parsed, enable_zero_type_use_skip=False)
+        ensure(ex_skip.gallina == ex_noskip.gallina, f"Q25cb skip altered Gallina on {ex_name}")
+        ensure(
+            el_skip.substitute_calls * 2 < el_noskip.substitute_calls and el_skip.substitute_skips > 0,
+            f"expected >50% substitute reduction on {ex_name}: {el_skip.substitute_calls} vs {el_noskip.substitute_calls}",
+        )
+
+    # Replay combined 3-module package in Rocq 9.3.0 and audit via rocqchk.
+    compiler = [*proofenv.rocq_command(), "-q"]
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25cb-pkg-") as temporary:
+        directory = Path(temporary)
+        units = [
+            (f"{mname.lower()}.v", res_skip[mname].gallina.encode("utf-8"))
+            for mname in ("Q25cbProvider", "Q25cbRelay", "Q25cbClient")
+        ]
+        rocq_cache.materialize_units(directory, units, compiler=compiler)
+        corresp = [
+            line.split()[1]
+            for line in res_skip["Q25cbClient"].gallina.splitlines()
+            if line.startswith("Theorem ") and "_erased_" in line and "_correspondence" in line
+        ]
+        ensure(len(corresp) >= 2, f"expected erased correspondence theorems in Q25cbClient, got {corresp}")
+        client_mod = next(
+            line.split()[1].rstrip(".")
+            for line in res_skip["Q25cbClient"].gallina.splitlines()
+            if line.startswith("Module HoldFastPackage_")
+        )
+        audit_file = directory / "Q25cbPkgAudit.v"
+        audit_file.write_text(
+            f"Require Import q25cbclient.\nImport {client_mod}.\n"
+            + "".join(f"Print Assumptions {thm}.\n" for thm in corresp),
+            encoding="utf-8",
+        )
+        rc = subprocess.run(
+            [*compiler, audit_file.name],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout=60,
+        )
+        solver_ledger.audit(rc.stdout, len(corresp), "Q25cb package CBV erasure", ())
+        axioms = rocq_cache.check_kernel(directory, ["q25cbprovider", "q25cbrelay", "q25cbclient"])
+        ensure(not axioms, f"rocqchk reported unexpected axioms: {axioms}")
+
+
 def _batch_checker_controls() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-rocq-batch-ctrl-") as temporary:
         base = Path(temporary)
@@ -899,4 +1053,6 @@ def cases() -> list[Case]:
             Case("custom domain, inductive families, grade polymorphism, local inference, and CLI replay",
                  _domains_and_grade_polymorphism, lane="toolchain"),
             Case("Q25cb zero-type-use substitution skipping agreement and multi-binder benchmark",
-                 _q25cb_zero_type_use_skip_and_benchmark, lane="toolchain")]
+                 _q25cb_zero_type_use_skip_and_benchmark, lane="toolchain"),
+            Case("Q25cb package-scale cross-module skipping study and Rocq replay",
+                 _q25cb_package_scale_study, lane="toolchain")]

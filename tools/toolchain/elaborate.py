@@ -38,6 +38,7 @@ from toolchain.elaborate_strings import _StringsMixin
 from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
+    _HAS_META,
     _INT_SPECS,
     _NAT,
     _PRELUDE,
@@ -82,6 +83,7 @@ from toolchain.elaborate_types import (
     _term,
     _UnionCtor,
     _UnionInfo,
+    _var_bit,
 )
 from toolchain.elaborate_whnf import _WhnfMixin
 from toolchain.package_navigation import Navigation
@@ -925,32 +927,47 @@ class _Elaborator(
         variable: int,
         replacement: _Term,
         memo: dict[int, tuple[_Term, _Term]] | None = None,
+        *,
+        _var_mask_filter: int = 0,
     ) -> _Term:
+        self.substitute_calls += 1
+        if self.enable_zero_type_use_skip:
+            if _var_mask_filter == 0:
+                _var_mask_filter = _var_bit(variable) | _HAS_META
+            if not (term._var_mask & _var_mask_filter):
+                self.substitute_skips += 1
+                return term
         if memo is None:
             memo = {}
-        self.substitute_calls += 1
         tid = id(term)
         if tid in memo:
             return memo[tid][1]
         if self.enable_zero_type_use_skip and variable in self.zero_type_use_vars:
-            target_vars = self.checked_zero_type_codomains.get(tid)
-            if target_vars is not None and variable in target_vars:
+            target_entry = self.checked_zero_type_codomains.get(tid)
+            if target_entry is not None and target_entry[0] is term and variable in target_entry[1]:
                 self.substitute_skips += 1
                 memo[tid] = (term, term)
                 return term
         self.tick()
         resolved = self.resolve(term)
-        if self.enable_zero_type_use_skip and variable in self.zero_type_use_vars:
-            res_vars = self.checked_zero_type_codomains.get(id(resolved))
-            if res_vars is not None and variable in res_vars:
+        if self.enable_zero_type_use_skip:
+            if not (resolved._var_mask & _var_mask_filter):
                 self.substitute_skips += 1
                 memo[tid] = (term, resolved)
                 return resolved
+            if variable in self.zero_type_use_vars:
+                res_entry = self.checked_zero_type_codomains.get(id(resolved))
+                if res_entry is not None and res_entry[0] is resolved and variable in res_entry[1]:
+                    self.substitute_skips += 1
+                    memo[tid] = (term, resolved)
+                    return resolved
         if resolved.kind == "var" and resolved.value == variable:
             memo[tid] = (term, replacement)
             return replacement
         if resolved.kind in {"pi", "lam"} and resolved.value == variable:
-            new_dom = self.substitute(resolved.args[0], variable, replacement, memo)
+            new_dom = self.substitute(
+                resolved.args[0], variable, replacement, memo, _var_mask_filter=_var_mask_filter
+            )
             res = (
                 resolved
                 if new_dom is resolved.args[0]
@@ -959,8 +976,12 @@ class _Elaborator(
             memo[tid] = (term, res)
             return res
         if resolved.kind == "let" and resolved.value == variable:
-            new_dom = self.substitute(resolved.args[0], variable, replacement, memo)
-            new_val = self.substitute(resolved.args[1], variable, replacement, memo)
+            new_dom = self.substitute(
+                resolved.args[0], variable, replacement, memo, _var_mask_filter=_var_mask_filter
+            )
+            new_val = self.substitute(
+                resolved.args[1], variable, replacement, memo, _var_mask_filter=_var_mask_filter
+            )
             res = (
                 resolved
                 if (new_dom is resolved.args[0] and new_val is resolved.args[1])
@@ -969,7 +990,9 @@ class _Elaborator(
             memo[tid] = (term, res)
             return res
         if resolved.kind == "fix" and resolved.value == variable:
-            new_sig = self.substitute(resolved.args[0], variable, replacement, memo)
+            new_sig = self.substitute(
+                resolved.args[0], variable, replacement, memo, _var_mask_filter=_var_mask_filter
+            )
             res = (
                 resolved
                 if new_sig is resolved.args[0]
@@ -991,39 +1014,54 @@ class _Elaborator(
             return resolved
         if n_args == 1:
             a0 = args[0]
-            na0 = self.substitute(a0, variable, replacement, memo)
+            na0 = self.substitute(a0, variable, replacement, memo, _var_mask_filter=_var_mask_filter)
             if na0 is a0:
                 memo[tid] = (term, resolved)
                 return resolved
             new_args: tuple[_Term, ...] = (na0,)
         elif n_args == 2:
             a0, a1 = args
-            na0 = self.substitute(a0, variable, replacement, memo)
-            na1 = self.substitute(a1, variable, replacement, memo)
+            na0 = self.substitute(a0, variable, replacement, memo, _var_mask_filter=_var_mask_filter)
+            na1 = self.substitute(a1, variable, replacement, memo, _var_mask_filter=_var_mask_filter)
             if na0 is a0 and na1 is a1:
                 memo[tid] = (term, resolved)
                 return resolved
             new_args = (na0, na1)
         else:
-            new_list = [self.substitute(value, variable, replacement, memo) for value in args]
+            new_list = [
+                self.substitute(value, variable, replacement, memo, _var_mask_filter=_var_mask_filter)
+                for value in args
+            ]
             if all(na is oa for na, oa in zip(new_list, args, strict=True)):
                 memo[tid] = (term, resolved)
                 return resolved
             new_args = tuple(new_list)
         res = _Term(resolved.kind, resolved.value, new_args)
-        inherited = self.checked_zero_type_codomains.get(tid) or self.checked_zero_type_codomains.get(id(resolved))
+        t_entry = self.checked_zero_type_codomains.get(tid)
+        r_entry = self.checked_zero_type_codomains.get(id(resolved))
+        inherited = (
+            t_entry[1]
+            if t_entry is not None and t_entry[0] is term
+            else (r_entry[1] if r_entry is not None and r_entry[0] is resolved else None)
+        )
         if inherited is not None and inherited:
             remaining = frozenset(v for v in inherited if v != variable)
             if remaining:
-                self.checked_zero_type_codomains[id(res)] = (
-                    self.checked_zero_type_codomains.get(id(res), frozenset()) | remaining
+                existing_res = self.checked_zero_type_codomains.get(id(res))
+                existing_vars = (
+                    existing_res[1]
+                    if existing_res is not None and existing_res[0] is res
+                    else frozenset()
                 )
+                self.checked_zero_type_codomains[id(res)] = (res, existing_vars | remaining)
         memo[tid] = (term, res)
         return res
 
     def free(
         self, term: _Term, memo: dict[int, tuple[_Term, frozenset[int]]] | None = None
     ) -> set[int]:
+        if term._var_mask == 0:
+            return set()
         if memo is None:
             memo = {}
         tid = id(term)
@@ -3097,6 +3135,9 @@ def _checked_elaboration(
         for mod in elaborator.available_modules.values():
             elaborator.checked_caller_required.update(mod.checked_caller_required)
             elaborator.custom_grade_domains.update(mod.custom_grade_domains)
+            elaborator.zero_type_use_vars.update(mod.zero_type_use_vars)
+            elaborator.checked_zero_type_codomains.update(mod.checked_zero_type_codomains)
+            elaborator.zero_type_use_decl_binders.update(mod.zero_type_use_decl_binders)
         imported_boxes = {
             mod.graded_box_type: graded_source.GradeDomain(mod.graded_box_domain)
             for mod in elaborator.available_modules.values()
@@ -3249,7 +3290,9 @@ def elaborate(
 
 def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_proofs: bool = False,
                       scopes: dict[str, PackageScope] | None = None, output_limit: int | None = None,
-                      navigation: Navigation | None = None) -> dict[str, CheckedElaboration]:
+                      navigation: Navigation | None = None,
+                      enable_zero_type_use_skip: bool = True,
+                      telemetry: dict[str, tuple[int, int]] | None = None) -> dict[str, CheckedElaboration]:
     """Check a linked module graph in dependency order, with one owner per import path."""
     decoded: dict[str, tuple[bytes, object, _Protocol, Node, list[tuple[str, Node]]]] = {}
     order_names: list[str] = []
@@ -3307,7 +3350,10 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
         try:
             elab, elaborator = _checked_elaboration(src, parsed, available_modules=available, require_word_proofs=require_word_proofs,
                                                     package_scope=scopes[mname] if scopes is not None else None,
-                                                    navigation=navigation)
+                                                    navigation=navigation,
+                                                    enable_zero_type_use_skip=enable_zero_type_use_skip)
+            if telemetry is not None:
+                telemetry[mname] = (elaborator.substitute_calls, elaborator.substitute_skips)
             if scopes is not None:
                 # Compare instances from siblings even when no module imports them together.
                 elaborator.types.update(instance_variable_types)
