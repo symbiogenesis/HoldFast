@@ -3708,6 +3708,20 @@ resource correspondence remain in the parent milestone.
 [Mixed exit fixture](../../tools/tests/fixtures/lending-span-mixed-exits.hf) ·
 [Source and Rocq replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_mixed_exits)
 
+<a id="q25fa-qualify-carried-loans-and-represented-lending-exits"></a>
+
+## Q25fa · Qualify carried loans and represented lending exits
+
+The mathematical build carries an exclusive loan of a fixed nested record
+field through a symbolic `while` loop. Rocq checks the returned byte, full
+owner and untouched sibling on the empty, early and ordinary exits. The caller
+then writes through the restored owner on each path. The equations have closed
+assumptions and pass `rocqchk`. An enclosing field write during the loan and
+a rebind to a different field both fail at the conflicting operation. A general
+varying-route proof, concrete resources and represented lowering remain open.
+[Carried loan source](../../tools/tests/fixtures/loop-mutable-cursor.hf) ·
+[Carried loan replay](../../tools/tests/test_holdfast_loan_returns.py#_carried_loop_loan)
+
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
 ## Q25eg · Compare locked package guarantees and transitive assumptions
