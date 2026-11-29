@@ -325,7 +325,7 @@ Proof. reflexivity. Qed.
             ensure(replay.returncode == 0, replay.stderr)
 
             for name, expected_demand, index_uses in (
-                ("CopyAndOpen", [("packed", packed_allowance, 2), ("values", 1, 0)], 1),
+                ("CopyAndOpen", [("packed", 1, 2), ("values", 1, 0)], 1),
                 ("Relay", [("route", 1, 0), ("n", 0, 4), ("values", 1, 0)], 2),
             ):
                 status, output, error = _source_command(candidate, name, "--domain", domain)
