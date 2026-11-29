@@ -247,4 +247,88 @@ Proof.
   constructor.
 Qed.
 
+(* ================================================================= *)
+(* Part 4: Multi-Channel Priority Deadlock Freedom & Refinements     *)
+(* ================================================================= *)
+
+(* Dependent payload refinement predicate *)
+Definition PayloadPred (ty : PayloadTy) (v : nat) : Prop :=
+  match ty with
+  | PNat => True
+  | PBool => v <= 1
+  | PCapToken => v > 0
+  | PVerdict => v <= 2
+  end.
+
+Definition ChanId := nat.
+
+Record ChanAction : Type := mkChanAction {
+  ca_chan : ChanId;
+  ca_prio : nat;
+  ca_is_send : bool;
+}.
+
+Definition proc_ordered (min_p : nat) (acts : list ChanAction) : Prop :=
+  match acts with
+  | [] => True
+  | a :: rest =>
+      min_p <= ca_prio a /\
+      (fix go (prev : nat) (xs : list ChanAction) : Prop :=
+         match xs with
+         | [] => True
+         | b :: ys => prev < ca_prio b /\ go (ca_prio b) ys
+         end) (ca_prio a) rest
+  end.
+
+Definition proc_head_ready (ch : ChanId) (acts : list ChanAction) : option bool :=
+  match acts with
+  | a :: _ => if Nat.eqb (ca_chan a) ch then Some (ca_is_send a) else None
+  | [] => None
+  end.
+
+Definition two_proc_channel_sync (p1 p2 : list ChanAction) (ch : ChanId) : Prop :=
+  match proc_head_ready ch p1, proc_head_ready ch p2 with
+  | Some b1, Some b2 => b1 = negb b2
+  | _, _ => False
+  end.
+
+(* A 2-channel priority inversion deadlocks: P1 waits on ch0(prio 2) then ch1(prio 1),
+   while P2 waits on ch1(prio 1) then ch0(prio 2): neither ch0 nor ch1 can sync at head! *)
+Definition cycle_p1 : list ChanAction := [mkChanAction 0 2 true; mkChanAction 1 1 false].
+Definition cycle_p2 : list ChanAction := [mkChanAction 1 1 true; mkChanAction 0 2 false].
+
+Theorem priority_cycle_deadlocks :
+  ~ two_proc_channel_sync cycle_p1 cycle_p2 0 /\
+  ~ two_proc_channel_sync cycle_p1 cycle_p2 1.
+Proof.
+  unfold two_proc_channel_sync, proc_head_ready, cycle_p1, cycle_p2; cbn.
+  split; intro H; exact H.
+Qed.
+
+(* When two dual processes have matching minimum head priority on the same channel,
+   synchronization succeeds immediately without priority inversion. *)
+Definition dual_action_lists (p1 p2 : list ChanAction) : Prop :=
+  match p1, p2 with
+  | [], [] => True
+  | a1 :: _, a2 :: _ =>
+      ca_chan a1 = ca_chan a2 /\ ca_prio a1 = ca_prio a2 /\ ca_is_send a1 = negb (ca_is_send a2)
+  | _, _ => False
+  end.
+
+Theorem multichannel_min_prio_progress : forall p1 p2,
+  dual_action_lists p1 p2 ->
+  (p1 = [] /\ p2 = []) \/
+  exists ch, two_proc_channel_sync p1 p2 ch.
+Proof.
+  intros [| a1 r1] [| a2 r2] Hdual; cbn in *.
+  - left. split; reflexivity.
+  - contradiction.
+  - contradiction.
+  - destruct Hdual as [Hch [_ Hdir]].
+    right. exists (ca_chan a1).
+    unfold two_proc_channel_sync, proc_head_ready; cbn.
+    rewrite Nat.eqb_refl, Hch, Nat.eqb_refl.
+    exact Hdir.
+Qed.
+
 End SessionChoreography.

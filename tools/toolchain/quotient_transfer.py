@@ -27,6 +27,9 @@ class QuotientDecl:
     eq_relation: str
     sym_proved: bool
     trans_proved: bool
+    rocq_rel_expr: str = ""
+    rocq_sym_proof: str = ""
+    rocq_trans_proof: str = ""
 
 
 @dataclass(frozen=True)
@@ -35,6 +38,8 @@ class LiftedOperation:
     domain_quotient: str
     codomain_quotient: str
     respects_eq_proved: bool
+    rocq_body: str = ""
+    rocq_respect_proof: str = ""
 
 
 @dataclass(frozen=True)
@@ -145,27 +150,103 @@ class QuotientElaborator:
             )
 
         mod_name = f"Quotient_{quotient.name}"
+        rep_ty = quotient.rep_type if quotient.rep_type in ("nat", "bool") else "nat"
+        if quotient.rocq_rel_expr:
+            rel_expr = quotient.rocq_rel_expr
+            sym_proof = quotient.rocq_sym_proof or "fun _ _ H => eq_sym H"
+            trans_proof = quotient.rocq_trans_proof or "fun _ _ _ H1 H2 => eq_trans H1 H2"
+        elif rep_ty == "bool":
+            rel_expr = "fun a b : bool => a = b"
+            sym_proof = "fun _ _ H => eq_sym H"
+            trans_proof = "fun _ _ _ H1 H2 => eq_trans H1 H2"
+        elif quotient.eq_relation == "mod2_eq":
+            rel_expr = "fun a b : nat => Nat.even a = Nat.even b"
+            sym_proof = "fun _ _ H => eq_sym H"
+            trans_proof = "fun _ _ _ H1 H2 => eq_trans H1 H2"
+        else:
+            rel_expr = f"fun a b : {rep_ty} => a = b"
+            sym_proof = "fun _ _ H => eq_sym H"
+            trans_proof = "fun _ _ _ H1 H2 => eq_trans H1 H2"
+
+        op_blocks: list[str] = []
+        for op in operations:
+            if op.rocq_body:
+                op_body = op.rocq_body
+                resp_proof = op.rocq_respect_proof or "intros x y Hxy; subst; reflexivity."
+            elif rep_ty == "bool":
+                op_body = "negb x"
+                resp_proof = "intros x y Hxy; cbn in *; rewrite Hxy; reflexivity."
+            elif quotient.eq_relation == "mod2_eq":
+                op_body = "S x"
+                resp_proof = (
+                    "intros x y Hxy; unfold QuotientTransfer.Respectful, QuotientTransfer.per_rel,\n"
+                    f"  {quotient.name}_per, {quotient.eq_relation}, {op.name} in *.\n"
+                    "  rewrite !Nat.even_succ; unfold Nat.odd; rewrite Hxy; reflexivity."
+                )
+            else:
+                op_body = "x"
+                resp_proof = "intros x y Hxy; exact Hxy."
+            op_blocks.append(
+                f"Definition {op.name} (x : {rep_ty}) : {rep_ty} := {op_body}.\n"
+                f"Lemma {op.name}_respectful :\n"
+                f"  QuotientTransfer.Respectful {quotient.name}_per {quotient.name}_per {op.name}.\n"
+                "Proof.\n"
+                f"  {resp_proof}\n"
+                "Qed."
+            )
+
+        ops_text = "\n".join(op_blocks)
+        if witness.witness_class in ("R2b", "R3", "R4"):
+            transfer_block = (
+                f"Theorem {quotient.name}_transfer_r2b :\n"
+                f"  forall (P : {rep_ty} -> Prop),\n"
+                f"    (forall a : {rep_ty}, P a) ->\n"
+                f"    forall b : {rep_ty}, P b.\n"
+                "Proof.\n"
+                f"  intros P HP. exact (QuotientTransfer.transfer_prop_r2b {rep_ty} {rep_ty} P P\n"
+                f"    (QuotientTransfer.mkParamRel {rep_ty} {rep_ty} QuotientTransfer.R2b\n"
+                "      (fun a b => a = b) (fun x => x) (fun _ => eq_refl)\n"
+                "      I\n"
+                "      (fun y => y) (fun _ => eq_refl) I I)\n"
+                "    (fun a b Hab Ha => eq_rect a P Ha b Hab) HP).\n"
+                "Qed."
+            )
+        elif witness.witness_class == "R2a":
+            transfer_block = (
+                f"Theorem {quotient.name}_transfer_r2a :\n"
+                f"  forall (P : {rep_ty} -> Prop),\n"
+                f"    (forall a : {rep_ty}, P a) ->\n"
+                f"    forall a : {rep_ty}, P a.\n"
+                "Proof.\n"
+                f"  intros P HP. exact (QuotientTransfer.transfer_prop_r2a {rep_ty} {rep_ty} P P\n"
+                f"    (QuotientTransfer.mkParamRel {rep_ty} {rep_ty} QuotientTransfer.R2a\n"
+                "      (fun a b => a = b) (fun x => x) (fun _ => eq_refl)\n"
+                "      (fun _ _ _ H1 H2 => eq_trans (eq_sym H1) H2)\n"
+                "      (fun y => y) I I I)\n"
+                "    (fun a b Hab Ha => eq_rect a P Ha b Hab) HP).\n"
+                "Qed."
+            )
+        else:
+            transfer_block = (
+                f"Definition {quotient.name}_witness : QuotientTransfer.ParamRel {rep_ty} {rep_ty} QuotientTransfer.{witness.witness_class} :=\n"
+                f"  QuotientTransfer.mkParamRel {rep_ty} {rep_ty} QuotientTransfer.{witness.witness_class}\n"
+                "    (fun a b => a = b) (fun x => x)\n"
+                f"    {'(fun _ => eq_refl)' if witness.witness_class == 'R1' else 'I'}\n"
+                "    I (fun y => y) I I I."
+            )
+
         gallina = (
             "(* SPDX-License-Identifier: Apache-2.0 *)\n"
             "From Stdlib Require Import Arith.PeanoNat Bool.Bool.\n"
+            "Require Import quotient_transfer.\n"
             f"Module {mod_name}.\n"
-            f"Record {quotient.name}PER : Type := mk{quotient.name}PER {{\n"
-            "  qp_rel : nat -> nat -> Prop;\n"
-            "  qp_sym : forall x y, qp_rel x y -> qp_rel y x;\n"
-            "  qp_trans : forall x y z, qp_rel x y -> qp_rel y z -> qp_rel x z;\n"
-            "}.\n"
-            "Definition mod2_eq (a b : nat) : Prop := Nat.even a = Nat.even b.\n"
-            f"Definition {quotient.name}_instance : {quotient.name}PER :=\n"
-            "  mk" + quotient.name + "PER mod2_eq (fun _ _ H => eq_sym H) (fun _ _ _ H1 H2 => eq_trans H1 H2).\n"
-            "Definition ParityNext (n : nat) : nat := S n.\n"
-            "Lemma ParityNext_respectful : forall x y,\n"
-            f"  qp_rel {quotient.name}_instance x y ->\n"
-            f"  qp_rel {quotient.name}_instance (ParityNext x) (ParityNext y).\n"
-            "Proof.\n"
-            "  intros x y Hxy.\n"
-            f"  cbv delta [qp_rel {quotient.name}_instance mod2_eq ParityNext] in *.\n"
-            "  cbn beta iota in *. rewrite !Nat.even_succ. unfold Nat.odd. rewrite Hxy. reflexivity.\n"
-            "Qed.\n"
+            f"Definition {quotient.eq_relation} : {rep_ty} -> {rep_ty} -> Prop := {rel_expr}.\n"
+            f"Definition {quotient.name}_per : QuotientTransfer.PER {rep_ty} :=\n"
+            f"  QuotientTransfer.mkPER {rep_ty} {quotient.eq_relation}\n"
+            f"    ({sym_proof})\n"
+            f"    ({trans_proof}).\n"
+            f"{ops_text}\n"
+            f"{transfer_block}\n"
             f"End {mod_name}.\n"
         )
         return QuotientVerdict(

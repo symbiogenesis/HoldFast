@@ -69,29 +69,48 @@ def _rocq_quotient_transfer_proofs() -> None:
 
 def _elaborated_quotient_rocq_replay() -> None:
     elab = QuotientElaborator()
-    verdict = elab.check_quotient_and_transfer(
+    verdict1 = elab.check_quotient_and_transfer(
         quotient=QuotientDecl("Mod2", "nat", "mod2_eq", sym_proved=True, trans_proved=True),
         operations=(LiftedOperation("ParityNext", "Mod2", "Mod2", respects_eq_proved=True),),
         witness=TransferWitness("nat", "Mod2", "mod2_rel", "R4"),
         polarity="covariant",
         needs_eq=True,
     )
-    ensure(verdict.accepted and bool(verdict.emitted_gallina), "expected valid quotient Gallina emission")
-    solver_ledger.check_kernel_profile(verdict.emitted_gallina)
-    ensure(not solver_ledger.ledger(verdict.emitted_gallina), "emitted quotient must declare zero axioms")
+    verdict2 = elab.check_quotient_and_transfer(
+        quotient=QuotientDecl("BoolId", "bool", "bool_eq", sym_proved=True, trans_proved=True),
+        operations=(LiftedOperation("BoolFlip", "BoolId", "BoolId", respects_eq_proved=True),),
+        witness=TransferWitness("bool", "BoolId", "bool_rel", "R2a"),
+        polarity="contravariant",
+        needs_eq=False,
+    )
+    ensure(verdict1.accepted and bool(verdict1.emitted_gallina), "expected valid Mod2 quotient Gallina")
+    ensure(verdict2.accepted and bool(verdict2.emitted_gallina), "expected valid BoolId quotient Gallina")
+    ensure(verdict1.emitted_gallina != verdict2.emitted_gallina, "distinct quotients must emit distinct Gallina")
+    base_rocq = (TOOLS / "rocq" / "quotient_transfer.v").read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(verdict1.emitted_gallina)
+    solver_ledger.check_kernel_profile(verdict2.emitted_gallina)
+    ensure(not solver_ledger.ledger(verdict1.emitted_gallina), "emitted quotient 1 must declare zero axioms")
+    ensure(not solver_ledger.ledger(verdict2.emitted_gallina), "emitted quotient 2 must declare zero axioms")
 
     compiler = [*proofenv.rocq_command(), "-q"]
     with tempfile.TemporaryDirectory(prefix="holdfast-quotient-emit-") as tmp:
         directory = Path(tmp)
         rocq_cache.materialize_units(
             directory,
-            [("emitted_quotient.v", verdict.emitted_gallina.encode("utf-8"))],
+            [
+                ("quotient_transfer.v", base_rocq.encode("utf-8")),
+                ("emitted_mod2.v", verdict1.emitted_gallina.encode("utf-8")),
+                ("emitted_bool.v", verdict2.emitted_gallina.encode("utf-8")),
+            ],
             compiler=compiler,
         )
         audit_file = directory / "AuditEmittedQuotient.v"
         audit_file.write_text(
-            "Require Import emitted_quotient.\n"
-            "Print Assumptions Quotient_Mod2.ParityNext_respectful.\n",
+            "Require Import emitted_mod2 emitted_bool.\n"
+            "Print Assumptions Quotient_Mod2.ParityNext_respectful.\n"
+            "Print Assumptions Quotient_Mod2.Mod2_transfer_r2b.\n"
+            "Print Assumptions Quotient_BoolId.BoolFlip_respectful.\n"
+            "Print Assumptions Quotient_BoolId.BoolId_transfer_r2a.\n",
             encoding="utf-8",
         )
         report = subprocess.run(
@@ -103,9 +122,11 @@ def _elaborated_quotient_rocq_replay() -> None:
             check=True,
             timeout=180,
         )
-        solver_ledger.audit(report.stdout, 1, "Quotient_Mod2", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["emitted_quotient"])
-        ensure(not reported_axioms, f"rocqchk reported axioms on emitted quotient: {reported_axioms}")
+        solver_ledger.audit(report.stdout, 4, "Quotient_Emitted", ())
+        reported_axioms = rocq_cache.check_kernel(
+            directory, ["quotient_transfer", "emitted_mod2", "emitted_bool"]
+        )
+        ensure(not reported_axioms, f"rocqchk reported axioms on emitted quotients: {reported_axioms}")
 
 
 def _polarity_cast_and_refusals() -> None:

@@ -14,13 +14,24 @@ from toolchain.relational_ifc import IfcChecker, IfcExpr, IfcStmt, RelationalCon
 INDEPENDENT_CASES = True
 
 _IFC_PROOFS = (
+    "sec_to_graded_le",
+    "sec_to_graded_join",
     "expr_noninterference",
     "ct_noninterference_and_leakage",
     "typed_noninterference",
     "ct_leakage_equiv",
     "product_soundness",
+    "declassify_delimited_noninterference",
     "secret_branch_breaks_ct",
 )
+
+
+def _ifc_rocq_deps() -> list[tuple[str, bytes]]:
+    return [
+        ("graded_pure.v", (TOOLS / "rocq" / "graded_pure.v").read_bytes()),
+        ("graded_domains.v", (TOOLS / "rocq" / "graded_domains.v").read_bytes()),
+        ("relational_ifc.v", (TOOLS / "rocq" / "relational_ifc.v").read_bytes()),
+    ]
 
 
 def _rocq_relational_ifc_proofs() -> None:
@@ -33,7 +44,7 @@ def _rocq_relational_ifc_proofs() -> None:
         directory = Path(tmp)
         rocq_cache.materialize_units(
             directory,
-            [("relational_ifc.v", rocq_source.encode("utf-8"))],
+            _ifc_rocq_deps(),
             compiler=compiler,
         )
         audit_file = directory / "AuditIFC.v"
@@ -50,19 +61,21 @@ def _rocq_relational_ifc_proofs() -> None:
             timeout=180,
         )
         solver_ledger.audit(report.stdout, len(_IFC_PROOFS), "RelationalIFC", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["relational_ifc"])
+        reported_axioms = rocq_cache.check_kernel(
+            directory, ["graded_pure", "graded_domains", "relational_ifc"]
+        )
         ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _product_program_rocq_replay() -> None:
     checker = IfcChecker()
-    contract = RelationalContract(
+    contract1 = RelationalContract(
         name="MaskedKey",
         var_labels={"pub": "Public", "key": "Secret", "out": "Secret"},
         require_constant_time=True,
         allowed_policies=frozenset({"AuditTag"}),
     )
-    ok_body = IfcStmt(
+    ok_body1 = IfcStmt(
         kind="seq",
         stmts=(
             IfcStmt(
@@ -73,22 +86,42 @@ def _product_program_rocq_replay() -> None:
             IfcStmt(kind="load", target="pub", expr=IfcExpr("var", "pub")),
         ),
     )
-    verdict = checker.check(contract, ok_body)
-    ensure(verdict.accepted and verdict.constant_time, "CT masked select + public load should pass")
-    solver_ledger.check_kernel_profile(verdict.product_gallina)
+    verdict1 = checker.check(contract1, ok_body1)
+    ensure(verdict1.accepted and verdict1.constant_time, "CT masked select + public load should pass")
+
+    contract2 = RelationalContract(
+        name="PublicBranch",
+        var_labels={"flag": "Public", "out": "Public", "sec": "Secret"},
+        require_constant_time=True,
+    )
+    ok_body2 = IfcStmt(
+        kind="if",
+        expr=IfcExpr("var", "flag"),
+        then_branch=IfcStmt("assign", target="out", expr=IfcExpr("add", args=(IfcExpr("var", "flag"), IfcExpr("const", value=1)))),
+        else_branch=IfcStmt("assign", target="sec", expr=IfcExpr("var", "sec")),
+    )
+    verdict2 = checker.check(contract2, ok_body2)
+    ensure(verdict2.accepted and verdict1.product_gallina != verdict2.product_gallina, "distinct programs must compile distinctly")
+    solver_ledger.check_kernel_profile(verdict1.product_gallina)
+    solver_ledger.check_kernel_profile(verdict2.product_gallina)
 
     compiler = [*proofenv.rocq_command(), "-q"]
     with tempfile.TemporaryDirectory(prefix="holdfast-ifc-prod-") as tmp:
         directory = Path(tmp)
         rocq_cache.materialize_units(
             directory,
-            [("ifc_product.v", verdict.product_gallina.encode("utf-8"))],
+            [
+                *_ifc_rocq_deps(),
+                ("ifc_product1.v", verdict1.product_gallina.encode("utf-8")),
+                ("ifc_product2.v", verdict2.product_gallina.encode("utf-8")),
+            ],
             compiler=compiler,
         )
         audit_file = directory / "AuditProduct.v"
         audit_file.write_text(
-            "Require Import ifc_product.\n"
-            "Print Assumptions Product_MaskedKey.product_public_output_equal.\n",
+            "Require Import ifc_product1 ifc_product2.\n"
+            "Print Assumptions Product_MaskedKey.product_public_output_and_ct_equal.\n"
+            "Print Assumptions Product_PublicBranch.product_public_output_and_ct_equal.\n",
             encoding="utf-8",
         )
         report = subprocess.run(
@@ -100,8 +133,10 @@ def _product_program_rocq_replay() -> None:
             check=True,
             timeout=180,
         )
-        solver_ledger.audit(report.stdout, 1, "Product_MaskedKey", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["ifc_product"])
+        solver_ledger.audit(report.stdout, 2, "Product_Compiled", ())
+        reported_axioms = rocq_cache.check_kernel(
+            directory, ["graded_pure", "graded_domains", "relational_ifc", "ifc_product1", "ifc_product2"]
+        )
         ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 

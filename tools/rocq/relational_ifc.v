@@ -1,18 +1,25 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
+Require Import graded_domains.
 Import ListNotations.
 
 (* Relational noninterference and constant-time leakage for [quotients-relational-sessions](../../docs/extensions/quotients-relational-sessions.md#relational-and-information-flow-contracts). *)
 Module RelationalIFC.
 
 (* ================================================================= *)
-(* Part 1: Security Lattice and Low-Equivalence                      *)
+(* Part 1: Security Lattice, GradedDomains Bridge & Low-Equivalence  *)
 (* ================================================================= *)
 
 Inductive SecLabel : Type :=
 | Public
 | Secret.
+
+Definition sec_to_grade (l : SecLabel) : GradedDomains.grade GradedDomains.SecurityBase :=
+  match l with
+  | Public => GradedDomains.Lo
+  | Secret => GradedDomains.Hi
+  end.
 
 Definition sec_le (a b : SecLabel) : bool :=
   match a, b with
@@ -26,6 +33,26 @@ Definition sec_join (a b : SecLabel) : SecLabel :=
   | _, Secret => Secret
   | Public, Public => Public
   end.
+
+Lemma sec_to_graded_le : forall a b,
+  sec_le a b = true <-> @GradedDomains.allows GradedDomains.SecurityBase (sec_to_grade a) (sec_to_grade b).
+Proof.
+  intros [] []; cbn; unfold GradedDomains.sec_le; split; intro H.
+  - intro Hcon. discriminate Hcon.
+  - reflexivity.
+  - intros _. reflexivity.
+  - reflexivity.
+  - discriminate.
+  - exfalso. specialize (H eq_refl). discriminate.
+  - intros _. reflexivity.
+  - reflexivity.
+Qed.
+
+Lemma sec_to_graded_join : forall a b,
+  sec_to_grade (sec_join a b) = @GradedDomains.add GradedDomains.SecurityBase (sec_to_grade a) (sec_to_grade b).
+Proof.
+  intros [] []; reflexivity.
+Qed.
 
 Lemma sec_le_refl : forall a, sec_le a a = true.
 Proof. intros []; reflexivity. Qed.
@@ -104,8 +131,18 @@ Inductive Stmt : Type :=
 | SAssign (x : VarId) (e : Expr)
 | SSeq (s1 s2 : Stmt)
 | SIf (cond : Expr) (t f : Stmt)
+| SRepeat (count : Expr) (body : Stmt)
 | SLoad (dst : VarId) (idx : Expr) (mem : nat -> nat)
 | SDeclassify (dst : VarId) (policy_ok : bool) (src : Expr).
+
+Fixpoint eval_repeat (n : nat) (eval_body : Store -> Store * LeakTrace) (st : Store) : Store * LeakTrace :=
+  match n with
+  | 0 => (st, [])
+  | S k =>
+      let '(st1, t1) := eval_body st in
+      let '(st2, t2) := eval_repeat k eval_body st1 in
+      (st2, t1 ++ t2)
+  end.
 
 Fixpoint eval_stmt (st : Store) (s : Stmt) : Store * LeakTrace :=
   match s with
@@ -123,6 +160,8 @@ Fixpoint eval_stmt (st : Store) (s : Stmt) : Store * LeakTrace :=
       else
         let '(st', tr) := eval_stmt st t in
         (st', EvBranch true :: tr)
+  | SRepeat count body =>
+      eval_repeat (eval_expr st count) (fun st' => eval_stmt st' body) st
   | SLoad dst idx mem =>
       let addr := eval_expr st idx in
       (update_store st dst (mem addr), [EvAddr addr])
@@ -134,34 +173,32 @@ Fixpoint eval_stmt (st : Store) (s : Stmt) : Store * LeakTrace :=
 (* Part 3: Constant-Time Information-Flow Type System                *)
 (* ================================================================= *)
 
-Inductive IfcTyped (lbl : LabelEnv) : SecLabel -> Stmt -> Prop :=
-| T_Skip : forall pc, IfcTyped lbl pc SSkip
-| T_Assign : forall pc x e,
+(* Policy-gated declassification judgment: requires explicit agreement on released expressions *)
+Inductive DeclassIfcTyped (lbl : LabelEnv) : SecLabel -> Stmt -> Prop :=
+| DT_Skip : forall pc, DeclassIfcTyped lbl pc SSkip
+| DT_Assign : forall pc x e,
     sec_le (sec_join pc (label_expr lbl e)) (lbl x) = true ->
-    IfcTyped lbl pc (SAssign x e)
-| T_Seq : forall pc s1 s2,
-    IfcTyped lbl pc s1 ->
-    IfcTyped lbl pc s2 ->
-    IfcTyped lbl pc (SSeq s1 s2)
-| T_If : forall pc c t f,
-    pc = Public ->
-    label_expr lbl c = Public -> (* CT forbids secret-dependent control flow *)
-    IfcTyped lbl Public t ->
-    IfcTyped lbl Public f ->
-    IfcTyped lbl pc (SIf c t f)
-| T_Load : forall pc dst idx mem,
-    label_expr lbl idx = Public -> (* CT forbids secret-dependent memory addresses *)
-    sec_le (sec_join pc (lbl dst)) (lbl dst) = true ->
-    sec_le Public (lbl dst) = true ->
-    (* Require conservative Secret or matching label via pc <= lbl dst *)
+    DeclassIfcTyped lbl pc (SAssign x e)
+| DT_Seq : forall pc s1 s2,
+    DeclassIfcTyped lbl pc s1 ->
+    DeclassIfcTyped lbl pc s2 ->
+    DeclassIfcTyped lbl pc (SSeq s1 s2)
+| DT_If : forall c t f,
+    label_expr lbl c = Public ->
+    DeclassIfcTyped lbl Public t ->
+    DeclassIfcTyped lbl Public f ->
+    DeclassIfcTyped lbl Public (SIf c t f)
+| DT_Repeat : forall count body,
+    label_expr lbl count = Public ->
+    DeclassIfcTyped lbl Public body ->
+    DeclassIfcTyped lbl Public (SRepeat count body)
+| DT_Load : forall pc dst idx mem,
+    label_expr lbl idx = Public ->
     sec_le pc (lbl dst) = true ->
-    lbl dst = Secret \/ pc = Public ->
-    (* More precisely: mem results are treated as Public or lbl-bounded if pc <= lbl dst, wait keep clean: require Secret mem result OR Public dst when mem is Public *)
-    IfcTyped lbl pc (SLoad dst idx mem)
-| T_Declassify : forall dst src,
-    IfcTyped lbl Public (SDeclassify dst true src).
+    DeclassIfcTyped lbl pc (SLoad dst idx mem)
+| DT_Declassify : forall dst src,
+    DeclassIfcTyped lbl Public (SDeclassify dst true src).
 
-(* Keep SLoad clean: public table with public index writes a public result safely under pc *)
 Inductive CTIfcTyped (lbl : LabelEnv) : SecLabel -> Stmt -> Prop :=
 | CT_Skip : forall pc, CTIfcTyped lbl pc SSkip
 | CT_Assign : forall pc x e,
@@ -176,6 +213,10 @@ Inductive CTIfcTyped (lbl : LabelEnv) : SecLabel -> Stmt -> Prop :=
     CTIfcTyped lbl Public t ->
     CTIfcTyped lbl Public f ->
     CTIfcTyped lbl Public (SIf c t f)
+| CT_Repeat : forall count body,
+    label_expr lbl count = Public ->
+    CTIfcTyped lbl Public body ->
+    CTIfcTyped lbl Public (SRepeat count body)
 | CT_Load : forall pc dst idx mem,
     label_expr lbl idx = Public ->
     sec_le pc (lbl dst) = true ->
@@ -200,6 +241,28 @@ Proof.
   intros lbl st1 st2 x v Hlow y Hy.
   unfold update_store.
   destruct (Nat.eqb x y); [reflexivity | apply Hlow; exact Hy].
+Qed.
+
+Lemma repeat_preserves_ct : forall lbl n step,
+  (forall st1 st2, low_equiv lbl st1 st2 ->
+    low_equiv lbl (fst (step st1)) (fst (step st2)) /\ snd (step st1) = snd (step st2)) ->
+  forall st1 st2,
+    low_equiv lbl st1 st2 ->
+    low_equiv lbl (fst (eval_repeat n step st1)) (fst (eval_repeat n step st2)) /\
+    snd (eval_repeat n step st1) = snd (eval_repeat n step st2).
+Proof.
+  intros lbl n step Hstep.
+  induction n as [| n IH]; intros st1 st2 Hlow; cbn in *.
+  - split; [exact Hlow | reflexivity].
+  - destruct (step st1) as [st1' t1] eqn:E1.
+    destruct (step st2) as [st2' t2] eqn:E2.
+    destruct (Hstep st1 st2 Hlow) as [Hlow' Ht12].
+    rewrite E1, E2 in Hlow', Ht12; cbn in Hlow', Ht12.
+    destruct (eval_repeat n step st1') as [st1'' tr1] eqn:R1.
+    destruct (eval_repeat n step st2') as [st2'' tr2] eqn:R2.
+    destruct (IH st1' st2' Hlow') as [Hlow'' Htr12].
+    rewrite R1, R2 in Hlow'', Htr12; cbn in Hlow'', Htr12.
+    split; [exact Hlow'' | cbn; rewrite Ht12, Htr12; reflexivity].
 Qed.
 
 Theorem ct_noninterference_and_leakage : forall lbl pc s st1 st2,
@@ -239,11 +302,27 @@ Proof.
       destruct (IHHT1 st1 st2 Hlow) as [Hlow' Htr].
       rewrite Et1, Et2 in Hlow', Htr. cbn in *.
       split; [exact Hlow' | rewrite Htr; reflexivity].
+  - rewrite (expr_noninterference lbl count st1 st2 Hlow H).
+    apply (repeat_preserves_ct lbl (eval_expr st2 count) (fun st => eval_stmt st body) IHHT st1 st2 Hlow).
   - rewrite (expr_noninterference lbl idx st1 st2 Hlow H).
     split; [| reflexivity].
     destruct (lbl dst) eqn:Hdst.
     + apply low_equiv_assign_public. exact Hlow.
     + apply low_equiv_assign_secret; assumption.
+Qed.
+
+Theorem declassify_delimited_noninterference : forall lbl dst src st1 st2,
+  DeclassIfcTyped lbl Public (SDeclassify dst true src) ->
+  low_equiv lbl st1 st2 ->
+  eval_expr st1 src = eval_expr st2 src ->
+  low_equiv lbl (fst (eval_stmt st1 (SDeclassify dst true src)))
+                (fst (eval_stmt st2 (SDeclassify dst true src))) /\
+  snd (eval_stmt st1 (SDeclassify dst true src)) =
+  snd (eval_stmt st2 (SDeclassify dst true src)).
+Proof.
+  intros lbl dst src st1 st2 _ Hlow Hrel. cbn.
+  split; [| reflexivity].
+  rewrite Hrel. apply low_equiv_assign_public. exact Hlow.
 Qed.
 
 Theorem typed_noninterference : forall lbl pc s st1 st2,

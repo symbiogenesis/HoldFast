@@ -10,10 +10,14 @@ from pathlib import Path
 from tests.harness import TOOLS, Case, ensure
 from toolchain import proofenv, rocq_cache, solver_ledger
 from toolchain.session_types import (
+    GlobalComm,
+    GlobalEnd,
     SessionEnd,
     SessionSend,
     build_copy_ring_choreography,
+    check_multichannel_deadlock_free,
     dual,
+    emit_session_gallina,
     project_endpoint,
     verify_session_pair,
 )
@@ -30,6 +34,8 @@ _SESSION_PROOFS = (
     "copy_ring_projection_dual",
     "copy_ring_priority_ordered",
     "copy_ring_deadlock_free",
+    "priority_cycle_deadlocks",
+    "multichannel_min_prio_progress",
 )
 
 
@@ -123,6 +129,71 @@ def _copy_ring_choreography_and_refusals() -> None:
         "non-dual endpoints must be refused",
     )
 
+    # Multi-channel priority cycle refusal vs ordered multi-channel pass
+    ok_mc, _ = check_multichannel_deadlock_free({
+        "P1": (("ch0", 1), ("ch1", 2)),
+        "P2": (("ch0", 1), ("ch1", 2)),
+    })
+    ensure(ok_mc, "consistent multi-channel priority order must pass")
+    bad_mc, mc_diags = check_multichannel_deadlock_free({
+        "P1": (("ch0", 2), ("ch1", 1)),
+        "P2": (("ch1", 1), ("ch0", 2)),
+    })
+    ensure(not bad_mc and len(mc_diags) >= 2, "2-channel priority cycle must be refused")
+
+
+def _compiled_choreography_rocq_replay() -> None:
+    copy_ring = build_copy_ring_choreography()
+    ping_pong = GlobalComm(
+        sender="Alice",
+        receiver="Bob",
+        payload="PNat",
+        prio=1,
+        cont=GlobalComm("Bob", "Alice", "PBool", 2, GlobalEnd()),
+    )
+    g1 = emit_session_gallina("CopyRing", copy_ring)
+    g2 = emit_session_gallina("PingPong", ping_pong)
+    ensure(g1 != g2, "distinct choreographies must compile to distinct Gallina")
+    solver_ledger.check_kernel_profile(g1)
+    solver_ledger.check_kernel_profile(g2)
+
+    base_rocq = (TOOLS / "rocq" / "session_choreography.v").read_bytes()
+    compiler = [*proofenv.rocq_command(), "-q"]
+    with tempfile.TemporaryDirectory(prefix="holdfast-session-emit-") as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(
+            directory,
+            [
+                ("session_choreography.v", base_rocq),
+                ("emit_copy_ring.v", g1.encode("utf-8")),
+                ("emit_ping_pong.v", g2.encode("utf-8")),
+            ],
+            compiler=compiler,
+        )
+        audit_file = directory / "AuditEmittedSessions.v"
+        audit_file.write_text(
+            "Require Import emit_copy_ring emit_ping_pong.\n"
+            "Print Assumptions Session_CopyRing.proto_binary_dual.\n"
+            "Print Assumptions Session_CopyRing.proto_priority_ordered.\n"
+            "Print Assumptions Session_PingPong.proto_binary_dual.\n"
+            "Print Assumptions Session_PingPong.proto_priority_ordered.\n",
+            encoding="utf-8",
+        )
+        report = subprocess.run(
+            [*compiler, audit_file.name],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout=180,
+        )
+        solver_ledger.audit(report.stdout, 4, "Session_Emitted", ())
+        reported = rocq_cache.check_kernel(
+            directory, ["session_choreography", "emit_copy_ring", "emit_ping_pong"]
+        )
+        ensure(not reported, f"rocqchk reported axioms on emitted choreographies: {reported}")
+
 
 def cases() -> list[Case]:
     return [
@@ -134,5 +205,10 @@ def cases() -> list[Case]:
         Case(
             "CopyRingService EPP duality, linear exit, and priority-inversion refusals",
             _copy_ring_choreography_and_refusals,
+        ),
+        Case(
+            "compiled choreography Gallina replay in Rocq and rocqchk",
+            _compiled_choreography_rocq_replay,
+            lane="toolchain",
         ),
     ]

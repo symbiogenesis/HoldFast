@@ -152,6 +152,96 @@ class IfcChecker:
         else:
             decls.append(f"{stmt.target}:{stmt.policy_id}")
 
+    def _compile_expr(self, expr: IfcExpr, var_ids: dict[str, int]) -> str:
+        if expr.kind == "const":
+            return f"(RelationalIFC.EConst {max(0, expr.value)})"
+        if expr.kind == "var":
+            return f"(RelationalIFC.EVar {var_ids[expr.name]})"
+        if expr.kind == "add":
+            a = self._compile_expr(expr.args[0], var_ids) if len(expr.args) > 0 else "(RelationalIFC.EConst 0)"
+            b = self._compile_expr(expr.args[1], var_ids) if len(expr.args) > 1 else "(RelationalIFC.EConst 0)"
+            return f"(RelationalIFC.EAdd {a} {b})"
+        c = self._compile_expr(expr.args[0], var_ids) if len(expr.args) > 0 else "(RelationalIFC.EConst 0)"
+        t = self._compile_expr(expr.args[1], var_ids) if len(expr.args) > 1 else "(RelationalIFC.EConst 0)"
+        f = self._compile_expr(expr.args[2], var_ids) if len(expr.args) > 2 else "(RelationalIFC.EConst 0)"
+        return f"(RelationalIFC.EMaskSelect {c} {t} {f})"
+
+    def _compile_stmt(self, stmt: IfcStmt, var_ids: dict[str, int]) -> str:
+        if stmt.kind == "skip":
+            return "RelationalIFC.SSkip"
+        if stmt.kind == "assign":
+            if stmt.expr is None:
+                raise ValueError("assign statement requires expr")
+            return f"(RelationalIFC.SAssign {var_ids[stmt.target]} {self._compile_expr(stmt.expr, var_ids)})"
+        if stmt.kind == "seq":
+            if not stmt.stmts:
+                return "RelationalIFC.SSkip"
+            acc = self._compile_stmt(stmt.stmts[-1], var_ids)
+            for child in reversed(stmt.stmts[:-1]):
+                acc = f"(RelationalIFC.SSeq {self._compile_stmt(child, var_ids)} {acc})"
+            return acc
+        if stmt.kind == "if":
+            if stmt.expr is None:
+                raise ValueError("if statement requires expr")
+            t = self._compile_stmt(stmt.then_branch, var_ids) if stmt.then_branch else "RelationalIFC.SSkip"
+            f = self._compile_stmt(stmt.else_branch, var_ids) if stmt.else_branch else "RelationalIFC.SSkip"
+            return f"(RelationalIFC.SIf {self._compile_expr(stmt.expr, var_ids)} {t} {f})"
+        if stmt.kind == "load":
+            if stmt.expr is None:
+                raise ValueError("load statement requires expr")
+            return f"(RelationalIFC.SLoad {var_ids[stmt.target]} {self._compile_expr(stmt.expr, var_ids)} (fun k => k))"
+        if stmt.expr is None:
+            raise ValueError("declassify statement requires expr")
+        return f"(RelationalIFC.SDeclassify {var_ids[stmt.target]} true {self._compile_expr(stmt.expr, var_ids)})"
+
+    def _emit_ct_typing_proof(
+        self,
+        stmt: IfcStmt,
+        pc: SecLabel,
+        var_ids: dict[str, int],
+        *,
+        allow_declass: bool = False,
+    ) -> str:
+        prefix = "DT" if allow_declass else "CT"
+        if stmt.kind == "skip":
+            return f"(RelationalIFC.{prefix}_Skip prog_lbl RelationalIFC.{pc})"
+        if stmt.kind == "assign":
+            if stmt.expr is None:
+                raise ValueError("assign statement requires expr")
+            c_expr = self._compile_expr(stmt.expr, var_ids)
+            return f"(RelationalIFC.{prefix}_Assign prog_lbl RelationalIFC.{pc} {var_ids[stmt.target]} {c_expr} eq_refl)"
+        if stmt.kind == "seq":
+            if not stmt.stmts:
+                return f"(RelationalIFC.{prefix}_Skip prog_lbl RelationalIFC.{pc})"
+            acc = self._emit_ct_typing_proof(stmt.stmts[-1], pc, var_ids, allow_declass=allow_declass)
+            for child in reversed(stmt.stmts[:-1]):
+                left = self._emit_ct_typing_proof(child, pc, var_ids, allow_declass=allow_declass)
+                acc = f"(RelationalIFC.{prefix}_Seq prog_lbl RelationalIFC.{pc} _ _ {left} {acc})"
+            return acc
+        if stmt.kind == "if":
+            if stmt.expr is None:
+                raise ValueError("if statement requires expr")
+            c_cond = self._compile_expr(stmt.expr, var_ids)
+            t_pr = (
+                self._emit_ct_typing_proof(stmt.then_branch, "Public", var_ids, allow_declass=allow_declass)
+                if stmt.then_branch
+                else f"(RelationalIFC.{prefix}_Skip prog_lbl RelationalIFC.Public)"
+            )
+            f_pr = (
+                self._emit_ct_typing_proof(stmt.else_branch, "Public", var_ids, allow_declass=allow_declass)
+                if stmt.else_branch
+                else f"(RelationalIFC.{prefix}_Skip prog_lbl RelationalIFC.Public)"
+            )
+            return f"(RelationalIFC.{prefix}_If prog_lbl {c_cond} _ _ eq_refl {t_pr} {f_pr})"
+        if stmt.kind == "load":
+            if stmt.expr is None:
+                raise ValueError("load statement requires expr")
+            c_idx = self._compile_expr(stmt.expr, var_ids)
+            return f"(RelationalIFC.{prefix}_Load prog_lbl RelationalIFC.{pc} {var_ids[stmt.target]} {c_idx} (fun k => k) eq_refl eq_refl)"
+        if stmt.expr is None:
+            raise ValueError("declassify statement requires expr")
+        return f"(RelationalIFC.DT_Declassify prog_lbl {var_ids[stmt.target]} {self._compile_expr(stmt.expr, var_ids)})"
+
     def check(self, contract: RelationalContract, body: IfcStmt) -> IfcVerdict:
         diags: list[IfcDiagnostic] = []
         decls: list[str] = []
@@ -164,21 +254,54 @@ class IfcChecker:
                 product_gallina="",
                 diagnostics=tuple(diags),
             )
-        product_gallina = (
-            "(* SPDX-License-Identifier: Apache-2.0 *)\n"
-            "From Stdlib Require Import Arith.PeanoNat Bool.Bool.\n"
-            f"Module Product_{contract.name}.\n"
-            "Definition ct_masked_select (mask t f : nat) : nat :=\n"
-            "  if Nat.eqb mask 0 then f else t.\n"
-            "Theorem product_public_output_equal : forall p1 p2 s1 s2 : nat,\n"
-            "  p1 = p2 ->\n"
-            "  (let out1 := p1 + 1 in let out2 := p2 + 1 in out1 = out2) /\\\n"
-            "  (let _ := s1 + s2 in True).\n"
-            "Proof.\n"
-            "  intros p1 p2 s1 s2 Hp. split; [subst; reflexivity | exact I].\n"
-            "Qed.\n"
-            f"End Product_{contract.name}.\n"
+        var_ids = {name: idx for idx, name in enumerate(sorted(contract.var_labels))}
+        lbl_branches = " ".join(
+            f"| {idx} => RelationalIFC.{contract.var_labels[name]}"
+            for name, idx in var_ids.items()
         )
+        compiled_stmt = self._compile_stmt(body, var_ids)
+        if decls:
+            declass_proof = self._emit_ct_typing_proof(body, "Public", var_ids, allow_declass=True)
+            product_gallina = (
+                "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+                "From Stdlib Require Import Arith.PeanoNat Bool.Bool.\n"
+                "Require Import graded_pure graded_domains relational_ifc.\n"
+                f"Module Product_{contract.name}.\n"
+                "Definition prog_lbl (x : RelationalIFC.VarId) : RelationalIFC.SecLabel :=\n"
+                f"  match x with {lbl_branches} | _ => RelationalIFC.Secret end.\n"
+                f"Definition prog_stmt : RelationalIFC.Stmt := {compiled_stmt}.\n"
+                "Theorem prog_declass_typed :\n"
+                "  RelationalIFC.DeclassIfcTyped prog_lbl RelationalIFC.Public prog_stmt.\n"
+                "Proof.\n"
+                f"  exact {declass_proof}.\n"
+                "Qed.\n"
+                f"End Product_{contract.name}.\n"
+            )
+        else:
+            ct_proof = self._emit_ct_typing_proof(body, "Public", var_ids)
+            product_gallina = (
+                "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+                "From Stdlib Require Import Arith.PeanoNat Bool.Bool.\n"
+                "Require Import graded_pure graded_domains relational_ifc.\n"
+                f"Module Product_{contract.name}.\n"
+                "Definition prog_lbl (x : RelationalIFC.VarId) : RelationalIFC.SecLabel :=\n"
+                f"  match x with {lbl_branches} | _ => RelationalIFC.Secret end.\n"
+                f"Definition prog_stmt : RelationalIFC.Stmt := {compiled_stmt}.\n"
+                "Lemma prog_ct_typed :\n"
+                "  RelationalIFC.CTIfcTyped prog_lbl RelationalIFC.Public prog_stmt.\n"
+                "Proof.\n"
+                f"  exact {ct_proof}.\n"
+                "Qed.\n"
+                "Theorem product_public_output_and_ct_equal : forall st1 st2 : RelationalIFC.Store,\n"
+                "  RelationalIFC.low_equiv prog_lbl st1 st2 ->\n"
+                "  let '(sts, trs) := RelationalIFC.eval_product prog_stmt st1 st2 in\n"
+                "  RelationalIFC.low_equiv prog_lbl (fst sts) (snd sts) /\\ fst trs = snd trs.\n"
+                "Proof.\n"
+                "  intros st1 st2 Hlow.\n"
+                "  exact (RelationalIFC.product_soundness prog_lbl RelationalIFC.Public prog_stmt st1 st2 prog_ct_typed Hlow).\n"
+                "Qed.\n"
+                f"End Product_{contract.name}.\n"
+            )
         return IfcVerdict(
             accepted=True,
             constant_time=contract.require_constant_time,

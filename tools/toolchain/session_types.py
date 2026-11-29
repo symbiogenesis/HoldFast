@@ -221,3 +221,131 @@ def build_copy_ring_choreography() -> GlobalChoreography:
             },
         ),
     )
+
+
+def check_multichannel_deadlock_free(
+    processes: dict[str, tuple[tuple[str, int], ...]],
+) -> tuple[bool, tuple[SessionDiagnostic, ...]]:
+    """Detect per-process priority inversions and cross-channel priority lock-order cycles."""
+    diags: list[SessionDiagnostic] = []
+    # Check each process observes strictly increasing priorities across channels
+    for proc, actions in sorted(processes.items()):
+        for i in range(len(actions) - 1):
+            ch_a, prio_a = actions[i]
+            ch_b, prio_b = actions[i + 1]
+            if prio_a >= prio_b:
+                diags.append(
+                    SessionDiagnostic(
+                        "session-multichannel-priority-inversion",
+                        f"process {proc!r} acquires {ch_a}@{prio_a} before {ch_b}@{prio_b}",
+                    )
+                )
+    # Check wait-for dependency cycle across channel ordering among processes
+    edges: dict[str, set[str]] = {}
+    for actions in processes.values():
+        for i in range(len(actions) - 1):
+            src = actions[i][0]
+            dst = actions[i + 1][0]
+            if src != dst:
+                edges.setdefault(src, set()).add(dst)
+
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def _has_cycle(node: str) -> bool:
+        if node in visiting:
+            return True
+        if node in visited:
+            return False
+        visiting.add(node)
+        for nxt in sorted(edges.get(node, ())):
+            if _has_cycle(nxt):
+                return True
+        visiting.remove(node)
+        visited.add(node)
+        return False
+
+    for ch in sorted(edges):
+        if _has_cycle(ch):
+            diags.append(
+                SessionDiagnostic(
+                    "session-multichannel-cycle",
+                    f"cross-channel dependency cycle detected involving {ch!r}",
+                )
+            )
+            break
+    return (not diags, tuple(diags))
+
+
+def _payload_to_rocq(payload: str) -> str:
+    if payload in ("CapToken", "PCapToken"):
+        return "SessionChoreography.PCapToken"
+    if payload in ("Verdict", "PVerdict"):
+        return "SessionChoreography.PVerdict"
+    if payload in ("CancelAck", "Bool", "PBool"):
+        return "SessionChoreography.PBool"
+    return "SessionChoreography.PNat"
+
+
+def _compile_global_proto(choreo: GlobalChoreography, role_ids: dict[str, int]) -> str:
+    if isinstance(choreo, GlobalEnd):
+        return "SessionChoreography.GEnd"
+    if isinstance(choreo, GlobalComm):
+        return (
+            f"(SessionChoreography.GComm {role_ids[choreo.sender]} {role_ids[choreo.receiver]} "
+            f"{_payload_to_rocq(choreo.payload)} {choreo.prio} "
+            f"{_compile_global_proto(choreo.cont, role_ids)})"
+        )
+    branch_list = list(choreo.branches.values())
+    left = _compile_global_proto(branch_list[0], role_ids) if branch_list else "SessionChoreography.GEnd"
+    right = _compile_global_proto(branch_list[1], role_ids) if len(branch_list) > 1 else left
+    return (
+        f"(SessionChoreography.GChoice {role_ids[choreo.decider]} {role_ids[choreo.other]} "
+        f"{choreo.prio} {left} {right})"
+    )
+
+
+def _collect_roles(choreo: GlobalChoreography, acc: set[str]) -> None:
+    if isinstance(choreo, GlobalEnd):
+        return
+    if isinstance(choreo, GlobalComm):
+        acc.add(choreo.sender)
+        acc.add(choreo.receiver)
+        _collect_roles(choreo.cont, acc)
+        return
+    acc.add(choreo.decider)
+    acc.add(choreo.other)
+    for sub in choreo.branches.values():
+        _collect_roles(sub, acc)
+
+
+def emit_session_gallina(name: str, choreo: GlobalChoreography) -> str:
+    """Compile a binary GlobalChoreography into SessionChoreography Rocq proofs."""
+    roles: set[str] = set()
+    _collect_roles(choreo, roles)
+    sorted_roles = sorted(roles)
+    if len(sorted_roles) != 2:
+        raise ValueError(f"binary choreography requires 2 roles, got {sorted_roles}")
+    role_ids = {r: i for i, r in enumerate(sorted_roles)}
+    proto_term = _compile_global_proto(choreo, role_ids)
+    return (
+        "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+        "From Stdlib Require Import Lia.\n"
+        "Require Import session_choreography.\n"
+        f"Module Session_{name}.\n"
+        f"Definition proto : SessionChoreography.GlobalProto := {proto_term}.\n"
+        "Theorem proto_binary_dual :\n"
+        "  SessionChoreography.project 0 proto =\n"
+        "  SessionChoreography.dual (SessionChoreography.project 1 proto).\n"
+        "Proof.\n"
+        "  apply SessionChoreography.project_binary_dual.\n"
+        "  repeat constructor; discriminate.\n"
+        "Qed.\n"
+        "Theorem proto_priority_ordered :\n"
+        "  SessionChoreography.prio_ordered 0 (SessionChoreography.project 0 proto) /\\\n"
+        "  SessionChoreography.prio_ordered 0 (SessionChoreography.project 1 proto).\n"
+        "Proof.\n"
+        "  cbn. repeat split; lia.\n"
+        "Qed.\n"
+        f"End Session_{name}.\n"
+    )
