@@ -1,0 +1,449 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for mathematical compiler inspection snapshots and the offline reader."""
+
+import copy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import cast
+from unittest.mock import patch
+
+from tests.harness import TOOLS, Case, ensure
+from toolchain import elaborate, math_inspection, mathematical_authoring, packages, parser
+from toolchain.schema import validate
+
+INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
+
+STANDALONE_SOURCE = (
+    "/// Math inspection fixture 😀 café\n"
+    "module MathInspect;\n"
+    "public record Counter(u32 Value, u32 Limit)\r\n"
+    "    invariant Value <= Limit\r\n"
+    "{\r\n"
+    "    public u32 Remaining() effects reads(this) => u32.SaturatingSub(this.Limit, this.Value);\r\n"
+    "}\r\n"
+    "public union Choice<T> {\r\n"
+    "    Chosen(T Value);\r\n"
+    "    None;\r\n"
+    "}\r\n"
+    "public definition Nat AddOne(Nat n)\r\n"
+    "    requires n >= 1\r\n"
+    "    ensures result >= 2\r\n"
+    "    => n + 1;\r\n"
+    "public u32 Step(ref u32 state, u32 delta)\r\n"
+    "    effects writes(state)\r\n"
+    "{\r\n"
+    "    state = delta;\r\n"
+    "    return state;\r\n"
+    "}\r\n"
+    "public Nat Unpack(Choice<Nat> item) => match (item) {\r\n"
+    "    Chosen(v) => AddOne(v + 1),\r\n"
+    "    None => 0,\r\n"
+    "};\r\n"
+    "public lemma AddOneSound(Nat n)\r\n"
+    "    requires n >= 1\r\n"
+    "    ensures AddOne(n) == n + 1\r\n"
+    "    proof {\r\n"
+    "        assert AddOne(n) == n + 1;\r\n"
+    "    }\r\n"
+).encode()
+
+OPEN_HOLES_SOURCE = (
+    b"module OpenHoles;\n"
+    b"public definition Nat FillMe(Nat x) => ?missing;\n"
+    b"public lemma OpenProof(Nat n)\n"
+    b"    ensures n + 0 == n\n"
+    b"    proof {\n"
+    b"        assert n + 0 == n by ?proof_hole;\n"
+    b"    }\n"
+)
+
+
+def _req(snapshot: dict[str, object], operation: str, **extra: object) -> dict[str, object]:
+    binding = cast("dict[str, object]", snapshot["binding"])
+    return {
+        "schema": math_inspection.SCHEMA_VERSION,
+        "snapshot": binding["snapshot_sha256"],
+        "operation": operation,
+        **extra,
+    }
+
+
+def _standalone_module_and_all_queries() -> None:
+    snap = math_inspection.inspect_math_source(ROOT, STANDALONE_SOURCE, uri="memory:math_inspect.hf")
+    exported = snap.export()
+    validate(math_inspection.SCHEMA_PATH, exported)
+    ensure(exported["status"] == "checked" and exported["complete"] is True,
+           f"expected checked standalone snapshot, got {exported['status']}: {exported['diagnostics']}")
+
+    concrete = cast("list[dict[str, object]]", exported["concrete"])
+    reconstructed = "".join(cast("str", piece["text"]) for piece in concrete).encode("utf-8")
+    ensure(reconstructed == STANDALONE_SOURCE, "concrete partition lost CRLF, LF, or Unicode bytes")
+
+    tokens_resp = snap.query(STANDALONE_SOURCE, _req(exported, "tokens"))
+    validate(math_inspection.SCHEMA_PATH, tokens_resp)
+    if len(concrete) <= math_inspection.MAX_QUERY_RESULTS:
+        ensure(tokens_resp["status"] == "checked" and tokens_resp["items"] == concrete,
+               "tokens query differed from concrete partition")
+    else:
+        ensure(tokens_resp["status"] == "partial" and tokens_resp["truncated"] is True
+               and tokens_resp["items"] == concrete[:math_inspection.MAX_QUERY_RESULTS]
+               and tokens_resp["total"] == len(concrete),
+               "bounded tokens query differed from concrete prefix")
+
+    doc_offset = STANDALONE_SOURCE.index(b"///")
+    tok_resp = snap.query(STANDALONE_SOURCE, _req(exported, "token-at", offset=doc_offset))
+    validate(math_inspection.SCHEMA_PATH, tok_resp)
+    doc_tok = cast("list[dict[str, object]]", tok_resp["items"])[0]
+    ensure(doc_tok["kind"] == "documentation-comment" and "😀" in cast("str", doc_tok["text"]),
+           f"token-at missed documentation comment: {doc_tok}")
+
+    symbols_resp = snap.query(STANDALONE_SOURCE, _req(exported, "symbols"))
+    validate(math_inspection.SCHEMA_PATH, symbols_resp)
+    decls = cast("list[dict[str, object]]", symbols_resp["items"])
+    by_name = {cast("str", d["name"]): d for d in decls}
+    for expected_name in ("Counter", "Choice", "None", "AddOne", "Step", "Unpack", "AddOneSound"):
+        ensure(expected_name in by_name, f"missing declaration {expected_name!r}")
+    ensure(by_name["Counter"]["kind"] == "record" and by_name["Choice"]["kind"] == "union",
+           "wrong declaration kinds for record/union")
+
+    call_offset = STANDALONE_SOURCE.index(b"AddOne(v + 1)")
+    sym_at = snap.query(STANDALONE_SOURCE, _req(exported, "symbol-at", offset=call_offset))
+    validate(math_inspection.SCHEMA_PATH, sym_at)
+    ensure(cast("list[dict[str, object]]", sym_at["items"]) == [by_name["AddOne"]],
+           f"symbol-at call site did not resolve AddOne: {sym_at}")
+
+    type_at = snap.query(STANDALONE_SOURCE, _req(exported, "type-at", offset=call_offset))
+    validate(math_inspection.SCHEMA_PATH, type_at)
+    type_items = cast("list[dict[str, object]]", type_at["items"])
+    ensure(len(type_items) == 1 and type_items[0]["symbol"] == by_name["AddOne"]["id"]
+           and type_items[0]["return_type"] == "Nat",
+           f"type-at returned unexpected type: {type_at}")
+
+    refs_resp = snap.query(STANDALONE_SOURCE, _req(exported, "references", symbol=by_name["AddOne"]["id"]))
+    validate(math_inspection.SCHEMA_PATH, refs_resp)
+    ref_items = cast("list[dict[str, object]]", refs_resp["items"])
+    ensure(any(r["declaration"] is True for r in ref_items)
+           and sum(1 for r in ref_items if not r["declaration"]) >= 2,
+           f"expected declaration plus >=2 uses for AddOne: {ref_items}")
+
+    eff_resp = snap.query(STANDALONE_SOURCE, _req(exported, "effects-of", declaration=by_name["Step"]["id"]))
+    validate(math_inspection.SCHEMA_PATH, eff_resp)
+    eff_items = cast("list[dict[str, object]]", eff_resp["items"])
+    ensure(len(eff_items) == 1 and eff_items[0]["explicit"] is True and eff_items[0]["writes"] == ["state"],
+           f"effects-of lost writes(state) on Step: {eff_items}")
+
+    exp_resp = snap.query(STANDALONE_SOURCE, _req(exported, "inspect-expansion", declaration=by_name["AddOne"]["id"]))
+    validate(math_inspection.SCHEMA_PATH, exp_resp)
+    exp_items = cast("list[dict[str, object]]", exp_resp["items"])
+    ensure(len(exp_items) >= 1 and any(item["stage"] == "declaration" and "Definition" in cast("str", item["gallina"])
+                                       for item in exp_items),
+           f"inspect-expansion missed generated Gallina origin for AddOne: {exp_items}")
+
+    exp_off = snap.query(STANDALONE_SOURCE, _req(exported, "inspect-expansion", offset=STANDALONE_SOURCE.index(b"AddOneSound")))
+    validate(math_inspection.SCHEMA_PATH, exp_off)
+    ensure(len(cast("list[object]", exp_off["items"])) >= 1, "inspect-expansion by offset returned empty")
+
+    obl_resp = snap.query(STANDALONE_SOURCE, _req(exported, "explain-obligation", declaration=by_name["AddOneSound"]["id"]))
+    validate(math_inspection.SCHEMA_PATH, obl_resp)
+    obl_items = cast("list[dict[str, object]]", obl_resp["items"])
+    ensure(any(item["kind"] == "lemma" and item["status"] == "discharged" for item in obl_items),
+           f"explain-obligation missed discharged lemma: {obl_items}")
+
+    obl_assert = snap.query(
+        STANDALONE_SOURCE,
+        _req(exported, "explain-obligation", offset=STANDALONE_SOURCE.index(b"assert AddOne(n) == n + 1")),
+    )
+    validate(math_inspection.SCHEMA_PATH, obl_assert)
+    ensure(len(cast("list[object]", obl_assert["items"])) >= 1,
+           f"explain-obligation by offset missed inline assertion: {obl_assert}")
+
+    obl_add = snap.query(STANDALONE_SOURCE, _req(exported, "explain-obligation", declaration=by_name["AddOne"]["id"]))
+    validate(math_inspection.SCHEMA_PATH, obl_add)
+    obl_add_items = cast("list[dict[str, object]]", obl_add["items"])
+    ensure(any(item["kind"] == "ensures" and item["status"] == "solver-trusted" for item in obl_add_items),
+           f"explain-obligation missed solver-trusted ensures on AddOne: {obl_add_items}")
+
+    assump_resp = snap.query(STANDALONE_SOURCE, _req(exported, "assumptions"))
+    validate(math_inspection.SCHEMA_PATH, assump_resp)
+    assump_items = cast("list[dict[str, object]]", assump_resp["items"])
+    ensure(assump_resp["status"] == "checked" and len(assump_items) == 1
+           and "AddOne_ensures_0" in cast("str", assump_items[0]["export"]),
+           f"expected AddOne solver-ledger assumption, got {assump_items}")
+
+
+def _locked_package_cross_module_and_impl() -> None:
+    with TemporaryDirectory() as tmp:
+        workspace = Path(tmp)
+        provider_dir = workspace / "measure" / "v1"
+        client_dir = workspace / "scale" / "v1"
+        provider_dir.mkdir(parents=True)
+        client_dir.mkdir(parents=True)
+
+        provider_src = (
+            "module Measure.Core;\n"
+            "public interface IMeasured {\n"
+            "    Nat Measure(This value);\n"
+            "}\n"
+            "public record Weight(Nat Units);\n"
+            "public impl Weight : IMeasured {\n"
+            "    public definition Nat Measure(Weight value) => value.Units;\n"
+            "}\n"
+        )
+        client_src = (
+            "module Scale.App;\n"
+            "import Measure.Core as Core;\n"
+            "public record LocalBox(Nat Count);\n"
+            "public impl LocalBox : Core.IMeasured {\n"
+            "    public definition Nat Measure(LocalBox value) => value.Count;\n"
+            "}\n"
+            "public definition Nat Total(LocalBox b, Core.Weight w)\n"
+            "    => LocalBox.Measure(b) + Core.Weight.Measure(w);\n"
+        )
+        (provider_dir / "Core.hf").write_text(provider_src, encoding="utf-8")
+        (client_dir / "App.hf").write_text(client_src, encoding="utf-8")
+        (provider_dir / packages.MANIFEST).write_text(
+            'name = "measure"\nrevision = "v1"\nedition = "math-2"\ntarget = "rocq-gallina"\n'
+            'inputs = []\n[modules]\n"Measure.Core" = "Core.hf"\n[dependencies]\n',
+            encoding="utf-8",
+        )
+        (client_dir / packages.MANIFEST).write_text(
+            'name = "scale"\nrevision = "v1"\nedition = "math-2"\ntarget = "rocq-gallina"\n'
+            'inputs = []\n[modules]\n"Scale.App" = "App.hf"\n[dependencies]\nmeasure = "v1"\n',
+            encoding="utf-8",
+        )
+        with parser.cached_build(ROOT) as compiled:
+            for hf_path in (provider_dir / "Core.hf", client_dir / "App.hf"):
+                hf_path.write_bytes(mathematical_authoring.format_syntax(compiled, hf_path.read_bytes()))
+        lock_path = workspace / "lock.json"
+        packages.lock_package(ROOT, workspace, "scale", "v1", lock_path)
+
+        snap = math_inspection.inspect_locked_package(ROOT, workspace, lock_path)
+        exported = snap.export()
+        validate(math_inspection.SCHEMA_PATH, exported)
+        ensure(exported["status"] == "checked" and exported["complete"] is True,
+               f"locked package snapshot failed: {exported['diagnostics']}")
+
+        deps = cast("dict[str, str]", cast("dict[str, object]", exported["binding"])["dependencies"])
+        ensure("lock_sha256" in deps and "package:measure" in deps and "module:Measure.Core" in deps,
+               f"locked dependency digests missing expected closure keys: {deps}")
+
+        resolved = cast("dict[str, object]", exported["resolved"])
+        ensure(resolved["module"] == "Scale.App", f"expected Scale.App primary module, got {resolved['module']}")
+        imports = cast("list[dict[str, object]]", resolved["imports"])
+        ensure(len(imports) == 1 and imports[0]["target_module"] == "Measure.Core" and imports[0]["alias"] == "Core",
+               f"unexpected locked imports: {imports}")
+
+        decls = cast("list[dict[str, object]]", resolved["declarations"])
+        iface_method = next(d for d in decls if d["module"] == "Measure.Core" and d["kind"] == "method" and d["name"] == "Measure")
+        local_impl = next(d for d in decls if d["module"] == "Scale.App" and d["kind"] == "implementation" and d["name"] == "Measure")
+        ensure(local_impl["implements"] == iface_method["id"],
+               f"cross-module impl method did not link to imported interface method: {local_impl} vs {iface_method}")
+
+        client_bytes = (client_dir / "App.hf").read_bytes()
+        refs_resp = snap.query(client_bytes, _req(exported, "references", symbol=iface_method["id"]))
+        validate(math_inspection.SCHEMA_PATH, refs_resp)
+        ref_items = cast("list[dict[str, object]]", refs_resp["items"])
+        ensure(any(r["module"] == "Scale.App" for r in ref_items),
+               f"expected cross-module reference to Measure.Core.IMeasured.Measure from Scale.App: {ref_items}")
+
+
+def _open_typed_holes_snapshot() -> None:
+    snap = math_inspection.inspect_math_source(ROOT, OPEN_HOLES_SOURCE, uri="memory:open_holes.hf")
+    exported = snap.export()
+    validate(math_inspection.SCHEMA_PATH, exported)
+    ensure(exported["status"] == "open-goals" and exported["complete"] is False,
+           f"expected open-goals status, got {exported['status']} complete={exported['complete']}")
+
+    reconstructed = "".join(
+        cast("str", p["text"]) for p in cast("list[dict[str, object]]", exported["concrete"])
+    ).encode("utf-8")
+    ensure(reconstructed == OPEN_HOLES_SOURCE, "open-goals snapshot did not preserve exact concrete bytes")
+
+    obligations = cast("list[dict[str, object]]", cast("dict[str, object]", exported["analysis"])["obligations"])
+    ensure(len(obligations) == 2, f"expected 2 open hole obligations, got {obligations}")
+    by_hole = {cast("str", o["name"]): o for o in obligations}
+    ensure(by_hole["?missing"]["proposition"] == "Nat" and by_hole["?missing"]["status"] == "unresolved",
+           f"unexpected ?missing obligation: {by_hole['?missing']}")
+    ensure(by_hole["?proof_hole"]["proposition"] == "Eq(Nat, +(n, 0), n)"
+           and "n: Nat" in cast("str", by_hole["?proof_hole"]["context"]),
+           f"unexpected ?proof_hole proposition/context: {by_hole['?proof_hole']}")
+
+    hole_offset = OPEN_HOLES_SOURCE.index(b"?proof_hole")
+    resp = snap.query(OPEN_HOLES_SOURCE, _req(exported, "explain-obligation", offset=hole_offset))
+    validate(math_inspection.SCHEMA_PATH, resp)
+    ensure(resp["status"] == "open-goals" and resp["complete"] is False,
+           f"explain-obligation on open-goals snapshot claimed checked: {resp}")
+    items = cast("list[dict[str, object]]", resp["items"])
+    ensure(len(items) == 1 and items[0]["name"] == "?proof_hole"
+           and items[0]["proposition"] == "Eq(Nat, +(n, 0), n)"
+           and "n: Nat" in cast("str", items[0]["context"]),
+           f"explain-obligation returned wrong hole details: {items}")
+
+
+def _offline_reader_and_negative_controls() -> None:
+    snap = math_inspection.inspect_math_source(ROOT, STANDALONE_SOURCE, uri="memory:offline.hf")
+    other_snap = math_inspection.inspect_math_source(
+        ROOT, b"module Other;\npublic definition Nat Zero() => 0;\n", uri="memory:other.hf"
+    )
+    exported = snap.export()
+    other_exported = other_snap.export()
+    binding = cast("dict[str, object]", exported["binding"])
+    producer = cast("dict[str, object]", binding["producer"])
+
+    with (
+        patch.object(parser, "parse_source", side_effect=AssertionError("offline reader invoked parser")),
+        patch.object(elaborate, "_checked_elaboration", side_effect=AssertionError("offline reader invoked elaborator")),
+    ):
+        verified = math_inspection.verify_and_query_snapshot(
+            snap.publication,
+            STANDALONE_SOURCE,
+            expected_uri="memory:offline.hf",
+            expected_dependencies={},
+            expected_producer=producer,
+        )
+        ensure(verified == exported, "offline reader bulk verification altered snapshot")
+
+        decls = cast("list[dict[str, object]]", cast("dict[str, object]", exported["resolved"])["declarations"])
+        by_name = {cast("str", d["name"]): d for d in decls}
+        all_requests = [
+            _req(exported, "symbols"),
+            _req(exported, "symbol-at", offset=STANDALONE_SOURCE.index(b"AddOne(v + 1)")),
+            _req(exported, "type-at", offset=STANDALONE_SOURCE.index(b"AddOne(v + 1)")),
+            _req(exported, "references", symbol=by_name["AddOne"]["id"]),
+            _req(exported, "tokens"),
+            _req(exported, "token-at", offset=STANDALONE_SOURCE.index(b"AddOne(v + 1)")),
+            _req(exported, "explain-obligation", declaration=by_name["AddOneSound"]["id"]),
+            _req(exported, "inspect-expansion", declaration=by_name["AddOne"]["id"]),
+            _req(exported, "effects-of", declaration=by_name["Step"]["id"]),
+            _req(exported, "assumptions"),
+        ]
+        for req in all_requests:
+            online = snap.query(STANDALONE_SOURCE, req)
+            offline = math_inspection.verify_and_query_snapshot(
+                snap.publication,
+                STANDALONE_SOURCE,
+                expected_uri="memory:offline.hf",
+                expected_dependencies={},
+                expected_producer=producer,
+                request=req,
+            )
+            validate(math_inspection.SCHEMA_PATH, offline)
+            ensure(offline == online, f"offline query {req['operation']} disagreed with online snapshot")
+
+        # Limit truncation -> partial, complete: False
+        truncated = math_inspection.verify_and_query_snapshot(
+            snap.publication, STANDALONE_SOURCE, request=_req(exported, "symbols", limit=1)
+        )
+        validate(math_inspection.SCHEMA_PATH, truncated)
+        ensure(truncated["status"] == "partial" and truncated["complete"] is False
+               and truncated["truncated"] is True and truncated["reason"] == "result-limit"
+               and len(cast("list[object]", truncated["items"])) == 1
+               and cast("int", truncated["total"]) > 1,
+               f"truncated query did not report partial: {truncated}")
+
+        # Cross-snapshot handle reuse refused
+        foreign_handle = cast("list[dict[str, object]]", cast("dict[str, object]", other_exported["resolved"])["declarations"])[0]["id"]
+        for req in (
+            _req(exported, "references", symbol=foreign_handle),
+            _req(exported, "effects-of", declaration=foreign_handle),
+            _req(exported, "explain-obligation", declaration=foreign_handle),
+            _req(exported, "inspect-expansion", declaration=foreign_handle),
+        ):
+            refused = math_inspection.verify_and_query_snapshot(snap.publication, STANDALONE_SOURCE, request=req)
+            validate(math_inspection.SCHEMA_PATH, refused)
+            ensure(refused["status"] == "refused" and refused["complete"] is False,
+                   f"foreign handle was accepted: {req}")
+
+        # Malformed schema version & unsupported view/operation refused
+        for bad_req in (
+            {**_req(exported, "symbols"), "schema": 99},
+            {**_req(exported, "symbols"), "schema": True},
+            {**_req(exported, "symbols"), "view": "lowering"},
+            _req(exported, "lowering"),
+        ):
+            refused = math_inspection.verify_and_query_snapshot(snap.publication, STANDALONE_SOURCE, request=bad_req)
+            validate(math_inspection.SCHEMA_PATH, refused)
+            ensure(refused["status"] == "refused" and refused["complete"] is False,
+                   f"malformed/unsupported query accepted: {bad_req}")
+
+        # Malformed export schema version refused
+        bad_schema_export = copy.deepcopy(exported)
+        bad_schema_export["schema"] = 2
+        refused_schema = math_inspection.verify_and_query_snapshot(
+            json.dumps(bad_schema_export).encode("utf-8"), STANDALONE_SOURCE
+        )
+        validate(math_inspection.SCHEMA_PATH, refused_schema)
+        ensure(refused_schema["status"] == "refused" and refused_schema["complete"] is False
+               and refused_schema["reason"] == "schema-version",
+               f"bad export schema version accepted: {refused_schema}")
+
+        # Modified source refused
+        refused_src = math_inspection.verify_and_query_snapshot(snap.publication, STANDALONE_SOURCE + b" ")
+        validate(math_inspection.SCHEMA_PATH, refused_src)
+        ensure(refused_src["status"] == "refused" and refused_src["reason"] == "stale-source",
+               f"modified source accepted: {refused_src}")
+
+        # Modified dependency digest refused
+        refused_dep = math_inspection.verify_and_query_snapshot(
+            snap.publication,
+            STANDALONE_SOURCE,
+            expected_dependencies={"Measure.Core": "0" * 64},
+        )
+        validate(math_inspection.SCHEMA_PATH, refused_dep)
+        ensure(refused_dep["status"] == "refused" and refused_dep["reason"] == "stale-dependencies",
+               f"modified dependency digest accepted: {refused_dep}")
+
+        # Modified compiler configuration, target, URI, and producer refused
+        meta_refusals = (
+            (
+                math_inspection.verify_and_query_snapshot(
+                    snap.publication, STANDALONE_SOURCE, expected_configuration="math-other-v2"
+                ),
+                "stale-configuration",
+            ),
+            (
+                math_inspection.verify_and_query_snapshot(
+                    snap.publication, STANDALONE_SOURCE, expected_target="x86_64"
+                ),
+                "stale-target",
+            ),
+            (
+                math_inspection.verify_and_query_snapshot(
+                    snap.publication, STANDALONE_SOURCE, expected_uri="memory:different.hf"
+                ),
+                "stale-uri",
+            ),
+            (
+                math_inspection.verify_and_query_snapshot(
+                    snap.publication,
+                    STANDALONE_SOURCE,
+                    expected_producer={**producer, "version": "0" * 64},
+                ),
+                "stale-producer",
+            ),
+        )
+        for refused_meta, expected_reason in meta_refusals:
+            validate(math_inspection.SCHEMA_PATH, refused_meta)
+            ensure(refused_meta["status"] == "refused" and refused_meta["reason"] == expected_reason,
+                   f"stale {expected_reason} accepted: {refused_meta}")
+
+        # Tampered concrete piece refused
+        tampered = copy.deepcopy(exported)
+        cast("list[dict[str, object]]", tampered["concrete"])[0]["text"] = "// tampered"
+        refused_concrete = math_inspection.verify_and_query_snapshot(
+            json.dumps(tampered).encode("utf-8"), STANDALONE_SOURCE
+        )
+        validate(math_inspection.SCHEMA_PATH, refused_concrete)
+        ensure(refused_concrete["status"] == "refused" and refused_concrete["complete"] is False,
+               f"tampered concrete piece accepted: {refused_concrete}")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("standalone-math-snapshot-concrete-queries-and-origins", _standalone_module_and_all_queries, lane="toolchain"),
+        Case("locked-package-cross-module-symbols-imports-and-impl", _locked_package_cross_module_and_impl, lane="toolchain"),
+        Case("open-typed-holes-status-and-explain-obligation", _open_typed_holes_snapshot, lane="toolchain"),
+        Case("offline-reader-agreement-and-strict-refusal-controls", _offline_reader_and_negative_controls, lane="toolchain"),
+    ]
