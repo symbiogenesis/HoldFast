@@ -455,8 +455,9 @@ Lemma ignored_results_agree : forall left right failure,
   Forall2 core_cbv_arguments_agree (arguments 0 left failure) (arguments 0 right failure).
 Proof.
   intros left right failure. unfold arguments.
-  repeat apply Forall2_cons; try apply Forall2_nil;
-    split; [reflexivity | intro state; destruct failure; cbn; auto].
+  repeat apply Forall2_cons; try apply Forall2_nil.
+  all: split; try reflexivity.
+  all: intro state; destruct failure; cbn; auto.
 Qed.
 
 Theorem zero_use_value_leaves_observations_unchanged : forall left right failure,
