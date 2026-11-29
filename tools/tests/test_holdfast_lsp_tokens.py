@@ -13,7 +13,7 @@ from toolchain.lsp_services import (
     SEMANTIC_TOKEN_MODIFIERS,
     SEMANTIC_TOKEN_TYPES,
     InspectionError,
-    project,
+    project_worker_inspection,
 )
 from toolchain.source import SourceSnapshot
 
@@ -24,7 +24,7 @@ _URI = "untitled:semantic-tokens.hf"
 
 
 def _tokens(text: str) -> object:
-    return project(SourceSnapshot(_URI, 1, text, 1), inspect_source(text.encode()), _METHOD, None)
+    return project_worker_inspection(SourceSnapshot(_URI, 1, text, 1), inspect_source(text.encode()), _METHOD, None)
 
 
 def _refuses(operation: Callable[[], object], message: str) -> None:
@@ -64,7 +64,7 @@ public Nat Use(Nat value) => Echo(value: value);
            "semantic-token capability legend or method identity differs from its contract")
     raw = inspect_source(text.encode())
     before = copy.deepcopy(raw)
-    actual = project(SourceSnapshot(_URI, 1, text, 1), raw, _METHOD, None)
+    actual = project_worker_inspection(SourceSnapshot(_URI, 1, text, 1), raw, _METHOD, None)
     ensure(actual == expected, f"semantic-token stream differs from independent positions: {actual!r}")
     ensure(raw == before, "semantic-token projection mutated compiler facts")
 
@@ -95,7 +95,7 @@ public Nat F(bool choose)
     occurrences = cast("list[dict[str, object]]", raw["occurrences"])
     ensure([item["symbol"] for item in occurrences if item["line"] in {5, 6, 8, 9}] == [2, 2, 3, 3],
            "sibling same-spelled bindings lost their independent resolved identities")
-    ensure(project(SourceSnapshot(_URI, 1, text, 1), raw, _METHOD, None) == {"data": [
+    ensure(project_worker_inspection(SourceSnapshot(_URI, 1, text, 1), raw, _METHOD, None) == {"data": [
         1, 11, 1, 0, 1, 0, 7, 6, 1, 3, 2, 8, 6, 1, 2,
         1, 12, 4, 2, 3, 1, 15, 4, 2, 2, 2, 12, 4, 2, 3, 1, 15, 4, 2, 2,
     ]}, "sibling scopes lost an occurrence or changed declaration and readonly modifiers")
@@ -117,7 +117,7 @@ def _unicode_comments_and_newline_units() -> None:
          "type": {"kind": "function", "result": "Nat", "const": False, "parameters": []},
          "line": 1, "column": 6}],
         "occurrences": [{"symbol": 0, "line": 1, "column": 6, "declaration": True}]}
-    ensure(project(SourceSnapshot(_URI, 1, text, 1), raw, _METHOD, None)
+    ensure(project_worker_inspection(SourceSnapshot(_URI, 1, text, 1), raw, _METHOD, None)
            == {"data": [0, 6, 4, 0, 1]}, "semantic-token start used Unicode code points instead of UTF-16")
 
 
@@ -125,7 +125,7 @@ def _unavailable_and_malformed_facts() -> None:
     text = "module M; public Nat Echo(Nat value) => value;"
     snapshot = SourceSnapshot(_URI, 1, text, 1)
     for reason in ("syntax", "name", "type", "unsupported", "limit", "encoding"):
-        ensure(project(snapshot, {"status": "unavailable", "reason": reason}, _METHOD, None) == {"data": []},
+        ensure(project_worker_inspection(snapshot, {"status": "unavailable", "reason": reason}, _METHOD, None) == {"data": []},
                "unavailable source exposed a semantic-token stream or nonstandard result")
     raw = inspect_source(text.encode())
     variants: list[dict[str, object]] = []
@@ -145,7 +145,7 @@ def _unavailable_and_malformed_facts() -> None:
             occurrences[-1]["symbol"] = 99
         variants.append(changed)
     for changed in variants:
-        _refuses(lambda changed=changed: project(snapshot, changed, _METHOD, None),
+        _refuses(lambda changed=changed: project_worker_inspection(snapshot, changed, _METHOD, None),
                  "malformed compiler facts supplied a partial semantic-token stream")
 
 
@@ -155,11 +155,11 @@ def _inspection_bounds_are_complete_refusals() -> None:
     raw = inspect_source(text.encode())
     for name, bound in (("MAX_SYMBOLS", 1), ("MAX_OCCURRENCES", 2)):
         with patch(f"toolchain.lsp_services.{name}", bound):
-            _refuses(lambda: project(snapshot, raw, _METHOD, None),
+            _refuses(lambda: project_worker_inspection(snapshot, raw, _METHOD, None),
                      "inspection bound truncated rather than refused semantic tokens")
     changed = copy.deepcopy(raw)
     cast("list[dict[str, object]]", changed["symbols"])[0]["detail"] = "x" * 1_048_576
-    _refuses(lambda: project(snapshot, changed, _METHOD, None),
+    _refuses(lambda: project_worker_inspection(snapshot, changed, _METHOD, None),
              "oversized worker transport supplied a semantic-token stream")
 
 

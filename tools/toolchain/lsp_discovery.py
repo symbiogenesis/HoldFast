@@ -12,7 +12,7 @@ from toolchain.source import SourceSnapshot
 METHODS = frozenset({"textDocument/completion", "textDocument/signatureHelp"})
 
 
-def _parameters(inspection: Inspection, identity: int) -> list[str]:
+def _parameter_labels(inspection: Inspection, identity: int) -> list[str]:
     symbol = inspection.symbols[identity]
     parameters = symbol.value_type.parameters
     if parameters is None:
@@ -40,14 +40,14 @@ def _completion(snapshot: SourceSnapshot, inspection: Inspection, position: Posi
         cursor = snapshot.position_byte_offset(*position)
         prefix = snapshot.source[first:cursor].decode("ascii")
         callable_use = symbol.kind == "function"
-        parameters = _parameters(inspection, selected.symbol) if callable_use else []
+        parameters = _parameter_labels(inspection, selected.symbol) if callable_use else []
         choices = next((identities for site, identities in inspection.completions
                         if site == start), ())
     items: list[dict[str, object]] = []
     for identity, candidate in enumerate(inspection.symbols):
         if callable_use and symbol is not None and (candidate.kind != "function" or candidate.start > symbol.start
                 or candidate.value_type != symbol.value_type or not candidate.name.startswith(prefix)
-                or _parameters(inspection, identity) != parameters):
+                or _parameter_labels(inspection, identity) != parameters):
             continue
         if not callable_use and (identity not in choices or not candidate.name.startswith(prefix)):
             continue
@@ -62,14 +62,14 @@ def _completion(snapshot: SourceSnapshot, inspection: Inspection, position: Posi
 
 
 @dataclass(frozen=True)
-class _Call:
-    first: int
-    last: int
-    symbol: int
-    commas: tuple[int, ...]
+class _CallSite:
+    open_end: int
+    close_start: int
+    callee: int
+    comma_offsets: tuple[int, ...]
 
 
-def _calls(snapshot: SourceSnapshot, inspection: Inspection) -> list[_Call]:
+def _call_sites(snapshot: SourceSnapshot, inspection: Inspection) -> list[_CallSite]:
     resolved = {snapshot.position_byte_offset(*item.start): item.symbol
                 for item in inspection.occurrences
                 if not item.declaration and inspection.symbols[item.symbol].kind == "function"}
@@ -79,7 +79,7 @@ def _calls(snapshot: SourceSnapshot, inspection: Inspection) -> list[_Call]:
     except (ValueError, HoldFastError) as error:
         raise InspectionError("Callable token context unavailable or exceeds bounds") from error
     stack: list[tuple[int, int | None, list[int]]] = []
-    result: list[_Call] = []
+    result: list[_CallSite] = []
     previous: dict[str, object] | None = None
     for token in tokens:
         first, last = cast("list[int]", token["span"])
@@ -92,17 +92,17 @@ def _calls(snapshot: SourceSnapshot, inspection: Inspection) -> list[_Call]:
         elif spelling == ")":
             if not stack:
                 raise InspectionError("Unbalanced callable token context")
-            start, identity, commas = stack.pop()
+            start, identity, comma_offsets = stack.pop()
             if identity is not None:
-                result.append(_Call(start, first, identity, tuple(commas)))
+                result.append(_CallSite(start, first, identity, tuple(comma_offsets)))
         previous = token
     if stack:
         raise InspectionError("Unbalanced callable token context")
     return result
 
 
-def project(snapshot: SourceSnapshot, inspection: Inspection | None, method: str,
-            position: Position | None) -> object:
+def project_discovery(snapshot: SourceSnapshot, inspection: Inspection | None, method: str,
+                      position: Position | None) -> object:
     """Project current checked call identities; completion publishes only explicit edits."""
     if inspection is not None and inspection.snapshot != snapshot.identity:
         raise InspectionError("Callable facts differ from the current snapshot")
@@ -115,17 +115,17 @@ def project(snapshot: SourceSnapshot, inspection: Inspection | None, method: str
     if method != "textDocument/signatureHelp":
         raise InspectionError("Unknown callable discovery method")
     cursor = snapshot.position_byte_offset(*position)
-    selected = min((call for call in _calls(snapshot, inspection) if call.first <= cursor <= call.last),
-                   key=lambda call: call.last - call.first, default=None)
+    selected = min((call for call in _call_sites(snapshot, inspection) if call.open_end <= cursor <= call.close_start),
+                   key=lambda call: call.close_start - call.open_end, default=None)
     if selected is None:
         return None
-    symbol = inspection.symbols[selected.symbol]
-    parameters = _parameters(inspection, selected.symbol)
+    symbol = inspection.symbols[selected.callee]
+    parameters = _parameter_labels(inspection, selected.callee)
     signature: dict[str, object] = {"label": symbol.detail,
                                     "parameters": [{"label": label} for label in parameters]}
     if symbol.documentation is not None:
         signature["documentation"] = {"kind": "plaintext", "value": symbol.documentation}
     result: dict[str, object] = {"signatures": [signature], "activeSignature": 0}
     if parameters:
-        result["activeParameter"] = min(sum(offset < cursor for offset in selected.commas), len(parameters) - 1)
+        result["activeParameter"] = min(sum(offset < cursor for offset in selected.comma_offsets), len(parameters) - 1)
     return result

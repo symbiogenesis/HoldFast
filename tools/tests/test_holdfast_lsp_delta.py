@@ -15,7 +15,7 @@ from tests.test_holdfast_lsp_editor import _server as _compiler_server
 from tests.test_holdfast_lsp_projection import _TEXT, _URI, _facts, _notice, _request
 from toolchain.lsp import Server
 from toolchain.lsp_services import InspectionError
-from toolchain.lsp_tokens import token_edits
+from toolchain.lsp_tokens import semantic_token_edits
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message, encode_message, read_frame
 
 INDEPENDENT_CASES = True
@@ -91,7 +91,7 @@ def _change(server: Server, text: str, version: int = 2) -> None:
 
 def _exact_edits_and_negotiation() -> None:
     full_only = _opened(False)
-    ensure(_result(full_only) == {"data": _DATA} and not full_only._token_history,
+    ensure(_result(full_only) == {"data": _DATA} and not full_only._semantic_token_results,
            "full-only client acquired unsolicited token identity or history")
     seeded = _result(full_only, "unknown")
     ensure(_reconstruct([], seeded) == _DATA, "unknown delta ID did not return current full tokens")
@@ -108,7 +108,7 @@ def _exact_edits_and_negotiation() -> None:
     ensure(_reconstruct(_DATA, changed) == [3, *_DATA[1:]], "client could not reconstruct moved tokens")
     # The sole retained result is replaced after successful publication.
     stale = _result(server, first["resultId"])
-    ensure(stale.get("data") == [3, *_DATA[1:]] and len(server._token_history) == 1,
+    ensure(stale.get("data") == [3, *_DATA[1:]] and len(server._semantic_token_results) == 1,
            "evicted ID reused stale tokens or unbounded history")
     _change(server, "unavailable", 3)
     refused = _result(server, stale["resultId"])
@@ -126,7 +126,7 @@ def _history_lifetimes_and_isolation() -> None:
         server = _opened()
         first = _result(server)
         server.handle(_notice(method, {"textDocument": {"uri": _URI}}))
-        ensure(not server._token_history, f"{method} retained a delta base")
+        ensure(not server._semantic_token_results, f"{method} retained a delta base")
         ensure(_result(server, first["resultId"]).get("data") == _DATA,
                f"{method} used invalidated token history")
     for replace in (False, True):
@@ -148,7 +148,7 @@ def _history_lifetimes_and_isolation() -> None:
     with redirect_stderr(StringIO()):
         server.handle(_notice("textDocument/didChange", {"textDocument": {"uri": _URI, "version": 2},
                                                        "contentChanges": [{"range": {}, "text": "bad"}]}))
-    ensure(_URI not in server._token_history
+    ensure(_URI not in server._semantic_token_results
            and _object(_query(server, first["resultId"])["error"])["code"] == -32801,
            "refused update retained or exposed its delta base")
     _change(server, _TEXT, 3)
@@ -159,11 +159,11 @@ def _history_lifetimes_and_isolation() -> None:
         "uri": _URI, "languageId": "holdfast", "version": 1, "text": _TEXT}}))
     ensure(_result(server, last["resultId"]).get("data") == _DATA, "reopen revived a previous document lifetime")
     server.handle(_request("shutdown"))
-    ensure(not server._token_history, "shutdown retained token history")
+    ensure(not server._semantic_token_results, "shutdown retained token history")
     server = _opened()
     _result(server)
     server.handle(_notice("exit"))
-    ensure(not server._token_history, "exit retained token history")
+    ensure(not server._semantic_token_results, "exit retained token history")
 
 
 def _failures_and_atomic_publication() -> None:
@@ -177,21 +177,21 @@ def _failures_and_atomic_publication() -> None:
     server.handle(_notice("textDocument/didOpen", {"textDocument": {
         "uri": _URI, "languageId": "holdfast", "version": 1, "text": source}}))
     first = _result(server, "unknown")
-    previous = server._token_history[_URI]
+    previous = server._semantic_token_results[_URI]
     request: dict[str, object] = {"jsonrpc": "2.0", "id": "", "method": _DELTA,
                                   "params": {"textDocument": {"uri": _URI}, "previousResultId": "x" * 64}}
     overhead = len(json.dumps(request, separators=(",", ":")).encode())
     request["id"] = "i" * (MAX_BODY_BYTES - overhead)
     encode_message(request)
     reply = server.handle(request)[0]
-    ensure(_object(reply.get("error"))["code"] == -32803 and server._token_history[_URI] is previous,
+    ensure(_object(reply.get("error"))["code"] == -32803 and server._semantic_token_results[_URI] is previous,
            "oversized reply advanced history without publishing its token result")
     ensure(_result(server, first["resultId"]).get("edits") == [], "reply refusal poisoned the prior delta base")
     server.invalidate_inspections()
     def failed(_: bytes) -> dict[str, object]:
         raise InspectionError("worker failed")
     server.inspector = failed
-    ensure(_object(_query(server, "unknown")["error"])["code"] == -32803 and not server._token_history,
+    ensure(_object(_query(server, "unknown")["error"])["code"] == -32803 and not server._semantic_token_results,
            "worker failure published token history")
     for full in ({"delta": "yes"}, 1, []):
         initialized = Server().handle(_request("initialize", {"capabilities": {
@@ -203,7 +203,7 @@ def _integer_edit_reconstruction() -> None:
     streams = ((), (1,), (2,), (1, 2), (1, 2, 3), (1, 9, 3), (1, 2, 3, 4), (9, 2, 8, 4))
     for previous in streams:
         for current in streams:
-            edits = token_edits(previous, current)
+            edits = semantic_token_edits(previous, current)
             result: dict[str, object] = {"resultId": "0" * 64, "edits": edits}
             ensure(_reconstruct(list(previous), result) == list(current), "integer edit changed reconstructed tokens")
             ensure(len(edits) <= 1 and (edits != [] or previous == current), "delta emitted redundant edits")

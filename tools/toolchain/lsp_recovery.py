@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import cast
 
 from toolchain.completion import repair_span
-from toolchain.lsp_discovery import project
+from toolchain.lsp_discovery import project_discovery
 from toolchain.lsp_services import (
     InspectionError,
     Position,
@@ -57,7 +57,7 @@ def _project_recovery(snapshot: SourceSnapshot, position: Position,
         raise InspectionError("Completion repair lacks checked facts")
     point = candidate.byte_position(first)
     selected = (point["line"], point["character"])
-    result = cast("dict[str, object]", project(candidate, facts, "textDocument/completion", selected))
+    result = cast("dict[str, object]", project_discovery(candidate, facts, "textDocument/completion", selected))
     prefix = snapshot.source[first:cursor].decode("ascii")
     start, end = snapshot.byte_position(first), snapshot.byte_position(last)
     items: list[dict[str, object]] = [

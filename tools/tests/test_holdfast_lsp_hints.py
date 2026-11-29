@@ -12,7 +12,7 @@ from tests.harness import Case, ensure, raises
 from tests.lsp_wire import read_replies, run_server
 from toolchain import HoldFastError, inspect_source
 from toolchain.lsp import Server
-from toolchain.lsp_services import InspectionError, project
+from toolchain.lsp_services import InspectionError, project_worker_inspection
 from toolchain.protocol_json import MAX_BODY_BYTES, encode_message
 from toolchain.source import SourceSnapshot
 
@@ -129,7 +129,7 @@ def _explicit_annotations_and_inferred_flags() -> None:
            "typed let or bare typed local lost its explicit-annotation fact")
     ensure("inferred" not in variables["next"], "inferred locals changed their established fact shape")
     snapshot = SourceSnapshot(_URI, 1, text, 1)
-    ensure(project(snapshot, facts, "textDocument/inlayHint", None,
+    ensure(project_worker_inspection(snapshot, facts, "textDocument/inlayHint", None,
                    requested_range=((0, 0), (6, 1))) == [_hint(4, 10, "Nat")],
            "explicit local annotations acquired redundant hints or hid an inferred local")
     for malformed, kind in ((True, "variable"), (None, "variable"), (0, "variable"),
@@ -139,11 +139,11 @@ def _explicit_annotations_and_inferred_flags() -> None:
                       if symbol["kind"] == kind)
         symbol["inferred"] = malformed
         with raises(InspectionError, msg="hint projection accepted an invented or misplaced inference flag"):
-            project(snapshot, changed, "textDocument/inlayHint", None,
+            project_worker_inspection(snapshot, changed, "textDocument/inlayHint", None,
                     requested_range=((0, 0), (6, 1)))
     updated = text.replace("let Nat count", "let count")
     refreshed = inspect_source(updated.encode())
-    ensure(project(SourceSnapshot(_URI, 2, updated, 2), refreshed, "textDocument/inlayHint", None,
+    ensure(project_worker_inspection(SourceSnapshot(_URI, 2, updated, 2), refreshed, "textDocument/inlayHint", None,
                    requested_range=((0, 0), (6, 1))) == [_hint(2, 11, "Nat"), _hint(4, 10, "Nat")],
            "removing a type annotation failed to refresh inferred-local hints")
 
@@ -250,7 +250,7 @@ def _complete_reply_bounds() -> None:
 def _projection_source_links_and_limits() -> None:
     snapshot = SourceSnapshot(_URI, 1, _TEXT, 1)
     raw = inspect_source(snapshot.source)
-    ensure(project(snapshot, raw, "textDocument/inlayHint", None,
+    ensure(project_worker_inspection(snapshot, raw, "textDocument/inlayHint", None,
                    requested_range=((3, 6), (3, 11))) == [_hint(3, 11, "Nat")],
            "projection did not use the bounded compiler's inferred fact")
     for field, value in (("line", 1), ("column", 8), ("name", "coun")):
@@ -259,12 +259,12 @@ def _projection_source_links_and_limits() -> None:
                       if symbol["kind"] == "variable")
         symbol[field] = value
         with raises(InspectionError, msg="hint projection accepted a source-mismatched worker fact"):
-            project(snapshot, changed, "textDocument/inlayHint", None,
+            project_worker_inspection(snapshot, changed, "textDocument/inlayHint", None,
                     requested_range=((0, 0), (11, 1)))
     oversized = copy.deepcopy(raw)
     oversized["symbols"] = cast("list[object]", oversized["symbols"]) * 200
     with raises(InspectionError, msg="hint projection accepted an over-budget worker result"):
-        project(snapshot, oversized, "textDocument/inlayHint", None,
+        project_worker_inspection(snapshot, oversized, "textDocument/inlayHint", None,
                 requested_range=((0, 0), (11, 1)))
 
 

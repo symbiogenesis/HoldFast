@@ -1281,7 +1281,7 @@ def seeded_fault_context(fault_name: str) -> Generator[None]:
     if fault_name in {"edit-against-original-document", "publish-early-edit-before-rollback"}:
         use_original = fault_name == "edit-against-original-document"
 
-        def _buggy_changed_snapshot(
+        def _buggy_apply_changes(
             self: Server, old: SourceSnapshot, version: int, changes: object
         ) -> SourceSnapshot:
             if not isinstance(changes, list) or len(changes) > MAX_CHANGES:
@@ -1322,11 +1322,11 @@ def seeded_fault_context(fault_name: str) -> Generator[None]:
                     candidate = SourceSnapshot(old.uri, version, text, self.generation + 1)
                 else:
                     # The early-publication mutant exposes an edit before later changes can fail.
-                    candidate = self._snapshot(old.uri, version, text)
+                    candidate = self._new_snapshot(old.uri, version, text)
                     self.documents[old.uri] = candidate
-            return self._snapshot(old.uri, version, candidate.text) if use_original else candidate
+            return self._new_snapshot(old.uri, version, candidate.text) if use_original else candidate
 
-        with patch.object(Server, "_changed_snapshot", _buggy_changed_snapshot):
+        with patch.object(Server, "_apply_changes", _buggy_apply_changes):
             yield
         return
 
