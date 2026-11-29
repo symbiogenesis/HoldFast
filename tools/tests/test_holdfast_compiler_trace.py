@@ -241,7 +241,7 @@ def _producer_file_freshness() -> None:
         parser.parent.mkdir()
         parser.write_text("first grammar", encoding="utf-8")
         owners = [module.parents[1] / name for name in (
-            "run.py", "pyproject.toml", "uv.lock", "opam/rocq.lock", "opam/sail.lock")]
+            "run.py", "pyproject.toml", "uv.lock", "opam/rocq.lock", "opam/menhir.lock")]
         for path in owners:
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(b"first dependency owner")

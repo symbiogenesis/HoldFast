@@ -42,7 +42,7 @@ def compiler_dependency_hashes() -> dict[str, str]:
     root = Path(__file__).resolve().parents[2]
     optional = (
         root / "tools/opam/rocq.lock",
-        root / "tools/opam/sail.lock",
+        root / "tools/opam/menhir.lock",
         root / "tools/pyproject.toml",
         root / "tools/uv.lock",
         SCHEMA_PATH,

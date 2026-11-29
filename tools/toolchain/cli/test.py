@@ -12,7 +12,7 @@ import importlib
 import multiprocessing
 import os
 import re
-import subprocess
+import shutil
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -22,27 +22,9 @@ from io import StringIO
 from pathlib import Path
 
 from tests.harness import Case, Lane
-from toolchain import env, sharding, timings
+from toolchain import env, proofenv, sharding, timings
 from toolchain.report import Reporter
 from toolchain.sharding import Shard
-
-
-def switches() -> set[str]:
-    """Installed opam switches on the current machine."""
-    try:
-        done = subprocess.run(
-            ["opam", "switch", "list", "--short"],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-            timeout=60,
-            stdin=subprocess.DEVNULL,
-            env=env.opam_probe_environment(),
-        )
-    except OSError, subprocess.SubprocessError:
-        return set()
-    return set(done.stdout.splitlines()) if done.returncode == 0 else set()
 
 # Execution lane of the current process.
 LANE: Lane = "host" if sys.platform == "win32" else "guest"
@@ -69,12 +51,13 @@ class ModuleReport(Reporter):
 
 
 def _lanes() -> frozenset[Lane]:
-    """Allow any and the current OS lane (host on Windows, guest on Linux).
-    Allow toolchain on Linux with the expected opam switch.
-    """
+    """Select OS, native toolchain, and live simulator cases by availability."""
     lanes: set[Lane] = {"any", LANE}
-    if LANE == "guest" and env.SAIL_SWITCH in switches():
-        lanes.add("toolchain")
+    if LANE == "guest":
+        if not proofenv.toolchain_findings():
+            lanes.add("toolchain")
+        if shutil.which("readelf") is not None and not env.target_findings():
+            lanes.add("target")
     return frozenset(lanes)
 
 
@@ -292,8 +275,9 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         # Probe runnable lanes once before spawning workers.
         lanes = _lanes()
         if require_toolchain and "toolchain" not in lanes:
+            missing = proofenv.toolchain_findings() if LANE == "guest" else ["Linux or WSL"]
             rep.report("tests", "required lane unavailable:",
-                       [f"the native toolchain lane requires Linux and opam switch {env.SAIL_SWITCH}"])
+                       [f"native toolchain requires {', '.join(missing)}"])
             return rep
         default_jobs = (
             min(8, os.process_cpu_count() or 1)

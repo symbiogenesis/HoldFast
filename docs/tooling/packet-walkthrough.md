@@ -71,4 +71,5 @@ if (payloadLen > 0) { payloadView[0] = 0x00; }
 
 Replay the original proofs in Rocq and run Sail capability controls with
 `python tools/run.py holdfast-parser first-slice`.
+[Native tooling setup](../../tools/README.md#native-tooling) ·
 [Check scope and remaining target evidence](../language/first-release.md#first-slice-qualification)

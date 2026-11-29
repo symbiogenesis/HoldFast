@@ -48,7 +48,7 @@ SOURCES = ("ast.ml", "parser.mly", "lexer.mll", "main.ml")
 SURFACE_FIXTURE = "tools/tests/fixtures/surface.hf"
 INPUT_PATHS = (
     *(f"tools/toolchain/parser/{name}" for name in SOURCES),
-    "tools/opam/sail.lock", "tools/toolchain/parser.py", "tools/toolchain/surface.py",
+    "tools/opam/menhir.lock", "tools/toolchain/parser.py", "tools/toolchain/surface.py", "tools/toolchain/proofenv.py",
     "tools/toolchain/_isolated_worker.py", "tools/toolchain/hashing.py",
     "tools/toolchain/jsonutil.py", "tools/toolchain/atomic.py",
     "examples/pure.hf", "examples/constants.hf", "examples/expressions.hf", SURFACE_FIXTURE,
@@ -89,26 +89,19 @@ def interpreter_digest(compiled: Build) -> str:
 
 
 def _locked_versions(root: Path) -> dict[str, str]:
-    text = (root / "tools/opam/sail.lock").read_text(encoding="utf-8")
-    result: dict[str, str] = {}
-    for package in ("menhir", "ocaml-base-compiler"):
+    text = (root / "tools/opam/menhir.lock").read_text(encoding="utf-8")
+    result = {"menhir": proofenv.MENHIR_VERSION, "ocaml-base-compiler": proofenv.OCAML_VERSION}
+    for package, wanted in result.items():
         versions = set(re.findall(r'"' + re.escape(package) + r'\.([^"\s]+)"', text))
-        if len(versions) != 1:
-            raise ValueError(f"Sail snapshot must name one {package} version")
-        result[package] = versions.pop()
+        if versions != {wanted}:
+            raise ValueError(f"Menhir lock must pin {package} {wanted}")
     return result
-
-
-def _sail_bin() -> Path | None:
-    candidate = proofenv.opam_root() / env.SAIL_SWITCH / "bin"
-    if all((candidate / name).is_file() for name in ("menhir", "ocamlc", "ocamllex", "ocamlrun")):
-        return candidate
-    return None
 
 
 def _run(arguments: list[str], directory: Path, *, timeout: int = BUILD_TIMEOUT) -> str:
     run_env: dict[str, str] | None = None
-    if arguments and (bin_dir := _sail_bin()) is not None and Path(arguments[0]).parent == bin_dir:
+    if (arguments and (bin_dir := proofenv.switch_bin(proofenv.MENHIR_SWITCH)) is not None
+            and Path(arguments[0]).parent == bin_dir):
         run_env = os.environ.copy()
         run_env["PATH"] = f"{bin_dir}{os.pathsep}{run_env.get('PATH', '')}"
     try:
@@ -123,9 +116,10 @@ def _run(arguments: list[str], directory: Path, *, timeout: int = BUILD_TIMEOUT)
 
 
 def _opam(arguments: list[str]) -> list[str]:
-    if arguments and (bin_dir := _sail_bin()) is not None and (bin_dir / arguments[0]).is_file():
+    if (arguments and (bin_dir := proofenv.switch_bin(proofenv.MENHIR_SWITCH)) is not None
+            and (bin_dir / arguments[0]).is_file()):
         return [str(bin_dir / arguments[0]), *arguments[1:]]
-    return ["opam", "exec", "--switch", env.SAIL_SWITCH, "--", *arguments]
+    return ["opam", "exec", "--switch", proofenv.MENHIR_SWITCH, "--", *arguments]
 
 
 def _toolchain(root: Path) -> dict[str, object]:
@@ -134,17 +128,17 @@ def _toolchain(root: Path) -> dict[str, object]:
     ocaml = _run(_opam(["ocamlc", "-version"]), root)
     lexer = _run(_opam(["ocamllex", "-version"]), root)
     if menhir != f"menhir, version {wanted['menhir']}":
-        raise ValueError(f"Menhir identity differs from Sail snapshot: {menhir}")
+        raise ValueError(f"Menhir identity differs from locked release: {menhir}")
     if ocaml != wanted["ocaml-base-compiler"]:
-        raise ValueError(f"OCaml identity differs from Sail snapshot: {ocaml}")
+        raise ValueError(f"OCaml identity differs from locked release: {ocaml}")
     if lexer != f"The OCaml lexer generator, version {ocaml}":
-        raise ValueError(f"ocamllex identity differs from Sail snapshot: {lexer}")
-    bin_dir = _sail_bin() if _unpatched("_run", _REAL_RUN) else None
+        raise ValueError(f"ocamllex identity differs from locked release: {lexer}")
+    bin_dir = proofenv.switch_bin(proofenv.MENHIR_SWITCH) if _unpatched("_run", _REAL_RUN) else None
     binary_dir = (bin_dir if bin_dir is not None
-                  else Path(_run(["opam", "var", "bin", "--switch", env.SAIL_SWITCH], root)))
+                  else Path(_run(["opam", "var", "bin", "--switch", proofenv.MENHIR_SWITCH], root)))
     if not binary_dir.is_absolute():
         raise ValueError("opam returned a relative tool directory")
-    return {"switch": env.SAIL_SWITCH, "menhir": menhir, "ocamlc": ocaml,
+    return {"switch": proofenv.MENHIR_SWITCH, "menhir": menhir, "ocamlc": ocaml,
             "ocamllex": lexer,
             "binary_sha256": {name: _digest(binary_dir / name)
                               for name in ("menhir", "ocamlc", "ocamllex", "ocamlrun")}}
@@ -179,14 +173,14 @@ def _cached_toolchain(root: Path) -> dict[str, object]:
     global _TOOLCHAIN_CACHE  # noqa: PLW0603
     if not (_unpatched("_toolchain", _REAL_TOOLCHAIN) and _unpatched("_run", _REAL_RUN) and _unpatched("_digest", _REAL_DIGEST)):
         return _toolchain(root)
-    bin_dir = _sail_bin()
-    lock_metadata = _tool_file_metadata(root / "tools/opam/sail.lock")
+    bin_dir = proofenv.switch_bin(proofenv.MENHIR_SWITCH)
+    lock_metadata = _tool_file_metadata(root / "tools/opam/menhir.lock")
     if bin_dir is None or lock_metadata is None:
         return _toolchain(root)
     tool_metadata = tuple(_tool_file_metadata(bin_dir / name) for name in ("menhir", "ocamlc", "ocamllex", "ocamlrun"))
     if any(metadata is None for metadata in tool_metadata):
         return _toolchain(root)
-    cache_key: tuple[object, ...] = (env.SAIL_SWITCH, str(bin_dir), lock_metadata, tool_metadata)
+    cache_key: tuple[object, ...] = (proofenv.MENHIR_SWITCH, str(bin_dir), lock_metadata, tool_metadata)
     with _TOOLCHAIN_CACHE_LOCK:
         if _TOOLCHAIN_CACHE is not None and _TOOLCHAIN_CACHE[0] == cache_key:
             return _TOOLCHAIN_CACHE[1].copy()

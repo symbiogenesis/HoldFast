@@ -20,8 +20,9 @@ bare CR. The envelope binds the original bytes by digest and preserves decimal
 spelling, including leading zeros within the digit limit. Comments accept UTF-8
 and identifiers use ASCII.
 
-The [Sail snapshot](../../tools/opam/sail.lock) pins the Menhir generator and
-OCaml compiler. Build receipts bind authored inputs, tools, arguments and
+The [Menhir lock](../../tools/opam/menhir.lock) pins the generator and OCaml
+compiler in a [dedicated tool switch](../../tools/README.md#native-tooling).
+Build receipts bind authored inputs, tools, arguments and
 generated files. Generated parser source and binaries stay in native build
 directories. [Generator terms](../../THIRD-PARTY.md#development-parser-generator)
 

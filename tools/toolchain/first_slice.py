@@ -396,7 +396,7 @@ def _require(condition: bool, message: str) -> None:
 def _inputs(root: Path) -> dict[str, str]:
     """Bind the local producer implementation, syntax, locks and encoding data."""
     paths = {EXAMPLE, "tools/run.py", "tools/pyproject.toml", "tools/uv.lock",
-             "tools/opam/rocq.lock", "tools/opam/sail.lock",
+             "tools/opam/rocq.lock", "tools/opam/menhir.lock",
              "tools/generated/dialect-table.json"}
     paths.update(f"tools/toolchain/parser/{name}" for name in holdfast_parser.SOURCES)
     paths.update(f"tools/rocq/{name}" for name in graded_source.SUPPORT_FILES)

@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import shutil
 import struct
 import subprocess
 import sys
@@ -13,16 +14,11 @@ from pathlib import Path
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import dap_server, dwarf_debug, image
+from toolchain import dap_server, dwarf_debug, env, image
 from toolchain.dap_server import DapClient, DapServer
 from toolchain.protocol_json import FrameError
 
 INDEPENDENT_CASES = True
-
-SIMULATOR = Path("/root/build/verifiedos-model/c_emulator/sail_riscv_sim")
-PROFILE = Path("/root/build/verifiedos-model/config/verifiedos.json")
-READELF = Path("/usr/bin/readelf")
-
 
 def _line_matching(source: str, text: str) -> int:
     matches = [num for num, row in enumerate(source.splitlines(), 1) if row.strip() == text]
@@ -393,7 +389,15 @@ def _dap_lifecycle_refusals_any() -> None:
         ensure(bad_launch[0]["success"] is False, f"corrupted ELF launched: {bad_launch}")
 
 
+def _readelf() -> Path:
+    found = shutil.which("readelf")
+    if found is None:
+        raise AssertionError("readelf is required for this DWARF test")
+    return Path(found)
+
+
 def _dwarf_readelf_verification_toolchain() -> None:
+    readelf = _readelf()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for control in ("pass", "tag-trap"):
@@ -402,7 +406,7 @@ def _dwarf_readelf_verification_toolchain() -> None:
                 bundle.sidecar_path,
                 bundle.manifest_path,
                 bundle.executable_path,
-                readelf_path=READELF,
+                readelf_path=readelf,
             )
             ensure(verified["readelf_verified"] is True, "readelf verification did not run")
             ensure(verified["language_code"] == 0x8048, "wrong language code")
@@ -418,7 +422,7 @@ def _dwarf_readelf_verification_toolchain() -> None:
                 ensure(f"{cgetlen_line}" in readelf_out and "0x80000164" in readelf_out,
                        "readelf output missing 0x80000164 line mapping")
 
-    _assert_adversarial_dwarf_refusals("pass", readelf_path=READELF)
+    _assert_adversarial_dwarf_refusals("pass", readelf_path=readelf)
 
 
 def _start_dap_subprocess() -> tuple[subprocess.Popen[bytes], DapClient]:
@@ -440,7 +444,8 @@ def _start_dap_subprocess() -> tuple[subprocess.Popen[bytes], DapClient]:
     return proc, DapClient(proc.stdout, proc.stdin)
 
 
-def _dap_live_pass_toolchain() -> None:
+def _dap_live_pass() -> None:
+    loaded = env.load()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         bundle = dwarf_debug.emit_packet_debug_bundle("pass", root)
@@ -463,13 +468,13 @@ def _dap_live_pass_toolchain() -> None:
                 "launch",
                 {
                     "control": "pass",
-                    "simulator": str(SIMULATOR),
-                    "profile": str(PROFILE),
+                    "simulator": str(loaded.simulator),
+                    "profile": str(loaded.profile),
                     "directory": str(root),
                     "program": str(bundle.executable_path),
                     "sidecar": str(bundle.sidecar_path),
                     "manifest": str(bundle.manifest_path),
-                    "readelf": str(READELF),
+                    "readelf": str(_readelf()),
                 },
             )
             ensure(launch_resp["success"] is True, f"launch failed: {launch_resp}")
@@ -578,7 +583,8 @@ def _dap_live_pass_toolchain() -> None:
             ensure(rc == 0 and not stderr, f"DAP server exited {rc} with stderr={stderr!r}")
 
 
-def _dap_live_tag_trap_toolchain() -> None:
+def _dap_live_tag_trap() -> None:
+    loaded = env.load()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         bundle = dwarf_debug.emit_packet_debug_bundle("tag-trap", root)
@@ -592,13 +598,13 @@ def _dap_live_tag_trap_toolchain() -> None:
                 "launch",
                 {
                     "control": "tag-trap",
-                    "simulator": str(SIMULATOR),
-                    "profile": str(PROFILE),
+                    "simulator": str(loaded.simulator),
+                    "profile": str(loaded.profile),
                     "directory": str(root),
                     "program": str(bundle.executable_path),
                     "sidecar": str(bundle.sidecar_path),
                     "manifest": str(bundle.manifest_path),
-                    "readelf": str(READELF),
+                    "readelf": str(_readelf()),
                 },
             )
             ensure(launch_resp["success"] is True, f"tag-trap launch failed: {launch_resp}")
@@ -660,6 +666,6 @@ def cases() -> list[Case]:
         Case("dap-transport-fragmentation-and-read-only-refusals", _dap_transport_and_protocol_controls_any, lane="any"),
         Case("dap-lifecycle-production-and-corrupt-launch-refusals", _dap_lifecycle_refusals_any, lane="any"),
         Case("dwarf-sidecar-readelf-and-adversarial-verification", _dwarf_readelf_verification_toolchain, lane="toolchain"),
-        Case("dap-live-sail-pass-session", _dap_live_pass_toolchain, lane="toolchain"),
-        Case("dap-live-sail-tag-trap-session", _dap_live_tag_trap_toolchain, lane="toolchain"),
+        Case("dap-live-sail-pass-session", _dap_live_pass, lane="target"),
+        Case("dap-live-sail-tag-trap-session", _dap_live_tag_trap, lane="target"),
     ]

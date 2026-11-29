@@ -71,7 +71,7 @@ def compiler_dependency_hashes(root: Path, compiled: parser.Build | None = None)
     """Hash local compiler, parser, and lock inputs without using platform-specific stat helpers."""
     optional = (
         root / "tools/opam/rocq.lock",
-        root / "tools/opam/sail.lock",
+        root / "tools/opam/menhir.lock",
         root / "tools/pyproject.toml",
         root / "tools/uv.lock",
         SCHEMA_PATH,

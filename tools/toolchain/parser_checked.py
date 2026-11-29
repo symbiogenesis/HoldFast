@@ -22,7 +22,6 @@ from pathlib import Path, PurePosixPath
 from typing import cast
 
 from toolchain import (
-    env,
     migration,
     proofenv,
     solver_ledger,
@@ -41,7 +40,7 @@ from toolchain.atomic import atomic_path, publish_report
 from toolchain.hashing import file_sha256, read_bounded
 from toolchain.hashing import sha256_bytes as _sha256
 
-RELEASE = "20260209"
+RELEASE = proofenv.MENHIR_VERSION
 ARCHIVE_SHA512 = (
     "aafad186f328ae8dd4cc69af0f30c1a0b208cf5148a7a94c150099be03838503c5ec1"
     "2918de26cd7f794b5a72f114bc1bae8d81058bd0ea10372a3b06818687e"
@@ -1270,16 +1269,8 @@ def _release_sources(archive: bytes) -> dict[str, bytes]:
     return sources
 
 
-def _switch_bin(switch: str) -> Path | None:
-    candidate = proofenv.opam_root() / switch / "bin"
-    required = ("menhir",) if switch == env.SAIL_SWITCH else ("rocq", "rocqchk", "ocamlc", "ocamlopt", "ocamllex")
-    if all((candidate / name).is_file() for name in required):
-        return candidate
-    return None
-
-
 def _opam(arguments: list[str], *, switch: str = proofenv.ROCQ_SWITCH) -> list[str]:
-    if arguments and (bin_dir := _switch_bin(switch)) is not None and (bin_dir / arguments[0]).is_file():
+    if arguments and (bin_dir := proofenv.switch_bin(switch)) is not None and (bin_dir / arguments[0]).is_file():
         return [str(bin_dir / arguments[0]), *arguments[1:]]
     return ["opam", "exec", "--switch", switch, "--", *arguments]
 
@@ -1291,7 +1282,7 @@ def _run(arguments: list[str], directory: Path, log: Path,
     run_env: dict[str, str] | None = None
     if arguments:
         parent = Path(arguments[0]).parent
-        if parent in (_switch_bin(proofenv.ROCQ_SWITCH), _switch_bin(env.SAIL_SWITCH)):
+        if parent in (proofenv.switch_bin(proofenv.ROCQ_SWITCH), proofenv.switch_bin(proofenv.MENHIR_SWITCH)):
             run_env = os.environ.copy()
             run_env["PATH"] = f"{parent}{os.pathsep}{run_env.get('PATH', '')}"
     try:
@@ -1322,7 +1313,7 @@ def _run(arguments: list[str], directory: Path, log: Path,
 
 def _inputs(root: Path) -> dict[str, str]:
     return {name: file_sha256(root / name) for name in (
-        "tools/opam/rocq.lock", "tools/opam/sail.lock", "tools/toolchain/parser_checked.py",
+        "tools/opam/rocq.lock", "tools/opam/menhir.lock", "tools/toolchain/parser_checked.py", "tools/toolchain/proofenv.py",
         "tools/toolchain/_isolated_worker.py", "tools/toolchain/hashing.py", "tools/toolchain/atomic.py",
         "tools/toolchain/parser/ast.ml", "tools/toolchain/parser/parser.mly",
         "tools/toolchain/parser/lexer.mll", "examples/pure.hf",
@@ -1330,9 +1321,7 @@ def _inputs(root: Path) -> dict[str, str]:
 
 
 def _toolchain(root: Path, directory: Path, steps: list[dict[str, object]]) -> dict[str, object]:
-    sail = (root / "tools/opam/sail.lock").read_text(encoding="utf-8")
-    if set(re.findall(r'"menhir\.([^"\s]+)"', sail)) != {RELEASE}:
-        raise ValueError("support source does not match the Sail snapshot's Menhir generator")
+    holdfast_parser._locked_versions(root)
     lock = (root / "tools/opam/rocq.lock").read_text(encoding="utf-8")
     runtime_tcb = solver_ledger.locked_runtime_tcb(lock)
     if findings := solver_ledger.verify_critical_bug_register(lock):
@@ -1352,17 +1341,17 @@ def _toolchain(root: Path, directory: Path, steps: list[dict[str, object]]) -> d
                            directory / "tool-path.stdout", steps).strip())
     if not binary_dir.is_absolute():
         raise ValueError("opam returned a relative support tool directory")
-    generator = _run(_opam(["menhir", "--version"], switch=env.SAIL_SWITCH), root,
+    generator = _run(_opam(["menhir", "--version"], switch=proofenv.MENHIR_SWITCH), root,
                      directory / "menhir.stdout", steps).strip()
     if generator != f"menhir, version {RELEASE}":
         raise ValueError("Menhir generator executable differs from the locked release")
-    sail_bin_dir = Path(_run(["opam", "var", "bin", "--switch", env.SAIL_SWITCH], root,
-                             directory / "sail-tool-path.stdout", steps).strip())
-    if not sail_bin_dir.is_absolute():
+    generator_bin = Path(_run(["opam", "var", "bin", "--switch", proofenv.MENHIR_SWITCH], root,
+                              directory / "menhir-tool-path.stdout", steps).strip())
+    if not generator_bin.is_absolute():
         raise ValueError("opam returned a relative generator tool directory")
     return {
         "switch": proofenv.ROCQ_SWITCH,
-        "generator_switch": env.SAIL_SWITCH,
+        "generator_switch": proofenv.MENHIR_SWITCH,
         "rocq": version.strip(),
         "ocamlc": compiler,
         "menhir": generator,
@@ -1370,7 +1359,7 @@ def _toolchain(root: Path, directory: Path, steps: list[dict[str, object]]) -> d
         "binary_sha256": {
             **{name: file_sha256(binary_dir / name)
                for name in ("rocq", "rocqchk", "ocamlc", "ocamlopt", "ocamllex")},
-            "menhir": file_sha256(sail_bin_dir / "menhir"),
+            "menhir": file_sha256(generator_bin / "menhir"),
         },
     }
 
@@ -1461,7 +1450,7 @@ def _compile(directory: Path, steps: list[dict[str, object]], *, jobs: int | Non
 def _compile_grammar_and_extract(tree: Path, pure_mly: str, steps: list[dict[str, object]]) -> None:
     (tree / "HoldFastPureAst.v").write_text(HOLDFAST_PURE_AST_V, encoding="utf-8", newline="")
     (tree / "HoldFastPureGrammar.mly").write_text(pure_mly, encoding="utf-8", newline="")
-    _run(_opam(["menhir", "--coq", "--strict", "HoldFastPureGrammar.mly"], switch=env.SAIL_SWITCH),
+    _run(_opam(["menhir", "--coq", "--strict", "HoldFastPureGrammar.mly"], switch=proofenv.MENHIR_SWITCH),
          tree, tree / "menhir-coq.stdout", steps)
     for module_name in GRAMMAR_MODULES:
         if module_name == "HoldFastPureProofs":
@@ -1500,8 +1489,9 @@ RUNTIME_INPUT_PATHS = (
     "tools/toolchain/parser/ast.ml",
     "tools/toolchain/parser/lexer.mll",
     "tools/toolchain/parser/parser.mly",
-    "tools/opam/sail.lock",
+    "tools/opam/menhir.lock",
     "tools/opam/rocq.lock",
+    "tools/toolchain/proofenv.py",
 )
 
 

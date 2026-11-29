@@ -113,7 +113,7 @@ def _runtime_identity(root: Path) -> Object:
 def producer_identity() -> str:
     """Bind local implementation, dependency locks and selected runtime executables."""
     root = Path(__file__).resolve().parents[1]
-    owners = tuple(root / name for name in ("run.py", "pyproject.toml", "uv.lock", "opam/rocq.lock", "opam/sail.lock"))
+    owners = tuple(root / name for name in ("run.py", "pyproject.toml", "uv.lock", "opam/rocq.lock", "opam/menhir.lock"))
     inputs = toolchain_source_hashes(root, root / "toolchain", required_files=owners)
     native = _runtime_identity(root.parent)
     return json_digest({"files": inputs, "host": _python_identity(), "native": native})
