@@ -124,8 +124,12 @@ The [abstract resource certificate](../../tools/rocq/loan_soundness.v) supplies
 successor points from the graph entry to a declared exit. Replay checks each
 edge and executes the instruction stored at its source point. The
 [scoped lending replay](../../tools/tests/test_holdfast_loan_returns.py#_replay_lending_source_graph)
-exercises the back edge and the break exit, as well as omitted edges and an
-overlapping direct owner write during the element loan.
+checks the last write and restoration on connected paths of the explicit
+`else` variant of the [mixed-exit fixture](#lending-filtering-loops-with-borrowed-returns).
+With a fixed abstract owner element and frame, it refuses a regrant after
+removing either back-edge restoration and refuses an exit after removing either
+break restoration. Controls also remove edges and attempt an overlapping direct
+owner write while the element loan is active.
 
 ## Conditional borrowing comparison
 
@@ -220,12 +224,12 @@ writeback after an early return and includes the fallthrough exit.
 [Lending filter source](../../tools/tests/fixtures/lending-filter-return.hf) ·
 [Lending filter replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_filter_return)
 
-Symbolic mutable `Span<byte>` collection iteration supports successive top-level
-Boolean guards without an explicit `else`, ending their true branches with
-`break` or `continue`. A taken guard restores the element loan with any changes
-and skips the rest of that iteration. A `break` also leaves later elements
-untouched. The false branch checks later guards. Every back edge restores the
-element loan before the next grant.
+Symbolic mutable `Span<byte>` collection iteration supports successive
+top-level Boolean guards whose true branches end with `break` or `continue`.
+An explicit `else` can pair a `break` on one branch with a `continue` on the
+other. Both paths write back and restore the element loan before leaving the
+iteration. A `break` leaves later elements untouched. Every back edge restores
+the element loan before the next grant.
 Rocq checks the returned count, the owner bytes after either break, normal
 completion and empty iteration, and the frame outside the iterated range.
 [Guarded break source](../../tools/tests/fixtures/lending-span-guarded-break.hf) ·

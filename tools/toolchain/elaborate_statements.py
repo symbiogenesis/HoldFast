@@ -2735,9 +2735,10 @@ class _StatementsMixin:
                         else:
                             restored_indexed[bk] = orig_info
                     self.indexed_local_borrows = restored_indexed
+                    ends_iteration = {then_ctrl, else_ctrl} == {"break", "continue"}
                     if then_ctrl != else_ctrl:
                         terminal_split = statement is statements[-1] and {then_ctrl, else_ctrl} == {None, "break"}
-                        if lending_exit is None or not (consumed_tail or terminal_split):
+                        if lending_exit is None or not (consumed_tail or ends_iteration or terminal_split):
                             raise self.fail("unsupported", "a conditional loop exit needs an explicit control-flow result", statement)
                         if tail_exit is not None and tail_exit.stop is not None:
                             then_stop = _term("bool", value=int(then_ctrl == "break"))
@@ -2761,7 +2762,7 @@ class _StatementsMixin:
                             )
                     if then_ctrl is not None and then_ctrl == else_ctrl:
                         return extended, then_ctrl
-                    if consumed_tail:
+                    if consumed_tail or ends_iteration:
                         return extended, None
                     continue
                 if kind == "block":
