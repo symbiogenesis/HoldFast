@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import quote
 
-from toolchain import elaborate, parser
+from toolchain import elaborate, node_runtime, parser
 from toolchain.elaborate_types import GallinaOrigin
 from toolchain.hashing import file_sha256 as _file_digest
 from toolchain.hashing import sha256_bytes
@@ -19,8 +19,6 @@ from toolchain.inspection import compiler_dependency_hashes
 GALLINA = "module.v"
 MAP = "module.v.map"
 MANIFEST = "manifest.json"
-NODE_VERSION = "v22.22.1"
-NODE_SHA256 = "1ea16f5e8d590ca819f1db81e61a6bc4c8e7d8b69776c9236f8ebbf717113225"
 _DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 _QUERY = """
 const { SourceMap } = require('node:module');
@@ -142,17 +140,17 @@ def read_positions(compiled: parser.Build, source: Path, files: dict[str, bytes]
         for line, column in positions
     ):
         raise ValueError("generated UTF-16 coordinate outside Gallina output")
-    if _file_digest(node) != NODE_SHA256:
-        raise ValueError("source map reader differs from the pinned Node.js executable")
+    node = node_runtime.require(node)
     packet = _encode({"map": json.loads(files[MAP]), "positions": positions})
     _verify_published_files(files, directory)
     _verify_current_inputs(files, compiled, source)
-    run = subprocess.run([str(node.resolve()), "-e", _QUERY], input=packet, capture_output=True, timeout=20,
+    run = subprocess.run([str(node), "-e", _QUERY], input=packet, capture_output=True, timeout=20,
                          env={}, check=False)
     if run.returncode:
         raise ValueError("pinned source map reader failed")
     result = json.loads(run.stdout)
-    if not isinstance(result, dict) or result.get("version") != NODE_VERSION or _file_digest(node) != NODE_SHA256:
+    if (not isinstance(result, dict) or result.get("version") != node_runtime.VERSION
+            or _file_digest(node) != node_runtime.LINUX_ARM64_SHA256):
         raise ValueError("source map reader identity changed")
     sites = result.get("sites")
     if (not isinstance(sites, list) or len(sites) != len(positions)

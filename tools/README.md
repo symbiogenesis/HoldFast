@@ -84,6 +84,10 @@ toolchains, and include slow cases with `test --slow`. Workers follow available
 CPUs, capped at eight on Windows. Run `python3 tools/run.py test` inside WSL for
 guest and kernel cases.
 
+The playground behavior tests need Node.js 22 on PATH. On Windows they also
+accept Node on the WSL PATH. The source-map, Boolean web-output and syntax-asset
+qualifiers require the exact [Linux ARM64 executable](../THIRD-PARTY.md#independent-nodejs-runtime).
+
 `python tools/run.py holdfast-borrow-compare --measure` samples each pinned Rust
 configuration in sequential fresh processes with uncontrolled OS caches. It
 records the first invocation, discards a warm-up and records five more samples.

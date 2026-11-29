@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from toolchain import _translate, ast, gallina_module_name, parse_module, proofenv
+from toolchain import _translate, ast, gallina_module_name, node_runtime, parse_module, proofenv
 from toolchain.atomic import atomic_path
 from toolchain.hashing import file_sha256
 from toolchain.parser import read_source
@@ -17,7 +17,6 @@ from toolchain.parser import read_source
 MAX_PARAMETERS = 8
 MAX_NODES = 128
 MAX_JS_BYTES = 16_384
-NODE_SHA256 = "1ea16f5e8d590ca819f1db81e61a6bc4c8e7d8b69776c9236f8ebbf717113225"
 _OPERATORS = {"==": "===", "!=": "!==", "&&": "&&", "||": "||"}
 
 # The independent engine enumerates tuples in binary order, including the empty tuple.
@@ -121,21 +120,21 @@ def _equations(observations: bytes, subject: str, arity: int) -> tuple[str, list
 
 def _qualify(code: bytes, gallina: str, subject: str, arity: int) -> list[bool]:
     found = shutil.which("node")
-    if found is None or file_sha256(Path(found)) != NODE_SHA256:
-        raise ValueError("web qualification needs the pinned Node.js 22.22.1 Ubuntu ARM64 executable")
-    node = str(Path(found).resolve())
+    if found is None:
+        raise ValueError("web qualification needs the pinned Node.js executable on PATH")
+    node = node_runtime.require(Path(found))
     prover_bin = proofenv.opam_root() / proofenv.ROCQ_SWITCH / "bin"
     with tempfile.TemporaryDirectory(prefix="holdfast-web-") as tmp:
         directory = Path(tmp)
         (directory / "output.mjs").write_bytes(code)
         (directory / "observe.mjs").write_text(_ENGINE, encoding="ascii")
-        observed = _run([node, "--max-old-space-size=32", "observe.mjs", str(arity)], directory, timeout=10)
+        observed = _run([str(node), "--max-old-space-size=32", "observe.mjs", str(arity)], directory, timeout=10)
         equations, results = _equations(observed, subject, arity)
         (directory / "Web.v").write_text(f"{gallina}\n{equations}\n", encoding="ascii")
         _run([str(prover_bin / "rocq"), "c", "-q", "-Q", ".", "HoldFastWeb", "Web.v"], directory, timeout=30)
         _run([str(prover_bin / "rocqchk"), "-silent", "-Q", ".", "HoldFastWeb", "HoldFastWeb.Web"],
              directory, timeout=30)
-        if (directory / "output.mjs").read_bytes() != code or file_sha256(Path(node)) != NODE_SHA256:
+        if (directory / "output.mjs").read_bytes() != code or file_sha256(node) != node_runtime.LINUX_ARM64_SHA256:
             raise ValueError("web output or execution engine changed during replay")
     return results
 
@@ -167,4 +166,5 @@ def publish(source_path: Path, entry_name: str, output: Path) -> dict[str, objec
             raise ValueError("web source changed during qualification")
     return {"function": entry_name, "source_sha256": source_hash, "output_sha256": hashlib.sha256(code).hexdigest(),
             "gallina_sha256": hashlib.sha256(translated.gallina.encode("ascii")).hexdigest(),
-            "node_sha256": NODE_SHA256, "rocq_switch": proofenv.ROCQ_SWITCH, "boolean_results": results}
+            "node_sha256": node_runtime.LINUX_ARM64_SHA256, "rocq_switch": proofenv.ROCQ_SWITCH,
+            "boolean_results": results}

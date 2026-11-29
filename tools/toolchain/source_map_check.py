@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from toolchain import gallina_source_map as maps
-from toolchain import parser
+from toolchain import node_runtime, parser
 
 
 def qualify(root: Path, node: Path) -> dict[str, object]:
@@ -74,7 +74,7 @@ def qualify(root: Path, node: Path) -> dict[str, object]:
             refused.append("source")
         else:
             raise ValueError("changed HoldFast source reached the reader")
-    return {"status": "qualified", "reader": maps.NODE_VERSION, "reader_sha256": maps.NODE_SHA256,
+    return {"status": "qualified", "reader": node_runtime.VERSION, "reader_sha256": node_runtime.LINUX_ARM64_SHA256,
             "source_sha256": manifest["source_sha256"], "map_sha256": manifest["map_sha256"],
             "gallina_sha256": manifest["gallina_sha256"], "producer": manifest["producer"],
             "generated_positions": positions, "original_positions": observed, "refusals": refused}

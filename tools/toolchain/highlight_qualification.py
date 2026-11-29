@@ -10,7 +10,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import cast, override
 
-from toolchain import highlight, surface
+from toolchain import highlight, node_runtime, surface
 from toolchain import parser as canonical
 from toolchain.ast import HoldFastError
 from toolchain.hashing import file_sha256 as digest
@@ -89,7 +89,8 @@ def recheck_input_bindings(root: Path, report: dict[str, object], engine: Path,
         raise ValueError("qualification input changed before publication")
     if digest(engine) != cast("dict[str, str]", report["tree_sitter"])["sha256"]:
         raise ValueError("Tree-sitter changed before publication")
-    if digest(node) != cast("dict[str, str]", report["node"])["sha256"]:
+    if (report["node"] != {"version": node_runtime.VERSION, "sha256": node_runtime.LINUX_ARM64_SHA256}
+            or digest(node) != node_runtime.LINUX_ARM64_SHA256):
         raise ValueError("Node.js changed before publication")
     if report["packages"] != {"textmate": _verify_package(textmate, TEXTMATE_PINS, "9.2.0"),
                               "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")}:
@@ -179,9 +180,9 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
         raise ValueError("Tree-sitter executable differs from the qualified Linux ARM64 pin")
     if _run_consumer([str(engine), "--version"], root).stdout.strip() != TREE_SITTER_VERSION:
         raise ValueError("Tree-sitter version/revision differs")
-    node_digest = digest(node)
-    if _run_consumer([str(node), "--version"], root).stdout.strip() != "v22.22.1":
-        raise ValueError("qualification requires Node.js v22.22.1")
+    node = node_runtime.require(node)
+    if _run_consumer([str(node), "--version"], root).stdout.strip() != node_runtime.VERSION:
+        raise ValueError("the pinned Node.js executable reports a different version")
     packages = {"textmate": _verify_package(textmate, TEXTMATE_PINS, "9.2.0"),
                 "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")}
     assets = root / highlight.ASSETS
@@ -189,7 +190,7 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
               and p.name not in {"parser.c", "grammar.json", "node-types.json"} and "tree_sitter" not in p.parts]
     inputs += [root / "tools/toolchain/parser" / name for name in ("parser.mly", "lexer.mll")]
     inputs += [root / "tools/toolchain" / name for name in (
-        "hashing.py", "highlight.py", "highlight_qualification.py", "surface.py", "parser_checked.py")]
+        "hashing.py", "highlight.py", "highlight_qualification.py", "node_runtime.py", "surface.py", "parser_checked.py")]
     inputs += sorted((root / "examples").glob("*.hf"))
     bindings = {p.relative_to(root).as_posix(): digest(p) for p in inputs}
     fixtures = _fixtures(root)
@@ -308,7 +309,7 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
         tm_observation = json.loads(tm_result.stdout)
     if {p.relative_to(root).as_posix(): digest(p) for p in inputs} != bindings:
         raise ValueError("source, grammar, queries or qualification inputs changed during the run")
-    if digest(node) != node_digest or digest(engine) != TREE_SITTER_SHA256 or packages != {
+    if digest(node) != node_runtime.LINUX_ARM64_SHA256 or digest(engine) != TREE_SITTER_SHA256 or packages != {
         "textmate": _verify_package(textmate, TEXTMATE_PINS, "9.2.0"), "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")
     }:
         raise ValueError("syntax consumer changed during qualification")
@@ -316,7 +317,7 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
             "budgets": {"source_bytes": MAX_SOURCE_BYTES, "process_seconds": CONSUMER_TIMEOUT_SECONDS,
                         "parse_microseconds": PARSE_TIMEOUT_MICROSECONDS, "textmate_line_milliseconds": 100},
             "inputs": bindings, "tree_sitter": {"version": TREE_SITTER_VERSION, "sha256": digest(engine)},
-            "node": {"version": "v22.22.1", "sha256": node_digest}, "packages": packages,
+            "node": {"version": node_runtime.VERSION, "sha256": node_runtime.LINUX_ARM64_SHA256}, "packages": packages,
             "syntax": syntax, "incremental": incremental, "rendered": rendered, "textmate": tm_observation,
             "shared_corpus": shared,
             "canonical_parser": compiled.receipt}

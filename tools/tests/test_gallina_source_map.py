@@ -60,17 +60,17 @@ def _late_change() -> None:
             source.write_bytes(data)
             with (patch.object(maps.parser, "cached_build", return_value=nullcontext(Mock())),
                   patch.object(maps, "_compile", return_value=files), patch.object(maps, "_producer") as producer,
-                  patch.object(maps, "_file_digest") as digest, patch.object(maps.subprocess, "run") as run):
+                  patch.object(maps.node_runtime, "require") as require, patch.object(maps.subprocess, "run") as run):
                 producer.return_value = {"compiler": "first"}
 
-                def replace_before_launch(_node: Path, changed: str = changed) -> str:
+                def replace_before_launch(node: Path, changed: str = changed) -> Path:
                     if changed == "source":
                         source.write_bytes(b"module Edited;")
                     else:
                         producer.return_value = {"compiler": "second"}
-                    return maps.NODE_SHA256
+                    return node
 
-                digest.side_effect = replace_before_launch
+                require.side_effect = replace_before_launch
                 with raises(ValueError,
                             msg="an input changed between map compilation and reader handoff") as raised:
                     maps.query(directory, source, directory, directory / "reader", 1, 1)

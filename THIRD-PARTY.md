@@ -107,13 +107,18 @@ installation.
 ## Independent Node.js runtime
 
 The [Gallina source map lookup](tools/toolchain/gallina_source_map.py) uses
-`node:module` SourceMap, and the [Boolean web exporter](tools/toolchain/web_output.py)
-executes generated ES modules. Both use the external Linux ARM64 Node.js 22.22.1
-executable, SHA-256 `1ea16f5e8d590ca819f1db81e61a6bc4c8e7d8b69776c9236f8ebbf717113225`.
-Node.js is MIT with separate notices for bundled dependencies. The exporter
-outputs HoldFast-generated JavaScript, and the lookup reads HoldFast-generated maps.
-[SourceMap API](https://nodejs.org/download/release/v22.22.1/docs/api/module.html#class-modulesourcemap)
-· [Release license and notices](https://github.com/nodejs/node/blob/v22.22.1/LICENSE)
+`node:module` SourceMap. The [Boolean web exporter](tools/toolchain/web_output.py)
+executes generated ES modules, and the [syntax qualifier](tools/toolchain/highlight_qualification.py)
+runs the TextMate consumer. All three check the shared [executable pin](tools/toolchain/node_runtime.py).
+Supply Node.js 22.23.5 from the [official Linux ARM64 release archive](https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-arm64.tar.xz).
+The [release checksums](https://nodejs.org/dist/v22.23.5/SHASUMS256.txt) give archive
+SHA-256 `2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09`.
+Its `bin/node` has SHA-256 `bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c`.
+Pass that executable to the source-map and syntax qualifiers and put its `bin`
+directory on PATH for the web exporter. Node.js stays external and is MIT with
+separate notices for bundled dependencies.
+[SourceMap API](https://nodejs.org/download/release/v22.23.5/docs/api/module.html#class-modulesourcemap)
+· [Release license and notices](https://github.com/nodejs/node/blob/v22.23.5/LICENSE)
 
 ## CI environment setup
 

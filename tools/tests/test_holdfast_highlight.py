@@ -7,9 +7,10 @@ import subprocess
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import patch
 
-from tests.harness import Case, ensure
-from toolchain import checks, highlight
+from tests.harness import Case, ensure, raises
+from toolchain import checks, highlight, node_runtime
 from toolchain import highlight_qualification as qualification
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,14 +70,31 @@ def _stale_publication() -> None:
         source, engine, node = root / "source", root / "engine", root / "node"
         for path in (source, engine, node):
             path.write_text("initial", encoding="utf-8")
+        original = qualification.digest(node)
         report: dict[str, object] = {"inputs": {"source": qualification.digest(source)},
                                      "tree_sitter": {"sha256": qualification.digest(engine)},
-                                     "node": {"sha256": qualification.digest(node)}}
-        node.write_text("changed", encoding="utf-8")
-        _reject(lambda: qualification.recheck_input_bindings(root, report, engine, root, root, node))
-        node.write_text("initial", encoding="utf-8")
-        source.write_text("changed", encoding="utf-8")
-        _reject(lambda: qualification.recheck_input_bindings(root, report, engine, root, root, node))
+                                     "node": {"version": node_runtime.VERSION, "sha256": original}}
+        with patch.object(node_runtime, "LINUX_ARM64_SHA256", original):
+            node.write_text("changed", encoding="utf-8")
+            _reject(lambda: qualification.recheck_input_bindings(root, report, engine, root, root, node))
+            node.write_text("initial", encoding="utf-8")
+            source.write_text("changed", encoding="utf-8")
+            _reject(lambda: qualification.recheck_input_bindings(root, report, engine, root, root, node))
+
+
+def _node_admission() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        engine, node = root / "tree-sitter", root / "node"
+        engine.write_bytes(b"engine")
+        node.write_bytes(node_runtime.VERSION.encode())
+        engine_version = subprocess.CompletedProcess([], 0, qualification.TREE_SITTER_VERSION, "")
+        with (patch.object(qualification, "TREE_SITTER_SHA256", qualification.digest(engine)),
+              patch.object(qualification, "_run_consumer", return_value=engine_version) as run,
+              raises(ValueError, msg="unapproved Node binary reached syntax qualification") as raised):
+            qualification.qualify(ROOT, engine, root, root, node)
+        ensure("pinned Node.js" in str(raised.exception), "wrong executable pin refusal")
+        run.assert_called_once_with([str(engine.resolve()), "--version"], ROOT.resolve())
 
 
 def _package_corruption() -> None:
@@ -113,6 +131,7 @@ def cases() -> list[Case]:
             Case("canonical keyword changes invalidate all projections", _owner_drift),
             Case("reports refuse source and consumer aliases", _output_refusals),
             Case("publication refuses changed Node and source bytes", _stale_publication),
+            Case("syntax qualification refuses an unapproved Node binary before launching it", _node_admission),
             Case("consumer code and metadata pins refuse corruption", _package_corruption),
             Case("independent HTML and full incremental tree comparison", _html_and_coordinates),
             Case("grammar DSL globals have an exact owner", _javascript_dsl)]
