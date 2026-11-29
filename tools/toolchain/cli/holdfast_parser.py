@@ -19,10 +19,15 @@ from filelock import Timeout
 from toolchain import (
     HoldFastError,
     assurance_presets,
+    bounded_pool,
     bsp,
     bsp_client,
     contract_diff,
+    core_repair_trial,
+    core_soundness,
+    dap_server,
     diagnostic_session,
+    dwarf_debug,
     env,
     gallina_source_map,
     graded_combinators,
@@ -30,6 +35,7 @@ from toolchain import (
     graded_source,
     graded_synthesis,
     guarded_itrees,
+    handler_laws,
     layout_algebra,
     math_inspection,
     mathematical_authoring,
@@ -38,6 +44,7 @@ from toolchain import (
     meta_descriptors,
     minicic_checker,
     modal_algebra,
+    mutation_laws,
     package_evidence,
     packages,
     quotient_transfer,
@@ -905,6 +912,137 @@ def _run_check_minicic(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def _run_check_core_soundness(args: argparse.Namespace) -> dict[str, object]:
+    spec = core_soundness.load_spec(args.spec) if args.spec is not None else None
+    return core_soundness.run_spec(spec)
+
+
+def _run_repair_trial(args: argparse.Namespace) -> dict[str, object]:
+    spec: dict[str, object] = core_repair_trial.load_spec(args.spec) if args.spec is not None else {}
+    if args.replay_rocq:
+        spec["verify_rocq"] = True
+    return core_repair_trial.run_spec(spec)
+
+
+def _run_check_handlers(args: argparse.Namespace) -> dict[str, object]:
+    checker = handler_laws.HandlerAsyncChecker()
+    if args.spec is not None:
+        return checker.run_spec(checker.load_spec(args.spec)).as_dict()
+    verdicts = checker.run_qualification_suite()
+    return {
+        "accepted": all(v.accepted for v in verdicts),
+        "results": [v.as_dict() for v in verdicts],
+    }
+
+
+def _run_check_cells(args: argparse.Namespace) -> dict[str, object]:
+    checker = mutation_laws.MutationCellChecker()
+    if args.spec is not None:
+        verdict = checker.run_spec(args.spec)
+        return {
+            "name": verdict.name,
+            "accepted": verdict.accepted,
+            "diagnostics": [
+                {"code": d.code, "message": d.message, "premise": d.premise}
+                for d in verdict.diagnostics
+            ],
+            "summary": verdict.summary,
+        }
+    report = checker.run_qualification_suite()
+    return {
+        "accepted": report.all_passed,
+        "cases": [
+            {
+                "case_id": e.case_id,
+                "expected_accepted": e.expected_accepted,
+                "accepted": e.verdict.accepted,
+                "matched": e.matched_expectation,
+                "codes": [d.code for d in e.verdict.diagnostics],
+            }
+            for e in report.entries
+        ],
+    }
+
+
+def _run_check_pool(args: argparse.Namespace) -> dict[str, object]:
+    checker = bounded_pool.BoundedPoolChecker()
+    if args.spec is not None:
+        spec_obj = checker.load_spec(args.spec)
+        verdict = checker.run_spec(spec_obj, verify_rocq=args.rocq)
+        return {
+            "name": verdict.name,
+            "accepted": verdict.accepted == spec_obj.expected_accepted,
+            "observed_accepted": verdict.accepted,
+            "expected_accepted": spec_obj.expected_accepted,
+            "refusal_reason": verdict.refusal_reason,
+            "errors": list(verdict.errors),
+            "owned_bytes": list(verdict.owned_bytes),
+            "unchanged_inputs": verdict.unchanged_inputs,
+            "module_name": verdict.module_name,
+            "rocq_verified": verdict.rocq_verified,
+        }
+    verdicts = checker.qualify_builtin(verify_rocq=args.rocq)
+    return {
+        "accepted": True,
+        "results": [
+            {
+                "name": v.name,
+                "accepted": v.accepted,
+                "refusal_reason": v.refusal_reason,
+                "owned_bytes": list(v.owned_bytes),
+                "rocq_verified": v.rocq_verified,
+            }
+            for v in verdicts
+        ],
+    }
+
+
+def _run_emit_dwarf(args: argparse.Namespace) -> dict[str, object]:
+    bundle = dwarf_debug.emit_packet_debug_bundle(args.control, args.output)
+    readelf_bin = shutil.which("readelf")
+    verified = dwarf_debug.verify_dwarf_sidecar(
+        bundle.sidecar_path,
+        bundle.manifest_path,
+        bundle.executable_path,
+        readelf_path=Path(readelf_bin) if readelf_bin is not None else None,
+        source_path=bundle.source_path,
+    )
+    simulator_info: dict[str, object] | None = None
+    if args.simulator is not None or args.profile is not None:
+        if args.simulator is None or args.profile is None:
+            raise ValueError("supply both --simulator and --profile together")
+        session = simulator_debug.Session(args.control, args.simulator, args.profile, args.output)
+        simulator_info = {
+            "identities": session.identities,
+            "retirements": len(session.execution),
+            "terminal_htif": session.terminal,
+        }
+    return {
+        "accepted": True,
+        "control": bundle.control,
+        "executable": str(bundle.executable_path),
+        "sidecar": str(bundle.sidecar_path),
+        "manifest": str(bundle.manifest_path),
+        "source": str(bundle.source_path),
+        "executable_sha256": bundle.executable_sha256,
+        "sidecar_sha256": bundle.sidecar_sha256,
+        "source_sha256": bundle.source_sha256,
+        "verification": verified,
+        "simulator": simulator_info,
+    }
+
+
+def _run_verify_dwarf(args: argparse.Namespace) -> dict[str, object]:
+    readelf_bin = shutil.which("readelf")
+    readelf_exe = args.readelf if args.readelf is not None else (Path(readelf_bin) if readelf_bin is not None else None)
+    return dwarf_debug.verify_dwarf_sidecar(
+        args.sidecar,
+        args.manifest,
+        args.executable,
+        readelf_path=readelf_exe,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(suggest_on_error=True, description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1061,6 +1199,43 @@ def main(argv: list[str] | None = None) -> int:
     c_slot.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_minicic = commands.add_parser("check-minicic", help="independently verify a minimal-CIC Gallina file")
     c_minicic.add_argument("source", type=Path)
+    c_core_sound = commands.add_parser(
+        "check-core-soundness", help="check synchronous core judgments and inline proof isolation",
+    )
+    c_core_sound.add_argument("--spec", type=Path, help="optional JSON input specification")
+    c_repair = commands.add_parser(
+        "run-repair-trial", help="run PrepareAndInspect positive oracle, negative neighbors, and 3-scenario repair trial",
+    )
+    c_repair.add_argument("--spec", type=Path, help="optional JSON input specification")
+    c_repair.add_argument("--replay-rocq", action="store_true", help="compile and audit scenario proofs in Rocq")
+    c_handlers = commands.add_parser(
+        "check-handlers", help="check handler capture, one-shot disposal, incarnation, and async cancellation laws",
+    )
+    c_handlers.add_argument("--spec", type=Path, help="optional JSON input specification")
+    c_cells = commands.add_parser(
+        "check-cells", help="check interior-mutability cell, borrow, snapshot, share, and CountCell laws",
+    )
+    c_cells.add_argument("--spec", type=Path, help="optional JSON input specification")
+    c_pool = commands.add_parser(
+        "check-pool", help="check explicit bounded-pool allocation, quiescence, and checkpoint reclamation",
+    )
+    c_pool.add_argument("--spec", type=Path, help="optional JSON input specification")
+    c_pool.add_argument("--rocq", action="store_true", help="compile and audit trace proofs in Rocq")
+    c_emit_dwarf = commands.add_parser(
+        "emit-dwarf", help="emit and verify an exact-image DWARF v4 debug sidecar for a packet control",
+    )
+    c_emit_dwarf.add_argument("--control", choices=simulator_debug.CONTROLS, default="pass")
+    c_emit_dwarf.add_argument("--output", required=True, type=Path, help="destination bundle directory")
+    c_emit_dwarf.add_argument("--simulator", type=Path, help="optional Sail executable to verify control execution")
+    c_emit_dwarf.add_argument("--profile", type=Path, help="matching Sail JSON profile")
+    c_verify_dwarf = commands.add_parser(
+        "verify-dwarf", help="verify an exact-image DWARF v4 sidecar and manifest against an executable ELF",
+    )
+    c_verify_dwarf.add_argument("sidecar", type=Path)
+    c_verify_dwarf.add_argument("manifest", type=Path)
+    c_verify_dwarf.add_argument("executable", type=Path)
+    c_verify_dwarf.add_argument("--readelf", type=Path, help="optional explicit readelf executable")
+    commands.add_parser("dap", help="serve read-only Debug Adapter Protocol over Sail and DWARF sidecars")
     lock = commands.add_parser("lock-package", help="lock an offline mathematical package and its declared inputs")
     lock.add_argument("workspace", type=Path)
     lock.add_argument("name")
@@ -1179,6 +1354,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "bsp":
             return bsp.serve(root, args.workspace, args.locks, sys.stdin.buffer, sys.stdout.buffer)
+        if args.command == "dap":
+            return dap_server.serve_stdio()
         if args.command == "packet-example":
             print(_packet_example(root, args.source, args.packet, bridge_dir=args.compile_commands), end="")
             return 0
@@ -1279,6 +1456,20 @@ def main(argv: list[str] | None = None) -> int:
             output = _run_saturate_slotted(args)
         elif args.command == "check-minicic":
             output = _run_check_minicic(args)
+        elif args.command == "check-core-soundness":
+            output = _run_check_core_soundness(args)
+        elif args.command == "run-repair-trial":
+            output = _run_repair_trial(args)
+        elif args.command == "check-handlers":
+            output = _run_check_handlers(args)
+        elif args.command == "check-cells":
+            output = _run_check_cells(args)
+        elif args.command == "check-pool":
+            output = _run_check_pool(args)
+        elif args.command == "emit-dwarf":
+            output = _run_emit_dwarf(args)
+        elif args.command == "verify-dwarf":
+            output = _run_verify_dwarf(args)
         elif args.command == "qualify-bsp-client":
             output = bsp_client.qualify(root)
         elif args.command == "qualify-scip-reader":

@@ -516,15 +516,15 @@ class MutationCellChecker:
         else:
             raw = source
         if not isinstance(raw, Mapping):
-            raise ValueError("mutation law spec must be a JSON object")
+            raise TypeError("mutation law spec must be a JSON object")
         name = str(raw.get("name", "SpecProtocol"))
         raw_steps = raw.get("steps")
         if not isinstance(raw_steps, list):
-            raise ValueError(f"spec {name!r} must provide a list of 'steps'")
+            raise TypeError(f"spec {name!r} must provide a list of 'steps'")
         steps: list[MutationStep] = []
         for idx, item in enumerate(raw_steps):
             if not isinstance(item, Mapping):
-                raise ValueError(f"step {idx} in {name!r} must be a JSON object")
+                raise TypeError(f"step {idx} in {name!r} must be a JSON object")
             op = str(item.get("op", ""))
             if not op:
                 raise ValueError(f"step {idx} in {name!r} is missing 'op'")

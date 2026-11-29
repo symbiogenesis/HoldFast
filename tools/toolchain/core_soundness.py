@@ -229,9 +229,11 @@ class CoreSoundnessChecker:
         errors: list[str] = []
         if not program.name.strip():
             errors.append("program name must be nonempty")
-        for auth in program.held_auths:
-            if auth not in _VALID_AUTHS:
-                errors.append(f"unknown authority kind: {auth}")
+        errors.extend(
+            f"unknown authority kind: {auth}"
+            for auth in program.held_auths
+            if auth not in _VALID_AUTHS
+        )
         if program.expected_exit not in _VALID_EXITS:
             errors.append(f"unknown expected exit kind: {program.expected_exit}")
 
@@ -240,7 +242,7 @@ class CoreSoundnessChecker:
         owners: dict[int, OwnerMode] = (
             dict(program.initial_owners)
             if program.initial_owners is not None
-            else {loc: "OwnerOwned" for loc in sorted(set(store) | set(init_map))}
+            else dict.fromkeys(sorted(set(store) | set(init_map)), cast("OwnerMode", "OwnerOwned"))
         )
         loans: list[_LoanState] = []
         duties: list[int] = []
@@ -634,12 +636,12 @@ class CoreSoundnessChecker:
                     f"{program.name}: leaked active local loans {leaked_local} or duties {duties} at exit {exit_kind}"
                 )
 
-        for req_loc in program.required_init_locs:
-            if init_map.get(req_loc, "Uninit") != "Init":
-                errors.append(
-                    f"{program.name}: out parameter location {req_loc} remains Uninit "
-                    f"(erased PhaseProof blocks cannot establish runtime Init)"
-                )
+        errors.extend(
+            f"{program.name}: out parameter location {req_loc} remains Uninit "
+            f"(erased PhaseProof blocks cannot establish runtime Init)"
+            for req_loc in program.required_init_locs
+            if init_map.get(req_loc, "Uninit") != "Init"
+        )
 
         if errors:
             return CoreVerdict(

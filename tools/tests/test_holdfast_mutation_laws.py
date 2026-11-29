@@ -130,7 +130,7 @@ def _compiled_protocols_rocq_replay() -> None:
 
     verdicts = [checker.verify(s) for s in (s_cell, s_borrow, s_snap_count)]
     for v in verdicts:
-        ensure(v.accepted and v.emitted_gallina, f"{v.name} must compile to Gallina: {v.diagnostics}")
+        ensure(v.accepted and bool(v.emitted_gallina), f"{v.name} must compile to Gallina: {v.diagnostics}")
         solver_ledger.check_kernel_profile(v.emitted_gallina)
         ensure(not solver_ledger.ledger(v.emitted_gallina), f"{v.name} must declare zero axioms")
 
