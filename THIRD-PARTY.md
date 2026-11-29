@@ -12,6 +12,21 @@ uses pinned Pygments 2.21.0 to tokenize labeled code blocks. The selected
 The wheel is a locked build dependency. The published Pages output contains
 HoldFast's authored snippets with HTML spans and HoldFast's CSS.
 
+The site renderer and repository corpus reader use `markdown-it-py` 4.3.0
+with `mdurl` 0.1.2 under MIT terms. The renderer emits HoldFast's Markdown as HTML and the
+corpus reader uses parser source maps for tracked checks. The libraries stay
+in the build environment. [markdown-it-py license](https://github.com/executablebooks/markdown-it-py/blob/v4.3.0/LICENSE)
+· [mdurl license](https://pypi.org/project/mdurl/0.1.2/#metadata)
+
+## Offline JSON Schema validation
+
+The [schema validator](tools/toolchain/schema.py) and [SARIF producer](tools/toolchain/sarif.py)
+use `jsonschema` 4.26.0 and `referencing` 0.37.0. Both are MIT. The registry
+resolves references from local specifications. Exact wheel hashes and the
+transitive resolution live in the [Python lock](tools/uv.lock).
+[jsonschema license](https://github.com/python-jsonschema/jsonschema/blob/v4.26.0/COPYING)
+· [referencing license](https://github.com/python-jsonschema/referencing/blob/v0.37.0/COPYING)
+
 ## Independent SCIP reader
 
 The locked-package index targets the [SCIP schema at revision `1c2b6db`](https://github.com/scip-code/scip/blob/1c2b6db7e560d5233c944f36e4ac1377cc6963fc/scip.proto),
@@ -109,7 +124,8 @@ installation.
 The [Gallina source map lookup](tools/toolchain/gallina_source_map.py) uses
 `node:module` SourceMap. The [Boolean web exporter](tools/toolchain/web_output.py)
 executes generated ES modules, and the [syntax qualifier](tools/toolchain/highlight_qualification.py)
-runs the TextMate consumer. All three check the shared [executable pin](tools/toolchain/node_runtime.py).
+runs Tree-sitter generation and the TextMate consumer. All three check the shared
+[executable pin](tools/toolchain/node_runtime.py).
 Supply Node.js 22.23.5 from the [official Linux ARM64 release archive](https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-arm64.tar.xz).
 The [release checksums](https://nodejs.org/dist/v22.23.5/SHASUMS256.txt) give archive
 SHA-256 `2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09`.
@@ -120,17 +136,24 @@ separate notices for bundled dependencies.
 [SourceMap API](https://nodejs.org/download/release/v22.23.5/docs/api/module.html#class-modulesourcemap)
 · [Release license and notices](https://github.com/nodejs/node/blob/v22.23.5/LICENSE)
 
-## CI environment setup
+## CI environment setup and audits
 
-The [static workflow](.github/workflows/static.yml) invokes `actions/setup-python`
-v7.0.0 at `5fda3b95a4ea91299a34e894583c3862153e4b97` to select the Python minor
-owned by [tools/pyproject.toml](tools/pyproject.toml). Its revision's
-[LICENSE](https://github.com/actions/setup-python/blob/5fda3b95a4ea91299a34e894583c3862153e4b97/LICENSE)
-specifies MIT, copyright 2018 GitHub, Inc. and contributors.
-The action runs as a hosted development tool with its upstream notices; no action
-source or runtime binary is copied into this tree or a HoldFast/VerifiedOS image.
-The workflow installs the existing exact `uv` version from that same manifest
-and synchronizes the repository's locked Python dependencies.
+The static, Pages and dependency audit workflows use the shared
+[tool setup action](.github/actions/setup-toolchain/action.yml). It invokes
+`actions/setup-python` v7.0.0 at `5fda3b95a4ea91299a34e894583c3862153e4b97`.
+The action is MIT, copyright 2018 GitHub, Inc. and contributors. Its upstream
+code and runtime stay in hosted development tooling.
+[Action license](https://github.com/actions/setup-python/blob/5fda3b95a4ea91299a34e894583c3862153e4b97/LICENSE)
+
+The setup action installs the exact `uv` version from the
+[tool manifest](tools/pyproject.toml). `uv` 0.13.10 is available under
+Apache-2.0 or MIT and checks the Python lock against upstream advisories in the
+[dependency audit workflow](.github/workflows/dependency-audit.yml).
+The [static workflow](.github/workflows/static.yml) uses locked `zizmor` 1.31.1
+(MIT) for offline workflow analysis. These tools stay in the development environment.
+[uv Apache-2.0](https://github.com/astral-sh/uv/blob/0.13.10/LICENSE-APACHE)
+· [uv MIT](https://github.com/astral-sh/uv/blob/0.13.10/LICENSE-MIT)
+· [zizmor license](https://github.com/zizmorcore/zizmor/blob/v1.31.1/LICENSE)
 
 <a id="browser-editor-assets"></a>
 
