@@ -11,6 +11,7 @@ ENTRY = "PrepareAndValidatePacket"
 ARENA_BYTES = 136
 CURSOR_MASK = (1 << 36) - 1
 SPAN = struct.Struct("<QQQIII")
+FRAMING_BYTES = range(8, 24)  # The scalar descriptor's base and length fields.
 OUTCOME = struct.Struct("<IIQ")
 RESULT_BYTES = OUTCOME.size + SPAN.size
 
@@ -80,6 +81,7 @@ class Call:
     pkt_address: int
     dst: Span
     pkt: Span
+    unread_framing: set[int]
     reads: set[int] = field(default_factory=set)
     writes: set[int] = field(default_factory=set)
     result_stores: set[int] = field(default_factory=set)
@@ -111,11 +113,14 @@ class Call:
         _require(_bytes(memory, arena + dst.cursor, dst.length) == before
                  and _bytes(memory, arena + pkt.cursor, pkt.length) == packet,
                  f"{scenario.name}: changed entry bytes")
-        return cls(scenario, resume, arena, out, dst_address, pkt_address, dst, pkt)
+        unread_framing = {address + offset for address in (dst_address, pkt_address) for offset in FRAMING_BYTES}
+        return cls(scenario, resume, arena, out, dst_address, pkt_address, dst, pkt, unread_framing)
 
     def access(self, kind: str, start: int, data: bytes, tag: str, memory: dict[int, int]) -> None:
         end = start + len(data)
         arena = range(max(start, self.arena) - self.arena, min(end, self.arena + ARENA_BYTES) - self.arena)
+        _require(not arena or not self.unread_framing,
+                 f"{self.scenario.name}: backing access precedes framing metadata reads")
         if kind == "R":
             self.reads.update(arena)
             for address, size in ((self.arena, ARENA_BYTES), (self.dst_address, SPAN.size),
@@ -124,7 +129,10 @@ class Call:
                 if first < last:
                     _require(data[first - start:last - start] == _bytes(memory, first, last - first),
                              f"{self.scenario.name}: read at {first:#x} contradicts recorded bytes")
+            self.unread_framing.difference_update(range(start, end))
         else:
+            _require(end <= self.pkt_address or start >= self.pkt_address + SPAN.size,
+                     f"{self.scenario.name}: write to shared packet descriptor at {start:#x}")
             self.writes.update(arena)
             result = range(max(start, self.out) - self.out, min(end, self.out + RESULT_BYTES) - self.out)
             self.result_stores.update(result)

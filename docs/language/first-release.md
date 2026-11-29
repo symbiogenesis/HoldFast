@@ -417,7 +417,10 @@ The [mathematical carrier](../tooling/elaboration-prototype.md) models `Span<byt
 The packet observer checks each recorded read of the backing arena or either
 input descriptor against the preceding writes to those bytes. A conflicting
 read value refuses qualification and binding even if the result and final
-memory agree with the caller's expectations.
+memory agree with the caller's expectations. The observer requires reads of
+both descriptors' base and length fields before the first backing access. It
+refuses any write to the shared packet descriptor, including a write followed
+by restoration before return.
 
 Each frozen input also specifies the complete byte footprint. Framing refusals
 have empty backing footprints. Other exits read the expected header and payload

@@ -46,6 +46,9 @@ def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
                                  (8, 0), (4, 1), (4, 1), (4, 0)))
     records.extend(result)  # Prior values cannot cover fields omitted by this call.
     records.append(f"I {ENTRY:016X} 00000000")
+    records.extend(f"R {address:X} 8 0 {value:016X}" for address, value in (
+        (DST + 16, 10), (PKT + 16, 8), (DST + 8, 64), (PKT + 8, 128),
+    ))
     records.append(f"R {PKT:X} 8 0 {descriptor_read}")
     if short_read:
         records.extend((f"R {ARENA + 128:X} 2 0 {header_read[4:]}", f"R {ARENA + 130:X} 1 0 {header_read[2:4]}"))
@@ -92,5 +95,39 @@ def _boundary() -> None:
         ensure(detail in str(failure.exception), f"refused for unrelated reason, expected {detail}")
 
 
+def _ordered_framing() -> None:
+    records = _trace()
+    first_metadata_read = records.index(f"I {ENTRY:016X} 00000000") + 1
+    pkt_base = f"R {PKT + 8:X} 8 0 {128:016X}"
+    for early_access in (f"R {ARENA + 128:X} 4 0 015A0056", f"W {ARENA + 64:X} 1 0 00"):
+        premature = [*records[:first_metadata_read], early_access, *records[first_metadata_read:]]
+        with raises(ValueError, msg="early backing access passed with otherwise complete footprints") as failure:
+            packet_entry.observe(premature, SYMBOLS, range(START, START + 16), 4)
+        ensure("backing access precedes framing metadata reads" in str(failure.exception), str(failure.exception))
+
+    missing_base = [record for record in records if record != pkt_base]
+    with raises(ValueError, msg="backing access passed without a packet base read") as failure:
+        packet_entry.observe(missing_base, SYMBOLS, range(START, START + 16), 4)
+    ensure("backing access precedes framing metadata reads" in str(failure.exception), str(failure.exception))
+
+    split_base = [f"R {PKT + 8:X} 4 0 00000080", f"R {PKT + 12:X} 4 0 00000000"]
+    base_read = records.index(pkt_base)
+    split = [*records[:base_read], *split_base, *records[base_read + 1:]]
+    ensure(packet_entry.observe(split, SYMBOLS, range(START, START + 16), 4)
+           == packet_entry.observe(records, SYMBOLS, range(START, START + 16), 4),
+           "two narrower reads cover the same framing field")
+
+
+def _shared_descriptor() -> None:
+    records = _trace()
+    returned = records[-1]
+    restore = _stores(PKT, _words((8, 64))) + _stores(PKT, _words((8, 128)))
+    with raises(ValueError, msg="a transient write to the shared packet descriptor passed") as failure:
+        packet_entry.observe([*records[:-1], *restore, returned], SYMBOLS, range(START, START + 16), 4)
+    ensure("write to shared packet descriptor" in str(failure.exception), str(failure.exception))
+
+
 def cases() -> list[Case]:
-    return [Case("validator-return-proves-neither-htif-success-nor-a-caller-assertion", _boundary)]
+    return [Case("validator-return-proves-neither-htif-success-nor-a-caller-assertion", _boundary),
+            Case("observed-framing-reads-precede-backing-access", _ordered_framing),
+            Case("validator-never-writes-the-shared-packet-descriptor", _shared_descriptor)]
