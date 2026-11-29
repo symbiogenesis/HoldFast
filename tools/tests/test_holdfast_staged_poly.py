@@ -110,6 +110,9 @@ def _single_template_specializations_and_refusals() -> None:
 
 def _stdlib_templates_and_cache() -> None:
     templates = build_standard_library_templates()
+    edited_catalog = build_standard_library_templates()
+    edited_catalog.pop("VecMap")
+    ensure(build_standard_library_templates() == templates, "editing a template catalog changed the defaults")
     ensure(
         {"SpanGet", "SpanSlice", "SeqGet", "SlotsGet", "SlotsWrite", "VecGet", "VecMap"} <= set(templates),
         f"missing standard collection staged templates: {sorted(templates)}",
