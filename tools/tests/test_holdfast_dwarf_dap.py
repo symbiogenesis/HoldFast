@@ -335,7 +335,8 @@ def _dap_transport_and_protocol_controls_any() -> None:
 def _dap_lifecycle_refusals_any() -> None:
     server = DapServer()
     init_msgs = server.handle_message({"seq": 1, "type": "request", "command": "initialize"})
-    ensure(init_msgs[0]["success"] is True, "initialize failed")
+    ensure(len(init_msgs) == 1 and init_msgs[0]["success"] is True,
+           "initialize announced breakpoint readiness before launch")
 
     # R-15-078: production target refused.
     prod = server.handle_message({
@@ -458,8 +459,6 @@ def _dap_live_pass_toolchain() -> None:
             ensure(caps["supportsSetVariable"] is False and caps["supportsRestartRequest"] is False
                    and caps["supportsDataBreakpoints"] is False and caps["supportsSetExpression"] is False,
                    "unexpected write/unsupported capability advertised")
-            client.wait_for_event("initialized")
-
             launch_resp, _ = client.request(
                 "launch",
                 {
@@ -474,6 +473,7 @@ def _dap_live_pass_toolchain() -> None:
                 },
             )
             ensure(launch_resp["success"] is True, f"launch failed: {launch_resp}")
+            client.wait_for_event("initialized")
 
             bp_resp, _ = client.request(
                 "setBreakpoints",
@@ -492,6 +492,9 @@ def _dap_live_pass_toolchain() -> None:
 
             cfg_resp, _ = client.request("configurationDone")
             ensure(cfg_resp["success"] is True, f"configurationDone failed: {cfg_resp}")
+            entry_ev = client.wait_for_event("stopped")
+            ensure(cast("dict[str, object]", entry_ev["body"])["reason"] == "entry",
+                   f"configuration did not publish the entry stop: {entry_ev}")
 
             cont_resp, _ = client.request("continue", {"threadId": 1})
             ensure(cont_resp["success"] is True, f"continue failed: {cont_resp}")
@@ -585,7 +588,6 @@ def _dap_live_tag_trap_toolchain() -> None:
         try:
             init_resp, _ = client.request("initialize")
             ensure(init_resp["success"] is True, "initialize failed")
-            client.wait_for_event("initialized")
             launch_resp, _ = client.request(
                 "launch",
                 {
@@ -600,6 +602,7 @@ def _dap_live_tag_trap_toolchain() -> None:
                 },
             )
             ensure(launch_resp["success"] is True, f"tag-trap launch failed: {launch_resp}")
+            client.wait_for_event("initialized")
 
             bp_resp, _ = client.request(
                 "setBreakpoints",
@@ -610,6 +613,7 @@ def _dap_live_tag_trap_toolchain() -> None:
                    f"unexpected handler breakpoint: {bps}")
 
             ensure(client.request("configurationDone")[0]["success"] is True, "configurationDone failed")
+            client.wait_for_event("stopped")
             cont_resp, _ = client.request("continue", {"threadId": 1})
             ensure(cont_resp["success"] is True, "continue failed")
             client.wait_for_event("stopped")
