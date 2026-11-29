@@ -417,6 +417,103 @@ def _locked_graded_type_import() -> None:
         ensure(bundle.read_bytes() == checked, "invalid type-polymorphic import changed the retained bundle")
 
 
+def _locked_dependent_partial_callback() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-graded-partial-callback-") as temporary:
+        workspace = Path(temporary)
+        lib = _write(workspace, "library", "v1", {}, "DependentProvider") / "module.hf"
+        client = _write(workspace, "main", "v1", {"library": "v1"}, "DependentClient") / "module.hf"
+        provider = """module DependentProvider;
+public definition Fn(Nat length @ NatExact(0),
+    Fn(Vec<Nat, length> input @ NatExact(1)) -> Vec<Nat, length> transform @ NatExact(1),
+    Vec<Nat, length> values @ NatExact(1)) -> Vec<Nat, length> PreserveLength() =>
+    (Nat size @ NatExact(0),
+        Fn(Vec<Nat, size> input @ NatExact(1)) -> Vec<Nat, size> apply @ NatExact(1),
+        Vec<Nat, size> items @ NatExact(1)) => apply(items);
+"""
+        consumer = """module DependentClient;
+import DependentProvider as Provider;
+public definition Vec<Nat, (n + n)> Route(Nat n @ NatExact(0), Vec<Nat, (n + n)> values @ NatExact(1)) =>
+    Provider.PreserveLength()(n + n)((copy @ NatExact(1)) => copy, values);
+"""
+        lock = workspace / "holdfast.lock.json"
+        bundle = workspace / "checked.json"
+        lock_command = ["lock-package", str(workspace), "main", "v1", "--output", str(lock)]
+        build_command = ["build-package", str(workspace), str(lock), "--output", str(bundle)]
+
+        def relock() -> None:
+            _fmt(client)
+            status, _, error = _parser_command(lock_command)
+            ensure(status == 0, error)
+
+        def build() -> str:
+            status, _, error = _parser_command(build_command)
+            ensure(status == 0, error)
+            return str(json.loads(bundle.read_bytes())["modules"]["DependentClient"])
+
+        def check_provider_rows(type_uses: int) -> None:
+            status, output, error = _parser_command(["check-grades", str(lib), "PreserveLength"])
+            ensure(status == 0, error)
+            report = json.loads(output)
+            length, transform, values = report["binders"]
+            ensure([(binder["name"], binder["computation"], binder["type"])
+                    for binder in (length, transform, values)]
+                   == [("length", 0, 4 * type_uses), ("transform", 1, 0), ("values", 1, 0)],
+                   "provider computation or type demand changed unexpectedly")
+            row = {"name": "length", "span": length["span"], "uses": type_uses}
+            ensure(transform["annotation_type_uses"] == [{**row, "uses": 2 * type_uses}]
+                   and values["annotation_type_uses"] == report["result_type_uses"] == [row],
+                   "provider lost dependent callback, sample, or result type rows")
+
+        lib.write_text(provider, encoding="utf-8")
+        client.write_text(consumer, encoding="utf-8")
+        check_provider_rows(1)
+        relock()
+        emitted = build()
+        receipt = next(line for line in emitted.splitlines() if "Graded replay Route NatExact" in line)
+        checked = bundle.read_bytes()
+        [module_name] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
+        [route] = re.findall(r"^Definition (\S+_Route) :", emitted, re.MULTILINE)
+        proof, _ = rocq_cache.use_cached_prelude(
+            emitted + f"""
+Import {module_name}.
+Theorem route_preserves_values :
+  forall n (values : @holdfast_Vec nat (n + n)), {route} n values = values.
+Proof. reflexivity. Qed.
+Print Assumptions route_preserves_values.
+""",
+            workspace,
+        )
+        (workspace / "DependentCallback.v").write_text(proof, encoding="utf-8")
+        replay = subprocess.run([*proofenv.rocq_command(), "-q", "DependentCallback.v"], cwd=workspace,
+                                capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+        solver_ledger.audit(replay.stdout, 1, "DependentClient", ())
+        rocq_cache.check_kernel(workspace, ["DependentCallback"])
+
+        client.write_text(consumer.replace("copy @ NatExact(1)", "copy @ NatExact(0)"), encoding="utf-8")
+        relock()
+        status, output, error = _parser_command(build_command)
+        ensure(status == 1 and not output and "fails exact computation demand" in error, error)
+        ensure(bundle.read_bytes() == checked, "bad callback allowance replaced the checked bundle")
+        client.write_text(consumer, encoding="utf-8")
+        relock()
+
+        lib.write_text(provider.replace("Nat, length", "Nat, (length + length)")
+                       .replace("Nat, size", "Nat, (size + size)"), encoding="utf-8")
+        check_provider_rows(2)
+        status, output, error = _parser_command(build_command)
+        ensure(status == 1 and not output and "stale" in error, error)
+        relock()
+        status, output, error = _parser_command(build_command)
+        ensure(status == 1 and not output and "computation demand or natural-index checking" in error, error)
+        ensure(bundle.read_bytes() == checked, "incompatible provider extent replaced the checked bundle")
+
+        client.write_text(consumer.replace("Nat, (n + n)", "Nat, ((n + n) + (n + n))"), encoding="utf-8")
+        relock()
+        repaired = build()
+        ensure(receipt != next(line for line in repaired.splitlines() if "Graded replay Route NatExact" in line),
+               "updated provider type demand reused the old client receipt")
+
+
 def _locked_graded_box_import() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-graded-box-import-") as temporary:
         workspace = Path(temporary)
@@ -775,6 +872,8 @@ def cases() -> list[Case]:
                  lane="toolchain"),
             Case("graded higher-order calls and callbacks through a locked import", _locked_graded_callback_import,
                  lane="toolchain"),
+            Case("dependent partial calls infer callback types through a locked import",
+                 _locked_dependent_partial_callback, lane="toolchain"),
             Case("graded type-polymorphic calls through a locked import", _locked_graded_type_import,
                  lane="toolchain"),
             Case("graded box callable and locked module interfaces", _locked_graded_box_import,

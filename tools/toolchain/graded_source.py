@@ -2994,6 +2994,23 @@ class _CoreLowerer:
         bod = self._lower_lambda_chain(params[1:], body_node, local_env, gvars, expected_ty=next_exp)
         return IRLam(puid, pname, tuple(_span(p)), s_g, r_g, dom_ty, bod, explicit_r)
 
+    def _lower_call_arguments(
+        self,
+        function: IRTerm,
+        function_type: IRTy,
+        args: list[Node],
+        env: Mapping[str, tuple[int, str, IRTy]],
+        gvars: Mapping[str, int],
+    ) -> IRTerm:
+        analyzer = _IRAnalyzer(self.domain)
+        for argument in args:
+            expected = function_type.dom if isinstance(function_type, IRPi) else None
+            value = self._lower_expr(argument, env, gvars, expected_ty=expected)
+            function = IRApp(function, value)
+            if isinstance(function_type, IRPi):
+                function_type = analyzer._app_ty(function_type.dom, function_type.cod, value, function_type.uid)
+        return function
+
     def _lower_call_expr(
         self,
         node: Node,
@@ -3042,12 +3059,7 @@ class _CoreLowerer:
                     cur_term = IRApp(cur_term, IRTypeVal(ta_ty))
                     if isinstance(cur_ty, IRPi):
                         cur_ty = _subst_uid_ty(cur_ty.cod, cur_ty.uid, rep_ty=ta_ty)
-                for a_node in args:
-                    a_val = self._lower_expr(a_node, env, gvars, expected_ty=cur_ty.dom if isinstance(cur_ty, IRPi) else None)
-                    cur_term = IRApp(cur_term, a_val)
-                    if isinstance(cur_ty, IRPi):
-                        cur_ty = _IRAnalyzer(self.domain)._app_ty(cur_ty.dom, cur_ty.cod, a_val, cur_ty.uid)
-                return cur_term
+                return self._lower_call_arguments(cur_term, cur_ty, args, env, gvars)
         cname = self._callee_path(callee)
         if cname is not None:
             short_c = cname.rsplit(".", 1)[-1]
@@ -3085,31 +3097,16 @@ class _CoreLowerer:
                 return IRInl(rhs_t, val, uname) if cidx == 0 else IRInr(lhs_t, val, uname)
             if cname in env:
                 uid, _, ty = env[cname]
-                cur: IRTerm = IRVar(uid)
-                cur_t = ty
-                for a_node in args:
-                    a_val = self._lower_expr(a_node, env, gvars, expected_ty=cur_t.dom if isinstance(cur_t, IRPi) else None)
-                    cur = IRApp(cur, a_val)
-                    if isinstance(cur_t, IRPi):
-                        cur_t = _IRAnalyzer(self.domain)._app_ty(cur_t.dom, cur_t.cod, a_val, cur_t.uid)
-                return cur
+                return self._lower_call_arguments(IRVar(uid), ty, args, env, gvars)
             resolved = self._resolve_callable_import(cname, node)
             if resolved is not None:
                 fn_term, fn_ty = resolved
-                cur = fn_term
-                cur_t = fn_ty
-                for a_node in args:
-                    a_val = self._lower_expr(a_node, env, gvars, expected_ty=cur_t.dom if isinstance(cur_t, IRPi) else None)
-                    cur = IRApp(cur, a_val)
-                    if isinstance(cur_t, IRPi):
-                        cur_t = _IRAnalyzer(self.domain)._app_ty(cur_t.dom, cur_t.cod, a_val, cur_t.uid)
-                return cur
-        # General lambda application `(params => body)(arg1, ...)`
+                return self._lower_call_arguments(fn_term, fn_ty, args, env, gvars)
         fn_term = self._lower_expr(callee, env, gvars)
-        cur = fn_term
-        for a_node in args:
-            cur = IRApp(cur, self._lower_expr(a_node, env, gvars))
-        return cur
+        analyzer = _IRAnalyzer(self.domain)
+        analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
+        fn_ty, _, _ = analyzer.infer(fn_term)
+        return self._lower_call_arguments(fn_term, fn_ty, args, env, gvars)
 
     def _lower_single_constructor_unpack(
         self,

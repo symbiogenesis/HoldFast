@@ -627,7 +627,8 @@ Proof. vm_compute. split; reflexivity. Qed.
 def _lending_span_break(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = (TOOLS / "tests" / "fixtures" / "lending-span-break.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
-        gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
+        parsed = parser.parse_source(compiled, source, surface=True)
+        gallina = elaborate(source, parsed).gallina
         bounded = source.replace(b"    requires values.CanRead",
                                  b"    requires values.Length == 4usize\n    requires values.CanRead")
         aliased = bounded.replace(b"    var visits", b"    let savedView = values.ReadOnly();\n    var visits")
@@ -751,6 +752,133 @@ Proof. vm_compute. repeat split; reflexivity. Qed.
     _replay_view_proof(gallina, proof, "LendingSpanBreak", [
         "lending_break_count_and_writeback", "lending_break_frame_and_freeze", "lending_break_observations",
     ], batch=batch)
+    ast = cast("Node", cast("object", parsed["ast"]))
+    [function] = cast("list[Node]", ast["declarations"])
+    _replay_lending_source_graph(loans.lower_function(function), batch=batch)
+
+
+def _replay_lending_source_graph(
+    lowered: loans.LoweredFunction, *, batch: rocq_cache.BatchChecker | None = None,
+) -> None:
+    """Replay the fixture's scoped loan on a fixed abstract element and frame."""
+    graph = lowered.graph
+    nodes = {node.name: node for node in graph.nodes}
+    [(grant, loan)] = [(node, node.event.loan) for node in graph.nodes if isinstance(node.event, loans.Borrow)]
+    ensure(loan.mode == "exclusive" and loan.scoped and loan.place == loans.Place(loan.parent, ("*",)),
+           f"expected a scoped exclusive owner element, got {loan}")
+    [read] = [node for node in graph.nodes if node.event == loans.Use(loan.name)]
+    [write] = [node for node in graph.nodes if node.event == loans.Access(loan.place, "write", loan.name)]
+    report = loans.analyze(lowered.owners, graph)
+    ensure(all(not path.issues and not path.retained_loans for path in report.paths),
+           f"the source graph had unresolved loan conflicts or retained loans: {report}")
+    [end] = {end for path in report.paths for end in path.restorations}
+    ensure(end == loans.Restoration(write.name, loan.name, loan.parent, loan.place),
+           f"expected restoration after the last element write, got {end}")
+
+    [header] = [node for node in graph.nodes if grant.name in node.successors]
+    [loop_exit] = [name for name in header.successors if name != grant.name]
+    [branch] = [node for node in graph.nodes if node != header and len(node.successors) == 2]
+    [terminal] = [node.name for node in graph.nodes if not node.successors]
+    ensure(nodes[terminal].event == loans.Return("return"), "expected the fixture's scalar return")
+
+    def straight(start: str, finish: str) -> list[str]:
+        path: list[str] = []
+        while start != finish:
+            ensure(start not in path, f"cycle before {finish} at {start}")
+            path.append(start)
+            [start] = nodes[start].successors
+        return path
+
+    prefix = straight(graph.entry, header.name)
+    body = [header.name, *straight(grant.name, branch.name), branch.name]
+    [break_start, back_start] = branch.successors
+    break_path = straight(break_start, loop_exit)
+    back_path = straight(back_start, header.name)
+    finish = [*straight(loop_exit, terminal), terminal]
+
+    points = {node.name: index for index, node in enumerate(graph.nodes)}
+    restoration_point = len(points)
+    literal = cast("Node", lowered.node_sites[write.name]["value"])
+    ensure(literal["kind"] == "nat" and literal["suffix"] == "u8", "expected a literal byte write")
+    written = int(cast("str", literal["value"]))
+    operations = {
+        grant.name: "IStep (OpBorrow 1 1 None trial_element LExclusive)",
+        read.name: "IStep (OpRead trial_element (Some 1))",
+        write.name: f"IStep (OpStableWrite trial_element (Some 1) {written})",
+    }
+
+    def nats(values: list[int]) -> str:
+        return "; ".join(str(value) for value in values)
+
+    entries: list[str] = []
+    for node in graph.nodes:
+        event = node.event
+        if node.name not in operations:
+            ensure(isinstance(event, (loans.Nop, loans.Drop, loans.InvalidateSymbol, loans.Return))
+                   or (isinstance(event, loans.Access) and event.via is None and not event.place.fields
+                       and (event.place.owner != loan.parent or event.kind == "read")),
+                   f"unmodeled resource operation at {node.name}: {event}")
+        successors = [restoration_point] if node.name == end.node else [points[n] for n in node.successors]
+        instruction = operations.get(node.name, "INop")
+        entries.append(f"trial_node {points[node.name]} ({instruction}) [{nats(successors)}]")
+    entries.append(f"trial_node {restoration_point} restore [{nats([points[n] for n in write.successors])}]")
+
+    def successors(path: list[str]) -> str:
+        result: list[int] = []
+        for name in path[1:]:
+            result.append(points[name])
+            if name == end.node:
+                result.append(restoration_point)
+        return nats(result)
+
+    empty = successors([*prefix, header.name, *finish])
+    normal = successors([*prefix, *body, *back_path, *body, *back_path, header.name, *finish])
+    early = successors([*prefix, *body, *break_path, *finish])
+    checked = [points[node.name] for node in (grant, read, write)]
+    live = "; ".join(f"({point}, 1)" for point in checked)
+    contains = "; ".join(f"({point}, 1, 1)" for point in checked)
+    proof = rf"""
+Local Definition trial_element := PElem (PRoot 1) 0.
+Local Definition trial_frame := PElem (PRoot 1) 1.
+Local Definition trial_node p instr successors :=
+  {{| cn_point := p; cn_instr := instr; cn_succs := successors |}}.
+Local Definition trial_cfg (restore : cfg_instr) : polonius_cfg :=
+  {{| cfg_entry := {points[graph.entry]}; cfg_nodes := [{'; '.join(entries)}]; cfg_exits := [{points[terminal]}];
+     cfg_issues := [({points[grant.name]}, 1, 1)]; cfg_subsets := [];
+     cfg_live := [{live}]; cfg_kills := [({restoration_point}, 1)]; cfg_contains := [{contains}] |}}.
+Local Definition trial_state (elements : list owner_val) : machine_state :=
+  {{| st_mem := [(1, {{| oe_borrowed := true; oe_val := VContainer 5 2 elements |}})];
+     st_loans := []; st_refs := []; st_next_bid := 10 |}}.
+Local Definition trial_input first := trial_state [VScalar first; VScalar 42].
+Local Definition trial_closed := trial_cfg (IStep (OpEndLoan 1)).
+Local Definition trial_open := trial_cfg INop.
+Local Definition observe (result : option (point_id * machine_state)) :=
+  match result with
+  | Some (_, state) => Some (read_scalar_mem (st_mem state) trial_element,
+                              read_scalar_mem (st_mem state) trial_frame)
+  | None => None
+  end.
+
+Example source_lending_empty :
+  check_scoped_loan_exit (trial_state []) trial_closed [{empty}] [1] =
+    Some ({points[terminal]}, trial_state []).
+Proof. vm_compute. reflexivity. Qed.
+
+Example source_lending_normal_and_early :
+  observe (check_scoped_loan_exit (trial_input 4) trial_closed [{normal}] [1]) = Some (Some 9, Some 42) /\
+  observe (check_scoped_loan_exit (trial_input 0) trial_closed [{early}] [1]) = Some (Some 9, Some 42).
+Proof. vm_compute. split; reflexivity. Qed.
+
+Example source_lending_retained_on_back_edge :
+  exec_cfg_path (trial_input 4) trial_open (cfg_entry trial_open) [{normal}] = None.
+Proof. vm_compute. reflexivity. Qed.
+
+Example source_lending_retained_on_break :
+  observe (exec_cfg_path (trial_input 0) trial_open (cfg_entry trial_open) [{early}]) = Some (Some 9, Some 42) /\
+  check_scoped_loan_exit (trial_input 0) trial_open [{early}] [1] = None.
+Proof. vm_compute. split; reflexivity. Qed.
+"""
+    _replay_loan_certificates(proof, "LendingSourceGraph", batch=batch)
 
 
 def _lending_filter_return(*, batch: rocq_cache.BatchChecker | None = None) -> None:
@@ -1795,20 +1923,25 @@ def _loan_certificate_rocq_soundness_replay(*, batch: rocq_cache.BatchChecker | 
             report = loans.analyze(lowered.owners, lowered.graph)
             examples.append(_BorrowMixin.build_rocq_certificate_example(f"cert_{fn_name}", report, lowered))
     ensure(len(examples) == 2, f"expected 2 certificate examples, got {len(examples)}")
+    _replay_loan_certificates("\n".join(examples), "CertReplay", batch=batch)
+
+
+def _replay_loan_certificates(
+    proof: str, stem: str, *, batch: rocq_cache.BatchChecker | None = None,
+) -> None:
     with contextlib.ExitStack() as stack:
         if batch is None:
             tp = Path(stack.enter_context(TemporaryDirectory(prefix="holdfast-loan-cert-replay-")))
-            stem = "CertReplay"
         else:
             tp = batch.work_dir
-            stem = batch.unique_stem("CertReplay")
+            stem = batch.unique_stem(stem)
         rocq_cache.materialize_repo_units(TOOLS.parent, tp, ("loan_semantics.v", "loan_soundness.v"))
         (tp / f"{stem}.v").write_text(
             "From Stdlib Require Import List ZArith Bool.\n"
             "Import ListNotations.\n"
             "Require Import loan_semantics loan_soundness.\n"
             "Import LoanSemantics LoanSoundness.\n"
-            + "\n".join(examples),
+            + proof,
             encoding="utf-8",
         )
         res = subprocess.run([*proofenv.rocq_command(), "-q", f"{stem}.v"], cwd=tp,
