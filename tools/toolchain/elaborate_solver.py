@@ -24,6 +24,43 @@ from toolchain.elaborate_types import (
 if TYPE_CHECKING:
     from toolchain.elaborate import _Elaborator
 
+_NEGATE_NAT_FLIP: dict[str, str] = {
+    "<": ">=",
+    "<=": ">",
+    ">": "<=",
+    ">=": "<",
+    "eq_nat": "ne_nat",
+    "ne_nat": "eq_nat",
+    "char_lt": "char_ge",
+    "char_le": "char_gt",
+    "char_gt": "char_le",
+    "char_ge": "char_lt",
+    "char_eq": "char_ne",
+    "char_ne": "char_eq",
+    "eq_bool": "ne_bool",
+    "ne_bool": "eq_bool",
+    "eq_unit": "ne_unit",
+    "ne_unit": "eq_unit",
+}
+_NEGATE_INT_FLIP: dict[str, str] = {"lt": "ge", "le": "gt", "gt": "le", "ge": "lt", "eq": "ne", "ne": "eq"}
+_CMP_CONST_MAP: dict[str, str] = {
+    "<": "lt",
+    "<=": "le",
+    ">": "gt",
+    ">=": "ge",
+    "eq_nat": "eq",
+    "ne_nat": "ne",
+    "char_lt": "lt",
+    "char_le": "le",
+    "char_gt": "gt",
+    "char_ge": "ge",
+    "char_eq": "eq",
+    "char_ne": "ne",
+}
+_CMP_OPS = frozenset({"lt", "le", "gt", "ge", "eq", "ne"})
+_SPAN_META_CONSTS = frozenset({"Span_Base", "Span_Length", "Span_Tag", "Span_PermRead", "Span_PermWrite"})
+_UNWRAP_UNARY_CONSTS = frozenset({"nat_to_usize", "char_to_nat", "char_to_u32", "char_from_u8"})
+
 
 def _tighter_upper(a: int | None, b: int | None) -> int | None:
     if a is None:
@@ -98,33 +135,14 @@ class _SolverMixin:
             return _apps(_constant("||"), self._negate_bool_term(args[0]), self._negate_bool_term(args[1]))
         if head.kind == "const" and isinstance(head.value, str) and len(args) == 2:
             cname = head.value
-            flip_nat = {
-                "<": ">=",
-                "<=": ">",
-                ">": "<=",
-                ">=": "<",
-                "eq_nat": "ne_nat",
-                "ne_nat": "eq_nat",
-                "char_lt": "char_ge",
-                "char_le": "char_gt",
-                "char_gt": "char_le",
-                "char_ge": "char_lt",
-                "char_eq": "char_ne",
-                "char_ne": "char_eq",
-                "eq_bool": "ne_bool",
-                "ne_bool": "eq_bool",
-                "eq_unit": "ne_unit",
-                "ne_unit": "eq_unit",
-            }
-            if cname in flip_nat:
-                return _apps(_constant(flip_nat[cname]), args[0], args[1])
+            if cname in _NEGATE_NAT_FLIP:
+                return _apps(_constant(_NEGATE_NAT_FLIP[cname]), args[0], args[1])
             if cname.startswith("int_"):
                 prefix, spec_name = cname.rsplit("_", 1)
                 if spec_name in _INT_SPECS:
                     op = prefix[4:]
-                    flip_int = {"lt": "ge", "le": "gt", "gt": "le", "ge": "lt", "eq": "ne", "ne": "eq"}
-                    if op in flip_int:
-                        return _apps(_constant(f"int_{flip_int[op]}_{spec_name}"), args[0], args[1])
+                    if op in _NEGATE_INT_FLIP:
+                        return _apps(_constant(f"int_{_NEGATE_INT_FLIP[op]}_{spec_name}"), args[0], args[1])
         return _app(_constant("!"), w)
 
     def _slots_predicate_components(
@@ -161,6 +179,8 @@ class _SolverMixin:
         expanded: list[_Term] = []
         seen: set[_Term] = set()
         queue = deque(raw_facts)
+        has_impl = False
+        impl_const = _constant("==>")
         while queue:
             item = self.whnf(queue.popleft())
             if item.kind in {"sum_match", "pair_match", "unit_match", "sigT_match"} and len(item.args) >= 2:
@@ -204,13 +224,15 @@ class _SolverMixin:
             if item not in seen:
                 seen.add(item)
                 expanded.append(item)
+                if head == impl_const and len(args) == 2:
+                    has_impl = True
                 queue.extend(self._slots_predicate_components(head, args))
-        changed = True
+        changed = has_impl
         while changed:
             changed = False
             for f_item in list(expanded):
                 fh, fa = self.spine(f_item)
-                if fh == _constant("==>") and len(fa) == 2:
+                if fh == impl_const and len(fa) == 2:
                     ant = self.whnf(fa[0])
                     con = self.whnf(fa[1])
                     if ant in seen and con not in seen:
@@ -228,27 +250,13 @@ class _SolverMixin:
         if head.kind != "const" or not isinstance(head.value, str) or len(args) != 2:
             return None
         cname = head.value
-        nat_map = {
-            "<": "lt",
-            "<=": "le",
-            ">": "gt",
-            ">=": "ge",
-            "eq_nat": "eq",
-            "ne_nat": "ne",
-            "char_lt": "lt",
-            "char_le": "le",
-            "char_gt": "gt",
-            "char_ge": "ge",
-            "char_eq": "eq",
-            "char_ne": "ne",
-        }
-        if cname in nat_map:
-            return nat_map[cname], None, args[0], args[1]
+        if cname in _CMP_CONST_MAP:
+            return _CMP_CONST_MAP[cname], None, args[0], args[1]
         if cname.startswith("int_"):
             prefix, spec_name = cname.rsplit("_", 1)
             spec = _INT_SPECS.get(spec_name)
             op = prefix[4:]
-            if spec is not None and op in {"lt", "le", "gt", "ge", "eq", "ne"}:
+            if spec is not None and op in _CMP_OPS:
                 return op, spec, args[0], args[1]
         return None
 
@@ -452,11 +460,13 @@ class _SolverMixin:
 
     def _collapse_span_metadata(self: _Elaborator, term: _Term) -> _Term:
         w = self.whnf(term)
+        if w.kind != "app":
+            return w
         head, args = self.spine(w)
         if (
             head.kind == "const"
             and isinstance(head.value, str)
-            and head.value in {"Span_Base", "Span_Length", "Span_Tag", "Span_PermRead", "Span_PermWrite"}
+            and head.value in _SPAN_META_CONSTS
             and len(args) == 2
         ):
             elem = args[0]
@@ -479,7 +489,7 @@ class _SolverMixin:
                 and (
                     head.value.startswith("int_to_nat_")
                     or head.value.startswith("int_from_")
-                    or head.value in {"nat_to_usize", "char_to_nat", "char_to_u32", "char_from_u8"}
+                    or head.value in _UNWRAP_UNARY_CONSTS
                 )
             ):
                 curr = self._collapse_span_metadata(args[0])
@@ -1034,11 +1044,16 @@ class _SolverMixin:
             return True
         head, args = self.spine(w)
         if head == _constant("&&") and len(args) == 2:
-            if not self._prove_bool_precondition(args[0], environment, depth, _facts=(facts, fact_set)):
+            lhs, rhs = args
+            if lhs not in fact_set and not self._prove_bool_precondition(
+                lhs, environment, depth, _facts=(facts, fact_set)
+            ):
                 return False
-            self.active_facts.append(args[0])
+            if rhs in fact_set:
+                return True
+            self.active_facts.append(lhs)
             try:
-                return self._prove_bool_precondition(args[1], environment, depth)
+                return self._prove_bool_precondition(rhs, environment, depth)
             finally:
                 self.active_facts.pop()
         if head == _constant("||") and len(args) == 2:

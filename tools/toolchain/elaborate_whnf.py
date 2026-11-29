@@ -29,6 +29,14 @@ if TYPE_CHECKING:
     from toolchain.elaborate import _Elaborator
 
 
+_WHNF_TERMINAL_KINDS = frozenset({
+    "var", "sort", "pi", "lam", "meta",
+    "int", "bool", "char", "unit",
+    "prod", "pair", "sigT", "existT", "ex", "ex_intro",
+    "sum", "inl", "inr", "fix", "raw",
+})
+
+
 class _WhnfMixin:
     def _static_scalar_kind(self: _Elaborator, value_type: _Term) -> str | None:
         if self._int_spec(value_type) is not None:
@@ -133,8 +141,12 @@ class _WhnfMixin:
     def whnf(self: _Elaborator, term: _Term) -> _Term:
         self.tick()
         term = self.resolve(term)
+        kind = term.kind
+        if kind in _WHNF_TERMINAL_KINDS or (
+            kind == "const" and term.value not in self.definitions
+        ):
+            return term
         if self.static_forbidden is None and self._unsolved_metas == 0:
-            self.decl_first_meta = len(self.metas)
             tid = id(term)
             cached = self.whnf_cache.get(tid)
             if cached is not None:

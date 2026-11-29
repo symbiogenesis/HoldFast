@@ -115,6 +115,8 @@ class _DeclarationsMixin:
 
     def complete(self: _Elaborator, term: _Term, memo: dict[int, tuple[_Term, _Term]] | None = None) -> _Term:
         """Resolve inference variables before a term crosses its elaborator's boundary."""
+        if term.kind == "raw":
+            return term
         if memo is None:
             memo = {}
         tid = id(term)
@@ -123,6 +125,9 @@ class _DeclarationsMixin:
         original = term
         self.tick()
         term = self.resolve(term)
+        if term.kind == "raw":
+            memo[tid] = (original, term)
+            return term
         if term.kind == "meta":
             raise self.fail("inference", "unresolved inference variable; add a type or generic argument")
         if term.args:
@@ -3070,7 +3075,6 @@ class _DeclarationsMixin:
         self.site = node
         self.reset_budget()
         first_meta = len(self.metas)
-        self.decl_first_meta = first_meta
         self.whnf_cache.clear()
         self._bool_facts_cache.clear()
         self.mutable_locals.clear()
@@ -4142,134 +4146,150 @@ class _DeclarationsMixin:
             )
 
     def render(self: _Elaborator, term: _Term) -> str:
-        self.tick()
-        term = self.resolve(term)
-        kind = term.kind
-        if kind == "sort":
-            return "Prop" if term.value == -1 else f"Type@{{holdfast_u{term.value}}}"
-        if kind == "var":
-            return f"holdfast_v{term.value}"
-        if kind == "const":
-            name = cast("str", term.value)
-            if name in _GALLINA:
-                return _GALLINA[name]
-            if name in self.definitions or name in self.constants:
-                return name
-            raise self.fail("protocol", "unmapped internal constant")
-        if kind == "nat":
-            return f"({term.value} : Corelib.Init.Datatypes.nat)"
-        if kind == "char":
-            return f"(holdfast_mk_char ({term.value} : Corelib.Init.Datatypes.nat))"
-        if kind == "int":
-            spec = cast("_IntSpec", self._int_spec(term.args[0]))
-            int_val = cast("int", term.value)
-            unsigned = int_val & ((1 << spec.bits) - 1)
-            bits_term = "holdfast_bnil"
-            for nib_idx in range(0, spec.bits, 4):
-                nib = (unsigned >> nib_idx) & 0xF
-                bits_term = f"(holdfast_x{nib:x} {bits_term})"
-            return f"(@holdfast_mk_int ({spec.tag} : Corelib.Init.Datatypes.nat) {bits_term})"
-        if kind == "bool":
-            return "Corelib.Init.Datatypes.true" if term.value else "Corelib.Init.Datatypes.false"
-        if kind == "unit":
-            return "Corelib.Init.Datatypes.tt"
-        if kind == "static":
-            value = term.args[1] if self.free(term) else self.whnf(term)
-            return self.render(value)
-        if kind == "let":
-            domain, value, body = term.args
-            return (f"(let holdfast_v{term.value} : {self.render(domain)} := {self.render(value)} "
-                    f"in {self.render(body)})")
-        if kind == "fix":
-            sig, lam_body, struct_var_term, _ = term.args
-            binders: list[str] = []
-            curr_lam = self.resolve(lam_body)
-            curr_sig = self.resolve(sig)
-            while curr_lam.kind == "lam" and curr_sig.kind == "pi":
-                domain = curr_lam.args[0]
-                binders.append(f"(holdfast_v{curr_lam.value} : {self.render(domain)})")
-                curr_lam = self.resolve(curr_lam.args[1])
-                curr_sig = self.resolve(curr_sig.args[1])
-            binder_str = " ".join(binders)
-            struct_name = f"holdfast_v{struct_var_term.value}"
-            return (
-                f"(fix holdfast_v{term.value} {binder_str} {{struct {struct_name}}} : "
-                f"{self.render(curr_sig)} := {self.render(curr_lam)})"
-            )
-        if kind in {"pi", "lam"}:
-            domain, body = term.args
-            binder = f"holdfast_v{term.value} : {self.render(domain)}"
-            return (f"(forall ({binder}), {self.render(body)})" if kind == "pi"
-                    else f"(fun ({binder}) => {self.render(body)})")
-        if kind == "app":
-            head, arguments = self.spine(term)
-            rendered_head = self.render(head)
-            prefix = "(@" if (head.kind == "const" and not rendered_head.startswith("(")) else "("
-            return prefix + rendered_head + " " + " ".join(self.render(value) for value in arguments) + ")"
-        if kind == "prod":
-            return f"(@Corelib.Init.Datatypes.prod {self.render(term.args[0])} {self.render(term.args[1])})"
-        if kind == "pair":
-            return "(@Corelib.Init.Datatypes.pair " + " ".join(self.render(value) for value in term.args) + ")"
-        if kind == "sigT":
-            return f"(@Corelib.Init.Specif.sigT {self.render(term.args[0])} {self.render(term.args[1])})"
-        if kind == "existT":
-            return "(@Corelib.Init.Specif.existT " + " ".join(self.render(value) for value in term.args) + ")"
-        if kind in {"projT1", "projT2"}:
-            return f"(@Corelib.Init.Specif.{kind} " + " ".join(self.render(value) for value in term.args) + ")"
-        if kind == "ex":
-            return f"(@Corelib.Init.Logic.ex {self.render(term.args[0])} {self.render(term.args[1])})"
-        if kind == "ex_intro":
-            return "(@Corelib.Init.Logic.ex_intro " + " ".join(self.render(value) for value in term.args) + ")"
-        if kind == "sum":
-            return f"(@Corelib.Init.Datatypes.sum {self.render(term.args[0])} {self.render(term.args[1])})"
-        if kind in {"inl", "inr"}:
-            return f"(@Corelib.Init.Datatypes.{kind} " + " ".join(self.render(value) for value in term.args) + ")"
-        if kind == "if":
-            _, condition, yes, no = term.args
-            return f"(if {self.render(condition)} then {self.render(yes)} else {self.render(no)})"
-        if kind == "bool_match":
-            motive, scrutinee, yes, no = term.args
-            binder = f"holdfast_v{motive.value}"
-            return (f"(match {self.render(scrutinee)} as {binder} return {self.render(motive.args[1])} with "
-                    f"| Corelib.Init.Datatypes.true => {self.render(yes)} "
-                    f"| Corelib.Init.Datatypes.false => {self.render(no)} end)")
-        if kind == "unit_match":
-            motive, scrutinee, body = term.args
-            binder = f"holdfast_v{motive.value}"
-            return (f"(match {self.render(scrutinee)} as {binder} return {self.render(motive.args[1])} with "
-                    f"| Corelib.Init.Datatypes.tt => {self.render(body)} end)")
-        if kind == "pair_match":
-            motive, scrutinee, branch = term.args
-            inner = branch.args[1]
-            binder = f"holdfast_v{motive.value}"
-            left_binder = f"holdfast_v{branch.value}"
-            right_binder = f"holdfast_v{inner.value}"
-            return (f"(match {self.render(scrutinee)} as {binder} return {self.render(motive.args[1])} with "
-                    f"| @Corelib.Init.Datatypes.pair _ _ {left_binder} {right_binder} => {self.render(inner.args[1])} end)")
-        if kind == "sigT_match":
-            motive, scrutinee, branch = term.args
-            inner = branch.args[1]
-            binder = f"holdfast_v{motive.value}"
-            fst_binder = f"holdfast_v{branch.value}"
-            snd_binder = f"holdfast_v{inner.value}"
-            return (f"(match {self.render(scrutinee)} as {binder} return {self.render(motive.args[1])} with "
-                    f"| @Corelib.Init.Specif.existT _ _ {fst_binder} {snd_binder} => {self.render(inner.args[1])} end)")
-        if kind == "sum_match":
-            motive, scrutinee, left_branch, right_branch = term.args
-            binder = f"holdfast_v{motive.value}"
-            left_binder = f"holdfast_v{left_branch.value}"
-            right_binder = f"holdfast_v{right_branch.value}"
-            return (f"(match {self.render(scrutinee)} as {binder} return {self.render(motive.args[1])} with "
-                    f"| @Corelib.Init.Datatypes.inl _ _ {left_binder} => {self.render(left_branch.args[1])} "
-                    f"| @Corelib.Init.Datatypes.inr _ _ {right_binder} => {self.render(right_branch.args[1])} end)")
-        if kind == "nat_match":
-            motive, scrutinee, zero_branch, succ_branch = term.args
-            binder = f"holdfast_v{motive.value}"
-            pred_binder = f"holdfast_v{succ_branch.value}"
-            return (f"(match {self.render(scrutinee)} as {binder} return {self.render(motive.args[1])} with "
-                    f"| Corelib.Init.Datatypes.O => {self.render(zero_branch)} "
-                    f"| Corelib.Init.Datatypes.S {pred_binder} => {self.render(succ_branch.args[1])} end)")
-        raise self.fail("inference", "cannot emit an unresolved term")
+        memo: dict[int, tuple[_Term, str]] = {}
+
+        def go(node: _Term) -> str:
+            if node.kind == "raw":
+                return str(node.value)
+            tid = id(node)
+            cached = memo.get(tid)
+            if cached is not None and cached[0] is node:
+                return cached[1]
+            self.tick()
+            resolved = self.resolve(node)
+            kind = resolved.kind
+            if kind == "raw":
+                out = str(resolved.value)
+            elif kind == "sort":
+                out = "Prop" if resolved.value == -1 else f"Type@{{holdfast_u{resolved.value}}}"
+            elif kind == "var":
+                out = f"holdfast_v{resolved.value}"
+            elif kind == "const":
+                name = cast("str", resolved.value)
+                if name in _GALLINA:
+                    out = _GALLINA[name]
+                elif name in self.definitions or name in self.constants:
+                    out = name
+                else:
+                    raise self.fail("protocol", "unmapped internal constant")
+            elif kind == "nat":
+                out = f"({resolved.value} : Corelib.Init.Datatypes.nat)"
+            elif kind == "char":
+                out = f"(holdfast_mk_char ({resolved.value} : Corelib.Init.Datatypes.nat))"
+            elif kind == "int":
+                spec = cast("_IntSpec", self._int_spec(resolved.args[0]))
+                int_val = cast("int", resolved.value)
+                unsigned = int_val & ((1 << spec.bits) - 1)
+                bits_term = "holdfast_bnil"
+                for nib_idx in range(0, spec.bits, 4):
+                    nib = (unsigned >> nib_idx) & 0xF
+                    bits_term = f"(holdfast_x{nib:x} {bits_term})"
+                out = f"(@holdfast_mk_int ({spec.tag} : Corelib.Init.Datatypes.nat) {bits_term})"
+            elif kind == "bool":
+                out = "Corelib.Init.Datatypes.true" if resolved.value else "Corelib.Init.Datatypes.false"
+            elif kind == "unit":
+                out = "Corelib.Init.Datatypes.tt"
+            elif kind == "static":
+                value = resolved.args[1] if self.free(resolved) else self.whnf(resolved)
+                out = go(value)
+            elif kind == "let":
+                domain, value, body = resolved.args
+                out = f"(let holdfast_v{resolved.value} : {go(domain)} := {go(value)} in {go(body)})"
+            elif kind == "fix":
+                sig, lam_body, struct_var_term, _ = resolved.args
+                binders: list[str] = []
+                curr_lam = self.resolve(lam_body)
+                curr_sig = self.resolve(sig)
+                while curr_lam.kind == "lam" and curr_sig.kind == "pi":
+                    domain = curr_lam.args[0]
+                    binders.append(f"(holdfast_v{curr_lam.value} : {go(domain)})")
+                    curr_lam = self.resolve(curr_lam.args[1])
+                    curr_sig = self.resolve(curr_sig.args[1])
+                binder_str = " ".join(binders)
+                struct_name = f"holdfast_v{struct_var_term.value}"
+                out = (
+                    f"(fix holdfast_v{resolved.value} {binder_str} {{struct {struct_name}}} : "
+                    f"{go(curr_sig)} := {go(curr_lam)})"
+                )
+            elif kind in {"pi", "lam"}:
+                domain, body = resolved.args
+                binder = f"holdfast_v{resolved.value} : {go(domain)}"
+                out = (f"(forall ({binder}), {go(body)})" if kind == "pi"
+                       else f"(fun ({binder}) => {go(body)})")
+            elif kind == "app":
+                head, arguments = self.spine(resolved)
+                rendered_head = go(head)
+                prefix = "(@" if (head.kind == "const" and not rendered_head.startswith("(")) else "("
+                out = prefix + rendered_head + " " + " ".join(go(value) for value in arguments) + ")"
+            elif kind == "prod":
+                out = f"(@Corelib.Init.Datatypes.prod {go(resolved.args[0])} {go(resolved.args[1])})"
+            elif kind == "pair":
+                out = "(@Corelib.Init.Datatypes.pair " + " ".join(go(value) for value in resolved.args) + ")"
+            elif kind == "sigT":
+                out = f"(@Corelib.Init.Specif.sigT {go(resolved.args[0])} {go(resolved.args[1])})"
+            elif kind == "existT":
+                out = "(@Corelib.Init.Specif.existT " + " ".join(go(value) for value in resolved.args) + ")"
+            elif kind in {"projT1", "projT2"}:
+                out = f"(@Corelib.Init.Specif.{kind} " + " ".join(go(value) for value in resolved.args) + ")"
+            elif kind == "ex":
+                out = f"(@Corelib.Init.Logic.ex {go(resolved.args[0])} {go(resolved.args[1])})"
+            elif kind == "ex_intro":
+                out = "(@Corelib.Init.Logic.ex_intro " + " ".join(go(value) for value in resolved.args) + ")"
+            elif kind == "sum":
+                out = f"(@Corelib.Init.Datatypes.sum {go(resolved.args[0])} {go(resolved.args[1])})"
+            elif kind in {"inl", "inr"}:
+                out = f"(@Corelib.Init.Datatypes.{kind} " + " ".join(go(value) for value in resolved.args) + ")"
+            elif kind == "if":
+                _, condition, yes, no = resolved.args
+                out = f"(if {go(condition)} then {go(yes)} else {go(no)})"
+            elif kind == "bool_match":
+                motive, scrutinee, yes, no = resolved.args
+                binder = f"holdfast_v{motive.value}"
+                out = (f"(match {go(scrutinee)} as {binder} return {go(motive.args[1])} with "
+                       f"| Corelib.Init.Datatypes.true => {go(yes)} "
+                       f"| Corelib.Init.Datatypes.false => {go(no)} end)")
+            elif kind == "unit_match":
+                motive, scrutinee, body = resolved.args
+                binder = f"holdfast_v{motive.value}"
+                out = (f"(match {go(scrutinee)} as {binder} return {go(motive.args[1])} with "
+                       f"| Corelib.Init.Datatypes.tt => {go(body)} end)")
+            elif kind == "pair_match":
+                motive, scrutinee, branch = resolved.args
+                inner = branch.args[1]
+                binder = f"holdfast_v{motive.value}"
+                left_binder = f"holdfast_v{branch.value}"
+                right_binder = f"holdfast_v{inner.value}"
+                out = (f"(match {go(scrutinee)} as {binder} return {go(motive.args[1])} with "
+                       f"| @Corelib.Init.Datatypes.pair _ _ {left_binder} {right_binder} => {go(inner.args[1])} end)")
+            elif kind == "sigT_match":
+                motive, scrutinee, branch = resolved.args
+                inner = branch.args[1]
+                binder = f"holdfast_v{motive.value}"
+                fst_binder = f"holdfast_v{branch.value}"
+                snd_binder = f"holdfast_v{inner.value}"
+                out = (f"(match {go(scrutinee)} as {binder} return {go(motive.args[1])} with "
+                       f"| @Corelib.Init.Specif.existT _ _ {fst_binder} {snd_binder} => {go(inner.args[1])} end)")
+            elif kind == "sum_match":
+                motive, scrutinee, left_branch, right_branch = resolved.args
+                binder = f"holdfast_v{motive.value}"
+                left_binder = f"holdfast_v{left_branch.value}"
+                right_binder = f"holdfast_v{right_branch.value}"
+                out = (f"(match {go(scrutinee)} as {binder} return {go(motive.args[1])} with "
+                       f"| @Corelib.Init.Datatypes.inl _ _ {left_binder} => {go(left_branch.args[1])} "
+                       f"| @Corelib.Init.Datatypes.inr _ _ {right_binder} => {go(right_branch.args[1])} end)")
+            elif kind == "nat_match":
+                motive, scrutinee, zero_branch, succ_branch = resolved.args
+                binder = f"holdfast_v{motive.value}"
+                pred_binder = f"holdfast_v{succ_branch.value}"
+                out = (f"(match {go(scrutinee)} as {binder} return {go(motive.args[1])} with "
+                       f"| Corelib.Init.Datatypes.O => {go(zero_branch)} "
+                       f"| Corelib.Init.Datatypes.S {pred_binder} => {go(succ_branch.args[1])} end)")
+            else:
+                raise self.fail("inference", "cannot emit an unresolved term")
+            memo[tid] = (node, out)
+            return out
+
+        return go(term)
 
     def _split_and_conjuncts(self: _Elaborator, term: _Term) -> list[_Term]:
         w = self.whnf(term)

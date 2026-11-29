@@ -121,6 +121,9 @@ __all__ = [
 ]
 
 
+_EMPTY_INT_FROZENSET: frozenset[int] = frozenset[int]()
+
+
 class _Elaborator(
     _GradedMixin,
     _WhnfMixin,
@@ -159,7 +162,6 @@ class _Elaborator(
         self.metas: list[_Meta] = []
         self._meta_trail: list[tuple[int, frozenset[int], _Term | None]] = []
         self._unsolved_metas = 0
-        self.decl_first_meta = 0
         self._cached_loans_structs: tuple[int, dict[str, loans._StructInfo]] | None = None
         self.whnf_cache: dict[int, tuple[_Term, _Term]] = {}
         self._bool_facts_cache: dict[tuple[int, tuple[_Term, ...]], tuple[list[_Term], set[_Term]]] = {}
@@ -336,9 +338,6 @@ class _Elaborator(
             if not unchanged:
                 self.whnf_cache.clear()
                 self._bool_facts_cache.clear()
-            self.decl_first_meta = next(
-                (index for index, meta in enumerate(saved) if meta.solution is None), len(saved)
-            )
             return
         saved_len, saved_trail = saved
         if len(self.metas) == saved_len and len(self._meta_trail) == saved_trail:
@@ -362,7 +361,6 @@ class _Elaborator(
             del self.metas[saved_len:]
         self.whnf_cache.clear()
         self._bool_facts_cache.clear()
-        self.decl_first_meta = min(self.decl_first_meta, saved_len)
 
     @contextmanager
     def speculative_metas(self) -> Generator[tuple[int, int]]:
@@ -1042,49 +1040,67 @@ class _Elaborator(
                 return resolved
             new_args = tuple(new_list)
         res = _Term(resolved.kind, resolved.value, new_args)
-        t_entry = self.checked_zero_type_codomains.get(tid)
-        r_entry = self.checked_zero_type_codomains.get(id(resolved))
-        inherited = (
-            t_entry[1]
-            if t_entry is not None and t_entry[0] is term
-            else (r_entry[1] if r_entry is not None and r_entry[0] is resolved else None)
-        )
-        if inherited is not None and inherited:
-            remaining = frozenset(v for v in inherited if v != variable)
-            if remaining:
-                existing_res = self.checked_zero_type_codomains.get(id(res))
-                existing_vars = (
-                    existing_res[1]
-                    if existing_res is not None and existing_res[0] is res
-                    else frozenset()
-                )
-                self.checked_zero_type_codomains[id(res)] = (res, existing_vars | remaining)
+        if self.checked_zero_type_codomains:
+            t_entry = self.checked_zero_type_codomains.get(tid)
+            r_entry = self.checked_zero_type_codomains.get(id(resolved))
+            inherited = (
+                t_entry[1]
+                if t_entry is not None and t_entry[0] is term
+                else (r_entry[1] if r_entry is not None and r_entry[0] is resolved else None)
+            )
+            if inherited is not None and inherited:
+                remaining = frozenset(v for v in inherited if v != variable)
+                if remaining:
+                    existing_res = self.checked_zero_type_codomains.get(id(res))
+                    existing_vars = (
+                        existing_res[1]
+                        if existing_res is not None and existing_res[0] is res
+                        else frozenset()
+                    )
+                    self.checked_zero_type_codomains[id(res)] = (res, existing_vars | remaining)
         memo[tid] = (term, res)
         return res
+
+    def _free_frozen(
+        self, term: _Term, memo: dict[int, tuple[_Term, frozenset[int]]]
+    ) -> frozenset[int]:
+        if term._var_mask == 0:
+            return _EMPTY_INT_FROZENSET
+        tid = id(term)
+        cached = memo.get(tid)
+        if cached is not None:
+            return cached[1]
+        self.tick()
+        term = self.resolve(term)
+        if term.kind == "var":
+            fset = frozenset((cast("int", term.value),))
+            memo[tid] = (term, fset)
+            return fset
+        args = term.args
+        if len(args) == 1:
+            acc = self._free_frozen(args[0], memo)
+            if term.kind in {"pi", "lam", "let", "fix"}:
+                v = cast("int", term.value)
+                if v in acc:
+                    acc = acc - {v}
+            memo[tid] = (term, acc)
+            return acc
+        result: set[int] = set()
+        for argument in args:
+            if argument._var_mask:
+                result.update(self._free_frozen(argument, memo))
+        if term.kind in {"pi", "lam", "let", "fix"}:
+            result.discard(cast("int", term.value))
+        fset = frozenset(result) if result else _EMPTY_INT_FROZENSET
+        memo[tid] = (term, fset)
+        return fset
 
     def free(
         self, term: _Term, memo: dict[int, tuple[_Term, frozenset[int]]] | None = None
     ) -> set[int]:
         if term._var_mask == 0:
             return set()
-        if memo is None:
-            memo = {}
-        tid = id(term)
-        if tid in memo:
-            return set(memo[tid][1])
-        self.tick()
-        term = self.resolve(term)
-        if term.kind == "var":
-            fset = frozenset({cast("int", term.value)})
-            memo[tid] = (term, fset)
-            return set(fset)
-        result: set[int] = set()
-        for argument in term.args:
-            result.update(self.free(argument, memo))
-        if term.kind in {"pi", "lam", "let", "fix"}:
-            result.discard(cast("int", term.value))
-        memo[tid] = (term, frozenset(result))
-        return result
+        return set(self._free_frozen(term, {} if memo is None else memo))
 
 
     def reset_budget(self) -> None:

@@ -610,16 +610,6 @@ class _GradedMixin:
             scrutinee=scrutinee,
         )
 
-    def complete(self: _Elaborator, term: _Term, memo: dict[int, tuple[_Term, _Term]] | None = None) -> _Term:
-        if term.kind == "raw":
-            return term
-        return super().complete(term, memo)  # type: ignore[misc]
-
-    def render(self: _Elaborator, term: _Term) -> str:
-        if term.kind == "raw":
-            return str(term.value)
-        return super().render(term)  # type: ignore[misc]
-
     def _register_checked_zero_binders(
         self: _Elaborator,
         decl_name: str,
