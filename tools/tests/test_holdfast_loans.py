@@ -1991,6 +1991,7 @@ End {name}Trial.
         exports.extend((f"{name}Trial.owner_coordinate_writeback", f"{name}Trial.owner_coordinate_entry_is_inhabited"))
     updated_client = clients["Updated"]
     proof += rf"""
+From Stdlib Require Import Lists.List.
 Module UpdatedTrial.
 Local Definition trial_byte (n : nat) := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
 Local Definition trial_index (n : nat) := holdfast_mk_int 4 (holdfast_nat_to_bits 64 n).
@@ -2124,6 +2125,7 @@ public byte ReadSelected(Span<byte> left, Span<byte> right, bool first, usize i)
     [client] = re.findall(r"^Definition (holdfast_d\d+_CopySelected) :", gallina, re.MULTILINE)
     [copy] = re.findall(r"^Definition (holdfast_d\d+_CopyPeer) :", gallina, re.MULTILINE)
     proof = rf"""
+From Stdlib Require Import Lists.List.
 Import HoldFast_CorrelatedIndexedLoans.
 Local Definition trial_index (n : nat) := holdfast_mk_int 4 (holdfast_nat_to_bits 64 n).
 Local Definition trial_byte (n : nat) := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
