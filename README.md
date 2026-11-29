@@ -19,8 +19,11 @@ application profile requires qualification of its runtime and foreign bindings
 and a comparison with a host-native application.
 [Release delivery](PLAN.md#holdfast-first-release-delivery)
 
-Try the [interactive playground](https://symbiogenesis.github.io/HoldFast/) or
-browse the [authored examples](examples/). The
+Try the [HoldFast Playground](https://symbiogenesis.github.io/HoldFast/) and its
+guides to [borrow checking](https://symbiogenesis.github.io/HoldFast/borrow-checking/),
+[graded types](https://symbiogenesis.github.io/HoldFast/graded-types/), and
+[formal verification](https://symbiogenesis.github.io/HoldFast/formal-verification/).
+Browse the [authored examples](examples/) for more HoldFast source. The
 [language reference](docs/language/reference.md) describes the surface syntax and
 marks the boundaries between the development tools and the language design.
 

@@ -99,14 +99,16 @@ def _static_refusals() -> None:
 
 
 @contextmanager
-def _running(prepared: Path | None = None) -> Generator[playground.PlaygroundServer]:
+def _running(prepared: Path | None = None, *, assets: Path | None = None) -> Generator[playground.PlaygroundServer]:
     with tempfile.TemporaryDirectory(prefix="holdfast-http-") as temporary:
-        assets = Path(temporary)
-        (assets / "index.html").write_text("<!doctype html><title>HoldFast fixture</title>", encoding="utf-8")
-        (assets / "app.mjs").write_text("export const fixture = true;", encoding="utf-8")
-        (assets / "style.css").write_text("body { color: black; }", encoding="utf-8")
+        fixture = Path(temporary)
+        if assets is None:
+            assets = fixture
+            (assets / "index.html").write_text("<!doctype html><title>HoldFast fixture</title>", encoding="utf-8")
+            (assets / "app.mjs").write_text("export const fixture = true;", encoding="utf-8")
+            (assets / "style.css").write_text("body { color: black; }", encoding="utf-8")
         if prepared is None:
-            prepared = assets / "holdfast-parser"
+            prepared = fixture / "holdfast-parser"
             prepared.write_bytes(b"test parser identity")
         with playground.PlaygroundServer(0, assets=assets, mathematical_parser=prepared) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -306,8 +308,11 @@ def _authoring_worker_refusals() -> None:
 
 
 def _http_authority_and_bounds() -> None:
-    with _running() as server:
-        for path in ("/", "/index.html", "/app.mjs", "/style.css"):
+    docs = Path(__file__).resolve().parents[2] / "docs"
+    with _running(assets=docs) as server:
+        for path in ("/", "/index.html", "/app.mjs", "/style.css", "/?example=vectors",
+                     "/index.html?example=dependent", "/borrow-checking/", "/graded-types/",
+                     "/formal-verification/", "/topic.css", "/holdfast-icon.svg", "/sitemap.xml"):
             status, headers, _raw = _http(server, path, method="GET")
             ensure(status == 200 and headers.get("Cache-Control") == "no-store"
                    and headers.get("Referrer-Policy") == "no-referrer"

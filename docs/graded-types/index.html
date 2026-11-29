@@ -1,0 +1,81 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="referrer" content="no-referrer">
+    <meta name="description" content="Learn how graded types track value use in HoldFast. Compare exact and bounded natural grades and replay an example with zero computation use and four type uses.">
+    <title>Graded Types and Usage Tracking in HoldFast</title>
+    <link rel="canonical" href="https://symbiogenesis.github.io/HoldFast/graded-types/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="HoldFast Playground">
+    <meta property="og:title" content="Graded Types and Usage Tracking in HoldFast">
+    <meta property="og:description" content="Follow a vector length through exact and bounded usage grades and see what the native graded type checker reports.">
+    <meta property="og:url" content="https://symbiogenesis.github.io/HoldFast/graded-types/">
+    <meta property="og:image" content="https://symbiogenesis.github.io/HoldFast/playground-preview.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="HoldFast Playground. Systems programming and formal proofs.">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" type="image/svg+xml" href="../holdfast-icon.svg">
+    <link rel="stylesheet" href="../style.css">
+    <link rel="stylesheet" href="../topic.css">
+</head>
+<body>
+    <header class="topic-header">
+        <div class="topic-header-inner">
+            <a class="brand" href="../">HoldFast Playground</a>
+            <nav class="topic-nav" aria-label="Guides">
+                <a href="../borrow-checking/">Borrow checking</a>
+                <a href="./" aria-current="page">Graded types</a>
+                <a href="../formal-verification/">Formal verification</a>
+            </nav>
+        </div>
+    </header>
+    <main class="topic-main">
+        <article>
+            <header class="topic-intro">
+                <h1>Graded types and usage tracking</h1>
+                <p class="topic-lead">A graded type system tracks how values are used. HoldFast's natural grades let a function declare how many times its computation may use a parameter, while the checker separately records where that parameter appears in types.</p>
+                <div class="topic-actions">
+                    <a class="topic-action" href="#grade-replay">Replay the graded example</a>
+                    <a href="../?example=vectors#playground">Try indexed vectors in the Playground</a>
+                </div>
+            </header>
+
+            <section aria-labelledby="natural-grades">
+                <h2 id="natural-grades">Exact and bounded natural grades</h2>
+                <dl>
+                    <dt><code>@ NatExact(1)</code></dt>
+                    <dd>The computation must use the value exactly once.</dd>
+                    <dt><code>@ NatBound(2)</code></dt>
+                    <dd>The computation may use the value at most twice. A call accounts for the bound promised by the callee.</dd>
+                </dl>
+                <p>Both domains record precise type-use counts. A length can have zero computation demand while a vector parameter or result still depends on it. The <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/extensions/graded-foundation.md#dimensions-and-lawful-domains">graded foundation</a> describes the domains and their admission rules.</p>
+            </section>
+
+            <section aria-labelledby="dependent-grade">
+                <h2 id="dependent-grade">A vector length used only in types</h2>
+                <p><code>Specialize</code> applies <code>PreserveLength</code> at length <code>n + n</code>. The returned function accepts and returns a vector of that length.</p>
+                <pre tabindex="0"><code>public definition Fn(Vec&lt;Nat, (n + n)&gt; values @ NatExact(1)) -&gt; Vec&lt;Nat, (n + n)&gt;
+    Specialize(Nat n @ NatExact(0)) =&gt; PreserveLength()(n + n);</code></pre>
+                <p>Since the returned function uses the vector itself once, <code>values</code> has computation grade one. The checker counts four type uses of <code>n</code>, two in the vector argument type and two in the result type. <code>n</code> has zero computation uses in the checked derivation.</p>
+            </section>
+
+            <section aria-labelledby="grade-replay">
+                <h2 id="grade-replay">Replay the grade check locally</h2>
+                <p>From the repository root, run this command to see the reconstructed binder demands for <a href="https://github.com/symbiogenesis/HoldFast/blob/main/tools/tests/fixtures/graded-dependent.hf">the full graded source fixture</a>. On Linux, use <code>python3</code>.</p>
+                <pre tabindex="0"><code>python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-dependent.hf Specialize</code></pre>
+                <p>Try changing <code>Specialize</code>'s annotation on <code>n</code> to <code>@ NatExact(1)</code> in a copy of the fixture. The declared allowance then disagrees with the zero computation demand. The <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md#default-grade-checking">native elaborator guide</a> describes which graded definitions and interfaces can be checked.</p>
+            </section>
+
+            <section aria-labelledby="browser-exercise">
+                <h2 id="browser-exercise">Explore dependent indices in the browser</h2>
+                <p>The <a href="../?example=vectors#playground">indexed vector exercise</a> illustrates the type-level dependency that grading can track. Run <code>Second()</code> to get <code>20</code>, then evaluate <code>Read(FZero&lt;3&gt;())</code>. The latter supplies a <code>Fin&lt;4&gt;</code> index to a function that requires a <code>Fin&lt;3&gt;</code> index. Use the native command above to check grades.</p>
+            </section>
+        </article>
+    </main>
+</body>
+</html>

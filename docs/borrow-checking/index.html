@@ -1,0 +1,101 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="referrer" content="no-referrer">
+    <meta name="description" content="Learn how HoldFast borrow checking uses ownership transfers, shared and exclusive loans, and initialization contracts. Follow examples from real HoldFast source.">
+    <title>Borrow Checking and Ownership in HoldFast</title>
+    <link rel="canonical" href="https://symbiogenesis.github.io/HoldFast/borrow-checking/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="HoldFast Playground">
+    <meta property="og:title" content="Borrow Checking and Ownership in HoldFast">
+    <meta property="og:description" content="See how shared, exclusive, and initialization loans work in HoldFast, and follow a loan through a packet validator.">
+    <meta property="og:url" content="https://symbiogenesis.github.io/HoldFast/borrow-checking/">
+    <meta property="og:image" content="https://symbiogenesis.github.io/HoldFast/playground-preview.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="HoldFast Playground. Systems programming and formal proofs.">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" type="image/svg+xml" href="../holdfast-icon.svg">
+    <link rel="stylesheet" href="../style.css">
+    <link rel="stylesheet" href="../topic.css">
+</head>
+<body>
+    <header class="topic-header">
+        <div class="topic-header-inner">
+            <a class="brand" href="../">HoldFast Playground</a>
+            <nav class="topic-nav" aria-label="Guides">
+                <a href="./" aria-current="page">Borrow checking</a>
+                <a href="../graded-types/">Graded types</a>
+                <a href="../formal-verification/">Formal verification</a>
+            </nav>
+        </div>
+    </header>
+    <main class="topic-main">
+        <article>
+            <header class="topic-intro">
+                <h1>Borrow checking and ownership</h1>
+                <p class="topic-lead">A borrow checker tracks who can access a value, what they can do with it, and when that permission ends. In HoldFast, the call site shows whether a function may read, write, initialize, or take ownership of an argument.</p>
+                <div class="topic-actions">
+                    <a class="topic-action" href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/packet-walkthrough.md">Run the packet validator locally</a>
+                    <a href="../#argument-modes">See argument modes in the Playground</a>
+                </div>
+            </header>
+
+            <section aria-labelledby="loan-modes">
+                <h2 id="loan-modes">Loan modes and ownership transfer</h2>
+                <dl>
+                    <dt><code>in</code> grants shared read access</dt>
+                    <dd>Other shared loans can overlap the same place. An overlapping write must wait for those loans to end.</dd>
+                    <dt><code>ref</code> grants exclusive access</dt>
+                    <dd>The callee can read and write an initialized place. Overlapping parent access is suspended until the loan ends. Proven disjoint places can stay available.</dd>
+                    <dt><code>out</code> lends a place for initialization</dt>
+                    <dd>The callee establishes an initialized value on every normal return. Reads through the loan require prior initialization.</dd>
+                    <dt><code>move</code> transfers ownership</dt>
+                    <dd>A call can consume an argument for an <code>owned</code> parameter. The caller's moved-from binding becomes unavailable.</dd>
+                </dl>
+                <p>See the <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md#loans-and-parameter-modes">language reference on loans and parameter modes</a> for how these rules apply to calls and receivers.</p>
+            </section>
+
+            <section aria-labelledby="initialization">
+                <h2 id="initialization">Example of an initialization loan</h2>
+                <p>Here <code>InitBounds</code> assigns two outputs. Its <code>requires</code> clause limits the input, and its <code>ensures</code> clauses let the caller reason about the initialized values after the call.</p>
+                <pre tabindex="0"><code>module LoanExample;
+
+public Unit InitBounds(u32 base, out u32 low, out u32 high)
+    requires base &lt;= 100
+    ensures low == base + 1
+    ensures high == base + 2
+{
+    low = base + 1;
+    high = low + 1;
+    return;
+}
+
+public u32 SumInitializedBounds()
+    ensures result == 23
+{
+    InitBounds(10, out var low, out var high);
+    return low + high;
+}</code></pre>
+                <p>Open the <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/playground.md#scope-and-launch">local Playground</a>, paste this example into the editor, and select Compile. Remove <code>high = low + 1;</code> and compile again. The checker refuses the return because <code>high</code> remains uninitialized. See the <a href="https://github.com/symbiogenesis/HoldFast/blob/main/examples/dependent.hf">source module</a> for more examples.</p>
+            </section>
+
+            <section aria-labelledby="loan-ends">
+                <h2 id="loan-ends">When borrowing ends</h2>
+                <p>HoldFast's loan diagnostic proposes where loans end by following uses along each control-flow path. Consider a function that returns a shared view on success and updates the original buffer on failure. The successful return carries the view and its loan to the caller. The failed path can end the loan before the write if the view is dead and the owner has been restored.</p>
+                <p>The <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/loan-analysis.md#inference-and-obligations">loan-analysis diagnostic guide</a> shows how conflicts and outstanding restoration obligations are reported.</p>
+            </section>
+
+            <section aria-labelledby="borrow-local">
+                <h2 id="borrow-local">Check loans with the native tools</h2>
+                <p>The hosted Playground is an evaluation preview. Run the native tools to check supported ownership and loan rules. The <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/playground.md#scope-and-launch">Playground launch guide</a> shows how to connect the local editor. The <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/packet-walkthrough.md#success-returns-a-read-only-view-of-the-destination">packet validator walkthrough</a> demonstrates a read-only view and a write that is refused.</p>
+                <p><a href="../#playground">Open the browser editor</a> to explore the language before setting up the native tools.</p>
+            </section>
+        </article>
+    </main>
+</body>
+</html>

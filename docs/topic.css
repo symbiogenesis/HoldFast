@@ -1,0 +1,121 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.topic-header {
+    border-bottom: 1px solid var(--line);
+}
+
+.topic-header-inner,
+.topic-main {
+    max-width: 56rem;
+    margin-inline: auto;
+    padding-inline: clamp(1rem, 4vw, 2.5rem);
+}
+
+.topic-header-inner,
+.topic-nav,
+.topic-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.25rem;
+}
+
+.topic-header-inner {
+    justify-content: space-between;
+    padding-block: 1rem;
+}
+
+.topic-nav {
+    font-size: 0.9375rem;
+}
+
+.topic-nav [aria-current="page"] {
+    color: var(--text);
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+}
+
+.topic-main {
+    padding-block: clamp(2.5rem, 7vw, 5rem);
+    font-size: 1rem;
+    line-height: 1.65;
+}
+
+.topic-intro {
+    padding-bottom: clamp(1.75rem, 5vw, 3rem);
+    border-bottom: 1px solid var(--line);
+}
+
+.topic-main h1 {
+    margin: 0;
+    font-size: clamp(2.25rem, 6vw, 4rem);
+    line-height: 1.05;
+    letter-spacing: -0.045em;
+    text-wrap: balance;
+}
+
+.topic-lead {
+    font-size: clamp(1.125rem, 2.5vw, 1.375rem);
+    max-width: 58ch;
+}
+
+.topic-main p,
+.topic-main dl {
+    max-width: 72ch;
+    color: var(--muted);
+}
+
+.topic-main h2 {
+    margin: 0 0 0.65rem;
+    font-size: clamp(1.5rem, 4vw, 2rem);
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+}
+
+.topic-main section {
+    margin-top: clamp(2rem, 6vw, 3.5rem);
+}
+
+.topic-main section > p:first-of-type {
+    margin-top: 0;
+}
+
+.topic-main dt {
+    margin-top: 0.875rem;
+    color: var(--text);
+    font-weight: 600;
+}
+
+.topic-main dd {
+    margin: 0.25rem 0 0;
+}
+
+.topic-main code {
+    font-family: var(--mono);
+    font-size: 0.9375em;
+    color: var(--mint);
+}
+
+.topic-main pre {
+    padding: 1rem;
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    background: var(--editor);
+}
+
+.topic-main pre code {
+    color: var(--text);
+}
+
+.topic-action {
+    padding: 0.55rem 0.9rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 0.5rem;
+    background: var(--panel);
+    font-weight: 600;
+}
+
+.topic-main p a {
+    text-decoration: underline;
+    text-underline-offset: 0.16em;
+}

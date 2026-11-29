@@ -450,6 +450,20 @@ h1 {
     max-width: 650px;
 }
 
+.topic-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    margin-top: 10px;
+    font-size: 14px;
+}
+
+.topic-links a {
+    padding-block: 4px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
 .intro-copy code,
 .pillar-top code,
 .tour-body code,

@@ -16,6 +16,22 @@ assets from jsDelivr and fall back to a plain-text editor if those assets fail.
 Authored source is evaluated in the browser or sent to the authenticated
 loopback service. [Browser editor asset terms](../../THIRD-PARTY.md#browser-editor-assets)
 
+## Language guides and discovery
+
+The playground links to static guides for [borrow checking](../borrow-checking/index.html),
+[graded types](../graded-types/index.html), and
+[formal verification](../formal-verification/index.html). Each guide explains
+the relevant language rules, shows HoldFast source, and links to the supported
+check or runnable example. Links with `?example=<id>#playground` open the
+editor with an example from its catalog. Unknown example IDs open the default
+example.
+
+GitHub Pages serves the guides and [sitemap](../sitemap.xml) directly from
+`docs/`. The sitemap lists the public canonical URLs. When checking search
+visibility after deployment, use those URLs in Search Console to inspect
+indexing, queries, impressions, and average position.
+[Performance report](https://support.google.com/webmasters/answer/7576553)
+
 ## Dependent mathematics increment
 
 The native service uses the cached Menhir surface parser and the

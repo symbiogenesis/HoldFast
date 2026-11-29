@@ -7,9 +7,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <meta name="referrer" content="no-referrer">
-    <meta name="description" content="Explore HoldFast functions, explicit loans, dependent types, and Rocq/Gallina proofs in an interactive browser playground.">
-    <title>HoldFast · Interactive Systems &amp; Proof Playground</title>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%238faeff'/%3E%3Cstop offset='100%25' stop-color='%236ee0b8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M18 2.5L31.5 10.25V25.75L18 33.5L4.5 25.75V10.25Z' fill='%230e1422' stroke='url(%23g)' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M11.5 11.5V24.5M24.5 11.5V24.5M11.5 18H24.5' stroke='%23e6eeff' stroke-width='2.2' stroke-linecap='round'/%3E%3Cpath d='M18 13.5L22.5 18L18 22.5L13.5 18Z' fill='url(%23g)'/%3E%3C/svg%3E">
+    <title>HoldFast Playground | Types and Formal Verification</title>
+    <meta name="description" content="Try dependent types and formal verification examples in the HoldFast Playground. Learn how borrow checking and graded types work with source and local checks.">
+    <link rel="canonical" href="https://symbiogenesis.github.io/HoldFast/">
+    <link rel="icon" type="image/svg+xml" sizes="any" href="./holdfast-icon.svg">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="HoldFast Playground">
+    <meta property="og:title" content="HoldFast Playground | Types and Formal Verification">
+    <meta property="og:description" content="Try dependent types and formal verification examples in the HoldFast Playground. Learn how borrow checking and graded types work with source and local checks.">
+    <meta property="og:url" content="https://symbiogenesis.github.io/HoldFast/">
+    <meta property="og:image" content="https://symbiogenesis.github.io/HoldFast/playground-preview.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="HoldFast Playground. Systems programming and formal proofs.">
+    <meta name="twitter:card" content="summary_large_image">
     <link rel="stylesheet" href="./style.css">
     <script type="module" src="./app.mjs"></script>
 </head>
@@ -121,10 +132,15 @@
                         <span class="kicker-pulse" aria-hidden="true"></span>
                         <span>SYSTEMS + FORMAL PROOFS IN ONE FILE</span>
                     </div>
-                    <h1 id="page-title">Write systems code. <span class="title-accent">Prove it holds.</span></h1>
+                    <h1 id="page-title">HoldFast <span class="title-accent">Playground</span></h1>
                     <p id="intro-copy" class="intro-copy">
-                        Try HoldFast right in your browser—edit an example, run an expression, or inspect the generated <a href="#verification">Gallina proof terms</a> with zero setup.
+                        HoldFast is a systems programming language with ownership and machine-checkable proofs. Edit an example, evaluate an expression, or inspect generated <a href="#verification">Gallina</a> in your browser.
                     </p>
+                    <nav class="topic-links" aria-label="Language guides">
+                        <a href="./borrow-checking/">Borrow checking</a>
+                        <a href="./graded-types/">Graded types</a>
+                        <a href="./formal-verification/">Formal verification</a>
+                    </nav>
                     <div class="quick-picks" aria-label="Quick example loaders">
                         <span class="quick-label">Start with</span>
                         <button type="button" class="quick-chip is-active" data-load-example="squares" aria-pressed="true">
@@ -655,7 +671,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
             </div>
 
             <div class="tour-grid">
-                <details class="tour-card">
+                <details class="tour-card" id="argument-modes">
                     <summary class="tour-summary">
                         <div class="tour-head-left">
                             <span class="tour-icon" aria-hidden="true">
@@ -906,6 +922,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
             <div class="footer-links">
                 <a href="#overview">Top</a>
                 <a href="#playground">Playground</a>
+                <a href="./sitemap.xml">Sitemap</a>
                 <a href="https://github.com/symbiogenesis/HoldFast" target="_blank" rel="noopener noreferrer">GitHub</a>
                 <a href="https://github.com/symbiogenesis/HoldFast/blob/main/COPYRIGHT.md" target="_blank" rel="noopener noreferrer">Apache-2.0 / CC-BY-4.0</a>
             </div>

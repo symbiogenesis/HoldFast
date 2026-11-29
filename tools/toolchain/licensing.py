@@ -14,6 +14,7 @@ _CODE_LICENSE = "Apache-2.0"
 _PROSE_LICENSE = "CC-BY-4.0"
 _ICON_LICENSE = "MIT"
 _ICON_FILE = "docs/index.html"
+BINARY_ASSETS = frozenset({"docs/playground-preview.png"})
 _SPDX_TAG = "SPDX-License-" + "Identifier"
 _SNIPPET_START = "SPDX-Snippet" + "Begin"
 _SNIPPET_END = "SPDX-Snippet" + "End"
@@ -53,6 +54,8 @@ _COMMENT_SYNTAX = {
     ".js": ("// {}",),
     ".hf": ("/* {} */", "// {}"),
     ".html": ("<!-- {} -->",),
+    ".svg": ("<!-- {} -->",),
+    ".xml": ("<!-- {} -->",),
 }
 
 
@@ -100,7 +103,7 @@ def marks_findings(
     tag = f"{_SPDX_TAG}: {_CODE_LICENSE}"
     for rel in loaded.tracked:
         path = PurePosixPath(rel)
-        if rel.startswith("LICENSES/"):
+        if rel.startswith("LICENSES/") or rel in BINARY_ASSETS:
             continue
         formats = ("# {}",) if path.name in _HASH_NAMES else _COMMENT_SYNTAX.get(path.suffix)
         if formats is None and path.suffix not in _NO_MARK_SUFFIXES:

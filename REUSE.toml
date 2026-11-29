@@ -5,8 +5,12 @@ version = 1
 path = [
     ".github/**",
     "docs/*.html",
+    "docs/*/index.html",
     "docs/*.mjs",
     "docs/*.css",
+    "docs/holdfast-icon.svg",
+    "docs/playground-preview.png",
+    "docs/sitemap.xml",
     "examples/**",
     "tools/**",
     ".editorconfig",
