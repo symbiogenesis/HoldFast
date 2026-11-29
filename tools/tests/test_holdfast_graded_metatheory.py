@@ -370,7 +370,8 @@ Redirect "RecordAssumptions" Print Assumptions call_erased.
 
 def _source_cbv_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
     _replay(
-        "graded_core_cbv_span", "GradedCoreCbvSpan", ("core_span_sequence_preserves_owner",),
+        "graded_core_cbv_span", "GradedCoreCbvSpan",
+        ("core_span_sequence_preserves_owner", "checked_slice_box_erasure_preserves_owner"),
         (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span"),
         (("graded_cbv_span_carrier", _PRELUDE),), batch=batch,
     )
@@ -562,6 +563,97 @@ Redirect "{domain}ScopedFailureAssumptions" Print Assumptions scoped_zero_use_fa
         )
 
 
+def _source_scoped_box_replay(*, batch: rocq_cache.BatchChecker) -> None:
+    source = """module GradedScopedBox;
+
+record Box<T, grade q : DOMAIN>(T Value @ q);
+
+definition Nat Observe(Box<Nat, ALLOWANCE> packed @ DOMAIN(1)) =>
+    match (packed) as whole : Nat {
+        Box(n) =>
+            let Fn(Vec<Nat, n> values @ DOMAIN(1)) ->
+                Vec<Nat, n> identity @ DOMAIN(0) =
+                (values @ DOMAIN(1)) => values
+            in BODY,
+    };
+"""
+    compiler = [*proofenv.rocq_command(), "-q"]
+    for domain, repeated, law in (("NatExact", 2, "nat_exact_erasure"), ("NatBound", 3, "nat_bound_erasure")):
+        for allowance, body, source_value, returned, erased_payload in (
+            (0, "9", "9", 9, "EVErased"), (repeated, "n + n", "payload + payload", 12, "EVNat 6"),
+        ):
+            name = f"{domain}ScopedBox{allowance}"
+            candidate = batch.work_dir / f"{name}.hf"
+            text = source.replace("DOMAIN", domain).replace("ALLOWANCE", str(allowance)).replace("BODY", body)
+            candidate.write_text(text, encoding="utf-8")
+            status, output, error = _source_command(candidate, "Observe", "--domain", domain)
+            ensure(status == 0, error)
+            certificate = cast("str", json.loads(output)["gallina"])
+            candidate.write_text(text.replace(f"in {body},", f"in {body} + n + n,"), encoding="utf-8")
+            status, _, error = _source_command(candidate, "Observe", "--domain", domain)
+            ensure(status != 0 and "computation demand" in error, error)
+
+            proof = candidate.with_suffix(".v")
+            proof.write_text(certificate + f"""
+Require Import graded_core_metatheory graded_core_erasure graded_core_cbv_span graded_cbv_span graded_cbv.
+Import GradedCoreMetatheory GradedCoreErasure GradedCoreCbvSpan GradedCbvSpan GradedCbv.
+
+Definition argument failure := store_at 1 1 15 2 {allowance} failure.
+Definition opened failure :=
+  evaluate_erased_slice_box 16 1 {allowance} source_open_term_1 (argument failure) initial_owner.
+
+Example payload_representation : erased_slice_box (D := _D) {allowance} 6 = EVBox ({erased_payload}).
+Proof. reflexivity. Qed.
+
+Example local_type_demand_retains_both_extent_occurrences :
+  match source_open_term_1 with
+  | CLetBox binder _ _ _ (CLet _ _ _ annotation _ _) =>
+      ctype_demand ({{| cbinder := binder; cannotation := CNat; ctype_uses := [] |}} :: source_open_env_1)
+        annotation = Ok [2; 0]
+  | _ => False
+  end.
+Proof. vm_compute. reflexivity. Qed.
+
+Theorem scoped_box_preserves_execution_and_frame : forall failure,
+  let final := final_state (opened failure) in
+  opened failure = evaluate_slice_box 16 source_open_term_1 (argument failure) initial_owner /\\
+  span_descriptor final = span_descriptor initial_owner /\\
+  (forall index, graded_cbv_span_carrier.holdfast_int_ne 4 (owner_index (argument failure)) index = true ->
+    span_read final index = span_read initial_owner index).
+Proof.
+  intro failure. unfold opened.
+  eapply checked_slice_box_erasure_preserves_owner with (rows := [[1]; [0]; [0]; []]).
+  - exact {law}.
+  - change (source_check_core_sub source_open_env_1 source_open_term_1 source_open_type_1 = Ok [[1]; [0]; [0]; []]).
+    vm_compute. reflexivity.
+  - cbn; tauto.
+  - intros payload _. exists ({source_value}). reflexivity.
+Qed.
+
+Definition expected_final := span_write initial_owner (at_index 2) (byte 15).
+Definition expected_trace := [SliceBorrowed (at_index 1) (at_index 2);
+  ElementWritten (at_index 2) (byte 15); OwnerRestored].
+
+Theorem scoped_box_returns_after_writeback_and_restoration :
+  opened None = {{| final_state := expected_final; trace := expected_trace; result := Returned {returned} |}}.
+Proof.
+  rewrite (proj1 (scoped_box_preserves_execution_and_frame None)).
+  reflexivity.
+Qed.
+
+Theorem scoped_box_failure_preserves_writeback_and_restoration :
+  opened (Some 11) = {{| final_state := expected_final; trace := expected_trace; result := Failed 11 |}}.
+Proof.
+  rewrite (proj1 (scoped_box_preserves_execution_and_frame (Some 11))).
+  reflexivity.
+Qed.
+
+Redirect "{name}Return" Print Assumptions scoped_box_returns_after_writeback_and_restoration.
+Redirect "{name}Failure" Print Assumptions scoped_box_failure_preserves_writeback_and_restoration.
+""", encoding="utf-8")
+            _audit_erasure_proof(proof, compiler, batch, f"{name}Return.out", f"{name}Failure.out")
+
+
 def _q25cb_substitution_skipping_benchmark() -> None:
     """Verify zero-type-use skipping matches full substitution and measure deep telescope timing."""
     depth = 40
@@ -667,6 +759,9 @@ def cases() -> list[Case]:
              lane="toolchain"),
         Case("graded source call-by-value erasure preserves effects and scoped restoration",
              partial(_source_cbv_erasure_replay, batch=batch),
+             lane="toolchain"),
+        Case("graded source box erasure preserves scoped writeback, restoration, and failure",
+             partial(_source_scoped_box_replay, batch=batch),
              lane="toolchain"),
         Case("kernel check metatheory, semiring, and erasure proofs with rocqchk",
              batch.verify_all,
