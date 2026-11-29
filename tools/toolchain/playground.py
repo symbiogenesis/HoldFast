@@ -34,15 +34,15 @@ from toolchain.graded_source import SUPPORT_FILES
 from toolchain.hashing import file_sha256
 from toolchain.lsp import Server
 from toolchain.parser import bytecode_interpreter
-from toolchain.playground_worker import TIMEOUT_EXIT, require_parser
+from toolchain.playground_worker import TIMEOUT_EXIT, verify_parser_digest
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message, encode_body
 from toolchain.site import SiteFile, build_site
 from toolchain.source import SourceSnapshot
 
 MAX_SESSIONS = 8
-SESSION_SECONDS = 1800
-READ_SECONDS = 10
-WORKER_SECONDS = 5
+SESSION_IDLE_SECONDS = 1800
+REQUEST_READ_TIMEOUT_SECONDS = 10
+COMPILER_TIMEOUT_SECONDS = 5
 MAX_AUTHORING_FINDINGS = 8192
 _SUBPROCESS_RUN = subprocess.run
 _BATCH_WORKER = IsolatedBatchWorker()
@@ -195,12 +195,12 @@ def _validate_findings(findings: object, source: str, *, mathematical: bool = Fa
                 raise ValueError("mathematical finding does not identify a source token")
 
 
-def _compiler_response(request: dict[str, object], digest: str, *,
-                       mathematical_parser: Path, parser_sha256: str) -> dict[str, object]:
+def _run_compiler_worker(request: dict[str, object], digest: str, *,
+                         mathematical_parser: Path, parser_sha256: str) -> dict[str, object]:
     directory = str(Path(__file__).resolve().parents[1])
     payload = encode_body(request)
     # Leave time for the worker to reap a timed-out Rocq process.
-    deadline = time.monotonic() + WORKER_SECONDS - 0.5
+    deadline = time.monotonic() + COMPILER_TIMEOUT_SECONDS - 0.5
     one_shot_script = (
         f"import sys; sys.path.insert(0, {directory!r}); from pathlib import Path; "
         "from toolchain.playground_worker import main; "
@@ -218,9 +218,9 @@ def _compiler_response(request: dict[str, object], digest: str, *,
         one_shot_command=[sys.executable, "-I", "-c", one_shot_script],
         batch_command=[sys.executable, "-I", "-c", batch_script],
         key=worker_env_key(str(mathematical_parser), parser_sha256, max_body_bytes=MAX_BODY_BYTES),
-        header=f"{len(payload)} {WORKER_SECONDS - 0.5}\n".encode("ascii"),
+        header=f"{len(payload)} {COMPILER_TIMEOUT_SECONDS - 0.5}\n".encode("ascii"),
         payload=payload,
-        timeout_seconds=WORKER_SECONDS,
+        timeout_seconds=COMPILER_TIMEOUT_SECONDS,
         max_body_bytes=MAX_BODY_BYTES,
         timeout_exit=TIMEOUT_EXIT,
         error_message="compiler worker unavailable or output exceeds its budget",
@@ -231,19 +231,19 @@ def _compiler_response(request: dict[str, object], digest: str, *,
     return response
 
 
-def run_compiler(request: dict[str, object], *, mathematical_parser: Path,
-                 parser_sha256: str) -> dict[str, object]:
+def run_compiler_request(request: dict[str, object], *, mathematical_parser: Path,
+                         parser_sha256: str) -> dict[str, object]:
     """Source is worker stdin data, never an executable argument or a disk path."""
     source = cast("str", request["source"]).encode("utf-8")
     digest = hashlib.sha256(source).hexdigest()
     response: dict[str, object]
     try:
         if request["action"] != "authoring":
-            require_parser(mathematical_parser, parser_sha256)
-        response = _compiler_response(request, digest, mathematical_parser=mathematical_parser,
-                                      parser_sha256=parser_sha256)
+            verify_parser_digest(mathematical_parser, parser_sha256)
+        response = _run_compiler_worker(request, digest, mathematical_parser=mathematical_parser,
+                                        parser_sha256=parser_sha256)
         if request["action"] != "authoring":
-            require_parser(mathematical_parser, parser_sha256)
+            verify_parser_digest(mathematical_parser, parser_sha256)
     except subprocess.TimeoutExpired:
         response = {"ok": False, "sourceHash": digest,
                     "error": {"kind": "timeout", "line": 1, "column": 1,
@@ -260,9 +260,9 @@ def run_compiler(request: dict[str, object], *, mathematical_parser: Path,
 
 
 @dataclass
-class Session:
+class EditorSession:
     server: Server = field(default_factory=Server)
-    touched: float = field(default_factory=time.monotonic)
+    last_activity: float = field(default_factory=time.monotonic)
 
 
 class PlaygroundServer(HTTPServer):
@@ -284,8 +284,8 @@ class PlaygroundServer(HTTPServer):
         with mathematical_parser.open("rb") as stream:
             if stream.read(3) == b"#!/":
                 self.compiler_inputs.append(bytecode_interpreter(mathematical_parser))
-        self.generation = self.compiler_generation()
-        self.sessions: dict[str, Session] = {}
+        self.prepared_compiler_generation = self.current_compiler_generation()
+        self.sessions: dict[str, EditorSession] = {}
         super().__init__(("127.0.0.1", port), PlaygroundHandler)
         self.authority = f"127.0.0.1:{self.server_address[1]}"
         self.origin = f"http://{self.authority}"
@@ -298,7 +298,7 @@ class PlaygroundServer(HTTPServer):
     def launch_url(self) -> str:
         return f"{self.origin}/#token={self.token}"
 
-    def compiler_generation(self) -> str:
+    def current_compiler_generation(self) -> str:
         digest = hashlib.sha256()
         for path in self.compiler_inputs:
             digest.update(bytes.fromhex(file_sha256(path)))
@@ -311,22 +311,22 @@ class PlaygroundServer(HTTPServer):
             digest.update(bytes.fromhex(file_sha256(Path(prover))))
         return digest.hexdigest()
 
-    def compiler_current(self) -> bool:
+    def compiler_is_current(self) -> bool:
         try:
-            return self.generation == self.compiler_generation()
+            return self.prepared_compiler_generation == self.current_compiler_generation()
         except OSError:
             return False
 
     @override
     def get_request(self) -> tuple[socket.socket, tuple[str, int]]:
         connection, address = super().get_request()
-        connection.settimeout(READ_SECONDS)
+        connection.settimeout(REQUEST_READ_TIMEOUT_SECONDS)
         return connection, cast("tuple[str, int]", address)
 
     def expire_sessions(self) -> None:
         now = time.monotonic()
-        self.sessions = {identity: item for identity, item in self.sessions.items()
-                         if now - item.touched < SESSION_SECONDS}
+        self.sessions = {identity: session for identity, session in self.sessions.items()
+                         if now - session.last_activity < SESSION_IDLE_SECONDS}
 
     @override
     def server_close(self) -> None:
@@ -341,11 +341,11 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
     @override
     def setup(self) -> None:
         super().setup()
-        self._read_timer = threading.Timer(READ_SECONDS, self._end_read)
+        self._read_timer = threading.Timer(REQUEST_READ_TIMEOUT_SECONDS, self._stop_reading_request)
         self._read_timer.daemon = True
         self._read_timer.start()
 
-    def _end_read(self) -> None:
+    def _stop_reading_request(self) -> None:
         with suppress(OSError):
             self.connection.shutdown(socket.SHUT_RD)
 
@@ -373,7 +373,7 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         if status == 200 and self.path in {"/api/compile", "/api/evaluate"}:
-            self.send_header("X-HoldFast-Compiler-Generation", self.playground.generation)
+            self.send_header("X-HoldFast-Compiler-Generation", self.playground.prepared_compiler_generation)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -398,7 +398,7 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
                 self.close_connection = True
         self._send(status, encode_body({"error": message}))
 
-    def _authority(self) -> bool:
+    def _check_authority(self) -> bool:
         hosts = self.headers.get_all("Host", [])
         origins = self.headers.get_all("Origin", [])
         if hosts != [self.playground.authority] or origins not in ([], [self.playground.origin]):
@@ -407,7 +407,7 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self) -> None:
-        if not self._authority():
+        if not self._check_authority():
             return
         path = self.path.partition("?")[0]
         if path not in {"/", "/index.html"} and path != self.path:
@@ -433,7 +433,7 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
         return decode_message(raw)
 
     def do_POST(self) -> None:
-        if not self._authority():
+        if not self._check_authority():
             return
         authorization = self.headers.get_all("Authorization", [])
         if (len(authorization) != 1 or not hmac.compare_digest(
@@ -476,7 +476,8 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
         if self.path == "/api/compiler-generation":
             if request:
                 raise ValueError("Compiler generation requires an empty object")
-            return {"generation": self.playground.generation, "current": self.playground.compiler_current()}
+            return {"generation": self.playground.prepared_compiler_generation,
+                    "current": self.playground.compiler_is_current()}
         if self.path == "/api/close":
             if set(request) != {"session"} or not isinstance(request["session"], str):
                 raise ValueError("Expected a session identifier")
@@ -488,7 +489,7 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
             if len(self.playground.sessions) >= MAX_SESSIONS:
                 raise ValueError("Session limit reached; close idle tabs and restart the playground")
             identity = secrets.token_urlsafe(24)
-            self.playground.sessions[identity] = Session()
+            self.playground.sessions[identity] = EditorSession()
             return {"session": identity}
         if self.path == "/api/lsp":
             if (set(request) != {"session", "message"} or not isinstance(request["session"], str)
@@ -497,7 +498,7 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
             session = self.playground.sessions.get(request["session"])
             if session is None:
                 raise LookupError("Session expired or unknown; reconnect to the playground")
-            session.touched = time.monotonic()
+            session.last_activity = time.monotonic()
             messages = session.server.handle(cast("dict[str, object]", request["message"]))
             if session.server.exit_code is not None:
                 del self.playground.sessions[request["session"]]
@@ -515,10 +516,10 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
                 raise ValueError("Expression exceeds 4096 UTF-8 bytes")
         operation = {**request, "action": self.path.rsplit("/", 1)[1]}
         authoring = self.path == "/api/authoring"
-        if authoring or self.playground.compiler_current():
-            result = run_compiler(operation, mathematical_parser=self.playground.mathematical_parser,
-                                  parser_sha256=self.playground.parser_sha256)
-            if authoring or self.playground.compiler_current():
+        if authoring or self.playground.compiler_is_current():
+            result = run_compiler_request(operation, mathematical_parser=self.playground.mathematical_parser,
+                                          parser_sha256=self.playground.parser_sha256)
+            if authoring or self.playground.compiler_is_current():
                 return result
         refusal: dict[str, object] = {"ok": False, "sourceHash": hashlib.sha256(source.encode()).hexdigest(),
                                       "error": {"kind": "internal", "line": 1, "column": 1,

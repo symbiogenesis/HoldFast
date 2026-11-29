@@ -18,7 +18,7 @@ import toolchain as holdfast
 from tests.harness import Case, ensure, raises
 from toolchain import parser, playground
 from toolchain.facts import MAX_SYMBOLS
-from toolchain.playground_worker import compile_request
+from toolchain.playground_worker import handle_compiler_request
 
 _SOURCE = ("module Demo;\n// supplementary comment: \U0001f680\n"
            "public Nat Square(Nat x) { let result = x * x; return result; }\n"
@@ -263,7 +263,7 @@ def _authoring_worker_refusals() -> None:
     for kind in ("inspection-limit", "lint-preview", "format"):
         with patch("toolchain.playground_worker.preview_bindings",
                    side_effect=holdfast.HoldFastError(kind, 3, 19, "independent producer refusal")):
-            refused = compile_request(request, mathematical_parser=Path("/prepared/native/holdfast-parser"))
+            refused = handle_compiler_request(request, mathematical_parser=Path("/prepared/native/holdfast-parser"))
         ensure(refused["ok"] is False and cast("dict[str, object]", refused["error"])["kind"] == kind
                and "findings" not in refused and "bindingPreview" not in refused,
                "failed preview producer published partial authoring success")
@@ -336,7 +336,7 @@ def _http_authority_and_bounds() -> None:
         with patch.object(playground, "MAX_SESSIONS", 1):
             identity = cast("str", _post(server, "/api/session", {})["session"])
             ensure(_http(server, "/api/session", {})[0] == 400, "HTTP admitted excess sessions")
-            server.sessions[identity].touched -= playground.SESSION_SECONDS + 1
+            server.sessions[identity].last_activity -= playground.SESSION_IDLE_SECONDS + 1
             ensure(_http(server, "/api/lsp", {"session": identity, "message": {}})[0] == 410,
                    "expired session remained usable")
             ensure(isinstance(_post(server, "/api/session", {})["session"], str), "expiry did not release a slot")
@@ -394,7 +394,7 @@ def _http_lsp() -> None:
 
 
 def _absolute_read_deadline() -> None:
-    with patch.object(playground, "READ_SECONDS", 0.2), _running() as server:
+    with patch.object(playground, "REQUEST_READ_TIMEOUT_SECONDS", 0.2), _running() as server:
         for prefix in (b"POST /api/session HTTP/1.1\r\nHost: ",
                        (f"POST /api/session HTTP/1.1\r\nHost: {server.authority}\r\n"
                         f"Authorization: Bearer {server.token}\r\nContent-Type: application/json\r\n"

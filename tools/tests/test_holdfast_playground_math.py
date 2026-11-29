@@ -29,7 +29,7 @@ from toolchain.authoring import Finding
 from toolchain.cli import holdfast_playground as playground_cli
 from toolchain.commands import COMMANDS
 from toolchain.mathematical import Compilation
-from toolchain.playground_worker import TIMEOUT_EXIT, compile_request
+from toolchain.playground_worker import TIMEOUT_EXIT, handle_compiler_request
 
 _PURE = "module Simple; public Nat Value() => 42;"
 
@@ -69,7 +69,7 @@ def _http_dispatch_and_strict_fields() -> None:
         invocation = cast("list[str]", worker.call_args.args[0])
         ensure(_SOURCE not in " ".join(invocation) and "Last()" not in " ".join(invocation),
                "authored mathematical source or expression became an executable argument")
-        ensure(worker.call_args.kwargs["timeout"] == playground.WORKER_SECONDS,
+        ensure(worker.call_args.kwargs["timeout"] == playground.COMPILER_TIMEOUT_SECONDS,
                "mathematical compilation escaped the isolated worker timeout")
         compile_reply: dict[str, object] = {
             "ok": True, "sourceHash": _DIGEST, "module": "Indexed", "gallina": "Module Indexed.\nEnd Indexed.\n",
@@ -122,7 +122,7 @@ def _worker_reply_binding() -> None:
                 ensure(_post(server, "/api/evaluate", request) == semantic,
                        "semantic mathematical refusal was replaced with a success or infrastructure error")
         with patch.object(playground.subprocess, "run",
-                          side_effect=playground.subprocess.TimeoutExpired("worker", playground.WORKER_SECONDS)):
+                          side_effect=playground.subprocess.TimeoutExpired("worker", playground.COMPILER_TIMEOUT_SECONDS)):
             refused = _post(server, "/api/evaluate", request)
         ensure(refused["ok"] is False and refused["sourceHash"] == _DIGEST
                and cast("dict[str, object]", refused["error"])["kind"] == "timeout",
@@ -204,7 +204,7 @@ def _worker_mathematical_routing() -> None:
     parser = Path("/prepared/native/holdfast-parser")
     compile_input: dict[str, object] = {"source": _SOURCE, "action": "compile"}
     with patch("toolchain.mathematical.compile_source", return_value=Compilation("Indexed", "actual Gallina", ())) as compile_math:
-        response = compile_request(compile_input, mathematical_parser=parser)
+        response = handle_compiler_request(compile_input, mathematical_parser=parser)
     ensure(response == {"ok": True, "sourceHash": _DIGEST,
                         "module": "Indexed", "gallina": "actual Gallina", "editorServices": False, "findings": []},
            "worker changed the mathematical elaborator's actual result")
@@ -213,21 +213,21 @@ def _worker_mathematical_routing() -> None:
     finding = Finding("HOLDFAST105", "generic type parameter 'element' should use PascalCase", 3, 36)
     with patch("toolchain.mathematical.compile_source",
                return_value=Compilation("Indexed", "actual Gallina", (finding,))):
-        response = compile_request(compile_input, mathematical_parser=parser)
+        response = handle_compiler_request(compile_input, mathematical_parser=parser)
     ensure(response["findings"] == [{"code": "HOLDFAST105", "message": finding.message, "line": 3, "column": 36}],
            "worker lost the mathematical producer's original naming finding")
     evaluate_input: dict[str, object] = {"source": _SOURCE, "action": "evaluate",
                                        "expression": "Last()", "valueType": "Nat"}
     with patch("toolchain.mathematical.evaluate_source", return_value=StaticEvaluation("Nat", 8)) as evaluate_math:
-        response = compile_request(evaluate_input, mathematical_parser=parser)
+        response = handle_compiler_request(evaluate_input, mathematical_parser=parser)
     ensure(response == _result(), "worker fabricated a mathematical console value")
     ensure(evaluate_math.call_args.args == (_SOURCE.encode(), "Last()", "Nat", parser),
            "worker changed the expression, result type or parser identity")
     with patch("toolchain.mathematical.evaluate_source", return_value=StaticEvaluation("bool", False)):
-        response = compile_request({**evaluate_input, "valueType": "bool"}, mathematical_parser=parser)
+        response = handle_compiler_request({**evaluate_input, "valueType": "bool"}, mathematical_parser=parser)
     ensure(response == _result("false", "bool"), "false mathematical result was confused with no result")
     with patch("toolchain.mathematical.compile_source", side_effect=HoldFastError("type", 3, 12, "wrong length")):
-        response = compile_request(compile_input, mathematical_parser=parser)
+        response = handle_compiler_request(compile_input, mathematical_parser=parser)
     ensure(response == {"ok": False, "sourceHash": _DIGEST, "editorServices": False,
                         "error": {"kind": "type", "message": "wrong length", "line": 3, "column": 12}},
            "worker lost original mathematical diagnostic positions or source identity")
@@ -261,19 +261,19 @@ def _full_language_in_ordinary_modules() -> None:
     prepared = Path("/prepared/native/holdfast-parser")
     digest = hashlib.sha256(_PURE.encode()).hexdigest()
     with patch("toolchain.mathematical.compile_source", return_value=Compilation("Simple", "actual terms", ())) as full:
-        pure = compile_request({"source": _PURE, "action": "compile"}, mathematical_parser=prepared)
+        pure = handle_compiler_request({"source": _PURE, "action": "compile"}, mathematical_parser=prepared)
         ensure(pure == {"ok": True, "sourceHash": digest, "module": "Simple", "gallina": translate(_PURE.encode()).gallina,
                         "editorServices": True, "findings": []} and full.call_args.args == (_PURE.encode(), prepared),
                "ordinary functions bypassed the full elaborator or lost editor services")
     with patch("toolchain.mathematical.compile_source", side_effect=HoldFastError("type", 1, 20, "full source judgment")):
-        refused = compile_request({"source": _PURE, "action": "compile"}, mathematical_parser=prepared)
+        refused = handle_compiler_request({"source": _PURE, "action": "compile"}, mathematical_parser=prepared)
     ensure(refused["ok"] is False and refused["sourceHash"] == digest and "gallina" not in refused
            and refused["error"] == {"kind": "type", "message": "full source judgment", "line": 1, "column": 20},
            "editor-service acceptance replaced the full language's refusal")
     expression = "At(VCons(Value(), VNil<Nat>()), FZero<0>())"
     request: dict[str, object] = {"source": _PURE, "action": "evaluate", "expression": expression, "valueType": "Nat"}
     with patch("toolchain.mathematical.evaluate_source", return_value=StaticEvaluation("Nat", 42)) as evaluate_full:
-        evaluated = compile_request(request, mathematical_parser=prepared)
+        evaluated = handle_compiler_request(request, mathematical_parser=prepared)
         ensure(evaluated == {"ok": True, "sourceHash": digest, "valueType": "Nat", "value": "42"}
                and evaluate_full.call_args.args == (_PURE.encode(), expression, "Nat", prepared),
                "the surrounding module restricted the language available in the console")
@@ -1369,11 +1369,11 @@ def _playground_browser_runtime_and_ui_startup() -> None:
                    f"example {key} lost canonical Gallina for ordinary functions")
             findings = authoring.lint_source(raw)
             ensure(not findings, f"example {key} failed pure lint: {findings}")
-            ensure(entry["authoring"] == compile_request({"action": "authoring", "source": source},
+            ensure(entry["authoring"] == handle_compiler_request({"action": "authoring", "source": source},
                                                         mathematical_parser=prepared),
                    f"example {key} drifted on authoring previews or lint findings")
     bare = parity["bareLocalPure"]
-    ensure(bare["authoring"] == compile_request({"action": "authoring", "source": bare["source"]},
+    ensure(bare["authoring"] == handle_compiler_request({"action": "authoring", "source": bare["source"]},
                                                mathematical_parser=prepared),
            "bare local pure authoring preview drifted between browserApi and playground_worker")
     canonical_holdfast105 = authoring.generic_type_findings((syntax.Name("item", syntax.Site(2, 33)),))[0]
@@ -1390,7 +1390,7 @@ def _catalog_native_parity() -> None:
     with parser.cached_build(Path(__file__).resolve().parents[2]) as built:
         for key, entry in parity["examples"].items():
             source = entry["source"]
-            compiled = compile_request({"action": "compile", "source": source}, mathematical_parser=built.executable)
+            compiled = handle_compiler_request({"action": "compile", "source": source}, mathematical_parser=built.executable)
             expected = entry["compiled"]
             for field in ("ok", "sourceHash", "module", "findings", "editorServices"):
                 ensure(compiled.get(field) == expected[field], f"example {key} differs on {field}: {compiled.get('error')}")
@@ -1399,7 +1399,7 @@ def _catalog_native_parity() -> None:
             if expected["editorServices"]:
                 ensure(compiled["gallina"] == expected["gallina"], f"example {key} differs on canonical Gallina")
             for observation in [entry, *entry["suggestions"]]:
-                evaluated = compile_request({"action": "evaluate", "source": source, "expression": observation["expression"],
+                evaluated = handle_compiler_request({"action": "evaluate", "source": source, "expression": observation["expression"],
                                             "valueType": observation["valueType"]}, mathematical_parser=built.executable)
                 ensure(evaluated == observation.get("evaluated", observation.get("result")),
                        f"example {key} differs on {observation['expression']}: {evaluated}")
@@ -1518,7 +1518,7 @@ def _goal_reply_refusals() -> None:
         binding = server.mathematical_parser.with_suffix(".dependency")
         binding.write_bytes(b"before")
         server.compiler_inputs.append(binding)
-        server.generation = server.compiler_generation()
+        server.prepared_compiler_generation = server.current_compiler_generation()
 
         def replace_frontend(*_args: object, **_kwargs: object) -> playground.subprocess.CompletedProcess[bytes]:
             binding.write_bytes(b"after")
