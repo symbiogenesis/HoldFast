@@ -49,14 +49,14 @@
             <section aria-labelledby="indexed-vectors">
                 <h2 id="indexed-vectors">Length-indexed vectors and bounded indices</h2>
                 <p>The first parameter of <code>Vec&lt;T, n&gt;</code> is a type, and the second is a natural number. <code>VNil&lt;T&gt;()</code> has length zero. Each <code>VCons</code> prepends an element and increases the length by one. <code>At</code> takes an index whose <code>Fin</code> bound matches the vector length.</p>
-                <pre tabindex="0"><code>module SafeLookup;
+                <pre tabindex="0"><code class="language-holdfast"><span class="tok-keyword">module</span> <span class="tok-type">SafeLookup</span>;
 
-public definition Vec&lt;Nat, 3&gt; Samples() =&gt;
-    VCons(10, VCons(20, VCons(30, VNil&lt;Nat&gt;())));
+<span class="tok-keyword">public</span> <span class="tok-keyword">definition</span> <span class="tok-type">Vec</span><span class="tok-angle">&lt;</span><span class="tok-type">Nat</span>, <span class="tok-number">3</span><span class="tok-angle">&gt;</span> <span class="tok-function">Samples</span>() <span class="tok-operator">=&gt;</span>
+    <span class="tok-function">VCons</span>(<span class="tok-number">10</span>, <span class="tok-function">VCons</span>(<span class="tok-number">20</span>, <span class="tok-function">VCons</span>(<span class="tok-number">30</span>, <span class="tok-function">VNil</span><span class="tok-angle">&lt;</span><span class="tok-type">Nat</span><span class="tok-angle">&gt;</span>())));
 
-public definition Nat Read(Fin&lt;3&gt; index) =&gt; At(Samples(), index);
+<span class="tok-keyword">public</span> <span class="tok-keyword">definition</span> <span class="tok-type">Nat</span> <span class="tok-function">Read</span>(<span class="tok-type">Fin</span><span class="tok-angle">&lt;</span><span class="tok-number">3</span><span class="tok-angle">&gt;</span> <span class="tok-parameter">index</span>) <span class="tok-operator">=&gt;</span> <span class="tok-function">At</span>(<span class="tok-function">Samples</span>(), <span class="tok-parameter">index</span>);
 
-public definition Nat Second() =&gt; Read(FSucc(FZero&lt;1&gt;()));</code></pre>
+<span class="tok-keyword">public</span> <span class="tok-keyword">definition</span> <span class="tok-type">Nat</span> <span class="tok-function">Second</span>() <span class="tok-operator">=&gt;</span> <span class="tok-function">Read</span>(<span class="tok-function">FSucc</span>(<span class="tok-function">FZero</span><span class="tok-angle">&lt;</span><span class="tok-number">1</span><span class="tok-angle">&gt;</span>()));</code></pre>
                 <p><code>FZero&lt;k&gt;()</code> represents zero in <code>Fin&lt;k + 1&gt;</code>. <code>FSucc</code> advances both the index and its bound. In <code>Second()</code>, <code>FZero&lt;1&gt;()</code> starts at zero in <code>Fin&lt;2&gt;</code>, and <code>FSucc</code> produces index one in <code>Fin&lt;3&gt;</code>. The same encoding appears in the <a href="https://idris2.readthedocs.io/en/latest/tutorial/typesfuns.html">Idris tutorial on indexed types</a>.</p>
             </section>
 
@@ -79,8 +79,8 @@ public definition Nat Second() =&gt; Read(FSucc(FZero&lt;1&gt;()));</code></pre>
             <section aria-labelledby="dependent-functions">
                 <h2 id="dependent-functions">Dependent functions preserve relationships</h2>
                 <p>In the <a href="../?example=dependent#playground">dependent functions example</a>, the input and result of <code>Copy</code> share the same length. The type checker infers that length from the argument. The relationship holds for every length accepted by the definition.</p>
-                <pre tabindex="0"><code>public definition Vec&lt;TElement, length&gt;
-    Copy&lt;TElement, ghost Nat length&gt;(Vec&lt;TElement, length&gt; values) =&gt; values;</code></pre>
+                <pre tabindex="0"><code class="language-holdfast"><span class="tok-keyword">public</span> <span class="tok-keyword">definition</span> <span class="tok-type">Vec</span><span class="tok-angle">&lt;</span><span class="tok-typeParameter">TElement</span>, <span class="tok-parameter">length</span><span class="tok-angle">&gt;</span>
+    <span class="tok-function">Copy</span><span class="tok-angle">&lt;</span><span class="tok-typeParameter">TElement</span>, <span class="tok-keyword">ghost</span> <span class="tok-type">Nat</span> <span class="tok-parameter">length</span><span class="tok-angle">&gt;</span>(<span class="tok-type">Vec</span><span class="tok-angle">&lt;</span><span class="tok-typeParameter">TElement</span>, <span class="tok-parameter">length</span><span class="tok-angle">&gt;</span> <span class="tok-parameter">values</span>) <span class="tok-operator">=&gt;</span> <span class="tok-parameter">values</span>;</code></pre>
                 <p>The example also passes <code>length</code> explicitly to a function whose next argument depends on it. In the local Playground, load the same example, change <code>length: 1</code> to <code>length: 2</code> in <code>Preserved()</code>, and compile. The native checker rejects the one-element vector where the call now requires a vector of length two. <a href="../formal-verification/#kernel-replay">Launch the local Playground</a>.</p>
             </section>
 

@@ -56,18 +56,18 @@
             <section aria-labelledby="contracts">
                 <h2 id="contracts">How function contracts generate proof obligations</h2>
                 <p>A proof obligation is a claim the checker has to establish at a particular program point. In this example, <code>requires</code> is the caller's precondition and <code>ensures</code> is the function's postcondition. The loop invariant supplies a fact at each iteration and the decreasing measure gives a bound on progress. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/reference.md#contracts">HoldFast contract rules</a></p>
-                <pre tabindex="0"><code>public usize CountUpTo(usize limit)
-    requires limit &lt;= 8usize
-    ensures result == limit
+                <pre tabindex="0"><code class="language-holdfast"><span class="tok-keyword">public</span> <span class="tok-type">usize</span> <span class="tok-function">CountUpTo</span>(<span class="tok-type">usize</span> <span class="tok-parameter">limit</span>)
+    <span class="tok-keyword">requires</span> <span class="tok-parameter">limit</span> <span class="tok-operator">&lt;=</span> <span class="tok-number">8usize</span>
+    <span class="tok-keyword">ensures</span> result <span class="tok-operator">==</span> <span class="tok-parameter">limit</span>
 {
-    var i = 0usize;
-    while (i &lt; limit)
-        invariant i &lt;= limit
-        decreases limit - i
+    <span class="tok-keyword">var</span> <span class="tok-variable">i</span> <span class="tok-operator">=</span> <span class="tok-number">0usize</span>;
+    <span class="tok-keyword">while</span> (<span class="tok-variable">i</span> <span class="tok-operator">&lt;</span> <span class="tok-parameter">limit</span>)
+        <span class="tok-keyword">invariant</span> <span class="tok-variable">i</span> <span class="tok-operator">&lt;=</span> <span class="tok-parameter">limit</span>
+        <span class="tok-keyword">decreases</span> <span class="tok-parameter">limit</span> <span class="tok-operator">-</span> <span class="tok-variable">i</span>
     {
-        i += 1usize;
+        <span class="tok-variable">i</span> <span class="tok-operator">+=</span> <span class="tok-number">1usize</span>;
     }
-    return i;
+    <span class="tok-keyword">return</span> <span class="tok-variable">i</span>;
 }</code></pre>
                 <dl>
                     <dt>At the call</dt>
@@ -83,13 +83,13 @@
             <section aria-labelledby="lemma-example">
                 <h2 id="lemma-example">Try a formal proof of a vector property</h2>
                 <p><code>Vec&lt;Nat, 1&gt;</code> is the type of a one-element vector of natural numbers. The linked example constructs <code>[42]</code>, passes it to a function whose input and return types share a length index, and reads its only element. The type records the length and the lemma states the value read from the result. <a href="../dependent-types/">How dependent types encode vector lengths</a></p>
-                <pre tabindex="0"><code>public definition Nat PreservedValue() =&gt; At(Preserved(), FZero&lt;0&gt;());
+                <pre tabindex="0"><code class="language-holdfast"><span class="tok-keyword">public</span> <span class="tok-keyword">definition</span> <span class="tok-type">Nat</span> <span class="tok-function">PreservedValue</span>() <span class="tok-operator">=&gt;</span> <span class="tok-function">At</span>(<span class="tok-function">Preserved</span>(), <span class="tok-function">FZero</span><span class="tok-angle">&lt;</span><span class="tok-number">0</span><span class="tok-angle">&gt;</span>());
 
-public lemma SameValue()
-    ensures PreservedValue() == 42
-    proof
+<span class="tok-keyword">public</span> <span class="tok-keyword">lemma</span> <span class="tok-function">SameValue</span>()
+    <span class="tok-keyword">ensures</span> <span class="tok-function">PreservedValue</span>() <span class="tok-operator">==</span> <span class="tok-number">42</span>
+    <span class="tok-keyword">proof</span>
     {
-        assert PreservedValue() == 42;
+        <span class="tok-keyword">assert</span> <span class="tok-function">PreservedValue</span>() <span class="tok-operator">==</span> <span class="tok-number">42</span>;
     }</code></pre>
                 <ol>
                     <li>Open <a href="../?example=dependent#playground">Dependent functions &amp; length proofs</a> in the hosted Playground. Select <strong>Evaluate</strong> for <code>PreservedValue()</code>. The console returns <code>42</code>.</li>
@@ -102,17 +102,17 @@ public lemma SameValue()
                 <h2 id="kernel-replay">Replay the proof with Rocq</h2>
                 <p>The elaborator translates supported HoldFast programs and their proofs into Gallina, the language of the Rocq proof assistant. The Rocq kernel checks that the generated proof term has the type corresponding to the theorem. The HoldFast qualification run also checks the assumptions used by the generated proofs. <a href="https://rocq-prover.org/doc/v9.0/refman/index.html">Rocq reference manual</a></p>
                 <p>To open the native editor, run the Playground command from the repository root and open the printed loopback URL. Use <code>python3</code> on Linux. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/playground.md#scope-and-launch">Native Playground setup</a></p>
-                <pre tabindex="0"><code>python tools/run.py holdfast-playground</code></pre>
+                <pre tabindex="0"><code class="language-shell"><span class="tok-function">python</span> tools/run.py holdfast-playground</code></pre>
                 <p>To inspect generated Gallina for the checked-in mathematical example, run <code>elaborate</code>. To independently replay the repository's mathematical examples, including the loop example above, run <code>elaborate-qualify</code>. It uses the locked Rocq toolchain to compile the generated Gallina, audit assumptions, and recheck the compiled modules. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/elaboration-prototype.md#commands-and-acceptance">Elaboration and kernel replay commands</a></p>
-                <pre tabindex="0"><code>python tools/run.py holdfast-parser elaborate examples/dependent.hf
-python tools/run.py holdfast-parser elaborate-qualify</code></pre>
+                <pre tabindex="0"><code class="language-shell"><span class="tok-function">python</span> tools/run.py holdfast-parser elaborate examples/dependent.hf
+<span class="tok-function">python</span> tools/run.py holdfast-parser elaborate-qualify</code></pre>
             </section>
 
             <section aria-labelledby="compiled-artifacts">
                 <h2 id="compiled-artifacts">What does a proof cover in compiled software?</h2>
                 <p>Kernel replay checks theorems about the elaborated Gallina terms. A theorem about an executable needs a checked connection from the source contracts to the behavior of that exact image, under the specified representations, entry conditions, and platform assumptions. For example, the CompCert compiler theorem concerns its defined source and assembly representations. HoldFast's proposed release adds obligations for the language frontend, capability-aware lowering, and the linked machine image. <a href="https://compcert.org/man/manual001.html">CompCert semantic preservation</a> · <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/assurance/verification-strategy.md#compiler-and-evidence-obligations">HoldFast source-to-image obligations</a></p>
                 <p>The packet validator walkthrough shows what those levels of evidence look like in practice. The command below runs generated C for a valid packet. The reported view begins at offset <code>4</code>, spans two bytes, and exposes <code>11 22</code> with read permission. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/packet-walkthrough.md">Run the packet validator walkthrough</a></p>
-                <pre tabindex="0"><code>python tools/run.py holdfast-parser packet-example "56 02 6B 01 11 22"</code></pre>
+                <pre tabindex="0"><code class="language-shell"><span class="tok-function">python</span> tools/run.py holdfast-parser packet-example <span class="tok-string">"56 02 6B 01 11 22"</span></code></pre>
                 <pre tabindex="0"><samp>Ok copied=2 offset=4 length=2 read=1 write=0
 payload 11 22</samp></pre>
                 <p>The release contract records the evidence available for this example and the remaining obligations for the target executable. The <a href="../borrow-checking/">borrow checking guide</a> explains the permissions behind the returned view. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/first-release.md#first-slice-qualification">Packet validator qualification</a></p>
