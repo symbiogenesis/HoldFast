@@ -1781,6 +1781,17 @@ with zero solver-trusted obligations. Binding matches receipt SHA-256
 The exact admitted image's packet result and view authority remain open.
 [Caller-frame controls](../../tools/tests/test_holdfast_packet_entry.py#_caller_frame)
 
+At HoldFast `e3815cd`, the compiled observer requires the ABI return
+instruction to use the original tagged return sentry. A restored temporary
+change passes. A missing tag, changed bits with the same cursor, restoration
+after the jump and a jump through another register all refuse. The local
+CompCert and Sail replay passes nine calls and seven compiled controls. The
+source replay checks 78 exports and 19 refusals with zero solver-trusted
+obligations. Binding matches receipt SHA-256
+`a1a46be6bee7461ccc7f8a6f5638d4ccf0430d514b8b47156c660793d270d41a`.
+[Return-sentry controls](../../tools/tests/test_holdfast_packet_entry.py#_return_sentry) ·
+[Qualification and binding](../language/first-release.md#first-slice-qualification)
+
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
