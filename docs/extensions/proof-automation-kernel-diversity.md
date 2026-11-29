@@ -80,6 +80,28 @@ Dual-kernel verification requires identical acceptance verdicts and closed
 assumption sets from **both** Rocq (`rocq c` + `rocqchk`) and the independent
 minimal-CIC checker.
 
+### Local Gallina packages
+
+Supply a root `.v` unit and its reachable local units with repeated
+`--dependency` arguments. Each filename stem names a unique unit. Leading
+`Require` declarations resolve qualified references, and `Require Import`
+also exposes the unit's top-level declarations unqualified. The checker
+resolves the dependency graph before checking declarations in each unit.
+Missing units, cycles, unreachable inputs and unledgered assumptions fail.
+
+```console
+python tools/run.py holdfast-parser check-minicic Consumer.v --dependency Support.v --dual
+```
+
+The package check accepts up to 64 units of 65,536 bytes each and reports the
+SHA-256 of each exact input and a digest of the ordered closure. With `--dual`,
+Rocq compiles the same bytes in a fresh directory with scrubbed search paths,
+and `rocqchk` checks the closure with an empty assumption allowance. The
+package input uses the minimal-CIC Gallina subset. The ordinary mathematical
+package emitter's library imports, Gallina prelude and tactics require a
+wider checker or a compatible proof-term producer.
+[Locked mathematical packages](../tooling/elaboration-prototype.md#locked-mathematical-packages)
+
 ## Proof obligations
 
 | Obligation | Required artifact and refusal predicate |

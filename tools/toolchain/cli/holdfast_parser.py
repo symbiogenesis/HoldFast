@@ -26,7 +26,7 @@ from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.atomic import atomic_path
 from toolchain.authoring import MATHEMATICAL_LINT_CODES, OPT_IN_MATHEMATICAL_LINTS, Finding
 from toolchain.cli import report_findings
-from toolchain.hashing import file_sha256
+from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.source_file import check_destination, ensure_unchanged, read_source, rewrite_source
 
 if TYPE_CHECKING:
@@ -936,15 +936,62 @@ def _run_saturate_slotted(args: argparse.Namespace) -> dict[str, object]:
 def _run_check_minicic(args: argparse.Namespace) -> dict[str, object]:
     from toolchain import minicic_checker  # noqa: PLC0415
 
-    src = Path(args.source).read_text(encoding="utf-8")
-    verdict = minicic_checker.parse_and_check_gallina(src)
-    return {
+    source = Path(args.source)
+    dependencies = cast("list[Path]", args.dependency)
+    package_mode = bool(dependencies or args.dual)
+    if len(dependencies) >= 64:
+        raise ValueError("minimal-CIC packages accept at most 64 Gallina units")
+    units: dict[str, bytes] = {}
+    if package_mode:
+        for path in (source, *dependencies):
+            if path.suffix != ".v" or any(name.casefold() == path.stem.casefold() for name in units):
+                raise ValueError(f"expected a distinct Gallina .v unit, got {path}")
+            data = read_source(path).data
+            if len(data) > MAX_SOURCE_BYTES:
+                raise ValueError(f"{path} exceeds {MAX_SOURCE_BYTES} bytes")
+            units[path.stem] = data
+        verdict = minicic_checker.check_gallina_package(source.stem, units)
+    else:
+        verdict = minicic_checker.parse_and_check_gallina(source.read_bytes().decode("utf-8"))
+    result: dict[str, object] = {
         "accepted": verdict.accepted,
         "checked_declarations": list(verdict.checked_declarations),
         "assumptions": list(verdict.assumptions),
         "digest_sha256": verdict.digest_sha256,
         "error": verdict.error,
     }
+    if package_mode:
+        result["checked_units"] = list(verdict.checked_units)
+        result["source_sha256"] = {unit: sha256_bytes(data) for unit, data in units.items()}
+    if args.dual:
+        result["rocq_verified"] = False
+        if verdict.accepted:
+            try:
+                _replay_minicic_package([(unit, units[unit]) for unit in verdict.checked_units])
+            except RuntimeError as error:
+                result.update(accepted=False, error=str(error))
+            else:
+                result["rocq_verified"] = True
+    return result
+
+
+def _replay_minicic_package(units: list[tuple[str, bytes]]) -> None:
+    from toolchain import proofenv, rocq_cache  # noqa: PLC0415
+
+    def compile_unit(compiler: list[str], directory: Path, name: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [*compiler, name], cwd=directory, env=rocq_cache.scrubbed_checker_env(),
+            capture_output=True, text=True, encoding="utf-8", check=False, timeout=180,
+        )
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-minicic-package-") as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(
+            directory, [(f"{name}.v", data) for name, data in units],
+            compiler=[*proofenv.rocq_command(), "-q"],
+            compile_fn=compile_unit, use_default_cache=False,
+        )
+        rocq_cache.check_kernel(directory, [name for name, _ in units])
 
 
 def _run_check_core_soundness(args: argparse.Namespace) -> dict[str, object]:
@@ -1267,6 +1314,8 @@ def main(argv: list[str] | None = None) -> int:
     c_slot.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_minicic = commands.add_parser("check-minicic", help="independently verify a minimal-CIC Gallina file")
     c_minicic.add_argument("source", type=Path)
+    c_minicic.add_argument("--dependency", type=Path, action="append", default=[], help="local Gallina dependency unit")
+    c_minicic.add_argument("--dual", action="store_true", help="also compile and audit the exact closure in Rocq")
     c_core_sound = commands.add_parser(
         "check-core-soundness", help="check synchronous core judgments and inline proof isolation",
     )
