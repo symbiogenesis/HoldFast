@@ -577,7 +577,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 - [ ] **Q25eo · Qualify compile-time mode and effect-row polymorphism**
   - **Owner:** `staged-polymorphism`. **Start:** Modal lattice and closed effect footprints. **Check:** Prove two-level stage erasure, specialization preservation, and unconstrained mutation refusal under the [staged polymorphism contract](docs/extensions/modal-staged-polymorphism.md#two-level-staged-polymorphism).
-  - `tools/rocq/staged_polymorphism.v` (`StagedPolymorphism`, 7 zero-axiom theorems under `rocqchk`), `tools/toolchain/staged_poly.py` (`holdfast-parser specialize-staged`) with specialization memoization (6.2x warm speedup across 21 canonical specs) and standard-library collection templates (`Span`, `Seq`, `Slots`, `Vec`), and [Staged polymorphism controls](tools/tests/test_holdfast_staged_poly.py) pass locally; represented runtime lowering remains open. [Partial evidence](docs/assurance/completion-log.md#q25eo-qualify-compile-time-mode-and-effect-row-polymorphism).
+  - `tools/rocq/staged_polymorphism.v` (`StagedPolymorphism`, 7 zero-axiom theorems under `rocqchk`), `tools/toolchain/staged_poly.py` (`holdfast-parser specialize-staged`) with specialization memoization and reusable standard-library collection templates (`Span`, `Seq`, `Slots`, `Vec`), and [Staged polymorphism controls](tools/tests/test_holdfast_staged_poly.py) pass locally. Represented runtime lowering remains open. [Partial evidence and timings](docs/assurance/completion-log.md#q25eo-qualify-compile-time-mode-and-effect-row-polymorphism).
 
 <a id="q25ep"></a>
 

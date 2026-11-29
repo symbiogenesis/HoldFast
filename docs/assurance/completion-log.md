@@ -2351,6 +2351,11 @@ fails the ownership rule. This qualification covers the mathematical package
 target. Synchronous frontend correspondence and executable admission retain
 their own milestones. Actual hours are n/a for this parallel batch.
 
+Package graph discovery and elaboration share one validated syntax snapshot
+per module. In 13 alternating WSL samples of the weights and scale modules,
+median CPU time for package elaboration fell from 13.71 to 8.43 ms. Both
+modules emitted identical Gallina and syntax bindings.
+
 <a id="q25cn-expose-the-actual-build-graph-through-bsp"></a>
 
 #### Q25cn · Expose the actual build graph through BSP
@@ -2799,6 +2804,11 @@ The locked-build replay retains the grade receipt with its emitted module.
 An allowance edit invalidates the old lock. Rebuilding with a fresh lock
 reaches the exact-use refusal and preserves the previously published bundle.
 [Locked-build replay](../../tools/tests/test_holdfast_graded_client.py)
+
+Standalone grade checking reuses its declaration scan when the selected grade
+domain stays the same. Differential Rocq replays for exact, bounded, presence,
+and custom domains produced identical certificates and verdicts. The invalid
+allowance control reached the same refusal.
 
 The locked import replay checks a public dependent natural/vector call through
 module and selected aliases. It checks a zero-computation index that appears
@@ -3322,6 +3332,12 @@ replay, reporting all four claim statuses (`established`, `checked-on-success`,
 remain open.
 [Assurance preset controls](../../tools/tests/test_holdfast_assurance_presets.py)
 
+Package replay collects per-export assumptions during compilation and checks the
+compiled units separately with scrubbed `rocqchk`. Across four locked fixtures,
+compiler invocations fell from 16 to 8 and the four kernel invocations ran in both
+versions. The median warm replay across five alternating WSL samples fell from
+1.538 s to 1.376 s.
+
 <a id="q25bp-qualify-mixed-assurance-linking-and-closure-declarations"></a>
 
 ## Q25bp · Qualify mixed-assurance linking and closure declarations
@@ -3423,12 +3439,13 @@ two-level stage specialization with non-vacuous stage-variable absence checks
 `effect_row_sub_monotonic`, `unconstrained_mode_cannot_mutate`,
 `pure_instantiation_has_no_effects`) over typed `TemplateTyped`/`ObjectTyped`
 judgments with zero axioms under `rocqchk`. `tools/toolchain/staged_poly.py`
-(`holdfast-parser specialize-staged`) performs symbolic template checking,
-value-keyed specialization memoization (362.7us cold vs 58.5us warm across 21
-canonical specializations, 6.2x speedup), standard-library collection templates
-(`SpanGet`, `SpanSlice`, `SeqGet`, `SlotsGet`, `SlotsWrite`, `VecGet`,
-`VecMap`), unconstrained mutation/effect-escape refusals, and SHA-256
-specialization receipts. Represented runtime lowering remains open.
+(`holdfast-parser specialize-staged`) checks templates symbolically and reuses
+immutable standard collection templates and value-keyed specialization results.
+Across 21 canonical specializations, the median warm batch fell from 49.5 to
+14.9 µs and the median fresh-specializer batch from 272.0 to 247.7 µs in
+alternating Windows Python 3.14 samples. Specialization receipts were identical.
+The controls exercise unconstrained mutation and effect escape refusals.
+Represented runtime lowering remains open.
 [Staged polymorphism controls](../../tools/tests/test_holdfast_staged_poly.py)
 
 <a id="q25ep-qualify-surface-per-quotients-adaptt-casts-and-trocq-transfer"></a>
@@ -3583,6 +3600,12 @@ fixpoints, duplicate match branches, swapped `mypair` extractions, `SProp`,
 `CoInductive`, `Admitted`, and `Axiom` are refused. Full-package bundle
 verification remains open.
 [MiniCIC checker controls](../../tools/tests/test_holdfast_minicic_checker.py)
+
+The checker shares one comment-stripped source between profile validation and
+tokenization, returns the original term for zero-distance binder shifts, and
+uses the same substitution routine for constructor matches. Median guest CPU
+time per dual-kernel fixture check fell from 1.085 to 1.026 ms across 15
+alternating batches of 80 checks with identical verdicts.
 
 <a id="q25as-prove-the-synchronous-core-interpretation-and-composition-laws"></a>
 
