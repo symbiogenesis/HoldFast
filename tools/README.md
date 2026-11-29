@@ -151,6 +151,8 @@ evidence remain separate.
 `validate --static` runs `typecheck` and `markdown`, as on stock Ubuntu and
 Windows CI runners. `gate` also checks authored examples with the native
 checked parser, using WSL on Windows.
+The Linux CI job also audits GitHub Actions definitions with the locked
+`zizmor` CLI in offline mode.
 [CI workflow](../.github/workflows/static.yml) · [Git workflow](../AGENTS.md#git-workflow-and-worktrees)
 
 <a id="wsl-guest-layout-and-tuning"></a>
@@ -171,6 +173,23 @@ probes for the checked parser inspect the guest runtime cache directly.
 - Use the Python minor version specified by `project.requires-python` in [tools/pyproject.toml](pyproject.toml).
 - **Exact checker pins**: `dependency-groups.dev` in [tools/pyproject.toml](pyproject.toml) pins exact versions of `ty`, `ruff`, and `rumdl`, resolved with `no-build = true`, `python-downloads = "never"`, and `exclude-newer = "3 days"` in [tools/uv.lock](uv.lock).
 - **Reviewed checker schemas**: [tools/ty.toml](ty.toml), [tools/ruff.toml](ruff.toml), and [tools/rumdl.toml](rumdl.toml) are validated against [tools/ty-config.schema.json](ty-config.schema.json), [tools/ruff-config.schema.json](ruff-config.schema.json), and [tools/rumdl-config.schema.json](rumdl-config.schema.json) before any checker runs.
+
+The [dependency audit workflow](../.github/workflows/dependency-audit.yml) checks
+the locked Python dependency groups against public advisories each week. Run
+`uv audit --project tools --locked --preview-features audit-command` from the
+repository root to repeat that check with network access.
+
+Review each changed pin and the active dependency closure before a release.
+Record the reviewed versions, applicable advisories, the disposition of any
+findings, and the validation performed with the release evidence.
+[Release qualification](../PLAN.md#q25bc) · [Upstream records](../THIRD-PARTY.md)
+
+| Inputs | Review |
+| --- | --- |
+| [Python lock](uv.lock) | Run the locked audit and inspect upstream release notes for the changed packages. |
+| [CI actions](../.github/workflows/) and [Python and uv bootstrap](pyproject.toml) | Check advisories for the selected action revisions and interpreter and installer versions. |
+| [Browser bundle and its build inputs](../THIRD-PARTY.md#browser-editor-assets) | Check advisories and bundled dependency notices for the exact npm versions. Rebuild and test the published assets. |
+| [Rocq lock](opam/rocq.lock), [Sail lock](opam/sail.lock), and [other qualification tools](../THIRD-PARTY.md) | Check upstream advisories for the locked packages and separately provisioned binaries, wheels, editor clients, and test tools. Recheck recorded hashes and replay the qualification that uses each changed tool. |
 
 <a id="checked-references-in-source-comments"></a>
 
