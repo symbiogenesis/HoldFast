@@ -12,7 +12,7 @@ from toolchain import simulator_debug as debug
 
 def _records() -> None:
     pc = 0x8000_0000
-    sites = {pc: debug.Site(1, 0x13, asm.Item("insn", 1, ".text", "nop"))}
+    sites = {pc: debug.Site(1, 0x13, asm.AssemblyItem("insn", 1, ".text", "nop"))}
     first = b"I 0 0000000080000000 00000013\n"
     effect = b"X 5 0 0000000000000004\n"
     ensure(debug._retirements(first + effect, sites, 1) == [debug.Retirement(pc, (effect.decode().strip(),))],

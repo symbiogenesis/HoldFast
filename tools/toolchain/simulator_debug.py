@@ -20,7 +20,7 @@ TRACE_LIMIT = 128 * 1024
 class Site:
     line: int
     word: int
-    item: asm.Item
+    item: asm.AssemblyItem
 
 
 @dataclass(frozen=True)

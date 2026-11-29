@@ -123,7 +123,7 @@ def refusals(stream: str) -> list[Refusal]:
             refused = _directive_refusal(head, rest, number)
             if refused is not None:
                 found.append(refused)
-        elif head not in asm.PSEUDOS and head not in dialect.TABLE:
+        elif head not in asm.PSEUDO_INSTRUCTIONS and head not in dialect.TABLE:
             found.append(Refusal("mnemonic", head, number))
     return found
 
