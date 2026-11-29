@@ -57,7 +57,11 @@ _CMP_CONST_MAP: dict[str, str] = {
     "char_eq": "eq",
     "char_ne": "ne",
 }
-_CMP_OPS = frozenset({"lt", "le", "gt", "ge", "eq", "ne"})
+_INT_CMP_CONST_MAP = {
+    f"int_{op}_{spec.name}": (op, spec)
+    for spec in _INT_SPECS.values()
+    for op in _NEGATE_INT_FLIP
+}
 _SPAN_META_CONSTS = frozenset({"Span_Base", "Span_Length", "Span_Tag", "Span_PermRead", "Span_PermWrite"})
 _UNWRAP_UNARY_CONSTS = frozenset({"nat_to_usize", "char_to_nat", "char_to_u32", "char_from_u8"})
 
@@ -255,14 +259,11 @@ class _SolverMixin:
         if head.kind != "const" or not isinstance(head.value, str):
             return None
         cname = head.value
-        if cname in _CMP_CONST_MAP:
-            return _CMP_CONST_MAP[cname], None, left, right
-        if cname.startswith("int_"):
-            prefix, spec_name = cname.rsplit("_", 1)
-            spec = _INT_SPECS.get(spec_name)
-            op = prefix[4:]
-            if spec is not None and op in _CMP_OPS:
-                return op, spec, left, right
+        if (op := _CMP_CONST_MAP.get(cname)) is not None:
+            return op, None, left, right
+        if (int_cmp := _INT_CMP_CONST_MAP.get(cname)) is not None:
+            op, spec = int_cmp
+            return op, spec, left, right
         return None
 
     @overload
@@ -467,15 +468,16 @@ class _SolverMixin:
         w = self.whnf(term)
         if w.kind != "app":
             return w
-        head, args = self.spine(w)
+        operator, span = w.args
+        if operator.kind != "app":
+            return w
+        head, elem = operator.args
         if (
             head.kind == "const"
             and isinstance(head.value, str)
             and head.value in _SPAN_META_CONSTS
-            and len(args) == 2
         ):
-            elem = args[0]
-            s = self.whnf(args[1])
+            s = self.whnf(span)
             if s.kind == "if" and len(s.args) == 4:
                 t_val = self._collapse_span_metadata(_apps(head, elem, s.args[2]))
                 e_val = self._collapse_span_metadata(_apps(head, elem, s.args[3]))
@@ -486,34 +488,29 @@ class _SolverMixin:
     def _unwrap_numeric_subject(self: _Elaborator, term: _Term, *, normalize_lit: bool = True) -> _Term:
         curr = self._collapse_span_metadata(term)
         while curr.kind == "app":
-            head, args = self.spine(curr)
+            operator, right = curr.args
             if (
-                head.kind == "const"
-                and isinstance(head.value, str)
-                and len(args) == 1
-                and (
-                    head.value.startswith("int_to_nat_")
-                    or head.value.startswith("int_from_")
-                    or head.value in _UNWRAP_UNARY_CONSTS
-                )
+                operator.kind == "const"
+                and isinstance(operator.value, str)
+                and (operator.value.startswith(("int_to_nat_", "int_from_")) or operator.value in _UNWRAP_UNARY_CONSTS)
             ):
-                curr = self._collapse_span_metadata(args[0])
-            elif (
-                head.kind == "const"
-                and isinstance(head.value, str)
-                and len(args) == 2
-                and (head.value == "+" or head.value.startswith("int_add_"))
-            ):
-                a0 = self._unwrap_numeric_subject(args[0], normalize_lit=False)
-                a1 = self._unwrap_numeric_subject(args[1], normalize_lit=False)
-                if a0.kind in {"int", "nat"} and a0.value == 0:
-                    curr = a1
-                elif a1.kind in {"int", "nat"} and a1.value == 0:
-                    curr = a0
-                else:
-                    return _apps(head, a0, a1)
-            else:
+                curr = self._collapse_span_metadata(right)
+                continue
+            if operator.kind != "app":
                 break
+            head, left = operator.args
+            if head.kind != "const" or not isinstance(head.value, str):
+                break
+            if head.value != "+" and not head.value.startswith("int_add_"):
+                break
+            a0 = self._unwrap_numeric_subject(left, normalize_lit=False)
+            a1 = self._unwrap_numeric_subject(right, normalize_lit=False)
+            if a0.kind in {"int", "nat"} and a0.value == 0:
+                curr = a1
+            elif a1.kind in {"int", "nat"} and a1.value == 0:
+                curr = a0
+            else:
+                return _apps(head, a0, a1)
         if normalize_lit and curr.kind in {"nat", "char"}:
             return _int_term(_INT_SPECS["usize"], cast("int", curr.value))
         return curr

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Weak-head normal form reduction and carrier evaluation for HoldFast elaboration."""
 
+from collections.abc import Callable
+from operator import add, eq, ge, gt, le, lt, mul, ne
 from typing import TYPE_CHECKING, cast
 
 from toolchain.elaborate_protocol import _OPERATORS
@@ -35,6 +37,26 @@ _WHNF_TERMINAL_KINDS = frozenset({
     "prod", "pair", "sigT", "existT", "ex", "ex_intro",
     "sum", "inl", "inr", "fix", "raw",
 })
+_WHNF_BINARY_OPERATORS = _OPERATORS | {"eq_nat", "eq_bool", "ne_nat", "ne_bool"}
+_GROUND_OPERATIONS: dict[str | int, tuple[str, Callable[[int, int], int]]] = {
+    "+": ("nat", add),
+    "*": ("nat", mul),
+    "-": ("nat", lambda a, b: max(0, a - b)),
+    "/": ("nat", lambda a, b: a // b if b else 0),
+    "%": ("nat", lambda a, b: a % b if b else a),
+    "<=": ("bool", le),
+    "<": ("bool", lt),
+    ">=": ("bool", ge),
+    ">": ("bool", gt),
+    "eq_nat": ("bool", eq),
+    "eq_bool": ("bool", eq),
+    "ne_nat": ("bool", ne),
+    "ne_bool": ("bool", ne),
+    "&&": ("bool", lambda a, b: bool(a and b)),
+    "||": ("bool", lambda a, b: bool(a or b)),
+    "==>": ("bool", lambda a, b: bool(not a or b)),
+    "<==>": ("bool", eq),
+}
 
 
 class _WhnfMixin:
@@ -494,31 +516,20 @@ class _WhnfMixin:
             if value.kind == "bool":
                 self.tick(True)
                 return _term("bool", value=1 - cast("int", value.value))
-        if len(arguments) == 2 and name in _OPERATORS | {"eq_nat", "eq_bool", "ne_nat", "ne_bool"}:
+        if len(arguments) == 2 and name in _WHNF_BINARY_OPERATORS:
             left, right = (self.whnf(value) for value in arguments)
-            if left.kind == right.kind and left.kind in {"nat", "bool"}:
+            if left.kind == right.kind and left.kind in {"nat", "bool"} and (entry := _GROUND_OPERATIONS.get(name)):
                 a, b = cast("int", left.value), cast("int", right.value)
-                operations = {"+": lambda: a + b, "*": lambda: a * b,
-                              "-": lambda: max(0, a - b), "/": lambda: 0 if b == 0 else a // b,
-                              "%": lambda: a if b == 0 else a % b,
-                              "<=": lambda: int(a <= b), "<": lambda: int(a < b),
-                              ">=": lambda: int(a >= b), ">": lambda: int(a > b),
-                              "eq_nat": lambda: int(a == b), "eq_bool": lambda: int(a == b),
-                              "ne_nat": lambda: int(a != b), "ne_bool": lambda: int(a != b),
-                              "&&": lambda: int(bool(a and b)), "||": lambda: int(bool(a or b)),
-                              "==>": lambda: int(not a or b), "<==>": lambda: int(a == b)}
-                operation = operations.get(name)
-                if operation is not None:
-                    self.tick(True)
-                    limit = self.natural_limit()
-                    if ((name == "+" and a > limit - b)
-                            or (name == "*" and a != 0 and b > limit // a)):
-                        raise self.fail("limit", "computed natural exceeds elaborator evaluation limit")
-                    value = operation()
-                    if value > limit:
-                        raise self.fail("limit", "computed natural exceeds elaborator evaluation limit")
-                    kind = "nat" if name in {"+", "*", "-", "/", "%"} else "bool"
-                    return _term(kind, value=value)
+                kind, operation = entry
+                self.tick(True)
+                limit = self.natural_limit()
+                if ((name == "+" and a > limit - b)
+                        or (name == "*" and a != 0 and b > limit // a)):
+                    raise self.fail("limit", "computed natural exceeds elaborator evaluation limit")
+                value = int(operation(a, b))
+                if value > limit:
+                    raise self.fail("limit", "computed natural exceeds elaborator evaluation limit")
+                return _term(kind, value=value)
             if name == "+" and left.kind == "nat":
                 self.tick(True)
                 amount = cast("int", left.value)
@@ -1684,7 +1695,13 @@ class _WhnfMixin:
     def spine(term: _Term) -> tuple[_Term, list[_Term]]:
         if term.kind != "app":
             return term, []
-        arguments: list[_Term] = []
+        term, right = term.args
+        if term.kind != "app":
+            return term, [right]
+        term, left = term.args
+        if term.kind != "app":
+            return term, [left, right]
+        arguments = [right, left]
         while term.kind == "app":
             arguments.append(term.args[1])
             term = term.args[0]
