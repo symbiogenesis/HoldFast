@@ -895,7 +895,7 @@ def _compute_cfg_liveness(
 
 
 def _compute_cfg_demand_sites(
-    graph: Graph, nodes: dict[str, Node], budget: _Budget
+    graph: Graph, nodes: dict[str, Node], dominators: dict[str, frozenset[str]], budget: _Budget,
 ) -> tuple[
     dict[str, frozenset[str]],
     dict[str, frozenset[str]],
@@ -941,6 +941,10 @@ def _compute_cfg_demand_sites(
             new_first: dict[str, str] = {}
             new_last: dict[str, str] = {}
             for succ in node.successors:
+                # Order source locations within one traversal of a natural loop.
+                # Liveness and must-demand still account for the back edges.
+                if succ in dominators[node.name]:
+                    continue
                 for res, target_node in first_demand[succ].items():
                     new_first.setdefault(res, target_node)
                 new_last.update(last_demand[succ])
@@ -2288,7 +2292,7 @@ def analyze(owners: tuple[Owner, ...], graph: Graph, limits: Limits | None = Non
     nodes, dominators = _validate(owners, graph, limits, budget)
     demanded_before, demanded_after, reachable_names = _compute_cfg_liveness(graph, nodes, budget)
     must_demand_before, future_nodes, first_demand, last_demand = _compute_cfg_demand_sites(
-        graph, nodes, budget
+        graph, nodes, dominators, budget,
     )
     reachable_owners, reachable_symbols, reachable_refinements = _compute_cfg_relevance(
         graph, nodes, budget

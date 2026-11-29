@@ -36,6 +36,8 @@ validation rejects missing references, duplicate node identities, malformed
 edges, self-loops, irreducible cycles, and nodes with no path to a graph exit.
 For supported natural loops, the analyzer iterates the abstract states at the
 header to a fixpoint. The presence of an exit edge is a graph requirement.
+Diagnostic use locations follow forward edges within a loop traversal. The
+fixpoint propagates demand and resource state across back edges.
 Termination of the source loop requires the separate
 [loop resource and termination rules](core-design.md#loans-and-control-flow).
 
