@@ -1770,6 +1770,17 @@ with zero solver-trusted obligations. Receipt binding matches SHA-256
 The admitted image's functional result and returned-view authority remain open.
 [Replay and binding commands](../language/first-release.md#first-slice-qualification)
 
+At HoldFast `ece270a`, the compiled observer checks stores against the callee
+stack and writable arguments. It also compares the full tagged stack capability
+at entry and return. Trace controls refuse a store in the caller frame, a store
+crossing the stack boundary, a store outside the stack, and a changed capability
+with the same cursor. The local CompCert and Sail replay passes nine calls and
+seven compiled controls. The source replay checks 78 exports and 19 refusals
+with zero solver-trusted obligations. Binding matches receipt SHA-256
+`822a23fc38e4c3d032f82c53665d4736dbd2be80485b203ac517e7d98ae7f89d`.
+The exact admitted image's packet result and view authority remain open.
+[Caller-frame controls](../../tools/tests/test_holdfast_packet_entry.py#_caller_frame)
+
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
@@ -1817,6 +1828,17 @@ changed service byte fails the retained-byte check. These are retained producer
 observations for a development caller with reset authority. The trial still
 needs its own installed caller and admitted baseline.
 [Fixed-package replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/8ed6a0d2174d09104b1244b85c61c63073ab3036/docs/implementation/retained-evidence/m71a-retained-copy-fixed-replay-20261129/manifest.json)
+
+The local read of VerifiedOS `ea77e8e609274cae5fa6bb8e45644ad9d5e115a9` matches
+the bounded handoff manifest, both listed files and the prior replay driver.
+The report records the same retained service bytes at two placements. Each
+development image returns HTIF 0 after initialization, submit and take, with
+6,753 service retirements and 447 writes inside the granted extents. A retained
+bootstrap store root stops before service entry. A read-only destination traps
+at the service's byte store. Both refusal runs leave expectations unset.
+The trial still needs a qualified producer, authenticated installed wiring,
+target envelopes and admission for the exact baseline image.
+[Bounded handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/ea77e8e609274cae5fa6bb8e45644ad9d5e115a9/docs/implementation/retained-evidence/m71a-copy-activation-20261129/manifest.json)
 
 <a id="q25ch-publish-qualified-compiler-inspection-services"></a>
 
@@ -2936,6 +2958,17 @@ uses the modeled argument runners and awaits correspondence to target exits.
 [Observation law](../../tools/rocq/graded_core_erasure.v) ·
 [Stateful controls](../../tools/tests/test_holdfast_graded_metatheory.py#_source_cbv_erasure_replay)
 
+Exact and bounded source telescope replay connects call-by-value erasure to
+the emitted `Span<byte>` model. The unified evaluator preserves the owner
+descriptor and untouched frame. Rocq checks the ordered borrow, write and
+restoration events and reuse of one evaluated value. Failure in the zero-use
+argument keeps the prefix and failing writes, restores the owner and skips the
+suffix. All 15 metatheory cases pass with closed assumption audits and
+`rocqchk`. Correspondence to represented source operations and target exits
+remains open.
+[Scoped erasure proof](../../tools/rocq/graded_core_cbv_span.v) ·
+[Source replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_cbv_erasure_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3154,6 +3187,13 @@ demand, a wrong extent, a stale lock and an incompatible relocked provider.
 The previous bundle survives these refusals. Release erasure, broader domains
 and unresolved obligations remain open.
 [Exported record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_exported_indexed_record)
+
+Locked `NatExact` and `NatBound` clients open boxes with `.Value` on an
+imported function result and on a callback result. Independent equations
+replay both paths in Rocq and `rocqchk` with zero assumptions. The bounded
+client opens a grade-two payload once. A reduced caller allowance and a
+relocked zero-grade provider result refuse while preserving the prior bundle.
+[Locked box projection replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_result_projection)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
@@ -3570,6 +3610,16 @@ extend these cases to:
 <a id="q25cf-trial-selected-loop-carried-borrowing"></a>
 
 ## Q25cf · Trial selected loop-carried borrowing
+
+Ordinary symbolic `Span<byte>` lending elaborates paired `break` and `continue`
+branches. Rocq checks writeback, the visited count and the untouched frame for
+empty, exhausted and both early exits. The bounded source graph projection
+checks the last write and restoration for each of the four paths. Omitting
+either back-edge restoration blocks the next loan. Omitting either break
+restoration blocks the scoped exit. Concrete resources and represented lowering
+remain open.
+[Mixed-exit replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_mixed_exits) ·
+[Connected source graph](../../tools/tests/test_holdfast_loan_returns.py#_replay_lending_source_graph)
 
 Returning `foreach` range loops support a single conditional early return that
 yields a borrowed read-only `Span<byte>` view while writing skipped elements on
