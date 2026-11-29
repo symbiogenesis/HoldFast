@@ -232,6 +232,15 @@ returns in a `while` loop.
 [Parameter modes](reference.md#loans-and-parameter-modes) ·
 [Initialization replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_loop_out_initialization)
 
+A lending range with explicit branches checks the current index against the
+range bounds. On `break`, it checks the invariants at that index. On a
+continuation, it checks them at the next index and proves that any declared
+measure decreases. A borrowed return must survive the writes on its path.
+Rocq checks the view, descriptor restoration, byte writeback and frame for
+a hit, a break, exhaustion and an empty range starting at the upper bound.
+[Source](../../tools/tests/fixtures/lending-range-exits.hf) ·
+[Replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
+
 A `while` loop can carry a shared borrowed input while updating a separate
 record. Its early return checks the borrow's declared region. Returning an
 input from an unrelated region is refused at that return. Rocq checks the

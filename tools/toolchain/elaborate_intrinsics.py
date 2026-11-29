@@ -2177,11 +2177,11 @@ class _IntrinsicsMixin:
         span_u8 = _app(_constant("Span"), _U8)
         base_env = baseline if baseline is not None else self.entry_env
         changed_owners = {
-            entry.term: (name, self.whnf(environment[name].term))
+            self.whnf(entry.term): (name, self.whnf(environment[name].term))
             for name, entry in base_env.items()
             if (name in self.entry_env and self.entry_env[name].term.kind == "var"
                 and self.entry_env[name].term.value in self.ref_parameters
-                and name in environment and entry.term.kind == "var"
+                and name in environment
                 and environment[name].term != entry.term and self.whnf(entry.type) == span_u8)
         }
         if not changed_owners:
@@ -2253,7 +2253,7 @@ class _IntrinsicsMixin:
             if root.kind == "if" and id(root) not in decisions:
                 decisions[id(root)] = root
                 pending.extend(root.args[2:])
-            elif root.kind == "var":
+            elif root in changed_owners:
                 backing.add(root)
         for root, (name, current) in changed_owners.items():
             if root in backing:
