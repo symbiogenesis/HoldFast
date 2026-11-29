@@ -31,10 +31,25 @@ COMPILER_CONTROLS = (
 )
 COMPILER_PROGRAMS = ((0, "first_slice"), *COMPILER_CONTROLS)
 ENTRY_OBSERVATION = {"scope": "synthetic bound receipt fixture"}
+COLD_BRANCH_ELF = Path("scalar-cold-branch/vector-error-branch.elf")
 
 
 def _compiler_source(code: int) -> bytes:
     return f"int main(void) {{ return {code}; }}\n".encode()
+
+
+def _scalar_cold_branch_fixture(outputs: Path, passing: dict[str, object]) -> dict[str, object]:
+    pc, word = 0x800001A4, 0x022180D7
+    elf = outputs / COLD_BRANCH_ELF
+    elf.parent.mkdir(exist_ok=True)
+    original = (outputs / "purecap_pass.elf").read_bytes()
+    ensure(original[0x254:0x258] == bytes.fromhex("1b051000"), "fixture expected the cold error return")
+    elf.write_bytes(original[:0x254] + word.to_bytes(4, "little") + original[0x258:])
+    log = elf.with_suffix(".sail.log")
+    log.write_bytes(Path(str(passing["log"])).read_bytes())
+    command = cast("list[str]", passing["command"])
+    return {"pc": pc, "word": word, "process": {**passing, "log": str(log),
+            "command": [*command[:-2], str(elf.with_suffix(".term")), str(elf)]}}
 
 
 def _execution_fixture(outputs: Path, *, available: bool = False) -> dict[str, object]:
@@ -72,6 +87,8 @@ def _execution_fixture(outputs: Path, *, available: bool = False) -> dict[str, o
                       "records": 3, "trace_digest": digest, "cap_roundtrip": True,
                       "image_bytes": size, "process": process}
     compiler: dict[str, object] = {"available": available}
+    cold_branch = _scalar_cold_branch_fixture(outputs, cast("dict[str, object]",
+                                             cast("dict[str, object]", runs["pass"])["process"]))
     if available:
         ccomp = {"path": str(outputs.parent / "ccomp"), "sha256": "3" * 64}
         files["ccomp"] = ccomp
@@ -91,7 +108,7 @@ def _execution_fixture(outputs: Path, *, available: bool = False) -> dict[str, o
         })
         compiler["programs"] = _compiler_fixture(outputs, files, trace_lines)
     return {"execution_inputs": {"files": files, "compcert_available": available},
-            "purecap_cheri_runs": runs, "compcert_sail": compiler,
+            "purecap_cheri_runs": runs, "scalar_cold_branch": cold_branch, "compcert_sail": compiler,
             "target_entry_observations": {name: ENTRY_OBSERVATION for _, name in COMPILER_PROGRAMS}
             if available else None}
 
@@ -963,6 +980,43 @@ def _execution_coverage() -> None:
                 ensure(mutation == "none", f"{mutation} concealed incomplete execution coverage")
 
 
+def _scalar_cold_branch_coverage() -> None:
+    refusals = {
+        "missing": "scalar error-branch mutation changed or is missing",
+        "wrong-pc": "scalar error-branch mutation changed or is missing",
+        "wrong-word": "scalar error-branch mutation changed or is missing",
+        "passing-image": "scalar error-branch mutation changed or is missing",
+        "passing-command": "simulator process subject changed",
+        "trace-changed": "changed the passing Sail trace",
+    }
+    with tempfile.TemporaryDirectory(prefix="holdfast-slice-cold-branch-") as temporary:
+        directory = Path(temporary)
+        for mutation, diagnostic in refusals.items():
+            report = _execution_fixture(directory)
+            row = cast("dict[str, object]", report["scalar_cold_branch"])
+            process = cast("dict[str, object]", row["process"])
+            elf = directory / COLD_BRANCH_ELF
+            if mutation == "missing":
+                del report["scalar_cold_branch"]
+            elif mutation == "wrong-pc":
+                row["pc"] = 0x800001A8
+            elif mutation == "wrong-word":
+                row["word"] = 0x13
+            elif mutation == "passing-image":
+                elf.write_bytes((directory / "purecap_pass.elf").read_bytes())
+            elif mutation == "passing-command":
+                cast("list[str]", process["command"])[-1] = str(directory / "purecap_pass.elf")
+            else:
+                log = elf.with_suffix(".sail.log")
+                raw = log.read_bytes().replace(b"0000000000000042", b"0000000000000043")
+                log.write_bytes(raw)
+                process.update(log_sha256=hashlib.sha256(raw).hexdigest(),
+                               stdout_sha256=hashlib.sha256(raw[:int(str(process["stdout_bytes"]))]).hexdigest())
+            with raises(ValueError, msg=f"rehashed cold-branch control accepted {mutation}") as raised:
+                slice_harness._retained_execution(report, directory, dict(slice_harness._artifacts(directory)))
+            ensure(diagnostic in str(raised.exception), f"{mutation} reached the wrong cold-branch refusal")
+
+
 def _compiler_coverage() -> None:
     with (tempfile.TemporaryDirectory(prefix="holdfast-slice-compiler-coverage-") as temporary,
           patch.object(slice_harness.packet_entry, "observe", return_value=ENTRY_OBSERVATION)):
@@ -1354,6 +1408,7 @@ def cases() -> list[Case]:
             Case("retained capacity and semantic refusal coverage", _control_coverage),
             Case("live semantic refusal requires the failing call site", _live_control_location),
             Case("retained capability execution transcripts and images", _execution_coverage),
+            Case("retained scalar error-branch image, refusal and passing trace", _scalar_cold_branch_coverage),
             Case("explicit compiler replay requires the requested file", _explicit_compiler_path),
             Case("retained optional compiler availability and controls", _compiler_coverage),
             Case("retained compiler process subjects and rehashed contradictions", _compiler_process_coverage),

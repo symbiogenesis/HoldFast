@@ -72,6 +72,8 @@ PURECAP_CONTROL_ROWS: Final = tuple(dialect.TABLE[name] for name in (
     "cincoffsetimm", "cjal", "cjalr", "cmove", "csetaddr", "csetbounds", "cspecialrw",
     "csrrs", "lbu", "lc", "lui", "ori", "sb", "sc", "sd", "slli",
 ))
+SCALAR_COLD_BRANCH_WORD: Final = 0x022180D7  # vadd.vv v1,v2,v3
+SCALAR_COLD_BRANCH_ELF: Final = Path("scalar-cold-branch/vector-error-branch.elf")
 PERTURBED_CASES: Final = (
     (4, "perturbed-empty-view-origin"),
     (6, "perturbed-full-view-origin"),
@@ -475,9 +477,10 @@ def _stream_identity(stdout: str, stderr: str) -> dict[str, object]:
             for key, value in ((f"{name}_bytes", len(raw)), (f"{name}_sha256", _sha256(raw)))}
 
 
-def _retained_stdout(step: dict[str, object]) -> bytes:
+def _retained_stdout(step: dict[str, object], *, raw: bytes | None = None) -> bytes:
     """Recover the explicitly bound stdout prefix without filtering process diagnostics."""
-    raw = Path(str(step["log"])).read_bytes()
+    if raw is None:
+        raw = Path(str(step["log"])).read_bytes()
     stdout_bytes, stderr_bytes = step.get("stdout_bytes"), step.get("stderr_bytes")
     if (type(stdout_bytes) is not int or type(stderr_bytes) is not int
             or stdout_bytes < 0 or stderr_bytes < 0 or stdout_bytes + stderr_bytes != len(raw)):
@@ -662,6 +665,23 @@ def _retained_controls(report: dict[str, object], directory: Path,
         seen.add(name)
 
 
+def _retained_simulator_process(process: object, elf: Path, simulator: str, profile: str,
+                                artifacts: dict[str, object], text: memoryview) -> tuple[str, int | None, list[str]]:
+    log = elf.with_suffix(".sail.log")
+    command = [simulator, "--config", profile, "--trace-commit", "--inst-limit", str(cd.INST_LIMIT),
+               "--terminal-log", str(elf.with_suffix(".term")), str(elf)]
+    if (not isinstance(process, dict) or process.get("command") != command
+            or type(process.get("returncode")) is not int or process["returncode"] < 0
+            or process.get("log") != str(log) or str(log) not in artifacts
+            or process.get("log_sha256") != artifacts[str(log)] or str(elf) not in artifacts):
+        raise ValueError("first-slice receipt simulator process subject changed")
+    raw = log.read_bytes()
+    if _sha256(raw) != artifacts[str(log)]:
+        raise ValueError("first-slice receipt simulator log changed")
+    _retained_stdout(process, raw=raw)
+    return _simulator_transcript(raw.decode("utf-8"), process["returncode"], text=text)
+
+
 def _retained_execution(report: dict[str, object], directory: Path,
                         artifacts: dict[str, object]) -> dict[str, object] | None:
     """Reconstruct retained simulator observations and bind optional compiler coverage."""
@@ -674,28 +694,17 @@ def _retained_execution(report: dict[str, object], directory: Path,
             raise TypeError("first-slice receipt simulator or profile identity is missing")
     if not isinstance(runs, dict) or runs.keys() != {case[0] for case in PURECAP_CASES}:
         raise ValueError("first-slice receipt capability execution coverage is incomplete")
+    simulator, profile = files["simulator"]["path"], files["profile"]["path"]
     with tempfile.TemporaryDirectory(prefix="image-bindings-", dir=directory.parent) as temporary:
         for mode, verdict, code in PURECAP_CASES:
             row = runs[mode]
             if not isinstance(row, dict) or not isinstance(row.get("process"), dict):
                 raise TypeError("first-slice receipt capability process is missing or malformed")
-            process = row["process"]
-            elf, log = directory / f"purecap_{mode}.elf", directory / f"purecap_{mode}.sail.log"
-            expected_command = [files["simulator"]["path"], "--config", files["profile"]["path"],
-                                "--trace-commit", "--inst-limit", str(cd.INST_LIMIT),
-                                "--terminal-log", str(directory / f"purecap_{mode}.term"), str(elf)]
-            if (process.get("command") != expected_command or type(process.get("returncode")) is not int
-                    or process["returncode"] < 0 or process.get("log") != str(log)
-                    or str(log) not in artifacts or process.get("log_sha256") != artifacts[str(log)]
-                    or str(elf) not in artifacts):
-                raise ValueError("first-slice receipt capability process subject changed")
-            stdout = _retained_stdout(process).decode("utf-8")
-            raw = log.read_bytes()
-            said = stdout + raw[len(stdout.encode("utf-8")):].decode("utf-8")
+            elf = directory / f"purecap_{mode}.elf"
             retained_image = elf.read_bytes()
             control_text = _check_purecap_control_image(retained_image)
-            observed_verdict, observed_code, records = _simulator_transcript(said, process["returncode"],
-                                                                             text=control_text)
+            observation = _retained_simulator_process(row["process"], elf, simulator, profile, artifacts, control_text)
+            observed_verdict, observed_code, records = observation
             regenerated = Path(temporary) / elf.name
             refused, image_bytes = cd.assemble(_purecap_cheri_asm_stream(mode), elf.stem, regenerated)
             if (refused or regenerated.read_bytes() != retained_image
@@ -706,6 +715,9 @@ def _retained_execution(report: dict[str, object], directory: Path,
                     or row.get("cap_roundtrip") is not cd.cap_roundtrip(records)
                     or type(row.get("image_bytes")) is not int or row["image_bytes"] != image_bytes):
                 raise ValueError("first-slice receipt capability image, trace or verdict changed")
+            if mode == "pass":
+                _retained_scalar_cold_branch(report.get("scalar_cold_branch"), directory, artifacts,
+                                             simulator, profile, retained_image, observation)
     compiler = report.get("compcert_sail")
     available = execution.get("compcert_available")
     if (type(available) is not bool or not isinstance(compiler, dict)
@@ -2201,12 +2213,31 @@ def _cold_branch_image(original: bytes, word: int) -> tuple[bytes, int]:
     return original[:site] + word.to_bytes(4, "little") + original[site + 4:], pc
 
 
-def _check_cold_branch_on_sail(simulator: list[str], profile: Path,
-                               directory: Path, passing_process: dict[str, object]) -> None:
-    """Execute the deliberately refused control in isolation and compare full commit records."""
+def _run_scalar_cold_branch(simulator: list[str], profile: Path, directory: Path) -> dict[str, object]:
+    """Retain the cold error-branch variant and its passing target run."""
     original = (directory / "purecap_pass.elf").read_bytes()
-    word = 0x022180D7  # vadd.vv v1,v2,v3
+    mutant, pc = _cold_branch_image(original, SCALAR_COLD_BRANCH_WORD)
+    elf = directory / SCALAR_COLD_BRANCH_ELF
+    elf.parent.mkdir()
+    elf.write_bytes(mutant)
+    observations: list[dict[str, object]] = []
+    ran = cd.run_image(simulator, profile, elf, elf.parent, observations=observations)
+    if ran.verdict != "pass" or not observations:
+        raise ValueError(f"purecap error-branch control lost its passing execution: {ran.detail}")
+    return {"pc": pc, "word": SCALAR_COLD_BRANCH_WORD, "process": observations[0]}
+
+
+def _retained_scalar_cold_branch(row: object, directory: Path, artifacts: dict[str, object],
+                                 simulator: str, profile: str, original: bytes,
+                                 passing: tuple[str, int | None, list[str]]) -> None:
+    """Recheck the exact one-word mutation, scalar refusal and unchanged passing trace."""
+    word = SCALAR_COLD_BRANCH_WORD
     mutant, pc = _cold_branch_image(original, word)
+    elf = directory / SCALAR_COLD_BRANCH_ELF
+    if (not isinstance(row, dict) or type(row.get("pc")) is not int or row["pc"] != pc
+            or type(row.get("word")) is not int or row["word"] != word or not elf.is_file()
+            or elf.read_bytes() != mutant):
+        raise ValueError("first-slice receipt scalar error-branch mutation changed or is missing")
     try:
         _check_purecap_control_image(mutant)
     except ValueError as error:
@@ -2214,20 +2245,9 @@ def _check_cold_branch_on_sail(simulator: list[str], profile: Path,
             raise
     else:
         raise ValueError("purecap error-branch control unexpectedly passed the scalar profile")
-    with tempfile.TemporaryDirectory(prefix="cold-branch-", dir=directory) as temporary:
-        work = Path(temporary)
-        elf = work / "vector-error-branch.elf"
-        elf.write_bytes(mutant)
-        observations: list[dict[str, object]] = []
-        ran = cd.run_image(simulator, profile, elf, work, observations=observations)
-        if ran.verdict != "pass" or not observations:
-            raise ValueError(f"purecap error-branch control lost its passing execution: {ran.detail}")
-        original_trace, changed_trace = (
-            _simulator_transcript(Path(str(process["log"])).read_text(encoding="utf-8"),
-                                  int(str(process["returncode"])), text=_linked_text(subject))
-            for process, subject in ((passing_process, original), (observations[0], mutant)))
-        if original_trace != changed_trace:
-            raise ValueError("purecap error-branch control changed the passing Sail trace")
+    if _retained_simulator_process(row.get("process"), elf, simulator, profile, artifacts,
+                                   _linked_text(mutant)) != passing:
+        raise ValueError("purecap error-branch control changed the passing Sail trace")
 
 
 def _resolve_ccomp(ccomp_path: Path | None) -> Path | None:
@@ -2496,8 +2516,7 @@ def _qualify_attempt(
             "image_bytes": img_bytes,
             "process": processes[0],
         }
-        if mode == "pass":
-            _check_cold_branch_on_sail(simulator, profile, directory, processes[0])
+    scalar_cold_branch = _run_scalar_cold_branch(simulator, profile, directory)
 
     # Compare CompCert's Clight interpretation with Sail execution of its compiled output.
     resolved_ccomp = _resolve_ccomp(ccomp_path)
@@ -2572,7 +2591,7 @@ def _qualify_attempt(
 
     entry_observations = _retained_execution(
         {"execution_inputs": _execution_inputs(ccomp_path), "purecap_cheri_runs": purecap_runs,
-         "compcert_sail": ccomp_evidence}, directory, dict(_artifacts(directory)))
+         "scalar_cold_branch": scalar_cold_branch, "compcert_sail": ccomp_evidence}, directory, dict(_artifacts(directory)))
     inventory = build_foundation_inventory()
     inventory["solver_trusted_obligations"] = [entry.as_json() for entry in trusted]
     inventory["global_assumptions"] = (
@@ -2600,6 +2619,7 @@ def _qualify_attempt(
         "lowered_c": str(c_path),
         "lowered_c_sha256": file_sha256(c_path),
         "purecap_cheri_runs": purecap_runs,
+        "scalar_cold_branch": scalar_cold_branch,
         "compcert_sail": ccomp_evidence,
         "target_entry_observations": entry_observations,
         "inventory": inventory,

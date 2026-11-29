@@ -31,6 +31,12 @@ Validate, run, and promote each route's exact final image: bytes may differ, sou
 
 In the [first-slice harness](../language/first-release.md#first-slice-qualification), program and harness share one label namespace: duplicate labels (including trap-handler/exit-mailbox collisions), undefined constant names, and cyclic constant definitions refuse assembly; constants resolve to the latest preceding assignment or, for forward references, the first definition. Differential runs verify `main` addresses an aligned executable word before image emission, require consecutive retirements from harness entry with every PC (including startup/trap-handler) inside the executable segment, and validate handwritten ELF executable segments against the scalar instruction family (tested by inserting an untaken-branch vector instruction and asserting word/address detection); compiler images use [their own admission requirements](../../PLAN.md#q25ba).
 
+The development receipt retains the handwritten scalar control's changed image
+and simulator log. Binding regenerates the one-word mutation, checks the
+instruction address and encoding in the profile refusal, and compares the
+passing commit records for the two images. The release-image control is part
+of [exact-artifact admission](../../PLAN.md#q25aq).
+
 ### Evidence for each deployed claim
 
 Each shipped claim identifies its public law, exact linked image and entry point, target/ABI, permitted callers/observations, and [endpoint evidence](workflow-contract.md#review-and-evidence-endpoints). Record the TCB, checking kernel, machine/hardware/runtime/FFI premises, checked transforms versus untrusted generation/search tools, and premise-to-claim paths exposing any [assumption change](workflow-contract.md#reviewing-a-public-contract-change).
