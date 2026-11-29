@@ -504,7 +504,7 @@ class _ProofsMixin:
             add_fact(f)
         return tuple(expanded)
 
-    def _coq_store_slice_offset(self: _Elaborator, st: _Term, depth: int = 0) -> _Term:
+    def _store_slice_offset(self: _Elaborator, st: _Term, depth: int = 0) -> _Term:
         if depth > MAX_DEPTH:
             return _app(_constant("holdfast_store_slice_offset"), st)
         st_r = self.resolve(st)
@@ -514,14 +514,14 @@ class _ProofsMixin:
         if head == _constant("holdfast_bs_slice") and len(args) == 3:
             return args[0]
         if head == _constant("holdfast_bs_write") and len(args) == 3:
-            return self._coq_store_slice_offset(args[2], depth + 1)
+            return self._store_slice_offset(args[2], depth + 1)
         if head == _constant("holdfast_bs_fill") and len(args) == 4:
-            return self._coq_store_slice_offset(args[3], depth + 1)
+            return self._store_slice_offset(args[3], depth + 1)
         if head == _constant("holdfast_bs_copy") and len(args) == 5:
-            return self._coq_store_slice_offset(args[4], depth + 1)
+            return self._store_slice_offset(args[4], depth + 1)
         return _app(_constant("holdfast_store_slice_offset"), st_r)
 
-    def _coq_store_shift(self: _Elaborator, off: _Term, st: _Term, depth: int = 0) -> _Term:
+    def _shift_store_offsets(self: _Elaborator, off: _Term, st: _Term, depth: int = 0) -> _Term:
         if depth > MAX_DEPTH:
             return _apps(_constant("holdfast_bs_shift"), off, st)
         st_r = self.resolve(st)
@@ -535,7 +535,7 @@ class _ProofsMixin:
                 _constant("holdfast_bs_write"),
                 self.whnf(_apps(_constant("int_add_usize"), off, args[0])),
                 args[1],
-                self._coq_store_shift(off, args[2], depth + 1),
+                self._shift_store_offsets(off, args[2], depth + 1),
             )
         if head == _constant("holdfast_bs_fill") and len(args) == 4:
             return _apps(
@@ -543,7 +543,7 @@ class _ProofsMixin:
                 self.whnf(_apps(_constant("int_add_usize"), off, args[0])),
                 args[1],
                 args[2],
-                self._coq_store_shift(off, args[3], depth + 1),
+                self._shift_store_offsets(off, args[3], depth + 1),
             )
         if head == _constant("holdfast_bs_copy") and len(args) == 5:
             return _apps(
@@ -552,17 +552,17 @@ class _ProofsMixin:
                 args[1],
                 args[2],
                 args[3],
-                self._coq_store_shift(off, args[4], depth + 1),
+                self._shift_store_offsets(off, args[4], depth + 1),
             )
         return _apps(_constant("holdfast_bs_shift"), off, st_r)
 
-    def _coq_store_term(self: _Elaborator, span: _Term, depth: int = 0) -> _Term:
+    def _span_store_term(self: _Elaborator, span: _Term, depth: int = 0) -> _Term:
         if depth > MAX_DEPTH:
             return _apps(_constant("holdfast_Span_Store"), _U8, span)
         span_r = self.whnf(span)
         head, args = self.spine(span_r)
         if head in {_constant("Span_ReadOnly"), _constant("Span_Invalidate")} and len(args) == 2:
-            return self._coq_store_term(args[1], depth + 1)
+            return self._span_store_term(args[1], depth + 1)
         if head == _constant("Span_AllocZeroed") and len(args) == 3:
             return _constant("holdfast_bs_empty")
         if head == _constant("Span_Slice") and len(args) == 4:
@@ -570,14 +570,14 @@ class _ProofsMixin:
                 _constant("holdfast_bs_slice"),
                 args[2],
                 args[3],
-                self._coq_store_term(args[1], depth + 1),
+                self._span_store_term(args[1], depth + 1),
             )
         if head == _constant("Span_Write") and len(args) == 4:
             return _apps(
                 _constant("holdfast_bs_write"),
                 args[2],
                 args[3],
-                self._coq_store_term(args[1], depth + 1),
+                self._span_store_term(args[1], depth + 1),
             )
         if head == _constant("Span_Fill") and len(args) == 5:
             return _apps(
@@ -585,7 +585,7 @@ class _ProofsMixin:
                 args[2],
                 args[3],
                 args[4],
-                self._coq_store_term(args[1], depth + 1),
+                self._span_store_term(args[1], depth + 1),
             )
         if head == _constant("Span_CopyPrefix") and len(args) == 4:
             zero_usize = _int_term(_INT_SPECS["usize"], 0)
@@ -594,13 +594,13 @@ class _ProofsMixin:
                 zero_usize,
                 zero_usize,
                 args[3],
-                self._coq_store_term(args[2], depth + 1),
-                self._coq_store_term(args[1], depth + 1),
+                self._span_store_term(args[2], depth + 1),
+                self._span_store_term(args[1], depth + 1),
             )
         if head == _constant("Span_Restore") and len(args) == 3:
-            view_st = self._coq_store_term(args[2], depth + 1)
-            off = self._coq_store_slice_offset(view_st)
-            return self._coq_store_shift(off, view_st)
+            view_store = self._span_store_term(args[2], depth + 1)
+            off = self._store_slice_offset(view_store)
+            return self._shift_store_offsets(off, view_store)
         return _apps(_constant("holdfast_Span_Store"), _U8, span_r)
 
     def _prove_extent_bound(
@@ -772,7 +772,7 @@ class _ProofsMixin:
                         and self._same_cond_term(src_args[0], base) and self._same_cond_term(src_args[1], count)
                         and rhs_head == _constant("Span_Read") and len(rhs_args) == 3
                         and self._same_cond_term(idx, rhs_args[2])
-                        and self._coq_store_term(rhs_args[1]) == src_args[2]):
+                        and self._span_store_term(rhs_args[1]) == src_args[2]):
                     proof = _apps(_constant("holdfast_store_read_aligned_copy"), base, count, idx, src_args[2], tail, lo, hi)
                     break
                 after = bound(lowers, end)
@@ -818,7 +818,7 @@ class _ProofsMixin:
         span_l_r = self.resolve(span_l)
         sl_head, sl_args = self.spine(span_l_r)
         if sl_head in {_constant("Span_Restore"), _constant("Span_Fill")}:
-            direct = self._prove_store_byte(self._coq_store_term(span_l_r), idx_l, rhs_r, all_facts)
+            direct = self._prove_store_byte(self._span_store_term(span_l_r), idx_l, rhs_r, all_facts)
             if direct is not None:
                 return direct
         if sl_head == _constant("Span_Write") and len(sl_args) == 4:
@@ -862,9 +862,9 @@ class _ProofsMixin:
         if r_head != _constant("Span_Read") or len(r_args) != 3 or not self._same_cond_term(idx_l, r_args[2]):
             return None
         span_r = self.resolve(r_args[1])
-        cur_st_init = self._coq_store_term(span_l_r)
-        target_st = self._coq_store_term(span_r)
-        if cur_st_init == target_st:
+        initial_store = self._span_store_term(span_l_r)
+        target_store = self._span_store_term(span_r)
+        if initial_store == target_store:
             return None
         for fact in reversed(all_facts):
             ext = self._extract_equality(fact.type)
@@ -880,9 +880,9 @@ class _ProofsMixin:
             else:
                 continue
             hge_term = fact.term
-            cur_st = cur_st_init
+            cur_st = initial_store
             steps: list[tuple[_Term, _Term, _Term]] = []
-            while cur_st != target_st and len(steps) <= 32:
+            while cur_st != target_store and len(steps) <= 32:
                 st_head, st_args = self.spine(cur_st)
                 if st_head == _constant("holdfast_bs_write") and len(st_args) == 3:
                     widx, val, rest = st_args
@@ -931,7 +931,7 @@ class _ProofsMixin:
                     cur_st = rest
                 else:
                     break
-            if cur_st == target_st and steps:
+            if cur_st == target_store and steps:
                 acc_u, acc_v, acc_p = steps[0]
                 for _, next_v, next_p in steps[1:]:
                     acc_p = _apps(_constant("Trans"), _U8, acc_u, acc_v, next_v, acc_p, next_p)
