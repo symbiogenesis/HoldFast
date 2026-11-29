@@ -6,6 +6,7 @@ See the [pure prototype](../../docs/tooling/pure-prototype.md) for its scope.
 """
 
 import hashlib
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from importlib import import_module
 from typing import TYPE_CHECKING, cast
@@ -111,7 +112,6 @@ class _Signature:
     result: ValueType
     symbol: int | None
     source: syntax.Function
-    constants: dict[str, _Local]
 
 
 @dataclass(frozen=True)
@@ -205,6 +205,8 @@ class _Elaborator:
 
     def __init__(self, facts: Facts | None = None, *, decisions: Decisions | None = None) -> None:
         self.functions: dict[str, _Signature] = {}
+        # Checked functions can refer only to already declared constants, and
+        # later declarations add fresh names to the module scope.
         self.constants: dict[str, _Local] = {}
         self.static_work = MAX_STATIC_WORK
         self.guard_evaluation_exhausted = False
@@ -273,7 +275,7 @@ class _Elaborator:
             raise _error("type", f"function '{name.text}' returns {body.value_type}, "
                          f"expected {function.result}", function.body.site)
         self.functions[name.text] = _Signature(tuple(parameter_facts),
-                                               function.result, identity, function, dict(self.constants))
+                                               function.result, identity, function)
         binders = "".join(f" (v_{parameter.text} : {_TYPES[value_type]})"
                           for parameter, value_type in function.parameters)
         return f"Definition f_{name.text}{binders} : {_TYPES[function.result]} :=\n  {body.gallina}."
@@ -314,9 +316,7 @@ class _Elaborator:
                 if local is not None and local.static is None:
                     return None
             pending.extend(current.children)
-        available = {name: local.static for name, local in {**self.constants, **environment}.items()
-                     if local.static is not None}
-        return self._evaluate(expression, available)
+        return self._evaluate(expression, environment)
 
     def _constant(self, declaration: syntax.Constant, environment: dict[str, _Local],
                   premises: _Premises = frozenset()) -> _Local:
@@ -344,7 +344,8 @@ class _Elaborator:
             raise RuntimeError("constant declaration lost its static value")
         return f"Definition c_{name.text} : {_TYPES[local.value_type]} :=\n  {self._literal(local.static)}."
 
-    def _evaluate(self, expression: syntax.Expression, environment: dict[str, _Static], depth: int = 0) -> _Static:
+    def _evaluate(self, expression: syntax.Expression,
+                  environment: Mapping[str, _Local | _Static], depth: int = 0) -> _Static:
         self._static_tick(expression.site, depth)
         kind, name = expression.kind, cast("str", expression.value)
         if kind == "nat":
@@ -352,7 +353,10 @@ class _Elaborator:
         if kind == "bool":
             return _Static("bool", cast("bool", expression.value))
         if kind == "name":
-            value = environment.get(name)
+            binding = environment.get(name)
+            if binding is None:
+                binding = self.constants.get(name)
+            value = binding.static if isinstance(binding, _Local) else binding
             if value is None:
                 raise _error("unsupported", f"constant initializer has no static value for '{name}'", expression.site)
             return value
@@ -372,8 +376,7 @@ class _Elaborator:
         if kind == "call" and name != _SATURATING_SUB:
             signature = self.functions[name]
             inputs = {parameter.text: value for (parameter, _, _), value in zip(signature.parameters, arguments, strict=True)}
-            captured = {label: local.static for label, local in signature.constants.items() if local.static is not None}
-            return self._evaluate_block(signature.source.body, {**captured, **inputs}, depth + 1)
+            return self._evaluate_block(signature.source.body, inputs, depth + 1)
         left, right = arguments
         if name == "==":
             return _Static("bool", left.value == right.value)
@@ -398,17 +401,16 @@ class _Elaborator:
 
     def _evaluate_block(self, block: syntax.Block, environment: dict[str, _Static], depth: int) -> _Static:
         self._static_tick(block.site, depth)
-        extended = dict(environment)
+        # This call owns the local bindings and follows only the selected exit.
         for binding in block.bindings:
             if isinstance(binding, syntax.Reassignment):
                 raise _error("unsupported", "constant evaluation does not admit reassignment", binding.site)
-            value = self._evaluate(binding.value, extended, depth + 1)
-            extended[binding.name.text] = value
+            environment[binding.name.text] = self._evaluate(binding.value, environment, depth + 1)
         terminal = block.terminal
         if isinstance(terminal, syntax.Return):
-            return self._evaluate(terminal.value, extended, depth + 1)
-        condition = self._evaluate(terminal.condition, extended, depth + 1)
-        return self._evaluate_block(terminal.yes if condition.value else terminal.no, extended, depth + 1)
+            return self._evaluate(terminal.value, environment, depth + 1)
+        condition = self._evaluate(terminal.condition, environment, depth + 1)
+        return self._evaluate_block(terminal.yes if condition.value else terminal.no, environment, depth + 1)
 
     def _block(self, block: syntax.Block, environment: dict[str, _Local], nesting: int,
                premises: _Premises = frozenset()) -> _Expression:
@@ -734,14 +736,9 @@ class _Elaborator:
         if self.decisions is not None:
             self.decisions.expansions.append(syntax.Name(signature.source.name.text, site))
         previous_facts = self.facts
-        previous_constants = self.constants
         self.facts = None
-        self.constants = signature.constants
         try:
             self._static_tick(site, self.specialization_depth)
-            # Captured module values remain the global fallback, as they were
-            # when checking the original definition. They are not local binders:
-            # parameters and locals may shadow them without becoming duplicates.
             environment: dict[str, _Local] = {}
             bindings: list[tuple[str, _Expression]] = []
             for (parameter, value_type, _), argument in zip(signature.parameters, arguments, strict=True):
@@ -762,7 +759,6 @@ class _Elaborator:
             if self.decisions is not None:
                 self.decisions.expansions.pop()
             self.facts = previous_facts
-            self.constants = previous_constants
             self.specialization_depth -= 1
 
 
