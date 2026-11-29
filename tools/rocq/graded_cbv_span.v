@@ -35,11 +35,14 @@ Inductive span_event :=
 Definition owner_index (argument : slice_argument) : span_index :=
   holdfast_int_add 4 (start argument) (element argument).
 
-Definition usable_slice (argument : slice_argument) (owner : byte_span) : bool :=
+Definition writable_span_range (offset size : span_index) (owner : byte_span) : bool :=
   let extent := holdfast_Span_Length _ owner in
   holdfast_Span_CanRead _ owner && holdfast_Span_CanWrite _ owner &&
-  holdfast_int_le 4 (start argument) extent &&
-  holdfast_int_le 4 (length argument) (holdfast_int_sub 4 extent (start argument)) &&
+  holdfast_int_le 4 offset extent &&
+  holdfast_int_le 4 size (holdfast_int_sub 4 extent offset).
+
+Definition usable_slice (argument : slice_argument) (owner : byte_span) : bool :=
+  writable_span_range (start argument) (length argument) owner &&
   holdfast_int_lt 4 (element argument) (length argument).
 
 Definition run_slice_argument (argument : slice_argument) (owner : byte_span)
@@ -78,6 +81,62 @@ Proof.
   destruct (usable_slice argument owner); cbn [final_state].
   - rewrite restore_written_slice. split; [reflexivity |].
     intros index outside. now apply holdfast_Span_Read_write_other_ne.
+  - split; reflexivity.
+Qed.
+
+Record nested_slice_argument := {
+  outer_start : span_index;
+  outer_length : span_index;
+  inner_slice : slice_argument;
+}.
+
+Definition nested_owner_index (argument : nested_slice_argument) : span_index :=
+  holdfast_int_add 4 (outer_start argument) (owner_index (inner_slice argument)).
+
+Definition outer_coordinates (offset : span_index) (event : span_event) : span_event :=
+  match event with
+  | ElementWritten index value => ElementWritten (holdfast_int_add 4 offset index) value
+  | other => other
+  end.
+
+Definition run_nested_slice_argument (argument : nested_slice_argument) (owner : byte_span)
+    : execution byte_span span_event :=
+  let offset := outer_start argument in
+  let size := outer_length argument in
+  if writable_span_range offset size owner then
+    let outer := span_slice owner offset size in
+    let inner := run_slice_argument (inner_slice argument) outer in
+    {| final_state := span_restore owner (final_state inner);
+       trace := SliceBorrowed offset size :: map (outer_coordinates offset) (trace inner) ++ [OwnerRestored];
+       result := result inner |}
+  else {| final_state := owner; trace := []; result := Failed 0 |}.
+
+Theorem nested_slice_argument_writeback : forall argument owner,
+  final_state (run_nested_slice_argument argument owner) =
+    if andb (writable_span_range (outer_start argument) (outer_length argument) owner)
+       (usable_slice (inner_slice argument) (span_slice owner (outer_start argument) (outer_length argument)))
+    then span_write owner (nested_owner_index argument) (replacement (inner_slice argument))
+    else owner.
+Proof.
+  intros [offset size inner] owner.
+  unfold run_nested_slice_argument, nested_owner_index. cbn [outer_start outer_length inner_slice].
+  destruct (writable_span_range offset size owner); [| reflexivity].
+  unfold run_slice_argument.
+  destruct (usable_slice inner (span_slice owner offset size)); cbn [final_state].
+  - now rewrite !restore_written_slice.
+  - destruct owner. reflexivity.
+Qed.
+
+Theorem nested_slice_argument_preserves_owner : forall argument owner,
+  let final := final_state (run_nested_slice_argument argument owner) in
+  span_descriptor final = span_descriptor owner /\
+  (forall index, holdfast_int_ne 4 (nested_owner_index argument) index = true ->
+    span_read final index = span_read owner index).
+Proof.
+  intros argument owner. cbn zeta. rewrite nested_slice_argument_writeback.
+  destruct (andb (writable_span_range (outer_start argument) (outer_length argument) owner)
+    (usable_slice (inner_slice argument) (span_slice owner (outer_start argument) (outer_length argument)))).
+  - split; [reflexivity |]. intros index outside. now apply holdfast_Span_Read_write_other_ne.
   - split; reflexivity.
 Qed.
 

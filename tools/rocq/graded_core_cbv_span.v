@@ -47,9 +47,8 @@ Proof.
       intros index outside. apply frame, outside. now left.
 Qed.
 
-Definition continue_slice_argument (argument : slice_argument) (owner : byte_span)
+Definition continue_scoped_argument (evaluated : execution byte_span span_event)
     (consume : nat -> option nat) : execution byte_span span_event :=
-  let evaluated := run_slice_argument argument owner in
   match result evaluated with
   | Failed _ => evaluated
   | Returned payload =>
@@ -58,21 +57,56 @@ Definition continue_slice_argument (argument : slice_argument) (owner : byte_spa
          result := match consume payload with Some n => Returned n | None => Failed 0 end |}
   end.
 
-Definition evaluate_slice_consumer {D : JoinDomain} fuel (consumer : cterm D)
-    (source_input : nat -> list (@crval D)) argument owner :=
-  continue_slice_argument argument owner (fun payload =>
+Definition evaluate_scoped_consumer {D : JoinDomain} fuel (consumer : cterm D)
+    (source_input : nat -> list (@crval D)) executed :=
+  continue_scoped_argument executed (fun payload =>
     match eval_cterm fuel (source_input payload) consumer with
     | Some (RNat value) => Some value
     | _ => None
     end).
 
-Definition evaluate_erased_slice_consumer {D : JoinDomain} fuel (env : cenv D)
-    (consumer : cterm D) (erased_input : nat -> list (@ecval D)) argument owner :=
-  continue_slice_argument argument owner (fun payload =>
+Definition evaluate_erased_scoped_consumer {D : JoinDomain} fuel (env : cenv D)
+    (consumer : cterm D) (erased_input : nat -> list (@ecval D)) executed :=
+  continue_scoped_argument executed (fun payload =>
     match eval_ecterm fuel (erased_input payload) (erase_cterm env consumer) with
     | Some (EVNat value) => Some value
     | _ => None
     end).
+
+Theorem checked_scoped_consumer_erasure : forall (D : JoinDomain) fuel theta (env : cenv D)
+    (consumer : cterm D) rows source_input erased_input executed,
+  ErasureDomain D ->
+  source_check_core_sub env consumer CNat = Ok rows ->
+  erasure_wf_cterm env consumer ->
+  (forall payload, EnvRel theta env (hd [] rows) (source_input payload) (erased_input payload)) ->
+  (forall payload, result executed = Returned payload ->
+    exists value, eval_cterm fuel (source_input payload) consumer = Some (RNat value)) ->
+  let erased := evaluate_erased_scoped_consumer fuel env consumer erased_input executed in
+  erased = evaluate_scoped_consumer fuel consumer source_input executed /\
+  final_state erased = final_state executed.
+Proof.
+  intros D fuel theta env consumer rows source_input erased_input executed
+    domain checked well_formed inputs_related returns.
+  unfold evaluate_erased_scoped_consumer, evaluate_scoped_consumer, continue_scoped_argument.
+  destruct executed as [after events outcome].
+  cbn [result trace final_state] in *.
+  destruct outcome as [payload | reason]; cbn [final_state].
+  - destruct (returns payload eq_refl) as [value source].
+    destruct (core_source_open_sub_erasure_sound D fuel theta env
+      consumer CNat rows _ _ (RNat value) domain checked well_formed
+      (inputs_related payload) source) as (erased & evaluated & related).
+    inversion related; subst erased.
+    now rewrite source, evaluated.
+  - split; reflexivity.
+Qed.
+
+Definition evaluate_slice_consumer {D : JoinDomain} fuel (consumer : cterm D)
+    (source_input : nat -> list (@crval D)) argument owner :=
+  evaluate_scoped_consumer fuel consumer source_input (run_slice_argument argument owner).
+
+Definition evaluate_erased_slice_consumer {D : JoinDomain} fuel (env : cenv D)
+    (consumer : cterm D) (erased_input : nat -> list (@ecval D)) argument owner :=
+  evaluate_erased_scoped_consumer fuel env consumer erased_input (run_slice_argument argument owner).
 
 Theorem checked_slice_consumer_erasure_preserves_owner : forall (D : JoinDomain) fuel theta (env : cenv D)
     (consumer : cterm D) rows source_input erased_input argument owner,
@@ -91,18 +125,10 @@ Theorem checked_slice_consumer_erasure_preserves_owner : forall (D : JoinDomain)
 Proof.
   intros D fuel theta env consumer rows source_input erased_input argument owner
     domain checked well_formed inputs_related returns.
-  pose proof (scoped_argument_preserves_owner argument owner) as preserved.
-  unfold evaluate_erased_slice_consumer, evaluate_slice_consumer, continue_slice_argument.
-  destruct (run_slice_argument argument owner) as [after events outcome].
-  cbn [result trace final_state] in *.
-  destruct outcome as [payload | reason]; cbn [final_state].
-  - destruct (returns payload eq_refl) as [value source].
-    destruct (core_source_open_sub_erasure_sound D fuel theta env
-      consumer CNat rows _ _ (RNat value) domain checked well_formed
-      (inputs_related payload) source) as (erased & evaluated & related).
-    inversion related; subst erased.
-    now rewrite source, evaluated.
-  - split; [reflexivity | exact preserved].
+  unfold evaluate_erased_slice_consumer, evaluate_slice_consumer. cbn zeta.
+  destruct (checked_scoped_consumer_erasure D fuel theta env consumer rows source_input erased_input
+    (run_slice_argument argument owner) domain checked well_formed inputs_related returns) as [agree final].
+  split; [exact agree |]. rewrite final. apply scoped_argument_preserves_owner.
 Qed.
 
 Definition slice_box_env {D : JoinDomain} binder (q : grade D) : cenv D :=

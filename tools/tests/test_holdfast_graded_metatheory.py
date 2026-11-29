@@ -371,8 +371,8 @@ Redirect "RecordAssumptions" Print Assumptions call_erased.
 def _source_cbv_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
     _replay(
         "graded_core_cbv_span", "GradedCoreCbvSpan",
-        ("core_span_sequence_preserves_owner", "checked_slice_consumer_erasure_preserves_owner",
-         "checked_slice_box_erasure_preserves_owner"),
+        ("core_span_sequence_preserves_owner", "checked_scoped_consumer_erasure",
+         "checked_slice_consumer_erasure_preserves_owner", "checked_slice_box_erasure_preserves_owner"),
         (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span"),
         (("graded_cbv_span_carrier", _PRELUDE),), batch=batch,
     )
@@ -583,6 +583,7 @@ definition Nat Observe(Box<Nat, ALLOWANCE> packed @ DOMAIN(1)) =>
         for allowance, body, source_value, returned, erased_payload in (
             (0, "9", "9", 9, "EVErased"), (repeated, "n + n", "payload + payload", 12, "EVNat 6"),
         ):
+            nested_returned = 42 if allowance else 9
             name = f"{domain}ScopedBox{allowance}"
             candidate = batch.work_dir / f"{name}.hf"
             text = source.replace("DOMAIN", domain).replace("ALLOWANCE", str(allowance)).replace("BODY", body)
@@ -651,8 +652,70 @@ Qed.
 
 Redirect "{name}Return" Print Assumptions scoped_box_returns_after_writeback_and_restoration.
 Redirect "{name}Failure" Print Assumptions scoped_box_failure_preserves_writeback_and_restoration.
+
+Definition nested_argument offset failure :=
+  {{| outer_start := at_index 1; outer_length := at_index 3;
+     inner_slice := store_at offset 1 15 2 {allowance} failure |}}.
+Definition nested_box_input payload : list (@crval _D) := [RBox (RNat payload)].
+Definition nested_erased_box_input payload : list (@ecval _D) := [erased_slice_box (D := _D) {allowance} payload].
+Definition nested_opened evaluated :=
+  evaluate_erased_scoped_consumer 16 source_open_env_1 source_open_term_1 nested_erased_box_input evaluated.
+
+Theorem nested_box_preserves_execution_and_frame : forall owner offset failure,
+  let argument := nested_argument offset failure in
+  let evaluated := run_nested_slice_argument argument owner in
+  let opened := nested_opened evaluated in
+  let final := final_state opened in
+  opened = evaluate_scoped_consumer 16 source_open_term_1 nested_box_input evaluated /\\
+  span_descriptor final = span_descriptor owner /\\
+  (forall index, graded_cbv_span_carrier.holdfast_int_ne 4 (nested_owner_index argument) index = true ->
+    span_read final index = span_read owner index).
+Proof.
+  intros owner offset failure. cbn zeta. unfold nested_opened.
+  assert (checked : source_check_core_sub source_open_env_1 source_open_term_1 CNat = Ok [[1]; [0]; [0]; []])
+    by reflexivity.
+  assert (well_formed : erasure_wf_cterm source_open_env_1 source_open_term_1) by (cbn; tauto).
+  assert (returns : forall payload, exists value,
+    eval_cterm 16 (nested_box_input payload) source_open_term_1 = Some (RNat value)).
+  {{ intros payload. exists ({source_value}). reflexivity. }}
+  destruct (checked_scoped_consumer_erasure _D 16 [DNat] source_open_env_1 source_open_term_1 _
+    nested_box_input nested_erased_box_input (run_nested_slice_argument (nested_argument offset failure) owner)
+    {law} checked well_formed (slice_box_env_rel _D 1 {allowance} [1]) (fun payload _ => returns payload))
+    as [agrees state].
+  split; [exact agrees |].
+  pose proof (nested_slice_argument_preserves_owner (nested_argument offset failure) owner) as preserved.
+  cbn zeta in preserved. now rewrite <- state in preserved.
+Qed.
+
+Definition nested_final := span_write initial_owner (at_index 3) (byte 15).
+Definition nested_trace := [SliceBorrowed (at_index 1) (at_index 3); SliceBorrowed (at_index 1) (at_index 2);
+  ElementWritten (at_index 3) (byte 15); OwnerRestored; OwnerRestored].
+
+Theorem nested_box_reuses_one_evaluation_and_restores_both_loans :
+  nested_opened (run_nested_slice_argument (nested_argument 1 None) initial_owner) =
+    {{| final_state := nested_final; trace := nested_trace; result := Returned {nested_returned} |}}.
+Proof. rewrite (proj1 (nested_box_preserves_execution_and_frame initial_owner 1 None)). reflexivity. Qed.
+
+Theorem nested_argument_failure_keeps_writeback_and_both_restorations :
+  nested_opened (run_nested_slice_argument (nested_argument 1 (Some 11)) initial_owner) =
+    {{| final_state := nested_final; trace := nested_trace; result := Failed 11 |}}.
+Proof. rewrite (proj1 (nested_box_preserves_execution_and_frame initial_owner 1 (Some 11))). reflexivity. Qed.
+
+Theorem invalid_inner_range_restores_only_the_outer_loan :
+  nested_opened (run_nested_slice_argument (nested_argument 2 None) initial_owner) =
+    {{| final_state := initial_owner; trace := [SliceBorrowed (at_index 1) (at_index 3); OwnerRestored];
+       result := Failed 0 |}}.
+Proof. rewrite (proj1 (nested_box_preserves_execution_and_frame initial_owner 2 None)). reflexivity. Qed.
+
+Redirect "{name}NestedFrame" Print Assumptions nested_box_preserves_execution_and_frame.
+Redirect "{name}NestedReturn" Print Assumptions nested_box_reuses_one_evaluation_and_restores_both_loans.
+Redirect "{name}NestedFailure" Print Assumptions nested_argument_failure_keeps_writeback_and_both_restorations.
+Redirect "{name}InnerRefusal" Print Assumptions invalid_inner_range_restores_only_the_outer_loan.
 """, encoding="utf-8")
-            _audit_erasure_proof(proof, compiler, batch, f"{name}Return.out", f"{name}Failure.out")
+            _audit_erasure_proof(
+                proof, compiler, batch, f"{name}Return.out", f"{name}Failure.out", f"{name}NestedFrame.out",
+                f"{name}NestedReturn.out", f"{name}NestedFailure.out", f"{name}InnerRefusal.out",
+            )
 
 
 def _source_scoped_record_replay(*, batch: rocq_cache.BatchChecker) -> None:
