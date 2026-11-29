@@ -305,6 +305,18 @@ def _pure_semantic_negatives_and_inventory() -> None:
             ensure(case.expected == "accepted", f"hosted semantic negative {case.name} was accepted")
 
 
+def _interface_witness_inference() -> None:
+    root = Path(__file__).resolve().parents[2]
+    fixtures = {case.name: case for case in replay.fixtures(
+        (root / replay.EXAMPLE).read_bytes(), (root / replay.WORD_COUNT_EXAMPLE).read_bytes(),
+    )}
+    with replay.holdfast_parser.cached_build(root) as compiled:
+        for name in ("interface-type-and-arity-resolution", "interface-indexed-and-multiple-bounds"):
+            source = fixtures[name].source
+            syntax = replay.holdfast_parser.parse_source(compiled, source, surface=True)
+            replay.holdfast_elaborate.elaborate(source, syntax)
+
+
 def cases() -> list[Case]:
     return [Case("holdfast-replay-qualification-input-closure", _qualification_input_closure),
             Case("holdfast-replay-process-controls", _process_controls),
@@ -314,4 +326,5 @@ def cases() -> list[Case]:
             Case("holdfast-replay-changed-input-completion", _changed_input_completion),
             Case("holdfast-replay-pure-routing-kernel-observations-and-exports", _pure_routing_and_observations),
             Case("holdfast-replay-pure-semantic-negatives-and-hosted-inventory", _pure_semantic_negatives_and_inventory),
+            Case("holdfast-replay-interface-witness-inference", _interface_witness_inference, lane="toolchain"),
             Case("holdfast-replay-native-output-placement", _native_output_placement)]
