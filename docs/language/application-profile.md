@@ -1,10 +1,10 @@
 # Hosted application profile
 
-This proposed profile targets applications that use an existing host runtime,
-framework and libraries. The [bounded systems release](first-release.md#release-boundary)
-remains the supported-release target. An application can use a bounded library
-through its published interface. Its host, scheduler, database driver and other
-foreign dependencies each contribute their own assumptions.
+This proposed profile targets applications built on an existing host runtime,
+framework, and libraries. Applications can use bounded systems libraries
+through their published interfaces. The host, scheduler, database driver, and
+other foreign dependencies each contribute their own assumptions.
+[First-release boundary](first-release.md#release-boundary)
 
 ## Shared language and hosted libraries
 
@@ -19,31 +19,30 @@ Ordinary arithmetic, evaluation order, loan and move semantics, observable
 failure and authored contracts have the same meaning in shared code. Compare
 the two profiles on admitted inputs with the same represented widths.
 
-The first hosted implementation selects one host and its actual ABI. WebAssembly
-GC paired with the Component Model (WIT/WASI) is a candidate hosted target under
-[Q25eh](../../PLAN.md#q25eh) and [Q25ei](../../PLAN.md#q25ei), aligning HoldFast's
-nominal `distinct` wrappers, immutable records/unions, and value-passing
-contracts cleanly with immutable GC structs and WIT canonical ABI boundaries
-without altering the supported bare-metal CHERI release baseline. Its
-standard library supplies owned text, growable collections, validated external
-data, scoped task and resource management, and adapters to the host ecosystem.
+The first hosted implementation selects one host and its ABI. One candidate
+uses WebAssembly GC for immutable records and unions and the Component Model
+canonical ABI for calls across the host boundary. Qualification must establish
+how nominal `distinct` wrappers and value passing map to that target.
+[Target selection](../../PLAN.md#q25eh) · [Runtime and binding qualification](../../PLAN.md#q25ei)
+
+The hosted standard library supplies owned text, growable collections,
+validated external data, scoped task and resource management, and host adapters.
 Owned text preserves the [shared UTF-8 semantics](first-release.md#bytes-and-text).
 An input decoder validates shape, presence, ranges and text encoding before it
 publishes typed application data. Each failure identifies its location and
 returns the declared error. If decoding borrows foreign storage, its contract
 also establishes stability for the view's lifetime.
 
-Each allocating operation declares its allocation effect and the host policy
-for exhaustion, including a process failure if that is what the host provides.
-The caller may rely on a recoverable outcome only where the operation provides
-one. A bounded caller can use an adapter with caller-supplied storage and
-explicit capacity failure. The profile names the lifetime model for shared
-graphs, its behavior on cycles, and the runtime costs of allocations, retained
-handles and collection. The test graph contains a parent, child and subscribed
-callback that refer back to each other. Closing the subscription releases its
-registration and permits reclamation under the selected lifetime model. Files,
-sockets, subscriptions and tasks each have a deterministic close or join
-contract independent of heap reclamation.
+Each allocating operation declares its effect and what happens when allocation
+fails, including whether the host terminates the process. A bounded caller can
+use an adapter with caller-supplied storage and explicit capacity failure.
+
+The profile specifies how shared object graphs are reclaimed, including cycles,
+and accounts for allocations, retained handles, and collection. The test graph
+contains a parent, child, and subscribed callback that refer back to each
+other. Closing the subscription releases its registration and permits
+reclamation. Files, sockets, subscriptions, and tasks have deterministic close
+or join contracts independent of heap reclamation.
 
 ## Foreign calls and callbacks
 

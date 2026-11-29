@@ -17,11 +17,10 @@ several markers when support varies by form.
 | **S** | Parsed as located syntax by the development parser | [Surface grammar](surface-grammar.md#required-syntax) |
 | **D** | Specified by a design contract. Prototype checking may cover narrower forms. | The linked contract |
 
-P and M describe their respective checkers. The mathematical elaborator consumes
-the surface parser's output. Production requirements are in the
-[delivery plan](../../PLAN.md#holdfast-first-release-delivery).
-The mathematical elaborator tracks solver-discharged obligations in its
+The mathematical elaborator consumes the surface parser's output and tracks
+solver-discharged obligations in its
 [solver-trust ledger](../tooling/elaboration-prototype.md#supported-mathematical-increment).
+Production requirements are in the [delivery plan](../../PLAN.md#holdfast-first-release-delivery).
 
 Examples labeled **parsed** are accepted by
 `python tools/run.py holdfast-parser parse --surface FILE`. Examples labeled **design**
@@ -38,19 +37,17 @@ show features outside the relevant prototype's supported subset.
 | Integer literals | Decimal, `0x` hexadecimal and `0b` binary digits with `_` [separators](../tooling/authoring-tools.md#numeric-separators); a representation suffix (`0usize`, `0byte`) or the expected type selects the type | P (decimal `Nat`), M |
 | Other literals | `true`, `false`, `()`, characters `'a'` with escapes, strings `"..."`, raw strings `"""..."""` and format templates `$"...{hole}..."`. Character and string contents may be Unicode. [Bytes and text](first-release.md#bytes-and-text) | P (`true`, `false`), M |
 
-Token shape alone decides the syntax tree: there is no symbol table, type or
-import-order input to parsing, and Menhir generation is strict and
-conflict-free ([no ambiguous syntax](../assurance/verification-strategy.md#permanent-language-exclusions)).
+Parsing depends on token shape alone. Menhir generates the parser in strict
+mode with zero conflicts. [Syntax constraints](../assurance/verification-strategy.md#permanent-language-exclusions)
 In patterns, a path whose final segment begins with an uppercase letter is a
 constructor. An unqualified name beginning with a lowercase letter or `_`
 binds, except for the wildcard `_`. Any pattern in `match`, `is`, `let`/`var`,
-or `let`/`var ... else` may also bind the matched whole alongside destructured
-subpatterns via `Pattern as name` (with optional `@ grade`, using `as` instead of
-`@` for use grades or `^` for bitwise XOR). Elaboration allows `Pattern as
-name` freely in ghost/specification contexts, on copyable types, and on shared
-`in` borrows (propagating read-only status across bound non-copyable handles),
-while rejecting whole-plus-moved-part aliasing on owned/affine/non-copyable
-types in executable code.
+or `let`/`var ... else` can bind the whole value and its parts with
+`Pattern as name`. The binder can carry an optional `@ grade`. The mathematical
+elaborator accepts this form in ghost and specification contexts, for copyable
+types, and for shared `in` loans. Bound non-copyable handles from a shared loan
+remain read-only. Executable code cannot retain the whole non-copyable value and
+move out a part in the same pattern.
 The mathematical checker rejects a whole-pattern binder whose spelling differs
 only in its initial capitalization from a visible union constructor of the
 matched type. For example, `none => ...` would accept every value of an
@@ -72,7 +69,7 @@ distinct binding name to retain the whole value. Parentheses preserve this rule.
 | Record | `record Name(T1 Field1, ...)` with optional `invariant` clauses and a member body (`record Name { ... }` without primary parameters) | M (primary params/props/methods) |
 | Distinct wrapper | `distinct Name = T` with optional generics, `invariant` clauses, `Name(val)` construction/destructuring, `.Value`, and properties/methods; zero-wrapper runtime representation | M |
 | Union | `union Name { Case1(T x); Case2; }`; nullary cases omit `()` in declarations, patterns, and expressions | M |
-| Property | `public T Name => expression;`: total, effect-free and allocation-free | M |
+| Property | `public T Name => expression;` defines a total, effect-free, allocation-free property | M |
 | Interface and implementation | `interface ISized { ... }` (`This` implicit), `impl Nat : ISized { ... }`, used through `where T : ISized` | M |
 | Named effect set | `effects Name = calls(F) \| Other canceled by calls(Wrapper);` | M |
 | Inductive and coinductive types | `inductive Name { Ctor(...); }`, `coinductive Name<T> { ... }` | S |
@@ -179,10 +176,10 @@ public definition Nat Length<T, ghost Nat n>(Vec<T, n> items) => n;
 | Early-exit guard | `let Some(v) = e else { return ...; }`, whose `else` block must leave the scope | M |
 | Expression-local binding | `let name = e in body` | M |
 
-Every local starts with `let`, `var` or `const`; a bare `T name = e;` is not a
-local declaration. `let` makes the binding immutable but does not forbid writing
-through an exclusive loan it holds. Type annotation and mutability are
-independent choices ([binding table](../assurance/verification-strategy.md#surface-conventions)).
+A local declaration starts with `let`, `var` or `const`. A `let` binding is
+immutable and still permits writes through an exclusive loan it holds. For
+`let` and `var`, mutability and type annotation are independent choices.
+[Binding table](../assurance/verification-strategy.md#surface-conventions)
 
 **Parsed example** (typed and inferred locals):
 
@@ -200,8 +197,8 @@ public Nat Sum(Option<Nat> maybe, Nat base)
 
 ## Expressions and operators
 
-Operators from weakest to strongest binding, as fixed by the
-[parser](../../tools/toolchain/parser/parser.mly):
+The table lists operators from weakest to strongest binding.
+[Parser](../../tools/toolchain/parser/parser.mly)
 
 | Level | Operators and forms | Associativity | Status |
 | --- | --- | --- | --- |
@@ -283,7 +280,7 @@ public Nat Groups(Nat count, Nat size)
 | Conditional statement | `if (c) { ... } else { ... }` | P |
 | Match statement | `match (e) { Pattern [when cond] => { ... }, ... }`, exhaustive; `== expr` pins an outer value and `Pattern as name` binds whole plus parts | M |
 | Range loop | `foreach (let i in low..high) invariant P { ... }` | M |
-| Collection loop | `foreach (let x in xs)`, `foreach (in x in xs)`, `foreach (ref x in xs)`: value, shared-read and exclusive element iteration | S (located modes), D (represented iteration) |
+| Collection loop | `foreach (let x in xs)`, `foreach (in x in xs)`, `foreach (ref x in xs)` select value, shared-read, and exclusive element iteration | M (selected models), D ([represented iteration](first-release.md#ownership-libraries)) |
 | While loop | `while (c) invariant P decreases m { ... }` | M |
 | Scoped disposal | `using let h = init;` invokes `IDispose.Dispose(in h)` returning `Unit` on fallthrough, `return`, and `?` for the rest of the enclosing block (skipping disposal if `?` exits from `init`) | M |
 | Local effect confinement | `effects (!writes(x), !RawIO) { ... }` enforces tighter positive or negative (`!`) effect bounds over the block | M |
@@ -294,9 +291,10 @@ public Nat Groups(Nat count, Nat size)
 A range loop supplies its bound, a representable increment and its decreasing
 measure; only the functional invariant is authored. Every loop exit closes the
 loans opened in the iteration ([loans and control flow](core-design.md#loans-and-control-flow)).
-Scoped `using` blocks forbid moving or returning the managed resource, reject
-escaping borrows or `break`/`continue` out of the `using` scope, and run nested
-cleanup in LIFO order before enclosing returns complete.
+The scope of a `using` declaration runs to the end of the enclosing block.
+The managed resource and its loans must remain in scope. The mathematical
+elaborator rejects `break` and `continue` that cross this boundary. Nested
+cleanup runs in reverse declaration order before control leaves the scope.
 
 **Parsed example** (statement match with a nullary case, pin pattern, and `when` guard):
 
@@ -349,8 +347,8 @@ public Nat CountTo(Nat limit)
 | `out var x` | Declares a fresh mutable output local in a standalone `Unit` call. Its type comes from the `out` parameter and its scope begins after the call | M (checked callee output) |
 | Receiver `this`, `ref this.Tail` | The receiver and a receiver loan limited to a named view | M (`this`), S (views) |
 | Named view `view Tail = slots[length], length grows;` | A part of a record a signature can lend separately | S |
-| Place-named loan `'input`, `'this.text`; `region 'r` | A loan tied to one parameter or field; a region parameter only where no place can be named | S |
-| Returned loan `Result<ref<'table> V, E>` | Exclusive-loan design with a `restores` contract. The synchronous core admits [shared returned views](core-design.md#loans-and-control-flow). | S (syntax), D (exclusive return) |
+| Place-named loan `'input`, `'this.text`, or declared `region 'r` | A loan tied to a parameter, field, or declared region | M (selected forms) |
+| Returned loan `ref<'a> T` or `Result<ref<'table> V, E>` | The caller inherits the loan and its restoration duty. The [mathematical replay](loan-analysis.md#symbolic-span-separation) checks selected exclusive returns. The [synchronous fixture](core-design.md#loans-and-control-flow) returns a shared view. | M (selected forms), D (deferred contracts) |
 | `*p`, `&place`, `p + n`, `p[i]` | Typed pointer and place operations under access contracts | S |
 
 Executable calls that take or return potentially affine values require a
@@ -390,7 +388,7 @@ public Result<PacketView<'input>, ParseError> ParsePrefix(in Span<byte> input)
 | `requires P` | Entry condition the caller proves | M |
 | `ensures P` | Exit condition; `result` names the returned value and `old(e)` evaluates `e` at entry | M |
 | `where T : ISized, IOrdered` | Interface implementations required for the generic type parameter `T` | M |
-| `restores P` | Predicate over the lender that holds when a returned loan ends; `final(x)` is the value the loan leaves behind | S (syntax), D (meaning, see [restoration contracts](../assurance/verification-strategy.md#flow-sensitive-loans-and-restoration-contracts)) |
+| `restores P` | Predicate over the lender that holds when a returned loan ends. `final(x)` is the value the loan leaves behind. [Restoration contracts](../assurance/verification-strategy.md#flow-sensitive-loans-and-restoration-contracts) | S (authored clause), D |
 | `invariant Name: P` | Named record or loop invariant conjunct | M |
 | `decreases m` | Termination measure of a recursive definition or loop | M |
 | `effects reads(a), writes(b), calls(f)` | Closed upper bound on reads, writes and calls, including transitive callees and captures; supports named effect sets, `\|` unions, `canceled by` encapsulation, and `!` prohibitions | M |
@@ -407,7 +405,6 @@ effect bounds at package exports and supports closed footprint inference for
 eligible file-private and package-internal functions. See
 [package effect contracts](first-release.md#package-effect-contracts) for
 visibility and inference eligibility.
-See [refinement, effects and staging](core-design.md#refinement-effects-and-staging).
 
 The `Ok(slot)` pattern introduces `slot` separately in the consequent of each
 clause. [Pattern test scope](surface-grammar.md#pattern-test-scope)
@@ -455,16 +452,13 @@ public record Buffer<ghost Nat capacity>
 | --- | --- | --- |
 | `proof { ... }` | Proof block whose steps elaborate to checked obligations and erase from runtime code | M |
 | `assert P;`, `assert P by e;`, `assert P by (h1, h2, ...);`, `assert P by { ... }` | Intermediate fact, optionally justified by a lemma call, a multi-fact tuple of justifications, or a nested proof block | M |
-| `forall (T x) => P`, `exists (T x) => P` | Quantified propositions; a quantifier at the root of a clause is parenthesized | M |
+| `forall (T x) => P`, `exists (T x) => P` | Quantified propositions. Parenthesize a quantifier at the root of an ordinary contract clause. Theorem and lemma clauses accept it without parentheses. | M |
 | Named hole `?name` | Each occurrence reports its available expected type or proposition and local context. An open goal blocks the build. [Mathematical diagnostics](../tooling/elaboration-prototype.md#named-goals) | M |
 
-Checking tries conversion, resource rules, linear arithmetic, domain lemmas and
-explicit proof in that order; a timeout or unsupported formula leaves the goal
-unresolved and proof search never weakens a contract
-([refinement order](core-design.md#refinement-effects-and-staging)). Linear
-arithmetic over bounded scalars is automatic; nonlinear facts need an explicit
-step. [Typed holes and invalidation](core-design.md#typed-holes-and-invalidation)
-own hole identity.
+Checking tries conversion, resource rules, linear arithmetic, domain lemmas,
+and explicit proof in that order. A timeout or unsupported formula leaves the
+goal unresolved. [Refinement rules](core-design.md#refinement-effects-and-staging) ·
+[Typed holes and invalidation](core-design.md#typed-holes-and-invalidation)
 
 **Parsed example** (a lemma with an explicit proof):
 
@@ -481,11 +475,11 @@ public lemma AddZero(Nat n)
 
 ## Errors and failure
 
-Executable failure is an explicit `Result` or `union` case. HoldFast has no
-exceptions, panics, stack unwinding or `longjmp`
-([R-05-100](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-100)); an operation owes the absence of
-unexpected traps under its entry conditions, and environmental faults keep the
-target contract's classification ([loans and control flow](core-design.md#loans-and-control-flow)).
+Executable failure is an explicit `Result` or `union` case. Under its entry
+conditions, an operation must prove that it cannot trap unexpectedly.
+Environmental faults follow the target's classification.
+[R-05-100](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-100) ·
+[Loans and control flow](core-design.md#loans-and-control-flow)
 Checked arithmetic and conversions return `Result<T, ArithmeticError>` or
 `Result<T, ConversionError>`. `e?` propagates an `Err` or `None` and keeps the
 function's `out` initialization and cleanup duties. An unexamined `Result` or a

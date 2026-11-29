@@ -39,11 +39,10 @@ evidence at the compiled representation.
 | `@ NatBound(1)` | The computation may use the parameter at most once, as in an affine usage rule. |
 | `@ NatBound(2)` | The computation may use the parameter zero, one, or two times. |
 
-A call scales the demand of an argument by the callee's declared grade. Below, the
-callee advertises a bound of two on `x`, and its argument uses `n` twice. The
-caller therefore needs an allowance of four. This still holds when the callee body
-returns `x` once. Changing `NatBound(4)` to `NatBound(3)` makes the fixture fail
-its grade check.
+A call scales the demand of an argument by the callee's declared grade. Here
+`n + n` uses `n` twice and the callee declares that it can use `x` up to twice.
+The caller needs an allowance of four even though the callee body uses `x` once.
+Changing `NatBound(4)` to `NatBound(3)` makes the grade check fail.
 
 ```hf
 public definition Nat ScalePublishedBound(Nat n @ NatBound(4)) =>
@@ -97,8 +96,8 @@ payload. The checker tracks this use in the returned function's types.
 
 Run these commands from the repository root. On Linux, use `python3`. In the
 reports, compare the `computation` and `type` fields for `n`. `Specialize` reports
-zero computation and four type uses. `ScalePublishedBound` reports a computation
-allowance of four and zero type uses.
+zero computation uses and four type uses. `ScalePublishedBound` reports a
+computation demand of four and zero type uses.
 
 ```shell
 python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-dependent.hf Specialize

@@ -50,8 +50,8 @@ evaluate these expressions as `Nat` in the console.
 | `Read(FSucc(FSucc(FZero<0>())))` | Returns `30`. The index is two and its bound is three. |
 | `Read(FZero<3>())` | Fails because the argument has type `Fin<4>` and `Read` requires `Fin<3>`. Even though both types contain zero, the argument must carry the required length. |
 
-When the index comes from external input, the program must validate it before
-establishing a bounded index. Once it has a `Fin<n>`, the caller can use it with a
+For an index from external input, validate that it is below `n` before
+constructing a `Fin<n>`. That type lets the caller pass it to `At` with a
 `Vec<T, n>`.
 
 <a id="dependent-functions"></a>
@@ -78,10 +78,10 @@ one-element vector where the call now requires a vector of length two.
 
 ## What the type tells you about the program
 
-The signature of `Copy` gives you the returned vector's length. The lemma
-`SameValue` also states that a specific call preserves the element `42`. The
-browser evaluates these examples in its preview. Use the native elaborator and Rocq
-for proof checking and replay.
+`Copy`'s signature guarantees that the output has the input's length. The
+`SameValue` lemma establishes a separate fact about one call, that its result
+contains `42`. The browser can evaluate the example. The native elaborator and
+Rocq check its proof.
 [Follow the program verification example through Rocq](../formal-verification/index.md).
 
 Dependent types describe relationships among values and types.

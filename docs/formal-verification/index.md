@@ -4,9 +4,8 @@
 
 # Formal verification for software
 
-Formal verification establishes that software or a model of it satisfies a precise
-specification under stated assumptions. In HoldFast you can write a function
-contract, see what must be proved, and replay the generated proof in Rocq.
+In HoldFast you can write a function contract, identify the facts needed to prove
+it, and check the generated proof in Rocq.
 
 [Try the vector proof example](../index.html?example=dependent#playground) ·
 [Trace a loop contract](#contracts) ·
@@ -16,11 +15,10 @@ contract, see what must be proved, and replay the generated proof in Rocq.
 
 ## What is formal verification?
 
-A specification says which behaviors are allowed. A formal verification result
-states a property, the program or model it applies to, and the assumptions it uses.
-For example, a safety property can say that every read stays within a buffer. A
-functional correctness property can say that a function returns the declared answer
-for every input that meets its precondition.
+Formal verification establishes that a program or model satisfies a property
+under stated assumptions. A safety property can require every read to stay
+within a buffer. A functional correctness property can specify the result for
+every input that meets a function's precondition.
 
 Deductive verification uses logical reasoning about the program to establish those
 properties. Model checking can explore reachable states of a model to check that a
@@ -34,8 +32,9 @@ against an implementation and provide execution evidence.
 
 A proof obligation is a claim the checker has to establish at a particular program
 point. In this example, `requires` is the caller's precondition and `ensures` is
-the function's postcondition. The loop invariant supplies a fact at each iteration
-and the decreasing measure gives a bound on progress.
+the function's postcondition. The loop invariant holds on entry and after each
+iteration. The nonnegative measure decreases on each iteration, which proves
+termination.
 [HoldFast contract rules](../language/reference.md#contracts)
 
 ```hf
@@ -88,9 +87,9 @@ public lemma SameValue()
    [Dependent functions & length proofs](../index.html?example=dependent#playground)
    in the hosted Playground. Select **Evaluate** for `PreservedValue()`. The
    console returns `42`.
-2. Select **Compile**. The browser displays
-   `Unchecked proof obligations for SameValue.` It can evaluate the expression and
-   preview the module. Proof checking uses the native mathematical elaborator.
+2. Select **Compile**. The browser previews the module and displays
+   `Unchecked proof obligations for SameValue.` The native mathematical
+   elaborator checks those obligations.
 3. In the [local Playground](#kernel-replay), select the same example and compile
    to see generated Gallina. Change only the assertion to
    `assert PreservedValue() == 41;`. The native checker refuses the false
@@ -140,9 +139,9 @@ machine image.
 [CompCert semantic preservation](https://compcert.org/man/manual001.html) ·
 [HoldFast source-to-image obligations](../assurance/verification-strategy.md#compiler-and-evidence-obligations)
 
-The packet validator walkthrough shows what those levels of evidence look like in
-practice. The command below runs generated C for a valid packet. The reported view
-begins at offset `4`, spans two bytes, and exposes `11 22` with read permission.
+The packet validator walkthrough runs the generated C. For the valid packet
+below, the returned view begins at offset `4` and exposes the two payload bytes
+`11 22` with read permission.
 [Run the packet validator walkthrough](../tooling/packet-walkthrough.md)
 
 ```shell

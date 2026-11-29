@@ -43,7 +43,7 @@ Termination of the source loop requires the separate
 
 The [analyzer](../../tools/toolchain/loans.py) computes backward
 demand over the control-flow graph and performs forward abstract interpretation
-with join-point state merging at join nodes and loop headers. Compatible branch
+with state merging at control-flow joins and loop headers. Compatible branch
 states merge when the available handles, loan routes and footprints, invariant
 debts, owner availability, and relevant binder history agree. A sequence of
 conditionals whose local loans end before each join therefore needs one state per
@@ -144,9 +144,10 @@ overlapping direct owner write during the element loan.
 
 ## Conditional borrowing comparison
 
-The [first-release checker](first-release.md#default-borrow-checking) uses
-proof-backed separation and path-sensitive loan analysis by default. The
-comparison qualifies the precision and cost claims for the supported workloads.
+The first release requires proof-backed separation and path-sensitive loan
+analysis in ordinary builds. These comparisons exercise the current
+mathematical frontend and measure precision and cost on specific workloads.
+[Default borrow checking](first-release.md#default-borrow-checking)
 A comparison under [client qualification](first-release.md#qualification) freezes independently
 reviewed client behavior, expected decisions and the compared guarantee
 endpoints. Pin the compiler/analyzer revision and configuration, explicitly
@@ -225,13 +226,12 @@ for all 16 tested inputs.
 
 ### Lending filtering loops with borrowed returns
 
-A returning range loop (`foreach (let i in 0usize..len)`) can break early with
-`return Ok(...)` yielding a read-only `Span<byte>` slice borrowed from the
-mutated `ref Span<byte>` owner, while marking skipped elements along the
-continue path. The mathematical elaborator checks loop entry and inductive
-invariants, verifies slice disjointness against any writes within the returning
-branch, folds state across `NatFold` with a `Unit + R` return-freeze sum, and
-joins early-returned values and writebacks with the fallthrough exit.
+The range-loop fixture marks skipped elements on the continue path and can
+return early with a read-only `Span<byte>` borrowed from its `ref` owner.
+The mathematical elaborator checks the loop invariant at entry and on each
+iteration. It checks that writes on the returning path preserve the slice.
+The generated `NatFold` uses a `Unit + R` tag to freeze the result and owner
+writeback after an early return and includes the fallthrough exit.
 [Lending filter source](../../tools/tests/fixtures/lending-filter-return.hf) ·
 [Lending filter replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_filter_return)
 
@@ -249,21 +249,61 @@ completion and empty iteration, and the frame outside the iterated range.
 
 ### Symbolic Span separation
 
-The mathematical frontend checks same-collection indexed call args using scoped arithmetic: exclusive+other indexed args require proved index separation, and distinct slice views require separation in common owner coordinates. Ordered shared/exclusive (`i < j && j < 4`) permits reading `i` while writing `j`; Rocq verifies returned value, writeback, frame, and unchanged failure in `Span<byte>`, while pinned Rust modes reject the direct call and coincident neighbor and pass `split_at_mut`. [HoldFast replay](../../tools/tests/test_holdfast_loans.py#_mixed_indexed_loans) · [Rust fixture](../../tools/tests/fixtures/mixed_indexed_loans.rs)
+For indexed call arguments into the same collection, any exclusive loan needs
+proved index separation from overlapping candidates. For two slice views, the
+checker compares their footprints relative to the same owner. The guard
+`i < j && j < 4` allows a shared loan at `i` and an exclusive loan at `j`.
+Rocq checks the result, writeback, preserved frame, and unchanged failure
+state. The pinned Rust modes reject the direct call and its coincident neighbor.
+Their `split_at_mut` rewrite passes.
+[HoldFast replay](../../tools/tests/test_holdfast_loans.py#_mixed_indexed_loans) ·
+[Rust fixture](../../tools/tests/fixtures/mixed_indexed_loans.rs)
 
-For `view[i]` (`.Slice`) beside `owner[j]`, the checker shifts `i` by slice offsets before separation (`.ReadOnly()` preserves offset/extent; two offset-1 slices require `j != 2usize + i`). Pre-write/pre-fill slices must survive on every reachable branch; pending mutable arg updates leave separation unresolved. Rocq verifies single/nested slices, read-only wrappers, and pre-call index-0 writes. [Owner-coordinate replay](../../tools/tests/test_holdfast_loans.py#_owner_coordinate_indexed_loans)
+For `view[i]` beside `owner[j]`, the checker adds every slice offset to `i`.
+`.ReadOnly()` preserves the offset and extent. For example, after two slices
+starting at offset 1, separation from owner index `j` requires
+`j != 2usize + i`. An earlier write or fill must preserve a slice on every
+reachable branch. A pending update from another mutable argument can leave
+the check unresolved.
+[Owner-coordinate replay](../../tools/tests/test_holdfast_loans.py#_owner_coordinate_indexed_loans)
 
-Conditional slice selection before owner joins verifies readability, bounds, and owner coordinates on every path before permitting shared+exclusive calls. [Correlated indexed call replay](../../tools/tests/test_holdfast_loans.py#_correlated_indexed_loans)
+If different branches select different slices, the checker verifies
+readability, bounds, and owner-relative separation on every path reaching the
+call. A conditional return checks that intervening writes miss the returned
+slice and that an error exit restores the owner.
+[Correlated call replay](../../tools/tests/test_holdfast_loans.py#_correlated_indexed_loans) ·
+[Conditional return replay](../../tools/tests/test_holdfast_loan_returns.py#_conditional_view_return)
 
-Conditional-return checks verify returned slices against `ref Span<byte>` on return paths (intervening writes need out-of-slice evidence; error branches restore). [Source and replay](../../tools/tests/test_holdfast_loan_returns.py#_conditional_view_return)
+When a joined path keeps a view of `values[i]`, the checker checks each branch's
+writes against the branch facts. Writing index 1 when `i == 0` and index 0
+otherwise preserves the view. Writing index `i` fails. Rocq checks the result,
+writeback, and frame. The pinned Rust modes reject the direct form and
+accept a rewrite with a runtime `get_disjoint_mut` check.
+[HoldFast replay](../../tools/tests/test_holdfast_loan_returns.py#_joined_view_return) ·
+[Rust fixture](../../tools/tests/fixtures/joined_view_return.rs)
 
-Joined owner updates check every branch write history (`values[i]` survives index-1 write when `i == 0` and index-0 write when `i != 0`; index-`i` writes fail). Rocq checks value, writeback, and frame; pinned Rust rejects direct source and passes runtime `get_disjoint_mut`. [HoldFast replay](../../tools/tests/test_holdfast_loan_returns.py#_joined_view_return) · [Rust fixture](../../tools/tests/fixtures/joined_view_return.rs)
+The correlated-return fixture selects the slice at index 0 on one branch and
+index 1 on the other. A write to the opposite index preserves each slice.
+A write to the selected index or a write controlled by an independent
+condition fails. The pinned Rust modes reject the direct form and accept moving
+view creation into each branch.
+[Correlated return replay](../../tools/tests/test_holdfast_loan_returns.py#_correlated_view_return) ·
+[Rust fixture](../../tools/tests/fixtures/correlated_view_return.rs)
 
-Conditional slice selection (`0` surviving write at `1` on true, `1` surviving write at `0` on false) checks each descriptor under branch facts (overlapping writes or independent conditions fail); pinned Rust rejects direct source and passes branch-local view creation. [Correlated return replay](../../tools/tests/test_holdfast_loan_returns.py#_correlated_view_return) · [Rust fixture](../../tools/tests/fixtures/correlated_view_return.rs)
+A range loop can write 9 to every index in `[0, n)` while a shared view at
+index 3 remains live. The bound `n <= 3` establishes separation.
+With only `n <= 4`, the return fails because the loop can overwrite index 3.
+`.Fill` follows the same half-open interval rule for empty and adjacent ranges.
+Rocq checks the original byte, updated bytes, and unchanged error state.
+[HoldFast fixture](../../tools/tests/fixtures/loop-view-return.hf) ·
+[Kernel replay](../../tools/tests/test_holdfast_loan_returns.py#_loop_view_return)
 
-Symbolic range loops keep a shared view at index 3 while writing 9 across `[0, n)`: `n <= 3` proves disjointness, whereas `n <= 4` fails at return (`.Fill` uses the same half-open rule, incl. empty and view-adjacent fills); Rocq checks original/updated bytes and unchanged error state. [HoldFast source](../../tools/tests/fixtures/loop-view-return.hf) · [Kernel replay](../../tools/tests/test_holdfast_loan_returns.py#_loop_view_return)
-
-`foreach (ref byte element in values)` over symbolic-length `Span<byte>` lends elements in order and restores on writeback. A `break` writes back the breaking element, checks the exit invariant, and freezes later iterations. Competing accesses and retained views fail. [Lending source and replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_iteration) · [Early break replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_break)
+`foreach (ref byte element in values)` over a symbolic-length `Span<byte>`
+lends elements in order and writes back before ending each loan. `break`
+writes back the current element, checks the exit invariant, and leaves later
+elements untouched. Competing accesses and retained views fail.
+[Lending replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_iteration) ·
+[Early-break replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_break)
 
 A guarded `if (condition) { ...; continue; }` writes back the current element
 before lending the next one. Only the fallthrough path executes the rest of the
@@ -281,16 +321,18 @@ outside the implemented comparison subset for this case.
 [HoldFast replay](../../tools/tests/test_holdfast_borrow_comparison.py#_lending_pair_cursor) ·
 [Rust fixture](../../tools/tests/fixtures/lending_pair_cursor.rs)
 
-The mathematical elaborator (`tools/toolchain/elaborate_*.py`, incl. `elaborate_borrows.py`), region solver ([`regions.py`](../../tools/toolchain/regions.py)), and CFG analyzer ([`loans.py`](../../tools/toolchain/loans.py)) also handle:
+The mathematical elaborator, [region solver](../../tools/toolchain/regions.py),
+and [loan analyzer](../../tools/toolchain/loans.py) also exercise these cases.
 
-- Polonius-style location-sensitive origin, subset, variance (`in` covariant, `ref`/`shared ref` invariant), `Outlives<'a, 'b>`, multi-region disambiguation (`'a` vs `'b`), `FnMut`/`FnOnce` HRTBs, and generalized outer-capture blocking;
-- exclusive `ref<'a>` conditional/loop returns with prophecy/lens restoration across multi-branch and `while`/`foreach`/`match`, GAT `LendingIterator` interfaces/`impl`s, arbitrary-depth nested field reborrows, and partial field moves with re-init;
-- safe `shared ref` aliased mutation over shape-stable scalars, fields, and fixed-extent elements (plus `LocalCell`/`BorrowCell` store-threaded models) purging overlapping `active_facts` while keeping disjoint refinements, proof-backed tag-preserving union mutation (`tag(new) == tag(old)`), and `Slots.Push` (`LiveCount < capacity`);
-- container stability (`unstable` `Seq`/`Slots` mutations vs stable element writes), symbolic `requires`/`assert` index-disjointness (`AssumeIndexNe`), path-sensitive `if`/`else` disequalities, `PathSensitiveRowClear`, and `ProvedFacts` / `path.obligations` / `check_loan_certificate` across elaborator, CFG analyzer, and [zero-axiom Rocq loan soundness proofs](../../tools/rocq/loan_soundness.v);
-- disjoint sub-slice writebacks (`holdfast_bs_shift_onto`), field and 2D-grid borrows under `r1 != r2 || c1 != c2`, two-phase receiver reservations, and 3-span conflict diagnostics (`origin`, `conflict`, `live_use`/`proposed_end`);
-- paired Rust (`rustc +nightly-2026-11-20`) and Ante (`ante_borrow_compare.py`, `.rs`/`.an` fixtures, `holdfast-borrow-compare`) trials with recorded configurations and decisions in `comparison_matrix`.
-
-[Subslice writeback replay](../../tools/tests/test_holdfast_loan_returns.py#_subslice_disjoint_writeback) · [Field and 2D borrows](../../tools/tests/test_holdfast_loan_returns.py#_field_and_multidim_borrows) · [Loop cursor reborrow](../../tools/tests/test_holdfast_loan_returns.py#_loop_cursor_reborrow) · [Higher-ranked view callback](../../tools/tests/test_holdfast_loan_returns.py#_higher_ranked_view_callback) · [Two-phase receiver replay](../../tools/tests/test_holdfast_loan_returns.py#_two_phase_receiver_replay) · [Exclusive ref returns](../../tools/tests/test_holdfast_loan_returns.py#_exclusive_conditional_return_and_prophecy) · [GAT LendingIterator and FnMut](../../tools/tests/test_holdfast_loan_returns.py#_lending_iterator_gat_and_hrtb) · [Shared ref and proof-backed updates](../../tools/tests/test_holdfast_loan_returns.py#_shared_mut_and_ante_beat_proofs) · [Partial moves and loop cursors](../../tools/tests/test_holdfast_loan_returns.py#_partial_field_move_and_loop_cursor) · [Loan certificate replay](../../tools/tests/test_holdfast_loan_returns.py#_loan_certificate_rocq_soundness_replay) · [Rocq soundness audit](../../tools/tests/test_holdfast_loan_soundness.py) · [Borrow comparison suite](../../tools/tests/test_holdfast_borrow_comparison.py#_comparison_fixture_contracts)
+| Case | What the fixture checks |
+| --- | --- |
+| Locations and regions | Location-sensitive origins and subsets, covariance for `in`, invariance for `ref` and `shared ref`, explicit `Outlives<'a, 'b>`, and disambiguation between region parameters. |
+| Higher-ranked callbacks and associated items | `FnMut` and `FnOnce` bind fresh regions. A result cannot escape through an outer capture. A lending iterator resolves its associated item through its implementation. [Callback replay](../../tools/tests/test_holdfast_loan_returns.py#_higher_ranked_view_callback) · [Iterator and callback replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_iterator_gat_and_hrtb) |
+| Exclusive returns and nested writes | Prophecy and writeback for conditional and loop returns, nested reborrows, and partial field moves with reinitialization. [Exclusive return replay](../../tools/tests/test_holdfast_loan_returns.py#_exclusive_conditional_return_and_prophecy) · [Loop cursor replay](../../tools/tests/test_holdfast_loan_returns.py#_loop_cursor_reborrow) · [Partial move replay](../../tools/tests/test_holdfast_loan_returns.py#_partial_field_move_and_loop_cursor) |
+| Aliased mutation | `shared ref` and the store-threaded cell models invalidate facts about overlapping storage and preserve disjoint facts. The checks cover shape-stable scalars, fields and elements, union updates that preserve the tag, and a `Slots.Push` with available capacity. [Shared mutation replay](../../tools/tests/test_holdfast_loan_returns.py#_shared_mut_and_ante_beat_proofs) |
+| Symbolic separation | Preconditions and assertions establish index separation. Distinct branches keep their own facts. Disjoint subslices and two-dimensional indices allow independent writes, including under `r1 != r2 \|\| c1 != c2`. [Subslice writeback replay](../../tools/tests/test_holdfast_loan_returns.py#_subslice_disjoint_writeback) · [Field and two-dimensional replay](../../tools/tests/test_holdfast_loan_returns.py#_field_and_multidim_borrows) |
+| Reservations and diagnostics | Two-phase receiver calls check reservation and activation. Conflicts identify the loan origin, competing use, and last use or proposed end. [Receiver replay](../../tools/tests/test_holdfast_loan_returns.py#_two_phase_receiver_replay) |
+| Resource certificates and comparisons | Rocq replays the loan certificates and audits the soundness statements. The comparison matrix records the Rust and Ante configurations and decisions for paired cases. [Certificate replay](../../tools/tests/test_holdfast_loan_returns.py#_loan_certificate_rocq_soundness_replay) · [Soundness audit](../../tools/tests/test_holdfast_loan_soundness.py) · [Comparison suite](../../tools/tests/test_holdfast_borrow_comparison.py#_comparison_fixture_contracts) |
 
 A `while` loop can carry an exclusive loan of a fixed nested record field.
 The mathematical replay checks the returned byte and full restored owner on
@@ -318,7 +360,22 @@ Record unexpressible features (e.g., HoldFast-specific resource exits), replay e
 | Generic callback valid for each fresh input lifetime | Noncapturing identity view returns input loan; storing view in longer-lived state violates callback contract. |
 | Generic iterator with an associated item | Resolve item equality via independently imported instance, report genuine ambiguity, and preserve both outcomes under import reordering. |
 
-Pin Rust edition, revision, flags, and crate closure (keeping ordinary receiver rules, Polonius modes for loans, and next-gen trait solver for generics), recording extra proofs, annotations, `unsafe`, runtime checks, and rewrites ([Rust two-phase](https://rustc-dev-guide.rust-lang.org/borrow-check/two-phase-borrows.html), [Rust trait solving](https://rustc-dev-guide.rust-lang.org/solve/trait-solving.html)). Report accepted, semantically rejected, unsupported, and incomplete cases separately (conflict-free diagnostics with open obligations give no acceptance; parse/type failures give no borrowing rejection); count a precision gain only when HoldFast accepts a matched positive that the baseline rejects on borrowing grounds while replaying guarantees and rejecting conflicts. Use [measurement/sampling](../assurance/workflow-contract.md#measurement-record-and-sampling) alongside graph size, branching, captures, budgets, and budget refusals, scoping claims to tested workloads and endpoints.
+Pin the Rust edition, revision, flags, and dependency closure. Use ordinary
+receiver rules for receiver cases, the pinned Polonius modes for loan cases,
+and the next-generation solver for generic cases. Record required proofs,
+annotations, `unsafe`, runtime checks, and rewrites.
+[Rust two-phase borrowing](https://rustc-dev-guide.rust-lang.org/borrow-check/two-phase-borrows.html) ·
+[Rust trait solving](https://rustc-dev-guide.rust-lang.org/solve/trait-solving.html)
+
+Report accepted, semantically rejected, unsupported, and incomplete cases.
+An open obligation remains incomplete even when the diagnostic finds no
+conflict. A parse or unrelated type failure gives no borrowing verdict.
+Claim a precision gain only when HoldFast accepts a matched case that the
+baseline rejects on borrowing grounds, replays the required guarantees, and
+rejects the corresponding conflict. Record graph size, branches, captures,
+budgets, and cases that exhaust a budget. Limit findings to the tested
+workloads and evidence endpoints.
+[Measurement and sampling](../assurance/workflow-contract.md#measurement-record-and-sampling)
 
 <a id="two-phase-receiver-trial"></a>
 

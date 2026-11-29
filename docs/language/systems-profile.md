@@ -1,11 +1,12 @@
 # Systems profile qualification
 
-A systems package declares the operations and guarantees it needs from a
-target. Each target supplies their representation, ABI, machine laws and
-permitted execution contexts under the [target guarantee contract](../assurance/verification-strategy.md#required-guarantees-not-feature-flags).
-The synchronous first release uses [caller-owned bounded storage](first-release.md#release-boundary).
-The trials below qualify additional claims for a named client, architecture
-and build.
+A systems package declares the operations and guarantees it needs. The target
+supplies the representation, ABI, machine laws, and permitted execution
+contexts. The synchronous first release uses caller-owned bounded storage.
+These trials qualify additional claims for a named client, architecture, and
+build.
+[Target guarantees](../assurance/verification-strategy.md#required-guarantees-not-feature-flags) ·
+[First-release boundary](first-release.md#release-boundary)
 
 ## Device ownership across a foreign boundary
 
@@ -31,12 +32,11 @@ assumption until its implementation or confinement establishes it.
 
 Replay completion racing with cancellation, a second submission using the same
 backing too early, a late completion after reuse, a descriptor with the wrong
-extent, and a doorbell published before its payload becomes visible. A device
-which can continue writing indefinitely permits a timeout result that keeps
-the backing unavailable. A reclamation deadline requires a bound on device
-quiescence or on a containment mechanism that ends its access. The
-[publication and reclamation contract](../extensions/interior-mutability.md#immutable-publication-and-reclamation)
-owns the memory-order and quiescence laws.
+extent, and a doorbell published before its payload becomes visible. If the
+device may still write after a timeout, the timeout result must keep the
+backing unavailable. A reclamation deadline requires a bound on quiescence or
+on a containment mechanism that terminates device access.
+[Publication and reclamation](../extensions/interior-mutability.md#immutable-publication-and-reclamation)
 
 ## Low-level operations and portability
 
@@ -59,16 +59,15 @@ owns the instruction and device semantics.
 
 ## Runtime costs and reproducibility
 
-State each cost claim as a comparison on a frozen workload. For example, an
-erased loan witness should add zero call operands, stores and branches relative
-to the hand-written implementation that establishes the same contract, and
-higher-order static abstractions must satisfy closure-free specialization
-([2LTT staging reference](../extensions/metaprogramming.md#design-references))
-and non-escaping locality where claimed. Follow
-the [verified abstraction cost protocol](../assurance/workflow-contract.md#cost-of-the-verified-abstraction)
-for the final-image comparison. Compare Rust on the same target when its
-guarantees, ABI and backend permit that comparison. Attribute costs of a
-different hardware representation or trust boundary separately.
+Compare costs on a frozen workload. A claimed erased loan witness adds zero
+call operands, stores, and branches relative to a hand-written implementation
+that meets the same contract. A claim of closure-free static specialization
+or non-escaping locality needs corresponding evidence in the final image.
+Compare Rust on the same target when the guarantees, ABI, and backend permit
+it. Account for costs due to a different hardware representation or trust
+boundary separately.
+[Staging reference](../extensions/metaprogramming.md#design-references) ·
+[Final-image cost protocol](../assurance/workflow-contract.md#cost-of-the-verified-abstraction)
 
 The run record binds exact source and public contract, dependency and tool
 revisions, target/ABI/ISA features, compiler options, linked image digest,
@@ -87,7 +86,8 @@ target conditions.
 
 ## Secret-processing client
 
-Use fixed-length authentication-tag verification as the first client. An
+Use fixed-length authentication-tag verification as the first client for this
+trial. An
 independent specification accepts exactly when every byte of the submitted tag
 equals the expected tag. Treat the expected tag as secret, and length and the
 submitted tag as public. The caller receives one declassified Boolean result at

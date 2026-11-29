@@ -21,13 +21,19 @@ held by a device or in-flight DMA. HoldFast's handler design requires explicit
 
 ## Handler scoping and continuation copying
 
-Nearest-handler lookup can intercept an operation in an unrelated dynamically
-enclosing handler. Effekt and Lexa instead use lexically scoped capabilities.
-Cloning a continuation must also rebind references into its copied frames.
-Virtualizing Continuations addresses that with virtual handler addresses.
-HoldFast's [candidate handler representation](../extensions/handlers-async.md#handler-lookup-capture-and-return)
-uses delimiter-relative frame references. Complementary 2026 foundations—[Handling Higher-Order Effectful Operations with Judgemental Monadic Laws](https://doi.org/10.1145/3776678) (Yang & Wu, POPL 2026) and [HMCFA](https://doi.org/10.1145/3828703) (Whiting & Germane, ICFP 2026)—inform scoped handler laws and precise big-step control-flow analysis for handler specialization.
-[Virtualizing Continuations](https://cs.uwaterloo.ca/~yizhou/papers/multilexa-pldi2026.pdf)
+Nearest-handler lookup can route an operation to an unrelated dynamically
+enclosing handler. Effekt and Lexa select handlers through lexically scoped
+capabilities. Continuation cloning also needs to rebind references into the
+copied frames. Virtualizing Continuations uses virtual handler addresses.
+HoldFast's candidate design uses delimiter-relative frame references.
+[Virtualizing Continuations](https://cs.uwaterloo.ca/~yizhou/papers/multilexa-pldi2026.pdf) ·
+[HoldFast handler representation](../extensions/handlers-async.md#handler-lookup-capture-and-return)
+
+Yang and Wu study laws for higher-order scoped operations. Whiting and
+Germane's HMCFA provides a control-flow analysis to compare when specializing
+handlers.
+[Judgmental monadic laws](https://doi.org/10.1145/3776678) ·
+[HMCFA](https://doi.org/10.1145/3828703)
 
 ## Automatic resource analysis for handlers
 
@@ -68,16 +74,20 @@ and boxes value-type cases. HoldFast uses [nominal tagged unions](reference.md#d
 with explicit cases and exhaustive matching.
 [C# union proposal](https://devblogs.microsoft.com/dotnet/csharp-15-union-types/)
 
-Swift's `Span` (building on Swift 6.2/6.3 `~Escapable` non-escapable types in SE-0446, `Span` in SE-0447, and lifetime-dependency tracking) is a copyable shared view and `MutableSpan` is a noncopyable
-exclusive view. Both depend on the lifetime of their source. Along a related
-ergonomic axis, [Hylo's Mutable Value Semantics](https://doi.org/10.5381/jot.2022.21.2.a2)
-uses projection subscripts (`let`/`inout`/`set`/`sink`) to mutate in place
-without pervasive surface lifetime annotations, while OxCaml's modal axes
-([POPL 2025](https://doi.org/10.1145/3704859)) and [Mode Crossing](https://doi.org/10.1145/3828681)
-(ICFP 2026) infer locality, uniqueness, and contention and automatically cross
-deeply immutable types to remove boilerplate. HoldFast's
-[loan rules](reference.md#loans-and-parameter-modes) unify explicit call-site
-loan modes (`in`/`ref`/`out`/`owned`), place-named lifetimes, two-phase
-receivers, and [checked pure-value mode crossing](../extensions/graded-foundation.md#inference-specialization-and-admission)
-with kernel-checked functional and resource proofs.
+Swift's `Span` is a copyable shared view and `MutableSpan` is a noncopyable
+exclusive view. The source lifetime bounds both views.
 [Swift `MutableSpan`](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0467-MutableSpan.md)
+
+Hylo uses projection subscripts with `let`, `inout`, `set`, and `sink` to
+support in-place mutation. OxCaml infers mode information such as locality,
+uniqueness, and contention. Its mode-crossing rules include deeply immutable
+types.
+[Hylo mutable value semantics](https://doi.org/10.5381/jot.2022.21.2.a2) ·
+[OxCaml modal axes](https://doi.org/10.1145/3704859) ·
+[Mode Crossing](https://doi.org/10.1145/3828681)
+
+HoldFast exposes `in`, `ref`, `out`, and `move` at call sites. Its design
+combines place-named lifetimes and two-phase receiver loans with functional
+and resource proofs. Values that cross ownership modes require checked laws.
+[Loan modes](reference.md#loans-and-parameter-modes) ·
+[Mode-crossing qualification](../extensions/graded-foundation.md#inference-specialization-and-admission)

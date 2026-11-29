@@ -20,10 +20,10 @@ Permissions and disposal rules come from the resource interpretation. Public
 interfaces fix representations, required-static inputs, effects and resource
 contracts. Ordinary local inference preserves those contracts.
 
-Ordinary `+`, `-` and `*` carry the representability obligations of
-[primitive semantics](#primitive-semantics): linear facts discharge
-automatically, while nonlinear facts need explicit proof or a checked, wrapping
-or saturating operation. Runtime calls use closed effect footprints, with
+Ordinary `+`, `-` and `*` require proof that the result is representable.
+Automatic checking covers linear facts. Nonlinear facts need an explicit proof
+or a named operation with the intended failure, wrapping, or saturation rule.
+[Primitive semantics](#primitive-semantics) Runtime calls use closed effect footprints, with
 [inference for eligible package-internal helpers](#package-effect-contracts)
 and explicit public bounds. Implicit `ref` receivers use
 [two-phase borrowing](core-design.md#two-phase-receiver-borrows) so argument
@@ -355,17 +355,104 @@ qualification also requires its kernel, ABI and target-specific evidence.
 
 ## Ownership libraries
 
-Initial clients use a proved library of buffers, immutable/mutable spans, bounded iteration, records/sums, initialization, and typed errors stating capacity, bounds, overlap, initialization, loans, and per-exit resources. Sequence-modeled views/buffers implement `ISequenceModel<C, T>` projecting to erased `Model : Seq<T>` (`Nat(Length) == Model.Count`) with C#/Kotlin-style predicates and slices (`.All(x => ...)`, `.Any(x => ...)`, `.Contains(x)`, `.Take(n)`, `.Skip(n)`, `.Slice(a, b)`, `.Count`, `.At(i)`, `.Update(i, v)`, `.Append(x)`) backed by pre-proved stdlib lemmas. Contracts use `requires items.Model.All(x => x > 0)` (not raw `forall`/`exists`); decidable bounded predicates discharge in the [refinement tier](core-design.md#refinement-effects-and-staging) without open quantifiers, polymorphic LINQ, `IQueryable<T>`, or reflection expression trees (compile-time query specialization stays under [staging](../extensions/metaprogramming.md#evaluation-and-phase-boundaries)). Iterators carry bounds/loan contracts without manual elementwise separation proofs; codecs retain format-description and [R-05-124 initialization duties](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-124).
+The first clients use proved buffers, spans, bounded iterators, initialized
+storage, and typed errors. Library contracts state capacity, bounds, overlap,
+initialization, loans, and the resources returned on each exit.
 
-[Collection loops](surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration) use law-carrying `IBoundedIterable<C, T>` (refining `ISequenceModel<C, T>`) rather than stateful `IEnumerable<T>`/`IEnumerator<T>`. Value iteration needs copy permission; `in`/`ref` select element loans. The collection evaluates once; `Model.Count` and stable footprint bound iteration, tying step `k` to `Model.At(k)`, `Model.Take(k)`, and `Model.Skip(k)` and restoring/returning promised resources on exhaustion and early exits (no enumerator allocation, implicit disposal, escaping loans, or invalidating mutation). Parser support stays syntax-only until an iterator library and represented checker discharge these duties.
+### Sequence models and iteration
 
-`out T` forbids pre-init reads and requires full initialization on all normal returns (including errors). Fallible construction consumes owned storage/builder state and returns outcome-indexed state (completed value, retained initialized prefix, or restored empty storage after rollback—library types/contracts, never `MaybeUninit`, tracking exact readable/disposable initialized entries and returning/discharging unconsumed storage on failure). Use `Result<T, E>` factories when callers supply no storage (`out` diagnostics on early `Err`/`?` suggest factories); reserve state-indexed builders for caller-supplied storage or owned mid-build resources. Boundary contracts still govern whole-buffer init/zeroization. [Elaboration replay](../../tools/toolchain/elaboration_check.py) checks fallible byte update with arbitrary entry bytes (written byte on success, restored byte on failure, untouched frame bytes on both). `TextBuilder<capacity>` and `.Write` follow [Bytes and text](#bytes-and-text), evaluating holes left-to-right under the receiver loan and returning `Result<usize, CapacityError>` with prefix/rollback state on failure.
+A sequence-modeled buffer or view implements `ISequenceModel<C, T>` with an
+erased `Model : Seq<T>` and a law `Nat(Length) == Model.Count`. Contracts use
+predicates such as `requires items.Model.All(x => x > 0)`, backed by proved
+sequence lemmas and the [bounded refinement rules](core-design.md#refinement-effects-and-staging).
+Codecs must establish the intended format and meet the
+[initialization requirement](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-124).
 
-Construction, replacement, and growth test pre-write failure, partial failure, completion, and rollback with live unrelated frames. Multi-step container updates declare named `invariant Clause: ...` conjuncts and lift affected clauses via `open (ref this) lifts Clause, ... { ... }`: unlifted conjuncts stay active across disjoint/non-invalidating field writes, while the linear close debt forbids early exits (`return`, `break`, `continue`, `?`), suspension, capture, or whole-receiver calls until restored at close. Bulk prefix relocation across `Slots<T, capacity>` splits CHERI-tag-preserving copy (`CopyRepresentation` of `[0..count)` into logically `Vacant<T>` slots with revision-bound representation equality, zero destructors, zero duplicated ownership) from erased logical transfer (`TransferType<T>` flipping source `[0..count)` to vacant and destination `[0..count)` to live initialized `T` in one $O(1)$ range step), exposed as one checked method requiring an element relocation law (destination invariant preservation and absence/repair of old-address observers/interior pointers/pinned values/DMA; byte/tag equality alone is insufficient; derived mode crossing admits fixed-width ints, `bool`, `char`, `Unit`, and closed non-dependent records, `distinct` wrappers, unions, and tuples whose components cross modes, while refusing authority-bearing types, loans, cells, and unconstrained generics without a checked law). [Element-loan regression](../../tools/tests/test_holdfast_loans.py#_element_loan_during_relocation) rejects a live first-slot shared loan across prefix relocation unless copied to a local `u32` beforehand. Declaration-form `using let h = init;` resource guards close `IDispose.Dispose(in h) -> Unit` deterministically on all exits of the enclosing block in LIFO order without dynamic allocation, while `|>` / `$` pipelines stage sequential dataflow via single call-by-value binding.
+[Collection loops](surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration)
+use `IBoundedIterable<C, T>`, which refines `ISequenceModel<C, T>` with a
+stable iteration footprint and access and restoration laws. The collection
+expression evaluates once. Value iteration requires copy permission.
+`in` and `ref` lend each element. The laws relate step `k` to
+`Model.At(k)`, the processed prefix `Model.Take(k)`, and the remaining suffix
+`Model.Skip(k)`. Every exit returns or restores its promised resources. The
+loop uses no runtime enumerator allocation or implicit disposal.
 
-No implicit allocation, emergency capacity, or cleanup retry exists; later explicit bounded pools satisfy [R-08-046](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-08-046) and quiescence/reuse proofs before re-lending backing—tested on [bounded-pool milestone](../../PLAN.md#q25bx) using [Zero C#'s arena rollback cases](https://onurgumus.github.io/zero-csharp/concepts/memory.html#the-restore-hazard) (refuse reclaiming scratch while list points into it; accept copying into list's owned backing, ending scratch loans, overwriting scratch, and reading list).
+The mathematical prototype checks selected collection loops, including
+[symbolic lending over `Span<byte>`](loan-analysis.md#lending-filtering-loops-with-borrowed-returns).
+Release qualification also requires the represented iterator and its lowering
+laws.
 
-Initialized buffers support `buf.Update(buf.ReadCount())` via [two-phase receiver borrowing](core-design.md#two-phase-receiver-borrows) (reserving receiver before arg evaluation, activating exclusivity on entry, diagnosing argument mutations/overlapping views, suggesting snapshots only when preserving revision/order/lifetimes). Public named views allow shared `Count` loans alongside exclusive `Data` calls via provider disjointness laws, qualified across package boundaries after private layout edits ([receiver cases](loan-analysis.md#two-phase-receiver-trial)).
+### Initialization and fallible builders
+
+An `out T` loan allows the callee to initialize caller-supplied storage. Every
+normal return, including `Err` or propagation with `?`, must leave that
+storage fully initialized. Reads require prior initialization. Use a
+`Result<T, E>` factory when the caller supplies no storage.
+
+A fallible builder takes ownership of storage. Each outcome returns a
+completed value, a retained initialized prefix, or empty storage restored
+by rollback. Its type and contract identify the entries
+available to read or dispose of and what happens to every unconsumed resource.
+Whole-buffer initialization and zeroization follow the boundary contract.
+The [elaboration replay](../../tools/toolchain/elaboration_check.py) checks a
+fallible byte update with arbitrary entry bytes. Success writes the requested
+byte, failure restores it, and both paths preserve the frame.
+[Bytes and text](#bytes-and-text) defines the write and capacity contract for
+`TextBuilder<capacity>` and spans.
+
+Exercise pre-write failure, partial failure, completion, and rollback with
+unrelated storage still live. Multi-step updates can declare named invariant
+conjuncts and open only the ones they affect with
+`open (ref this) lifts Clause, ... { ... }`. Unlifted conjuncts remain in
+force. The block must restore every lifted conjunct before it can exit. It
+cannot return, propagate, break, continue, suspend, capture, or call on the
+whole receiver while those clauses are open.
+[Invariant lifting](reference.md#contracts)
+
+### Relocation and storage reuse
+
+Relocating an initialized prefix between `Slots<T, capacity>` buffers takes
+two steps within one checked method.
+
+1. `CopyRepresentation` copies the CHERI representation of `[0..count)`
+   into logically vacant slots and establishes representation equality for the
+   current revisions. This creates no second live owner and runs no destructors.
+2. `TransferType<T>` transfers the logical ownership of the prefix in one
+   erased range step. The source becomes vacant and the destination becomes
+   live and initialized.
+
+The element relocation law must preserve the destination invariant and account
+for references to the old address, such as interior pointers, pinning, or DMA
+grants. The derived law covers fixed-width integers, `bool`, `char`, `Unit`,
+and closed non-dependent records, wrappers, unions, and tuples whose
+components can cross modes. Authority-bearing types, loans, cells, and
+unconstrained generics need a separate law. The
+[element-loan regression](../../tools/tests/test_holdfast_loans.py#_element_loan_during_relocation)
+rejects relocation with a live loan of the first slot. Copying its `u32` value
+into a local first lets the loan end before relocation.
+
+Storage has explicit capacity and cleanup. A bounded pool must establish
+quiescence and safe reuse before granting the backing again. Its trial rejects
+reclaiming scratch storage while a list refers into it and accepts copying the
+data to the list's own backing before ending the scratch loan and reusing the
+storage.
+[Bounded-pool milestone](../../PLAN.md#q25bx) ·
+[R-08-046](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-08-046) ·
+[Arena rollback comparison](https://onurgumus.github.io/zero-csharp/concepts/memory.html#the-restore-hazard)
+
+### Scoped cleanup and receiver calls
+
+A declaration such as `using let h = init;` invokes
+`IDispose.Dispose(in h) -> Unit` in reverse declaration order on exit from the
+enclosing block. The cleanup requires no dynamic allocation.
+[Scoped disposal](reference.md#statements-and-control-flow)
+
+[Two-phase receiver borrowing](core-design.md#two-phase-receiver-borrows)
+allows `buf.Update(buf.ReadCount())`. A named-view interface can let callers
+keep a shared `Count` loan during an exclusive `Data` call when the provider
+establishes disjointness. Replay that client across package boundaries after
+changing the private layout.
+[Receiver qualification](loan-analysis.md#two-phase-receiver-trial)
 
 <a id="csharp-transition-guide"></a>
 
@@ -388,21 +475,52 @@ See [language reference](reference.md), [authoring style](../tooling/authoring-t
 | Complete software path | Source and independent contract reach retained backend with checked correspondence, representation, and lowering; final-byte, resource, observation, and admission duties meet owners (source, artifact, production evidence reported separately). |
 | Developer usefulness | Measure annotation burden, first useful diagnostic, latency, code/stack/storage impact, and repair cost across preserving refactors, rep changes, and contract changes on both clients (counting arithmetic lemmas/checked ops, effect clauses edited, snapshots/views/loop rewrites, and receiver vs snapshot spellings). |
 
-Hard safety, resource, and admission limits are mandatory; feasibility, recurring developer value, and economic adoption are separate decisions (setup/shared maintenance charged fully without requiring the first two small clients to repay the foundation; size/speed trades require declared envelopes and per-case evidence).
+Both clients must meet their safety, resource, and admission limits. Record
+feasibility, recurring developer value, and adoption as separate decisions.
+Account for all setup and shared maintenance costs. Evaluate size and speed
+tradeoffs against the declared limits and evidence for each case.
 
 ### First-slice component and concrete `Span<byte>` carrier <a id="first-slice-qualification"></a>
 
-[The authored packet validator](../../examples/first_slice.hf) copies header/payload into destination and zero-pads the 8-byte work area, returning a read-only payload view on success, preserving full destination on framing rejection, clearing the work area on other protocol rejections, and preserving all bytes beyond the work area on every exit. [Packet walkthrough](../tooling/packet-walkthrough.md)
+The packet validator copies the header and payload into the destination's
+eight-byte work area, zero-pads the remainder, and returns a read-only payload
+view on success. A framing refusal preserves the full destination. Other
+protocol failures clear the work area. Every exit preserves bytes beyond it.
+[Validator source](../../examples/first_slice.hf) · [Packet walkthrough](../tooling/packet-walkthrough.md)
 
-`SpecPacketOutcome` gives framing priority over header errors, then checks payload length before checksum, and exports `SpecPacketOutcome(entry) == PacketOutcome(result)` for opaque caller reasoning. At entry, `ref dst` and `in pkt` borrow descriptors with live provenance, bounds, and permissions (extents may overlap); framing reads metadata before any byte access (`FramingShort`), after which success grants exclusive destination and shared packet access and transfers the destination view loan to the result (internal copies enforce entry loans/separation; ordinary calls keep [core loan rules](core-design.md#loans-and-control-flow)).
+`SpecPacketOutcome` checks framing, header, payload length, and checksum in
+that order. The exported postcondition
+`SpecPacketOutcome(entry) == PacketOutcome(result)` lets callers reason about
+the outcome with the implementation opaque.
 
-The generated C harness passes one backing array (`cursor` + logical `base`, initialized equal and advancing together on slice), checking returned cursor/base independently (including empty views) and verifying full destination preservation on overlapping-extent refusal; foreign callers require machine-interpreted descriptor validity before framing interval checks.
+At entry, `ref dst` and `in pkt` borrow valid descriptors with live provenance,
+bounds, and permissions. The described byte extents may overlap. Framing checks
+the metadata and rejects overlap before any backing-byte access. After framing,
+the validator uses exclusive destination access and shared packet access. Success
+transfers the destination view loan to the result. Ordinary calls follow the
+core loan rules. A foreign entry must establish machine-level descriptor
+validity before the validator reads metadata.
+[Core loan rules](core-design.md#loans-and-control-flow) ·
+[Foreign entry qualification](../../PLAN.md#q25ap)
 
-The [mathematical carrier](../tooling/elaboration-prototype.md) models `Span<byte>` with store, `Base`, `Length`, `Tag`, `PermRead`, `PermWrite` (`Span.AllocZeroed` for spec/theorems); ops check bounds, representability (incl. exclusive-end overflow), permissions, loans, and disjointness. Restoration requires the immediate or view-updated parent; automatic `restores` checks preserve all five `ref` metadata fields.
+The generated C harness uses one backing array. Cursor and logical base start
+at the same offset and advance together when forming a slice. The harness
+checks the returned cursor and base independently, including for empty views,
+and checks that an overlap refusal preserves the full destination.
+
+The mathematical `Span<byte>` carrier holds a store and five metadata fields
+(`Base`, `Length`, `Tag`, `PermRead`, and `PermWrite`). Its operations check
+bounds, representability of the exclusive end, permissions, loans, and
+disjointness. `Span.AllocZeroed` supplies storage in specifications and theorems.
+Loan restoration uses the immediate parent or its view-updated state. The
+elaborator generates equalities that preserve all five metadata fields for each
+eligible `ref` span parameter.
+[Mathematical elaboration](../tooling/elaboration-prototype.md)
 
 #### Qualification and receipt binding
 
-`python tools/run.py holdfast-parser first-slice` runs fresh proof and execution checks owned by [first_slice.py](../../tools/toolchain/first_slice.py):
+`python tools/run.py holdfast-parser first-slice` runs fresh proof and
+execution checks. [Qualification implementation](../../tools/toolchain/first_slice.py)
 
 | Check | Evidence |
 | --- | --- |
@@ -413,7 +531,27 @@ The [mathematical carrier](../tooling/elaboration-prototype.md) models `Span<byt
 | Guest C11 regression | System C11 `-O0`/`-O2` checks all 5 exits and verifies cursor, base, length, tag, permissions before payload reads (refusing input-pointing empty/4-byte cursors and writable views). |
 | Inline proof erasure | [Native regression](../../tools/tests/test_holdfast_packet_erasure.py) adds assertion/proof to checksum, replays module, and verifies identical guest binaries at `-O0`/`-O2` (false assertion fails elaboration). |
 
-`python tools/run.py holdfast-parser first-slice-bindings <receipt.json>` verifies a schema-2 receipt against checkout/tools by regenerating Gallina and C, reassembling controls, deriving verdicts from transcripts, checking error locations, auditing exports/replay/CompCert inputs, and comparing regenerated C bytes against retained inventories. Compiler-enabled runs also verify entry/return observations via [packet_entry.py](../../tools/toolchain/packet_entry.py) (9 frozen inputs, bytes, restoration, framing-before-access, scalar view fields, rejecting redirected cursors, writable return views, and tagged result-field stores). Missing/substituted artifacts, contradictory transcripts, or mid-run changes fail (inventories capped at 4,096 entries / 256 MiB locally). `status: matched` sets `proof_replayed: false` and lists functional result and returned-view authority under `missing_deployed_evidence` (host runs cannot satisfy deployed target claims per [deployed evidence contract](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)). Exact executable acceptance still requires checked source correspondence, canonical Sail resource laws, compiler refinement, contextual preservation, and admission (`inventory` lists missing producers). [Exact executable acceptance](../../PLAN.md#q25ba)
+`python tools/run.py holdfast-parser first-slice-bindings <receipt.json>`
+checks a schema-2 receipt against the checkout and its tools. It regenerates
+Gallina and C, reassembles controls, derives verdicts and error locations from
+transcripts, checks proof exports, replay records, and CompCert inputs, and
+compares regenerated C against the retained inventory. The local inventory
+limit is 4,096 entries and 256 MiB. Missing or substituted artifacts,
+contradictions, and changes during the run cause refusal.
+
+Compiler-enabled receipts also check the entry and return observations for nine
+frozen inputs. The observer checks byte values, resource restoration, framing
+before byte access, and scalar view fields. Its negative cases include a
+redirected cursor, a writable returned view, and a tagged store to a result
+field. [Packet observer](../../tools/toolchain/packet_entry.py)
+
+A binding match reports `status: matched` and `proof_replayed: false`.
+`missing_deployed_evidence` lists the functional result and returned-view
+authority claims that still need exact-image evidence. The inventory names
+the missing producers for source correspondence, canonical Sail resource
+laws, compiler refinement, contextual preservation, and admission.
+[Deployed evidence](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) ·
+[Exact executable acceptance](../../PLAN.md#q25ba)
 
 The packet observer checks each recorded read of the backing arena or either
 input descriptor against the preceding writes to those bytes. A conflicting

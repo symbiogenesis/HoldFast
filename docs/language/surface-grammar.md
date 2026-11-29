@@ -155,9 +155,8 @@ branches and cleanup. Independent AST assertions must distinguish parameter
 names from their dependent result indices, attach grades to the correct binder,
 and retain nested pattern/type roles and original byte spans. Refusal fixtures
 cover incomplete binders/grades, malformed products and patterns, and nesting
-exhaustion. Semantic mistakes, including duplication, dropping a tracked token,
-stale snapshot use and borrowing across suspension, still parse: this entry
-supplies syntax for a future checker, not memory-safety acceptance.
+exhaustion. Syntax-valid examples of duplication, tracked-token loss, stale
+snapshot use, and borrowing across suspension proceed to semantic checking.
 
 ### Dependent elimination and library interfaces
 
@@ -451,9 +450,9 @@ Computed types also work directly as generic arguments, as in
 `Box<type[Select<T>(flag)]>`, and in fields, parameters, callable signatures,
 local annotations and lambda annotations. The existing `type TYPE` expression
 injects structural types into values; `type[EXPR]` uses a type-valued expression
-as a type. Parsing establishes neither stability nor purity, universe formation,
-conversion, erasure or resource availability. Effectful or ill-kinded type
-expressions remain syntax-valid inputs for the future checker.
+as a type. The checker establishes stability, purity, universe formation,
+conversion, erasure, and resource availability. Effectful or ill-kinded type
+expressions can still parse.
 
 Aliases accept existing declaration contracts after their generic telescope and
 before `=`. Effect families accept them before their opening brace. Their
@@ -579,10 +578,9 @@ every existing surface and pure qualification case.
 
 ### Explicit values, loans and absence
 
-The [permanent exclusions](../assurance/verification-strategy.md#permanent-language-exclusions)
-fix the semantic design. This syntax-only increment preserves the distinctions
-needed to check them; no grammar action performs conversion, proves exhaustive
-matching, grants write authority or repairs a missing argument modifier.
+The parser records explicit parameter modes and absence cases. Elaboration
+checks conversions, exhaustiveness, and authority.
+[Language exclusions](../assurance/verification-strategy.md#permanent-language-exclusions)
 
 Ordinary type-first parameters pass values. The surface entry parses `in`,
 `ref` and `out` as `modified_type` nodes in types and `unary` nodes in
@@ -643,49 +641,136 @@ overlapping/shared-mutation attempts. Their acceptance is no semantic verdict.
 
 ### Concise authoring syntax
 
-- **Unit**: type `Unit` (e.g., `Result<Unit, Error>`, `Fn() -> Unit`, `Unit F() { ... }`), value/pattern `()`; no empty `()` type and no `void` keyword; `Unit`-returning block functions may omit trailing `return ();`.
-- **Receiver name**: `this` in declarations, contracts, views, captures, and place-named lifetimes (`ref this.Tail`, `'this.text`)—naming only, no new authority.
-- **Range loops**: `foreach (let index in lower..upper) { ... }` with immutable `index` and existing loop contracts (unchanged bounds, evaluation order/count, representability, decreasing measures, WCET, exit loans; no enumerator protocol, allocation, copy, conversion, or disposal).
-- **Labeled calls**: positional prefix + optional labeled suffix (`Copy(in source, target: ref destination, count: length)`); labels match the next declared parameter in order (no skipping, reordering, defaults, duplicates, positional-after-label, or labels on unnamed callable params; generics unchanged; partial apps in math fragment preserve order). Evaluated left-to-right once with positional loan/grade/capture/effect/cleanup semantics, substituting dependents across types/grades/captures/exits (no implicit conversion/loan/move/proof). Located `argument` nodes carry nullable `label` + `value` with exact byte spans; both pure routes and math elaboration validate labels.
-- **`out var` arguments**: `out var name` (incl. after labels) emits `out_variable` spanning keywords + binder; accepted by math elaborator on standalone `Unit` calls when output value derives, requiring fresh names (local env + call), entering scope together post-call until block end (reusable in sibling blocks).
-- **Local bindings**: `let [T] name = value` (immutable) and `var [T] name = value` (mutable); bare `T name = value;` refused syntactically directing to `let`/`var`. Immutable bindings still allow writes through eligible exclusive loans; pure prototype rejects unsupported mutation without claiming borrow verdicts.
-- **Inferred lambda parameters**: `value => value + 1`, `(value) => value + 1`, `(left, right) => left + right` alongside explicitly typed/graded/resource params; omitted annotations are JSON null in `lambda_parameter`, filled by expected-type inference or left unresolved (lexically/syntactically distinct from grouping, products, and annotations).
-- **Expression-bodied functions**: `=> EXPR;` after signature/contracts (`Nat F(Nat x) requires x > 0 => x;`, located `expression_body` covering arrow through `;`), checked identically to single `return` (math defs keep `definition ... => EXPR;` under [body grammar](#bindings-match-arms-and-generic-calls); expression bodies assert no purity, and `Unit` shorthand cannot drop results/resources).
-- **Contract expressions**: `requires`/`ensures` use ordinary expressions, parenthesizing root lambdas, quantifiers, `let...in`, or type expressions (`requires (forall (Nat n) => Valid(n))`, `requires (let n = Limit(x) in n > 0)`; nested lambdas like `requires items.Model.All(x => x > 0)` need no extra parens) to separate from `=>` bodies without symbol lookup.
-- **Trailing commas**: parameter, argument, generic-parameter/argument, callable, constructor, and pattern lists accept one trailing comma when nonempty (empty comma lists and `,,` refused; products keep >=2 elements so `(value,)` gains no tuple/grouping meaning).
-- **Pattern/binding disambiguation**: token shape separates [bindings and constructors](#shared-operators-and-local-elimination) without symbol tables (`_` discards subject to resources; nullary `None` omits `()`; `== EXPR` parses a non-literal `pin_pattern` at `s_bit_or_with` precedence in `match`, `is`, and `let`/`var ... else` — not irrefutable `let`/`var` bindings — to test structural equality against an outer expression without mutating loans or binding sibling pattern variables; `Pattern as name [@ grade]` parses left-recursive `as_pattern` nodes in `s_pattern`, `s_local_pattern`, and `s_else_pin_pattern` reusing `as` with a token-only unqualified lowercase/underscore non-wildcard binder rather than `@` for use grades or `^` for bitwise XOR; `let (owner, receipt) = pair;` / `let Ready(buffer, receipt) = outcome;`; expression/statement matches use `Pattern [when EXPR] => ...` without `case`, outer `let`/`var` choosing mutability; distinct AST roles).
-- **Chained relational comparisons**: monotonic chains using `<`/`<=`/`==` or `>`/`>=`/`==` (`0 <= i < len`, `hi >= mid > lo`, `a == b == c`) emit located `comparison_chain` nodes carrying `operands` and `operators` (single comparisons keep `binary`); `!=` and direction reversals (`<` with `>`, `<=` with `>=`) are refused syntactically, preserving token-only `<...>` generic disambiguation.
-- **Nominal `distinct` wrappers**: `[modifiers] distinct Name[<generics>] = TYPE [contracts] [; | { members }]` emits `distinct` sharing record invariant contracts and member declarations while distinguishing `Name` from `TYPE` semantically.
-- **Explicit-placeholder pipelines (`|>` / `$`)**: left-associative `lhs |> rhs` parses at precedence weaker than range/bitwise/arithmetic and tighter than `==`/`!=`/`<`/`<=`/`>`/`>=`/`is` (`pipe`), binding the placeholder `$` (`pipe_placeholder`) on the RHS; `move $` and `in $` keep ordinary unary/borrow roles.
-- **Declaration-form `using` disposal**: `using let|var [grade] [T] name = expr;` emits `using` with a located local binding spanning the remainder of its enclosing block.
+- **Unit.** The type is `Unit` and the value and pattern are `()`. A
+  `Unit`-returning block function can omit the final `return ();`.
+- **Receiver name.** Declarations, contracts, views, captures, and lifetimes
+  can refer to the receiver as `this`, as in `ref this.Tail` and `'this.text`.
+  Access follows the [receiver rule](core-design.md#two-phase-receiver-borrows).
+- **Range loops.** `foreach (let index in lower..upper) { ... }` binds an
+  immutable index over the half-open range. It accepts the ordinary loop
+  contracts. [Loop and exit rules](core-design.md#loans-and-control-flow)
+- **Labeled calls.** Write a positional prefix followed by labeled arguments
+  in declaration order, as in
+  `Copy(in source, target: ref destination, count: length)`. Each label must
+  name the next parameter. An unnamed parameter accepts positional arguments
+  only. Each `argument` node contains a nullable `label` and a `value`.
+  Both pure routes and mathematical elaboration validate labels. Either
+  spelling evaluates arguments once, left to right, under the same loan,
+  grade, dependency, capture, effect, and exit rules.
+- **Output locals.** `out var name` produces an `out_variable` node spanning
+  both keywords and the binder. The mathematical elaborator accepts it,
+  including after a label, in a standalone `Unit` call with a checked output.
+  Each name must be fresh in the environment and within the call. The new
+  names enter scope together after the call and last until block exit.
+- **Inferred lambda parameters.** `value => value + 1`,
+  `(value) => value + 1`, and `(left, right) => left + right` omit parameter
+  types. The `lambda_parameter` node records a null annotation. Elaboration
+  uses the expected type or reports an unresolved parameter type.
+- **Expression function bodies.** `Nat F(Nat x) requires x > 0 => x;`
+  has an `expression_body` spanning the arrow through the semicolon. It
+  checks like a single return under the same effect and resource rules.
+- **Contract expressions.** Parenthesize an outer lambda, quantifier,
+  expression-local binding, or type value in an ordinary contract clause,
+  for example `requires (forall (Nat n) => Valid(n))`. This distinguishes
+  the inner arrow from a function body. Nested forms such as
+  `requires items.Model.All(x => x > 0)` need no extra parentheses.
+  Theorem and lemma clauses accept outer quantifiers directly.
+- **Trailing commas.** Nonempty parameter, argument, generic, callable,
+  constructor, and pattern lists permit one trailing comma. A tuple must
+  still have at least two elements.
+- **Pattern bindings.** Token shape separates
+  [bindings and constructors](#shared-operators-and-local-elimination).
+  `== EXPR` makes a `pin_pattern` whose expression has bitwise-or precedence.
+  It is available in `match`, `is`, and `let` or `var` guards with `else`.
+  The comparison uses the outer environment, without sibling pattern
+  bindings or mutation. `Pattern as name` forms a left-associative
+  `as_pattern` with an unqualified lowercase or underscore-prefixed
+  non-wildcard binder and an optional `@ grade`.
+- **Comparison chains.** `0 <= i < len`, `hi >= mid > lo`, and `a == b == c`
+  produce a `comparison_chain` with `operands` and `operators`. A single
+  comparison stays `binary`. Chains reject `!=` and direction changes.
+- **Nominal wrappers.** `distinct Name<...> = TYPE` accepts record-style
+  invariant clauses and a semicolon or member body. It emits a `distinct`
+  node. [Wrapper semantics](reference.md#declarations)
+- **Pipelines.** `lhs |> rhs` is left-associative and binds `$` within its
+  right operand. It binds more tightly than comparisons and `is`, and
+  more loosely than ranges and bitwise or arithmetic operators. The AST
+  uses `pipe` and `pipe_placeholder`. Unary `move $` and `in $` retain
+  their ordinary roles.
+- **Scoped disposal.** `using let h = init;` or `using var h = init;`
+  emits a `using` node containing the local binding. The declaration can
+  include the ordinary type and grade annotations. Its scope is the
+  remainder of the enclosing block.
+  [Disposal rules](reference.md#statements-and-control-flow)
 
-**Qualification**: independently expected AST roles, UTF-8 spans, precedence, nesting/resource boundaries, and malformed neighbors for each form; labeled/positional parity (dependent later params, callable labels, generics, shadowing, bad/out-of-order/duplicate labels, positional-after-label, effectful loans); monotonic chained relational comparisons (`!=` and mixed-direction refusals, single-evaluation middle operands); `distinct` wrappers, `|>`/`$` precedence/associativity, and `using` block boundaries; `Unit` values vs types; loop exits and rebinding vs loan writes; inferred lambdas in products/calls/generics/dependents/graded loan callbacks and unresolved refusals; expression bodies vs return blocks (matching generated terms minus provenance; contract lambdas vs body arrows); nested generic closers; bindings vs nullary constructors; editor hints per [hint contract](../tooling/lsp-prototype.md#authoring-hints).
+Qualification compares labeled and positional calls with dependent parameters,
+callable values, generic arguments, shadowing, and loans. It checks chained
+comparisons for single evaluation of reached operands and compares expression
+bodies with single-return blocks modulo source provenance. Exercise malformed
+labels, mixed-direction chains, loop exits, rebinding versus loan writes, and
+lambdas that need an expected type, including graded loan callbacks.
+[Editor hints](../tooling/lsp-prototype.md#authoring-hints)
 
 <a id="familiar-authoring-migration"></a>
 
 ### Bindings, match arms, and generic calls
 
-Development parser supports typed `let`/`var`, comma-separated match arms, math `=>` bodies, and generic calls; pure prototype checks typed immutable `Nat`/`bool` locals.
+Local bindings use `let [T] name = value;` or `var [T] name = value;`.
+Both pure routes accept typed immutable `Nat` and `bool` locals, whose
+schema-1 `type` field is null when omitted. An annotation must match the
+initializer. The formatter preserves the authored form.
 
-**Bindings and aliases.** `let [T] name = value` and `var [T] name = value` (bare `T name = value;` refused). Fixed-width primitives ([primitive contract](first-release.md#primitive-semantics)) use explicit width-named spellings (`i8`–`i64`, `u8`–`u64`, `byte = u8`, `usize`) directly without implicit conversions or default widths.
+Match arms use `Pattern [when EXPR] => ...` with commas as separators.
+Mathematical definition bodies use `definition ... => EXPR;`. Initializers,
+constants, type aliases, associated-type aliases, and grade-domain equations
+use `=`.
 
-**Match arms and mathematical bodies.** Per [Concise authoring syntax](#concise-authoring-syntax), matches use `PATTERN => ...` without `case` (`case PATTERN:`, `{,}`, `,,`, and missing separators refused); `definition ... => EXPR;` uses arrow, while initializers, constants, type/associated-type aliases, and grade-domain equations keep `=`.
-
-**Generic applications in expressions.** Postfix `<` probes for a complete nonempty generic-argument list ending in `>`, choosing generic application iff followed by:
+In an expression, a postfix `<` starts generic application when a complete
+nonempty argument list ends in `>` and the next token is one of the following.
 
 ```text
-( ) ] } : ; , . ? == != | ^ && || & [ => < <= >= is as
+( ) ] } : ; , . ? == != | |> ^ && || & [ => < <= >= is as
 ```
 
-Otherwise `<` is a binary operator (adapting [C# follower rules](https://learn.microsoft.com/dotnet/csharp/language-reference/language-specification/lexical-structure#625-grammar-ambiguities) to HoldFast postfix/generic syntax). Lexer longest-match keeps `F<T>>=x` as `>` + `>=` (write `F<T> == x` with a space; `?name` is its own token). Generic args support dependent values, lifetimes, structural/computed types, trailing commas, and parenthesized expressions; type positions always accept `<...>`; probes are bounded and final regardless of downstream semantic errors. Examples: `Outer(F<A, B>(7))` (1 generic call), `Outer(F < A, B > 7)` (2 comparisons), `Outer(F < A, B > &value)` (1 bitwise expr; write `Outer((F < A), B > &value)` for comparisons), `(f < n) > x` (grouped comparison), `Choose<(a < b)>(value)` (grouped relational arg), `Library.F<T>(value)` / `factory()<T>(value)`, `Foo<T>.Bar`, `Apply(Identity<Nat>, value)`, `(F<T>) > x`. Probes share source/delimiter/depth/duration limits plus a 200,000-token per-parse aggregate inspection cap (exhaustion fails whole parse without falling back to comparisons or leaking speculative AST/tokens).
+Otherwise `<` is a binary operator. The lexer matches longer tokens first.
+In `F<T>>=x` it reads the closing `>` and then `>=`. Use spaces in
+`F<T> == x` to keep the closing angle and equality tokens separate. `?name`
+is a single named-hole token, distinct from postfix `?`.
+[Related C# rule](https://learn.microsoft.com/dotnet/csharp/language-reference/language-specification/lexical-structure#625-grammar-ambiguities)
 
-**Qualification.** Independently expected fixtures cover all four local forms, AST roles, reassignment errors; aliases vs underlying types, boundaries, conversion refusals, collisions, alias vs target identity; empty/single/multi match arms, nested patterns/motives, bad separators; `=>` vs `=`; generic calls vs comparisons with/without grouping (nested, computed/member callees, generic receivers, higher-order values, parenthesized relationals, all arg modes, trailing commas, comments/newlines, UTF-8 spans, incomplete delimiters, probe-budget limits). Token-valid semantic errors must reach semantic consumers.
+Type positions accept angle lists directly. Generic arguments can include
+dependent values, lifetimes, structural and computed types, and parenthesized
+expressions, with an optional final comma.
+
+| Expression | Parse |
+| --- | --- |
+| `Outer(F<A, B>(7))` | One argument, a generic call |
+| `Outer(F < A, B > 7)` | Two comparison arguments |
+| `Outer(F < A, B > &value)` | One argument, a bitwise expression. Write `Outer((F < A), B > &value)` to get two comparisons. |
+| `(f < n) > x` | Two explicitly grouped comparisons |
+| `Choose<(a < b)>(value)` | A generic call with a grouped comparison argument |
+| `Library.F<T>(value)`, `factory()<T>(value)` | Generic calls on a qualified or computed callee |
+| `Foo<T>.Bar`, `Apply(Identity<Nat>, value)` | Generic application before member access or an argument separator |
+| `(F<T>) > x` | A grouped generic application before comparison |
+
+Probes share the source, delimiter, depth, and duration limits and inspect
+at most 200,000 tokens in aggregate per parse. Budget exhaustion refuses
+the parse. A successful syntax decision stands even when semantic checking
+later fails.
+
+Qualification covers local binding roles, shadowing and reassignment,
+alias identity and range conversions, empty and nonempty match arms,
+nested patterns and motives, and the body delimiters. Generic fixtures
+cover grouping, nested applications, higher-order values, loan modes,
+comments, newlines, UTF-8 spans, incomplete delimiters, and probe exhaustion.
 
 ### Ergonomic authoring and bounded collection iteration
 
-Parser keeps unsuffixed literals for [contextual inference](first-release.md#contextual-inference); represented collection loops require [ownership library contracts](first-release.md#ownership-libraries).
+The parser preserves unsuffixed literals for contextual inference.
+[Contextual inference](first-release.md#contextual-inference)
 
-**Collection loops.** Value, shared-read, and exclusive-element iteration (optional explicit element type):
+Collection loops accept value, shared-read, and exclusive element modes and an
+optional element type or use grade.
 
 ```hf
 foreach (let item in values) { ConsumeValue(item); }
@@ -694,21 +779,76 @@ foreach (in item in values) { Inspect(in item); }
 foreach (ref byte item in values) { Update(ref item); }
 ```
 
-Element binders are immutable (value mode needs copy permission without implicit move; `in`/`ref` take element loans; no `out`/`move`/mutable binders). Collection evaluates once; coherent bounded iterators supply bound, access, effects, and restoration (no enumerator protocol, allocation, or implicit disposal), proving init, bounds, representability, termination/WCET, and exit resources across exhaustion, `continue`, `break`, `return`, and `?` without escaping/overlapping loans or footprint invalidation. Unannotated value binders over ranges emit `foreach` (`name`, `range`, `contracts`, `body`); other forms emit `foreach_collection` (`name`, nullable `type`, `mode` in `{value, in, ref}`, `collection`, `contracts`, `body`) purely syntactically (parenthesized ranges stay ranges; typed/loan binders over ranges parse as `foreach_collection` for semantic check; type/collection/contracts/body count toward depth; contracts precede body).
+An untyped value binder over a range, including a parenthesized range, emits
+`foreach` with `name`, `range`, `contracts`, and `body`. Other forms emit
+`foreach_collection` with `name`, nullable `type`, `mode` (`value`, `in`, or
+`ref`), `collection`, `contracts`, and `body`. Both nodes include `grade` when
+authored. Contracts precede the body. An explicit type or loan mode on a range
+is kept for semantic checking. Value iteration requires copy permission and
+`in` and `ref` grant scoped element loans. [Iterator laws and release qualification](first-release.md#ownership-libraries)
 
-**Sequence model vocabulary in contracts.** In `requires`/`ensures`/`restores`/`invariant`, `.Model` (`Seq<T>`, direct or via `ISequenceModel<C, T>`) exposes `.All(x => ...)`, `.Any(x => ...)`, `.Contains(x)`, `.Take(n)`, `.Skip(n)`, `.Slice(a, b)`, `.Count`, `.At(i)`, `.Update(i, v)`, `.Append(x)`, and `IBoundedIterable<C, T>` links `foreach` step `k` to `Model.At(k)`, `.Take(k)`, `.Skip(k)` without `IEnumerable<T>` or `IQueryable<T>` reflection (ordinary member/call/lambda productions inside `s_contract_expression`, no outer parens or new keywords; backed by [ownership library](first-release.md#ownership-libraries) and [refinement tier](core-design.md#refinement-effects-and-staging)).
+Sequence model expressions such as `items.Model.All(x => x > 0)` reuse
+ordinary member, call, and lambda syntax in contracts.
+[Sequence models](first-release.md#sequence-models-and-iteration)
 
-**Raw string literals and allocation-free checked formatting.** Raw strings open/close with >=3 matching `"` (`string` / `string_pattern`, exact spelling/span; single-line forbids newlines; multi-line requires opening newline, whitespace-indented closing line, >= closing indent on non-empty content lines). Interpolated `$"..."` parses as `interpolated_string` (`span`, raw `value`) with `{expr}` / `{expr:spec}` (non-empty expr within delimiter budget, optional non-empty spec without whitespace/quotes; `{{`/`}}` literal braces; unterminated, `{}`, `{x:}`, unescaped `}`, and pattern `$"..."` refused). Under [Bytes and text](first-release.md#bytes-and-text), `$"..."` is not a heap `string`: it elaborates only inside buffer writes like `builder.Write($"...")` (`TextBuilder<capacity>` / `Span<byte>`) via static `IFormat<T>` per hole returning `Result<usize, CapacityError>` (no reflection, `ToString()`, or ambient locale; standalone `$"..."`, missing `IFormat<T>`, ignored `Result`, and conflicting hole reads reach semantic/borrow checkers).
+**Raw strings.** An opening run of at least three double quotes pairs with
+a closing run of the same length. A multiline literal starts with a newline
+after the opening delimiter and ends on a separate closing line. Each
+nonblank content line keeps at least the closing line's indentation. The
+`string` and `string_pattern` nodes preserve spelling and source span.
+[Text semantics](first-release.md#bytes-and-text)
 
-**Lightweight `by` justifications on `assert`.** `assert EXPR;`, `assert EXPR by EXPR;`, and `assert EXPR by { ... }` (`let`/`assert` steps, no trailing `;`) produce `assert` with located `value` and nullable `by` (`null`, expr, or block); `by` stays reserved.
+**Format templates.** `$"..."` emits `interpolated_string` with the original
+spelling in `value`. Holes use `{expr}` or `{expr:spec}`. An expression may
+nest within the delimiter budget. A format specifier must be nonempty and
+contain no whitespace or quotes. Write `{{` and `}}` for literal braces.
+The lexer refuses unterminated templates, empty holes or specifiers, and
+unescaped closing braces. A template is an expression, and a pattern cannot
+contain one. The represented API checks templates inside calls such as
+`builder.Write($"...")`, using a static `IFormat<T>` for each hole and
+returning `Result<usize, CapacityError>`. [Formatting contract](first-release.md#bytes-and-text)
 
-**Conditional expressions, constructor-pattern labels and record updates.** In expressions, `if (COND) THEN else ELSE` parses as `if_expression` (`condition`, `then`, mandatory `else`; `?` stays postfix propagation / prefix hole; desugars to Boolean match), avoiding LR(1) conflicts with statement `if` via `s_statement_expression`. Constructor patterns `Path(arg, ...)` accept positional prefix + declaration-order `label: pattern` (`labeled_pattern` with `label`, `pattern`). Postfix `BASE with { Field = EXPR, ... }` (optional trailing comma) parses at unary precedence as `with_expression` (`value`, nonempty `updates` of `field_update`), binding `move base` cleanly and distinct from callable `with { ... }` and handler `with k =>` (left-to-right declaration-order eval; linear/affine records require `move base with { ... }`).
+**Assertions.** The forms `assert EXPR;`, `assert EXPR by EXPR;`, and
+`assert EXPR by { ... }` emit `assert` with `value` and a `by` field
+that is null, an expression, or a block. A justification block contains
+`let` and `assert` steps and ends at its closing brace.
 
-**Scoped early-exit guards and total read-only expression properties.** Block `let`/`var [grade] [T] PATTERN = EXPR else { ... }` parses as `let_else`/`var_else` (`grade`, nullable `type`, `pattern`, `value`, braced exiting `else` block without trailing `;`, discharging non-matching resources and keeping bindings in scope; headers follow [pattern test scope](#pattern-test-scope)). Module/`record`/`union`/`impl` `[visibility] [ghost] T Name [contracts] => EXPR;` parses as `property` (`visibility`, `ghost`, `attributes`, `modifiers`, `name`, `return_type`, `contracts` without `effects`, `body`; refusing `async`, `const`, params, `effects`, and `set` so `a.B` is total, allocation-free, effect-free).
+**Conditional expressions.** `if (COND) THEN else ELSE` emits
+`if_expression` with `condition`, `then`, and `else`. The final branch is
+required. At statement start, group the expression to distinguish it from
+a statement `if`.
 
-**Pure typed locals and binding guidance.** Both pure routes accept `let Nat count = value;` and `let bool ready = value;` and refuse bare `Nat count = value;` / `bool ready = value;` (annotation must match initializer without coercion/mutation; schema 1 adds nullable `type`; unsupported types/mutables report diagnostics; formatter preserves authored form).
+**Constructor-pattern labels and record updates.** A constructor pattern can
+start with positional subpatterns and continue with `label: pattern`.
+The parser emits a `labeled_pattern` with `label` and `pattern`. Checking
+matches labels in declaration order. A postfix `BASE with { Field = EXPR, ... }`
+produces a `with_expression` with `value` and a nonempty array of
+`field_update` children. It accepts a trailing comma and binds at unary
+precedence, so `move base with { ... }` updates a moved value. Linear or
+affine records require the explicit move. Update expressions evaluate
+left to right in declaration order.
 
-**Qualification.** Independent fixtures cover pure locals, mismatches, shadowing, UTF-8 spans, mixed newlines, matching interpreted terms; collection modes, types, range/grouped-range parity, nested loops, contracts, exits; raw strings (single/multi-line, embedded quotes/backslashes, patterns), `builder.Write($"...")` with specifiers and `{{`/`}}`, semantic error neighbors, and malformed raw/interpolated syntax refusals; `if_expression`, `labeled_pattern`, `with_expression` (`move base with`), `let_else`/`var_else`, `if (x is Pattern)`, and `property` declarations with malformed neighbors (`if` missing `else`, statement-start `if_expression`, `with {}`, non-block `else`, missing sub-patterns, `async`/`const`/`effects`/setter properties); incomplete binders, missing `in`, budget exhaustion; semantic errors reaching semantic checkers; [native qualification](#native-qualification) (represented inference and iterators need real future-producer positives/negatives).
+**Early-exit bindings.** A `let` or `var` constructor pattern followed by
+`= EXPR else { ... }` emits `let_else` or `var_else` with `pattern`,
+`value`, and `else`. The else block ends at its closing brace and must
+leave the scope, accounting for the unmatched resources. On success the
+bindings remain in scope. [Pattern scope](#pattern-test-scope)
+
+**Expression properties.** A module, record, union, or implementation can
+declare `[visibility] [ghost] T Name [contracts] => EXPR;`. The `property`
+node carries `name`, `type`, `contracts`, `value`, and declaration
+`modifiers`. Property syntax omits parameters, effects, and setters and
+refuses `async` and `const`. Elaboration checks totality and the absence of
+effects and allocation. [Properties](reference.md#declarations)
+
+Qualification covers all collection modes, grouped ranges, nested loops,
+contracts, and exits. It checks raw literals with embedded quotes and
+backslashes, format specifiers and escaped braces, and syntax-valid errors
+in formatting and loan checking. Check both AST roles and malformed
+neighbors for conditional expressions, labeled patterns, updates, guards,
+and properties, along with missing binders and loop delimiters. Represented
+inference and iterator qualification require cases through their actual
+semantic consumers. [Native qualification](#native-qualification)
 
 ### Required-static constants
 

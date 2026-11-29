@@ -45,9 +45,9 @@ for how these rules apply to calls and receivers.
 
 ## Example of borrowing two elements of the same vector
 
-`ReadAfterClear` lends two rows of a vector to a helper. `ClearPeer` empties the
-target row before reading from the source row, so the two loans must cover
-different rows.
+`ReadAfterClear` gives `ClearPeer` a shared loan of the source row and an
+exclusive loan of the target row. The helper empties the target before reading
+the source, so the two loans must cover different rows.
 
 ```hf
 module NestedIndexedInvalidation;
@@ -68,10 +68,10 @@ public Result<byte, bool> ReadAfterClear(ref Vec<Seq<byte>, 3> rows, Nat i, Nat 
 }
 ```
 
-The range checks restrict the operation to the first two rows. The `i != j` guard
-proves that `in rows[i]` and `ref rows[j]` cover disjoint storage. For `i = 0` and
-`j = 1`, the helper can clear row 1 and still read the first byte of row 0 if it
-has one. Row 2 stays untouched.
+The range checks restrict both indices to rows 0 and 1. The `i != j` guard
+proves that the loans cover disjoint storage. For `i = 0` and `j = 1`, the
+helper clears row 1 and reads the first byte of row 0 if that row is nonempty.
+Row 2 stays untouched.
 
 Remove only `&& i != j` and the two indices can now name the same in-bounds row.
 The native checker rejects the call at `ref rows[j]` because it cannot prove that
@@ -122,9 +122,9 @@ uninitialized.
 
 The last use of a borrowed view can differ across branches. In `ObserveAndWrite`,
 `selected` is a read-only view of the byte at index `i`. When `readFirst` is true,
-the function saves the byte and can then overwrite `values[i]` because the branch
-is done using the view. On the other path, the view stays live across a write to
-`values[0]` only where `i != 0` proves the write misses the view.
+the function reads and saves the byte, ends the loan, then overwrites `values[i]`.
+When `readFirst` is false, the function still needs the view. It writes to
+`values[0]` only if `i != 0` proves that the write touches a different byte.
 
 Move the first read of `selected[0usize]` after the overwrite and the checker
 rejects that read. The same conflict occurs on the second path if the write targets
@@ -141,9 +141,10 @@ destination.
 
 ## Check loans with the native tools
 
-Launch the native Playground, paste either complete example into the editor, and
-select Compile. Then try the rejected edit and compare the diagnostic. Run this
-command from the repository root. Use `python3` on Linux.
+Run this command from the repository root to launch the native Playground. Use
+`python3` on Linux. Open the printed URL, load the complete source for an example
+above, and select **Compile**. Apply the edit described in the example and
+compile again to see the diagnostic.
 [Playground launch guide](../tooling/playground.md#scope-and-launch)
 
 ```shell
