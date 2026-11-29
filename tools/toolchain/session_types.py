@@ -330,7 +330,7 @@ def emit_session_gallina(name: str, choreo: GlobalChoreography) -> str:
     proto_term = _compile_global_proto(choreo, role_ids)
     return (
         "(* SPDX-License-Identifier: Apache-2.0 *)\n"
-        "From Stdlib Require Import Lia.\n"
+        "From Stdlib Require Import Arith.PeanoNat.\n"
         "Require Import session_choreography.\n"
         f"Module Session_{name}.\n"
         f"Definition proto : SessionChoreography.GlobalProto := {proto_term}.\n"
@@ -345,7 +345,7 @@ def emit_session_gallina(name: str, choreo: GlobalChoreography) -> str:
         "  SessionChoreography.prio_ordered 0 (SessionChoreography.project 0 proto) /\\\n"
         "  SessionChoreography.prio_ordered 0 (SessionChoreography.project 1 proto).\n"
         "Proof.\n"
-        "  cbn. repeat split; lia.\n"
+        "  cbn. repeat split; apply Nat.leb_le; reflexivity.\n"
         "Qed.\n"
         f"End Session_{name}.\n"
     )

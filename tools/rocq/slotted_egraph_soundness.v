@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
 Import ListNotations.
 
 (* Slotted e-graph binder equivalence and proof-certificate soundness for [proof-automation-kernel-diversity](../../docs/extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders). *)
@@ -38,7 +38,7 @@ Fixpoint subst (j : nat) (s t : STerm) : STerm :=
 Theorem shift_zero_id : forall t c, shift 0 c t = t.
 Proof.
   induction t as [k | n | f IHf a IHa | b IHb]; intros c; cbn [shift].
-  - destruct (Nat.ltb k c); [reflexivity | f_equal; lia].
+  - destruct (Nat.ltb k c); [reflexivity | f_equal; apply Nat.add_0_r].
   - reflexivity.
   - rewrite IHf, IHa. reflexivity.
   - rewrite IHb. reflexivity.

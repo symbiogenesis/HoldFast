@@ -108,7 +108,7 @@ class CreditChecker:
         op_expr, proof_expr = self._compile_steps_to_rocq(steps, initial_credits, initial_potential)
         gallina = (
             "(* SPDX-License-Identifier: Apache-2.0 *)\n"
-            "From Stdlib Require Import Arith.PeanoNat Lia.\n"
+            "From Stdlib Require Import Arith.PeanoNat.\n"
             "Require Import resource_credits.\n"
             f"Module CreditBudget_{name}.\n"
             f"Definition prog_op : ResourceCredits.CreditOp := {op_expr}.\n"

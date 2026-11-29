@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
 Import ListNotations.
 
 (* Handler capture, resumption, suspension, and cancellation laws for [handlers-async](../../docs/extensions/handlers-async.md#proof-and-admission-obligations). *)
@@ -773,9 +773,13 @@ Proof.
       unfold b_cancel_request. apply Nat.add_le_mono_l.
       eapply Nat.le_trans; [apply Nat.le_max_r | apply Nat.le_max_r]. }
     unfold b_commit_suffix in Hcom_le.
-    destruct Hpath; lia.
+    destruct Hpath.
+    + eapply Nat.le_trans; eassumption.
+    + eapply Nat.le_trans; [apply Nat.add_le_mono; eassumption | exact Hcsuf_le].
+    + eapply Nat.le_trans; [apply Nat.add_le_mono; [eassumption | apply Nat.add_le_mono; eassumption] | exact Hcom_le].
+    + eapply Nat.le_trans; [apply Nat.add_le_mono; eassumption | exact Huns_le].
   - unfold b_decide, b_commit_suffix, b_cancel_request, b_terminal_min, b_cancel_suffix, b_tail, sum_nat, witness_delay5_commit10_tail1.
-    cbn. repeat split; lia.
+    cbn. repeat split; apply Nat.ltb_lt; reflexivity.
 Qed.
 
 End HandlerAsyncLaws.

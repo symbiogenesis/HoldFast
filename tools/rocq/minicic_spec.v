@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List Lia.
+From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List.
 Import ListNotations.
 
 (* Predicative universe and positivity specification for minimal CIC in [proof-automation-kernel-diversity](../../docs/extensions/proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker). *)
@@ -32,14 +32,14 @@ Definition prod_sort (dom cod : MiniSort) : MiniSort :=
 
 Theorem no_type_in_type : forall s, sort_of_sort s <> s.
 Proof.
-  intros [| i] Heq; inversion Heq. lia.
+  intros [| i] Heq; [discriminate | inversion Heq as [H]; exact (Nat.neq_succ_diag_l i H)].
 Qed.
 
 Theorem prod_sort_predicative : forall i j,
   exists k, prod_sort (SType i) (SType j) = SType k /\ i <= k /\ j <= k.
 Proof.
   intros i j. exists (Nat.max i j). cbn.
-  split; [reflexivity | lia].
+  split; [reflexivity | split; [apply Nat.le_max_l | apply Nat.le_max_r]].
 Qed.
 
 Theorem prod_prop_impredicative : forall s,

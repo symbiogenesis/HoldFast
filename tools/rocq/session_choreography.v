@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
 Import ListNotations.
 
 (* Dependent linear session types and verified choreographies for [quotients-relational-sessions](../../docs/extensions/quotients-relational-sessions.md#dependent-session-types-and-choreographies). *)
@@ -169,10 +169,10 @@ Proof.
   induction s as [| ty p k IH | ty p k IH | p l IHl r IHr | p l IHl r IHr];
     intros a b Hab Hord; cbn in *.
   - exact I.
-  - destruct Hord as [Hp Hk]. split; [lia | exact Hk].
-  - destruct Hord as [Hp Hk]. split; [lia | exact Hk].
-  - destruct Hord as [Hp [Hl Hr]]. split; [lia | split; assumption].
-  - destruct Hord as [Hp [Hl Hr]]. split; [lia | split; assumption].
+  - destruct Hord as [Hp Hk]. split; [eapply Nat.le_trans; eassumption | exact Hk].
+  - destruct Hord as [Hp Hk]. split; [eapply Nat.le_trans; eassumption | exact Hk].
+  - destruct Hord as [Hp [Hl Hr]]. split; [eapply Nat.le_trans; eassumption | split; assumption].
+  - destruct Hord as [Hp [Hl Hr]]. split; [eapply Nat.le_trans; eassumption | split; assumption].
 Qed.
 
 Theorem step_preserves_duality : forall s1 s2 s1' s2',
@@ -198,19 +198,19 @@ Proof.
   - left. split; reflexivity.
   - destruct Hord as [Hp Hk].
     right. exists k, (dual k). split; [constructor |].
-    assert (Hk' : prio_ordered (S min_p) k) by (apply (prio_ordered_mono (S min_p) (S p) k); [lia | exact Hk]).
+    assert (Hk' : prio_ordered (S min_p) k) by (apply (prio_ordered_mono (S min_p) (S p) k); [apply le_n_S; assumption | exact Hk]).
     split; [exact Hk' | apply prio_ordered_dual; exact Hk'].
   - destruct Hord as [Hp Hk].
     right. exists k, (dual k). split; [constructor |].
-    assert (Hk' : prio_ordered (S min_p) k) by (apply (prio_ordered_mono (S min_p) (S p) k); [lia | exact Hk]).
+    assert (Hk' : prio_ordered (S min_p) k) by (apply (prio_ordered_mono (S min_p) (S p) k); [apply le_n_S; assumption | exact Hk]).
     split; [exact Hk' | apply prio_ordered_dual; exact Hk'].
   - destruct Hord as [Hp [Hl _]].
     right. exists l, (dual l). split; [constructor |].
-    assert (Hl' : prio_ordered (S min_p) l) by (apply (prio_ordered_mono (S min_p) (S p) l); [lia | exact Hl]).
+    assert (Hl' : prio_ordered (S min_p) l) by (apply (prio_ordered_mono (S min_p) (S p) l); [apply le_n_S; assumption | exact Hl]).
     split; [exact Hl' | apply prio_ordered_dual; exact Hl'].
   - destruct Hord as [Hp [Hl _]].
     right. exists l, (dual l). split; [constructor |].
-    assert (Hl' : prio_ordered (S min_p) l) by (apply (prio_ordered_mono (S min_p) (S p) l); [lia | exact Hl]).
+    assert (Hl' : prio_ordered (S min_p) l) by (apply (prio_ordered_mono (S min_p) (S p) l); [apply le_n_S; assumption | exact Hl]).
     split; [exact Hl' | apply prio_ordered_dual; exact Hl'].
 Qed.
 
@@ -236,7 +236,7 @@ Theorem copy_ring_priority_ordered :
   prio_ordered 0 (project 0 copy_ring_proto) /\
   prio_ordered 0 (project 1 copy_ring_proto).
 Proof.
-  cbn. repeat split; lia.
+  cbn. repeat split; apply Nat.leb_le; reflexivity.
 Qed.
 
 Theorem copy_ring_deadlock_free :

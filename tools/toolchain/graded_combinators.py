@@ -1133,7 +1133,7 @@ def _emit_mode_crossing_gallina(
     theorem_name = "cross_mode_sound"
     lines = [
         "(* SPDX-License-Identifier: Apache-2.0 *)",
-        "From Stdlib Require Import List Arith.PeanoNat Bool.Bool Lia.",
+        "From Stdlib Require Import List Arith.PeanoNat Bool.Bool.",
         "Require Import graded_pure graded_domains graded_semiring.",
         "Import ListNotations GradedDomains GradedSemiring.",
         f"Module {module_name}.",

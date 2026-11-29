@@ -66,7 +66,9 @@ class LayoutValidator:
         )
         disjoint_lemmas = "\n".join(
             f"Theorem disjoint_{f.name}_{g.name} : LayoutLenses.ranges_disjoint field_{f.name} field_{g.name}.\n"
-            f"Proof.\n  unfold field_{f.name}, field_{g.name}, LayoutLenses.ranges_disjoint; cbn; lia.\nQed.\n"
+            f"Proof.\n  unfold field_{f.name}, field_{g.name}, LayoutLenses.ranges_disjoint; cbn; "
+            + ("left" if f.bit_off + f.bit_width <= g.bit_off else "right")
+            + "; apply Nat.leb_le; reflexivity.\nQed.\n"
             f"Theorem get_set_other_{f.name}_{g.name} : forall v mem,\n"
             f"  LayoutLenses.get_bits field_{g.name} (LayoutLenses.set_bits field_{f.name} v mem) = LayoutLenses.get_bits field_{g.name} mem.\n"
             f"Proof.\n  intros v mem. apply LayoutLenses.get_set_other. exact disjoint_{f.name}_{g.name}.\nQed."
@@ -91,7 +93,7 @@ class LayoutValidator:
         )
         gallina = (
             "(* SPDX-License-Identifier: Apache-2.0 *)\n"
-            "From Stdlib Require Import Lists.List Arith.PeanoNat Lia.\n"
+            "From Stdlib Require Import Lists.List Arith.PeanoNat.\n"
             "Require Import layout_lenses.\n"
             "Import ListNotations.\n"
             f"Module LayoutModel_{spec.name}.\n"

@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
 Import ListNotations.
 
 Module MetaHygiene.
@@ -572,7 +572,7 @@ Proof.
     + rewrite Nat.eqb_refl.
       apply Nat.leb_le in Hlen. rewrite Hlen.
       assert (Hself : Nat.leb (length payload) (length payload) = true)
-        by (apply Nat.leb_le; lia).
+        by (apply Nat.leb_refl).
       rewrite Hself.
       rewrite firstn_all, skipn_all.
       assert (Hfb : forallb (fun b => Nat.ltb b 256) payload = true).
@@ -615,7 +615,7 @@ Proof.
   - apply Nat.eqb_eq in Hping. congruence.
   - rewrite Nat.eqb_refl.
     assert (Hgt : Nat.leb len (ws_capacity ws) = false)
-      by (apply Nat.leb_gt; lia).
+      by (apply Nat.leb_gt; exact Hover).
     rewrite Hgt. reflexivity.
 Qed.
 
@@ -640,7 +640,7 @@ Proof.
     + rewrite Nat.eqb_refl.
       destruct (Nat.leb len (ws_capacity ws)); [| reflexivity].
       assert (Hlt : Nat.leb len (length after_len) = false)
-        by (apply Nat.leb_gt; lia).
+        by (apply Nat.leb_gt; exact Hshort).
       rewrite Hlt. reflexivity.
 Qed.
 

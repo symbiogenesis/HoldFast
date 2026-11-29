@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import Arith.PeanoNat Bool.Bool.
 
 (* Axiom-free Setoid PER quotients, AdapTT functorial casts, and Trocq parametricity transfer for [quotients-relational-sessions](../../docs/extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer). *)
 Module QuotientTransfer.

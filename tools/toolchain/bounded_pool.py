@@ -956,7 +956,7 @@ class BoundedPoolChecker:
 
         lines: list[str] = [
             "(* SPDX-License-Identifier: Apache-2.0 *)",
-            "From Stdlib Require Import Lists.List Arith.PeanoNat Lia.",
+            "From Stdlib Require Import Lists.List Arith.PeanoNat.",
             "Import ListNotations.",
             "Require Import bounded_pool.",
             f"Module {mod_name}.",
@@ -1030,7 +1030,7 @@ class BoundedPoolChecker:
                     "Theorem trace_restore_hazard_witness :",
                     f"  BoundedPool.restore_checkpoint hazard_pool {hazard_checkpoint} = None.",
                     "Proof.",
-                    f"  exact (BoundedPool.checkpoint_reclaim_refused_with_surviving_ref hazard_pool {hazard_checkpoint} hazard_ref ltac:(cbn; repeat (try (left; reflexivity); right)) eq_refl ltac:(cbn; lia)).",
+                    f"  exact (BoundedPool.checkpoint_reclaim_refused_with_surviving_ref hazard_pool {hazard_checkpoint} hazard_ref ltac:(cbn; repeat (try (left; reflexivity); right)) eq_refl ltac:(cbn; apply Nat.leb_le; reflexivity)).",
                     "Qed.",
                 ])
                 targets.extend(["trace_restore_hazard_prefix", "trace_restore_hazard_witness"])

@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
 Import ListNotations.
 
 (* Synchronous core judgments, phase separation, kinded authority,
@@ -608,15 +608,15 @@ Proof.
   - discriminate.
   - destruct (Nat.eqb x z) eqn:Hxz.
     + apply Nat.eqb_eq in Hxz. subst. inversion H; subst.
-      cbn. rewrite Nat.eqb_refl. repeat split; auto; try lia.
+      cbn. rewrite Nat.eqb_refl. repeat split; auto; try apply Nat.add_comm.
       intros y Hneq. destruct (Nat.eqb y z) eqn:Hyz; [apply Nat.eqb_eq in Hyz; congruence | reflexivity].
     + destruct (remove_one_nat x rest) as [r |] eqn:Hrec; [| discriminate].
       inversion H; subst. specialize (IH r eq_refl) as [Hin [Hc [Hother Hlen]]].
       cbn. rewrite Hxz. repeat split.
       * right. exact Hin.
-      * lia.
+      * exact Hc.
       * intros y Hneq. destruct (Nat.eqb y z); [f_equal; apply Hother; exact Hneq | apply Hother; exact Hneq].
-      * cbn. lia.
+      * cbn. rewrite Hlen. reflexivity.
 Qed.
 
 Fixpoint consume_duties_once (ds : list duty_id) (avail : list duty_id) : option (list duty_id) :=
@@ -637,7 +637,7 @@ Proof.
   - inversion H; subst. reflexivity.
   - destruct (remove_one_nat d avail) as [avail1 |] eqn:Hr; [| discriminate].
     destruct (remove_one_nat_spec d avail avail1 Hr) as [_ [_ [_ Hlen1]]].
-    specialize (IH avail1 avail' H). unfold duty_id in *. cbn in *. lia.
+    specialize (IH avail1 avail' H). unfold duty_id in *. cbn. rewrite Hlen1, IH. reflexivity.
 Qed.
 
 Definition has_active_loan_for (p : loc_id) (loans : list LoanEntry) : bool :=
