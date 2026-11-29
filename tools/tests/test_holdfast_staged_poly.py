@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure
@@ -15,7 +16,9 @@ from toolchain.staged_poly import (
     StagedTemplate,
     StagingSpecializer,
     build_standard_get_template,
+    build_standard_library_templates,
     build_standard_map_template,
+    specialize_standard_library,
 )
 
 INDEPENDENT_CASES = True
@@ -126,6 +129,64 @@ def _single_template_specializations_and_refusals() -> None:
     )
 
 
+def _stdlib_templates_and_cache() -> None:
+    templates = build_standard_library_templates()
+    ensure(
+        {"SpanGet", "SpanSlice", "SeqGet", "SlotsGet", "SlotsWrite", "VecGet", "VecMap"} <= set(templates),
+        f"missing standard collection staged templates: {sorted(templates)}",
+    )
+    specializer = StagingSpecializer()
+    t0 = time.perf_counter()
+    first = specialize_standard_library(specializer)
+    cold_s = time.perf_counter() - t0
+    misses_after_first = specializer.cache_misses
+    ensure(specializer.cache_hits == 0 and misses_after_first == len(first) and len(first) >= 20,
+           f"unexpected initial stdlib specialization telemetry: hits={specializer.cache_hits}, misses={misses_after_first}")
+    ensure(len({r.receipt_sha256 for r in first.values()}) == len(first),
+           "distinct stdlib specializations collided on receipt digest")
+
+    t1 = time.perf_counter()
+    second = specialize_standard_library(specializer)
+    warm_s = time.perf_counter() - t1
+    ensure(first == second, "cached stdlib specialization receipts diverged")
+    ensure(specializer.cache_hits == len(first) and specializer.cache_misses == misses_after_first,
+           f"repeated stdlib specialization missed cache: hits={specializer.cache_hits}, misses={specializer.cache_misses}")
+    ensure(warm_s <= cold_s * 2.0 + 1e-3, f"warm cache regressed ({warm_s} vs {cold_s})")
+
+    # Mode and effect refusals on standard collection templates
+    bad_slots_write = specializer.specialize(
+        templates["SlotsWrite"],
+        mode_arg="in",
+        effects_arg=EffectRow(frozenset({"reads", "writes"})),
+    )
+    ensure(not bad_slots_write.accepted, "SlotsWrite<in> must be refused")
+    for name in ("SpanGet", "SeqGet", "VecGet"):
+        bad_eff = specializer.specialize(
+            templates[name],
+            mode_arg="in",
+            effects_arg=EffectRow(frozenset({"reads", "writes"})),
+        )
+        ensure(not bad_eff.accepted, f"{name} with write effect escape must be refused")
+
+    # Template edits must bypass stale cache hits
+    misses_before_edit = specializer.cache_misses
+    edited_span = StagedTemplate(
+        name="SpanGet",
+        mode_param="m",
+        allowed_modes=("in", "ref"),
+        effect_param="E",
+        max_effects=EffectRow(frozenset({"reads"})),
+        ops=templates["SpanGet"].ops,
+    )
+    v_edited = specializer.specialize(
+        edited_span,
+        mode_arg="in",
+        effects_arg=EffectRow(frozenset({"reads"})),
+    )
+    ensure(v_edited.accepted and v_edited.receipt is not None and specializer.cache_misses == misses_before_edit + 1,
+           "edited stdlib template unexpectedly hit previous cache entry")
+
+
 def cases() -> list[Case]:
     return [
         Case(
@@ -136,5 +197,9 @@ def cases() -> list[Case]:
         Case(
             "2LTT mode/effect specialization, constraint refusals, and receipt invalidation",
             _single_template_specializations_and_refusals,
+        ),
+        Case(
+            "standard-library staged templates, memoization cache, and refusals",
+            _stdlib_templates_and_cache,
         ),
     ]

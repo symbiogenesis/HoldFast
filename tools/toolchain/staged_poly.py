@@ -86,6 +86,16 @@ def _allows_mut(mode: ConcreteMode) -> bool:
 class StagingSpecializer:
     """Validates staged templates symbolically and lowers instances to zero-cost monomorphic code."""
 
+    def __init__(self) -> None:
+        self._cache: dict[tuple[StagedTemplate, ConcreteMode, EffectRow], StagedVerdict] = {}
+        self.cache_hits = 0
+        self.cache_misses = 0
+
+    def clear_cache(self) -> None:
+        self._cache.clear()
+        self.cache_hits = 0
+        self.cache_misses = 0
+
     def check_template(self, template: StagedTemplate) -> tuple[bool, tuple[str, ...]]:
         errors: list[str] = []
         for op in template.ops:
@@ -124,6 +134,12 @@ class StagingSpecializer:
         mode_arg: ConcreteMode,
         effects_arg: EffectRow,
     ) -> StagedVerdict:
+        cache_key = (template, mode_arg, effects_arg)
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            self.cache_hits += 1
+            return cached
+        self.cache_misses += 1
         _, sym_errors = self.check_template(template)
         errors = list(sym_errors)
         if mode_arg not in template.allowed_modes:
@@ -149,7 +165,9 @@ class StagingSpecializer:
                 )
 
         if errors:
-            return StagedVerdict(accepted=False, receipt=None, errors=tuple(errors))
+            verdict = StagedVerdict(accepted=False, receipt=None, errors=tuple(errors))
+            self._cache[cache_key] = verdict
+            return verdict
 
         eff_list = tuple(sorted(effects_arg.effects))
         eff_clause = f"effects {', '.join(eff_list)}" if eff_list else "pure"
@@ -178,7 +196,9 @@ class StagingSpecializer:
             monomorphic_signature=sig,
             receipt_sha256=digest,
         )
-        return StagedVerdict(accepted=True, receipt=receipt, errors=())
+        verdict = StagedVerdict(accepted=True, receipt=receipt, errors=())
+        self._cache[cache_key] = verdict
+        return verdict
 
 
 def build_standard_get_template() -> StagedTemplate:
@@ -204,3 +224,93 @@ def build_standard_map_template() -> StagedTemplate:
             StagedOp(kind="mut_write", mode_ref="m", explicit_effect="writes", target="self"),
         ),
     )
+
+
+def build_standard_library_templates() -> dict[str, StagedTemplate]:
+    """Return canonical staged mode/effect templates for HoldFast standard collections."""
+    return {
+        "Get": build_standard_get_template(),
+        "MapSlice": build_standard_map_template(),
+        "SpanGet": StagedTemplate(
+            name="SpanGet",
+            mode_param="m",
+            allowed_modes=("in", "ref", "owned"),
+            effect_param="E",
+            max_effects=EffectRow(frozenset({"reads"})),
+            ops=(StagedOp(kind="read", mode_ref="m", explicit_effect="reads", target="span"),),
+        ),
+        "SpanSlice": StagedTemplate(
+            name="SpanSlice",
+            mode_param="m",
+            allowed_modes=("in", "ref"),
+            effect_param="E",
+            max_effects=EffectRow(frozenset({"reads"})),
+            ops=(StagedOp(kind="read", mode_ref="m", explicit_effect="reads", target="span"),),
+        ),
+        "SeqGet": StagedTemplate(
+            name="SeqGet",
+            mode_param="m",
+            allowed_modes=("in", "ref", "owned"),
+            effect_param="E",
+            max_effects=EffectRow(frozenset({"reads"})),
+            ops=(StagedOp(kind="read", mode_ref="m", explicit_effect="reads", target="seq"),),
+        ),
+        "SlotsGet": StagedTemplate(
+            name="SlotsGet",
+            mode_param="m",
+            allowed_modes=("in", "ref"),
+            effect_param="E",
+            max_effects=EffectRow(frozenset({"reads"})),
+            ops=(StagedOp(kind="read", mode_ref="m", explicit_effect="reads", target="slots"),),
+        ),
+        "SlotsWrite": StagedTemplate(
+            name="SlotsWrite",
+            mode_param="m",
+            allowed_modes=("ref", "owned"),
+            effect_param="E",
+            max_effects=EffectRow(frozenset({"reads", "writes"})),
+            ops=(
+                StagedOp(kind="read", mode_ref="m", explicit_effect="reads", target="slots"),
+                StagedOp(kind="mut_write", mode_ref="m", explicit_effect="writes", target="slots"),
+            ),
+        ),
+        "VecGet": StagedTemplate(
+            name="VecGet",
+            mode_param="m",
+            allowed_modes=("in", "ref", "owned"),
+            effect_param="E",
+            max_effects=EffectRow(frozenset({"reads"})),
+            ops=(StagedOp(kind="read", mode_ref="m", explicit_effect="reads", target="vec"),),
+        ),
+        "VecMap": StagedTemplate(
+            name="VecMap",
+            mode_param="m",
+            allowed_modes=("ref", "owned"),
+            effect_param="E",
+            max_effects=EffectRow(frozenset({"reads", "writes"})),
+            ops=(
+                StagedOp(kind="read", mode_ref="m", explicit_effect="reads", target="vec"),
+                StagedOp(kind="mut_write", mode_ref="m", explicit_effect="writes", target="vec"),
+            ),
+        ),
+    }
+
+
+def specialize_standard_library(
+    specializer: StagingSpecializer | None = None,
+) -> dict[str, SpecializationReceipt]:
+    """Specialize every canonical standard-library template across its permitted modes."""
+    engine = StagingSpecializer() if specializer is None else specializer
+    templates = build_standard_library_templates()
+    receipts: dict[str, SpecializationReceipt] = {}
+    for name, template in templates.items():
+        for mode in template.allowed_modes:
+            verdict = engine.specialize(
+                template,
+                mode_arg=mode,
+                effects_arg=template.max_effects,
+            )
+            if not verdict.accepted or verdict.receipt is None:
+                raise AssertionError(f"standard template {name}<{mode}> failed: {verdict.errors}")
+            receipts[f"{name}__{mode}"] = verdict.receipt
+    return receipts
