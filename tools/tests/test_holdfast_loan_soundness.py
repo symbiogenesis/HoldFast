@@ -35,6 +35,7 @@ _LOAN_SOUNDNESS_PROOFS = (
     "tag_preserving_union_mutation_sound",
     "capacity_preserving_push_sound",
     "check_loan_certificate_sound",
+    "check_scoped_loan_exit_sound",
     "cert_pos_tag_preserving_union",
     "cert_pos_cap_preserving_push",
     "cert_pos_shared_mut_disjoint_refinement",
@@ -279,6 +280,81 @@ Example neg_incomplete_polonius_closure :
        lc_observed_loans := [1];
        lc_checked_facts := [] |} = false.
 Proof. vm_compute. reflexivity. Qed.
+
+Definition lending_state (elements : list owner_val) : machine_state :=
+  {| st_mem := [(1, {| oe_borrowed := true; oe_val := VContainer 5 2 elements |})];
+     st_loans := []; st_refs := []; st_next_bid := 10 |}.
+
+Definition lending_element : place := PElem (PRoot 1) 0.
+Definition lending_frame : place := PElem (PRoot 1) 1.
+
+Definition lending_node (point : point_id) (instr : cfg_instr)
+    (succs : list point_id) : cfg_node :=
+  {| cn_point := point; cn_instr := instr; cn_succs := succs |}.
+
+Definition lending_cfg (end_loan : bool) : polonius_cfg :=
+  {| cfg_entry := 0;
+     cfg_nodes :=
+       [lending_node 0 INop [1; 10; 8];
+        lending_node 1 (IStep (OpBorrow 1 10 None lending_element LExclusive)) [2];
+        lending_node 2 INop [3; 5];
+        lending_node 3 (IStep (OpStableWrite lending_element (Some 1) 9))
+          (if end_loan then [4] else [0]);
+        lending_node 4 (IStep (OpEndLoan 1)) [0];
+        lending_node 5 (IStep (OpStableWrite lending_element (Some 1) 7))
+          (if end_loan then [6] else [9]);
+        lending_node 6 (IStep (OpEndLoan 1)) [9];
+        lending_node 10 (IStep (OpBorrow 2 20 None lending_element LExclusive)) [11];
+        lending_node 11 (IStep (OpStableWrite lending_element (Some 2) 8)) [12];
+        lending_node 12 (IStep (OpEndLoan 2)) [0]];
+     cfg_exits := [8; 9];
+     cfg_issues := [(1, 10, 1); (10, 20, 2)];
+     cfg_subsets := [];
+     cfg_live := [(1, 10); (2, 10); (3, 10); (5, 10); (10, 20); (11, 20)];
+     cfg_kills := [(4, 1); (6, 1); (12, 2)];
+     cfg_contains := [(1, 10, 1); (2, 10, 1); (3, 10, 1); (5, 10, 1);
+                      (10, 20, 2); (11, 20, 2)] |}.
+
+Definition lending_input := lending_state [VScalar 0; VScalar 5].
+
+Definition lending_observation (run : option (point_id * machine_state))
+    : option (point_id * option nat * option nat) :=
+  match run with
+  | Some (exit, st) =>
+      Some (exit, read_scalar_mem (st_mem st) lending_element, read_scalar_mem (st_mem st) lending_frame)
+  | None => None
+  end.
+
+Example lending_back_edge_and_normal_exit :
+  lending_observation (check_scoped_loan_exit lending_input (lending_cfg true)
+    [1; 2; 3; 4; 0; 10; 11; 12; 0; 8] [1; 2]) = Some (8, Some 8, Some 5).
+Proof. vm_compute. reflexivity. Qed.
+
+Example lending_early_exit :
+  lending_observation (check_scoped_loan_exit lending_input (lending_cfg true)
+    [1; 2; 3; 4; 0; 1; 2; 5; 6; 9] [1; 2]) = Some (9, Some 7, Some 5).
+Proof. vm_compute. reflexivity. Qed.
+
+Example lending_empty_range :
+  check_scoped_loan_exit (lending_state []) (lending_cfg true) [8] [1; 2] =
+    Some (8, lending_state []).
+Proof. vm_compute. reflexivity. Qed.
+
+Example lending_retained_across_back_edge :
+  exec_cfg_path lending_input (lending_cfg false) 0
+    [1; 2; 3; 0; 10; 11; 12; 0; 8] = None.
+Proof. vm_compute. reflexivity. Qed.
+
+Example lending_retained_on_exit :
+  lending_observation (exec_cfg_path lending_input (lending_cfg false) 0 [1; 2; 5; 9]) =
+    Some (9, Some 7, Some 5) /\
+  check_scoped_loan_exit lending_input (lending_cfg false) [1; 2; 5; 9] [1; 2] = None.
+Proof. vm_compute. split; reflexivity. Qed.
+
+Example lending_disconnected_or_incomplete_path :
+  exec_cfg_path lending_input (lending_cfg true) 0 [1; 2; 4; 0; 8] = None /\
+  exec_cfg_path lending_input (lending_cfg true) 0 [1; 2; 3; 4; 0] = None.
+Proof. vm_compute. split; reflexivity. Qed.
 """
 
 
