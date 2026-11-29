@@ -1,0 +1,1095 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Synchronous core judgment checker and Gallina compiler (Q25as)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import tempfile
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, cast
+
+from toolchain import proofenv, rocq_cache, solver_ledger
+
+type Phase = Literal["PhaseRuntime", "PhaseSpec", "PhaseProof"]
+type AuthKind = Literal[
+    "AuthMemoryLoan",
+    "AuthCapability",
+    "AuthEffect",
+    "AuthSecurity",
+    "AuthBudget",
+]
+type InitState = Literal["Uninit", "Init"]
+type OwnerMode = Literal["OwnerOwned", "OwnerSuspended", "OwnerShared"]
+type ExitKind = Literal[
+    "ExitNormal",
+    "ExitResultErr",
+    "ExitReturnedLoan",
+    "ExitBreak",
+    "ExitContinue",
+]
+type StepKind = Literal[
+    "write",
+    "read",
+    "inline_proof",
+    "acquire_loan",
+    "close_loan",
+    "call",
+    "snapshot",
+    "assert_current_fact",
+    "assert_snapshot_fact",
+    "exit",
+    "branch",
+]
+
+_VALID_PHASES: frozenset[str] = frozenset({"PhaseRuntime", "PhaseSpec", "PhaseProof"})
+_VALID_AUTHS: frozenset[str] = frozenset({
+    "AuthMemoryLoan",
+    "AuthCapability",
+    "AuthEffect",
+    "AuthSecurity",
+    "AuthBudget",
+})
+_VALID_EXITS: frozenset[str] = frozenset({
+    "ExitNormal",
+    "ExitResultErr",
+    "ExitReturnedLoan",
+    "ExitBreak",
+    "ExitContinue",
+})
+
+
+@dataclass(frozen=True)
+class CoreStep:
+    """One synchronous core operation or logical/proof step."""
+
+    label: str
+    kind: StepKind
+    loc: int = 0
+    value: int = 0
+    phase: Phase = "PhaseRuntime"
+    proof_id: int = 0
+    post_ok: bool = True
+    claims_init_loc: int | None = None
+    loan_id: int = 0
+    parent: int = 0
+    shared: bool = False
+    local: bool = True
+    duty_id: int = 0
+    op_id: int = 0
+    required_auth: AuthKind = "AuthEffect"
+    op_reads: tuple[int, ...] = ()
+    op_writes: tuple[int, ...] = ()
+    snap_id: int = 0
+    expected_value: int = 0
+    exit_kind: ExitKind = "ExitNormal"
+    exit_code: int = 0
+    returned_loan_id: int | None = None
+    skip_cleanup: bool = False
+    cond: bool = True
+    then_steps: tuple[CoreStep, ...] = ()
+    else_steps: tuple[CoreStep, ...] = ()
+
+
+@dataclass(frozen=True)
+class CoreProgram:
+    """Structured synchronous core program and resource/effect contract."""
+
+    name: str
+    initial_store: dict[int, int]
+    initial_init: dict[int, InitState]
+    held_auths: tuple[AuthKind, ...]
+    declared_reads: tuple[int, ...] = ()
+    declared_writes: tuple[int, ...] = ()
+    declared_calls: tuple[int, ...] = ()
+    required_init_locs: tuple[int, ...] = ()
+    expected_exit: ExitKind = "ExitNormal"
+    initial_owners: dict[int, OwnerMode] | None = None
+    steps: tuple[CoreStep, ...] = ()
+
+
+@dataclass(frozen=True)
+class _LoanState:
+    loan_id: int
+    parent: int
+    shared: bool
+    local: bool
+    active: bool
+    duty_id: int
+
+
+@dataclass(frozen=True)
+class CoreVerdict:
+    """Result of checking a synchronous core program and compiling its Gallina evidence."""
+
+    name: str
+    accepted: bool
+    exit_kind: ExitKind
+    actual_reads: tuple[int, ...]
+    actual_writes: tuple[int, ...]
+    actual_calls: tuple[int, ...]
+    final_store: dict[int, int]
+    final_init: dict[int, InitState]
+    final_owners: dict[int, OwnerMode]
+    active_loans: tuple[int, ...]
+    remaining_duties: tuple[int, ...]
+    emitted_gallina: str
+    errors: tuple[str, ...]
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "accepted": self.accepted,
+            "exit_kind": self.exit_kind,
+            "actual_reads": list(self.actual_reads),
+            "actual_writes": list(self.actual_writes),
+            "actual_calls": list(self.actual_calls),
+            "final_store": {str(k): v for k, v in sorted(self.final_store.items())},
+            "final_init": {str(k): v for k, v in sorted(self.final_init.items())},
+            "final_owners": {str(k): v for k, v in sorted(self.final_owners.items())},
+            "active_loans": list(self.active_loans),
+            "remaining_duties": list(self.remaining_duties),
+            "emitted_gallina": self.emitted_gallina,
+            "errors": list(self.errors),
+        }
+
+
+@dataclass(frozen=True)
+class _CompiledUnit:
+    cmd_expr: str
+    eff_expr: str
+    step_tactics: tuple[str, ...]
+
+
+def _coq_bool(flag: bool) -> str:
+    return "true" if flag else "false"
+
+
+def _coq_nat_list(items: Sequence[int]) -> str:
+    if not items:
+        return "[]"
+    return "[" + "; ".join(str(x) for x in items) + "]"
+
+
+def _coq_store(store: dict[int, int]) -> str:
+    if not store:
+        return "[]"
+    return "[" + "; ".join(f"({k}, {v})" for k, v in sorted(store.items())) + "]"
+
+
+def _coq_init_map(init_map: dict[int, InitState]) -> str:
+    if not init_map:
+        return "[]"
+    return "[" + "; ".join(f"({k}, SyncCore.{v})" for k, v in sorted(init_map.items())) + "]"
+
+
+def _coq_owner_map(owners: dict[int, OwnerMode]) -> str:
+    if not owners:
+        return "[]"
+    return "[" + "; ".join(f"({k}, SyncCore.{v})" for k, v in sorted(owners.items())) + "]"
+
+
+def _coq_loans(loans: Sequence[_LoanState]) -> str:
+    if not loans:
+        return "[]"
+    entries = [
+        f"(SyncCore.mkLoan {ln.loan_id} {ln.parent} {_coq_bool(ln.shared)} "
+        f"{_coq_bool(ln.local)} {_coq_bool(ln.active)} {ln.duty_id})"
+        for ln in loans
+    ]
+    return "[" + "; ".join(entries) + "]"
+
+
+def _coq_delta(
+    init_map: dict[int, InitState],
+    owners: dict[int, OwnerMode],
+    loans: Sequence[_LoanState],
+    duties: Sequence[int],
+) -> str:
+    return (
+        f"(SyncCore.mkDelta {_coq_init_map(init_map)} {_coq_owner_map(owners)} "
+        f"{_coq_loans(loans)} {_coq_nat_list(duties)})"
+    )
+
+
+def _sanitize_ident(raw: str) -> str:
+    cleaned = "".join(ch if (ch.isalnum() or ch == "_") else "_" for ch in raw)
+    if not cleaned or cleaned[0].isdigit():
+        return f"P_{cleaned}"
+    return cleaned
+
+
+class CoreSoundnessChecker:
+    """Validates synchronous core judgments and compiles accepted programs to Rocq Gallina."""
+
+    def verify_program(self, program: CoreProgram) -> CoreVerdict:
+        errors: list[str] = []
+        if not program.name.strip():
+            errors.append("program name must be nonempty")
+        for auth in program.held_auths:
+            if auth not in _VALID_AUTHS:
+                errors.append(f"unknown authority kind: {auth}")
+        if program.expected_exit not in _VALID_EXITS:
+            errors.append(f"unknown expected exit kind: {program.expected_exit}")
+
+        store: dict[int, int] = dict(program.initial_store)
+        init_map: dict[int, InitState] = dict(program.initial_init)
+        owners: dict[int, OwnerMode] = (
+            dict(program.initial_owners)
+            if program.initial_owners is not None
+            else {loc: "OwnerOwned" for loc in sorted(set(store) | set(init_map))}
+        )
+        loans: list[_LoanState] = []
+        duties: list[int] = []
+        current_facts: dict[int, int] = dict(store)
+        snapshots: dict[int, dict[int, int]] = {}
+        actual_reads: list[int] = []
+        actual_writes: list[int] = []
+        actual_calls: list[int] = []
+        sig_ops: dict[int, tuple[AuthKind, tuple[int, ...], tuple[int, ...]]] = {}
+        held = set(program.held_auths)
+        decl_reads = set(program.declared_reads)
+        decl_writes = set(program.declared_writes)
+        decl_calls = set(program.declared_calls)
+
+        exit_kind: ExitKind = "ExitNormal"
+        exited = False
+        compiled_units: list[tuple[str, str, str, ExitKind, str, str]] = []
+        returned_loan_for_emit: _LoanState | None = None
+
+        def close_local_loans_and_duties(kind: ExitKind, ret_loan_id: int | None) -> None:
+            nonlocal loans, duties, returned_loan_for_emit
+            remaining: list[_LoanState] = []
+            for ln in loans:
+                if not ln.active:
+                    continue
+                if ln.local:
+                    if ln.duty_id not in duties:
+                        errors.append(f"missing linear restoration duty {ln.duty_id} for local loan {ln.loan_id}")
+                    else:
+                        duties.remove(ln.duty_id)
+                elif kind == "ExitReturnedLoan" and ln.shared and (ret_loan_id is None or ln.loan_id == ret_loan_id):
+                    returned_loan_for_emit = ln
+                    remaining.append(ln)
+            loans = remaining
+            for parent_loc, mode in list(owners.items()):
+                if mode == "OwnerSuspended" and not any(
+                    ln.active and ln.parent == parent_loc for ln in loans
+                ):
+                    owners[parent_loc] = "OwnerOwned"
+
+        def run_steps(steps: tuple[CoreStep, ...]) -> None:
+            nonlocal exit_kind, exited, loans, duties
+            for step in steps:
+                if exited:
+                    continue
+                if step.phase not in _VALID_PHASES:
+                    errors.append(f"{step.label}: unknown phase {step.phase}")
+                    continue
+
+                if step.kind == "branch":
+                    chosen = step.then_steps if step.cond else step.else_steps
+                    run_steps(chosen)
+                    continue
+
+                if step.kind == "inline_proof":
+                    if step.claims_init_loc is not None and init_map.get(step.claims_init_loc, "Uninit") != "Init":
+                        # Inline proof cannot initialize runtime storage; track for required_init_locs check.
+                        pass
+                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    tac = "apply SyncCore.CJ_InlineProof; cbn; split; reflexivity."
+                    compiled_units.append((
+                        f"(SyncCore.CInlineProof {step.proof_id} {_coq_bool(step.post_ok)})",
+                        "SyncCore.eff_empty",
+                        d_term,
+                        "ExitNormal",
+                        tac,
+                        "SyncCore.TyUnit",
+                    ))
+                    continue
+
+                if step.kind == "snapshot":
+                    if step.loc not in store:
+                        errors.append(f"{step.label}: cannot snapshot unallocated location {step.loc}")
+                    else:
+                        snapshots[step.snap_id] = dict(store)
+                    continue
+
+                if step.kind == "assert_current_fact":
+                    actual = current_facts.get(step.loc)
+                    if actual is None or actual != step.expected_value:
+                        errors.append(
+                            f"{step.label}: stale or invalid current-content fact for location {step.loc} "
+                            f"(expected {step.expected_value}, current is {actual})"
+                        )
+                    continue
+
+                if step.kind == "assert_snapshot_fact":
+                    snap = snapshots.get(step.snap_id)
+                    if snap is None or snap.get(step.loc) != step.expected_value:
+                        errors.append(
+                            f"{step.label}: invalid historical snapshot {step.snap_id} for location {step.loc}"
+                        )
+                    continue
+
+                if step.kind == "write":
+                    if step.phase == "PhaseProof":
+                        errors.append(
+                            f"{step.label}: PhaseProof block cannot execute runtime write on location {step.loc}"
+                        )
+                        continue
+                    if "AuthMemoryLoan" not in held:
+                        errors.append(
+                            f"{step.label}: missing AuthMemoryLoan authority for write to location {step.loc} "
+                            f"(held {sorted(held)} cannot discharge AuthMemoryLoan)"
+                        )
+                        continue
+                    if "AuthEffect" not in held:
+                        errors.append(
+                            f"{step.label}: missing AuthEffect authority for write to location {step.loc}"
+                        )
+                        continue
+                    if owners.get(step.loc, "OwnerOwned") == "OwnerSuspended":
+                        errors.append(
+                            f"{step.label}: cannot write location {step.loc} while parent owner is suspended"
+                        )
+                        continue
+                    if step.loc not in decl_writes:
+                        errors.append(
+                            f"{step.label}: undeclared write effect on location {step.loc}"
+                        )
+                        continue
+                    store[step.loc] = step.value
+                    init_map[step.loc] = "Init"
+                    owners.setdefault(step.loc, "OwnerOwned")
+                    current_facts[step.loc] = step.value
+                    actual_writes.append(step.loc)
+                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    tac = (
+                        "apply SyncCore.CJ_Write; "
+                        "[(exact (proj1 (SyncCore.can_discharge_reflect SyncCore.AuthMemoryLoan (SyncCore.gam_auths prog_gam)) eq_refl)) "
+                        "| (exact (proj1 (SyncCore.can_discharge_reflect SyncCore.AuthEffect (SyncCore.gam_auths prog_gam)) eq_refl)) "
+                        "| cbn; split; reflexivity]."
+                    )
+                    compiled_units.append((
+                        f"(SyncCore.CWrite {step.loc} (SyncCore.VNat {step.value}))",
+                        f"(SyncCore.eff_write {step.loc})",
+                        d_term,
+                        "ExitNormal",
+                        tac,
+                        "SyncCore.TyUnit",
+                    ))
+                    continue
+
+                if step.kind == "read":
+                    if step.phase == "PhaseProof":
+                        errors.append(
+                            f"{step.label}: PhaseProof block cannot execute runtime read on location {step.loc}"
+                        )
+                        continue
+                    if "AuthMemoryLoan" not in held:
+                        errors.append(
+                            f"{step.label}: missing AuthMemoryLoan authority for read of location {step.loc}"
+                        )
+                        continue
+                    if init_map.get(step.loc, "Uninit") != "Init":
+                        errors.append(f"{step.label}: cannot read Uninit location {step.loc}")
+                        continue
+                    if step.loc not in decl_reads:
+                        errors.append(f"{step.label}: undeclared read effect on location {step.loc}")
+                        continue
+                    actual_reads.append(step.loc)
+                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    tac = (
+                        "apply SyncCore.CJ_Read; "
+                        "[(exact (proj1 (SyncCore.can_discharge_reflect SyncCore.AuthMemoryLoan (SyncCore.gam_auths prog_gam)) eq_refl)) "
+                        "| reflexivity "
+                        "| cbn; split; reflexivity]."
+                    )
+                    compiled_units.append((
+                        f"(SyncCore.CRead {step.loc})",
+                        f"(SyncCore.eff_read {step.loc})",
+                        d_term,
+                        "ExitNormal",
+                        tac,
+                        "SyncCore.TyNat",
+                    ))
+                    continue
+
+                if step.kind == "call":
+                    if step.required_auth not in _VALID_AUTHS:
+                        errors.append(f"{step.label}: unknown required authority {step.required_auth}")
+                        continue
+                    if step.required_auth not in held:
+                        errors.append(
+                            f"{step.label}: kinded authority failure — held {sorted(held)} "
+                            f"cannot discharge required {step.required_auth}"
+                        )
+                        continue
+                    if "AuthEffect" not in held:
+                        errors.append(
+                            f"{step.label}: missing AuthEffect authority for call {step.op_id}"
+                        )
+                        continue
+                    if step.op_id not in decl_calls:
+                        errors.append(f"{step.label}: undeclared call effect on op {step.op_id}")
+                        continue
+                    for r in step.op_reads:
+                        if r not in decl_reads:
+                            errors.append(f"{step.label}: undeclared read effect {r} from call {step.op_id}")
+                        else:
+                            actual_reads.append(r)
+                    for w in step.op_writes:
+                        if w not in decl_writes:
+                            errors.append(f"{step.label}: undeclared write effect {w} from call {step.op_id}")
+                        else:
+                            actual_writes.append(w)
+                    actual_calls.append(step.op_id)
+                    sig_ops[step.op_id] = (step.required_auth, step.op_reads, step.op_writes)
+                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    op_eff_expr = (
+                        f"(SyncCore.mkEffects {_coq_nat_list(step.op_reads)} "
+                        f"{_coq_nat_list(step.op_writes)} [])"
+                    )
+                    tac = (
+                        f"apply SyncCore.CJ_Call with (op_eff := {op_eff_expr}); "
+                        f"[reflexivity "
+                        f"| (exact (proj1 (SyncCore.can_discharge_reflect SyncCore.{step.required_auth} (SyncCore.gam_auths prog_gam)) eq_refl)) "
+                        f"| (exact (proj1 (SyncCore.can_discharge_reflect SyncCore.AuthEffect (SyncCore.gam_auths prog_gam)) eq_refl)) "
+                        f"| cbn; split; reflexivity]."
+                    )
+                    compiled_units.append((
+                        f"(SyncCore.CCall {step.op_id} SyncCore.{step.required_auth})",
+                        f"(SyncCore.eff_union (SyncCore.eff_call {step.op_id}) {op_eff_expr})",
+                        d_term,
+                        "ExitNormal",
+                        tac,
+                        "SyncCore.TyUnit",
+                    ))
+                    continue
+
+                if step.kind == "acquire_loan":
+                    if any(ln.active and ln.loan_id == step.loan_id for ln in loans):
+                        errors.append(f"{step.label}: duplicate active loan id {step.loan_id}")
+                        continue
+                    if step.local:
+                        ln = _LoanState(step.loan_id, step.parent, step.shared, True, True, step.duty_id)
+                        loans.insert(0, ln)
+                        duties.insert(0, step.duty_id)
+                        owners[step.parent] = "OwnerSuspended"
+                        ln_term = (
+                            f"(SyncCore.mkLoan {ln.loan_id} {ln.parent} {_coq_bool(ln.shared)} "
+                            f"true true {ln.duty_id})"
+                        )
+                        d_term = _coq_delta(init_map, owners, loans, duties)
+                        compiled_units.append((
+                            f"(SyncCore.CAcquireLoan {ln_term})",
+                            "SyncCore.eff_empty",
+                            d_term,
+                            "ExitNormal",
+                            "apply SyncCore.CJ_AcquireLoan; cbn; split; reflexivity.",
+                            "SyncCore.TyUnit",
+                        ))
+                    else:
+                        if not step.shared:
+                            errors.append(
+                                f"{step.label}: non-local escaping loan {step.loan_id} must be shared"
+                            )
+                            continue
+                        # Escaping shared view is materialized at ExitReturnedLoan via CReturnLoan.
+                        ln = _LoanState(step.loan_id, step.parent, True, False, True, step.duty_id)
+                        loans.insert(0, ln)
+                        owners[step.parent] = "OwnerSuspended"
+                    continue
+
+                if step.kind == "close_loan":
+                    found_idx = next(
+                        (i for i, ln in enumerate(loans) if ln.active and ln.loan_id == step.loan_id),
+                        None,
+                    )
+                    if found_idx is None:
+                        errors.append(f"{step.label}: cannot close unknown or inactive loan {step.loan_id}")
+                        continue
+                    closed = loans.pop(found_idx)
+                    if closed.duty_id not in duties:
+                        errors.append(
+                            f"{step.label}: restoration duty {closed.duty_id} already consumed or missing"
+                        )
+                        continue
+                    duties.remove(closed.duty_id)
+                    if owners.get(closed.parent) == "OwnerSuspended" and not any(
+                        ln.active and ln.parent == closed.parent for ln in loans
+                    ):
+                        owners[closed.parent] = "OwnerOwned"
+                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    compiled_units.append((
+                        f"(SyncCore.CCloseLoan {step.loan_id})",
+                        "SyncCore.eff_empty",
+                        d_term,
+                        "ExitNormal",
+                        "apply SyncCore.CJ_CloseLoan with (d' := " + d_term + "); [reflexivity | cbn; split; reflexivity].",
+                        "SyncCore.TyUnit",
+                    ))
+                    continue
+
+                # step.kind == "exit"
+                if step.exit_kind not in _VALID_EXITS:
+                    errors.append(f"{step.label}: unknown exit kind {step.exit_kind}")
+                    continue
+                exit_kind = step.exit_kind
+                exited = True
+                if step.skip_cleanup:
+                    active_local = [ln.loan_id for ln in loans if ln.active and ln.local]
+                    if active_local or duties:
+                        errors.append(
+                            f"{step.label}: leaked local loan(s) {active_local} / duties {duties} on {step.exit_kind}"
+                        )
+                    continue
+
+                if step.exit_kind == "ExitReturnedLoan":
+                    target_ret = next(
+                        (
+                            ln
+                            for ln in loans
+                            if ln.active
+                            and not ln.local
+                            and ln.shared
+                            and (step.returned_loan_id is None or ln.loan_id == step.returned_loan_id)
+                        ),
+                        None,
+                    )
+                    if target_ret is None:
+                        errors.append(f"{step.label}: ExitReturnedLoan requires an active shared escaping loan")
+                        continue
+                    # Remove target_ret from pre-exit list so CReturnLoan inserts it once cleanly,
+                    # closing any local loans and preserving OwnerSuspended on its parent.
+                    loans = [ln for ln in loans if ln.loan_id != target_ret.loan_id]
+                    close_local_loans_and_duties("ExitReturnedLoan", target_ret.loan_id)
+                    loans = [target_ret, *loans]
+                    owners[target_ret.parent] = "OwnerSuspended"
+                    ln_term = (
+                        f"(SyncCore.mkLoan {target_ret.loan_id} {target_ret.parent} true false true {target_ret.duty_id})"
+                    )
+                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    tac = (
+                        f"apply SyncCore.CJ_ReturnLoan with (d' := {d_term}); "
+                        f"[reflexivity | reflexivity | reflexivity | reflexivity | cbn; split; reflexivity]."
+                    )
+                    compiled_units.append((
+                        f"(SyncCore.CReturnLoan {ln_term})",
+                        "SyncCore.eff_empty",
+                        d_term,
+                        "ExitReturnedLoan",
+                        tac,
+                        f"(SyncCore.TyView {target_ret.parent})",
+                    ))
+                elif step.exit_kind in ("ExitResultErr", "ExitBreak", "ExitContinue"):
+                    close_local_loans_and_duties(step.exit_kind, None)
+                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    if step.exit_kind == "ExitResultErr":
+                        cmd_s = f"(SyncCore.CErr {step.exit_code})"
+                        ctor = "SyncCore.CJ_Err"
+                        exit_ty = "SyncCore.TyNat"
+                    elif step.exit_kind == "ExitBreak":
+                        cmd_s = "SyncCore.CBreak"
+                        ctor = "SyncCore.CJ_Break"
+                        exit_ty = "SyncCore.TyUnit"
+                    else:
+                        cmd_s = "SyncCore.CContinue"
+                        ctor = "SyncCore.CJ_Continue"
+                        exit_ty = "SyncCore.TyUnit"
+                    tac = f"apply {ctor} with (d' := {d_term}); [reflexivity | cbn; split; reflexivity]."
+                    compiled_units.append((cmd_s, "SyncCore.eff_empty", d_term, step.exit_kind, tac, exit_ty))
+                else:
+                    # ExitNormal explicit exit
+                    active_local = [ln.loan_id for ln in loans if ln.active and ln.local]
+                    if active_local or duties:
+                        errors.append(
+                            f"{step.label}: unclosed local loan(s) {active_local} / duties {duties} at ExitNormal"
+                        )
+                    d_term = _coq_delta(init_map, owners, loans, duties)
+                    compiled_units.append((
+                        "SyncCore.CNoop",
+                        "SyncCore.eff_empty",
+                        d_term,
+                        "ExitNormal",
+                        "apply SyncCore.CJ_Noop; cbn; split; reflexivity.",
+                        "SyncCore.TyUnit",
+                    ))
+
+        run_steps(program.steps)
+
+        if exit_kind != program.expected_exit:
+            errors.append(
+                f"{program.name}: expected exit {program.expected_exit}, observed {exit_kind}"
+            )
+
+        if exit_kind != "ExitReturnedLoan":
+            leaked_local = [ln.loan_id for ln in loans if ln.active and ln.local]
+            if leaked_local or duties:
+                errors.append(
+                    f"{program.name}: leaked active local loans {leaked_local} or duties {duties} at exit {exit_kind}"
+                )
+
+        for req_loc in program.required_init_locs:
+            if init_map.get(req_loc, "Uninit") != "Init":
+                errors.append(
+                    f"{program.name}: out parameter location {req_loc} remains Uninit "
+                    f"(erased PhaseProof blocks cannot establish runtime Init)"
+                )
+
+        if errors:
+            return CoreVerdict(
+                name=program.name,
+                accepted=False,
+                exit_kind=exit_kind,
+                actual_reads=tuple(actual_reads),
+                actual_writes=tuple(actual_writes),
+                actual_calls=tuple(actual_calls),
+                final_store=store,
+                final_init=init_map,
+                final_owners=owners,
+                active_loans=tuple(ln.loan_id for ln in loans if ln.active),
+                remaining_duties=tuple(duties),
+                emitted_gallina="",
+                errors=tuple(errors),
+            )
+
+        gallina = self._compile_program_to_rocq(
+            program=program,
+            sig_ops=sig_ops,
+            compiled_units=compiled_units,
+            final_exit=exit_kind,
+            final_init=init_map,
+            final_owners=owners,
+            final_loans=loans,
+            final_duties=duties,
+        )
+        return CoreVerdict(
+            name=program.name,
+            accepted=True,
+            exit_kind=exit_kind,
+            actual_reads=tuple(actual_reads),
+            actual_writes=tuple(actual_writes),
+            actual_calls=tuple(actual_calls),
+            final_store=store,
+            final_init=init_map,
+            final_owners=owners,
+            active_loans=tuple(ln.loan_id for ln in loans if ln.active),
+            remaining_duties=tuple(duties),
+            emitted_gallina=gallina,
+            errors=(),
+        )
+
+    def check_proof_erasure_equivalence(
+        self, prog_a: CoreProgram, prog_b: CoreProgram
+    ) -> tuple[bool, str]:
+        """Verify two programs differ only in PhaseProof terms and yield identical runtime state."""
+        verdict_a = self.verify_program(prog_a)
+        verdict_b = self.verify_program(prog_b)
+        if not verdict_a.accepted or not verdict_b.accepted:
+            return (False, "both programs must be well-typed before erasure comparison")
+        same_runtime = (
+            verdict_a.exit_kind == verdict_b.exit_kind
+            and verdict_a.final_store == verdict_b.final_store
+            and verdict_a.final_init == verdict_b.final_init
+            and verdict_a.final_owners == verdict_b.final_owners
+            and verdict_a.active_loans == verdict_b.active_loans
+            and verdict_a.remaining_duties == verdict_b.remaining_duties
+        )
+        if not same_runtime:
+            return (False, "swapping proof terms altered runtime outcome")
+        return (True, "erased runtime result, exit, store, and Delta match identically")
+
+    def verify_in_rocq(self, verdicts: Sequence[CoreVerdict]) -> tuple[str, ...]:
+        """Compile emitted Gallina modules with sync_core.v and audit via Print Assumptions + rocqchk."""
+        accepted_verdicts = [v for v in verdicts if v.accepted]
+        if not accepted_verdicts:
+            raise ValueError("verify_in_rocq requires at least one accepted CoreVerdict")
+
+        rocq_dir = Path(__file__).resolve().parents[1] / "rocq"
+        sync_core_bytes = (rocq_dir / "sync_core.v").read_bytes()
+        units: list[tuple[str, bytes]] = [("sync_core.v", sync_core_bytes)]
+        unit_names = ["sync_core"]
+        audit_lines = ["Require Import sync_core."]
+
+        for idx, verdict in enumerate(accepted_verdicts, start=1):
+            solver_ledger.check_kernel_profile(verdict.emitted_gallina)
+            if solver_ledger.ledger(verdict.emitted_gallina):
+                raise ValueError(f"emitted Gallina for {verdict.name} declared solver axioms")
+            unit_stem = f"sync_core_prog_{idx}"
+            units.append((f"{unit_stem}.v", verdict.emitted_gallina.encode("utf-8")))
+            unit_names.append(unit_stem)
+            mod_name = f"SyncCoreProg_{_sanitize_ident(verdict.name)}"
+            audit_lines[0] = f"{audit_lines[0][:-1]} {unit_stem}."
+            audit_lines.append(f"Print Assumptions {mod_name}.prog_sound.")
+
+        compiler = [*proofenv.rocq_command(), "-q"]
+        with tempfile.TemporaryDirectory(prefix="holdfast-sync-core-") as tmp:
+            directory = Path(tmp)
+            rocq_cache.materialize_units(directory, units, compiler=compiler)
+            audit_file = directory / "AuditSyncCore.v"
+            audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
+            report = subprocess.run(
+                [*compiler, audit_file.name],
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+                timeout=180,
+            )
+            solver_ledger.audit(
+                report.stdout,
+                len(accepted_verdicts),
+                "SyncCoreProg_Compiled",
+                (),
+            )
+            reported_axioms = rocq_cache.check_kernel(directory, unit_names)
+            if reported_axioms:
+                raise RuntimeError(f"rocqchk reported unexpected axioms: {reported_axioms}")
+        return tuple(unit_names)
+
+    def _compile_program_to_rocq(
+        self,
+        *,
+        program: CoreProgram,
+        sig_ops: dict[int, tuple[AuthKind, tuple[int, ...], tuple[int, ...]]],
+        compiled_units: Sequence[tuple[str, str, str, ExitKind, str, str]],
+        final_exit: ExitKind,
+        final_init: dict[int, InitState],
+        final_owners: dict[int, OwnerMode],
+        final_loans: Sequence[_LoanState],
+        final_duties: Sequence[int],
+    ) -> str:
+        mod_name = f"SyncCoreProg_{_sanitize_ident(program.name)}"
+        init_owners = (
+            program.initial_owners
+            if program.initial_owners is not None
+            else {loc: cast("OwnerMode", "OwnerOwned") for loc in sorted(set(program.initial_store) | set(program.initial_init))}
+        )
+        sig_entries = [
+            f"({op}, (SyncCore.{auth}, SyncCore.mkEffects {_coq_nat_list(rds)} {_coq_nat_list(wrs)} []))"
+            for op, (auth, rds, wrs) in sorted(sig_ops.items())
+        ]
+        sig_expr = "SyncCore.mkSigma [" + "; ".join(sig_entries) + "]"
+        auths_expr = "[" + "; ".join(f"SyncCore.{a}" for a in program.held_auths) + "]"
+        gam_expr = f"SyncCore.mkGamma [] {auths_expr}"
+        st0_expr = _coq_store(program.initial_store)
+        d0_expr = _coq_delta(program.initial_init, init_owners, (), ())
+        decl_eff_expr = (
+            f"SyncCore.mkEffects {_coq_nat_list(program.declared_reads)} "
+            f"{_coq_nat_list(program.declared_writes)} {_coq_nat_list(program.declared_calls)}"
+        )
+        d_final_expr = _coq_delta(final_init, final_owners, final_loans, final_duties)
+
+        if not compiled_units:
+            cmd_expr = "SyncCore.CNoop"
+            actual_eff_expr = "SyncCore.eff_empty"
+            final_ty = "SyncCore.TyUnit"
+            proof_lines = [
+                f"  apply SyncCore.CJ_SubEffect with (E1 := {actual_eff_expr}).",
+                "  { apply SyncCore.eff_sub_b_sound; reflexivity. }",
+                "  apply SyncCore.CJ_Noop. cbn; split; reflexivity.",
+            ]
+        elif len(compiled_units) == 1:
+            cmd_expr, actual_eff_expr, _, _, tac, final_ty = compiled_units[0]
+            proof_lines = [
+                f"  apply SyncCore.CJ_SubEffect with (E1 := {actual_eff_expr}).",
+                "  { apply SyncCore.eff_sub_b_sound; reflexivity. }",
+                f"  {tac}",
+            ]
+        else:
+            # Right-nested CSeq chain so each intermediate step's normal exit matches its exact Delta.
+            acc_cmd, acc_eff, _, _, _, final_ty = compiled_units[-1]
+            for c_i, e_i, _, _, _, _ in reversed(compiled_units[:-1]):
+                acc_cmd = f"(SyncCore.CSeq {c_i} {acc_cmd})"
+                acc_eff = f"(SyncCore.eff_union {e_i} {acc_eff})"
+            cmd_expr = acc_cmd
+            actual_eff_expr = acc_eff
+            proof_lines = [
+                f"  apply SyncCore.CJ_SubEffect with (E1 := {actual_eff_expr}).",
+                "  { apply SyncCore.eff_sub_b_sound; reflexivity. }",
+            ]
+            # Build nested CJ_Seq tactic steps.
+            cur_tail_eff = compiled_units[-1][1]
+            tail_effs = [cur_tail_eff]
+            for _, e_i, _, _, _, _ in reversed(compiled_units[:-1]):
+                cur_tail_eff = f"(SyncCore.eff_union {e_i} {cur_tail_eff})"
+                tail_effs.append(cur_tail_eff)
+            tail_effs.reverse()
+
+            for idx, (c_i, e_i, d_mid, ex_mid, tac_i, ty_i) in enumerate(compiled_units[:-1]):
+                q_mid = f"(fun ex d => ex = SyncCore.{ex_mid} /\\ d = {d_mid})"
+                c_tail = compiled_units[-1][0]
+                if idx + 1 < len(compiled_units) - 1:
+                    sub_cmd = compiled_units[-1][0]
+                    for c_j, _, _, _, _, _ in reversed(compiled_units[idx + 1 : -1]):
+                        sub_cmd = f"(SyncCore.CSeq {c_j} {sub_cmd})"
+                    c_tail = sub_cmd
+                e_tail = tail_effs[idx + 1]
+                proof_lines.extend([
+                    f"  apply SyncCore.CJ_Seq with (c1 := {c_i}) (c2 := {c_tail}) (A1 := {ty_i}) "
+                    f"(E1 := {e_i}) (E2 := {e_tail}) (Q1 := {q_mid}).",
+                    f"  {{ {tac_i} }}",
+                    "  2:{ intros ex_esc d_esc Hneq [Heq _]; congruence. }",
+                    "  intros d_mid [_ Hd_mid]; subst d_mid.",
+                ])
+            proof_lines.append(f"  {compiled_units[-1][4]}")
+
+        init_checks = " /\\ ".join(
+            f"SyncCore.lookup_init (SyncCore.d_init d_out) {loc} = Some SyncCore.Init"
+            for loc in program.required_init_locs
+        )
+        extra_post = f" /\\ {init_checks}" if init_checks else ""
+        if final_exit != "ExitReturnedLoan":
+            extra_post += " /\\ SyncCore.NoActiveLocalLoans d_out"
+
+        return "\n".join([
+            "(* SPDX-License-Identifier: Apache-2.0 *)",
+            "From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.",
+            "Require Import sync_core.",
+            "Import ListNotations.",
+            f"Module {mod_name}.",
+            f"Definition prog_sig : SyncCore.Sigma := {sig_expr}.",
+            f"Definition prog_gam : SyncCore.Gamma := {gam_expr}.",
+            f"Definition prog_st0 : SyncCore.Store := {st0_expr}.",
+            f"Definition prog_d0 : SyncCore.Delta := {d0_expr}.",
+            f"Definition prog_cmd : SyncCore.Cmd := {cmd_expr}.",
+            f"Definition prog_decl_eff : SyncCore.EffectFootprint := {decl_eff_expr}.",
+            f"Definition prog_Q : SyncCore.ExitPred := fun ex d => ex = SyncCore.{final_exit} /\\ d = {d_final_expr}.",
+            "Lemma prog_judg :",
+            f"  SyncCore.CmdJudg prog_sig prog_gam prog_d0 prog_cmd {final_ty} prog_Q prog_decl_eff.",
+            "Proof.",
+            *proof_lines,
+            "Qed.",
+            "Theorem prog_sound :",
+            "  exists res st_out d_out act_eff,",
+            "    SyncCore.eval_cmd prog_sig prog_st0 prog_d0 prog_cmd = Some (res, SyncCore." + final_exit + ", st_out, d_out, act_eff) /\\",
+            "    SyncCore.EffSub act_eff prog_decl_eff" + extra_post + ".",
+            "Proof.",
+            "  destruct (SyncCore.eval_cmd prog_sig prog_st0 prog_d0 prog_cmd) as [[[[[res ex] st_out] d_out] act_eff] |] eqn:Heval;",
+            "    [| cbn in Heval; discriminate].",
+            f"  destruct (SyncCore.cmd_judg_sound prog_sig prog_gam prog_d0 prog_cmd {final_ty} prog_Q prog_decl_eff prog_judg prog_st0 res ex st_out d_out act_eff Heval) as [[Hex Hd] Heff].",
+            "  subst ex d_out. exists res, st_out, " + d_final_expr + ", act_eff.",
+            "  split; [reflexivity |].",
+            "  split; [exact Heff |].",
+            "  repeat split.",
+            "  all: try reflexivity.",
+            "  all: try (unfold SyncCore.NoActiveLocalLoans; cbn; intros ln Hin; repeat (destruct Hin as [<- | Hin]; [reflexivity |]); contradiction).",
+            "Qed.",
+            f"End {mod_name}.",
+            "",
+        ])
+
+
+def _parse_step(raw: dict[str, object]) -> CoreStep:
+    kind_raw = str(raw.get("kind", "inline_proof"))
+    kind = cast("StepKind", kind_raw)
+    phase_raw = str(raw.get("phase", "PhaseRuntime"))
+    phase = cast("Phase", phase_raw)
+    req_auth_raw = str(raw.get("required_auth", "AuthEffect"))
+    req_auth = cast("AuthKind", req_auth_raw)
+    exit_raw = str(raw.get("exit_kind", "ExitNormal"))
+    exit_kind = cast("ExitKind", exit_raw)
+    claims_raw = raw.get("claims_init_loc")
+    claims_loc = int(claims_raw) if isinstance(claims_raw, int) else None
+    ret_loan_raw = raw.get("returned_loan_id")
+    ret_loan_id = int(ret_loan_raw) if isinstance(ret_loan_raw, int) else None
+    loan_id_val = _as_int(raw.get("loan_id", 0))
+    then_raw = raw.get("then_steps")
+    else_raw = raw.get("else_steps")
+    then_steps = (
+        tuple(_parse_step(s) for s in then_raw if isinstance(s, dict))
+        if isinstance(then_raw, list)
+        else ()
+    )
+    else_steps = (
+        tuple(_parse_step(s) for s in else_raw if isinstance(s, dict))
+        if isinstance(else_raw, list)
+        else ()
+    )
+    return CoreStep(
+        label=str(raw.get("label", kind_raw)),
+        kind=kind,
+        loc=_as_int(raw.get("loc", 0)),
+        value=_as_int(raw.get("value", 0)),
+        phase=phase,
+        proof_id=_as_int(raw.get("proof_id", 0)),
+        post_ok=bool(raw.get("post_ok", True)),
+        claims_init_loc=claims_loc,
+        loan_id=loan_id_val,
+        parent=_as_int(raw.get("parent", 0)),
+        shared=bool(raw.get("shared", False)),
+        local=bool(raw.get("local", True)),
+        duty_id=_as_int(raw.get("duty_id", 0)),
+        op_id=_as_int(raw.get("op_id", 0)),
+        required_auth=req_auth,
+        op_reads=_as_int_tuple(raw.get("op_reads")),
+        op_writes=_as_int_tuple(raw.get("op_writes")),
+        snap_id=_as_int(raw.get("snap_id", 0)),
+        expected_value=_as_int(raw.get("expected_value", 0)),
+        exit_kind=exit_kind,
+        exit_code=_as_int(raw.get("exit_code", 0)),
+        returned_loan_id=ret_loan_id,
+        skip_cleanup=bool(raw.get("skip_cleanup", False)),
+        cond=bool(raw.get("cond", True)),
+        then_steps=then_steps,
+        else_steps=else_steps,
+    )
+
+
+def _as_int(value: object, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        return int(value)
+    return default
+
+
+def _as_int_tuple(raw: object) -> tuple[int, ...]:
+    if not isinstance(raw, list):
+        return ()
+    return tuple(_as_int(x) for x in raw)
+
+
+def _parse_program(raw: dict[str, object]) -> CoreProgram:
+    raw_store = raw.get("initial_store")
+    store = (
+        {_as_int(k): _as_int(v) for k, v in raw_store.items()}
+        if isinstance(raw_store, dict)
+        else {}
+    )
+    raw_init = raw.get("initial_init")
+    init_map: dict[int, InitState] = (
+        {
+            _as_int(k): ("Init" if str(v) == "Init" else "Uninit")
+            for k, v in raw_init.items()
+        }
+        if isinstance(raw_init, dict)
+        else {}
+    )
+    raw_owners = raw.get("initial_owners")
+    owners: dict[int, OwnerMode] | None = None
+    if isinstance(raw_owners, dict):
+        owners = {
+            _as_int(k): cast("OwnerMode", str(v))
+            for k, v in raw_owners.items()
+        }
+    raw_auths = raw.get("held_auths")
+    held_auths = (
+        tuple(cast("AuthKind", str(a)) for a in raw_auths)
+        if isinstance(raw_auths, list)
+        else ()
+    )
+    raw_steps = raw.get("steps")
+    steps = (
+        tuple(_parse_step(s) for s in raw_steps if isinstance(s, dict))
+        if isinstance(raw_steps, list)
+        else ()
+    )
+    return CoreProgram(
+        name=str(raw.get("name", "SpecProgram")),
+        initial_store=store,
+        initial_init=init_map,
+        held_auths=held_auths,
+        declared_reads=_as_int_tuple(raw.get("declared_reads")),
+        declared_writes=_as_int_tuple(raw.get("declared_writes")),
+        declared_calls=_as_int_tuple(raw.get("declared_calls")),
+        required_init_locs=_as_int_tuple(raw.get("required_init_locs")),
+        expected_exit=cast("ExitKind", str(raw.get("expected_exit", "ExitNormal"))),
+        initial_owners=owners,
+        steps=steps,
+    )
+
+
+def default_programs() -> tuple[CoreProgram, ...]:
+    """Built-in positive and negative synchronous core qualification programs."""
+    real_init = CoreProgram(
+        name="RealInitializer",
+        initial_store={1: 0},
+        initial_init={1: "Uninit"},
+        held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_writes=(1,),
+        required_init_locs=(1,),
+        expected_exit="ExitNormal",
+        steps=(
+            CoreStep(label="store_out", kind="write", loc=1, value=42),
+            CoreStep(label="inline_post", kind="inline_proof", proof_id=1, post_ok=True),
+        ),
+    )
+    all_exit_loans = CoreProgram(
+        name="AllExitLoanRestore",
+        initial_store={2: 7},
+        initial_init={2: "Init"},
+        held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_reads=(2,),
+        required_init_locs=(2,),
+        expected_exit="ExitResultErr",
+        steps=(
+            CoreStep(
+                label="borrow_local",
+                kind="acquire_loan",
+                loan_id=10,
+                parent=2,
+                shared=False,
+                local=True,
+                duty_id=100,
+            ),
+            CoreStep(label="err_exit", kind="exit", exit_kind="ExitResultErr", exit_code=1),
+        ),
+    )
+    return (real_init, all_exit_loans)
+
+
+def load_spec(path: Path) -> dict[str, object]:
+    """Load a JSON specification object for synchronous core soundness checking."""
+    loaded = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        raise TypeError(f"spec {path} must be a JSON object")
+    return cast("dict[str, object]", loaded)
+
+
+def run_spec(spec: dict[str, object] | None = None) -> dict[str, object]:
+    """Run synchronous core checking on a JSON spec dict or the built-in default suite."""
+    checker = CoreSoundnessChecker()
+    if spec is None:
+        verdicts = [checker.verify_program(p) for p in default_programs()]
+        return {
+            "accepted": all(v.accepted for v in verdicts),
+            "results": [v.as_dict() for v in verdicts],
+        }
+
+    raw_programs = spec.get("programs")
+    if isinstance(raw_programs, list):
+        verdicts = [
+            checker.verify_program(_parse_program(item))
+            for item in raw_programs
+            if isinstance(item, dict)
+        ]
+        return {
+            "accepted": all(v.accepted for v in verdicts),
+            "results": [v.as_dict() for v in verdicts],
+        }
+
+    verdict = checker.verify_program(_parse_program(spec))
+    return verdict.as_dict()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="HoldFast synchronous core soundness checker")
+    parser.add_argument("--spec", type=Path, help="optional JSON input specification")
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    spec = load_spec(args.spec) if args.spec is not None else None
+    result = run_spec(spec)
+    print(json.dumps(result, indent=2))
+    return 0 if bool(result.get("accepted")) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

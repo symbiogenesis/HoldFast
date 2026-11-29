@@ -1,0 +1,394 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for Rocq SyncCore proofs and synchronous core soundness checker (Q25as)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+from pathlib import Path
+
+from tests.harness import TOOLS, Case, ensure
+from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain.core_soundness import (
+    CoreProgram,
+    CoreSoundnessChecker,
+    CoreStep,
+    load_spec,
+    run_spec,
+)
+
+INDEPENDENT_CASES = True
+
+_SYNC_CORE_PROOFS = (
+    "phase_separation_proof_erasure",
+    "inline_proof_isolation",
+    "real_init_accepted",
+    "proof_only_init_refused",
+    "kinded_authority_separation",
+    "effect_composition_sound",
+    "loan_restoration_all_exits",
+    "write_frame_and_invalidation",
+    "value_substitution_preserves_phase_and_typing",
+    "cmd_judg_sound",
+    "cmd_ret_subst_preserves_typing",
+)
+
+
+def _rocq_sync_core_proofs() -> None:
+    rocq_source = (TOOLS / "rocq" / "sync_core.v").read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_source)
+    ensure(not solver_ledger.ledger(rocq_source), "sync_core.v must declare zero axioms")
+
+    compiler = [*proofenv.rocq_command(), "-q"]
+    with tempfile.TemporaryDirectory(prefix="holdfast-sync-core-proofs-") as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(
+            directory,
+            [("sync_core.v", rocq_source.encode("utf-8"))],
+            compiler=compiler,
+        )
+        audit_file = directory / "AuditSyncCoreTheorems.v"
+        audit_lines = ["Require Import sync_core."]
+        audit_lines.extend(
+            f"Print Assumptions SyncCore.{name}." for name in _SYNC_CORE_PROOFS
+        )
+        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
+        report = subprocess.run(
+            [*compiler, audit_file.name],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout=180,
+        )
+        solver_ledger.audit(report.stdout, len(_SYNC_CORE_PROOFS), "SyncCore", ())
+        reported_axioms = rocq_cache.check_kernel(directory, ["sync_core"])
+        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+
+
+def _emitted_programs_rocq_replay() -> None:
+    checker = CoreSoundnessChecker()
+    real_init = CoreProgram(
+        name="RealOutInit",
+        initial_store={1: 0},
+        initial_init={1: "Uninit"},
+        held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_writes=(1,),
+        required_init_locs=(1,),
+        expected_exit="ExitNormal",
+        steps=(
+            CoreStep(label="init_store", kind="write", loc=1, value=42),
+            CoreStep(label="proof_note", kind="inline_proof", proof_id=3, post_ok=True),
+        ),
+    )
+    all_exit_restore = CoreProgram(
+        name="ErrExitLoanRestore",
+        initial_store={2: 11},
+        initial_init={2: "Init"},
+        held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_reads=(2,),
+        required_init_locs=(2,),
+        expected_exit="ExitResultErr",
+        steps=(
+            CoreStep(
+                label="acquire_local",
+                kind="acquire_loan",
+                loan_id=1,
+                parent=2,
+                shared=False,
+                local=True,
+                duty_id=77,
+            ),
+            CoreStep(label="err_return", kind="exit", exit_kind="ExitResultErr", exit_code=5),
+        ),
+    )
+    returned_view = CoreProgram(
+        name="ReturnedSharedView",
+        initial_store={3: 88},
+        initial_init={3: "Init"},
+        held_auths=("AuthMemoryLoan", "AuthEffect"),
+        required_init_locs=(3,),
+        expected_exit="ExitReturnedLoan",
+        steps=(
+            CoreStep(
+                label="local_scratch",
+                kind="acquire_loan",
+                loan_id=2,
+                parent=3,
+                shared=False,
+                local=True,
+                duty_id=88,
+            ),
+            CoreStep(
+                label="shared_view",
+                kind="acquire_loan",
+                loan_id=3,
+                parent=3,
+                shared=True,
+                local=False,
+                duty_id=89,
+            ),
+            CoreStep(
+                label="ret_view",
+                kind="exit",
+                exit_kind="ExitReturnedLoan",
+                returned_loan_id=3,
+            ),
+        ),
+    )
+
+    v1 = checker.verify_program(real_init)
+    v2 = checker.verify_program(all_exit_restore)
+    v3 = checker.verify_program(returned_view)
+    ensure(v1.accepted and v1.final_init[1] == "Init", f"real_init failed: {v1.errors}")
+    ensure(
+        v2.accepted and not v2.active_loans and not v2.remaining_duties and v2.final_owners[2] == "OwnerOwned",
+        f"all_exit_restore failed: {v2.errors}",
+    )
+    ensure(
+        v3.accepted and v3.active_loans == (3,) and not v3.remaining_duties and v3.final_owners[3] == "OwnerSuspended",
+        f"returned_view failed: {v3.errors}",
+    )
+    ensure(v1.emitted_gallina != v2.emitted_gallina, "distinct programs must compile distinctly")
+    ensure(v2.emitted_gallina != v3.emitted_gallina, "distinct exits must compile distinctly")
+
+    verified_units = checker.verify_in_rocq([v1, v2, v3])
+    ensure(len(verified_units) == 4, f"expected sync_core + 3 compiled units, got {verified_units}")
+
+
+def _inline_proof_only_init_refusal() -> None:
+    checker = CoreSoundnessChecker()
+    real_a = CoreProgram(
+        name="RealInitA",
+        initial_store={1: 0},
+        initial_init={1: "Uninit"},
+        held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_writes=(1,),
+        required_init_locs=(1,),
+        steps=(
+            CoreStep(label="real_write", kind="write", loc=1, value=17),
+            CoreStep(label="proof_a", kind="inline_proof", proof_id=1, post_ok=True),
+        ),
+    )
+    real_b = CoreProgram(
+        name="RealInitB",
+        initial_store={1: 0},
+        initial_init={1: "Uninit"},
+        held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_writes=(1,),
+        required_init_locs=(1,),
+        steps=(
+            CoreStep(label="real_write", kind="write", loc=1, value=17),
+            CoreStep(label="proof_b", kind="inline_proof", proof_id=999, post_ok=True),
+        ),
+    )
+    eq_ok, eq_msg = checker.check_proof_erasure_equivalence(real_a, real_b)
+    ensure(eq_ok, f"swapping equivalent proof blocks should preserve runtime state: {eq_msg}")
+
+    proof_only = CoreProgram(
+        name="ProofOnlyInit",
+        initial_store={1: 0},
+        initial_init={1: "Uninit"},
+        held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_writes=(),
+        required_init_locs=(1,),
+        steps=(
+            CoreStep(
+                label="erased_init",
+                kind="inline_proof",
+                proof_id=2,
+                post_ok=True,
+                claims_init_loc=1,
+            ),
+        ),
+    )
+    verdict = checker.verify_program(proof_only)
+    ensure(
+        not verdict.accepted and any("Uninit" in err for err in verdict.errors),
+        f"proof-only initializer must be refused: {verdict}",
+    )
+
+
+def _hardware_cap_as_security_refusal() -> None:
+    checker = CoreSoundnessChecker()
+    cap_for_sec = CoreProgram(
+        name="CapForSecurity",
+        initial_store={1: 5},
+        initial_init={1: "Init"},
+        held_auths=("AuthCapability", "AuthEffect"),
+        declared_calls=(10,),
+        steps=(
+            CoreStep(
+                label="declassify_call",
+                kind="call",
+                op_id=10,
+                required_auth="AuthSecurity",
+            ),
+        ),
+    )
+    v_sec = checker.verify_program(cap_for_sec)
+    ensure(
+        not v_sec.accepted and any("AuthSecurity" in err for err in v_sec.errors),
+        f"AuthCapability must not discharge AuthSecurity: {v_sec}",
+    )
+
+    cap_for_loan = CoreProgram(
+        name="CapForMemoryLoan",
+        initial_store={1: 5},
+        initial_init={1: "Init"},
+        held_auths=("AuthCapability", "AuthEffect"),
+        declared_writes=(1,),
+        steps=(CoreStep(label="write_without_loan", kind="write", loc=1, value=9),),
+    )
+    v_loan = checker.verify_program(cap_for_loan)
+    ensure(
+        not v_loan.accepted and any("AuthMemoryLoan" in err for err in v_loan.errors),
+        f"AuthCapability must not discharge AuthMemoryLoan: {v_loan}",
+    )
+
+
+def _leaked_loan_on_result_err_refusal() -> None:
+    checker = CoreSoundnessChecker()
+    leaked = CoreProgram(
+        name="LeakedLoanOnErr",
+        initial_store={2: 10},
+        initial_init={2: "Init"},
+        held_auths=("AuthMemoryLoan", "AuthEffect"),
+        expected_exit="ExitResultErr",
+        steps=(
+            CoreStep(
+                label="local_borrow",
+                kind="acquire_loan",
+                loan_id=5,
+                parent=2,
+                shared=False,
+                local=True,
+                duty_id=50,
+            ),
+            CoreStep(
+                label="err_without_cleanup",
+                kind="exit",
+                exit_kind="ExitResultErr",
+                exit_code=1,
+                skip_cleanup=True,
+            ),
+        ),
+    )
+    verdict = checker.verify_program(leaked)
+    ensure(
+        not verdict.accepted and any("leaked" in err for err in verdict.errors),
+        f"leaked local loan on ExitResultErr must be refused: {verdict}",
+    )
+
+
+def _undeclared_write_effect_refusal() -> None:
+    checker = CoreSoundnessChecker()
+    undeclared = CoreProgram(
+        name="UndeclaredWrite",
+        initial_store={1: 0},
+        initial_init={1: "Uninit"},
+        held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_reads=(1,),
+        declared_writes=(),
+        steps=(CoreStep(label="secret_write", kind="write", loc=1, value=33),),
+    )
+    verdict = checker.verify_program(undeclared)
+    ensure(
+        not verdict.accepted and any("undeclared write effect" in err for err in verdict.errors),
+        f"undeclared write effect must be refused: {verdict}",
+    )
+
+
+def _stale_content_fact_after_write_refusal() -> None:
+    checker = CoreSoundnessChecker()
+    valid_snapshot = CoreProgram(
+        name="SnapshotAfterWrite",
+        initial_store={1: 10, 2: 20},
+        initial_init={1: "Init", 2: "Init"},
+        held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_writes=(1,),
+        steps=(
+            CoreStep(label="snap_entry", kind="snapshot", snap_id=1, loc=1),
+            CoreStep(label="write_new", kind="write", loc=1, value=99),
+            CoreStep(label="disjoint_ok", kind="assert_current_fact", loc=2, expected_value=20),
+            CoreStep(label="new_val_ok", kind="assert_current_fact", loc=1, expected_value=99),
+            CoreStep(label="snap_still_ok", kind="assert_snapshot_fact", snap_id=1, loc=1, expected_value=10),
+        ),
+    )
+    v_ok = checker.verify_program(valid_snapshot)
+    ensure(v_ok.accepted, f"disjoint fact and historical snapshot should stay valid: {v_ok.errors}")
+
+    stale_fact = CoreProgram(
+        name="StaleFactAfterWrite",
+        initial_store={1: 10},
+        initial_init={1: "Init"},
+        held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_writes=(1,),
+        steps=(
+            CoreStep(label="snap_entry", kind="snapshot", snap_id=1, loc=1),
+            CoreStep(label="write_new", kind="write", loc=1, value=99),
+            CoreStep(label="stale_use", kind="assert_current_fact", loc=1, expected_value=10),
+        ),
+    )
+    v_bad = checker.verify_program(stale_fact)
+    ensure(
+        not v_bad.accepted and any("stale" in err for err in v_bad.errors),
+        f"stale current-content fact after write must be refused: {v_bad}",
+    )
+
+
+def _spec_json_roundtrip() -> None:
+    default_out = run_spec()
+    ensure(default_out["accepted"] is True, f"default run_spec must pass: {default_out}")
+
+    spec_payload = {
+        "name": "JsonSpecBreakRestore",
+        "initial_store": {"4": 15},
+        "initial_init": {"4": "Init"},
+        "held_auths": ["AuthMemoryLoan", "AuthEffect"],
+        "declared_reads": [4],
+        "declared_writes": [],
+        "required_init_locs": [4],
+        "expected_exit": "ExitBreak",
+        "steps": [
+            {
+                "label": "loop_borrow",
+                "kind": "acquire_loan",
+                "loan_id": 12,
+                "parent": 4,
+                "shared": False,
+                "local": True,
+                "duty_id": 200,
+            },
+            {
+                "label": "loop_break",
+                "kind": "exit",
+                "exit_kind": "ExitBreak",
+            },
+        ],
+    }
+    with tempfile.TemporaryDirectory(prefix="holdfast-core-spec-") as tmp:
+        spec_path = Path(tmp) / "core_spec.json"
+        spec_path.write_text(json.dumps(spec_payload), encoding="utf-8")
+        loaded = load_spec(spec_path)
+        result = run_spec(loaded)
+        ensure(result["accepted"] is True, f"JSON spec roundtrip failed: {result}")
+        ensure(result["exit_kind"] == "ExitBreak", f"unexpected exit_kind: {result}")
+        ensure(result["active_loans"] == [], f"expected no active loans: {result}")
+        ensure(result["remaining_duties"] == [], f"expected no remaining duties: {result}")
+        ensure("SyncCoreProg_JsonSpecBreakRestore" in str(result["emitted_gallina"]), "missing Gallina module")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("Rocq SyncCore proofs under minimal CIC and rocqchk", _rocq_sync_core_proofs, lane="toolchain"),
+        Case("compiled SyncCore Gallina replay in Rocq and rocqchk", _emitted_programs_rocq_replay, lane="toolchain"),
+        Case("inline proof-only initializer refusal and proof erasure", _inline_proof_only_init_refusal),
+        Case("hardware capability as security or memory-loan refusal", _hardware_cap_as_security_refusal),
+        Case("leaked loan on Result error exit refusal", _leaked_loan_on_result_err_refusal),
+        Case("undeclared write effect refusal", _undeclared_write_effect_refusal),
+        Case("stale content fact after write refusal", _stale_content_fact_after_write_refusal),
+        Case("JSON --spec load_spec and run_spec roundtrip", _spec_json_roundtrip),
+    ]
