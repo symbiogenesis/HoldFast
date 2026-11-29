@@ -2137,9 +2137,6 @@ Fixpoint cidx_no_zero_unbox {D : JoinDomain} (env : cenv D) (i : cidx D) : Prop 
       end
   end.
 
-Definition record_erasure_aligned {D : JoinDomain} (fields : list (nat * grade D * cty D)) : Prop :=
-  Forall2 (fun '(_, g1, _) '(_, g2, _) => g1 = zero <-> g2 = zero) fields (rev fields).
-
 Fixpoint erasure_wf_cterm {D : JoinDomain} (env : cenv D) (t : cterm D) : Prop :=
   match t with
   | CVar _ | CBoolVal _ | CTypeVal _ => True
@@ -2180,7 +2177,6 @@ Fixpoint erasure_wf_cterm {D : JoinDomain} (env : cenv D) (t : cterm D) : Prop :
   | CIf cond th el =>
       erasure_wf_cterm env cond /\ erasure_wf_cterm env th /\ erasure_wf_cterm env el
   | CRecordMk _ fields =>
-      record_erasure_aligned (map (fun '(fn, fg, ft, _) => (fn, fg, ft)) fields) /\
       (fix go_wf (fs : list (nat * grade D * cty D * cterm D)) : Prop :=
          match fs with
          | [] => True
@@ -2189,9 +2185,7 @@ Fixpoint erasure_wf_cterm {D : JoinDomain} (env : cenv D) (t : cterm D) : Prop :
   | CMatchRecord _ _ _ scrut _ body =>
       erasure_wf_cterm env scrut /\
       match record_fields_ty env scrut with
-      | Some fields =>
-          record_erasure_aligned fields /\
-          erasure_wf_cterm (erase_cterm_extend env fields) body
+      | Some fields => erasure_wf_cterm (erase_cterm_extend env fields) body
       | None => True
       end
   | CFix xn xr _ mot scrut base step =>
@@ -4103,9 +4097,8 @@ Proof.
     split; [eapply IHt2; [| exact Hlb]; constructor; [exact Hl | exact Hs]
            | eapply IHt3; [| exact Hrb]; constructor; [exact Hr | exact Hs]].
   - destruct Hwf as [H1 [H2 H3]]; repeat split; [eapply IHt1; eauto | eapply IHt2; eauto | eapply IHt3; eauto].
-  - destruct Hwf as [Halgn Hfs]; split; [exact Halgn |].
-    clear Halgn. induction fields as [| [[[fn fg] ft] fv] rest IHf]; cbn in *; [exact I |].
-    inversion H as [| ? ? Hhd Htl]; subst; cbn in Hhd. destruct Hfs as [Hwf1 Hwfs].
+  - induction fields as [| [[[fn fg] ft] fv] rest IHf]; cbn in *; [exact I |].
+    inversion H as [| ? ? Hhd Htl]; subst; cbn in Hhd. destruct Hwf as [Hwf1 Hwfs].
     split; [eapply Hhd; eauto | exact (IHf Htl Hwfs)].
   - destruct Hwf as [H1 H2]; split; [eapply IHt1; eauto |].
     unfold record_fields_ty in *.
@@ -4121,20 +4114,7 @@ Proof.
       repeat (apply andb_true_iff in Hfs as [Hfs ?]).
       repeat match goal with Hn : Nat.eqb _ _ = true |- _ => apply Nat.eqb_eq in Hn | Hg : grade_eqb _ _ = true |- _ => apply grade_eqb_sound in Hg end;
       subst; constructor; [repeat split; assumption | apply IH; assumption]. }
-    destruct H2 as [Halgn Hbody]. split.
-    + clear - Halgn Hfl. unfold record_erasure_aligned in *.
-      assert (Hgrades_eq : map (fun '(_, g, _) => g) fields = map (fun '(_, g, _) => g) fields0).
-      { clear - Hfl. induction Hfl; cbn; [reflexivity |].
-        destruct x as [[? ?] ?], y as [[? ?] ?], H as [-> _]. f_equal; exact IHHfl. }
-      assert (Hto_grades : forall (A B : list (nat * grade D * cty D)),
-        Forall2 (fun '(_, g1, _) '(_, g2, _) => g1 = zero <-> g2 = zero) A B <->
-        Forall2 (fun g1 g2 => g1 = zero <-> g2 = zero)
-          (map (fun '(_, g, _) => g) A) (map (fun '(_, g, _) => g) B)).
-      { clear. intros A; induction A as [| [[? g1] ?] A' IH]; intros [| [[? g2] ?] B']; cbn;
-          split; intro H; inversion H; subst; try apply Forall2_nil;
-          (apply Forall2_cons; [assumption | apply IH; assumption]). }
-      apply Hto_grades. rewrite !map_rev, <- Hgrades_eq, <- !map_rev. apply Hto_grades; exact Halgn.
-    + eapply IHt2; [| exact Hbody]. apply cenv_shape_eq_extend; assumption.
+    eapply IHt2; [| exact H2]. apply cenv_shape_eq_extend; assumption.
   - eapply IHt; eauto.
   - destruct Hwf as [H1 [H2 H3]]; repeat split; [eapply IHt1; eauto | eapply IHt2; eauto |].
     eapply IHt3; [constructor; [apply cty_shape_eqb_refl | constructor; [apply cty_shape_eqb_refl | exact Hs]] | exact H3].
@@ -4164,8 +4144,7 @@ Lemma env_rel_record_extend : forall (D : JoinDomain) (theta : list (@dcty D)) e
   ErasureDomain D ->
   s <> zero ->
   CRecordExtendEnv env bs fields body_env ->
-  CRecordFieldAllows s fields (firstn (length fields) u_b) ->
-  record_erasure_aligned fields ->
+  CRecordFieldAllows s (rev fields) (firstn (length fields) u_b) ->
   Forall3 (fun '(fg, df) '(fn, vr) '(efn, evr) => fn = efn /\ (fg = zero \/ ValRel df vr evr)) dfs rfs erfs ->
   dfs = map (fun '(_, fg, ft) => (fg, eval_dcty 0 theta ft)) fields ->
   length rfs = length fields ->
@@ -4176,7 +4155,7 @@ Lemma env_rel_record_extend : forall (D : JoinDomain) (theta : list (@dcty D)) e
     EnvRel theta_ext body_env u_b (rev (map snd rfs) ++ rho) (rev (map snd erfs) ++ erho) /\
     (forall T, eval_dcty 0 theta_ext (lift_cty 0 (length fields) T) = eval_dcty 0 theta T).
 Proof.
-  intros D theta env bs fields body_env s u_b rho erho dfs rfs erfs ED Hs Hext Hfa Halgn H3 -> Hlr Hle Henv.
+  intros D theta env bs fields body_env s u_b rho erho dfs rfs erfs ED Hs Hext Hfa H3 -> Hlr Hle Henv.
   assert (Hlen_ext : length body_env = length fields + length env).
   { clear - Hext. induction Hext; cbn; [reflexivity | rewrite IHHext, length_map; cbn [length]; lia]. }
   assert (Hfields_lookup : forall idx b_e,
@@ -4257,28 +4236,23 @@ Proof.
   - intros y e Hlk Hy.
     destruct (lt_dec y (length fields)) as [Hlt | Hge].
     + destruct (Hfields_lookup y e Hlt Hlk) as [nf [gf [tf [Hrev Hev]]]].
-      rewrite nth_error_rev_lt in Hrev by exact Hlt.
+      pose proof (Hrev) as Hsrc.
+      rewrite nth_error_rev_lt in Hsrc by exact Hlt.
       destruct (nth_error fields (length fields - S y)) as [[[n0 g0] t0] |] eqn:Ef; [| discriminate].
-      inversion Hrev; subst nf gf tf.
+      inversion Hsrc; subst nf gf tf.
       assert (Hg0_nz : g0 <> zero).
-      { assert (Hy_f : exists nf_y gf_y tf_y, nth_error fields y = Some (nf_y, gf_y, tf_y) /\
-          allows (nth_grade u_b y) (mul s gf_y) /\ (gf_y = zero <-> g0 = zero)).
-        { clear - Hfa Halgn Hlt Ef.
-          assert (Hfa_at : forall (s0 : grade D) (fs0 : list (nat * grade D * cty D)) (us0 : list (grade D)) k,
-            CRecordFieldAllows s0 fs0 us0 -> k < length fs0 ->
-            exists nk gk tk, nth_error fs0 k = Some (nk, gk, tk) /\ allows (nth_grade us0 k) (mul s0 gk)).
-          { clear. intros s0 fs0 us0 k Hfa. revert k.
-            induction Hfa; intros k Hlt; cbn in *; [lia |].
-            destruct k; [exists fn, fg, ft; split; [reflexivity | assumption] | apply IHHfa; lia]. }
-          destruct (Hfa_at s fields (firstn (length fields) u_b) y Hfa Hlt) as [nky [gky [tky [Hfy Haly]]]].
-          rewrite nth_grade_firstn in Haly by exact Hlt.
-          unfold record_erasure_aligned in Halgn.
-          pose proof (Forall2_nth_error_both _ _ _ Halgn y _ Hfy) as [[[? ?] ?] [Hr_y Hiff]].
-          rewrite nth_error_rev_lt, Ef in Hr_y by exact Hlt. inversion Hr_y; subst. cbn in Hiff.
-          exists nky, gky, tky; split; [exact Hfy | split; [exact Haly | exact Hiff]]. }
-        destruct Hy_f as [? [gf_y [? [_ [Haly Hiff]]]]].
-        intro Hg0. apply Hiff in Hg0. subst gf_y.
-        rewrite mul_zero_r in Haly. apply (erasure_allows_zero_eq D ED) in Haly. contradiction. }
+      { assert (Hfa_at : forall fs us k fn fg ft,
+          CRecordFieldAllows s fs us ->
+          nth_error fs k = Some (fn, fg, ft) ->
+          allows (nth_grade us k) (mul s fg)).
+        { clear. intros fs us k fn fg ft Hallow. revert k.
+          induction Hallow; intros [| k] Hnth; cbn in Hnth; try discriminate.
+          - inversion Hnth; subst; assumption.
+          - eapply IHHallow; exact Hnth. }
+        pose proof (Hfa_at _ _ _ _ _ _ Hfa Hrev) as Hallowed.
+        rewrite nth_grade_firstn in Hallowed by exact Hlt.
+        intro Hg0. rewrite Hg0, mul_zero_r in Hallowed.
+        apply (erasure_allows_zero_eq D ED) in Hallowed. contradiction. }
       assert (Hval_at : exists fn0 vr evr,
         nth_error rfs (length fields - S y) = Some (fn0, vr) /\
         nth_error erfs (length fields - S y) = Some (fn0, evr) /\
@@ -4822,10 +4796,10 @@ Proof.
     match type of Hev with option_map RRecord (?gf fields) = Some v =>
       destruct (gf fields) as [rfs |] eqn:Hrfs; [| discriminate]
     end.
-    inversion Hev; subst v. destruct Hwf as [_ Hwf_fs].
+    inversion Hev; subst v.
     destruct (eval_cfields_erasure D fuel' theta env fields u v0 rho erho rfs ED
                 (fun t' j' rho' erho' v' _ Hd' Hwf' Henv' Hev' => IH theta env t' j' rho' erho' v' ED Hd' Hwf' Henv' Hev')
-                H Hwf_fs Henv Hrfs) as [erfs [Herfs Hfa]].
+                H Hwf Henv Hrfs) as [erfs [Herfs Hfa]].
     cbn [eval_ecterm]. rewrite Herfs. cbn.
     eexists; split; [reflexivity | apply VR_Record; apply ValRecordRel_Forall3; rewrite map_map;
       replace (map _ fields) with (map (fun '(_, fg, ft, _) => (fg, eval_dcty 0 theta ft)) fields)
@@ -4854,7 +4828,6 @@ Proof.
       cbn [cresult_type] in Hsh_sc; destruct tsc2; cbn in Hsh_sc; try discriminate;
       apply andb_true_iff in Hsh_sc as [_ Hfs_sh];
       unfold record_fields_ty in *; rewrite Htsc2 in Hwf_bd |- *;
-      destruct Hwf_bd as [Halgn2 Hwf_body];
       assert (Hfl : Forall2 (fun '(_, g1, t1') '(_, g2, t2') => g1 = g2 /\ cty_shape_eqb t1' t2' = true) fields0 fields) by
         (clear - Hfs_sh; revert fields Hfs_sh;
          induction fields0 as [| [[n1 g1] t1'] r1 IHr]; intros [| [[n2 g2] t2'] r2] Hfs_sh;
@@ -4862,28 +4835,15 @@ Proof.
          repeat (apply andb_true_iff in Hfs_sh as [Hfs_sh ?]);
          repeat match goal with Hn : Nat.eqb _ _ = true |- _ => apply Nat.eqb_eq in Hn | Hg : grade_eqb _ _ = true |- _ => apply grade_eqb_sound in Hg end;
          subst; constructor; [repeat split; assumption | apply IHr; assumption]);
-      assert (Halgn : record_erasure_aligned fields) by
-        (clear - Halgn2 Hfl; unfold record_erasure_aligned in *;
-         assert (Hgrades_eq : map (fun '(_, g, _) => g) fields0 = map (fun '(_, g, _) => g) fields) by
-           (clear - Hfl; induction Hfl; cbn; [reflexivity |];
-            destruct x as [[? ?] ?], y as [[? ?] ?], H as [-> _]; f_equal; exact IHHfl);
-         assert (Hto_grades : forall (A B : list (nat * grade D * cty D)),
-           Forall2 (fun '(_, g1, _) '(_, g2, _) => g1 = zero <-> g2 = zero) A B <->
-           Forall2 (fun g1 g2 => g1 = zero <-> g2 = zero)
-             (map (fun '(_, g, _) => g) A) (map (fun '(_, g, _) => g) B)) by
-           (clear; intros A; induction A as [| [[? g1] ?] A' IHA]; intros [| [[? g2] ?] B']; cbn;
-            split; intro H; inversion H; subst; try apply Forall2_nil;
-            (apply Forall2_cons; [assumption | apply IHA; assumption]));
-         apply Hto_grades; rewrite !map_rev, <- Hgrades_eq, <- !map_rev; apply Hto_grades; exact Halgn2);
       assert (Hsh_ext : cenv_shape_eq (erase_cterm_extend env fields0) body_env) by
         (eapply cenv_shape_eq_trans;
          [ apply cenv_shape_eq_extend; [apply cenv_shape_eq_refl | exact Hfl]
          | exact (cenv_shape_eq_CRecordExtendEnv D env bs fields body_env H2) ]);
       assert (Hwf_b_env : erasure_wf_cterm body_env body) by
-        (eapply erasure_wf_cterm_shape_env; [exact Hsh_ext | exact Hwf_body]);
+        (eapply erasure_wf_cterm_shape_env; [exact Hsh_ext | exact Hwf_bd]);
       destruct (env_rel_record_extend D theta env bs fields body_env s u_b rho erho
                   (map (fun '(_, fg, ft) => (fg, eval_dcty 0 theta ft)) fields) rfs erfs
-                  ED H H2 H4 Halgn Hvrr eq_refl ltac:(symmetry; exact Hlen1) ltac:(lia) Henv_sk)
+                  ED H H2 H4 Hvrr eq_refl ltac:(symmetry; exact Hlen1) ltac:(lia) Henv_sk)
         as [theta_ext [Hlt_ext [Henv_ext Hlift_ext]]];
       destruct (IH theta_ext body_env body _ (rev (map snd rfs) ++ rho) (rev (map snd erfs) ++ erho) v
                   ED Hd2 Hwf_b_env Henv_ext Hev) as [evb [Hevb Hrel_b]];

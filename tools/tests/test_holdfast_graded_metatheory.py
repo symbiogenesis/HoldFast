@@ -194,6 +194,69 @@ Redirect "Assumptions{domain}" Print Assumptions call_erased.
         rocq_cache.check_kernel(directory, ["NatExactReplay", "NatBoundReplay"])
 
 
+def _asymmetric_record_erasure_replay() -> None:
+    source = """module GradedRecordErasure;
+
+record Tagged(Nat Hidden @ NatExact(0), Nat Kept @ NatExact(1));
+
+definition Nat Read(Nat n @ NatExact(1)) =>
+    match (Tagged(42, n)) as whole : Nat { Tagged(hidden, kept) => kept, };
+"""
+    compiler = [*proofenv.rocq_command(), "-q"]
+    with tempfile.TemporaryDirectory(prefix="holdfast-graded-record-erasure-") as temporary:
+        directory = Path(temporary)
+        candidate = directory / "Candidate.hf"
+        candidate.write_text(source, encoding="utf-8")
+        status, output, error = _source_command(candidate, "Read")
+        ensure(status == 0, error)
+        certificate = cast("str", json.loads(output)["gallina"])
+        candidate.write_text(source.replace("=> kept,", "=> kept + hidden,"), encoding="utf-8")
+        status, _, error = _source_command(candidate, "Read")
+        ensure(status != 0 and "computation demand (expected 0, got 1)" in error, error)
+
+        rocq_cache.materialize_repo_units(
+            TOOLS.parent, directory, (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure"),
+            compiler=compiler,
+        )
+        proof = directory / "RecordReplay.v"
+        proof.write_text(certificate + """
+Require Import graded_core_metatheory graded_core_erasure.
+Import GradedCoreMetatheory GradedCoreErasure.
+
+Definition call : cterm _D := CApp source_closed_term_1 (CNatVal (CIdxLit 7)).
+
+Example call_checked : source_check_closed call CNat = Ok [[]; []; []].
+Proof. vm_compute. reflexivity. Qed.
+
+Example call_original : eval_cterm 16 [] call = Some (RNat 7).
+Proof. vm_compute. reflexivity. Qed.
+
+Example record_erases_only_hidden :
+  match erase_cterm [] call with
+  | ECApp (ECLam true (ECMatchRecord
+      (ECRecord [(_, false, ECErased); (_, true, ECVar 0)]) (ECVar 0))) _ => true
+  | _ => false
+  end = true.
+Proof. vm_compute. reflexivity. Qed.
+
+Theorem call_erased : eval_ecterm 16 [] (erase_cterm [] call) = Some (EVNat 7).
+Proof.
+  assert (Hwf : erasure_wf_cterm [] call) by (cbn; tauto).
+  destruct (core_source_erasure_sound _D 16 call CNat [[]; []; []] (RNat 7)
+      nat_exact_erasure call_checked Hwf call_original) as (ev & Heval & Hvalue).
+  cbn in Hvalue. inversion Hvalue; subst; exact Heval.
+Qed.
+
+Redirect "RecordAssumptions" Print Assumptions call_erased.
+""", encoding="utf-8")
+        replay = subprocess.run([*compiler, proof.name], cwd=directory, capture_output=True,
+                                text=True, encoding="utf-8", check=False, timeout=30)
+        ensure(replay.returncode == 0, replay.stderr)
+        assumptions = (directory / "RecordAssumptions.out").read_text(encoding="utf-8")
+        solver_ledger.audit(assumptions, 1, proof.stem, ())
+        rocq_cache.check_kernel(directory, [proof.stem])
+
+
 def _q25cb_substitution_skipping_benchmark() -> None:
     """Verify zero-type-use skipping matches full substitution and measure deep telescope timing."""
     depth = 40
@@ -290,6 +353,9 @@ def cases() -> list[Case]:
              lane="toolchain"),
         Case("graded source evaluator and erasure agree through a higher-order box call",
              _source_erasure_replay,
+             lane="toolchain"),
+        Case("graded source evaluator and erasure agree for asymmetric record fields",
+             _asymmetric_record_erasure_replay,
              lane="toolchain"),
         Case("kernel check metatheory, semiring, and erasure proofs with rocqchk",
              batch.verify_all,

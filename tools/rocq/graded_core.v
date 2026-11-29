@@ -2113,7 +2113,8 @@ Inductive CoreDerives {D : JoinDomain} : cenv D -> cterm D -> cjudgment D -> Pro
     CRecordExtendEnv env bs fields body_env ->
     CoreDerives body_env body {| cresult_type := t_b; ccomp_demand := u_b; ctype_demand_row := v_b |} ->
     cty_alpha_eq t_b (lift_cty 0 (length fields) mot) ->
-    CRecordFieldAllows s fields (firstn (length fields) u_b) ->
+    (* Pattern extension puts the last authored field at de Bruijn index zero. *)
+    CRecordFieldAllows s (rev fields) (firstn (length fields) u_b) ->
     CoreDerives env (CMatchRecord id s mot scrut bs body)
       {| cresult_type := mot;
          ccomp_demand := vec_add (vec_scale s w) (skipn (length fields) u_b);
@@ -2510,7 +2511,7 @@ Fixpoint core_infer {D : JoinDomain} (env : cenv D) (t : cterm D)
               let* body_env := extend_record_env env bs fields in
               let* j_b := core_infer body_env body in
               if cty_alpha_eqb (cresult_type j_b) (lift_cty 0 (length fields) mot) then
-                let* _ := check_record_allows s fields (firstn (length fields) (ccomp_demand j_b)) in
+                let* _ := check_record_allows s (rev fields) (firstn (length fields) (ccomp_demand j_b)) in
                 Ok {| cresult_type := mot;
                       ccomp_demand := vec_add (vec_scale s (ccomp_demand j_s))
                                         (skipn (length fields) (ccomp_demand j_b));
@@ -2836,7 +2837,7 @@ Proof.
     cbn in Hchk. destruct (core_infer body_env t2) as [[t_b u_b v_b] |] eqn:Hb; [| discriminate].
     cbn in Hchk.
     destruct (cty_alpha_eqb t_b (lift_cty 0 (length fields) motive)) eqn:Hmeq; [| discriminate].
-    destruct (check_record_allows s fields (firstn (length fields) u_b)) as [[] |] eqn:Hal; [| discriminate].
+    destruct (check_record_allows s (rev fields) (firstn (length fields) u_b)) as [[] |] eqn:Hal; [| discriminate].
     cbn in Hchk. inversion Hchk; subst.
     apply extend_record_env_sound in Hext as [Hlen Hext'].
     eapply CoreMatchRecord;
