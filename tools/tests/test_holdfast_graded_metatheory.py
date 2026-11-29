@@ -600,7 +600,7 @@ Import GradedCoreMetatheory GradedCoreErasure GradedCoreCbvSpan GradedCbvSpan Gr
 
 Definition argument failure := store_at 1 1 15 2 {allowance} failure.
 Definition opened failure :=
-  evaluate_erased_slice_box 16 1 {allowance} source_open_term_1 (argument failure) initial_owner.
+  evaluate_erased_slice_box (D := _D) 16 1 {allowance} source_open_term_1 (argument failure) initial_owner.
 
 Example payload_representation : erased_slice_box (D := _D) {allowance} 6 = EVBox ({erased_payload}).
 Proof. reflexivity. Qed.

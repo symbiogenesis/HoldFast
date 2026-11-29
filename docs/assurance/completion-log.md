@@ -2980,7 +2980,7 @@ remains open.
 [Scoped erasure proof](../../tools/rocq/graded_core_cbv_span.v) ·
 [Source replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_cbv_erasure_replay)
 
-HoldFast `9b2a2a4` connects checked box consumers to the modeled scoped span
+HoldFast `fe2e508` connects checked box consumers to the modeled scoped span
 argument. The erasure law preserves the execution, owner descriptor and
 outside bytes for checked consumers that return a natural on argument success.
 Exact and bounded replay covers zero and repeated demand and retains the
