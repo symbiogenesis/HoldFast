@@ -443,18 +443,19 @@ def _http_extended_expressions() -> None:
                 ("Allowed(2, false)", "bool", "false"),
                 ("Changed(true, false)", "bool", "true"),
                 ("!false || false && false", "bool", "true"),
+                ("1 < 2 < 3", "bool", "true"),
                 ("4 > 3 && 4 >= 4 && 1 != 2", "bool", "true")):
             response = _post(server, "/api/evaluate", {
                 "source": source, "expression": expression, "valueType": value_type})
             ensure(response == {"ok": True, "sourceHash": digest, "valueType": value_type, "value": expected},
                    f"wrong isolated expression result for {expression}: {response}")
         for expression, kind in (("!1", "type"), ("1 && true", "type"),
-                                 ("false || missing", "name"), ("1 < 2 < 3", "syntax")):
+                                 ("false || missing", "name"), ("1 < 2 > 0", "syntax")):
             refused = _post(server, "/api/evaluate", {
                 "source": source, "expression": expression, "valueType": "bool"})
             ensure(refused["ok"] is False and refused["sourceHash"] == digest
                    and cast("dict[str, object]", refused["error"])["kind"] == kind,
-                   "extended expression refusal lost its kind or source binding")
+                   f"wrong refusal for {expression}: {refused}")
         refused = _post(server, "/api/evaluate", {"source": source, "expression": "5 - 8", "valueType": "Nat"})
         ensure(refused["ok"] is False and "Nat subtraction" in str(refused["error"]),
                "ordinary Nat subtraction accepted an underflow")
