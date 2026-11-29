@@ -1238,8 +1238,18 @@ globalThis.setTimeout = (callback, delay, ...args) => {
   return nodeTimeout(callback, delay, ...args);
 };
 const currentHole = "module Hole; definition Nat Val() => ?value;";
-const consumedBound = "module Bound; public Nat Small(Nat n) { if (n <= 4) { assert n < 5; } return n; }";
+const consumedBound = `module Bound;
+public Nat Small(Nat n) {
+    if (n <= 4)
+    {
+        assert n < 5;
+    }
+    return n;
+}`;
 const changedBound = consumedBound.replace("n <= 4", "n <= 5");
+const changedUnrelated = changedBound.replace("return n", "return 0");
+const assertionStart = 9;
+const boundGoal = "Eq(bool, <(n, 5), true)";
 globalThis.fetch = async (path, options) => {
   const body = JSON.parse(options.body);
   let data;
@@ -1256,11 +1266,17 @@ globalThis.fetch = async (path, options) => {
       error: { kind: "open-goals", line: 1, column: 38, message: "Provide a term" },
       goals: [{ name: "?value", status: "unresolved", expected: "Nat", context: "Empty local context",
         line: 1, column: 38 }] };
-  } else if (path === "/api/compile" && body.source === changedBound) {
+  } else if (path === "/api/compile" && body.source === consumedBound) {
+    data = { ok: true, sourceHash: await mod.sha256Hex(body.source), editorServices: false, module: "Bound",
+      findings: [], gallina: "current success", checkedAssertions: [
+        { line: 5, column: assertionStart, expected: boundGoal, branchFacts: ["<=(n, 4)"] },
+      ] };
+  } else if (path === "/api/compile" && [changedBound, changedUnrelated].includes(body.source)) {
     data = { ok: false, sourceHash: await mod.sha256Hex(body.source), editorServices: false,
-      error: { kind: "limit", line: 1, column: changedBound.indexOf("assert") + 1,
+      error: { kind: "limit", line: 5, column: assertionStart,
         message: "Proof search limit reached" },
-      assertionGoal: { status: "unresolved", expected: "Eq(bool, <(n, 5), true)", context: "branch fact <=(n, 5)" } };
+      assertionGoal: { status: "unresolved", expected: boundGoal, context: "branch fact <=(n, 5)",
+        branchFacts: ["<=(n, 5)"] } };
   } else {
     data = await mod.browserApi(path, body);
   }
@@ -1294,28 +1310,41 @@ releaseCompile();
 await old.finished;
 if (!markers.length || !elementsById.get("download-output").disabled) throw new Error("Late result survived bound edit");
 mockModel.setValue(consumedBound);
+await compileButton.dispatchEvent("click");
 const beforePremiseEdit = await pendingCompile();
 mockModel.setValue(changedBound);
 await compileButton.dispatchEvent("click");
 releaseCompile();
 await beforePremiseEdit.finished;
-const assertionStart = changedBound.indexOf("assert") + 1;
 if (markers.length !== 1 || markers[0].startColumn !== assertionStart || markers[0].endColumn !== assertionStart + 6 ||
     !markers[0].message.includes("Assertion (unresolved): Eq(bool, <(n, 5), true)") ||
     !markers[0].message.includes("branch fact <=(n, 5)") || !markers[0].message.includes("Proof search limit reached") ||
     !elementsById.get("download-output").disabled || elementsById.get("gallina-output").textContent.includes("stale success")) {
   throw new Error("A changed premise lost its current unresolved assertion or restored the previous proof");
 }
+const historyText = () => elementsById.get("diagnostics").children[0]?.children
+  .find((child) => child.className === "diagnostic-history")?.textContent;
+if (historyText() !== "Branch facts lost since the previous successful check\n<=(n, 4)" ||
+    markers[0].message.includes("<=(n, 4)")) {
+  throw new Error("The assertion did not distinguish lost branch facts from current facts");
+}
+mockModel.setValue(changedUnrelated);
+if (historyText()) throw new Error("An edit retained proof history in the current diagnostics");
+await compileButton.dispatchEvent("click");
+if (historyText()) throw new Error("A multi-line edit was compared as a single guard edit");
 mockModel.setValue(currentHole);
 await compileButton.dispatchEvent("click");
 if (markers.length !== 1 || !markers[0].message.includes("?value (unresolved): Nat") ||
     markers[0].startColumn !== 38 || markers[0].endColumn !== 44) throw new Error("Typed hole lost its text or range");
+mockModel.setValue(changedBound);
+await compileButton.dispatchEvent("click");
+if (!historyText()) throw new Error("Returning to the single guard edit lost the comparison");
 const late = await pendingCompile();
 dependencyCurrent = false;
 await checkDependency();
 releaseCompile();
 await late.finished;
-if (markers.length || !elementsById.get("download-output").disabled ||
+if (markers.length || historyText() || !elementsById.get("download-output").disabled ||
     elementsById.get("gallina-output").textContent.includes("stale success")) {
   throw new Error("A dependency change kept named goals or republished old output");
 }
@@ -1457,7 +1486,8 @@ def _native_pending_assertion() -> None:
                    and error is not None and (error["kind"], error["line"], error["column"]) == (kind, 12, 41)
                    and detail in str(error["message"]) and goal is not None
                    and goal["status"] == "unresolved" and goal["expected"] == "Eq(bool, <=(n0, n9), true)"
-                   and f"branch fact {fact}, " in str(goal["context"]),
+                   and f"branch fact {fact}, " in str(goal["context"])
+                   and fact in cast("list[str]", goal["branchFacts"]),
                    f"the pending assertion lost its proposition, premise, or reason: {refusal}")
         mixed = _post(server, "/api/compile", {"source": exhausted + "definition Nat Missing() => ?value;\r\n"})
         ensure(mixed.get("assertionGoal") == refusal["assertionGoal"] and mixed.get("goals") == [{
@@ -1477,22 +1507,49 @@ def _native_pending_assertion() -> None:
     ),))
 
 
+def _native_assertion_comparison() -> None:
+    source = (Path(__file__).resolve().parents[2] / "examples" / "proof_repair.hf").read_text(encoding="utf-8")
+    edited = source.replace("if (enabled && Flip(Flip(flag)) == flag)", "if (enabled)")
+    repaired = edited.replace("assert Flip(Flip(flag)) == flag;", "assert Flip(Flip(flag)) == flag by DoubleNegation(flag);")
+    with _native_running() as server:
+        before = _post(server, "/api/compile", {"source": source})
+        after = _post(server, "/api/compile", {"source": edited})
+        fixed = _post(server, "/api/compile", {"source": repaired})
+    ensure(before["ok"] is True and after["ok"] is False and fixed["ok"] is True,
+           f"the guard edit or lemma repair did not reach the intended result: {[r.get('error') for r in (before, after, fixed)]}")
+    error = cast("dict[str, object]", after["error"])
+    goal = cast("dict[str, object]", after["assertionGoal"])
+    expected = goal["expected"]
+    checked = cast("list[dict[str, object]]", before["checkedAssertions"])
+    prior = [item for item in checked if (item["line"], item["column"]) == (error["line"], error["column"])]
+    ensure(len(prior) == 1 and prior[0]["expected"] == expected and "checkedAssertions" not in after,
+           f"the unresolved assertion did not retain its checked source location and proposition: {prior}, {goal}")
+    removed = set(cast("list[str]", prior[0]["branchFacts"])) - set(cast("list[str]", goal["branchFacts"]))
+    ensure(any("enabled" in fact and "Flip" in fact for fact in removed),
+           f"the guard edit did not remove its conjunction from the assertion context: {prior}, {goal}")
+
+
 def _assertion_reply_refusals() -> None:
     source = "module D; public Nat N(Nat n) { assert n < 1; return n; }"
     start = source.index("assert") + 1
     error = {"kind": "limit", "message": "Proof search limit reached", "line": 1, "column": start}
-    goal = {"status": "unresolved", "expected": "Eq(bool, <(n, 1), true)", "context": "Context: n: Nat"}
+    goal = {"status": "unresolved", "expected": "Eq(bool, <(n, 1), true)", "context": "Context: n: Nat", "branchFacts": []}
     reply: dict[str, object] = {"ok": False, "sourceHash": hashlib.sha256(source.encode()).hexdigest(),
                                 "editorServices": False, "error": error, "assertionGoal": goal}
     invalid_replies: tuple[dict[str, object], ...] = (
         {**reply, "assertionGoal": {**goal, "status": "checked"}},
         {**reply, "assertionGoal": {**goal, "expected": ""}},
         {**reply, "assertionGoal": {**goal, "context": "x" * 65_537}},
+        {**reply, "assertionGoal": {**goal, "branchFacts": "guard"}},
+        {**reply, "assertionGoal": {**goal, "branchFacts": ["guard"] * 129}},
         {**reply, "error": {**error, "kind": "unsupported"}},
         {**reply, "error": {**error, "column": start + 1}},
         {**reply, "error": {**error, "line": 2}},
         {**reply, "editorServices": True},
     )
+    assertion = {"line": 1, "column": start, "expected": goal["expected"], "branchFacts": []}
+    accepted = {"ok": True, "sourceHash": reply["sourceHash"], "module": "D", "gallina": "gallina",
+                "editorServices": False, "findings": []}
     with _running() as server:
         with patch.object(playground.subprocess, "run", return_value=_process(reply)):
             ensure(_post(server, "/api/compile", {"source": source}) == reply, "a valid assertion goal was lost")
@@ -1500,6 +1557,15 @@ def _assertion_reply_refusals() -> None:
             with patch.object(playground.subprocess, "run", return_value=_process(invalid)):
                 result = _post(server, "/api/compile", {"source": source})
             ensure(result["ok"] is False and "assertionGoal" not in result, "unbound assertion goal reached the browser")
+        with patch.object(playground.subprocess, "run", return_value=_process({**accepted, "checkedAssertions": [assertion]})):
+            ensure(_post(server, "/api/compile", {"source": source})["checkedAssertions"] == [assertion],
+                   "a checked assertion did not reach the browser")
+        for invalid_assertions in ([], [assertion, assertion], [{**assertion, "column": start + 1}],
+                                   [{**assertion, "branchFacts": [""]}], [{**assertion, "branchFacts": ["x" * 16_385]}]):
+            with patch.object(playground.subprocess, "run",
+                              return_value=_process({**accepted, "checkedAssertions": invalid_assertions})):
+                result = _post(server, "/api/compile", {"source": source})
+            ensure(result["ok"] is False and "checkedAssertions" not in result, "invalid checked assertion reached the browser")
 
 
 def _goal_reply_refusals() -> None:
@@ -1541,6 +1607,7 @@ def cases() -> list[Case]:
             Case("native-http-named-goals-bound-edit-and-repair", _native_goal_diagnostics, lane="toolchain"),
             Case("native-http-pending-assertion-budget-context-and-replay", _native_pending_assertion,
                  lane="toolchain"),
+            Case("native-http-guard-edit-assertion-comparison", _native_assertion_comparison, lane="toolchain"),
             Case("malformed-pending-assertions", _assertion_reply_refusals),
             Case("malformed-goals-and-stale-frontend-dependency", _goal_reply_refusals),
             Case("mathematical-worker-reuses-elaborator-and-preserves-refusals", _worker_mathematical_routing),

@@ -29,7 +29,13 @@ from toolchain.authoring import (
     is_pascal_case,
 )
 from toolchain.elaborate import FRONTEND_SOURCES
-from toolchain.elaborate_holes import MAX_GOAL_BYTES, MAX_HOLES
+from toolchain.elaborate_holes import (
+    MAX_ASSERTION_COMPARISON_BYTES,
+    MAX_BRANCH_FACTS,
+    MAX_CHECKED_ASSERTIONS,
+    MAX_GOAL_BYTES,
+    MAX_HOLES,
+)
 from toolchain.graded_source import SUPPORT_FILES
 from toolchain.hashing import file_sha256
 from toolchain.lsp import Server
@@ -60,8 +66,12 @@ def _validate_result(response: dict[str, object], request: dict[str, object], di
             return
         fields = {"ok", "sourceHash", "module", "gallina", "findings", "editorServices"} if compilation else {
             "ok", "sourceHash", "valueType", "value"}
+        if compilation and response["editorServices"] is False and "checkedAssertions" in response:
+            fields.add("checkedAssertions")
+            _validate_checked_assertions(response["checkedAssertions"], cast("str", request["source"]))
         if (set(response) != fields
-                or not all(isinstance(response[key], str) for key in fields - {"ok", "findings", "editorServices"})):
+                or not all(isinstance(response[key], str)
+                           for key in fields - {"ok", "findings", "editorServices", "checkedAssertions"})):
             raise ValueError("compiler worker returned an invalid result")
         if compilation:
             if response["editorServices"] and response["findings"] != []:
@@ -100,20 +110,51 @@ def _validate_result(response: dict[str, object], request: dict[str, object], di
 
 
 def _validate_assertion_goal(goal: object, error: dict[str, object], source: str) -> None:
-    if (not isinstance(goal, dict) or set(goal) != {"status", "expected", "context"}
+    if (not isinstance(goal, dict) or set(goal) - {"branchFacts"} != {"status", "expected", "context"}
             or goal["status"] != "unresolved" or error["kind"] not in {"type", "limit"}
             or not isinstance(goal["expected"], str) or not goal["expected"]
             or not isinstance(goal["context"], str) or not goal["context"]
             or len(goal["expected"].encode()) + len(goal["context"].encode()) > MAX_GOAL_BYTES):
         raise ValueError("invalid pending assertion diagnostic")
+    if ("branchFacts" in goal
+            and _assertion_comparison_bytes(goal["expected"], goal["branchFacts"]) > MAX_ASSERTION_COMPARISON_BYTES):
+        raise ValueError("pending assertion comparison exceeds its budget")
     lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    line, column = cast("int", error["line"]), cast("int", error["column"])
-    if not 1 <= line <= len(lines):
-        raise ValueError("invalid pending assertion location")
+    _validate_assertion_site(lines, cast("int", error["line"]), cast("int", error["column"]))
+
+
+def _validate_checked_assertions(assertions: object, source: str) -> None:
+    if not isinstance(assertions, list) or not 1 <= len(assertions) <= MAX_CHECKED_ASSERTIONS:
+        raise ValueError("invalid checked assertion inventory")
+    lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    previous = (0, 0)
+    remaining = MAX_ASSERTION_COMPARISON_BYTES
+    for assertion in assertions:
+        if (not isinstance(assertion, dict) or set(assertion) != {"line", "column", "expected", "branchFacts"}
+                or type(assertion["line"]) is not int or type(assertion["column"]) is not int):
+            raise ValueError("invalid checked assertion")
+        site = (assertion["line"], assertion["column"])
+        remaining -= _assertion_comparison_bytes(assertion["expected"], assertion["branchFacts"])
+        if site <= previous or remaining < 0:
+            raise ValueError("checked assertions must be source ordered and fit their budget")
+        _validate_assertion_site(lines, *site)
+        previous = site
+
+
+def _assertion_comparison_bytes(expected: object, facts: object) -> int:
+    if (not isinstance(expected, str) or not expected or not isinstance(facts, list)
+            or len(facts) > MAX_BRANCH_FACTS or any(not isinstance(fact, str) or not fact for fact in facts)):
+        raise ValueError("invalid assertion proposition or branch facts")
+    return len(expected.encode()) + sum(len(fact.encode()) for fact in facts)
+
+
+def _validate_assertion_site(lines: list[str], line: int, column: int) -> None:
+    if not 1 <= line <= len(lines) or column < 1:
+        raise ValueError("invalid assertion location")
     text = lines[line - 1]
     if (re.match(r"assert(?![A-Za-z_0-9])", text[column - 1:]) is None
             or (column > 1 and re.fullmatch(r"[A-Za-z_0-9]", text[column - 2]))):
-        raise ValueError("pending assertion diagnostic differs from source")
+        raise ValueError("assertion location differs from source")
 
 
 def _validate_goals(goals: object, source: str) -> None:

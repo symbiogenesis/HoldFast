@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0
+module ProofRepair;
+
+private definition bool Flip(bool flag) => match (flag)
+{
+    true => false, false => true,
+};
+
+private lemma DoubleNegation(bool flag)
+    ensures Flip(Flip(flag)) == flag
+proof
+{
+    match (flag)
+    {
+        true => assert Flip(Flip(true)) == true;
+        false => assert Flip(Flip(false)) == false;
+    }
+}
+
+public bool EnabledFlag(bool flag, bool enabled)
+{
+    if (enabled && Flip(Flip(flag)) == flag)
+    {
+        assert Flip(Flip(flag)) == flag;
+        return flag;
+    }
+    return false;
+}

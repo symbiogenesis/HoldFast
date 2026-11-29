@@ -6925,6 +6925,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     connectionGeneration: 0,
     compilerGeneration: null,
     compilerWatchTimer: null,
+    checkedAssertions: null,
     opened: false,
     syncedVersion: 0,
     connectionReady: null,
@@ -7165,6 +7166,12 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
           )
         );
         item.append(element("span", "diagnostic-message", diagnostic.message));
+        if (diagnostic.removedBranchFacts?.length) {
+          item.append(element("span", "diagnostic-history", [
+            "Branch facts lost since the previous successful check",
+            ...diagnostic.removedBranchFacts,
+          ].join("\n")));
+        }
         item.addEventListener("click", () => revealSource(diagnostic.range));
         return item;
       })
@@ -7174,8 +7181,33 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     );
   }
 
+  function removedBranchFacts(goal, error, captured) {
+    const previous = state.checkedAssertions;
+    if (!previous || !Array.isArray(goal.branchFacts)) return [];
+    const assertion = previous.assertions.find(({ line, column, expected }) =>
+      line === error.line && column === error.column && expected === goal.expected
+    );
+    if (!assertion) return [];
+
+    const before = previous.text.split(/\r\n|\n|\r/);
+    const after = captured.text.split(/\r\n|\n|\r/);
+    if (before.length !== after.length) return [];
+    const guardLine = before.findIndex((line, index) => line !== after[index]);
+    const guard = /^\s*if\s*\(.*\)\s*\{?\s*$/;
+    if (guardLine < 0 || guardLine >= error.line - 1 ||
+        !guard.test(before[guardLine]) || !guard.test(after[guardLine]) ||
+        before.some((line, index) => index !== guardLine && line !== after[index])) return [];
+    const current = new Set(goal.branchFacts);
+    return assertion.branchFacts.filter((fact) => !current.has(fact));
+  }
+
   function compilerDiagnostics(result, captured) {
     if (!isCurrentSnapshot(captured)) return;
+    if (result.ok) {
+      state.checkedAssertions = result.checkedAssertions?.length
+        ? { text: captured.text, assertions: result.checkedAssertions }
+        : null;
+    }
     const error = result.error;
     const position = error ? compilerPositionToLsp(error.line, error.column) : null;
     if (error && (result.goals || result.assertionGoal)) {
@@ -7195,6 +7227,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
           severity: 1,
           message: `Assertion (${goal.status}): ${goal.expected}. ${goal.context}\n${error.message}`,
           source: "HoldFast elaborator",
+          removedBranchFacts: removedBranchFacts(goal, error, captured),
         });
       } else if (error.kind !== "open-goals") {
         diagnostics.unshift({ range: { start: position, end: position }, severity: 1,
@@ -7268,6 +7301,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     state.connectionGeneration++;
     clearTimeout(state.compilerWatchTimer);
     state.connected = false;
+    state.checkedAssertions = null;
     invalidateServices();
     clearCompilation("Connection unavailable. Compile again for current output.");
     clearEvaluation("Connection unavailable. Evaluate again for a current result.");
@@ -7304,6 +7338,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     const oldSession = state.session;
     const connectionGeneration = ++state.connectionGeneration;
     state.connected = false;
+    state.checkedAssertions = null;
     clearTimeout(state.checkTimer);
     clearTimeout(state.compilerWatchTimer);
     if (connectionGeneration > 1) {
@@ -7864,6 +7899,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       $("examples").value = state.exampleName;
       return;
     }
+    if (state.text !== example.source) state.checkedAssertions = null;
     state.exampleName = name;
     $("examples").value = name;
     $("expression").value = example.expression;

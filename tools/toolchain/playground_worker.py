@@ -23,7 +23,7 @@ from toolchain.authoring import OPT_IN_MATHEMATICAL_LINTS, lint_source, preview_
 from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError
 from toolchain.graded_source import REPLAY_DEADLINE
 from toolchain.hashing import file_sha256
-from toolchain.protocol_json import MAX_BODY_BYTES, decode_message, encode_body
+from toolchain.protocol_json import MAX_BODY_BYTES, FrameError, decode_message, encode_body
 
 TIMEOUT_EXIT = 124
 
@@ -36,6 +36,14 @@ def _translate_pure_source(source: bytes) -> Translation | HoldFastError | None:
         return error
     except (OSError, RuntimeError, ValueError):
         return None
+
+
+def _assertion_goal(error: AssertionGoalError) -> dict[str, object]:
+    goal: dict[str, object] = {"status": error.goal.status, "expected": error.goal.expected,
+                               "context": error.goal.context}
+    if error.branch_facts is not None:
+        goal["branchFacts"] = list(error.branch_facts)
+    return goal
 
 
 def handle_compiler_request(request: dict[str, object], *, mathematical_parser: Path) -> dict[str, object]:
@@ -53,20 +61,26 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
                                  for finding in findings],
                     "bindingPreview": preview.decode("utf-8")}
         if request["action"] == "compile":
-            compiled = holdfast_mathematical.compile_source(source, mathematical_parser)
+            compiled = holdfast_mathematical.compile_source(source, mathematical_parser, inspect_assertions=True)
             pure_result = _translate_pure_source(source)
-            return {"ok": True, "sourceHash": digest,
-                    "module": compiled.module,
-                    "gallina": pure_result.gallina if isinstance(pure_result, Translation) else compiled.gallina,
-                    "editorServices": isinstance(pure_result, Translation),
-                    "findings": [{"code": finding.code, "message": finding.message,
-                                  "line": finding.line, "column": finding.column}
-                                 for finding in compiled.findings if finding.code not in OPT_IN_MATHEMATICAL_LINTS]}
+            result: dict[str, object] = {
+                "ok": True, "sourceHash": digest, "module": compiled.module,
+                "gallina": pure_result.gallina if isinstance(pure_result, Translation) else compiled.gallina,
+                "editorServices": isinstance(pure_result, Translation),
+                "findings": [{"code": finding.code, "message": finding.message,
+                              "line": finding.line, "column": finding.column}
+                             for finding in compiled.findings if finding.code not in OPT_IN_MATHEMATICAL_LINTS]}
+            if compiled.checked_assertions and not isinstance(pure_result, Translation):
+                result["checkedAssertions"] = [
+                    {"line": item.site.line, "column": item.site.column, "expected": item.expected,
+                     "branchFacts": list(item.branch_facts)}
+                    for item in compiled.checked_assertions]
+            return result
         if request["action"] != "evaluate":
             raise ValueError("Unknown compiler request")
-        result = holdfast_mathematical.evaluate_source(
+        evaluated = holdfast_mathematical.evaluate_source(
             source, cast("str", request["expression"]), cast("ValueType", request["valueType"]), mathematical_parser)
-        value = ("true" if result.value else "false") if result.value_type == "bool" else str(result.value)
+        value = ("true" if evaluated.value else "false") if evaluated.value_type == "bool" else str(evaluated.value)
     except HoldFastError as error:
         response: dict[str, object] = {
             "ok": False, "sourceHash": digest,
@@ -80,18 +94,31 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
                                      "message": primary.message if primary else "Provide a term at each named hole",
                                      "line": error.line, "column": error.column}
                 if isinstance(primary, AssertionGoalError):
-                    response["assertionGoal"] = asdict(primary.goal)
+                    response["assertionGoal"] = _assertion_goal(primary)
                 response["editorServices"] = False
                 return response
             if isinstance(error, AssertionGoalError):
-                response["assertionGoal"] = asdict(error.goal)
+                response["assertionGoal"] = _assertion_goal(error)
                 response["editorServices"] = False
                 return response
             pure_result = _translate_pure_source(source)
             response["editorServices"] = (isinstance(pure_result, HoldFastError)
                                           and pure_result.kind == error.kind and error.kind in {"name", "type"})
         return response
-    return {"ok": True, "sourceHash": digest, "valueType": result.value_type, "value": value}
+    return {"ok": True, "sourceHash": digest, "valueType": evaluated.value_type, "value": value}
+
+
+def _encode_reply(response: dict[str, object]) -> bytes:
+    try:
+        return encode_body(response)
+    except FrameError:
+        if "checkedAssertions" in response:
+            response.pop("checkedAssertions")
+            return encode_body(response)
+        if isinstance(goal := response.get("assertionGoal"), dict) and "branchFacts" in goal:
+            goal.pop("branchFacts", None)
+            return encode_body(response)
+        raise
 
 
 def verify_parser_digest(parser: Path, digest: str) -> None:
@@ -120,7 +147,7 @@ def serve_batch(*, mathematical_parser: Path, parser_sha256: str) -> int:
                 verify_parser_digest(mathematical_parser, parser_sha256)
             with REPLAY_DEADLINE.set(time.monotonic() + budget):
                 response = handle_compiler_request(request, mathematical_parser=mathematical_parser)
-            raw = encode_body(response)
+            raw = _encode_reply(response)
         except subprocess.TimeoutExpired:
             return TIMEOUT_EXIT
         except (KeyError, TypeError, ValueError, UnicodeError, OSError, RuntimeError):
@@ -137,7 +164,7 @@ def main(*, mathematical_parser: Path, parser_sha256: str, deadline: float) -> i
             verify_parser_digest(mathematical_parser, parser_sha256)
         with REPLAY_DEADLINE.set(deadline):
             response = handle_compiler_request(request, mathematical_parser=mathematical_parser)
-        raw = encode_body(response)
+        raw = _encode_reply(response)
     except subprocess.TimeoutExpired:
         return TIMEOUT_EXIT
     except (KeyError, TypeError, ValueError, UnicodeError, OSError, RuntimeError):

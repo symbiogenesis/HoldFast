@@ -240,6 +240,43 @@ public Nat Joined(Nat n, Nat m, Nat k) {
     )
 
 
+def _guard_edit_and_lemma_repair() -> None:
+    source = (_ROOT / "examples" / "proof_repair.hf").read_bytes()
+    guard = b"if (enabled && Flip(Flip(flag)) == flag)"
+    assertion = b"assert Flip(Flip(flag)) == flag;"
+    ensure(source.count(guard) == source.count(assertion) == 1, "proof-repair edit sites changed")
+    edited = source.replace(guard, b"if (enabled)")
+    repaired = edited.replace(assertion, b"assert Flip(Flip(flag)) == flag by DoubleNegation(flag);")
+
+    session = DiagnosticSession()
+    session.update_document(source)
+    baseline = session.check_current(_ROOT, replay_rocq=True)
+    ensure(baseline.status == "discharged", f"original guard failed: {baseline}")
+    original_goal = next(goal for goal in baseline.goals if goal.kind == "assertion")
+    original_proof = next(cert for cert in baseline.certificates if cert.goal_id == original_goal.goal_id)
+
+    session.update_document(edited)
+    pending = session.check_current(_ROOT, replay_rocq=True)
+    ensure(pending.status == "unresolved" and len(pending.goals) == 1 and not pending.certificates,
+           f"guard edit failed before reaching the unresolved assertion: {pending}")
+    goal = pending.goals[0]
+    ensure(goal.kind == "assertion" and (goal.line, goal.column) == (original_goal.line, original_goal.column)
+           and "branch fact enabled" in goal.local_facts
+           and "branch fact enabled && Flip(Flip(flag)) == flag" in original_goal.local_facts,
+           f"the unchanged assertion did not report the edited guard: {goal}")
+    stale_ok, stale_reason = session.replay_saved_certificate(original_proof, edited)
+    ensure(not stale_ok and "stale-withdrawn" in stale_reason, f"old guard evidence was accepted: {stale_reason}")
+
+    session.update_document(repaired)
+    fixed = session.check_current(_ROOT, replay_rocq=True)
+    ensure(fixed.status == "discharged", f"the explicit lemma failed: {fixed}")
+    fixed_goal = next(goal for goal in fixed.goals if goal.kind == "assertion")
+    fixed_proof = next(cert for cert in fixed.certificates if cert.goal_id == fixed_goal.goal_id)
+    with patch.object(elaborate, "elaborate", side_effect=AssertionError("proof search ran during replay")):
+        replayed, reason = session.replay_saved_certificate(fixed_proof, repaired)
+    ensure(replayed, f"repaired assertion failed search-off Rocq replay: {reason}")
+
+
 def _invalidation_and_force_replay_raw() -> None:
     # Part A: premise edit with identical assertion text.
     source = b"""module PremiseInvalidation;
@@ -431,6 +468,7 @@ def cases() -> list[Case]:
         Case("budget-exhaustion-residual-and-explicit-lemma-replay", _budget_exhaustion_and_explicit_lemma,
              lane="toolchain"),
         Case("search-off-saved-certificate-replay", _search_off_certificate_replay, lane="toolchain"),
+        Case("guard-edit-and-explicit-lemma-repair", _guard_edit_and_lemma_repair, lane="toolchain"),
         Case("premise-and-dependency-invalidation-with-force-replay-raw", _invalidation_and_force_replay_raw,
              lane="toolchain"),
         Case("out-of-order-late-generation-reply-dropped", _out_of_order_late_reply_dropped, lane="toolchain"),

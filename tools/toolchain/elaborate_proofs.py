@@ -2477,6 +2477,8 @@ class _ProofsMixin:
             name = f"{self.emission_prefix}_assert_{start}_{end}_{len(self.inline_assertions)}"
             witness = f"Definition {name} : {self.render(signature)} :=\n  {self.render(definition)}."
             self.inline_assertions.append(((start, end), witness))
+            if self.assertion_inspection is not None:
+                self.assertion_inspection.observe(start, result.type, environment)
         return result
 
     def _assertion_proof(

@@ -18,6 +18,7 @@ from toolchain import (
 from toolchain.ast import Name, position
 from toolchain.authoring import Finding, generic_type_findings
 from toolchain.elaborate import CheckedElaboration, Elaboration
+from toolchain.elaborate_holes import CheckedAssertion
 from toolchain.hashing import file_sha256
 from toolchain.surface import nodes
 
@@ -42,14 +43,17 @@ def _build(parser: Path) -> holdfast_parser.Build:
 class Compilation(Elaboration):
     findings: tuple[Finding, ...] = ()
     precedence_operands: tuple[tuple[Finding, int, int], ...] = ()
+    checked_assertions: tuple[CheckedAssertion, ...] = ()
 
 
-def inspect_source(source: bytes, parsed: object) -> Compilation:
+def inspect_source(source: bytes, parsed: object, *, inspect_assertions: bool = False) -> Compilation:
     """Inspect accepted syntax after complete exact-source semantic checking."""
-    translation = holdfast_elaborate.elaborate(source, parsed)
+    translation, elaborator = holdfast_elaborate._checked_elaboration(
+        source, parsed, inspect_assertions=inspect_assertions)
     ast = cast("holdfast_parser.Json", cast("dict[str, object]", parsed)["ast"])
     findings, operands = inspect_checked(source, ast, translation)
-    return Compilation(translation.module, translation.gallina, findings, operands)
+    assertions = elaborator.assertion_inspection.finish() if elaborator.assertion_inspection is not None else ()
+    return Compilation(translation.module, translation.gallina, findings, operands, assertions)
 
 
 def inspect_checked(source: bytes, ast: holdfast_parser.Json, translation: CheckedElaboration,
@@ -99,10 +103,10 @@ def _operator(node: dict[str, holdfast_parser.Json]) -> str:
     return cast("str", operator["text"])
 
 
-def compile_source(source: bytes, parser: Path) -> Compilation:
+def compile_source(source: bytes, parser: Path, *, inspect_assertions: bool = False) -> Compilation:
     """Parse and elaborate HoldFast source with the given native parser binary."""
     parsed = holdfast_parser.parse_source(_build(parser), source, surface=True)
-    return inspect_source(source, parsed)
+    return inspect_source(source, parsed, inspect_assertions=inspect_assertions)
 
 
 def evaluate_source(source: bytes, expression: str, value_type: ValueType,

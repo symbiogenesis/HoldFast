@@ -4,7 +4,7 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-from toolchain.ast import HoldFastError, position
+from toolchain.ast import HoldFastError, Site, position
 from toolchain.elaborate_types import _SORT, Node, _Binding, _Meta, _Term
 
 if TYPE_CHECKING:
@@ -12,6 +12,9 @@ if TYPE_CHECKING:
 
 MAX_HOLES = 128
 MAX_GOAL_BYTES = 65_536
+MAX_CHECKED_ASSERTIONS = 128
+MAX_BRANCH_FACTS = 128
+MAX_ASSERTION_COMPARISON_BYTES = 16_384
 _UNREACHED = "Checking did not reach this site"
 _EMPTY = "Empty local context"
 _CONTEXT_LIMIT = "Local context exceeds the diagnostic budget"
@@ -39,9 +42,57 @@ class AssertionGoal:
 
 
 class AssertionGoalError(HoldFastError):
-    def __init__(self, failure: HoldFastError, goal: AssertionGoal) -> None:
+    def __init__(self, failure: HoldFastError, goal: AssertionGoal, branch_facts: tuple[str, ...] | None) -> None:
         super().__init__(failure.kind, failure.line, failure.column, failure.message)
         self.goal = goal
+        self.branch_facts = branch_facts
+
+
+@dataclass(frozen=True)
+class CheckedAssertion:
+    site: Site
+    expected: str
+    branch_facts: tuple[str, ...]
+
+
+class AssertionInspection:
+    def __init__(self, elaborator: _Elaborator) -> None:
+        self.renderer = HoleInspection(elaborator, budget=MAX_ASSERTION_COMPARISON_BYTES)
+        self.assertions: dict[int, CheckedAssertion | None] = {}
+
+    def observe(self, start: int, goal: _Term, environment: dict[str, _Binding]) -> None:
+        if start in self.assertions:
+            if self.assertions[start] is None:
+                return
+        elif len(self.assertions) >= MAX_CHECKED_ASSERTIONS:
+            return
+        checker = self.renderer.elaborator
+        snapshot = None
+        if self.renderer.remaining > 0 and len(checker.active_facts) <= MAX_BRANCH_FACTS:
+            saved_work = checker.work
+            checker.work = MAX_ASSERTION_COMPARISON_BYTES
+            try:
+                names = self.renderer._names(environment)
+
+                def rendered(term: _Term) -> str:
+                    chunks: list[str] = []
+                    self.renderer._term(chunks, term, names)
+                    return "".join(chunks)
+
+                expected = rendered(goal)
+                branches = tuple(rendered(fact) for fact in checker.active_facts)
+                snapshot = CheckedAssertion(position(checker.protocol.source[:start].decode("utf-8")), expected, branches)
+            except (HoldFastError, RecursionError):
+                self.renderer.remaining = 0
+            finally:
+                checker.work = saved_work
+        if start not in self.assertions:
+            self.assertions[start] = snapshot
+        elif self.assertions[start] != snapshot:
+            self.assertions[start] = None
+
+    def finish(self) -> tuple[CheckedAssertion, ...]:
+        return tuple(snapshot for _, snapshot in sorted(self.assertions.items()) if snapshot is not None)
 
 
 class OpenGoalsError(HoldFastError):
@@ -58,12 +109,12 @@ class OpenGoalsError(HoldFastError):
 
 
 class HoleInspection:
-    def __init__(self, elaborator: _Elaborator) -> None:
+    def __init__(self, elaborator: _Elaborator, *, budget: int = MAX_GOAL_BYTES) -> None:
         self.elaborator = elaborator
         self.observations: dict[int, tuple[str | None, str]] = {}
         self.pending_types: dict[int, tuple[int, _Meta, dict[int, str]]] = {}
         self.placeholders: dict[int, str] = {}
-        self.remaining = MAX_GOAL_BYTES - len(elaborator.protocol.holes) * max(len(_EMPTY), len(_UNREACHED))
+        self.remaining = budget - len(elaborator.protocol.holes) * max(len(_EMPTY), len(_UNREACHED))
 
     def _write(self, chunks: list[str], text: str) -> None:
         self.remaining -= len(text.encode("utf-8"))
@@ -125,7 +176,8 @@ class HoleInspection:
         return {cast("int", binding.term.value): name for name, binding in environment.items()
                 if binding.term.kind == "var"}
 
-    def _context(self, environment: dict[str, _Binding], facts: tuple[_Binding, ...], names: dict[int, str]) -> str:
+    def _context(self, environment: dict[str, _Binding], facts: tuple[_Binding, ...], names: dict[int, str],
+                 *, branch_facts: list[str] | None = None) -> str:
         checker = self.elaborator
         chunks: list[str] = []
 
@@ -141,7 +193,11 @@ class HoleInspection:
                 self._write(chunks, " = ")
                 self._term(chunks, binding.term, names)
         for fact in checker.active_facts:
-            entry("branch fact ", fact)
+            entry("branch fact ")
+            first = len(chunks)
+            self._term(chunks, fact, names)
+            if branch_facts is not None:
+                branch_facts.append("".join(chunks[first:]))
         for proof in facts:
             entry("hypothesis ", proof.type)
         for name, (mode, owner, fields) in checker.local_borrows.items():
@@ -164,10 +220,17 @@ class HoleInspection:
         except HoldFastError:
             return failure
         try:
-            context = self._context(environment, facts, names)
+            branches = [] if (self.elaborator.assertion_inspection is not None
+                              and len(self.elaborator.active_facts) <= MAX_BRANCH_FACTS) else None
+            context = self._context(environment, facts, names, branch_facts=branches)
         except HoldFastError:
             context = _CONTEXT_LIMIT
-        return AssertionGoalError(failure, AssertionGoal("".join(chunks), context))
+            branches = None
+        goal = "".join(chunks)
+        comparison = (tuple(branches) if branches is not None
+                      and len(goal.encode("utf-8")) + sum(len(fact.encode("utf-8")) for fact in branches)
+                      <= MAX_ASSERTION_COMPARISON_BYTES else None)
+        return AssertionGoalError(failure, AssertionGoal(goal, context), comparison)
 
     def _resolved_types(self) -> None:
         checker = self.elaborator

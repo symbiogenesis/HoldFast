@@ -2577,6 +2577,15 @@ from the previous source leaves the current unresolved goal in place.
 Q25au remains open for the copy-prefix guard, cleanup token and suspended
 parent in the [composed release fixture](../language/core-design.md#typed-holes-and-invalidation).
 
+The [inline assertion repair exercise](../tooling/playground.md#repair-an-inline-assertion)
+removes a guard conjunct while preserving the assertion. The local Problems
+panel shows lost branch facts from the previous check beside the current
+unresolved goal. A named lemma repairs the assertion, and saved-certificate
+replay in Rocq succeeds with proof search disabled. The controls cover an
+unrelated edit, a late compiler reply and a compiler dependency change.
+[Playground controls](../../tools/tests/test_holdfast_playground_math.py) ·
+[Replay controls](../../tools/tests/test_holdfast_diagnostic_session.py)
+
 `tools/toolchain/diagnostic_session.py` (`holdfast-parser diagnose-session`)
 adds generation-tracked `DiagnosticSession` orchestration across typed holes,
 budget-exhausted inline assertions (`pending-budget-exhausted`), copy-guard,

@@ -1426,6 +1426,15 @@ kbd {
     overflow-wrap: anywhere;
 }
 
+.diagnostic-history {
+    display: block;
+    margin-top: 8px;
+    color: #e3c1a9;
+    font: 12px/1.65 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .diagnostic-clean {
     padding: 15px 16px;
     border: 1px solid #2c4a42;

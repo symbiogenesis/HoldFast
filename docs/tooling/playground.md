@@ -99,8 +99,11 @@ Console replies add expression and result type.
 
 The local Problems panel shows goal position, status, expected type and context.
 Unproved assertions are marked at `assert` with their proposition, local facts
-and exhausted search limit when applicable. Premise edits invalidate the result
-even for identical assertion text. The service checks parser, bytecode
+and exhausted search limit when applicable. When a single guard line changes
+above an unchanged assertion, the panel can show branch facts lost since the
+previous successful check. The earlier facts are labeled as history and the
+current assertion stays unresolved. Premise edits invalidate the result even
+for identical assertion text. The service checks parser, bytecode
 interpreter, Python and mathematical frontend inputs around compile and evaluate.
 The page polls that generation every three seconds. Dependency changes clear
 diagnostics and output and expire pending replies. Restart to prepare the changed
@@ -111,6 +114,22 @@ versioned overlays for hover, definition, references, symbols, inlay hints and
 semantic tokens. Formatting returns a version-bound edit. Source-derived
 content renders as text. Compile and evaluate survive Monaco failure.
 [Language server](lsp-prototype.md)
+
+### Repair an inline assertion
+
+In the local Playground, paste the [proof repair example](../../examples/proof_repair.hf)
+into the editor and wait for a successful check. In `EnabledFlag`, replace
+`enabled && Flip(Flip(flag)) == flag` in the guard with `enabled` and leave the
+assertion as written. Open **Problems**. The assertion still asks for double
+negation, and the earlier branch fact from the conjunction appears below the
+current context.
+
+Change the assertion to `assert Flip(Flip(flag)) == flag by DoubleNegation(flag);`.
+The lemma proves double negation by cases, so the check succeeds under the
+shorter guard and the history clears. The diagnostic-session control replays the
+saved repair in Rocq with proof search off.
+[Replay control](../../tools/tests/test_holdfast_diagnostic_session.py) ·
+[Fedorin on proof repair](https://danilafe.com/blog/verifiable_language/#proof-repair)
 
 ## Local transport
 
@@ -133,15 +152,20 @@ and `Authorization: Bearer TOKEN`.
 | `/api/evaluate` | `{ "source": "UTF-8 text", "expression": "text", "valueType": "Nat or bool" }` | `ok`, `sourceHash`, `valueType`, `value` (decimal or Boolean text) |
 | `/api/authoring` | `{ "source": "UTF-8 text" }` | `ok`, `sourceHash`, `findings`, `bindingPreview` |
 
+Successful compile replies can include `checkedAssertions`, an ordered list of
+inline assertion locations and contexts. Entries have `line`, `column`,
+`expected` and `branchFacts`. Positions use one-based compiler coordinates.
+The list is advisory and can omit locations that exceed diagnostic limits.
+
 Compiler refusals return `ok: false`, the source hash, and an `error` object
 with `kind`, `message`, `line` and `column`. Compile refusals also return
-`editorServices`. Position fields use one-based compiler coordinates.
+`editorServices`.
 Named-goal refusals carry an ordered `goals` array. Its entries have
 `name`, `line`, `column`, `status`, nullable `expected` and `context`.
 An unresolved inline assertion can carry `assertionGoal` with `status`,
-`expected` and `context`. Its location comes from the `error` object and
-identifies the `assert` keyword. The goal stays `unresolved` when the error
-kind is `limit`.
+`expected`, `context` and optional `branchFacts`. Its location comes from the
+`error` object and identifies the `assert` keyword. The goal stays `unresolved`
+when the error kind is `limit`.
 HTTP 200 compile and evaluation replies, including compiler refusals, carry
 the prepared input digest in the `X-HoldFast-Compiler-Generation` header.
 Expression diagnostics identify expression context. Transport refusals use
@@ -196,6 +220,8 @@ exercise compile/evaluate, injection refusal, response validation and the
 browser assets. They check a proof through the native HTTP worker with
 sufficient and exhausted search budgets, a changed premise, and an explicit
 repair under the same limit. Rocq independently replays the emitted assertions.
+The browser control checks historical facts across a guard edit, and clears the
+comparison after a dependency change or an edit outside that guard.
 The controls require every built-in example to pass the browser and
 native mathematical lints, as well as the pure authoring lints where the pure
 compiler supports the example. Browser interaction and independent editor

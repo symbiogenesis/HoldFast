@@ -23,7 +23,7 @@ from toolchain.elaborate_borrows import _BorrowMixin
 from toolchain.elaborate_contract_lints import _ContractLintsMixin
 from toolchain.elaborate_declarations import _DeclarationsMixin
 from toolchain.elaborate_graded import _GradedMixin
-from toolchain.elaborate_holes import HoleInspection
+from toolchain.elaborate_holes import AssertionInspection, HoleInspection
 from toolchain.elaborate_intrinsics import _IntrinsicsMixin
 from toolchain.elaborate_patterns import _PatternsMixin
 from toolchain.elaborate_proofs import _ProofsMixin
@@ -144,6 +144,7 @@ class _Elaborator(
         self.protocol = protocol
         self._init_graded_state()
         self.hole_inspection: HoleInspection | None = None
+        self.assertion_inspection: AssertionInspection | None = None
         self.navigation: Navigation | None = None
         self.checked_grade_annotations: set[int] = set()
         self.checked_caller_required: dict[str, str] = {}
@@ -3167,9 +3168,13 @@ def _checked_elaboration(
     graded_context: graded_source.SharedReplayContext | None = None,
     phase: Callable[[str], AbstractContextManager[object]] = nullcontext,
     origins: list[GallinaOrigin] | None = None,
+    inspect_assertions: bool = False,
 ) -> tuple[CheckedElaboration, _Elaborator]:
+    prepared = _prepare_module(source, parsed)
+    if inspect_assertions:
+        prepared.elaborator.assertion_inspection = AssertionInspection(prepared.elaborator)
     return _elaborate_module(
-        _prepare_module(source, parsed), available_modules=available_modules, package_scope=package_scope,
+        prepared, available_modules=available_modules, package_scope=package_scope,
         navigation=navigation, require_word_proofs=require_word_proofs, infer_grades=infer_grades,
         enable_zero_type_use_skip=enable_zero_type_use_skip, graded_context=graded_context, phase=phase,
         origins=origins,
