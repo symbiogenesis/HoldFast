@@ -13,6 +13,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import cast
@@ -3118,6 +3119,25 @@ def _proof_module_body(output: list[str]) -> tuple[str, int]:
     return definitions + "\n\n" + rewritten, len(shared) + 1
 
 
+@dataclass(frozen=True, slots=True)
+class _PreparedModule:
+    name: str
+    snapshot: object
+    root: Node
+    elaborator: _Elaborator
+
+
+def _prepare_module(source: bytes, parsed: object) -> _PreparedModule:
+    protocol = _Protocol(source)
+    try:
+        snapshot = _detach_parsed(parsed)
+        root = protocol.decode(snapshot)
+        elaborator = _Elaborator(protocol)
+        return _PreparedModule(elaborator.name(root["name"]), snapshot, root, elaborator)
+    except RecursionError as error:
+        raise protocol.error("limit", "elaboration nesting exceeds the host stack bound") from error
+
+
 def _checked_elaboration(
     source: bytes,
     parsed: object,
@@ -3132,14 +3152,34 @@ def _checked_elaboration(
     phase: Callable[[str], AbstractContextManager[object]] = nullcontext,
     origins: list[GallinaOrigin] | None = None,
 ) -> tuple[CheckedElaboration, _Elaborator]:
-    protocol = _Protocol(source)
+    return _elaborate_module(
+        _prepare_module(source, parsed), available_modules=available_modules, package_scope=package_scope,
+        navigation=navigation, require_word_proofs=require_word_proofs, infer_grades=infer_grades,
+        enable_zero_type_use_skip=enable_zero_type_use_skip, graded_context=graded_context, phase=phase,
+        origins=origins,
+    )
+
+
+def _elaborate_module(
+    prepared: _PreparedModule,
+    *,
+    available_modules: dict[str, _Elaborator] | None,
+    package_scope: PackageScope | None,
+    navigation: Navigation | None,
+    require_word_proofs: bool,
+    enable_zero_type_use_skip: bool,
+    infer_grades: bool = False,
+    graded_context: graded_source.SharedReplayContext | None = None,
+    phase: Callable[[str], AbstractContextManager[object]] = nullcontext,
+    origins: list[GallinaOrigin] | None = None,
+) -> tuple[CheckedElaboration, _Elaborator]:
+    snapshot, root, elaborator = prepared.snapshot, prepared.root, prepared.elaborator
+    protocol = elaborator.protocol
+    source = protocol.source
     try:
-        snapshot = _detach_parsed(parsed)
-        root = protocol.decode(snapshot)
-        elaborator = _Elaborator(protocol)
         elaborator.require_word_proofs = require_word_proofs
         elaborator.enable_zero_type_use_skip = enable_zero_type_use_skip
-        module = elaborator.name(root["name"])
+        module = prepared.name
         elaborator.module_name = module
         elaborator.navigation = navigation
         generated_module = gallina_module_name(module)
@@ -3333,15 +3373,14 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
                       enable_zero_type_use_skip: bool = True,
                       telemetry: dict[str, tuple[int, int]] | None = None) -> dict[str, CheckedElaboration]:
     """Check a linked module graph in dependency order, with one owner per import path."""
-    decoded: dict[str, tuple[bytes, object, _Protocol, Node, list[tuple[str, Node]]]] = {}
-    order_names: list[str] = []
+    decoded: dict[str, tuple[_PreparedModule, list[tuple[str, Node]]]] = {}
     for src, parsed in modules:
-        protocol = _Protocol(src)
-        root = protocol.decode(parsed)
-        probe = _Elaborator(protocol)
-        mod_name = probe.name(root["name"])
+        prepared = _prepare_module(src, parsed)
+        root, probe = prepared.root, prepared.elaborator
+        protocol = probe.protocol
+        mod_name = prepared.name
         if mod_name in decoded:
-            previous = hashlib.sha256(decoded[mod_name][0]).hexdigest()
+            previous = hashlib.sha256(decoded[mod_name][0].elaborator.protocol.source).hexdigest()
             current = hashlib.sha256(src).hexdigest()
             raise protocol.error("name", f"duplicate module '{mod_name}' in package (source SHA256 {previous} and {current})", root)
         deps = [
@@ -3349,8 +3388,7 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
             for decl in probe.nodes(root["declarations"])
             if decl["kind"] == "import"
         ]
-        decoded[mod_name] = (src, parsed, protocol, root, deps)
-        order_names.append(mod_name)
+        decoded[mod_name] = prepared, deps
 
     active: list[str] = []
     visited: set[str] = set()
@@ -3358,11 +3396,11 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
 
     def visit(mod_name: str) -> None:
         active.append(mod_name)
-        _, _, proto, _, deps = decoded[mod_name]
+        prepared, deps = decoded[mod_name]
         for dep_name, imp_node in deps:
             if dep_name in active:
                 cycle = " -> ".join([*active[active.index(dep_name):], dep_name])
-                raise proto.error("name", f"circular module import: {cycle}", imp_node)
+                raise prepared.elaborator.protocol.error("name", f"circular module import: {cycle}", imp_node)
             if dep_name in decoded and dep_name not in visited:
                 visit(dep_name)
         active.pop()
@@ -3371,11 +3409,13 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
 
     if scopes is not None and scopes.keys() != decoded.keys():
         raise ValueError("manifest module names differ from source declarations")
-    for mname in order_names:
+    for mname, (prepared, deps) in decoded.items():
         if scopes is not None:
-            for dependency, site in decoded[mname][4]:
+            for dependency, site in deps:
                 if dependency not in scopes[mname].modules:
-                    raise decoded[mname][2].error("name", f"module '{mname}' has no declared dependency on '{dependency}'", site)
+                    raise prepared.elaborator.protocol.error(
+                        "name", f"module '{mname}' has no declared dependency on '{dependency}'", site
+                    )
         if mname not in visited:
             visit(mname)
 
@@ -3387,13 +3427,13 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
     with ExitStack() as pkg_grade_stack:
         graded_context = graded_source.SharedReplayContext(pkg_grade_stack)
         for mname in topo:
-            src, parsed, _, _, _ = decoded[mname]
             try:
-                elab, elaborator = _checked_elaboration(src, parsed, available_modules=available, require_word_proofs=require_word_proofs,
-                                                        package_scope=scopes[mname] if scopes is not None else None,
-                                                        navigation=navigation,
-                                                        enable_zero_type_use_skip=enable_zero_type_use_skip,
-                                                        graded_context=graded_context)
+                prepared, _ = decoded.pop(mname)
+                elab, elaborator = _elaborate_module(
+                    prepared, available_modules=available, require_word_proofs=require_word_proofs,
+                    package_scope=scopes[mname] if scopes is not None else None, navigation=navigation,
+                    enable_zero_type_use_skip=enable_zero_type_use_skip, graded_context=graded_context,
+                )
                 if telemetry is not None:
                     telemetry[mname] = (elaborator.substitute_calls, elaborator.substitute_skips)
                 if scopes is not None:
