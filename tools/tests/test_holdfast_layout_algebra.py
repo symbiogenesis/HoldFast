@@ -80,17 +80,27 @@ def _lens_runtime_cheri_and_rocq_replay() -> None:
     ensure(lens.get(updated, "kind") == 0x2A5, "lens set/get roundtrip failed")
     ensure(lens.get(updated, "flags") == 0x1F, "frame law violated on sibling bitfield")
 
+    base_rocq = (TOOLS / "rocq" / "layout_lenses.v").read_bytes()
     compiler = [*proofenv.rocq_command(), "-q"]
     with tempfile.TemporaryDirectory(prefix="holdfast-layout-emit-") as tmp:
         directory = Path(tmp)
         rocq_cache.materialize_units(
             directory,
-            [("emitted_layout.v", verdict.emitted_gallina.encode("utf-8"))],
+            [
+                ("layout_lenses.v", base_rocq),
+                ("emitted_layout.v", verdict.emitted_gallina.encode("utf-8")),
+            ],
             compiler=compiler,
         )
         audit_file = directory / "AuditEmittedLayout.v"
         audit_file.write_text(
             "Require Import emitted_layout.\n"
+            "Print Assumptions LayoutModel_CheriPacketDesc.disjoint_flags_kind.\n"
+            "Print Assumptions LayoutModel_CheriPacketDesc.disjoint_flags_cap_ptr.\n"
+            "Print Assumptions LayoutModel_CheriPacketDesc.cheri_aligned_cap_ptr.\n"
+            "Print Assumptions LayoutModel_CheriPacketDesc.get_set_same_kind.\n"
+            "Print Assumptions LayoutModel_CheriPacketDesc.get_set_other_flags_kind.\n"
+            "Print Assumptions LayoutModel_CheriPacketDesc.zero_padding_preserves_cap_ptr.\n"
             "Print Assumptions LayoutModel_CheriPacketDesc.layout_total_byte_aligned.\n",
             encoding="utf-8",
         )
@@ -103,8 +113,8 @@ def _lens_runtime_cheri_and_rocq_replay() -> None:
             check=True,
             timeout=180,
         )
-        solver_ledger.audit(report.stdout, 1, "LayoutModel_CheriPacketDesc", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["emitted_layout"])
+        solver_ledger.audit(report.stdout, 7, "LayoutModel_CheriPacketDesc", ())
+        reported_axioms = rocq_cache.check_kernel(directory, ["layout_lenses", "emitted_layout"])
         ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 

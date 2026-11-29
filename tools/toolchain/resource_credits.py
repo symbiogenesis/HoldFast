@@ -105,17 +105,22 @@ class CreditChecker:
         if errors:
             return CreditVerdict(False, initial_credits, balance, potential, bounded_steps, "", tuple(errors))
 
+        op_expr, proof_expr = self._compile_steps_to_rocq(steps, initial_credits, initial_potential)
         gallina = (
             "(* SPDX-License-Identifier: Apache-2.0 *)\n"
             "From Stdlib Require Import Arith.PeanoNat Lia.\n"
+            "Require Import resource_credits.\n"
             f"Module CreditBudget_{name}.\n"
-            f"Definition budget_init : nat := {initial_credits}.\n"
-            f"Definition budget_steps : nat := {bounded_steps}.\n"
-            f"Definition budget_rem : nat := {balance}.\n"
-            "Theorem budget_terminates_and_conserves :\n"
-            f"  budget_steps + budget_rem <= budget_init + {max(0, initial_potential - potential)}.\n"
+            f"Definition prog_op : ResourceCredits.CreditOp := {op_expr}.\n"
+            "Lemma prog_potential_judg :\n"
+            f"  ResourceCredits.PotentialJudg {initial_credits} {initial_potential} prog_op {balance} {potential}.\n"
             "Proof.\n"
-            "  unfold budget_steps, budget_rem, budget_init. lia.\n"
+            f"  {proof_expr}\n"
+            "Qed.\n"
+            "Theorem budget_terminates_and_conserves :\n"
+            f"  {initial_credits} + {initial_potential} >= ResourceCredits.op_steps prog_op + {balance} + {potential}.\n"
+            "Proof.\n"
+            "  exact (ResourceCredits.potential_judg_sound _ _ _ _ _ prog_potential_judg).\n"
             "Qed.\n"
             f"End CreditBudget_{name}.\n"
         )
@@ -128,3 +133,75 @@ class CreditChecker:
             emitted_gallina=gallina,
             errors=(),
         )
+
+    def _compile_steps_to_rocq(
+        self,
+        steps: tuple[CostStep, ...],
+        init_c: int,
+        init_p: int,
+    ) -> tuple[str, str]:
+        if not steps:
+            return (
+                "ResourceCredits.OpNoop",
+                f"exact (ResourceCredits.PJ_Base {init_c} {init_c} {init_p} ResourceCredits.OpNoop (ResourceCredits.CJ_Noop {init_c})).",
+            )
+        bal = init_c
+        pot = init_p
+        compiled: list[tuple[str, int, int, int, int, str]] = []
+        for s in steps:
+            b0, p0 = bal, pot
+            if s.kind in ("tick", "frame_call"):
+                bal -= s.amount
+                op = f"(ResourceCredits.OpTick {s.amount})"
+                pr = (
+                    f"(ResourceCredits.PJ_Base {b0} {bal} {p0} {op} "
+                    f"(eq_rect ({s.amount} + {bal}) (fun k => ResourceCredits.CreditJudg k {op} {bal}) "
+                    f"(ResourceCredits.CJ_Tick {s.amount} {bal}) {b0} eq_refl))"
+                )
+            elif s.kind == "deposit_potential":
+                bal -= s.amount
+                pot += s.amount
+                op = "(ResourceCredits.OpTick 0)"
+                pr = (
+                    f"(eq_rect ({s.amount} + {bal}) "
+                    f"(fun k => ResourceCredits.PotentialJudg k {p0} {op} {bal} {pot}) "
+                    f"(eq_rect ({p0} + {s.amount}) (fun kp => ResourceCredits.PotentialJudg ({s.amount} + {bal}) {p0} {op} {bal} kp) "
+                    f"(ResourceCredits.PJ_Deposit {bal} {p0} {s.amount}) {pot} eq_refl) {b0} eq_refl)"
+                )
+            elif s.kind == "release_potential":
+                pot -= s.amount
+                bal += s.amount
+                op = "(ResourceCredits.OpTick 0)"
+                pr = (
+                    f"(eq_rect ({s.amount} + {pot}) "
+                    f"(fun kp => ResourceCredits.PotentialJudg {b0} kp {op} {bal} {pot}) "
+                    f"(eq_rect ({b0} + {s.amount}) (fun k => ResourceCredits.PotentialJudg {b0} ({s.amount} + {pot}) {op} k {pot}) "
+                    f"(ResourceCredits.PJ_Release {b0} {pot} {s.amount}) {bal} eq_refl) {p0} eq_refl)"
+                )
+            else:
+                need = s.iterations * s.amount
+                bal -= need
+                body = f"(ResourceCredits.OpTick {s.amount})"
+                op = f"(ResourceCredits.OpRepeat {s.iterations} {body})"
+                inner = (
+                    f"(eq_rect ({s.amount} + 0) (fun k => ResourceCredits.CreditJudg k {body} 0) "
+                    f"(ResourceCredits.CJ_Tick {s.amount} 0) {s.amount} eq_refl)"
+                )
+                rep_cj = (
+                    f"(eq_rect ({s.iterations} * {s.amount} + {bal}) "
+                    f"(fun k => ResourceCredits.CreditJudg k {op} {bal}) "
+                    f"(ResourceCredits.CJ_Repeat {s.iterations} {bal} {body} {s.amount} {inner}) {b0} eq_refl)"
+                )
+                pr = f"(ResourceCredits.PJ_Base {b0} {bal} {p0} {op} {rep_cj})"
+            compiled.append((op, b0, p0, bal, pot, pr))
+
+        if len(compiled) == 1:
+            return compiled[0][0], f"exact {compiled[0][5]}."
+
+        acc_op, b_start, p_start, _, _, acc_pr = compiled[0]
+        for op, _, _, b_end, p_end, pr in compiled[1:]:
+            acc_op = f"(ResourceCredits.OpSeq {acc_op} {op})"
+            acc_pr = (
+                f"(ResourceCredits.PJ_Seq {b_start} {p_start} _ _ {b_end} {p_end} _ _ {acc_pr} {pr})"
+            )
+        return acc_op, f"exact {acc_pr}."

@@ -61,15 +61,44 @@ class LayoutValidator:
             return LayoutVerdict(False, "", tuple(errors))
 
         field_defs = "\n".join(
-            f"Definition field_{f.name}_off : nat := {f.bit_off}.\n"
-            f"Definition field_{f.name}_width : nat := {f.bit_width}."
+            f"Definition field_{f.name} : LayoutLenses.BitRange := LayoutLenses.mkBitRange {f.bit_off} {f.bit_width}."
+            for f in spec.fields
+        )
+        disjoint_lemmas = "\n".join(
+            f"Theorem disjoint_{f.name}_{g.name} : LayoutLenses.ranges_disjoint field_{f.name} field_{g.name}.\n"
+            f"Proof.\n  unfold field_{f.name}, field_{g.name}, LayoutLenses.ranges_disjoint; cbn; lia.\nQed.\n"
+            f"Theorem get_set_other_{f.name}_{g.name} : forall v mem,\n"
+            f"  LayoutLenses.get_bits field_{g.name} (LayoutLenses.set_bits field_{f.name} v mem) = LayoutLenses.get_bits field_{g.name} mem.\n"
+            f"Proof.\n  intros v mem. apply LayoutLenses.get_set_other. exact disjoint_{f.name}_{g.name}.\nQed."
+            for i, f in enumerate(spec.fields)
+            for g in spec.fields[i + 1 :]
+        )
+        cheri_lemmas = "\n".join(
+            f"Theorem cheri_aligned_{f.name} : LayoutLenses.cheri_cap_aligned field_{f.name}.\n"
+            f"Proof.\n  unfold field_{f.name}, LayoutLenses.cheri_cap_aligned; cbn; split; reflexivity.\nQed."
+            for f in spec.fields
+            if f.is_cheri_cap
+        )
+        field_list = "; ".join(f"field_{f.name}" for f in spec.fields)
+        lens_lemmas = "\n".join(
+            f"Theorem get_set_same_{f.name} : forall v mem,\n"
+            f"  LayoutLenses.get_bits field_{f.name} (LayoutLenses.set_bits field_{f.name} v mem) = v mod (Nat.pow 2 {f.bit_width}).\n"
+            f"Proof.\n  intros v mem. exact (LayoutLenses.get_set_same field_{f.name} v mem).\nQed.\n"
+            f"Theorem zero_padding_preserves_{f.name} : forall mem,\n"
+            f"  LayoutLenses.get_bits field_{f.name} (LayoutLenses.mask_declared [{field_list}] mem) = LayoutLenses.get_bits field_{f.name} mem.\n"
+            f"Proof.\n  intro mem. apply LayoutLenses.zero_padding_preserves_field. cbn; tauto.\nQed."
             for f in spec.fields
         )
         gallina = (
             "(* SPDX-License-Identifier: Apache-2.0 *)\n"
-            "From Stdlib Require Import Arith.PeanoNat Lia.\n"
+            "From Stdlib Require Import Lists.List Arith.PeanoNat Lia.\n"
+            "Require Import layout_lenses.\n"
+            "Import ListNotations.\n"
             f"Module LayoutModel_{spec.name}.\n"
             f"{field_defs}\n"
+            f"{disjoint_lemmas}\n"
+            f"{cheri_lemmas}\n"
+            f"{lens_lemmas}\n"
             "Theorem layout_total_byte_aligned : exists k, "
             f"{spec.total_bits} = 8 * k.\n"
             "Proof.\n"

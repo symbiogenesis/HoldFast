@@ -17,9 +17,14 @@ _CREDIT_PROOFS = (
     "credit_soundness",
     "credit_frame_rule",
     "credit_conservation",
+    "credit_split",
     "finite_credit_implies_termination",
+    "loop_exec_bounded_by_credits",
+    "potential_judg_sound",
     "two_stack_enqueue_amortized",
     "two_stack_dequeue_amortized",
+    "two_stack_enqueue_potential_judg",
+    "two_stack_dequeue_potential_judg",
 )
 
 
@@ -59,7 +64,7 @@ def _rocq_resource_credit_proofs() -> None:
 def _emitted_budget_rocq_replay() -> None:
     checker = CreditChecker()
     # Two enqueues (each costs 1 + deposits 1 potential), then dequeue flush draws 2 potential
-    verdict = checker.verify_budget(
+    verdict1 = checker.verify_budget(
         name="TwoStackFlush",
         initial_credits=5,
         initial_potential=0,
@@ -73,21 +78,40 @@ def _emitted_budget_rocq_replay() -> None:
         ),
         require_exact_zero=True,
     )
-    ensure(verdict.accepted and verdict.remaining_credits == 0, "amortized queue budget should pass")
-    solver_ledger.check_kernel_profile(verdict.emitted_gallina)
+    verdict2 = checker.verify_budget(
+        name="BoundedLoopBatch",
+        initial_credits=8,
+        initial_potential=1,
+        steps=(
+            CostStep("hdr_work", "tick", 2),
+            CostStep("scan_loop", "loop", 2, iterations=3),
+        ),
+        require_exact_zero=True,
+    )
+    ensure(verdict1.accepted and verdict1.remaining_credits == 0, "amortized queue budget should pass")
+    ensure(verdict2.accepted and verdict2.remaining_credits == 0, "loop batch budget should pass")
+    ensure(verdict1.emitted_gallina != verdict2.emitted_gallina, "distinct step sequences must compile distinctly")
+    solver_ledger.check_kernel_profile(verdict1.emitted_gallina)
+    solver_ledger.check_kernel_profile(verdict2.emitted_gallina)
 
+    base_rocq = (TOOLS / "rocq" / "resource_credits.v").read_bytes()
     compiler = [*proofenv.rocq_command(), "-q"]
     with tempfile.TemporaryDirectory(prefix="holdfast-credits-emit-") as tmp:
         directory = Path(tmp)
         rocq_cache.materialize_units(
             directory,
-            [("credit_budget.v", verdict.emitted_gallina.encode("utf-8"))],
+            [
+                ("resource_credits.v", base_rocq),
+                ("credit_budget1.v", verdict1.emitted_gallina.encode("utf-8")),
+                ("credit_budget2.v", verdict2.emitted_gallina.encode("utf-8")),
+            ],
             compiler=compiler,
         )
         audit_file = directory / "AuditBudget.v"
         audit_file.write_text(
-            "Require Import credit_budget.\n"
-            "Print Assumptions CreditBudget_TwoStackFlush.budget_terminates_and_conserves.\n",
+            "Require Import credit_budget1 credit_budget2.\n"
+            "Print Assumptions CreditBudget_TwoStackFlush.budget_terminates_and_conserves.\n"
+            "Print Assumptions CreditBudget_BoundedLoopBatch.budget_terminates_and_conserves.\n",
             encoding="utf-8",
         )
         report = subprocess.run(
@@ -99,8 +123,10 @@ def _emitted_budget_rocq_replay() -> None:
             check=True,
             timeout=180,
         )
-        solver_ledger.audit(report.stdout, 1, "CreditBudget_TwoStackFlush", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["credit_budget"])
+        solver_ledger.audit(report.stdout, 2, "CreditBudget_Compiled", ())
+        reported_axioms = rocq_cache.check_kernel(
+            directory, ["resource_credits", "credit_budget1", "credit_budget2"]
+        )
         ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 

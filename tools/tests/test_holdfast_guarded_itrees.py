@@ -14,10 +14,14 @@ from toolchain.guarded_itrees import CopatternNode, GuardednessChecker, simulate
 INDEPENDENT_CASES = True
 
 _ITREE_PROOFS = (
+    "eutt_n_refl",
+    "eutt_n_tau_l",
+    "eutt_n_tau_r",
     "bind_ret_l",
     "bind_ret_r",
     "bind_assoc",
     "guarded_iter_productive",
+    "guarded_iter_coherent",
     "interp_ret",
     "interp_bind",
     "echo_server_responds",
@@ -67,30 +71,54 @@ def _emitted_service_rocq_replay() -> None:
             ),
         ),
     )
-    verdict = simulate_finite_horizon(
+    verdict1 = simulate_finite_horizon(
         echo_loop,
         fuel=5,
         handled_events=frozenset({"recv_packet", "send_packet"}),
     )
-    ensure(verdict.accepted and verdict.productive, "echo loop should be productive")
+    ensure(verdict1.accepted and verdict1.productive, "echo loop should be productive")
     ensure(
-        verdict.observed_events == ("recv_packet", "send_packet", "recv_packet", "send_packet", "recv_packet"),
-        f"unexpected observed trace: {verdict.observed_events}",
+        verdict1.observed_events == ("recv_packet", "send_packet", "recv_packet", "send_packet", "recv_packet"),
+        f"unexpected observed trace: {verdict1.observed_events}",
     )
-    solver_ledger.check_kernel_profile(verdict.emitted_gallina)
 
+    tau_heartbeat = CopatternNode(
+        kind="tau",
+        children=(
+            CopatternNode(
+                kind="vis",
+                event="heartbeat",
+                children=(CopatternNode(kind="reccall"),),
+            ),
+        ),
+    )
+    verdict2 = simulate_finite_horizon(
+        tau_heartbeat,
+        fuel=4,
+        handled_events=frozenset({"heartbeat"}),
+    )
+    ensure(verdict2.accepted and verdict2.productive, "heartbeat loop should be productive")
+    ensure(verdict1.emitted_gallina != verdict2.emitted_gallina, "distinct services must emit distinct Gallina")
+    solver_ledger.check_kernel_profile(verdict1.emitted_gallina)
+    solver_ledger.check_kernel_profile(verdict2.emitted_gallina)
+
+    base_rocq = (TOOLS / "rocq" / "guarded_itrees.v").read_bytes()
     compiler = [*proofenv.rocq_command(), "-q"]
     with tempfile.TemporaryDirectory(prefix="holdfast-itree-emit-") as tmp:
         directory = Path(tmp)
         rocq_cache.materialize_units(
             directory,
-            [("emitted_itree.v", verdict.emitted_gallina.encode("utf-8"))],
+            [
+                ("guarded_itrees.v", base_rocq),
+                ("emitted_echo.v", verdict1.emitted_gallina.encode("utf-8")),
+                ("emitted_heartbeat.v", verdict2.emitted_gallina.encode("utf-8")),
+            ],
             compiler=compiler,
         )
         audit_file = directory / "AuditEmittedITree.v"
         audit_file.write_text(
-            "Require Import emitted_itree.\n"
-            "Print Assumptions EmittedReactiveService.unroll_echo_productive.\n",
+            "Require Import emitted_echo.\n"
+            "Print Assumptions EmittedReactiveService.service_productive.\n",
             encoding="utf-8",
         )
         report = subprocess.run(
@@ -103,7 +131,25 @@ def _emitted_service_rocq_replay() -> None:
             timeout=180,
         )
         solver_ledger.audit(report.stdout, 1, "EmittedReactiveService", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["emitted_itree"])
+        audit2 = directory / "AuditEmittedITree2.v"
+        audit2.write_text(
+            "Require Import emitted_heartbeat.\n"
+            "Print Assumptions EmittedReactiveService.service_productive.\n",
+            encoding="utf-8",
+        )
+        report2 = subprocess.run(
+            [*compiler, audit2.name],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout=180,
+        )
+        solver_ledger.audit(report2.stdout, 1, "EmittedReactiveService", ())
+        reported_axioms = rocq_cache.check_kernel(
+            directory, ["guarded_itrees", "emitted_echo", "emitted_heartbeat"]
+        )
         ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
