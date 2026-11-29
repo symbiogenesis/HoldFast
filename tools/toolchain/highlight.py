@@ -18,11 +18,11 @@ TREE_SITTER_CONFLICTS = [
     ["parameter_open", "parenthesized_type_bba64590cf"],
     ["statement_expression", "local_kind"],
     ["prefix_with_cea602bb37", "postfix_with_6638f242a8"],
-    ["qualified_name_248b89b443", "value_identifier"],
-    ["qualified_name_248b89b443", "value_identifier", "annotation_path"],
+    ["qualified_name_ab7db09a2d", "value_identifier"],
+    ["qualified_name_ab7db09a2d", "value_identifier", "annotation_path"],
     ["statement_expression", "open_paren", "parenthesized_type_bba64590cf", "atom_with_e019598904"],
     ["statement_expression", "open_paren", "parenthesized_type_bba64590cf"],
-    ["qualified_name_248b89b443", "annotation_path"],
+    ["qualified_name_ab7db09a2d", "annotation_path"],
     ["open_paren", "parenthesized_type_bba64590cf"],
 ]
 PUNCTUATION = {
@@ -111,7 +111,9 @@ def tree_sitter_grammar(root: Path) -> str:
                             [part.strip() for part in rhs.split("|")])
     terminals = {token: json.dumps(word) for word, token in lexer_keywords(root).items()}
     terminals.update({name: json.dumps(value) for name, value in PUNCTUATION.items()})
-    terminals.update({"IDENT": "$.identifier", "ANNOTATION_NAME": 'choice($.identifier, "Nat", "bool")',
+    # The compiler reserves `shared` only before `ref`. The editor grammar also
+    # admits the literal in identifier positions where keyword lexing wins.
+    terminals.update({"IDENT": "$.identifier", "ANNOTATION_NAME": 'choice($.identifier, "Nat", "bool", "shared")',
                       "DECIMAL": "$.number", "NUMBER": "$.number", "STRING": "$.string",
                       "INTERPOLATED_STRING": "$.interpolated_string", "CHARACTER": "$.character",
                       "LIFETIME": "$.lifetime", "HOLE": "$.hole", "SHARED": '"shared"', "EOF": ""})

@@ -77,7 +77,7 @@ public Unit RelocatePrefix<ghost usize M, ghost usize N>(ref Slots<u32, M> dst, 
 }
 """),
         ("short-circuit-propagation", """module ShortCircuitReplay;
-public union Option<T> { None(); Some(T Value); }
+public union Option<T> { None; Some(T Value); }
 public union Result<T,E> { Ok(T Value); Err(E Error); }
 public definition Option<bool> AndOption(bool left, Option<bool> right) => Some(left && right?);
 public definition Option<bool> OrOption(bool left, Option<bool> right) => Some(left || right?);
@@ -488,8 +488,8 @@ public lemma ExprIfIsCheck()
     ensures (ExprIfIs(3) == 12 && HasSuccessor(3) && !HasSuccessor(0)) == true
     proof { assert (ExprIfIs(3) == 12 && HasSuccessor(3) && !HasSuccessor(0)) == true; }
 public lemma FormatCounterLength()
-    ensures Written(FormatCounter(Counter(Value: 2, Limit: 5))) == 17
-    proof { assert Written(FormatCounter(Counter(Value: 2, Limit: 5))) == 17; }
+    ensures FormatCounter(Counter(Value: 2, Limit: 5)).Written == 17
+    proof { assert FormatCounter(Counter(Value: 2, Limit: 5)).Written == 17; }
 """),
         ("tagged-union-declarations-and-elimination", """module UnionReplay;
 public union Option<TValue> {
@@ -1352,7 +1352,7 @@ public Nat RoundTripOwned()
         ("effects-missing-call",
          "public u32 Helper(u32 x) { return x; } public u32 Wrong(u32 x) effects none { return Helper(x); }", "type"),
         ("propagation-earlier-sibling-effect-order",
-         "public union Option<T> { None(); Some(T Value); } "
+         "public union Option<T> { None; Some(T Value); } "
          "public bool Tick(ref Nat count) { count = count + 1; return true; } "
          "public definition Option<bool> Combine(bool first, bool second) => Some(second); "
          "public Option<bool> Wrong() { var count = 0; "

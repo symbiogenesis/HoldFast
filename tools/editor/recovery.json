@@ -3,16 +3,25 @@
   "positive_recovery": {},
   "negative_parse_groups": [
     {
-      "reason": "Tree-sitter's contextual keyword lexer can recover reserved words as names in positions where the compiler's lexer refuses them.",
-      "cases": ["by-remains-reserved", "lifts-remains-reserved", "open-is-reserved", "handle-keyword-parameter-refused"]
+      "reason": "Tree-sitter's contextual keyword lexer can recover reserved words and retired void as names in positions where the compiler's lexer refuses them.",
+      "cases": ["by-remains-reserved", "lifts-remains-reserved", "open-is-reserved", "handle-keyword-parameter-refused", "void-retired", "when-as-identifier"]
     },
     {
       "reason": "Compiler declaration actions enforce modifier ordering, multiplicity and applicability, constant initialization and proof-signature restrictions; highlighting retains their token structure.",
-      "cases": ["repeated-const-function", "const-non-callable-declaration", "constant-missing-initializer", "property-async-modifier", "property-const-modifier", "legacy-proof-signature-refused"]
+      "cases": ["repeated-const-function", "const-non-callable-declaration", "constant-missing-initializer", "property-async-modifier", "property-const-modifier", "legacy-proof-signature-refused", "distinct-const-modifier"]
     },
     {
-      "reason": "Compiler pattern actions enforce constructor capitalization, qualification, nullary spelling and complete binding shape; highlighting retains the enclosing expression or pattern structure.",
-      "cases": ["nullary-constructor-pattern-parentheses", "qualified-nullary-constructor-pattern-parentheses", "lowercase-constructor-declaration", "lowercase-constructor-pattern", "qualified-lowercase-pattern", "expression-binding-incomplete-pattern", "local-constructor-incomplete-argument", "local-nullary-constructor-pattern-parentheses", "local-qualified-nullary-constructor-pattern-parentheses", "local-lowercase-constructor-pattern", "incomplete-product-binding"]
+      "reason": "Compiler actions enforce constructor capitalization, qualification and nullary spelling, complete binding shape, pattern grades and as-pattern binder names. Highlighting retains the enclosing syntax.",
+      "cases": [
+        "nullary-constructor-pattern-parentheses", "qualified-nullary-constructor-pattern-parentheses",
+        "nullary-constructor-empty-parens", "lowercase-constructor-declaration",
+        "lowercase-constructor-pattern", "qualified-lowercase-pattern",
+        "expression-binding-incomplete-pattern", "local-constructor-incomplete-argument",
+        "local-nullary-constructor-pattern-parentheses", "local-qualified-nullary-constructor-pattern-parentheses",
+        "local-lowercase-constructor-pattern", "incomplete-product-binding",
+        "nullary-pattern-grade", "wildcard-pattern-grade", "constructor-pattern-grade",
+        "as-pattern-wildcard-binder", "as-pattern-uppercase-binder"
+      ]
     },
     {
       "reason": "The compiler's lexical admission rules refuse null and null-conditional spellings; the editor can recover them as identifiers, propagation and member punctuation.",
@@ -33,6 +42,15 @@
     {
       "reason": "The editor can parse an angle-argument expression before operators outside the compiler's following-token set.",
       "cases": ["bare-generic-before-greater", "bare-generic-before-plus"]
+    },
+    {
+      "reason": "Compiler expression actions require comparison chains to be monotonic and exclude != from chains. The editor retains their operand and operator structure.",
+      "cases": [
+        "nonassociative-unequal", "non-monotonic-lt-gt", "non-monotonic-le-ge",
+        "non-monotonic-gt-lt", "non-monotonic-eq-lt-gt",
+        "chained-ne-all", "chained-eq-ne", "chained-lt-ne", "chained-ne-lt",
+        "generic-looking-comparison-group", "generic-looking-comparison-argument"
+      ]
     }
   ],
   "outside_editor_envelope": "Invalid UTF-8 and compiler resource-limit fixtures retain their compiler refusals; they are not accepted as editor syntax or projected beyond the declared 65,536-byte source limit."

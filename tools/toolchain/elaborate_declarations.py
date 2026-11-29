@@ -2488,6 +2488,7 @@ class _DeclarationsMixin:
         environment: dict[str, _Binding],
         call_site: Node | None,
     ) -> tuple[dict[str, _Binding], dict[str, tuple[tuple[int, ...], tuple[_Term, ...]]]]:
+        # Candidate probes roll back their metavariables and solutions. Reapply the unique match.
         active_matches = []
         for key, witness in self.active_interface_witnesses.items():
             name, arguments = key
@@ -2495,28 +2496,29 @@ class _DeclarationsMixin:
                 continue
             with self.speculative_metas():
                 if all(self._try_unify(a, b) for a, b in zip(arguments, inst_t_args, strict=True)):
-                    active_matches.append((key, witness, self.metas))
+                    active_matches.append((key, witness))
         if len(active_matches) > 1:
             raise self.fail("type", f"ambiguous bounds for interface '{iface_name}'", call_site)
         if active_matches:
-            key, witness, selected_metas = active_matches[0]
-            self.restore_metas(selected_metas)
+            key, witness = active_matches[0]
+            for bound, target in zip(key[1], inst_t_args, strict=True):
+                self.unify(bound, target)
             return witness, self.active_interface_ensures.get(key, {})
 
         matches = []
         for instance in self.impls.get(iface_name, []):
             with self.speculative_metas():
-                arguments = self._match_impl_arguments(instance, inst_t_args, environment)
-                if arguments is not None:
-                    matches.append((instance, arguments, self.metas))
+                if self._match_impl_arguments(instance, inst_t_args, environment) is not None:
+                    matches.append(instance)
         if not matches:
             raise self.fail(
                 "type", f"no implementation of interface '{iface_name}' for the given type arguments", call_site,
             )
         if len(matches) > 1:
             raise self.fail("type", f"ambiguous implementations of interface '{iface_name}'", call_site)
-        impl_inst, g_metas, selected_metas = matches[0]
-        self.restore_metas(selected_metas)
+        impl_inst = matches[0]
+        g_metas = self._match_impl_arguments(impl_inst, inst_t_args, environment)
+        assert g_metas is not None  # noqa: S101
         g_sols = [self.whnf(self.resolve(gm)) for gm in g_metas]
         iface = self.interfaces_by_identity[iface_name]
         impl_witness_args: list[_Term] = []
