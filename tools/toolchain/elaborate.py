@@ -318,7 +318,7 @@ class _Elaborator(
 
     @staticmethod
     @cache
-    def _builtin_seed() -> "_Elaborator":
+    def _builtin_seed() -> _Elaborator:
         """Build the fixed symbol and binder tables once for isolated copies."""
         return _Elaborator(_Protocol(b""), _build_builtin_seed=True)
 
