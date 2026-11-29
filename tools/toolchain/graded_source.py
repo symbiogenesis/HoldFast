@@ -46,8 +46,8 @@ class _DomainSpec:
     domain: GradeDomain
     rocq_domain: str
     base_domain: str
-    check_fn: str
-    sound_thm: str
+    checker_name: str
+    soundness_theorem: str
     label: str
     subgraded: bool
     grade_type: str
@@ -62,8 +62,8 @@ _DOMAIN_SPECS: dict[GradeDomain, _DomainSpec] = {
         domain=GradeDomain.EXACT,
         rocq_domain="NatExactJoin",
         base_domain="NatExact",
-        check_fn="source_check_core",
-        sound_thm="source_check_core_sound",
+        checker_name="source_check_core",
+        soundness_theorem="source_check_core_sound",
         label="exact",
         subgraded=False,
         grade_type="nat",
@@ -75,8 +75,8 @@ _DOMAIN_SPECS: dict[GradeDomain, _DomainSpec] = {
         domain=GradeDomain.BOUND,
         rocq_domain="NatBoundJoin",
         base_domain="NatBound",
-        check_fn="source_check_core_sub",
-        sound_thm="source_check_core_sub_sound",
+        checker_name="source_check_core_sub",
+        soundness_theorem="source_check_core_sub_sound",
         label="bounded",
         subgraded=True,
         grade_type="nat",
@@ -88,8 +88,8 @@ _DOMAIN_SPECS: dict[GradeDomain, _DomainSpec] = {
         domain=GradeDomain.PRESENCE,
         rocq_domain="PresenceJoin",
         base_domain="Presence",
-        check_fn="source_check_core_sub",
-        sound_thm="source_check_core_sub_sound",
+        checker_name="source_check_core_sub",
+        soundness_theorem="source_check_core_sub_sound",
         label="presence",
         subgraded=True,
         grade_type="bool",
@@ -102,8 +102,8 @@ _DOMAIN_SPECS: dict[GradeDomain, _DomainSpec] = {
         domain=GradeDomain.LINEAR,
         rocq_domain="LinearDomain",
         base_domain="LinearBase",
-        check_fn="source_check_core",
-        sound_thm="source_check_core_sound",
+        checker_name="source_check_core",
+        soundness_theorem="source_check_core_sound",
         label="linear",
         subgraded=False,
         grade_type="lin_grade",
@@ -116,8 +116,8 @@ _DOMAIN_SPECS: dict[GradeDomain, _DomainSpec] = {
         domain=GradeDomain.AFFINE,
         rocq_domain="AffineDomain",
         base_domain="AffineBase",
-        check_fn="source_check_core_sub",
-        sound_thm="source_check_core_sub_sound",
+        checker_name="source_check_core_sub",
+        soundness_theorem="source_check_core_sub_sound",
         label="affine",
         subgraded=True,
         grade_type="aff_grade",
@@ -130,8 +130,8 @@ _DOMAIN_SPECS: dict[GradeDomain, _DomainSpec] = {
         domain=GradeDomain.SECURITY,
         rocq_domain="SecurityLoHi",
         base_domain="SecurityBase",
-        check_fn="source_check_core_sub",
-        sound_thm="source_check_core_sub_sound",
+        checker_name="source_check_core_sub",
+        soundness_theorem="source_check_core_sub_sound",
         label="security",
         subgraded=True,
         grade_type="sec_grade",
@@ -199,7 +199,7 @@ def _domain_spec(domain: GradeDomain) -> _DomainSpec:
 
 
 def domain_carrier_key(domain: GradeDomain) -> str:
-    """Return the Coq carrier key (``nat``, ``bool``, ...) for built-in ``domain``."""
+    """Return the Gallina carrier key (``nat``, ``bool``, ...) for built-in ``domain``."""
     return _DOMAIN_SPECS[domain].grade_type
 
 
@@ -3847,14 +3847,14 @@ def _certificate(
 ) -> str:
     if isinstance(domain, CustomDomainSpec):
         d_name = domain.rocq_name
-        check_fn = "source_check_core_sub" if domain.subgraded else "source_check_core"
+        checker_name = "source_check_core_sub" if domain.subgraded else "source_check_core"
         grade_ty = domain.carrier_key
         base_dom = domain.rocq_name
         subgraded = domain.subgraded
     else:
         spec = _domain_spec(domain)
         d_name = spec.rocq_domain
-        check_fn = spec.check_fn
+        checker_name = spec.checker_name
         grade_ty = spec.grade_type
         base_dom = spec.base_domain
         subgraded = spec.subgraded
@@ -3930,11 +3930,11 @@ def _certificate(
         lines.append(f"Definition source_open_env_{num} : cenv {d_name} := {defn.open_env_gallina}.")
         lines.append(f"Definition source_open_term_{num} : cterm {d_name} := {defn.open_body_gallina}.")
         lines.append(f"Definition source_open_type_{num} : cty {d_name} := {defn.open_ret_gallina}.")
-        open_call = f"({check_fn} (D := {d_name}) source_open_env_{num} source_open_term_{num} source_open_type_{num})"
+        open_call = f"({checker_name} (D := {d_name}) source_open_env_{num} source_open_term_{num} source_open_type_{num})"
         open_reports.append(open_call)
         if defn.context == "core":
             closed_reports.append(
-                f"({check_fn} (D := {d_name}) [] source_closed_term_{num} source_closed_type_{num})"
+                f"({checker_name} (D := {d_name}) [] source_closed_term_{num} source_closed_type_{num})"
             )
         else:
             uids_str = "[" + "; ".join(str(u) for u in defn.open_uids_db) + "]"
@@ -3988,7 +3988,7 @@ def _run_rocq(compiler: list[str], directory: Path, unit: str) -> subprocess.Com
                           text=True, encoding="utf-8", check=False, timeout=budget)
 
 
-def _tokenize_coq(text: str) -> list[str]:
+def _tokenize_gallina_value(text: str) -> list[str]:
     tokens: list[str] = []
     i = 0
     n = len(text)
@@ -4008,7 +4008,7 @@ def _tokenize_coq(text: str) -> list[str]:
     return tokens
 
 
-def _parse_coq_value(tokens: list[str], pos: int) -> tuple[object, int]:
+def _parse_gallina_value(tokens: list[str], pos: int) -> tuple[object, int]:
     tok = tokens[pos]
     if tok == "[":
         items: list[object] = []
@@ -4019,7 +4019,7 @@ def _parse_coq_value(tokens: list[str], pos: int) -> tuple[object, int]:
                 continue
             elems: list[object] = []
             while pos < len(tokens) and tokens[pos] not in (";", "]"):
-                elem, pos = _parse_coq_value(tokens, pos)
+                elem, pos = _parse_gallina_value(tokens, pos)
                 elems.append(elem)
             items.append(elems[0] if len(elems) == 1 else tuple(elems))
         return items, pos + 1
@@ -4027,7 +4027,7 @@ def _parse_coq_value(tokens: list[str], pos: int) -> tuple[object, int]:
         parts: list[object] = []
         pos += 1
         while pos < len(tokens) and tokens[pos] != ")":
-            item, pos = _parse_coq_value(tokens, pos)
+            item, pos = _parse_gallina_value(tokens, pos)
             parts.append(item)
         return tuple(parts), pos + 1
     if tok.isdigit():
@@ -4044,9 +4044,9 @@ def _extract_vm_evals(stdout: str) -> list[object]:
     results: list[object] = []
     pattern = re.compile(r"(?m)^\s*=\s*(.*?)\s*:\s*list\s+", re.DOTALL)
     for match in pattern.finditer(stdout):
-        tokens = _tokenize_coq(match.group(1))
+        tokens = _tokenize_gallina_value(match.group(1))
         if tokens:
-            parsed, _ = _parse_coq_value(tokens, 0)
+            parsed, _ = _parse_gallina_value(tokens, 0)
             results.append(parsed)
     return results
 
@@ -4285,10 +4285,10 @@ def _format_rocq_row_literal(row: list[object], domain: GradeDomain | CustomDoma
 def _pinned_theorems(lowerer: _CoreLowerer, rows: list[list[list[object]]]) -> str:
     domain = lowerer.domain
     d_name = domain.rocq_name if isinstance(domain, CustomDomainSpec) else _domain_spec(domain).rocq_domain
-    sound_thm = (
+    soundness_theorem = (
         ("source_check_core_sub_sound" if domain.subgraded else "source_check_core_sound")
         if isinstance(domain, CustomDomainSpec)
-        else _domain_spec(domain).sound_thm
+        else _domain_spec(domain).soundness_theorem
     )
     pinned_items = [
         "Ok [" + "; ".join(_format_rocq_row_literal(subrow, domain) for subrow in defn_rows) + "]"
@@ -4313,7 +4313,7 @@ def _pinned_theorems(lowerer: _CoreLowerer, rows: list[list[list[object]]]) -> s
             f"  CTypeDemand [] source_closed_type_{last_idx} exp_row /\\\n"
             f"  {'Subty [] (cresult_type j) source_closed_type_' + str(last_idx) if is_sub else 'cty_alpha_eq (cresult_type j) source_closed_type_' + str(last_idx)} /\\\n"
             f"  [[]; []; []] = ccomp_demand j :: ctype_demand_row j :: exp_row :: map (@ctype_uses {d_name}) [].\n"
-            f"Proof. apply {sound_thm}. vm_compute. reflexivity. Qed.\n"
+            f"Proof. apply {soundness_theorem}. vm_compute. reflexivity. Qed.\n"
         )
     else:
         pinned_theorems += (
@@ -4322,7 +4322,7 @@ def _pinned_theorems(lowerer: _CoreLowerer, rows: list[list[list[object]]]) -> s
             f"  CoreDerives source_open_env_{last_idx} source_open_term_{last_idx} j /\\\n"
             f"  CTypeDemand source_open_env_{last_idx} source_open_type_{last_idx} exp_row.\n"
             f"Proof.\n"
-            f"  destruct ({sound_thm} {d_name} source_open_env_{last_idx} source_open_term_{last_idx} source_open_type_{last_idx}\n"
+            f"  destruct ({soundness_theorem} {d_name} source_open_env_{last_idx} source_open_term_{last_idx} source_open_type_{last_idx}\n"
             f"    {pinned_items[-1].replace('Ok ', '', 1)}) as [j [exp_row [Hwf [Hd [Ht _]]]]].\n"
             f"  - vm_compute. reflexivity.\n"
             f"  - exists j, exp_row. repeat split; assumption.\n"

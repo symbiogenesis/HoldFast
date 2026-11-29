@@ -836,31 +836,31 @@ def _var_index_map(
     return {v: idx for idx, v in enumerate(ordered)}
 
 
-def emit_grade_coq(expr: GradeExpr, var_idx: Mapping[int | str, int]) -> str:
+def emit_grade_gallina(expr: GradeExpr, variable_indices: Mapping[int | str, int]) -> str:
     """Serialize a join-free :data:`GradeExpr` as a Rocq ``GradedSemiring.grade_expr``."""
     if isinstance(expr, GradeLit):
         return f"(GLit {expr.value})"
     if isinstance(expr, GradeVar):
-        return f"(GVar {var_idx[expr.var_id]})"
+        return f"(GVar {variable_indices[expr.var_id]})"
     if isinstance(expr, GradeAdd):
-        return f"(GAdd {emit_grade_coq(expr.lhs, var_idx)} {emit_grade_coq(expr.rhs, var_idx)})"
+        return f"(GAdd {emit_grade_gallina(expr.lhs, variable_indices)} {emit_grade_gallina(expr.rhs, variable_indices)})"
     if isinstance(expr, GradeMul):
-        return f"(GMul {emit_grade_coq(expr.lhs, var_idx)} {emit_grade_coq(expr.rhs, var_idx)})"
+        return f"(GMul {emit_grade_gallina(expr.lhs, variable_indices)} {emit_grade_gallina(expr.rhs, variable_indices)})"
     raise ValueError("GradeJoin cannot be emitted directly as GradedSemiring.grade_expr")
 
 
 def _emit_nat_expr(
     expr: GradeExpr,
-    var_idx: Mapping[int | str, int],
+    variable_indices: Mapping[int | str, int],
     domain: InferenceDomain,
 ) -> str:
     if isinstance(expr, GradeLit):
         val = (1 if expr.value > 0 else 0) if domain == InferenceDomain.PRESENCE else expr.value
         return str(val)
     if isinstance(expr, GradeVar):
-        return f"(rho_witness {var_idx[expr.var_id]})"
-    lhs = _emit_nat_expr(expr.lhs, var_idx, domain)
-    rhs = _emit_nat_expr(expr.rhs, var_idx, domain)
+        return f"(rho_witness {variable_indices[expr.var_id]})"
+    lhs = _emit_nat_expr(expr.lhs, variable_indices, domain)
+    rhs = _emit_nat_expr(expr.rhs, variable_indices, domain)
     if isinstance(expr, GradeAdd):
         if domain == InferenceDomain.PRESENCE:
             return f"(if (Nat.ltb 0 ({lhs} + {rhs})) then 1 else 0)"
@@ -891,11 +891,11 @@ def _emit_certificate(
     assignments: dict[int | str, int],
     metas: Sequence[GradeMeta],
 ) -> GradeCertificate:
-    var_idx = _var_index_map(constraints, assignments, metas)
+    variable_indices = _var_index_map(constraints, assignments, metas)
     module_name = "GradedInferenceCert"
     rho_arms = "".join(
         f"  | {idx} => {assignments[v]}\n"
-        for v, idx in sorted(var_idx.items(), key=lambda item: item[1])
+        for v, idx in sorted(variable_indices.items(), key=lambda item: item[1])
         if v in assignments
     )
     lines = [
@@ -933,8 +933,8 @@ def _emit_certificate(
             and _poly_le(pl, pr)
         )
         if universal_eq:
-            gl = emit_grade_coq(c.lhs, var_idx)
-            gr = emit_grade_coq(c.rhs, var_idx)
+            gl = emit_grade_gallina(c.lhs, variable_indices)
+            gr = emit_grade_gallina(c.rhs, variable_indices)
             lines.extend([
                 f"Theorem {thm_name} : forall rho,",
                 f"  eval_grade rho {gl} = eval_grade rho {gr}.",
@@ -944,8 +944,8 @@ def _emit_certificate(
                 "",
             ])
         elif universal_le:
-            gl = emit_grade_coq(c.lhs, var_idx)
-            gr = emit_grade_coq(c.rhs, var_idx)
+            gl = emit_grade_gallina(c.lhs, variable_indices)
+            gr = emit_grade_gallina(c.rhs, variable_indices)
             lines.extend([
                 f"Theorem {thm_name} : forall rho,",
                 f"  eval_grade rho {gl} <= eval_grade rho {gr}.",
@@ -955,8 +955,8 @@ def _emit_certificate(
                 "",
             ])
         else:
-            nl = _emit_nat_expr(c.lhs, var_idx, domain)
-            nr = _emit_nat_expr(c.rhs, var_idx, domain)
+            nl = _emit_nat_expr(c.lhs, variable_indices, domain)
+            nr = _emit_nat_expr(c.rhs, variable_indices, domain)
             if domain == InferenceDomain.NAT_EXACT:
                 lines.extend([
                     f"Theorem {thm_name} : @allows NatExact ({nl}) ({nr}).",

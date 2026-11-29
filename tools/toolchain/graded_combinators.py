@@ -563,7 +563,7 @@ def _collect_base_names(ty: CombinatorType) -> set[str]:
     return _collect_base_names(ty.domain) | _collect_base_names(ty.codomain)
 
 
-def _emit_type_coq(
+def emit_type_gallina(
     ty: CombinatorType,
     base_map: Mapping[str, int],
     var_map: Mapping[int | str, int],
@@ -573,15 +573,15 @@ def _emit_type_coq(
             return "CUnitTy"
         return f"(CBase {base_map[ty.name]})"
     if isinstance(ty, PairType):
-        return f"(CProd {_emit_type_coq(ty.left, base_map, var_map)} {_emit_type_coq(ty.right, base_map, var_map)})"
+        return f"(CProd {emit_type_gallina(ty.left, base_map, var_map)} {emit_type_gallina(ty.right, base_map, var_map)})"
     if isinstance(ty, SumType):
-        return f"(CSum {_emit_type_coq(ty.left, base_map, var_map)} {_emit_type_coq(ty.right, base_map, var_map)})"
+        return f"(CSum {emit_type_gallina(ty.left, base_map, var_map)} {emit_type_gallina(ty.right, base_map, var_map)})"
     if isinstance(ty, BoxType):
-        return f"(CBox {gi.emit_grade_coq(ty.grade, var_map)} {_emit_type_coq(ty.payload, base_map, var_map)})"
+        return f"(CBox {gi.emit_grade_gallina(ty.grade, var_map)} {emit_type_gallina(ty.payload, base_map, var_map)})"
     return (
-        f"(CArr {gi.emit_grade_coq(ty.allowance, var_map)} "
-        f"{_emit_type_coq(ty.domain, base_map, var_map)} "
-        f"{_emit_type_coq(ty.codomain, base_map, var_map)})"
+        f"(CArr {gi.emit_grade_gallina(ty.allowance, var_map)} "
+        f"{emit_type_gallina(ty.domain, base_map, var_map)} "
+        f"{emit_type_gallina(ty.codomain, base_map, var_map)})"
     )
 
 
@@ -689,9 +689,9 @@ def _derive_plan(
         output_ty = PairType(BoxType(pair_type.left, grade), BoxType(pair_type.right, grade), pair_type.record_name)
         sig = ArrowType(gi.GradeLit(1), input_ty, output_ty)
 
-        def coq_term(bmap: Mapping[str, int], vmap: Mapping[int | str, int]) -> str:
-            qg = gi.emit_grade_coq(grade, vmap)
-            in_c = _emit_type_coq(input_ty, bmap, vmap)
+        def render_term_gallina(bmap: Mapping[str, int], vmap: Mapping[int | str, int]) -> str:
+            qg = gi.emit_grade_gallina(grade, vmap)
+            in_c = emit_type_gallina(input_ty, bmap, vmap)
             return (
                 f"(CLam 1 (GLit 1) {in_c} "
                 f"(CLetBox 2 (GLit 1) (CVar 1) "
@@ -711,7 +711,7 @@ def _derive_plan(
             f"        }},\n"
             f"    }};"
         )
-        return sig, hf, coq_term(
+        return sig, hf, render_term_gallina(
             {name: idx for idx, name in enumerate(sorted(_collect_base_names(sig)))},
             {v: idx for idx, v in enumerate(sorted(_collect_type_grade_vars(sig), key=gi._var_sort_key))},
         )
@@ -752,9 +752,9 @@ def _derive_plan(
         sig = ArrowType(gi.GradeLit(1), input_ty, output_ty)
         bmap = {name: idx for idx, name in enumerate(sorted(_collect_base_names(sig)))}
         vmap = {v: idx for idx, v in enumerate(sorted(_collect_type_grade_vars(sig), key=gi._var_sort_key))}
-        qg = gi.emit_grade_coq(grade, vmap)
-        in_c = _emit_type_coq(input_ty, bmap, vmap)
-        term_coq = (
+        qg = gi.emit_grade_gallina(grade, vmap)
+        in_c = emit_type_gallina(input_ty, bmap, vmap)
+        term_gallina = (
             f"(CLam 1 (GLit 1) {in_c} "
             f"(CLetPair 2 3 (GLit 1) (CVar 1) "
             f"(CLetBox 4 (GLit 1) (CVar 2) "
@@ -773,7 +773,7 @@ def _derive_plan(
             f"        }},\n"
             f"    }};"
         )
-        return sig, hf, term_coq
+        return sig, hf, term_gallina
 
     if combinator == "push_sum":
         if sum_type is None:
@@ -817,11 +817,11 @@ def _derive_plan(
         sig = ArrowType(gi.GradeLit(1), input_ty, output_ty)
         bmap = {name: idx for idx, name in enumerate(sorted(_collect_base_names(sig)))}
         vmap = {v: idx for idx, v in enumerate(sorted(_collect_type_grade_vars(sig), key=gi._var_sort_key))}
-        qg = gi.emit_grade_coq(grade, vmap)
-        in_c = _emit_type_coq(input_ty, bmap, vmap)
-        bl_c = _emit_type_coq(BoxType(sum_type.left, grade), bmap, vmap)
-        br_c = _emit_type_coq(BoxType(sum_type.right, grade), bmap, vmap)
-        term_coq = (
+        qg = gi.emit_grade_gallina(grade, vmap)
+        in_c = emit_type_gallina(input_ty, bmap, vmap)
+        bl_c = emit_type_gallina(BoxType(sum_type.left, grade), bmap, vmap)
+        br_c = emit_type_gallina(BoxType(sum_type.right, grade), bmap, vmap)
+        term_gallina = (
             f"(CLam 1 (GLit 1) {in_c} "
             f"(CLetBox 2 (GLit 1) (CVar 1) "
             f"(CMatchSum 3 4 {qg} (CVar 2) "
@@ -839,7 +839,7 @@ def _derive_plan(
             f"        }},\n"
             f"    }};"
         )
-        return sig, hf, term_coq
+        return sig, hf, term_gallina
 
     if payload_type is None:
         return CombinatorRefusal(combinator, domain, "structure", f"{combinator} requires a payload_type")
@@ -904,10 +904,10 @@ def _derive_plan(
         sig = ArrowType(gi.GradeLit(1), input_ty, output_ty)
         bmap = {name: idx for idx, name in enumerate(sorted(_collect_base_names(sig)))}
         vmap = {v: idx for idx, v in enumerate(sorted(_collect_type_grade_vars(sig), key=gi._var_sort_key))}
-        qg = gi.emit_grade_coq(grade, vmap)
-        rg = gi.emit_grade_coq(inner_grade, vmap)
-        in_c = _emit_type_coq(input_ty, bmap, vmap)
-        term_coq = (
+        qg = gi.emit_grade_gallina(grade, vmap)
+        rg = gi.emit_grade_gallina(inner_grade, vmap)
+        in_c = emit_type_gallina(input_ty, bmap, vmap)
+        term_gallina = (
             f"(CLam 1 (GLit 1) {in_c} "
             f"(CLetBox 2 (GLit 1) (CVar 1) "
             f"(CLetBox 3 {qg} (CVar 2) "
@@ -922,7 +922,7 @@ def _derive_plan(
             f"        }},\n"
             f"    }};"
         )
-        return sig, hf, term_coq
+        return sig, hf, term_gallina
 
     if combinator == "duplicate_box":
         if not rules.admits_contraction or not _is_duplicable(payload_type):
@@ -945,10 +945,10 @@ def _derive_plan(
         sig = ArrowType(gi.GradeLit(1), input_ty, output_ty)
         bmap = {name: idx for idx, name in enumerate(sorted(_collect_base_names(sig)))}
         vmap = {v: idx for idx, v in enumerate(sorted(_collect_type_grade_vars(sig), key=gi._var_sort_key))}
-        qg = gi.emit_grade_coq(grade, vmap)
-        rg = gi.emit_grade_coq(inner_grade, vmap)
-        in_c = _emit_type_coq(input_ty, bmap, vmap)
-        term_coq = (
+        qg = gi.emit_grade_gallina(grade, vmap)
+        rg = gi.emit_grade_gallina(inner_grade, vmap)
+        in_c = emit_type_gallina(input_ty, bmap, vmap)
+        term_gallina = (
             f"(CLam 1 (GLit 1) {in_c} "
             f"(CLetBox 2 (GLit 1) (CVar 1) "
             f"(CPromote {qg} (CPromote {rg} (CVar 2)))))"
@@ -961,7 +961,7 @@ def _derive_plan(
             f"Box<{_format_type_hf(payload_type)}, {_format_grade_hf(inner_grade)}>(x)),\n"
             f"    }};"
         )
-        return sig, hf, term_coq
+        return sig, hf, term_gallina
 
     if combinator == "extract_box":
         check_one = _check_domain_allows(gi.GradeLit(1), grade, domain)
@@ -984,8 +984,8 @@ def _derive_plan(
         sig = ArrowType(gi.GradeLit(1), input_ty, output_ty)
         bmap = {name: idx for idx, name in enumerate(sorted(_collect_base_names(sig)))}
         vmap = {v: idx for idx, v in enumerate(sorted(_collect_type_grade_vars(sig), key=gi._var_sort_key))}
-        in_c = _emit_type_coq(input_ty, bmap, vmap)
-        term_coq = (
+        in_c = emit_type_gallina(input_ty, bmap, vmap)
+        term_gallina = (
             f"(CLam 1 (GLit 1) {in_c} "
             f"(CLetBox 2 (GLit 1) (CVar 1) (CVar 2)))"
         )
@@ -996,7 +996,7 @@ def _derive_plan(
             f"        Box(x) => x,\n"
             f"    }};"
         )
-        return sig, hf, term_coq
+        return sig, hf, term_gallina
 
     # weaken_box : Box<A, q'> -> Box<A, q>
     if target_grade is None:
@@ -1031,9 +1031,9 @@ def _derive_plan(
     sig = ArrowType(gi.GradeLit(1), input_ty, output_ty)
     bmap = {name: idx for idx, name in enumerate(sorted(_collect_base_names(sig)))}
     vmap = {v: idx for idx, v in enumerate(sorted(_collect_type_grade_vars(sig), key=gi._var_sort_key))}
-    qg_out = gi.emit_grade_coq(target_grade, vmap)
-    in_c = _emit_type_coq(input_ty, bmap, vmap)
-    term_coq = (
+    qg_out = gi.emit_grade_gallina(target_grade, vmap)
+    in_c = emit_type_gallina(input_ty, bmap, vmap)
+    term_gallina = (
         f"(CLam 1 (GLit 1) {in_c} "
         f"(CLetBox 2 (GLit 1) (CVar 1) (CPromote {qg_out} (CVar 2))))"
     )
@@ -1044,7 +1044,7 @@ def _derive_plan(
         f"        Box(x) => Box<{_format_type_hf(payload_type)}, {_format_grade_hf(target_grade)}>(x),\n"
         f"    }};"
     )
-    return sig, hf, term_coq
+    return sig, hf, term_gallina
 
 
 def emit_kernel_module_gallina(
@@ -1052,8 +1052,8 @@ def emit_kernel_module_gallina(
     checked_name: str,
     theorem_name: str,
     domain: gi.InferenceDomain,
-    term_coq: str,
-    type_coq: str,
+    term_gallina: str,
+    type_gallina: str,
 ) -> tuple[str, str, str]:
     """Build a replayable Rocq verification unit backed by ``CombinatorKernel``."""
     allows_prop, allowsb_fn, sound_lemma, zero_lemma = rocq_domain_config(domain)
@@ -1065,8 +1065,8 @@ def emit_kernel_module_gallina(
         f"Module {module_name}.",
         "Import CombinatorKernel.",
         "",
-        f"Definition candidate_term : cterm := {term_coq}.",
-        f"Definition candidate_type : cty := {type_coq}.",
+        f"Definition candidate_term : cterm := {term_gallina}.",
+        f"Definition candidate_type : cty := {type_gallina}.",
         "",
         f"Theorem {checked_name} :",
         f"  cinfer {allowsb_fn} [] candidate_term =",
@@ -1116,8 +1116,8 @@ def _emit_mode_crossing_gallina(
     vmap = {v: idx for idx, v in enumerate(sorted(_collect_type_grade_vars(sig), key=gi._var_sort_key))}
     profiles = _collect_base_profiles(payload_type)
     pure_ids = [idx for name, idx in sorted(bmap.items(), key=lambda kv: kv[1]) if profiles.get(name, False)]
-    payload_coq = _emit_type_coq(payload_type, bmap, vmap)
-    grade_coq = gi.emit_grade_coq(grade, vmap)
+    payload_gallina = emit_type_gallina(payload_type, bmap, vmap)
+    grade_gallina = gi.emit_grade_gallina(grade, vmap)
     if pure_ids:
         arms = "\n".join(f"  | {idx} => true" for idx in pure_ids)
         pure_base_def = (
@@ -1140,8 +1140,8 @@ def _emit_mode_crossing_gallina(
         "Import CombinatorKernel.",
         "",
         pure_base_def,
-        f"Definition candidate_payload : cty := {payload_coq}.",
-        f"Definition candidate_grade : grade_expr := {grade_coq}.",
+        f"Definition candidate_payload : cty := {payload_gallina}.",
+        f"Definition candidate_grade : grade_expr := {grade_gallina}.",
         "",
         "Theorem cross_mode_checked :",
         "  mode_cross_check pure_base candidate_payload candidate_grade = true.",
@@ -1165,20 +1165,20 @@ def _emit_combinator_gallina(
     combinator: CombinatorName,
     domain: gi.InferenceDomain,
     sig: ArrowType,
-    term_coq: str,
+    term_gallina: str,
 ) -> tuple[str, str, str]:
     if combinator == "cross_mode" and isinstance(sig.codomain, BoxType):
         return _emit_mode_crossing_gallina(sig, sig.domain, sig.codomain.grade)
     bmap = {name: idx for idx, name in enumerate(sorted(_collect_base_names(sig)))}
     vmap = {v: idx for idx, v in enumerate(sorted(_collect_type_grade_vars(sig), key=gi._var_sort_key))}
-    sig_coq = _emit_type_coq(sig, bmap, vmap)
+    signature_gallina = emit_type_gallina(sig, bmap, vmap)
     return emit_kernel_module_gallina(
         f"Derived_{combinator}",
         f"{combinator}_checked",
         f"{combinator}_sound",
         domain,
-        term_coq,
-        sig_coq,
+        term_gallina,
+        signature_gallina,
     )
 
 
@@ -1224,7 +1224,7 @@ def try_derive_combinator(
     )
     if isinstance(plan, CombinatorRefusal):
         return plan
-    sig, body_hf, term_coq = plan
+    sig, body_hf, term_gallina = plan
     holdfast_source = "\n".join([
         "// SPDX-License-Identifier: Apache-2.0",
         "module DerivedCombinators;",
@@ -1232,7 +1232,7 @@ def try_derive_combinator(
         body_hf,
     ]) + "\n"
     gallina, module_name, theorem_name = _emit_combinator_gallina(
-        combinator, resolved_rules.domain, sig, term_coq
+        combinator, resolved_rules.domain, sig, term_gallina
     )
     derivation = CombinatorDerivation(
         combinator=combinator,

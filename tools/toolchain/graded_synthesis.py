@@ -371,7 +371,7 @@ def _collect_sterm_types(term: STerm) -> set[str]:
     return names
 
 
-def _emit_sterm_coq(
+def _emit_term_gallina(
     term: STerm,
     var_ids: Mapping[str, int],
     base_map: Mapping[str, int],
@@ -384,13 +384,13 @@ def _emit_sterm_coq(
     if isinstance(term, SUnit):
         return "CUnit"
     if isinstance(term, SPair):
-        return f"(CPair {_emit_sterm_coq(term.left, var_ids, base_map, next_id)} {_emit_sterm_coq(term.right, var_ids, base_map, next_id)})"
+        return f"(CPair {_emit_term_gallina(term.left, var_ids, base_map, next_id)} {_emit_term_gallina(term.right, var_ids, base_map, next_id)})"
     if isinstance(term, SLetPair):
-        scrut = _emit_sterm_coq(term.scrutinee, var_ids, base_map, next_id)
+        scrut = _emit_term_gallina(term.scrutinee, var_ids, base_map, next_id)
         lx = next_id[0]
         rx = next_id[0] + 1
         next_id[0] += 2
-        body = _emit_sterm_coq(
+        body = _emit_term_gallina(
             term.body,
             {**var_ids, term.left_var: lx, term.right_var: rx},
             base_map,
@@ -398,33 +398,33 @@ def _emit_sterm_coq(
         )
         return f"(CLetPair {lx} {rx} (GLit {term.scale}) {scrut} {body})"
     if isinstance(term, SPromote):
-        return f"(CPromote (GLit {term.grade}) {_emit_sterm_coq(term.body, var_ids, base_map, next_id)})"
+        return f"(CPromote (GLit {term.grade}) {_emit_term_gallina(term.body, var_ids, base_map, next_id)})"
     if isinstance(term, SLetBox):
-        scrut = _emit_sterm_coq(term.scrutinee, var_ids, base_map, next_id)
+        scrut = _emit_term_gallina(term.scrutinee, var_ids, base_map, next_id)
         bx = next_id[0]
         next_id[0] += 1
-        body = _emit_sterm_coq(term.body, {**var_ids, term.var_name: bx}, base_map, next_id)
+        body = _emit_term_gallina(term.body, {**var_ids, term.var_name: bx}, base_map, next_id)
         return f"(CLetBox {bx} (GLit {term.scale}) {scrut} {body})"
     if isinstance(term, SInl):
-        return f"(CInl {gc._emit_type_coq(term.right_ty, base_map, {})} {_emit_sterm_coq(term.body, var_ids, base_map, next_id)})"
+        return f"(CInl {gc.emit_type_gallina(term.right_ty, base_map, {})} {_emit_term_gallina(term.body, var_ids, base_map, next_id)})"
     if isinstance(term, SInr):
-        return f"(CInr {gc._emit_type_coq(term.left_ty, base_map, {})} {_emit_sterm_coq(term.body, var_ids, base_map, next_id)})"
+        return f"(CInr {gc.emit_type_gallina(term.left_ty, base_map, {})} {_emit_term_gallina(term.body, var_ids, base_map, next_id)})"
     if isinstance(term, SMatchSum):
-        scrut = _emit_sterm_coq(term.scrutinee, var_ids, base_map, next_id)
+        scrut = _emit_term_gallina(term.scrutinee, var_ids, base_map, next_id)
         lx = next_id[0]
         rx = next_id[0] + 1
         next_id[0] += 2
-        lbody = _emit_sterm_coq(term.left_body, {**var_ids, term.left_var: lx}, base_map, next_id)
-        rbody = _emit_sterm_coq(term.right_body, {**var_ids, term.right_var: rx}, base_map, next_id)
+        lbody = _emit_term_gallina(term.left_body, {**var_ids, term.left_var: lx}, base_map, next_id)
+        rbody = _emit_term_gallina(term.right_body, {**var_ids, term.right_var: rx}, base_map, next_id)
         return f"(CMatchSum {lx} {rx} (GLit {term.scale}) {scrut} {lbody} {rbody})"
     if isinstance(term, SLam):
         px = next_id[0]
         next_id[0] += 1
-        dom_c = gc._emit_type_coq(term.domain, base_map, {})
-        body = _emit_sterm_coq(term.body, {**var_ids, term.param: px}, base_map, next_id)
+        dom_c = gc.emit_type_gallina(term.domain, base_map, {})
+        body = _emit_term_gallina(term.body, {**var_ids, term.param: px}, base_map, next_id)
         return f"(CLam {px} (GLit {term.allowance}) {dom_c} {body})"
     # SApp
-    return f"(CApp {_emit_sterm_coq(term.callee, var_ids, base_map, next_id)} {_emit_sterm_coq(term.arg, var_ids, base_map, next_id)})"
+    return f"(CApp {_emit_term_gallina(term.callee, var_ids, base_map, next_id)} {_emit_term_gallina(term.arg, var_ids, base_map, next_id)})"
 
 
 def _count_component_uses(term: STerm, uses: dict[str, int], scale: int = 1) -> None:
@@ -475,19 +475,19 @@ def _emit_synthesis_gallina(
         var_ids[var.name] = next_id[0]
         next_id[0] += 1
 
-    body_coq = _emit_sterm_coq(term, var_ids, base_map, next_id)
-    wrapped_term = body_coq
-    wrapped_ty = gc._emit_type_coq(goal_type, base_map, {})
+    body_gallina = _emit_term_gallina(term, var_ids, base_map, next_id)
+    wrapped_term = body_gallina
+    wrapped_ty = gc.emit_type_gallina(goal_type, base_map, {})
 
     for var in reversed(context):
         vid = var_ids[var.name]
-        vty = gc._emit_type_coq(var.ty, base_map, {})
+        vty = gc.emit_type_gallina(var.ty, base_map, {})
         wrapped_term = f"(CLam {vid} (GLit {var.allowance}) {vty} {wrapped_term})"
         wrapped_ty = f"(CArr (GLit {var.allowance}) {vty} {wrapped_ty})"
 
     for cname in reversed(used_comps):
         cid = var_ids[f"__comp_{cname}"]
-        cty = gc._emit_type_coq(components[cname].ty, base_map, {})
+        cty = gc.emit_type_gallina(components[cname].ty, base_map, {})
         c_uses = used_comps[cname]
         wrapped_term = f"(CLam {cid} (GLit {c_uses}) {cty} {wrapped_term})"
         wrapped_ty = f"(CArr (GLit {c_uses}) {cty} {wrapped_ty})"
