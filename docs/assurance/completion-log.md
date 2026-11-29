@@ -2980,6 +2980,16 @@ remains open.
 [Scoped erasure proof](../../tools/rocq/graded_core_cbv_span.v) ·
 [Source replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_cbv_erasure_replay)
 
+HoldFast `9b2a2a4` connects checked box consumers to the modeled scoped span
+argument. The erasure law preserves the execution, owner descriptor and
+outside bytes for checked consumers that return a natural on argument success.
+Exact and bounded replay covers zero and repeated demand and retains the
+type-only extent occurrences. Independent equations check the written byte,
+ordered restoration and propagated failure. Increasing computation demand
+past the allowance refuses at source checking.
+[Box erasure law](../../tools/rocq/graded_core_cbv_span.v) ·
+[Box replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_box_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3205,6 +3215,14 @@ replay both paths in Rocq and `rocqchk` with zero assumptions. The bounded
 client opens a grade-two payload once. A reduced caller allowance and a
 relocked zero-grade provider result refuse while preserving the prior bundle.
 [Locked box projection replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_result_projection)
+
+HoldFast `19d7fee` checks locked `NatExact` and `NatBound` clients that
+construct, pass and open an exported indexed record whose vector uses one
+explicit element type. Rocq and `rocqchk` check the round trip uniformly over
+the element type with closed assumptions. Invalid type arguments and
+allowances, a stale lock and an incompatible provider extent preserve the
+previous bundle.
+[Polymorphic record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_polymorphic_indexed_record)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
