@@ -106,12 +106,15 @@ class StagingSpecializer:
                             f"{template.name}: unconstrained mode parameter `{template.mode_param}` "
                             f"admits {disallowed}, which cannot mutate {op.target!r}"
                         )
-            elif op.kind == "call" and op.explicit_effect is not None:
-                if op.explicit_effect not in template.max_effects.effects:
-                    errors.append(
-                        f"{template.name}: effect {op.explicit_effect!r} escapes bound "
-                        f"{sorted(template.max_effects.effects)}"
-                    )
+            elif (
+                op.kind == "call"
+                and op.explicit_effect is not None
+                and op.explicit_effect not in template.max_effects.effects
+            ):
+                errors.append(
+                    f"{template.name}: effect {op.explicit_effect!r} escapes bound "
+                    f"{sorted(template.max_effects.effects)}"
+                )
         return (not errors, tuple(errors))
 
     def specialize(
@@ -121,7 +124,7 @@ class StagingSpecializer:
         mode_arg: ConcreteMode,
         effects_arg: EffectRow,
     ) -> StagedVerdict:
-        ok, sym_errors = self.check_template(template)
+        _, sym_errors = self.check_template(template)
         errors = list(sym_errors)
         if mode_arg not in template.allowed_modes:
             errors.append(

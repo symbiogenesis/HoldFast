@@ -181,7 +181,6 @@ class ModalChecker:
         env: dict[str, ModalType],
     ) -> ModalCheckVerdict:
         diags: list[ModalDiagnostic] = []
-        cap_modes = {name: item.mode for name, item in env.items()}
         for cap in sorted(captures.caps):
             if cap not in env:
                 diags.append(
@@ -193,17 +192,20 @@ class ModalChecker:
                 )
                 continue
             item = env[cap]
-            if declared_mode.locality == Locality.GLOBAL and item.mode.locality == Locality.LOCAL:
-                if not item.mode.can_cross(item.shape, declared_mode):
-                    diags.append(
-                        ModalDiagnostic(
-                            code="modal-local-capture-escape",
-                            message=(
-                                f"local capture {cap!r} ({item.shape}) cannot escape into Global closure"
-                            ),
-                            offending=cap,
-                        )
+            if (
+                declared_mode.locality == Locality.GLOBAL
+                and item.mode.locality == Locality.LOCAL
+                and not item.mode.can_cross(item.shape, declared_mode)
+            ):
+                diags.append(
+                    ModalDiagnostic(
+                        code="modal-local-capture-escape",
+                        message=(
+                            f"local capture {cap!r} ({item.shape}) cannot escape into Global closure"
+                        ),
+                        offending=cap,
                     )
+                )
             if (
                 declared_mode.portability == Portability.PORTABLE
                 and item.mode.portability == Portability.NONPORTABLE

@@ -71,8 +71,10 @@ def _single_template_specializations_and_refusals() -> None:
 
     v_in = specializer.specialize(get_tpl, mode_arg="in", effects_arg=EffectRow(frozenset({"reads"})))
     v_ref = specializer.specialize(get_tpl, mode_arg="ref", effects_arg=EffectRow(frozenset({"reads"})))
-    ensure(v_in.accepted and v_in.receipt is not None, "Get<in> must specialize cleanly")
-    ensure(v_ref.accepted and v_ref.receipt is not None, "Get<ref> must specialize cleanly")
+    if not v_in.accepted or v_in.receipt is None:
+        raise AssertionError("Get<in> must specialize cleanly")
+    if not v_ref.accepted or v_ref.receipt is None:
+        raise AssertionError("Get<ref> must specialize cleanly")
     ensure(
         v_in.receipt.receipt_sha256 != v_ref.receipt.receipt_sha256,
         "distinct specializations must have distinct receipts",
@@ -116,7 +118,8 @@ def _single_template_specializations_and_refusals() -> None:
         mode_arg="in",
         effects_arg=EffectRow(frozenset({"reads"})),
     )
-    ensure(v_edited.accepted and v_edited.receipt is not None, "edited Get failed")
+    if not v_edited.accepted or v_edited.receipt is None:
+        raise AssertionError("edited Get failed")
     ensure(
         v_edited.receipt.receipt_sha256 != v_in.receipt.receipt_sha256,
         "template change must invalidate previous receipt digest",
