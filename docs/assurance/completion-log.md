@@ -1785,6 +1785,19 @@ and reports the missing deployed functional result and returned-view authority.
 [Trace controls](../../tools/tests/test_holdfast_packet_entry.py) ·
 [Packet development boundary](../language/first-release.md#first-slice-qualification)
 
+At HoldFast `6596451`, each compiled backing access follows reads of the base
+and length of both descriptors. The shared packet descriptor receives no
+writes during the call. The trace controls refuse backing accesses moved ahead
+of the framing reads, an omitted base read, and a descriptor write that is
+undone before return. A base read split across two events passes. The retained
+CompCert and Sail replay checks nine passing-image calls and all seven compiled
+controls. Source replay checks 78 exports, zero solver-trusted obligations and
+19 semantic refusals. Binding matches qualification SHA-256
+`526fa5d2410f0dce62013a96931af841fddb83f7c74a6b4448ce32c4e9d7b87f`
+and reports the missing deployed functional result and returned-view authority.
+[Trace controls](../../tools/tests/test_holdfast_packet_entry.py) ·
+[Packet development boundary](../language/first-release.md#first-slice-qualification)
+
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
@@ -2906,6 +2919,17 @@ domains. Reading the erased index refuses at its zero allowance.
 [Erasure theorems](../../tools/rocq/graded_core_erasure.v) ·
 [Open source replay](../../tools/tests/test_holdfast_graded_metatheory.py#_open_source_erasure_composition)
 
+At HoldFast `0a14dc8`, two bridge theorems connect exact and bounded source
+checks for natural telescopes to effectful call-by-value erasure. The replay
+uses the same checked lambda binders and allowances in the modeled argument
+runners. It checks the ordered events and final state, reuse of a returned
+value, and failure of a zero-use argument that preserves the completed prefix
+and skips the suffix. Reading that binder is refused at its declared allowance.
+All 15 metatheory cases pass in WSL with closed assumption audits and `rocqchk`.
+Correspondence to an emitted target remains open.
+[Erasure theorems](../../tools/rocq/graded_core_erasure.v) ·
+[Stateful source replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_cbv_erasure_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3070,6 +3094,14 @@ the exact client refuses under the fresh lock while its prior bundle is
 preserved. A bounded client checks a qualified import while declaring its own
 exact box record.
 [Locked box replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_declaration_domain)
+
+At HoldFast `f8c590b`, ordinary elaboration and grade replay resolve the same
+qualified `Box` constructor in a computation and a dependent vector extent.
+The bounded locked client proves its projected value equals the input and its
+specialized vector is returned unchanged. Rocq reports zero assumptions.
+An insufficient allowance and an index changed to `n + 1` are refused without
+replacing the prior bundle. All 11 graded-client cases pass in WSL.
+[Locked graded-client replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_declaration_domain)
 
 Target machine lowering and broader arbitrary-domain qualification remain open.
 
@@ -3483,6 +3515,22 @@ The overlap control retains the valid origin closure and node consistency.
 The witness covers the bounded abstract element and frame projection.
 [Loan soundness](../../tools/rocq/loan_soundness.v) ·
 [Source controls](../../tools/tests/test_holdfast_loan_returns.py#_replay_lending_source_graph)
+
+At HoldFast `ce78e97`, the loan analysis selects diagnostic locations within
+one traversal of a natural loop. Demand and liveness still follow back edges.
+The branching-loop control reaches the empty exit and restores the element at
+both last writes without exhausting the analysis budget.
+[Loan analysis control](../../tools/tests/test_holdfast_loans.py#_branching_loop_demand_sites)
+
+At HoldFast `58f35c3`, a guarded `continue` in symbolic mutable `Span<byte>`
+iteration writes back the current element and skips the rest of that iteration.
+The source graph restores the element loan on both paths before the next grant.
+The emitted Gallina checks counts and owner bytes for the empty and mixed
+prefixes and proves a frame law for any untouched index. An overlapping owner
+read is refused at its source line. All 20 loan-return cases pass in WSL with
+closed assumptions for the new proofs. Target lowering remains open.
+[Guarded continue source](../../tools/tests/fixtures/lending-span-continue.hf) ·
+[Loan return replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_continue)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 

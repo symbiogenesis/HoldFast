@@ -263,7 +263,7 @@ open until the parent's acceptance conditions are met.
   - **Start** Use the [authored validator](examples/first_slice.hf), its existing narrow lowering and independently checked first-client core, machine, compiler, security and admission receipts.
   - **Check** Bind the exact source, existing proof and emitted bytes to those receipts. Check independent expected outputs, aliasing and restoration, wrong operations, stale inputs and corruption. [First-slice qualification](docs/language/first-release.md#first-slice-qualification).
   - The [opaque caller](tools/tests/test_holdfast_packet_outcome.py) consumes the public error and copied-count law. The [compiled development observer](tools/toolchain/packet_entry.py) checks all nine calls at entry and return, including bad flags with an oversized length, zeroed work area and preserved suffix. It distinguishes altered cursor and write-permission fields at return. Production acceptance still requires checked source correspondence, authority evidence and admission for the exact image. [Partial evidence](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint).
-  - Qualification and receipt binding check recorded reads against preceding writes and require each frozen call's complete backing byte footprint, including empty footprints on framing refusal. [Compiled replay](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
+  - Qualification and receipt binding check recorded reads against preceding writes and require each frozen call's complete backing byte footprint, including empty footprints on framing refusal. The first backing access follows the reads of both descriptors' framing fields, and the shared packet descriptor remains read-only. [Compiled replay](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
 
 <a id="q25bb"></a>
 
@@ -402,6 +402,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Closed exact and bounded source checks now feed the pure call-by-value erasure theorem. The source-generated higher-order box control checks the erased placeholder and the surviving evaluation. [Partial evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Record elimination aligns field allowances with the reversed order of branch binders. Source replay preserves the used field through erasure and rejects a read of the zero-use field. [Record erasure replay](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Checked open terms use the reported computation row to relate source and erased environments. A source-generated box provider returns a related callback to an independently checked consumer in both natural domains. [Open erasure replay](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
+  - Exact and bounded source checks feed the effectful call-by-value erasure theorem for natural argument telescopes. The modeled replay preserves argument order, state and the prefix of effects when a zero-use argument fails. [Stateful erasure replay](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
 
 <a id="q25bf"></a>
 
@@ -438,6 +439,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Local graded initializers use the enclosing types when inferring a box payload or callable. The ordinary replay checks dependent rows across a local callback and rejects wrong computation and type-use allowances. [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
   - A locked `PreserveLength` client specializes a returned callable at `n + n` before checking its inline callback. A provider edit that changes only the type-use row invalidates the lock and requires the caller's type-use evidence to change. [Locked callback replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
   - A locked client binds an imported `Box` and its declared grade domain to the grade replay. A provider domain edit invalidates the old lock, and rebuilding under the new lock checks the caller's domain before replacing its bundle. [Locked box replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
+  - Locked builds resolve qualified generic `Box` constructors in runtime projections and dependent indices. The bounded client replays both emitted equations and preserves its prior bundle when an allowance or index edit is refused. [Qualified projection replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
 
 <a id="q25bk"></a>
 
@@ -575,6 +577,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Abstract Rocq replay checks connected lending paths through the back edge to declared exits and checks restoration for the nominated loans. The negative controls retain a loan at the overlapping grant or at exit. [Partial evidence](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
   - The scoped lending trial projects the source control-flow edges and the inferred last-use restoration into Rocq for empty, normal and `break` paths. The abstract replay refuses a retained loan at the next grant or at `break`. [Source graph replay](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
   - Loan certificates use the same connected entry-to-exit replay and execute the graph's instructions. The lending source witness checks the back edge and `break` and refuses skipped edges, a truncated path and an overlapping owner write. [Connected certificate replay](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
+  - Symbolic `Span<byte>` lending supports a guarded `continue` with branch-specific writeback. Both paths restore the element before the back edge, and Rocq checks the counter, owner bytes and untouched frame. [Guarded continue replay](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
 
 <a id="q25cg"></a>
 
