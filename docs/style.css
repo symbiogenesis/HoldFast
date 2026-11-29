@@ -242,13 +242,15 @@ a:hover {
 }
 
 .nav-item:hover,
-.nav-item.active {
+.nav-item.active,
+.nav-item[aria-current="page"] {
     color: #f1f5ff;
     background: rgba(29, 39, 59, 0.85);
     text-decoration: none;
 }
 
-.nav-item.active {
+.nav-item.active,
+.nav-item[aria-current="page"] {
     box-shadow: inset 0 0 0 1px rgba(143, 174, 255, 0.22);
 }
 

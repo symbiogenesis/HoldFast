@@ -23,22 +23,25 @@
     <link rel="stylesheet" href="../style.css">
     <link rel="stylesheet" href="../topic.css">
 </head>
-<body>
+<body class="topic-page">
     <header class="topic-header">
         <div class="topic-header-inner">
-            <a class="brand" href="../">HoldFast Playground</a>
-            <nav class="topic-nav" aria-label="Guides">
-                <a href="./" aria-current="page">Borrow checking</a>
-                <a href="../graded-types/">Graded types</a>
-                <a href="../dependent-types/">Dependent types</a>
-                <a href="../formal-verification/">Formal verification</a>
+            <a class="brand" href="../" aria-label="HoldFast Playground home">
+                <img class="brand-mark" src="../holdfast-icon.svg" width="36" height="36" alt="">
+                <span class="brand-wordmark">HoldFast<span class="brand-pill">Playground</span></span>
+            </a>
+            <nav class="topic-nav" aria-label="Language guides">
+                <a class="nav-item" href="./" aria-current="page">Borrow checking</a>
+                <a class="nav-item" href="../graded-types/">Graded types</a>
+                <a class="nav-item" href="../dependent-types/">Dependent types</a>
+                <a class="nav-item" href="../formal-verification/">Formal verification</a>
             </nav>
         </div>
     </header>
     <main class="topic-main">
         <article>
             <header class="topic-intro">
-                <h1>Borrow checking and ownership</h1>
+                <h1><span class="title-accent">Borrow checking</span> and ownership</h1>
                 <p class="topic-lead">Borrow checking is a compile-time analysis that tracks who can use a value, what access they have, and how long that access lasts. It can prevent a reference from outliving its data or a mutation from invalidating a live reference.</p>
                 <div class="topic-actions">
                     <a class="topic-action" href="#disjoint-loans">See a borrow checker accept and reject a call</a>
