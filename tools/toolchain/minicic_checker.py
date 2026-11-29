@@ -40,23 +40,23 @@ def check_profile_restrictions(source: str) -> None:
             raise MiniCicError(f"minimal CIC profile forbids {label}")
 
 
+_COMMENT_TOKEN_RE = re.compile(r"\(\*|\*\)")
+
+
 def _strip_comments(text: str) -> str:
     out: list[str] = []
-    i = 0
+    pos = 0
     depth = 0
-    n = len(text)
-    while i < n:
-        if text[i : i + 2] == "(*":
+    for match in _COMMENT_TOKEN_RE.finditer(text):
+        if depth == 0 and match.start() > pos:
+            out.append(text[pos:match.start()])
+        if match.group(0) == "(*":
             depth += 1
-            i += 2
-            continue
-        if depth > 0 and text[i : i + 2] == "*)":
+        elif depth > 0:
             depth -= 1
-            i += 2
-            continue
-        if depth == 0:
-            out.append(text[i])
-        i += 1
+        pos = match.end()
+    if depth == 0 and pos < len(text):
+        out.append(text[pos:])
     return "".join(out)
 
 

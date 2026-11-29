@@ -131,104 +131,93 @@ def check_prover_flags(argv: Sequence[str]) -> None:
                 raise ValueError(f"prohibited Rocq compiler-mode flag: {arg} {mode}".strip())
 
 
-def _strip_rocq_comments(text: str) -> str:
-    """Remove nested Rocq ``(* ... *)`` comments while preserving newlines and string literals."""
-    out: list[str] = []
-    i = 0
+_ROCQ_OUTER_RE = re.compile(r'\(\*|"')
+_ROCQ_COMMENT_RE = re.compile(r"\(\*|\*\)")
+_ROCQ_STRING_RE = re.compile(r'""|"')
+
+
+def _strip_rocq_scan(text: str, *, strip_strings: bool, both: bool = False) -> tuple[str, str]:
+    """Strip nested Rocq ``(* ... *)`` comments and optionally string literals at C regex speed."""
+    out_comments: list[str] = []
+    out_both: list[str] = [] if both else out_comments
+    pos = 0
     n = len(text)
-    depth = 0
-    in_string = False
-    while i < n:
-        ch = text[i]
-        if depth == 0:
-            if in_string:
-                out.append(ch)
-                if ch == '"':
-                    if i + 1 < n and text[i + 1] == '"':
-                        out.append('"')
-                        i += 2
-                        continue
-                    in_string = False
-                i += 1
-            elif ch == '"':
-                in_string = True
-                out.append(ch)
-                i += 1
-            elif ch == "(" and i + 1 < n and text[i + 1] == "*":
-                depth = 1
-                i += 2
+    while pos < n:
+        match = _ROCQ_OUTER_RE.search(text, pos)
+        if match is None:
+            tail = text[pos:]
+            out_comments.append(tail)
+            if both:
+                out_both.append(tail)
+            break
+        start = match.start()
+        if start > pos:
+            chunk = text[pos:start]
+            out_comments.append(chunk)
+            if both:
+                out_both.append(chunk)
+        marker = match.group(0)
+        pos = match.end()
+        if marker == "(*":
+            depth = 1
+            c_start = pos
+            while depth > 0:
+                cm = _ROCQ_COMMENT_RE.search(text, pos)
+                if cm is None:
+                    pos = n
+                    break
+                pos = cm.end()
+                depth += 1 if cm.group(0) == "(*" else -1
+            newlines = text[c_start:pos].count("\n")
+            nl = "\n" * newlines if newlines else ""
+            if both:
+                out_comments.append(nl)
+                out_both.append(f" {nl}" if depth == 0 else nl)
             else:
-                out.append(ch)
-                i += 1
-        elif ch == "(" and i + 1 < n and text[i + 1] == "*":
-            depth += 1
-            i += 2
-        elif ch == "*" and i + 1 < n and text[i + 1] == ")":
-            depth -= 1
-            i += 2
+                out_comments.append(f" {nl}" if strip_strings and depth == 0 else nl)
         else:
-            if ch == "\n":
-                out.append("\n")
-            i += 1
-    return "".join(out)
-
-
-def _strip_rocq_comments_and_strings(text: str) -> str:
-    """Remove nested Rocq comments and string-literal contents while preserving newlines."""
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    depth = 0
-    in_string = False
-    while i < n:
-        ch = text[i]
-        if depth == 0:
-            if in_string:
-                if ch == '"':
-                    if i + 1 < n and text[i + 1] == '"':
-                        out.append("  ")
-                        i += 2
-                        continue
-                    in_string = False
-                    out.append(" ")
-                else:
-                    out.append("\n" if ch == "\n" else " ")
-                i += 1
-            elif ch == '"':
-                in_string = True
-                out.append(" ")
-                i += 1
-            elif ch == "(" and i + 1 < n and text[i + 1] == "*":
-                depth = 1
-                out.append(" ")
-                i += 2
+            s_start = start
+            while True:
+                sm = _ROCQ_STRING_RE.search(text, pos)
+                if sm is None:
+                    pos = n
+                    break
+                pos = sm.end()
+                if sm.group(0) == '"':
+                    break
+            seg = text[s_start:pos]
+            if both:
+                out_comments.append(seg)
+                nl_s = "\n" * seg.count("\n")
+                out_both.append(f" {nl_s}" if nl_s else " ")
+            elif strip_strings:
+                nl_s = "\n" * seg.count("\n")
+                out_comments.append(f" {nl_s}" if nl_s else " ")
             else:
-                out.append(ch)
-                i += 1
-        elif ch == "(" and i + 1 < n and text[i + 1] == "*":
-            depth += 1
-            i += 2
-        elif ch == "*" and i + 1 < n and text[i + 1] == ")":
-            depth -= 1
-            if depth == 0:
-                out.append(" ")
-            i += 2
-        else:
-            if ch == "\n":
-                out.append("\n")
-            i += 1
-    return "".join(out)
+                out_comments.append(seg)
+    comments_str = "".join(out_comments)
+    return (comments_str, "".join(out_both)) if both else (comments_str, comments_str)
 
 
-def check_kernel_profile(gallina: str, *, allow_cofixpoint: bool = False) -> None:
-    """Enforce HoldFast's minimal CIC kernel-feature profile on Gallina sources."""
-    stripped = _strip_rocq_comments_and_strings(gallina)
+def strip_rocq_comments(text: str, *, strip_strings: bool = False) -> str:
+    """Remove nested Rocq ``(* ... *)`` comments (and optionally string contents) preserving newlines."""
+    return _strip_rocq_scan(text, strip_strings=strip_strings)[0]
+
+
+def _check_profile_stripped(stripped: str, *, allow_cofixpoint: bool = False) -> None:
     rules = _KERNEL_PROFILE_RULES if allow_cofixpoint else (*_KERNEL_PROFILE_RULES, _COFIX_RULE)
     for label, pattern in rules:
         if (found := pattern.search(stripped)) is not None:
             raise ValueError(
                 f"Gallina uses {label} ({found.group(0).strip()!r}), which is excluded from the minimal CIC profile"
             )
+
+
+def check_kernel_profile(gallina: str, *, allow_cofixpoint: bool = False) -> None:
+    """Enforce HoldFast's minimal CIC kernel-feature profile on Gallina sources."""
+    _check_profile_stripped(
+        strip_rocq_comments(gallina, strip_strings=True), allow_cofixpoint=allow_cofixpoint,
+    )
 
 
 def check_prover_version(
@@ -281,8 +270,8 @@ def ledger(gallina: str) -> tuple[TrustedObligation, ...]:
     kernel-soundness-bypassing directives (`Unset Guard Checking`, etc.), and
     excluded CIC kernel features refuse.
     """
-    check_kernel_profile(gallina)
-    stripped = _strip_rocq_comments(gallina)
+    stripped, stripped_no_strings = _strip_rocq_scan(gallina, strip_strings=False, both=True)
+    _check_profile_stripped(stripped_no_strings)
     if (assumption := _UNLEDGERED_ASSUMPTION.search(stripped)) is not None:
         raise ValueError(f"emitted Gallina declares prohibited assumption keyword: {assumption.group(0).strip()}")
     if (bypass := _PROOF_BYPASS.search(stripped)) is not None:

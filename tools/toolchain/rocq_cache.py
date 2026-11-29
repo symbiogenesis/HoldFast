@@ -137,40 +137,6 @@ _REQUIRE_RE = re.compile(
 )
 
 
-def _strip_coq_comments(text: str) -> str:
-    """Remove Coq nested ``(* ... *)`` comments and string literals before scanning Require lines."""
-    out: list[str] = []
-    i, n, depth = 0, len(text), 0
-    in_string = False
-    while i < n:
-        if in_string:
-            if text[i] == '"' and i + 1 < n and text[i + 1] == '"':
-                i += 2
-                continue
-            if text[i] == '"':
-                in_string = False
-            i += 1
-            continue
-        if text[i:i + 2] == "(*":
-            depth += 1
-            i += 2
-            continue
-        if depth > 0:
-            if text[i:i + 2] == "*)":
-                depth -= 1
-                i += 2
-            else:
-                i += 1
-            continue
-        if text[i] == '"':
-            in_string = True
-            i += 1
-            continue
-        out.append(text[i])
-        i += 1
-    return "".join(out)
-
-
 def _local_dependencies(
     names: Sequence[str],
     sources: dict[str, bytes],
@@ -181,7 +147,9 @@ def _local_dependencies(
     local_deps: dict[str, tuple[str, ...]] = {}
     external_deps: dict[str, list[tuple[str, str]]] = {}
     for name in names:
-        text = _strip_coq_comments(sources[name].decode("utf-8", errors="replace"))
+        text = solver_ledger.strip_rocq_comments(
+            sources[name].decode("utf-8", errors="replace"), strip_strings=True,
+        )
         seen_local: list[str] = []
         seen_ext: list[tuple[str, str]] = []
         seen_tokens: set[str] = set()
