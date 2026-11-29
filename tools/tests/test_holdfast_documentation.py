@@ -10,7 +10,7 @@ from toolchain import HoldFastError, inspect_source, translate
 from toolchain.authoring import format_source
 from toolchain.documentation import MAX_DOCUMENTATION_BYTES
 from toolchain.lsp import Server
-from toolchain.lsp_services import InspectionError, project
+from toolchain.lsp_services import InspectionError, project_worker_inspection
 from toolchain.source import SourceSnapshot
 
 INDEPENDENT_CASES = True
@@ -34,7 +34,7 @@ def _find(raw: dict[str, object], name: str) -> dict[str, object]:
 def _hover(source: str, line: int, column: int,
            raw: dict[str, object] | None = None) -> dict[str, object]:
     snapshot = SourceSnapshot(_URI, 1, source, 1)
-    result = project(snapshot, inspect_source(snapshot.source) if raw is None else raw,
+    result = project_worker_inspection(snapshot, inspect_source(snapshot.source) if raw is None else raw,
                      "textDocument/hover", (line, column))
     ensure(isinstance(result, dict), f"expected hover at {(line, column)}: {result!r}")
     return cast("dict[str, object]", result)

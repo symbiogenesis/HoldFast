@@ -2,7 +2,7 @@
 """Bounded semantic-token deltas over complete compiler-projected streams."""
 
 
-def token_edits(previous: tuple[int, ...], current: tuple[int, ...]) -> list[dict[str, object]]:
+def semantic_token_edits(previous: tuple[int, ...], current: tuple[int, ...]) -> list[dict[str, object]]:
     """Replace the differing integer interval, retaining equal prefix and suffix."""
     first = 0
     common = min(len(previous), len(current))

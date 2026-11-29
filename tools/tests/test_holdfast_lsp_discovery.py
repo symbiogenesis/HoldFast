@@ -12,7 +12,7 @@ from tests.harness import Case, ensure, raises
 from tests.lsp_wire import run_server
 from toolchain import HoldFastError, inspect_source
 from toolchain.lsp import Server
-from toolchain.lsp_discovery import project
+from toolchain.lsp_discovery import project_discovery
 from toolchain.lsp_services import InspectionError, validate_inspection
 from toolchain.protocol_json import MAX_BODY_BYTES, encode_message, read_frame
 from toolchain.source import SourceSnapshot
@@ -204,7 +204,7 @@ def _malformed_coordinates_failures_and_stale_producer() -> None:
     snapshot = SourceSnapshot(_URI, 1, _SOURCE, 1)
     facts = validate_inspection(snapshot, inspect_source(snapshot.source))
     with raises(InspectionError, msg="stale callable facts were accepted"):
-        project(SourceSnapshot(_URI, 2, _SOURCE, 2), facts, "textDocument/signatureHelp", (8, 30))
+        project_discovery(SourceSnapshot(_URI, 2, _SOURCE, 2), facts, "textDocument/signatureHelp", (8, 30))
 
 
 def _candidate_visibility_static_and_parameter_names() -> None:

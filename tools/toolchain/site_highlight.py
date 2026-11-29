@@ -11,20 +11,24 @@ from pygments.lexers import get_lexer_by_name
 from pygments.token import Comment, Keyword, Name, Number, Operator, String, Text, Token, Whitespace
 from pygments.util import ClassNotFound
 
-from toolchain.highlight import keywords
+from toolchain.highlight import lexer_keywords
 
-_HOLDFAST = frozenset({"hf", "holdfast", "holdfast-check", "holdfast-reject"})
-_LABELS = {"bash": "Shell", "console": "Console", "js": "JavaScript", "shell": "Shell",
-           "holdfast": "HoldFast", "text": "Plain text"}
-_CLASSES = ((Comment, "comment"), (String, "string"), (Number, "number"),
-            (Keyword.Type, "type"), (Keyword, "keyword"), (Name.Class, "type"),
-            (Name.Function, "function"), (Name.Variable, "variable"), (Name.Builtin, "function"),
-            (Operator, "operator"), (Token.Generic.Prompt, "operator"))
+_HOLDFAST_FENCE_ALIASES = frozenset({"hf", "holdfast", "holdfast-check", "holdfast-reject"})
+_LANGUAGE_LABELS = {
+    "bash": "Shell", "console": "Console", "js": "JavaScript", "shell": "Shell",
+    "holdfast": "HoldFast", "text": "Plain text",
+}
+_TOKEN_CSS_CLASSES = (
+    (Comment, "comment"), (String, "string"), (Number, "number"),
+    (Keyword.Type, "type"), (Keyword, "keyword"), (Name.Class, "type"),
+    (Name.Function, "function"), (Name.Variable, "variable"), (Name.Builtin, "function"),
+    (Operator, "operator"), (Token.Generic.Prompt, "operator"),
+)
 
 
 class CodeHighlighter:
     def __init__(self, root: Path) -> None:
-        language_words = keywords(root)
+        language_words = lexer_keywords(root)
 
         class HoldFastLexer(RegexLexer):
             name = "HoldFast"
@@ -53,14 +57,14 @@ class CodeHighlighter:
             }
             flags = re.MULTILINE | re.DOTALL
 
-        self.holdfast = HoldFastLexer(stripnl=False, ensurenl=False)
+        self.holdfast_lexer = HoldFastLexer(stripnl=False, ensurenl=False)
 
-    def figure(self, source: str, info: str = "") -> str:
+    def render_figure(self, source: str, fence_info: str = "") -> str:
         """Render focusable code with a visible language label and escaped token text."""
-        language = next(iter(info.lower().split()), "text")
-        if language in _HOLDFAST:
+        language = next(iter(fence_info.lower().split()), "text")
+        if language in _HOLDFAST_FENCE_ALIASES:
             language = "holdfast"
-            lexer = self.holdfast
+            lexer = self.holdfast_lexer
         elif language in {"text", "plain"}:
             language = "text"
             lexer = None
@@ -71,19 +75,19 @@ class CodeHighlighter:
             except ClassNotFound:
                 lexer = None
         lexer_name = lexer.name if lexer is not None else None
-        label = _LABELS.get(language, lexer_name if isinstance(lexer_name, str) else language)
+        label = _LANGUAGE_LABELS.get(language, lexer_name if isinstance(lexer_name, str) else language)
         if lexer is None:
             code = escape(source, quote=False)
         else:
-            code = self._spans(lexer.get_tokens(source))
+            code = self._render_token_spans(lexer.get_tokens(source))
         return (f'<figure class="topic-code"><figcaption>{escape(label)}</figcaption>'
                 f'<pre tabindex="0"><code class="language-{escape(language)}">{code}</code></pre></figure>\n')
 
     @staticmethod
-    def _spans(tokens: Iterable[tuple[object, str]]) -> str:
+    def _render_token_spans(tokens: Iterable[tuple[object, str]]) -> str:
         spans: list[str] = []
         for kind, value in tokens:
-            css_class = next((css for category, css in _CLASSES if kind in category), "")
+            css_class = next((css for category, css in _TOKEN_CSS_CLASSES if kind in category), "")
             content = escape(value, quote=False)
             spans.append(f'<span class="tok-{css_class}">{content}</span>' if css_class else content)
         return "".join(spans)

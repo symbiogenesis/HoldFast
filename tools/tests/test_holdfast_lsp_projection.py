@@ -14,7 +14,7 @@ from unittest.mock import patch
 from tests.harness import Case, ensure
 from toolchain import HoldFastError, lsp_worker
 from toolchain.lsp import Server
-from toolchain.lsp_services import InspectionError, inspect_document, project
+from toolchain.lsp_services import InspectionError, inspect_document, project_worker_inspection
 from toolchain.protocol_json import MAX_BODY_BYTES, encode_message
 from toolchain.source import SourceSnapshot
 
@@ -74,30 +74,30 @@ def _error_code(reply: list[dict[str, object]]) -> object:
 
 def _projection() -> None:
     snapshot = SourceSnapshot(_URI, 1, _TEXT, 1)
-    hover = project(snapshot, _facts(), "textDocument/hover", (2, 34))
+    hover = project_worker_inspection(snapshot, _facts(), "textDocument/hover", (2, 34))
     ensure(hover == {"contents": {"kind": "plaintext", "value": "value: Nat\nHoldFast pure prototype (unqualified)"},
                      "range": {"start": {"line": 2, "character": 34}, "end": {"line": 2, "character": 39}}},
            f"hover changed resolved type or coordinates: {hover!r}")
     location = {"uri": _URI, "range": {"start": {"line": 2, "character": 18},
                                        "end": {"line": 2, "character": 23}}}
-    ensure(project(snapshot, _facts(), "textDocument/definition", (2, 36)) == location,
+    ensure(project_worker_inspection(snapshot, _facts(), "textDocument/definition", (2, 36)) == location,
            "definition did not select exact parameter name")
-    references = project(snapshot, _facts(), "textDocument/references", (2, 19), True)
+    references = project_worker_inspection(snapshot, _facts(), "textDocument/references", (2, 19), True)
     ensure(references == [location, {"uri": _URI, "range": {
         "start": {"line": 2, "character": 34}, "end": {"line": 2, "character": 39}}}],
         "references did not honor the compiler identity and declaration flag")
-    ensure(project(snapshot, _facts(), "textDocument/references", (2, 19)) == cast("list[object]", references)[1:],
+    ensure(project_worker_inspection(snapshot, _facts(), "textDocument/references", (2, 19)) == cast("list[object]", references)[1:],
            "references included an unrequested declaration")
     for point in ((2, 39), (2, 33), (1, 3), (0, 7)):
-        ensure(project(snapshot, _facts(), "textDocument/hover", point) is None,
+        ensure(project_worker_inspection(snapshot, _facts(), "textDocument/hover", point) is None,
                f"nonidentifier point selected a symbol: {point!r}")
-    symbols = project(snapshot, _facts(), "textDocument/documentSymbol", None)
+    symbols = project_worker_inspection(snapshot, _facts(), "textDocument/documentSymbol", None)
     ensure(isinstance(symbols, list) and len(symbols) == 2, "flat symbols lost a declaration")
     ensure(cast("list[dict[str, object]]", symbols)[1] == {"name": "value", "kind": 13, "location": location},
            "flat parameter symbol changed its exact name location")
     refused: dict[str, object] = {"status": "unavailable", "reason": "type"}
-    ensure(project(snapshot, refused, "textDocument/hover", (2, 34)) is None
-           and project(snapshot, refused, "textDocument/references", (2, 34)) == [],
+    ensure(project_worker_inspection(snapshot, refused, "textDocument/hover", (2, 34)) is None
+           and project_worker_inspection(snapshot, refused, "textDocument/references", (2, 34)) == [],
            "failed complete source exposed facts")
 
 
@@ -123,15 +123,15 @@ def _producer_refusals() -> None:
                      {"status": "ok", "symbols": [], "occurrences": [], "extra": True},
                      {"status": "unavailable", "reason": []}])
     for raw in variants:
-        _refuses(lambda raw=raw: project(snapshot, raw, "textDocument/hover", (2, 34)),
+        _refuses(lambda raw=raw: project_worker_inspection(snapshot, raw, "textDocument/hover", (2, 34)),
                  f"malformed or incomplete producer result accepted: {raw!r}")
     bounded = _facts()
     bounded["symbols"] = cast("list[object]", bounded["symbols"]) * 513
-    _refuses(lambda: project(snapshot, bounded, "textDocument/documentSymbol", None),
+    _refuses(lambda: project_worker_inspection(snapshot, bounded, "textDocument/documentSymbol", None),
              "over-budget declaration set accepted")
     bounded = _facts()
     bounded["occurrences"] = cast("list[object]", bounded["occurrences"]) * 1366
-    _refuses(lambda: project(snapshot, bounded, "textDocument/documentSymbol", None),
+    _refuses(lambda: project_worker_inspection(snapshot, bounded, "textDocument/documentSymbol", None),
              "over-budget occurrence set accepted")
 
 
@@ -194,11 +194,11 @@ def _stale_inspection_transport_recovery() -> None:
     outcomes = [subprocess.CompletedProcess([], 0, json.dumps(raw).encode(), b"") for raw in (stale, current)]
     with patch("toolchain.lsp_services.subprocess.run", side_effect=outcomes) as run:
         response = server.handle(_request("textDocument/hover", _params()))
-        ensure(_error_code(response) == -32803 and not server._inspections,
+        ensure(_error_code(response) == -32803 and not server._inspection_cache,
                "stale worker facts were published or cached against another source")
         response = server.handle(_request("textDocument/hover", _params()))
         ensure("result" in response[0] and response[0]["result"] is not None
-               and len(server._inspections) == 1 and run.call_count == 2,
+               and len(server._inspection_cache) == 1 and run.call_count == 2,
                "a stale worker response poisoned retry or current-source caching")
 
 

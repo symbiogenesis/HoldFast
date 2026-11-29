@@ -26,7 +26,11 @@ from toolchain.authoring import format_source
 from toolchain.hashing import file_sha256, read_bounded, sha256_bytes
 from toolchain.lsp import diagnose
 from toolchain.lsp_format import format_document, formatting_edits
-from toolchain.lsp_services import SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES, project
+from toolchain.lsp_services import (
+    SEMANTIC_TOKEN_MODIFIERS,
+    SEMANTIC_TOKEN_TYPES,
+    project_worker_inspection,
+)
 from toolchain.source import SourceSnapshot
 
 TIMEOUT_SECONDS = 120
@@ -1260,25 +1264,25 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
         },
         "stage1": {
             **_discovery_expectations(),
-            "hover_limit": project(snap1, facts1, "textDocument/hover", (2, 17), False),
-            "hover_square_call": project(snap1, facts1, "textDocument/hover", (6, 20), False),
-            "hover_multiplier": project(snap1, facts1, "textDocument/hover", (6, 27), False),
-            "hover_scaled": project(snap1, facts1, "textDocument/hover", (7, 6), False),
-            "hover_non_symbol": project(snap1, facts1, "textDocument/hover", (0, 3), False),
-            "hover_half_open_end": project(snap1, facts1, "textDocument/hover", (6, 26), False),
-            "definition_square_call": project(snap1, facts1, "textDocument/definition", (6, 20), False),
-            "definition_branch_then": project(snap1, facts1, "textDocument/definition", (11, 11), False),
-            "definition_branch_else": project(snap1, facts1, "textDocument/definition", (14, 11), False),
-            "references_explicit_incl": project(snap1, facts1, "textDocument/references", (8, 10), True),
-            "references_explicit_excl": project(snap1, facts1, "textDocument/references", (8, 10), False),
-            "document_symbols": project(snap1, facts1, "textDocument/documentSymbol", None, False),
-            "inlay_hints_full": project(
+            "hover_limit": project_worker_inspection(snap1, facts1, "textDocument/hover", (2, 17), False),
+            "hover_square_call": project_worker_inspection(snap1, facts1, "textDocument/hover", (6, 20), False),
+            "hover_multiplier": project_worker_inspection(snap1, facts1, "textDocument/hover", (6, 27), False),
+            "hover_scaled": project_worker_inspection(snap1, facts1, "textDocument/hover", (7, 6), False),
+            "hover_non_symbol": project_worker_inspection(snap1, facts1, "textDocument/hover", (0, 3), False),
+            "hover_half_open_end": project_worker_inspection(snap1, facts1, "textDocument/hover", (6, 26), False),
+            "definition_square_call": project_worker_inspection(snap1, facts1, "textDocument/definition", (6, 20), False),
+            "definition_branch_then": project_worker_inspection(snap1, facts1, "textDocument/definition", (11, 11), False),
+            "definition_branch_else": project_worker_inspection(snap1, facts1, "textDocument/definition", (14, 11), False),
+            "references_explicit_incl": project_worker_inspection(snap1, facts1, "textDocument/references", (8, 10), True),
+            "references_explicit_excl": project_worker_inspection(snap1, facts1, "textDocument/references", (8, 10), False),
+            "document_symbols": project_worker_inspection(snap1, facts1, "textDocument/documentSymbol", None, False),
+            "inlay_hints_full": project_worker_inspection(
                 snap1, facts1, "textDocument/inlayHint", None, False, ((0, 0), (17, 0))
             ),
-            "inlay_hints_subrange": project(
+            "inlay_hints_subrange": project_worker_inspection(
                 snap1, facts1, "textDocument/inlayHint", None, False, ((7, 0), (8, 0))
             ),
-            "semantic_tokens_initial": project(
+            "semantic_tokens_initial": project_worker_inspection(
                 snap1, facts1, "textDocument/semanticTokens/full", None, False
             ),
             "rename_prepared": {"range": {"start": {"line": 7, "character": 6},
@@ -1293,12 +1297,12 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
             "formatting_edits_initial": formatting_edits(snap1, fmt1),
             "formatted_buffer_text": FORMATTED_SOURCE,
             "formatting_edits_idempotent": formatting_edits(snap2, fmt2),
-            "semantic_tokens_formatted": project(
+            "semantic_tokens_formatted": project_worker_inspection(
                 snap2, facts2, "textDocument/semanticTokens/full", None, False
             ),
         },
         "stage3": {
-            "hover_square_unicode_doc": project(snap3, facts3, "textDocument/hover", (6, 17), False),
+            "hover_square_unicode_doc": project_worker_inspection(snap3, facts3, "textDocument/hover", (6, 17), False),
         },
         "stage4": {
             "diagnostic": {
@@ -1332,14 +1336,14 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
             },
         },
         "stage6": {
-            "recovered_hover_square": project(snap6, facts6, "textDocument/hover", (11, 22), False),
-            "recovered_definition_multiplier": project(
+            "recovered_hover_square": project_worker_inspection(snap6, facts6, "textDocument/hover", (11, 22), False),
+            "recovered_definition_multiplier": project_worker_inspection(
                 snap6, facts6, "textDocument/definition", (11, 29), False
             ),
-            "recovered_inlay_hints": project(
+            "recovered_inlay_hints": project_worker_inspection(
                 snap6, facts6, "textDocument/inlayHint", None, False, ((0, 0), (25, 0))
             ),
-            "recovered_semantic_tokens": project(
+            "recovered_semantic_tokens": project_worker_inspection(
                 snap6, facts6, "textDocument/semanticTokens/full", None, False
             ),
         },

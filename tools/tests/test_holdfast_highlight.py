@@ -25,7 +25,7 @@ def _reject(fn: Callable[[], object]) -> None:
 
 def _generated() -> None:
     ensure(qualification.check_generated(ROOT) == [], "shipped grammar/query drift")
-    grammar = highlight.tree_grammar(ROOT)
+    grammar = highlight.tree_sitter_grammar(ROOT)
     ensure("s_decl" not in grammar and "declaration:" in grammar, "canonical rule translation disappeared")
     ensure('"record"' in grammar and '"effects"' in grammar and '"machine"' in grammar,
            "secondary grammar omitted wider syntax owners")
@@ -54,12 +54,13 @@ def _output_refusals() -> None:
         textmate, oniguruma = root / "out/textmate", root / "out/oniguruma"
         for requested in (root / "examples/first_slice.hf", root / "README.md", root / "out/bad.hf",
                           textmate / "package.json", oniguruma / "package.json"):
-            _reject(lambda requested=requested: qualification.output_path(root, requested, consumer, textmate, oniguruma, consumer))
+            _reject(lambda requested=requested: qualification.qualification_report_path(
+                root, requested, consumer, textmate, oniguruma, consumer))
         report = root / "out/report.json"
-        ensure(qualification.output_path(root, report, consumer, textmate, oniguruma, consumer) == report.resolve(),
+        ensure(qualification.qualification_report_path(root, report, consumer, textmate, oniguruma, consumer) == report.resolve(),
                "regular ignored report was refused")
         selected = root / "out/selected.json"
-        _reject(lambda: qualification.output_path(root, selected, selected, textmate, oniguruma, consumer))
+        _reject(lambda: qualification.qualification_report_path(root, selected, selected, textmate, oniguruma, consumer))
 
 
 def _stale_publication() -> None:
@@ -72,10 +73,10 @@ def _stale_publication() -> None:
                                      "tree_sitter": {"sha256": qualification.digest(engine)},
                                      "node": {"sha256": qualification.digest(node)}}
         node.write_text("changed", encoding="utf-8")
-        _reject(lambda: qualification.recheck(root, report, engine, root, root, node))
+        _reject(lambda: qualification.recheck_input_bindings(root, report, engine, root, root, node))
         node.write_text("initial", encoding="utf-8")
         source.write_text("changed", encoding="utf-8")
-        _reject(lambda: qualification.recheck(root, report, engine, root, root, node))
+        _reject(lambda: qualification.recheck_input_bindings(root, report, engine, root, root, node))
 
 
 def _package_corruption() -> None:
@@ -83,23 +84,24 @@ def _package_corruption() -> None:
         root = Path(temporary)
         (root / "package.json").write_text(json.dumps({"version": "9.2.0"}), encoding="utf-8")
         (root / "engine.js").write_text("changed", encoding="utf-8")
-        _reject(lambda: qualification._package(root, {"engine.js": "0" * 64}, "9.2.0"))
-        _reject(lambda: qualification._package(root, {}, "2.0.1"))
+        _reject(lambda: qualification._verify_package(root, {"engine.js": "0" * 64}, "9.2.0"))
+        _reject(lambda: qualification._verify_package(root, {}, "2.0.1"))
 
 
 def _html_and_coordinates() -> None:
-    reader = qualification.HighlightHTML()
+    reader = qualification.TreeSitterHighlightReader()
     reader.feed("<tr><td class=line-number>1</td><td class=line><span class='string'>&quot;🧭&amp;&quot;</span>\n</td></tr>")
     ensure(reader.spans == [('"🧭&"', ("string",)), ("\n", ())], "stock HTML Unicode/escaping was misread")
     first = subprocess.CompletedProcess([], 1, "(ERROR [0, 0] - [0, 1])\nbefore\tParse: 1 ms\n\tEdit: 2 ms\n")
     second = subprocess.CompletedProcess([], 1, "(ERROR [0, 0] - [0, 1])\nafter\tParse: 3 ms\n")
-    ensure(qualification._tree(first) == qualification._tree(second), "timing labels entered tree comparison")
-    ensure(qualification._error(first), "actual recovery marker was lost")
-    _reject(lambda: qualification._error(subprocess.CompletedProcess([], 0, "(ERROR [0, 0] - [0, 1])")))
+    ensure(qualification._parse_tree_text(first) == qualification._parse_tree_text(second),
+           "timing labels entered tree comparison")
+    ensure(qualification._has_recovery_markers(first), "actual recovery marker was lost")
+    _reject(lambda: qualification._has_recovery_markers(subprocess.CompletedProcess([], 0, "(ERROR [0, 0] - [0, 1])")))
 
 
 def _javascript_dsl() -> None:
-    grammar = highlight.tree_grammar(ROOT)
+    grammar = highlight.tree_sitter_grammar(ROOT)
     ensure(checks._js_module_findings("tools/editor/tree-sitter/grammar.js", grammar) == [], "real DSL globals were refused")
     findings = checks._js_module_findings("tools/editor/tree-sitter/grammar.js", grammar + "\nunknownHook();\n")
     ensure(any("unknownHook" in finding for finding in findings), "DSL allowance hid an undeclared identifier")

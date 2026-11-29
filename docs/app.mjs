@@ -722,7 +722,7 @@ function makeExpr(kind, value, site, children = [], labels = []) {
   return { kind, value, site, children, depth, nesting, labels };
 }
 
-function pureTokenize(sourceText, { allowSemicolon = true, keepComments = false } = {}) {
+function tokenizePureSource(sourceText, { allowSemicolon = true, keepComments = false } = {}) {
   checkSourceText(sourceText);
   const tokens = [];
   let index = 0;
@@ -1239,11 +1239,11 @@ class PureParser {
   }
 }
 
-function extractPureDocumentation(sourceText, declSite) {
+function extractPureDocumentation(sourceText, declarationSite) {
   const lines = normalizeNewlines(sourceText).split("\n");
-  const targetLineIdx = declSite.line - 1;
+  const targetLineIdx = declarationSite.line - 1;
   if (targetLineIdx <= 0 || targetLineIdx >= lines.length) return null;
-  const prefix = Array.from(lines[targetLineIdx]).slice(0, declSite.column - 1).join("");
+  const prefix = Array.from(lines[targetLineIdx]).slice(0, declarationSite.column - 1).join("");
   if (prefix.trim() !== "") return null;
   const pieces = [];
   let lineIdx = targetLineIdx - 1;
@@ -2210,12 +2210,12 @@ function checkPureBlock(
 }
 
 function parsePureModule(sourceText) {
-  const parser = new PureParser(pureTokenize(sourceText));
+  const parser = new PureParser(tokenizePureSource(sourceText));
   const parsed = parser.parseModule();
   return { parsed, declarationSites: parser.declarationSites };
 }
 
-function runPureTranslate(sourceText, collectFacts = false, { sourceHash = "" } = {}) {
+function translatePureSource(sourceText, collectFacts = false, { sourceHash = "" } = {}) {
   const { parsed, declarationSites } = parsePureModule(sourceText);
   const facts = collectFacts ? new PureFacts(sourceText, declarationSites) : null;
   const declarations = new Set();
@@ -2395,9 +2395,9 @@ function isCamelCase(text) {
   return /^[a-z][A-Za-z0-9]*$/.test(text);
 }
 
-function pureFormatParts(sourceText) {
+function collectPureFormatParts(sourceText) {
   const source = normalizeNewlines(sourceText);
-  const tokens = pureTokenize(source, { keepComments: true }).filter((t) => t.kind !== "eof");
+  const tokens = tokenizePureSource(source, { keepComments: true }).filter((t) => t.kind !== "eof");
   return tokens.map((token, index) => {
     const previous = tokens[index - 1];
     const blankBefore = !!previous && token.site.line > previous.site.line + 1;
@@ -2468,12 +2468,12 @@ function renderPureParts(parts) {
   return lines.join("\n") + "\n";
 }
 
-function pureFormatSource(sourceText) {
-  runPureTranslate(sourceText, false);
-  const parts = pureFormatParts(sourceText);
+function formatPureSource(sourceText) {
+  translatePureSource(sourceText, false);
+  const parts = collectPureFormatParts(sourceText);
   const result = renderPureParts(parts);
-  runPureTranslate(result, false);
-  const rendered = pureFormatParts(result);
+  translatePureSource(result, false);
+  const rendered = collectPureFormatParts(result);
   const unchanged = parts.length === rendered.length && parts.every((part, i) => {
     const copy = rendered[i];
     return part.kind === copy.kind && part.text === copy.text && part.inline === copy.inline &&
@@ -2536,9 +2536,9 @@ function lintPureBlock(block, findings) {
   }
 }
 
-function pureLintSource(sourceText) {
+function lintPureSource(sourceText) {
   const { parsed, declarationSites } = parsePureModule(sourceText);
-  runPureTranslate(sourceText, false);
+  translatePureSource(sourceText, false);
   const findings = [];
   for (const decl of parsed.declarations) {
     const siteKey = `${decl.name.site.line}:${decl.name.site.column}`;
@@ -2573,8 +2573,8 @@ function pureLintSource(sourceText) {
   return findings;
 }
 
-function purePreviewBindings(sourceText) {
-  const tokens = pureTokenize(sourceText);
+function previewPureBindings(sourceText) {
+  const tokens = tokenizePureSource(sourceText);
   const insertOffsets = [];
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
@@ -2597,7 +2597,7 @@ function purePreviewBindings(sourceText) {
     updated = `${updated.slice(0, offset)}let ${updated.slice(offset)}`;
   }
   checkSourceText(updated);
-  runPureTranslate(updated, false);
+  translatePureSource(updated, false);
   return updated;
 }
 
@@ -2606,7 +2606,7 @@ function compareLspPos(a, b) {
   return a.character - b.character;
 }
 
-function projectPureInspection(sourceText, facts, method, position, includeDeclaration, reqRange) {
+function projectPureInspection(sourceText, facts, method, position, includeDeclaration, requestedRange) {
   const empty =
     method === "textDocument/references" ||
     method === "textDocument/documentSymbol" ||
@@ -2669,7 +2669,7 @@ function projectPureInspection(sourceText, facts, method, position, includeDecla
   }
 
   if (method === "textDocument/inlayHint") {
-    const [first, last] = reqRange;
+    const [first, last] = requestedRange;
     return symbols
       .filter(
         (sym) =>
@@ -2807,7 +2807,7 @@ class BrowserLspSession {
         return [{ jsonrpc: "2.0", id, error: { code: -32602, message: "Document is not open" } }];
       }
       try {
-        const formatted = pureFormatSource(this.document.text);
+        const formatted = formatPureSource(this.document.text);
         if (formatted === this.document.text) {
           return [{ jsonrpc: "2.0", id, result: [] }];
         }
@@ -2834,12 +2834,12 @@ class BrowserLspSession {
       return [{ jsonrpc: "2.0", id, error: { code: -32602, message: "Document is not open" } }];
     }
     let position = null;
-    let reqRange = null;
+    let requestedRange = null;
     if (params.position) {
       position = { line: params.position.line, character: params.position.character };
     }
     if (params.range) {
-      reqRange = [params.range.start, params.range.end];
+      requestedRange = [params.range.start, params.range.end];
     }
     const includeDeclaration = Boolean(params.context && params.context.includeDeclaration);
     const result = projectPureInspection(
@@ -2848,7 +2848,7 @@ class BrowserLspSession {
       method,
       position,
       includeDeclaration,
-      reqRange
+      requestedRange
     );
     return [{ jsonrpc: "2.0", id, result }];
   }
@@ -2862,7 +2862,7 @@ class BrowserLspSession {
       };
     }
     try {
-      const res = runPureTranslate(this.document.text, true);
+      const res = translatePureSource(this.document.text, true);
       this.cachedFacts = res.facts;
       return {
         jsonrpc: "2.0",
@@ -3195,7 +3195,7 @@ function parseRawStringLiteral(sourceText, startIndex, startLine, startCol) {
   throw new HoldFastError("syntax", startLine, startCol, "unterminated raw string literal");
 }
 
-function mathTokenize(sourceText, { allowSemicolon = true, hole = null } = {}) {
+function tokenizeMathSource(sourceText, { allowSemicolon = true, hole = null } = {}) {
   if (!hole) checkSourceText(sourceText);
   const tokens = [];
   let index = hole?.index ?? 0;
@@ -4564,7 +4564,7 @@ export function projectGrammarSemanticTokens(sourceText) {
   }
   let declarations = [];
   try {
-    const lexed = mathTokenize(sourceText);
+    const lexed = tokenizeMathSource(sourceText);
     const parser = new MathParser(lexed);
     try {
       if (parser.current.kind === "word" && parser.current.text === "module") {
@@ -5504,7 +5504,7 @@ function readFormatTemplate(source, start, line, column, depth) {
     } else if (ch === "{") {
       if (literal) segments.push({ kind: "text", value: literal });
       literal = "";
-      const tokens = mathTokenize(source, { hole: { index: index + 1, line, column: column + 1, depth } });
+      const tokens = tokenizeMathSource(source, { hole: { index: index + 1, line, column: column + 1, depth } });
       const parser = new MathParser(tokens);
       const expr = parser.parseExpression();
       if (parser.current.kind !== "eof") {
@@ -6702,15 +6702,15 @@ function containsQuantifier(value) {
     (value.kind === "quantifier" || Object.values(value).some(containsQuantifier));
 }
 
-let lastBrowserCompilation = null;
+let cachedBrowserCompilation = null;
 
 function compileBrowserModule(sourceText, sourceHash) {
-  if (lastBrowserCompilation?.sourceText === sourceText) return lastBrowserCompilation;
+  if (cachedBrowserCompilation?.sourceText === sourceText) return cachedBrowserCompilation;
   let elaborator;
   let translation;
   let error;
   try {
-    const parser = new MathParser(mathTokenize(sourceText));
+    const parser = new MathParser(tokenizeMathSource(sourceText));
     elaborator = new MathElaborator(parser.parseModule());
     translation = elaborator.elaborate();
   } catch (err) {
@@ -6720,7 +6720,7 @@ function compileBrowserModule(sourceText, sourceHash) {
   let scalar;
   let editorServices = false;
   try {
-    scalar = runPureTranslate(sourceText, false, { sourceHash });
+    scalar = translatePureSource(sourceText, false, { sourceHash });
     editorServices = !error;
   } catch (err) {
     const outsideEditorScope = err instanceof HoldFastError &&
@@ -6733,15 +6733,15 @@ function compileBrowserModule(sourceText, sourceHash) {
   const result = error
     ? formatErrorPayload(sourceHash, error)
     : { ok: true, sourceHash, ...translation, sourceStatus: scalar ? "pure-translation" : "evaluation-preview", gallina: scalar?.gallina ?? null };
-  lastBrowserCompilation = { sourceText, result, editorServices, elaborator };
-  return lastBrowserCompilation;
+  cachedBrowserCompilation = { sourceText, result, editorServices, elaborator };
+  return cachedBrowserCompilation;
 }
 
 function evaluateMathematical({ elaborator }, expressionText, valueType) {
   elaborator.steps = 0;
   validateConsoleExpression(expressionText, valueType);
   try {
-    const tokens = mathTokenize(expressionText, { allowSemicolon: false });
+    const tokens = tokenizeMathSource(expressionText, { allowSemicolon: false });
     if (tokens.length === 1) {
       throw new HoldFastError("syntax", 1, 1, "expected an expression");
     }
@@ -6831,8 +6831,8 @@ export async function browserApi(path, body) {
 
   if (path === "/api/authoring") {
     try {
-      const bindingPreview = purePreviewBindings(sourceText);
-      const findings = pureLintSource(bindingPreview);
+      const bindingPreview = previewPureBindings(sourceText);
+      const findings = lintPureSource(bindingPreview);
       return {
         ok: true,
         sourceHash,
@@ -6891,13 +6891,13 @@ function initPlaygroundUi() {
     editor: null,
     session: null,
     connected: false,
-    generation: 0,
+    connectionGeneration: 0,
     compilerGeneration: null,
-    generationTimer: null,
+    compilerWatchTimer: null,
     opened: false,
     syncedVersion: 0,
-    connection: null,
-    queue: Promise.resolve(),
+    connectionReady: null,
+    lspQueue: Promise.resolve(),
     requestId: 0,
     checkTimer: null,
     gallina: "",
@@ -6912,7 +6912,7 @@ function initPlaygroundUi() {
     (captured) =>
       captured.version === state.version &&
       captured.text === state.text &&
-      captured.generation === state.generation
+      captured.connectionGeneration === state.connectionGeneration
   );
 
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
@@ -6948,7 +6948,7 @@ function initPlaygroundUi() {
     $("activity-label").textContent = message;
   }
 
-  function updateServiceUI() {
+  function updateEditorServiceControls() {
     const available = state.connected && state.editorServices === true;
     const checking = state.editorServices === null;
     $("diagnostic-source").textContent = checking ? "CHECKING" : "COMPILER";
@@ -6993,7 +6993,7 @@ function initPlaygroundUi() {
     state.editorServices = null;
     clearAuthoring("Checking whether authoring services support the current source.");
     clearInspection("Checking whether symbol inspection supports the current source.");
-    updateServiceUI();
+    updateEditorServiceControls();
   }
 
   function clearCompilation(message) {
@@ -7058,15 +7058,15 @@ function initPlaygroundUi() {
     }
   }
 
-  function snapshot() {
-    return { text: state.text, version: state.version, generation: state.generation };
+  function captureSnapshot() {
+    return { text: state.text, version: state.version, connectionGeneration: state.connectionGeneration };
   }
 
-  function current(captured) {
+  function isCurrentSnapshot(captured) {
     return (
       captured.version === state.version &&
       captured.text === state.text &&
-      captured.generation === state.generation
+      captured.connectionGeneration === state.connectionGeneration
     );
   }
 
@@ -7087,7 +7087,7 @@ function initPlaygroundUi() {
         state.model,
         "holdfast",
         diagnostics.map((diagnostic) => ({
-          ...toRange(diagnostic.range),
+          ...lspRangeToMonaco(diagnostic.range),
           message: diagnostic.message,
           severity:
             diagnostic.severity === 2
@@ -7144,14 +7144,14 @@ function initPlaygroundUi() {
   }
 
   function compilerDiagnostics(result, captured) {
-    if (!current(captured)) return;
+    if (!isCurrentSnapshot(captured)) return;
     const error = result.error;
-    const position = error ? compilerPosition(error.line, error.column) : null;
+    const position = error ? compilerPositionToLsp(error.line, error.column) : null;
     if (error && (result.goals || result.assertionGoal)) {
       const diagnostics = (result.goals || []).map((goal) => ({
         range: {
-          start: compilerPosition(goal.line, goal.column),
-          end: compilerPosition(goal.line, goal.column + goal.name.length),
+          start: compilerPositionToLsp(goal.line, goal.column),
+          end: compilerPositionToLsp(goal.line, goal.column + goal.name.length),
         },
         severity: 1,
         message: `${goal.name} (${goal.status}): ${goal.expected || "expected type unavailable"}. ${goal.context}`,
@@ -7160,7 +7160,7 @@ function initPlaygroundUi() {
       if (result.assertionGoal) {
         const goal = result.assertionGoal;
         diagnostics.unshift({
-          range: { start: position, end: compilerPosition(error.line, error.column + "assert".length) },
+          range: { start: position, end: compilerPositionToLsp(error.line, error.column + "assert".length) },
           severity: 1,
           message: `Assertion (${goal.status}): ${goal.expected}. ${goal.context}\n${error.message}`,
           source: "HoldFast elaborator",
@@ -7187,7 +7187,7 @@ function initPlaygroundUi() {
             },
           ]
         : findings.map((finding) => {
-            const start = compilerPosition(finding.line, finding.column);
+            const start = compilerPositionToLsp(finding.line, finding.column);
             return {
               range: { start, end: start },
               severity: 2,
@@ -7200,7 +7200,7 @@ function initPlaygroundUi() {
     );
   }
 
-  async function wire(session, message) {
+  async function sendLspMessage(session, message) {
     const response = await api("/api/lsp", { session, message });
     if (!Array.isArray(response.messages)) {
       throw new Error("The language server returned an invalid response.");
@@ -7226,16 +7226,16 @@ function initPlaygroundUi() {
     }
   }
 
-  function enqueue(operation) {
-    const result = state.queue.then(operation);
-    state.queue = result.catch(() => undefined);
+  function enqueueLspOperation(operation) {
+    const result = state.lspQueue.then(operation);
+    state.lspQueue = result.catch(() => undefined);
     return result;
   }
 
-  function disconnected(error, generation) {
-    if (generation !== state.generation) return;
-    state.generation++;
-    clearTimeout(state.generationTimer);
+  function markDisconnected(error, connectionGeneration) {
+    if (connectionGeneration !== state.connectionGeneration) return;
+    state.connectionGeneration++;
+    clearTimeout(state.compilerWatchTimer);
     state.connected = false;
     invalidateServices();
     clearCompilation("Connection unavailable. Compile again for current output.");
@@ -7248,7 +7248,7 @@ function initPlaygroundUi() {
     clearInspection("Language services are disconnected. Reconnect to inspect symbols.");
   }
 
-  async function compilerGeneration() {
+  async function fetchCompilerGeneration() {
     const result = await api("/api/compiler-generation", {});
     if (result.current !== true || !/^[a-f0-9]{64}$/.test(result.generation)) {
       throw new Error("Compiler dependencies changed. Restart the local playground.");
@@ -7256,26 +7256,26 @@ function initPlaygroundUi() {
     return result.generation;
   }
 
-  function watchCompiler(generation) {
-    state.generationTimer = setTimeout(async () => {
+  function watchCompilerGeneration(connectionGeneration) {
+    state.compilerWatchTimer = setTimeout(async () => {
       try {
-        const current = await compilerGeneration();
-        if (generation !== state.generation) return;
-        if (current !== state.compilerGeneration) throw new Error("Compiler dependencies changed.");
-        watchCompiler(generation);
+        const reportedGeneration = await fetchCompilerGeneration();
+        if (connectionGeneration !== state.connectionGeneration) return;
+        if (reportedGeneration !== state.compilerGeneration) throw new Error("Compiler dependencies changed.");
+        watchCompilerGeneration(connectionGeneration);
       } catch (error) {
-        disconnected(error, generation);
+        markDisconnected(error, connectionGeneration);
       }
     }, 3000);
   }
 
   async function connect() {
     const oldSession = state.session;
-    const generation = ++state.generation;
+    const connectionGeneration = ++state.connectionGeneration;
     state.connected = false;
     clearTimeout(state.checkTimer);
-    clearTimeout(state.generationTimer);
-    if (generation > 1) {
+    clearTimeout(state.compilerWatchTimer);
+    if (connectionGeneration > 1) {
       invalidateServices();
       clearCompilation("Connection changed. Compile again for current output.");
       clearEvaluation("Connection changed. Evaluate again for a current result.");
@@ -7290,17 +7290,17 @@ function initPlaygroundUi() {
     if (oldSession) closeSession(oldSession);
     const pending = (async () => {
       if (token) {
-        const identity = await compilerGeneration();
-        if (generation !== state.generation) return;
-        state.compilerGeneration = identity;
-        watchCompiler(generation);
+        const preparedGeneration = await fetchCompilerGeneration();
+        if (connectionGeneration !== state.connectionGeneration) return;
+        state.compilerGeneration = preparedGeneration;
+        watchCompilerGeneration(connectionGeneration);
       }
       const response = await api("/api/session", {});
       const session = response.session;
       let adopted = false;
       try {
-        if (generation !== state.generation) return;
-        await wire(
+        if (connectionGeneration !== state.connectionGeneration) return;
+        await sendLspMessage(
           session,
           {
             jsonrpc: "2.0",
@@ -7313,9 +7313,9 @@ function initPlaygroundUi() {
             },
           }
         );
-        if (generation !== state.generation) return;
-        await wire(session, { jsonrpc: "2.0", method: "initialized", params: {} });
-        if (generation !== state.generation) return;
+        if (connectionGeneration !== state.connectionGeneration) return;
+        await sendLspMessage(session, { jsonrpc: "2.0", method: "initialized", params: {} });
+        if (connectionGeneration !== state.connectionGeneration) return;
         state.session = session;
         adopted = true;
         state.connected = true;
@@ -7326,16 +7326,16 @@ function initPlaygroundUi() {
         if (!adopted) await closeSession(session);
       }
     })();
-    state.connection = pending;
+    state.connectionReady = pending;
     try {
       await pending;
     } catch (error) {
-      disconnected(error, generation);
+      markDisconnected(error, connectionGeneration);
     }
   }
 
-  async function synchronize(captured) {
-    if (state.editorServices !== true || !current(captured) || !state.connected) return false;
+  async function synchronizeDocument(captured) {
+    if (state.editorServices !== true || !isCurrentSnapshot(captured) || !state.connected) return false;
     if (state.syncedVersion === captured.version) return true;
     const message = state.opened
       ? {
@@ -7358,28 +7358,28 @@ function initPlaygroundUi() {
             },
           },
         };
-    await wire(state.session, message);
-    if (captured.generation !== state.generation) return false;
+    await sendLspMessage(state.session, message);
+    if (captured.connectionGeneration !== state.connectionGeneration) return false;
     state.opened = true;
     state.syncedVersion = captured.version;
-    return current(captured);
+    return isCurrentSnapshot(captured);
   }
 
-  async function languageQuery(
+  async function requestLanguageService(
     method,
     params = {},
-    captured = snapshot(),
+    captured = captureSnapshot(),
     cancellation = null
   ) {
     if (state.editorServices !== true) return undefined;
     try {
-      await state.connection;
-      return await enqueue(async () => {
-        if (!current(captured) || cancellation?.isCancellationRequested || !state.connected) {
+      await state.connectionReady;
+      return await enqueueLspOperation(async () => {
+        if (!isCurrentSnapshot(captured) || cancellation?.isCancellationRequested || !state.connected) {
           return undefined;
         }
-        if (!(await synchronize(captured))) return undefined;
-        const result = await wire(
+        if (!(await synchronizeDocument(captured))) return undefined;
+        const result = await sendLspMessage(
           state.session,
           {
             jsonrpc: "2.0",
@@ -7388,13 +7388,13 @@ function initPlaygroundUi() {
             params: { textDocument: { uri: DOCUMENT_URI }, ...params },
           }
         );
-        return current(captured) && !cancellation?.isCancellationRequested ? result : undefined;
+        return isCurrentSnapshot(captured) && !cancellation?.isCancellationRequested ? result : undefined;
       });
     } catch (error) {
       if (error.lspCode !== undefined) {
-        if (current(captured)) activity(`Language service refused: ${error.message}`);
+        if (isCurrentSnapshot(captured)) activity(`Language service refused: ${error.message}`);
       } else {
-        disconnected(error, captured.generation);
+        markDisconnected(error, captured.connectionGeneration);
       }
       return undefined;
     }
@@ -7406,17 +7406,17 @@ function initPlaygroundUi() {
       throw new Error("The compiler returned incomplete editor-service availability.");
     }
     state.editorServices = state.connected ? result.editorServices : null;
-    updateServiceUI();
+    updateEditorServiceControls();
     compilerDiagnostics(result, captured);
     if (state.editorServices === true) {
       try {
-        await enqueue(() => synchronize(captured));
+        await enqueueLspOperation(() => synchronizeDocument(captured));
         if (tickets.isCurrent("analysis", ticket, captured) && !$("inspect-panel").hidden) {
           refreshOutline();
         }
       } catch (error) {
         if (tickets.isCurrent("analysis", ticket, captured)) {
-          disconnected(error, captured.generation);
+          markDisconnected(error, captured.connectionGeneration);
         }
       }
     }
@@ -7426,9 +7426,9 @@ function initPlaygroundUi() {
     clearTimeout(state.checkTimer);
     const ticket = tickets.next("analysis");
     state.checkTimer = setTimeout(async () => {
-      const captured = snapshot();
+      const captured = captureSnapshot();
       try {
-        await state.connection;
+        await state.connectionReady;
         if (!tickets.isCurrent("analysis", ticket, captured) || !state.connected) return;
         const [result, hash] = await Promise.all([
           api("/api/compile", { source: captured.text }),
@@ -7486,10 +7486,10 @@ function initPlaygroundUi() {
     else sourceChanged(text);
   }
 
-  function toPosition(position) {
+  function monacoPositionToLsp(position) {
     return { line: position.lineNumber - 1, character: position.column - 1 };
   }
-  function toRange(range) {
+  function lspRangeToMonaco(range) {
     return {
       startLineNumber: range.start.line + 1,
       startColumn: range.start.character + 1,
@@ -7497,7 +7497,7 @@ function initPlaygroundUi() {
       endColumn: range.end.character + 1,
     };
   }
-  function fromRange(range) {
+  function monacoRangeToLsp(range) {
     return {
       start: { line: range.startLineNumber - 1, character: range.startColumn - 1 },
       end: { line: range.endLineNumber - 1, character: range.endColumn - 1 },
@@ -7519,7 +7519,7 @@ function initPlaygroundUi() {
     return { line: lines.length - 1, character: lines.at(-1).length };
   }
 
-  function compilerPosition(line, column) {
+  function compilerPositionToLsp(line, column) {
     const sourceLine = state.text.split(/\r\n|\n|\r/)[line - 1] || "";
     return {
       line: line - 1,
@@ -7531,8 +7531,8 @@ function initPlaygroundUi() {
 
   function revealSource(range) {
     if (state.editor) {
-      state.editor.setSelection(toRange(range));
-      state.editor.revealRangeInCenter(toRange(range));
+      state.editor.setSelection(lspRangeToMonaco(range));
+      state.editor.revealRangeInCenter(lspRangeToMonaco(range));
       state.editor.focus();
     } else {
       const textarea = $("source-fallback");
@@ -7575,7 +7575,7 @@ function initPlaygroundUi() {
 
   async function checkAuthoring() {
     if (state.editorServices !== true) return;
-    const captured = snapshot();
+    const captured = captureSnapshot();
     const ticket = tickets.next("authoring");
     const stillCurrent = () => tickets.isCurrent("authoring", ticket, captured);
     state.authoring = null;
@@ -7610,8 +7610,8 @@ function initPlaygroundUi() {
             element("span", "diagnostic-message", finding.message)
           );
           item.addEventListener("click", () => {
-            if (!current(captured)) return;
-            const position = compilerPosition(finding.line, finding.column);
+            if (!isCurrentSnapshot(captured)) return;
+            const position = compilerPositionToLsp(finding.line, finding.column);
             revealSource({ start: position, end: position });
           });
           return item;
@@ -7649,7 +7649,7 @@ function initPlaygroundUi() {
 
   async function refreshOutline() {
     if (state.editorServices !== true) return;
-    const captured = snapshot();
+    const captured = captureSnapshot();
     clearInspection("Loading compiler-resolved symbols\u2026");
     const ticket = tickets.next("outline");
     const stillCurrent = () => tickets.isCurrent("outline", ticket, captured);
@@ -7658,7 +7658,7 @@ function initPlaygroundUi() {
       element("p", "muted-message", "Loading compiler-resolved symbols\u2026")
     );
     try {
-      const result = await languageQuery("textDocument/documentSymbol", {}, captured);
+      const result = await requestLanguageService("textDocument/documentSymbol", {}, captured);
       if (!stillCurrent()) return;
       if (!result) {
         clearInspection("Outline unavailable. Check the connection and source, then refresh.");
@@ -7680,7 +7680,7 @@ function initPlaygroundUi() {
                 )
               );
               item.addEventListener("click", () => {
-                if (!current(captured)) return;
+                if (!isCurrentSnapshot(captured)) return;
                 revealSource(symbol.location.range);
                 inspectSymbol(symbol.location.range.start);
               });
@@ -7695,12 +7695,12 @@ function initPlaygroundUi() {
 
   async function inspectSymbol(position = null) {
     if (state.editorServices !== true) return;
-    const captured = snapshot();
+    const captured = captureSnapshot();
     const ticket = tickets.next("inspect");
     const stillCurrent = () => tickets.isCurrent("inspect", ticket, captured);
     if (!position) {
       position = state.editor
-        ? toPosition(state.editor.getPosition())
+        ? monacoPositionToLsp(state.editor.getPosition())
         : sourcePosition(state.text, $("source-fallback").selectionStart);
     }
     $("inspect-symbol").disabled = true;
@@ -7710,8 +7710,8 @@ function initPlaygroundUi() {
     $("symbol-references").replaceChildren();
     try {
       const [hover, references] = await Promise.all([
-        languageQuery("textDocument/hover", { position }, captured),
-        languageQuery(
+        requestLanguageService("textDocument/hover", { position }, captured),
+        requestLanguageService(
           "textDocument/references",
           { position, context: { includeDeclaration: true } },
           captured
@@ -7751,7 +7751,7 @@ function initPlaygroundUi() {
           element("span", "reference-source", lines[reference.range.start.line].trim())
         );
         item.addEventListener("click", () => {
-          if (current(captured)) revealSource(reference.range);
+          if (isCurrentSnapshot(captured)) revealSource(reference.range);
         });
         $("symbol-references").append(item);
       }
@@ -7856,12 +7856,12 @@ function initPlaygroundUi() {
     return { value: `${fence}text\n${text}\n${fence}`, isTrusted: false, supportHtml: false };
   }
 
-  function locations(result) {
+  function lspLocationsToMonaco(result) {
     return (Array.isArray(result) ? result : result ? [result] : [])
       .filter((location) => location.uri === DOCUMENT_URI)
       .map((location) => ({
         uri: window.monaco.Uri.parse(location.uri),
-        range: toRange(location.range),
+        range: lspRangeToMonaco(location.range),
       }));
   }
 
@@ -7933,10 +7933,10 @@ function initPlaygroundUi() {
     });
     monaco.languages.registerHoverProvider("holdfast", {
       async provideHover(model, position, cancellation) {
-        const result = await languageQuery(
+        const result = await requestLanguageService(
           "textDocument/hover",
-          { position: toPosition(position) },
-          snapshot(),
+          { position: monacoPositionToLsp(position) },
+          captureSnapshot(),
           cancellation
         );
         if (!result) return null;
@@ -7946,17 +7946,17 @@ function initPlaygroundUi() {
             : result.contents?.value || "";
         return {
           contents: [plaintextMarkdown(content)],
-          ...(result.range ? { range: toRange(result.range) } : {}),
+          ...(result.range ? { range: lspRangeToMonaco(result.range) } : {}),
         };
       },
     });
     monaco.languages.registerDefinitionProvider("holdfast", {
       async provideDefinition(model, position, cancellation) {
-        return locations(
-          await languageQuery(
+        return lspLocationsToMonaco(
+          await requestLanguageService(
             "textDocument/definition",
-            { position: toPosition(position) },
-            snapshot(),
+            { position: monacoPositionToLsp(position) },
+            captureSnapshot(),
             cancellation
           )
         );
@@ -7964,14 +7964,14 @@ function initPlaygroundUi() {
     });
     monaco.languages.registerReferenceProvider("holdfast", {
       async provideReferences(model, position, context, cancellation) {
-        return locations(
-          await languageQuery(
+        return lspLocationsToMonaco(
+          await requestLanguageService(
             "textDocument/references",
             {
-              position: toPosition(position),
+              position: monacoPositionToLsp(position),
               context: { includeDeclaration: context.includeDeclaration },
             },
-            snapshot(),
+            captureSnapshot(),
             cancellation
           )
         );
@@ -7979,10 +7979,10 @@ function initPlaygroundUi() {
     });
     monaco.languages.registerDocumentSymbolProvider("holdfast", {
       async provideDocumentSymbols(model, cancellation) {
-        const result = await languageQuery(
+        const result = await requestLanguageService(
           "textDocument/documentSymbol",
           {},
-          snapshot(),
+          captureSnapshot(),
           cancellation
         );
         return (result || []).map((symbol) => ({
@@ -7990,18 +7990,18 @@ function initPlaygroundUi() {
           detail: "",
           kind: symbol.kind - 1,
           tags: [],
-          range: toRange(symbol.location.range),
-          selectionRange: toRange(symbol.location.range),
+          range: lspRangeToMonaco(symbol.location.range),
+          selectionRange: lspRangeToMonaco(symbol.location.range),
           children: [],
         }));
       },
     });
     monaco.languages.registerInlayHintsProvider("holdfast", {
       async provideInlayHints(model, range, cancellation) {
-        const result = await languageQuery(
+        const result = await requestLanguageService(
           "textDocument/inlayHint",
-          { range: fromRange(range) },
-          snapshot(),
+          { range: monacoRangeToLsp(range) },
+          captureSnapshot(),
           cancellation
         );
         return {
@@ -8028,10 +8028,10 @@ function initPlaygroundUi() {
       },
       async provideDocumentSemanticTokens(model, lastResultId, cancellation) {
         if (state.connected && state.editorServices === true) {
-          const result = await languageQuery(
+          const result = await requestLanguageService(
             "textDocument/semanticTokens/full",
             {},
-            snapshot(),
+            captureSnapshot(),
             cancellation
           );
           if (result && Array.isArray(result.data) && result.data.length > 0) {
@@ -8045,14 +8045,14 @@ function initPlaygroundUi() {
     });
     monaco.languages.registerDocumentFormattingEditProvider("holdfast", {
       async provideDocumentFormattingEdits(model, options, cancellation) {
-        const result = await languageQuery(
+        const result = await requestLanguageService(
           "textDocument/formatting",
           { options: { tabSize: options.tabSize, insertSpaces: options.insertSpaces } },
-          snapshot(),
+          captureSnapshot(),
           cancellation
         );
         return (result || []).map((edit) => ({
-          range: toRange(edit.range),
+          range: lspRangeToMonaco(edit.range),
           text: edit.newText,
         }));
       },
@@ -8159,7 +8159,7 @@ function initPlaygroundUi() {
       );
       $("source-fallback").hidden = true;
       $("editor-notice").hidden = true;
-      updateServiceUI();
+      updateEditorServiceControls();
       scheduleCheck(0);
     } catch {
       state.editor?.dispose();
@@ -8174,7 +8174,7 @@ function initPlaygroundUi() {
       $("editor-notice").textContent =
         "Plain-text mode: Monaco failed to load. Compile, evaluate, format, and inspect in this workspace.";
       $("editor-notice").hidden = false;
-      updateServiceUI();
+      updateEditorServiceControls();
     }
   }
 
@@ -8205,7 +8205,7 @@ function initPlaygroundUi() {
   }
 
   async function compile() {
-    const captured = snapshot();
+    const captured = captureSnapshot();
     const ticket = tickets.next("compile");
     clearTimeout(state.checkTimer);
     const analysisTicket = tickets.next("analysis");
@@ -8265,7 +8265,7 @@ function initPlaygroundUi() {
 
   async function evaluate(event) {
     event?.preventDefault();
-    const captured = snapshot();
+    const captured = captureSnapshot();
     const expression = $("expression").value;
     const valueType = $("value-type").value;
     const ticket = tickets.next("evaluate");
@@ -8320,15 +8320,15 @@ function initPlaygroundUi() {
 
   async function format() {
     if (state.editorServices !== true) return;
-    const captured = snapshot();
+    const captured = captureSnapshot();
     $("format-button").disabled = true;
     try {
-      const edits = await languageQuery(
+      const edits = await requestLanguageService(
         "textDocument/formatting",
         { options: { tabSize: 4, insertSpaces: true } },
         captured
       );
-      if (!current(captured)) return;
+      if (!isCurrentSnapshot(captured)) return;
       if (!edits) {
         activity("Formatting unavailable; check the connection");
         return;
@@ -8351,7 +8351,7 @@ function initPlaygroundUi() {
       replaceBuffer(text, "holdfast-format");
       activity("Canonical formatting applied");
     } finally {
-      updateServiceUI();
+      updateEditorServiceControls();
     }
   }
 
@@ -8389,7 +8389,7 @@ function initPlaygroundUi() {
     if (
       state.editorServices !== true ||
       !preview ||
-      !current(preview.captured) ||
+      !isCurrentSnapshot(preview.captured) ||
       preview.candidate === state.text
     ) {
       clearAuthoring("Check style again for a preview of the current source.");
@@ -8410,8 +8410,8 @@ function initPlaygroundUi() {
   });
   $("refresh-outline").addEventListener("click", refreshOutline);
   $("inspect-symbol").addEventListener("click", () => inspectSymbol());
-  $("show-hints").addEventListener("change", updateServiceUI);
-  $("show-semantics").addEventListener("change", updateServiceUI);
+  $("show-hints").addEventListener("change", updateEditorServiceControls);
+  $("show-semantics").addEventListener("change", updateEditorServiceControls);
   $("download-source").addEventListener("click", () => {
     if ($("source-advanced-menu")) $("source-advanced-menu").open = false;
     download(state.text, "playground.hf");
@@ -8512,7 +8512,7 @@ function initPlaygroundUi() {
     }
   });
   window.addEventListener("pagehide", () => {
-    clearTimeout(state.generationTimer);
+    clearTimeout(state.compilerWatchTimer);
     if (state.session) closeSession(state.session, { keepalive: true });
   });
 
@@ -8573,7 +8573,7 @@ function initPlaygroundUi() {
 
   updateActiveExampleUi(state.exampleName);
   renderSuggestions(initialExample.suggestions);
-  updateServiceUI();
+  updateEditorServiceControls();
   void connect();
   void loadEditor();
   document.querySelectorAll(".compact-code code").forEach((codeEl) => {

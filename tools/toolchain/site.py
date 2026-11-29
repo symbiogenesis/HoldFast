@@ -56,16 +56,16 @@ def build_site(root: Path) -> dict[str, SiteFile]:
     """Build one in-memory snapshot for Pages and the loopback asset allowlist."""
     root = root.resolve()
     paths = SitePaths(root)
-    renderer = _Articles(paths, CodeHighlighter(root))
+    article_builder = _MarkdownArticleBuilder(paths, CodeHighlighter(root))
     files = {}
-    for source, destination in paths.assets.items():
+    for source, destination in paths.asset_paths.items():
         data = _source_path(root, source).read_bytes()
         files[destination] = SiteFile(data, _CONTENT_TYPES.get(Path(destination).suffix, "application/octet-stream"))
-    for source, route in paths.routes.items():
-        data = renderer.page(source, _source_path(root, source).read_text(encoding="utf-8"))
+    for source, route in paths.page_routes.items():
+        data = article_builder.build_page(source, _source_path(root, source).read_text(encoding="utf-8"))
         files[route + "index.html"] = SiteFile(data.encode("utf-8"), _HTML)
     sitemap = ElementTree.Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
-    for route in sorted({"", *paths.routes.values()}):
+    for route in sorted({"", *paths.page_routes.values()}):
         url = ElementTree.SubElement(sitemap, "url")
         ElementTree.SubElement(url, "loc").text = SITE_URL + quote(route)
     ElementTree.indent(sitemap, space="  ")
@@ -104,7 +104,7 @@ def _paragraph_at(tokens: list[Token], index: int) -> Token | None:
     return None
 
 
-def _headings(tokens: list[Token]) -> list[tuple[str, str]]:
+def _section_headings(tokens: list[Token]) -> list[tuple[str, str]]:
     headings = []
     for index, token in enumerate(tokens):
         if token.type == "heading_open" and token.tag == "h2":
@@ -122,7 +122,7 @@ class _ArticleRenderer(RendererHTML):
     @override
     def fence(self, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType) -> str:
         token = tokens[idx]
-        return self.highlighter.figure(token.content, token.info)
+        return self.highlighter.render_figure(token.content, token.info)
 
     code_block = fence
 
@@ -158,27 +158,28 @@ class _ArticleRenderer(RendererHTML):
         return self.renderToken(tokens, idx, options, env).rstrip("\n") + "</div>\n"
 
 
-class _Articles:
+class _MarkdownArticleBuilder:
     def __init__(self, paths: SitePaths, highlighter: CodeHighlighter) -> None:
         self.paths = paths
-        self.md = MarkdownIt("commonmark", {"html": True},
-                             renderer_cls=lambda _: _ArticleRenderer(highlighter)).enable(["table", "strikethrough"])
-        self.renderer = cast("RendererHTML", self.md.renderer)
+        self.markdown = MarkdownIt(
+            "commonmark", {"html": True}, renderer_cls=lambda _: _ArticleRenderer(highlighter)
+        ).enable(["table", "strikethrough"])
+        self.renderer = cast("RendererHTML", self.markdown.renderer)
 
     def _rewrite_links(self, source: str, tokens: list[Token]) -> None:
         attributes = {"link_open": "href", "image": "src"}
         for token in tokens:
             attribute = attributes.get(token.type)
             if attribute is not None and isinstance(target := token.attrGet(attribute), str) and target:
-                token.attrSet(attribute, self.paths.rewrite(source, target))
+                token.attrSet(attribute, self.paths.rewrite_url(source, target))
             if token.children is not None:
                 self._rewrite_links(source, token.children)
 
     def _render(self, tokens: list[Token]) -> str:
-        return self.renderer.render(tokens, self.md.options, {})
+        return self.renderer.render(tokens, self.markdown.options, {})
 
     def _inline(self, token: Token) -> str:
-        return self.renderer.renderInline(token.children or [], self.md.options, {})
+        return self.renderer.renderInline(token.children or [], self.markdown.options, {})
 
     def _guide_actions(self, token: Token) -> str:
         children = token.children or []
@@ -187,11 +188,11 @@ class _Articles:
             return self._render([Token("paragraph_open", "p", 1), token, Token("paragraph_close", "p", -1)])
         first.attrSet("class", "topic-action")
         actions = [child for child in children if child.type != "text" or child.content.strip() != "·"]
-        return f'<div class="topic-actions">{self.renderer.renderInline(actions, self.md.options, {})}</div>'
+        return f'<div class="topic-actions">{self.renderer.renderInline(actions, self.markdown.options, {})}</div>'
 
-    def page(self, source: str, markdown: str) -> str:
-        route = self.paths.routes[source]
-        tokens = self.md.parse(markdown)
+    def build_page(self, source: str, markdown: str) -> str:
+        route = self.paths.page_routes[source]
+        tokens = self.markdown.parse(markdown)
         add_heading_ids(tokens)
         self._rewrite_links(source, tokens)
         start = next((index for index, token in enumerate(tokens)
@@ -224,8 +225,8 @@ class _Articles:
             route=route, title=metadata.get("seo-title", f"{title} | HoldFast"),
             description=metadata.get("description", shorten(summary, width=160, placeholder="…")),
             intro=f'<h1 id="{anchor}">{headline}</h1>{lead}{actions}',
-            toc=_table_of_contents(_headings(body)), content=self._render(body),
-            source_url=self.paths.source_url(source),
+            toc=_table_of_contents(_section_headings(body)), content=self._render(body),
+            source_url=self.paths.repository_source_url(source),
         )
 
 

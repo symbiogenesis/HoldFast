@@ -67,20 +67,20 @@ def _snapshot_and_lifecycle_invalidation() -> None:
             version += 1
             server.handle(_notice("textDocument/didChange", {
                 "textDocument": {"uri": _URI, "version": version}, "contentChanges": changes}))
-            ensure(not server._inspections, "a replacement retained the previous cached inspection")
+            ensure(not server._inspection_cache, "a replacement retained the previous cached inspection")
             ensure("result" in _query(server), "replacement snapshot could not be inspected")
             expected += 1
             ensure(inspect.call_count == expected, "same-text changes reused an earlier snapshot's facts")
         for method in ("textDocument/didSave", "workspace/didChangeConfiguration", "workspace/didChangeWatchedFiles"):
             server.handle(_notice(method, {"textDocument": {"uri": _URI}}))
-            ensure(not server._inspections, f"{method} retained cached facts")
+            ensure(not server._inspection_cache, f"{method} retained cached facts")
             ensure("result" in _query(server), f"{method} prevented a fresh inspection")
             expected += 1
             ensure(inspect.call_count == expected, f"{method} reused the previous inspection")
         with redirect_stderr(StringIO()):
             server.handle(_notice("textDocument/didChange", {
                 "textDocument": {"uri": _URI, "version": version}, "contentChanges": [{"text": _TEXT}]}))
-        ensure(not server._inspections and _error_code([_query(server)]) == -32801,
+        ensure(not server._inspection_cache and _error_code([_query(server)]) == -32801,
                "a refused update retained or exposed cached facts")
         version += 1
         server.handle(_notice("textDocument/didChange", {
@@ -89,17 +89,17 @@ def _snapshot_and_lifecycle_invalidation() -> None:
         expected += 1
         ensure(inspect.call_count == expected, "recovery revived the refused snapshot's facts")
         server.handle(_notice("textDocument/didClose", {"textDocument": {"uri": _URI}}))
-        ensure(not server._inspections, "close retained the document's facts")
+        ensure(not server._inspection_cache, "close retained the document's facts")
         server.handle(_notice("textDocument/didOpen", {"textDocument": {
             "uri": _URI, "languageId": "holdfast", "version": 1, "text": _TEXT}}))
         ensure("result" in _query(server), "reopen could not be inspected")
         ensure(inspect.call_count == expected + 1, "reopen reused a previous session's facts")
         server.handle(_request("shutdown"))
-        ensure(not server._inspections, "shutdown retained cached facts")
+        ensure(not server._inspection_cache, "shutdown retained cached facts")
         exited = _opened(inspect)
         _query(exited)
         exited.handle(_notice("exit"))
-        ensure(not exited._inspections, "exit retained cached facts")
+        ensure(not exited._inspection_cache, "exit retained cached facts")
 
 
 def _producer_replacement_and_generation() -> None:
@@ -119,7 +119,7 @@ def _producer_replacement_and_generation() -> None:
                 return _facts()
 
             server.inspector = changes_generation
-            ensure(_error_code([_query(server)]) == -32803 and not server._inspections,
+            ensure(_error_code([_query(server)]) == -32803 and not server._inspection_cache,
                    "a producer generation change during inspection published or cached old facts")
             server.inspector = second
             ensure("result" in _query(server) and second.call_count == 3,
@@ -131,7 +131,7 @@ def _producer_replacement_and_generation() -> None:
                 return _facts()
 
             server.inspector = changes_source
-            ensure(_error_code([_query(server)]) == -32803 and not server._inspections,
+            ensure(_error_code([_query(server)]) == -32803 and not server._inspection_cache,
                    "an inspection published or cached facts after its source changed")
             server.inspector = second
             ensure("result" in _query(server) and second.call_count == 4,
@@ -152,7 +152,7 @@ def _failures_retry() -> None:
             server = _opened(inspect)
             first = _query(server)
             ensure("error" in first or first.get("result") is None, "failed inspection exposed facts")
-            ensure(not server._inspections, "failed or unavailable inspection was cached")
+            ensure(not server._inspection_cache, "failed or unavailable inspection was cached")
             ensure("value: Nat" in str(_query(server).get("result")) and inspect.call_count == 2,
                    "failed inspection was reused instead of retried")
 
@@ -166,12 +166,12 @@ def _cache_and_reply_bounds() -> None:
             server.handle(_notice("textDocument/didOpen", {"textDocument": {
                 "uri": uri, "languageId": "holdfast", "version": 1, "text": _TEXT}}))
             ensure("result" in _query(server, uri=uri), "another document could not be inspected")
-        ensure(len(server._inspections) == inspect.call_count == MAX_DOCUMENTS,
+        ensure(len(server._inspection_cache) == inspect.call_count == MAX_DOCUMENTS,
                "cache exceeded the open-document bound or shared facts between URIs")
         with redirect_stderr(StringIO()):
             server.handle(_notice("textDocument/didOpen", {"textDocument": {
                 "uri": "untitled:overflow", "languageId": "holdfast", "version": 1, "text": _TEXT}}))
-        ensure(len(server._inspections) == MAX_DOCUMENTS, "refused document enlarged the cache")
+        ensure(len(server._inspection_cache) == MAX_DOCUMENTS, "refused document enlarged the cache")
         request = _request("textDocument/documentSymbol", {"textDocument": {"uri": _URI}})
         request["id"] = ""
         size = len(json.dumps(request, separators=(",", ":")).encode())

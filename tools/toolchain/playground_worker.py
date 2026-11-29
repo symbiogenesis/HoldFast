@@ -28,7 +28,7 @@ from toolchain.protocol_json import MAX_BODY_BYTES, decode_message, encode_body
 TIMEOUT_EXIT = 124
 
 
-def _editor_translation(source: bytes) -> Translation | HoldFastError | None:
+def _translate_pure_source(source: bytes) -> Translation | HoldFastError | None:
     """Check compatibility with the pure editor services and their canonical emitter."""
     try:
         return translate(source)
@@ -38,7 +38,7 @@ def _editor_translation(source: bytes) -> Translation | HoldFastError | None:
         return None
 
 
-def compile_request(request: dict[str, object], *, mathematical_parser: Path) -> dict[str, object]:
+def handle_compiler_request(request: dict[str, object], *, mathematical_parser: Path) -> dict[str, object]:
     source = cast("str", request["source"]).encode("utf-8")
     digest = hashlib.sha256(source).hexdigest()
     if "mode" in request:
@@ -54,11 +54,11 @@ def compile_request(request: dict[str, object], *, mathematical_parser: Path) ->
                     "bindingPreview": preview.decode("utf-8")}
         if request["action"] == "compile":
             compiled = holdfast_mathematical.compile_source(source, mathematical_parser)
-            editor = _editor_translation(source)
+            pure_result = _translate_pure_source(source)
             return {"ok": True, "sourceHash": digest,
                     "module": compiled.module,
-                    "gallina": editor.gallina if isinstance(editor, Translation) else compiled.gallina,
-                    "editorServices": isinstance(editor, Translation),
+                    "gallina": pure_result.gallina if isinstance(pure_result, Translation) else compiled.gallina,
+                    "editorServices": isinstance(pure_result, Translation),
                     "findings": [{"code": finding.code, "message": finding.message,
                                   "line": finding.line, "column": finding.column}
                                  for finding in compiled.findings if finding.code not in OPT_IN_MATHEMATICAL_LINTS]}
@@ -87,14 +87,14 @@ def compile_request(request: dict[str, object], *, mathematical_parser: Path) ->
                 response["assertionGoal"] = asdict(error.goal)
                 response["editorServices"] = False
                 return response
-            editor = _editor_translation(source)
-            response["editorServices"] = (isinstance(editor, HoldFastError)
-                                          and editor.kind == error.kind and error.kind in {"name", "type"})
+            pure_result = _translate_pure_source(source)
+            response["editorServices"] = (isinstance(pure_result, HoldFastError)
+                                          and pure_result.kind == error.kind and error.kind in {"name", "type"})
         return response
     return {"ok": True, "sourceHash": digest, "valueType": result.value_type, "value": value}
 
 
-def require_parser(parser: Path, digest: str) -> None:
+def verify_parser_digest(parser: Path, digest: str) -> None:
     if file_sha256(parser) != digest:
         raise ValueError("prepared mathematical parser is unavailable or changed")
 
@@ -117,9 +117,9 @@ def serve_batch(*, mathematical_parser: Path, parser_sha256: str) -> int:
             budget = float(budget_text)
             request = decode_message(payload)
             if request["action"] != "authoring":
-                require_parser(mathematical_parser, parser_sha256)
+                verify_parser_digest(mathematical_parser, parser_sha256)
             with REPLAY_DEADLINE.set(time.monotonic() + budget):
-                response = compile_request(request, mathematical_parser=mathematical_parser)
+                response = handle_compiler_request(request, mathematical_parser=mathematical_parser)
             raw = encode_body(response)
         except subprocess.TimeoutExpired:
             return TIMEOUT_EXIT
@@ -134,9 +134,9 @@ def main(*, mathematical_parser: Path, parser_sha256: str, deadline: float) -> i
     try:
         request = decode_message(sys.stdin.buffer.read(MAX_BODY_BYTES + 1))
         if request["action"] != "authoring":
-            require_parser(mathematical_parser, parser_sha256)
+            verify_parser_digest(mathematical_parser, parser_sha256)
         with REPLAY_DEADLINE.set(deadline):
-            response = compile_request(request, mathematical_parser=mathematical_parser)
+            response = handle_compiler_request(request, mathematical_parser=mathematical_parser)
         raw = encode_body(response)
     except subprocess.TimeoutExpired:
         return TIMEOUT_EXIT

@@ -25,7 +25,7 @@ from toolchain.lsp_services import (
     project_inspection,
     validate_inspection,
 )
-from toolchain.lsp_tokens import token_edits
+from toolchain.lsp_tokens import semantic_token_edits
 from toolchain.lsp_worker import run_worker
 from toolchain.protocol_json import (
     FrameError,
@@ -53,7 +53,7 @@ class _CachedInspection:
 
 
 @dataclass(frozen=True)
-class _TokenHistory:
+class _SemanticTokenResult:
     result_id: str
     generation: int
     producer: Inspector
@@ -125,7 +125,7 @@ def _range(value: object) -> QueryRange:
     return _position(start), _position(end)
 
 
-def _clamped(snapshot: SourceSnapshot, point: Position) -> Position:
+def _clamp_position(snapshot: SourceSnapshot, point: Position) -> Position:
     normalized = snapshot.byte_position(snapshot.position_byte_offset(*point))
     return normalized["line"], normalized["character"]
 
@@ -157,10 +157,10 @@ class Server:
         self.documents: dict[str, SourceSnapshot] = {}
         self.desynchronized: set[str] = set()
         self.received_versions: dict[str, int] = {}
-        self._inspections: dict[str, _CachedInspection] = {}
+        self._inspection_cache: dict[str, _CachedInspection] = {}
         self._inspection_generation = 0
-        self._token_history: dict[str, _TokenHistory] = {}
-        self._token_serial = 0
+        self._semantic_token_results: dict[str, _SemanticTokenResult] = {}
+        self._token_result_serial = 0
         self._token_deltas = False
         self._versioned_edits = False
         self._comparison_actions = False
@@ -172,54 +172,54 @@ class Server:
 
     def invalidate_inspections(self) -> None:
         """Advance the producer generation after a toolchain or configuration change."""
-        self._inspections.clear()
-        self._token_history.clear()
+        self._inspection_cache.clear()
+        self._semantic_token_results.clear()
         self._inspection_generation += 1
 
-    def _tokens(self, snapshot: SourceSnapshot, previous: str | None,
-                delta: bool) -> tuple[dict[str, object], _TokenHistory | None]:
+    def _semantic_tokens(self, snapshot: SourceSnapshot, previous_result_id: str | None,
+                         delta: bool) -> tuple[dict[str, object], _SemanticTokenResult | None]:
         projected = cast("dict[str, object]", project_inspection(
-            snapshot, self._inspection(snapshot), _SEMANTIC_FULL, None))
+            snapshot, self._inspect_snapshot(snapshot), _SEMANTIC_FULL, None))
         if not delta and not self._token_deltas:
             return projected, None
         data = tuple(cast("list[int]", projected["data"]))
-        identity = hashlib.sha256(
-            f"{snapshot.identity}:{self._inspection_generation}:{self._token_serial + 1}".encode()).hexdigest()
-        candidate = _TokenHistory(identity, self._inspection_generation, self.inspector, data)
-        old = self._token_history.get(snapshot.uri)
-        if (delta and old is not None and old.result_id == previous
-                and old.generation == self._inspection_generation and old.producer is self.inspector):
-            return {"resultId": identity, "edits": token_edits(old.data, data)}, candidate
-        return {"resultId": identity, "data": list(data)}, candidate
+        result_id = hashlib.sha256(
+            f"{snapshot.identity}:{self._inspection_generation}:{self._token_result_serial + 1}".encode()).hexdigest()
+        token_result = _SemanticTokenResult(result_id, self._inspection_generation, self.inspector, data)
+        previous_result = self._semantic_token_results.get(snapshot.uri)
+        if (delta and previous_result is not None and previous_result.result_id == previous_result_id
+                and previous_result.generation == self._inspection_generation
+                and previous_result.producer is self.inspector):
+            return {"resultId": result_id, "edits": semantic_token_edits(previous_result.data, data)}, token_result
+        return {"resultId": result_id, "data": list(data)}, token_result
 
-    def _inspection(self, snapshot: SourceSnapshot) -> Inspection | None:
+    def _inspect_snapshot(self, snapshot: SourceSnapshot) -> Inspection | None:
         inspector, generation = self.inspector, self._inspection_generation
-        cached = self._inspections.get(snapshot.uri)
+        cached = self._inspection_cache.get(snapshot.uri)
         if (cached is not None and cached.snapshot == snapshot.identity
                 and cached.generation == generation and cached.producer is inspector):
             return cached.facts
-        self._inspections.pop(snapshot.uri, None)
+        self._inspection_cache.pop(snapshot.uri, None)
         facts = validate_inspection(snapshot, inspector(snapshot.source))
         if (inspector is not self.inspector or generation != self._inspection_generation
                 or self.documents.get(snapshot.uri) is not snapshot
                 or snapshot.uri in self.desynchronized):
             raise InspectionError("Inspection producer or source changed during inspection")
         if facts is not None:
-            self._inspections[snapshot.uri] = _CachedInspection(
+            self._inspection_cache[snapshot.uri] = _CachedInspection(
                 snapshot.identity, generation, inspector, facts)
         return facts
 
-    def _snapshot(self, uri: str, version: int, text: str) -> SourceSnapshot:
+    def _new_snapshot(self, uri: str, version: int, text: str) -> SourceSnapshot:
         candidate = SourceSnapshot(uri, version, text, self.generation + 1)
         self.generation += 1
         return candidate
 
-    def _clear(self, uri: str) -> dict[str, object]:
+    def _empty_diagnostic_notification(self, uri: str) -> dict[str, object]:
         return {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
                 "params": {"uri": uri, "diagnostics": []}}
 
-    def _changed_snapshot(self, old: SourceSnapshot, version: int,
-                          changes: object) -> SourceSnapshot:
+    def _apply_changes(self, old: SourceSnapshot, version: int, changes: object) -> SourceSnapshot:
         if not isinstance(changes, list) or len(changes) > MAX_CHANGES:
             _invalid("expected at most 64 ordered content changes")
         if old.uri in self.desynchronized and (not changes or "range" in _object(changes[0])):
@@ -248,9 +248,9 @@ class Server:
             # Every intermediate is bounded. Nothing becomes current, and no
             # generation is consumed, until all ordered edits have succeeded.
             candidate = replace(old, version=version, text=text, generation=self.generation + 1)
-        return self._snapshot(old.uri, version, candidate.text)
+        return self._new_snapshot(old.uri, version, candidate.text)
 
-    def _diagnostics(self, snapshot: SourceSnapshot) -> dict[str, object]:
+    def _diagnostic_notification(self, snapshot: SourceSnapshot) -> dict[str, object]:
         diagnostics: list[dict[str, object]] = []
         result = self.checker(snapshot.source)
         if result is not None:
@@ -265,8 +265,8 @@ class Server:
                 "params": {"uri": snapshot.uri, "version": snapshot.version,
                            "diagnostics": diagnostics}}
 
-    def _navigation(self, request_id: object, method: str,
-                    params: dict[str, object]) -> dict[str, object]:
+    def _handle_document_request(self, request_id: object, method: str,
+                                 params: dict[str, object]) -> dict[str, object]:
         if not self.ready:
             return _error(request_id, -32002, "Initialized notification required")
         document = _object(params.get("textDocument"))
@@ -281,17 +281,17 @@ class Server:
         position: Position | None = None
         requested_range: QueryRange | None = None
         include_declaration = False
-        previous_result: str | None = None
+        previous_result_id: str | None = None
         if method == _SEMANTIC_DELTA:
-            previous_result = _string(params.get("previousResultId"))
+            previous_result_id = _string(params.get("previousResultId"))
         if method in {"textDocument/inlayHint", lsp_actions.METHOD}:
             first, last = _range(params.get("range"))
             if first > last:
                 _invalid("document range is reversed")
-            requested_range = _clamped(snapshot, first), _clamped(snapshot, last)
+            requested_range = _clamp_position(snapshot, first), _clamp_position(snapshot, last)
         elif method not in {"textDocument/documentSymbol", "textDocument/semanticTokens/full",
                             "textDocument/formatting", _SEMANTIC_DELTA}:
-            position = _clamped(snapshot, _position(_object(params.get("position"))))
+            position = _clamp_position(snapshot, _position(_object(params.get("position"))))
         if method == "textDocument/references":
             context = _object(params.get("context"))
             include = context.get("includeDeclaration")
@@ -318,27 +318,28 @@ class Server:
             if not valid_name(new_name):
                 _invalid("newName must be a supported pure identifier")
         try:
-            token_history = None
+            token_result = None
             if method == "textDocument/formatting":
                 result = formatting_edits(snapshot, self.formatter(snapshot.source))
             elif method == lsp_actions.METHOD and requested_range is not None:
                 result = lsp_actions.actions(snapshot, requested_range) if wants_comparison else []
             elif method in {_SEMANTIC_FULL, _SEMANTIC_DELTA}:
-                result, token_history = self._tokens(snapshot, previous_result, method == _SEMANTIC_DELTA)
+                result, token_result = self._semantic_tokens(
+                    snapshot, previous_result_id, method == _SEMANTIC_DELTA)
             elif method == "textDocument/prepareRename":
-                result = prepare(snapshot, self._inspection(snapshot), position)
+                result = prepare(snapshot, self._inspect_snapshot(snapshot), position)
             elif method == "textDocument/rename":
-                result = rename(snapshot, self._inspection(snapshot), position, new_name, inspector)
+                result = rename(snapshot, self._inspect_snapshot(snapshot), position, new_name, inspector)
             elif method in lsp_discovery.METHODS:
-                facts = self._inspection(snapshot)
+                facts = self._inspect_snapshot(snapshot)
                 if (method == "textDocument/completion" and facts is None
                         and completer is not None and position is not None):
                     cursor = snapshot.position_byte_offset(*position)
                     result = project_recovery(snapshot, position, completer(snapshot.source, cursor))
                 else:
-                    result = lsp_discovery.project(snapshot, facts, method, position)
+                    result = lsp_discovery.project_discovery(snapshot, facts, method, position)
             else:
-                result = project_inspection(snapshot, self._inspection(snapshot), method,
+                result = project_inspection(snapshot, self._inspect_snapshot(snapshot), method,
                                             position, include_declaration, requested_range)
             if (self.documents.get(uri) is not snapshot or uri in self.desynchronized
                     or self.inspector is not inspector or self.completer is not completer
@@ -347,13 +348,13 @@ class Server:
             reply: dict[str, object] = {"jsonrpc": "2.0", "id": request_id, "result": result}
             encode_message(reply)
         except (InspectionError, FrameError, OSError, subprocess.SubprocessError):
-            # Keep the error envelope smaller than the smallest valid navigation
+            # Keep the error envelope smaller than the smallest valid document
             # request, including when a string ID nearly fills the frame budget.
             return _error(request_id, -32803, "Inspection failed or exceeded bounds")
         else:
-            if token_history is not None:
-                self._token_history[uri] = token_history
-                self._token_serial += 1
+            if token_result is not None:
+                self._semantic_token_results[uri] = token_result
+                self._token_result_serial += 1
             return reply
 
     def handle(self, message: dict[str, object]) -> list[dict[str, object]]:
@@ -445,7 +446,7 @@ class Server:
             if request:
                 if method in METHODS or method in ({"textDocument/formatting", _SEMANTIC_DELTA, lsp_actions.METHOD}
                                                    | _RENAME_METHODS | lsp_discovery.METHODS):
-                    return [self._navigation(request_id, method, params)]
+                    return [self._handle_document_request(request_id, method, params)]
                 return [_error(request_id, -32601, "Method not found")]
             if method == "initialized":
                 self.ready = True
@@ -460,9 +461,9 @@ class Server:
                 for uri, old in list(self.documents.items()):
                     if uri in self.desynchronized:
                         continue
-                    snapshot = self._snapshot(uri, old.version, old.text)
+                    snapshot = self._new_snapshot(uri, old.version, old.text)
                     self.documents[uri] = snapshot
-                    output.append(self._diagnostics(snapshot))
+                    output.append(self._diagnostic_notification(snapshot))
                 return output
             if method not in {"textDocument/didOpen", "textDocument/didChange",
                               "textDocument/didSave", "textDocument/didClose"}:
@@ -474,48 +475,48 @@ class Server:
                     _invalid("duplicate open or document count exceeds limit")
                 if document.get("languageId") != "holdfast":
                     _invalid("expected HoldFast languageId")
-                snapshot = self._snapshot(uri, _integer(document.get("version")),
-                                          _string(document.get("text")))
+                snapshot = self._new_snapshot(uri, _integer(document.get("version")),
+                                              _string(document.get("text")))
                 self.received_versions[uri] = snapshot.version
             else:
                 if uri not in self.documents:
                     _invalid("document is not open")
                 old = self.documents[uri]
                 if method == "textDocument/didClose":
-                    self._inspections.pop(uri, None)
-                    self._token_history.pop(uri, None)
+                    self._inspection_cache.pop(uri, None)
+                    self._semantic_token_results.pop(uri, None)
                     del self.documents[uri]
                     self.desynchronized.discard(uri)
                     del self.received_versions[uri]
                     self.generation += 1
-                    return [self._clear(uri)]
+                    return [self._empty_diagnostic_notification(uri)]
                 if method == "textDocument/didSave":
-                    self._inspections.pop(uri, None)
-                    self._token_history.pop(uri, None)
+                    self._inspection_cache.pop(uri, None)
+                    self._semantic_token_results.pop(uri, None)
                     if uri in self.desynchronized:
-                        return [self._clear(uri)]
-                    return [self._diagnostics(old)]
+                        return [self._empty_diagnostic_notification(uri)]
+                    return [self._diagnostic_notification(old)]
                 version = _integer(document.get("version"))
                 if version <= self.received_versions[uri]:
                     _invalid("document version must strictly increase")
                 # Remember newer received versions even if their text is refused.
                 # Only a newer full update can resynchronize the document.
                 self.received_versions[uri] = version
-                snapshot = self._changed_snapshot(old, version, params.get("contentChanges"))
-            self._inspections.pop(uri, None)
+                snapshot = self._apply_changes(old, version, params.get("contentChanges"))
+            self._inspection_cache.pop(uri, None)
             self.documents[uri] = snapshot
             self.desynchronized.discard(uri)
-            return [self._diagnostics(snapshot)]
+            return [self._diagnostic_notification(snapshot)]
         except ValueError as error:
             if request:
                 return [_error(request_id, -32602, str(error)[:256])]
             print(f"holdfast-lsp: ignored {method}: {str(error)[:256]}", file=sys.stderr)
             match message.get("params"):
                 case {"textDocument": {"uri": str(uri)}} if uri in self.documents:
-                    self._inspections.pop(uri, None)
-                    self._token_history.pop(uri, None)
+                    self._inspection_cache.pop(uri, None)
+                    self._semantic_token_results.pop(uri, None)
                     self.desynchronized.add(uri)
-                    return [self._clear(uri)]
+                    return [self._empty_diagnostic_notification(uri)]
             return []
 
 

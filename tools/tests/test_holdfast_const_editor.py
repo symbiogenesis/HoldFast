@@ -9,7 +9,7 @@ from tests.harness import TOOLS, Case, ensure
 from toolchain import inspect_source
 from toolchain.ast import MAX_LITERAL_DIGITS
 from toolchain.lsp import Server
-from toolchain.lsp_services import InspectionError, project
+from toolchain.lsp_services import InspectionError, project_worker_inspection
 from toolchain.source import SourceSnapshot
 
 INDEPENDENT_CASES = True
@@ -136,7 +136,7 @@ def _constant_fact_shape_is_bounded() -> None:
         changed = copy.deepcopy(raw)
         cast("list[dict[str, object]]", changed["symbols"])[index]["detail"] = detail
         try:
-            project(snapshot, changed, "textDocument/hover", (5, 17))
+            project_worker_inspection(snapshot, changed, "textDocument/hover", (5, 17))
         except InspectionError:
             continue
         raise AssertionError(f"constant projection accepted invalid compiler detail {detail!r}")

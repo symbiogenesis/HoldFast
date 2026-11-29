@@ -348,11 +348,11 @@ def _location(uri: str, start: Position, end: Position) -> dict[str, object]:
     return {"uri": uri, "range": lsp_range(start, end)}
 
 
-def project(snapshot: SourceSnapshot, raw: dict[str, object], method: str,
-            position: Position | None, include_declaration: bool = False,
-            requested_range: QueryRange | None = None) -> object:
+def project_worker_inspection(snapshot: SourceSnapshot, response: dict[str, object], method: str,
+                              position: Position | None, include_declaration: bool = False,
+                              requested_range: QueryRange | None = None) -> object:
     """Project only complete current facts; malformed producer data is a refusal."""
-    return project_inspection(snapshot, validate_inspection(snapshot, raw), method,
+    return project_inspection(snapshot, validate_inspection(snapshot, response), method,
                               position, include_declaration, requested_range)
 
 
