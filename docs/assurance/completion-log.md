@@ -2999,6 +2999,17 @@ past the allowance refuses at source checking.
 [Box erasure law](../../tools/rocq/graded_core_cbv_span.v) ·
 [Box replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_box_replay)
 
+A shared consumer law carries checked erasure through the scoped `Span<byte>`
+argument evaluation. In exact and bounded source replay, a zero-use record
+field supplies the extent in both vector callback types. Changing the payload
+distinguishes the zero-use and repeated-use consumers. Independent equations
+check the result, written byte, restoration order, original descriptor and
+untouched bytes on success and argument failure. Reading the type-only extent
+at runtime is refused at source checking. The replay uses the emitted span
+model. Represented lowering and admissible resource exits remain open.
+[Scoped consumer law](../../tools/rocq/graded_core_cbv_span.v) ·
+[Record replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3232,6 +3243,15 @@ the element type with closed assumptions. Invalid type arguments and
 allowances, a stale lock and an incompatible provider extent preserve the
 previous bundle.
 [Polymorphic record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_polymorphic_indexed_record)
+
+In both natural grade domains, the locked client constructs the imported
+polymorphic record with a positional prefix and a labeled payload. It calls
+the provider and eliminates the result through labeled binders. Independent
+Rocq equations replay over every element type with zero assumptions under
+`rocqchk`. A wrong label, an out-of-order label, a positional argument after
+a label and a provider field rename preserving the dependent extent all
+refuse before bundle publication.
+[Labeled record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_polymorphic_indexed_record)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
@@ -3784,6 +3804,16 @@ missing-assignment variants refuse at their return sites. Both replay
 theorems have closed assumptions and pass `rocqchk`.
 [Lending-exit replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_loop_out_initialization)
 
+Generalized loop returns share the region and borrowed-view checks used by
+ordinary and range-loop returns. A symbolic `while` carries a shared input
+borrow and changes a separate owner's counter. Independent Rocq equations
+check the returned byte, counter and untouched sibling on early, ordinary
+and zero-iteration exits. The replay has closed assumptions under `rocqchk`.
+Replacing the early return with a borrow from an unrelated input region
+refuses at that return. Descriptor restoration for a mutable `Span` carried
+through the generalized loop and admitted represented exits remain open.
+[Early-return region replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_while_view)
+
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
 ## Q25eg · Compare locked package guarantees and transitive assumptions
@@ -3842,6 +3872,26 @@ holes and assertion goals, unapproved transitive axioms, hidden assumptions,
 and stale or proof-disabled optimization licensing (`licenses_optimization`).
 Deployed target-endpoint refusals remain open.
 [Assurance preset controls](../../tools/tests/test_holdfast_assurance_presets.py)
+
+<a id="q25br-qualify-ordinary-applications-under-increasing-assurance"></a>
+
+## Q25br · Qualify ordinary applications under increasing assurance
+
+A bounded locked reply-reservation application parses an opcode, collects a
+primary and an optional backup entry and reports the reply count. The Safe
+and Contracted builds retain the same mathematical target. The upgrade adds
+one postcondition, `result >= 1`, and one proof assertion in the service.
+The ordinary caller's source is byte-identical. Independent Rocq checks cover
+the four sampled opcodes and prove that both builds give the same service and
+caller results for every input. The frozen importing proof fails at its own
+assertion against Safe and replays against the Contracted interface with
+the service opaque. The declaration evidence reports `established` at
+`source-verified` and the replay has zero assumptions under `rocqchk`.
+
+One warm WSL replay measured 1.083 s for Safe policy checking, 0.718 s for
+Contracted policy checking and 0.498 s for the independent Rocq checks.
+Independent application selection and review effort remain open.
+[Ordinary application trial](../../tools/tests/test_holdfast_assurance_presets.py#_ordinary_service_trial)
 
 <a id="q25dt-complete-the-remaining-compiler-inspection-qualification"></a>
 

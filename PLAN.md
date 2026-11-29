@@ -386,6 +386,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Pure Rocq replay covers exact natural demand, dependent value and type telescopes, universe levels, structural laws, symbolic semirings and call-by-value erasure. Target lowering correspondence remains open. [Checked laws](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Exact and bounded source telescope replay connects call-by-value erasure to the emitted `Span<byte>` model and checks scoped writeback, frame preservation and failure of an unused argument. [Scoped erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Checked box consumers replay zero and repeated payload demand after a scoped `Span<byte>` write. Erasure preserves the checked result, writeback, restoration and frame, including an argument failure before the box is opened. [Box erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
+  - Exact and bounded consumers erase a zero-use record field whose extent still indexes two callback types. Scoped `Span<byte>` replay checks zero and repeated payload demand and preserves writeback, ordered restoration and the frame through success and argument failure. [Record erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Extend the checked ordered domains and modal semirings with target cost and handler/cell interpretations. Extend indexed record and box rules to broader indexed data and connect demand, evaluation and erasure. Carry the scoped-span and box results, including frame restoration and failure effects, through source correspondence to admitted resource exits. [Domain laws](docs/extensions/graded-foundation.md#dimensions-and-lawful-domains) · [Source and model replay](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
 
 <a id="q25bf"></a>
@@ -425,6 +426,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - Exact and bounded locked builds check an exported natural/vector record through qualified construction, a provider call and dependent elimination. Independent equations replay with zero assumptions. [Partial evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence).
     - Locked clients project boxes returned by imported callables and callbacks in both natural grade domains. Insufficient allowances and incompatible provider edits preserve the previous bundle. [Projection evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
     - Locked clients construct and open an exported indexed record whose vector uses an explicit element type. Rocq checks the polymorphic round trip in both natural grade domains. [Polymorphic record evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
+    - Locked exact and bounded clients construct and match imported polymorphic indexed records using declaration-order labels. An incompatible provider field rename refuses while preserving the checked bundle. [Labeled record evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
 
 <a id="q25bk"></a>
 
@@ -470,6 +472,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - **Owner** `preset-client`
   - **Start** Use preset-policy and real parser, collection and service application interfaces.
   - **Check** Move the same application from Safe to Contracted by adding one checked public functional guarantee. Recheck an ordinary caller and a caller proof that uses the new guarantee. Record the edits and effort under the [ordinary-application qualification protocol](docs/extensions/assurance-profiles.md#ordinary-application-trial).
+  - A locked reply-reservation prototype adds a checked lower bound with one postcondition and one assertion. The ordinary caller and service compute the same values for every input. The frozen caller proof requires the exported Contracted guarantee. [Source trial evidence](docs/assurance/completion-log.md#q25br-qualify-ordinary-applications-under-increasing-assurance)
 
 <a id="q25bs"></a>
 
@@ -562,6 +565,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - Select a held-out carried-loan shape. Bind the source loop invariants and exit derivations to concrete resources and represented lowering, including the existing early borrowed-view return. [Current lending replay](docs/language/loan-analysis.md#lending-filtering-loops-with-borrowed-returns).
     - A symbolic `while` carries an exclusive loan of a fixed nested field. Rocq checks writeback, frame and caller reuse on empty, early and ordinary exits. Rebinding to a different place is refused at the assignment. [Partial evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits).
     - The lending filter checks a borrowed-view return alongside `out` initialization. Rocq checks the selected index, view and owner at a hit, exhaustion and the empty range. Removing an assignment refuses at the corresponding return. [Exit evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
+    - A shared input borrow carried through `while` retains its declared region. Rocq checks the returned byte, owner writeback and frame on early, ordinary and zero-iteration exits. Returning a reference from an unrelated region is refused at that return. [Region replay](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
 
 <a id="q25cg"></a>
 
