@@ -3235,12 +3235,15 @@ identical Gallina and zero-axiom Rocq 9.3.0 / `rocqchk` replay.
 The lending cursor grants two exclusive associated items in sequence. The
 positive client writes through the first item before the second grant.
 The invalid edit defers that write, so the ordinary HoldFast build identifies
-the second grant, first grant and later use. All four pinned Rust modes accept
-the sequential write and reject the retained loan at the second grant. Ante
-reports this case as unsupported. The generated HoldFast model replays the
-writeback and untouched fields for arbitrary byte values in both initial
-cursor states, with closed assumptions. Independent-client qualification remains
-open. [Lending cursor comparison](../../tools/tests/test_holdfast_borrow_comparison.py#_lending_pair_cursor)
+the second grant, first grant and later use. A copied byte remains usable
+after the next grant, including when copied into a tuple. A reborrow that is
+still live at the next grant is refused.
+All four pinned Rust modes accept the sequential write and reject the
+retained loan at the second grant. Ante reports this case as unsupported.
+The generated HoldFast model replays writeback and untouched fields for
+arbitrary byte values in both initial cursor states, with closed assumptions.
+Independent-client qualification remains open.
+[Lending cursor comparison](../../tools/tests/test_holdfast_borrow_comparison.py#_lending_pair_cursor)
 
 The nested-row trial starts with three nonempty rows, borrows one of the
 first two, clears a different row under `i < 2 && j < 2 && i != j`, then
