@@ -32,6 +32,8 @@ from toolchain.mathematical import Compilation
 from toolchain.playground_worker import TIMEOUT_EXIT, compile_request
 
 _PURE = "module Simple; public Nat Value() => 42;"
+
+INDEPENDENT_CASES = True
 _SOURCE = ("module Indexed;\n// supplementary comment: \U0001f680\n"
            "public definition Vec<Nat, 2> Pair() => VCons(7, VCons(8, VNil<Nat>()));\n"
            "public definition Nat Last() => At(Pair(), FSucc(FZero<0>()));\n")

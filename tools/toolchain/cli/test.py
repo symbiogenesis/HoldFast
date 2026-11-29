@@ -131,9 +131,12 @@ def _load(name: str, split: bool | None = None) -> list[Case] | str:
 
 
 _HEAVY_RE = re.compile(
-    r"\brocqchk\b|\b_replay(?:_|\b)|\bproofenv\.rocq_command\b|\bcheck-grades\b"
+    r"\brocqchk\b|\bcheck_kernel\b|\buse_cached_prelude\b|\bBatchChecker\b"
+    r"|\b_replay(?:_|\b)|\bproofenv\.rocq_command\b|\bcheck-grades\b"
     r"|\bbuild-package\b|\brustc\b|\bholdfast_borrow_compare\b|\bPlaygroundServer\b"
-    r"|\binspection\.inspect\b|\bauthoring_preview\b|\blsp_worker\b"
+    r"|\binspection\.inspect\b|\bmath_inspection\b|\bauthoring_preview\b|\blsp_worker\b"
+    r"|\bcompare_locked_packages\b|\bassurance_presets\b|\bDiagnosticSession\b"
+    r"|\bparser\.cached_build\b|\bverify_in_rocq\b|\brun_repair_scenario\b"
 )
 _CASE_RE = re.compile(r"\bCase\(")
 

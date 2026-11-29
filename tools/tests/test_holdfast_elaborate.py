@@ -25,6 +25,8 @@ type Form = Callable[[_Fixture], Node]
 type Parameter = tuple[str | None, Form] | tuple[str | None, Form, bool]
 type Generic = tuple[str, str, Form | None]
 
+INDEPENDENT_CASES = True
+
 
 class _Fixture:
     def __init__(self, module: str = "Independent") -> None:
