@@ -258,7 +258,15 @@ runtime bytes before publishing the report.
 
 ## Development parser generator
 
-HoldFast runs Menhir 20260209's code backend in isolated native build directories.
+The [Menhir switch](tools/opam/menhir.lock) installs Menhir 20260209 and OCaml
+5.4.1. The independent [proof switch](tools/opam/rocq.lock) installs Rocq 9.3.0
+and Stdlib 9.2.0. OCaml uses LGPL-2.1-or-later with the OCaml linking exception.
+Rocq core and Stdlib use LGPL-2.1-only. The installed toolchains stay in local
+opam prefixes. [OCaml terms](https://opam.ocaml.org/packages/ocaml-base-compiler/ocaml-base-compiler.5.4.1/)
+· [Rocq license](https://github.com/rocq-prover/rocq/blob/V9.3.0/LICENSE)
+· [Stdlib license](https://github.com/rocq-prover/stdlib/blob/V9.2.0/LICENSE)
+
+HoldFast runs Menhir's code backend in isolated native build directories.
 It links no Menhir runtime into the development parser. The
 [release archive](https://opam.ocaml.org/packages/menhir/menhir.20260209/)
 contains a root `LICENSE` with SHA-256

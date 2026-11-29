@@ -220,7 +220,7 @@ findings, and the validation performed with the release evidence.
 | [Python lock](uv.lock) | Run the locked audit and inspect upstream release notes for the changed packages. |
 | [CI actions](../.github/workflows/) and [Python and uv bootstrap](pyproject.toml) | Check advisories for the selected action revisions and interpreter and installer versions. |
 | [Browser bundle and its build inputs](../THIRD-PARTY.md#browser-editor-assets) | Check advisories and bundled dependency notices for the exact npm versions. Rebuild and test the published assets. |
-| [Rocq lock](opam/rocq.lock), [Sail lock](opam/sail.lock), and [other qualification tools](../THIRD-PARTY.md) | Check upstream advisories for the locked packages and separately provisioned binaries, wheels, editor clients, and test tools. Recheck recorded hashes and replay the qualification that uses each changed tool. |
+| [Menhir lock](opam/menhir.lock), [Rocq lock](opam/rocq.lock), [Sail simulator](#native-tooling), and [other qualification tools](../THIRD-PARTY.md) | Check upstream advisories for the locked packages and separately provisioned binaries, wheels, editor clients, and test tools. Recheck recorded hashes and replay the qualification that uses each changed tool. |
 
 <a id="checked-references-in-source-comments"></a>
 
