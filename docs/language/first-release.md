@@ -520,16 +520,19 @@ laws, compiler refinement, contextual preservation, and admission.
 [Exact executable acceptance](../../PLAN.md#q25ba)
 
 The packet observer checks each recorded read of the backing arena or either
-input descriptor against the preceding writes to those bytes. A conflicting
-read value refuses qualification and binding even if the result and final
-memory agree with the caller's expectations. The observer requires reads of
-both descriptors' base and length fields before the first backing access. It
-refuses any write to the shared packet descriptor, including a write followed
-by restoration before return.
+input descriptor against the preceding writes to those bytes. It also checks
+reads of result storage and requires those bytes to have been written during
+the call. A conflicting read value refuses qualification and binding even if
+the result and final memory agree with the caller's expectations. The observer
+requires reads of both descriptors' base and length fields before the first
+backing access. It refuses any write to the shared packet descriptor, including
+a write followed by restoration before return.
 
-During each observed call, stores must stay in the callee's development stack
-below the entry stack pointer or within a writable argument. Return must
-restore the tagged stack capability, including its recorded bits. The last
+During each observed call, each read must fit within the callee's development
+stack below the entry stack pointer or within one argument. Each store must fit
+within the same stack extent or within one writable argument. Scalar argument
+accesses carry an untagged memory value. The stack allows tagged spills. Return
+restores the tagged stack capability, including its recorded bits. The last
 retired instruction before the caller resumes must be the scalar ABI return
 through the original tagged sentry. The observer compares the sentry bits at
 entry, at that instruction and at caller resumption.

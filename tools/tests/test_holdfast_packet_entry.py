@@ -87,8 +87,8 @@ def _boundary() -> None:
     for records, detail in (
         (_trace(view_cursor=68), "changed view mismatches"),
         (_trace(view_cursor=131), "did not redirect"),
-        (_trace(store_result=False), "incomplete or had a tagged store"),
-        (_trace(tag=1), "incomplete or had a tagged store"),
+        (_trace(store_result=False), "result fields were incomplete"),
+        (_trace(tag=1), "tagged scalar argument access"),
         (_trace(forbidden_read=True), "backing read footprint"),
         (_trace(short_read=True), "backing read footprint"),
         (_trace(short_write=True), "backing write footprint"),
@@ -138,10 +138,35 @@ def _caller_frame() -> None:
         (_stores(CALLER_SP, _words((8, 0))), "write outside the callee frame and writable arguments"),
         (_stores(CALLER_SP - 4, _words((8, 0))), "write outside the callee frame and writable arguments"),
         (_stores(STACK - 8, _words((8, 0))), "write outside the callee frame and writable arguments"),
+        ([f"R {CALLER_SP:X} 8 0 {0:016X}"], "read outside the callee frame and arguments"),
+        ([f"R {CALLER_SP - 4:X} 8 0 {0:016X}"], "read outside the callee frame and arguments"),
+        ([f"R {STACK - 8:X} 8 0 {0:016X}"], "read outside the callee frame and arguments"),
         ([f"X 2 1 {0xC900_0000_0000_0000 | CALLER_SP:016X}"], "stack capability was not restored"),
     ):
         with raises(ValueError, msg=f"call passed with {detail}") as failure:
             packet_entry.observe([*records[:-2], *change, *records[-2:]], SYMBOLS, TEXT, 4)
+        ensure(detail in str(failure.exception), str(failure.exception))
+
+
+def _scalar_argument_access() -> None:
+    records = _trace()
+    result_read = f"R {OUT:X} 4 0 00000001"
+    frame_value = f"{CALLER_SP - 8:X} 8 1 {0xC800_0000_0000_0000 | CALLER_SP:016X}"
+    allowed = [*records[:-2], f"W {frame_value}", f"R {frame_value}", result_read, *records[-2:]]
+    ensure(packet_entry.observe(allowed, SYMBOLS, TEXT, 4)
+           == packet_entry.observe(records, SYMBOLS, TEXT, 4),
+           "the callee frame permits tagged spills and initialized scalar results can be read")
+
+    active_start = records.index(f"I {ENTRY:016X} 00000000") + 1
+    for index, change, detail in (
+        (active_start, result_read, "read of uninitialized result bytes"),
+        (-2, f"R {OUT:X} 4 0 00000000", "contradicts recorded bytes"),
+        (-2, f"R {PKT:X} 8 1 {128:016X}", "tagged scalar argument access"),
+        (-2, f"W {DST:X} 8 1 {64:016X}", "tagged scalar argument access"),
+        (-2, f"W {ARENA + 64:X} 8 1 00000000015A0056", "tagged scalar argument access"),
+    ):
+        with raises(ValueError, msg=f"call passed with {detail}") as failure:
+            packet_entry.observe([*records[:index], change, *records[index:]], SYMBOLS, TEXT, 4)
         ensure(detail in str(failure.exception), str(failure.exception))
 
 
@@ -171,4 +196,6 @@ def cases() -> list[Case]:
             Case("observed-framing-reads-precede-backing-access", _ordered_framing),
             Case("validator-never-writes-the-shared-packet-descriptor", _shared_descriptor),
             Case("validator-preserves-the-caller-frame-and-stack-capability", _caller_frame),
+            Case("validator-keeps-scalar-arguments-untagged-and-initializes-results-before-reading",
+                 _scalar_argument_access),
             Case("validator-resumes-the-caller-through-the-original-sentry", _return_sentry)]
