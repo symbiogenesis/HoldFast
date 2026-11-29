@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Parse HoldFast, elaborate mathematical terms, or qualify development tooling."""
 
+from __future__ import annotations
+
 import argparse
 import contextlib
 import dataclasses
+import importlib
 import json
 import shutil
 import subprocess
@@ -13,87 +16,58 @@ import tomllib
 from collections.abc import Generator
 from itertools import pairwise
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from filelock import Timeout
 
-from toolchain import (
-    HoldFastError,
-    assurance_presets,
-    bounded_pool,
-    bsp,
-    bsp_client,
-    contract_diff,
-    core_repair_trial,
-    core_soundness,
-    dap_server,
-    diagnostic_session,
-    dwarf_debug,
-    env,
-    gallina_source_map,
-    graded_combinators,
-    graded_inference,
-    graded_source,
-    graded_synthesis,
-    guarded_itrees,
-    handler_laws,
-    layout_algebra,
-    math_inspection,
-    mathematical_authoring,
-    mathematical_preview,
-    meta_construction,
-    meta_descriptors,
-    minicic_checker,
-    modal_algebra,
-    mutation_laws,
-    package_evidence,
-    packages,
-    quotient_transfer,
-    relational_ifc,
-    remarks_reader,
-    resource_credits,
-    scip,
-    scip_reader,
-    session_types,
-    simulator_debug,
-    simulator_debug_check,
-    slotted_egraph,
-    solver_ledger,
-    source_map_check,
-    staged_poly,
-    web_output,
-    web_output_check,
-)
-from toolchain import elaborate as hf_elaborate
-from toolchain import (
-    elaboration_check as holdfast_elaboration_check,
-)
-from toolchain import (
-    first_slice as holdfast_first_slice,
-)
-from toolchain import (
-    mathematical as holdfast_mathematical,
-)
-from toolchain import (
-    migration as holdfast_migration,
-)
-from toolchain import (
-    parser as holdfast_parser,
-)
-from toolchain import (
-    parser_checked as holdfast_parser_checked,
-)
-from toolchain import (
-    syntax_campaigns as holdfast_syntax_campaigns,
-)
+from toolchain import HoldFastError
+from toolchain import parser as holdfast_parser
 from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.atomic import atomic_path
 from toolchain.authoring import MATHEMATICAL_LINT_CODES, OPT_IN_MATHEMATICAL_LINTS, Finding
 from toolchain.cli import report_findings
-from toolchain.elaborate import check_client_upgrade
-from toolchain.elaborate import elaborate as elaborate_source
 from toolchain.hashing import file_sha256
 from toolchain.source_file import check_destination, ensure_unchanged, read_source, rewrite_source
+
+if TYPE_CHECKING:
+    from types import ModuleType
+
+    from toolchain import elaboration_check as holdfast_elaboration_check  # noqa: F401
+    from toolchain import first_slice as holdfast_first_slice  # noqa: F401
+    from toolchain import (
+        graded_combinators,
+        graded_inference,
+        meta_descriptors,
+    )
+    from toolchain import mathematical as holdfast_mathematical  # noqa: F401
+    from toolchain import migration as holdfast_migration  # noqa: F401
+    from toolchain import syntax_campaigns as holdfast_syntax_campaigns  # noqa: F401
+
+_LAZY_MODULES: dict[str, str] = {
+    "holdfast_elaboration_check": "toolchain.elaboration_check",
+    "holdfast_first_slice": "toolchain.first_slice",
+    "holdfast_mathematical": "toolchain.mathematical",
+    "holdfast_migration": "toolchain.migration",
+    "holdfast_syntax_campaigns": "toolchain.syntax_campaigns",
+}
+
+
+def __getattr__(name: str) -> ModuleType:
+    target = _LAZY_MODULES.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = importlib.import_module(target)
+    globals()[name] = module
+    return module
+
+_FIRST_SLICE_EXAMPLE = "examples/first_slice.hf"
+_SIMULATOR_CONTROLS = ("pass", "bounds-trap", "tag-trap", "perm-trap")
+_GRADE_DOMAINS = ("NatExact", "NatBound", "Presence", "Linear", "Affine", "SecurityLoHi")
+_INFERENCE_DOMAINS = ("NatExact", "NatBound", "Presence", "Linear", "Affine")
+_DEFAULT_DIAGNOSTIC_MAX_WORK = 200_000
+_DEFAULT_SYNTAX_SEED_START = 20261108
+_DEFAULT_SYNTAX_CAMPAIGN_COUNT = 64
+_DEFAULT_SYNTAX_GOAL_LENGTH = 36
 
 
 def _packet_bytes(argument: str) -> bytes:
@@ -138,6 +112,10 @@ def _packet_directory(destination: Path | None) -> Generator[Path]:
 
 
 def _packet_example(root: Path, source_path: Path, packet: bytes, *, bridge_dir: Path | None = None) -> str:
+    from toolchain import first_slice as holdfast_first_slice  # noqa: PLC0415
+    from toolchain import solver_ledger  # noqa: PLC0415
+    from toolchain.elaborate import elaborate as elaborate_source  # noqa: PLC0415
+
     source = holdfast_parser.read_source(source_path)
     with holdfast_parser.cached_build(root) as compiled:
         parsed = holdfast_parser.parse_source(compiled, source, surface=True)
@@ -200,7 +178,7 @@ def _qualify_compilation_database(root: Path, scanner: Path) -> dict[str, object
     with tempfile.TemporaryDirectory() as temporary:
         workspace = Path(temporary)
         packet = workspace / "packet build with spaces"
-        output = _packet_example(root, root / holdfast_first_slice.EXAMPLE, bytes.fromhex("56026b011122"), bridge_dir=packet)
+        output = _packet_example(root, root / _FIRST_SLICE_EXAMPLE, bytes.fromhex("56026b011122"), bridge_dir=packet)
         if "payload 11 22" not in output:
             raise ValueError("compiled packet bridge returned unexpected bytes")
         inspect(packet, root / "tools/toolchain/packet_example.c", packet / "packet-example", packet / "packet.c", [])
@@ -220,6 +198,8 @@ def _qualify_compilation_database(root: Path, scanner: Path) -> dict[str, object
 
 
 def _lint_preview(root: Path, path: Path, line: int, column: int) -> dict[str, object]:
+    from toolchain import mathematical_preview  # noqa: PLC0415
+
     source = holdfast_parser.read_source(path)
     with holdfast_parser.cached_build(root) as compiled:
         edit = mathematical_preview.preview(compiled, source, line, column)
@@ -233,11 +213,15 @@ def _with_annotations(
 ) -> tuple[Finding, ...]:
     if not enabled:
         return findings
+    from toolchain import mathematical_authoring  # noqa: PLC0415
+
     extra = mathematical_authoring.annotation_findings(compiled, source)
     return tuple(sorted((*findings, *extra), key=lambda finding: (finding.line, finding.column, finding.code)))
 
 
 def _authoring(root: Path, args: argparse.Namespace, allowed: set[str], denied: set[str], annotations: bool) -> int:
+    from toolchain import mathematical_authoring  # noqa: PLC0415
+
     if args.command == "fmt" and args.source == Path("-"):
         if not args.syntax_only:
             raise ValueError("fmt - requires --syntax-only for an editor buffer")
@@ -297,6 +281,8 @@ def _authoring(root: Path, args: argparse.Namespace, allowed: set[str], denied: 
 
 
 def _parse_cli_grade(raw: str) -> graded_inference.GradeExpr:
+    from toolchain import graded_inference  # noqa: PLC0415
+
     text = raw.strip()
     if text.isdigit():
         return graded_inference.GradeLit(int(text))
@@ -304,26 +290,33 @@ def _parse_cli_grade(raw: str) -> graded_inference.GradeExpr:
 
 
 def _parse_cli_type(raw: str) -> graded_combinators.CombinatorType:
-    text = raw.strip()
-    if text == "Nat":
-        return graded_combinators.NAT_TYPE
-    if text == "bool":
-        return graded_combinators.BOOL_TYPE
-    if text in {"()", "Unit"}:
-        return graded_combinators.UNIT_TYPE
-    if text.startswith("Box<") and text.endswith(">"):
-        inner, grade_str = [part.strip() for part in text[4:-1].split(",", 1)]
-        return graded_combinators.BoxType(_parse_cli_type(inner), _parse_cli_grade(grade_str))
-    if text.startswith("Pair<") and text.endswith(">"):
-        left, right = [part.strip() for part in text[5:-1].split(",", 1)]
-        return graded_combinators.PairType(_parse_cli_type(left), _parse_cli_type(right))
-    if text.startswith("Either<") and text.endswith(">"):
-        left, right = [part.strip() for part in text[7:-1].split(",", 1)]
-        return graded_combinators.SumType(_parse_cli_type(left), _parse_cli_type(right))
-    return graded_combinators.BaseType(text)
+    from toolchain import graded_combinators  # noqa: PLC0415
+
+    def parse(item: str) -> graded_combinators.CombinatorType:
+        text = item.strip()
+        if text == "Nat":
+            return graded_combinators.NAT_TYPE
+        if text == "bool":
+            return graded_combinators.BOOL_TYPE
+        if text in {"()", "Unit"}:
+            return graded_combinators.UNIT_TYPE
+        if text.startswith("Box<") and text.endswith(">"):
+            inner, grade_str = [part.strip() for part in text[4:-1].split(",", 1)]
+            return graded_combinators.BoxType(parse(inner), _parse_cli_grade(grade_str))
+        if text.startswith("Pair<") and text.endswith(">"):
+            left, right = [part.strip() for part in text[5:-1].split(",", 1)]
+            return graded_combinators.PairType(parse(left), parse(right))
+        if text.startswith("Either<") and text.endswith(">"):
+            left, right = [part.strip() for part in text[7:-1].split(",", 1)]
+            return graded_combinators.SumType(parse(left), parse(right))
+        return graded_combinators.BaseType(text)
+
+    return parse(raw)
 
 
 def _run_derive_combinator(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import graded_combinators  # noqa: PLC0415
+
     payload_t = _parse_cli_type(args.payload_type)
     left_t = _parse_cli_type(args.left_type)
     right_t = _parse_cli_type(args.right_type)
@@ -362,6 +355,8 @@ def _parse_cli_atom(raw: str) -> object:
 
 
 def _run_synthesize_graded(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import graded_combinators, graded_inference, graded_synthesis  # noqa: PLC0415
+
     goal = _parse_cli_type(args.goal)
     context: list[graded_synthesis.ContextVar] = []
     for item in args.var:
@@ -422,6 +417,8 @@ def _run_synthesize_graded(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _debug_simulator(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import env, simulator_debug, simulator_debug_check  # noqa: PLC0415
+
     loaded = env.load()
     simulator = args.simulator or loaded.simulator
     profile = args.profile or loaded.profile
@@ -453,6 +450,8 @@ def _load_structured_file(path: Path) -> dict[str, object]:
 
 
 def _run_check_assurance(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import assurance_presets  # noqa: PLC0415
+
     raw_policy = _load_structured_file(args.policy) if args.policy is not None else {"preset": args.preset}
     policy = assurance_presets.parse_policy(raw_policy)
     previous = _load_structured_file(args.previous_report) if args.previous_report is not None else None
@@ -463,6 +462,8 @@ def _run_check_assurance(root: Path, args: argparse.Namespace) -> dict[str, obje
 
 
 def _run_compare_package_evidence(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import package_evidence  # noqa: PLC0415
+
     client_source = holdfast_parser.read_source(args.client_source) if args.client_source is not None else None
     client_rocq = args.client_rocq_check.read_text(encoding="utf-8") if args.client_rocq_check is not None else None
     return package_evidence.compare_locked_packages(
@@ -479,6 +480,8 @@ def _run_compare_package_evidence(root: Path, args: argparse.Namespace) -> dict[
 
 
 def _run_derive_codec(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import meta_construction, meta_descriptors  # noqa: PLC0415
+
     source = holdfast_parser.read_source(args.source)
     raw_wire = _load_structured_file(args.wire_format)
     variants: list[meta_descriptors.WireVariant] = []
@@ -551,6 +554,8 @@ def _run_derive_codec(root: Path, args: argparse.Namespace) -> dict[str, object]
 
 
 def _run_inspect_math(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import math_inspection  # noqa: PLC0415
+
     source = holdfast_parser.read_source(args.source)
     query_req = _load_structured_file(args.query) if args.query is not None else None
     if args.snapshot is not None:
@@ -572,6 +577,8 @@ def _run_inspect_math(root: Path, args: argparse.Namespace) -> dict[str, object]
 
 
 def _run_diagnose_session(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import diagnostic_session  # noqa: PLC0415
+
     source = holdfast_parser.read_source(args.source)
     deps: dict[str, bytes] = {}
     for dep_path in args.dependency:
@@ -614,6 +621,8 @@ def _load_json_spec(spec_path: Path | None) -> dict[str, object] | None:
 
 
 def _run_check_modal(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import modal_algebra  # noqa: PLC0415
+
     spec = _load_json_spec(getattr(args, "spec", None))
     loan_raw = spec.get("loan", args.loan) if spec is not None else args.loan
     local_flag = bool(spec.get("local", args.local)) if spec is not None else args.local
@@ -640,6 +649,8 @@ def _run_check_modal(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_specialize_staged(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import staged_poly  # noqa: PLC0415
+
     spec = _load_json_spec(getattr(args, "spec", None))
     tpl_name = str(spec.get("template", args.template)) if spec is not None else args.template
     mode_name = str(spec.get("mode", args.mode)) if spec is not None else args.mode
@@ -669,6 +680,8 @@ def _run_specialize_staged(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_quotient(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import quotient_transfer  # noqa: PLC0415
+
     spec = _load_json_spec(getattr(args, "spec", None))
     q_name = str(spec.get("name", args.name)) if spec is not None else args.name
     rep_ty = str(spec.get("rep_type", "nat")) if spec is not None else "nat"
@@ -694,6 +707,8 @@ def _run_check_quotient(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_ifc(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import relational_ifc  # noqa: PLC0415
+
     spec = _load_json_spec(getattr(args, "spec", None))
     use_secret_branch = bool(spec.get("secret_branch", args.secret_branch)) if spec is not None else args.secret_branch
     name = str(spec.get("name", "CliIfcCheck")) if spec is not None else "CliIfcCheck"
@@ -733,6 +748,8 @@ def _run_check_ifc(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_session(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import session_types  # noqa: PLC0415
+
     spec = _load_json_spec(getattr(args, "spec", None))
     incomplete = bool(spec.get("incomplete", args.incomplete)) if spec is not None else args.incomplete
     choreo = session_types.build_copy_ring_choreography()
@@ -758,6 +775,8 @@ def _run_check_session(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_credits(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import resource_credits  # noqa: PLC0415
+
     spec = _load_json_spec(getattr(args, "spec", None))
     raw_budget = spec.get("budget", args.budget) if spec is not None else args.budget
     budget = int(raw_budget) if isinstance(raw_budget, (int, str)) else int(args.budget)
@@ -805,6 +824,8 @@ def _run_check_credits(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_itree(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import guarded_itrees  # noqa: PLC0415
+
     spec = _load_json_spec(getattr(args, "spec", None))
     raw_fuel = spec.get("fuel", args.fuel) if spec is not None else args.fuel
     fuel = int(raw_fuel) if isinstance(raw_fuel, (int, str)) else int(args.fuel)
@@ -831,6 +852,8 @@ def _run_check_itree(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_layout(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import layout_algebra  # noqa: PLC0415
+
     spec = _load_json_spec(getattr(args, "spec", None))
     raw_fields = spec.get("fields") if spec is not None else None
     if spec is not None and isinstance(raw_fields, list):
@@ -869,6 +892,8 @@ def _run_check_layout(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_saturate_slotted(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import slotted_egraph  # noqa: PLC0415
+
     spec = _load_json_spec(getattr(args, "spec", None))
     eg = slotted_egraph.SlottedEGraph()
     const_name = str(spec.get("const", "f")) if spec is not None else "f"
@@ -902,6 +927,8 @@ def _run_saturate_slotted(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_minicic(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import minicic_checker  # noqa: PLC0415
+
     src = Path(args.source).read_text(encoding="utf-8")
     verdict = minicic_checker.parse_and_check_gallina(src)
     return {
@@ -914,11 +941,15 @@ def _run_check_minicic(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_core_soundness(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import core_soundness  # noqa: PLC0415
+
     spec = core_soundness.load_spec(args.spec) if args.spec is not None else None
     return core_soundness.run_spec(spec)
 
 
 def _run_repair_trial(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import core_repair_trial  # noqa: PLC0415
+
     spec: dict[str, object] = core_repair_trial.load_spec(args.spec) if args.spec is not None else {}
     if args.replay_rocq:
         spec["verify_rocq"] = True
@@ -926,6 +957,8 @@ def _run_repair_trial(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_handlers(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import handler_laws  # noqa: PLC0415
+
     checker = handler_laws.HandlerAsyncChecker()
     if args.spec is not None:
         return checker.run_spec(checker.load_spec(args.spec)).as_dict()
@@ -937,6 +970,8 @@ def _run_check_handlers(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_cells(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import mutation_laws  # noqa: PLC0415
+
     checker = mutation_laws.MutationCellChecker()
     if args.spec is not None:
         verdict = checker.run_spec(args.spec)
@@ -966,6 +1001,8 @@ def _run_check_cells(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_check_pool(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import bounded_pool  # noqa: PLC0415
+
     checker = bounded_pool.BoundedPoolChecker()
     if args.spec is not None:
         spec_obj = checker.load_spec(args.spec)
@@ -1011,6 +1048,8 @@ def _json_safe(value: object) -> object:
 
 
 def _run_emit_dwarf(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import dwarf_debug  # noqa: PLC0415
+
     bundle = dwarf_debug.emit_packet_debug_bundle(args.control, args.output)
     readelf_bin = shutil.which("readelf")
     verified = dwarf_debug.verify_dwarf_sidecar(
@@ -1024,6 +1063,8 @@ def _run_emit_dwarf(args: argparse.Namespace) -> dict[str, object]:
     if args.simulator is not None or args.profile is not None:
         if args.simulator is None or args.profile is None:
             raise ValueError("supply both --simulator and --profile together")
+        from toolchain import simulator_debug  # noqa: PLC0415
+
         session = simulator_debug.Session(args.control, args.simulator, args.profile, args.output)
         simulator_info = {
             "identities": session.identities,
@@ -1046,6 +1087,8 @@ def _run_emit_dwarf(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _run_verify_dwarf(args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import dwarf_debug  # noqa: PLC0415
+
     readelf_bin = shutil.which("readelf")
     readelf_exe = args.readelf if args.readelf is not None else (Path(readelf_bin) if readelf_bin is not None else None)
     verified = dwarf_debug.verify_dwarf_sidecar(
@@ -1069,7 +1112,7 @@ def main(argv: list[str] | None = None) -> int:
     web.add_argument("--output", required=True, type=Path, help="destination .mjs file")
     commands.add_parser("qualify-web", help="check independent Boolean client tables and corrupted outputs")
     debugger = commands.add_parser("debug-simulator", help="inspect a packet assembly control on Sail")
-    debugger.add_argument("--control", choices=simulator_debug.CONTROLS, default="pass")
+    debugger.add_argument("--control", choices=_SIMULATOR_CONTROLS, default="pass")
     debugger.add_argument("--simulator", type=Path, help="local Sail executable (defaults to the current lane)")
     debugger.add_argument("--profile", type=Path, help="matching Sail JSON profile")
     debugger.add_argument("--command", action="append", dest="operations",
@@ -1082,8 +1125,8 @@ def main(argv: list[str] | None = None) -> int:
     grading = commands.add_parser("check-grades", help="replay a graded definition and report its binder demand")
     grading.add_argument("source", type=Path)
     grading.add_argument("definition", help="mathematical definition to check")
-    grading.add_argument("--domain", type=graded_source.GradeDomain, choices=tuple(graded_source.GradeDomain),
-                         default=graded_source.GradeDomain.EXACT, help="select the computation grade domain (default: NatExact)")
+    grading.add_argument("--domain", choices=_GRADE_DOMAINS,
+                         default="NatExact", help="select the computation grade domain (default: NatExact)")
     grading.add_argument("--infer-grades", action="store_true",
                          help="infer omitted or '@ _' local grades before Rocq Core replay")
     derive_cmd = commands.add_parser("derive-combinator", help="derive a distributive Box/Pair/Sum/Mode combinator with Rocq replay")
@@ -1091,7 +1134,7 @@ def main(argv: list[str] | None = None) -> int:
         "dist_pair", "pull_pair", "push_sum", "flatten_box", "duplicate_box", "extract_box", "weaken_box", "cross_mode",
     ))
     derive_cmd.add_argument("--domain", default="NatExact",
-                            choices=tuple(d.value for d in graded_inference.InferenceDomain))
+                            choices=_INFERENCE_DOMAINS)
     derive_cmd.add_argument("--payload-type", default="A")
     derive_cmd.add_argument("--left-type", default="A")
     derive_cmd.add_argument("--right-type", default="B")
@@ -1102,7 +1145,7 @@ def main(argv: list[str] | None = None) -> int:
     synth_cmd = commands.add_parser("synthesize-graded", help="run bounded grade-directed program synthesis")
     synth_cmd.add_argument("--goal", default="Nat")
     synth_cmd.add_argument("--domain", default="NatExact",
-                           choices=tuple(d.value for d in graded_inference.InferenceDomain))
+                           choices=_INFERENCE_DOMAINS)
     synth_cmd.add_argument("--var", action="append", default=[],
                            help="context variable spec NAME:TYPE@GRADE (e.g. x:Nat@2)")
     synth_cmd.add_argument("--example", action="append", default=[],
@@ -1178,7 +1221,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     diag_sess.add_argument("source", type=Path)
     diag_sess.add_argument("--dependency", action="append", type=Path, default=[], help="imported module path (repeatable)")
-    diag_sess.add_argument("--max-work", type=int, default=diagnostic_session.SearchBudget.max_work)
+    diag_sess.add_argument("--max-work", type=int, default=_DEFAULT_DIAGNOSTIC_MAX_WORK)
     diag_sess.add_argument("--no-replay", action="store_true", help="skip Rocq kernel audit of discharged obligations")
     c_modal = commands.add_parser("check-modal", help="check five-axis modal crossing and capture escape rules")
     c_modal.add_argument("--name", default="val")
@@ -1241,7 +1284,7 @@ def main(argv: list[str] | None = None) -> int:
     c_emit_dwarf = commands.add_parser(
         "emit-dwarf", help="emit and verify an exact-image DWARF v4 debug sidecar for a packet control",
     )
-    c_emit_dwarf.add_argument("--control", choices=simulator_debug.CONTROLS, default="pass")
+    c_emit_dwarf.add_argument("--control", choices=_SIMULATOR_CONTROLS, default="pass")
     c_emit_dwarf.add_argument("--output", required=True, type=Path, help="destination bundle directory")
     c_emit_dwarf.add_argument("--simulator", type=Path, help="optional Sail executable to verify control execution")
     c_emit_dwarf.add_argument("--profile", type=Path, help="matching Sail JSON profile")
@@ -1285,19 +1328,19 @@ def main(argv: list[str] | None = None) -> int:
     syntax_campaigns.add_argument(
         "--seed-start",
         type=int,
-        default=holdfast_syntax_campaigns.DEFAULT_SEED_START,
+        default=_DEFAULT_SYNTAX_SEED_START,
         help="starting seed for Menhir --random-sentence generation",
     )
     syntax_campaigns.add_argument(
         "--count",
         type=int,
-        default=holdfast_syntax_campaigns.DEFAULT_CAMPAIGN_COUNT,
+        default=_DEFAULT_SYNTAX_CAMPAIGN_COUNT,
         help="number of deterministic sentences to generate",
     )
     syntax_campaigns.add_argument(
         "--goal-length",
         type=int,
-        default=holdfast_syntax_campaigns.DEFAULT_GOAL_LENGTH,
+        default=_DEFAULT_SYNTAX_GOAL_LENGTH,
         help="goal sentence length passed to Menhir --random-sentence-length",
     )
     commands.add_parser("elaborate-qualify", help="replay pure and mathematical elaboration through the locked kernel")
@@ -1309,7 +1352,7 @@ def main(argv: list[str] | None = None) -> int:
     first_slice.add_argument("--trace", action="store_true", help="retain a bounded packet compiler timeline alongside the receipt")
     packet = commands.add_parser("packet-example", help="run a packet through the validator and display the destination bytes")
     packet.add_argument("packet", type=_packet_bytes, metavar="HEX", help="up to eight hexadecimal bytes")
-    packet.add_argument("--source", type=Path, default=Path(holdfast_first_slice.EXAMPLE), help="validator source to elaborate and run")
+    packet.add_argument("--source", type=Path, default=Path(_FIRST_SLICE_EXAMPLE), help="validator source to elaborate and run")
     packet.add_argument("--compile-commands", type=Path, metavar="NEW_DIRECTORY",
                         help="retain the actual C build and compilation database in a new directory")
     database = commands.add_parser("qualify-compile-commands", help="check actual C bridge commands in pinned clang-scan-deps")
@@ -1370,8 +1413,12 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(__file__).resolve().parents[3]
     try:
         if args.command == "bsp":
+            from toolchain import bsp  # noqa: PLC0415
+
             return bsp.serve(root, args.workspace, args.locks, sys.stdin.buffer, sys.stdout.buffer)
         if args.command == "dap":
+            from toolchain import dap_server  # noqa: PLC0415
+
             return dap_server.serve_stdio()
         if args.command == "packet-example":
             print(_packet_example(root, args.source, args.packet, bridge_dir=args.compile_commands), end="")
@@ -1383,9 +1430,13 @@ def main(argv: list[str] | None = None) -> int:
             with holdfast_parser.cached_build(root) as compiled:
                 parsed = holdfast_parser.parse_source(compiled, source, surface=True)
                 if args.infer_grades:
+                    from toolchain import elaborate as hf_elaborate  # noqa: PLC0415
+
                     gallina = hf_elaborate.elaborate(source, parsed, infer_grades=True).gallina
                     findings: tuple[object, ...] = ()
                 else:
+                    from toolchain import mathematical as holdfast_mathematical  # noqa: PLC0415
+
                     translation = holdfast_mathematical.inspect_source(source, parsed)
                     findings = _with_annotations(translation.findings, compiled, source, annotations)
                     gallina = translation.gallina
@@ -1397,8 +1448,12 @@ def main(argv: list[str] | None = None) -> int:
                 _publish(args.source, args.output, gallina)
             return 0
         if args.command == "emit-web":
+            from toolchain import web_output  # noqa: PLC0415
+
             output = web_output.publish(args.source, args.function, args.output)
         elif args.command == "qualify-web":
+            from toolchain import web_output_check  # noqa: PLC0415
+
             output = web_output_check.qualify(root)
         elif args.command == "debug-simulator":
             output = _debug_simulator(args)
@@ -1407,24 +1462,39 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "lint-preview":
             output = _lint_preview(root, args.source, args.line, args.column)
         elif args.command == "check-arithmetic":
+            from toolchain import elaboration_check as holdfast_elaboration_check  # noqa: PLC0415
+
             output = holdfast_elaboration_check.check_arithmetic(root, args.source)
         elif args.command == "check-grades":
+            from toolchain import graded_source  # noqa: PLC0415
+
             output = graded_source.check(
-                root, args.source, args.definition, domain=args.domain, infer_grades=args.infer_grades,
+                root, args.source, args.definition,
+                domain=graded_source.GradeDomain(args.domain), infer_grades=args.infer_grades,
             )
         elif args.command == "derive-combinator":
             output = _run_derive_combinator(args)
         elif args.command == "synthesize-graded":
             output = _run_synthesize_graded(args)
         elif args.command == "source-map":
+            from toolchain import gallina_source_map  # noqa: PLC0415
+
             output = gallina_source_map.export(root, args.source, args.output)
         elif args.command == "qualify-remarks":
+            from toolchain import remarks_reader  # noqa: PLC0415
+
             output = remarks_reader.qualify(args.reader)
         elif args.command == "source-map-query":
+            from toolchain import gallina_source_map  # noqa: PLC0415
+
             output = gallina_source_map.query(root, args.source, args.directory, args.node, args.line, args.column)
         elif args.command == "qualify-source-maps":
+            from toolchain import source_map_check  # noqa: PLC0415
+
             output = source_map_check.qualify(root, args.node)
         elif args.command == "check-upgrade":
+            from toolchain.elaborate import check_client_upgrade  # noqa: PLC0415
+
             with holdfast_parser.cached_build(root) as compiled:
                 def load_module(path: Path) -> tuple[bytes, object]:
                     source = holdfast_parser.read_source(path)
@@ -1436,6 +1506,8 @@ def main(argv: list[str] | None = None) -> int:
                                               [load_module(path) for path in args.client],
                                               [load_module(path) for path in args.dependency])
         elif args.command == "diff-contract":
+            from toolchain import contract_diff  # noqa: PLC0415
+
             baseline, candidate = read_source(args.baseline), read_source(args.candidate)
             with holdfast_parser.cached_build(root) as compiled:
                 old_tree = holdfast_parser.parse_source(compiled, baseline.data, surface=True)
@@ -1488,31 +1560,55 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "verify-dwarf":
             output = _run_verify_dwarf(args)
         elif args.command == "qualify-bsp-client":
+            from toolchain import bsp_client  # noqa: PLC0415
+
             output = bsp_client.qualify(root)
         elif args.command == "qualify-scip-reader":
+            from toolchain import scip_reader  # noqa: PLC0415
+
             output = scip_reader.qualify(root, args.reader)
         elif args.command == "lock-package":
+            from toolchain import packages  # noqa: PLC0415
+
             output = packages.lock_package(root, args.workspace, args.name, args.revision, args.output)
         elif args.command == "scip":
+            from toolchain import scip  # noqa: PLC0415
+
             output = scip.export(root, args.workspace, args.lock, args.output)
         elif args.command == "scip-check":
+            from toolchain import scip  # noqa: PLC0415
+
             output = scip.check(root, args.workspace, args.lock, args.directory, require_complete=args.require_complete)
         elif args.command == "build-package":
+            from toolchain import packages  # noqa: PLC0415
+
             def report_package_lints(path: Path, findings: tuple[Finding, ...]) -> None:
                 report_findings(path, findings, set(), set())
 
             output = packages.build_package(root, args.workspace, args.lock, args.output, report_lints=report_package_lints)
         elif args.command == "elaborate-qualify":
+            from toolchain import elaboration_check as holdfast_elaboration_check  # noqa: PLC0415
+
             output = holdfast_elaboration_check.qualify(root)
         elif args.command == "first-slice":
+            from toolchain import first_slice as holdfast_first_slice  # noqa: PLC0415
+
             output = holdfast_first_slice.qualify(root, ccomp_path=getattr(args, "ccomp", None), trace_phases=args.trace)
         elif args.command == "first-slice-bindings":
+            from toolchain import first_slice as holdfast_first_slice  # noqa: PLC0415
+
             output = holdfast_first_slice.verify_bindings(root, args.receipt)
         elif args.command == "support":
+            from toolchain import parser_checked as holdfast_parser_checked  # noqa: PLC0415
+
             output = holdfast_parser_checked.qualify(root, archive=args.archive)
         elif args.command == "migration":
+            from toolchain import migration as holdfast_migration  # noqa: PLC0415
+
             output = holdfast_migration.qualify(root)
         elif args.command == "syntax-campaigns":
+            from toolchain import syntax_campaigns as holdfast_syntax_campaigns  # noqa: PLC0415
+
             output = holdfast_syntax_campaigns.qualify(
                 root,
                 seed_start=args.seed_start,
@@ -1535,9 +1631,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"FAIL holdfast-parser: {error}", file=sys.stderr)
         return 1
     if args.command == "diff-contract" and args.human:
+        from toolchain import contract_diff  # noqa: PLC0415
+
         print(contract_diff.format_human(cast("dict[str, object]", output)))
         return 0
     if args.command == "compare-package-evidence" and args.human:
+        from toolchain import package_evidence  # noqa: PLC0415
+
         print(package_evidence.format_human(cast("dict[str, object]", output)))
         return 0
     print(json.dumps(output, indent=2, sort_keys=True))
