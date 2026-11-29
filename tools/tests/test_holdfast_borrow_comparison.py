@@ -273,6 +273,42 @@ def _lending_pair_cursor() -> None:
                and f"created at line {line - 1}, column" in error.message
                and f"next live use at line {line + 1}, column 5" in error.message,
                f"wrong refusal for retention across the second lend: {error}")
+        for result_type, declaration in (
+            ("byte", "let byte snapshot = first;"),
+            ("byte", "let snapshot = (first);"),
+            ("(byte, byte)", "let snapshot = (first, 0u8);"),
+        ):
+            copy = source + f"""
+public {result_type} SnapshotBeforeNext(ref PairCursor cursor, byte value)
+{{
+    let first = (PairCursor.NextMut(ref cursor));
+    {declaration}
+    let second = PairCursor.NextMut(ref cursor);
+    second = value;
+    return snapshot;
+}}
+""".encode()
+            elaborate(copy, parser.parse_source(compiled, copy, surface=True))
+
+        reborrowed = source + b"""
+public byte ReborrowBeforeNext(ref PairCursor cursor, byte value)
+{
+    var first = PairCursor.NextMut(ref cursor);
+    let ref byte child = first;
+    let byte snapshot = child;
+    let next = PairCursor.NextMut(ref cursor);
+    next = value;
+    return snapshot;
+}
+"""
+        elaborate(reborrowed, parser.parse_source(compiled, reborrowed, surface=True))
+        retained = reborrowed.replace(b"    let byte snapshot = child;\n", b"").replace(
+            b"    return snapshot;", b"    return child;",
+        )
+        with raises(HoldFastError, msg="the typed reborrow must retain the associated item") as failure:
+            elaborate(retained, parser.parse_source(compiled, retained, surface=True))
+        ensure("competing-loans" in failure.exception.message,
+               f"wrong refusal for retention through an explicit reborrow: {failure.exception}")
 
     definitions = {
         label: re.findall(rf"^Definition (holdfast_d\d+_{label}) :", gallina, re.MULTILINE)[0]

@@ -3120,6 +3120,7 @@ class _FunctionLowerer:
         self.return_lifetime_place = _extract_return_lifetime_place(return_type_node)
         self.return_origin = _extract_region_name(return_type_node)
         self.returns_scalar_value = _is_scalar_value_type(return_type_node)
+        self.returns_exclusive_loan = "ref" in _type_modifiers(return_type_node)
 
     def _fresh_node(self, prefix: str = "n", event: Event | None = None) -> str:
         self.counter += 1
@@ -3939,6 +3940,7 @@ class _FunctionLowerer:
 
     def _lower_expr(
         self, current: str | None, expr: dict[str, object], *, handles_result: bool = False, case_only: bool = False,
+        preserve_named_loan: bool = False,
     ) -> tuple[str | None, tuple[str, ...]]:
         if current is None:
             return None, ()
@@ -3967,6 +3969,8 @@ class _FunctionLowerer:
                 if name in self.handles:
                     handle = self.handles[name]
                     current = self._emit(current, Use(handle), f"use_{name}")
+                    if handle in self.returned_ref_handles and not preserve_named_loan:
+                        return current, ()
                     return current, (handle,)
                 if name in self.owners:
                     current = self._emit(current, Access(Place(name), "read"), f"read_{name}")
@@ -4132,7 +4136,8 @@ class _FunctionLowerer:
 
             if kind in {"group", "expression_body"}:
                 inner = _ast_node(expr.get("expression") or expr.get("value"))
-                return self._lower_expr(current, inner, handles_result=handles_result, case_only=case_only)
+                return self._lower_expr(current, inner, handles_result=handles_result, case_only=case_only,
+                                        preserve_named_loan=preserve_named_loan)
 
             if kind in {"is", "is_expression", "as", "cast_expression"}:
                 val = _ast_node(expr["value"])
@@ -4524,9 +4529,15 @@ class _FunctionLowerer:
                 origin=loan_origin,
             )
 
-        current, caps = self._lower_expr(current, value_expr, handles_result=id(self.current_site) in self.result_bindings)
+        current, caps = self._lower_expr(
+            current, value_expr, handles_result=id(self.current_site) in self.result_bindings,
+            preserve_named_loan=explicit_loan_mode is not None,
+        )
         if caps:
-            if len(caps) == 1 and caps[0] in self.returned_ref_handles and explicit_loan_mode is None:
+            initializer = self._unwrap_group_expr(value_expr) or value_expr
+            span = tuple(cast("list[int]", initializer.get("span", [])))
+            if (len(caps) == 1 and explicit_loan_mode is None
+                    and initializer.get("kind") == "call" and span in self.checked_returned_ref_args):
                 handle = caps[0]
                 self._bind_loan_handle(
                     handle, self.handle_places[handle], "exclusive", alias=binder_name,
@@ -4956,7 +4967,8 @@ class _FunctionLowerer:
                             cname = _id_text(callee["name"])
                             if cname and cname[0].isupper():
                                 outcome = cname
-                    current, caps = self._lower_expr(current, val, handles_result=True)
+                    current, caps = self._lower_expr(current, val, handles_result=True,
+                                                     preserve_named_loan=self.returns_exclusive_loan)
                     ret_caps = (
                         ()
                         if self.returns_scalar_value and _extract_borrow_expr(val) is None
@@ -5031,7 +5043,8 @@ class _FunctionLowerer:
             if end is not None and not isinstance(self.events.get(end), Return):
                 self._emit(end, Return("return", origin=self.return_origin), "ret")
         elif isinstance(body, dict):
-            end, caps = self._lower_expr(current, body, handles_result=True)
+            end, caps = self._lower_expr(current, body, handles_result=True,
+                                         preserve_named_loan=self.returns_exclusive_loan)
             ret_caps = (
                 ()
                 if self.returns_scalar_value and _extract_borrow_expr(body) is None
