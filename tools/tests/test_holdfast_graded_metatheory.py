@@ -129,7 +129,17 @@ def _replay_grtt_core(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     )
 
 
-def _source_erasure_replay() -> None:
+def _audit_erasure_proof(proof: Path, compiler: list[str], batch: rocq_cache.BatchChecker, *reports: str) -> None:
+    replay = subprocess.run([*compiler, proof.name], cwd=proof.parent, capture_output=True,
+                            text=True, encoding="utf-8", check=False, timeout=30)
+    ensure(replay.returncode == 0, replay.stderr)
+    for report in reports:
+        solver_ledger.audit(proof.with_name(report).read_text(encoding="utf-8"), 1, proof.stem, ())
+    batch.register(proof.stem)
+
+
+# The metatheory cases materialize the erasure support in the same batch.
+def _source_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
     source = """module GradedSourceErasure;
 
 record Box<T, grade q : NatExact>(T Value @ q);
@@ -141,26 +151,21 @@ definition Nat Run(Nat ignored @ NatExact(0), Nat seed @ NatExact(2)) =>
     );
 """
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-source-erasure-") as temporary:
-        directory = Path(temporary)
-        rocq_cache.materialize_repo_units(
-            TOOLS.parent, directory, (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure"),
-            compiler=compiler,
-        )
-        for domain, check, bridge, law in (
-            ("NatExact", "source_check_closed", "core_source_erasure_sound", "nat_exact_erasure"),
-            ("NatBound", "source_check_core_sub []", "core_source_sub_erasure_sound", "nat_bound_erasure"),
-        ):
-            candidate = directory / f"{domain}.hf"
-            text = source.replace("NatExact", domain)
-            if domain == "NatBound":
-                text = text.replace("seed @ NatBound(2)", "seed @ NatBound(3)")
-            candidate.write_text(text, encoding="utf-8")
-            status, output, error = _source_command(candidate, "Run", "--domain", domain)
-            ensure(status == 0, error)
-            certificate = cast("str", json.loads(output)["gallina"])
-            proof = directory / f"{domain}Replay.v"
-            proof.write_text(certificate + f"""
+    directory = batch.work_dir
+    for domain, check, bridge, law in (
+        ("NatExact", "source_check_closed", "core_source_erasure_sound", "nat_exact_erasure"),
+        ("NatBound", "source_check_core_sub []", "core_source_sub_erasure_sound", "nat_bound_erasure"),
+    ):
+        candidate = directory / f"{domain}.hf"
+        text = source.replace("NatExact", domain)
+        if domain == "NatBound":
+            text = text.replace("seed @ NatBound(2)", "seed @ NatBound(3)")
+        candidate.write_text(text, encoding="utf-8")
+        status, output, error = _source_command(candidate, "Run", "--domain", domain)
+        ensure(status == 0, error)
+        certificate = cast("str", json.loads(output)["gallina"])
+        proof = directory / f"{domain}Replay.v"
+        proof.write_text(certificate + f"""
 Require Import graded_core_metatheory graded_core_erasure.
 Import GradedCoreMetatheory GradedCoreErasure.
 
@@ -190,15 +195,10 @@ Qed.
 
 Redirect "Assumptions{domain}" Print Assumptions call_erased.
 """, encoding="utf-8")
-            replay = subprocess.run([*compiler, proof.name], cwd=directory, capture_output=True,
-                                    text=True, encoding="utf-8", check=False, timeout=30)
-            ensure(replay.returncode == 0, replay.stderr)
-            assumptions = (directory / f"Assumptions{domain}.out").read_text(encoding="utf-8")
-            solver_ledger.audit(assumptions, 1, proof.stem, ())
-        rocq_cache.check_kernel(directory, ["NatExactReplay", "NatBoundReplay"])
+        _audit_erasure_proof(proof, compiler, batch, f"Assumptions{domain}.out")
 
 
-def _open_source_erasure_composition() -> None:
+def _open_source_erasure_composition(*, batch: rocq_cache.BatchChecker) -> None:
     provider = """module GradedOpenProvider;
 
 record Box<T, grade q : NatExact>(T Value @ q);
@@ -215,37 +215,32 @@ definition Fn(Nat x @ NatExact(1)) -> Nat Open(
 definition Nat Call(Fn(Nat x @ NatExact(1)) -> Nat callback @ NatExact(1)) => callback(5);
 """
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-open-erasure-") as temporary:
-        directory = Path(temporary)
-        rocq_cache.materialize_repo_units(
-            TOOLS.parent, directory, (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure"),
-            compiler=compiler,
-        )
-        for domain, check, bridge, law in (
-            ("NatExact", "source_check_core", "core_source_open_erasure_sound", "nat_exact_erasure"),
-            ("NatBound", "source_check_core_sub", "core_source_open_sub_erasure_sound", "nat_bound_erasure"),
-        ):
-            provider_source = provider.replace("NatExact", domain)
-            if domain == "NatBound":
-                provider_source = provider_source.replace("Box<Nat, 2> box @ NatBound(1)", "Box<Nat, 3> box @ NatBound(2)")
-            units = []
-            for role, declaration, source in (("Provider", "Open", provider_source),
-                                              ("Consumer", "Call", consumer.replace("NatExact", domain))):
-                candidate = directory / f"{domain}{role}.hf"
-                candidate.write_text(source, encoding="utf-8")
-                status, output, error = _source_command(candidate, declaration, "--domain", domain)
-                ensure(status == 0, error)
-                units.append((f"{domain}{role}.v", cast("str", json.loads(output)["gallina"]).encode("utf-8")))
-            rocq_cache.materialize_units(directory, units, compiler=compiler)
+    directory = batch.work_dir
+    for domain, check, bridge, law in (
+        ("NatExact", "source_check_core", "core_source_open_erasure_sound", "nat_exact_erasure"),
+        ("NatBound", "source_check_core_sub", "core_source_open_sub_erasure_sound", "nat_bound_erasure"),
+    ):
+        provider_source = provider.replace("NatExact", domain)
+        if domain == "NatBound":
+            provider_source = provider_source.replace("Box<Nat, 2> box @ NatBound(1)", "Box<Nat, 3> box @ NatBound(2)")
+        units = []
+        for role, declaration, source in (("Provider", "Open", provider_source),
+                                          ("Consumer", "Call", consumer.replace("NatExact", domain))):
+            candidate = directory / f"{domain}{role}.hf"
+            candidate.write_text(source, encoding="utf-8")
+            status, output, error = _source_command(candidate, declaration, "--domain", domain)
+            ensure(status == 0, error)
+            units.append((f"{domain}{role}.v", cast("str", json.loads(output)["gallina"]).encode("utf-8")))
+        rocq_cache.materialize_units(directory, units, compiler=compiler)
 
-            invalid = directory / f"{domain}Invalid.hf"
-            invalid.write_text(provider_source.replace("x + value + value", "x + value + value + ignored"),
-                               encoding="utf-8")
-            status, _, error = _source_command(invalid, "Open", "--domain", domain)
-            ensure(status != 0 and "computation demand (expected 0, got 1)" in error, error)
+        invalid = directory / f"{domain}Invalid.hf"
+        invalid.write_text(provider_source.replace("x + value + value", "x + value + value + ignored"),
+                           encoding="utf-8")
+        status, _, error = _source_command(invalid, "Open", "--domain", domain)
+        ensure(status != 0 and "computation demand (expected 0, got 1)" in error, error)
 
-            proof = directory / f"{domain}OpenReplay.v"
-            proof.write_text(f"""From Stdlib Require Import List.
+        proof = directory / f"{domain}OpenReplay.v"
+        proof.write_text(f"""From Stdlib Require Import List.
 Require Import graded_domains graded_core graded_core_source graded_core_metatheory graded_core_erasure.
 Require {domain}Provider {domain}Consumer.
 Import ListNotations GradedDomains GradedCore GradedCoreSource GradedCoreMetatheory GradedCoreErasure.
@@ -315,15 +310,10 @@ Qed.
 
 Redirect "{domain}OpenAssumptions" Print Assumptions open_callback_replay.
 """, encoding="utf-8")
-            replay = subprocess.run([*compiler, proof.name], cwd=directory, capture_output=True,
-                                    text=True, encoding="utf-8", check=False, timeout=30)
-            ensure(replay.returncode == 0, replay.stderr)
-            assumptions = (directory / f"{domain}OpenAssumptions.out").read_text(encoding="utf-8")
-            solver_ledger.audit(assumptions, 1, proof.stem, ())
-        rocq_cache.check_kernel(directory, ["NatExactOpenReplay", "NatBoundOpenReplay"])
+        _audit_erasure_proof(proof, compiler, batch, f"{domain}OpenAssumptions.out")
 
 
-def _asymmetric_record_erasure_replay() -> None:
+def _asymmetric_record_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
     source = """module GradedRecordErasure;
 
 record Tagged(Nat Hidden @ NatExact(0), Nat Kept @ NatExact(1));
@@ -332,23 +322,18 @@ definition Nat Read(Nat n @ NatExact(1)) =>
     match (Tagged(42, n)) as whole : Nat { Tagged(hidden, kept) => kept, };
 """
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-record-erasure-") as temporary:
-        directory = Path(temporary)
-        candidate = directory / "Candidate.hf"
-        candidate.write_text(source, encoding="utf-8")
-        status, output, error = _source_command(candidate, "Read")
-        ensure(status == 0, error)
-        certificate = cast("str", json.loads(output)["gallina"])
-        candidate.write_text(source.replace("=> kept,", "=> kept + hidden,"), encoding="utf-8")
-        status, _, error = _source_command(candidate, "Read")
-        ensure(status != 0 and "computation demand (expected 0, got 1)" in error, error)
+    directory = batch.work_dir
+    candidate = directory / "Candidate.hf"
+    candidate.write_text(source, encoding="utf-8")
+    status, output, error = _source_command(candidate, "Read")
+    ensure(status == 0, error)
+    certificate = cast("str", json.loads(output)["gallina"])
+    candidate.write_text(source.replace("=> kept,", "=> kept + hidden,"), encoding="utf-8")
+    status, _, error = _source_command(candidate, "Read")
+    ensure(status != 0 and "computation demand (expected 0, got 1)" in error, error)
 
-        rocq_cache.materialize_repo_units(
-            TOOLS.parent, directory, (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure"),
-            compiler=compiler,
-        )
-        proof = directory / "RecordReplay.v"
-        proof.write_text(certificate + """
+    proof = directory / "RecordReplay.v"
+    proof.write_text(certificate + """
 Require Import graded_core_metatheory graded_core_erasure.
 Import GradedCoreMetatheory GradedCoreErasure.
 
@@ -378,15 +363,10 @@ Qed.
 
 Redirect "RecordAssumptions" Print Assumptions call_erased.
 """, encoding="utf-8")
-        replay = subprocess.run([*compiler, proof.name], cwd=directory, capture_output=True,
-                                text=True, encoding="utf-8", check=False, timeout=30)
-        ensure(replay.returncode == 0, replay.stderr)
-        assumptions = (directory / "RecordAssumptions.out").read_text(encoding="utf-8")
-        solver_ledger.audit(assumptions, 1, proof.stem, ())
-        rocq_cache.check_kernel(directory, [proof.stem])
+    _audit_erasure_proof(proof, compiler, batch, "RecordAssumptions.out")
 
 
-def _source_cbv_erasure_replay() -> None:
+def _source_cbv_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
     source = """module GradedCbvSource;
 
 definition Nat Observe(
@@ -395,28 +375,23 @@ definition Nat Observe(
     repeated + repeated + last;
 """
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-source-cbv-") as temporary:
-        directory = Path(temporary)
-        rocq_cache.materialize_repo_units(
-            TOOLS.parent, directory, (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure"),
-            compiler=compiler,
-        )
-        for domain, allowance, check, bridge, law in (
-            ("NatExact", 2, "source_check_core", "core_source_cbv_erasure_sound", "nat_exact_erasure"),
-            ("NatBound", 3, "source_check_core_sub", "core_source_sub_cbv_erasure_sound", "nat_bound_erasure"),
-        ):
-            candidate = directory / f"{domain}.hf"
-            text = source.replace("NatExact(2)", f"NatExact({allowance})").replace("NatExact", domain)
-            candidate.write_text(text, encoding="utf-8")
-            status, output, error = _source_command(candidate, "Observe", "--domain", domain)
-            ensure(status == 0, error)
-            certificate = cast("str", json.loads(output)["gallina"])
-            candidate.write_text(text.replace("repeated + last;", "repeated + last + ignored;"), encoding="utf-8")
-            status, _, error = _source_command(candidate, "Observe", "--domain", domain)
-            ensure(status != 0 and "computation demand (expected 0, got 1)" in error, error)
+    directory = batch.work_dir
+    for domain, allowance, check, bridge, law in (
+        ("NatExact", 2, "source_check_core", "core_source_cbv_erasure_sound", "nat_exact_erasure"),
+        ("NatBound", 3, "source_check_core_sub", "core_source_sub_cbv_erasure_sound", "nat_bound_erasure"),
+    ):
+        candidate = directory / f"{domain}.hf"
+        text = source.replace("NatExact(2)", f"NatExact({allowance})").replace("NatExact", domain)
+        candidate.write_text(text, encoding="utf-8")
+        status, output, error = _source_command(candidate, "Observe", "--domain", domain)
+        ensure(status == 0, error)
+        certificate = cast("str", json.loads(output)["gallina"])
+        candidate.write_text(text.replace("repeated + last;", "repeated + last + ignored;"), encoding="utf-8")
+        status, _, error = _source_command(candidate, "Observe", "--domain", domain)
+        ensure(status != 0 and "computation demand (expected 0, got 1)" in error, error)
 
-            proof = directory / f"{domain}CbvReplay.v"
-            proof.write_text(certificate + f"""
+        proof = directory / f"{domain}CbvReplay.v"
+        proof.write_text(certificate + f"""
 Require Import graded_core_metatheory graded_core_erasure.
 Import GradedCoreMetatheory GradedCoreErasure.
 
@@ -474,16 +449,10 @@ Theorem zero_use_failure_keeps_prefix_and_skips_suffix :
      core_result := CoreFailed 11 |}}.
 Proof. rewrite evaluations_agree. reflexivity. Qed.
 
-Redirect "ReturnAssumptions" Print Assumptions return_keeps_ordered_evaluations.
-Redirect "FailureAssumptions" Print Assumptions zero_use_failure_keeps_prefix_and_skips_suffix.
+Redirect "{domain}ReturnAssumptions" Print Assumptions return_keeps_ordered_evaluations.
+Redirect "{domain}FailureAssumptions" Print Assumptions zero_use_failure_keeps_prefix_and_skips_suffix.
 """, encoding="utf-8")
-            replay = subprocess.run([*compiler, proof.name], cwd=directory, capture_output=True,
-                                    text=True, encoding="utf-8", check=False, timeout=30)
-            ensure(replay.returncode == 0, replay.stderr)
-            for outcome in ("Return", "Failure"):
-                assumptions = (directory / f"{outcome}Assumptions.out").read_text(encoding="utf-8")
-                solver_ledger.audit(assumptions, 1, proof.stem, ())
-        rocq_cache.check_kernel(directory, ["NatExactCbvReplay", "NatBoundCbvReplay"])
+        _audit_erasure_proof(proof, compiler, batch, f"{domain}ReturnAssumptions.out", f"{domain}FailureAssumptions.out")
 
 
 def _q25cb_substitution_skipping_benchmark() -> None:
@@ -581,16 +550,16 @@ def cases() -> list[Case]:
                      _GRADED_CORE_ERASURE_DEPENDENCIES, batch=batch),
              lane="toolchain"),
         Case("graded source evaluator and erasure agree through a higher-order box call",
-             _source_erasure_replay,
+             partial(_source_erasure_replay, batch=batch),
              lane="toolchain"),
         Case("graded open erasure composes a box provider with an independent callback consumer",
-             _open_source_erasure_composition,
+             partial(_open_source_erasure_composition, batch=batch),
              lane="toolchain"),
         Case("graded source evaluator and erasure agree for asymmetric record fields",
-             _asymmetric_record_erasure_replay,
+             partial(_asymmetric_record_erasure_replay, batch=batch),
              lane="toolchain"),
         Case("graded source call-by-value erasure preserves argument effects and failure",
-             _source_cbv_erasure_replay,
+             partial(_source_cbv_erasure_replay, batch=batch),
              lane="toolchain"),
         Case("kernel check metatheory, semiring, and erasure proofs with rocqchk",
              batch.verify_all,

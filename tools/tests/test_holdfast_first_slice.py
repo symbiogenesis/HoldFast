@@ -600,21 +600,20 @@ def _ordered_scalar_calls() -> None:
 def _first_slice_source_proofs() -> None:
     root = TOOLS.parent
     source = (root / "examples/first_slice.hf").read_bytes()
-    with parser.cached_build(root) as compiled:
-        parsed = parser.parse_source(compiled, source, surface=True)
-    translated = holdfast_elaborate.elaborate(source, parsed)
-    ensure(not solver_ledger.ledger(translated.gallina),
-           "first-slice contracts or scenario theorems exhausted the fixed proof-search budget")
-    for name in (*holdfast_first_slice.EXPECTED_CONTRACT_OBLIGATIONS, "ValidateEmptyPacketOk"):
-        ensure(f"_{name} :" in translated.gallina, f"first-slice proof export {name} disappeared")
-
     # Check the public contract before any of the separate scenario theorems enter scope.
     validator = source.split(b"public theorem ValidateEmptyPacketOk(", 1)[0]
     copy = b"payloadView.CopyPrefix(pktPayload, payloadLen);"
     ensure(validator.count(copy) == 1, "payload-copy mutation no longer targets the validator")
     mutant = validator.replace(copy, b"payloadView.CopyPrefix(pktPayload, 0usize);")
     with parser.cached_build(root) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
         parsed_mutant = parser.parse_source(compiled, mutant, surface=True)
+    translated = holdfast_elaborate.elaborate(source, parsed)
+    ensure(not solver_ledger.ledger(translated.gallina),
+           "first-slice contracts or scenario theorems exhausted the fixed proof-search budget")
+    for name in (*holdfast_first_slice.EXPECTED_CONTRACT_OBLIGATIONS, "ValidateEmptyPacketOk"):
+        ensure(f"_{name} :" in translated.gallina, f"first-slice proof export {name} disappeared")
+
     try:
         wrong = holdfast_elaborate.elaborate(mutant, parsed_mutant)
     except HoldFastError as error:
@@ -770,7 +769,7 @@ def _packet_contextual_literals() -> None:
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
         checked = holdfast_elaborate.elaborate(source, parsed)
-        generated, count = holdfast_first_slice.lower_to_c(source, parsed)
+        generated, count = holdfast_first_slice.lower_to_c(source, parsed, checked=checked)
         ensure(count == 20 and generated != holdfast_first_slice.lower_to_c(source, parsed, checked=checked, perturb_check=7)[0],
                "kernel-subject packet failed to emit the behavioral harness and its seventh perturbation")
         ensure("holdfast_span_restore(dst, dst, &payloadView);" in generated and "CopyPacketToDst(" in generated,
