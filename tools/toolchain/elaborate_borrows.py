@@ -1458,7 +1458,7 @@ class _BorrowMixin:
         right_lam = _term("lam", cont_state_t, right_body, value=s_v.value)
         return _term("sum_match", motive, acc_term, left_lam, right_lam)
 
-    def _check_returning_while_paths(
+    def _check_returning_loop_paths(
         self: _Elaborator,
         body: _Term,
         statement: Node,
@@ -1469,6 +1469,7 @@ class _BorrowMixin:
         ret_type: _Term,
         measures: list[tuple[Node, _Term, _IntSpec | None]],
         preserved_spans: set[str],
+        next_index: tuple[str, _Binding] | None,
     ) -> None:
         # Check the emitted control paths under their own facts.
         # [Loop exits](../../docs/language/core-design.md#loans-and-control-flow)
@@ -1511,7 +1512,7 @@ class _BorrowMixin:
         def check_exit(exit_term: _Term) -> None:
             returning = exit_term.kind == "inl"
             if not returning and exit_term.kind != "inr":
-                raise self.fail("unsupported", "cannot inspect the returning while loop exit state", statement)
+                raise self.fail("unsupported", "cannot inspect the returning loop exit state", statement)
             names, head_type = (snap_names, ret_type) if returning else (state_names, _BOOL)
             packed = exit_term.args[2]
             head, bindings = self._unpack_names_with_head(
@@ -1524,13 +1525,17 @@ class _BorrowMixin:
                     if self._same_span_descriptor(environment[name].term, entry[name].term)
                 )
                 if returning:
+                    self._check_span_view_use(head, environment, statement, use="return", baseline=entry)
                     return
                 did_break = self.whnf(head)
                 if did_break.kind != "bool":
-                    raise self.fail("unsupported", "cannot distinguish the returning while loop exits", statement)
+                    raise self.fail("unsupported", "cannot distinguish the returning loop exits", statement)
                 facts = self._expand_bool_facts([*self.active_facts, *self._fact_bool_terms((), entry)])
                 for name in bindings:
                     environment[name] = self._normalize_loop_step_arithmetic(environment[name], facts)
+                if next_index is not None and not did_break.value:
+                    name, binding = next_index
+                    environment[name] = binding
                 phase = "break" if did_break.value else "inductive step"
                 self._check_loop_invariants(contracts, environment, statement, phase)
                 if not did_break.value:
@@ -1609,8 +1614,7 @@ class _BorrowMixin:
 
         preserved_spans = {
             name for name in ref_snap_names
-            if kind == "while"
-            and self.entry_env[name].term.value in self.ref_parameters
+            if self.entry_env[name].term.value in self.ref_parameters
             and self.whnf(extended[name].type) == _app(_constant("Span"), _U8)
         }
         saved_mutable = set(self.mutable_locals)
@@ -1621,6 +1625,8 @@ class _BorrowMixin:
                 ordinal: _Term,
                 loop_env_ext: dict[str, _Binding],
                 cond_node: Node | None = None,
+                range_facts: tuple[_Term, ...] = (),
+                next_index: tuple[str, _Binding] | None = None,
             ) -> _Term:
                 acc_var = self.fresh(acc_type)
                 scrut_v = self.fresh(acc_type)
@@ -1638,6 +1644,7 @@ class _BorrowMixin:
                     sym_cond = self.check(cond_node, _BOOL, sym_env) if cond_node is not None else None
                     if sym_cond is not None:
                         self.active_facts.append(sym_cond)
+                    self.active_facts.extend(range_facts)
                     self.active_facts.extend(self._assume_loop_invariants(contracts, sym_env))
                     body_acc, _, _ = self._elaborate_returning_block(
                         body_stmts,
@@ -1648,19 +1655,20 @@ class _BorrowMixin:
                         snap_names=ref_snap_names,
                         state_names=state_names,
                     )
-                    if sym_cond is not None and not self._prove_bool_precondition(self._negate_bool_term(sym_cond), sym_env):
+                    if sym_cond is None or not self._prove_bool_precondition(self._negate_bool_term(sym_cond), sym_env):
                         measures = self._eval_loop_decreases(contracts, sym_env)
-                        measure_site, measure, measure_spec = measures[0]
-                        zero = _term("nat", value=0) if measure_spec is None else _int_term(measure_spec, 0)
-                        lt = _constant("<" if measure_spec is None else f"int_lt_{measure_spec.name}")
-                        positive = _apps(lt, zero, measure)
-                        if not self._prove_bool_precondition(positive, sym_env):
-                            raise self.fail(
-                                "type", "loop 'decreases' measure must be positive in an active iteration", measure_site,
-                            )
-                        self._check_returning_while_paths(
+                        if sym_cond is not None:
+                            measure_site, measure, measure_spec = measures[0]
+                            zero = _term("nat", value=0) if measure_spec is None else _int_term(measure_spec, 0)
+                            lt = _constant("<" if measure_spec is None else f"int_lt_{measure_spec.name}")
+                            positive = _apps(lt, zero, measure)
+                            if not self._prove_bool_precondition(positive, sym_env):
+                                raise self.fail(
+                                    "type", "loop 'decreases' measure must be positive in an active iteration", measure_site,
+                                )
+                        self._check_returning_loop_paths(
                             body_acc, statement, contracts, sym_env, ref_snap_names, state_names, ret_type, measures,
-                            preserved_spans,
+                            preserved_spans, next_index,
                         )
                 finally:
                     self.uninitialized_out_params = entry_uninitialized
@@ -1687,9 +1695,12 @@ class _BorrowMixin:
                 start_term, end_term, elem_type, elem_spec, var_name, _, _ = self._parse_foreach_range(
                     statement, extended
                 )
+                if elem_spec is not None and elem_spec.signed:
+                    raise self.fail("unsupported", "symbolic signed ranges need a signed distance representation", statement)
                 self.mutable_locals.discard(var_name)
                 entry_env = {**extended, var_name: _Binding(start_term, elem_type)}
                 self._check_loop_invariants(contracts, entry_env, statement, "entry")
+                self._eval_loop_decreases(contracts, entry_env)
                 ordinal = self.fresh(_NAT)
                 start_nat = self._loop_nat(start_term, elem_spec)
                 bound_count = _apps(_constant("-"), self._loop_nat(end_term, elem_spec), start_nat)
@@ -1698,7 +1709,15 @@ class _BorrowMixin:
                     index = _app(_constant("nat_to_usize"), index)
                     if elem_type != _USIZE:
                         index = _app(_constant(f"int_from_usize_{elem_spec.name}"), index)
-                final_acc = _run_natfold(bound_count, ordinal, {var_name: _Binding(index, elem_type)})
+                ge = _constant(">=" if elem_spec is None else f"int_ge_{elem_spec.name}")
+                lt = _constant("<" if elem_spec is None else f"int_lt_{elem_spec.name}")
+                add = _constant("+" if elem_spec is None else f"int_add_{elem_spec.name}")
+                one = _term("nat", value=1) if elem_spec is None else _int_term(elem_spec, 1)
+                final_acc = _run_natfold(
+                    bound_count, ordinal, {var_name: _Binding(index, elem_type)},
+                    range_facts=(_apps(ge, index, start_term), _apps(lt, index, end_term)),
+                    next_index=(var_name, _Binding(_apps(add, index, one), elem_type)),
+                )
 
             # Match final_acc: inl -> returned value + ref snapshot, inr -> post_env + rest_statements
             final_scrut = self.fresh(acc_type)

@@ -1397,6 +1397,72 @@ Proof. vm_compute. repeat split; reflexivity. Qed.
     ], batch=batch)
 
 
+def _lending_range_exits(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    source = (TOOLS / "tests" / "fixtures" / "lending-range-exits.hf").read_bytes()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
+        for anchor, replacement, site, message in (
+            (b"break;", b"buf = buf.Slice(0usize, 0usize);\n                break;",
+             b"invariant buf.Length == len", "could not be established on loop break"),
+            (b"buf[i] = 9u8;", b"buf = buf.Slice(0usize, 0usize);",
+             b"invariant buf.Length == len", "could not be established on loop inductive step"),
+            (b"invariant i <= len", b"invariant i == start",
+             b"invariant i == start", "could not be established on loop inductive step"),
+            (b"decreases len - i", b"decreases 0usize",
+             b"decreases 0usize", "could not be proved to strictly decrease on inductive step"),
+            (b"return Ok", b"buf[i] = 8u8;\n                return Ok",
+             b"foreach (let i in start .. len)", "cannot prove returned slice is disjoint from an update to 'buf'"),
+        ):
+            ensure(source.count(anchor) == 1, f"expected one edited range clause or statement {anchor!r}")
+            invalid = source.replace(anchor, replacement)
+            with raises(HoldFastError, msg=f"invalid returning range accepted after editing {anchor!r}") as failure:
+                elaborate(invalid, parser.parse_source(compiled, invalid, surface=True))
+            [(line, column)] = [
+                (n, text.index(site) + 1) for n, text in enumerate(invalid.splitlines(), 1) if site in text
+            ]
+            error = failure.exception
+            ensure(error.kind == "type" and (error.line, error.column) == (line, column) and message in error.message,
+                   f"wrong refusal for the returning range: {error}")
+
+    [filter_bytes] = re.findall(r"^Definition (holdfast_d\d+_MarkUntilNonZero) :", gallina, re.MULTILINE)
+    [view_bytes] = re.findall(r"^Definition (holdfast_d\d+_ByteView_Bytes) :", gallina, re.MULTILINE)
+    proof = rf"""
+Import HoldFast_LendingRangeExits.
+Local Definition byte := holdfast_int 0.
+Local Definition word n := holdfast_mk_int 4 (holdfast_nat_to_bits 64 n).
+Local Definition octet n := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
+Local Definition read s i := holdfast_int_to_nat 0 (holdfast_Span_Read byte s (word i)).
+Local Definition buffer a b :=
+  let init := holdfast_mk_span byte (word 19) (word 4) true true true holdfast_bs_empty in
+  let write s i v := holdfast_Span_Write byte s (word i) (octet v) in
+  write (write (write (write (write init 0 44) 1 0) 2 a) 3 b) 4 61.
+Local Definition shape s :=
+  (holdfast_Span_Base byte s, holdfast_Span_Length byte s, holdfast_Span_Tag byte s,
+   holdfast_Span_PermRead byte s, holdfast_Span_PermWrite byte s).
+Local Definition observe buf start accept :=
+  let view := match {filter_bytes} buf (word start) accept with
+              | inl error => inl error
+              | inr selected =>
+                let bytes := {view_bytes} selected in inr (read bytes 0, shape bytes)
+              end in
+  let post := {filter_bytes}_post_buf buf (word start) accept in
+  (view, (read post 0, read post 1, read post 2, read post 3, read post 4)).
+Example lending_range_paths :
+  observe (buffer 7 31) 1 true =
+    (inr (7, (word 21, word 1, true, true, false)), (44, 9, 7, 31, 61)) /\
+  observe (buffer 7 31) 1 false = (inl false, (44, 9, 7, 31, 61)) /\
+  observe (buffer 0 0) 1 true = (inl false, (44, 9, 9, 9, 61)) /\
+  observe (buffer 7 31) 4 true = (inl false, (44, 0, 7, 31, 61)).
+Proof. vm_compute. repeat split; reflexivity. Qed.
+Theorem lending_range_preserves_descriptor : forall buf start accept,
+  shape ({filter_bytes}_post_buf buf start accept) = shape buf.
+Proof. reflexivity. Qed.
+"""
+    _replay_view_proof(gallina, proof, "LendingRangeExits", [
+        "lending_range_paths", "lending_range_preserves_descriptor",
+    ], batch=batch)
+
+
 def _returning_loop_out_initialization(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = (TOOLS / "tests" / "fixtures" / "lending-filter-out.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
@@ -2571,6 +2637,8 @@ def cases() -> list[Case]:
              _lending_span_mixed_exits, lane="toolchain"),
         Case("lending filtering range loop with early borrowed view return",
              _lending_filter_return, lane="toolchain"),
+        Case("lending range checks return, break, and continue paths",
+             _lending_range_exits, lane="toolchain"),
         Case("out initialization across early and fallthrough loop returns",
              _returning_loop_out_initialization, lane="toolchain"),
         Case("while returns check the borrowed region and preserve owner writeback",
