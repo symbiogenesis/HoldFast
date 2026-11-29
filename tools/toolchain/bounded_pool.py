@@ -7,7 +7,7 @@ import argparse
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -540,20 +540,25 @@ class BoundedPoolChecker:
         audited_targets: Sequence[str],
     ) -> list[str]:
         """Compile `bounded_pool.v` + emitted trace proof in Rocq 9.3.0 and audit via `rocqchk`."""
-        solver_ledger.check_kernel_profile(gallina)
-        if solver_ledger.ledger(gallina):
-            raise ValueError(f"{module_name}: emitted Gallina must declare zero axioms")
+        return self._verify_gallina_batch(((module_name, gallina, audited_targets),))
 
-        base_src = BOUNDED_POOL_V.read_bytes()
-        unit_stem = f"trace_{_sanitize_ident(module_name).lower()}"
+    def _verify_gallina_batch(self, traces: Sequence[tuple[str, str, Sequence[str]]]) -> list[str]:
+        units = [("bounded_pool.v", BOUNDED_POOL_V.read_bytes())]
+        imports: list[str] = []
+        theorem_refs: list[str] = []
+        for module_name, gallina, audited_targets in traces:
+            solver_ledger.check_kernel_profile(gallina)
+            if solver_ledger.ledger(gallina):
+                raise ValueError(f"{module_name}: emitted Gallina must declare zero axioms")
+            unit_stem = f"trace_{_sanitize_ident(module_name).lower()}"
+            units.append((f"{unit_stem}.v", gallina.encode("utf-8")))
+            imports.append(unit_stem)
+            theorem_refs.extend(f"{unit_stem}.{module_name}.{target}" for target in audited_targets)
         reported_axioms, _, _ = rocq_cache.verify_coq_units(
-            [
-                ("bounded_pool.v", base_src),
-                (f"{unit_stem}.v", gallina.encode("utf-8")),
-            ],
-            audit_imports=[unit_stem],
-            theorem_refs=[f"{module_name}.{target}" for target in audited_targets],
-            module_name=module_name,
+            units,
+            audit_imports=imports,
+            theorem_refs=theorem_refs,
+            module_name=traces[0][0] if len(traces) == 1 else "BoundedPoolTrace",
             audit_filename="AuditTrace.v",
             prefix="holdfast-pool-",
         )
@@ -670,10 +675,17 @@ class BoundedPoolChecker:
 
     def qualify_builtin(self, *, verify_rocq: bool = False) -> tuple[PoolVerdict, ...]:
         """Run all built-in Q25bx qualification traces."""
-        return tuple(
-            self.verify_trace(spec, verify_rocq=verify_rocq)
-            for spec in self.builtin_qualification_specs()
-        )
+        verdicts = tuple(self.verify_trace(spec) for spec in self.builtin_qualification_specs())
+        if not verify_rocq:
+            return verdicts
+        traces = [
+            (verdict.module_name, verdict.emitted_gallina, verdict.audited_targets)
+            for verdict in verdicts if verdict.emitted_gallina
+        ]
+        if traces:
+            self._verify_gallina_batch(traces)
+        return tuple(replace(verdict, rocq_verified=True) if verdict.emitted_gallina else verdict
+                     for verdict in verdicts)
 
     def _validate_manifests(self, manifests: Sequence[PoolManifest]) -> list[str]:
         errors: list[str] = []

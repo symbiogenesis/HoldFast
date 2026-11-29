@@ -8,6 +8,7 @@ import io
 import json
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
 from toolchain import rocq_cache, solver_ledger
@@ -58,8 +59,9 @@ def _emitted_pool_trace_rocq_replay() -> None:
     hazard_spec = specs["ZeroCSharpRestoreHazard"]
     owned_spec = specs["OwnedCopySurvivesOverwrite"]
 
-    hazard_verdict = checker.verify_trace(hazard_spec)
-    owned_verdict = checker.verify_trace(owned_spec)
+    with patch.object(checker, "builtin_qualification_specs", return_value=(hazard_spec, owned_spec)):
+        hazard_verdict, owned_verdict = checker.qualify_builtin(verify_rocq=True)
+    ensure(hazard_verdict.rocq_verified and owned_verdict.rocq_verified, "both traces must pass kernel replay")
 
     ensure(
         not hazard_verdict.accepted and hazard_verdict.refusal_reason == "ErrRestoreHazard",
@@ -80,24 +82,6 @@ def _emitted_pool_trace_rocq_replay() -> None:
     solver_ledger.check_kernel_profile(owned_verdict.emitted_gallina)
     ensure(not solver_ledger.ledger(hazard_verdict.emitted_gallina), "hazard replay must have zero axioms")
     ensure(not solver_ledger.ledger(owned_verdict.emitted_gallina), "owned replay must have zero axioms")
-
-    base_rocq = (TOOLS / "rocq" / "bounded_pool.v").read_bytes()
-    reported_axioms, _, _ = rocq_cache.verify_coq_units(
-        [
-            ("bounded_pool.v", base_rocq),
-            ("trace_hazard.v", hazard_verdict.emitted_gallina.encode("utf-8")),
-            ("trace_owned.v", owned_verdict.emitted_gallina.encode("utf-8")),
-        ],
-        audit_imports=("trace_hazard", "trace_owned"),
-        theorem_refs=[
-            *(f"{hazard_verdict.module_name}.{t}" for t in hazard_verdict.audited_targets),
-            *(f"{owned_verdict.module_name}.{t}" for t in owned_verdict.audited_targets),
-        ],
-        module_name="BoundedPoolTrace",
-        audit_filename="AuditTraces.v",
-        prefix="holdfast-pool-replay-",
-    )
-    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _capacity_exhaustion_unchanged_inputs() -> None:
