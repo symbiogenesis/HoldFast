@@ -80,7 +80,7 @@ effect parameter. `rehandle` takes the same body-and-clauses shape as `handle`.
 Inductive/coinductive constructors omit `()` when nullary and may add `: TYPE` before their semicolon to
 state result indices, for example `Nil : Vec<T, 0>;`.
 
-```text
+```hf
 module Syntax.Examples;
 universe u;
 public definition Nat Twice(Nat x) => x + x;
@@ -166,7 +166,7 @@ uses the existing record, union and pattern forms. A nonempty expression match
 has comma-separated expression arms, with one optional trailing comma, under
 the [match arm grammar](#bindings-match-arms-and-generic-calls):
 
-```text
+```hf
 definition Vec<byte, packet.Length> Contents(Packed<byte> packet) =>
     match (packet) as whole : Vec<byte, whole.Length> {
         Packed(length, bytes) => bytes,
@@ -218,7 +218,7 @@ Callable types reuse that telescope too, for example
 `Fn<region 'loan>(scoped ref<'loan> T value) -> Unit`. Their optional contracts are
 explicitly delimited after captures and effects:
 
-```text
+```hf
 alias Update<T> = Fn<region 'loan>(scoped ref<'loan> T value) -> Unit
     with { requires Valid(value); restores Valid(value); };
 ```
@@ -244,7 +244,7 @@ bound and before the terminating semicolon. Their `effect_operation` nodes expos
 a `contracts` array, empty when omitted. The reply type, parameter grades,
 resumption allowance and resource transitions remain separate syntax fields:
 
-```text
+```hf
 effect Exchange<T> {
     owned T Replace(owned T replacement @ NatExact(1)) resumes(0..1)
         requires Available(replacement)
@@ -337,7 +337,7 @@ Named arguments remain unresolved syntax; this introduces no stable-value judgme
 
 A callable value may reuse the complete callable type before `=>`:
 
-```text
+```hf
 FnOnce<region 'loan>(scoped ref<'loan> T value @ NatExact(1)) -> T
     captures Environment effects(Read)
     with { requires Open(value); restores Closed(value); }
@@ -391,7 +391,7 @@ identifiers, including parameter names and member names after a dot. Ordinary pa
 and member expressions can therefore refer to a domain dictionary without new
 operator or projection primitives:
 
-```text
+```hf
 definition NatExact.carrier AddZero(NatExact.carrier value) =>
     NatExact.add(value, NatExact.zero);
 ```
@@ -406,7 +406,7 @@ domains therefore need no separate grammar primitive or assumed algebraic law.
 Handlers accept an explicit disposal clause, using the same expression or block
 body as their operation and return clauses:
 
-```text
+```hf
 handle (Run()) as chosen {
     Choose() with k => resume k(true),
     return value => value,
@@ -439,7 +439,7 @@ can appear wherever a type is expected, through `type[EXPR]`. A `computed_type`
 node stores the ordinary expression in its `value` field. This delimited form
 reuses calls, dependent matches, local indices and library operations:
 
-```text
+```hf
 definition Type<u> Select<T : Type<u>>(bool pair) =>
     match (pair) { true => type (T, T), false => type T, };
 alias Selected<T : Type<u>, ghost bool pair> requires Stable(pair) =
@@ -687,7 +687,7 @@ Parser keeps unsuffixed literals for [contextual inference](first-release.md#con
 
 **Collection loops.** Value, shared-read, and exclusive-element iteration (optional explicit element type):
 
-```text
+```hf
 foreach (let item in values) { ConsumeValue(item); }
 foreach (let byte item in values) { ConsumeByte(item); }
 foreach (in item in values) { Inspect(in item); }
@@ -714,7 +714,7 @@ Element binders are immutable (value mode needs copy permission without implicit
 
 Three placements: `const T F(...)` (static-capable + runtime-callable), `T F(const U input, V value)` (static param `input`, runtime `value`), `const T Name = EXPR;` (compile-time initialized value)—no separate `const`-only function kind or `const(expr)`. Constant-compatible functions check pure bodies symbolically (static args make evaluator locals static; existing pure functions stay eligible; unsupported effects/resources/mutation/opaque calls fail even in dead branches). `const` params enforce static args at all calls (positional, labeled, generic, partial, higher-order; unmarked runtime/ghost binders never promote via dead branches/inlining; forwarding preserves `const`; specialization computes static locals while retaining runtime CBV order without proving backend erasure). Both Menhir schemas and Python preserve optional Boolean `const` on functions/params (no invented/repeated flags; math callable types/lambdas/substitution preserve it).
 
-```text
+```hf
 public const Nat Square(Nat value) => value * value;
 public const Nat Limit = Square(4);
 public Nat Scale(const Nat factor, Nat value) {

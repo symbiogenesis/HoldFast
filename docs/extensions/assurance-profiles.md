@@ -121,7 +121,7 @@ For example, this exported declaration requires its postcondition in every
 accepted build; the final line illustrates generated API information for one
 source-verified build:
 
-```text
+```hf
 public Unit Sort(ref Span<Key> keys)
     ensures IsSorted(keys.Model);
     // Evidence: Established; endpoint: source; exact build and assumptions linked.
@@ -212,7 +212,7 @@ The existing release evidence binds source closure, contracts, target semantics,
 
 Proposed configuration pseudocode; names resolve to separately versioned definitions.
 
-```text
+```toml
 [authoring]
 api_surface = "application"        # does not restrict the eventual assurance
 

@@ -79,7 +79,7 @@ distinct binding name to retain the whole value. Parentheses preserve this rule.
 
 **Parsed example** (module, constant, functions and a static parameter):
 
-```text
+```hf
 module Reference.Basics;
 
 public const Nat Limit = 16;
@@ -93,7 +93,7 @@ public Nat Scale(const Nat factor, Nat value)
 
 **Parsed example** (record with a named invariant, a property and a union):
 
-```text
+```hf
 module Reference.Data;
 
 public record Window(Nat Start, Nat Count)
@@ -111,7 +111,7 @@ public union Shape
 
 **Parsed example** (interface, implementation and constrained use):
 
-```text
+```hf
 module Reference.Interfaces;
 
 public interface ISized
@@ -161,7 +161,7 @@ automatic `T`/`Option<T>` conversion
 
 **Parsed example** (generic and dependent signatures):
 
-```text
+```hf
 module Reference.Types;
 
 public definition T Identity<T>(T value) => value;
@@ -186,7 +186,7 @@ independent choices ([binding table](../assurance/verification-strategy.md#surfa
 
 **Parsed example** (typed and inferred locals):
 
-```text
+```hf
 module Reference.Bindings;
 
 public Nat Sum(Option<Nat> maybe, Nat base)
@@ -258,7 +258,7 @@ elaborator's resource limit. [Pure arithmetic checks](../tooling/pure-prototype.
 
 **Parsed example** (operators, a conditional expression and a match):
 
-```text
+```hf
 module Reference.Expressions;
 
 public Nat Clamp(Nat value, Nat limit)
@@ -300,7 +300,7 @@ cleanup in LIFO order before enclosing returns complete.
 
 **Parsed example** (statement match with a nullary case, pin pattern, and `when` guard):
 
-```text
+```hf
 module Reference.Control;
 
 public const Nat Magic = 42;
@@ -322,7 +322,7 @@ public Nat CountSome(Option<Nat> first, Option<Nat> second, Nat expected)
 
 **Parsed example** (a bounded loop with its invariant):
 
-```text
+```hf
 module Reference.Loops;
 
 public Nat CountTo(Nat limit)
@@ -369,7 +369,7 @@ specifies the evidence required to use these rules for source acceptance.
 **Design example** (a place-named result view, after the
 [primary design](../assurance/verification-strategy.md#dependent-results-and-place-named-loans)):
 
-```text
+```hf
 module Reference.Loans;
 
 public record PacketView<region 'source>(
@@ -414,7 +414,7 @@ clause. [Pattern test scope](surface-grammar.md#pattern-test-scope)
 
 **Design example** (a returned exclusive loan with `restores` and `final`):
 
-```text
+```hf
 module Reference.Contracts;
 
 public Result<ref<'table> Value, TableFull> FindOrInsert<ghost Nat capacity>(
@@ -427,7 +427,7 @@ public Result<ref<'table> Value, TableFull> FindOrInsert<ghost Nat capacity>(
 
 **Parsed example** (selective invariant lifting):
 
-```text
+```hf
 module Reference.Lifting;
 
 public record Buffer<ghost Nat capacity>
@@ -468,7 +468,7 @@ own hole identity.
 
 **Parsed example** (a lemma with an explicit proof):
 
-```text
+```hf
 module Reference.Proofs;
 
 public lemma AddZero(Nat n)
@@ -499,7 +499,7 @@ type parameter requires a resource constraint outside the current fragment.
 
 **Parsed example** (propagation and a checked operation):
 
-```text
+```hf
 module Reference.Errors;
 
 public Result<u32, ArithmeticError> AddTwice(u32 a, u32 b)

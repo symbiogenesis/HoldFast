@@ -32,7 +32,7 @@ Formatting preserves the authored spelling defined by the
 [surface grammar](../language/surface-grammar.md). Editor suggestions and lints
 follow the selected compiler's supported subset.
 
-```text
+```hf
 module Example;
 
 /// Sets the configured capacity.
