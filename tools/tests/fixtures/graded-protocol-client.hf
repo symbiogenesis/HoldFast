@@ -30,3 +30,10 @@ public definition Vec<Nat, (slots + slots)> RouteTelemetry(
     Vec<Nat, (slots + slots)> payload @ NatExact(1),
     Vec<Nat, auditLen> auditTrail @ NatExact(0)
 ) => ForwardPayload(slots, auditLen, payload, auditTrail);
+
+public definition Vec<Nat, (slots + slots)> ExportFrame(
+    Nat slots @ NatExact(0),
+    Nat auditLen @ NatExact(0, 1),
+    Vec<Nat, (slots + slots)> payload @ NatExact(1),
+    Vec<Nat, auditLen> auditTrail @ NatExact(0)
+) => payload;

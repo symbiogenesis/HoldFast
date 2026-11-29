@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from typing import Literal
 
 from tests.harness import TOOLS, Case, ensure
 from tests.test_holdfast_packages import _write
@@ -696,9 +697,19 @@ Print Assumptions qualified_box_index.
         ensure(bundle.read_bytes() == checked, "wrong qualified Box index replaced the bundle")
 
 
-def _check_protocol_client_behavior(directory: Path, name: str, gallina: str) -> float:
+def _check_protocol_client_behavior(
+    directory: Path, name: str, gallina: str, *, refusal: Literal["computation", "dependency"] | None = None,
+) -> float:
     [route_fn] = re.findall(r"^Definition (\S+_RouteTelemetry) :", gallina, re.MULTILINE)
     [header_fn] = re.findall(r"^Definition (\S+_FrameHeader) :", gallina, re.MULTILINE)
+    [export_fn] = re.findall(r"^Definition (\S+_ExportFrame) :", gallina, re.MULTILINE)
+    computation = "Fail " if refusal == "computation" else ""
+    dependency = "Fail " if refusal == "dependency" else ""
+    audits = ["telemetry_route_returns_payload", "telemetry_route_independent_of_audit_len"]
+    if refusal != "computation":
+        audits.append("frame_header_doubles_tag")
+    if refusal != "dependency":
+        audits.append("export_frame_independent_type")
     erased_theorems = [
         line.split()[1] for line in gallina.splitlines()
         if line.startswith("Theorem ") and "_erased_" in line and "_correspondence" in line
@@ -722,13 +733,13 @@ Theorem telemetry_route_independent_of_audit_len :
       {route_fn} slots audit_len_b payload trail_b /\\
     {route_fn} slots audit_len_a payload trail_a = payload.
 Proof. split; reflexivity. Qed.
-Theorem frame_header_doubles_tag :
-  forall tag : nat, {header_fn} tag = tag + tag.
-Proof. reflexivity. Qed.
-Print Assumptions telemetry_route_returns_payload.
-Print Assumptions telemetry_route_independent_of_audit_len.
-Print Assumptions frame_header_doubles_tag.
-""" + "".join(f"Print Assumptions {thm}.\n" for thm in erased_theorems),
+{computation}Definition frame_header_doubles_tag :
+  forall tag : nat, {header_fn} tag = tag + tag := fun tag => eq_refl.
+{dependency}Definition export_frame_independent_type :
+  forall (slots audit_len : nat),
+    @holdfast_Vec nat (slots + slots) -> @holdfast_Vec nat audit_len ->
+    @holdfast_Vec nat (slots + slots) := {export_fn}.
+""" + "".join(f"Print Assumptions {thm}.\n" for thm in [*audits, *erased_theorems]),
         directory,
     )
     proof.write_text(unit_text, encoding="utf-8")
@@ -736,17 +747,17 @@ Print Assumptions frame_header_doubles_tag.
     checked = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
                              capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
     elapsed = time.perf_counter() - started
-    solver_ledger.audit(checked.stdout, 3 + len(erased_theorems), f"{name} behavior", ())
+    solver_ledger.audit(checked.stdout, len(audits) + len(erased_theorems), f"{name} behavior", ())
     return elapsed
 
 
 def _graded_protocol_client_comparison() -> None:
     fixture = TOOLS / "tests" / "fixtures" / "graded-protocol-client.hf"
     source = fixture.read_text(encoding="utf-8")
-    grade_annotations = re.compile(r" @ NatExact\([0-9]+\)")
+    grade_annotations = re.compile(r" @ NatExact\([0-9]+(?:, [0-9]+)?\)")
     baseline_text, graded_annotations = grade_annotations.subn("", source)
     baseline_annotations = len(grade_annotations.findall(baseline_text))
-    ensure(graded_annotations == 17 and baseline_annotations == 0,
+    ensure(graded_annotations == 21 and baseline_annotations == 0,
            f"unexpected annotation counts: graded={graded_annotations}, baseline={baseline_annotations}")
 
     started = time.perf_counter()
@@ -789,40 +800,49 @@ def _graded_protocol_client_comparison() -> None:
             timings[f"{prefix}_elaborate"] = time.perf_counter() - started
             ensure(status == 0, error)
             timings[f"{prefix}_replay"] = _check_protocol_client_behavior(directory, label, gallina)
+        candidate = directory / "ProtocolEdit.hf"
+        # Keep the independent proof fixed across both source edits and their repairs.
+        before_export, export = source.split("public definition Vec<Nat, (slots + slots)> ExportFrame(", maxsplit=1)
+        dependency_edit = before_export + "public definition Vec<Nat, (slots + auditLen)> ExportFrame(" + export.replace(
+            "Vec<Nat, (slots + slots)> payload", "Vec<Nat, (slots + auditLen)> payload", 1,
+        )
+        edits: tuple[tuple[Literal["computation", "dependency"], str, str], ...] = (
+            ("computation", source.replace("headerTag + headerTag", "headerTag", 1), "exact computation demand"),
+            ("dependency", dependency_edit, "exact type-use demand"),
+        )
+        for kind, edited_source, diagnostic in edits:
+            ensure(edited_source != source, f"missing {kind} edit")
+            candidate.write_text(edited_source, encoding="utf-8")
+            started = time.perf_counter()
+            status, output, error = _parser_command(["elaborate", str(candidate)])
+            timings[f"graded_{kind}_refusal"] = time.perf_counter() - started
+            ensure(status == 1 and not output and diagnostic in error, error)
+
+            baseline.write_text(grade_annotations.sub("", edited_source), encoding="utf-8")
+            started = time.perf_counter()
+            status, gallina, error = _parser_command(["elaborate", str(baseline)])
+            timings[f"baseline_{kind}_elaborate"] = time.perf_counter() - started
+            ensure(status == 0, error)
+            timings[f"baseline_{kind}_refusal"] = _check_protocol_client_behavior(
+                directory, f"Protocol{kind.title()}Edit", gallina, refusal=kind,
+            )
+
+        for path, repaired_source, label in ((baseline, baseline_text, "Baseline"), (candidate, source, "Graded")):
+            path.write_text(repaired_source, encoding="utf-8")
+            started = time.perf_counter()
+            status, gallina, error = _parser_command(["elaborate", str(path)])
+            timings[f"{label}_restored_elaborate"] = time.perf_counter() - started
+            ensure(status == 0, error)
+            timings[f"{label}_restored_replay"] = _check_protocol_client_behavior(
+                directory, f"Protocol{label}Restored", gallina,
+            )
         ensure(all(math.isfinite(value) and value >= 0.0 for value in timings.values()),
                f"invalid timing measurements: {timings}")
-        comparison_metrics = {
-            "fixed_mode": {
-                "annotations": baseline_annotations,
-                "explicit_proof_theorems": 3,
-                "repair_edits_computation": 3,
-                "repair_edits_dependency": 2,
-                "replay_time": timings["baseline_replay"],
-            },
-            "graded": {
-                "annotations": graded_annotations,
-                "explicit_proof_theorems": 0,
-                "repair_edits_computation": 3,
-                "repair_edits_dependency": 2,
-                "replay_time": timings["graded_replay"],
-                "check_grades_time": timings["check_grades"],
-            },
-        }
-        ensure(comparison_metrics["graded"]["annotations"] == 17
-               and comparison_metrics["fixed_mode"]["annotations"] == 0,
-               f"frozen Q25by comparison metrics drifted: {comparison_metrics}")
 
-        candidate = directory / "ProtocolEdit.hf"
-        # Computation edits: wrong allowance on payload, wrong usage in FrameHeader, and returning auditTrail.
         bad_allowance = source.replace("payload @ NatExact(1)", "payload @ NatExact(0)")
         ensure(grade_annotations.subn("", bad_allowance)[0] == baseline_text,
                "allowance edit changed the ungraded baseline")
         candidate.write_text(bad_allowance, encoding="utf-8")
-        status, output, error = _parser_command(["elaborate", str(candidate)])
-        ensure(status == 1 and not output and "fails exact computation demand" in error, error)
-
-        bad_header = source.replace("headerTag + headerTag", "headerTag")
-        candidate.write_text(bad_header, encoding="utf-8")
         status, output, error = _parser_command(["elaborate", str(candidate)])
         ensure(status == 1 and not output and "fails exact computation demand" in error, error)
 
