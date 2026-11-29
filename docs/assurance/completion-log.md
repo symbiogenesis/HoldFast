@@ -1798,6 +1798,13 @@ and reports the missing deployed functional result and returned-view authority.
 [Trace controls](../../tools/tests/test_holdfast_packet_entry.py) ·
 [Packet development boundary](../language/first-release.md#first-slice-qualification)
 
+At HoldFast `1f5d9e7`, local replay with the retained typed CompCert checks
+nine calls, seven compiled controls, 78 source exports and 19 source refusals,
+with zero solver-trusted obligations. Receipt binding matches SHA-256
+`5bb58f1d8cae262acb6176851cceedec1b9c23b8393c992b7db85db8a2c40add`.
+The admitted image's functional result and returned-view authority remain open.
+[Replay and binding commands](../language/first-release.md#first-slice-qualification)
+
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
@@ -2961,6 +2968,15 @@ and a wrong callback index type-use allowance.
 [Fixture](../../tools/tests/fixtures/graded-let-modal.hf) ·
 [Kernel replay](../../tools/tests/test_holdfast_graded.py#_graded_let_modal)
 
+A typed local callable gives its vector type to an untyped lambda binder.
+The exact and bounded fixtures replay the lambda at the local callable's
+declared type and check the vector extent in both rows. A locked client uses
+the same spelling to pass a callback over an imported dependent callable.
+The allowance and extent controls refuse, and an incompatible provider edit
+under a fresh lock leaves the published bundle intact.
+[Ordinary replay](../../tools/tests/test_holdfast_graded.py#_graded_let_modal) ·
+[Locked replay](../../tools/tests/test_holdfast_graded_client.py#_locked_dependent_partial_callback)
+
 The locked-build replay retains the grade receipt with its emitted module.
 An allowance edit invalidates the old lock. Rebuilding with a fresh lock
 reaches the exact-use refusal and preserves the previously published bundle.
@@ -3125,19 +3141,21 @@ four type uses of the period, one of the label count and one value use of
 the sample vector. The default mathematical build proves the same routing
 equation in Rocq for the graded source and the baseline with its 12 grade
 annotations removed. Both builds refuse the stale frame extent. The graded
-build additionally refuses an altered allowance. Independent client selection,
-Default checking and interface checks apply the same graded-domain rules across
-ordinary bindings and locked module boundaries, including `Type`/`Type<n>`
-type-valued polymorphism (`ApplyType`), graded `Box` callable interfaces, and
-transitively locked graded clients; general GrTT source elaboration and erasure
-material benefit and release qualification remain open.
+build additionally refuses an altered allowance.
 [Paired replay](../../tools/tests/test_holdfast_graded_client.py)
 
 The [protocol client replay](../../tools/tests/test_holdfast_graded_client.py) and
 [protocol erasure suite](../../tools/tests/test_holdfast_graded_cbv.py) additionally
-check a paired protocol state machine (`graded-protocol-client.hf`) and
-CBV erasure preservation (`graded_cbv_erasure.v`). General release
-cost/benefit qualification across arbitrary backends remains open.
+check a paired telemetry client and CBV erasure preservation. Its fixed-mode
+build accepts a header with one fewer use and a frame interface that introduces
+an audit-length dependency while keeping the body identical. The frozen Rocq
+equation and callable type refuse the corresponding edits. On the graded path,
+the exact computation demand and type-use allowance refuse the edits during
+elaboration. Rocq replays both restored builds and audits the proof assumptions.
+The comparison tracks 21 grade annotations and times elaboration and replay.
+Independent client selection, predeclared benefit thresholds and release
+qualification remain open.
+[Telemetry source](../../tools/tests/fixtures/graded-protocol-client.hf)
 
 <a id="q25bz-trial-derived-modality-combinators"></a>
 

@@ -441,6 +441,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - A locked `PreserveLength` client specializes a returned callable at `n + n` before checking its inline callback. A provider edit that changes only the type-use row invalidates the lock and requires the caller's type-use evidence to change. [Locked callback replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
   - A locked client binds an imported `Box` and its declared grade domain to the grade replay. A provider domain edit invalidates the old lock, and rebuilding under the new lock checks the caller's domain before replacing its bundle. [Locked box replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
   - Locked builds resolve qualified generic `Box` constructors in runtime projections and dependent indices. The bounded client replays both emitted equations and preserves its prior bundle when an allowance or index edit is refused. [Qualified projection replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
+  - Typed local callables supply the expected parameter type to an untyped lambda binder. Exact and bounded replay preserve the vector extent in the input and result rows, including a callback over an imported dependent callable. [Contextual callback replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
 
 <a id="q25bk"></a>
 
@@ -530,6 +531,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - **Owner:** `grading-trial`. **Start:** Prepare an independent client candidate, its baseline and benefit thresholds alongside the pure investigation. **Check:** Run the [graded qualification protocol](docs/extensions/graded-foundation.md#extension-selection-and-qualification) for the first-release natural grades and type-use accounting. Record the exact evidence endpoint and measured benefit. Use separate selection evidence for general domains.
   - The audio-routing candidate checks two independent type dependencies and an exact value-use allowance. Use the ordinary replay to establish the baseline behavior and select a common endpoint for measuring benefit. [Partial evidence](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment)
   - Freeze a client contract that requires a computation allowance and independence of an exported result type from a designated input. Check the same obligations with fixed modes and explicit proofs, then with reconstructed grades. Compare the annotations, repair work and checking cost of one computation edit and one dependency edit at the shared endpoint.
+  - The telemetry prototype exercises a header computation edit and a type-only change to an exported frame. Graded replay refuses both during elaboration. The fixed-mode build accepts both source edits, and its frozen Rocq checks refuse them. Both paths replay after restoring the original contract. [Paired edit replay](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment)
 
 <a id="q25bz"></a>
 
