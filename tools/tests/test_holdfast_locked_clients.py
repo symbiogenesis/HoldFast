@@ -428,6 +428,123 @@ Print Assumptions calibrated_reading.
                and "timeout" in expired.reason and bool(expired.remaining_goals), f"expected deadline refusal: {expired}")
 
 
+def _telemetry_combinator_trial() -> None:
+    """Compare one-shot telemetry envelopes at the same locked source and kernel endpoint."""
+    # The outer envelope is consumed once. Both revisions must retain every input
+    # counter unmodified at the specified inner grade, with zero proof assumptions.
+    revisions = (2, 3)
+    minimum_saved_declarations = 1
+    source = (TOOLS / "tests/fixtures/graded-telemetry-counter.hf").read_text(encoding="utf-8")
+    manual, client = source.split("public definition Box<Nat, 2> RouteCounter", maxsplit=1)
+    client = "public definition Box<Nat, 2> RouteCounter" + client
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-telemetry-combinator-") as temporary:
+        directory = Path(temporary)
+        workspace = directory / "workspace"
+        package = workspace / "telemetry/v1"
+        package.mkdir(parents=True)
+        provider = package / "Counter.hf"
+        (package / "holdfast-package.toml").write_text("""# SPDX-License-Identifier: Apache-2.0
+name = "telemetry"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+DerivedCombinators = "Counter.hf"
+
+[dependencies]
+""", encoding="utf-8")
+        lock = directory / "lock.json"
+        bundle = directory / "bundle.json"
+        compiler = [*proofenv.rocq_command(), "-q"]
+
+        def prepare(provider_source: str, client_source: str) -> float:
+            started = time.perf_counter()
+            provider.write_text(provider_source + "\n" + client_source, encoding="utf-8")
+            _command("fmt", provider, "--syntax-only")
+            return time.perf_counter() - started
+
+        def replay(name: str, grade: int, *, wrong_value: bool = False) -> tuple[float, float]:
+            started = time.perf_counter()
+            _command("lock-package", workspace, "telemetry", "v1", "--output", lock)
+            _command("build-package", workspace, lock, "--output", bundle)
+            checked_at = time.perf_counter()
+            gallina = json.loads(bundle.read_bytes())["modules"]["DerivedCombinators"]
+            [namespace] = re.findall(r"^Module (HoldFastPackage_\w+)\.$", gallina, re.MULTILINE)
+            prefix = f"holdfast_m{namespace.removeprefix('HoldFastPackage_')}"
+            [route] = re.findall(rf"^Definition ({prefix}_d[0-9]+_RouteCounter)\b", gallina, re.MULTILINE)
+            [ctor] = re.findall(rf"^Definition ({prefix}_d[0-9]+_Box_ctor)\b", gallina, re.MULTILINE)
+            proof = f"""
+Theorem counter_payload : forall sample : nat,
+  {namespace}.{route} sample = @{namespace}.{ctor} nat {grade} sample.
+Proof. intro sample. reflexivity. Qed.
+Print Assumptions counter_payload.
+"""
+            unit, used_prelude = rocq_cache.use_cached_prelude(gallina + proof, directory, compiler=compiler)
+            path = directory / f"{name}.v"
+            path.write_text(unit, encoding="utf-8")
+            if wrong_value:
+                result = subprocess.run([*compiler, path.name], cwd=directory, check=False,
+                                        capture_output=True, timeout=180)
+                ensure(result.returncode != 0 and b"Unable to unify" in result.stderr,
+                       f"the payload oracle did not reject the well-typed wrong counter: {result.stderr!r}")
+            else:
+                report = _kernel(directory, [*compiler, path.name])
+                solver_ledger.audit(report, 1, name, ())
+                rocq_cache.check_kernel(directory, ["HoldFastPrelude", name] if used_prelude else [name])
+            return checked_at - started, time.perf_counter() - checked_at
+
+        def revised(text: str, grade: int) -> str:
+            return text.replace(", 2>", f", {grade}>").replace("NatExact(2)", f"NatExact({grade})")
+
+        previous_manual = None
+        saved_declarations = 0
+        for grade in revisions:
+            baseline = revised(manual, grade)
+            consumer = revised(client, grade)
+            manual_format = prepare(baseline, consumer)
+            if previous_manual is not None:
+                ensure(baseline != previous_manual, "the revised grade never reached the handwritten conversion")
+                saved_declarations += 1
+                previous_bundle = bundle.read_bytes()
+                _command("build-package", workspace, lock, "--output", bundle, refusal="stale")
+                ensure(bundle.read_bytes() == previous_bundle, "a stale lock replaced the prior telemetry bundle")
+            previous_manual = baseline
+            manual_build, manual_replay = replay(f"Manual{grade}", grade)
+
+            started = time.perf_counter()
+            derived = graded_combinators.derive_combinator(
+                "flatten_box", payload_type=graded_combinators.NAT_TYPE,
+                grade=graded_inference.GradeLit(1), inner_grade=graded_inference.GradeLit(grade),
+            )
+            derivation_time = time.perf_counter() - started
+            ensure(hashlib.sha256(derived.holdfast_source.encode()).hexdigest() == derived.source_sha256,
+                   "the derived conversion source does not match its recorded digest")
+            started = time.perf_counter()
+            graded_combinators.verify_combinator(derived)
+            certificate_time = time.perf_counter() - started
+            generated_format = prepare(derived.holdfast_source, consumer)
+            generated_build, generated_replay = replay(f"Generated{grade}", grade)
+            print(f"telemetry inner grade {grade}: derive={derivation_time:.6f}s, certificate={certificate_time:.3f}s, "
+                  f"manual format/build/replay={manual_format:.3f}/{manual_build:.3f}/{manual_replay:.3f}s, "
+                  f"generated format/build/replay={generated_format:.3f}/{generated_build:.3f}/{generated_replay:.3f}s")
+            if grade == revisions[-1]:
+                wrong = derived.holdfast_source.replace(">(x),", ">(x + 1),")
+                ensure(wrong != derived.holdfast_source, "the payload negative did not exercise the derived conversion")
+                prepare(wrong, consumer)
+                replay("WrongCounter", grade, wrong_value=True)
+
+        ensure(saved_declarations >= minimum_saved_declarations, "the generated conversion did not save a repair")
+        forbidden = graded_combinators.try_derive_combinator(
+            "flatten_box", payload_type=graded_combinators.BaseType("OwnedCounter", duplicable=False, owned=True),
+            grade=graded_inference.GradeLit(1), inner_grade=graded_inference.GradeLit(revisions[-1]),
+        )
+        ensure(isinstance(forbidden, graded_combinators.CombinatorRefusal) and forbidden.kind == "authority",
+               f"the same conversion scaled a non-duplicable payload: {forbidden}")
+
+
 def cases() -> list[Case]:
     return [
         Case("independent locked client, kernel readings and label evolution", _client_upgrade, lane="toolchain"),
@@ -438,4 +555,5 @@ def cases() -> list[Case]:
         Case("closed proof composes nested opaque calls across a locked boundary",
              _composed_preconditions, lane="toolchain"),
         Case("bounded synthesis trial for the locked scale calibration", _calibration_synthesis_trial, lane="toolchain"),
+        Case("derived modality trial for the locked telemetry counter", _telemetry_combinator_trial, lane="toolchain"),
     ]

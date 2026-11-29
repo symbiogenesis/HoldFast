@@ -3212,10 +3212,24 @@ inspect HoldFast `record`/`union`/`Box` structures and domain rules to derive
 `dist_pair`, `pull_pair`, `push_sum`, `flatten_box`, `duplicate_box`,
 `extract_box`, and `weaken_box`, refusing `Linear`/non-duplicable contraction,
 unsound `NatExact` weakening, `pull_pair` on disallowed domains, and `push_sum`
-at zero grade, with zero-axiom Rocq replay and tamper checks. Named client
-recurring-benefit qualification remains open.
+at zero grade, with zero-axiom Rocq replay and tamper checks.
 [Derived combinators](../../tools/toolchain/graded_combinators.py) ·
 [Combinator replay](../../tools/tests/test_holdfast_graded_combinators.py)
+
+The telemetry counter trial fixes the contract at the locked `math-2` Gallina
+endpoint. Opening a one-shot envelope preserves its natural counter at inner
+grade two or three. An independent equation for every payload checks that law
+for the handwritten and generated builds in Rocq 9.3.0 and `rocqchk`, with zero
+audited assumptions. The grade revision saves one handwritten conversion
+declaration edit, meeting the trial's threshold. In the grade-three run the
+manual format, build and replay took 3.65 seconds together. The generated run
+took 3.68 seconds for those phases and 0.72 seconds for the generator's separate
+certificate replay. The stale lock preserves the previous bundle. The payload
+oracle rejects a well-typed increment in the generated body, and derivation
+refuses a non-duplicable counter at the same grade. Outer grades beyond one
+remain outside the trial's qualified fragment.
+[Authored counter baseline](../../tools/tests/fixtures/graded-telemetry-counter.hf) ·
+[Locked trial](../../tools/tests/test_holdfast_locked_clients.py#_telemetry_combinator_trial)
 
 <a id="q25ca-trial-grade-directed-synthesis"></a>
 

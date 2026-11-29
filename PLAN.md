@@ -543,9 +543,9 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25bz"></a>
 
-- [ ] **Q25bz · Trial derived modality combinators**
+- [x] **Q25bz · Trial derived modality combinators**
   - **Owner:** `grade-derivation`. **Start:** Selected lawful grades, measured boilerplate and checked generation services. **Check:** Qualify the derived-combinator branch of the [conditional usability producers](docs/extensions/graded-foundation.md#conditional-usability-producers) against independent intent and authority preservation. Reuse generic meta construction rather than reimplement it.
-  - `tools/toolchain/graded_combinators.py` and `holdfast-parser derive-combinator` implement distributive/box combinator derivation (`dist_pair`, `pull_pair`, `push_sum`, `flatten_box`, `duplicate_box`, `extract_box`, `weaken_box`) with `Linear`/resource/unsound-weakening refusals and zero-axiom Rocq replay (`tools/tests/test_holdfast_graded_combinators.py`); named client recurring-benefit qualification remains open. [Partial evidence](docs/assurance/completion-log.md#q25bz-trial-derived-modality-combinators)
+  - The locked telemetry counter trial checks a generated one-shot envelope conversion and its handwritten baseline against the same independent payload law. Changing the inner grade saves one handwritten conversion edit and adds certificate replay. [Landing evidence](docs/assurance/completion-log.md#q25bz-trial-derived-modality-combinators).
 
 <a id="q25ca"></a>
 
@@ -997,14 +997,14 @@ the [release milestones](#current-execution) to judge readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,649.9 |
-| Total estimate range h | 13,559.9–35,739.9 |
-| Completed scope h | 1,885.9 |
-| Complete by estimate % | 7.7 |
-| Remaining h | 22,764 |
+| Total estimate range h | 13,591.9–35,707.9 |
+| Completed scope h | 1,949.9 |
+| Complete by estimate % | 7.9 |
+| Remaining h | 22,700 |
 | Open class I h | 2,696 |
-| Open class X h | 20,068 |
-| Retained completion estimate h | 1,882.5 |
-| Unmeasured completed items | 61 |
+| Open class X h | 20,004 |
+| Retained completion estimate h | 1,946.5 |
+| Unmeasured completed items | 62 |
 <!-- estimate-summary:end -->
 
 The table counts each checklist leaf once. Completed work contributes actual

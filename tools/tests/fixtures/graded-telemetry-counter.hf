@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+module DerivedCombinators;
+
+public record Box<T, grade q : NatExact>(T Value @ q);
+
+public definition Box<Nat, 2> FlattenBox(Box<Box<Nat, 2>, 1> packed @ NatExact(1)) =>
+    match (packed) as outer : Box<Nat, 2> {
+        Box(inner) => inner,
+    };
+
+public definition Box<Nat, 2> RouteCounter(Nat sample @ NatExact(2)) =>
+    FlattenBox(Box<Box<Nat, 2>, 1>(Box<Nat, 2>(sample)));
