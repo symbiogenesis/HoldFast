@@ -308,6 +308,20 @@ The qualifier verifies the archive, stages the license and Lua modules in a
 temporary directory and exercises the client's project loader and build requests.
 The repository distributes the HoldFast harness. [Pinned client and license](https://github.com/616b2f/bsp.nvim/blob/42f77554d1242b71174da0216e1d29705da7b9d0/LICENSE)
 
+The [DAP qualifier](tools/toolchain/dap_clients.py) runs the same pinned Neovim
+with nvim-dap 0.10.0 (revision `b8abfc6baba5d9a561ca5d1a82aa790bc8175e6a`,
+GNU GPL version 3 license text) and the same pinned Emacs with its bundled
+JSONRPC library and Dape 0.28.0 (revision
+`1d45904b40bfdbdbe0e29546a13d7859a478f710`, GPL-3.0-or-later).
+It identifies the DAP specification and schema at revision
+`33b31f1f5243fc56bb531af1846974c383fe6877` (documentation CC-BY-3.0-US,
+code MIT). The qualifier checks the archives and the selected license files and
+stages the external clients locally. The repository distributes the HoldFast
+harness.
+[nvim-dap license](https://github.com/mfussenegger/nvim-dap/blob/b8abfc6baba5d9a561ca5d1a82aa790bc8175e6a/LICENSE.txt) ·
+[Dape license](https://github.com/svaante/dape/blob/1d45904b40bfdbdbe0e29546a13d7859a478f710/LICENSE) ·
+[DAP license](https://github.com/microsoft/debug-adapter-protocol/blob/33b31f1f5243fc56bb531af1846974c383fe6877/License.txt)
+
 [CoqEAL and Trocq](docs/assurance/verification-strategy.md#existing-tooling-and-implementation-owners)
 and QCheck are unselected candidates. A concrete consumer must qualify the
 selected release and dependency licenses before incorporation. The [Plinth/Plutus paper](docs/assurance/verification-strategy.md#compilation-and-executable-models)

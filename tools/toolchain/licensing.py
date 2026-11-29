@@ -18,7 +18,7 @@ BINARY_ASSETS = frozenset({"docs/playground-preview.png"})
 _SPDX_TAG = "SPDX-License-" + "Identifier"
 _SNIPPET_START = "SPDX-Snippet" + "Begin"
 _SNIPPET_END = "SPDX-Snippet" + "End"
-_COMMENT_PREFIX = r"(?:[#;*]|//|/\*|\(\*|<!--)"
+_COMMENT_PREFIX = r"(?:[#*]|;+|--|//|/\*|\(\*|<!--)"
 _DECLARATION = re.compile(
     rf"(?m)^[ \t]*(?:{_COMMENT_PREFIX}[ \t]*)?{_SPDX_TAG}:"
     r"[ \t]*(.*?)[ \t]*(?:\*/|\*\)|-->)?[ \t]*$",
@@ -48,6 +48,8 @@ _COMMENT_SYNTAX = {
     ".h": ("/* {} */",),
     ".rs": ("// {}",),
     ".an": ("// {}",),
+    ".el": (";; {}",),
+    ".lua": ("-- {}",),
     ".scm": ("; {}",),
     ".css": ("/* {} */",),
     ".mjs": ("// {}",),

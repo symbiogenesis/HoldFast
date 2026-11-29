@@ -1304,6 +1304,9 @@ def main(argv: list[str] | None = None) -> int:
     c_verify_dwarf.add_argument("executable", type=Path)
     c_verify_dwarf.add_argument("--readelf", type=Path, help="optional explicit readelf executable")
     commands.add_parser("dap", help="serve read-only Debug Adapter Protocol over Sail and DWARF sidecars")
+    dap_clients = commands.add_parser("qualify-dap-clients", help="qualify pinned Neovim and Emacs packet debugger clients")
+    dap_clients.add_argument("--simulator", type=Path, required=True, help="local Sail executable")
+    dap_clients.add_argument("--profile", type=Path, required=True, help="matching Sail JSON profile")
     lock = commands.add_parser("lock-package", help="lock an offline mathematical package and its declared inputs")
     lock.add_argument("workspace", type=Path)
     lock.add_argument("name")
@@ -1567,6 +1570,10 @@ def main(argv: list[str] | None = None) -> int:
             output = _run_emit_dwarf(args)
         elif args.command == "verify-dwarf":
             output = _run_verify_dwarf(args)
+        elif args.command == "qualify-dap-clients":
+            from toolchain import dap_clients  # noqa: PLC0415
+
+            output = dap_clients.qualify(root, args.simulator, args.profile)
         elif args.command == "qualify-bsp-client":
             from toolchain import bsp_client  # noqa: PLC0415
 

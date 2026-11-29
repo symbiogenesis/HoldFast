@@ -612,6 +612,32 @@ reporting the latter's cost and limits. Never patch executable memory or add a
 trigger comparator to make a DAP request work. A debug session's perturbed timing
 is not WCET, constant-time or production-admission evidence.
 
+### Packet debugger editor qualification
+
+The [packet adapter](../../tools/toolchain/dap_server.py) serves framed DAP
+stdio over the Sail simulator and a verified assembly DWARF sidecar. It reports
+breakpoint readiness after validating and launching the target. Configuration
+completion reports a stop at the entry instruction. The selected source
+coordinates are native paths, with the client's declared line and column bases.
+
+On Ubuntu 26.04 ARM64, run the [two-client qualifier](../../tools/toolchain/dap_clients.py)
+with the installed Sail executable and its matching JSON profile.
+
+```text
+python3 tools/run.py holdfast-parser qualify-dap-clients --simulator SIMULATOR --profile PROFILE
+```
+
+Neovim nvim-dap and Emacs Dape place an executable and a comment-line
+breakpoint in the generated packet assembly. Each client observes the stop
+and caller stack, reads a capability and an erased proof, and steps the length
+query before observing length 4. Each session exercises step-over, step-out
+into the caller, expired frame and variable references, a refused write
+expression, and exit and termination.
+The report binds the client, protocol reference, harness, simulator, profile,
+source, image and sidecar identities. The [native DAP controls](../../tools/tests/test_holdfast_dwarf_dap.py)
+also exercise trap, disconnect, invalid launch and transport cases.
+[Upstream pins and terms](../../THIRD-PARTY.md#independent-editor-clients)
+
 ## Debugger backend protocols
 
 When a selected simulator or authorized development target needs integration with
