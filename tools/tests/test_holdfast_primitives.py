@@ -6,8 +6,8 @@ using Python integers and `Fraction`. It also records the implementations' total
 results for out-of-domain inputs to partial operations.
 
 The toolchain cases replay one `eq_refl` definition per sampled result with the
-locked prover. The fault cases substitute placeholder bodies and require the
-prelude to compile up to the result check that detects each fault.
+locked prover. The fault cases compile each placeholder with its prelude
+dependencies and require a sampled result check to detect the fault.
 """
 
 import itertools
@@ -509,8 +509,10 @@ def _kernel_fault_controls() -> None:
         directory = Path(temporary)
         tasks: list[tuple[int, str, str, int]] = []
         for index, (prefix, (pattern, placeholder)) in enumerate(_PLACEHOLDERS.items()):
-            mutated, replaced = re.subn(pattern, placeholder, _PRELUDE)
-            ensure(replaced == 1, f"{prefix} placeholder control no longer matches the prelude")
+            matches = list(re.finditer(pattern, _PRELUDE))
+            ensure(len(matches) == 1, f"{prefix} placeholder control no longer matches the prelude")
+            # Later lemmas rely on the real primitive. Test the mutant's values directly.
+            mutated = _PRELUDE[:matches[0].start()] + placeholder
             prelude_lines = mutated.count("\n") + 1
             selected = [row for row in rows if row[0].startswith(prefix)]
             ensure(bool(selected), f"{prefix} placeholder control selected no checks")
@@ -523,6 +525,8 @@ def _kernel_fault_controls() -> None:
         ensure(done.returncode != 0, f"{prefix} placeholder survived the kernel checks")
         ensure(line is not None and int(line[1]) > prelude_lines,
                f"{prefix} placeholder was stillborn rather than killed: {output[-2000:]}")
+        ensure("cannot unify" in output,
+               f"{prefix} placeholder did not fail a value equality: {output[-2000:]}")
 
 
 def cases() -> list[Case]:
