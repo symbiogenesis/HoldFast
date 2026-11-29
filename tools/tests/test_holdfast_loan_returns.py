@@ -1469,6 +1469,46 @@ Proof. intro placeholder. vm_compute. repeat split; reflexivity. Qed.
     ], batch=batch)
 
 
+def _returning_while_view(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    source = (TOOLS / "tests" / "fixtures" / "returning-while-view.hf").read_bytes()
+    early_return = b"            return first;"
+    invalid_return = b"return second;"
+    ensure(source.count(early_return) == 1, "expected one early return of the declared loan")
+    invalid = source.replace(early_return, b"            " + invalid_return)
+    with parser.cached_build(TOOLS.parent) as compiled:
+        gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
+        with raises(HoldFastError, msg="the loop returned a borrow from an unrelated region") as failure:
+            elaborate(invalid, parser.parse_source(compiled, invalid, surface=True))
+        [site] = [
+            (i, line.index(invalid_return) + 1)
+            for i, line in enumerate(invalid.splitlines(), 1) if invalid_return in line
+        ]
+        error = failure.exception
+        ensure(
+            error.kind == "type" and (error.line, error.column) == site
+            and "region ''b' does not outlive required region ''a'" in error.message,
+            f"wrong refusal for the returning path: {error}",
+        )
+
+    [client] = re.findall(r"^Definition (holdfast_d\d+_SelectFirst) :", gallina, re.MULTILINE)
+    [pair] = re.findall(r"^Definition (holdfast_d\d+_Pair_ctor) :", gallina, re.MULTILINE)
+    proof = rf"""
+Import HoldFast_ReturningWhileView.
+Local Definition word n := holdfast_mk_int 4 (holdfast_nat_to_bits 64 n).
+Local Definition octet n := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
+Local Definition state count := {pair} (octet count) (octet 61).
+Local Definition observe steps early :=
+  ({client} (octet 5) (octet 9) (state 254) (word steps) early,
+   {client}_post_state (octet 5) (octet 9) (state 254) (word steps) early).
+Example returning_while_view_observations :
+  observe 3 true = (octet 5, state 255) /\
+  observe 3 false = (octet 5, state 1) /\
+  observe 0 true = (octet 5, state 254).
+Proof. vm_compute. repeat split; reflexivity. Qed.
+"""
+    _replay_view_proof(gallina, proof, "ReturningWhileView", ["returning_while_view_observations"], batch=batch)
+
+
 def _subslice_disjoint_writeback(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = (TOOLS / "tests" / "fixtures" / "subslice-disjoint-writeback.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
@@ -2448,6 +2488,8 @@ def cases() -> list[Case]:
              _lending_filter_return, lane="toolchain"),
         Case("out initialization across early and fallthrough loop returns",
              _returning_loop_out_initialization, lane="toolchain"),
+        Case("while returns check the borrowed region and preserve owner writeback",
+             _returning_while_view, lane="toolchain"),
         Case("simultaneous exclusive disjoint sub-slice writeback",
              _subslice_disjoint_writeback, lane="toolchain"),
         Case("same-index disjoint record fields, 2D borrows, and path-sensitive clear",

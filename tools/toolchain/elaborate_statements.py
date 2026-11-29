@@ -3117,15 +3117,10 @@ class _StatementsMixin:
                         ret_b = _Binding(_term("unit"), _UNIT)
                         self.unify(ret_b.type, ret_type)
                     else:
-                        ret_term = self.check(self.node(ret_stmt["value"]), ret_type, then_env)
+                        ret_node = self.node(ret_stmt["value"])
+                        ret_term = self.check(ret_node, ret_type, then_env)
                         self._consume_call_updates(then_env, ret_stmt)
-                        if self._term_hr_region(ret_term, then_env) is not None:
-                            raise self.fail(
-                                "type",
-                                "cannot return value borrowing higher-ranked callback region outside its invocation",
-                                ret_stmt,
-                            )
-                        self._check_span_view_use(ret_term, then_env, ret_stmt, use="return", baseline=sym_env)
+                        self._check_return_loan(ret_term, ret_node, then_env, ret_stmt, baseline=sym_env)
                         ret_b = _Binding(ret_term, ret_type)
                     self._check_out_on_return(ret_b.type, ret_stmt)
                     then_env = self._leave_statement_scope(pre_env.keys(), then_env)
@@ -4470,20 +4465,7 @@ class _StatementsMixin:
                         else _Binding(self.check(value_node, expected, extended), expected)
                     )
                     self._consume_call_updates(extended, cur_stmt)
-                    if self._term_hr_region(result.term, extended) is not None:
-                        raise self.fail(
-                            "type",
-                            "cannot return value borrowing higher-ranked callback region outside its invocation",
-                            cur_stmt,
-                        )
-                    if self._term_contains_restored_view(result.term):
-                        raise self.fail(
-                            "type",
-                            "cannot return a view borrowed from a span that was already restored",
-                            cur_stmt,
-                        )
-                    self._check_span_view_use(result.term, extended, cur_stmt, use="return")
-                    self._check_return_region(value_node, extended, cur_stmt)
+                    self._check_return_loan(result.term, value_node, extended, cur_stmt)
                     self._check_out_on_return(result.type, cur_stmt)
                     if self.active_using_cleanups:
                         wrapped_ret, extended = self._apply_using_cleanups(result.term, result.type, extended, cur_stmt)

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+module ReturningWhileView;
+
+public record Pair(byte Count, byte Frame);
+
+public in<'a> byte SelectFirst<region 'a, region 'b>(
+    in<'a> byte first, in<'b> byte second, ref Pair state, usize steps, bool early
+)
+    effects reads(first, second), writes(state)
+{
+    let _unused = second;
+    var i = 0usize;
+    while (i < steps)
+        invariant i <= steps
+        decreases steps - i
+    {
+        state.Count = state.Count.WrappingAdd(1u8);
+        i = i + 1usize;
+        if (early) {
+            return first;
+        }
+    }
+    return first;
+}
