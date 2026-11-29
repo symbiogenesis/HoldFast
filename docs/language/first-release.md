@@ -527,6 +527,10 @@ both descriptors' base and length fields before the first backing access. It
 refuses any write to the shared packet descriptor, including a write followed
 by restoration before return.
 
+During each observed call, stores must stay in the callee's development stack
+below the entry stack pointer or within a writable argument. Return must
+restore the tagged stack capability, including its recorded bits.
+
 Each frozen input also specifies the complete byte footprint. Framing refusals
 have empty backing footprints. Other exits read the expected header and payload
 bytes for their path and write all eight bytes of the destination work area.

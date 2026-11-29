@@ -8,6 +8,7 @@ START = 0x8000_0000
 ENTRY = START + 8
 RETURN = START + 12
 STACK = 0x8000_9000
+CALLER_SP = STACK + 0x80
 ARENA = STACK + 0x100
 OUT = STACK + 0x200
 DST = STACK + 0x300
@@ -36,7 +37,7 @@ def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
     records = [
         f"I {START:016X} 00000000",
         *(f"X {reg} 1 {0xC800_0000_0000_0000 | address:016X}"
-          for reg, address in ((1, RETURN), (10, ARENA), (11, OUT), (12, DST), (13, PKT))),
+          for reg, address in ((1, RETURN), (2, CALLER_SP), (10, ARENA), (11, OUT), (12, DST), (13, PKT))),
         *_stores(DST, _words((8, 64), (8, 64), (8, 10), (4, 1), (4, 1), (4, 1))),
         *_stores(PKT, _words((8, 128), (8, 128), (8, 8), (4, 1), (4, 1), (4, 1))),
         *_stores(ARENA + 64, [(0, bytes(8)), (8, b"\xc3\0")]),
@@ -46,6 +47,7 @@ def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
                                  (8, 0), (4, 1), (4, 1), (4, 0)))
     records.extend(result)  # Prior values cannot cover fields omitted by this call.
     records.append(f"I {ENTRY:016X} 00000000")
+    records.extend(_stores(CALLER_SP - 8, _words((8, 0))))
     records.extend(f"R {address:X} 8 0 {value:016X}" for address, value in (
         (DST + 16, 10), (PKT + 16, 8), (DST + 8, 64), (PKT + 8, 128),
     ))
@@ -127,7 +129,21 @@ def _shared_descriptor() -> None:
     ensure("write to shared packet descriptor" in str(failure.exception), str(failure.exception))
 
 
+def _caller_frame() -> None:
+    records = _trace()
+    for change, detail in (
+        (_stores(CALLER_SP, _words((8, 0))), "write outside the callee frame and writable arguments"),
+        (_stores(CALLER_SP - 4, _words((8, 0))), "write outside the callee frame and writable arguments"),
+        (_stores(STACK - 8, _words((8, 0))), "write outside the callee frame and writable arguments"),
+        ([f"X 2 1 {0xC900_0000_0000_0000 | CALLER_SP:016X}"], "stack capability was not restored"),
+    ):
+        with raises(ValueError, msg=f"call passed with {detail}") as failure:
+            packet_entry.observe([*records[:-1], *change, records[-1]], SYMBOLS, range(START, START + 16), 4)
+        ensure(detail in str(failure.exception), str(failure.exception))
+
+
 def cases() -> list[Case]:
     return [Case("validator-return-proves-neither-htif-success-nor-a-caller-assertion", _boundary),
             Case("observed-framing-reads-precede-backing-access", _ordered_framing),
-            Case("validator-never-writes-the-shared-packet-descriptor", _shared_descriptor)]
+            Case("validator-never-writes-the-shared-packet-descriptor", _shared_descriptor),
+            Case("validator-preserves-the-caller-frame-and-stack-capability", _caller_frame)]

@@ -78,6 +78,8 @@ class SpanDescriptor:
 class ActiveCall:
     scenario: PacketScenario
     return_pc: int
+    stack_capability: tuple[int, int]
+    writable_extents: tuple[range, ...]
     arena: int
     result_address: int
     dst_address: int
@@ -100,11 +102,13 @@ class ActiveCall:
 
         return_pc = cursor(1)
         _require(return_pc in text and return_pc % 4 == 0, "return register leaves executable text")
+        stack_pointer = cursor(2)
+        _require(stack.start <= stack_pointer <= stack.stop, "stack pointer leaves development stack")
         arena, result_address, dst_address, pkt_address = map(cursor, (10, 11, 12, 13))
-        extents = sorted(((arena, ARENA_BYTES), (result_address, RESULT_BYTES),
-                          (dst_address, SPAN_LAYOUT.size), (pkt_address, SPAN_LAYOUT.size)))
+        arguments = ((arena, ARENA_BYTES), (result_address, RESULT_BYTES), (dst_address, SPAN_LAYOUT.size))
+        extents = sorted((*arguments, (pkt_address, SPAN_LAYOUT.size)))
         for start, size in extents:
-            _require(start in stack and start + size - 1 in stack, "argument leaves development stack")
+            _require(stack_pointer <= start and start + size <= stack.stop, "argument leaves caller stack frame")
         for (start, size), (following, _) in pairwise(extents):
             _require(start + size <= following, "arena, descriptor or result storage aliases another argument")
 
@@ -120,8 +124,10 @@ class ActiveCall:
         unread_framing_addresses = {
             address + offset for address in (dst_address, pkt_address) for offset in FRAMING_FIELD_OFFSETS
         }
-        return cls(scenario, return_pc, arena, result_address, dst_address, pkt_address, dst, pkt,
-                   unread_framing_addresses)
+        writable_extents = (range(stack.start, stack_pointer),
+                            *(range(start, start + size) for start, size in arguments))
+        return cls(scenario, return_pc, registers[2], writable_extents, arena, result_address, dst_address,
+                   pkt_address, dst, pkt, unread_framing_addresses)
 
     def record_access(self, kind: str, start: int, data: bytes, tag: str, memory: dict[int, int]) -> None:
         end = start + len(data)
@@ -140,14 +146,18 @@ class ActiveCall:
         else:
             _require(end <= self.pkt_address or start >= self.pkt_address + SPAN_LAYOUT.size,
                      f"{self.scenario.name}: write to shared packet descriptor at {start:#x}")
+            _require(any(start in extent and end - 1 in extent for extent in self.writable_extents),
+                     f"{self.scenario.name}: write outside the callee frame and writable arguments at {start:#x}")
             self.writes.update(arena_offsets)
             result_offsets = range(max(start, self.result_address) - self.result_address,
                                    min(end, self.result_address + RESULT_BYTES) - self.result_address)
             self.result_stores.update(result_offsets)
             self.tagged_result_store |= bool(result_offsets) and tag == "1"
 
-    def finish(self, memory: dict[int, int], expected_mismatches: tuple[str, ...]) -> dict[str, object]:
+    def finish(self, memory: dict[int, int], registers: dict[int, tuple[int, int]],
+               expected_mismatches: tuple[str, ...]) -> dict[str, object]:
         case = self.scenario
+        _require(registers.get(2) == self.stack_capability, f"{case.name}: stack capability was not restored")
         _require(len(self.result_stores) == RESULT_BYTES and not self.tagged_result_store,
                  f"{case.name}: result fields were incomplete or had a tagged store")
         ok, error, copied = OUTCOME_LAYOUT.unpack(_read_memory_bytes(memory, self.result_address, OUTCOME_LAYOUT.size))
@@ -203,7 +213,7 @@ def observe(records: list[str], symbols: dict[str, tuple[str, int]], text: range
             pc = int(parts[1], 16)
             if active is not None and pc == active.return_pc:
                 expected = final_mismatches if len(calls) + 1 == count else ()
-                calls.append(active.finish(memory, expected))
+                calls.append(active.finish(memory, registers, expected))
                 active = None
             if pc == entry:
                 _require(active is None and len(calls) < count, "unexpected validator entry")
