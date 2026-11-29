@@ -423,6 +423,13 @@ frontend remain open. The original 24 h estimate, range 16–32, is retained bec
 elaborator increments were shared across multiple batches; both calibration
 columns remain `n/a`.
 
+Elaboration contexts reuse fixed built-in signatures and copy their mutable
+tables. They reserve binder IDs directly when a function type only needs the
+ID. On Windows, median CPU time for a two-module package fell from 9.72 to
+4.17 ms on the first build and to 2.08 ms on warm builds, with identical checked
+output. Replaying 43,391 comparison shapes captured from the packet validator
+took 24.28 ms of median WSL CPU time, down from 48.34 ms, with equal results.
+
 Landed: Tier A. Full review of the schema-2 protocol validator, bidirectional
 elaborator, Gallina emission, independent host controls and 142-case native
 parser/Rocq kernel replay.
@@ -2810,6 +2817,12 @@ domain stays the same. Differential Rocq replays for exact, bounded, presence,
 and custom domains produced identical certificates and verdicts. The invalid
 allowance control reached the same refusal.
 
+Module replay reuses the modal type-name set across declarations. Eleven
+behavioral certificate replays collect both assumption reports during
+compilation and retain the negative replay. Median elapsed time across five
+paired WSL runs fell from 2.45 to 2.19 s for `OpenTwo` and from 2.00 to 1.81 s
+for `OpenBounded`. [Certificate replay](../../tools/tests/graded_certificate.py)
+
 The locked import replay checks a public dependent natural/vector call through
 module and selected aliases. It checks a zero-computation index that appears
 in both the argument and result types. The caller receipt binds the provider's
@@ -3705,6 +3718,10 @@ compiling concrete traces into Gallina replay proofs audited in Rocq 9.3.0 +
 `rocqchk`. Concrete CHERI memory lowering and release-client integration remain
 open.
 [Bounded pool controls](../../tools/tests/test_holdfast_bounded_pool.py)
+
+The four built-in traces share one assumption audit and one `rocqchk`
+invocation. Each generated trace and theorem is checked, and the command
+emits identical verdicts.
 
 <a id="q25cq-emit-and-qualify-exact-image-native-debug-information"></a>
 
