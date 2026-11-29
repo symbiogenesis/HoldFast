@@ -2290,9 +2290,8 @@ class _CoreLowerer:
             elif kind == "record":
                 rname = _name(decl["name"])
                 self.records[rname] = decl
-                for gd in GradeDomain:
-                    if rname == "Box" and _valid_box_record(decl, gd):
-                        self.box_names.add(rname)
+                if rname == "Box" and any(_valid_box_record(decl, gd) for gd in GradeDomain):
+                    self.box_names.add(rname)
             elif kind == "union":
                 self.unions[_name(decl["name"])] = decl
             elif kind == "inductive":
@@ -4838,24 +4837,27 @@ def check(
         parsed = parser.parse_source(compiled, snapshot.data, surface=True)
     protocol = _Protocol(snapshot.data)
     decoded = protocol.decode(parsed)
-    probe_lowerer = _CoreLowerer(protocol, decoded, domain, infer_grades=infer_grades)
-    effective_domain: GradeDomain | CustomDomainSpec = domain
-    if domain == GradeDomain.EXACT and declaration in probe_lowerer.declarations:
-        decl_node = probe_lowerer.declarations[declaration]
+    lowerer = _CoreLowerer(protocol, decoded, domain, infer_grades=infer_grades)
+    if (
+        domain == GradeDomain.EXACT
+        and lowerer.custom_domains
+        and (decl_node := lowerer.declarations.get(declaration)) is not None
+    ):
         for s_node in syntax_nodes(decl_node):
             if s_node.get("kind") in {"parameter", "lambda_parameter", "let", "var", "typed_local", "match_motive", "binding_pattern", "as_pattern"}:
                 g_node = cast("Node | None", s_node.get("grade"))
                 if g_node is not None and g_node.get("kind") == "call":
                     callee = cast("Node", g_node["callee"])
                     if callee.get("kind") == "name":
-                        matched_custom = probe_lowerer.custom_domains.get(_name(callee["name"]))
+                        matched_custom = lowerer.custom_domains.get(_name(callee["name"]))
                         if isinstance(matched_custom, CustomDomainSpec):
-                            effective_domain = matched_custom
+                            lowerer = _CoreLowerer(
+                                protocol, decoded, matched_custom, infer_grades=infer_grades,
+                                custom_domains=lowerer.custom_domains,
+                            )
                             break
+    effective_domain = lowerer.domain
     box_info = _local_box(protocol, cast("list[Node]", decoded["declarations"]))
-    lowerer = _CoreLowerer(
-        protocol, decoded, effective_domain, infer_grades=infer_grades, custom_domains=probe_lowerer.custom_domains
-    )
     selected = lowerer.definition(declaration)
     if "Box" in lowerer.used_box_names and box_info is not None and box_info[1] != effective_domain:
         raise protocol.error(
