@@ -144,6 +144,7 @@ conditions pass.
   - **Check** Bind each independently checked receipt to its source closure, canonical model, assumptions, tool versions and target. Replay locally and review applicable user-supplied Host CI and Guest CI verdicts. Missing receipts and skipped or canceled runs leave their guarantees pending. Publish the validator's receipts before the second-client trial. Close when every declared producer and client is covered.
   - Apply the [deployed-claim evidence](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) binding at both client endpoints. Substitute a host packet run for view-authority evidence on the deployed image and require the report to identify the missing target claim.
   - Local bindings check the capacity and control sources, proof-corruption refusal, Sail capability images and complete simulator traces, and optional CompCert processes, effective inputs and images. The packet binding result names the missing deployed functional and view-authority evidence. External producer receipts and artifact admission remain open. [Partial evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts).
+  - The VerifiedOS packet development receipts at HoldFast `1f844b42` and `587f4f3` match their manifests, pinned source closures and retained binding records. [Producer replay checks](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
 
 <a id="language-core-proposals"></a>
 
@@ -253,6 +254,7 @@ conditions pass.
   - Qualification and receipt binding check recorded reads against preceding writes and require each frozen call's complete backing byte footprint, including empty footprints on framing refusal. The first backing access follows the reads of both descriptors' framing fields, and the shared packet descriptor remains read-only. [Compiled replay](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
   - Compiled replay checks that stores stay in the callee stack or writable arguments and that return restores the tagged stack capability. [Caller-frame evidence](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
   - Compiled replay requires the scalar ABI return instruction to use the original tagged sentry. A changed tag, changed bits with the same cursor, or a jump through another register refuses. [Return evidence](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
+  - Compiled replay bounds each read to the callee frame or a declared argument, checks scalar accesses for untagged values, and requires result bytes to be initialized before they are read. [Memory-access evidence](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
 
 <a id="q25bb"></a>
 

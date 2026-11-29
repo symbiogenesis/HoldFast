@@ -1636,6 +1636,16 @@ Q35o immutable emitter qualification, Q35p binding acceptance, Q35n/Q35q
 production support, Q35b replay and F-480 disposition remain open.
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/e03f4a58b6f2efd7dc4fc41cdbbea17fe3601420/docs/implementation/retained-evidence/holdfast-q35-d96368a-20261129/manifest.json)
 
+The retained VerifiedOS packet replays at HoldFast `1f844b42` and `587f4f3`
+each match nine manifest files, including stored and decoded receipt bytes,
+and 175 input digests against the pinned HoldFast Git blobs. The receipts and
+their binding records agree on both missing deployed claims. Each replay
+records 78 checked exports, zero solver-trusted obligations, 19 source
+refusals and seven compiled controls. The retained binding controls refuse
+the preceding source revision and substituted C with refreshed hashes.
+[First replay](https://github.com/symbiogenesis/VerifiedOS/blob/a0a9e1e631b4d3f7a33508d365c1610c08efbc27/docs/implementation/retained-evidence/holdfast-q25ba-1f844b42-20261129/manifest.json) ·
+[Second replay](https://github.com/symbiogenesis/VerifiedOS/blob/9da7b3d8cba558e64f4e332e00b0654ead86372b/docs/implementation/retained-evidence/holdfast-q25ba-587f4f3-20261129/manifest.json)
+
 Q25ar remains open for external independently checked producer receipts and its
 complete declared coverage. Canonical-machine interpretation, compiler,
 contextual-security and exact-artifact evidence retain their named owners. No
@@ -1791,6 +1801,19 @@ obligations. Binding matches receipt SHA-256
 `a1a46be6bee7461ccc7f8a6f5638d4ccf0430d514b8b47156c660793d270d41a`.
 [Return-sentry controls](../../tools/tests/test_holdfast_packet_entry.py#_return_sentry) ·
 [Qualification and binding](../language/first-release.md#first-slice-qualification)
+
+At HoldFast `69d8b4d`, the compiled observer checks each read against the
+callee's development frame and declared arguments. It checks that scalar
+argument accesses remain untagged and that each result read follows a write
+to those bytes during the call. The controls include a frame-crossing read,
+a tagged arena store, a stale result read and a changed recorded result read.
+An initialized scalar result read and a tagged frame spill pass. The pinned
+CompCert and Sail replay passes nine calls and seven compiled controls, with
+78 source exports, 19 source refusals and zero solver-trusted obligations.
+Binding matches receipt SHA-256
+`485406d1aaf0bd8b9b664708d44489327bd78d133ab80b097577c32569a9ffef`.
+[Access controls](../../tools/tests/test_holdfast_packet_entry.py#_scalar_argument_access) ·
+[Qualification contract](../language/first-release.md#first-slice-qualification)
 
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
