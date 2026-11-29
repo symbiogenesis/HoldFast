@@ -33,8 +33,11 @@ checks the payload extent and refuses identical shapes from other declarations.
 
 A canonical `Box` keeps grade and payload distinct. Clients can construct,
 open, pass and return it across graded callables and public locked-module
-interfaces. Calling a graded `Box` or callback interface requires a
-grade-checked caller. Unsupported grades yield located refusals before publication.
+interfaces. A `.Value` projection on a box returned by a function or callback
+checks the call and consumes one use of its payload under the box's grade.
+Calling a graded `Box` or callback interface requires a grade-checked caller.
+Unsupported grades yield located refusals before publication.
+[Locked box projection replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_result_projection)
 
 Grade receipts bind source, certificate and Rocq support. Locked build identity
 also binds support sources. `check-grades` reports separate demand rows and the

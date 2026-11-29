@@ -896,6 +896,88 @@ Print Assumptions qualified_box_index.
         ensure(bundle.read_bytes() == checked, "wrong qualified Box index replaced the bundle")
 
 
+def _locked_box_result_projection() -> None:
+    provider = """module BoxProvider;
+public record Box<T, grade q : NatExact>(T Value @ q);
+public definition Box<Nat, 1> Pack(Nat n @ NatExact(1)) => Box<Nat, 1>(n + 1);
+"""
+    consumer = """module BoxClient;
+import BoxProvider as Provider;
+public definition Nat ReadPacked(Nat n @ NatExact(1)) => Provider.Pack(n).Value;
+public definition Nat ReadCallback(Fn(Nat x @ NatExact(1)) -> Provider.Box<Nat, 1> pack @ NatExact(1),
+    Nat n @ NatExact(1)) => pack(n).Value;
+public definition Nat ReadThroughCallback(Nat n @ NatExact(1)) => ReadCallback(Provider.Pack, n);
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-box-result-projection-") as temporary:
+        workspace = Path(temporary)
+        lib = _write(workspace, "library", "v1", {}, "BoxProvider") / "module.hf"
+        client = _write(workspace, "main", "v1", {"library": "v1"}, "BoxClient") / "module.hf"
+        lock = workspace / "holdfast.lock.json"
+        bundle = workspace / "checked.json"
+        lock_command = ["lock-package", str(workspace), "main", "v1", "--output", str(lock)]
+        build_command = ["build-package", str(workspace), str(lock), "--output", str(bundle)]
+
+        def relock() -> None:
+            _fmt(client)
+            status, _, error = _parser_command(lock_command)
+            ensure(status == 0, error)
+
+        for domain, allowance in (("NatExact", 1), ("NatBound", 2)):
+            annotation = f"{domain}({allowance})"
+            box_type = f"Box<Nat, {allowance}>"
+            provider_source = provider.replace("NatExact(1)", annotation).replace("NatExact", domain).replace(
+                "Box<Nat, 1>", box_type,
+            )
+            consumer_source = consumer.replace("NatExact(1)", annotation).replace("Box<Nat, 1>", box_type)
+            lib.write_text(provider_source, encoding="utf-8")
+            client.write_text(consumer_source, encoding="utf-8")
+            relock()
+            status, _, error = _parser_command(build_command)
+            ensure(status == 0, error)
+            checked = bundle.read_bytes()
+            emitted = str(json.loads(checked)["modules"]["BoxClient"])
+            ensure(all(f"Graded replay {name} {domain}: SHA256" in emitted for name in (
+                "ReadPacked", "ReadCallback", "ReadThroughCallback",
+            )), "boxed callable projection lost its graded replay")
+
+            [module] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
+            [read] = re.findall(r"^Definition (\S+_ReadPacked) :", emitted, re.MULTILINE)
+            [read_callback] = re.findall(r"^Definition (\S+_ReadThroughCallback) :", emitted, re.MULTILINE)
+            verified, _ = rocq_cache.use_cached_prelude(emitted + f"""
+Import {module}.
+Theorem read_box_results : forall n : nat, {read} n = n + 1 /\\ {read_callback} n = n + 1.
+Proof. split; reflexivity. Qed.
+Print Assumptions read_box_results.
+""", workspace)
+            unit = f"BoxProjection{domain}"
+            (workspace / f"{unit}.v").write_text(verified, encoding="utf-8")
+            replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
+                                    capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+            solver_ledger.audit(replay.stdout, 1, unit, ())
+            rocq_cache.check_kernel(workspace, [unit])
+
+            client.write_text(consumer_source.replace(
+                f"ReadPacked(Nat n @ {annotation})", f"ReadPacked(Nat n @ {domain}(0))",
+            ), encoding="utf-8")
+            relock()
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and "computation demand" in error, error)
+            ensure(bundle.read_bytes() == checked, "undergraded box projection replaced the checked bundle")
+
+            client.write_text(consumer_source, encoding="utf-8")
+            relock()
+            lib.write_text(provider_source.replace(box_type, "Box<Nat, 0>").replace(
+                f"Nat n @ {annotation}", f"Nat n @ {domain}(0)",
+            ), encoding="utf-8")
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and "stale" in error, error)
+            relock()
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and "binder 'Value' fails" in error
+                   and "computation demand (expected 0, got 1)" in error, error)
+            ensure(bundle.read_bytes() == checked, "changed box allowance replaced the checked bundle")
+
+
 def _check_protocol_client_behavior(
     directory: Path, name: str, gallina: str, *, refusal: Literal["computation", "dependency"] | None = None,
 ) -> float:
@@ -1204,5 +1286,7 @@ def cases() -> list[Case]:
                  lane="toolchain"),
             Case("graded box callable and locked module interfaces", _locked_graded_box_import,
                  lane="toolchain"),
+            Case("computed box projections retain graded locked callable interfaces",
+                 _locked_box_result_projection, lane="toolchain"),
             Case("locked box construction and elimination respect the provider domain",
                  _locked_box_declaration_domain, lane="toolchain")]
