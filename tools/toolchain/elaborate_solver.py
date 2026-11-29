@@ -880,6 +880,9 @@ class _SolverMixin:
             and (head_r.value == "-" or head_r.value.startswith("int_sub_"))
             and len(args_r) == 2
         )
+        if (is_sub_r and op_kind == "lt" and wl == zero_t and (spec is None or not spec.signed)
+                and self._prove_comparison("lt", spec, args_r[1], args_r[0], facts)):
+            return True
         if is_sub_l and self._same_numeric_subject(args_l[0], wr):
             if op_kind == "lt" and self._prove_comparison("gt", spec, args_l[1], zero_t, facts) and self._prove_comparison("gt", spec, args_l[0], zero_t, facts):
                 return True

@@ -144,6 +144,7 @@ conditions pass.
   - **Check** Bind each independently checked receipt to its source closure, canonical model, assumptions, tool versions and target. Replay locally and review applicable user-supplied Host CI and Guest CI verdicts. Missing receipts and skipped or canceled runs leave their guarantees pending. Publish the validator's receipts before the second-client trial. Close when every declared producer and client is covered.
   - Apply the [deployed-claim evidence](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) binding at both client endpoints. Substitute a host packet run for view-authority evidence on the deployed image and require the report to identify the missing target claim.
   - Local bindings check the capacity and control sources, proof-corruption refusal, Sail capability images and complete simulator traces, and optional CompCert processes, effective inputs and images. The packet binding result names the missing deployed functional and view-authority evidence. External producer receipts and artifact admission remain open. [Partial evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts).
+  - The VerifiedOS packet development receipts at HoldFast `1f844b42` and `587f4f3` match their manifests, pinned source closures and retained binding records. [Producer replay checks](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
 
 <a id="language-core-proposals"></a>
 
@@ -253,6 +254,7 @@ conditions pass.
   - Qualification and receipt binding check recorded reads against preceding writes and require each frozen call's complete backing byte footprint, including empty footprints on framing refusal. The first backing access follows the reads of both descriptors' framing fields, and the shared packet descriptor remains read-only. [Compiled replay](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
   - Compiled replay checks that stores stay in the callee stack or writable arguments and that return restores the tagged stack capability. [Caller-frame evidence](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
   - Compiled replay requires the scalar ABI return instruction to use the original tagged sentry. A changed tag, changed bits with the same cursor, or a jump through another register refuses. [Return evidence](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
+  - Compiled replay bounds each read to the callee frame or a declared argument, checks scalar accesses for untagged values, and requires result bytes to be initialized before they are read. [Memory-access evidence](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
 
 <a id="q25bb"></a>
 
@@ -387,6 +389,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Exact and bounded source telescope replay connects call-by-value erasure to the emitted `Span<byte>` model and checks scoped writeback, frame preservation and failure of an unused argument. [Scoped erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Checked box consumers replay zero and repeated payload demand after a scoped `Span<byte>` write. Erasure preserves the checked result, writeback, restoration and frame, including an argument failure before the box is opened. [Box erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Exact and bounded consumers erase a zero-use record field whose extent still indexes two callback types. Scoped `Span<byte>` replay checks zero and repeated payload demand and preserves writeback, ordered restoration and the frame through success and argument failure. [Record erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
+  - Nested `Span<byte>` replay checks graded box erasure through two exclusive slices. It proves writeback in owner coordinates and restoration on success and failure, and refuses an inner range outside its immediate parent. [Nested erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Extend the checked ordered domains and modal semirings with target cost and handler/cell interpretations. Extend indexed record and box rules to broader indexed data and connect demand, evaluation and erasure. Carry the scoped-span and box results, including frame restoration and failure effects, through source correspondence to admitted resource exits. [Domain laws](docs/extensions/graded-foundation.md#dimensions-and-lawful-domains) · [Source and model replay](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
 
 <a id="q25bf"></a>
@@ -427,6 +430,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - Locked clients project boxes returned by imported callables and callbacks in both natural grade domains. Insufficient allowances and incompatible provider edits preserve the previous bundle. [Projection evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
     - Locked clients construct and open an exported indexed record whose vector uses an explicit element type. Rocq checks the polymorphic round trip in both natural grade domains. [Polymorphic record evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
     - Locked exact and bounded clients construct and match imported polymorphic indexed records using declaration-order labels. An incompatible provider field rename refuses while preserving the checked bundle. [Labeled record evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
+    - Locked exact and bounded clients project a declared natural index through a variable, constructor, imported function or callback. Replay keeps computation demand for the receiver and checks its separate type-use rows. [Index projection evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
 
 <a id="q25bk"></a>
 
@@ -566,6 +570,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - A symbolic `while` carries an exclusive loan of a fixed nested field. Rocq checks writeback, frame and caller reuse on empty, early and ordinary exits. Rebinding to a different place is refused at the assignment. [Partial evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits).
     - The lending filter checks a borrowed-view return alongside `out` initialization. Rocq checks the selected index, view and owner at a hit, exhaustion and the empty range. Removing an assignment refuses at the corresponding return. [Exit evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
     - A shared input borrow carried through `while` retains its declared region. Rocq checks the returned byte, owner writeback and frame on early, ordinary and zero-iteration exits. Returning a reference from an unrelated region is refused at that return. [Region replay](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
+    - Returning `while` loops check positive measures on active iterations, preservation of invariants and strict progress on continuing paths. Rocq replay checks descriptor restoration and caller reuse for a carried mutable `Span<byte>`. [Returning-loop evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
 
 <a id="q25cg"></a>
 

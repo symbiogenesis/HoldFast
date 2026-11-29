@@ -3020,38 +3020,57 @@ class _CoreLowerer:
             body_node = cast("Node", node["body"])
             return self._lower_lambda_chain(params, body_node, env, gvars, expected_ty=expected_ty)
         if kind == "member":
-            target = cast("Node", node["value"])
-            fname = _name(node["name"])
-            if target["kind"] == "call":
-                callee = cast("Node", target["callee"])
-                if ((path := self._callee_path(callee)) is not None
-                        and (spec := self._resolve_record_spec(path, callee)) is not None):
-                    fnames = [f[0] for f in spec.fields]
-                    if fname in fnames:
-                        values = self._record_constructor_values(spec, cast("list[Node]", target["arguments"]), target)
-                        return self._lower_expr(values[fnames.index(fname)], env, gvars)
-            dotted = _IntrinsicsMixin._dotted_member_path(node)
-            if dotted is not None and dotted.split(".", 1)[0] not in env:
-                resolved = self._resolve_callable_import(dotted, node)
-                if resolved is not None:
-                    return resolved[0]
-            if fname == "Value":
-                receiver = self._lower_expr(target, env, gvars)
-                analyzer = _IRAnalyzer(self.domain)
-                analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
-                receiver_ty, _, _ = analyzer.infer(receiver)
-                if isinstance(receiver_ty, IRBox):
-                    span = _span(node)
-                    uid = self._register_binder(fname, span, receiver_ty.grade, None, False, role="projection")
-                    return IRLetBox(uid, fname, tuple(span), _gzero(self.domain), self._fresh_uid(),
-                                    receiver_ty.inner, receiver, IRVar(uid))
-            raise self.protocol.error("grade", f"unsupported member projection '.{fname}'", node)
+            return self._lower_member_expr(node, env, gvars)
         if kind == "match_expression":
             return self._lower_match_expr(node, env, gvars, expected_ty=expected_ty)
         if kind == "call":
             term, _ = self._lower_call_expr(node, env, gvars, expected_ty=expected_ty)
             return term
         raise self.protocol.error("unsupported", f"expression '{kind}' is outside GradedCore", node)
+
+    def _lower_member_expr(
+        self,
+        node: Node,
+        env: Mapping[str, tuple[int, str, IRTy]],
+        gvars: Mapping[str, int],
+    ) -> IRTerm:
+        target = cast("Node", node["value"])
+        fname = _name(node["name"])
+        if target["kind"] == "call":
+            callee = cast("Node", target["callee"])
+            if ((path := self._callee_path(callee)) is not None
+                    and (spec := self._resolve_record_spec(path, callee)) is not None):
+                fields = [field[0] for field in spec.fields]
+                indexed_projection = spec.is_dependent_pair and fname == fields[0] and isinstance(spec.fields[0][4], IRNat)
+                if fname in fields and not indexed_projection:
+                    values = self._record_constructor_values(spec, cast("list[Node]", target["arguments"]), target)
+                    return self._lower_expr(values[fields.index(fname)], env, gvars)
+        dotted = _IntrinsicsMixin._dotted_member_path(node)
+        if dotted is not None and dotted.split(".", 1)[0] not in env:
+            resolved = self._resolve_callable_import(dotted, node)
+            if resolved is not None:
+                return resolved[0]
+
+        receiver = self._lower_expr(target, env, gvars)
+        analyzer = _IRAnalyzer(self.domain)
+        analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
+        receiver_ty, _, _ = analyzer.infer(receiver)
+        span = _span(node)
+        zero = _gzero(self.domain)
+        if isinstance(receiver_ty, IRBox) and fname == "Value":
+            uid = self._register_binder(fname, span, receiver_ty.grade, None, False, role="projection")
+            return IRLetBox(uid, fname, tuple(span), zero, self._fresh_uid(), receiver_ty.inner, receiver, IRVar(uid))
+        if (isinstance(receiver_ty, IRSigma) and receiver_ty.nominal_name is not None
+                and (spec := self.record_specs.get(receiver_ty.nominal_name)) is not None):
+            if fname == spec.fields[0][0] and isinstance(receiver_ty.fst_ty, IRNat):
+                if isinstance(receiver, IRVar):
+                    return IRNatVal(IRIdxFst(receiver.uid))
+                uid = self._fresh_uid()
+                return IRLet(uid, f"_projection_receiver{uid}", tuple(span), _gone(self.domain), zero,
+                             receiver_ty, receiver, IRNatVal(IRIdxFst(uid)), False)
+            if all(field[0] != fname for field in spec.fields):
+                raise self.protocol.error("grade", f"unknown field '{fname}' on '{spec.name}'", node)
+        raise self.protocol.error("grade", f"unsupported member projection '.{fname}'", node)
 
     def _lower_tuple_expr(
         self,

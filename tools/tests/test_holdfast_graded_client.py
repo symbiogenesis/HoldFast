@@ -813,6 +813,97 @@ Print Assumptions polymorphic_frame_round_trip.
             ensure(bundle.read_bytes() == checked, "incompatible provider field rename replaced the checked bundle")
 
 
+def _locked_indexed_record_projection() -> None:
+    provider = """module SampleProvider;
+public record Frame(Nat Extent, Vec<Nat, (Extent + Extent)> Samples);
+public definition Frame Keep(Frame frame @ NatExact(1)) => frame;
+"""
+    consumer = """module SampleClient;
+import SampleProvider as Provider;
+public definition Provider.Frame Build(Nat n @ NatExact(1), Vec<Nat, (n + n)> samples @ NatExact(1)) =>
+    Provider.Frame(n, Samples: samples);
+public definition Nat ReadConstructed(Nat n @ NatExact(1), Vec<Nat, (n + n)> samples @ NatExact(1)) =>
+    Provider.Frame(n, Samples: samples).Extent;
+public definition Nat ReadLocal(Provider.Frame frame @ NatExact(1)) => frame.Extent;
+public definition Nat ReadPacked(Provider.Frame frame @ NatExact(1)) => Provider.Keep(frame).Extent;
+public definition Nat ReadCallback(Fn(Provider.Frame input @ NatExact(1)) -> Provider.Frame keep @ NatExact(1),
+    Provider.Frame frame @ NatExact(1)) => keep(frame).Extent;
+public definition Nat ReadThroughCallback(Provider.Frame frame @ NatExact(1)) => ReadCallback(Provider.Keep, frame);
+public definition Fn(Vec<Nat, (frame.Extent + frame.Extent)> values @ NatExact(1)) -> Vec<Nat, (frame.Extent + frame.Extent)>
+    KeepShape(Provider.Frame frame @ NatExact(0, 4)) =>
+    (Vec<Nat, (frame.Extent + frame.Extent)> values @ NatExact(1)) => values;
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-indexed-record-projection-") as temporary:
+        workspace = Path(temporary)
+        lib = _write(workspace, "library", "v1", {}, "SampleProvider") / "module.hf"
+        client = _write(workspace, "main", "v1", {"library": "v1"}, "SampleClient") / "module.hf"
+        lock = workspace / "holdfast.lock.json"
+        bundle = workspace / "checked.json"
+        lock_command = ["lock-package", str(workspace), "main", "v1", "--output", str(lock)]
+        build_command = ["build-package", str(workspace), str(lock), "--output", str(bundle)]
+
+        def relock() -> None:
+            _fmt(client)
+            status, _, error = _parser_command(lock_command)
+            ensure(status == 0, error)
+
+        for domain in ("NatExact", "NatBound"):
+            provider_source = provider.replace("NatExact", domain)
+            consumer_source = consumer.replace("NatExact", domain)
+            lib.write_text(provider_source, encoding="utf-8")
+            client.write_text(consumer_source, encoding="utf-8")
+            relock()
+            status, _, error = _parser_command(build_command)
+            ensure(status == 0, error)
+            checked = bundle.read_bytes()
+            emitted = str(json.loads(checked)["modules"]["SampleClient"])
+            names = ("Build", "ReadConstructed", "ReadLocal", "ReadPacked", "ReadCallback", "ReadThroughCallback", "KeepShape")
+            ensure(all(f"Graded replay {name} {domain}: SHA256" in emitted for name in names),
+                   "indexed record projections lost their grade receipts")
+
+            [module] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
+            functions = {
+                name: full for full, name in re.findall(r"^Definition (\S+_(\w+)) :", emitted, re.MULTILINE)
+            }
+            frame = f"({functions['Build']} n samples)"
+            verified, _ = rocq_cache.use_cached_prelude(emitted + f"""
+Import {module}.
+Theorem read_record_extent : forall n (samples : @holdfast_Vec nat (n + n)),
+  {functions['ReadConstructed']} n samples = n /\\ {functions['ReadLocal']} {frame} = n /\\
+  {functions['ReadPacked']} {frame} = n /\\
+  {functions['ReadThroughCallback']} {frame} = n /\\ {functions['KeepShape']} {frame} samples = samples.
+Proof. repeat split; reflexivity. Qed.
+Print Assumptions read_record_extent.
+""", workspace)
+            unit = f"SampleProjection{domain}"
+            (workspace / f"{unit}.v").write_text(verified, encoding="utf-8")
+            replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
+                                    capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+            solver_ledger.audit(replay.stdout, 1, unit, ())
+            rocq_cache.check_kernel(workspace, [unit])
+
+            for original, replacement, diagnostic in (
+                (f"samples @ {domain}(1)) =>\n    Provider.Frame(n, Samples: samples).Extent",
+                 f"samples @ {domain}(0)) =>\n    Provider.Frame(n, Samples: samples).Extent", "computation demand"),
+                (f"frame @ {domain}(0, 4)", f"frame @ {domain}(0, 3)", "type-use demand"),
+            ):
+                client.write_text(consumer_source.replace(original, replacement, 1), encoding="utf-8")
+                relock()
+                status, output, error = _parser_command(build_command)
+                ensure(status == 1 and not output and diagnostic in error, error)
+                ensure(bundle.read_bytes() == checked, "invalid indexed projection replaced the checked bundle")
+
+            client.write_text(consumer_source, encoding="utf-8")
+            relock()
+            lib.write_text(provider_source.replace("Extent", "Width"), encoding="utf-8")
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and "stale" in error, error)
+            relock()
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and "unknown field 'Extent'" in error, error)
+            ensure(bundle.read_bytes() == checked, "renamed field replaced the checked bundle")
+
+
 def _locked_graded_box_import() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-graded-box-import-") as temporary:
         workspace = Path(temporary)
@@ -1383,6 +1474,8 @@ def cases() -> list[Case]:
                  _locked_exported_indexed_record, lane="toolchain"),
             Case("exported indexed records retain type arguments and extent through locked builds",
                  _locked_polymorphic_indexed_record, lane="toolchain"),
+            Case("indexed record projections retain locked callable and type-use evidence",
+                 _locked_indexed_record_projection, lane="toolchain"),
             Case("graded type-polymorphic calls through a locked import", _locked_graded_type_import,
                  lane="toolchain"),
             Case("graded box callable and locked module interfaces", _locked_graded_box_import,

@@ -1636,6 +1636,16 @@ Q35o immutable emitter qualification, Q35p binding acceptance, Q35n/Q35q
 production support, Q35b replay and F-480 disposition remain open.
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/e03f4a58b6f2efd7dc4fc41cdbbea17fe3601420/docs/implementation/retained-evidence/holdfast-q35-d96368a-20261129/manifest.json)
 
+The retained VerifiedOS packet replays at HoldFast `1f844b42` and `587f4f3`
+each match nine manifest files, including stored and decoded receipt bytes,
+and 175 input digests against the pinned HoldFast Git blobs. The receipts and
+their binding records agree on both missing deployed claims. Each replay
+records 78 checked exports, zero solver-trusted obligations, 19 source
+refusals and seven compiled controls. The retained binding controls refuse
+the preceding source revision and substituted C with refreshed hashes.
+[First replay](https://github.com/symbiogenesis/VerifiedOS/blob/a0a9e1e631b4d3f7a33508d365c1610c08efbc27/docs/implementation/retained-evidence/holdfast-q25ba-1f844b42-20261129/manifest.json) ·
+[Second replay](https://github.com/symbiogenesis/VerifiedOS/blob/9da7b3d8cba558e64f4e332e00b0654ead86372b/docs/implementation/retained-evidence/holdfast-q25ba-587f4f3-20261129/manifest.json)
+
 Q25ar remains open for external independently checked producer receipts and its
 complete declared coverage. Canonical-machine interpretation, compiler,
 contextual-security and exact-artifact evidence retain their named owners. No
@@ -1791,6 +1801,19 @@ obligations. Binding matches receipt SHA-256
 `a1a46be6bee7461ccc7f8a6f5638d4ccf0430d514b8b47156c660793d270d41a`.
 [Return-sentry controls](../../tools/tests/test_holdfast_packet_entry.py#_return_sentry) ·
 [Qualification and binding](../language/first-release.md#first-slice-qualification)
+
+At HoldFast `69d8b4d`, the compiled observer checks each read against the
+callee's development frame and declared arguments. It checks that scalar
+argument accesses remain untagged and that each result read follows a write
+to those bytes during the call. The controls include a frame-crossing read,
+a tagged arena store, a stale result read and a changed recorded result read.
+An initialized scalar result read and a tagged frame spill pass. The pinned
+CompCert and Sail replay passes nine calls and seven compiled controls, with
+78 source exports, 19 source refusals and zero solver-trusted obligations.
+Binding matches receipt SHA-256
+`485406d1aaf0bd8b9b664708d44489327bd78d133ab80b097577c32569a9ffef`.
+[Access controls](../../tools/tests/test_holdfast_packet_entry.py#_scalar_argument_access) ·
+[Qualification contract](../language/first-release.md#first-slice-qualification)
 
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
@@ -3010,6 +3033,16 @@ model. Represented lowering and admissible resource exits remain open.
 [Scoped consumer law](../../tools/rocq/graded_core_cbv_span.v) ·
 [Record replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_replay)
 
+At HoldFast `4b68882`, exact and bounded source box consumers replay a nested
+`Span<byte>` argument whose inner write is recorded at the original owner
+index. The model proves preservation of the owner descriptor and all other
+bytes and composes inner restoration before outer restoration. Independent
+equations cover zero and repeated payload use, both restoration events on
+success and failure after writeback, and refusal of an inner range outside its
+immediate parent. These laws use the emitted carrier.
+[Nested span laws](../../tools/rocq/graded_cbv_span.v) ·
+[Source box replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_box_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3252,6 +3285,14 @@ Rocq equations replay over every element type with zero assumptions under
 a label and a provider field rename preserving the dependent extent all
 refuse before bundle publication.
 [Labeled record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_polymorphic_indexed_record)
+
+At HoldFast `d2ca56d`, locked `NatExact` and `NatBound` clients project a
+declared natural index from a record variable, a qualified constructor, an
+imported function result or a graded callback result. Rocq and `rocqchk` check
+independent equations with closed assumptions. The build refuses insufficient
+constructor payload demand, a wrong callback type-use allowance, a stale lock
+and a relocked provider field rename. Refusals preserve the checked bundle.
+[Index projection replay](../../tools/tests/test_holdfast_graded_client.py#_locked_indexed_record_projection)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
@@ -3810,9 +3851,19 @@ borrow and changes a separate owner's counter. Independent Rocq equations
 check the returned byte, counter and untouched sibling on early, ordinary
 and zero-iteration exits. The replay has closed assumptions under `rocqchk`.
 Replacing the early return with a borrow from an unrelated input region
-refuses at that return. Descriptor restoration for a mutable `Span` carried
-through the generalized loop and admitted represented exits remain open.
+refuses at that return.
 [Early-return region replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_while_view)
+
+HoldFast `7841745` checks active-iteration measure positivity, invariant
+preservation and continuing-path decrease for a returning `while`. HoldFast
+`af7bbdc` checks counters after each branch of a joined update. The carried
+mutable `Span<byte>` fixture replays its descriptor, written prefix,
+untouched bytes and subsequent caller write in Rocq with closed assumptions.
+The controls refuse a stalled path, a zero active measure, an invariant that
+fails after an update and descriptor changes on either continuation or return.
+The evidence covers the emitted mathematical carrier. Admitted represented
+exits remain open.
+[Carried span replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_while_span)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 

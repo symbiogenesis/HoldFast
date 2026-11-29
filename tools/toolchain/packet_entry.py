@@ -82,7 +82,8 @@ class ActiveCall:
     return_pc: int
     return_sentry: tuple[int, int]
     stack_capability: tuple[int, int]
-    writable_extents: tuple[range, ...]
+    frame: range
+    writable_arguments: tuple[range, ...]
     arena: int
     result_address: int
     dst_address: int
@@ -93,7 +94,6 @@ class ActiveCall:
     reads: set[int] = field(default_factory=set)
     writes: set[int] = field(default_factory=set)
     result_stores: set[int] = field(default_factory=set)
-    tagged_result_store: bool = False
 
     @classmethod
     def begin(cls, scenario: PacketScenario, registers: dict[int, tuple[int, int]], memory: dict[int, int],
@@ -127,35 +127,42 @@ class ActiveCall:
         unread_framing_addresses = {
             address + offset for address in (dst_address, pkt_address) for offset in FRAMING_FIELD_OFFSETS
         }
-        writable_extents = (range(stack.start, stack_pointer),
-                            *(range(start, start + size) for start, size in arguments))
-        return cls(scenario, return_pc, registers[1], registers[2], writable_extents, arena, result_address,
-                   dst_address, pkt_address, dst, pkt, unread_framing_addresses)
+        frame = range(stack.start, stack_pointer)
+        writable_arguments = tuple(range(start, start + size) for start, size in arguments)
+        return cls(scenario, return_pc, registers[1], registers[2], frame, writable_arguments,
+                   arena, result_address, dst_address, pkt_address, dst, pkt, unread_framing_addresses)
 
     def record_access(self, kind: str, start: int, data: bytes, tag: str, memory: dict[int, int]) -> None:
         end = start + len(data)
+        in_frame = self.frame.start <= start and end <= self.frame.stop
+        in_writable_argument = any(extent.start <= start and end <= extent.stop for extent in self.writable_arguments)
+        pkt_end = self.pkt_address + SPAN_LAYOUT.size
+        in_packet = self.pkt_address <= start and end <= pkt_end
         arena_offsets = range(max(start, self.arena) - self.arena, min(end, self.arena + ARENA_BYTES) - self.arena)
+        result_offsets = range(max(start, self.result_address) - self.result_address,
+                               min(end, self.result_address + RESULT_BYTES) - self.result_address)
         _require(not arena_offsets or not self.unread_framing_addresses,
                  f"{self.scenario.name}: backing access precedes framing metadata reads")
         if kind == "R":
+            _require(in_frame or in_writable_argument or in_packet,
+                     f"{self.scenario.name}: read outside the callee frame and arguments at {start:#x}")
+        else:
+            _require(end <= self.pkt_address or start >= pkt_end,
+                     f"{self.scenario.name}: write to shared packet descriptor at {start:#x}")
+            _require(in_frame or in_writable_argument,
+                     f"{self.scenario.name}: write outside the callee frame and writable arguments at {start:#x}")
+        _require(in_frame or tag == "0", f"{self.scenario.name}: tagged scalar argument access at {start:#x}")
+        if kind == "R":
+            _require(self.result_stores.issuperset(result_offsets),
+                     f"{self.scenario.name}: read of uninitialized result bytes at {start:#x}")
+            if not in_frame:
+                _require(data == _read_memory_bytes(memory, start, len(data)),
+                         f"{self.scenario.name}: read at {start:#x} contradicts recorded bytes")
             self.reads.update(arena_offsets)
-            for address, size in ((self.arena, ARENA_BYTES), (self.dst_address, SPAN_LAYOUT.size),
-                                  (self.pkt_address, SPAN_LAYOUT.size)):
-                first, last = max(start, address), min(end, address + size)
-                if first < last:
-                    _require(data[first - start:last - start] == _read_memory_bytes(memory, first, last - first),
-                             f"{self.scenario.name}: read at {first:#x} contradicts recorded bytes")
             self.unread_framing_addresses.difference_update(range(start, end))
         else:
-            _require(end <= self.pkt_address or start >= self.pkt_address + SPAN_LAYOUT.size,
-                     f"{self.scenario.name}: write to shared packet descriptor at {start:#x}")
-            _require(any(start in extent and end - 1 in extent for extent in self.writable_extents),
-                     f"{self.scenario.name}: write outside the callee frame and writable arguments at {start:#x}")
             self.writes.update(arena_offsets)
-            result_offsets = range(max(start, self.result_address) - self.result_address,
-                                   min(end, self.result_address + RESULT_BYTES) - self.result_address)
             self.result_stores.update(result_offsets)
-            self.tagged_result_store |= bool(result_offsets) and tag == "1"
 
     def finish(self, memory: dict[int, int], registers: dict[int, tuple[int, int]],
                sentry_used: tuple[int, int] | None, expected_mismatches: tuple[str, ...]) -> dict[str, object]:
@@ -164,8 +171,7 @@ class ActiveCall:
         _require(sentry_used == registers.get(1) == self.return_sentry,
                  f"{case.name}: return sentry was not restored")
         _require(registers.get(2) == self.stack_capability, f"{case.name}: stack capability was not restored")
-        _require(len(self.result_stores) == RESULT_BYTES and not self.tagged_result_store,
-                 f"{case.name}: result fields were incomplete or had a tagged store")
+        _require(len(self.result_stores) == RESULT_BYTES, f"{case.name}: result fields were incomplete")
         ok, error, copied = OUTCOME_LAYOUT.unpack(_read_memory_bytes(memory, self.result_address, OUTCOME_LAYOUT.size))
         view = SpanDescriptor.read(memory, self.result_address + OUTCOME_LAYOUT.size)
         _require((ok, error, copied) == (int(case.error == 0), case.error, case.copied),
