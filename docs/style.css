@@ -1712,49 +1712,49 @@ kbd {
     overflow-x: auto;
 }
 
-.compact-code .tok-keyword {
+.compact-code .tok-keyword, .topic-main pre .tok-keyword {
     color: #c6aeed;
 }
 
-.compact-code .tok-type {
+.compact-code .tok-type, .topic-main pre .tok-type {
     color: #93c6da;
 }
 
-.compact-code .tok-typeParameter {
+.compact-code .tok-typeParameter, .topic-main pre .tok-typeParameter {
     color: #e5c07b;
     font-style: italic;
 }
 
-.compact-code .tok-function {
+.compact-code .tok-function, .topic-main pre .tok-function {
     color: #bdcdff;
 }
 
-.compact-code .tok-parameter {
+.compact-code .tok-parameter, .topic-main pre .tok-parameter {
     color: #b5d4db;
 }
 
-.compact-code .tok-variable {
+.compact-code .tok-variable, .topic-main pre .tok-variable {
     color: #c8d4e9;
 }
 
-.compact-code .tok-number,
-.compact-code .tok-constant {
+.compact-code .tok-number, .topic-main pre .tok-number,
+.compact-code .tok-constant, .topic-main pre .tok-constant {
     color: #d9ba8b;
 }
 
-.compact-code .tok-string {
+.compact-code .tok-string, .topic-main pre .tok-string {
     color: #a8d4a2;
 }
 
-.compact-code .tok-operator {
+.compact-code .tok-operator, .topic-main pre .tok-operator {
     color: #aab6d2;
 }
 
-.compact-code .tok-angle {
+.compact-code .tok-angle, .topic-main pre .tok-angle {
     color: #89b4fa;
 }
 
-.compact-code .tok-comment {
+.compact-code .tok-comment, .topic-main pre .tok-comment {
     color: #687d85;
     font-style: italic;
 }

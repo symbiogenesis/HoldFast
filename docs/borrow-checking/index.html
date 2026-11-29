@@ -77,21 +77,21 @@
             <section aria-labelledby="disjoint-loans">
                 <h2 id="disjoint-loans">Example of borrowing two elements of the same vector</h2>
                 <p><code>ReadAfterClear</code> lends two rows of a vector to a helper. <code>ClearPeer</code> empties the target row before reading from the source row, so the two loans must cover different rows.</p>
-                <pre tabindex="0"><code>module NestedIndexedInvalidation;
+                <pre tabindex="0"><code class="language-holdfast"><span class="tok-keyword">module</span> <span class="tok-type">NestedIndexedInvalidation</span>;
 
-private Result&lt;byte, bool&gt; ClearPeer(in Seq&lt;byte&gt; source, ref Seq&lt;byte&gt; target) {
-    target = Seq.Empty&lt;byte&gt;();
-    if (0 &lt; source.Count) {
-        return Ok(source[0]);
+<span class="tok-keyword">private</span> <span class="tok-type">Result</span><span class="tok-angle">&lt;</span><span class="tok-type">byte</span>, <span class="tok-type">bool</span><span class="tok-angle">&gt;</span> <span class="tok-function">ClearPeer</span>(<span class="tok-keyword">in</span> <span class="tok-type">Seq</span><span class="tok-angle">&lt;</span><span class="tok-type">byte</span><span class="tok-angle">&gt;</span> source, <span class="tok-keyword">ref</span> <span class="tok-type">Seq</span><span class="tok-angle">&lt;</span><span class="tok-type">byte</span><span class="tok-angle">&gt;</span> target) {
+    target <span class="tok-operator">=</span> <span class="tok-type">Seq</span>.<span class="tok-function">Empty</span><span class="tok-angle">&lt;</span><span class="tok-type">byte</span><span class="tok-angle">&gt;</span>();
+    <span class="tok-keyword">if</span> (<span class="tok-number">0</span> <span class="tok-operator">&lt;</span> source.<span class="tok-type">Count</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-function">Ok</span>(source[<span class="tok-number">0</span>]);
     }
-    return Err(false);
+    <span class="tok-keyword">return</span> <span class="tok-function">Err</span>(<span class="tok-constant">false</span>);
 }
 
-public Result&lt;byte, bool&gt; ReadAfterClear(ref Vec&lt;Seq&lt;byte&gt;, 3&gt; rows, Nat i, Nat j) {
-    if (i &lt; 2 &amp;&amp; j &lt; 2 &amp;&amp; i != j) {
-        return ClearPeer(in rows[i], ref rows[j]);
+<span class="tok-keyword">public</span> <span class="tok-type">Result</span><span class="tok-angle">&lt;</span><span class="tok-type">byte</span>, <span class="tok-type">bool</span><span class="tok-angle">&gt;</span> <span class="tok-function">ReadAfterClear</span>(<span class="tok-keyword">ref</span> <span class="tok-type">Vec</span><span class="tok-angle">&lt;</span><span class="tok-type">Seq</span><span class="tok-angle">&lt;</span><span class="tok-type">byte</span><span class="tok-angle">&gt;</span>, <span class="tok-number">3</span><span class="tok-angle">&gt;</span> rows, <span class="tok-type">Nat</span> i, <span class="tok-type">Nat</span> j) {
+    <span class="tok-keyword">if</span> (i <span class="tok-operator">&lt;</span> <span class="tok-number">2</span> <span class="tok-operator">&amp;&amp;</span> j <span class="tok-operator">&lt;</span> <span class="tok-number">2</span> <span class="tok-operator">&amp;&amp;</span> i <span class="tok-operator">!=</span> j) {
+        <span class="tok-keyword">return</span> <span class="tok-function">ClearPeer</span>(<span class="tok-keyword">in</span> rows[i], <span class="tok-keyword">ref</span> rows[j]);
     }
-    return Err(false);
+    <span class="tok-keyword">return</span> <span class="tok-function">Err</span>(<span class="tok-constant">false</span>);
 }</code></pre>
                 <p>The range checks restrict the operation to the first two rows. The <code>i != j</code> guard proves that <code>in rows[i]</code> and <code>ref rows[j]</code> cover disjoint storage. For <code>i = 0</code> and <code>j = 1</code>, the helper can clear row 1 and still read the first byte of row 0 if it has one. Row 2 stays untouched.</p>
                 <p>Remove only <code>&amp;&amp; i != j</code> and the two indices can now name the same in-bounds row. The native checker rejects the call at <code>ref rows[j]</code> because it cannot prove that this loan is disjoint from the shared argument. The regression test checks that refusal and independently replays the accepted example's read and writeback properties in Rocq. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/tools/tests/fixtures/nested-indexed-invalidation.hf">Complete HoldFast source</a> · <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/language/loan-analysis.md#nested-row-invalidation">Nested-row replay and comparison</a></p>
@@ -100,23 +100,23 @@ public Result&lt;byte, bool&gt; ReadAfterClear(ref Vec&lt;Seq&lt;byte&gt;, 3&gt;
             <section aria-labelledby="initialization">
                 <h2 id="initialization">Example of an initialization loan</h2>
                 <p>Here <code>InitBounds</code> assigns two outputs. Its <code>requires</code> clause limits the input, and its <code>ensures</code> clauses let the caller reason about the initialized values after the call.</p>
-                <pre tabindex="0"><code>module LoanExample;
+                <pre tabindex="0"><code class="language-holdfast"><span class="tok-keyword">module</span> <span class="tok-type">LoanExample</span>;
 
-public Unit InitBounds(u32 base, out u32 low, out u32 high)
-    requires base &lt;= 100
-    ensures low == base + 1
-    ensures high == base + 2
+<span class="tok-keyword">public</span> <span class="tok-type">Unit</span> <span class="tok-function">InitBounds</span>(<span class="tok-type">u32</span> <span class="tok-parameter">base</span>, <span class="tok-keyword">out</span> <span class="tok-type">u32</span> <span class="tok-parameter">low</span>, <span class="tok-keyword">out</span> <span class="tok-type">u32</span> <span class="tok-parameter">high</span>)
+    <span class="tok-keyword">requires</span> <span class="tok-parameter">base</span> <span class="tok-operator">&lt;=</span> <span class="tok-number">100</span>
+    <span class="tok-keyword">ensures</span> <span class="tok-parameter">low</span> <span class="tok-operator">==</span> <span class="tok-parameter">base</span> <span class="tok-operator">+</span> <span class="tok-number">1</span>
+    <span class="tok-keyword">ensures</span> <span class="tok-parameter">high</span> <span class="tok-operator">==</span> <span class="tok-parameter">base</span> <span class="tok-operator">+</span> <span class="tok-number">2</span>
 {
-    low = base + 1;
-    high = low + 1;
-    return;
+    <span class="tok-parameter">low</span> <span class="tok-operator">=</span> <span class="tok-parameter">base</span> <span class="tok-operator">+</span> <span class="tok-number">1</span>;
+    <span class="tok-parameter">high</span> <span class="tok-operator">=</span> <span class="tok-parameter">low</span> <span class="tok-operator">+</span> <span class="tok-number">1</span>;
+    <span class="tok-keyword">return</span>;
 }
 
-public u32 SumInitializedBounds()
-    ensures result == 23
+<span class="tok-keyword">public</span> <span class="tok-type">u32</span> <span class="tok-function">SumInitializedBounds</span>()
+    <span class="tok-keyword">ensures</span> result <span class="tok-operator">==</span> <span class="tok-number">23</span>
 {
-    InitBounds(10, out var low, out var high);
-    return low + high;
+    <span class="tok-function">InitBounds</span>(<span class="tok-number">10</span>, <span class="tok-keyword">out</span> <span class="tok-keyword">var</span> low, <span class="tok-keyword">out</span> <span class="tok-keyword">var</span> high);
+    <span class="tok-keyword">return</span> low <span class="tok-operator">+</span> high;
 }</code></pre>
                 <p>The <code>out var</code> arguments create two new locals. After the call, <code>low</code> is 11 and <code>high</code> is 12. The postcondition of <code>SumInitializedBounds</code> states their sum. Remove <code>high = low + 1;</code> and the native checker refuses the return because <code>high</code> remains uninitialized. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/examples/dependent.hf">Initialization example in the source module</a></p>
             </section>
@@ -131,7 +131,7 @@ public u32 SumInitializedBounds()
             <section aria-labelledby="borrow-local">
                 <h2 id="borrow-local">Check loans with the native tools</h2>
                 <p>Launch the native Playground, paste either complete example into the editor, and select Compile. Then try the rejected edit and compare the diagnostic. Run this command from the repository root. Use <code>python3</code> on Linux. <a href="https://github.com/symbiogenesis/HoldFast/blob/main/docs/tooling/playground.md#scope-and-launch">Playground launch guide</a></p>
-                <pre tabindex="0"><code>python tools/run.py holdfast-playground</code></pre>
+                <pre tabindex="0"><code class="language-shell"><span class="tok-function">python</span> tools/run.py holdfast-playground</code></pre>
                 <p>The hosted Playground evaluates supported mathematical examples. Local elaboration checks these loans and emits Gallina. Independent replay can then check properties of that mathematical model. <a href="../formal-verification/#kernel-replay">Replaying proofs with Rocq</a></p>
             </section>
         </article>
