@@ -3565,3 +3565,130 @@ fixpoints, duplicate match branches, swapped `mypair` extractions, `SProp`,
 `CoInductive`, `Admitted`, and `Axiom` are refused. Full-package bundle
 verification remains open.
 [MiniCIC checker controls](../../tools/tests/test_holdfast_minicic_checker.py)
+
+<a id="q25as-prove-the-synchronous-core-interpretation-and-composition-laws"></a>
+
+## Q25as · Prove the synchronous core interpretation and composition laws
+
+`tools/rocq/sync_core.v` (`SyncCore`) proves 11 zero-axiom theorems under
+`rocqchk` and the minimal-CIC kernel profile (`phase_separation_proof_erasure`,
+`inline_proof_isolation`, `real_init_accepted`, `proof_only_init_refused`,
+`kinded_authority_separation`, `effect_composition_sound`,
+`loan_restoration_all_exits`, `write_frame_and_invalidation`,
+`value_substitution_preserves_phase_and_typing`, `cmd_judg_sound`, and
+`cmd_ret_subst_preserves_typing`). `tools/toolchain/core_soundness.py`
+(`holdfast-parser check-core-soundness`) enforces phase separation, inline proof
+isolation, kinded authority separation, closed effect footprints, all-exit loan
+restoration, and write-frame/snapshot invalidation, and compiles checked programs
+into distinct Gallina replay modules verified in Rocq 9.3.0 + `rocqchk`.
+Concrete Sail/CHERI machine integration remains open.
+[Core soundness controls](../../tools/tests/test_holdfast_core_soundness.py)
+
+<a id="q25av-qualify-the-composed-synchronous-fixture-and-repair-protocol"></a>
+
+## Q25av · Qualify the composed synchronous fixture and repair protocol
+
+`tools/rocq/prepare_and_inspect.v` (`PrepareAndInspect`) proves 7 zero-axiom
+theorems under `rocqchk` (`inhabited_ready_witness`,
+`all_exits_close_preparation`, `short_and_large_refusals_zero_dst_and_no_reads`,
+`ready_preserves_copied_prefix_and_tail_zeros`, `trace_fill_precedes_copy`,
+`public_observation_noninterference`, and
+`secret_branch_probe_breaks_observation`). `tools/toolchain/core_repair_trial.py`
+(`holdfast-parser run-repair-trial`) pairs an independent behavioral oracle on
+frozen inhabited cases with 13 intended negative neighbors (each failing at its
+exact named obligation), a 3-scenario repair-protocol measurement harness
+(`semantic_change`, `preserving_refactor`, `representation_change`), and
+compiled Rocq scenario replay (`Scenario_SemanticChange`,
+`Scenario_PreservingRefactor`, `Scenario_RepresentationChange`) audited under
+`rocqchk`. Concrete CHERI target admission remains open.
+[Repair trial controls](../../tools/tests/test_holdfast_core_repair_trial.py)
+
+<a id="q25bf-qualify-capture-resumption-suspension-and-cancellation-laws"></a>
+
+## Q25bf · Qualify capture, resumption, suspension and cancellation laws
+
+`tools/rocq/handler_async_laws.v` (`HandlerAsyncLaws`) proves 13 zero-axiom
+theorems under `rocqchk` (`ha_lexical_non_interception`,
+`ha_capture_preserves_separation`, `ha_oneshot_consumes_once`,
+`ha_zero_shot_dispose_clears_duties`, `ha_dup_rejects_unique_token`,
+`ha_incarnation_exhaustion_preserves_inputs`,
+`ha_stale_incarnation_cannot_observe`, `ha_commit_cancel_arbitration`,
+`ha_cleanup_forbids_spawn`, `ha_spawn_after_latch_zero_effects`,
+`ha_completed_err_preserves_siblings`,
+`ha_direct_await_ready_checkpoint_priority`, and `ha_terminal_bound_sound`
+including `witness_delay5_commit10_tail1`). `tools/toolchain/handler_laws.py`
+(`holdfast-parser check-handlers`) checks lexical scoping, one-shot disposal,
+incarnation exhaustion, commit/cancel arbitration, cleanup-only spawn bans, and
+terminal bounds, compiling verified traces and bounds into distinct Gallina
+modules replayed in Rocq 9.3.0 + `rocqchk`. Concrete CHERI lowering and service
+integration remain open.
+[Handler law controls](../../tools/tests/test_holdfast_handler_laws.py)
+
+<a id="q25bh-qualify-the-five-cell-and-interference-law-packages"></a>
+
+## Q25bh · Qualify the five cell and interference law packages
+
+`tools/rocq/mutation_cell_laws.v` (`MutationCellLaws`) proves 16 zero-axiom
+theorems under `rocqchk` covering `MUT-CELL` (`mut_cell_open_close_preserves_inv`,
+`mut_cell_reopen_refused`, `mut_cell_replace_moves_once`,
+`mut_cell_take_put_roundtrip`), `MUT-BORROW` (`mut_borrow_readers_exclude_writer`,
+`mut_borrow_writer_excludes_all`, `mut_borrow_capacity_no_wrap`,
+`mut_borrow_release_restores_idle`), `MUT-SNAPSHOT`
+(`mut_snapshot_stable_but_current_invalidated`), `MUT-SHARE`
+(`mut_share_rejects_shared_capability`, `mut_dup_rejects_cell_with_owner`),
+`CountCell` conservation (`mut_count_cell_conserves_bound`,
+`mut_count_cell_two_add_commutes`, `mut_generation_retirement_rejects_stale`),
+and `MUT-EXIT` (`mut_exit_forbids_open_debt_or_guard`,
+`mut_exit_await_forbids_unretired_token`). `tools/toolchain/mutation_laws.py`
+(`holdfast-parser check-cells`) verifies all positive and negative qualification
+neighbors and replays 3 distinct compiled `MutationProtocol_*` Gallina modules
+in Rocq 9.3.0 + `rocqchk`. Ztso/Sail machine atomicity and publication transport
+remain open.
+[Mutation law controls](../../tools/tests/test_holdfast_mutation_laws.py)
+
+<a id="q25bx-qualify-an-explicit-bounded-pool-library"></a>
+
+## Q25bx · Qualify an explicit bounded-pool library
+
+`tools/rocq/bounded_pool.v` (`BoundedPool`) proves 10 zero-axiom theorems under
+`rocqchk` (`alloc_returns_fresh_or_exhausted`, `no_double_alloc_same_slot`,
+`quiescence_required_for_reclaim`, `non_quiescent_reclaim_refused`,
+`stale_generation_handle_rejected`, `cross_pool_handle_rejected`,
+`checkpoint_reclaim_refused_with_surviving_ref`,
+`owned_copy_survives_reclaim_and_overwrite`, `pool_capacity_invariant`, and
+`eval_trace_capacity_invariant`). `tools/toolchain/bounded_pool.py`
+(`holdfast-parser check-pool`) checks fixed pool manifests (`R-08-046` /
+`R-08-047`), exhaustion with unchanged inputs, quiescence gating, Zero C#
+restore-hazard checkpoint refusal, and owned-copy overwrite preservation,
+compiling concrete traces into Gallina replay proofs audited in Rocq 9.3.0 +
+`rocqchk`. Concrete CHERI memory lowering and release-client integration remain
+open.
+[Bounded pool controls](../../tools/tests/test_holdfast_bounded_pool.py)
+
+<a id="q25cq-emit-and-qualify-exact-image-native-debug-information"></a>
+
+## Q25cq · Emit and qualify exact-image native debug information
+
+`tools/toolchain/dwarf_debug.py` (`holdfast-parser emit-dwarf`, `verify-dwarf`)
+emits ELF64 RISC-V DWARF v4 debug sidecars (`<image>.debug.elf`) and SHA-256
+bound manifests across all four packet assembly controls (`pass`, `bounds-trap`,
+`tag-trap`, `perm-trap`) using user-range CU language `0x8048`, `SHF_ALLOC == 0`
+on all `.debug_*` sections (`R-13-010c`), `.note.gnu.build-id` SHA-256 binding,
+`.debug_line` PC-to-line mappings, `.debug_frame` CIE/FDE unwind records,
+16-byte `cheri_cap128` descriptors, and locationless erased ghost/proof
+variables. Stock `/usr/bin/readelf` verification and adversarial corruption/stale
+refusals pass locally; general C/Clight backend DWARF emission remains open.
+[DWARF/DAP controls](../../tools/tests/test_holdfast_dwarf_dap.py)
+
+<a id="q25cs-qualify-a-source-debugger-through-dap"></a>
+
+## Q25cs · Qualify a source debugger through DAP
+
+`tools/toolchain/dap_server.py` (`holdfast-parser dap`) implements a bounded,
+read-only DAP stdio adapter over `simulator_debug.Session` and verified
+`dwarf_debug` sidecars with `Content-Length` framing, read-only capability
+advertisement, `R-15-078`/`R-15-079a` production-target/trigger refusals,
+`.debug_line`-resolved breakpoints, generation-scoped `stackTrace`/`scopes`/`variables`,
+and read-only `evaluate`. Live `sail_riscv_sim` DAP sessions on `pass` and
+`tag-trap` pass locally; two external editor DAP client sessions remain open.
+[DWARF/DAP controls](../../tools/tests/test_holdfast_dwarf_dap.py)

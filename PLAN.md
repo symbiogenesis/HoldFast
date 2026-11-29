@@ -168,6 +168,7 @@ open until the parent's acceptance conditions are met.
   - **Start** Use the [concrete resource laws](#q25an) and the admitted interpretation of the elaborated image.
   - **Check** Prove substitution, preservation, phase separation, authority and effect composition, and loan restoration on every exit. Show which facts survive a write. [Core obligation matrix](docs/language/core-design.md#proof-obligations-and-proposed-work-packages) and [borrow-analysis rules](docs/language/core-design.md#borrow-analysis-promotion).
   - Prove [inline proof isolation](docs/language/core-design.md#inline-proofs-and-runtime-state) with initialization, ownership, loan and verdict duties in the judgment. Replay a caller with a real initializer and its proof-only neighbor. An independently checked postcondition of the initializer must confer no runtime write on the second caller.
+  - `tools/rocq/sync_core.v` (`SyncCore`, 11 zero-axiom theorems under `rocqchk` covering phase separation, inline proof isolation, real-vs-proof-only `out` initialization, kinded authority separation, effect composition, all-exit loan restoration, write frame/snapshot invalidation, and substitution), `tools/toolchain/core_soundness.py` (`holdfast-parser check-core-soundness`), and [Core soundness controls](tools/tests/test_holdfast_core_soundness.py) pass locally; concrete Sail/CHERI machine integration ([Q25am](#q25am)–[Q25an](#q25an)) remains open. [Partial evidence](docs/assurance/completion-log.md#q25as-prove-the-synchronous-core-interpretation-and-composition-laws).
 
 <a id="q25at"></a>
 
@@ -207,6 +208,7 @@ open until the parent's acceptance conditions are met.
   - **Owner** `core-repair-trial`
   - **Start** Use the [core laws](#q25as), [checked frontend](#q25at) and [concrete resources](#q25an).
   - **Check** Use the supplied primitive laws to construct an inhabited `PreparationOpen` fixture and its total `finish` transition. Run the independently reviewed invalid neighbors. Measure replay, review and repair after a semantic change, a preserving refactor and a representation change. [Composed fixture](docs/language/core-design.md#composed-qualification-fixture).
+  - `tools/rocq/prepare_and_inspect.v` (`PrepareAndInspect`, 7 zero-axiom theorems under `rocqchk`), `tools/toolchain/core_repair_trial.py` (`holdfast-parser run-repair-trial`) with an independent behavioral oracle, 13 intended negative neighbors, 3-scenario repair measurements, and compiled Rocq scenario replay, plus [Repair trial controls](tools/tests/test_holdfast_core_repair_trial.py) pass locally; concrete CHERI target admission remains open. [Partial evidence](docs/assurance/completion-log.md#q25av-qualify-the-composed-synchronous-fixture-and-repair-protocol).
 
 <a id="q25aw"></a>
 
@@ -395,6 +397,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 - [ ] **Q25bf · Qualify capture, resumption, suspension and cancellation laws**
   - **Owner:** `handler-laws`. **Start:** Concrete scoped resources and a named control/service client. **Check:** Discharge HA-capture-substitution, HA-resume-dispose, HA-suspend-scope and HA-cancel-progress under the [control contract](docs/extensions/handlers-async.md), including fresh clone frames, typed incarnation exhaustion, terminal resources, cancellation at an immediately ready helper's entry and finite masked distance. This aggregates four existing review rows.
+  - `tools/rocq/handler_async_laws.v` (`HandlerAsyncLaws`, 13 zero-axiom theorems under `rocqchk`), `tools/toolchain/handler_laws.py` (`holdfast-parser check-handlers`) with compiled trace/bound Rocq replay, and [Handler law controls](tools/tests/test_holdfast_handler_laws.py) pass locally; concrete CHERI lowering/service integration remains open. [Partial evidence](docs/assurance/completion-log.md#q25bf-qualify-capture-resumption-suspension-and-cancellation-laws).
 
 <a id="q25bg"></a>
 
@@ -405,6 +408,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 - [ ] **Q25bh · Qualify the five cell and interference law packages**
   - **Owner:** `mutation-laws`. **Start:** Concrete resources, supplied atomic/publication laws, interference/observation contract and a named mutation client. **Check:** Discharge MUT-CELL, MUT-BORROW, MUT-SNAPSHOT, MUT-SHARE and MUT-EXIT under the [mutation contract](docs/extensions/interior-mutability.md), using the supplied atomic commit laws for snapshot validity, scoped invariant opening and safe backing reuse. Aggregate the five existing review rows once; machine atomicity/publication construction has a separate extension-machine-laws allocation.
+  - `tools/rocq/mutation_cell_laws.v` (`MutationCellLaws`, 16 zero-axiom theorems under `rocqchk`), `tools/toolchain/mutation_laws.py` (`holdfast-parser check-cells`) with compiled `MutationProtocol_*` Rocq replay, and [Mutation law controls](tools/tests/test_holdfast_mutation_laws.py) pass locally; Ztso/Sail machine atomicity and publication transport ([Q25bt](#q25bt)) remain open. [Partial evidence](docs/assurance/completion-log.md#q25bh-qualify-the-five-cell-and-interference-law-packages).
 
 <a id="q25bi"></a>
 
@@ -495,6 +499,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25bx · Qualify an explicit bounded-pool library**
   - **Owner:** `bounded-pool`. **Start:** Concrete ownership laws and the release or service client needing allocation. **Check:** Supply allocator/free-list representation, manifests, capacity/exhaustion, initialization, cancellation/quiescence and reuse proofs under the [bounded-pool boundary](docs/language/first-release.md#release-boundary). Reuse shared backing laws; no implicit allocation, retry or new OS allocator is assumed.
   - Reject reclamation while a surviving list points to backing acquired after the checkpoint. Accept the [owned-copy case](docs/language/first-release.md#ownership-libraries) and verify its retained bytes after the reclaimed storage is reused.
+  - `tools/rocq/bounded_pool.v` (`BoundedPool`, 10 zero-axiom theorems under `rocqchk`), `tools/toolchain/bounded_pool.py` (`holdfast-parser check-pool`) with compiled restore-hazard and owned-copy Rocq trace replay, and [Bounded pool controls](tools/tests/test_holdfast_bounded_pool.py) pass locally; concrete CHERI memory lowering and release-client integration remain open. [Partial evidence](docs/assurance/completion-log.md#q25bx-qualify-an-explicit-bounded-pool-library).
 
 <a id="q25ea"></a>
 
@@ -746,6 +751,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 
 - [ ] **Q25cq · Emit and qualify exact-image native debug information**
   - **Owner:** `holdfast-dwarf`. **Start:** Executable backend, fixed purecap ABI and compiler-owned maps. **Check:** Meet the [DWARF contract](docs/tooling/tooling-protocols.md#dwarf-native-debug-information) for scopes/types/locations/inlining/unwind and capability metadata in independent readers, including optimized-away values, malformed sections and stale-image refusal.
+  - `tools/toolchain/dwarf_debug.py` (`holdfast-parser emit-dwarf` / `verify-dwarf`) emits ELF64 RISC-V DWARF v4 sidecars (`0x8048` user language code, `SHF_ALLOC == 0`, `.note.gnu.build-id` SHA-256 binding, CIE/FDE unwind, locationless erased ghost terms) verified by `/usr/bin/readelf` and [DWARF/DAP controls](tools/tests/test_holdfast_dwarf_dap.py) across the packet assembly controls; general C/Clight backend DWARF emission remains open. [Partial evidence](docs/assurance/completion-log.md#q25cq-emit-and-qualify-exact-image-native-debug-information).
 
 <a id="q25cr"></a>
 
@@ -757,6 +763,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 
 - [ ] **Q25cs · Qualify a source debugger through DAP**
   - **Owner:** `holdfast-dap`. **Start:** debug-runtime and holdfast-dwarf. **Check:** Meet the [DAP contract](docs/tooling/tooling-protocols.md#debug-adapter-protocol) for lifecycle, source stepping, scopes/values and stale/unauthorized requests in two clients; reuse the execution producer.
+  - `tools/toolchain/dap_server.py` (`holdfast-parser dap`) serves read-only DAP stdio over `simulator_debug.Session` + verified DWARF sidecars and passes live `sail_riscv_sim` stepping/capability/erased-var/refusal tests in [DWARF/DAP controls](tools/tests/test_holdfast_dwarf_dap.py); two external editor DAP client sessions remain open. [Partial evidence](docs/assurance/completion-log.md#q25cs-qualify-a-source-debugger-through-dap).
 
 <a id="q25ct"></a>
 
