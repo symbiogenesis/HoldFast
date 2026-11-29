@@ -2872,22 +2872,7 @@ class _CoreLowerer:
                     False,
                 )
         if kind == "tuple":
-            vals = cast("list[Node]", node["values"])
-            if len(vals) < 2:
-                raise self.protocol.error("unsupported", "tuple requires at least 2 elements", node)
-            sub_exp = expected_ty
-            cur_val = self._lower_expr(vals[-1], env, gvars)
-            an = _IRAnalyzer(self.domain)
-            for uid, _, ty in env.values():
-                an.env_types[uid] = ty
-            for vnode in reversed(vals[:-1]):
-                fst_term = self._lower_expr(vnode, env, gvars)
-                fst_ty, _, _ = an.infer(fst_term)
-                snd_ty, _, _ = an.infer(cur_val)
-                uid = self._fresh_uid()
-                r_g = sub_exp.r if isinstance(sub_exp, IRSigma) else _gzero(self.domain)
-                cur_val = IRPair(uid, r_g, fst_ty, snd_ty, fst_term, cur_val)
-            return cur_val
+            return self._lower_tuple_expr(node, env, gvars, expected_ty)
         if kind == "if_expression":
             return IRIf(
                 self._lower_expr(cast("Node", node["condition"]), env, gvars),
@@ -2976,6 +2961,35 @@ class _CoreLowerer:
             term, _ = self._lower_call_expr(node, env, gvars, expected_ty=expected_ty)
             return term
         raise self.protocol.error("unsupported", f"expression '{kind}' is outside GradedCore", node)
+
+    def _lower_tuple_expr(
+        self,
+        node: Node,
+        env: Mapping[str, tuple[int, str, IRTy]],
+        gvars: Mapping[str, int],
+        expected_ty: IRTy | None,
+    ) -> IRTerm:
+        values = cast("list[Node]", node["values"])
+        if len(values) < 2:
+            raise self.protocol.error("unsupported", "tuple requires at least 2 elements", node)
+        analyzer = _IRAnalyzer(self.domain)
+        analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
+        fields: list[tuple[IRTerm, IRTy]] = []
+        # Products use a right-associated telescope of independent fields.
+        for value in values[:-1]:
+            product = expected_ty if isinstance(expected_ty, IRSigma) and expected_ty.nominal_name is None else None
+            field = self._lower_expr(value, env, gvars, expected_ty=product.fst_ty if product else None)
+            field_ty, _, _ = analyzer.infer(field)
+            fields.append((field, field_ty))
+            expected_ty = product.snd_ty if product else None
+        tail = self._lower_expr(values[-1], env, gvars, expected_ty=expected_ty)
+        tail_ty, _, _ = analyzer.infer(tail)
+        zero = _gzero(self.domain)
+        for head, head_ty in reversed(fields):
+            uid = self._fresh_uid()
+            tail = IRPair(uid, zero, head_ty, tail_ty, head, tail)
+            tail_ty = IRSigma(uid, zero, head_ty, tail_ty)
+        return tail
 
     def _lower_lambda_chain(
         self,
