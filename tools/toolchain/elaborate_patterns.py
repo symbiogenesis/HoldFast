@@ -1046,9 +1046,9 @@ class _PatternsMixin:
                         )
                     )
                     if node["kind"] == "var":
-                        self.var_locals.add(bname)
+                        self.var_local_depths[bname] = self.in_loop_depth
                     else:
-                        self.var_locals.discard(bname)
+                        self.var_local_depths.pop(bname, None)
                     if borrow_mode == "ref" or node["kind"] == "var":
                         self.mutable_locals.add(bname)
                     else:
@@ -1072,9 +1072,9 @@ class _PatternsMixin:
                         self.local_borrows.pop(bname, None)
                         self.indexed_local_borrows.pop(bname, None)
                         if node["kind"] == "var":
-                            self.var_locals.add(bname)
+                            self.var_local_depths[bname] = self.in_loop_depth
                         else:
-                            self.var_locals.discard(bname)
+                            self.var_local_depths.pop(bname, None)
                         self.mutable_locals.add(bname)
                         self.shared_ref_locals.discard(bname)
                         self.bind_local(extended, bname, unwrapped_p)
@@ -1126,9 +1126,9 @@ class _PatternsMixin:
                     self.prophecy_borrows.pop(bname, None)
                     self.mutable_locals.add(bname)
                     if node["kind"] == "var":
-                        self.var_locals.add(bname)
+                        self.var_local_depths[bname] = self.in_loop_depth
                     else:
-                        self.var_locals.discard(bname)
+                        self.var_local_depths.pop(bname, None)
                     self.slice_views[bname] = parent_name
                     self.slice_view_own_updates.pop(bname, None)
                     self.local_value_regions.pop(bname, None)
@@ -1151,9 +1151,9 @@ class _PatternsMixin:
                 self._clear_partial_move_on_write(bname, ())
                 self.local_borrows[bname] = (borrow_mode, owner_name, field_path)
                 if node["kind"] == "var":
-                    self.var_locals.add(bname)
+                    self.var_local_depths[bname] = self.in_loop_depth
                 else:
-                    self.var_locals.discard(bname)
+                    self.var_local_depths.pop(bname, None)
                 if borrow_mode == "ref" or node["kind"] == "var":
                     self.mutable_locals.add(bname)
                 else:
@@ -1190,10 +1190,10 @@ class _PatternsMixin:
         self.indexed_local_borrows.pop(bname, None)
         self._clear_partial_move_on_write(bname, ())
         if node["kind"] == "var":
-            self.var_locals.add(bname)
+            self.var_local_depths[bname] = self.in_loop_depth
             self.mutable_locals.add(bname)
         else:
-            self.var_locals.discard(bname)
+            self.var_local_depths.pop(bname, None)
             self.mutable_locals.discard(bname)
         self.shared_ref_locals.discard(bname)
         self.slice_views.pop(bname, None)

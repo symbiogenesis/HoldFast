@@ -284,13 +284,22 @@ outside the implemented comparison subset for this case.
 The mathematical elaborator (`tools/toolchain/elaborate_*.py`, incl. `elaborate_borrows.py`), region solver ([`regions.py`](../../tools/toolchain/regions.py)), and CFG analyzer ([`loans.py`](../../tools/toolchain/loans.py)) also handle:
 
 - Polonius-style location-sensitive origin, subset, variance (`in` covariant, `ref`/`shared ref` invariant), `Outlives<'a, 'b>`, multi-region disambiguation (`'a` vs `'b`), `FnMut`/`FnOnce` HRTBs, and generalized outer-capture blocking;
-- exclusive `ref<'a>` conditional/loop returns with prophecy/lens restoration across multi-branch and `while`/`foreach`/`match`, GAT `LendingIterator` interfaces/`impl`s, arbitrary-depth nested field reborrows, partial field moves with re-init, and loop-carried mutable cursor reborrowing;
+- exclusive `ref<'a>` conditional/loop returns with prophecy/lens restoration across multi-branch and `while`/`foreach`/`match`, GAT `LendingIterator` interfaces/`impl`s, arbitrary-depth nested field reborrows, and partial field moves with re-init;
 - safe `shared ref` aliased mutation over shape-stable scalars, fields, and fixed-extent elements (plus `LocalCell`/`BorrowCell` store-threaded models) purging overlapping `active_facts` while keeping disjoint refinements, proof-backed tag-preserving union mutation (`tag(new) == tag(old)`), and `Slots.Push` (`LiveCount < capacity`);
 - container stability (`unstable` `Seq`/`Slots` mutations vs stable element writes), symbolic `requires`/`assert` index-disjointness (`AssumeIndexNe`), path-sensitive `if`/`else` disequalities, `PathSensitiveRowClear`, and `ProvedFacts` / `path.obligations` / `check_loan_certificate` across elaborator, CFG analyzer, and [zero-axiom Rocq loan soundness proofs](../../tools/rocq/loan_soundness.v);
 - disjoint sub-slice writebacks (`holdfast_bs_shift_onto`), field and 2D-grid borrows under `r1 != r2 || c1 != c2`, two-phase receiver reservations, and 3-span conflict diagnostics (`origin`, `conflict`, `live_use`/`proposed_end`);
 - paired Rust (`rustc +nightly-2026-11-20`) and Ante (`ante_borrow_compare.py`, `.rs`/`.an` fixtures, `holdfast-borrow-compare`) trials with recorded configurations and decisions in `comparison_matrix`.
 
 [Subslice writeback replay](../../tools/tests/test_holdfast_loan_returns.py#_subslice_disjoint_writeback) · [Field and 2D borrows](../../tools/tests/test_holdfast_loan_returns.py#_field_and_multidim_borrows) · [Loop cursor reborrow](../../tools/tests/test_holdfast_loan_returns.py#_loop_cursor_reborrow) · [Higher-ranked view callback](../../tools/tests/test_holdfast_loan_returns.py#_higher_ranked_view_callback) · [Two-phase receiver replay](../../tools/tests/test_holdfast_loan_returns.py#_two_phase_receiver_replay) · [Exclusive ref returns](../../tools/tests/test_holdfast_loan_returns.py#_exclusive_conditional_return_and_prophecy) · [GAT LendingIterator and FnMut](../../tools/tests/test_holdfast_loan_returns.py#_lending_iterator_gat_and_hrtb) · [Shared ref and proof-backed updates](../../tools/tests/test_holdfast_loan_returns.py#_shared_mut_and_ante_beat_proofs) · [Partial moves and loop cursors](../../tools/tests/test_holdfast_loan_returns.py#_partial_field_move_and_loop_cursor) · [Loan certificate replay](../../tools/tests/test_holdfast_loan_returns.py#_loan_certificate_rocq_soundness_replay) · [Rocq soundness audit](../../tools/tests/test_holdfast_loan_soundness.py) · [Borrow comparison suite](../../tools/tests/test_holdfast_borrow_comparison.py#_comparison_fixture_contracts)
+
+A `while` loop can carry an exclusive loan of a fixed nested record field.
+The mathematical replay checks the returned byte and full restored owner on
+the empty, early-return and ordinary exits. A caller writes through the restored
+owner after each outcome. Writing the enclosing record field
+while the loan remains live is refused at the write. Rebinding a loan declared
+outside the loop requires a represented loan route across the back edge. The
+frontend reports that case at the rebinding assignment.
+[Carried loan replay](../../tools/tests/test_holdfast_loan_returns.py#_carried_loop_loan)
 
 For loop restructuring comparisons, keep the original loop and move one use past the write for the conflicting case (freezing place, last use, and expected restoration per path). Recent 2025–2026 analyses and proof-engineering comparators include:
 

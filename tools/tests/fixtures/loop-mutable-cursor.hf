@@ -4,17 +4,28 @@ module LoopMutableCursor;
 public record InnerBox(byte Leaf, byte Tag);
 public record OuterBox(InnerBox Inner, byte Flag);
 
-public byte WalkMutableCursor(owned OuterBox box, usize steps)
+public byte WalkMutableCursor(ref OuterBox cur, usize steps, bool stop)
+    effects writes(cur)
 {
-    var cur = box;
     var cursor = ref cur.Inner.Leaf;
     var i = 0usize;
     while (i < steps)
+        invariant i <= steps
         decreases steps - i
     {
         cursor = cursor.WrappingAdd(1u8);
-        cursor = ref cur.Inner.Tag;
         i = i + 1usize;
+        if (stop) {
+            return cursor;
+        }
     }
-    return cur.Inner.Leaf.WrappingAdd(cur.Inner.Tag);
+    return cur.Inner.Leaf;
+}
+
+public byte WriteAfterWalk(ref OuterBox cur, usize steps, bool stop)
+    effects writes(cur)
+{
+    let observed = WalkMutableCursor(ref cur, steps, stop);
+    cur.Inner = InnerBox(cur.Inner.Leaf, 72u8);
+    return observed;
 }

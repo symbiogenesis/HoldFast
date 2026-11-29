@@ -2115,12 +2115,58 @@ Proof. vm_compute. repeat split; reflexivity. Qed.
     ensure("holdfast_Slots_Write" in cap_gallina, "expected Slots.Push lowered to holdfast_Slots_Write")
 
 
+def _carried_loop_loan(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    source = (TOOLS / "tests" / "fixtures" / "loop-mutable-cursor.hf").read_bytes()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
+        for anchor, inserted, kind, message in (
+            (b"        cursor = cursor.WrappingAdd(1u8);", b"cur.Inner = InnerBox(42u8, 71u8);",
+             "type", "suspended-parent"),
+            (b"        i = i + 1usize;", b"cursor = ref cur.Inner.Tag;",
+             "unsupported", "rebinding enclosing borrow 'cursor' across a loop"),
+        ):
+            invalid = source.replace(anchor, b"        " + inserted + b"\n" + anchor)
+            with raises(HoldFastError, msg="invalid carried loan reached Gallina emission") as rejected:
+                elaborate(invalid, parser.parse_source(compiled, invalid, surface=True))
+            line = next(number for number, text in enumerate(invalid.splitlines(), 1) if inserted in text)
+            err = rejected.exception
+            ensure(err.kind == kind and err.line == line and message in err.message,
+                   f"unexpected carried loan rejection at {err.line}:{err.column}: {err.message}")
+
+    [client] = re.findall(r"^Definition (holdfast_d\d+_WalkMutableCursor) :", gallina, re.MULTILINE)
+    [caller] = re.findall(r"^Definition (holdfast_d\d+_WriteAfterWalk) :", gallina, re.MULTILINE)
+    [outer] = re.findall(r"^Definition (holdfast_d\d+_OuterBox_ctor) :", gallina, re.MULTILINE)
+    [inner] = re.findall(r"^Definition (holdfast_d\d+_InnerBox_ctor) :", gallina, re.MULTILINE)
+    proof = rf"""
+Import HoldFast_LoopMutableCursor.
+Local Definition trial_byte n := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
+Local Definition trial_steps n := holdfast_mk_int 4 (holdfast_nat_to_bits 64 n).
+Local Definition trial_owner leaf tag := {outer} ({inner} (trial_byte leaf) (trial_byte tag)) (trial_byte 42).
+Example carried_loop_loan_observations :
+  let input := trial_owner 254 71 in
+  {client} input (trial_steps 0) false = trial_byte 254 /\
+  {client}_post_cur input (trial_steps 0) false = input /\
+  {client} input (trial_steps 3) false = trial_byte 1 /\
+  {client}_post_cur input (trial_steps 3) false = trial_owner 1 71 /\
+  {client} input (trial_steps 3) true = trial_byte 255 /\
+  {client}_post_cur input (trial_steps 3) true = trial_owner 255 71.
+Proof. vm_compute. repeat split; reflexivity. Qed.
+Example carried_loop_loan_caller_write :
+  let input := trial_owner 254 71 in
+  {caller}_post_cur input (trial_steps 0) false = trial_owner 254 72 /\
+  {caller}_post_cur input (trial_steps 3) false = trial_owner 1 72 /\
+  {caller}_post_cur input (trial_steps 3) true = trial_owner 255 72.
+Proof. vm_compute. repeat split; reflexivity. Qed.
+"""
+    _replay_view_proof(gallina, proof, "LoopMutableCursor",
+                       ["carried_loop_loan_observations", "carried_loop_loan_caller_write"], batch=batch)
+
+
 def _partial_field_move_and_loop_cursor(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    _carried_loop_loan(batch=batch)
     fixtures = TOOLS / "tests" / "fixtures"
-    cursor_src = (fixtures / "loop-mutable-cursor.hf").read_bytes()
     pmove_src = (fixtures / "partial-field-move.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
-        elaborate(cursor_src, parser.parse_source(compiled, cursor_src, surface=True))
         pmove_gallina = elaborate(pmove_src, parser.parse_source(compiled, pmove_src, surface=True)).gallina
 
         bad_use_moved = b"""// SPDX-License-Identifier: Apache-2.0
@@ -2284,7 +2330,7 @@ def cases() -> list[Case]:
              _lending_iterator_gat_and_hrtb, lane="toolchain"),
         Case("shared ref safe mutability, tag-preserving union, and capacity-preserving push",
              _shared_mut_and_ante_beat_proofs, lane="toolchain"),
-        Case("loop mutable cursor reborrowing and partial field move re-init",
+        Case("carried loan restoration and partial field move re-initialization",
              _partial_field_move_and_loop_cursor, lane="toolchain"),
         Case("multi-region disambiguation, variance, and first-class borrowed fields",
              _multi_region_variance_records_unions, lane="toolchain"),
