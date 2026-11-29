@@ -30,7 +30,8 @@ def _words(*fields: tuple[int, int]) -> list[tuple[int, bytes]]:
 
 
 def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
-           forbidden_read: bool = False, wrong_output: bool = False) -> list[str]:
+           forbidden_read: bool = False, wrong_output: bool = False,
+           header_read: str = "015A0056", descriptor_read: str = "0000000000000080") -> list[str]:
     records = [
         f"I {START:016X} 00000000",
         *(f"X {reg} 1 {0xC800_0000_0000_0000 | address:016X}"
@@ -44,6 +45,7 @@ def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
                                  (8, 0), (4, 1), (4, 1), (4, 0)))
     records.extend(result)  # Prior values cannot cover fields omitted by this call.
     records.append(f"I {ENTRY:016X} 00000000")
+    records.extend((f"R {PKT:X} 8 0 {descriptor_read}", f"R {ARENA + 128:X} 4 0 {header_read}"))
     records.extend(_stores(ARENA + 64, [(0, bytes.fromhex("55005a0100000000" if wrong_output else "56005a0100000000"))]))
     if forbidden_read:
         records.append(f"R {ARENA + 132:X} 1 0 00")
@@ -61,7 +63,8 @@ def _boundary() -> None:
         {"case": "empty", "resume_pc": RETURN, "input": "56005a0100000000",
          "before": "0000000000000000c300", "after": "56005a0100000000c300", "error": 0, "copied": 0,
          "view": {"cursor": 132, "base": 68, "length": 0, "tag": 1, "perm_read": 1, "perm_write": 0},
-         "backing_reads": [], "backing_writes": list(range(64, 72)), "mismatches": ["view.cursor"]},
+         "backing_reads": list(range(128, 132)), "backing_writes": list(range(64, 72)),
+         "mismatches": ["view.cursor"]},
     ], "expected altered cursor must be observable before the first caller instruction")
 
     for records, detail in (
@@ -70,6 +73,8 @@ def _boundary() -> None:
         (_trace(store_result=False), "incomplete or had a tagged store"),
         (_trace(tag=1), "incomplete or had a tagged store"),
         (_trace(forbidden_read=True), "backing access"),
+        (_trace(header_read="015A0055"), f"read at {ARENA + 128:#x} contradicts recorded bytes"),
+        (_trace(descriptor_read="0000000000000040"), f"read at {PKT:#x} contradicts recorded bytes"),
         (_trace(wrong_output=True), "post-state bytes"),
         (_trace()[:-1], "incomplete validator calls"),
     ):

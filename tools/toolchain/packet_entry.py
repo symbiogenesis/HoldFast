@@ -113,11 +113,20 @@ class Call:
                  f"{scenario.name}: changed entry bytes")
         return cls(scenario, resume, arena, out, dst_address, pkt_address, dst, pkt)
 
-    def access(self, kind: str, start: int, size: int, tag: str) -> None:
-        arena = range(max(start, self.arena) - self.arena, min(start + size, self.arena + ARENA_BYTES) - self.arena)
-        (self.reads if kind == "R" else self.writes).update(arena)
-        if kind == "W":
-            result = range(max(start, self.out) - self.out, min(start + size, self.out + RESULT_BYTES) - self.out)
+    def access(self, kind: str, start: int, data: bytes, tag: str, memory: dict[int, int]) -> None:
+        end = start + len(data)
+        arena = range(max(start, self.arena) - self.arena, min(end, self.arena + ARENA_BYTES) - self.arena)
+        if kind == "R":
+            self.reads.update(arena)
+            for address, size in ((self.arena, ARENA_BYTES), (self.dst_address, SPAN.size),
+                                  (self.pkt_address, SPAN.size)):
+                first, last = max(start, address), min(end, address + size)
+                if first < last:
+                    _require(data[first - start:last - start] == _bytes(memory, first, last - first),
+                             f"{self.scenario.name}: read at {first:#x} contradicts recorded bytes")
+        else:
+            self.writes.update(arena)
+            result = range(max(start, self.out) - self.out, min(end, self.out + RESULT_BYTES) - self.out)
             self.result_stores.update(result)
             self.tagged_result_store |= bool(result) and tag == "1"
 
@@ -186,10 +195,11 @@ def observe(records: list[str], symbols: dict[str, tuple[str, int]], text: range
         elif kind in {"R", "W"}:
             start, size = int(parts[1], 16), int(parts[2])
             _require(0 < size <= 8 and start + size <= (1 << 64), "invalid memory event extent")
+            data = bytes.fromhex(parts[4])[::-1]
+            _require(len(data) == size, "memory event extent differs from its value")
             if active is not None:
-                active.access(kind, start, size, parts[3])
+                active.access(kind, start, data, parts[3], memory)
             if kind == "W" and start < stack.stop and stack.start < start + size:
-                data = bytes.fromhex(parts[4])[::-1]
                 for at in range(max(start, stack.start), min(start + size, stack.stop)):
                     memory[at] = data[at - start]
         elif kind == "T":
