@@ -33,6 +33,8 @@ _AUDITED = (
 _SPAN_AUDITED = (
     "restore_written_slice",
     "scoped_argument_preserves_owner",
+    "nested_slice_argument_writeback",
+    "nested_slice_argument_preserves_owner",
     "span_sequence_preserves_owner",
     "checked_bounded_span_sequence",
     "zero_and_repeated_uses_restore_the_scoped_owner",
