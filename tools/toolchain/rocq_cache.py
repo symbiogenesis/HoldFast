@@ -726,7 +726,7 @@ def verify_coq_units(
             timeout=timeout,
         )
         compile_ns = time.perf_counter_ns() - t_compile_start
-        solver_ledger.audit(report.stdout, len(theorem_refs), module_name, allowed_axioms)
+        solver_ledger.audit(report.stdout, len(theorem_refs), module_name, ())
         t_chk_start = time.perf_counter_ns()
         reported_axioms = check_kernel(
             directory,

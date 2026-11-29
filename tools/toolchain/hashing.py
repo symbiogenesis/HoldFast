@@ -17,21 +17,18 @@ _MAX_CACHE_ENTRIES = 65536
 _CACHE_LOCK = threading.Lock()
 _FILE_DIGEST_CACHE: dict[tuple[str, int, int, int, int, int], str] = {}
 _EXECUTOR_LOCK = threading.Lock()
-_HASH_EXECUTOR: ThreadPoolExecutor | None = None
+_HASH_EXECUTOR: list[ThreadPoolExecutor] = []
 
 
 def _hash_executor() -> ThreadPoolExecutor:
-    global _HASH_EXECUTOR
-    executor = _HASH_EXECUTOR
-    if executor is None:
+    if not _HASH_EXECUTOR:
         with _EXECUTOR_LOCK:
-            executor = _HASH_EXECUTOR
-            if executor is None:
+            if not _HASH_EXECUTOR:
                 workers = min(16, max(4, (os.cpu_count() or 4) * 2))
                 executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="holdfast-hash")
                 atexit.register(executor.shutdown, wait=True)
-                _HASH_EXECUTOR = executor
-    return executor
+                _HASH_EXECUTOR.append(executor)
+    return _HASH_EXECUTOR[0]
 
 
 class _ReadableBytes(Protocol):

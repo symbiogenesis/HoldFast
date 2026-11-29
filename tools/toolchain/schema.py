@@ -34,8 +34,9 @@ def _validator_class() -> type[Validator]:
 
 
 def _schema_cache_key(schema_path: Path, info: os.stat_result) -> tuple[str, int, int, int, int, int]:
+    key_path = schema_path if schema_path.is_absolute() else schema_path.resolve()
     return (
-        os.path.abspath(schema_path),
+        str(key_path),
         info.st_dev,
         info.st_ino,
         info.st_size,
