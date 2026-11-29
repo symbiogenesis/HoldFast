@@ -5373,6 +5373,45 @@ Proof.
     end.
 Qed.
 
+Lemma core_nat_telescope_erasure_wf : forall (D : JoinDomain) params env (body : cidx D),
+  erasure_wf_cterm env (core_nat_telescope params body) ->
+  cidx_no_zero_unbox
+    (fold_left (fun acc p => {| cbinder := fst p; cannotation := CNat; ctype_uses := [] |} :: acc)
+      params env) body.
+Proof.
+  intros D params. induction params as [| [x s] rest IH]; intros env body Hwf.
+  - exact Hwf.
+  - apply IH. exact Hwf.
+Qed.
+
+Theorem core_source_cbv_erasure_sound : forall (D : JoinDomain) State Event
+    (arguments : list (core_cbv_argument D State Event)) theta env body expected rows rho erho initial,
+  ErasureDomain D ->
+  source_check_core env (core_nat_telescope (map cbv_param arguments) body) expected = Ok rows ->
+  erasure_wf_cterm env (core_nat_telescope (map cbv_param arguments) body) ->
+  EnvRel theta env (hd [] rows) rho erho ->
+  erased_core_cbv_eval arguments erho body initial = evaluate_core_cbv arguments rho body initial.
+Proof.
+  intros D State Event arguments theta env body expected rows rho erho initial ED Hcheck Hwf Henv.
+  apply source_check_core_sound in Hcheck as (j & exp_row & _ & Hderives & _ & _ & ->).
+  eapply core_cbv_erasure_sound;
+    [exact ED | exact Hderives | apply core_nat_telescope_erasure_wf; exact Hwf | exact Henv].
+Qed.
+
+Theorem core_source_sub_cbv_erasure_sound : forall (D : JoinDomain) State Event
+    (arguments : list (core_cbv_argument D State Event)) theta env body expected rows rho erho initial,
+  ErasureDomain D ->
+  source_check_core_sub env (core_nat_telescope (map cbv_param arguments) body) expected = Ok rows ->
+  erasure_wf_cterm env (core_nat_telescope (map cbv_param arguments) body) ->
+  EnvRel theta env (hd [] rows) rho erho ->
+  erased_core_cbv_eval arguments erho body initial = evaluate_core_cbv arguments rho body initial.
+Proof.
+  intros D State Event arguments theta env body expected rows rho erho initial ED Hcheck Hwf Henv.
+  apply source_check_core_sub_sound in Hcheck as (j & exp_row & _ & Hderives & _ & _ & ->).
+  eapply core_cbv_erasure_sound;
+    [exact ED | exact Hderives | apply core_nat_telescope_erasure_wf; exact Hwf | exact Henv].
+Qed.
+
 (* ================================================================= *)
 (* Part 4: Q25cb Substitution Skipping Soundness for Unified Core    *)
 (* ================================================================= *)
