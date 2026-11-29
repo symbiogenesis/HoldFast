@@ -162,6 +162,7 @@ class _Elaborator(
         self.decl_first_meta = 0
         self._cached_loans_structs: tuple[int, dict[str, loans._StructInfo]] | None = None
         self.whnf_cache: dict[int, tuple[_Term, _Term]] = {}
+        self._bool_facts_cache: dict[tuple[int, tuple[_Term, ...]], tuple[list[_Term], set[_Term]]] = {}
         self.types: dict[int, _Term] = {}
         self.parameter_names: dict[int, str] = {}
         self.constructor_suggestions: dict[int, str] = {}
@@ -334,6 +335,7 @@ class _Elaborator(
             self._unsolved_metas = sum(1 for meta in saved if meta.solution is None)
             if not unchanged:
                 self.whnf_cache.clear()
+                self._bool_facts_cache.clear()
             self.decl_first_meta = next(
                 (index for index, meta in enumerate(saved) if meta.solution is None), len(saved)
             )
@@ -359,6 +361,7 @@ class _Elaborator(
                     self._unsolved_metas -= 1
             del self.metas[saved_len:]
         self.whnf_cache.clear()
+        self._bool_facts_cache.clear()
         self.decl_first_meta = min(self.decl_first_meta, saved_len)
 
     @contextmanager
@@ -3064,10 +3067,25 @@ class _Elaborator(
 
 
 # A rendered word contains one closing parenthesis per nibble and one for its constructor.
-_WORD_LITERAL = re.compile("|".join(
-    rf"\(@holdfast_mk_int \([0-9]+ : Corelib\.Init\.Datatypes\.nat\) (?:\(holdfast_x[0-9a-f] ){{{n}}}holdfast_bnil\){{{n + 1}}}"
-    for n in sorted({spec.bits // 4 for spec in _INT_SPECS.values()})
-))
+_WORD_LITERAL = re.compile(
+    r"\(@holdfast_mk_int \([0-9]+ : Corelib\.Init\.Datatypes\.nat\) (?:"
+    + "|".join(
+        rf"(?:\(holdfast_x[0-9a-f] ){{{n}}}holdfast_bnil\){{{n + 1}}}"
+        for n in sorted({spec.bits // 4 for spec in _INT_SPECS.values()})
+    )
+    + ")"
+)
+
+
+def _detach_parsed(value: object) -> object:
+    kind = type(value)
+    if kind is dict:
+        return {k: _detach_parsed(v) for k, v in cast("dict[object, object]", value).items()}
+    if kind is list:
+        return [_detach_parsed(item) for item in cast("list[object]", value)]
+    if kind in {str, int, bool, float, type(None)}:
+        return value
+    return copy.deepcopy(value)
 
 
 def _proof_module_body(output: list[str]) -> tuple[str, int]:
@@ -3100,7 +3118,7 @@ def _checked_elaboration(
 ) -> tuple[CheckedElaboration, _Elaborator]:
     protocol = _Protocol(source)
     try:
-        snapshot = copy.deepcopy(parsed)
+        snapshot = _detach_parsed(parsed)
         root = protocol.decode(snapshot)
         elaborator = _Elaborator(protocol)
         elaborator.require_word_proofs = require_word_proofs

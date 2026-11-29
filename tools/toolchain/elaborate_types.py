@@ -66,6 +66,9 @@ def _var_bit(variable: int) -> int:
     return 1 << ((variable ^ (variable >> 256)) & 63)
 
 
+_SETATTR = object.__setattr__
+
+
 class _Term:
     __slots__ = ("_hash", "_var_mask", "args", "kind", "value")
     kind: str
@@ -75,21 +78,27 @@ class _Term:
     _var_mask: int
 
     def __init__(self, kind: str, value: str | int = "", args: tuple[_Term, ...] = ()) -> None:
-        object.__setattr__(self, "kind", kind)
-        object.__setattr__(self, "value", value)
-        object.__setattr__(self, "args", args)
-        object.__setattr__(self, "_hash", hash((kind, value, args)))
+        _SETATTR(self, "kind", kind)
+        _SETATTR(self, "value", value)
+        _SETATTR(self, "args", args)
+        _SETATTR(self, "_hash", hash((kind, value, args)))
         if kind == "meta":
             mask = _HAS_META
         elif kind == "var":
             mask = _var_bit(value) if isinstance(value, int) else 0
-        elif args:
-            mask = 0
-            for arg in args:
-                mask |= arg._var_mask
         else:
-            mask = 0
-        object.__setattr__(self, "_var_mask", mask)
+            n = len(args)
+            if n == 0:
+                mask = 0
+            elif n == 1:
+                mask = args[0]._var_mask
+            elif n == 2:
+                mask = args[0]._var_mask | args[1]._var_mask
+            else:
+                mask = 0
+                for arg in args:
+                    mask |= arg._var_mask
+        _SETATTR(self, "_var_mask", mask)
 
     @override
     def __setattr__(self, name: str, value: object) -> None:

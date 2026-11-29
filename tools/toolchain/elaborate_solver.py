@@ -154,6 +154,10 @@ class _SolverMixin:
         return self._expand_bool_facts_with_set(raw_facts)[0]
 
     def _expand_bool_facts_with_set(self: _Elaborator, raw_facts: list[_Term]) -> tuple[list[_Term], set[_Term]]:
+        cache_key = (len(self._meta_trail), tuple(raw_facts))
+        cached = self._bool_facts_cache.get(cache_key)
+        if cached is not None:
+            return list(cached[0]), set(cached[1])
         expanded: list[_Term] = []
         seen: set[_Term] = set()
         queue = deque(raw_facts)
@@ -213,6 +217,7 @@ class _SolverMixin:
                         seen.add(con)
                         expanded.append(con)
                         changed = True
+        self._bool_facts_cache[cache_key] = (list(expanded), set(seen))
         return expanded, seen
 
     def _parse_cmp_fact(self: _Elaborator, fact: _Term) -> tuple[str, _IntSpec | None, _Term, _Term] | None:

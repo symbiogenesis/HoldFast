@@ -3072,6 +3072,7 @@ class _DeclarationsMixin:
         first_meta = len(self.metas)
         self.decl_first_meta = first_meta
         self.whnf_cache.clear()
+        self._bool_facts_cache.clear()
         self.mutable_locals.clear()
         self.local_borrows.clear()
         self.indexed_local_borrows.clear()

@@ -45,8 +45,10 @@ def lint_probe(
     serial = compiler.serial
     saved_metas = compiler.snapshot_metas()
     cache = compiler.whnf_cache
+    bool_cache = compiler._bool_facts_cache
     freezes, freeze_bytes = compiler.freeze_checks, compiler.freeze_check_bytes
     compiler.whnf_cache = {}
+    compiler._bool_facts_cache = {}
     compiler.freeze_checks = {}
     compiler.work = min(work, work_limit) if cap_to_remaining else work_limit
     compiler.reductions = min(reductions, reduction_limit) if cap_to_remaining else reduction_limit
@@ -61,4 +63,5 @@ def lint_probe(
         compiler.work, compiler.reductions, compiler.site = work, reductions, site
         compiler.restore_metas(saved_metas)
         compiler.whnf_cache = cache
+        compiler._bool_facts_cache = bool_cache
         compiler.freeze_checks, compiler.freeze_check_bytes = freezes, freeze_bytes

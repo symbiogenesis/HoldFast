@@ -1670,8 +1670,11 @@ class _WhnfMixin:
 
     @staticmethod
     def spine(term: _Term) -> tuple[_Term, list[_Term]]:
+        if term.kind != "app":
+            return term, []
         arguments: list[_Term] = []
         while term.kind == "app":
             arguments.append(term.args[1])
             term = term.args[0]
-        return term, list(reversed(arguments))
+        arguments.reverse()
+        return term, arguments
