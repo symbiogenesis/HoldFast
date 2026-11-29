@@ -3611,6 +3611,13 @@ class _IntrinsicsMixin:
                     and full_callee_path.split(".", 1)[0] not in environment
                     and (full_callee_path in self.globals or full_callee_path in self.inaccessible_private_symbols)
                 ):
+                    if callee["kind"] == "member" and full_callee_path in self.records:
+                        binding = self.records[full_callee_path].ctor_binding
+                        if self.static_forbidden is not None and id(binding) in self.static_forbidden:
+                            raise self.fail("type", f"constant initializer depends on nonstatic binding '{full_callee_path}'")
+                        if self.navigation is not None:
+                            self.navigation.reference(self.module_name, base_callee["name"], binding.term.value)
+                        return self.apply(self.instantiate(binding, environment), call_args, environment)
                     return self.apply(self._expression(self._unwrap_group(callee), environment), call_args, environment)
                 receiver = self.node(base_callee["value"])
                 member_name = self.name(base_callee["name"])
