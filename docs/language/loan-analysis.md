@@ -232,6 +232,14 @@ returns in a `while` loop.
 [Parameter modes](reference.md#loans-and-parameter-modes) ·
 [Initialization replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_loop_out_initialization)
 
+A `while` loop can carry a shared borrowed input while updating a separate
+record. Its early return checks the borrow's declared region. Returning an
+input from an unrelated region is refused at that return. Rocq checks the
+returned byte, record writeback and untouched field in the emitted model on
+early, ordinary and zero-trip exits.
+[Source](../../tools/tests/fixtures/returning-while-view.hf) ·
+[Replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_while_view)
+
 Symbolic mutable `Span<byte>` collection iteration supports successive
 top-level Boolean guards whose true branches end with `break` or `continue`.
 An explicit `else` can pair a `break` on one branch with a `continue` on the

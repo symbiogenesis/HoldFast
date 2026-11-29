@@ -441,6 +441,24 @@ class _BorrowMixin:
         )
         self._check_region_assignable(ret_q, actual_q, site_node)
 
+    def _check_return_loan(
+        self: _Elaborator,
+        value: _Term,
+        value_node: Node,
+        environment: dict[str, _Binding],
+        site: Node,
+        *,
+        baseline: dict[str, _Binding] | None = None,
+    ) -> None:
+        if self._term_hr_region(value, environment) is not None:
+            raise self.fail(
+                "type", "cannot return value borrowing higher-ranked callback region outside its invocation", site,
+            )
+        if self._term_contains_restored_view(value):
+            raise self.fail("type", "cannot return a view borrowed from a span that was already restored", site)
+        self._check_span_view_use(value, environment, site, use="return", baseline=baseline)
+        self._check_return_region(value_node, environment, site)
+
     def _invalidate_prophecy_borrows_for_owner(self: _Elaborator, owner_name: str) -> None:
         for bname, (owners, _, _) in self.prophecy_borrows.items():
             if owner_name in owners:
@@ -1087,6 +1105,7 @@ class _BorrowMixin:
                         )
                     val_t = self.check(val_node, ret_type, cur_env)
                     self._consume_call_updates(cur_env, stmt)
+                    self._check_return_loan(val_t, val_node, cur_env, stmt)
                 self._check_out_on_return(ret_type, stmt)
                 if self.active_using_cleanups:
                     val_t, cur_env = self._apply_using_cleanups(val_t, ret_type, cur_env, stmt)
