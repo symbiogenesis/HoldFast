@@ -12,6 +12,7 @@ from typing import cast
 from tests.harness import TOOLS, Case, ensure
 from tests.test_holdfast_graded import _replay, _source_command
 from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain.elaborate_types import _PRELUDE
 
 _METATHEORY_PROOFS = (
     "derives_allows_mono",
@@ -368,6 +369,11 @@ Redirect "RecordAssumptions" Print Assumptions call_erased.
 
 
 def _source_cbv_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
+    _replay(
+        "graded_core_cbv_span", "GradedCoreCbvSpan", ("core_span_sequence_preserves_owner",),
+        (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span"),
+        (("graded_cbv_span_carrier", _PRELUDE),), batch=batch,
+    )
     source = """module GradedCbvSource;
 
 definition Nat Observe(
@@ -415,14 +421,8 @@ Example retains_only_used_values :
   map (fun arg => erased_retain (erase_core_cbv_arg arg)) (arguments 0 0 None) = [true; false; true].
 Proof. reflexivity. Qed.
 
-Lemma checked_arguments : forall repeated ignored failure,
-  {check} [] (core_nat_telescope (map cbv_param (arguments repeated ignored failure)) body) source_closed_type_1 =
-  Ok [[]; []; []].
-Proof.
-  intros repeated ignored failure.
-  change ({check} [] source_closed_term_1 source_closed_type_1 = Ok [[]; []; []]).
-  exact (f_equal (fun checks => hd (Ok []) checks) source_checks_match).
-Qed.
+Lemma checked_source : {check} [] source_closed_term_1 source_closed_type_1 = Ok [[]; []; []].
+Proof. exact (f_equal (fun checks => hd (Ok []) checks) source_checks_match). Qed.
 
 Lemma evaluations_agree : forall repeated ignored failure,
   erased_core_cbv_eval (arguments repeated ignored failure) [] body 1 =
@@ -431,7 +431,7 @@ Proof.
   intros repeated ignored failure.
   eapply {bridge} with (theta := []) (env := []) (rows := [[]; []; []]).
   - exact {law}.
-  - apply checked_arguments.
+  - exact checked_source.
   - cbn; tauto.
   - apply env_rel_empty.
 Qed.
@@ -491,9 +491,75 @@ Proof. vm_compute. discriminate. Qed.
 Redirect "{domain}ReturnAssumptions" Print Assumptions return_keeps_ordered_evaluations.
 Redirect "{domain}FailureAssumptions" Print Assumptions zero_use_failure_keeps_prefix_and_skips_suffix.
 Redirect "{domain}ObservationAssumptions" Print Assumptions zero_use_value_leaves_observations_unchanged.
+
+Require Import graded_core_cbv_span graded_cbv_span.
+Import GradedCoreCbvSpan GradedCbvSpan.
+
+Definition slices failure :=
+  [store_at 1 1 15 1 {allowance} None; store_at 1 0 9 2 0 failure; store_at 0 0 17 3 1 None].
+Definition scoped_arguments failure := map (core_slice_argument (D := _D) (fun q => q)) (slices failure).
+
+Definition scoped_execution failure := erased_core_cbv_eval (scoped_arguments failure) [] body initial_owner.
+
+Example scoped_erasure_keeps_only_used_values :
+  map (fun arg => erased_retain (erase_core_cbv_arg arg)) (scoped_arguments None) = [true; false; true].
+Proof. reflexivity. Qed.
+
+Lemma scoped_evaluations_agree : forall failure,
+  scoped_execution failure = evaluate_core_cbv (scoped_arguments failure) [] body initial_owner.
+Proof.
+  intros failure. unfold scoped_execution.
+  eapply {bridge} with (theta := []) (env := []) (rows := [[]; []; []]).
+  - exact {law}.
+  - exact checked_source.
+  - cbn; tauto.
+  - apply env_rel_empty.
+Qed.
+
+Theorem scoped_restores_owner_and_frame : forall failure,
+  let final := core_final_state (scoped_execution failure) in
+  span_descriptor final = span_descriptor initial_owner /\\
+  (forall index,
+    (forall argument, In argument (slices failure) ->
+      graded_cbv_span_carrier.holdfast_int_ne 4 (owner_index argument) index = true) ->
+    span_read final index = span_read initial_owner index).
+Proof. intros failure. rewrite scoped_evaluations_agree. apply core_span_sequence_preserves_owner. Qed.
+
+Definition expected_effects offset index value :=
+  [SliceBorrowed (at_index offset) (at_index 2);
+   ElementWritten (at_index index) (byte value); OwnerRestored].
+
+Theorem scoped_return_preserves_order_and_writeback :
+  let executed := core_observable_execution (scoped_execution None) in
+  let final := core_final_state executed in
+  core_result executed = CoreReturned 12 /\\
+  core_trace executed = expected_effects 1 2 15 ++ expected_effects 1 1 9 ++ expected_effects 0 0 17 /\\
+  span_read final (at_index 0) = byte 17 /\\
+  span_read final (at_index 1) = byte 9 /\\
+  span_read final (at_index 2) = byte 15 /\\
+  span_read final (at_index 3) = byte 21.
+Proof. rewrite scoped_evaluations_agree. vm_compute. repeat split. Qed.
+
+Theorem scoped_zero_use_failure_restores_before_skipping_suffix :
+  let executed := core_observable_execution (scoped_execution (Some 11)) in
+  let final := core_final_state executed in
+  core_result executed = CoreFailed 11 /\\
+  core_trace executed = expected_effects 1 2 15 ++ expected_effects 1 1 9 /\\
+  span_read final (at_index 0) = byte 0 /\\
+  span_read final (at_index 1) = byte 9 /\\
+  span_read final (at_index 2) = byte 15 /\\
+  span_read final (at_index 3) = byte 21.
+Proof. rewrite scoped_evaluations_agree. vm_compute. repeat split. Qed.
+
+Redirect "{domain}ScopedFrameAssumptions" Print Assumptions scoped_restores_owner_and_frame.
+Redirect "{domain}ScopedReturnAssumptions" Print Assumptions scoped_return_preserves_order_and_writeback.
+Redirect "{domain}ScopedFailureAssumptions" Print Assumptions scoped_zero_use_failure_restores_before_skipping_suffix.
 """, encoding="utf-8")
-        _audit_erasure_proof(proof, compiler, batch, f"{domain}ReturnAssumptions.out",
-                             f"{domain}FailureAssumptions.out", f"{domain}ObservationAssumptions.out")
+        _audit_erasure_proof(
+            proof, compiler, batch, f"{domain}ReturnAssumptions.out", f"{domain}FailureAssumptions.out",
+            f"{domain}ObservationAssumptions.out", f"{domain}ScopedFrameAssumptions.out",
+            f"{domain}ScopedReturnAssumptions.out", f"{domain}ScopedFailureAssumptions.out",
+        )
 
 
 def _q25cb_substitution_skipping_benchmark() -> None:
@@ -599,7 +665,7 @@ def cases() -> list[Case]:
         Case("graded source evaluator and erasure agree for asymmetric record fields",
              partial(_asymmetric_record_erasure_replay, batch=batch),
              lane="toolchain"),
-        Case("graded source call-by-value erasure preserves argument effects and failure",
+        Case("graded source call-by-value erasure preserves effects and scoped restoration",
              partial(_source_cbv_erasure_replay, batch=batch),
              lane="toolchain"),
         Case("kernel check metatheory, semiring, and erasure proofs with rocqchk",
