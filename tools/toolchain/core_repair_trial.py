@@ -6,15 +6,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import subprocess
-import tempfile
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger
 
 type InspectAction = Literal["VisitContinue", "VisitBreak", "VisitNext"]
 type RejectReason = Literal["SourceTooShort", "TooLarge", "InvalidHeader", "ViewNotRequested"]
@@ -1238,42 +1236,19 @@ def replay_scenario_in_rocq(
         raise ValueError(f"{module_name} must not declare solver-trust axioms")
 
     base_bytes = _BASE_ROCQ_PATH.read_bytes()
-    compiler = [*proofenv.rocq_command(), "-q"]
-    unit_file = f"{unit_name}.v"
-    with tempfile.TemporaryDirectory(prefix=f"holdfast-q25av-{unit_name}-") as tmp:
-        directory = Path(tmp)
-        t_compile_start = time.perf_counter_ns()
-        rocq_cache.materialize_units(
-            directory,
-            [
-                ("prepare_and_inspect.v", base_bytes),
-                (unit_file, gallina.encode("utf-8")),
-            ],
-            compiler=compiler,
-        )
-        audit_file = directory / f"Audit_{unit_name}.v"
-        audit_lines = [f"Require Import {unit_name}."]
-        audit_lines.extend(
-            f"Print Assumptions {module_name}.{thm}." for thm in theorem_names
-        )
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        compile_ns = time.perf_counter_ns() - t_compile_start
-        solver_ledger.audit(report.stdout, len(theorem_names), module_name, ())
-
-        t_chk_start = time.perf_counter_ns()
-        reported_axioms = rocq_cache.check_kernel(directory, ["prepare_and_inspect", unit_name])
-        chk_ns = time.perf_counter_ns() - t_chk_start
-        if reported_axioms:
-            raise AssertionError(f"rocqchk reported unexpected axioms for {unit_name}: {reported_axioms}")
+    reported_axioms, compile_ns, chk_ns = rocq_cache.verify_coq_units(
+        [
+            ("prepare_and_inspect.v", base_bytes),
+            (f"{unit_name}.v", gallina.encode("utf-8")),
+        ],
+        audit_imports=[unit_name],
+        theorem_refs=[f"{module_name}.{thm}" for thm in theorem_names],
+        module_name=module_name,
+        audit_filename=f"Audit_{unit_name}.v",
+        prefix=f"holdfast-q25av-{unit_name}-",
+    )
+    if reported_axioms:
+        raise AssertionError(f"rocqchk reported unexpected axioms for {unit_name}: {reported_axioms}")
     return compile_ns, chk_ns
 
 

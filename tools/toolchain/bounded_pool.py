@@ -6,14 +6,12 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
-import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger
 
 TOOLS_DIR = Path(__file__).resolve().parents[1]
 BOUNDED_POOL_V = TOOLS_DIR / "rocq" / "bounded_pool.v"
@@ -548,39 +546,20 @@ class BoundedPoolChecker:
 
         base_src = BOUNDED_POOL_V.read_bytes()
         unit_stem = f"trace_{_sanitize_ident(module_name).lower()}"
-        compiler = [*proofenv.rocq_command(), "-q"]
-        with tempfile.TemporaryDirectory(prefix="holdfast-pool-") as tmp:
-            directory = Path(tmp)
-            rocq_cache.materialize_units(
-                directory,
-                [
-                    ("bounded_pool.v", base_src),
-                    (f"{unit_stem}.v", gallina.encode("utf-8")),
-                ],
-                compiler=compiler,
-            )
-            audit_file = directory / "AuditTrace.v"
-            lines = [f"Require Import {unit_stem}."]
-            lines.extend(
-                f"Print Assumptions {module_name}.{target}." for target in audited_targets
-            )
-            audit_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            report = subprocess.run(
-                [*compiler, audit_file.name],
-                cwd=directory,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=True,
-                timeout=180,
-            )
-            solver_ledger.audit(report.stdout, len(audited_targets), module_name, ())
-            reported_axioms = rocq_cache.check_kernel(
-                directory, ["bounded_pool", unit_stem]
-            )
-            if reported_axioms:
-                raise ValueError(f"rocqchk reported unexpected axioms: {reported_axioms}")
-            return reported_axioms
+        reported_axioms, _, _ = rocq_cache.verify_coq_units(
+            [
+                ("bounded_pool.v", base_src),
+                (f"{unit_stem}.v", gallina.encode("utf-8")),
+            ],
+            audit_imports=[unit_stem],
+            theorem_refs=[f"{module_name}.{target}" for target in audited_targets],
+            module_name=module_name,
+            audit_filename="AuditTrace.v",
+            prefix="holdfast-pool-",
+        )
+        if reported_axioms:
+            raise ValueError(f"rocqchk reported unexpected axioms: {reported_axioms}")
+        return reported_axioms
 
     def builtin_qualification_specs(self) -> tuple[PoolTraceSpec, ...]:
         """Return the built-in Q25bx qualification traces (restore hazard, owned copy, refusals)."""

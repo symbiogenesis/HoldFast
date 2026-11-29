@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import weakref
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -639,6 +640,33 @@ class BatchChecker:
             self._seen_units.add(unit)
             self._units.append(unit)
 
+    def compile_gallina(
+        self,
+        stem: str,
+        gallina: str,
+        *,
+        compiler: Sequence[str] | None = None,
+        timeout: int = 180,
+    ) -> tuple[str, subprocess.CompletedProcess[str], bool]:
+        """Write, prelude-rewrite, and compile ``gallina`` inside this batch's work directory."""
+        active_compiler = [*proofenv.rocq_command(), "-q"] if compiler is None else list(compiler)
+        solver_ledger.check_prover_flags(active_compiler)
+        actual_stem = self.unique_stem(stem)
+        unit_text, used_prelude = use_cached_prelude(gallina, self.work_dir, compiler=active_compiler)
+        (self.work_dir / f"{actual_stem}.v").write_text(unit_text, encoding="utf-8", newline="\n")
+        compiled = subprocess.run(
+            [*active_compiler, f"{actual_stem}.v"],
+            cwd=self.work_dir,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=timeout,
+        )
+        if used_prelude and compiled.returncode == 0:
+            self.register(_PRELUDE_UNIT)
+        return actual_stem, compiled, used_prelude
+
     def verify_all(
         self,
         *,
@@ -664,3 +692,47 @@ class BatchChecker:
             self._finalizer()
             self._finalizer = None
         self._temp_dir = None
+
+
+def verify_coq_units(
+    units: Sequence[tuple[str, bytes]],
+    *,
+    audit_imports: Sequence[str],
+    theorem_refs: Sequence[str],
+    module_name: str,
+    allowed_axioms: Sequence[str] = (),
+    compiler: Sequence[str] | None = None,
+    audit_filename: str = "Audit.v",
+    prefix: str = "holdfast-rocq-",
+    timeout: int = 180,
+) -> tuple[list[str], int, int]:
+    """Materialize ``units``, run a ``Print Assumptions`` audit, and verify via ``rocqchk``."""
+    active_compiler = [*proofenv.rocq_command(), "-q"] if compiler is None else list(compiler)
+    solver_ledger.check_prover_flags(active_compiler)
+    audit_lines = [f"Require Import {' '.join(audit_imports)}."]
+    audit_lines.extend(f"Print Assumptions {ref}." for ref in theorem_refs)
+    with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
+        directory = Path(tmp)
+        t_compile_start = time.perf_counter_ns()
+        materialize_units(directory, units, compiler=active_compiler)
+        (directory / audit_filename).write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
+        report = subprocess.run(
+            [*active_compiler, audit_filename],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout=timeout,
+        )
+        compile_ns = time.perf_counter_ns() - t_compile_start
+        solver_ledger.audit(report.stdout, len(theorem_refs), module_name, allowed_axioms)
+        t_chk_start = time.perf_counter_ns()
+        reported_axioms = check_kernel(
+            directory,
+            [Path(name).stem for name, _ in units],
+            timeout=timeout,
+            allowed_axioms=allowed_axioms,
+        )
+        chk_ns = time.perf_counter_ns() - t_chk_start
+    return reported_axioms, compile_ns, chk_ns

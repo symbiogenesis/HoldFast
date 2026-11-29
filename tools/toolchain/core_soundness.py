@@ -5,14 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
-import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger
 
 type Phase = Literal["PhaseRuntime", "PhaseSpec", "PhaseProof"]
 type AuthKind = Literal[
@@ -716,7 +714,7 @@ class CoreSoundnessChecker:
         sync_core_bytes = (rocq_dir / "sync_core.v").read_bytes()
         units: list[tuple[str, bytes]] = [("sync_core.v", sync_core_bytes)]
         unit_names = ["sync_core"]
-        audit_lines = ["Require Import sync_core."]
+        theorem_refs: list[str] = []
 
         for idx, verdict in enumerate(accepted_verdicts, start=1):
             solver_ledger.check_kernel_profile(verdict.emitted_gallina)
@@ -726,33 +724,18 @@ class CoreSoundnessChecker:
             units.append((f"{unit_stem}.v", verdict.emitted_gallina.encode("utf-8")))
             unit_names.append(unit_stem)
             mod_name = f"SyncCoreProg_{_sanitize_ident(verdict.name)}"
-            audit_lines[0] = f"{audit_lines[0][:-1]} {unit_stem}."
-            audit_lines.append(f"Print Assumptions {mod_name}.prog_sound.")
+            theorem_refs.append(f"{mod_name}.prog_sound")
 
-        compiler = [*proofenv.rocq_command(), "-q"]
-        with tempfile.TemporaryDirectory(prefix="holdfast-sync-core-") as tmp:
-            directory = Path(tmp)
-            rocq_cache.materialize_units(directory, units, compiler=compiler)
-            audit_file = directory / "AuditSyncCore.v"
-            audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-            report = subprocess.run(
-                [*compiler, audit_file.name],
-                cwd=directory,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=True,
-                timeout=180,
-            )
-            solver_ledger.audit(
-                report.stdout,
-                len(accepted_verdicts),
-                "SyncCoreProg_Compiled",
-                (),
-            )
-            reported_axioms = rocq_cache.check_kernel(directory, unit_names)
-            if reported_axioms:
-                raise RuntimeError(f"rocqchk reported unexpected axioms: {reported_axioms}")
+        reported_axioms, _, _ = rocq_cache.verify_coq_units(
+            units,
+            audit_imports=unit_names,
+            theorem_refs=theorem_refs,
+            module_name="SyncCoreProg_Compiled",
+            audit_filename="AuditSyncCore.v",
+            prefix="holdfast-sync-core-",
+        )
+        if reported_axioms:
+            raise RuntimeError(f"rocqchk reported unexpected axioms: {reported_axioms}")
         return tuple(unit_names)
 
     def _compile_program_to_rocq(

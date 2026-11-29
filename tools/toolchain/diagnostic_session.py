@@ -751,6 +751,7 @@ class DiagnosticSession:
         self._rediscovered_count: int = 0
         self._dropped_stale_replies: int = 0
         self._last_root: Path | None = None
+        self._verified_certificates: dict[tuple[str, str, tuple[str, ...]], dict[str, str]] = {}
 
     @property
     def goals(self) -> tuple[GoalRecord, ...]:
@@ -1284,15 +1285,25 @@ class DiagnosticSession:
             ):
                 return (False, "stale-withdrawn: consumed facts digest changed")
 
-        try:
-            replayed_hashes = _run_rocq_audit(
-                certificate.gallina_unit,
-                certificate.module,
-                certificate.checked_theorems,
-                check_kernel=True,
-            )
-        except (ValueError, RuntimeError, subprocess.SubprocessError) as err:
-            return (False, f"kernel replay refused: {err}")
+        cert_key = (
+            sha256_bytes(certificate.gallina_unit.encode("utf-8")),
+            certificate.module,
+            tuple(certificate.checked_theorems),
+        )
+        cached_hashes = self._verified_certificates.get(cert_key)
+        if cached_hashes is None:
+            try:
+                replayed_hashes = _run_rocq_audit(
+                    certificate.gallina_unit,
+                    certificate.module,
+                    certificate.checked_theorems,
+                    check_kernel=True,
+                )
+            except (ValueError, RuntimeError, subprocess.SubprocessError) as err:
+                return (False, f"kernel replay refused: {err}")
+            self._verified_certificates[cert_key] = replayed_hashes
+        else:
+            replayed_hashes = cached_hashes
 
         first_target = certificate.checked_theorems[0]
         if replayed_hashes.get(first_target) != certificate.proposition_sha256:
@@ -1475,6 +1486,8 @@ class DiagnosticSession:
         compiler = [*proofenv.rocq_command(), "-q"]
         solver_ledger.check_prover_flags(compiler)
         rocqchk_ok = True
+        pending_units: list[str] = []
+        any_used_prelude = False
 
         with tempfile.TemporaryDirectory(prefix="holdfast-refactor-eval-") as tmp:
             directory = Path(tmp)
@@ -1512,8 +1525,8 @@ class DiagnosticSession:
                 if res.returncode == 0 and norm_base == norm_cand:
                     try:
                         solver_ledger.audit(res.stdout, 1, cand_mod_name, ())
-                        units = ["HoldFastPrelude", f"Replay_{idx}"] if used_prelude else [f"Replay_{idx}"]
-                        rocq_cache.check_kernel(directory, units, allowed_axioms=())
+                        pending_units.append(f"Replay_{idx}")
+                        any_used_prelude = any_used_prelude or used_prelude
                         replayed_goals.append(label)
                         continue
                     except (ValueError, RuntimeError):
@@ -1541,14 +1554,21 @@ class DiagnosticSession:
                 if cres.returncode == 0:
                     try:
                         solver_ledger.audit(cres.stdout, 1, cand_mod_name, ())
-                        cunits = ["HoldFastPrelude", f"Cand_{idx}"] if c_prelude else [f"Cand_{idx}"]
-                        rocq_cache.check_kernel(directory, cunits, allowed_axioms=())
+                        pending_units.append(f"Cand_{idx}")
+                        any_used_prelude = any_used_prelude or c_prelude
                         rediscovered_goals.append(label)
                         continue
                     except (ValueError, RuntimeError):
                         pass
                 rocqchk_ok = False
                 refused_goals.append(label)
+
+            if pending_units:
+                units = ["HoldFastPrelude", *pending_units] if any_used_prelude else pending_units
+                try:
+                    rocq_cache.check_kernel(directory, units, allowed_axioms=())
+                except (ValueError, RuntimeError):
+                    rocqchk_ok = False
 
         self._replayed_count += len(replayed_goals)
         self._rediscovered_count += len(rediscovered_goals)
