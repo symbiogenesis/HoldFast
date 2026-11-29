@@ -824,6 +824,8 @@ public definition Provider.Frame Build(Nat n @ NatExact(1), Vec<Nat, (n + n)> sa
     Provider.Frame(n, Samples: samples);
 public definition Nat ReadConstructed(Nat n @ NatExact(1), Vec<Nat, (n + n)> samples @ NatExact(1)) =>
     Provider.Frame(n, Samples: samples).Extent;
+public definition Nat ReadConstructedPlus(Nat n @ NatExact(1), Vec<Nat, (n + n)> samples @ NatExact(1)) =>
+    1 + (Provider.Frame(n, Samples: samples).Extent + 2);
 public definition Nat ReadLocal(Provider.Frame frame @ NatExact(1)) => frame.Extent;
 public definition Nat ReadPacked(Provider.Frame frame @ NatExact(1)) => Provider.Keep(frame).Extent;
 public definition Nat ReadCallback(Fn(Provider.Frame input @ NatExact(1)) -> Provider.Frame keep @ NatExact(1),
@@ -857,7 +859,8 @@ public definition Fn(Vec<Nat, (frame.Extent + frame.Extent)> values @ NatExact(1
             ensure(status == 0, error)
             checked = bundle.read_bytes()
             emitted = str(json.loads(checked)["modules"]["SampleClient"])
-            names = ("Build", "ReadConstructed", "ReadLocal", "ReadPacked", "ReadCallback", "ReadThroughCallback", "KeepShape")
+            names = ("Build", "ReadConstructed", "ReadConstructedPlus", "ReadLocal", "ReadPacked", "ReadCallback",
+                     "ReadThroughCallback", "KeepShape")
             ensure(all(f"Graded replay {name} {domain}: SHA256" in emitted for name in names),
                    "indexed record projections lost their grade receipts")
 
@@ -869,7 +872,8 @@ public definition Fn(Vec<Nat, (frame.Extent + frame.Extent)> values @ NatExact(1
             verified, _ = rocq_cache.use_cached_prelude(emitted + f"""
 Import {module}.
 Theorem read_record_extent : forall n (samples : @holdfast_Vec nat (n + n)),
-  {functions['ReadConstructed']} n samples = n /\\ {functions['ReadLocal']} {frame} = n /\\
+  {functions['ReadConstructed']} n samples = n /\\
+  {functions['ReadConstructedPlus']} n samples = 1 + (n + 2) /\\ {functions['ReadLocal']} {frame} = n /\\
   {functions['ReadPacked']} {frame} = n /\\
   {functions['ReadThroughCallback']} {frame} = n /\\ {functions['KeepShape']} {frame} samples = samples.
 Proof. repeat split; reflexivity. Qed.
@@ -885,6 +889,9 @@ Print Assumptions read_record_extent.
             for original, replacement, diagnostic in (
                 (f"samples @ {domain}(1)) =>\n    Provider.Frame(n, Samples: samples).Extent",
                  f"samples @ {domain}(0)) =>\n    Provider.Frame(n, Samples: samples).Extent", "computation demand"),
+                (f"samples @ {domain}(1)) =>\n    1 + (Provider.Frame(n, Samples: samples).Extent + 2)",
+                 f"samples @ {domain}(0)) =>\n    1 + (Provider.Frame(n, Samples: samples).Extent + 2)",
+                 "computation demand"),
                 (f"frame @ {domain}(0, 4)", f"frame @ {domain}(0, 3)", "type-use demand"),
             ):
                 client.write_text(consumer_source.replace(original, replacement, 1), encoding="utf-8")

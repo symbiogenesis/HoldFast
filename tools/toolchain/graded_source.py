@@ -849,6 +849,14 @@ class IRFix(IRTerm):
     step: IRTerm
 
 
+def _term_as_idx(term: IRTerm) -> IRIdx | None:
+    if isinstance(term, IRNatVal):
+        return term.idx
+    if isinstance(term, IRVar):
+        return IRIdxVar(term.uid)
+    return None
+
+
 def _db_idx(env_uids: list[int], uid: int) -> int:
     # env_uids stores binders innermost-first (index 0 = innermost).
     try:
@@ -1400,12 +1408,8 @@ class _IRAnalyzer:
 
     def _spec_pair_subj(self, pair: IRTerm, motive: IRTy, mot_uid: int) -> IRTy:
         if isinstance(pair, IRPair):
-            fv = pair.fst_val.idx if isinstance(pair.fst_val, IRNatVal) else (
-                IRIdxVar(pair.fst_val.uid) if isinstance(pair.fst_val, IRVar) else None
-            )
-            sv = pair.snd_val.idx if isinstance(pair.snd_val, IRNatVal) else (
-                IRIdxVar(pair.snd_val.uid) if isinstance(pair.snd_val, IRVar) else None
-            )
+            fv = _term_as_idx(pair.fst_val)
+            sv = _term_as_idx(pair.snd_val)
             if fv is not None and sv is not None:
                 return self._subst_pair_ty(motive, mot_uid, fv, sv)
         elif isinstance(pair, IRVar):
@@ -2949,27 +2953,7 @@ class _CoreLowerer:
             op = _name(node["operator"])
             if op != "+":
                 raise self.protocol.error("unsupported", f"operator '{op}' is outside GradedCore", node)
-            try:
-                return IRNatVal(IRIdxAdd(
-                    self._lower_idx(cast("Node", node["left"]), env, gvars),
-                    self._lower_idx(cast("Node", node["right"]), env, gvars),
-                ))
-            except HoldFastError:
-                lhs_ir = self._lower_expr(cast("Node", node["left"]), env, gvars, expected_ty=IRNat())
-                rhs_ir = self._lower_expr(cast("Node", node["right"]), env, gvars, expected_ty=IRNat())
-                luid = self._fresh_uid()
-                ruid = self._fresh_uid()
-                return IRLet(
-                    luid, f"_add_l{luid}", tuple(_span(cast("Node", node["left"]))),
-                    _gone(self.domain), _gzero(self.domain), IRNat(), lhs_ir,
-                    IRLet(
-                        ruid, f"_add_r{ruid}", tuple(_span(cast("Node", node["right"]))),
-                        _gone(self.domain), _gzero(self.domain), IRNat(), rhs_ir,
-                        IRNatVal(IRIdxAdd(IRIdxVar(luid), IRIdxVar(ruid))),
-                        False,
-                    ),
-                    False,
-                )
+            return self._lower_addition(cast("Node", node["left"]), cast("Node", node["right"]), env, gvars)
         if kind == "tuple":
             return self._lower_tuple_expr(node, env, gvars, expected_ty)
         if kind == "if_expression":
@@ -3027,6 +3011,28 @@ class _CoreLowerer:
             term, _ = self._lower_call_expr(node, env, gvars, expected_ty=expected_ty)
             return term
         raise self.protocol.error("unsupported", f"expression '{kind}' is outside GradedCore", node)
+
+    def _lower_addition(
+        self,
+        left: Node,
+        right: Node,
+        env: Mapping[str, tuple[int, str, IRTy]],
+        gvars: Mapping[str, int],
+    ) -> IRTerm:
+        nat = IRNat()
+        lhs = self._lower_expr(left, env, gvars, expected_ty=nat)
+        rhs = self._lower_expr(right, env, gvars, expected_ty=nat)
+        left_index = _term_as_idx(lhs)
+        right_index = _term_as_idx(rhs)
+        if left_index is not None and right_index is not None:
+            return IRNatVal(IRIdxAdd(left_index, right_index))
+
+        left_uid = self._fresh_uid()
+        right_uid = self._fresh_uid()
+        one, zero = _gone(self.domain), _gzero(self.domain)
+        result = IRNatVal(IRIdxAdd(IRIdxVar(left_uid), IRIdxVar(right_uid)))
+        right_let = IRLet(right_uid, f"_add_r{right_uid}", tuple(_span(right)), one, zero, nat, rhs, result)
+        return IRLet(left_uid, f"_add_l{left_uid}", tuple(_span(left)), one, zero, nat, lhs, right_let)
 
     def _lower_member_expr(
         self,
