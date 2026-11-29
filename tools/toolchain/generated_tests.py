@@ -46,13 +46,10 @@ EXPECTED_LICENSE_SHA256: dict[str, tuple[str, str]] = {
 }
 
 EXPECTED_NATIVE_SHA256: frozenset[str] = frozenset({
-    "b7722a385d97a5ce0e0a5800770516ce5557f4abed4503b12b7f8e6c6a202c3b",  # win_arm64 abi3
-    "d53f91b1afbf54b0acbfa42b893221e8248f93fb810271eb9973a098231b7cfd",  # win_amd64 cp314
-    "fd6780187c6b86d727f8ce8fc97defbeb48796bd090afe31200679343c8faa72",  # win_amd64 abi3
-    "1a25e29e9b879fb3de4bdd805e11d416dc8a4fc62d2f81472095fbfa8630ea61",  # manylinux_aarch64 cp314
-    "1c8c1a9e353817caa11a636b89cde86b136cff69fcef0426276e01c134ddabd7",  # manylinux_aarch64 abi3
-    "e40780bfbfb364b2fcc2b65e7baba953e4e1eaacb19fdd39578130889f0ec427",  # manylinux_x86_64 cp314
-    "f5aefc013fbc8d88682e30a70d7fd16c037cbbeb30f99c7d84097a5d6c94d380",  # manylinux_x86_64 abi3
+    "50b988e949c95c481a1096f32805cbb3ef84130daea83257ceb11d1fa296ee92",  # win_arm64
+    "a5cf1b1496acdaf4e9edd82d44fe381c4f6bbf79bdcc87c780f2730305c2947f",  # win_amd64
+    "8398fa292c971eb82ea0920f0cba8ca1ee96dda6d3dd92bb089bd2381c66894f",  # manylinux_aarch64
+    "a8c215c1196ff61a00aebbb72af64a77fc87810243a9c28e08cb831b19652a3b",  # manylinux_x86_64
 })
 
 DEFAULT_SEED = 20261107

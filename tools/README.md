@@ -205,6 +205,12 @@ is kept in the model source, set `VOS_MODEL` to that source directory.
 - **Exact checker pins**: `dependency-groups.dev` in [tools/pyproject.toml](pyproject.toml) pins exact versions of `ty`, `ruff`, and `rumdl`, resolved with `no-build = true`, `python-downloads = "never"`, and `exclude-newer = "3 days"` in [tools/uv.lock](uv.lock).
 - **Reviewed checker schemas**: [tools/ty.toml](ty.toml), [tools/ruff.toml](ruff.toml), and [tools/rumdl.toml](rumdl.toml) are validated against [tools/ty-config.schema.json](ty-config.schema.json), [tools/ruff-config.schema.json](ruff-config.schema.json), and [tools/rumdl-config.schema.json](rumdl-config.schema.json) before any checker runs.
 
+To provision that interpreter with uv, run `uv python install <minor> --default`.
+Put uv's Python executable directory ahead of older installs on Windows and
+Linux. For Windows dispatch, `wsl -u root -e python3 --version` must also report
+the required minor. When installing for that WSL user, set `UV_PYTHON_BIN_DIR`
+to `/usr/local/bin` so the dispatcher can find `python3`.
+
 The [dependency audit workflow](../.github/workflows/dependency-audit.yml) checks
 the locked Python dependency groups against public advisories each week. Run
 `uv audit --project tools --locked --preview-features audit-command` from the

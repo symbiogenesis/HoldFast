@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure
-from toolchain import corpus, toolenv
+from toolchain import corpus, pyversion, toolenv
 
 INDEPENDENT_CASES = True
 
@@ -18,11 +18,12 @@ INDEPENDENT_CASES = True
 def _locked_resolution() -> None:
     uv = shutil.which("uv")
     ensure(uv is not None, "the public tool bootstrap requires uv")
+    minor = pyversion.supported_minor(corpus.find_root())
     with tempfile.TemporaryDirectory(prefix="holdfast-locked-resolution-") as directory:
         root = Path(directory)
         project = root / "pyproject.toml"
         declaration = ('[project]\nname = "holdfast-lock-fixture"\nversion = "0"\n'
-                       'requires-python = ">=3.14,<3.15"\n'
+                       f'requires-python = "=={minor}.*"\n'
                        '[tool.uv]\npackage = false\npython-downloads = "never"\n')
         project.write_text(declaration, encoding="utf-8")
         environment = {**os.environ, "UV_PROJECT_ENVIRONMENT": str(root / "venv")}
