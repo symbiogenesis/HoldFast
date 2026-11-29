@@ -104,6 +104,8 @@ _GRADED_CORE_TYPE_SUBST_PROOFS = (
 _GRADED_CORE_ERASURE_PROOFS = (
     "core_erasure_simulation",
     "core_closed_erasure_sound",
+    "core_source_open_erasure_sound",
+    "core_source_open_sub_erasure_sound",
     "core_source_erasure_sound",
     "core_source_sub_erasure_sound",
     "core_zero_var_non_interference",
@@ -192,6 +194,131 @@ Redirect "Assumptions{domain}" Print Assumptions call_erased.
             assumptions = (directory / f"Assumptions{domain}.out").read_text(encoding="utf-8")
             solver_ledger.audit(assumptions, 1, proof.stem, ())
         rocq_cache.check_kernel(directory, ["NatExactReplay", "NatBoundReplay"])
+
+
+def _open_source_erasure_composition() -> None:
+    provider = """module GradedOpenProvider;
+
+record Box<T, grade q : NatExact>(T Value @ q);
+
+definition Fn(Nat x @ NatExact(1)) -> Nat Open(
+    Nat ignored @ NatExact(0), Box<Nat, 2> box @ NatExact(1), Vec<Nat, (ignored)> witness @ NatExact(0)
+) =>
+    match (box) as whole : Fn(Nat x @ NatExact(1)) -> Nat {
+        Box(value) => (Nat x @ NatExact(1)) => x + value + value,
+    };
+"""
+    consumer = """module GradedOpenConsumer;
+
+definition Nat Call(Fn(Nat x @ NatExact(1)) -> Nat callback @ NatExact(1)) => callback(5);
+"""
+    compiler = [*proofenv.rocq_command(), "-q"]
+    with tempfile.TemporaryDirectory(prefix="holdfast-graded-open-erasure-") as temporary:
+        directory = Path(temporary)
+        rocq_cache.materialize_repo_units(
+            TOOLS.parent, directory, (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure"),
+            compiler=compiler,
+        )
+        for domain, check, bridge, law in (
+            ("NatExact", "source_check_core", "core_source_open_erasure_sound", "nat_exact_erasure"),
+            ("NatBound", "source_check_core_sub", "core_source_open_sub_erasure_sound", "nat_bound_erasure"),
+        ):
+            provider_source = provider.replace("NatExact", domain)
+            if domain == "NatBound":
+                provider_source = provider_source.replace("Box<Nat, 2> box @ NatBound(1)", "Box<Nat, 3> box @ NatBound(2)")
+            units = []
+            for role, declaration, source in (("Provider", "Open", provider_source),
+                                              ("Consumer", "Call", consumer.replace("NatExact", domain))):
+                candidate = directory / f"{domain}{role}.hf"
+                candidate.write_text(source, encoding="utf-8")
+                status, output, error = _source_command(candidate, declaration, "--domain", domain)
+                ensure(status == 0, error)
+                units.append((f"{domain}{role}.v", cast("str", json.loads(output)["gallina"]).encode("utf-8")))
+            rocq_cache.materialize_units(directory, units, compiler=compiler)
+
+            invalid = directory / f"{domain}Invalid.hf"
+            invalid.write_text(provider_source.replace("x + value + value", "x + value + value + ignored"),
+                               encoding="utf-8")
+            status, _, error = _source_command(invalid, "Open", "--domain", domain)
+            ensure(status != 0 and "computation demand (expected 0, got 1)" in error, error)
+
+            proof = directory / f"{domain}OpenReplay.v"
+            proof.write_text(f"""From Stdlib Require Import List.
+Require Import graded_domains graded_core graded_core_source graded_core_metatheory graded_core_erasure.
+Require {domain}Provider {domain}Consumer.
+Import ListNotations GradedDomains GradedCore GradedCoreSource GradedCoreMetatheory GradedCoreErasure.
+Module Provider := {domain}Provider.
+Module Consumer := {domain}Consumer.
+
+Definition provider_input ignored : list (@crval Provider._D) := [RErased; RBox (RNat 4); RNat ignored].
+Definition provider_erased_input : list (@ecval Provider._D) := [EVErased; EVBox (EVNat 4); EVErased].
+Definition provider_value ignored :=
+  match eval_cterm 16 (provider_input ignored) Provider.source_open_term_1 with
+  | Some callback => callback
+  | None => RErased
+  end.
+
+Definition provider_rows : list (list (grade Provider._D)) := [[0; 1; 0]; [0; 0; 0]; [0; 0; 0]; [0; 1]; [0]; []].
+Example provider_checked :
+  {check} Provider.source_open_env_1 Provider.source_open_term_1 Provider.source_open_type_1 = Ok provider_rows.
+Proof. exact (f_equal (fun reports => hd (Ok []) reports) Provider.source_rows_match). Qed.
+
+Theorem provider_related : forall ignored, exists callback,
+  eval_ecterm 16 provider_erased_input (erase_cterm Provider.source_open_env_1 Provider.source_open_term_1) =
+    Some callback /\\
+  ValRel (eval_dcty 0 [DNat; DNat; DNat] Provider.source_open_type_1) (provider_value ignored) callback.
+Proof.
+  intro ignored.
+  eapply {bridge} with (rows := provider_rows) (rho := provider_input ignored).
+  - exact {law}.
+  - exact provider_checked.
+  - cbn; tauto.
+  - unfold EnvRel. repeat split.
+    intros [| [| [|y]]] entry Hlookup Hused.
+    + exfalso; apply Hused; reflexivity.
+    + inversion Hlookup; subst entry.
+      exists (RBox (RNat 4)), (EVBox (EVNat 4)). repeat split.
+      apply VR_Box; [discriminate | constructor].
+    + exfalso; apply Hused; reflexivity.
+    + destruct y; discriminate.
+  - reflexivity.
+Qed.
+
+Definition consumer_rows : list (list (grade Consumer._D)) := [[1]; [0]; [0]; []].
+Example consumer_checked :
+  {check} Consumer.source_open_env_1 Consumer.source_open_term_1 Consumer.source_open_type_1 = Ok consumer_rows.
+Proof. exact (f_equal (fun reports => hd (Ok []) reports) Consumer.source_rows_match). Qed.
+
+Theorem open_callback_replay : forall ignored, exists callback,
+  eval_ecterm 16 provider_erased_input (erase_cterm Provider.source_open_env_1 Provider.source_open_term_1) =
+    Some callback /\\
+  ValRel (eval_dcty 0 [DNat; DNat; DNat] Provider.source_open_type_1) (provider_value ignored) callback /\\
+  eval_ecterm 16 [callback] (erase_cterm Consumer.source_open_env_1 Consumer.source_open_term_1) = Some (EVNat 13).
+Proof.
+  intro ignored.
+  destruct (provider_related ignored) as (callback & Hprovider & Hcallback).
+  assert (Henv : EnvRel [DNat] Consumer.source_open_env_1 (hd [] consumer_rows) [provider_value ignored] [callback]).
+  {{ unfold EnvRel. repeat split.
+     intros [|y] entry Hlookup _.
+     - inversion Hlookup; subst entry.
+       exists (provider_value ignored), callback. repeat split; exact Hcallback.
+     - destruct y; discriminate. }}
+  assert (Hwf : erasure_wf_cterm Consumer.source_open_env_1 Consumer.source_open_term_1) by (cbn; tauto).
+  assert (Hrun : eval_cterm 16 [provider_value ignored] Consumer.source_open_term_1 = Some (RNat 13)) by reflexivity.
+  destruct ({bridge} _ 16 [DNat] _ _ _ consumer_rows _ _ _ {law} consumer_checked Hwf Henv Hrun)
+    as (result & Hconsumer & Hresult).
+  inversion Hresult; subst result.
+  exists callback. repeat split; assumption.
+Qed.
+
+Redirect "{domain}OpenAssumptions" Print Assumptions open_callback_replay.
+""", encoding="utf-8")
+            replay = subprocess.run([*compiler, proof.name], cwd=directory, capture_output=True,
+                                    text=True, encoding="utf-8", check=False, timeout=30)
+            ensure(replay.returncode == 0, replay.stderr)
+            assumptions = (directory / f"{domain}OpenAssumptions.out").read_text(encoding="utf-8")
+            solver_ledger.audit(assumptions, 1, proof.stem, ())
+        rocq_cache.check_kernel(directory, ["NatExactOpenReplay", "NatBoundOpenReplay"])
 
 
 def _asymmetric_record_erasure_replay() -> None:
@@ -353,6 +480,9 @@ def cases() -> list[Case]:
              lane="toolchain"),
         Case("graded source evaluator and erasure agree through a higher-order box call",
              _source_erasure_replay,
+             lane="toolchain"),
+        Case("graded open erasure composes a box provider with an independent callback consumer",
+             _open_source_erasure_composition,
              lane="toolchain"),
         Case("graded source evaluator and erasure agree for asymmetric record fields",
              _asymmetric_record_erasure_replay,

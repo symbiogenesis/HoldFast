@@ -4965,6 +4965,12 @@ Proof.
     cbn [eval_ecterm cresult_type]. rewrite Hevsc. exists ev; split; [exact Hevf | rewrite Hres_eq; exact Hrelf].
 Qed.
 
+Lemma env_rel_empty : forall (D : JoinDomain) (demand : list (grade D)),
+  EnvRel [] [] demand [] [].
+Proof.
+  repeat split; intros y e Hlk; destruct y; discriminate.
+Qed.
+
 Theorem core_closed_erasure_sound : forall (D : JoinDomain) fuel (t : cterm D) j v,
   ErasureDomain D ->
   CoreDerives [] t j ->
@@ -4976,7 +4982,43 @@ Theorem core_closed_erasure_sound : forall (D : JoinDomain) fuel (t : cterm D) j
 Proof.
   intros D fuel t j v ED Hd Hwf Hev.
   eapply core_erasure_simulation; [exact ED | exact Hd | exact Hwf | | exact Hev].
-  repeat split; intros y e Hlk; destruct y; discriminate.
+  apply env_rel_empty.
+Qed.
+
+Theorem core_source_open_erasure_sound : forall (D : JoinDomain) fuel theta env (t : cterm D)
+    expected rows rho erho v,
+  ErasureDomain D ->
+  source_check_core env t expected = Ok rows ->
+  erasure_wf_cterm env t ->
+  EnvRel theta env (hd [] rows) rho erho ->
+  eval_cterm fuel rho t = Some v ->
+  exists ev,
+    eval_ecterm fuel erho (erase_cterm env t) = Some ev /\
+    ValRel (eval_dcty 0 theta expected) v ev.
+Proof.
+  intros D fuel theta env t expected rows rho erho v ED Hcheck Hwf Henv Heval.
+  apply source_check_core_sound in Hcheck as (j & exp_row & _ & Hderives & _ & Hty & ->).
+  rewrite <- (eval_dcty_alpha_eq D (cresult_type j) expected 0 theta Hty).
+  exact (core_erasure_simulation D fuel theta env t j rho erho v ED Hderives Hwf Henv Heval).
+Qed.
+
+Theorem core_source_open_sub_erasure_sound : forall (D : JoinDomain) fuel theta env (t : cterm D)
+    expected rows rho erho v,
+  ErasureDomain D ->
+  source_check_core_sub env t expected = Ok rows ->
+  erasure_wf_cterm env t ->
+  EnvRel theta env (hd [] rows) rho erho ->
+  eval_cterm fuel rho t = Some v ->
+  exists ev,
+    eval_ecterm fuel erho (erase_cterm env t) = Some ev /\
+    ValRel (eval_dcty 0 theta expected) v ev.
+Proof.
+  intros D fuel theta env t expected rows rho erho v ED Hcheck Hwf Henv Heval.
+  apply source_check_core_sub_sound in Hcheck as (j & exp_row & _ & Hderives & _ & Hsub & ->).
+  destruct (core_erasure_simulation D fuel theta env t j rho erho v ED Hderives Hwf Henv Heval)
+    as (ev & Herase & Hrel).
+  exists ev. split; [exact Herase |].
+  eapply ValRel_subty; [exact ED | eapply Subty_eval_dcty; exact Hsub | exact Hrel].
 Qed.
 
 Theorem core_source_erasure_sound : forall (D : JoinDomain) fuel (t : cterm D) expected rows v,
@@ -4989,9 +5031,8 @@ Theorem core_source_erasure_sound : forall (D : JoinDomain) fuel (t : cterm D) e
     ValRel (eval_dcty 0 [] expected) v ev.
 Proof.
   intros D fuel t expected rows v ED Hcheck Hwf Heval.
-  apply source_check_closed_sound in Hcheck as (j & exp_row & Hderives & _ & Hty & _).
-  rewrite <- (eval_dcty_alpha_eq D (cresult_type j) expected 0 [] Hty).
-  exact (core_closed_erasure_sound D fuel t j v ED Hderives Hwf Heval).
+  eapply core_source_open_erasure_sound; [exact ED | exact Hcheck | exact Hwf | | exact Heval].
+  apply env_rel_empty.
 Qed.
 
 Theorem core_source_sub_erasure_sound : forall (D : JoinDomain) fuel (t : cterm D) expected rows v,
@@ -5004,10 +5045,8 @@ Theorem core_source_sub_erasure_sound : forall (D : JoinDomain) fuel (t : cterm 
     ValRel (eval_dcty 0 [] expected) v ev.
 Proof.
   intros D fuel t expected rows v ED Hcheck Hwf Heval.
-  apply source_check_core_sub_sound in Hcheck as (j & exp_row & _ & Hderives & _ & Hsub & _).
-  destruct (core_closed_erasure_sound D fuel t j v ED Hderives Hwf Heval) as (ev & Herase & Hrel).
-  exists ev. split; [exact Herase |].
-  eapply ValRel_subty; [exact ED | eapply Subty_eval_dcty; exact Hsub | exact Hrel].
+  eapply core_source_open_sub_erasure_sound; [exact ED | exact Hcheck | exact Hwf | | exact Heval].
+  apply env_rel_empty.
 Qed.
 
 Corollary core_zero_computation_irrelevance : forall (D : JoinDomain) fuel (theta : list (@dcty D)) env t j rho erho v,
