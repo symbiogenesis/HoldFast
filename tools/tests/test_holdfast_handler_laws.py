@@ -6,12 +6,11 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import subprocess
 import tempfile
 from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure
-from toolchain import handler_laws, proofenv, rocq_cache, solver_ledger
+from toolchain import handler_laws, rocq_cache, solver_ledger
 from toolchain.handler_laws import (
     BoundSpec,
     ContEventSpec,
@@ -73,41 +72,27 @@ def _emitted_handler_async_rocq_replay() -> None:
         "distinct traces/bounds must compile to distinct Gallina modules",
     )
 
-    base_rocq = (TOOLS / "rocq" / "handler_async_laws.v").read_bytes()
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-handler-emit-") as tmp:
-        directory = Path(tmp)
-        units: list[tuple[str, bytes]] = [("handler_async_laws.v", base_rocq)]
-        unit_names = ["handler_async_laws"]
-        for idx, verdict in enumerate(verdicts, start=1):
-            unit_stem = f"handler_spec_{idx}"
-            units.append((f"{unit_stem}.v", verdict.emitted_gallina.encode("utf-8")))
-            unit_names.append(unit_stem)
-        rocq_cache.materialize_units(directory, units, compiler=compiler)
-
-        audit_targets = (
-            ("handler_spec_1", "HandlerAsyncSpec_ZeroShotDispose", ("spec_computed_matches", "spec_bound_sound", "spec_cont_disposed")),
-            ("handler_spec_2", "HandlerAsyncSpec_OneShotLoanAndDelayWitness", ("spec_computed_matches", "spec_bound_sound", "spec_cont_linear")),
-            ("handler_spec_3", "HandlerAsyncSpec_IncarnationAndCancelArbitration", ("spec_computed_matches", "spec_bound_sound", "spec_incarnation_retired", "spec_spawn_after_latch")),
-        )
-        for idx, (unit_stem, mod_name, thms) in enumerate(audit_targets, start=1):
-            audit_file = directory / f"AuditSpec{idx}.v"
-            lines = [f"Require Import {unit_stem}."]
-            lines.extend(f"Print Assumptions {mod_name}.{thm}." for thm in thms)
-            audit_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            report = subprocess.run(
-                [*compiler, audit_file.name],
-                cwd=directory,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=True,
-                timeout=180,
-            )
-            solver_ledger.audit(report.stdout, len(thms), mod_name, ())
-
-        reported_axioms = rocq_cache.check_kernel(directory, unit_names)
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    unit_names = [f"handler_spec_{idx}" for idx in range(1, len(verdicts) + 1)]
+    audit_targets = (
+        ("HandlerAsyncSpec_ZeroShotDispose", ("spec_computed_matches", "spec_bound_sound", "spec_cont_disposed")),
+        ("HandlerAsyncSpec_OneShotLoanAndDelayWitness", ("spec_computed_matches", "spec_bound_sound", "spec_cont_linear")),
+        ("HandlerAsyncSpec_IncarnationAndCancelArbitration", ("spec_computed_matches", "spec_bound_sound", "spec_incarnation_retired", "spec_spawn_after_latch")),
+    )
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [
+            ("handler_async_laws.v", (TOOLS / "rocq" / "handler_async_laws.v").read_bytes()),
+            *[(f"{stem}.v", verdict.emitted_gallina.encode("utf-8"))
+              for stem, verdict in zip(unit_names, verdicts, strict=True)],
+        ],
+        audit_imports=unit_names,
+        theorem_refs=[f"{stem}.{module}.{name}"
+                      for stem, (module, names) in zip(unit_names, audit_targets, strict=True)
+                      for name in names],
+        module_name="HandlerAsyncSpec",
+        audit_filename="AuditSpecs.v",
+        prefix="holdfast-handler-emit-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _positive_handler_and_async_derivations() -> None:
