@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import hashlib
 import json
@@ -4150,18 +4151,6 @@ def _rocq_top_command(compiler: list[str]) -> list[str] | None:
     return None
 
 
-def _drain_stream(stream: TextIO, lines: list[str], sentinel: str | None = None,
-                  event: threading.Event | None = None) -> None:
-    try:
-        while line := stream.readline():
-            lines.append(line)
-            if sentinel is not None and event is not None and sentinel in line:
-                event.set()
-    finally:
-        if event is not None:
-            event.set()
-
-
 def _format_rocq_row_literal(row: list[object], domain: GradeDomain | CustomDomainSpec) -> str:
     def fmt(val: object) -> str:
         if isinstance(val, int) and domain == GradeDomain.PRESENCE:
@@ -4221,94 +4210,6 @@ def _pinned_theorems(lowerer: _CoreLowerer, rows: list[list[list[object]]]) -> s
     return pinned_theorems
 
 
-def _replay_single_session(compiler: list[str], directory: Path, lowerer: _CoreLowerer,
-                           certificate: str) -> tuple[list[list[object]], str] | None:
-    top_cmd = _rocq_top_command(compiler)
-    if top_cmd is None:
-        return None
-    deadline = REPLAY_DEADLINE.get()
-
-    def remaining() -> float:
-        budget = 30.0 if deadline is None else min(30.0, deadline - time.monotonic())
-        if budget <= 0:
-            raise subprocess.TimeoutExpired(top_cmd, 0)
-        return budget
-
-    sentinel = "     = (tt, false)"
-    out_lines: list[str] = []
-    err_lines: list[str] = []
-    phase1_done = threading.Event()
-    proc = subprocess.Popen(
-        top_cmd,
-        cwd=directory,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-    )
-    if proc.stdin is None or proc.stdout is None or proc.stderr is None:
-        raise RuntimeError("failed to open rocq top stdio pipes")
-    stdin_pipe = proc.stdin
-    stdout_pipe = proc.stdout
-    stderr_pipe = proc.stderr
-    out_thread = threading.Thread(
-        target=_drain_stream, args=(stdout_pipe, out_lines, sentinel, phase1_done), daemon=True)
-    err_thread = threading.Thread(
-        target=_drain_stream, args=(stderr_pipe, err_lines), daemon=True)
-    out_thread.start()
-    err_thread.start()
-
-    def run_session() -> tuple[list[list[object]], str]:
-        stdin_pipe.write(certificate + "Check source_replays.\nEval vm_compute in (tt, false).\n")
-        stdin_pipe.flush()
-        budget = remaining()
-        if not phase1_done.wait(timeout=budget):
-            proc.kill()
-            out_thread.join(timeout=2)
-            err_thread.join(timeout=2)
-            proc.wait(timeout=2)
-            raise subprocess.TimeoutExpired(top_cmd, budget)
-        rc = 0 if proc.poll() is None else int(proc.returncode)
-        partial_err = "".join(err_lines)
-        if rc == 0 and "Error:" in partial_err:
-            rc = 1
-        rows = _verdict(lowerer, subprocess.CompletedProcess(
-            top_cmd, rc, "".join(out_lines), partial_err))
-        if proc.poll() is not None:
-            raise RuntimeError("graded source prover exited before row pin")
-        pinned = _pinned_theorems(lowerer, rows)
-        stdin_pipe.write(pinned + "Check source_rows_match.\nQuit.\n")
-        stdin_pipe.flush()
-        stdin_pipe.close()
-        budget = remaining()
-        rc = proc.wait(timeout=budget)
-        out_thread.join(timeout=budget)
-        err_thread.join(timeout=budget)
-        full_out = "".join(out_lines)
-        full_err = "".join(err_lines)
-        if rc != 0 or "Error:" in full_err or "source_rows_match\n     : source_reports =" not in full_out:
-            raise RuntimeError(f"graded demand certificate failed: {full_err.strip()}")
-        return rows[-1], certificate + pinned
-
-    try:
-        return run_session()
-    except BaseException:
-        if proc.poll() is None:
-            with suppress(OSError):
-                proc.kill()
-            with suppress(OSError, subprocess.SubprocessError):
-                proc.wait(timeout=2)
-        raise
-    finally:
-        with suppress(OSError):
-            stdin_pipe.close()
-        with suppress(OSError):
-            stdout_pipe.close()
-        with suppress(OSError):
-            stderr_pipe.close()
-
-
 class _PersistentRocqSession:
     """Long-lived ``rocq top -q`` worker keeping graded support units loaded across declarations."""
 
@@ -4366,10 +4267,11 @@ class _PersistentRocqSession:
 
     def _drain(self, stream: TextIO, lines: list[str], is_stdout: bool) -> None:
         try:
-            while line := stream.readline():
-                with self._cond:
-                    lines.append(line)
-                    self._cond.notify_all()
+            with suppress(ValueError, OSError):
+                while line := stream.readline():
+                    with self._cond:
+                        lines.append(line)
+                        self._cond.notify_all()
         finally:
             with self._cond:
                 if is_stdout:
@@ -4533,11 +4435,95 @@ class SharedReplayContext:
         return self.session
 
 
+@dataclass
+class _CheckSessionState:
+    root: Path
+    compiler: tuple[str, ...]
+    top_cmd: list[str]
+    temp_dir: tempfile.TemporaryDirectory[str]
+    kernel_hashes: dict[str, str]
+    session: _PersistentRocqSession | None = None
+
+
+_CHECK_SESSION_LOCK = threading.RLock()
+_CHECK_SESSION_STATE: _CheckSessionState | None = None
+
+
+def _close_check_session() -> None:
+    global _CHECK_SESSION_STATE  # noqa: PLW0603
+    with _CHECK_SESSION_LOCK:
+        state = _CHECK_SESSION_STATE
+        _CHECK_SESSION_STATE = None
+    if state is not None:
+        if state.session is not None:
+            with suppress(Exception):
+                state.session.close()
+        with suppress(OSError):
+            state.temp_dir.cleanup()
+
+
+atexit.register(_close_check_session)
+
+
+def _get_default_session(
+    root: Path, compiler: list[str],
+) -> tuple[_PersistentRocqSession, dict[str, str]] | None:
+    global _CHECK_SESSION_STATE  # noqa: PLW0603
+    if (
+        globals().get("_run_rocq") is not _REAL_RUN_ROCQ
+        or globals().get("_support") is not _REAL_SUPPORT
+    ):
+        return None
+    top_cmd = _rocq_top_command(compiler)
+    if top_cmd is None:
+        return None
+    resolved_root = root.resolve()
+    compiler_key = tuple(compiler)
+    with _CHECK_SESSION_LOCK:
+        state = _CHECK_SESSION_STATE
+        if state is None or state.root != resolved_root or state.compiler != compiler_key:
+            _close_check_session()
+            temp_dir = tempfile.TemporaryDirectory(prefix="holdfast-graded-source-")
+            try:
+                kernel_hashes = _support(root, compiler, Path(temp_dir.name), SUPPORT_FILES)
+            except BaseException:
+                with suppress(OSError):
+                    temp_dir.cleanup()
+                raise
+            state = _CheckSessionState(resolved_root, compiler_key, top_cmd, temp_dir, kernel_hashes)
+            _CHECK_SESSION_STATE = state
+        if state.session is None or not state.session.is_alive:
+            state.session = _PersistentRocqSession(state.top_cmd, Path(state.temp_dir.name))
+        return state.session, dict(state.kernel_hashes)
+
+
+def _replay_with_default_session(
+    root: Path,
+    compiler: list[str],
+    lowerer: _CoreLowerer,
+    certificate: str,
+) -> tuple[dict[str, str], list[list[object]], str] | None:
+    if not certificate.startswith(_CERT_HEADER):
+        return None
+    with _CHECK_SESSION_LOCK:
+        resolved = _get_default_session(root, compiler)
+        if resolved is None:
+            return None
+        session, kernel_hashes = resolved
+        try:
+            demand, checked_certificate = session.replay(lowerer, certificate)
+        except Exception as exc:
+            if _CHECK_SESSION_STATE is not None and _CHECK_SESSION_STATE.session is session:
+                _CHECK_SESSION_STATE.session = None
+            session.close()
+            if isinstance(exc, (HoldFastError, subprocess.TimeoutExpired)):
+                raise
+            return None
+        return kernel_hashes, demand, checked_certificate
+
+
 def _replay(compiler: list[str], directory: Path, lowerer: _CoreLowerer,
             certificate: str) -> tuple[list[list[object]], str]:
-    single = _replay_single_session(compiler, directory, lowerer, certificate)
-    if single is not None:
-        return single
     (directory / "SourceReplay.v").write_text(certificate, encoding="utf-8", newline="\n")
     rows = _verdict(lowerer, _run_rocq(compiler, directory, "SourceReplay.v"))
     pinned_theorems = _pinned_theorems(lowerer, rows)
@@ -4881,10 +4867,14 @@ def check(
     source_hash = hashlib.sha256(snapshot.data).hexdigest()
     certificate = _certificate(definitions, source_hash, effective_domain)
     compiler = proofenv.rocq_command()
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-source-") as temporary:
-        directory = Path(temporary)
-        kernel_hashes = _support(root, compiler, directory, SUPPORT_FILES)
-        demand, certificate = _replay(compiler, directory, lowerer, certificate)
+    replayed = _replay_with_default_session(root, compiler, lowerer, certificate)
+    if replayed is not None:
+        kernel_hashes, demand, certificate = replayed
+    else:
+        with tempfile.TemporaryDirectory(prefix="holdfast-graded-source-") as temporary:
+            directory = Path(temporary)
+            kernel_hashes = _support(root, compiler, directory, SUPPORT_FILES)
+            demand, certificate = _replay(compiler, directory, lowerer, certificate)
     ensure_unchanged(snapshot)
 
     params_decl = list(selected.top_params)
