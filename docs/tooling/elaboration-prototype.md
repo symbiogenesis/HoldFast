@@ -28,11 +28,14 @@ Locked modules can export a record with a natural index and a vector indexed
 by it. The vector element is `Nat` or the record's single type parameter.
 Clients construct it by qualified name, supply the element type for a generic
 constructor, pass and return it through imported callables, and specialize
-match motives from its fields. Replay binds declaration identity and exact
-provider source, checks the element type and extent, and refuses identical
-shapes from other declarations.
+match motives from its fields. Construction and constructor matching accept
+a positional prefix followed by field labels in provider declaration order.
+Replay binds declaration identity and exact provider source, checks labels,
+element type and extent, and refuses identical shapes from other declarations.
 [Exported record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_exported_indexed_record) ·
-[Type-parametric replay](../../tools/tests/test_holdfast_graded_client.py#_locked_polymorphic_indexed_record)
+[Type-parametric replay](../../tools/tests/test_holdfast_graded_client.py#_locked_polymorphic_indexed_record) ·
+[Call labels](../language/surface-grammar.md#concise-authoring-syntax) ·
+[Pattern labels](../language/surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration)
 
 A canonical `Box` keeps grade and payload distinct. Clients can construct,
 open, pass and return it across graded callables and public locked-module
