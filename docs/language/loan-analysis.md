@@ -133,6 +133,13 @@ only one incoming footprint. An
 checks conflict and restoration locations while varying each branch's reads and
 writes. Unsupported operations and budget exhaustion have distinct refusal cases.
 
+The [abstract resource certificate](../../tools/rocq/loan_soundness.v) supplies
+successor points from the graph entry to a declared exit. Replay checks each
+edge and executes the instruction stored at its source point. The
+[scoped lending replay](../../tools/tests/test_holdfast_loan_returns.py#_replay_lending_source_graph)
+exercises the back edge and the break exit, as well as omitted edges and an
+overlapping direct owner write during the element loan.
+
 ## Conditional borrowing comparison
 
 The [first-release checker](first-release.md#default-borrow-checking) uses

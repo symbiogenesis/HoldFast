@@ -148,8 +148,7 @@ class _Elaborator(
         self.navigation: Navigation | None = None
         self.checked_grade_annotations: set[int] = set()
         self.checked_caller_required: dict[str, str] = {}
-        self.graded_box_type: str | None = None
-        self.graded_box_domain: str | None = None
+        self.graded_box_export: graded_source.BoxExport | None = None
         self.checked_receivers: dict[tuple[int, ...], loans._Receiver | None] = {}
         self.checked_scalar_calls: set[tuple[int, ...]] = set()
         self.scalar_callables: set[str] = set()
@@ -3193,6 +3192,7 @@ def _elaborate_module(
     snapshot, root, elaborator = prepared.snapshot, prepared.root, prepared.elaborator
     protocol = elaborator.protocol
     source = protocol.source
+    source_digest = hashlib.sha256(source).hexdigest()
     try:
         elaborator.require_word_proofs = require_word_proofs
         elaborator.enable_zero_type_use_skip = enable_zero_type_use_skip
@@ -3233,9 +3233,9 @@ def _elaborate_module(
             elaborator.checked_zero_type_codomains.update(mod.checked_zero_type_codomains)
             elaborator.zero_type_use_decl_binders.update(mod.zero_type_use_decl_binders)
         imported_boxes = {
-            mod.graded_box_type: graded_source.GradeDomain(mod.graded_box_domain)
+            export.identity: export
             for mod in elaborator.available_modules.values()
-            if mod.graded_box_type is not None and mod.graded_box_domain is not None
+            if (export := mod.graded_box_export) is not None
         }
 
         def resolve_grade_import(name: str) -> tuple[str, graded_source.GradeExport] | None:
@@ -3246,7 +3246,7 @@ def _elaborate_module(
             export = imported_grade_exports.get(identity)
             return (identity, export) if export is not None else None
 
-        def resolve_box_import(name: str) -> graded_source.GradeDomain | None:
+        def resolve_box_import(name: str) -> graded_source.BoxExport | None:
             record = elaborator.records.get(name)
             if record is None:
                 return None
@@ -3291,8 +3291,9 @@ def _elaborate_module(
                 if declaration is grade_replay.box and grade_replay.box_domain is not None:
                     box_record = elaborator.records.get("Box")
                     if box_record is not None and declaration["modifiers"] == ["public"]:
-                        elaborator.graded_box_type = box_record.type_const
-                        elaborator.graded_box_domain = grade_replay.box_domain.value
+                        elaborator.graded_box_export = graded_source.BoxExport(
+                            box_record.type_const, source_digest, grade_replay.box_domain
+                        )
                 if elaborator.freeze_checks:
                     elaborator.output.append("\n".join(
                         f"Definition {elaborator.emission_prefix}_freeze_check_{first}_{index} : "
@@ -3327,7 +3328,6 @@ def _elaborate_module(
         elaborator.checked_grade_annotations.clear()
         elaborator.grade_exports = {str(elaborator.globals[name].term.value): export
                                     for name, export in grade_replay.exports.items()}
-        source_digest = hashlib.sha256(source).hexdigest()
         with phase("generate-gallina"):
             # REUSE-IgnoreStart
             header = ("(* SPDX-License-Identifier: Apache-2.0 *)\n"

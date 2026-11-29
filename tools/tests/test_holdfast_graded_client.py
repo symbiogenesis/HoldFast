@@ -593,6 +593,66 @@ Print Assumptions round_trip_doubles.
         ensure(bundle.read_bytes() == checked, "box domain mismatch changed the retained bundle")
 
 
+def _locked_box_declaration_domain() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-graded-box-domain-") as temporary:
+        workspace = Path(temporary)
+        lib = _write(workspace, "library", "v1", {}, "BoxProvider") / "module.hf"
+        client = _write(workspace, "main", "v1", {"library": "v1"}, "BoxClient") / "module.hf"
+        provider = "module BoxProvider;\npublic record Box<T, grade q : NatExact>(T Value @ q);\n"
+        consumer = """module BoxClient;
+import BoxProvider { Box as PackageBox };
+/// Doubles the value received from the imported box.
+public definition Nat Twice(Nat input @ NatExact(2)) =>
+    match (PackageBox<Nat, 2>(input)) as whole : Nat { PackageBox(value) => value + value, };
+"""
+        lock = workspace / "holdfast.lock.json"
+        bundle = workspace / "checked.json"
+        lock_command = ["lock-package", str(workspace), "main", "v1", "--output", str(lock)]
+        build_command = ["build-package", str(workspace), str(lock), "--output", str(bundle)]
+
+        def relock() -> None:
+            status, _, error = _parser_command(lock_command)
+            ensure(status == 0, error)
+
+        def receipt() -> str:
+            status, _, error = _parser_command(build_command)
+            ensure(status == 0, error)
+            emitted = str(json.loads(bundle.read_bytes())["modules"]["BoxClient"])
+            return next(line for line in emitted.splitlines() if "Graded replay Twice" in line)
+
+        lib.write_text(provider, encoding="utf-8")
+        client.write_text(consumer, encoding="utf-8")
+        _fmt(client)
+        relock()
+        original_receipt = receipt()
+
+        lib.write_text(provider + "\n", encoding="utf-8")
+        relock()
+        changed_receipt = receipt()
+        checked = bundle.read_bytes()
+
+        lib.write_text(provider.replace("NatExact", "NatBound"), encoding="utf-8")
+        status, output, error = _parser_command(build_command)
+        ensure(status == 1 and not output and "stale" in error, error)
+        relock()
+        status, output, error = _parser_command(build_command)
+        ensure(status == 1 and not output and "Box domain NatBound disagrees with NatExact" in error,
+               error or "locked exact client accepted the bounded Box declaration")
+        ensure(bundle.read_bytes() == checked, "incompatible Box domain replaced the checked bundle")
+        ensure(original_receipt != changed_receipt, "Box provider edit reused the old grade receipt")
+
+        client.write_text("""module BoxClient;
+import BoxProvider as Provider;
+record Box<T, grade q : NatExact>(T Value @ q);
+/// Doubles the value received from the imported box.
+public definition Nat Twice(Provider.Box<Nat, 2> packed @ NatBound(2)) =>
+    match (packed) as whole : Nat { Provider.Box(value) => value + value, };
+""", encoding="utf-8")
+        _fmt(client)
+        relock()
+        ensure("NatBound" in receipt(), "repaired bounded client lost its grade receipt")
+
+
 def _check_protocol_client_behavior(directory: Path, name: str, gallina: str) -> float:
     [route_fn] = re.findall(r"^Definition (\S+_RouteTelemetry) :", gallina, re.MULTILINE)
     [header_fn] = re.findall(r"^Definition (\S+_FrameHeader) :", gallina, re.MULTILINE)
@@ -877,4 +937,6 @@ def cases() -> list[Case]:
             Case("graded type-polymorphic calls through a locked import", _locked_graded_type_import,
                  lane="toolchain"),
             Case("graded box callable and locked module interfaces", _locked_graded_box_import,
-                 lane="toolchain")]
+                 lane="toolchain"),
+            Case("locked box construction and elimination respect the provider domain",
+                 _locked_box_declaration_domain, lane="toolchain")]

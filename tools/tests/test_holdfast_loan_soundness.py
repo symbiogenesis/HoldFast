@@ -76,10 +76,7 @@ Example pos_polonius_branch_cfg :
             cfg_live := [(0, 10); (0, 20); (1, 20); (2, 20); (3, 20)];
             cfg_kills := [(4, 1)];
             cfg_contains := [(0, 10, 1); (0, 20, 1); (1, 20, 1); (2, 20, 1); (3, 20, 1)] |};
-       lc_trace :=
-         [(0, OpBorrow 1 10 None (PRoot 1) LShared, 1);
-          (1, OpRead (PRoot 1) (Some 1), 3);
-          (3, OpEndLoan 1, 4)];
+       lc_successors := [1; 3; 4];
        lc_observed_loans := [1];
        lc_checked_facts := [] |} = true.
 Proof. vm_compute. reflexivity. Qed.
@@ -131,15 +128,7 @@ Example pos_symbolic_2d_and_slice_refinements :
                              (3, 10, 1); (3, 11, 2); (4, 10, 1); (4, 11, 2);
                              (5, 10, 1); (5, 11, 2); (6, 10, 1); (6, 11, 2);
                              (7, 10, 1); (7, 11, 2)] |};
-       lc_trace :=
-         [(0, OpBorrow 1 10 None (PRoot 1) LSharedMut, 1);
-          (1, OpBorrow 2 11 None (PSlice (PRoot 2) 2 2) LExclusive, 2);
-          (2, OpAssumeRefinement 100 (PCell2D (PRoot 1) 0 1) (FEquals 8), 3);
-          (3, OpAssumeRefinement 101 (PElem (PSlice (PRoot 2) 0 2) 0) (FEquals 1), 4);
-          (4, OpStableWrite (PCell2D (PRoot 1) 0 0) (Some 1) 99, 5);
-          (5, OpStableWrite (PSlice (PRoot 2) 2 2) (Some 2) 55, 6);
-          (6, OpUseRefinement 100, 7);
-          (7, OpUseRefinement 101, 8)];
+       lc_successors := [1; 2; 3; 4; 5; 6; 7; 8];
        lc_observed_loans := [1; 2];
        lc_checked_facts := [100; 101] |} = true.
 Proof. vm_compute. reflexivity. Qed.
@@ -171,11 +160,7 @@ Example pos_two_phase_reserve_read_activate :
             cfg_live := [(0, 10); (1, 10); (2, 10); (3, 10)];
             cfg_kills := [];
             cfg_contains := [(0, 10, 1); (1, 10, 1); (2, 10, 1); (3, 10, 1)] |};
-       lc_trace :=
-         [(0, OpReserve 1 10 None (PRoot 1), 1);
-          (1, OpRead (PRoot 1) None, 2);
-          (2, OpActivate 1, 3);
-          (3, OpStableWrite (PRoot 1) (Some 1) 44, 4)];
+       lc_successors := [1; 2; 3; 4];
        lc_observed_loans := [1];
        lc_checked_facts := [] |} = true.
 Proof. vm_compute. reflexivity. Qed.
@@ -201,9 +186,7 @@ Example pos_exclusive_return_restoration :
             cfg_live := [(0, 10); (1, 10)];
             cfg_kills := [];
             cfg_contains := [(0, 10, 1); (1, 10, 1)] |};
-       lc_trace :=
-         [(0, OpBorrow 1 10 None (PRoot 1) LExclusive, 1);
-          (1, OpReturnLoan 1, 2)];
+       lc_successors := [1; 2];
        lc_observed_loans := [1];
        lc_checked_facts := [] |} = true.
 Proof. vm_compute. reflexivity. Qed.
@@ -228,9 +211,7 @@ Example neg_retag_with_live_payload_loan :
             cfg_live := [(0, 1); (1, 1)];
             cfg_kills := [];
             cfg_contains := [(0, 1, 1); (1, 1, 1)] |};
-       lc_trace :=
-         [(0, OpBorrow 1 1 None (PUnionPayload (PRoot 1)) LShared, 1);
-          (1, OpUnstableWrite (PRoot 1) (URetag 9 (VScalar 0)), 2)];
+       lc_successors := [1; 2];
        lc_observed_loans := [1];
        lc_checked_facts := [] |} = false.
 Proof. vm_compute. reflexivity. Qed.
@@ -253,7 +234,7 @@ Example neg_push_at_full_capacity :
             cfg_live := [];
             cfg_kills := [];
             cfg_contains := [] |};
-       lc_trace := [(0, OpCapPreservingPush (PRoot 1) None (VScalar 30), 1)];
+       lc_successors := [1];
        lc_observed_loans := [];
        lc_checked_facts := [] |} = false.
 Proof. vm_compute. reflexivity. Qed.
@@ -276,7 +257,7 @@ Example neg_incomplete_polonius_closure :
             cfg_live := [(0, 10); (1, 10)];
             cfg_kills := [];
             cfg_contains := [(0, 10, 1)] |};
-       lc_trace := [(0, OpBorrow 1 10 None (PRoot 1) LShared, 1)];
+       lc_successors := [1];
        lc_observed_loans := [1];
        lc_checked_facts := [] |} = false.
 Proof. vm_compute. reflexivity. Qed.

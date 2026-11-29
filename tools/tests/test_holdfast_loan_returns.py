@@ -804,7 +804,7 @@ def _replay_lending_source_graph(
     operations = {
         grant.name: "IStep (OpBorrow 1 1 None trial_element LExclusive)",
         read.name: "IStep (OpRead trial_element (Some 1))",
-        write.name: f"IStep (OpStableWrite trial_element (Some 1) {written})",
+        write.name: "write_element",
     }
 
     def nats(values: list[int]) -> str:
@@ -842,7 +842,7 @@ Local Definition trial_element := PElem (PRoot 1) 0.
 Local Definition trial_frame := PElem (PRoot 1) 1.
 Local Definition trial_node p instr successors :=
   {{| cn_point := p; cn_instr := instr; cn_succs := successors |}}.
-Local Definition trial_cfg (restore : cfg_instr) : polonius_cfg :=
+Local Definition trial_cfg (write_element restore : cfg_instr) : polonius_cfg :=
   {{| cfg_entry := {points[graph.entry]}; cfg_nodes := [{'; '.join(entries)}]; cfg_exits := [{points[terminal]}];
      cfg_issues := [({points[grant.name]}, 1, 1)]; cfg_subsets := [];
      cfg_live := [{live}]; cfg_kills := [({restoration_point}, 1)]; cfg_contains := [{contains}] |}}.
@@ -850,8 +850,11 @@ Local Definition trial_state (elements : list owner_val) : machine_state :=
   {{| st_mem := [(1, {{| oe_borrowed := true; oe_val := VContainer 5 2 elements |}})];
      st_loans := []; st_refs := []; st_next_bid := 10 |}}.
 Local Definition trial_input first := trial_state [VScalar first; VScalar 42].
-Local Definition trial_closed := trial_cfg (IStep (OpEndLoan 1)).
-Local Definition trial_open := trial_cfg INop.
+Local Definition trial_write := IStep (OpStableWrite trial_element (Some 1) {written}).
+Local Definition trial_conflict := IStep (OpStableWrite trial_element None {written}).
+Local Definition trial_close := IStep (OpEndLoan 1).
+Local Definition trial_closed := trial_cfg trial_write trial_close.
+Local Definition trial_open := trial_cfg trial_write INop.
 Local Definition observe (result : option (point_id * machine_state)) :=
   match result with
   | Some (_, state) => Some (read_scalar_mem (st_mem state) trial_element,
@@ -877,6 +880,27 @@ Example source_lending_retained_on_break :
   observe (exec_cfg_path (trial_input 0) trial_open (cfg_entry trial_open) [{early}]) = Some (Some 9, Some 42) /\
   check_scoped_loan_exit (trial_input 0) trial_open [{early}] [1] = None.
 Proof. vm_compute. split; reflexivity. Qed.
+
+Local Definition trial_certificate input cfg successors :=
+  {{| lc_init_state := input; lc_cfg := cfg; lc_successors := successors;
+     lc_observed_loans := [1]; lc_checked_facts := [] |}}.
+
+Example source_lending_certificate_follows_back_edge_and_break :
+  check_loan_certificate (trial_certificate (trial_input 4) trial_closed [{normal}]) = true /\
+  check_loan_certificate (trial_certificate (trial_input 0) trial_closed [{early}]) = true.
+Proof. vm_compute. split; reflexivity. Qed.
+
+Example source_lending_certificate_requires_connected_exit :
+  check_loan_certificate (trial_certificate (trial_input 4) trial_closed (tl [{normal}])) = false /\
+  check_loan_certificate (trial_certificate (trial_input 4) trial_closed (removelast [{normal}])) = false.
+Proof. vm_compute. split; reflexivity. Qed.
+
+Example source_lending_certificate_checks_the_written_place :
+  let conflicting := trial_cfg trial_conflict trial_close in
+  check_polonius_closure conflicting = true /\
+  forallb (polonius_node_consistent conflicting) (cfg_nodes conflicting) = true /\
+  check_loan_certificate (trial_certificate (trial_input 0) conflicting [{early}]) = false.
+Proof. vm_compute. repeat split; reflexivity. Qed.
 """
     _replay_loan_certificates(proof, "LendingSourceGraph", batch=batch)
 
