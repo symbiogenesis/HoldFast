@@ -371,7 +371,8 @@ Redirect "RecordAssumptions" Print Assumptions call_erased.
 def _source_cbv_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
     _replay(
         "graded_core_cbv_span", "GradedCoreCbvSpan",
-        ("core_span_sequence_preserves_owner", "checked_slice_box_erasure_preserves_owner"),
+        ("core_span_sequence_preserves_owner", "checked_slice_consumer_erasure_preserves_owner",
+         "checked_slice_box_erasure_preserves_owner"),
         (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span"),
         (("graded_cbv_span_carrier", _PRELUDE),), batch=batch,
     )
@@ -654,6 +655,114 @@ Redirect "{name}Failure" Print Assumptions scoped_box_failure_preserves_writebac
             _audit_erasure_proof(proof, compiler, batch, f"{name}Return.out", f"{name}Failure.out")
 
 
+def _source_scoped_record_replay(*, batch: rocq_cache.BatchChecker) -> None:
+    source = """module GradedScopedRecord;
+
+record Observation(Nat Extent @ DOMAIN(0), Nat Counter @ DOMAIN(REPEATED));
+
+definition Nat Observe(Nat extent @ DOMAIN(ALLOWANCE)) =>
+    match (Observation(extent, COUNTER)) as whole : Nat {
+        Observation(n, counter) =>
+            let Fn(Vec<Nat, n> values @ DOMAIN(1)) ->
+                Vec<Nat, n> identity @ DOMAIN(0) =
+                (values @ DOMAIN(1)) => values
+            in counter + counter,
+    };
+"""
+    compiler = [*proofenv.rocq_command(), "-q"]
+    for domain, repeated, law in (("NatExact", 2, "nat_exact_erasure"), ("NatBound", 3, "nat_bound_erasure")):
+        for allowance, counter, value, returned, alternate_returned in (
+            (0, "4", "8", 8, 8), (repeated, "extent", "payload + payload", 12, 20),
+        ):
+            erased_input = "EVNat payload" if allowance else "EVErased"
+            input_relation = ("exists (RNat payload), (EVNat payload). repeat split; constructor."
+                              if allowance else "exfalso; apply used; reflexivity.")
+            name = f"{domain}ScopedRecord{allowance}"
+            candidate = batch.work_dir / f"{name}.hf"
+            text = (source.replace("DOMAIN", domain).replace("REPEATED", str(repeated))
+                    .replace("ALLOWANCE", str(allowance)).replace("COUNTER", counter))
+            candidate.write_text(text, encoding="utf-8")
+            status, output, error = _source_command(candidate, "Observe", "--domain", domain)
+            ensure(status == 0, error)
+            certificate = cast("str", json.loads(output)["gallina"])
+            candidate.write_text(text.replace("in counter + counter,", "in counter + counter + n,"), encoding="utf-8")
+            status, _, error = _source_command(candidate, "Observe", "--domain", domain)
+            ensure(status != 0 and "computation demand (expected 0, got 1)" in error, error)
+
+            proof = candidate.with_suffix(".v")
+            proof.write_text(certificate + f"""
+Require Import graded_core_metatheory graded_core_erasure graded_core_cbv_span graded_cbv_span graded_cbv.
+Import GradedCoreMetatheory GradedCoreErasure GradedCoreCbvSpan GradedCbvSpan GradedCbv.
+
+Definition argument failure := store_at 1 1 15 1 {allowance} failure.
+Definition source_input payload : list (@crval _D) := [RNat payload].
+Definition erased_input (payload : nat) : list (@ecval _D) := [{erased_input}].
+Definition opened owner failure :=
+  evaluate_erased_slice_consumer 16 source_open_env_1 source_open_term_1 erased_input (argument failure) owner.
+
+Example type_only_extent_occurs_in_both_callback_types :
+  match source_open_term_1 with
+  | CMatchRecord _ _ _ (CRecordMk _ fields) binders (CLet _ _ _ annotation _ _) =>
+      match extend_record_env source_open_env_1 binders (map (fun '(i, q, ty, _) => (i, q, ty)) fields) with
+      | Ok env => ctype_demand env annotation = Ok [0; 2; 0]
+      | Err _ => False
+      end
+  | _ => False
+  end.
+Proof. vm_compute. reflexivity. Qed.
+
+Example erased_record_retains_only_the_counter :
+  match erase_cterm source_open_env_1 source_open_term_1 with
+  | ECMatchRecord scrutinee _ =>
+      eval_ecterm 16 (erased_input 6) scrutinee = Some (EVRecord [(0, EVErased); (1, EVNat {returned // 2})])
+  | _ => False
+  end.
+Proof. vm_compute. reflexivity. Qed.
+
+Theorem scoped_record_preserves_execution_and_frame : forall owner failure,
+  let final := final_state (opened owner failure) in
+  opened owner failure = evaluate_slice_consumer 16 source_open_term_1 source_input (argument failure) owner /\\
+  span_descriptor final = span_descriptor owner /\\
+  (forall index, graded_cbv_span_carrier.holdfast_int_ne 4 (owner_index (argument failure)) index = true ->
+    span_read final index = span_read owner index).
+Proof.
+  intros owner failure. unfold opened.
+  eapply checked_slice_consumer_erasure_preserves_owner with (theta := [DNat]) (rows := [[{allowance}]; [0]; [0]; []]).
+  - exact {law}.
+  - change (source_check_core_sub source_open_env_1 source_open_term_1 source_open_type_1 =
+      Ok [[{allowance}]; [0]; [0]; []]).
+    vm_compute. reflexivity.
+  - cbn; tauto.
+  - intros payload. cbn [hd]. unfold EnvRel. repeat split.
+    intros [| index] entry found used; [| destruct index; discriminate].
+    inversion found; subst entry. {input_relation}
+  - intros payload _. exists ({value}). reflexivity.
+Qed.
+
+Definition expected_final := span_write initial_owner (at_index 2) (byte 15).
+Definition expected_trace := [SliceBorrowed (at_index 1) (at_index 2);
+  ElementWritten (at_index 2) (byte 15); OwnerRestored].
+
+Theorem scoped_record_returns_after_writeback_and_restoration :
+  opened initial_owner None = {{| final_state := expected_final; trace := expected_trace; result := Returned {returned} |}}.
+Proof. rewrite (proj1 (scoped_record_preserves_execution_and_frame initial_owner None)). reflexivity. Qed.
+
+Theorem scoped_record_failure_preserves_writeback_and_restoration :
+  opened initial_owner (Some 11) = {{| final_state := expected_final; trace := expected_trace; result := Failed 11 |}}.
+Proof. rewrite (proj1 (scoped_record_preserves_execution_and_frame initial_owner (Some 11))). reflexivity. Qed.
+
+Theorem changed_payload_observation :
+  let actual := opened (span_write initial_owner (at_index 2) (byte 10)) None in
+  (trace actual, result actual) = (expected_trace, Returned {alternate_returned}).
+Proof. reflexivity. Qed.
+
+Redirect "{name}Changed" Print Assumptions changed_payload_observation.
+Redirect "{name}Return" Print Assumptions scoped_record_returns_after_writeback_and_restoration.
+Redirect "{name}Failure" Print Assumptions scoped_record_failure_preserves_writeback_and_restoration.
+""", encoding="utf-8")
+            _audit_erasure_proof(proof, compiler, batch, f"{name}Return.out", f"{name}Failure.out", f"{name}Changed.out")
+
+
 def _q25cb_substitution_skipping_benchmark() -> None:
     """Verify zero-type-use skipping matches full substitution and measure deep telescope timing."""
     depth = 40
@@ -762,6 +871,9 @@ def cases() -> list[Case]:
              lane="toolchain"),
         Case("graded source box erasure preserves scoped writeback, restoration, and failure",
              partial(_source_scoped_box_replay, batch=batch),
+             lane="toolchain"),
+        Case("graded source record erasure preserves scoped writeback, restoration, and failure",
+             partial(_source_scoped_record_replay, batch=batch),
              lane="toolchain"),
         Case("kernel check metatheory, semiring, and erasure proofs with rocqchk",
              batch.verify_all,
