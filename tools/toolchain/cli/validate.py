@@ -3,6 +3,7 @@
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from toolchain import corpus, env, proofenv
-from toolchain.cli.test import switches
 
 DEFAULT_JOBS = 8 if sys.platform == "win32" else max(1, os.process_cpu_count() or 8)
 TAIL_BYTES = 16_384
@@ -24,13 +24,17 @@ class Step:
 
 
 def require_toolchains() -> int:
-    """Refuse full validation when either exact native opam switch is absent."""
-    installed = switches()
-    missing = sorted({env.SAIL_SWITCH, proofenv.ROCQ_SWITCH} - installed)
+    """Check the tools and external inputs needed by the full native profile."""
+    missing = proofenv.toolchain_findings() + env.target_findings()
+    if shutil.which("node") is None:
+        missing.append("Node.js (node) on guest PATH")
     if missing:
-        print("FAIL full validation: missing required opam switch(es): " + ", ".join(missing))
+        print("FAIL full validation: missing native prerequisites")
+        for item in missing:
+            print(f"  - {item}")
+        print("See tools/README.md for native tooling setup.")
         return 1
-    print("Both required Sail and Rocq opam switches are installed; qualification checks their contents.")
+    print("Native parser, proof, and simulator prerequisites are available.")
     return 0
 
 

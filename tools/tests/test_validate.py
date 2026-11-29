@@ -39,14 +39,22 @@ def _profiles() -> None:
 
 
 def _prerequisites() -> None:
-    required = {env.SAIL_SWITCH, proofenv.ROCQ_SWITCH}
-    for installed in (set(), {env.SAIL_SWITCH}, {proofenv.ROCQ_SWITCH}, required):
+    switches = set(proofenv.SWITCH_TOOLS)
+    tools = {"opam", "make", "cc", "readelf", "node"}
+    for missing in (switches, tools, {proofenv.MENHIR_SWITCH, "cc", "profile", "Stdlib"}, set()):
         output = StringIO()
-        with patch.object(validate, "switches", return_value=installed), redirect_stdout(output):
+        with (
+            patch.object(proofenv, "switch_bin",
+                         side_effect=lambda switch, missing=missing: None if switch in missing else Path(switch)),
+            patch.object(proofenv.Path, "is_file", return_value="Stdlib" not in missing),
+            patch.object(validate.shutil, "which", side_effect=lambda tool, missing=missing: None if tool in missing else tool),
+            patch.object(env, "target_findings", return_value=["simulator profile"] if "profile" in missing else []),
+            redirect_stdout(output),
+        ):
             code = validate.require_toolchains()
-        ensure(code == (0 if installed == required else 1), "full prerequisite admitted a missing switch")
-        for missing in required - installed:
-            ensure(missing in output.getvalue(), "prerequisite failure hid the missing exact switch")
+        ensure(code == bool(missing), "full prerequisite admitted missing tools or inputs")
+        for subject in missing:
+            ensure(subject in output.getvalue(), f"prerequisite failure hid {subject}")
 
 
 def _step_execution() -> None:
@@ -113,7 +121,7 @@ def _cli_selection_and_errors() -> None:
 
 def cases() -> list[Case]:
     return [Case("validation-profiles-preserve-required-platform-coverage", _profiles),
-            Case("full-validation-requires-both-exact-opam-switches", _prerequisites),
+            Case("full-validation-requires-native-tools-and-simulator-inputs", _prerequisites),
             Case("validation-executes-required-steps-and-retains-logs", _step_execution),
             Case("validation-fails-fast-on-exit-timeout-and-launch-failure", _fail_fast),
             Case("validation-failure-tail-is-bounded", _bounded_log_tail),

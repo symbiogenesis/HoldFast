@@ -99,6 +99,17 @@ def _required_toolchain_lane() -> None:
                "available required native lane did not execute all its selected cases")
 
 
+def _native_lanes() -> None:
+    with (
+        patch.object(runner, "LANE", "guest"),
+        patch.object(runner.shutil, "which", return_value="readelf"),
+        patch.object(runner.proofenv, "toolchain_findings", side_effect=([], ["menhir"])),
+        patch.object(runner.env, "target_findings", side_effect=(["simulator"], [])),
+    ):
+        ensure(runner._lanes() == {"any", "guest", "toolchain"}, "the parser lane requires a simulator")
+        ensure(runner._lanes() == {"any", "guest", "target"}, "the simulator lane requires a parser")
+
+
 def _lpt_and_fanout_merging() -> None:
     calls: list[tuple[str, int]] = []
     loaded: list[str] = []
@@ -137,4 +148,5 @@ def cases() -> list[Case]:
             Case("runner retains skipped coverage alongside failures", _failure_coverage),
             Case("runner aggregates coverage in reports and timings", _aggregate_coverage),
             Case("runner schedules LPT slices and merges independent fan-out", _lpt_and_fanout_merging),
-            Case("runner can require the native toolchain lane", _required_toolchain_lane)]
+            Case("runner can require the native toolchain lane", _required_toolchain_lane),
+            Case("runner selects parser and simulator lanes independently", _native_lanes)]

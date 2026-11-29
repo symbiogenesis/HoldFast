@@ -14,10 +14,8 @@ compiler: [
 ]
 roots: [
   "ocaml-base-compiler.5.4.1"
-  "ocamlfind.1.9.8"
   "rocq-core.9.3.0"
   "rocq-stdlib.9.2.0"
-  "rocq-stdpp.1.13.0"
 ]
 installed: [
   "base-bigarray.base"
@@ -39,6 +37,5 @@ installed: [
   "rocq-core.9.3.0"
   "rocq-runtime.9.3.0"
   "rocq-stdlib.9.2.0"
-  "rocq-stdpp.1.13.0"
   "zarith.1.14"
 ]

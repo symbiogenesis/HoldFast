@@ -23,23 +23,27 @@ VOLATILE_FILESYSTEMS: frozenset[str] = frozenset({"tmpfs", "ramfs"})
 # Linux mount table read by `filesystem()`.
 MOUNTINFO = Path("/proc/self/mountinfo")
 
+MENHIR_VERSION = "20260209"
 OCAML_VERSION = "5.4.1"
 OPAM_LOCKS = Path(__file__).resolve().parents[1] / "opam"
 
 ROCQ_VERSION = "9.3.0"
 PATH_TIMEOUT = 10
-ROCQ_SWITCH = f"verifiedos-rocq-{ROCQ_VERSION}-ocaml-{OCAML_VERSION}"
+MENHIR_SWITCH = f"holdfast-menhir-{MENHIR_VERSION}-ocaml-{OCAML_VERSION}"
+ROCQ_SWITCH = f"holdfast-rocq-{ROCQ_VERSION}-ocaml-{OCAML_VERSION}"
 
-ROCQ_INSTALL: tuple[tuple[str, ...], ...] = (
-    ("opam", "switch", "create", ROCQ_SWITCH, "--repos=rocq-released,default",
-     "--empty", "--no-switch", "-y"),
-    ("opam", "switch", "import", str(OPAM_LOCKS / "rocq.lock"),
-     f"--switch={ROCQ_SWITCH}", "-y"),
-)
+SWITCH_TOOLS = {
+    MENHIR_SWITCH: ("menhir", "ocamlc", "ocamllex", "ocamlrun"),
+    ROCQ_SWITCH: ("rocq", "rocqchk", "ocamlc", "ocamlopt", "ocamllex"),
+}
 
 
-def install_line(steps: tuple[tuple[str, ...], ...]) -> str:
-    """Format a sequence of command tuples as a shell command line joined by `&&`."""
+def install_line(switch: str, lock: str) -> str:
+    """Give the commands to create and import a locked switch on a fresh opam root."""
+    steps = (
+        ("opam", "switch", "create", switch, "--repos=default", "--empty", "--no-switch", "-y"),
+        ("opam", "switch", "import", str(OPAM_LOCKS / lock), f"--switch={switch}", "-y"),
+    )
     return " && ".join(shlex.join(step) for step in steps)
 
 
@@ -137,6 +141,25 @@ def opam_root() -> Path:
     return _env_path("OPAMROOT", Path.home() / ".opam")
 
 
+def switch_bin(switch: str) -> Path | None:
+    """Resolve the switch's tool directory when its required executables are ready."""
+    candidate = opam_root() / switch / "bin"
+    if all((candidate / name).is_file() and os.access(candidate / name, os.X_OK) for name in SWITCH_TOOLS[switch]):
+        return candidate
+    return None
+
+
+def toolchain_findings() -> list[str]:
+    """List missing prerequisites for the native parser and proof test lane."""
+    missing = [f"{tool} on PATH" for tool in ("opam", "make", "cc", "readelf") if shutil.which(tool) is None]
+    missing.extend(f"ready opam switch {switch} ({', '.join(tools)})"
+                   for switch, tools in SWITCH_TOOLS.items() if switch_bin(switch) is None)
+    stdlib = opam_root() / ROCQ_SWITCH / "lib" / "rocq-stdlib"
+    if not (stdlib / "rocq.d/Lists/List.vo").is_file():
+        missing.append(f"installed Rocq Stdlib at {stdlib}")
+    return missing
+
+
 def rocq_command() -> list[str]:
     """Resolve the Rocq compiler command (`[rocq, "c"]`) from `VOS_ROCQ`, `ROCQ_SWITCH`, or `PATH`."""
     override = os.environ.get("VOS_ROCQ")
@@ -149,7 +172,7 @@ def rocq_command() -> list[str]:
     if bool(found):
         return [found, "c"]
     raise SystemExit(f"no prover: neither $VOS_ROCQ, nor {pinned}, nor rocq on PATH. "
-                     f"{install_line(ROCQ_INSTALL)}")
+                     f"{install_line(ROCQ_SWITCH, 'rocq.lock')}")
 
 
 def rocqchk_command() -> list[str]:
@@ -164,7 +187,7 @@ def rocqchk_command() -> list[str]:
     if bool(found):
         return [found]
     raise SystemExit(f"no kernel checker: neither $VOS_ROCQCHK, nor {pinned}, nor rocqchk on PATH. "
-                     f"{install_line(ROCQ_INSTALL)}")
+                     f"{install_line(ROCQ_SWITCH, 'rocq.lock')}")
 
 
 def git_dir(root: Path) -> Path | None:

@@ -139,7 +139,7 @@ on Linux, with eight as fallback. Override with positive `--jobs N`. Logs go
 under `out/validation/`. Failure or timeout stops the profile and prints the log
 path and a bounded tail.
 
-`validate --full` requires pinned Sail and Rocq switches. It adds slow tests,
+`validate --full` checks the [native prerequisites](#native-tooling) first. It adds slow tests,
 live editor interoperability, isolated generated tests, fresh checked-parser
 support, syntax campaigns and kernel replay. Campaigns include parser
 qualification and the pure comparison. Native guest tests run separately in
@@ -165,6 +165,33 @@ The primary checkout uses `venv-linux` under that root. Linked worktrees with
 matching tool manifests and locks share an environment under `venvs/`. Host
 probes for the checked parser inspect the guest runtime cache directly.
 [Tool manifest](pyproject.toml) · [Lockfile](uv.lock) · [Checked parser](../docs/tooling/parser.md#executable-migration-preparation)
+
+## Native tooling
+
+Install opam, a C11 compiler and headers, `make`, `pkg-config`, and GMP development
+headers in Linux or WSL. On Ubuntu, the packages are `opam`, `build-essential`,
+`pkg-config`, and `libgmp-dev`. Initialize a fresh opam root with `opam init --bare`.
+From the HoldFast checkout, create and import the switches using the default repository.
+
+```sh
+opam switch create holdfast-menhir-20260209-ocaml-5.4.1 --repos=default --empty --no-switch
+opam switch import tools/opam/menhir.lock --switch=holdfast-menhir-20260209-ocaml-5.4.1
+opam switch create holdfast-rocq-9.3.0-ocaml-5.4.1 --repos=default --empty --no-switch
+opam switch import tools/opam/rocq.lock --switch=holdfast-rocq-9.3.0-ocaml-5.4.1
+```
+
+The development parser uses the Menhir switch. The checked parser also uses the
+Rocq switch for proof replay and extraction. Separate prefixes keep the proof
+runtime inventory scoped to the proof switch.
+[Parser qualification](../docs/tooling/parser.md) · [Packet replay](../docs/language/first-release.md#first-slice-qualification)
+
+Full validation also needs Node.js, `readelf` from `binutils`, and the
+VerifiedOS `sail_riscv_sim` executable with its `config/verifiedos.json` profile.
+Provision the simulator with the VerifiedOS model build. HoldFast resolves it
+under `VOS_BUILD_DIR` or the guest build directory for the current worktree.
+Set `VOS_BUILD_DIR` to use an existing build from another checkout. If the profile
+is kept in the model source, set `VOS_MODEL` to that source directory.
+[VerifiedOS model build](https://github.com/symbiogenesis/VerifiedOS/blob/main/model/README.md#building-the-model-from-source)
 
 ## Dependency and version policy
 

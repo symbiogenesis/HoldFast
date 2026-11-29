@@ -196,8 +196,10 @@ def _toolchain_controls() -> None:
         directory = Path(temporary)
         locks = directory / "tools/opam"
         locks.mkdir(parents=True)
-        sail = locks / "sail.lock"
-        sail.write_text(f'"menhir.{checked.RELEASE}"\n', encoding="utf-8")
+        menhir_lock = locks / "menhir.lock"
+        menhir_lock.write_text(
+            f'"menhir.{checked.RELEASE}"\n"ocaml-base-compiler.{checked.proofenv.OCAML_VERSION}"\n', encoding="utf-8",
+        )
         (locks / "rocq.lock").write_text(
             f'"rocq-core.{checked.proofenv.ROCQ_VERSION}"\n'
             f'"rocq-runtime.{checked.proofenv.ROCQ_VERSION}"\n'
@@ -230,11 +232,11 @@ def _toolchain_controls() -> None:
                 raises(ValueError, msg="unsupported tool identity accepted"),
             ):
                 checked._toolchain(directory, directory, [])
-        sail.write_text('"menhir.different"\n', encoding="utf-8")
+        menhir_lock.write_text('"menhir.different"\n', encoding="utf-8")
         with patch.object(checked, "_run") as run:
             with raises(ValueError, msg="support source disagreed with locked generator") as raised:
                 checked._toolchain(directory, directory, [])
-            ensure("Sail snapshot" in str(raised.exception), "different generator source lost its cause")
+            ensure("Menhir lock" in str(raised.exception), "different generator source lost its cause")
             run.assert_not_called()
 
 

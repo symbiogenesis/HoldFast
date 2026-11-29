@@ -14,7 +14,6 @@ MODEL_TREE = "verifiedos-model"
 # Re-export proof and worktree environment helpers from [proofenv.py](proofenv.py).
 CROSS_OS_FILESYSTEMS = proofenv.CROSS_OS_FILESYSTEMS
 VOLATILE_FILESYSTEMS = proofenv.VOLATILE_FILESYSTEMS
-OCAML_VERSION = proofenv.OCAML_VERSION
 lane_of = proofenv.lane_of
 build_root = proofenv.build_root
 lane_dir = proofenv.lane_dir
@@ -24,19 +23,6 @@ _env_path = proofenv._env_path
 
 # Default model profile configuration path relative to the model directory.
 PROFILE_CONFIG = "config/verifiedos.json"
-
-SAIL_VERSION = "0.20.3"
-SAIL_SWITCH = f"verifiedos-sail-{SAIL_VERSION}-ocaml-{OCAML_VERSION}"
-
-# Opam environment variables that auto-confirm interactive prompts.
-OPAM_AUTO_CONFIRM_VARS: tuple[str, ...] = ("OPAMYES", "OPAMCONFIRMLEVEL")
-
-
-def opam_probe_environment() -> dict[str, str]:
-    """Build an environment for read-only opam probes with automatic confirmation disabled."""
-    return {key: value for key, value in os.environ.items()
-            if key.upper() not in OPAM_AUTO_CONFIRM_VARS}
-
 
 @dataclass
 class Environment:
@@ -85,3 +71,14 @@ def load(*, toolchain: bool = True) -> Environment:
         build_root=build_root(),
         lane=lane_of(root),
     )
+
+
+def target_findings() -> list[str]:
+    """List missing files for tests that execute the VerifiedOS Sail simulator."""
+    loaded = load(toolchain=False)
+    missing = []
+    if not loaded.simulator.is_file() or not os.access(loaded.simulator, os.X_OK):
+        missing.append(f"executable VerifiedOS Sail simulator at {loaded.simulator}")
+    if not loaded.profile.is_file() or not os.access(loaded.profile, os.R_OK):
+        missing.append(f"readable VerifiedOS simulator profile at {loaded.profile}")
+    return missing

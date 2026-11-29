@@ -12,14 +12,14 @@ from unittest import TestCase
 TOOLS = Path(__file__).resolve().parents[1]
 raises = TestCase().assertRaises
 
-type Lane = Literal["any", "host", "guest", "toolchain"]
+type Lane = Literal["any", "host", "guest", "toolchain", "target"]
 
 
 @dataclass(frozen=True)
 class Case:
     """A test passes by returning None and fails by raising.
     Slow cases need --slow. Any runs on either OS, host on Windows, guest on Linux/WSL.
-    The toolchain lane also needs the Sail opam switch on Linux.
+    Toolchain uses the pinned parser and proof tools. Target runs live simulator cases.
     """
 
     name: str
