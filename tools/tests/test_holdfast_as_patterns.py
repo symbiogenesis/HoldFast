@@ -1,11 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Parser, protocol, elaborator, ownership, borrow, formatter, and Rocq 9.3.0 replay tests for 'Pattern as name'."""
 
-import contextlib
-import subprocess
-import tempfile
 from functools import partial
-from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
@@ -13,7 +9,6 @@ from toolchain import (
     loans,
     mathematical_authoring,
     parser,
-    proofenv,
     rocq_cache,
     solver_ledger,
 )
@@ -31,34 +26,15 @@ def _replay_gallina(
     *,
     batch: rocq_cache.BatchChecker | None = None,
 ) -> None:
-    ensure(not solver_ledger.ledger(gallina), f"unexpected solver-trust axioms:\n{gallina}")
-    module = elaborate.gallina_module_name(module_name)
-    with contextlib.ExitStack() as stack:
-        if batch is None:
-            directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="holdfast-aspat-")))
-            stem = module_name
-        else:
-            directory = batch.work_dir
-            stem = batch.unique_stem(module_name)
-        target = directory / f"{stem}.v"
-        unit_text, used_prelude = rocq_cache.use_cached_prelude(gallina + "\n" + consumers, directory)
-        target.write_text(unit_text, encoding="utf-8")
-        replay = subprocess.run(
-            [*proofenv.rocq_command(), "-q", target.name],
-            cwd=directory,
-            capture_output=True,
-            check=False,
-            text=True,
-            timeout=180,
-        )
-        ensure(replay.returncode == 0, f"rocq c failed:\n{replay.stderr}")
-        solver_ledger.audit(replay.stdout, expected_reports, module, ())
-        if batch is not None:
-            if used_prelude:
-                batch.register("HoldFastPrelude")
-            batch.register(stem)
-        else:
-            rocq_cache.check_kernel(directory, ["HoldFastPrelude", stem] if used_prelude else [stem])
+    rocq_cache.replay_gallina(
+        module_name,
+        gallina,
+        consumers,
+        expected_reports=expected_reports,
+        audit_module=elaborate.gallina_module_name(module_name),
+        batch=batch,
+        prefix="holdfast-aspat-",
+    )
 
 
 def _protocol_unit_cases() -> None:

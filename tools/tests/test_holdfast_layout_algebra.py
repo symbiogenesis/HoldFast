@@ -3,12 +3,8 @@
 
 from __future__ import annotations
 
-import subprocess
-import tempfile
-from pathlib import Path
-
 from tests.harness import TOOLS, Case, ensure
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger
 from toolchain.layout_algebra import BitFieldSpec, LayoutLensRuntime, LayoutSpec, LayoutValidator
 
 INDEPENDENT_CASES = True
@@ -27,31 +23,15 @@ def _rocq_layout_lenses_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "layout_lenses.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "layout_lenses.v must declare zero axioms")
-
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-layout-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [("layout_lenses.v", rocq_source.encode("utf-8"))],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditLayout.v"
-        audit_lines = ["Require Import layout_lenses."]
-        audit_lines.extend(f"Print Assumptions LayoutLenses.{name}." for name in _LAYOUT_PROOFS)
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, len(_LAYOUT_PROOFS), "LayoutLenses", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["layout_lenses"])
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [("layout_lenses.v", rocq_source.encode("utf-8"))],
+        audit_imports=("layout_lenses",),
+        theorem_refs=[f"LayoutLenses.{name}" for name in _LAYOUT_PROOFS],
+        module_name="LayoutLenses",
+        audit_filename="AuditLayout.v",
+        prefix="holdfast-layout-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _lens_runtime_cheri_and_rocq_replay() -> None:
@@ -81,41 +61,26 @@ def _lens_runtime_cheri_and_rocq_replay() -> None:
     ensure(lens.get(updated, "flags") == 0x1F, "frame law violated on sibling bitfield")
 
     base_rocq = (TOOLS / "rocq" / "layout_lenses.v").read_bytes()
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-layout-emit-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [
-                ("layout_lenses.v", base_rocq),
-                ("emitted_layout.v", verdict.emitted_gallina.encode("utf-8")),
-            ],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditEmittedLayout.v"
-        audit_file.write_text(
-            "Require Import emitted_layout.\n"
-            "Print Assumptions LayoutModel_CheriPacketDesc.disjoint_flags_kind.\n"
-            "Print Assumptions LayoutModel_CheriPacketDesc.disjoint_flags_cap_ptr.\n"
-            "Print Assumptions LayoutModel_CheriPacketDesc.cheri_aligned_cap_ptr.\n"
-            "Print Assumptions LayoutModel_CheriPacketDesc.get_set_same_kind.\n"
-            "Print Assumptions LayoutModel_CheriPacketDesc.get_set_other_flags_kind.\n"
-            "Print Assumptions LayoutModel_CheriPacketDesc.zero_padding_preserves_cap_ptr.\n"
-            "Print Assumptions LayoutModel_CheriPacketDesc.layout_total_byte_aligned.\n",
-            encoding="utf-8",
-        )
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, 7, "LayoutModel_CheriPacketDesc", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["layout_lenses", "emitted_layout"])
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [
+            ("layout_lenses.v", base_rocq),
+            ("emitted_layout.v", verdict.emitted_gallina.encode("utf-8")),
+        ],
+        audit_imports=("emitted_layout",),
+        theorem_refs=(
+            "LayoutModel_CheriPacketDesc.disjoint_flags_kind",
+            "LayoutModel_CheriPacketDesc.disjoint_flags_cap_ptr",
+            "LayoutModel_CheriPacketDesc.cheri_aligned_cap_ptr",
+            "LayoutModel_CheriPacketDesc.get_set_same_kind",
+            "LayoutModel_CheriPacketDesc.get_set_other_flags_kind",
+            "LayoutModel_CheriPacketDesc.zero_padding_preserves_cap_ptr",
+            "LayoutModel_CheriPacketDesc.layout_total_byte_aligned",
+        ),
+        module_name="LayoutModel_CheriPacketDesc",
+        audit_filename="AuditEmittedLayout.v",
+        prefix="holdfast-layout-emit-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _layout_refusals() -> None:

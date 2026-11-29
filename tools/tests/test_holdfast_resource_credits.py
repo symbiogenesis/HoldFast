@@ -3,12 +3,8 @@
 
 from __future__ import annotations
 
-import subprocess
-import tempfile
-from pathlib import Path
-
 from tests.harness import TOOLS, Case, ensure
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger
 from toolchain.resource_credits import CostStep, CreditChecker
 
 INDEPENDENT_CASES = True
@@ -32,33 +28,15 @@ def _rocq_resource_credit_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "resource_credits.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "resource_credits.v must declare zero axioms")
-
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-credits-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [("resource_credits.v", rocq_source.encode("utf-8"))],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditCredits.v"
-        audit_lines = ["Require Import resource_credits."]
-        audit_lines.extend(
-            f"Print Assumptions ResourceCredits.{name}." for name in _CREDIT_PROOFS
-        )
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, len(_CREDIT_PROOFS), "ResourceCredits", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["resource_credits"])
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [("resource_credits.v", rocq_source.encode("utf-8"))],
+        audit_imports=("resource_credits",),
+        theorem_refs=[f"ResourceCredits.{name}" for name in _CREDIT_PROOFS],
+        module_name="ResourceCredits",
+        audit_filename="AuditCredits.v",
+        prefix="holdfast-credits-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _emitted_budget_rocq_replay() -> None:
@@ -95,39 +73,22 @@ def _emitted_budget_rocq_replay() -> None:
     solver_ledger.check_kernel_profile(verdict2.emitted_gallina)
 
     base_rocq = (TOOLS / "rocq" / "resource_credits.v").read_bytes()
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-credits-emit-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [
-                ("resource_credits.v", base_rocq),
-                ("credit_budget1.v", verdict1.emitted_gallina.encode("utf-8")),
-                ("credit_budget2.v", verdict2.emitted_gallina.encode("utf-8")),
-            ],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditBudget.v"
-        audit_file.write_text(
-            "Require Import credit_budget1 credit_budget2.\n"
-            "Print Assumptions CreditBudget_TwoStackFlush.budget_terminates_and_conserves.\n"
-            "Print Assumptions CreditBudget_BoundedLoopBatch.budget_terminates_and_conserves.\n",
-            encoding="utf-8",
-        )
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, 2, "CreditBudget_Compiled", ())
-        reported_axioms = rocq_cache.check_kernel(
-            directory, ["resource_credits", "credit_budget1", "credit_budget2"]
-        )
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [
+            ("resource_credits.v", base_rocq),
+            ("credit_budget1.v", verdict1.emitted_gallina.encode("utf-8")),
+            ("credit_budget2.v", verdict2.emitted_gallina.encode("utf-8")),
+        ],
+        audit_imports=("credit_budget1", "credit_budget2"),
+        theorem_refs=(
+            "CreditBudget_TwoStackFlush.budget_terminates_and_conserves",
+            "CreditBudget_BoundedLoopBatch.budget_terminates_and_conserves",
+        ),
+        module_name="CreditBudget_Compiled",
+        audit_filename="AuditBudget.v",
+        prefix="holdfast-credits-emit-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _credit_refusals() -> None:

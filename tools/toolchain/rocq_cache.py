@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Content-addressed Rocq `.vo` support cache and batched kernel checking."""
 
+import contextlib
 import json
 import os
 import re
@@ -704,3 +705,53 @@ def verify_coq_units(
         )
         chk_ns = time.perf_counter_ns() - t_chk_start
     return reported_axioms, compile_ns, chk_ns
+
+
+def replay_gallina(
+    stem: str,
+    gallina: str,
+    body: str,
+    *,
+    expected_reports: int,
+    audit_module: str = "",
+    entries: tuple[solver_ledger.TrustedObligation, ...] | None = None,
+    batch: BatchChecker | None = None,
+    separator: str = "\n",
+    prefix: str = "holdfast-replay-",
+    timeout: int = 180,
+) -> None:
+    """Compile elaborated ``gallina`` with consumer/audit ``body`` and kernel-check it."""
+    active_entries = solver_ledger.ledger(gallina) if entries is None else entries
+    if entries is None and active_entries:
+        raise AssertionError(f"unexpected solver-trust axioms:\n{gallina}")
+    compiler = [*proofenv.rocq_command(), "-q"]
+    solver_ledger.check_prover_flags(compiler)
+    with contextlib.ExitStack() as stack:
+        if batch is None:
+            directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=prefix)))
+            unit_stem = stem
+        else:
+            directory = batch.work_dir
+            unit_stem = batch.unique_stem(stem)
+        target = directory / f"{unit_stem}.v"
+        source = f"{gallina}{separator}{body}" if body else gallina
+        unit_text, used_prelude = use_cached_prelude(source, directory, compiler=compiler)
+        target.write_text(unit_text, encoding="utf-8")
+        replay = subprocess.run(
+            [*compiler, target.name],
+            cwd=directory,
+            capture_output=True,
+            check=False,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout,
+        )
+        if replay.returncode != 0:
+            raise AssertionError(f"rocq c failed:\n{replay.stderr}")
+        solver_ledger.audit(replay.stdout, expected_reports, audit_module, active_entries)
+        if batch is not None:
+            if used_prelude:
+                batch.register("HoldFastPrelude")
+            batch.register(unit_stem)
+        else:
+            check_kernel(directory, [_PRELUDE_UNIT, unit_stem] if used_prelude else [unit_stem])

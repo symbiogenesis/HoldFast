@@ -1,14 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Parser, elaborator, loan, mode-crossing, and Rocq replay tests for Zena-derived features."""
 
-import contextlib
-import subprocess
-import tempfile
 from functools import partial
-from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import elaborate, mathematical_authoring, parser, proofenv, rocq_cache, solver_ledger
+from toolchain import elaborate, mathematical_authoring, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.elaborate import _Elaborator
 from toolchain.elaborate_protocol import _Protocol
@@ -24,34 +20,15 @@ def _replay_gallina(
 ) -> elaborate.CheckedElaboration:
     with parser.cached_build(TOOLS.parent) as compiled:
         result = elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
-    ensure(not solver_ledger.ledger(result.gallina), f"unexpected solver-trust axioms:\n{result.gallina}")
-    module = elaborate.gallina_module_name(module_name)
-    with contextlib.ExitStack() as stack:
-        if batch is None:
-            directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="holdfast-zena-")))
-            stem = module_name
-        else:
-            directory = batch.work_dir
-            stem = batch.unique_stem(module_name)
-        target = directory / f"{stem}.v"
-        unit_text, used_prelude = rocq_cache.use_cached_prelude(result.gallina + "\n" + consumers, directory)
-        target.write_text(unit_text, encoding="utf-8")
-        replay = subprocess.run(
-            [*proofenv.rocq_command(), "-q", target.name],
-            cwd=directory,
-            capture_output=True,
-            check=False,
-            text=True,
-            timeout=180,
-        )
-        ensure(replay.returncode == 0, f"rocq c failed:\n{replay.stderr}")
-        solver_ledger.audit(replay.stdout, expected_reports, module, ())
-        if batch is not None:
-            if used_prelude:
-                batch.register("HoldFastPrelude")
-            batch.register(stem)
-        else:
-            rocq_cache.check_kernel(directory, ["HoldFastPrelude", stem] if used_prelude else [stem])
+    rocq_cache.replay_gallina(
+        module_name,
+        result.gallina,
+        consumers,
+        expected_reports=expected_reports,
+        audit_module=elaborate.gallina_module_name(module_name),
+        batch=batch,
+        prefix="holdfast-zena-",
+    )
     return result
 
 
@@ -218,18 +195,16 @@ public u16 ReadTag(LocalPort p) => p.TagCode();
             for line in client_gallina.splitlines()
             if line.startswith("Module ")
         )
-        d = batch.work_dir
-        c_stem = batch.unique_stem("ClientWrapper")
         exports = solver_ledger.math_exports(client_gallina)
-        c_full = client_gallina + "\n" + "\n".join(f"Print Assumptions {c_mod}.{name}." for name in exports) + "\n"
-        c_text, used_p2 = rocq_cache.use_cached_prelude(c_full, d)
-        (d / f"{c_stem}.v").write_text(c_text, encoding="utf-8")
-        r2 = subprocess.run([*proofenv.rocq_command(), "-q", f"{c_stem}.v"], cwd=d, capture_output=True, text=True, check=False)
-        ensure(r2.returncode == 0, f"client rocq c failed:\n{r2.stderr}")
-        solver_ledger.audit(r2.stdout, len(exports), c_mod, ())
-        if used_p2:
-            batch.register("HoldFastPrelude")
-        batch.register(c_stem)
+        rocq_cache.replay_gallina(
+            "ClientWrapper",
+            client_gallina,
+            "\n".join(f"Print Assumptions {c_mod}.{name}." for name in exports) + "\n",
+            expected_reports=len(exports),
+            audit_module=c_mod,
+            entries=(),
+            batch=batch,
+        )
 
     # Mode-crossing verification on distinct wrapper over copyable vs owned underlying types.
     owned_src = b"""module ModeCrossDistinct;

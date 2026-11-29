@@ -3,13 +3,10 @@
 
 from __future__ import annotations
 
-import subprocess
-import tempfile
 import time
-from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger
 from toolchain.staged_poly import (
     EffectRow,
     StagedOp,
@@ -38,33 +35,15 @@ def _rocq_staged_polymorphism_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "staged_polymorphism.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "staged_polymorphism.v must declare zero axioms")
-
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-staged-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [("staged_polymorphism.v", rocq_source.encode("utf-8"))],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditStaged.v"
-        audit_lines = ["Require Import staged_polymorphism."]
-        audit_lines.extend(
-            f"Print Assumptions StagedPolymorphism.{name}." for name in _STAGED_POLY_PROOFS
-        )
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, len(_STAGED_POLY_PROOFS), "StagedPolymorphism", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["staged_polymorphism"])
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [("staged_polymorphism.v", rocq_source.encode("utf-8"))],
+        audit_imports=("staged_polymorphism",),
+        theorem_refs=[f"StagedPolymorphism.{name}" for name in _STAGED_POLY_PROOFS],
+        module_name="StagedPolymorphism",
+        audit_filename="AuditStaged.v",
+        prefix="holdfast-staged-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _single_template_specializations_and_refusals() -> None:

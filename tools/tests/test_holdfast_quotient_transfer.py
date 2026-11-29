@@ -3,12 +3,8 @@
 
 from __future__ import annotations
 
-import subprocess
-import tempfile
-from pathlib import Path
-
 from tests.harness import TOOLS, Case, ensure
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger
 from toolchain.quotient_transfer import (
     FunctorialCast,
     LiftedOperation,
@@ -38,33 +34,15 @@ def _rocq_quotient_transfer_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "quotient_transfer.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "quotient_transfer.v must declare zero axioms")
-
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-quotient-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [("quotient_transfer.v", rocq_source.encode("utf-8"))],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditQuotient.v"
-        audit_lines = ["Require Import quotient_transfer."]
-        audit_lines.extend(
-            f"Print Assumptions QuotientTransfer.{name}." for name in _QUOTIENT_PROOFS
-        )
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, len(_QUOTIENT_PROOFS), "QuotientTransfer", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["quotient_transfer"])
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [("quotient_transfer.v", rocq_source.encode("utf-8"))],
+        audit_imports=("quotient_transfer",),
+        theorem_refs=[f"QuotientTransfer.{name}" for name in _QUOTIENT_PROOFS],
+        module_name="QuotientTransfer",
+        audit_filename="AuditQuotient.v",
+        prefix="holdfast-quotient-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _elaborated_quotient_rocq_replay() -> None:
@@ -92,41 +70,24 @@ def _elaborated_quotient_rocq_replay() -> None:
     ensure(not solver_ledger.ledger(verdict1.emitted_gallina), "emitted quotient 1 must declare zero axioms")
     ensure(not solver_ledger.ledger(verdict2.emitted_gallina), "emitted quotient 2 must declare zero axioms")
 
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-quotient-emit-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [
-                ("quotient_transfer.v", base_rocq.encode("utf-8")),
-                ("emitted_mod2.v", verdict1.emitted_gallina.encode("utf-8")),
-                ("emitted_bool.v", verdict2.emitted_gallina.encode("utf-8")),
-            ],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditEmittedQuotient.v"
-        audit_file.write_text(
-            "Require Import emitted_mod2 emitted_bool.\n"
-            "Print Assumptions Quotient_Mod2.ParityNext_respectful.\n"
-            "Print Assumptions Quotient_Mod2.Mod2_transfer_r2b.\n"
-            "Print Assumptions Quotient_BoolId.BoolFlip_respectful.\n"
-            "Print Assumptions Quotient_BoolId.BoolId_transfer_r2a.\n",
-            encoding="utf-8",
-        )
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, 4, "Quotient_Emitted", ())
-        reported_axioms = rocq_cache.check_kernel(
-            directory, ["quotient_transfer", "emitted_mod2", "emitted_bool"]
-        )
-        ensure(not reported_axioms, f"rocqchk reported axioms on emitted quotients: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [
+            ("quotient_transfer.v", base_rocq.encode("utf-8")),
+            ("emitted_mod2.v", verdict1.emitted_gallina.encode("utf-8")),
+            ("emitted_bool.v", verdict2.emitted_gallina.encode("utf-8")),
+        ],
+        audit_imports=("emitted_mod2", "emitted_bool"),
+        theorem_refs=(
+            "Quotient_Mod2.ParityNext_respectful",
+            "Quotient_Mod2.Mod2_transfer_r2b",
+            "Quotient_BoolId.BoolFlip_respectful",
+            "Quotient_BoolId.BoolId_transfer_r2a",
+        ),
+        module_name="Quotient_Emitted",
+        audit_filename="AuditEmittedQuotient.v",
+        prefix="holdfast-quotient-emit-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported axioms on emitted quotients: {reported_axioms}")
 
 
 def _polarity_cast_and_refusals() -> None:

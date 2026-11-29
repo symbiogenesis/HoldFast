@@ -48,33 +48,15 @@ def _rocq_handler_async_laws_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "handler_async_laws.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "handler_async_laws.v must declare zero axioms")
-
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-handler-laws-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [("handler_async_laws.v", rocq_source.encode("utf-8"))],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditHandlerAsyncLaws.v"
-        audit_lines = ["Require Import handler_async_laws."]
-        audit_lines.extend(
-            f"Print Assumptions HandlerAsyncLaws.{name}." for name in _HANDLER_ASYNC_PROOFS
-        )
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, len(_HANDLER_ASYNC_PROOFS), "HandlerAsyncLaws", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["handler_async_laws"])
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [("handler_async_laws.v", rocq_source.encode("utf-8"))],
+        audit_imports=("handler_async_laws",),
+        theorem_refs=[f"HandlerAsyncLaws.{name}" for name in _HANDLER_ASYNC_PROOFS],
+        module_name="HandlerAsyncLaws",
+        audit_filename="AuditHandlerAsyncLaws.v",
+        prefix="holdfast-handler-laws-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _emitted_handler_async_rocq_replay() -> None:

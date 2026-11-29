@@ -3,12 +3,8 @@
 
 from __future__ import annotations
 
-import subprocess
-import tempfile
-from pathlib import Path
-
 from tests.harness import TOOLS, Case, ensure
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger
 from toolchain.guarded_itrees import CopatternNode, GuardednessChecker, simulate_finite_horizon
 
 INDEPENDENT_CASES = True
@@ -32,31 +28,15 @@ def _rocq_guarded_itree_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "guarded_itrees.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "guarded_itrees.v must declare zero axioms")
-
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-itree-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [("guarded_itrees.v", rocq_source.encode("utf-8"))],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditITree.v"
-        audit_lines = ["Require Import guarded_itrees."]
-        audit_lines.extend(f"Print Assumptions GuardedITrees.{name}." for name in _ITREE_PROOFS)
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, len(_ITREE_PROOFS), "GuardedITrees", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["guarded_itrees"])
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [("guarded_itrees.v", rocq_source.encode("utf-8"))],
+        audit_imports=("guarded_itrees",),
+        theorem_refs=[f"GuardedITrees.{name}" for name in _ITREE_PROOFS],
+        module_name="GuardedITrees",
+        audit_filename="AuditITree.v",
+        prefix="holdfast-itree-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _emitted_service_rocq_replay() -> None:
@@ -103,52 +83,20 @@ def _emitted_service_rocq_replay() -> None:
     solver_ledger.check_kernel_profile(verdict2.emitted_gallina)
 
     base_rocq = (TOOLS / "rocq" / "guarded_itrees.v").read_bytes()
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-itree-emit-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
+    for unit_stem, emitted, audit_name in (
+        ("emitted_echo", verdict1.emitted_gallina, "AuditEmittedITree.v"),
+        ("emitted_heartbeat", verdict2.emitted_gallina, "AuditEmittedITree2.v"),
+    ):
+        reported_axioms, _, _ = rocq_cache.verify_coq_units(
             [
                 ("guarded_itrees.v", base_rocq),
-                ("emitted_echo.v", verdict1.emitted_gallina.encode("utf-8")),
-                ("emitted_heartbeat.v", verdict2.emitted_gallina.encode("utf-8")),
+                (f"{unit_stem}.v", emitted.encode("utf-8")),
             ],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditEmittedITree.v"
-        audit_file.write_text(
-            "Require Import emitted_echo.\n"
-            "Print Assumptions EmittedReactiveService.service_productive.\n",
-            encoding="utf-8",
-        )
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, 1, "EmittedReactiveService", ())
-        audit2 = directory / "AuditEmittedITree2.v"
-        audit2.write_text(
-            "Require Import emitted_heartbeat.\n"
-            "Print Assumptions EmittedReactiveService.service_productive.\n",
-            encoding="utf-8",
-        )
-        report2 = subprocess.run(
-            [*compiler, audit2.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report2.stdout, 1, "EmittedReactiveService", ())
-        reported_axioms = rocq_cache.check_kernel(
-            directory, ["guarded_itrees", "emitted_echo", "emitted_heartbeat"]
+            audit_imports=(unit_stem,),
+            theorem_refs=("EmittedReactiveService.service_productive",),
+            module_name="EmittedReactiveService",
+            audit_filename=audit_name,
+            prefix="holdfast-itree-emit-",
         )
         ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 

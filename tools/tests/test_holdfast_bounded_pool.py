@@ -6,12 +6,11 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import subprocess
 import tempfile
 from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger
 from toolchain.bounded_pool import (
     BoundedPoolChecker,
     HandleSpec,
@@ -42,33 +41,15 @@ def _rocq_bounded_pool_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "bounded_pool.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "bounded_pool.v must declare zero axioms")
-
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-pool-proofs-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [("bounded_pool.v", rocq_source.encode("utf-8"))],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditBoundedPool.v"
-        audit_lines = ["Require Import bounded_pool."]
-        audit_lines.extend(
-            f"Print Assumptions BoundedPool.{name}." for name in _POOL_PROOFS
-        )
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, len(_POOL_PROOFS), "BoundedPool", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["bounded_pool"])
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [("bounded_pool.v", rocq_source.encode("utf-8"))],
+        audit_imports=("bounded_pool",),
+        theorem_refs=[f"BoundedPool.{name}" for name in _POOL_PROOFS],
+        module_name="BoundedPool",
+        audit_filename="AuditBoundedPool.v",
+        prefix="holdfast-pool-proofs-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _emitted_pool_trace_rocq_replay() -> None:
@@ -101,44 +82,22 @@ def _emitted_pool_trace_rocq_replay() -> None:
     ensure(not solver_ledger.ledger(owned_verdict.emitted_gallina), "owned replay must have zero axioms")
 
     base_rocq = (TOOLS / "rocq" / "bounded_pool.v").read_bytes()
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-pool-replay-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [
-                ("bounded_pool.v", base_rocq),
-                ("trace_hazard.v", hazard_verdict.emitted_gallina.encode("utf-8")),
-                ("trace_owned.v", owned_verdict.emitted_gallina.encode("utf-8")),
-            ],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditTraces.v"
-        audit_lines = ["Require Import trace_hazard trace_owned."]
-        audit_lines.extend(
-            f"Print Assumptions {hazard_verdict.module_name}.{target}."
-            for target in hazard_verdict.audited_targets
-        )
-        audit_lines.extend(
-            f"Print Assumptions {owned_verdict.module_name}.{target}."
-            for target in owned_verdict.audited_targets
-        )
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        total_targets = len(hazard_verdict.audited_targets) + len(owned_verdict.audited_targets)
-        solver_ledger.audit(report.stdout, total_targets, "BoundedPoolTrace", ())
-        reported_axioms = rocq_cache.check_kernel(
-            directory, ["bounded_pool", "trace_hazard", "trace_owned"]
-        )
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [
+            ("bounded_pool.v", base_rocq),
+            ("trace_hazard.v", hazard_verdict.emitted_gallina.encode("utf-8")),
+            ("trace_owned.v", owned_verdict.emitted_gallina.encode("utf-8")),
+        ],
+        audit_imports=("trace_hazard", "trace_owned"),
+        theorem_refs=[
+            *(f"{hazard_verdict.module_name}.{t}" for t in hazard_verdict.audited_targets),
+            *(f"{owned_verdict.module_name}.{t}" for t in owned_verdict.audited_targets),
+        ],
+        module_name="BoundedPoolTrace",
+        audit_filename="AuditTraces.v",
+        prefix="holdfast-pool-replay-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _capacity_exhaustion_unchanged_inputs() -> None:

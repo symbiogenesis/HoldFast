@@ -3,12 +3,8 @@
 
 from __future__ import annotations
 
-import subprocess
-import tempfile
-from pathlib import Path
-
 from tests.harness import TOOLS, Case, ensure
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger
 from toolchain.session_types import (
     GlobalComm,
     GlobalEnd,
@@ -43,33 +39,15 @@ def _rocq_session_choreography_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "session_choreography.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "session_choreography.v must declare zero axioms")
-
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-session-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [("session_choreography.v", rocq_source.encode("utf-8"))],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditSession.v"
-        audit_lines = ["Require Import session_choreography."]
-        audit_lines.extend(
-            f"Print Assumptions SessionChoreography.{name}." for name in _SESSION_PROOFS
-        )
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, len(_SESSION_PROOFS), "SessionChoreography", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["session_choreography"])
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [("session_choreography.v", rocq_source.encode("utf-8"))],
+        audit_imports=("session_choreography",),
+        theorem_refs=[f"SessionChoreography.{name}" for name in _SESSION_PROOFS],
+        module_name="SessionChoreography",
+        audit_filename="AuditSession.v",
+        prefix="holdfast-session-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _copy_ring_choreography_and_refusals() -> None:
@@ -158,41 +136,24 @@ def _compiled_choreography_rocq_replay() -> None:
     solver_ledger.check_kernel_profile(g2)
 
     base_rocq = (TOOLS / "rocq" / "session_choreography.v").read_bytes()
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-session-emit-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [
-                ("session_choreography.v", base_rocq),
-                ("emit_copy_ring.v", g1.encode("utf-8")),
-                ("emit_ping_pong.v", g2.encode("utf-8")),
-            ],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditEmittedSessions.v"
-        audit_file.write_text(
-            "Require Import emit_copy_ring emit_ping_pong.\n"
-            "Print Assumptions Session_CopyRing.proto_binary_dual.\n"
-            "Print Assumptions Session_CopyRing.proto_priority_ordered.\n"
-            "Print Assumptions Session_PingPong.proto_binary_dual.\n"
-            "Print Assumptions Session_PingPong.proto_priority_ordered.\n",
-            encoding="utf-8",
-        )
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, 4, "Session_Emitted", ())
-        reported = rocq_cache.check_kernel(
-            directory, ["session_choreography", "emit_copy_ring", "emit_ping_pong"]
-        )
-        ensure(not reported, f"rocqchk reported axioms on emitted choreographies: {reported}")
+    reported, _, _ = rocq_cache.verify_coq_units(
+        [
+            ("session_choreography.v", base_rocq),
+            ("emit_copy_ring.v", g1.encode("utf-8")),
+            ("emit_ping_pong.v", g2.encode("utf-8")),
+        ],
+        audit_imports=("emit_copy_ring", "emit_ping_pong"),
+        theorem_refs=(
+            "Session_CopyRing.proto_binary_dual",
+            "Session_CopyRing.proto_priority_ordered",
+            "Session_PingPong.proto_binary_dual",
+            "Session_PingPong.proto_priority_ordered",
+        ),
+        module_name="Session_Emitted",
+        audit_filename="AuditEmittedSessions.v",
+        prefix="holdfast-session-emit-",
+    )
+    ensure(not reported, f"rocqchk reported axioms on emitted choreographies: {reported}")
 
 
 def cases() -> list[Case]:

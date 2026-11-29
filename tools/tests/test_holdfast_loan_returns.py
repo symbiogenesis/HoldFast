@@ -24,27 +24,17 @@ def _replay_view_proof(gallina: str, proof: str, module: str, theorems: list[str
     ensure(not entries, "view return depended on a solver assumption")
     exports = [*solver_ledger.math_exports(gallina), *theorems]
     audit = "".join(f"Print Assumptions {name}.\n" for name in exports)
-    with contextlib.ExitStack() as stack:
-        if batch is None:
-            directory = Path(stack.enter_context(TemporaryDirectory(prefix="holdfast-view-return-")))
-            stem = module
-        else:
-            directory = batch.work_dir
-            stem = batch.unique_stem(module)
-        unit = directory / f"{stem}.v"
-        unit_text, used_prelude = rocq_cache.use_cached_prelude(gallina + proof + audit, directory)
-        unit.write_text(unit_text, encoding="utf-8")
-        replay = subprocess.run([*proofenv.rocq_command(), "-q", unit.name], cwd=directory, capture_output=True,
-                                encoding="utf-8", timeout=180, check=False)
-        ensure(replay.returncode == 0, replay.stderr)
-        solver_ledger.audit(replay.stdout, len(exports), f"HoldFast_{module}", entries)
-        if batch is not None:
-            if used_prelude:
-                batch.register("HoldFastPrelude")
-            batch.register(stem)
-        else:
-            units = ["HoldFastPrelude", stem] if used_prelude else [stem]
-            rocq_cache.check_kernel(directory, units)
+    rocq_cache.replay_gallina(
+        module,
+        gallina,
+        proof + audit,
+        expected_reports=len(exports),
+        audit_module=f"HoldFast_{module}",
+        entries=entries,
+        separator="",
+        batch=batch,
+        prefix="holdfast-view-return-",
+    )
 
 
 def _conditional_view_return(*, batch: rocq_cache.BatchChecker | None = None) -> None:

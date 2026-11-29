@@ -33,33 +33,15 @@ def _rocq_slotted_egraph_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "slotted_egraph_soundness.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "slotted_egraph_soundness.v must declare zero axioms")
-
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-slotted-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [("slotted_egraph_soundness.v", rocq_source.encode("utf-8"))],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditSlotted.v"
-        audit_lines = ["Require Import slotted_egraph_soundness."]
-        audit_lines.extend(
-            f"Print Assumptions SlottedEGraphSoundness.{name}." for name in _SLOTTED_PROOFS
-        )
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, len(_SLOTTED_PROOFS), "SlottedEGraphSoundness", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["slotted_egraph_soundness"])
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [("slotted_egraph_soundness.v", rocq_source.encode("utf-8"))],
+        audit_imports=("slotted_egraph_soundness",),
+        theorem_refs=[f"SlottedEGraphSoundness.{name}" for name in _SLOTTED_PROOFS],
+        module_name="SlottedEGraphSoundness",
+        audit_filename="AuditSlotted.v",
+        prefix="holdfast-slotted-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _slotted_saturation_and_rocq_replay() -> None:

@@ -3,7 +3,6 @@
 
 import json
 import re
-import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -14,9 +13,7 @@ from toolchain import (
     mathematical_authoring,
     packages,
     parser,
-    proofenv,
     rocq_cache,
-    solver_ledger,
 )
 from toolchain.ast import HoldFastError
 
@@ -63,30 +60,14 @@ public bool ObserveSpan(ref Span<byte> input) effects reads(input) => API.ReadSp
 
 
 def _replay_gallina(gallina: str, consumer: str, *, batch: rocq_cache.BatchChecker | None = None) -> None:
-    ensure(not solver_ledger.ledger(gallina), "the package depended on a solver assumption")
-    compiler = [*proofenv.rocq_command(), "-q"]
-    if batch is not None:
-        directory = batch.work_dir
-        stem = batch.unique_stem("Consumer")
-        unit_text, used_prelude = rocq_cache.use_cached_prelude(gallina + consumer, directory, compiler=compiler)
-        (directory / f"{stem}.v").write_text(unit_text, encoding="utf-8")
-        result = subprocess.run([*compiler, f"{stem}.v"], cwd=directory, capture_output=True, timeout=180, check=False)
-        ensure(result.returncode == 0, f"kernel refused the opaque effect client: {result.stderr[-2000:]!r}")
-        ensure(b"Closed under the global context" in result.stdout,
-               f"the client postcondition has kernel assumptions: {result.stdout[-2000:]!r}")
-        if used_prelude:
-            batch.register("HoldFastPrelude")
-        batch.register(stem)
-        return
-    with TemporaryDirectory() as temporary:
-        directory = Path(temporary)
-        unit_text, used_prelude = rocq_cache.use_cached_prelude(gallina + consumer, directory, compiler=compiler)
-        (directory / "Consumer.v").write_text(unit_text, encoding="utf-8")
-        result = subprocess.run([*compiler, "Consumer.v"], cwd=directory, capture_output=True, timeout=180, check=False)
-        ensure(result.returncode == 0, f"kernel refused the opaque effect client: {result.stderr[-2000:]!r}")
-        ensure(b"Closed under the global context" in result.stdout,
-               f"the client postcondition has kernel assumptions: {result.stdout[-2000:]!r}")
-        rocq_cache.check_kernel(directory, ["HoldFastPrelude", "Consumer"] if used_prelude else ["Consumer"])
+    rocq_cache.replay_gallina(
+        "Consumer",
+        gallina,
+        consumer,
+        expected_reports=1,
+        separator="",
+        batch=batch,
+    )
 
 
 def _replay_opaque(gallina: str, *, batch: rocq_cache.BatchChecker | None = None) -> None:

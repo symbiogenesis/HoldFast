@@ -1,14 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Host and Rocq kernel replay tests for versioned e-graphs and order certificates."""
 
-import contextlib
-import subprocess
-import tempfile
 from functools import partial
-from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import elaborate, parser, proofenv, rocq_cache, solver_ledger
+from toolchain import elaborate, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.elaborate import _Elaborator
 from toolchain.elaborate_protocol import _Protocol
@@ -85,33 +81,20 @@ def _versioned_egraph_unit_cases() -> None:
            "merge budget exhaustion was not refused")
 
 
-def _replay_gallina(module_name: str, source: bytes, consumers: str, expected_reports: int, *,
+def _replay_gallina(module_name: str, gallina: str, consumers: str, expected_reports: int, *,
                     batch: rocq_cache.BatchChecker | None = None) -> None:
-    with parser.cached_build(TOOLS.parent) as compiled:
-        result = elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
-    ensure(not solver_ledger.ledger(result.gallina),
-           f"proof certificates introduced solver-trust axioms:\n{result.gallina}")
-    module = elaborate.gallina_module_name(module_name)
-    with contextlib.ExitStack() as stack:
-        if batch is None:
-            directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="holdfast-cert-")))
-            stem = module_name
-        else:
-            directory = batch.work_dir
-            stem = batch.unique_stem(module_name)
-        target = directory / f"{stem}.v"
-        unit_text, used_prelude = rocq_cache.use_cached_prelude(result.gallina + "\n" + consumers, directory)
-        target.write_text(unit_text, encoding="utf-8")
-        replay = subprocess.run([*proofenv.rocq_command(), "-q", target.name], cwd=directory,
-                                capture_output=True, check=False, text=True, timeout=180)
-        ensure(replay.returncode == 0, f"rocq c failed:\n{replay.stderr}")
-        solver_ledger.audit(replay.stdout, expected_reports, module, ())
-        if batch is not None:
-            if used_prelude:
-                batch.register("HoldFastPrelude")
-            batch.register(stem)
-        else:
-            rocq_cache.check_kernel(directory, ["HoldFastPrelude", stem] if used_prelude else [stem])
+    entries = solver_ledger.ledger(gallina)
+    ensure(not entries, f"proof certificates introduced solver-trust axioms:\n{gallina}")
+    rocq_cache.replay_gallina(
+        module_name,
+        gallina,
+        consumers,
+        expected_reports=expected_reports,
+        audit_module=elaborate.gallina_module_name(module_name),
+        entries=entries,
+        batch=batch,
+        prefix="holdfast-cert-",
+    )
 
 
 def _egraph_congruence_and_branch_isolation(*, batch: rocq_cache.BatchChecker | None = None) -> None:
@@ -162,7 +145,7 @@ public Nat ScopedBranch(Nat a, Nat b, Nat x, Nat y)
     ]
     ensure(len(checked_exports) == 3, f"expected 3 EGraph exports, got {checked_exports}")
     consumers = "\n".join(f"Print Assumptions {mod}.{name}." for name in checked_exports) + "\n"
-    _replay_gallina("EGraphReplay", source, consumers, 3, batch=batch)
+    _replay_gallina("EGraphReplay", gallina, consumers, 3, batch=batch)
 
     # Negative control: equality in `if` branch must not leak into `else` branch.
     leaked = source.replace(b"return 0;", b"assert Combine(a, x) == Combine(b, y);\n        return 0;")
@@ -210,7 +193,7 @@ public Nat ContradictoryNatBranch(Nat a, Nat b, Nat x)
     assert_exports = [name for name in solver_ledger.math_exports(gallina) if "_assert_" in name]
     ensure(len(assert_exports) == 5, f"expected 5 Nat difference witnesses, got {assert_exports}")
     consumers = "\n".join(f"Print Assumptions {mod}.{name}." for name in assert_exports) + "\n"
-    _replay_gallina("NatDiffReplay", source, consumers, 5, batch=batch)
+    _replay_gallina("NatDiffReplay", gallina, consumers, 5, batch=batch)
 
     for bad_old, bad_new in (
         (b"assert a + 3 <= c;", b"assert a + 4 <= c;"),
@@ -267,7 +250,7 @@ public usize ContradictoryUsizeBranch(usize a, usize b, usize z)
     assert_exports = [name for name in solver_ledger.math_exports(gallina) if "_assert_" in name]
     ensure(len(assert_exports) == 5, f"expected 5 integer order witnesses, got {assert_exports}")
     consumers = "\n".join(f"Print Assumptions {mod}.{name}." for name in assert_exports) + "\n"
-    _replay_gallina("IntOrderReplay", source, consumers, 5, batch=batch)
+    _replay_gallina("IntOrderReplay", gallina, consumers, 5, batch=batch)
 
     for bad_old, bad_new in (
         (b"assert a <= b;", b"assert a < b;"),
@@ -411,7 +394,7 @@ public usize ScopedIntAndBoolCongr(usize a, usize b, usize c, usize p, usize q, 
     ]
     ensure(len(checked_exports) == 3, f"expected 3 slotted/int e-graph exports, got {checked_exports}")
     consumers = "\n".join(f"Print Assumptions {mod}.{name}." for name in checked_exports) + "\n"
-    _replay_gallina("SlottedIntReplay", source, consumers, 3, batch=batch)
+    _replay_gallina("SlottedIntReplay", gallina, consumers, 3, batch=batch)
 
     leaked = source.replace(b"return a;\n    } else {\n        return b;", b"return a;\n    } else {\n        assert FlipBool(f1) == FlipBool(f3);\n        return b;")
     with (
@@ -481,7 +464,7 @@ public u32 FnAssertByEGraph(u32 x, u32 y, u32 z)
     ]
     ensure(len(checked_exports) >= 3, f"expected >= 3 assert-by egraph exports, got {checked_exports}")
     consumers = "\n".join(f"Print Assumptions {mod}.{name}." for name in checked_exports) + "\n"
-    _replay_gallina("AssertBySlottedReplay", source, consumers, len(checked_exports), batch=batch)
+    _replay_gallina("AssertBySlottedReplay", gallina, consumers, len(checked_exports), batch=batch)
 
 
 def _mizar_unit_limits() -> None:
@@ -580,7 +563,7 @@ public Nat InlinePolyBranch(Nat a, Nat b, Nat c)
     ]
     ensure(len(checked_exports) == 3, f"expected 3 Nat poly equalizer exports, got {checked_exports}")
     consumers = "\n".join(f"Print Assumptions {mod}.{name}." for name in checked_exports) + "\n"
-    _replay_gallina("MizarNatPolyReplay", source, consumers, 3, batch=batch)
+    _replay_gallina("MizarNatPolyReplay", gallina, consumers, 3, batch=batch)
 
     for bad_old, bad_new in (
         (b"assert a + b == b + a;", b"assert a + b == a + c;"),
@@ -636,7 +619,7 @@ public lemma BoolAndIntProperties(bool b, bool c, u32 x, u32 y, u32 z, usize u, 
     ]
     ensure(len(checked_exports) == 1, f"expected 1 equalizer property export, got {checked_exports}")
     consumers = "\n".join(f"Print Assumptions {mod}.{name}." for name in checked_exports) + "\n"
-    _replay_gallina("MizarPropertiesReplay", source, consumers, 1, batch=batch)
+    _replay_gallina("MizarPropertiesReplay", gallina, consumers, 1, batch=batch)
 
     for bad_old, bad_new in (
         (b"assert (x ^ x) == 0u32;", b"assert (x ^ y) == 0u32;"),
@@ -718,7 +701,7 @@ public Nat ContradictionBranches(bool p, Nat a, Nat b, Nat c, Nat x)
     ]
     ensure(len(checked_exports) == 6, f"expected 6 prechecker exports, got {checked_exports}")
     consumers = "\n".join(f"Print Assumptions {mod}.{name}." for name in checked_exports) + "\n"
-    _replay_gallina("MizarPrecheckerReplay", source, consumers, 6, batch=batch)
+    _replay_gallina("MizarPrecheckerReplay", gallina, consumers, 6, batch=batch)
 
     for bad_old, bad_new in (
         (b"requires p == true ==> q == true\n    requires (q ==> r) == true\n    requires p == true\n    ensures r == true",
@@ -792,7 +775,7 @@ public lemma MultiFactByProp(bool p, bool q, bool r)
     ]
     ensure(len(checked_exports) == 2, f"expected 2 multi-by exports, got {checked_exports}")
     consumers = "\n".join(f"Print Assumptions {mod}.{name}." for name in checked_exports) + "\n"
-    _replay_gallina("MizarMultiByReplay", source, consumers, 2, batch=batch)
+    _replay_gallina("MizarMultiByReplay", gallina, consumers, 2, batch=batch)
 
     bad_unlinked = source.replace(
         b"public lemma MultiFactByEq(Nat a, Nat b, Nat c, Nat x, Nat z)",

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
@@ -12,7 +11,7 @@ from pathlib import Path
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger
 from toolchain.core_repair_trial import (
     FixtureSpec,
     assert_oracle_agreement,
@@ -42,35 +41,15 @@ def _rocq_prepare_and_inspect_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "prepare_and_inspect.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "prepare_and_inspect.v must declare zero axioms")
-
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-prepare-inspect-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [("prepare_and_inspect.v", rocq_source.encode("utf-8"))],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditPrepareAndInspect.v"
-        audit_lines = ["Require Import prepare_and_inspect."]
-        audit_lines.extend(
-            f"Print Assumptions PrepareAndInspect.{name}." for name in _PREPARE_AND_INSPECT_PROOFS
-        )
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(
-            report.stdout, len(_PREPARE_AND_INSPECT_PROOFS), "PrepareAndInspect", ()
-        )
-        reported_axioms = rocq_cache.check_kernel(directory, ["prepare_and_inspect"])
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [("prepare_and_inspect.v", rocq_source.encode("utf-8"))],
+        audit_imports=("prepare_and_inspect",),
+        theorem_refs=[f"PrepareAndInspect.{name}" for name in _PREPARE_AND_INSPECT_PROOFS],
+        module_name="PrepareAndInspect",
+        audit_filename="AuditPrepareAndInspect.v",
+        prefix="holdfast-prepare-inspect-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _compiled_scenario_rocq_replay() -> None:

@@ -4,12 +4,11 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import tempfile
 from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger
 from toolchain.core_soundness import (
     CoreProgram,
     CoreSoundnessChecker,
@@ -39,33 +38,15 @@ def _rocq_sync_core_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "sync_core.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "sync_core.v must declare zero axioms")
-
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-sync-core-proofs-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [("sync_core.v", rocq_source.encode("utf-8"))],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditSyncCoreTheorems.v"
-        audit_lines = ["Require Import sync_core."]
-        audit_lines.extend(
-            f"Print Assumptions SyncCore.{name}." for name in _SYNC_CORE_PROOFS
-        )
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, len(_SYNC_CORE_PROOFS), "SyncCore", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["sync_core"])
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [("sync_core.v", rocq_source.encode("utf-8"))],
+        audit_imports=("sync_core",),
+        theorem_refs=[f"SyncCore.{name}" for name in _SYNC_CORE_PROOFS],
+        module_name="SyncCore",
+        audit_filename="AuditSyncCoreTheorems.v",
+        prefix="holdfast-sync-core-proofs-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _emitted_programs_rocq_replay() -> None:

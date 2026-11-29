@@ -4,12 +4,11 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import tempfile
 from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger
 from toolchain.mutation_laws import (
     MutationCellChecker,
     MutationScenario,
@@ -45,33 +44,15 @@ def _rocq_mutation_cell_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "mutation_cell_laws.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "mutation_cell_laws.v must declare zero axioms")
-
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-mutlaws-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory,
-            [("mutation_cell_laws.v", rocq_source.encode("utf-8"))],
-            compiler=compiler,
-        )
-        audit_file = directory / "AuditMutationLaws.v"
-        audit_lines = ["Require Import mutation_cell_laws."]
-        audit_lines.extend(
-            f"Print Assumptions MutationCellLaws.{name}." for name in _MUTATION_PROOFS
-        )
-        audit_file.write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, len(_MUTATION_PROOFS), "MutationCellLaws", ())
-        reported_axioms = rocq_cache.check_kernel(directory, ["mutation_cell_laws"])
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [("mutation_cell_laws.v", rocq_source.encode("utf-8"))],
+        audit_imports=("mutation_cell_laws",),
+        theorem_refs=[f"MutationCellLaws.{name}" for name in _MUTATION_PROOFS],
+        module_name="MutationCellLaws",
+        audit_filename="AuditMutationLaws.v",
+        prefix="holdfast-mutlaws-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _compiled_protocols_rocq_replay() -> None:
@@ -138,44 +119,24 @@ def _compiled_protocols_rocq_replay() -> None:
     ensure(len(set(gallinas)) == 3, "distinct protocols must compile to distinct Gallina modules")
 
     base_rocq = (TOOLS / "rocq" / "mutation_cell_laws.v").read_bytes()
-    compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-mutlaws-replay-") as tmp:
-        directory = Path(tmp)
-        units = [
+    reported_axioms, _, _ = rocq_cache.verify_coq_units(
+        [
             ("mutation_cell_laws.v", base_rocq),
             ("mut_proto_cell.v", verdicts[0].emitted_gallina.encode("utf-8")),
             ("mut_proto_borrow.v", verdicts[1].emitted_gallina.encode("utf-8")),
             ("mut_proto_snap_count.v", verdicts[2].emitted_gallina.encode("utf-8")),
-        ]
-        rocq_cache.materialize_units(directory, units, compiler=compiler)
-        audit_file = directory / "AuditProtocols.v"
-        audit_file.write_text(
-            "Require Import mut_proto_cell mut_proto_borrow mut_proto_snap_count.\n"
-            "Print Assumptions MutationProtocol_CellSelectiveAndReplace.protocol_sound.\n"
-            "Print Assumptions MutationProtocol_BorrowReadersConflictIdle.protocol_sound.\n"
-            "Print Assumptions MutationProtocol_SnapshotAndCountGen.protocol_sound.\n",
-            encoding="utf-8",
-        )
-        report = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=180,
-        )
-        solver_ledger.audit(report.stdout, 3, "MutationProtocol_Compiled", ())
-        reported_axioms = rocq_cache.check_kernel(
-            directory,
-            [
-                "mutation_cell_laws",
-                "mut_proto_cell",
-                "mut_proto_borrow",
-                "mut_proto_snap_count",
-            ],
-        )
-        ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+        ],
+        audit_imports=("mut_proto_cell", "mut_proto_borrow", "mut_proto_snap_count"),
+        theorem_refs=(
+            "MutationProtocol_CellSelectiveAndReplace.protocol_sound",
+            "MutationProtocol_BorrowReadersConflictIdle.protocol_sound",
+            "MutationProtocol_SnapshotAndCountGen.protocol_sound",
+        ),
+        module_name="MutationProtocol_Compiled",
+        audit_filename="AuditProtocols.v",
+        prefix="holdfast-mutlaws-replay-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
 
 def _qualification_suite_and_controls() -> None:
