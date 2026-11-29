@@ -158,6 +158,10 @@ _PATTERN_KINDS = {
 }
 _PATTERN_ARGUMENT_KINDS = _PATTERN_KINDS | {"labeled_pattern"}
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*")
+_NAME_TOKEN = re.compile(
+    r"\?[A-Za-z_][A-Za-z_0-9]*|'[A-Za-z_][A-Za-z_0-9]*|[A-Za-z_][A-Za-z_0-9]*"
+    r"|<==>|==>|&&|\|\||==|!=|<=|>=|\+=|-=|\*=|/=|%=|[.+*\-/%<>!&|^~=]"
+)
 _HEX_LITERAL = re.compile(r"0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*")
 _BIN_LITERAL = re.compile(r"0[bB][01](?:_?[01])*")
 _INT_SUFFIXES = {"", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "byte"}
@@ -238,14 +242,11 @@ class _Protocol:
                 if level:
                     raise self.error("protocol", "unterminated trivia in syntax name")
             else:
-                token = re.match(
-                    r"\?[A-Za-z_][A-Za-z_0-9]*|'[A-Za-z_][A-Za-z_0-9]*|[A-Za-z_][A-Za-z_0-9]*|<==>|==>|&&|\|\||==|!=|<=|>=|\+=|-=|\*=|/=|%=|[.+*\-/%<>!&|^~=]",
-                    value[offset:],
-                )
+                token = _NAME_TOKEN.match(value, offset)
                 if token is None:
                     return "\x00"
                 result.append(token.group())
-                offset += len(token.group())
+                offset = token.end()
         if len(result) == 1:
             return result[0]
         if (len(result) % 2 == 1 and all(_IDENTIFIER.fullmatch(result[index]) for index in range(0, len(result), 2))
@@ -1140,13 +1141,14 @@ class _Protocol:
                 if set(node) != {"text", "span"}:
                     raise self.error("protocol", "syntax identifier or operator differs from its source", node)
                 return
-            if (set(node) != {"text", "span"} or not isinstance(text, str)
-                    or not (_IDENTIFIER.fullmatch(text) or text in _OPERATORS
-                            or text in _ASSIGN_OPERATORS
-                            or re.fullmatch(r"[?'][A-Za-z_][A-Za-z_0-9]*", text))
-                    or self._compact_name(self.source[span[0]:span[1]]) != text):
+            if set(node) != {"text", "span"} or not isinstance(text, str):
                 raise self.error("protocol", "syntax identifier or operator differs from its source", node)
-            if ((_IDENTIFIER.fullmatch(text) or text.startswith(("?", "'")))
+            is_name = _IDENTIFIER.fullmatch(text) or re.fullmatch(r"[?'][A-Za-z_][A-Za-z_0-9]*", text)
+            spelling = self.source[span[0]:span[1]]
+            if (not (is_name or text in _OPERATORS or text in _ASSIGN_OPERATORS)
+                    or (spelling != text.encode("ascii") and self._compact_name(spelling) != text)):
+                raise self.error("protocol", "syntax identifier or operator differs from its source", node)
+            if (is_name
                     and (self._word(self.source[span[0] - 1:span[0]])
                          or self._word(self.source[span[1]:span[1] + 1]))):
                 raise self.error("protocol", "syntax identifier splits a source token", node)
