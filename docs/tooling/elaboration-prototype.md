@@ -28,6 +28,14 @@ specialized for the branch. The locked frame client checks the resulting
 callables with exact and bounded natural allowances and replays the emitted
 product's behavior in Rocq. [Locked frame controls](../../tools/tests/test_holdfast_graded_client.py)
 
+Locked modules can export a nongeneric record with a natural index and a
+natural vector whose extent uses that index. Graded clients construct the
+record through its qualified name, pass and return it through imported
+callables, and specialize dependent match motives from its declared fields.
+The replay binds the record's resolved identity and the provider's exact
+source. It checks the payload extent and refuses an identically shaped record
+from another declaration. [Exported record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_exported_indexed_record)
+
 A canonical `Box` can be constructed, opened, and
 passed or returned across graded callable and public locked-module interfaces. Its grade and payload
 remain distinct in the checked source, and callers of definitions that accept

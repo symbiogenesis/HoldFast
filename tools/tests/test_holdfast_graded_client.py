@@ -627,6 +627,93 @@ Print Assumptions frame_callbacks_preserve_input.
             ensure(bundle.read_bytes() == checked, "invalid frame dependency replaced the checked bundle")
 
 
+def _locked_exported_indexed_record() -> None:
+    provider = """module FrameProvider;
+public record Frame(Nat Extent, Vec<Nat, (Extent + Extent)> Samples);
+public definition Frame Keep(Frame frame @ NatExact(1)) => frame;
+"""
+    consumer = """module FrameClient;
+import FrameProvider as Provider;
+record Frame(Nat Extent, Vec<Nat, (Extent + Extent)> Samples);
+public definition Provider.Frame Build(Nat n @ NatExact(1), Vec<Nat, (n + n)> samples @ NatExact(1)) =>
+    Provider.Keep(Provider.Frame(n, samples));
+public definition (Nat, Vec<Nat, (frame.Extent + frame.Extent)>) Read(Provider.Frame frame @ NatExact(1)) =>
+    match (frame) as whole : (Nat, Vec<Nat, (whole.Extent + whole.Extent)>) {
+        Provider.Frame(extent, payload) => (extent, payload),
+    };
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-exported-indexed-record-") as temporary:
+        workspace = Path(temporary)
+        lib = _write(workspace, "library", "v1", {}, "FrameProvider") / "module.hf"
+        client = _write(workspace, "main", "v1", {"library": "v1"}, "FrameClient") / "module.hf"
+        lock = workspace / "holdfast.lock.json"
+        bundle = workspace / "checked.json"
+        lock_command = ["lock-package", str(workspace), "main", "v1", "--output", str(lock)]
+        build_command = ["build-package", str(workspace), str(lock), "--output", str(bundle)]
+
+        def relock() -> None:
+            status, _, error = _parser_command(lock_command)
+            ensure(status == 0, error)
+
+        for domain in ("NatExact", "NatBound"):
+            provider_source = provider.replace("NatExact", domain)
+            consumer_source = consumer.replace("NatExact", domain)
+            lib.write_text(provider_source, encoding="utf-8")
+            client.write_text(consumer_source, encoding="utf-8")
+            _fmt(client)
+            relock()
+            status, _, error = _parser_command(build_command)
+            ensure(status == 0, error)
+            checked = bundle.read_bytes()
+            modules = json.loads(checked)["modules"]
+            emitted = str(modules["FrameClient"])
+            ensure(f"Graded replay Keep {domain}: SHA256" in str(modules["FrameProvider"])
+                   and all(f"Graded replay {name} {domain}: SHA256" in emitted for name in ("Build", "Read")),
+                   "locked frame build omitted provider or caller replay")
+
+            [module_name] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
+            [build] = re.findall(r"^Definition (\S+_Build) :", emitted, re.MULTILINE)
+            [read] = re.findall(r"^Definition (\S+_Read) :", emitted, re.MULTILINE)
+            proof, _ = rocq_cache.use_cached_prelude(emitted + f"""
+Import {module_name}.
+Theorem frame_round_trip :
+  forall n (samples : @holdfast_Vec nat (n + n)), {read} ({build} n samples) = (n, samples).
+Proof. reflexivity. Qed.
+Print Assumptions frame_round_trip.
+""", workspace)
+            unit = f"Frame{domain}"
+            (workspace / f"{unit}.v").write_text(proof, encoding="utf-8")
+            replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
+                                    capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+            solver_ledger.audit(replay.stdout, 1, unit, ())
+            rocq_cache.check_kernel(workspace, [unit])
+
+            for original, replacement, diagnostic in (
+                ("Provider.Frame(extent, payload)", "Frame(extent, payload)", "declared dependent type"),
+                ("Provider.Frame(n, samples)", "Frame(n, samples)", "declared dependent record type"),
+                (f"frame @ {domain}(1)", f"frame @ {domain}(0)", "computation demand"),
+                ("(n + n)> samples", "(n + 1)> samples", "declared dependent type"),
+            ):
+                ensure(original in consumer_source, f"missing frame control {original!r}")
+                client.write_text(consumer_source.replace(original, replacement, 1), encoding="utf-8")
+                _fmt(client)
+                relock()
+                status, output, error = _parser_command(build_command)
+                ensure(status == 1 and not output and diagnostic in error, error)
+                ensure(bundle.read_bytes() == checked, "invalid frame client replaced the checked bundle")
+
+            client.write_text(consumer_source, encoding="utf-8")
+            _fmt(client)
+            relock()
+            lib.write_text(provider_source.replace("Extent + Extent", "Extent + 1"), encoding="utf-8")
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and "stale" in error, error)
+            relock()
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and "declared dependent type" in error, error)
+            ensure(bundle.read_bytes() == checked, "invalid frame dependency replaced the checked bundle")
+
+
 def _locked_graded_box_import() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-graded-box-import-") as temporary:
         workspace = Path(temporary)
@@ -1111,6 +1198,8 @@ def cases() -> list[Case]:
                  _locked_dependent_partial_callback, lane="toolchain"),
             Case("indexed record motives type tuples of callbacks through a locked import",
                  _locked_indexed_record_callbacks, lane="toolchain"),
+            Case("exported indexed records retain their identity and extent through locked builds",
+                 _locked_exported_indexed_record, lane="toolchain"),
             Case("graded type-polymorphic calls through a locked import", _locked_graded_type_import,
                  lane="toolchain"),
             Case("graded box callable and locked module interfaces", _locked_graded_box_import,

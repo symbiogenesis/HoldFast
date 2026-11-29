@@ -150,6 +150,7 @@ class _Elaborator(
         self.checked_grade_annotations: set[int] = set()
         self.checked_caller_required: dict[str, str] = {}
         self.graded_box_export: graded_source.BoxExport | None = None
+        self.graded_record_exports: dict[str, graded_source.RecordExport] = {}
         self.checked_receivers: dict[tuple[int, ...], loans._Receiver | None] = {}
         self.checked_scalar_calls: set[tuple[int, ...]] = set()
         self.checked_returned_ref_args: dict[tuple[int, ...], int] = {}
@@ -3239,6 +3240,8 @@ def _elaborate_module(
             for mod in elaborator.available_modules.values()
             if (export := mod.graded_box_export) is not None
         }
+        record_exports = {name: export for mod in elaborator.available_modules.values()
+                          for name, export in mod.graded_record_exports.items()}
 
         def resolve_grade_import(name: str) -> tuple[str, graded_source.GradeExport] | None:
             binding = elaborator.globals.get(name)
@@ -3254,6 +3257,10 @@ def _elaborate_module(
                 return None
             return imported_boxes.get(record.type_const)
 
+        def resolve_grade_record(name: str) -> graded_source.RecordExport | None:
+            record = elaborator.records.get(name)
+            return record_exports.get(record.type_const) if record is not None else None
+
         with phase("resolve-and-elaborate"), ExitStack() as grade_stack:
             grade_replay = graded_source.ModuleReplay(
                 _REPOSITORY_ROOT,
@@ -3261,6 +3268,7 @@ def _elaborate_module(
                 root,
                 grade_stack,
                 resolve_box=resolve_box_import,
+                resolve_record=resolve_grade_record,
                 infer_grades=infer_grades,
                 custom_domains=elaborator.custom_grade_domains,
                 shared_context=graded_context,
@@ -3296,6 +3304,16 @@ def _elaborate_module(
                         elaborator.graded_box_export = graded_source.BoxExport(
                             box_record.type_const, source_digest, grade_replay.box_domain
                         )
+                elif declaration["kind"] == "record":
+                    record = elaborator.records[elaborator.name(declaration["name"])]
+                    if record.is_dependent and len(record.fields) == 2 and record.fields[0].type == _NAT:
+                        head, args = elaborator.spine(record.fields[1].type)
+                        if head == _constant("Vec") and len(args) == 2 and args[0] == _NAT:
+                            export = graded_source.indexed_record_export(record.type_const, source_digest, declaration)
+                            if export is not None:
+                                record_exports[record.type_const] = export
+                                if declaration["modifiers"] == ["public"]:
+                                    elaborator.graded_record_exports[record.type_const] = export
                 if elaborator.freeze_checks:
                     elaborator.output.append("\n".join(
                         f"Definition {elaborator.emission_prefix}_freeze_check_{first}_{index} : "

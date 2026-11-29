@@ -2128,10 +2128,12 @@ class _Parameter:
 
 @dataclass(frozen=True)
 class _RecordSpec:
+    identity: str
     name: str
     rec_id: int
     fields: tuple[tuple[str, str, str | None, GExpr, IRTy], ...]
     # (field_name, param_name, binder_type_name, grade, ir_type)
+    first_uid: int | None = None
     is_dependent_pair: bool = False
     is_box: bool = False
     box_domain: GradeDomain | CustomDomainSpec | None = None
@@ -2187,6 +2189,13 @@ class BoxExport:
 
 
 @dataclass(frozen=True)
+class RecordExport:
+    identity: str
+    source_sha256: str
+    declaration: Node
+
+
+@dataclass(frozen=True)
 class GradeExport:
     protocol: _Protocol
     syntax: Node
@@ -2196,11 +2205,53 @@ class GradeExport:
     imports: Mapping[str, tuple[str, GradeExport]]
     modal: bool = False
     box_imports: Mapping[str, BoxExport] = MappingProxyType({})
+    record_imports: Mapping[str, RecordExport] = MappingProxyType({})
     custom_domains: Mapping[str, CustomDomainSpec] = MappingProxyType({})
 
 
 type GradeResolver = Callable[[str], tuple[str, GradeExport] | None]
 type BoxResolver = Callable[[str], BoxExport | None]
+type RecordResolver = Callable[[str], RecordExport | None]
+
+
+def _record_extent(node: Node, field: str) -> bool:
+    match node["kind"]:
+        case "group" | "computed_type":
+            return _record_extent(cast("Node", node["value"]), field)
+        case "group_type":
+            return _record_extent(cast("Node", node["type"]), field)
+        case "name" | "type":
+            return _name(node) == field and not node.get("arguments")
+        case "nat":
+            return True
+        case "binary":
+            return _name(node["operator"]) == "+" and all(
+                _record_extent(cast("Node", node[side]), field) for side in ("left", "right")
+            )
+        case _:
+            return False
+
+
+def indexed_record_export(identity: str, source_sha256: str, declaration: Node) -> RecordExport | None:
+    """Export the plain natural/vector record telescope supported across modules."""
+    params = cast("list[Node]", declaration["parameters"])
+    if declaration["generics"] or declaration["contracts"] or len(params) != 2:
+        return None
+    length, vector = (cast("Node", param["type"]) for param in params)
+    if (any(param.get("grade") is not None for param in params)
+            or length["kind"] != "type" or _name(length["name"]) != "Nat" or length["arguments"]
+            or vector["kind"] != "type" or _name(vector["name"]) != "Vec"):
+        return None
+    args = cast("list[Node]", vector["arguments"])
+    if len(args) != 2:
+        return None
+    element = _type_arg(args[0])
+    if element["kind"] != "type" or _name(element["name"]) != "Nat" or element["arguments"]:
+        return None
+    length_name = _name(params[0]["name"])
+    if not _record_extent(_type_arg(args[1]), length_name):
+        return None
+    return RecordExport(identity, source_sha256, declaration)
 
 
 def _valid_box_record(declaration: Node, domain: GradeDomain) -> bool:
@@ -2249,24 +2300,27 @@ class _CoreLowerer:
         domain: GradeDomain | CustomDomainSpec,
         *,
         resolve_box: BoxResolver | None = None,
+        resolve_record: RecordResolver | None = None,
         infer_grades: bool = False,
         custom_domains: Mapping[str, CustomDomainSpec] | None = None,
         uid_counter: list[int] | None = None,
+        record_specs: dict[str, _RecordSpec] | None = None,
     ) -> None:
         self.protocol = protocol
         self.syntax = syntax
         self.domain = domain
         self.resolve_box = resolve_box
+        self.resolve_record = resolve_record
         self.infer_grades = infer_grades
         self.custom_domains = dict(custom_domains or {})
         self.declarations: dict[str, Node] = {}
         self.records: dict[str, Node] = {}
         self.unions: dict[str, Node] = {}
         self.inductives: dict[str, Node] = {}
-        self.record_specs: dict[str, _RecordSpec] = {}
+        self.record_specs = record_specs if record_specs is not None else {}
+        self.record_names: set[str] = set()
         self.union_specs: dict[str, _UnionSpec] = {}
         self.inductive_specs: dict[str, _InductiveSpec] = {}
-        self.ctor_to_record: dict[str, str] = {}
         self.ctor_to_union: dict[str, tuple[str, int]] = {}
         self.ctor_to_inductive: dict[str, str] = {}
         box_info = _local_box(protocol, cast("list[Node]", syntax["declarations"]))
@@ -2279,10 +2333,11 @@ class _CoreLowerer:
         self.seen_definitions: set[str] = set()
         self.imports: dict[str, tuple[str, GradeExport]] = {}
         self.box_imports: dict[str, BoxExport] = {}
+        self.record_imports: dict[str, RecordExport] = {}
         self.provider_receipts: list[str] = []
         self.resolve_import: GradeResolver | None = None
         self._uid_counter = uid_counter if uid_counter is not None else [1]
-        self._next_rec_id = 1
+        self._source_digest = hashlib.sha256(protocol.source).hexdigest()
         self._next_ind_id = 1
         self._hole_count = 0
 
@@ -2466,13 +2521,24 @@ class _CoreLowerer:
         self.used_box_names.add(name)
         return True
 
-    def _ensure_record(self, rname: str) -> _RecordSpec:
-        if rname in self.record_specs:
-            return self.record_specs[rname]
-        decl = self.records[rname]
+    def _resolve_record_spec(self, rname: str, site: Node) -> _RecordSpec | None:
+        export = self.resolve_record(rname) if self.resolve_record is not None else None
+        local = self.records.get(rname)
+        if export is not None:
+            identity = export.identity
+            decl = export.declaration
+            if local is None and export not in self.record_imports.values():
+                self.provider_receipts.append(f"(* Import {identity}: Source SHA256 {export.source_sha256} *)")
+            self.record_imports[rname] = export
+        elif local is not None:
+            identity = f"{self._source_digest}.{rname}"
+            decl = local
+        else:
+            return None
+        self.record_names.add(rname)
+        if identity in self.record_specs:
+            return self.record_specs[identity]
         params = cast("list[Node]", decl["parameters"])
-        rec_id = self._next_rec_id
-        self._next_rec_id += 1
         fields: list[tuple[str, str, str | None, GExpr, IRTy]] = []
         param_env: dict[str, tuple[int, str, IRTy]] = {}
         rec_gvars: dict[str, int] = {}
@@ -2496,7 +2562,10 @@ class _CoreLowerer:
             try:
                 ir_ft = self._lower_type(ptype_node, param_env, rec_gvars)
             except Exception as err:
-                raise self.protocol.error("unsupported", f"record '{rname}' field '{pname}' has unsupported type: {err}", param) from err
+                raise self.protocol.error(
+                    "unsupported", f"record '{rname}' field '{pname}' has unsupported type: {err}",
+                    param if local is not None else site,
+                ) from err
             if any(uid in _IRAnalyzer(self.domain).ty_demand(ir_ft) for uid, _, _ in param_env.values()):
                 is_dep = True
             fuid = self._fresh_uid()
@@ -2508,15 +2577,25 @@ class _CoreLowerer:
             param_env[pname] = (fuid, "val", ir_ft)
             fields.append((pname, pname, None, s_g, ir_ft))
         spec = _RecordSpec(
-            name=rname,
-            rec_id=rec_id,
+            identity=identity,
+            name=_name(decl["name"]),
+            rec_id=len(self.record_specs) + 1,
             fields=tuple(fields),
+            first_uid=param_env[fields[0][0]][0] if fields else None,
             is_dependent_pair=(len(fields) == 2 and is_dep),
             is_box=(rname == "Box" and self.box_domain is not None),
         )
-        self.record_specs[rname] = spec
-        self.ctor_to_record[rname] = rname
+        self.record_specs[identity] = spec
         return spec
+
+    def _dependent_record_type(self, spec: _RecordSpec) -> IRSigma:
+        if spec.first_uid is None:
+            raise RuntimeError("dependent record has no index field")
+        uid = self._fresh_uid()
+        fst_ty = spec.fields[0][4]
+        snd_ty = _subst_uid_ty(spec.fields[1][4], spec.first_uid, rep_idx=IRIdxVar(uid), rep_ty=IRTVar(uid))
+        demand = _IRAnalyzer(self.domain).ty_demand(snd_ty).get(uid, _gzero(self.domain))
+        return IRSigma(uid, demand, fst_ty, snd_ty, nominal_name=spec.identity)
 
     def _ensure_union(self, uname: str) -> _UnionSpec:
         if uname in self.union_specs:
@@ -2605,8 +2684,8 @@ class _CoreLowerer:
                         q_g = self._parse_gexpr(_type_arg(targs[1]), gvars)
                         arg_val = cast("Node", cast("list[Node]", target["arguments"])[0]["value"])
                         return IRIdxProm(q_g, self._lower_idx(arg_val, env, gvars))
-                elif callee["kind"] == "name" and _name(callee["name"]) in self.records:
-                    spec = self._ensure_record(_name(callee["name"]))
+                elif ((path := self._callee_path(callee)) is not None
+                      and (spec := self._resolve_record_spec(path, callee)) is not None):
                     fnames = [f[0] for f in spec.fields]
                     if field in fnames:
                         fidx = fnames.index(field)
@@ -2619,13 +2698,13 @@ class _CoreLowerer:
                     uid, _, ty = env[vname]
                     if isinstance(ty, IRBox) and field == "Value":
                         return IRIdxUnbox(uid)
-                    if isinstance(ty, IRSigma) and ty.nominal_name in self.records:
-                        spec = self._ensure_record(ty.nominal_name)
+                    if (isinstance(ty, IRSigma) and ty.nominal_name is not None
+                            and (spec := self.record_specs.get(ty.nominal_name)) is not None):
                         if spec.fields[0][0] == field:
                             return IRIdxFst(uid)
                         if spec.fields[1][0] == field:
                             return IRIdxSnd(uid)
-                        raise self.protocol.error("grade", f"unknown field '{field}' on '{ty.nominal_name}'", node)
+                        raise self.protocol.error("grade", f"unknown field '{field}' on '{spec.name}'", node)
                     if field == "Length":
                         return IRIdxFst(uid)
                     if field == "Ticks":
@@ -2739,21 +2818,13 @@ class _CoreLowerer:
             if role == "unbox":
                 return IRTUnbox(uid)
             return IRTVar(uid)
-        if tname in self.records:
-            spec = self._ensure_record(tname)
+        if (spec := self._resolve_record_spec(tname, node)) is not None:
             if spec.is_dependent_pair:
-                puid = self._fresh_uid()
-                f0_name, _, _, _, f0_ty = spec.fields[0]
-                f1_param_node = cast("Node", cast("list[Node]", self.records[tname]["parameters"])[1]["type"])
-                dep_env = dict(env)
-                dep_env[f0_name] = (puid, "val", f0_ty)
-                f1_ty = self._lower_type(f1_param_node, dep_env, gvars)
-                r_dem = _IRAnalyzer(self.domain).ty_demand(f1_ty).get(puid, _gzero(self.domain))
-                return IRSigma(puid, r_dem, f0_ty, f1_ty, nominal_name=tname)
+                return self._dependent_record_type(spec)
             return IRRecord(
                 spec.rec_id,
                 tuple((idx, fg, ft) for idx, (_, _, _, fg, ft) in enumerate(spec.fields)),
-                nominal_name=tname,
+                nominal_name=spec.identity,
             )
         if tname in self.unions:
             uspec = self._ensure_union(tname)
@@ -2811,9 +2882,11 @@ class _CoreLowerer:
                     exp.syntax,
                     self.domain,
                     resolve_box=exp.box_imports.get,
+                    resolve_record=exp.record_imports.get,
                     infer_grades=self.infer_grades,
                     custom_domains={**self.custom_domains, **exp.custom_domains},
                     uid_counter=self._uid_counter,
+                    record_specs=self.record_specs,
                 )
                 imp_lower.resolve_import = lambda dep_name, exp_imps=exp.imports: exp_imps.get(dep_name)
                 imp_lower.definition(exp.name)
@@ -2937,8 +3010,8 @@ class _CoreLowerer:
                         mot = expected_ty if expected_ty is not None else IRNat()
                         muid = self._fresh_uid()
                         return IRLetBox(xuid, "unboxed", tuple(_span(node)), _gzero(self.domain), muid, mot, promoted, IRVar(xuid))
-                elif callee["kind"] == "name" and _name(callee["name"]) in self.records:
-                    spec = self._ensure_record(_name(callee["name"]))
+                elif ((path := self._callee_path(callee)) is not None
+                      and (spec := self._resolve_record_spec(path, callee)) is not None):
                     fnames = [f[0] for f in spec.fields]
                     if fname in fnames:
                         return self._lower_expr(cast("Node", cast("list[Node]", target["arguments"])[fnames.index(fname)]["value"]), env, gvars)
@@ -3042,6 +3115,11 @@ class _CoreLowerer:
                 raise self.protocol.error("name", "positional arguments cannot follow a named argument", argument)
             expected = function_type.dom if isinstance(function_type, IRPi) else None
             value = self._lower_expr(cast("Node", argument["value"]), env, gvars, expected_ty=expected)
+            if isinstance(expected, IRSigma) and expected.nominal_name is not None:
+                analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
+                actual, _, _ = analyzer.infer(value)
+                if isinstance(actual, IRSigma) and actual.nominal_name != expected.nominal_name:
+                    raise self.protocol.error("grade", "argument differs from the declared dependent record type", argument)
             function = IRApp(function, value)
             if isinstance(function_type, IRPi):
                 function_type = analyzer._app_ty(function_type.dom, function_type.cod, value, function_type.uid)
@@ -3105,28 +3183,23 @@ class _CoreLowerer:
         cname = self._callee_path(callee)
         if cname is not None:
             short_c = cname.rsplit(".", 1)[-1]
-            if cname in self.records or short_c in self.records:
+            if (spec := self._resolve_record_spec(cname, callee)) is not None:
                 args = self._positional_constructor_values(arguments)
-                rkey = cname if cname in self.records else short_c
-                spec = self._ensure_record(rkey)
                 if len(args) != len(spec.fields):
-                    raise self.protocol.error("grade", f"record '{rkey}' expects {len(spec.fields)} arguments", node)
+                    raise self.protocol.error("grade", f"record '{cname}' expects {len(spec.fields)} arguments", node)
                 if spec.is_dependent_pair:
-                    f0_val = self._lower_expr(args[0], env, gvars, expected_ty=spec.fields[0][4])
-                    fuid = self._fresh_uid()
-                    f1_pnode = cast("Node", cast("list[Node]", self.records[rkey]["parameters"])[1]["type"])
-                    dep_env = dict(env)
-                    dep_env[spec.fields[0][0]] = (fuid, "val", spec.fields[0][4])
-                    f1_ty = self._lower_type(f1_pnode, dep_env, gvars)
-                    r_dem = _IRAnalyzer(self.domain).ty_demand(f1_ty).get(fuid, _gzero(self.domain))
-                    snd_expected = _IRAnalyzer(self.domain)._app_ty(spec.fields[0][4], f1_ty, f0_val, fuid)
-                    f1_val = self._lower_expr(args[1], env, gvars, expected_ty=snd_expected)
-                    return IRPair(fuid, r_dem, spec.fields[0][4], f1_ty, f0_val, f1_val, nominal_name=rkey), None
+                    ty = self._dependent_record_type(spec)
+                    fst = self._lower_expr(args[0], env, gvars, expected_ty=ty.fst_ty)
+                    snd_expected = _IRAnalyzer(self.domain)._app_ty(ty.fst_ty, ty.snd_ty, fst, ty.uid)
+                    snd = self._lower_expr(args[1], env, gvars, expected_ty=snd_expected)
+                    return IRPair(
+                        ty.uid, ty.r, ty.fst_ty, ty.snd_ty, fst, snd, nominal_name=ty.nominal_name,
+                    ), None
                 rec_fields = tuple(
                     (idx, fg, ft, self._lower_expr(arg, env, gvars, expected_ty=ft))
                     for idx, ((_, _, _, fg, ft), arg) in enumerate(zip(spec.fields, args, strict=True))
                 )
-                return IRRecordMk(spec.rec_id, rec_fields, nominal_name=rkey), None
+                return IRRecordMk(spec.rec_id, rec_fields, nominal_name=spec.identity), None
             if cname in self.ctor_to_union or short_c in self.ctor_to_union:
                 args = self._positional_constructor_values(arguments)
                 ukey = cname if cname in self.ctor_to_union else short_c
@@ -3272,10 +3345,13 @@ class _CoreLowerer:
             pat = cast("Node", cases[0]["pattern"])
             if pat["kind"] == "constructor_pattern":
                 pat_cname = _name(pat["name"])
-                if scrut_ty.nominal_name is not None and pat_cname != scrut_ty.nominal_name:
+                pat_record = self._resolve_record_spec(pat_cname, pat)
+                if (scrut_ty.nominal_name is not None
+                        and (pat_record is None or pat_record.identity != scrut_ty.nominal_name)):
+                    record_name = self.record_specs[scrut_ty.nominal_name].name
                     raise self.protocol.error(
                         "grade",
-                        f"inferred graded type differs from the declared dependent type ('{pat_cname}' vs '{scrut_ty.nominal_name}')",
+                        f"inferred graded type differs from the declared dependent type ('{pat_cname}' vs '{record_name}')",
                         pat,
                     )
                 pargs = cast("list[Node]", pat["arguments"])
@@ -3684,7 +3760,7 @@ class _CoreLowerer:
         open_body_g = _to_rocq_cterm(open_body_filled, open_uids_prefix, self.domain, gvar_env)
         open_ret_g = _to_rocq_cty(open_ret_filled, open_uids_prefix, self.domain, gvar_env)
 
-        used_records = tuple(sorted(set(self.record_specs) | set(self.union_specs) | set(self.inductive_specs) | self.used_box_names))
+        used_records = tuple(sorted(self.record_names | self.union_specs.keys() | self.inductive_specs.keys() | self.used_box_names))
         # Build top-level binder allowances in De Bruijn order (`None` when omitted for open-check)
         open_expected_s: list[str] = []
         open_expected_r: list[str | None] = []
@@ -4639,6 +4715,7 @@ class ModuleReplay:
         stack: ExitStack,
         *,
         resolve_box: BoxResolver | None = None,
+        resolve_record: RecordResolver | None = None,
         infer_grades: bool = False,
         custom_domains: Mapping[str, CustomDomainSpec] | None = None,
         uid_counter: list[int] | None = None,
@@ -4649,6 +4726,7 @@ class ModuleReplay:
         self.syntax = syntax
         self.stack = stack
         self.resolve_box = resolve_box
+        self.resolve_record = resolve_record
         self.infer_grades = infer_grades
         self._uid_counter = uid_counter
         self.shared_context = shared_context
@@ -4716,7 +4794,10 @@ class ModuleReplay:
                     elif (path in self.modal_definitions
                           or path in self.union_ctor_names
                           or ((imported := resolve_import(path)) is not None and imported[1].modal)
-                          or (node["kind"] == "type" and path in self.modal_type_names)):
+                          or (node["kind"] == "type" and (
+                              path in self.modal_type_names
+                              or (self.resolve_record is not None and self.resolve_record(path) is not None)
+                          ))):
                         modal = True
             elif node["kind"] in {"if_expression", "bool", "match_expression", "tuple", "tuple_type"}:
                 modal = True
@@ -4772,6 +4853,7 @@ class ModuleReplay:
             self.syntax,
             domain,
             resolve_box=self.resolve_box,
+            resolve_record=self.resolve_record,
             infer_grades=self.infer_grades,
             custom_domains=self.custom_domains,
         )
@@ -4849,6 +4931,7 @@ class ModuleReplay:
                 MappingProxyType(lowerer.imports.copy()),
                 modal=bool(definition.records),
                 box_imports=MappingProxyType(lowerer.box_imports.copy()),
+                record_imports=MappingProxyType(lowerer.record_imports.copy()),
                 custom_domains=MappingProxyType(self.custom_domains),
             )
 
