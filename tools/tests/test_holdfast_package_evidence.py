@@ -1,0 +1,465 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Behavioral tests for locked HoldFast package evidence and compatibility verdicts."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import cast
+
+from tests.harness import TOOLS, Case, ensure
+from tests.test_holdfast_packages import _write
+from toolchain import mathematical_authoring, package_evidence, packages, parser
+
+INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
+
+
+def _as_dict(value: object, what: str) -> dict[str, object]:
+    ensure(isinstance(value, dict), f"expected dict {what}, got {value!r}")
+    return cast("dict[str, object]", value)
+
+
+def _as_list(value: object, what: str) -> list[object]:
+    ensure(isinstance(value, list), f"expected list {what}, got {value!r}")
+    return cast("list[object]", value)
+
+
+def _format_and_lock(workspace: Path, root_pkg: str, revision: str, lock_path: Path, root_files: list[Path]) -> None:
+    with parser.cached_build(ROOT) as compiled:
+        for path in root_files:
+            path.write_bytes(mathematical_authoring.format_syntax(compiled, path.read_bytes()))
+    packages.lock_package(ROOT, workspace, root_pkg, revision, lock_path)
+
+
+def _private_refactor_compatible() -> None:
+    with TemporaryDirectory() as tmp:
+        base_dir = Path(tmp) / "baseline"
+        cand_dir = Path(tmp) / "candidate"
+
+        b_prov = _write(base_dir, "transfer", "v1", {}, "Transfer.API")
+        (b_prov / "module.hf").write_text(
+            """module Transfer.API;
+private record InternalState(u32 Tag, u32 Value);
+public bool Copy(ref u32 input, ref u32 destination)
+    effects reads(input), writes(destination)
+    ensures result == true
+{
+    let state = InternalState(1u32, input);
+    destination = state.Value;
+    return true;
+}
+""",
+            encoding="utf-8",
+        )
+        b_lock = base_dir / "lock.json"
+        _format_and_lock(base_dir, "transfer", "v1", b_lock, [b_prov / "module.hf"])
+
+        c_prov = _write(cand_dir, "transfer", "v1", {}, "Transfer.API")
+        c_manifest = c_prov / packages.MANIFEST
+        c_manifest.write_text(
+            c_manifest.read_text(encoding="utf-8").replace(
+                '"Transfer.API" = "module.hf"',
+                '"Transfer.API" = "module.hf"\n"Transfer.Helpers" = "Helpers.hf"',
+            ),
+            encoding="utf-8",
+        )
+        (c_prov / "Helpers.hf").write_text(
+            """module Transfer.Helpers;
+internal record PrivateBox(u32 Payload, u32 Epoch);
+internal u32 Inspect(ref u32 value) => PrivateBox(value, 2u32).Payload;
+internal Unit Store(ref u32 destination, u32 value) {
+    destination = value;
+    return;
+}
+""",
+            encoding="utf-8",
+        )
+        (c_prov / "module.hf").write_text(
+            """module Transfer.API;
+import Transfer.Helpers as Local;
+public bool Copy(ref u32 input, ref u32 destination)
+    effects reads(input), writes(destination)
+    ensures result == true
+{
+    let observed = Local.Inspect(ref input);
+    Local.Store(ref destination, observed);
+    return true;
+}
+""",
+            encoding="utf-8",
+        )
+        c_lock = cand_dir / "lock.json"
+        _format_and_lock(cand_dir, "transfer", "v1", c_lock, [c_prov / "module.hf", c_prov / "Helpers.hf"])
+
+        frozen_client = b"""module FrozenClient;
+import Transfer.API as API;
+public bool Observe(ref u32 input, ref u32 output)
+    effects reads(input), writes(output)
+    => API.Copy(ref input, ref output);
+"""
+        rocq_check = """
+Example client_copied input output : {module}.{def:Observe} input output = true :=
+  {module}.{def:Copy_ensures_0} input output.
+Print Assumptions client_copied.
+"""
+        report = package_evidence.compare_locked_packages(
+            ROOT,
+            base_dir,
+            b_lock,
+            cand_dir,
+            c_lock,
+            client_source=frozen_client,
+            client_module="FrozenClient",
+            client_rocq_check=rocq_check,
+        )
+        ensure(report["verdict"] == "compatible-source-verified", f"expected compatible verdict, got {report}")
+        replay = _as_dict(report["client_replay"], "client_replay")
+        ensure(replay["baseline_client_replayed"] is True and replay["candidate_client_replayed"] is True,
+               f"frozen opaque client failed replay: {replay}")
+        ensure(replay["baseline_kernel_assumptions"] == [] and replay["candidate_kernel_assumptions"] == [],
+               f"unexpected kernel assumptions on private refactor: {replay}")
+        opaque_defs = _as_list(replay["candidate_opaque_definitions"], "candidate_opaque_definitions")
+        ensure(any(str(name).endswith("_Copy") for name in opaque_defs),
+               f"provider definition was not kept Opaque: {opaque_defs}")
+        ledger = _as_dict(report["assumption_ledger"], "assumption_ledger")
+        ensure(ledger["added_assumptions"] == [], f"unexpected added assumptions: {ledger}")
+
+
+def _transitive_assumption_policy_violation_and_recovery() -> None:
+    with TemporaryDirectory() as tmp:
+        base_dir = Path(tmp) / "baseline"
+        cand_dir = Path(tmp) / "candidate"
+
+        for ws, dep_body in (
+            (base_dir, "return x;"),
+            (cand_dir, "if (x < 9u32) {\n        return x + 1u32;\n    }\n    return x;"),
+        ):
+            dep = _write(ws, "dep", "v1", {}, "Dep")
+            prov = _write(ws, "provider", "v1", {"dep": "v1"}, "Provider")
+            client = _write(ws, "client", "v1", {"provider": "v1"}, "Client")
+            (dep / "module.hf").write_text(
+                f"""module Dep;
+public u32 Step(u32 x)
+    requires x < 10u32
+    ensures result < 10u32
+{{
+    {dep_body}
+}}
+""",
+                encoding="utf-8",
+            )
+            (prov / "module.hf").write_text(
+                """module Provider;
+import Dep as D;
+public u32 Forward(u32 x)
+    requires x < 10u32
+    ensures result < 10u32
+{
+    return D.Step(x);
+}
+""",
+                encoding="utf-8",
+            )
+            (client / "module.hf").write_text(
+                """module Client;
+import Provider as P;
+public u32 Use(u32 x)
+    requires x < 10u32
+    ensures result < 10u32
+{
+    return P.Forward(x);
+}
+""",
+                encoding="utf-8",
+            )
+
+        b_lock = base_dir / "lock.json"
+        c_lock = cand_dir / "lock.json"
+        _format_and_lock(base_dir, "client", "v1", b_lock, [base_dir / "client/v1/module.hf"])
+        _format_and_lock(cand_dir, "client", "v1", c_lock, [cand_dir / "client/v1/module.hf"])
+
+        violation = package_evidence.compare_locked_packages(
+            ROOT,
+            base_dir,
+            b_lock,
+            cand_dir,
+            c_lock,
+            client_module="Client",
+        )
+        ensure(violation["verdict"] == "trust-policy-violation", f"expected trust-policy-violation, got {violation}")
+        ledger = _as_dict(violation["assumption_ledger"], "assumption_ledger")
+        ensure(ledger["unchanged_signature_trust_expanded"] is True,
+               f"missing unchanged_signature_trust_expanded flag: {ledger}")
+        added = _as_list(ledger["added_assumptions"], "added_assumptions")
+        ensure(len(added) == 1, f"expected 1 added assumption, got {added}")
+        entry = _as_dict(added[0], "added assumption entry")
+        ensure(entry["package"] == "dep" and entry["module"] == "Dep", f"wrong assumption owner: {entry}")
+        ensure(entry["dependency_path"] == ["client", "provider", "dep"], f"wrong dependency path: {entry}")
+        replay = _as_dict(violation["client_replay"], "client_replay")
+        ensure(replay["baseline_client_replayed"] is True and replay["candidate_client_replayed"] is True,
+               f"client did not replay under trust violation: {replay}")
+        added_k_ax = _as_list(replay["added_kernel_assumptions"], "added_kernel_assumptions")
+        ensure(len(added_k_ax) >= 1, f"kernel assumption delta missing: {replay}")
+        human = package_evidence.format_human(violation)
+        ensure("trust-policy-violation" in human and "client -> provider -> dep" in human,
+               f"human summary omitted trust violation path:\n{human}")
+
+        # Restore discharged proof in dep and verify recovery to compatible-source-verified.
+        (cand_dir / "dep/v1/module.hf").write_text(
+            """module Dep;
+public u32 Step(u32 x)
+    requires x < 10u32
+    ensures result < 10u32
+{
+    return x;
+}
+""",
+            encoding="utf-8",
+        )
+        _format_and_lock(cand_dir, "client", "v1", c_lock, [cand_dir / "client/v1/module.hf"])
+        recovered = package_evidence.compare_locked_packages(
+            ROOT,
+            base_dir,
+            b_lock,
+            cand_dir,
+            c_lock,
+            client_module="Client",
+        )
+        ensure(recovered["verdict"] == "compatible-source-verified", f"expected recovery, got {recovered}")
+        rec_ledger = _as_dict(recovered["assumption_ledger"], "recovered assumption_ledger")
+        ensure(rec_ledger["added_assumptions"] == [], f"recovered ledger still reports assumptions: {rec_ledger}")
+
+
+def _weakened_ensures_breaks_opaque_client() -> None:
+    with TemporaryDirectory() as tmp:
+        base_dir = Path(tmp) / "baseline"
+        cand_dir = Path(tmp) / "candidate"
+
+        b_prov = _write(base_dir, "provider", "v1", {}, "Provider.API")
+        (b_prov / "module.hf").write_text(
+            """module Provider.API;
+public bool Validate(u32 x)
+    effects none
+    ensures result == true
+{
+    return true;
+}
+""",
+            encoding="utf-8",
+        )
+        b_lock = base_dir / "lock.json"
+        _format_and_lock(base_dir, "provider", "v1", b_lock, [b_prov / "module.hf"])
+
+        c_prov = _write(cand_dir, "provider", "v1", {}, "Provider.API")
+        (c_prov / "module.hf").write_text(
+            """module Provider.API;
+public bool Validate(u32 x)
+    effects none
+    ensures result == true || result == false
+{
+    return true;
+}
+""",
+            encoding="utf-8",
+        )
+        c_lock = cand_dir / "lock.json"
+        _format_and_lock(cand_dir, "provider", "v1", c_lock, [c_prov / "module.hf"])
+
+        frozen_client = b"""module Client;
+import Provider.API as API;
+public bool Observe(u32 x) effects none => API.Validate(x);
+public theorem ClientGuarantee(u32 x)
+    ensures API.Validate(x) == true
+    proof
+    {
+        assert API.Validate(x) == true;
+    }
+"""
+        rocq_check = """
+Example client_validates := {module}.{def:ClientGuarantee}.
+Print Assumptions client_validates.
+"""
+        report = package_evidence.compare_locked_packages(
+            ROOT,
+            base_dir,
+            b_lock,
+            cand_dir,
+            c_lock,
+            client_source=frozen_client,
+            client_module="Client",
+            client_rocq_check=rocq_check,
+        )
+        ensure(report["verdict"] == "breaking-contract-change", f"expected breaking-contract-change, got {report}")
+        replay = _as_dict(report["client_replay"], "client_replay")
+        ensure(replay["baseline_client_replayed"] is True and replay["candidate_client_replayed"] is False,
+               f"weakened postcondition did not break opaque client proof: {replay}")
+        raw_flags = _as_list(report["risk_flags"], "risk_flags")
+        ensure("postcondition-changed" in raw_flags, f"missing postcondition-changed flag: {report}")
+
+
+def _validator_bounded_domain_witnesses_and_vacuity() -> None:
+    with TemporaryDirectory() as tmp:
+        base_dir = Path(tmp) / "baseline"
+        tight_dir = Path(tmp) / "tightened"
+        vac_dir = Path(tmp) / "vacuous"
+
+        for ws, req_line in (
+            (base_dir, "requires pkt.CanRead && pkt.Length >= 3usize"),
+            (tight_dir, "requires pkt.CanRead && pkt.Length >= 4usize"),
+            (vac_dir, "requires pkt.CanRead && pkt.Length >= 8usize && pkt.Length < 4usize"),
+        ):
+            val = _write(ws, "validator", "v1", {}, "Validator")
+            (val / "module.hf").write_text(
+                f"""module Validator;
+public bool CheckPacket(in Span<byte> pkt, ref Span<byte> dst)
+    effects reads(pkt), writes(dst)
+    {req_line}
+    requires dst.CanRead && dst.CanWrite && dst.Length >= 8usize && dst.Disjoint(pkt)
+    ensures result == true
+{{
+    let _b = pkt[0];
+    dst[0] = 0u8;
+    return true;
+}}
+""",
+                encoding="utf-8",
+            )
+
+        b_lock = base_dir / "lock.json"
+        t_lock = tight_dir / "lock.json"
+        v_lock = vac_dir / "lock.json"
+        _format_and_lock(base_dir, "validator", "v1", b_lock, [base_dir / "validator/v1/module.hf"])
+        _format_and_lock(tight_dir, "validator", "v1", t_lock, [tight_dir / "validator/v1/module.hf"])
+        _format_and_lock(vac_dir, "validator", "v1", v_lock, [vac_dir / "validator/v1/module.hf"])
+
+        witnesses = [
+            package_evidence.DomainWitness(
+                name="short-3-byte-packet",
+                module="Validator",
+                declaration="CheckPacket",
+                call_args_hf=(
+                    "let pkt = Span.AllocZeroed(0x1000usize, 3usize); "
+                    "var dst = Span.AllocZeroed(0x2000usize, 8usize); "
+                    "let _res = Validator.CheckPacket(in pkt, ref dst);"
+                ),
+            ),
+            package_evidence.DomainWitness(
+                name="valid-8-byte-packet",
+                module="Validator",
+                declaration="CheckPacket",
+                call_args_hf=(
+                    "let pkt = Span.AllocZeroed(0x1000usize, 8usize); "
+                    "var dst = Span.AllocZeroed(0x2000usize, 8usize); "
+                    "let _res = Validator.CheckPacket(in pkt, ref dst);"
+                ),
+            ),
+        ]
+
+        baseline_ok = package_evidence.compare_locked_packages(
+            ROOT, base_dir, b_lock, base_dir, b_lock, domain_witnesses=witnesses,
+        )
+        ensure(baseline_ok["verdict"] == "compatible-source-verified",
+               f"legal 3-byte and 8-byte witnesses failed baseline: {baseline_ok}")
+
+        tightened = package_evidence.compare_locked_packages(
+            ROOT, base_dir, b_lock, tight_dir, t_lock, domain_witnesses=witnesses,
+        )
+        ensure(tightened["verdict"] == "breaking-contract-change",
+               f"tightened requires did not produce breaking-contract-change: {tightened}")
+        dom_tight = _as_dict(tightened["domain_checks"], "domain_checks")
+        ensure(dom_tight["dropped_witnesses"] == ["short-3-byte-packet"],
+               f"3-byte short witness was not reported as dropped: {dom_tight}")
+
+        vacuous = package_evidence.compare_locked_packages(
+            ROOT, base_dir, b_lock, vac_dir, v_lock, domain_witnesses=witnesses,
+        )
+        ensure(vacuous["verdict"] == "refused-stale-or-invalid",
+               f"contradictory requires bounds did not trigger refusal: {vacuous}")
+        dom_vac = _as_dict(vacuous["domain_checks"], "domain_checks")
+        ensure(dom_vac["vacuous_domain"] is True, f"vacuous_domain flag missing: {dom_vac}")
+
+
+def _widened_effects_and_removed_prohibition() -> None:
+    with TemporaryDirectory() as tmp:
+        base_dir = Path(tmp) / "baseline"
+        cand_dir = Path(tmp) / "candidate"
+
+        b_pkg = _write(base_dir, "store", "v1", {}, "Store.API")
+        (b_pkg / "module.hf").write_text(
+            """module Store.API;
+public u32 Update(ref u32 x, in u32 y)
+    effects reads(y), !writes(x)
+    ensures result == y
+{
+    return y;
+}
+""",
+            encoding="utf-8",
+        )
+        b_lock = base_dir / "lock.json"
+        _format_and_lock(base_dir, "store", "v1", b_lock, [b_pkg / "module.hf"])
+
+        c_pkg = _write(cand_dir, "store", "v1", {}, "Store.API")
+        (c_pkg / "module.hf").write_text(
+            """module Store.API;
+public u32 Update(ref u32 x, in u32 y)
+    effects reads(y), writes(x)
+    ensures result == y
+{
+    x = y;
+    return y;
+}
+""",
+            encoding="utf-8",
+        )
+        c_lock = cand_dir / "lock.json"
+        _format_and_lock(cand_dir, "store", "v1", c_lock, [c_pkg / "module.hf"])
+
+        report = package_evidence.compare_locked_packages(ROOT, base_dir, b_lock, cand_dir, c_lock)
+        ensure(report["verdict"] == "breaking-contract-change",
+               f"widened effects / removed prohibition did not fail compatibility: {report}")
+        raw_flags = _as_list(report["risk_flags"], "risk_flags")
+        flags = {str(flag) for flag in raw_flags}
+        ensure({"effects-changed", "effects-widened", "prohibition-removed"} <= flags,
+               f"expected effect risk flags missing: {flags}")
+
+
+def _stale_lock_refusal() -> None:
+    with TemporaryDirectory() as tmp:
+        base_dir = Path(tmp) / "baseline"
+        cand_dir = Path(tmp) / "candidate"
+
+        b_pkg = _write(base_dir, "pkg", "v1", {}, "Pkg")
+        (b_pkg / "module.hf").write_text("module Pkg;\npublic u32 Val() => 1u32;\n", encoding="utf-8")
+        b_lock = base_dir / "lock.json"
+        _format_and_lock(base_dir, "pkg", "v1", b_lock, [b_pkg / "module.hf"])
+
+        c_pkg = _write(cand_dir, "pkg", "v1", {}, "Pkg")
+        (c_pkg / "module.hf").write_text("module Pkg;\npublic u32 Val() => 1u32;\n", encoding="utf-8")
+        c_lock = cand_dir / "lock.json"
+        _format_and_lock(cand_dir, "pkg", "v1", c_lock, [c_pkg / "module.hf"])
+
+        # Mutate candidate source after locking without renewing candidate_lock.
+        (c_pkg / "module.hf").write_text("module Pkg;\npublic u32 Val() => 2u32;\n", encoding="utf-8")
+
+        report = package_evidence.compare_locked_packages(ROOT, base_dir, b_lock, cand_dir, c_lock)
+        ensure(report["verdict"] == "refused-stale-or-invalid", f"stale lock was not refused: {report}")
+        raw_reasons = _as_list(report["refusal_reasons"], "refusal_reasons")
+        reasons = " ".join(str(item) for item in raw_reasons)
+        ensure("stale package lock" in reasons, f"stale lock refusal omitted cause: {report}")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("private refactor preserves public contract and replays opaque client",
+             _private_refactor_compatible, lane="toolchain"),
+        Case("unchanged signature transitive assumption fails trust policy then recovers",
+             _transitive_assumption_policy_violation_and_recovery, lane="toolchain"),
+        Case("weakened public ensures breaks frozen opaque client proof",
+             _weakened_ensures_breaks_opaque_client, lane="toolchain"),
+        Case("validator bounded domain witnesses detect tightening and vacuous domains",
+             _validator_bounded_domain_witnesses_and_vacuity, lane="toolchain"),
+        Case("widened effects and removed prohibition fail compatibility with risk flags",
+             _widened_effects_and_removed_prohibition, lane="toolchain"),
+        Case("stale package lock is refused before compatibility credit",
+             _stale_lock_refusal, lane="toolchain"),
+    ]
