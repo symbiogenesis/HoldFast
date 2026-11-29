@@ -815,7 +815,7 @@ class _GallinaKernelModuleParser:
 
     def _parse_binder_groups(self, names: list[str], stop_tokens: tuple[str, ...]) -> tuple[list[tuple[str, Term]], list[str]]:
         binders: list[tuple[str, Term]] = []
-        cur = list(names)
+        cur: list[str] = list(names)
         while self.peek() not in (*stop_tokens, None):
             if self.peek() == "(":
                 self.next()
@@ -828,11 +828,11 @@ class _GallinaKernelModuleParser:
                 for idx, gid in enumerate(ids):
                     shifted = shift(idx, 0, dom) if idx > 0 else dom
                     binders.append((gid, shifted))
-                    cur = [gid, *cur]
+                    cur.insert(0, gid)
             else:
                 gid = self.next()
                 binders.append((gid, TypeSort(0)))
-                cur = [gid, *cur]
+                cur.insert(0, gid)
         return binders, cur
 
     def _parse_term(self, names: list[str]) -> Term:

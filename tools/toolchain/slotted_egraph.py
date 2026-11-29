@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 MAX_SLOTTED_NODES = 1024
 MAX_SLOTTED_MERGES = 512
@@ -60,11 +60,14 @@ def alpha_normalize(expr: SlottedExpr, env: dict[str, str] | None = None, depth:
     )
 
 
-def free_vars(expr: SlottedExpr, bound: frozenset[str] = frozenset()) -> frozenset[str]:
+_EMPTY_STR_SET: frozenset[str] = cast("frozenset[str]", frozenset())
+
+
+def free_vars(expr: SlottedExpr, bound: frozenset[str] = _EMPTY_STR_SET) -> frozenset[str]:
     if expr.kind == "var":
-        return frozenset() if expr.name in bound else frozenset({expr.name})
+        return _EMPTY_STR_SET if expr.name in bound else frozenset({expr.name})
     if expr.kind == "const":
-        return frozenset()
+        return _EMPTY_STR_SET
     if expr.kind == "app":
         out: set[str] = set()
         for child in expr.children:
@@ -163,9 +166,10 @@ class SlottedEGraph:
             self.term_to_id.pop(node, None)
 
     def find(self, eid: int) -> int:
-        while self.parent[eid] != eid:
-            eid = self.parent[eid]
-        return eid
+        parent_id: int = self.parent[eid]
+        if parent_id == eid:
+            return eid
+        return self.find(parent_id)
 
     def add(self, expr: SlottedExpr) -> int:
         canon = alpha_normalize(expr)
