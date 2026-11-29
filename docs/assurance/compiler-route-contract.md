@@ -9,9 +9,21 @@ canonical machine logic and arbitrary-context proof. Entry requires
 
 ## Fixed consumers and common source boundary
 
-Use the [parser and held-out staging clients](workflow-contract.md#clients-and-baseline-evidence) preserving identical init, results, reads, callbacks, failures, and owner restoration. Follow [baseline independence rules](workflow-contract.md#freeze-and-independence) and freeze emission rules before adapting S.
+Use the parser client P and the held-out staging client S. For each client,
+preserve its initialization, results, reads, callbacks, failures, and ownership
+restoration across both routes. Freeze the emission rules before adapting S.
+[Client definitions](workflow-contract.md#clients-and-baseline-evidence) ·
+[Baseline independence](workflow-contract.md#freeze-and-independence)
 
-Both arms consume one content-addressed [source package](verification-strategy.md#mechanically-produced-evidence), interpreted computation, and representation contract: sequenced op graph, stable runtime indices, erased checked evidence, branch resource predicates, bounded loops, closed read/write/call/no-alloc effects, and fixed layout/ABI. Semantics covers inputs/outputs, I/O, prescribed refusals/faults, and tier leakage/cost observations; source owners prove parsing, resolution, desugaring, interpretation, and erasure (maps/hashes alone do not suffice). Each route proves transport through internal CFG/block/SSA IR to machine traces, relating helper abstractions to source observations, authority, refusal/trap classes, and leakage/cost.
+Both routes use the same content-addressed source package, interpreted
+computation, and representation contract. This fixes operation order, runtime
+indices, erased evidence, resource predicates at branches, loop bounds,
+closed effects including the allocation restriction, layout, and ABI. The
+source owners prove parsing, resolution, desugaring, interpretation, and
+erasure. Each route proves that its intermediate representations and helpers
+preserve the source semantics in machine traces, including inputs, outputs,
+I/O, authority, declared refusals and faults, and the applicable leakage and
+cost observations. [Source package](verification-strategy.md#mechanically-produced-evidence)
 
 Maintain the independent manual baseline at the same contract/evidence endpoint; regenerate unoptimized and optimized candidates from authoritative source with matching source changes, inputs, caller grants, primitive contracts, placement, link context, eligible transforms, and evidence duties. Larger grants or weaker failures invalidate comparison.
 
@@ -21,21 +33,39 @@ Bind each producer's revision, dependency closure, build recipe, theorem subject
 
 ## Equivalent artifact endpoint
 
-Package contents: authored source closure, elaboration/interpretation evidence, representation, generated IR, transform records, primitive/ABI contracts, final linked image/digest, TAL certificate, tier CIC proofs, and validation of assembly, relaxation, link, layout, and image construction. Machine theorems resolve R-05-019b's Sail-generated Rocq definitions for hardware refinement (separate transcriptions need admitted agreement theorems).
+The package contains the authored source closure, elaboration and interpretation
+evidence, representation, generated IR, transform records, primitive and ABI
+contracts, final linked image and digest, TAL certificate, and the tier's CIC
+proofs. It also records validation of assembly, relaxation, linking, layout,
+and image construction. Machine theorems refer to the Sail-generated Rocq
+definitions required for hardware refinement under R-05-019b. A separate
+transcription requires an accepted agreement theorem.
 
 Final-image correspondence covers all model/context-permitted behaviors against committed source and declared assumptions: failures, divergence/termination treatment, authority, initialization, and observations (terminating postconditions supply no progress). R-05-024 robust preservation quantifies over adversarial linked contexts (emitted-program induction or hostile-caller samples cannot substitute).
 
 R-05-023a requires CIC-checked decompilation into R-13-017's Iris-over-Sail logic (unary safety, universal capability contract, relational constant-time, syntax-directed cost); TAL soundness and deeper tier duties meet the binary under R-05-026. Bounded emission cannot replace this logic, and host SMT/oracle/differential checks supply falsification only.
 
-Validate, run, and promote each route's exact final image: bytes may differ, source contract/assumptions/observations may not. Any change to bytes, relocations, certificates, source bindings, or configuration invalidates evidence and requires recompilation.
+Validate, run, and promote each route's exact final image. The routes may
+produce different bytes under the same source contract, assumptions, and
+observations. Changes to bytes, relocations, certificates, source bindings,
+or configuration invalidate the affected evidence and require requalification.
 
-In the [first-slice harness](../language/first-release.md#first-slice-qualification), program and harness share one label namespace: duplicate labels (including trap-handler/exit-mailbox collisions), undefined constant names, and cyclic constant definitions refuse assembly; constants resolve to the latest preceding assignment or, for forward references, the first definition. Differential runs verify `main` addresses an aligned executable word before image emission, require consecutive retirements from harness entry with every PC (including startup/trap-handler) inside the executable segment, and validate handwritten ELF executable segments against the scalar instruction family (tested by inserting an untaken-branch vector instruction and asserting word/address detection); compiler images use [their own admission requirements](../../PLAN.md#q25ba).
+The development harness and program share a label namespace. The assembler
+rejects duplicate labels, undefined constants, and cycles in constant
+definitions. A constant reference uses the latest preceding assignment or
+the first definition for a forward reference. Differential runs check that
+`main` names an aligned executable word before image emission. They require
+consecutive retirements from harness entry, with every PC in the executable
+segment, including startup and the trap handler. The harness checks all
+executable segments of handwritten ELF images against the scalar instruction
+family. [First-slice harness](../language/first-release.md#first-slice-qualification)
 
-The development receipt retains the handwritten scalar control's changed image
-and simulator log. Binding regenerates the one-word mutation, checks the
-instruction address and encoding in the profile refusal, and compares the
-passing commit records for the two images. The release-image control is part
-of [exact-artifact admission](../../PLAN.md#q25aq).
+The development receipt retains a handwritten control image with a vector
+instruction in an untaken branch, along with its simulator log. Binding
+regenerates the one-word mutation, checks that the profile refusal reports the
+instruction address and encoding, and compares the passing simulator commit
+records from both images. The release image requires its own control.
+[Exact-artifact admission](../../PLAN.md#q25aq)
 
 ### Evidence for each deployed claim
 
@@ -96,7 +126,11 @@ Freeze [comparator identities](#baseline-identity-and-evidence) and revisions pr
 
 Apply the [target protocol](workflow-contract.md#target-and-production-artifact-protocol) identically across manual, generated unoptimized, and generated optimized runs (secondary unoptimized isolates construction overhead without performance credit) using declaration-generated initial, empty, 1-element, boundary, full, malformed-discriminant, truncated-field, overflow, and failure inputs.
 
-Corpus traces give retirements/capability memory effects, not cycles; timing needs R-18-024/R-18-025 annotations/core class or a justified timing instrument. Host elapsed time measures build/proof cost and instruction counts trace size—neither yields WCET/cycles, and SRAM/interconnect/tag effects cannot be guessed.
+Corpus traces record retired instructions and capability memory effects.
+Cycle counts require timing annotations and a core class under R-18-024 and
+R-18-025, or a justified timing instrument. Include the effects of SRAM,
+interconnect, and capability tags in any timing claim. Report host elapsed
+time as build or proof cost and instruction counts as trace size.
 
 | Measurement | Predeclared criterion |
 | --- | --- |

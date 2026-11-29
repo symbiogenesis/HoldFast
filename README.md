@@ -1,30 +1,29 @@
 # HoldFast
 
 **HoldFast** is a programming language for writing low-level systems code and
-mathematical proofs in the same file. Calls expose ownership transfer and
-read, write, and initialization loans with `move`, `in`, `ref`, and `out`.
+mathematical proofs in the same file. At a call site, `move` transfers ownership,
+`in` lends read access, `ref` lends writable access, and `out` lends storage for
+initialization.
 Functions state preconditions and postconditions with `requires` and
 `ensures`. Named invariants can be opened for an update and must hold again
 when the block exits.
 
-HoldFast aims to make strong guarantees practical to use and maintain across
-both systems and application code. Shared constructs keep their meaning across
-execution profiles. A profile defines the permitted runtime behavior, the
-assurance policy defines the required properties, and each result names the
-representation its evidence actually covers. [Assurance policy](docs/extensions/assurance-profiles.md#scope-and-the-governing-rule)
+Systems and application code share the same language rules. An execution profile
+defines the permitted runtime behavior. An assurance policy defines which
+properties require evidence, and each result identifies the representation it
+covers. [Assurance policy](docs/extensions/assurance-profiles.md#scope-and-the-governing-rule)
 
-Acceptance of the first systems release requires evidence for the exact packet
-validator executable and an independently authored systems package. The hosted
-application profile requires qualification of its runtime and foreign bindings
-and a comparison with a host-native application.
+The first systems release requires evidence for the exact executable built from
+each of two clients, the packet validator and an independently authored systems
+package. The hosted application profile requires qualification of its runtime and
+foreign bindings and a comparison with a host-native application.
 [Release delivery](PLAN.md#holdfast-first-release-delivery)
 
 Try the [HoldFast Playground](https://symbiogenesis.github.io/HoldFast/) and its
 guides to [borrow checking](https://symbiogenesis.github.io/HoldFast/borrow-checking/),
-[graded types](https://symbiogenesis.github.io/HoldFast/graded-types/), and
+[graded types](https://symbiogenesis.github.io/HoldFast/graded-types/),
+[dependent types](https://symbiogenesis.github.io/HoldFast/dependent-types/), and
 [formal verification](https://symbiogenesis.github.io/HoldFast/formal-verification/).
-Try the [dependent types tutorial](https://symbiogenesis.github.io/HoldFast/dependent-types/)
-to see how a vector's length can rule out an invalid index.
 Browse the [authored examples](examples/) for more HoldFast source. The
 [language reference](docs/language/reference.md) describes the surface syntax and
 marks the boundaries between the development tools and the language design.

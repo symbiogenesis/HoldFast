@@ -45,29 +45,29 @@ subset. Extend the checked resource replay to lending and loop exits.
 
 ### HoldFast first-release delivery
 
-Take the smallest checked result a release client can use. A consumer can start as soon
-as the part of an interface it needs passes its checks. If an input is missing, record
-the owner and the evidence needed to resume, then take another row whose inputs exist.
+Start each task when its required interfaces pass their checks. If an input is
+missing, record its owner and the evidence needed to resume. Continue with work
+whose inputs are ready.
 
 | Available input | Work it unlocks |
 | --- | --- |
 | Canonical term and compatibility evidence | Establish the machine interpretation ([Q25am](#q25am)), then the concrete byte and scoped-loan laws ([Q25an](#q25an)). |
 | Machine and resource laws for the validator | Two paths can proceed in parallel as their inputs arrive. Prove the core laws and publish checked frontend correspondence ([Q25as](#q25as), [Q25at](#q25at)). Connect the retained compiler to Sail, prove contextual security, then obtain first-client image admission ([Q25ao](#q25ao), [Q25ap](#q25ap), [Q25aq](#q25aq)). |
 | A producer publishes a checked result | Bind it to the exact inputs as it arrives ([Q25ar](#q25ar)). Join the first-client receipts to the existing narrow lowering to accept the validator ([Q25ba](#q25ba)). Wider frontend, admission and receipt coverage can stay open. |
-| Checked frontend results | Diagnostics can consume checked derivations ([Q25au](#q25au)). The repair trial constructs its fixture from the core laws, checked frontend and concrete resources ([Q25av](#q25av)). The mathematical frontend builds locked packages against the frozen module and instance rules ([Q25ax](#q25ax)). |
+| Checked frontend results | Feed checked derivations to diagnostics ([Q25au](#q25au)). Combine the frontend and core laws with concrete resources for the repair trial ([Q25av](#q25av)). Reuse the landed [locked mathematical package build](#q25ax) for release qualification. |
 | Accepted validator | Publish the scalar and text representations ([Q25aw](#q25aw)). Use the required primitive laws to build the ownership libraries ([Q25ay](#q25ay)). General lowering consumes published representation laws and returns a checked receipt for each operation, so each library can finish qualification ([Q25az](#q25az)). |
 | Core loan and effect derivations, locked package graph | Qualify implicit `ref` receiver reservations ([Q25cd](#q25cd)) and inference for package-internal effects ([Q25em](#q25em)) before the supported release. |
 | Natural grade derivations, checked source and resource interpretations | Qualify [default graded checking](docs/language/first-release.md#default-graded-checking) through [Q25be](#q25be), [Q25bj](#q25bj) and the [graded client replay](#q25by). |
 | Checked loan derivations, concrete resource laws and frozen comparison inputs | Qualify [default borrow checking](docs/language/first-release.md#default-borrow-checking) through the [held-out comparison](#q25cc) and [loop borrowing](#q25cf). |
-| Independent second client and baseline | Freeze the public observations, resource envelope and benefit thresholds before adapting the client. When its packages, libraries and lowering qualify, run the trial and obtain its own admission receipt ([Q25bb](#q25bb)). Close shared coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
+| Frozen copy-service client and qualified baseline | Finish freezing the target envelope before adapting the client. When its packages, libraries and lowering qualify, run the trial and obtain its own admission receipt ([Q25bb](#q25bb)). Close shared coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
 | Independent hosted application and pinned host | Freeze the application, ABI and baseline ([Q25eh](#q25eh)). Use the common language rules and qualify the hosted runtime and bindings through their own evidence endpoint. Exercise the actual application workflow and recovery once those interfaces qualify ([Q25ei](#q25ei)). |
 
-Use each item's **Start** and **Check** for the precise inputs and acceptance decision.
-Existing parser, math and editor work can finish its frozen qualification. A language
-investigation can start with the inputs for its declared evidence endpoint. Promotion
-to broader language and adapter support needs the synchronous component and a named
-consumer that meets the option's entry conditions. The [release boundary](docs/language/first-release.md#release-boundary)
-and [qualification criteria](docs/language/first-release.md#qualification) define the supported endpoint.
+Each item's **Start** and **Check** specify its inputs and acceptance criteria.
+Parser, mathematics and editor qualification can proceed within their frozen
+scope. Broader language and adapter support requires the synchronous component
+and a named consumer that meets the option's entry conditions.
+[Release boundary](docs/language/first-release.md#release-boundary) ·
+[Qualification criteria](docs/language/first-release.md#qualification)
 
 ### Feedback while implementing a slice
 
@@ -272,7 +272,7 @@ open until the parent's acceptance conditions are met.
 
 - [ ] **Q25bb · Run the independent package and developer-value trial**
   - **Owner** `holdfast-package-trial`
-  - **Start** Select the second client and its intended behavior independently of the first API design. Freeze the baseline, target envelope and benefit thresholds before observing results. Run the trial once the [validator](#q25ba), [packages](#q25ax), represented-library runtime receipts and [general lowering](#q25az) are ready.
+  - **Start** Use the independently selected copy-service client and its frozen public observations. Freeze the qualified baseline image, target envelope and benefit thresholds before adapting the client. Run the trial once the [validator](#q25ba), [packages](#q25ax), represented-library runtime receipts and [general lowering](#q25az) are ready.
   - **Frozen source baseline** Use the existing serialized VerifiedOS copy-service client at [`498127d6`](https://github.com/symbiogenesis/VerifiedOS/tree/498127d6be3d1a70581ba4a9cc025c2d923e66f7). Its [public C interface](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/include/vos_copy_service.h) supplies quiescent generation initialization, submit and take. Use the [Gallina reference](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/proofs/CopyRingService.v), [ring declaration](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/interfaces/ring-reference.json) and [fixed controls](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/test/fixed_controls.h) to freeze FIFO order, the staged source snapshot, initialized output prefix and untouched suffix, and unchanged caller outputs for empty, full, stale-generation, duplicate and too-small refusals. Keep the 64-slot capacity, 256-position wire index and declared operation payload bounds. Preserve the caller's two disjoint views across submit and take. The overlapping sibling must fail the caller check because the existing C contract requires disjoint extents.
   - Use the same [scalar purecap adapter and layout](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/README.md#scalar-target-comparison) on both routes. Hold the existing concurrency and notification adapters fixed outside the serialized trial. Freeze the exact baseline image, producer and per-class resource and timing envelopes before adaptation, then apply the [predeclared accounting and decision thresholds](docs/assurance/workflow-contract.md#accounting-and-decision-thresholds) at the matched endpoint. The target campaign gives finite comparison evidence. The [copy-service admission entry](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/docs/implementation/contracts/production-admission.md#first-case-eligibility-and-consumer-disposition) still requires a qualified, installed and image-bound baseline.
   - The [independent caller](tools/tests/fixtures/q25bb-copy-client.c) freezes the public observations and the disjoint and overlapping caller inputs. The native replay at the frozen VerifiedOS revision passes and rejects changes to the payload boundary, staged prefix, untouched suffix and refusal output. The qualified producer, installed baseline image and target envelopes remain pending. [Partial evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial).
@@ -992,8 +992,8 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 ## Current Summary
 
 The estimate covers the supported release, shared prerequisites and conditional
-options. Its percentage measures completed effort across that portfolio. Use
-the [release milestones](#current-execution) to judge readiness.
+options. The percentage measures the share of estimated effort attributed to
+completed work. See the [release milestones](#current-execution) for readiness.
 
 <!-- estimate-summary:start -->
 | Measure | Value |

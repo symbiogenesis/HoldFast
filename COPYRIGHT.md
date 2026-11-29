@@ -17,8 +17,9 @@ records upstream terms and the scope of HoldFast's use.
 
 ## File markings
 
-Open each original file that supports an in-file marker with the SPDX
-identifier in that format's comment syntax.
+Begin original source, configuration, and comment-bearing site assets with
+the SPDX license identifier in that format's comment syntax. Markdown, JSON,
+lock files, and binary assets use the path assignments in [REUSE.toml](REUSE.toml).
 
 <!-- REUSE-IgnoreStart -->
 
@@ -31,13 +32,13 @@ identifier in that format's comment syntax.
 [REUSE.toml](REUSE.toml) supplies copyright and license assignments by path.
 `python tools/run.py check` verifies assignments and opening marks for tracked
 files, checks additional SPDX license declarations against those assignments,
-and verifies the embedded MIT notice and the tracked license texts. The manifest uses
-root-level `closest` annotations with literal paths, `*` within a path component,
-and `**` as a recursive component. The last matching annotation supplies the
-assignment when patterns overlap. [Validation commands](tools/README.md#commands)
+and verifies the embedded MIT notice and the tracked license texts. Paths in the
+manifest's `closest` annotations are relative to the repository root. `*` matches
+within a path component and `**` matches recursively. The last matching
+annotation supplies the assignment. [Validation commands](tools/README.md#commands)
 
-Run the [FSFE tool](https://reuse.software/dev/) from the repository root with
-the `reuse lint` command for a full REUSE specification audit.
+Run `reuse lint` from the repository root for a full REUSE specification audit.
+[FSFE REUSE tool](https://reuse.software/dev/)
 
 ## Terms this tree does not carry
 

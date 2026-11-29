@@ -1,6 +1,8 @@
 # HoldFast Completion Log
 
-Landing evidence for HoldFast design, parser, elaborator, LSP, playground, and first-slice items extracted from [VerifiedOS](https://github.com/symbiogenesis/VerifiedOS).
+Landing evidence and partial qualification for HoldFast checklist items. Early
+entries come from [VerifiedOS](https://github.com/symbiogenesis/VerifiedOS).
+See the [plan](../../PLAN.md) for current status.
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -22,9 +24,14 @@ Landed: Tier A.
 
 ## Q20a · Author the combined acceptance and benchmark contract
 
-[The workflow contract](workflow-contract.md) fixes parser client, held-out service, exits/cases, semantic probes, evidence identities and cost thresholds. Independent/integrated review and host document checks passed with proof/model/interfaces unchanged. The contract is authored; trials are unopened and missing copying baselines remain entry conditions.
+The workflow contract defines both clients, their exit cases, semantic probes,
+evidence identities, and cost thresholds. Independent review covered intended
+outputs, every exit, negative obligations, semantic invalidation, and full-cost
+comparison. Host document checks passed. Proofs, models, and interfaces were
+unchanged. Trial execution requires the copying baselines specified in the
+contract. [Workflow contract](workflow-contract.md)
 
-Landed: Tier A. The independent read covers the intended outputs, every exit, negative-case obligations, semantic invalidation and full-cost comparison; mechanical document checks cannot decide those contracts, and no Tier-B holder is claimed. The absence of copying baselines is an explicit trial-entry condition, per Q20a's permission to prepare its contract before those implementations exist.
+Landed: Tier A.
 
 <a id="q20b-compare-one-integrated-source-and-proof-workflow-on-a-held-out-client"></a>
 
@@ -4154,7 +4161,8 @@ emits identical verdicts.
 emits ELF64 RISC-V DWARF v4 debug sidecars (`<image>.debug.elf`) and SHA-256
 bound manifests across all four packet assembly controls (`pass`, `bounds-trap`,
 `tag-trap`, `perm-trap`) using user-range CU language `0x8048`, `SHF_ALLOC == 0`
-on all `.debug_*` sections (`R-13-010c`), `.note.gnu.build-id` SHA-256 binding,
+on all `.debug_*` sections (nonresident debug data under R-13-010c),
+`.note.gnu.build-id` SHA-256 binding,
 `.debug_line` PC-to-line mappings, `.debug_frame` CIE/FDE unwind records,
 16-byte `cheri_cap128` descriptors, and locationless erased ghost/proof
 variables. Stock `/usr/bin/readelf` verification and adversarial corruption/stale

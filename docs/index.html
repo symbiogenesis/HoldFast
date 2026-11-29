@@ -57,7 +57,7 @@
                     </svg>
                 </button>
                 <div class="nav-more-menu" role="menu">
-                    <a href="#verification" role="menuitem">Verification Pipeline</a>
+                    <a href="#verification" role="menuitem">What the Playground Checks</a>
                     <a href="./documentation/" role="menuitem">Documentation</a>
                     <div class="menu-divider"></div>
                     <a href="./language/reference/" role="menuitem">Language Reference</a>
@@ -449,7 +449,7 @@
                             </button>
                         </div>
                     </div>
-                    <p id="gallina-description" class="panel-description">Inspect the generated Gallina. <a href="#verification">Rocq checks the proof terms during kernel replay.</a></p>
+                    <p id="gallina-description" class="panel-description">Inspect the generated Gallina. <a href="./tooling/elaboration-prototype/#commands-and-acceptance">Use local Rocq replay to check emitted proofs.</a></p>
                     <div id="compile-summary" class="output-summary">Compile the source to inspect its translation.</div>
                     <pre id="gallina-output" class="gallina-code" tabindex="0" aria-label="Generated Gallina">(* Generated output will appear here. *)</pre>
                 </section>
@@ -526,7 +526,7 @@
                     <span class="section-eyebrow">INTERACTIVE SHOWCASE</span>
                     <h2 id="pillars-title">Runnable examples</h2>
                 </div>
-                <p class="section-sub">Click any card action to load it into the editor, evaluate expressions, and explore HoldFast’s type and proof features.</p>
+                <p class="section-sub">Load an example into the editor, then evaluate an expression from it.</p>
             </div>
 
             <div class="pillars-grid">
@@ -694,7 +694,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                         </span>
                     </summary>
                     <p class="tour-body">
-                        The <code>open</code> block lifts the listed invariant clauses during an update. The closing brace requires each lifted clause to hold again. <a href="./language/reference/#contracts">Contract rules</a>
+                        An <code>open</code> block lets you temporarily break the named invariant clauses. Each clause must hold again at the closing brace. <a href="./language/reference/#contracts">Contract rules</a>
                     </p>
                     <pre class="compact-code"><code>public RangeWindow RebalanceWindow()
 {
@@ -779,7 +779,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                     <h2 id="verification-title">What the playground checks</h2>
                 </div>
                 <p class="section-sub">
-                    The browser translates pure modules and previews supported mathematical inputs. Run <code>python tools/run.py holdfast-playground</code> to use the local mathematical elaborator. Use the <a href="./tooling/elaboration-prototype/">Rocq replay commands</a> to check emitted proofs.
+                    The browser typechecks pure modules and previews the supported mathematical examples. Run <code>python tools/run.py holdfast-playground</code> to use the local mathematical elaborator. Check emitted proofs with the <a href="./tooling/elaboration-prototype/#commands-and-acceptance">local Rocq replay commands</a>.
                 </p>
             </div>
 
@@ -887,7 +887,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                         <span>Assurance &amp; Roadmap</span>
                     </h3>
                     <div class="spec-pills">
-                        <a href="./assurance/verification-strategy/" title="Kernel-honest elaboration boundary, permanent exclusions, tool qualification">Verification Strategy</a>
+                        <a href="./assurance/verification-strategy/" title="Source correspondence, proof checking, and artifact qualification">Verification Strategy</a>
                         <a href="./assurance/compiler-route-contract/" title="Retained compiler route and source-to-artifact correspondence">Compiler Route</a>
                         <a href="./extensions/" title="Graded foundation, handlers/async, interior mutability, metaprogramming">Extension Dossiers</a>
                         <a href="./plan/" title="Backlog, delivery stages, and acceptance criteria">Project plan</a>

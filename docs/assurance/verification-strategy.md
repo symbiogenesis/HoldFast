@@ -36,7 +36,12 @@ define qualified subsets, result identities and independent-client checks.
 
 ### Progress at a component boundary
 
-Public interfaces distinguish execution-wide safety, partial correctness on return, single-call termination, and ongoing service progress. A potentially nonterminating call can still preserve caller memory permissions (e.g., two tasks safely holding disjoint locks while waiting for each other). The [bounded release](../language/first-release.md#release-boundary) retains its loop/termination obligations; any future runtime admitting divergence must keep potentially divergent calls out of logical conversion and account for resources held while waiting.
+Public interfaces distinguish safety throughout execution, correctness on
+return, termination of a single call, and ongoing service progress. Two tasks
+waiting for each other can preserve memory permissions and still deadlock.
+The bounded release requires loop termination evidence. A runtime that admits
+divergence must keep potentially divergent calls out of logical conversion
+and account for resources held while waiting. [Release boundary](../language/first-release.md#release-boundary)
 
 Reactive services must state admissible requests, terminal outcomes, and the scheduler, peer, device, or clock premises ensuring completion. Deadlines also require a clock bound and per-dependency bounds, naming each premise's owner. An implementation withholding admission from all healthy requests fails an available-capacity admission promise. Qualification tests one admitted request to completion and one non-responding-peer execution against promised timeout/recovery if premises hold; if a premise fails, withdraw the progress claim and verify the remaining safety/ownership claims. [Structured async bounds and progress](../extensions/handlers-async.md#bounds-and-progress-premises)
 
@@ -162,7 +167,12 @@ For existing Rust components, evaluate RefinedRust first for foundational owners
 
 **Verus: proof resources need ownership too.** [Variable modes](https://verus-lang.github.io/verus/guide/reference-var-modes.html) separate runtime values, duplicable `ghost` math values, and affine/owned `tracked` erased proof resources (e.g., sequence snapshot vs cell-mutation permission). [Interior-mutability libraries](https://verus-lang.github.io/verus/guide/interior_mutability.html) separate cell identity from contents so invariants constrain observed values without promising an immutable snapshot. `spec`/`proof`/`exec` modes separate math, reasoning, and execution (quantifiers still need trigger/unfolding care). Its [assumptions guide](https://verus-lang.github.io/verus/guide/tcb.html) flags `assume`, external bodies, and external exec specs—mirrored by HoldFast's transitive assumptions audit with no silent external-body promotion. For `VerifiedComponents`, borrow this mode/library split inside the chosen separation logic rather than trusting a Rust-like checker or translating arbitrary Verus VCs to Rocq.
 
-**Creusot: specify the end of a borrow.** [Guide](https://guide.creusot.rs/) and [architecture](https://github.com/creusot-rs/creusot/blob/master/ARCHITECTURE.md): Rust-to-Coma/Why3find using RustHorn prophecy variables (`*` current, `^` final in Pearlite) so pure logical values bypass ownership checks and container element borrows specify initial vs restored states without exposing the heap. Borrow borrow-end specs, model views, and stdlib specs in Rocq without adopting Coma or trusting its solver encoding.
+Creusot translates Rust into Coma for Why3. In Pearlite, `*` names the current
+borrowed value and `^` its value at loan end. This lets a container contract
+describe what an element loan restores while keeping the heap representation
+private. HoldFast can use the same contract vocabulary with checked Rocq
+proofs. [Creusot guide](https://guide.creusot.rs/) ·
+[Architecture](https://github.com/creusot-rs/creusot/blob/master/ARCHITECTURE.md)
 
 **Prusti: make restoration obligations visible at the call site.** [Pledges](https://viperproject.github.io/prusti-dev/user-guide/verify/pledge.html) (`after_expiry`/`before_expiry`) state post-borrow obligations (e.g., `Vec` preserving length and untouched elements while updating the borrowed slot); its `trusted` wrappers show contract vocabulary only, and the [verification guide](https://viperproject.github.io/prusti-dev/user-guide/verify/summary.html) guarantees partial correctness only. Implement restoration lemmas directly and discharge termination separately.
 
@@ -315,10 +325,10 @@ HoldFast adopts 2025–2026 results only where they improve proof reconstruction
 | Discovery | HoldFast integration | Assurance boundary |
 | --- | --- | --- |
 | Versioned E-Graphs (Cesario et al., PLDI 2026, [DOI 10.1145/3808249](https://doi.org/10.1145/3808249)) | [VersionedEGraph](../../tools/toolchain/proof_certificates.py) and [proof elaboration](../../tools/toolchain/elaborate_proofs.py) share branch equivalences via trail-backed `push_version`/`pop_version` scopes and emit shortest-path `Refl`/`Symm`/`Trans`/`Congr` terms; [VersionedEGraph.saturate_equalizer](../../tools/toolchain/proof_certificates.py), `NatPolyEqualizer`, and `PropositionalPrechecker` add bounded AC/property/reduction saturation, reflective `Nat` polynomial normalization via `holdfast_npoly_sound`, unit propagation, and bounded `bool_match` tableau reconstruction; [Slotted E-Graphs](https://doi.org/10.1145/3729326) (PLDI 2025, designed in [slotted e-graphs](../extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders)) and [Verified E-Graphs in Pyrosome](https://chlipala.net) (accepted POPL 2027) inform binder-aware and reflective-kernel extensions. | Untrusted producer checked by Rocq 9.3.0 (`Print Assumptions`, `rocqchk`); ill-typed dependent `Congr` args fall back cleanly. |
-| Certificate-producing arithmetic & skeletons (FLEX July 2026; CPC CAV 2026; Ethos & Proof Skeletons IJCAR 2026) | [NatDifferenceProver](../../tools/toolchain/proof_certificates.py), [FixedIntOrderProver](../../tools/toolchain/proof_certificates.py), and [prelude lemmas](../../tools/toolchain/elaborate_types.py) reconstruct `nat` difference-logic chains, fixed-width (`u8`–`i64`, `usize`) order chains, and unreachable-branch contradictions. | Zero solver-trust axioms; every certificate replays in Rocq within search budget. |
-| Rocq 9.2–9.3 `SProp` & sort polymorphism ([Rocq 9.3.0 Sorts](https://rocq-prover.org/doc/V9.3.0/refman/language/core/sorts.html)) | Sort polymorphism across `Type`/`Prop`/`SProp`, primitive projections for `SProp`-only records, kernel squashing of irrelevant terms during conversion, and native `SProp` `Scheme` generation (`T_sind`/`T_scase`). | Retained as future research only: [False computer-checked proofs](https://cr.yp.to/proofs/falseccp.html) documents four 2026 Rocq soundness bugs in relevance, squashing, and sort polymorphism, so HoldFast currently excludes `SProp` and universe/sort polymorphism in its enforced minimal CIC profile until stabilized. |
+| Certificate-producing arithmetic and proof skeletons (FLEX July 2026, CPC CAV 2026, and Ethos and Proof Skeletons IJCAR 2026) | `NatDifferenceProver`, `FixedIntOrderProver`, and the prelude lemmas reconstruct `nat` difference chains, fixed-width order chains, and unreachable-branch contradictions. [Certificate producers](../../tools/toolchain/proof_certificates.py) · [Prelude lemmas](../../tools/toolchain/elaborate_types.py) | Accepted certificates replay in Rocq with zero solver-trusted axioms. |
+| Rocq 9.2–9.3 `SProp` and sort polymorphism ([Rocq 9.3.0 sorts](https://rocq-prover.org/doc/V9.3.0/refman/language/core/sorts.html)) | Sort polymorphism across `Type`, `Prop`, and `SProp`, plus primitive projections and induction schemes for `SProp`. | HoldFast's minimal CIC policy excludes `SProp` and universe and sort polymorphism. The documented soundness bugs in relevance, squashing, and sort polymorphism motivate this restriction. [False computer-checked proofs](https://cr.yp.to/proofs/falseccp.html) |
 | [Trocq modular proof transfer](https://doi.org/10.1145/3737283) (Cohen, Crance, Mahboubi, TOPLAS 2025) | Expanded parametricity-based proof transfer in Rocq *without* univalence or extra axioms ([quotient and transfer design](../extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer)). | Candidate for [representation-transfer comparison](workflow-contract.md#representation-transfer-comparison), subject to locked Rocq 9.3.0 compatibility, assumption audit, and package-trial benefit measurement. |
-| Kernel-hardening & bypass auditing (Rocq #22382 / CVE-2026-72705 patched in 9.3.0; arXiv:2603.20405; [Bernstein 2026](https://cr.yp.to/proofs/falseccp.html); [Adams 2016](https://link.springer.com/chapter/10.1007/978-3-319-43144-4_2)) | [The solver ledger](../../tools/toolchain/solver_ledger.py), [isolated kernel runner](../../tools/toolchain/rocq_cache.py), and [repository gate](../../tools/toolchain/checks.py) enforce a minimal CIC profile (banning `vm_cast_no_check`, `native_cast_no_check`, `native_compute`, `SProp`, `Polymorphic`/`Cumulative`, `Primitive`/`Register`, `Module Type`, and `CoFixpoint`), reject `-admit`/`-norec`/VM/native compiler flags, run `rocqchk -silent -o` in scrubbed read-only staged environments verifying its `CONTEXT SUMMARY`, bind canonical `Set Printing All.` statement digests (`statements_sha256`), reject bidi/control glyphs at the parser boundary, and track a critical-bug applicability register plus locked OCaml/Zarith/GMP runtime TCB metadata. | `rocq c` and `rocqchk` share Rocq's OCaml implementation and do not provide independent checker diversity; genuine multi-checker diversity targets MetaRocq's verified safe typechecker (once 9.3-compatible) or an [independent minimal-CIC second checker](../extensions/proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker) over HoldFast's minimal emitted CIC fragment, while informal-intent adequacy still requires independent contract review. |
+| Kernel hardening and bypass auditing (Rocq #22382 / CVE-2026-72705, patched in 9.3.0) | The proof gate enforces the minimal CIC profile and permitted prover flags. Replay checks canonical statement digests and the `rocqchk -silent -o` context summary. The audit tracks applicable kernel bugs and the locked OCaml, Zarith, and GMP runtime. [Solver ledger](../../tools/toolchain/solver_ledger.py) · [Kernel runner](../../tools/toolchain/rocq_cache.py) · [Repository gate](../../tools/toolchain/checks.py) | `rocq c` and `rocqchk` share Rocq's kernel implementation. A standalone Python checker agrees with Rocq on closed minimal-CIC fixtures. Ordinary generated packages need a compatible producer before they can use this check. Contract adequacy still requires independent review. [Independent checker](../extensions/proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker) · [Replay evidence](completion-log.md#q25ew-qualify-independent-minimal-cic-second-proof-checker) |
 | Funnel & Elastic hashing (Farach-Colton, Krapivin, Kuszmaul, FOCS 2025, disproving Yao's 1985 conjecture) | [FunnelTable](../../tools/rocq/funnel_table.v) mechanizes fixed-capacity funnel layouts in Rocq 9.3.0 (bounds, level disjointness, non-reordering slot immutability, completeness, fail-closed exhaustion, bounded probes). | Targets extreme load ($\delta < 0.05$) in zero-heap immovable storage; linear probing still wins at moderate loads via locality. |
 | Reverse-postorder iterative dominators | [Loan CFG validation](../../tools/toolchain/loans.py) computes reachability + RPO in one DFS pass and converges dominators in 1–2 passes on reducible graphs. | Preserves exact dominators and irreducible-cycle refusals; diagnostic engine stays outside target certificates. |
 
@@ -392,7 +402,14 @@ Idris 2's fixed quantities reflect one implementation of Atkey and McBride's QTT
 
 **Dependent multiplicities:** Doré ([arXiv:2507.08759](https://arxiv.org/abs/2507.08759), revised 19 May 2026, no venue) embeds index-dependent multiplicities (e.g., leaf-exact tree recursors) into unmodified dependent type theory via supply witnesses, checking type-former lemmas in Agda with hand-built witnesses for value linearity (not cost bounds). Closest precedent for [host-interpreted index grades](../extensions/graded-foundation.md#substitution-and-structural-rules); claims Rocq portability without a build, and anonymous artifact terms are unread.
 
-**Rocq erasure vs erased indices:** Standard extraction and MetaRocq erase only `Prop`/`SProp`, leaving `Type` indices like `fin`'s `Nat` live. Rosain, Sozeau, and Winterhalter's [TYPES 2025 ghost-sort abstract](https://msp.cis.strath.ac.uk/types2025/abstracts/TYPES2025_paper81.pdf) explores sort-polymorphic elimination in Rocq/MetaRocq, whereas [Rocq 9.3.0](https://rocq-prover.org/doc/V9.3.0/refman/language/core/sorts.html) keeps `SProp`/`Prop`/`Set`/`Type` and HoldFast avoids kernel changes. [DCOIω](https://doi.org/10.1145/3704843) (Liu, Chan, Weirich, POPL 2025) mechanizes consistent, normalizing dependency-tracked irrelevance in Coq; its indistinguishability conversion is absent from CIC, making it a proof-engineering donor for [substitution/erasure debts](../extensions/graded-foundation.md#proof-and-qualification-obligations) rather than an elaboration target (Coq version/terms unread).
+Erasing proofs by sort leaves any computation that uses an index, such as a
+`Nat` length, to be handled by a separate erasure argument. Rosain, Sozeau,
+and Winterhalter explore sort-polymorphic elimination. HoldFast uses checked
+transports under its minimal CIC policy. DCOIω formalizes dependency-tracked
+irrelevance in Coq and can inform the erasure proof. Its conversion rules go
+beyond CIC. [Ghost-sort abstract](https://msp.cis.strath.ac.uk/types2025/abstracts/TYPES2025_paper81.pdf) ·
+[DCOIω](https://doi.org/10.1145/3704843) ·
+[HoldFast erasure obligations](../extensions/graded-foundation.md#proof-and-qualification-obligations)
 
 **Design consequence:** adopt [graded dependent typing](#graded-dependent-foundation) with separate interpretations for representation, erasure, ownership, protocol state, effects, and quantitative bounds, discharging initial needs via library proofs under [the composition contract](../extensions/full-language-review.md#implementation-obligations).
 
@@ -435,7 +452,9 @@ Concrete rules bind each operation's term, entry/exit representation, arithmetic
 
 **Proof-side only (no second machine surface):** under [R-05-023b](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-023b), explicit profile instructions map to one backend primitive surface (mnemonic/operand form taking meaning from pinned Sail) owned by [the two certifying compilers](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-18-014). Concrete laws discharge over that primitive rather than inventing a second machine surface.
 
-Use static specialization, never virtual dispatch; erased parameters/proofs still require layout and codegen inspection. Generic modules are architecture-neutral while the first instance is CHERI-specific; do not build extra target adapters solely for coverage.
+Specialize the generic buffer interface statically for the selected target.
+Check layout and generated code for proof and parameter erasure. The generic
+interface is target-independent and the first concrete instance uses CHERI.
 
 #### Required Guarantees, Not Feature Flags
 
@@ -491,9 +510,26 @@ Checking order:
 4. Domain procedures and stdlib lemmas for finite sequences (`.All`, `.Any`, `.Contains`, `.Take`, `.Skip`, `.Slice`, `.Count`, `.Update`, `.Append`), arrays, frames, and finite arithmetic.
 5. Explicit Rocq lemmas and proofs for residual obligations.
 
-The refinement tier targets bounded integer ranges, capacities, alignment, discriminants, initialization, bounded `.Model` sequence predicates/subranges (`.All`, `.Any`, `.Contains`, `.Take`, `.Skip`, `.Slice`, `.Count` with supported element bodies via pre-proved stdlib lemmas rather than open `forall`/`exists`), simple typestate, and nullity checks on nullable types. Sparse prefix/suffix range facts (`slots[0..length)` initialized, `slots[length..capacity)` vacant) stay symbolic in `capacity` without $O(\text{capacity})$ unfolding: [qualification](../language/first-release.md#qualification) checks capacity invariance with identical obligation counts and proof/certificate structure at $N = 4$ and $N = 10^9$ (modulo numeral substitution) within finite replay time/output budgets (reporting host elapsed times alongside structural checks). Arbitrary open quantified math and general nonlinear arithmetic stay outside the decidable tier (Flux/LiquidHaskell/RefinedC are comparators, not accepted solver encodings). SMT facts reconstruct under R-05-017; failures/timeouts leave open goals, and qualification reports obligation counts, discharge rate, latency, edit stability, and manual proof burden without a target percentage.
+The refinement tier targets integer ranges, capacities, alignment, initialization,
+typestate, and discriminants, including the tag of an `Option`. Library lemmas
+handle bounded `.Model` predicates and subranges such as `.All`, `.Count`, and
+`.Slice`. The decidable tier excludes open quantified mathematics and general
+nonlinear arithmetic. Keep initialized prefixes and vacant suffixes symbolic
+in the capacity. The capacity trial requires the same obligation counts and
+proof and certificate structure at $N = 4$ and $N = 10^9$ after substituting
+the capacity numeral. Report elapsed time alongside the structural checks.
+R-05-017 requires proof reconstruction for SMT results. A failed or timed-out
+search leaves an open goal. Report obligation counts, discharge rates, latency,
+edit stability, and manual proof effort. [Release qualification](../language/first-release.md#qualification)
 
-Equality ergonomics rely on canonical indices, normalization, checked bidirectional transports, and derived decidable equality with local uniqueness. Rocq 9.3.0's `SProp` and sort polymorphism remain excluded from HoldFast's enforced minimal CIC profile due to active 2026 kernel soundness bugs in relevance and sort-polymorphism conversion, while erasure still needs its own preservation theorem and confers no equality principle on `Prop` or `Type`. [Observational Equality Meets CIC](https://doi.org/10.1145/3719342) (Pujet, Leray, Tabareau, TOPLAS 2025), [AdapTT](https://doi.org/10.1145/3776664) (POPL 2026), and Higher Observational Type Theory (HOTT) chart the horizon for decidable observational/functorial casts; HoldFast keeps elaborator-emitted checked transports today to stay inside stock Rocq 9.3.0 without `-allow-rewrite-rules`.
+Equality checking uses canonical indices, normalization, and checked transports.
+Derived decidable equality can prove local uniqueness. Erasure requires a
+separate preservation theorem and adds no equality principle to `Prop` or
+`Type`. The elaborator emits transports checked by stock Rocq 9.3.0 under the
+minimal CIC policy. Observational equality and functorial casts remain
+research options. [Observational Equality Meets CIC](https://doi.org/10.1145/3719342) ·
+[AdapTT](https://doi.org/10.1145/3776664) ·
+[HoldFast cast design](../extensions/quotients-relational-sessions.md)
 
 Staging separates pure spec evaluation, compile-time generation, represented runtime code, and checked proofs under [metaprogramming rules](../extensions/metaprogramming.md#evaluation-and-phase-boundaries): explicit static inputs, kernel-compatible conversion, and checked cross-stage representation (static bounds specialize layouts/loops; discovered packet lengths stay runtime values). Failed generators produce nothing and confer no authority; independent intent review and negative cases remain required (shared evaluators give no independent oracle). Machine evidence retains pinned Sail or a qualified successor.
 
@@ -987,9 +1023,19 @@ representation waypoint, compiler, validation path or semantic anchor.
 
 #### Licensing and Commercial Rebuildability
 
-**An independent direct backend can eliminate the non-commercial CompCert/SECOMP dependency**—affecting commercial builds, compiler redistribution, and independent rebuilding, not just emitted OS images. [The upstream licence reading](https://github.com/symbiogenesis/VerifiedOS/blob/main/THIRD-PARTY.md#compcert-and-secomp) separates the non-commercial compiler grant from its LGPL subset and negotiated commercial rights (shipped compiler binaries require dependency distribution rights). This requires independently authored or suitably licensed compiler/proof sources: changing IR does not relicense copied CompCert/SECOMP/Chamois passes; Clight itself has an LGPL option (so bypassing Clight is neither necessary nor sufficient); and [Rocq's LGPL licence](https://github.com/rocq-prover/rocq/blob/V9.1.1/LICENSE) permits commercial use while keeping redistribution duties.
+An independent direct backend can remove a CompCert or SECOMP dependency only
+if the implementation and proof closure no longer needs it. Review that closure
+for commercial building, redistribution, and independent rebuilding. The
+upstream record distinguishes the compiler grant, the LGPL subset, including
+Clight files with an LGPL option, and negotiated commercial rights. Reused
+passes keep their own terms. [CompCert and SECOMP record](https://github.com/symbiogenesis/VerifiedOS/blob/main/THIRD-PARTY.md#compcert-and-secomp)
 
-**Whole-toolchain removal is separate:** it also requires dispositions for [retained compiler duties](#compiler-amendment-obligations), [Velus's non-commercial grant](https://github.com/symbiogenesis/VerifiedOS/blob/main/THIRD-PARTY.md#vélus), and [CertiRocq's CompCert dependency](https://github.com/symbiogenesis/VerifiedOS/blob/main/THIRD-PARTY.md) (whose dual-licensed modules still pull the full compiler package).
+Removing non-commercial dependencies from the entire toolchain requires
+resolving the retained compiler duties and checking the terms and transitive
+dependencies of Vélus and CertiRocq. Review the selected revisions before
+incorporating any upstream. [Compiler duties](#compiler-amendment-obligations) ·
+[Upstream toolchain inventory](https://github.com/symbiogenesis/VerifiedOS/blob/main/THIRD-PARTY.md) ·
+[Repository licensing](../../COPYRIGHT.md#terms-this-tree-does-not-carry)
 
 #### Mechanically Produced Evidence
 
@@ -1004,7 +1050,12 @@ SourcePackage(sourceClosure) = {
 }
 ```
 
-`Elaborates` covers checked parsing/validation, resolution, implicit insertion, overload/instance selection, and desugaring, bound to exact source, generated inputs, and dependency/config identities (`sourceMap` aids navigation without proving correspondence; MetaRocq checks terms without proving external frontends; typed holes remain outside accepted packages; source/resolution/desugaring edits must invalidate correspondence even if stale core checks).
+`Elaborates` covers checked parsing and validation, resolution, implicit
+insertion, overload and instance selection, and desugaring. The evidence binds
+the exact source, generated inputs, dependencies, and configuration. Changes
+to source or elaboration invalidate correspondence even if the previous core
+term still checks. Accepted packages require complete terms. The source map
+serves navigation and diagnostics.
 
 Linking is a typed proof boundary: generated required/provided contracts specify ABI, preserved registers, stack shape, memory/capability authority, relocations, callbacks/reentrancy, effects, and observations, discharged via existing TAL rules and CIC proofs (no new TAL grade axes, on-device solvers, or unchecked linker assumptions) across verified-C, Rust, and HoldFast modules. Precedent: CompCertO's open-module refinement ([CompCertOC](https://pldi25.sigplan.org/details/pldi-2025-papers/27), PLDI 2025, threading Kripke memory relations across 18 CompCert passes for stack-sharing cooperative threads) supplies no inherited CHERI theorem or implied adoption; HoldFast linkage/preservation work is priced in [shared retained-route allowances](../../PLAN.md#shared-foundation-and-retained-route).
 

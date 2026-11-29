@@ -22,7 +22,7 @@ tools that check HoldFast programs and proofs.
 | [First-release contract](language/first-release.md) | First-release boundary, primitive semantics, module/package rules, ownership libraries, and first-slice qualification |
 | [Hosted application profile](language/application-profile.md) | Hosted application semantics, host bindings, cancellation, and durable recovery |
 | [Systems profile](language/systems-profile.md) | Device ownership, low-level target guarantees, artifact costs, and secret processing |
-| [Core design](language/core-design.md) | Core design, explicit loan and mutation rules, refinement/domain tier, and proof obligations |
+| [Core design](language/core-design.md) | Core judgments, loan and mutation rules, refinement checking, and proof obligations |
 | [Surface grammar](language/surface-grammar.md) | Concrete grammar, precedence, and layout |
 | [Loan analysis](language/loan-analysis.md) | Loan-end inference over explicit flow facts and checked indexed-call comparisons |
 | [Language landscape](language/language-landscape.md) | Related designs for handlers, async lifecycles, ownership modes, unions, and spans |
@@ -32,13 +32,13 @@ tools that check HoldFast programs and proofs.
 | Document | Subject |
 | --- | --- |
 | [Pure compiler](tooling/pure-prototype.md) | Pure checking and Gallina emission |
-| [Parser](tooling/parser.md) | Menhir parsing, checked parser, and syntax campaigns |
+| [Parser](tooling/parser.md) | Native Menhir parser, Rocq-extracted pure parser, and generated syntax tests |
 | [Mathematical elaborator](tooling/elaboration-prototype.md) | Generic dependent mathematics, first-class proofs, and native Rocq kernel replay |
-| [Packet validator walkthrough](tooling/packet-walkthrough.md) | Run short, corrupt and valid packets through the validator and inspect its writes and returned view |
+| [Packet validator walkthrough](tooling/packet-walkthrough.md) | Run short, corrupt, and valid packets through the validator and inspect its writes and returned view |
 | [Authoring tools](tooling/authoring-tools.md) | Formatting, lints, documentation, and checked edit previews |
 | [Language server](tooling/lsp-prototype.md) | Language Server Protocol lifecycle, diagnostics, navigation, inlay hints, formatting, and semantic tokens |
 | [Syntax highlighting](tooling/highlighting.md) | Syntax-only editor assets and independent consumers |
-| [Playground contract](tooling/playground.md) | Browser playground architecture, local loopback transport, and GitHub Pages in-browser runtime |
+| [Playground contract](tooling/playground.md) | Playground architecture, local loopback transport, and the in-browser runtime on GitHub Pages |
 | [HoldFast Playground](index.html) | Interactive language tour and browser playground |
 | [Tooling protocols](tooling/tooling-protocols.md) | Compiler inspection API, LSP, Tree-sitter/TextMate, SARIF, SCIP, BSP, remarks/traces, DWARF, and DAP |
 

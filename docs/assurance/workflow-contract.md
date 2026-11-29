@@ -9,7 +9,12 @@ and conditional trials for bounded copying and a private linked queue.
 
 ## Comparison prerequisites
 
-A comparison requires a concrete consumer blocked by the retained route, checked primitive/representation laws, reproducible implementations, an independent baseline, and a priced budget with a stop threshold. Record a new suffixed [checklist item](../../PLAN.md#checklist-conventions) before commissioning one. Artifact comparisons target the pinned Sail model; replacing that model follows the [whole-system option](../extensions/unified-source-contract.md).
+A comparison requires a consumer blocked by the retained route, checked
+primitive and representation laws, reproducible implementations, an independent
+baseline, and an estimate with a stop threshold. Record a new suffixed
+[checklist item](../../PLAN.md#checklist-conventions) before commissioning the
+trial. Artifact comparisons use the pinned Sail model. A replacement model
+requires qualification under the [whole-system contract](../extensions/unified-source-contract.md).
 
 ## First-release qualification and adoption
 
@@ -27,7 +32,13 @@ Candidates must preserve correctness, authority, confidentiality, declared termi
 
 ### What a caller can prove from the public contract
 
-Before building the held-out package, its author records required per-exit caller observations with legal inputs, independently expected results, a boundary distinguishing two caller-observable outcomes, and any provider-left choices. To test specification strength: weaken one public law, exhibit a legal input with two weaker-compliant outcomes where independent expectation rejects the wrong one and the original caller proof loses the guarantee, then restore the law and replay that proof ([wrong-store case](#change-and-weakening-probes) illustrates this for bytes).
+Before building the held-out package, its author records legal inputs, expected
+observations on each exit, an input that distinguishes two observable outcomes,
+and choices left to the provider. To test the strength of a public law, weaken
+it and find a legal input for which the weaker law permits two outcomes. Check
+that an independent expectation rejects the wrong outcome and that the original
+caller proof loses its guarantee. Restore the law and replay the proof.
+[Wrong-store case](#change-and-weakening-probes)
 
 Freeze the caller's entry domain and resource permissions independently of provider preconditions. Compatible replacements must prove every old legal call satisfies new preconditions and each reachable exit delivers the promised value, resources, effect bound, and termination. Test this by tightening a precondition just enough to exclude a prior witness (for the validator: a readable 3-byte packet and disjoint writable 8-byte destination; requiring 4 bytes removes the framing-error guarantee and disqualifies the interface).
 
@@ -39,10 +50,17 @@ For releases or package upgrades, diff locked interfaces and evidence to identif
 
 Compatibility requires [caller obligations](#what-a-caller-can-prove-from-the-public-contract) under prior assumptions at the claimed endpoint (new premises may be discharged from them with checked evidence; unresolved ones stay open). Intentional trust/behavior changes follow the [public API evolution policy](../language/first-release.md#public-api-evolution); retain independent behavioral review alongside compatibility so weaker-spec passes remain visible.
 
-Exercise both change kinds across two clients:
+Exercise both kinds of change across two clients.
 
-- [Packet validator](../language/first-release.md#first-slice-qualification): keep the legal short packet with a valid input, then test requiring 4 readable bytes (lost short-input witness) and contradictory entry bounds (empty entry domain); neither qualifies for the old contract.
-- Importing client: keep reachable exit witnesses and a distinguishing wrong result for one weakened promise; replay with the provider opaque; replace one discharged premise with a declared external assumption and check the review names the assumption, affected claim, and broken policy before restoring the original proof/assumptions.
+- Keep the valid short-packet input and test two changes to the validator's
+  preconditions. Requiring four readable bytes removes the short-input witness.
+  Contradictory entry bounds eliminate all legal inputs. Both changes fail
+  compatibility with the old contract. [Packet validator](../language/first-release.md#first-slice-qualification)
+- For the importing client, keep reachable exit witnesses and a wrong result
+  that a weakened promise admits. Replay with the provider opaque. Replace
+  one discharged premise with a declared external assumption and check that
+  the review names the assumption, the affected claim, and the violated policy.
+  Then restore the original proof and assumptions.
 
 ### Cost of the verified abstraction
 
@@ -58,7 +76,9 @@ The package trial's representation-change probe begins with standard Rocq relati
 
 ## Clients and baseline evidence
 
-**P (parser destination initialization)** is copy-once ring-descriptor check with bounded fill of a fixed destination; **S (private service staging)** is held-out sequential disjoint copy into private storage.
+**P (parser destination initialization)** fills a fixed destination and checks
+a ring descriptor copied into it once. **S (private service staging)** is the
+held-out client. It copies from a disjoint source into private storage.
 
 Use the [VerifiedOS foundation map](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/hardware/cheri-foundation-map.md) for producers, representations, and gaps; [DescriptorCheck](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/bedrock2-lowering/DescriptorCheck.v) models the read-only header check, and [CopyRingService](https://github.com/symbiogenesis/VerifiedOS/blob/main/proofs/CopyRingService.v) specifies abstract read counts/extent. Entry requires runnable byte-copy baselines at the endpoint, checked CHERI byte and scoped resource laws, and actual ring/staging declarations. Freeze immutable revisions and digests; mark missing inputs `unavailable`.
 
@@ -87,7 +107,12 @@ P combines the selected mechanisms in one executable definition and theorem:
 3. On invalid `n`, return the declared invalid result with the initialized destination owner restored. Otherwise copy the source prefix once into the private destination and run descriptor validation strictly against the private destination.
 4. Return success carrying runtime `n`, its bound witness, and initialized destination owner, or invalid carrying the initialized owner and failure evidence. Neither exit leaks the scoped loan or alters destination capacity, and success excludes session-table validation left to the receiver.
 
-Every exit preserves source and unrelated frame, fully initializes the destination, and restores ownership once. Admitted `n` yields sampled prefix followed by zeros (even on invalid headers) matching `Descriptor.descriptor_check`; rejected `n` yields all-zeros and reads no source byte. Resolve failure-write differences pre-freeze.
+Every exit preserves the source and unrelated frame, fully initializes the
+destination, and restores ownership once. When `n` is admitted, the destination
+holds the copied prefix followed by zeros, even if `Descriptor.descriptor_check`
+rejects the header. When `n` is refused, the destination stays zero-filled and
+there are no source reads. Resolve any differences in failure-path writes before
+freezing the trial.
 
 Exercises R-05-124 destination initialization, R-12-012a receiver validation, and selected descriptor encodings; full parser, session validation, cross-compartment init, Byzantine peers, and atomic-snapshot theorems remain out of scope.
 
@@ -138,7 +163,10 @@ Test semantics-preserving local rename + helper extraction, unrelated import, an
 
 ## Measurement record and sampling
 
-Generate a readable report from machine logs retaining raw logs, units, predicates, instrument revisions, and uncertainty (`unknown` = missing, `n/a` = inapplicable; never zero).
+Generate a report from the machine logs and retain the raw logs, units,
+predicates, instrument revisions, and uncertainty. Use `unknown` for missing
+values and `n/a` for inapplicable fields. Record zero when the evidence
+establishes zero.
 
 | Record family | Required identity or observation |
 | --- | --- |
@@ -183,7 +211,12 @@ Freeze selection thresholds pre-run; protocol changes require a new identity and
 | Native code and cycles | Executable code size and per-case cycles <= 1.05x baseline; zero hard-bound regressions | Experimental ratio exposing per-dimension failures |
 | Selected optimization | Cycles <= unoptimized on all cases; total optimized code bytes <= unoptimized | Retains only Pareto-dominating optimizations unless separately reviewed |
 
-Account from the first attributable qualification/interface event through P, S, and change probes at the endpoint; close the source ledger first, then add measured artifact work (no credit for unmeasured consumers/targets/edits). Use the strategy's [break-even equation](verification-strategy.md#where-time-might-be-saved) with unique term owners:
+Account for all attributable work from initial qualification through P, S, and
+the change probes at the claimed endpoint. Close the source ledger first, then
+add measured artifact work. `NetSaved` is the total matched baseline effort
+minus candidate effort, library establishment, shared maintenance, and concrete
+instance work. Charge each cost once in the ledger below and credit only
+measured consumers, targets, and edits. [Reuse criteria](verification-strategy.md#where-time-might-be-saved)
 
 | Term or shared cost | Unique owner and treatment |
 | --- | --- |
@@ -196,7 +229,12 @@ Account from the first attributable qualification/interface event through P, S, 
 
 Separate full establishment, post-freeze remaining work, and recurring maintenance; count common foundations once via transparent allocation; keep sunk baseline costs intact (another owner's needed source-to-byte work is not sunk); missing history makes full-establishment comparison `unknown`.
 
-Keep human attended hours, summed agent hours, machine elapsed, CPU, and calendar duration unmixed, stating series/endpoint per claim (conservative `NetSaved` pairs baseline lower bounds with candidate/setup/maintenance upper bounds; missing bounds -> `unknown`). Declare predicates for duplicate executable files/changed operational lines (accepted candidates keep no manual second implementation).
+Report attended human hours, summed agent hours, machine elapsed time, CPU
+time, and calendar duration separately. Identify the trial series and evidence
+endpoint for each claim. Compute conservative `NetSaved` from baseline lower
+bounds and upper bounds on all costs deducted. If any bound is missing, report
+`unknown`. Define how the trial counts duplicate executable source files and
+changed operational lines. Accepted candidates have one executable implementation.
 
 Correctness/evidence failure rejects integration; missed effort/native thresholds reject expansion at that endpoint while keeping component proofs; missing logs/unsupported interactions/insufficient timings leave the trial **unopened or undecided** (unmeasured future projections never shrink estimates).
 
@@ -214,7 +252,12 @@ Apply [Q1's limits](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/i
 
 ## Review and evidence endpoints
 
-Verify inhabited witnesses, intended-obligation failures for negative probes, and wrong-outcome rejection on frozen expectations. Levels: **source-verified** (source proofs), **artifact-connected** (+ lowering/link relation to exact final bytes), **production-qualified** (+ admission, resource, security, target evidence; hardware refinement and silicon sit outside).
+Verify that each claimed entry case has a legal witness, that invalid probes fail
+their intended obligation, and that the frozen expectations reject wrong
+outcomes. **Source-verified** requires source proofs. **Artifact-connected**
+adds a checked lowering and link relation to the exact final bytes.
+**Production-qualified** adds admission, resource, security, and target evidence.
+Hardware refinement and silicon measurements have their own evidence endpoints.
 
 ## Private linked queue trial
 

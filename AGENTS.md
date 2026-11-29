@@ -30,8 +30,8 @@ or dispatch hosted CI.
 
 ## Before editing a document
 
-- **Use current-state prose.** Describe the current behavior, contract, or decision. Link to the owner of a rule instead of repeating it. Keep backlog state in [PLAN.md](PLAN.md), landing evidence in the [completion log](docs/assurance/completion-log.md), and other change history in Git. Write `n/a` for a not-applicable table cell, never a blank or bare dash.
-- **Link section references to their owners and read their targets.** The closed-world Markdown gate (`python tools/run.py markdown`) verifies every relative link and heading or `<a id="...">` fragment across the tracked corpus.
+- **Use current-state prose.** Describe the current behavior, contract, or decision. Link to the document that owns a rule. Keep backlog state in [PLAN.md](PLAN.md), landing evidence in the [completion log](docs/assurance/completion-log.md), and other change history in Git. Write `n/a` in table cells where a field does not apply.
+- **Link to the owning section and read it before editing.** `python tools/run.py markdown` checks relative links and their fragments, including headings and explicit `<a id="...">` anchors, across tracked Markdown.
 - **Keep landing evidence in its assigned place.** Landed or struck items have one [completion-log](docs/assurance/completion-log.md) entry with the exact checklist label. Follow the [checklist conventions](PLAN.md#checklist-conventions).
 
 ## Before incorporating an upstream
@@ -50,7 +50,7 @@ across tracked Python, OCaml, Menhir, Coq, JavaScript, and HoldFast sources.
 - **Work in worktrees.** Put changes into dedicated Git worktree(s) under `.worktrees/` (`git worktree add .worktrees/<branch> -b <branch>`) rather than making edits directly on `main`.
 - **Commit logical changes separately.** Record each logical change in its own separate commit. Stage intended deliverables explicitly by path (`git status --short`, `git diff -- <path>`, and `git add -- <path>`); never use `git add -A`.
 - **Merge back to local `main` and clean up.** After validation passes, merge the worktree branch(es) back into local `main` using a fast-forward or regular merge that preserves the individual logical commits on `main`, then remove the temporary worktree (`git worktree remove .worktrees/<branch>`) and delete the merged branch (`git branch -d <branch>`).
-- **Never push to remote `main`.** Do not push to remote `main` or dispatch hosted CI unless the user explicitly directs that action.
+- **Keep validation local.** Pushing to remote `main` or dispatching hosted CI requires explicit user direction.
 
 ## Tool execution and validation
 
@@ -64,12 +64,10 @@ Use `python tools/run.py <command>` on Windows; it dispatches guest-only command
 
 For a settled change:
 
-1. Develop in dedicated worktree(s) and commit each logical change separately, staging intended deliverables by path (`git status --short` and `git diff -- <path>`; never use `git add -A`).
-2. Run `python tools/run.py gate` to execute the full static gate (`check`, `markdown`, and `typecheck`) and `python tools/run.py test` to run the behavioral test suite.
-3. Merge the validated worktree branch(es) back to local `main` (preserving the individual logical commits) and remove the worktree(s).
-4. Never push to remote `main` or dispatch hosted CI unless the user explicitly directs that action.
+1. Commit each logical change according to the [Git workflow](#git-workflow-and-worktrees).
+2. Run `python tools/run.py gate` for the full static gate (`check`, `markdown`, and `typecheck`) and `python tools/run.py test` for the behavioral suite. `python tools/run.py validate` runs both sequentially.
+3. Merge the validated branch into local `main` and clean up the worktree as described in the [Git workflow](#git-workflow-and-worktrees).
 
-`python tools/run.py validate` runs the required gate and behavioral suite
-sequentially. The [validation profiles](tools/README.md#validation-profiles)
-describe the broader local `--full` qualification and the narrower `--static`
-CI checks; `--static` alone does not satisfy the settled-change handoff.
+The [validation profiles](tools/README.md#validation-profiles) describe the broader
+local `--full` qualification and the `--static` profile used by CI. A settled
+change requires both the full static gate and the behavioral suite.

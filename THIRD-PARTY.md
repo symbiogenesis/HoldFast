@@ -1,14 +1,16 @@
 # Third-Party Software and References
 
-This file records third-party dependencies, development tools, and reference readings for the HoldFast repository, following [COPYRIGHT.md](COPYRIGHT.md).
+This file records the selected revisions, licensing terms, and uses of
+HoldFast's third-party dependencies and development tools. It also identifies
+references evaluated for possible reuse. [Repository licensing](COPYRIGHT.md)
 
 ## Documentation highlighting
 
 The [Pages builder](docs/tooling/playground.md#language-guides-and-discovery)
 uses pinned Pygments 2.21.0 to tokenize labeled code blocks. The selected
 [license](https://github.com/pygments/pygments/blob/2.21.0/LICENSE) is BSD-2-Clause.
-The wheel is a locked build dependency. Pages distributes the authored snippets
-with HTML spans and HoldFast's CSS.
+The wheel is a locked build dependency. The published Pages output contains
+HoldFast's authored snippets with HTML spans and HoldFast's CSS.
 
 ## Independent SCIP reader
 
@@ -37,12 +39,14 @@ authored source. [Upstream linter](https://github.com/scip-code/scip/blob/1c2b6d
 The optional [pure batch SARIF qualification](docs/tooling/tooling-protocols.md#qualified-pure-batch-sarif)
 uses the external `sarif-tools` 3.0.5 importer with the exact wheels below.
 The [release license](https://github.com/microsoft/sarif-tools/blob/v3.0.5/LICENSE)
-and wheel license specify MIT, copyright Microsoft Corporation. Qualification imports only the reader API, with `jsonpath-ng` 1.7.0
+and wheel license specify MIT, copyright Microsoft Corporation. Qualification
+imports the reader API with `jsonpath-ng` 1.7.0
 ([release](https://pypi.org/project/jsonpath-ng/1.7.0/)), `ply` 3.11
 ([release](https://pypi.org/project/ply/3.11/)) and PyYAML 6.0.3
-([release](https://pypi.org/project/PyYAML/6.0.3/)). The wheel license files specify the following terms. `jsonpath_ng-1.7.0.dist-info/LICENSE` is Apache-2.0;
-PLY's `ply/lex.py` and `ply/yacc.py` carry the three-clause BSD license, copyright
-2001–2018 David M. Beazley (Dabeaz LLC); and
+([release](https://pypi.org/project/PyYAML/6.0.3/)).
+`jsonpath_ng-1.7.0.dist-info/LICENSE` specifies Apache-2.0.
+PLY's `ply/lex.py` and `ply/yacc.py` carry the three-clause BSD license,
+copyright 2001–2018 David M. Beazley (Dabeaz LLC).
 `pyyaml-6.0.3.dist-info/licenses/LICENSE` is MIT, copyright 2017–2021 Ingy döt Net
 and 2006–2016 Kirill Simonov. The isolated process loads pure Python directly
 from the verified wheel ZIPs; PyYAML's native extension and sarif-tools' chart,
@@ -68,8 +72,8 @@ development input checked by the existing locked `jsonschema` library; its
 contents are not relicensed or vendored into this tree. No upstream schema,
 reader, dependency source, wheel or native binary is copied into the tracked
 tree, compiler runtime, or a HoldFast/VerifiedOS image. Retained reports contain
-HoldFast-authored fixtures, observed records and tool identities. These records
-authorize local development use and do not assert a redistribution closure.
+HoldFast-authored fixtures, observed records and tool identities. This use is
+limited to local development qualification.
 
 ## Independent compilation database reader
 
@@ -219,9 +223,8 @@ checked by the [qualifier](tools/toolchain/highlight_qualification.py).
 Packages and notices remain externally provisioned local development tools;
 no upstream JavaScript, Wasm, package or Node runtime is vendored, added to the
 Python environment or distributed in the syntax extension or a HoldFast/VerifiedOS
-image. The harness records the exact selected Node executable and refuses
-changed runtime bytes before report publication. This use grants no additional
-runtime or generated-parser distribution closure.
+image. The harness records the selected Node executable and refuses changed
+runtime bytes before publishing the report.
 
 <a id="development-tools-contained-by-use"></a>
 
