@@ -1024,8 +1024,10 @@ def _batch_checker_controls() -> None:
 
 def _cached_prelude_controls() -> None:
     prelude = rocq_cache.prelude_source().decode("utf-8")
-    ensure("From Stdlib Require Import Arith.PeanoNat Lia." in prelude
-           and "From Stdlib Require Import ZArith.BinInt." in prelude,
+    ensure("From Corelib Require Import Init.Datatypes Init.Nat Init.Logic Init.Specif Init.Peano." in prelude
+           and "Lia" not in prelude and "ZArith" not in prelude
+           and "ZArith.BinInt" in elaborate_types._EXTENT_PRELUDE
+           and "Lia" in elaborate_types._EXTENT_PRELUDE,
            "prelude_source altered _PRELUDE directives unexpectedly")
     with tempfile.TemporaryDirectory(prefix="holdfast-prelude-ctrl-") as temporary:
         base = Path(temporary)

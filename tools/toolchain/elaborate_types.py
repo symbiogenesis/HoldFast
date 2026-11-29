@@ -851,7 +851,7 @@ _GALLINA = {
     },
 }
 
-_PRELUDE = """From Corelib Require Import Init.Datatypes Init.Nat Init.Logic Init.Specif.
+_PRELUDE = """From Corelib Require Import Init.Datatypes Init.Nat Init.Logic Init.Specif Init.Peano.
 
 Universe holdfast_u0 holdfast_u1 holdfast_u2 holdfast_u3 holdfast_u4 holdfast_u5 holdfast_u6 holdfast_u7 holdfast_u8 holdfast_u9.
 Constraint holdfast_u0 < holdfast_u1.
@@ -2544,151 +2544,426 @@ Proof.
     try reflexivity; try discriminate. exact (IH xs H).
 Qed.
 
-From Stdlib Require Import Arith.PeanoNat Lia.
+Module HoldFastNat.
+Lemma add_0_r : forall n : nat, n + 0 = n.
+Proof. intro n. symmetry. apply plus_n_O. Qed.
+
+Lemma add_succ_r : forall n m : nat, n + S m = S (n + m).
+Proof. intros n m. symmetry. apply plus_n_Sm. Qed.
+
+Lemma add_comm : forall n m : nat, n + m = m + n.
+Proof.
+  induction n as [|n IH]; intro m; simpl.
+  - apply plus_n_O.
+  - rewrite IH. apply plus_n_Sm.
+Qed.
+
+Lemma add_assoc : forall n m p : nat, n + (m + p) = (n + m) + p.
+Proof.
+  induction n as [|n IH]; intros m p; simpl; [reflexivity | f_equal; apply IH].
+Qed.
+
+Lemma mul_0_r : forall n : nat, n * 0 = 0.
+Proof. intro n. symmetry. apply mult_n_O. Qed.
+
+Lemma mul_succ_r : forall n m : nat, n * S m = n * m + n.
+Proof. intros n m. symmetry. apply mult_n_Sm. Qed.
+
+Lemma mul_1_l : forall n : nat, 1 * n = n.
+Proof. intro n. simpl. apply add_0_r. Qed.
+
+Lemma mul_1_r : forall n : nat, n * 1 = n.
+Proof. intro n. induction n as [|n IH]; simpl; [reflexivity | f_equal; exact IH]. Qed.
+
+Lemma mul_add_distr_r : forall n m p : nat, (n + m) * p = n * p + m * p.
+Proof.
+  induction n as [|n IH]; intros m p; simpl; [reflexivity |].
+  rewrite IH, add_assoc. reflexivity.
+Qed.
+
+Lemma mul_comm : forall n m : nat, n * m = m * n.
+Proof.
+  induction n as [|n IH]; intro m; simpl.
+  - apply mult_n_O.
+  - rewrite mul_succ_r, IH, add_comm. reflexivity.
+Qed.
+
+Lemma mul_add_distr_l : forall n m p : nat, n * (m + p) = n * m + n * p.
+Proof.
+  intros n m p. rewrite mul_comm, mul_add_distr_r, (mul_comm m n), (mul_comm p n). reflexivity.
+Qed.
+
+Lemma mul_assoc : forall n m p : nat, n * (m * p) = (n * m) * p.
+Proof.
+  induction n as [|n IH]; intros m p; simpl; [reflexivity |].
+  rewrite mul_add_distr_r, IH. reflexivity.
+Qed.
+
+Lemma le_trans : forall n m p : nat, n <= m -> m <= p -> n <= p.
+Proof.
+  intros n m p H1 H2. induction H2 as [|p H2 IH]; [exact H1 | apply le_S, IH].
+Qed.
+
+Lemma le_succ_diag_r : forall n : nat, n <= S n.
+Proof. intro n. apply le_S, le_n. Qed.
+
+Lemma nle_succ_diag_l : forall n : nat, S n <= n -> False.
+Proof.
+  induction n as [|n IH]; intro H; [inversion H | apply IH, le_S_n; exact H].
+Qed.
+
+Lemma le_antisymm : forall n m : nat, n <= m -> m <= n -> n = m.
+Proof.
+  induction n as [|n IH]; intros [|m] H1 H2; try reflexivity;
+    try (inversion H1; fail); try (inversion H2; fail).
+  f_equal. apply IH; apply le_S_n; assumption.
+Qed.
+
+Lemma add_le_mono_l : forall n m p : nat, n <= m -> p + n <= p + m.
+Proof.
+  intros n m p H. induction p as [|p IH]; simpl; [exact H | apply le_n_S, IH].
+Qed.
+
+Lemma add_le_mono_r : forall n m p : nat, n <= m -> n + p <= m + p.
+Proof.
+  intros n m p H. rewrite (add_comm n p), (add_comm m p). apply add_le_mono_l, H.
+Qed.
+
+Lemma add_le_mono : forall n m p q : nat, n <= m -> p <= q -> n + p <= m + q.
+Proof.
+  intros n m p q H1 H2. eapply le_trans; [apply add_le_mono_r, H1 | apply add_le_mono_l, H2].
+Qed.
+
+Lemma add_le_cancel_l : forall n m p : nat, p + n <= p + m -> n <= m.
+Proof.
+  intros n m p. induction p as [|p IH]; simpl; intro H; [exact H | apply IH, le_S_n, H].
+Qed.
+
+Lemma add_le_cancel_r : forall n m p : nat, n + p <= m + p -> n <= m.
+Proof.
+  intros n m p H. rewrite (add_comm n p), (add_comm m p) in H. eapply add_le_cancel_l, H.
+Qed.
+
+Lemma add_lt_mono_l : forall n m p : nat, n < m -> p + n < p + m.
+Proof.
+  intros n m p H. unfold lt in *. rewrite <- add_succ_r. apply add_le_mono_l, H.
+Qed.
+
+Lemma add_lt_mono_r : forall n m p : nat, n < m -> n + p < m + p.
+Proof.
+  intros n m p H. unfold lt in *. change (S n + p <= m + p). apply add_le_mono_r, H.
+Qed.
+
+Lemma add_lt_cancel_l : forall n m p : nat, p + n < p + m -> n < m.
+Proof.
+  intros n m p H. unfold lt in *. rewrite <- add_succ_r in H. eapply add_le_cancel_l, H.
+Qed.
+
+Lemma add_lt_cancel_r : forall n m p : nat, n + p < m + p -> n < m.
+Proof.
+  intros n m p H. unfold lt in *. change (S n + p <= m + p) in H. eapply add_le_cancel_r, H.
+Qed.
+
+Lemma sub_add : forall n m : nat, n <= m -> (m - n) + n = m.
+Proof.
+  induction n as [|n IH]; intros [|m] H; simpl; try reflexivity.
+  - f_equal. apply add_0_r.
+  - inversion H.
+  - rewrite add_succ_r. f_equal. apply IH, le_S_n, H.
+Qed.
+
+Lemma double_lt_S : forall p q : nat, p < q -> 2 * p + 1 < 2 * q.
+Proof.
+  intros p q H. unfold lt in *. simpl. rewrite !add_0_r, !add_succ_r, add_0_r.
+  rewrite <- (add_succ_r p p). change (S p + S p <= q + q). apply add_le_mono; exact H.
+Qed.
+
+Lemma double_lt : forall p q : nat, p < q -> 2 * p < 2 * q.
+Proof.
+  intros p q H. unfold lt in *. simpl. rewrite !add_0_r.
+  change (S p + p <= q + q). apply add_le_mono; [exact H | eapply le_trans; [apply le_succ_diag_r | exact H]].
+Qed.
+
+Lemma eqb_refl : forall n : nat, Nat.eqb n n = true.
+Proof. induction n as [|n IH]; simpl; [reflexivity | exact IH]. Qed.
+
+Lemma eqb_eq : forall n m : nat, Nat.eqb n m = true <-> n = m.
+Proof.
+  induction n as [|n IH]; intros [|m]; simpl; split; intro H; try reflexivity; try discriminate.
+  - f_equal. apply (proj1 (IH m) H).
+  - injection H as H. apply (proj2 (IH m) H).
+Qed.
+
+Lemma eqb_sym : forall n m : nat, Nat.eqb n m = Nat.eqb m n.
+Proof.
+  induction n as [|n IH]; intros [|m]; simpl; [reflexivity | reflexivity | reflexivity | apply IH].
+Qed.
+
+Lemma leb_refl : forall n : nat, Nat.leb n n = true.
+Proof. induction n as [|n IH]; simpl; [reflexivity | exact IH]. Qed.
+
+Lemma leb_le : forall n m : nat, Nat.leb n m = true <-> n <= m.
+Proof.
+  induction n as [|n IH]; intros [|m]; simpl; split; intro H;
+    try apply le_0_n; try reflexivity; try discriminate; try (inversion H; fail).
+  - apply le_n_S, (proj1 (IH m) H).
+  - apply (proj2 (IH m)), le_S_n, H.
+Qed.
+
+Lemma leb_gt : forall n m : nat, Nat.leb n m = false <-> m < n.
+Proof.
+  induction n as [|n IH]; intros [|m]; simpl; split; intro H;
+    try discriminate; try (inversion H; fail); try apply le_n_S, le_0_n; try reflexivity.
+  - apply le_n_S, (proj1 (IH m) H).
+  - apply (proj2 (IH m)), le_S_n, H.
+Qed.
+
+Lemma ltb_lt : forall n m : nat, Nat.ltb n m = true <-> n < m.
+Proof. intros n m. apply leb_le. Qed.
+
+Lemma ltb_ge : forall n m : nat, Nat.ltb n m = false <-> m <= n.
+Proof.
+  intros n m. unfold Nat.ltb. split; intro H;
+    [apply le_S_n, (proj1 (leb_gt (S n) m) H) | apply (proj2 (leb_gt (S n) m)), le_n_S, H].
+Qed.
+
+Lemma ltb_irrefl : forall n : nat, Nat.ltb n n = false.
+Proof. intro n. apply ltb_ge, le_n. Qed.
+
+Lemma leb_to_le : forall n m : nat, Nat.leb n m = true -> n <= m.
+Proof. intros n m H. exact (proj1 (leb_le n m) H). Qed.
+Lemma le_to_leb : forall n m : nat, n <= m -> Nat.leb n m = true.
+Proof. intros n m H. exact (proj2 (leb_le n m) H). Qed.
+Lemma leb_to_gt : forall n m : nat, Nat.leb n m = false -> m < n.
+Proof. intros n m H. exact (proj1 (leb_gt n m) H). Qed.
+Lemma ltb_to_lt : forall n m : nat, Nat.ltb n m = true -> n < m.
+Proof. intros n m H. exact (proj1 (ltb_lt n m) H). Qed.
+Lemma lt_to_ltb : forall n m : nat, n < m -> Nat.ltb n m = true.
+Proof. intros n m H. exact (proj2 (ltb_lt n m) H). Qed.
+Lemma ltb_to_ge : forall n m : nat, Nat.ltb n m = false -> m <= n.
+Proof. intros n m H. exact (proj1 (ltb_ge n m) H). Qed.
+Lemma eqb_to_eq : forall n m : nat, Nat.eqb n m = true -> n = m.
+Proof. intros n m H. exact (proj1 (eqb_eq n m) H). Qed.
+End HoldFastNat.
 
 Lemma holdfast_nat_leb_trans (a b c : nat) :
   Nat.leb a b = true -> Nat.leb b c = true -> Nat.leb a c = true.
-Proof. rewrite !Nat.leb_le. apply Nat.le_trans. Qed.
+Proof.
+  intros H1 H2. apply HoldFastNat.le_to_leb.
+  exact (HoldFastNat.le_trans a b c (HoldFastNat.leb_to_le a b H1) (HoldFastNat.leb_to_le b c H2)).
+Qed.
 
 Lemma holdfast_nat_leb_succ_self (a : nat) : Nat.leb a (S a) = true.
-Proof. apply Nat.leb_le. apply Nat.le_succ_diag_r. Qed.
+Proof. apply HoldFastNat.le_to_leb, HoldFastNat.le_succ_diag_r. Qed.
 
 Lemma holdfast_nat_leb_of_ltb_false (a b : nat) :
   Nat.ltb a b = false -> Nat.leb b a = true.
-Proof. rewrite Nat.ltb_ge, Nat.leb_le. exact (fun h => h). Qed.
+Proof. intro H. apply HoldFastNat.le_to_leb, HoldFastNat.ltb_to_ge, H. Qed.
 
 Lemma holdfast_nat_ltb_of_leb_false (a b : nat) :
   Nat.leb a b = false -> Nat.ltb b a = true.
-Proof. rewrite Nat.leb_gt, Nat.ltb_lt. exact (fun h => h). Qed.
+Proof. intro H. apply HoldFastNat.lt_to_ltb, HoldFastNat.leb_to_gt, H. Qed.
 
 Lemma holdfast_nat_leb_add_right (a b offset : nat) :
   Nat.leb a b = true -> Nat.leb (a + offset) (b + offset) = true.
-Proof. rewrite !Nat.leb_le. intros H. now apply Nat.add_le_mono_r. Qed.
+Proof. intro H. apply HoldFastNat.le_to_leb, HoldFastNat.add_le_mono_r, HoldFastNat.leb_to_le, H. Qed.
 
 Lemma holdfast_nat_leb_add_left (a b offset : nat) :
   Nat.leb a b = true -> Nat.leb (offset + a) (offset + b) = true.
-Proof. rewrite !Nat.leb_le. intros H. now apply Nat.add_le_mono_l. Qed.
+Proof. intro H. apply HoldFastNat.le_to_leb, HoldFastNat.add_le_mono_l, HoldFastNat.leb_to_le, H. Qed.
 
 Lemma holdfast_nat_ltb_add_right (a b offset : nat) :
   Nat.ltb a b = true -> Nat.ltb (a + offset) (b + offset) = true.
-Proof. rewrite !Nat.ltb_lt. intros H. now apply Nat.add_lt_mono_r. Qed.
+Proof. intro H. apply HoldFastNat.lt_to_ltb, HoldFastNat.add_lt_mono_r, HoldFastNat.ltb_to_lt, H. Qed.
 
 Lemma holdfast_nat_ltb_add_left (a b offset : nat) :
   Nat.ltb a b = true -> Nat.ltb (offset + a) (offset + b) = true.
-Proof. rewrite !Nat.ltb_lt. intros H. now apply Nat.add_lt_mono_l. Qed.
+Proof. intro H. apply HoldFastNat.lt_to_ltb, HoldFastNat.add_lt_mono_l, HoldFastNat.ltb_to_lt, H. Qed.
 
 Lemma holdfast_nat_leb_cancel_right (a b offset : nat) :
   Nat.leb (a + offset) (b + offset) = true -> Nat.leb a b = true.
-Proof. rewrite !Nat.leb_le. intros H. now apply Nat.add_le_mono_r in H. Qed.
+Proof. intro H. apply HoldFastNat.le_to_leb. eapply HoldFastNat.add_le_cancel_r, HoldFastNat.leb_to_le, H. Qed.
 
 Lemma holdfast_nat_leb_cancel_left (a b offset : nat) :
   Nat.leb (offset + a) (offset + b) = true -> Nat.leb a b = true.
-Proof. rewrite !Nat.leb_le. intros H. now apply Nat.add_le_mono_l in H. Qed.
+Proof. intro H. apply HoldFastNat.le_to_leb. eapply HoldFastNat.add_le_cancel_l, HoldFastNat.leb_to_le, H. Qed.
 
 Lemma holdfast_nat_ltb_cancel_right (a b offset : nat) :
   Nat.ltb (a + offset) (b + offset) = true -> Nat.ltb a b = true.
-Proof. rewrite !Nat.ltb_lt. intros H. now apply Nat.add_lt_mono_r in H. Qed.
+Proof. intro H. apply HoldFastNat.lt_to_ltb. eapply HoldFastNat.add_lt_cancel_r, HoldFastNat.ltb_to_lt, H. Qed.
 
 Lemma holdfast_nat_ltb_cancel_left (a b offset : nat) :
   Nat.ltb (offset + a) (offset + b) = true -> Nat.ltb a b = true.
-Proof. rewrite !Nat.ltb_lt. intros H. now apply Nat.add_lt_mono_l in H. Qed.
+Proof. intro H. apply HoldFastNat.lt_to_ltb. eapply HoldFastNat.add_lt_cancel_l, HoldFastNat.ltb_to_lt, H. Qed.
 
 Lemma holdfast_nat_leb_refl (a : nat) : Nat.leb a a = true.
-Proof. apply Nat.leb_refl. Qed.
+Proof. apply HoldFastNat.leb_refl. Qed.
 
 Lemma holdfast_nat_ltb_irrefl (a : nat) : Nat.ltb a a = false.
-Proof. apply Nat.ltb_irrefl. Qed.
+Proof. apply HoldFastNat.ltb_irrefl. Qed.
 
 Lemma holdfast_nat_zero_leb (a : nat) : Nat.leb 0 a = true.
 Proof. reflexivity. Qed.
 
 Lemma holdfast_nat_leb_succ_of_ltb (a b : nat) :
   Nat.ltb a b = true -> Nat.leb (a + 1) b = true.
-Proof. rewrite Nat.ltb_lt, Nat.leb_le. lia. Qed.
+Proof.
+  intro H. apply HoldFastNat.le_to_leb. rewrite HoldFastNat.add_comm. exact (HoldFastNat.ltb_to_lt a b H).
+Qed.
 
 Lemma holdfast_nat_ltb_of_leb_add1 (a b : nat) :
   Nat.leb (a + 1) b = true -> Nat.ltb a b = true.
-Proof. rewrite Nat.ltb_lt, Nat.leb_le. lia. Qed.
+Proof.
+  intro H. apply HoldFastNat.lt_to_ltb. apply HoldFastNat.leb_to_le in H.
+  rewrite HoldFastNat.add_comm in H. exact H.
+Qed.
 
 Lemma holdfast_nat_ltb_of_leb_add_succ (a k b : nat) :
   Nat.leb (a + (k + 1)) b = true -> Nat.ltb (a + k) b = true.
-Proof. rewrite Nat.ltb_lt, Nat.leb_le. lia. Qed.
+Proof.
+  intro H. apply HoldFastNat.lt_to_ltb. apply HoldFastNat.leb_to_le in H.
+  rewrite HoldFastNat.add_assoc, (HoldFastNat.add_comm (a + k) 1) in H. exact H.
+Qed.
 
 Lemma holdfast_nat_leb_add1_of_succ (a b : nat) :
   Nat.leb (S a) b = true -> Nat.leb (a + 1) b = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intro H. apply HoldFastNat.le_to_leb. rewrite HoldFastNat.add_comm. exact (HoldFastNat.leb_to_le (S a) b H).
+Qed.
 
 Lemma holdfast_nat_leb_add_comm_left (c a b : nat) :
   Nat.leb (c + a) b = true -> Nat.leb (a + c) b = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intro H. apply HoldFastNat.le_to_leb. rewrite HoldFastNat.add_comm. exact (HoldFastNat.leb_to_le (c + a) b H).
+Qed.
 
 Lemma holdfast_nat_leb_add_succ_of_ltb (a c b : nat) :
   Nat.ltb (a + c) b = true -> Nat.leb (a + (c + 1)) b = true.
-Proof. rewrite Nat.ltb_lt, Nat.leb_le. lia. Qed.
+Proof.
+  intro H. apply HoldFastNat.le_to_leb.
+  rewrite HoldFastNat.add_assoc, (HoldFastNat.add_comm (a + c) 1). exact (HoldFastNat.ltb_to_lt (a + c) b H).
+Qed.
 
 Lemma holdfast_nat_leb_shift_trans (a b c k1 k2 : nat) :
   Nat.leb (a + k1) b = true -> Nat.leb (b + k2) c = true -> Nat.leb (a + (k1 + k2)) c = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intros H1 H2. apply HoldFastNat.le_to_leb. rewrite HoldFastNat.add_assoc.
+  eapply HoldFastNat.le_trans; [apply HoldFastNat.add_le_mono_r, HoldFastNat.leb_to_le, H1 | apply HoldFastNat.leb_to_le, H2].
+Qed.
 
 Lemma holdfast_nat_leb_shift_cancel_r (a b c k m : nat) :
   Nat.leb (a + k) b = true -> Nat.leb b (c + m) = true -> Nat.leb m k = true -> Nat.leb (a + (k - m)) c = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intros H1 H2 H3. apply HoldFastNat.le_to_leb.
+  apply HoldFastNat.leb_to_le in H1. apply HoldFastNat.leb_to_le in H2. apply HoldFastNat.leb_to_le in H3.
+  apply HoldFastNat.add_le_cancel_r with (p := m).
+  rewrite <- HoldFastNat.add_assoc, (HoldFastNat.sub_add m k H3).
+  eapply HoldFastNat.le_trans; [exact H1 | exact H2].
+Qed.
 
 Lemma holdfast_nat_leb_shift_cancel_l (a b c k m : nat) :
   Nat.leb (a + k) b = true -> Nat.leb b (c + m) = true -> Nat.leb k m = true -> Nat.leb a (c + (m - k)) = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intros H1 H2 H3. apply HoldFastNat.le_to_leb.
+  apply HoldFastNat.leb_to_le in H1. apply HoldFastNat.leb_to_le in H2. apply HoldFastNat.leb_to_le in H3.
+  apply HoldFastNat.add_le_cancel_r with (p := k).
+  rewrite <- HoldFastNat.add_assoc, (HoldFastNat.sub_add k m H3).
+  eapply HoldFastNat.le_trans; [exact H1 | exact H2].
+Qed.
 
 Lemma holdfast_nat_leb_cancel_shift_r (a b c m k : nat) :
   Nat.leb a (b + m) = true -> Nat.leb (b + k) c = true -> Nat.leb m k = true -> Nat.leb (a + (k - m)) c = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intros H1 H2 H3. apply HoldFastNat.le_to_leb.
+  apply HoldFastNat.leb_to_le in H1. apply HoldFastNat.leb_to_le in H2. apply HoldFastNat.leb_to_le in H3.
+  eapply HoldFastNat.le_trans; [apply HoldFastNat.add_le_mono_r, H1 |].
+  rewrite <- HoldFastNat.add_assoc, (HoldFastNat.add_comm m (k - m)), (HoldFastNat.sub_add m k H3). exact H2.
+Qed.
 
 Lemma holdfast_nat_leb_cancel_shift_l (a b c m k : nat) :
   Nat.leb a (b + m) = true -> Nat.leb (b + k) c = true -> Nat.leb k m = true -> Nat.leb a (c + (m - k)) = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intros H1 H2 H3. apply HoldFastNat.le_to_leb.
+  apply HoldFastNat.leb_to_le in H1. apply HoldFastNat.leb_to_le in H2. apply HoldFastNat.leb_to_le in H3.
+  eapply HoldFastNat.le_trans; [exact H1 |].
+  eapply HoldFastNat.le_trans; [| apply (HoldFastNat.add_le_mono_r (b + k) c (m - k) H2)].
+  rewrite <- HoldFastNat.add_assoc, (HoldFastNat.add_comm k (m - k)), (HoldFastNat.sub_add k m H3).
+  apply le_n.
+Qed.
 
 Lemma holdfast_nat_leb_neg_trans (a b c m1 m2 : nat) :
   Nat.leb a (b + m1) = true -> Nat.leb b (c + m2) = true -> Nat.leb a (c + (m1 + m2)) = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intros H1 H2. apply HoldFastNat.le_to_leb.
+  apply HoldFastNat.leb_to_le in H1. apply HoldFastNat.leb_to_le in H2.
+  eapply HoldFastNat.le_trans; [exact H1 |].
+  rewrite (HoldFastNat.add_comm m1 m2), HoldFastNat.add_assoc.
+  apply HoldFastNat.add_le_mono_r, H2.
+Qed.
 
 Lemma holdfast_nat_leb_weaken_l (a b k req : nat) :
   Nat.leb req k = true -> Nat.leb (a + k) b = true -> Nat.leb (a + req) b = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intros H1 H2. apply HoldFastNat.le_to_leb.
+  eapply HoldFastNat.le_trans; [apply HoldFastNat.add_le_mono_l, HoldFastNat.leb_to_le, H1 | apply HoldFastNat.leb_to_le, H2].
+Qed.
 
 Lemma holdfast_nat_leb_weaken_r (a b w gr : nat) :
   Nat.leb (a + w) b = true -> Nat.leb a (b + gr) = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intro H. apply HoldFastNat.le_to_leb. apply HoldFastNat.leb_to_le in H.
+  eapply HoldFastNat.le_trans; [| eapply HoldFastNat.le_trans; [exact H |]].
+  - exact (eq_ind (a + 0) (fun x => x <= a + w) (HoldFastNat.add_le_mono_l 0 w a (le_0_n w)) a (HoldFastNat.add_0_r a)).
+  - exact (eq_ind (b + 0) (fun x => x <= b + gr) (HoldFastNat.add_le_mono_l 0 gr b (le_0_n gr)) b (HoldFastNat.add_0_r b)).
+Qed.
 
 Lemma holdfast_nat_leb_weaken_neg (a b m gr : nat) :
   Nat.leb m gr = true -> Nat.leb a (b + m) = true -> Nat.leb a (b + gr) = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intros H1 H2. apply HoldFastNat.le_to_leb.
+  eapply HoldFastNat.le_trans; [apply HoldFastNat.leb_to_le, H2 | apply HoldFastNat.add_le_mono_l, HoldFastNat.leb_to_le, H1].
+Qed.
 
 Lemma holdfast_nat_leb_of_eqb (a b : nat) :
   Nat.eqb a b = true -> Nat.leb a b = true.
-Proof. rewrite Nat.eqb_eq, Nat.leb_le. lia. Qed.
+Proof. intro H. apply HoldFastNat.eqb_to_eq in H. subst b. apply HoldFastNat.leb_refl. Qed.
 
 Lemma holdfast_nat_eq_of_eqb (a b : nat) :
   Nat.eqb a b = true -> a = b.
-Proof. apply Nat.eqb_eq. Qed.
+Proof. apply HoldFastNat.eqb_to_eq. Qed.
 
 Lemma holdfast_nat_leb_of_eq (a b : nat) :
   a = b -> Nat.leb a b = true.
-Proof. intros ->. apply Nat.leb_refl. Qed.
+Proof. intros ->. apply HoldFastNat.leb_refl. Qed.
 
 Lemma holdfast_nat_leb_add_right_mono (a b k1 k2 : nat) :
   Nat.leb a b = true -> Nat.leb k1 k2 = true -> Nat.leb (a + k1) (b + k2) = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intros H1 H2. apply HoldFastNat.le_to_leb.
+  exact (HoldFastNat.add_le_mono a b k1 k2 (HoldFastNat.leb_to_le a b H1) (HoldFastNat.leb_to_le k1 k2 H2)).
+Qed.
 
 Lemma holdfast_nat_leb_offset_cancel (a b k m : nat) :
   Nat.leb (a + k) (b + m) = true -> Nat.leb m k = true -> Nat.leb (a + (k - m)) b = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intros H1 H2. apply HoldFastNat.le_to_leb.
+  apply HoldFastNat.leb_to_le in H1. apply HoldFastNat.leb_to_le in H2.
+  apply HoldFastNat.add_le_cancel_r with (p := m).
+  rewrite <- HoldFastNat.add_assoc, (HoldFastNat.sub_add m k H2). exact H1.
+Qed.
 
 Definition holdfast_nat_leb_contra (P : Type@{holdfast_u0}) (a : nat)
     (h : Nat.leb (S a) a = true) : P :=
-  False_rect P (Nat.nle_succ_diag_l a (proj1 (Nat.leb_le (S a) a) h)).
+  False_rect P (HoldFastNat.nle_succ_diag_l a (HoldFastNat.leb_to_le (S a) a h)).
 
 Lemma holdfast_nat_leb_add_contra_aux (a k : nat) :
   Nat.leb 1 k = true -> Nat.leb (a + k) a = true -> False.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intros Hk Ha. apply HoldFastNat.leb_to_le in Hk. apply HoldFastNat.leb_to_le in Ha.
+  apply (HoldFastNat.nle_succ_diag_l a).
+  eapply HoldFastNat.le_trans; [| exact Ha].
+  rewrite HoldFastNat.add_comm. change (S a) with (1 + a). apply HoldFastNat.add_le_mono_r, Hk.
+Qed.
 
 Definition holdfast_nat_leb_add_contra (P : Type@{holdfast_u0}) (a k : nat)
     (hk : Nat.leb 1 k = true) (h : Nat.leb (a + k) a = true) : P :=
@@ -2696,55 +2971,63 @@ Definition holdfast_nat_leb_add_contra (P : Type@{holdfast_u0}) (a k : nat)
 
 Lemma holdfast_nat_leb_add0_r (a b : nat) :
   Nat.leb a b = true -> Nat.leb (a + 0) b = true.
-Proof. rewrite Nat.add_0_r. exact (fun h => h). Qed.
+Proof. rewrite HoldFastNat.add_0_r. exact (fun h => h). Qed.
 
 Lemma holdfast_nat_leb_drop0_r (a b : nat) :
   Nat.leb (a + 0) b = true -> Nat.leb a b = true.
-Proof. rewrite Nat.add_0_r. exact (fun h => h). Qed.
+Proof. rewrite HoldFastNat.add_0_r. exact (fun h => h). Qed.
 
 Lemma holdfast_nat_leb_r_add0 (a b : nat) :
   Nat.leb a b = true -> Nat.leb a (b + 0) = true.
-Proof. rewrite Nat.add_0_r. exact (fun h => h). Qed.
+Proof. rewrite HoldFastNat.add_0_r. exact (fun h => h). Qed.
 
 Lemma holdfast_nat_leb_r_drop0 (a b : nat) :
   Nat.leb a (b + 0) = true -> Nat.leb a b = true.
-Proof. rewrite Nat.add_0_r. exact (fun h => h). Qed.
+Proof. rewrite HoldFastNat.add_0_r. exact (fun h => h). Qed.
 
 Lemma holdfast_nat_leb_r_add1_of_succ (a b : nat) :
   Nat.leb a (S b) = true -> Nat.leb a (b + 1) = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof. intro H. apply HoldFastNat.le_to_leb. rewrite HoldFastNat.add_comm. exact (HoldFastNat.leb_to_le a (S b) H). Qed.
 
 Lemma holdfast_nat_leb_r_succ_of_add1 (a b : nat) :
   Nat.leb a (b + 1) = true -> Nat.leb a (S b) = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intro H. apply HoldFastNat.le_to_leb. apply HoldFastNat.leb_to_le in H.
+  rewrite HoldFastNat.add_comm in H. exact H.
+Qed.
 
 Lemma holdfast_nat_leb_l_succ_of_add1 (a b : nat) :
   Nat.leb (a + 1) b = true -> Nat.leb (S a) b = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof.
+  intro H. apply HoldFastNat.le_to_leb. apply HoldFastNat.leb_to_le in H.
+  rewrite HoldFastNat.add_comm in H. exact H.
+Qed.
 
 Lemma holdfast_nat_leb_add_comm_right (a c b : nat) :
   Nat.leb a (c + b) = true -> Nat.leb a (b + c) = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof. intro H. apply HoldFastNat.le_to_leb. rewrite HoldFastNat.add_comm. exact (HoldFastNat.leb_to_le a (c + b) H). Qed.
 
 Lemma holdfast_nat_leb_add_comm_goal_left (c a b : nat) :
   Nat.leb (a + c) b = true -> Nat.leb (c + a) b = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
+Proof. intro H. apply HoldFastNat.le_to_leb. rewrite HoldFastNat.add_comm. exact (HoldFastNat.leb_to_le (a + c) b H). Qed.
 
 Lemma holdfast_nat_leb_add_comm_goal_right (a c b : nat) :
   Nat.leb a (b + c) = true -> Nat.leb a (c + b) = true.
-Proof. rewrite !Nat.leb_le. lia. Qed.
-
-Unset Lia Cache.
+Proof. intro H. apply HoldFastNat.le_to_leb. rewrite HoldFastNat.add_comm. exact (HoldFastNat.leb_to_le a (b + c) H). Qed.
 
 Lemma holdfast_bits_value_order : forall xs ys p q,
     holdfast_bits_len xs = holdfast_bits_len ys ->
-    (or (Nat.lt p q) (and (p = q) (holdfast_bits_ule xs ys = true))) ->
-    Nat.le (holdfast_bits_to_nat_acc xs p) (holdfast_bits_to_nat_acc ys q).
+    (or (p < q) (and (p = q) (holdfast_bits_ule xs ys = true))) ->
+    holdfast_bits_to_nat_acc xs p <= holdfast_bits_to_nat_acc ys q.
 Proof.
   induction xs as [|x xs IH]; intros [|y ys] p q Hlen H; simpl in Hlen; try discriminate.
-  - simpl. lia.
+  - simpl. destruct H as [Hlt | [Heq _]]; [apply HoldFastNat.le_trans with (m := S p); [apply HoldFastNat.le_succ_diag_r | exact Hlt] | subst q; apply le_n].
   - injection Hlen as Hlen. destruct x, y; cbn [holdfast_bits_to_nat_acc holdfast_bits_ule holdfast_eq_bool] in *;
-      apply IH; try exact Hlen; intuition lia.
+      apply IH; try exact Hlen.
+    + destruct H as [Hlt | [Heq Hule]]; [left; apply HoldFastNat.add_lt_mono_r, HoldFastNat.double_lt, Hlt | right; subst q; split; [reflexivity | exact Hule]].
+    + destruct H as [Hlt | [Heq Hdisc]]; [left; rewrite HoldFastNat.add_0_r; apply HoldFastNat.double_lt_S, Hlt | discriminate].
+    + destruct H as [Hlt | [Heq _]]; left; [rewrite HoldFastNat.add_0_r; apply HoldFastNat.le_trans with (m := 2 * q); [apply HoldFastNat.double_lt, Hlt | rewrite HoldFastNat.add_comm; apply HoldFastNat.le_succ_diag_r] | subst q; rewrite HoldFastNat.add_0_r, HoldFastNat.add_comm; apply le_n].
+    + destruct H as [Hlt | [Heq Hule]]; [left; rewrite !HoldFastNat.add_0_r; apply HoldFastNat.double_lt, Hlt | right; subst q; split; [reflexivity | exact Hule]].
 Qed.
 
 Lemma holdfast_usize_zero_le : forall x, holdfast_int_le 4 holdfast_usize_zero x = true.
@@ -2764,8 +3047,8 @@ Proof.
   destruct (holdfast_Slots_CanWrite A cap s), (holdfast_int_le 4 (holdfast_Slots_LiveCount A cap s) holdfast_usize_zero);
     cbn [holdfast_and] in *; try discriminate.
   rewrite holdfast_usize_zero_le in Hvac |- *. cbn [holdfast_and] in *.
-  apply Nat.leb_le in Hvac. apply Nat.leb_le. eapply Nat.le_trans; [|exact Hvac].
-  change (Nat.le (holdfast_bits_to_nat_acc (holdfast_int_bits 4 small) O) (holdfast_bits_to_nat_acc (holdfast_int_bits 4 large) O)).
+  apply HoldFastNat.leb_to_le in Hvac. apply HoldFastNat.le_to_leb. eapply HoldFastNat.le_trans; [|exact Hvac].
+  change (holdfast_bits_to_nat_acc (holdfast_int_bits 4 small) O <= holdfast_bits_to_nat_acc (holdfast_int_bits 4 large) O).
   apply holdfast_bits_value_order.
   - destruct small as [ws], large as [wl]. transitivity 64; [apply holdfast_word_bits_length | symmetry; apply holdfast_word_bits_length].
   - right; split; [reflexivity | exact Hle].
@@ -2996,8 +3279,9 @@ Proof.
   intros base count idx val rest Hlo Hhi; cbn [holdfast_store_lookup]; unfold holdfast_in_extent.
   now rewrite Hlo, Hhi.
 Qed.
+"""
 
-From Stdlib Require Import ZArith.BinInt.
+_EXTENT_PRELUDE = """From Stdlib Require Import ZArith.BinInt Lia.
 
 Module HoldFastUnsigned.
 Local Open Scope Z_scope.
@@ -3078,6 +3362,9 @@ Proof.
     unfold HoldFastUnsigned.value in *; lia.
   - pose proof (HoldFastUnsigned.sum_bound base count); lia.
 Qed.
+"""
+
+_PRELUDE_NPOLY_CONT = """
 
 Definition holdfast_int_agrees (tag : nat) (checked : holdfast_Result (holdfast_int tag) holdfast_ArithmeticError)
     (ordinary : holdfast_int tag) : bool :=
@@ -3198,10 +3485,10 @@ Lemma holdfast_ne_bool_false (a b : bool) (h : holdfast_ne_bool a b = true) : ho
 Proof. unfold holdfast_ne_bool in h. destruct (holdfast_eq_bool a b); [discriminate | reflexivity]. Qed.
 
 Lemma holdfast_nat_eqb_of_eq (a b : nat) (p : a = b) : Nat.eqb a b = true.
-Proof. subst b. apply Nat.eqb_refl. Qed.
+Proof. subst b. apply HoldFastNat.eqb_refl. Qed.
 
 Lemma holdfast_nat_eq_contra (P : Type@{holdfast_u0}) (a b : nat) (heq : a = b) (hne : Nat.eqb a b = false) : P.
-Proof. subst b. rewrite Nat.eqb_refl in hne. discriminate. Qed.
+Proof. subst b. rewrite HoldFastNat.eqb_refl in hne. discriminate. Qed.
 
 Lemma holdfast_int_eq_contra (P : Type@{holdfast_u0}) (tag : nat) (a b : holdfast_int tag)
     (heq : a = b) (hne : holdfast_int_eq tag a b = false) : P.
@@ -3244,10 +3531,10 @@ Lemma holdfast_bool_or_not_r (a : bool) : holdfast_or a (holdfast_not a) = true.
 Proof. destruct a; reflexivity. Qed.
 
 Lemma holdfast_eq_nat_comm (a b : nat) : Nat.eqb a b = Nat.eqb b a.
-Proof. apply Nat.eqb_sym. Qed.
+Proof. apply HoldFastNat.eqb_sym. Qed.
 
 Lemma holdfast_ne_nat_comm (a b : nat) : holdfast_ne_nat a b = holdfast_ne_nat b a.
-Proof. unfold holdfast_ne_nat. rewrite Nat.eqb_sym. reflexivity. Qed.
+Proof. unfold holdfast_ne_nat. rewrite HoldFastNat.eqb_sym. reflexivity. Qed.
 
 Lemma holdfast_bits_not_len (a : holdfast_bits) :
   holdfast_bits_len (holdfast_bits_not a) = holdfast_bits_len a.
@@ -3583,8 +3870,8 @@ Lemma holdfast_npoly_mono_insert_eval (env : holdfast_Seq nat) (v : nat) (m : ho
 Proof.
   induction m as [|x xs IH]; cbn; [reflexivity |].
   destruct (Nat.leb v x); cbn; [reflexivity |].
-  rewrite IH, !Nat.mul_assoc.
-  rewrite (Nat.mul_comm (holdfast_Seq_At nat 0 env x) (holdfast_Seq_At nat 0 env v)).
+  rewrite IH, !HoldFastNat.mul_assoc.
+  rewrite (HoldFastNat.mul_comm (holdfast_Seq_At nat 0 env x) (holdfast_Seq_At nat 0 env v)).
   reflexivity.
 Qed.
 
@@ -3598,8 +3885,8 @@ Lemma holdfast_npoly_mono_mul_eval (env : holdfast_Seq nat) (m1 m2 : holdfast_Se
   holdfast_npoly_mono_eval env (holdfast_npoly_mono_mul m1 m2) =
   Nat.mul (holdfast_npoly_mono_eval env m1) (holdfast_npoly_mono_eval env m2).
 Proof.
-  induction m1 as [|v rest IH]; cbn; [lia |].
-  rewrite holdfast_npoly_mono_insert_eval, IH, Nat.mul_assoc. reflexivity.
+  induction m1 as [|v rest IH]; cbn; [rewrite HoldFastNat.add_0_r; reflexivity |].
+  rewrite holdfast_npoly_mono_insert_eval, IH, HoldFastNat.mul_assoc. reflexivity.
 Qed.
 
 Fixpoint holdfast_npoly_mono_cmp (m1 m2 : holdfast_Seq nat) : comparison :=
@@ -3619,8 +3906,8 @@ Proof.
   revert m2. induction m1 as [|x xs IH]; intros [|y ys] H; cbn [holdfast_npoly_mono_cmp] in H; try discriminate; [reflexivity |].
   destruct (Nat.ltb x y) eqn:Hxy; [discriminate |].
   destruct (Nat.ltb y x) eqn:Hyx; [discriminate |].
-  apply Nat.ltb_ge in Hxy. apply Nat.ltb_ge in Hyx.
-  assert (x = y) by lia. subst y. f_equal. apply IH. exact H.
+  apply HoldFastNat.ltb_to_ge in Hxy. apply HoldFastNat.ltb_to_ge in Hyx.
+  assert (x = y) by (apply HoldFastNat.le_antisymm; assumption). subst y. f_equal. apply IH. exact H.
 Qed.
 
 Fixpoint holdfast_npoly_eval_norm (env : holdfast_Seq nat) (p : holdfast_Seq (@prod nat (holdfast_Seq nat))) : nat :=
@@ -3653,11 +3940,14 @@ Lemma holdfast_npoly_add_term_eval (env : holdfast_Seq nat) (c : nat) (m : holdf
   Nat.add (Nat.mul c (holdfast_npoly_mono_eval env m)) (holdfast_npoly_eval_norm env p).
 Proof.
   destruct c as [|c0]; [destruct p as [|[c' m'] rest]; cbn; reflexivity |].
-  induction p as [|[c' m'] rest IH]; cbn; [lia |].
+  induction p as [|[c' m'] rest IH]; cbn; [rewrite !HoldFastNat.add_0_r; reflexivity |].
   destruct (holdfast_npoly_mono_cmp m m') eqn:Hcmp; cbn.
-  - apply holdfast_npoly_mono_cmp_eq in Hcmp. subst m'. rewrite Nat.mul_add_distr_r. lia.
+  - apply holdfast_npoly_mono_cmp_eq in Hcmp. subst m'.
+    rewrite HoldFastNat.mul_add_distr_r, !HoldFastNat.add_assoc. reflexivity.
   - reflexivity.
-  - rewrite IH. lia.
+  - rewrite IH.
+    rewrite HoldFastNat.add_assoc, (HoldFastNat.add_comm (c' * holdfast_npoly_mono_eval env m') (S c0 * holdfast_npoly_mono_eval env m)), <- HoldFastNat.add_assoc.
+    reflexivity.
 Qed.
 
 Fixpoint holdfast_npoly_add (p1 p2 : holdfast_Seq (@prod nat (holdfast_Seq nat)))
@@ -3674,7 +3964,7 @@ Lemma holdfast_npoly_add_eval (env : holdfast_Seq nat)
   Nat.add (holdfast_npoly_eval_norm env p1) (holdfast_npoly_eval_norm env p2).
 Proof.
   induction p1 as [|[c m] rest IH]; cbn; [reflexivity |].
-  rewrite holdfast_npoly_add_term_eval, IH. lia.
+  rewrite holdfast_npoly_add_term_eval, IH, HoldFastNat.add_assoc. reflexivity.
 Qed.
 
 Fixpoint holdfast_npoly_mul_term (c : nat) (m : holdfast_Seq nat)
@@ -3691,11 +3981,11 @@ Lemma holdfast_npoly_mul_term_eval (env : holdfast_Seq nat) (c : nat) (m : holdf
   holdfast_npoly_eval_norm env (holdfast_npoly_mul_term c m p) =
   Nat.mul (Nat.mul c (holdfast_npoly_mono_eval env m)) (holdfast_npoly_eval_norm env p).
 Proof.
-  induction p as [|[c' m'] rest IH]; cbn; [lia |].
-  rewrite holdfast_npoly_add_term_eval, holdfast_npoly_mono_mul_eval, IH, Nat.mul_add_distr_l.
-  f_equal. rewrite !Nat.mul_assoc. f_equal.
-  rewrite <- !Nat.mul_assoc. rewrite (Nat.mul_comm c' (holdfast_npoly_mono_eval env m)).
-  rewrite Nat.mul_assoc. reflexivity.
+  induction p as [|[c' m'] rest IH]; cbn; [rewrite HoldFastNat.mul_0_r; reflexivity |].
+  rewrite holdfast_npoly_add_term_eval, holdfast_npoly_mono_mul_eval, IH, HoldFastNat.mul_add_distr_l.
+  f_equal. rewrite !HoldFastNat.mul_assoc. f_equal.
+  rewrite <- !HoldFastNat.mul_assoc. rewrite (HoldFastNat.mul_comm c' (holdfast_npoly_mono_eval env m)).
+  rewrite HoldFastNat.mul_assoc. reflexivity.
 Qed.
 
 Fixpoint holdfast_npoly_mul (p1 p2 : holdfast_Seq (@prod nat (holdfast_Seq nat)))
@@ -3712,7 +4002,7 @@ Lemma holdfast_npoly_mul_eval (env : holdfast_Seq nat)
   Nat.mul (holdfast_npoly_eval_norm env p1) (holdfast_npoly_eval_norm env p2).
 Proof.
   induction p1 as [|[c m] rest IH]; cbn; [reflexivity |].
-  rewrite holdfast_npoly_add_eval, holdfast_npoly_mul_term_eval, IH, Nat.mul_add_distr_r. reflexivity.
+  rewrite holdfast_npoly_add_eval, holdfast_npoly_mul_term_eval, IH, HoldFastNat.mul_add_distr_r. reflexivity.
 Qed.
 
 Fixpoint holdfast_npoly_norm (e : holdfast_npoly_expr)
@@ -3728,8 +4018,8 @@ Lemma holdfast_npoly_norm_eval (env : holdfast_Seq nat) (e : holdfast_npoly_expr
   holdfast_npoly_eval_norm env (holdfast_npoly_norm e) = holdfast_npoly_eval env e.
 Proof.
   induction e; cbn;
-    [destruct n; cbn; lia
-    | cbn; lia
+    [destruct n; cbn; [reflexivity | rewrite !HoldFastNat.add_0_r, HoldFastNat.mul_1_r; reflexivity]
+    | rewrite !HoldFastNat.add_0_r, ?HoldFastNat.mul_1_r; reflexivity
     | rewrite holdfast_npoly_add_eval, IHe1, IHe2; reflexivity
     | rewrite holdfast_npoly_mul_eval, IHe1, IHe2; reflexivity].
 Qed.
@@ -3751,7 +4041,7 @@ Proof.
   pose proof (holdfast_and_right _ _ H) as Htail.
   pose proof (holdfast_and_left _ _ Hhead) as Hc.
   pose proof (holdfast_and_right _ _ Hhead) as Hm.
-  apply Nat.eqb_eq in Hc. subst c2.
+  apply HoldFastNat.eqb_to_eq in Hc. subst c2.
   destruct (holdfast_npoly_mono_cmp m1 m2) eqn:Hcmp; try discriminate.
   apply holdfast_npoly_mono_cmp_eq in Hcmp. subst m2.
   f_equal. apply IH. exact Htail.
@@ -3766,6 +4056,8 @@ Proof.
   reflexivity.
 Qed.
 """
+
+_PRELUDE = _PRELUDE + _PRELUDE_NPOLY_CONT
 
 _WORD_REPLAY_PRELUDE = r"""
 Module HoldFastWordReplay.
@@ -3833,7 +4125,7 @@ Proof.
   rewrite holdfast_bits_rev_acc_rev. cbn [holdfast_bits_rev_acc]. rewrite little_sum.
   - cbn [digit]. lia.
   - change (holdfast_bits_len (holdfast_bits_rev (holdfast_int_bits tag a)) = holdfast_bits_len (holdfast_bits_rev (holdfast_int_bits tag b))). now rewrite !holdfast_bits_rev_length, !holdfast_int_width.
-  - rewrite !rev_value, holdfast_bits_rev_acc_length, holdfast_int_width, Nat.add_0_r.
+  - rewrite !rev_value, holdfast_bits_rev_acc_length, holdfast_int_width, HoldFastNat.add_0_r.
     cbn [little digit]. lia.
 Qed.
 Lemma add_ok : forall tag a b, holdfast_tag_signed tag = false ->

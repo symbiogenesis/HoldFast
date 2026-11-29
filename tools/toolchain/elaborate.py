@@ -38,6 +38,7 @@ from toolchain.elaborate_strings import _StringsMixin
 from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
+    _EXTENT_PRELUDE,
     _HAS_META,
     _INT_SPECS,
     _NAT,
@@ -146,6 +147,7 @@ class _Elaborator(
         self.checked_scalar_calls: set[tuple[int, ...]] = set()
         self.scalar_callables: set[str] = set()
         self.require_word_proofs = False
+        self.uses_extent_bound = False
         self.word_proofs: dict[tuple[int, int, str], str] = {}
         self.inline_assertions: list[tuple[tuple[int, int], str]] = []
         self.contextual_literal_types: dict[int, str] = {}
@@ -3241,7 +3243,8 @@ def _checked_elaboration(
                        # REUSE-IgnoreEnd
                        "(* HoldFast mathematical elaboration: unqualified kernel proposal. "
                        f"Source SHA256: {source_digest} *)\n"
-                      + "".join(grade_replay.receipts) + f"Module {generated_module}.\n\n" + _PRELUDE + "\n")
+                      + "".join(grade_replay.receipts) + f"Module {generated_module}.\n\n" + _PRELUDE + "\n"
+                      + (_EXTENT_PRELUDE + "\n" if elaborator.uses_extent_bound or elaborator.word_proofs else ""))
             body, hoisted_lines = _proof_module_body(elaborator.output)
             gallina = header + body + f"\n\nEnd {generated_module}.\n"
         if len(gallina.encode("utf-8")) > MAX_OUTPUT_BYTES:

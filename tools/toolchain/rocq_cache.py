@@ -20,13 +20,10 @@ from toolchain.hashing import file_sha256, sha256_bytes
 type CompileFn = Callable[[list[str], Path, str], subprocess.CompletedProcess[str]]
 
 _PRELUDE_UNIT = "HoldFastPrelude"
-_PRELUDE_REQUIRES = (
-    "From Corelib Require Init.Datatypes Init.Nat Init.Logic Init.Specif.\n"
-    "From Stdlib Require Arith.PeanoNat Lia ZArith.BinInt.\n"
-)
+_PRELUDE_REQUIRES = "From Corelib Require Init.Datatypes Init.Nat Init.Logic Init.Specif Init.Peano.\n"
 _PRELUDE_IMPORTS = (
     "Export HoldFastPrelude.\n"
-    "Import Init.Datatypes Init.Nat Init.Logic Init.Specif Arith.PeanoNat Lia ZArith.BinInt.\n"
+    "Import Init.Datatypes Init.Nat Init.Logic Init.Specif Init.Peano.\n"
 )
 
 def support_cache_root() -> Path | None:

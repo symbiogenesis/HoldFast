@@ -626,6 +626,7 @@ class _ProofsMixin:
             limit = self.whnf(args[1])
             if (limit.kind == "int"
                     and cast("int", start.value) + cast("int", limit.value) <= cast("int", ceiling.value)):
+                self.uses_extent_bound = True
                 return _apps(_constant("holdfast_extent_bound"), base, count, limit, hi, fact.term, refl)
         return None
 
