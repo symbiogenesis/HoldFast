@@ -42,6 +42,11 @@ _MINICIC_SPEC_PROOFS = (
     "positive_rec_arg_accepted",
     "strict_positivity_rejects_negative_rec",
     "strict_positivity_rejects_nested_negative",
+    "large_inductive_rejected",
+    "prop_or_elim_to_type_rejected",
+    "prop_false_elim_to_type_allowed",
+    "prop_eq_elim_to_type_allowed",
+    "fix_wrong_arg_rejected",
 )
 
 _DUAL_CHECK_GALLINA = """(* SPDX-License-Identifier: Apache-2.0 *)
@@ -55,6 +60,15 @@ Inductive mynat : Type :=
 | myO : mynat
 | myS (n : mynat) : mynat.
 
+Inductive mypair (A : Type) (B : Type) : Type :=
+| mkpair (fst : A) (snd : B) : mypair A B.
+
+Inductive mybot : Prop :=.
+
+Inductive myor (P : Prop) (Q : Prop) : Prop :=
+| myinl (p : P) : myor P Q
+| myinr (q : Q) : myor P Q.
+
 Inductive myeq (A : Type) (x : A) : A -> Prop :=
 | myrefl : myeq A x x.
 
@@ -65,6 +79,26 @@ Definition bool_neg (b : mybool) : mybool :=
   match b return mybool with
   | mytrue => myfalse
   | myfalse => mytrue
+  end.
+
+Definition bool_neg_swapped (b : mybool) : mybool :=
+  match b return mybool with
+  | myfalse => mytrue
+  | mytrue => myfalse
+  end.
+
+Definition pair_fst (A : Type) (B : Type) (p : mypair A B) : A :=
+  match p return A with
+  | mkpair _ _ a b => a
+  end.
+
+Definition pair_snd (A : Type) (B : Type) (p : mypair A B) : B :=
+  match p return B with
+  | mkpair _ _ a b => b
+  end.
+
+Definition bot_elim (A : Type) (e : mybot) : A :=
+  match e return A with
   end.
 
 Fixpoint myadd (a : mynat) (b : mynat) : mynat :=
@@ -83,6 +117,24 @@ Lemma neg_true_is_false :
   myeq mybool (bool_neg mytrue) myfalse.
 Proof.
   exact (myrefl mybool myfalse).
+Qed.
+
+Lemma neg_swapped_true_is_false :
+  myeq mybool (bool_neg_swapped mytrue) myfalse.
+Proof.
+  exact (myrefl mybool myfalse).
+Qed.
+
+Lemma pair_fst_eq :
+  myeq mybool (pair_fst mybool mynat (mkpair mybool mynat mytrue myO)) mytrue.
+Proof.
+  exact (myrefl mybool mytrue).
+Qed.
+
+Lemma pair_snd_eq :
+  myeq mynat (pair_snd mybool mynat (mkpair mybool mynat mytrue (myS myO))) (myS myO).
+Proof.
+  exact (myrefl mynat (myS myO)).
 Qed.
 
 Lemma add_one_two_eq :
@@ -148,6 +200,9 @@ def _dual_kernel_rocq_and_minicic_agreement() -> None:
             "Require Import dual_corpus.\n"
             "Print Assumptions DualKernelCorpus.id_poly_twice_eq.\n"
             "Print Assumptions DualKernelCorpus.neg_true_is_false.\n"
+            "Print Assumptions DualKernelCorpus.neg_swapped_true_is_false.\n"
+            "Print Assumptions DualKernelCorpus.pair_fst_eq.\n"
+            "Print Assumptions DualKernelCorpus.pair_snd_eq.\n"
             "Print Assumptions DualKernelCorpus.add_one_two_eq.\n",
             encoding="utf-8",
         )
@@ -160,7 +215,7 @@ def _dual_kernel_rocq_and_minicic_agreement() -> None:
             check=True,
             timeout=180,
         )
-        solver_ledger.audit(report.stdout, 3, "DualKernelCorpus", ())
+        solver_ledger.audit(report.stdout, 6, "DualKernelCorpus", ())
         reported_axioms = rocq_cache.check_kernel(directory, ["dual_corpus"])
         ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
@@ -199,7 +254,7 @@ def _kernel_ast_and_soundness_refusals() -> None:
             arity=TypeSort(0),
             ctors=(
                 CtorDecl("O", Ind("nat"), 0),
-                CtorDecl("S", Prod("n", Ind("nat"), Ind("nat")), 0),
+                CtorDecl("S", Prod("n", Ind("nat"), Ind("nat")), 1),
             ),
         )
     )
@@ -246,6 +301,63 @@ def _kernel_ast_and_soundness_refusals() -> None:
     env.add_definition(valid_add)
     app_ok = DefDecl("test_zero", Ind("nat"), App(Const("is_zero"), Ctor("nat", 0)))
     env.add_definition(app_ok)
+
+    # 6. Adversarial soundness exploit refusals (former bugs 1-5)
+    exploit_cases = (
+        # (a) Multi-arg pair binder order must NOT swap fst/snd
+        (
+            "wrong pair_fst projection",
+            _DUAL_CHECK_GALLINA
+            + "\nLemma bad_fst : myeq mybool (pair_fst mybool mynat (mkpair mybool mynat mytrue myO)) myfalse.\n"
+            + "Proof.\n  exact (myrefl mybool myfalse).\nQed.\n",
+        ),
+        # (b) Fixpoint decreasing on arg 1 while struct arg 0 stays constant `n`
+        (
+            "fixpoint decreasing on wrong argument",
+            "Inductive nat : Type := O : nat | S (n : nat) : nat.\n"
+            "Fixpoint loop_wrong (n : nat) (m : nat) {struct n} : nat :=\n"
+            "  match m return nat with\n"
+            "  | O => O\n"
+            "  | S k => loop_wrong n k\n"
+            "  end.\n",
+        ),
+        # (c) Duplicate match branch
+        (
+            "duplicate match branch",
+            "Inductive bool : Type := true : bool | false : bool.\n"
+            "Definition dup (b : bool) : bool :=\n"
+            "  match b return bool with\n"
+            "  | true => false\n"
+            "  | true => true\n"
+            "  end.\n",
+        ),
+        # (d) Large inductive Type0 inside Type0
+        (
+            "impredicative large inductive Box : Type0",
+            "Inductive Box : Type 0 := mkBox (X : Type 0) : Box.\n",
+        ),
+        # (e) Large elimination of multi-constructor Prop `myor` into Type
+        (
+            "informative Prop large elimination",
+            "Inductive mybool : Type := mytrue : mybool | myfalse : mybool.\n"
+            "Inductive myor (P : Prop) (Q : Prop) : Prop := myinl (p : P) : myor P Q | myinr (q : Q) : myor P Q.\n"
+            "Definition bad_or (P : Prop) (Q : Prop) (h : myor P Q) : mybool :=\n"
+            "  match h return mybool with\n"
+            "  | myinl _ _ p => mytrue\n"
+            "  | myinr _ _ q => myfalse\n"
+            "  end.\n",
+        ),
+        # (f) Negative occurrence hidden behind transparent Definition
+        (
+            "hidden negative occurrence via delta expansion",
+            "Inductive myfalse : Prop :=.\n"
+            "Definition Neg (X : Type) : Type := X -> myfalse.\n"
+            "Inductive BadHidden : Type := mkBadHidden (f : Neg BadHidden) : BadHidden.\n",
+        ),
+    )
+    for label, bad_src in exploit_cases:
+        verdict = parse_and_check_gallina(bad_src)
+        ensure(not verdict.accepted, f"adversarial exploit must be refused ({label})")
 
 
 def _cli_extension_subcommands() -> None:

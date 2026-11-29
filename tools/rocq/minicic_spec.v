@@ -89,4 +89,60 @@ Proof.
   reflexivity.
 Qed.
 
+(* ================================================================= *)
+(* Part 3: Predicative Constructor Bounds, Prop Elim, and Fix Guard  *)
+(* ================================================================= *)
+
+Definition ctor_arg_fits (ind_s arg_s : MiniSort) : bool :=
+  match ind_s, arg_s with
+  | SPropSort, _ => true
+  | SType _, SPropSort => true
+  | SType i, SType j => Nat.leb j i
+  end.
+
+Theorem large_inductive_rejected :
+  ctor_arg_fits (SType 0) (SType 1) = false.
+Proof.
+  reflexivity.
+Qed.
+
+Definition prop_elim_allowed
+  (ind_s res_s : MiniSort) (num_ctors : nat) (all_args_prop : bool) : bool :=
+  match ind_s, res_s with
+  | SPropSort, SType _ =>
+      match num_ctors with
+      | 0 => true
+      | 1 => all_args_prop
+      | _ => false
+      end
+  | _, _ => true
+  end.
+
+Theorem prop_or_elim_to_type_rejected :
+  prop_elim_allowed SPropSort (SType 0) 2 true = false.
+Proof.
+  reflexivity.
+Qed.
+
+Theorem prop_false_elim_to_type_allowed :
+  prop_elim_allowed SPropSort (SType 0) 0 true = true.
+Proof.
+  reflexivity.
+Qed.
+
+Theorem prop_eq_elim_to_type_allowed :
+  prop_elim_allowed SPropSort (SType 0) 1 true = true.
+Proof.
+  reflexivity.
+Qed.
+
+Definition fix_call_guarded (rec_arg : nat) (arg_is_subterm : list bool) : bool :=
+  nth rec_arg arg_is_subterm false.
+
+Theorem fix_wrong_arg_rejected :
+  fix_call_guarded 0 [false; true] = false.
+Proof.
+  reflexivity.
+Qed.
+
 End MiniCicSpec.
