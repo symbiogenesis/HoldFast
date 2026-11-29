@@ -304,8 +304,10 @@ public record Writer(u32 Value) {
     public u32 Write(u32 v) effects calls(IO.SafeWrite) => IO.SafeWrite(v);
 }
 private record Hidden(u32 Value) {
-    public u32 Read() => Value;
+    private u32 Read() => Value;
+    public u32 Inspect() effects none => 7u32;
 }
+public Hidden Make() effects none => Hidden(7u32);
 """
         app_file.write_text(safe_app, encoding="utf-8")
         lock, bundle = workspace / "lock.json", workspace / "bundle.json"
@@ -318,6 +320,21 @@ private record Hidden(u32 Value) {
             return bundle.read_bytes()
 
         initial = lock_and_build()
+        consumer = _write(workspace, "consumer", "v1", {"app": "v1"}, "Consumer")
+        client = consumer / "module.hf"
+        client_source = b"""module Consumer;
+import App.Main as App;
+public u32 Read() effects none {
+    let value = App.Make();
+    return value.Inspect();
+}
+"""
+        with parser.cached_build(ROOT) as compiled:
+            client.write_bytes(mathematical_authoring.format_syntax(compiled, client_source))
+        client_lock = workspace / "consumer-lock.json"
+        packages.lock_package(ROOT, workspace, "consumer", "v1", client_lock)
+        packages.build_package(ROOT, workspace, client_lock, None)
+
         gallina = json.loads(initial)["modules"]["App.Main"]
         [safe_post] = re.findall(r"^Definition (\w+_SafeWrite_ensures_0)\b", gallina, re.MULTILINE)
         [run_fn] = re.findall(r"^Definition (\w+_Run)\b", gallina, re.MULTILINE)
@@ -365,6 +382,8 @@ public u32 Run(u32 v) => IO.SafeWrite(v);
         for candidate, diagnostic in (
             (safe_app.replace("DefaultValue() effects none", "DefaultValue()"),
              "explicit effects clause on public callable 'Writer.DefaultValue'"),
+            (safe_app.replace("Inspect() effects none", "Inspect()"),
+             "explicit effects clause on public callable 'Hidden.Inspect'"),
             (safe_app.replace("Write(u32 v) effects calls(IO.SafeWrite) => IO.SafeWrite(v)",
                               "Write(u32 v) effects calls(IO.RawWrite) => IO.RawWrite(v)"),
              "public callable 'Writer.Write' transitively invokes 'RawWrite'"),

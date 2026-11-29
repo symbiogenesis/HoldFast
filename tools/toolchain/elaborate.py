@@ -3487,6 +3487,8 @@ def _public_policy_callables(elab: _Elaborator) -> Generator[tuple[str, _Term]]:
         if (binding is not None and binding.term.kind == "const"
                 and str(binding.term.value) in elab.callable_source_names):
             yield symbol, binding.term
+    # A public factory can expose a receiver whose nominal type is private.
+    for symbol in sorted(elab.public_symbols | elab.private_symbols):
         record = elab.records.get(symbol)
         if record is not None:
             for name, method in sorted(record.methods.items()):
