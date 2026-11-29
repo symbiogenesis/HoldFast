@@ -3748,6 +3748,15 @@ varying-route proof, concrete resources and represented lowering remain open.
 [Carried loan source](../../tools/tests/fixtures/loop-mutable-cursor.hf) ·
 [Carried loan replay](../../tools/tests/test_holdfast_loan_returns.py#_carried_loop_loan)
 
+HoldFast `d7b4d13` checks `out` initialization before each early return from
+the lending filter and preserves the initialization obligation on a loop's
+zero-iteration path. Rocq checks the returned view, selected index, skipped
+byte writes and untouched frame on hits, exhaustion and the empty range.
+The `while` control checks early, ordinary and zero-iteration returns. Four
+missing-assignment variants refuse at their return sites. Both replay
+theorems have closed assumptions and pass `rocqchk`.
+[Lending-exit replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_loop_out_initialization)
+
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
 ## Q25eg · Compare locked package guarantees and transitive assumptions

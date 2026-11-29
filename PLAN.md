@@ -556,6 +556,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - [ ] **Q25fa · Qualify carried loans and represented lending exits**
     - Select a held-out carried-loan shape. Bind the source loop invariants and exit derivations to concrete resources and represented lowering, including the existing early borrowed-view return. [Current lending replay](docs/language/loan-analysis.md#lending-filtering-loops-with-borrowed-returns).
     - A symbolic `while` carries an exclusive loan of a fixed nested field. Rocq checks writeback, frame and caller reuse on empty, early and ordinary exits. Rebinding to a different place is refused at the assignment. [Partial evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits).
+    - The lending filter checks a borrowed-view return alongside `out` initialization. Rocq checks the selected index, view and owner at a hit, exhaustion and the empty range. Removing an assignment refuses at the corresponding return. [Exit evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
 
 <a id="q25cg"></a>
 
