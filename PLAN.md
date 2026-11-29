@@ -199,6 +199,7 @@ open until the parent's acceptance conditions are met.
   - The local mathematical playground shows named goals from the elaborator and withdraws them after source or compiler changes. The copy guard, cleanup and post-match loan diagnostics still need the checked release fixture. [Partial evidence](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation).
   - Replay a goal with sufficient and exhausted budgets. Preserve its pending status when exhaustion occurs and withdraw reused evidence after a consumed fact changes. [Proof search and replay](docs/assurance/workflow-contract.md#proof-search-and-replay-under-change)
   - The native playground reports an outstanding inline assertion with its proposition, branch facts and unresolved status. The same assertion replays with enough search or an explicit proof. A premise edit withdraws the previous result even when the assertion text stays fixed. [Interaction evidence](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation).
+  - `tools/toolchain/diagnostic_session.py` (`holdfast-parser diagnose-session`) adds generation-tracked `DiagnosticSession` orchestration across typed holes, budget-exhausted residuals, copy-guard/cleanup/post-match loan conflicts (`conflict_spans` and exit obligations), late stale-generation reply rejection, search-off Rocq 9.3.0 + `rocqchk` certificate replay, and opaque-provider refactor checks ([Diagnostic session controls](tools/tests/test_holdfast_diagnostic_session.py)). [Partial evidence](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation).
 
 <a id="q25av"></a>
 
@@ -332,6 +333,7 @@ applicable and refuse stale edits. [Diagnostics](#q25au) · [Inspection](#q25ch)
   - **Owner** `package-evidence`
   - **Start** Use the locked interfaces and checked evidence of the two release clients and the [authored contract comparison](#q25ec).
   - **Check** Review public types, caller domains, outcomes, permissions, resource limits, progress and leakage to the extent each interface promises them. Show old and new assumption owners and dependency paths, including an unchanged signature with changed trust. Replay a frozen client against both releases and report the strongest compatibility verdict justified at the claimed endpoint. [Workflow contract](docs/assurance/workflow-contract.md#reviewing-a-public-contract-change)
+  - `tools/toolchain/package_evidence.py` (`holdfast-parser compare-package-evidence`) implements locked-package comparison at `source-verified` with dependency-DAG assumption attribution (`unchanged_signature_trust_expanded`), frozen opaque-client Rocq 9.3.0 + `rocqchk` replay, and `DomainWitness` caller-domain/vacuity checks ([Package evidence controls](tools/tests/test_holdfast_package_evidence.py)); artifact/binary comparison remains open. [Partial evidence](docs/assurance/completion-log.md#q25eg-compare-locked-package-guarantees-and-transitive-assumptions).
 
 <a id="q25el"></a>
 
@@ -444,16 +446,19 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 - [ ] **Q25bo · Implement assurance-preset selection and evidence status**
   - **Owner:** `preset-policy`. **Start:** Checked frontend and the [assurance policy](docs/extensions/assurance-profiles.md). **Check:** Complete the reviewed selection/status-engine row with unchanged shared construct meaning, truthful missing-evidence/assumption status and no proof-dependent optimization after its proof is disabled.
+  - `tools/toolchain/assurance_presets.py` (`holdfast-parser check-assurance`) implements `safe`/`contracted`/`complete` policy evaluation with Rocq 9.3.0 + `rocqchk` replay, all four claim statuses, freshness checking, and `licenses_optimization` gating ([Assurance preset controls](tools/tests/test_holdfast_assurance_presets.py)); deployed target evidence remains open. [Partial evidence](docs/assurance/completion-log.md#q25bo-implement-assurance-preset-selection-and-evidence-status).
 
 <a id="q25bp"></a>
 
 - [ ] **Q25bp · Qualify mixed-assurance linking and closure declarations**
   - **Owner:** `preset-linking`. **Start:** preset-policy, packages and applicable artifact/context evidence. **Check:** Complete the reviewed mixed-linking row over reachable implementations, instances, dependencies, generated code and runtime components; downgrade and foreign-boundary changes invalidate dependent guarantees.
+  - `evaluate_package_assurance` in `tools/toolchain/assurance_presets.py` qualifies mixed-preset dependency graphs, `checked-on-success` validating wrappers, transitive per-declaration assumption paths, and foreign-boundary invalidation at `source-verified` ([Assurance preset controls](tools/tests/test_holdfast_assurance_presets.py)); artifact/runtime linking remains open. [Partial evidence](docs/assurance/completion-log.md#q25bp-qualify-mixed-assurance-linking-and-closure-declarations).
 
 <a id="q25bq"></a>
 
 - [ ] **Q25bq · Qualify assurance-policy refusals**
   - **Owner:** `preset-qualification`. **Start:** preset-policy and preset-linking. **Check:** Run the reviewed policy-semantics predicate against invented invariants, unresolved safety, hidden assumptions and retained theorem-dependent optimizations; reject at the actual policy rule.
+  - `tools/tests/test_holdfast_assurance_presets.py` verifies source-level policy refusals for unproved exported `ensures` under `safe`, flag-only downgrades, open holes, unapproved transitive axioms, hidden assumptions, and disabled-proof optimization licensing; target-endpoint refusals remain open. [Partial evidence](docs/assurance/completion-log.md#q25bq-qualify-assurance-policy-refusals).
 
 <a id="q25br"></a>
 
@@ -605,6 +610,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
     - A serialized-snapshot reader independently checks schema, exact source/bindings, syntax/scope/declaration/reference inventories and bounded queries without invoking a parser worker. [Landing evidence](docs/assurance/completion-log.md#q25ds-qualify-independent-offline-compiler-inspection-queries).
   - [ ] **Q25dt · Complete the remaining compiler inspection qualification**
     - Retain qualified wider-language/import/generated/proof/lowering producers and all Q25ch acceptance duties beyond the independently consumed pure snapshots.
+    - `tools/toolchain/math_inspection.py` (`holdfast-parser inspect-math`) and `tools/toolchain/math_inspection.schema.json` (schema 1) add bounded mathematical snapshots, locked multi-module resolution, `open-goals` obligation views, 10 bounded queries, and zero-parser offline verification ([Math inspection controls](tools/tests/test_holdfast_math_inspection.py)); lowering views remain open. [Partial evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification).
 
 <a id="q25ci"></a>
 
@@ -717,11 +723,13 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 
 - [ ] **Q25cx · Qualify opt-in descriptions and one codec derivation**
   - **Owner:** `meta-descriptors`. **Start:** meta-evaluation interfaces, nominal declarations and an independently fixed wire-format intent. **Check:** First freeze the description protocol and prove its incremental privacy/coherence/interpretation laws under the [description contract](docs/extensions/metaprogramming.md#typed-introspection-and-derivation). That milestone unblocks meta-construction before this cell closes. Final codec acceptance consumes its checked construction interface, length checks and independently expected bytes; two mutually agreeing incorrect codecs fail.
+  - `tools/rocq/meta_hygiene.v`, `tools/toolchain/meta_descriptors.py`, and `tools/toolchain/meta_construction.py` (`holdfast-parser derive-codec`) prove zero-axiom privacy/coherence/codec laws in Rocq 9.3.0 (`rocqchk`), derive and elaborate an indexed tagged-union codec with zero solver axioms, and verify wire bytes against an independent oracle ([Metaprogramming controls](tools/tests/test_holdfast_metaprogramming.py)); target lowering remains open. [Partial evidence](docs/assurance/completion-log.md#q25cx-qualify-opt-in-descriptions-and-one-codec-derivation).
 
 <a id="q25cy"></a>
 
 - [ ] **Q25cy · Qualify hygienic typed construction and generated evidence**
   - **Owner:** `meta-construction`. **Start:** Compiler services and the independently reviewed descriptor-protocol/law milestone from meta-descriptors, without waiting for its final codec. **Check:** Prove the incremental hygienic-substitution/construction preservation laws and meet the [construction contract](docs/extensions/metaprogramming.md#hygienic-construction-and-composition) for dependent binders, freshness, capture/effects/resources and exact source/output evidence. Publish its checked interface for codec acceptance; reject binder escape and duplicated authority without adding a proof-admission path or widening core-soundness's budget.
+  - `tools/rocq/meta_hygiene.v` proves capture-avoiding renaming/substitution, single-eval CBV cursor binding, and zero-authority descriptor copying (`rocqchk`); `tools/toolchain/meta_construction.py` (`HygieneScope`, `bind_cbv_argument`, `DerivationReceipt`) enforces binder-escape, cross-stage, linear-duplication, and budget refusals ([Metaprogramming controls](tools/tests/test_holdfast_metaprogramming.py)). [Partial evidence](docs/assurance/completion-log.md#q25cy-qualify-hygienic-typed-construction-and-generated-evidence).
 
 <a id="q25cz"></a>
 

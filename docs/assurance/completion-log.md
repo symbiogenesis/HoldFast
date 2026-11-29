@@ -2474,6 +2474,17 @@ from the previous source leaves the current unresolved goal in place.
 Q25au remains open for the copy-prefix guard, cleanup token and suspended
 parent in the [composed release fixture](../language/core-design.md#typed-holes-and-invalidation).
 
+`tools/toolchain/diagnostic_session.py` (`holdfast-parser diagnose-session`)
+adds generation-tracked `DiagnosticSession` orchestration across typed holes,
+budget-exhausted inline assertions (`pending-budget-exhausted`), copy-guard,
+cleanup, and post-match loan conflicts (`conflict_spans` and exit obligations),
+out-of-order stale-generation reply rejection (`dropped_stale_replies`),
+search-off `CertificateRecord` Rocq 9.3.0 + `rocqchk` kernel replay
+(`replay_saved_certificate`, `force_replay_raw`), and opaque-provider refactor
+re-checking (`evaluate_private_refactor`). All seven cases pass in
+[Diagnostic session controls](../../tools/tests/test_holdfast_diagnostic_session.py).
+Deployed target/lowering diagnostics remain open.
+
 <a id="q25co-export-optimization-decisions-and-explanations"></a>
 
 #### Q25co · Export optimization decisions and explanations
@@ -3272,3 +3283,103 @@ remains open.
 [Loop cursor reborrow](../../tools/tests/test_holdfast_loan_returns.py#_loop_cursor_reborrow) ·
 [Higher-ranked callback](../../tools/tests/test_holdfast_loan_returns.py#_higher_ranked_view_callback) ·
 [Comparison contracts](../../tools/tests/test_holdfast_borrow_comparison.py#_comparison_fixture_contracts)
+
+<a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
+
+## Q25eg · Compare locked package guarantees and transitive assumptions
+
+`tools/toolchain/package_evidence.py` (`holdfast-parser compare-package-evidence`)
+compares locked baseline and candidate closures at the `source-verified`
+endpoint via `compare_locked_packages` and `format_human`. It combines
+per-module `contract_diff.compare` deltas, a dependency-DAG transitive
+assumption ledger attributing `(package, module, export, line, column, reason, dependency_path)`,
+`unchanged_signature_trust_expanded` detection, frozen opaque-client Rocq 9.3.0
+and `rocqchk` replay, and `DomainWitness` caller-domain and vacuity checks. Six
+cases cover helper refactoring, transitive assumption injection and restoration,
+weakened postconditions, tightened preconditions, widened effects / removed `!`
+prohibitions, and stale locks. Artifact and binary-endpoint comparison remain open.
+[Package evidence controls](../../tools/tests/test_holdfast_package_evidence.py)
+
+<a id="q25bo-implement-assurance-preset-selection-and-evidence-status"></a>
+
+## Q25bo · Implement assurance-preset selection and evidence status
+
+`tools/toolchain/assurance_presets.py` (`holdfast-parser check-assurance`)
+implements `parse_policy`, `evaluate_package_assurance`, `verify_evidence_freshness`,
+`licenses_optimization`, and `format_declaration_evidence` for `safe`,
+`contracted`, and `complete` over locked packages with Rocq 9.3.0 + `rocqchk`
+replay, reporting all four claim statuses (`established`, `checked-on-success`,
+`conditional`, `unestablished`). Target-binary and deployed-endpoint evidence
+remain open.
+[Assurance preset controls](../../tools/tests/test_holdfast_assurance_presets.py)
+
+<a id="q25bp-qualify-mixed-assurance-linking-and-closure-declarations"></a>
+
+## Q25bp · Qualify mixed-assurance linking and closure declarations
+
+`evaluate_package_assurance` in `tools/toolchain/assurance_presets.py` enforces
+mixed-assurance linking across locked dependency graphs (`safe` callers into
+`complete` libraries, `complete` callers blocked from inventing guarantees over
+`safe` providers, `checked-on-success` validating wrappers, transitive
+per-declaration assumption paths, and foreign-boundary/lock/endpoint
+invalidation). Artifact and deployed-runtime linking remain open.
+[Assurance preset controls](../../tools/tests/test_holdfast_assurance_presets.py)
+
+<a id="q25bq-qualify-assurance-policy-refusals"></a>
+
+## Q25bq · Qualify assurance-policy refusals
+
+`tools/toolchain/assurance_presets.py` and its refusal suite enforce policy
+rejection for unproved exported `ensures` clauses under every preset (including
+`safe`), flag-only contract downgrades against `previous_report`, open typed
+holes and assertion goals, unapproved transitive axioms, hidden assumptions,
+and stale or proof-disabled optimization licensing (`licenses_optimization`).
+Deployed target-endpoint refusals remain open.
+[Assurance preset controls](../../tools/tests/test_holdfast_assurance_presets.py)
+
+<a id="q25dt-complete-the-remaining-compiler-inspection-qualification"></a>
+
+## Q25dt · Complete the remaining compiler inspection qualification
+
+`tools/toolchain/math_inspection.py` (`holdfast-parser inspect-math`) and
+`tools/toolchain/math_inspection.schema.json` (schema 1) add bounded
+mathematical inspection snapshots (`concrete`, `resolved`, `elaboration`,
+`analysis`), `inspect_locked_package` cross-module navigation, explicit
+`open-goals` status for typed holes, 10 bounded query operations, and the
+zero-parser offline verifier `verify_and_query_snapshot`. Four cases verify
+byte-exact concrete reconstruction, locked multi-module `impl Target : Interface`
+resolution, hole explanations, and stale/foreign/tampered snapshot refusals;
+lowering and target-image views remain open pending backend producers.
+[Math inspection controls](../../tools/tests/test_holdfast_math_inspection.py)
+
+<a id="q25cx-qualify-opt-in-descriptions-and-one-codec-derivation"></a>
+
+## Q25cx · Qualify opt-in descriptions and one codec derivation
+
+`tools/rocq/meta_hygiene.v` proves zero-axiom nominal descriptor privacy
+(`public_view_hides_private`), nominal distinction (`nominal_distinct_not_equal`),
+lookup coherence (`coherent_lookup_unrelated_import`), and tagged-union wire
+codec laws (`codec_roundtrip`, `codec_canonical`, oversized/truncated/bad-tag
+refusals) under the minimal CIC profile and `rocqchk`. `tools/toolchain/meta_descriptors.py`
+and `tools/toolchain/meta_construction.py` (`holdfast-parser derive-codec`)
+reify nominal `record`/`union` descriptors, enforce module privacy, derive and
+elaborate a bounded HoldFast codec with zero solver axioms, and verify concrete
+wire bytes against an independent byte oracle (catching a mutated self-agreeing
+encoder/decoder pair). Target-binary lowering and runtime cost measurement
+remain open.
+[Metaprogramming controls](../../tools/tests/test_holdfast_metaprogramming.py)
+
+<a id="q25cy-qualify-hygienic-typed-construction-and-generated-evidence"></a>
+
+## Q25cy · Qualify hygienic typed construction and generated evidence
+
+`tools/rocq/meta_hygiene.v` proves capture-avoiding renaming and substitution
+(`renaming_preserves_typing`, `subst_preserves_typing`), single-evaluation CBV
+let-binding over cursor state (`cbv_let_bind_single_eval`), and zero-authority
+descriptor copying (`descriptor_copy_zero_authority`) with zero axioms under
+`rocqchk`. `tools/toolchain/meta_construction.py` implements `HygieneScope`
+with deterministic fresh names, binder-escape refusal, cross-stage live-owner
+refusal, linear/owned duplication refusal, bounded node/depth limits, CBV
+argument binding (`bind_cbv_argument`), and sealed `DerivationReceipt`
+provenance. Target-binary lowering and general client composition remain open.
+[Metaprogramming controls](../../tools/tests/test_holdfast_metaprogramming.py)
