@@ -50,7 +50,6 @@ SESSION_IDLE_SECONDS = 1800
 REQUEST_READ_TIMEOUT_SECONDS = 10
 COMPILER_TIMEOUT_SECONDS = 5
 MAX_AUTHORING_FINDINGS = 8192
-_SUBPROCESS_RUN = subprocess.run
 _BATCH_WORKER = IsolatedBatchWorker()
 
 
@@ -240,24 +239,15 @@ def _run_compiler_worker(request: dict[str, object], digest: str, *,
                          mathematical_parser: Path, parser_sha256: str) -> dict[str, object]:
     directory = str(Path(__file__).resolve().parents[1])
     payload = encode_body(request)
-    # Leave time for the worker to reap a timed-out Rocq process.
-    deadline = time.monotonic() + COMPILER_TIMEOUT_SECONDS - 0.5
-    one_shot_script = (
-        f"import sys; sys.path.insert(0, {directory!r}); from pathlib import Path; "
-        "from toolchain.playground_worker import main; "
-        f"raise SystemExit(main(mathematical_parser=Path({str(mathematical_parser)!r}), "
-        f"parser_sha256={parser_sha256!r}, deadline={deadline!r}))"
-    )
-    batch_script = (
+    script = (
         f"import sys; sys.path.insert(0, {directory!r}); from pathlib import Path; "
         "from toolchain.playground_worker import serve_batch; "
         f"raise SystemExit(serve_batch(mathematical_parser=Path({str(mathematical_parser)!r}), "
         f"parser_sha256={parser_sha256!r}))"
     )
-    stdout = _BATCH_WORKER.run_or_batch(
-        fallback=getattr(subprocess, "run", None) is not _SUBPROCESS_RUN,
-        one_shot_command=[sys.executable, "-I", "-c", one_shot_script],
-        batch_command=[sys.executable, "-I", "-c", batch_script],
+    # Leave time for the worker to reap a timed-out Rocq process.
+    stdout = _BATCH_WORKER.run(
+        command=[sys.executable, "-I", "-c", script],
         key=worker_env_key(str(mathematical_parser), parser_sha256, max_body_bytes=MAX_BODY_BYTES),
         header=f"{len(payload)} {COMPILER_TIMEOUT_SECONDS - 0.5}\n".encode("ascii"),
         payload=payload,

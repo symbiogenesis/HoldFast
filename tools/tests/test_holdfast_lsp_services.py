@@ -288,12 +288,11 @@ def _inspection_and_reply_bounds() -> None:
 
 def _worker_failure_is_a_request_failure() -> None:
     server = _server()
-    with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("worker", 5)):
+    with patch("toolchain.lsp_worker._BATCH_WORKER.request", side_effect=subprocess.TimeoutExpired("worker", 5)):
         _error(server, "textDocument/hover", _params(1, 11), -32803)
     for output in (b"not JSON", b'{"status":"ok","symbols":[],"occurrences":[{"symbol":8}]}',
                    b"x" * 1_048_577):
-        completed = subprocess.CompletedProcess(["worker"], 0, stdout=output, stderr=b"")
-        with patch("subprocess.run", return_value=completed):
+        with patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=(0, output)):
             _error(server, "textDocument/hover", _params(1, 11), -32803)
     ensure(_result(server, "textDocument/definition", _params(8, 11)) == _location(1, 11, 7),
            "failed worker prevented a later independent inspection")
