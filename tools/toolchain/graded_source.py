@@ -1109,6 +1109,7 @@ class _IRAnalyzer:
     infer_holes: bool = False
     constraints: list[gi.GradeConstraint] = field(default_factory=list)
     exact_branch_checks: dict[tuple[int, GExpr, GExpr, str], None] | None = None
+    observe_binder: Callable[[IRLam | IRLet, GExpr, GExpr], None] | None = None
 
     def zero(self) -> GExpr:
         return _gzero(self.domain)
@@ -1256,8 +1257,10 @@ class _IRAnalyzer:
                 self.env_types.pop(term.uid, None)
             else:
                 self.env_types[term.uid] = old
-            u_b.pop(term.uid, self.zero())
+            actual_s = u_b.pop(term.uid, self.zero())
             actual_r = v_b.pop(term.uid, self.zero())
+            if self.observe_binder is not None:
+                self.observe_binder(term, actual_s, actual_r)
             r_eff = actual_r if term.r is None else term.r
             return (
                 IRPi(term.uid, term.s, r_eff, term.dom, res_ty, label=term.name),
@@ -1288,8 +1291,10 @@ class _IRAnalyzer:
                 self.env_types.pop(term.uid, None)
             else:
                 self.env_types[term.uid] = old
-            u_bod.pop(term.uid, None)
+            actual_s = u_bod.pop(term.uid, self.zero())
             actual_r = v_bod.pop(term.uid, self.zero())
+            if self.observe_binder is not None:
+                self.observe_binder(term, actual_s, actual_r)
             r_eff = actual_r if term.r is None else term.r
             z_ty = v_rhs if isinstance(term.ann, IRUniv) and isinstance(term.rhs, IRTypeVal) else u_rhs
             out_ty = self._app_ty(term.ann, bod_ty, term.rhs, term.uid) if term.uid in self.ty_demand(bod_ty) else bod_ty
@@ -3896,47 +3901,18 @@ class _CoreLowerer:
             exact_branch_checks: dict[tuple[int, GExpr, GExpr, str], None] | None = (
                 {} if self.domain == GradeDomain.EXACT else None
             )
-            an = _IRAnalyzer(self.domain, exact_branch_checks=exact_branch_checks)
+            def observe_binder(binder: IRLam | IRLet, computation: GExpr, type_use: GExpr) -> None:
+                if binder.uid not in self.binders:
+                    return
+                if binder.s.has_var() or computation.has_var():
+                    symbolic_obs.append((computation, binder.s, binder.name, binder.uid, "computation"))
+                if binder.r is not None and (binder.r.has_var() or type_use.has_var()):
+                    symbolic_obs.append((type_use, binder.r, binder.name, binder.uid, "type"))
+
+            an = _IRAnalyzer(self.domain, exact_branch_checks=exact_branch_checks, observe_binder=observe_binder)
+            an.infer(filled_term)
             if exact_branch_checks is not None:
-                an.infer(filled_term)
                 an.ty_demand(filled_exp)
-
-            def _visit_binder(
-                uid: int,
-                ty: IRTy,
-                name: str,
-                s: GExpr,
-                r: GExpr | None,
-                body: IRTerm,
-            ) -> tuple[dict[int, GExpr], dict[int, GExpr]]:
-                old = an.env_types.get(uid)
-                an.env_types[uid] = ty
-                u_b, v_b = _collect_sym(body)
-                if old is None:
-                    an.env_types.pop(uid, None)
-                else:
-                    an.env_types[uid] = old
-                u_act = u_b.pop(uid, _gzero(self.domain))
-                v_act = v_b.pop(uid, _gzero(self.domain))
-                if s.has_var() or u_act.has_var():
-                    symbolic_obs.append((u_act, s, name, uid, "computation"))
-                if r is not None and (r.has_var() or v_act.has_var()):
-                    symbolic_obs.append((v_act, r, name, uid, "type"))
-                return u_b, v_b
-
-            # Check symbolic computation & type demands on all binders in filled_term
-            def _collect_sym(t: IRTerm) -> tuple[dict[int, GExpr], dict[int, GExpr]]:
-                if isinstance(t, IRLam):
-                    u_b, v_b = _visit_binder(t.uid, t.dom, t.name, t.s, t.r, t.body)
-                    return u_b, an.add_maps(an.ty_demand(t.dom), v_b)
-                if isinstance(t, IRLet):
-                    u_r, v_r = _collect_sym(t.rhs)
-                    u_b, v_b = _visit_binder(t.uid, t.ann, t.name, t.s, t.r, t.body)
-                    v_act = v_b.get(t.uid, _gzero(self.domain)) if t.r is None else t.r
-                    z_t = v_r if isinstance(t.ann, IRUniv) and isinstance(t.rhs, IRTypeVal) else u_r
-                    return an.add_maps(u_b, an.scale_map(t.s, u_r)), an.add_maps(v_b, an.scale_map(v_act, z_t))
-                return an.infer(t)[1:]
-            _collect_sym(filled_term)
             for uid, lhs, rhs, demand_kind in exact_branch_checks or ():
                 binder = self.binders.get(uid)
                 symbolic_obs.append((lhs, rhs, "" if binder is None else binder.name, uid, f"{demand_kind} branch"))
@@ -4070,7 +4046,7 @@ class _CoreLowerer:
             zero_type_use_binders=tuple(zero_binders),
             records=used_records,
             symbolic_gvars=tuple(gvars.items()),
-            symbolic_obligations=tuple(symbolic_obs),
+            symbolic_obligations=tuple(dict.fromkeys(symbolic_obs)),
             inferred_grades=inferred_info,
             context="core" if closed_compatible else "core-open",
             open_uids_db=tuple(open_uids_db),
