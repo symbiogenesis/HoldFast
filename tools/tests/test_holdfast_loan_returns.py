@@ -1446,17 +1446,19 @@ def _lending_range_exits(*, batch: rocq_cache.BatchChecker | None = None) -> Non
     ]
     nested_guard = explicit_guards[0].replace(b"            break;", nested_exit)
     nested_guard_without_else = guarded_source.replace(b"            break;", nested_exit)
-    scoped_guard = explicit_guards[0].replace(
-        b"module LendingRangeExits;",
-        b"""module LendingRangeExits;
+    scope_declarations = b"""module LendingRangeExits;
 public interface IDispose { Unit Dispose(in This value); }
 public record PrefixHandle(byte Byte);
 public impl PrefixHandle : IDispose { public Unit Dispose(in PrefixHandle value) => (); }
-""",
-    ).replace(
+"""
+    scoped_guard = explicit_guards[0].replace(b"module LendingRangeExits;", scope_declarations).replace(
         write_prefix,
         b"            using let prefix = PrefixHandle(45u8);\n            buf[0usize] = prefix.Byte;",
     )
+    scope = b"using let resource = PrefixHandle(45u8);"
+    scoped_loop = guarded_source.replace(b"module LendingRangeExits;", scope_declarations)
+    outer_scope = scoped_loop.replace(b"    let len = buf.Length;", b"    " + scope + b"\n    let len = buf.Length;")
+    inner_scope = scoped_loop.replace(b"        if (buf[i] == 0u8)", b"        " + scope + b"\n        if (buf[i] == 0u8)")
     with parser.cached_build(TOOLS.parent) as compiled:
         gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
         guarded_gallina = elaborate(
@@ -1474,6 +1476,19 @@ public impl PrefixHandle : IDispose { public Unit Dispose(in PrefixHandle value)
             nested_guard_without_else, parser.parse_source(compiled, nested_guard_without_else, surface=True),
         ).gallina
         scoped_gallina = elaborate(scoped_guard, parser.parse_source(compiled, scoped_guard, surface=True)).gallina
+        outer_gallina = elaborate(outer_scope, parser.parse_source(compiled, outer_scope, surface=True)).gallina
+        for control, other in (("break", b"continue;"), ("continue", b"break;")):
+            escaping_scope = inner_scope.replace(other, b"return Err(false);")
+            with raises(HoldFastError, msg=f"{control} escaped a using scope") as failure:
+                elaborate(escaping_scope, parser.parse_source(compiled, escaping_scope, surface=True))
+            [(line, column)] = [
+                (n, text.index(scope) + 1)
+                for n, text in enumerate(escaping_scope.splitlines(), 1) if scope in text
+            ]
+            error = failure.exception
+            ensure(error.kind == "type" and (error.line, error.column) == (line, column)
+                   and f"cannot '{control}' out of a 'using' scope without closing 'resource'" in error.message,
+                   f"wrong scoped loop exit refusal: {error}")
         unreachable_tail = guarded_source.replace(b"if (!accept)", b"if (true)").replace(
             b"assert accept;\n        let selected = buf.Slice(i, 1usize).ReadOnly();\n        return Ok(ByteView(in selected));",
             b"assert false;\n        return Err(false);",
@@ -1534,7 +1549,8 @@ public impl PrefixHandle : IDispose { public Unit Dispose(in PrefixHandle value)
 
     replays = [
         (gallina, 44, 7, 31), (guarded_gallina, 44, 7, 31), (returning_gallina, 44, 8, 8),
-        (scoped_gallina, 45, 7, 31), (nested_gallina, 45, 7, 8), (nested_implicit_gallina, 44, 7, 8),
+        (scoped_gallina, 45, 7, 31), (outer_gallina, 44, 7, 31),
+        (nested_gallina, 45, 7, 8), (nested_implicit_gallina, 44, 7, 8),
         *((emitted, 45, 7, 31) for emitted in explicit_gallina),
     ]
     for emitted, prefix, break_byte, refused_byte in replays:
