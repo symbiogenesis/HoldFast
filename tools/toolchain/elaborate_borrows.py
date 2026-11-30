@@ -469,6 +469,37 @@ class _BorrowMixin:
             raise self.fail("type", "cannot return a view borrowed from a span that was already restored", site)
         self._check_span_view_use(value, environment, site, use="return", baseline=baseline)
         self._check_return_region(value_node, environment, site)
+        if self.borrow_origin_observations is not None:
+            self._observe_returned_spans(value, site)
+
+    def _observe_returned_spans(self: _Elaborator, value: _Term, site: Node) -> None:
+        span_type = _app(_constant("Span"), _U8)
+        inputs = {entry.term: name for name, entry in self.entry_env.items()
+                  if entry.term.kind == "var" and entry.type == span_type}
+        if not inputs:
+            return
+        pending = [value]
+        seen = set()
+        roots: set[str] = set()
+        while pending:
+            term = pending.pop()
+            if term in seen:
+                continue
+            seen.add(term)
+            head, args = self.spine(term)
+            if term in inputs:
+                roots.add(inputs[term])
+            elif term.kind in {"if", "pair", "inl", "inr", "existT"}:
+                pending.extend(term.args[2:])
+            elif head in {_constant("Span_ReadOnly"), _constant("Span_Slice")} and len(args) >= 2:
+                pending.append(args[1])
+            elif record := self.records_by_ctor.get(str(head.value)):
+                pending.extend(args[len(record.generic_vars):])
+            elif entry := self.unions_by_ctor.get(str(head.value)):
+                pending.extend(args[len(entry[0].generic_vars):])
+        if roots:
+            start = cast("list[int]", site["span"])[0]
+            self.borrow_origin_spans.setdefault(start, set()).update(roots)
 
     def _invalidate_prophecy_borrows_for_owner(self: _Elaborator, owner_name: str) -> None:
         for bname, (owners, _, _) in self.prophecy_borrows.items():

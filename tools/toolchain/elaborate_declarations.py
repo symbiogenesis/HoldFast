@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, cast
 
 from toolchain import loans
 from toolchain.ast import HoldFastError
+from toolchain.borrow_origins import observe as observe_return_origins
 from toolchain.elaborate_descriptor_lints import DescriptorContractLints
 from toolchain.elaborate_flow_lints import ghost_parameters, report
 from toolchain.elaborate_resource_lints import (
@@ -2668,7 +2669,7 @@ class _DeclarationsMixin:
         return witness_terms
 
     def _check_callable_loans(
-        self: _Elaborator, fn_node: Node, enclosing_type: str | None = None
+        self: _Elaborator, fn_node: Node, enclosing_type: str | None = None, *, result_type: _Term | None = None,
     ) -> None:
         structs, fn_returns, proved_facts = self._build_loans_structs_and_facts()
         fn_name = self.name(fn_node["name"])
@@ -2710,6 +2711,13 @@ class _DeclarationsMixin:
             for issue in path.issues:
                 raise self._format_borrow_conflict_error(issue, lowered, borrow_origins, fn_node)
         self._discharge_loan_obligations(report, lowered, fn_node)
+        if self.borrow_origin_observations is not None and result_type is not None:
+            observation = observe_return_origins(
+                lowered, report, result=self.spine(result_type)[0] == _constant("holdfast_Result"),
+                constructors=self.borrow_origin_constructors, span_roots=self.borrow_origin_spans,
+            )
+            if observation is not None:
+                self.borrow_origin_observations.append(observation)
 
     def _resolve_effect_callable(
         self: _Elaborator, eff_val: Node, environment: dict[str, _Binding],
@@ -3648,7 +3656,7 @@ class _DeclarationsMixin:
                                     self._check_record_invariants(
                                         rinfo, fin_targs, fin_b.term, self.final_ref_bindings, body_node
                                     )
-                        self._check_callable_loans(node)
+                        self._check_callable_loans(node, result_type=result)
                         if kind == "function":
                             lint_local_modes(self, body_node)
                             if "private" in modifiers:

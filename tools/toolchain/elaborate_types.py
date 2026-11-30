@@ -8,6 +8,7 @@ from functools import cache
 from typing import Literal, override
 
 from toolchain.ast import MAX_LITERAL_DIGITS
+from toolchain.borrow_origins import ReturnOrigins
 
 MAX_DEPTH = 128
 MAX_WORK = 200_000
@@ -48,6 +49,7 @@ class CheckedElaboration(Elaboration):
     constructor_suggestions: Mapping[int, str]
     semantic_lints: Mapping[tuple[str, int], str]
     integer_operations: Mapping[int, tuple[str, str]]
+    borrow_origins: tuple[ReturnOrigins, ...] = ()
 
     @staticmethod
     def encode_syntax(parsed: object) -> bytes:

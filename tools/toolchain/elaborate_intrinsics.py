@@ -3975,6 +3975,12 @@ class _IntrinsicsMixin:
             target = self._expression(self._unwrap_group(callee), environment)
             application = self.apply(target, call_args, environment)
             target_head, type_arguments = self.spine(self.resolve(target.term))
+            if self.borrow_origin_observations is not None and target_head.kind == "const":
+                call_start = cast("list[int]", node["span"])[0]
+                if target_head.value == "holdfast_Result_Ok":
+                    self.borrow_origin_constructors[call_start] = "Ok"
+                elif target_head.value == "holdfast_Result_Err":
+                    self.borrow_origin_constructors[call_start] = "Err"
             if (self.navigation is not None and target_head.kind == "const" and type_arguments
                     and target_head.value in self.navigation.bindings):
                 resolved = [self.resolve(arg) for arg in type_arguments]

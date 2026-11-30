@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from toolchain import mathematical, mathematical_authoring, parser
+from toolchain import borrow_origins, mathematical, mathematical_authoring, parser
 from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.atomic import atomic_path
 from toolchain.authoring import OPT_IN_MATHEMATICAL_LINTS, Finding
@@ -303,6 +303,7 @@ def checked_modules(
     build_findings: dict[Path, tuple[Finding, ...]] | None = None,
     closure: Closure | None = None,
     parsed_modules: Mapping[str, Mapping[str, object]] | None = None,
+    observe_borrow_origins: bool = False,
 ) -> tuple[bytes, Closure, dict[str, CheckedElaboration]]:
     raw, lock, name, revision = read_lock(lock_path)
     with parser.cached_build(root) as compiled:
@@ -324,7 +325,8 @@ def checked_modules(
                 raise ValueError(f"manifest module {module} differs from the source declaration")
             modules.append((source, parsed))
         outputs = elaborate_package(modules, scopes=closure.scopes, require_word_proofs=True,
-                                    output_limit=MAX_GENERATED_BYTES, navigation=navigation)
+                                    output_limit=MAX_GENERATED_BYTES, navigation=navigation,
+                                    observe_borrow_origins=observe_borrow_origins)
         findings = {
             path: _check_authoring(compiled, path, closure.sources[module], documents[module], outputs[module])
             for module, path in authoring_paths.items()
@@ -339,9 +341,12 @@ def checked_modules(
 
 
 def build_package(root: Path, workspace: Path, lock_path: Path, destination: Path | None, *,
-                  report_lints: Callable[[Path, tuple[Finding, ...]], None] | None = None) -> Object:
+                  report_lints: Callable[[Path, tuple[Finding, ...]], None] | None = None,
+                  observe_borrow_origins: bool = False) -> Object:
     findings: dict[Path, tuple[Finding, ...]] = {}
-    raw, closure, outputs = checked_modules(root, workspace, lock_path, build_findings=findings)
+    raw, closure, outputs = checked_modules(
+        root, workspace, lock_path, build_findings=findings, observe_borrow_origins=observe_borrow_origins,
+    )
     binding = _sha(raw)
     if destination is not None:
         _publish(destination, {"schema": 1, "lock_sha256": binding,
@@ -350,6 +355,14 @@ def build_package(root: Path, workspace: Path, lock_path: Path, destination: Pat
     if report_lints is not None:
         for path, warnings in findings.items():
             report_lints(path, warnings)
-    return {"status": "elaborated", "lock_sha256": binding, "build_order": list(outputs),
-            "modules": {module: {"instance": closure.scopes[module].instance, "source_sha256": output.source_sha256,
-                                 "gallina_sha256": _sha(output.gallina.encode())} for module, output in outputs.items()}}
+    modules: dict[str, Object] = {}
+    for module, output in outputs.items():
+        info: Object = {
+            "instance": closure.scopes[module].instance,
+            "source_sha256": output.source_sha256,
+            "gallina_sha256": _sha(output.gallina.encode()),
+        }
+        if observe_borrow_origins:
+            info["borrow_origins"] = borrow_origins.report(output.borrow_origins)
+        modules[module] = info
+    return {"status": "elaborated", "lock_sha256": binding, "build_order": list(outputs), "modules": modules}

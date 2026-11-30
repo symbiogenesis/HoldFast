@@ -19,6 +19,7 @@ from typing import cast
 
 from toolchain import StaticEvaluation, gallina_module_name, graded_source, loans
 from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, ValueType
+from toolchain.borrow_origins import ResultOutcome, ReturnOrigins
 from toolchain.elaborate_borrows import _BorrowMixin
 from toolchain.elaborate_contract_lints import _ContractLintsMixin
 from toolchain.elaborate_declarations import _DeclarationsMixin
@@ -94,7 +95,7 @@ from toolchain.package_navigation import Navigation
 FRONTEND_SOURCES = (
     "__init__.py", "ast.py", "authoring.py", "compiler_trace.py", "concrete.py", "documentation.py", "facts.py", "remarks.py",
     "hashing.py", "jsonutil.py", "loans.py", "regions.py", "source.py", "trace_runtime.py", "elaborate.py",
-    "elaborate_types.py", "elaborate_protocol.py", "elaborate_whnf.py", "elaboration_trace.py",
+    "elaborate_types.py", "elaborate_protocol.py", "elaborate_whnf.py", "elaboration_trace.py", "borrow_origins.py",
     "elaborate_patterns.py", "elaborate_proofs.py",
     "elaborate_holes.py", "elaborate_statements.py", "elaborate_strings.py", "elaborate_solver.py",
     "elaborate_intrinsics.py", "elaborate_borrows.py", "elaborate_declarations.py", "elaborate_graded.py",
@@ -174,6 +175,9 @@ class _Elaborator(
         self._cached_loans_structs: tuple[int, dict[str, loans._StructInfo]] | None = None
         self.whnf_cache: dict[int, tuple[_Term, _Term]] = {}
         self.unfolding_trace: UnfoldingRecorder | None = None
+        self.borrow_origin_observations: list[ReturnOrigins] | None = None
+        self.borrow_origin_constructors: dict[int, ResultOutcome] = {}
+        self.borrow_origin_spans: dict[int, set[str]] = {}
         self._bool_facts_cache: dict[tuple[int, tuple[_Term, ...]], tuple[list[_Term], set[_Term]]] = {}
         self.types: dict[int, _Term] = {} if builtins is None else builtins.types.copy()
         self.parameter_names: dict[int, str] = {} if builtins is None else builtins.parameter_names.copy()
@@ -3410,7 +3414,8 @@ def _elaborate_module(
                                       site: message for site, message in elaborator.flow_lint_observations.items()
                                       if message is not None
                                   }),
-                                  integer_operations=MappingProxyType(elaborator.integer_operations.copy())), elaborator
+                                  integer_operations=MappingProxyType(elaborator.integer_operations.copy()),
+                                  borrow_origins=tuple(elaborator.borrow_origin_observations or ())), elaborator
     except RecursionError as error:
         raise protocol.error("limit", "elaboration nesting exceeds the host stack bound") from error
 
@@ -3442,7 +3447,8 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
                       scopes: dict[str, PackageScope] | None = None, output_limit: int | None = None,
                       navigation: Navigation | None = None,
                       enable_zero_type_use_skip: bool = True,
-                      telemetry: dict[str, tuple[int, int]] | None = None) -> dict[str, CheckedElaboration]:
+                      telemetry: dict[str, tuple[int, int]] | None = None,
+                      observe_borrow_origins: bool = False) -> dict[str, CheckedElaboration]:
     """Check a linked module graph in dependency order, with one owner per import path."""
     decoded: dict[str, tuple[_PreparedModule, list[tuple[str, Node]]]] = {}
     for src, parsed in modules:
@@ -3500,6 +3506,8 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
         for mname in topo:
             try:
                 prepared, _ = decoded.pop(mname)
+                if observe_borrow_origins:
+                    prepared.elaborator.borrow_origin_observations = []
                 elab, elaborator = _elaborate_module(
                     prepared, available_modules=available, require_word_proofs=require_word_proofs,
                     package_scope=scopes[mname] if scopes is not None else None, navigation=navigation,

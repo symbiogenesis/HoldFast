@@ -1418,6 +1418,7 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("workspace", type=Path)
     build.add_argument("lock", type=Path)
     build.add_argument("--output", type=Path, help="atomically publish the generated module bundle")
+    build.add_argument("--borrow-origins", action="store_true", help="include observed return loans by source exit")
     commands.add_parser("qualify-bsp-client", help="check the locked build graph in the pinned Neovim BSP client")
     reader = commands.add_parser("qualify-scip-reader", help="query two locked package revisions in the pinned offline SCIP reader")
     reader.add_argument("reader", type=Path, help="upstream v0.10.0 Linux ARM64 scip executable")
@@ -1727,7 +1728,10 @@ def main(argv: list[str] | None = None) -> int:
             def report_package_lints(path: Path, findings: tuple[Finding, ...]) -> None:
                 report_findings(path, findings, set(), set())
 
-            output = packages.build_package(root, args.workspace, args.lock, args.output, report_lints=report_package_lints)
+            output = packages.build_package(
+                root, args.workspace, args.lock, args.output, report_lints=report_package_lints,
+                observe_borrow_origins=args.borrow_origins,
+            )
         elif args.command == "elaborate-qualify":
             from toolchain import elaboration_check as holdfast_elaboration_check  # noqa: PLC0415
 
