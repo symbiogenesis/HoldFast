@@ -10,6 +10,7 @@
 from collections import defaultdict, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from math import gcd
 from typing import TYPE_CHECKING, cast
 
 from toolchain.ast import HoldFastError
@@ -43,6 +44,11 @@ MAX_POLY_CONST = 256
 MAX_AC_LEAVES = 8
 MAX_PRECHECKER_STEPS = 128
 MAX_PRECHECKER_ATOMS = 5
+MAX_NAT_AFFINE_PAIRS = 256
+_MAX_AFFINE_ATOMS = 16
+_MAX_AFFINE_INPUTS = 32
+_MAX_AFFINE_BITS = 64
+_MAX_AFFINE_LITERAL = 256
 
 
 @dataclass(frozen=True)
@@ -1693,6 +1699,214 @@ class NatDifferenceLogicProver:
             record_better=self._record_better,
             check=lambda edge: self._finish_goal(edge, raw_lhs, raw_rhs, strict, is_ltb),
         )
+
+
+class NatAffineSearchLimitError(Exception):
+    """The affine search stopped before finding a certificate."""
+
+
+@dataclass(frozen=True)
+class _AffineInput:
+    left: _Term
+    right: _Term
+    reflected_left: _Term
+    reflected_right: _Term
+    proof: _Term
+
+
+@dataclass(frozen=True)
+class _AffineRow:
+    # Index -1 represents the constant term. The row states that the form is <= 0.
+    coefficients: dict[int, int]
+    weights: dict[int, int]
+
+
+def _linear_combination(
+    left: dict[int, int], right: dict[int, int], left_weight: int, right_weight: int,
+) -> dict[int, int]:
+    return {
+        index: value
+        for index in left.keys() | right.keys()
+        if (value := left_weight * left.get(index, 0) + right_weight * right.get(index, 0))
+    }
+
+
+class NatAffineProver:
+    """Find exact nonnegative combinations by bounded Fourier–Motzkin elimination."""
+
+    def __init__(self, elaborator: _Elaborator) -> None:
+        self.elab = elaborator
+        self.atoms: dict[_Term, int] = {}
+        self.inputs: list[_AffineInput] = []
+        self.rows: list[_AffineRow] = []
+
+    def _reflect(self, term: _Term, depth: int = 0) -> tuple[_Term, dict[int, int]]:
+        self.elab.tick()
+        if depth > MAX_POLY_DEPTH:
+            raise NatAffineSearchLimitError("expression depth")
+        term = self.elab.resolve(term)
+        if term.kind == "nat" and (value := cast("int", term.value)) <= _MAX_AFFINE_LITERAL:
+            return _app(_constant("holdfast_npe_const"), term), ({-1: value} if value else {})
+        head, args = self.elab.spine(term)
+        if head == _constant("Succ") and len(args) == 1:
+            return self._reflect(_apps(_constant("+"), _term("nat", value=1), args[0]), depth)
+        if head in {_constant("+"), _constant("*")} and len(args) == 2:
+            left, a = self._reflect(args[0], depth + 1)
+            right, b = self._reflect(args[1], depth + 1)
+            if head == _constant("+"):
+                return _apps(_constant("holdfast_npe_add"), left, right), _linear_combination(a, b, 1, 1)
+            if all(index == -1 for index in a):
+                return _apps(_constant("holdfast_npe_mul"), left, right), _linear_combination({}, b, 0, a.get(-1, 0))
+            if all(index == -1 for index in b):
+                return _apps(_constant("holdfast_npe_mul"), left, right), _linear_combination({}, a, 0, b.get(-1, 0))
+        if term not in self.atoms:
+            if len(self.atoms) == _MAX_AFFINE_ATOMS:
+                raise NatAffineSearchLimitError("number of symbolic terms")
+            self.atoms[term] = len(self.atoms)
+        index = self.atoms[term]
+        return _app(_constant("holdfast_npe_var"), _term("nat", value=index)), {index: 1}
+
+    def _add_input(self, left: _Term, right: _Term, proof: _Term) -> None:
+        if left == right:
+            return
+        lhs, a = self._reflect(left)
+        rhs, b = self._reflect(right)
+        coefficients = _linear_combination(a, b, 1, -1)
+        if any(abs(value).bit_length() > _MAX_AFFINE_BITS for value in coefficients.values()):
+            raise NatAffineSearchLimitError("coefficient size")
+        if not coefficients or (len(coefficients) == 1 and coefficients.get(-1, 0) < 0):
+            return
+        if len(self.inputs) == _MAX_AFFINE_INPUTS:
+            raise NatAffineSearchLimitError("number of inequalities")
+        self.rows.append(_AffineRow(coefficients, {len(self.inputs): 1}))
+        self.inputs.append(_AffineInput(left, right, lhs, rhs, proof))
+
+    def _comparison(self, prop: _Term) -> tuple[_Term, _Term, bool, bool] | None:
+        equality = self.elab._extract_equality(prop)
+        if equality is None or equality[0] != _BOOL or equality[2].kind != "bool":
+            return None
+        head, args = self.elab.spine(equality[1])
+        if len(args) == 2:
+            if head in {_constant("<="), _constant("<")}:
+                return args[0], args[1], head == _constant("<"), bool(equality[2].value)
+            if head in {_constant(">="), _constant(">")}:
+                return args[1], args[0], head == _constant(">"), bool(equality[2].value)
+        return None
+
+    def _add_comparison(self, left: _Term, right: _Term, strict: bool, truth: bool, proof: _Term) -> None:
+        if not truth:
+            lemma = "holdfast_nat_leb_of_ltb_false" if strict else "holdfast_nat_ltb_of_leb_false"
+            proof = _apps(_constant(lemma), left, right, proof)
+            left, right, strict = right, left, not strict
+        if strict:
+            proof = _apps(_constant("holdfast_nat_leb_succ_of_ltb"), left, right, proof)
+            left = _apps(_constant("+"), left, _term("nat", value=1))
+        self._add_input(left, right, proof)
+
+    @staticmethod
+    def _contradicts(row: _AffineRow) -> bool:
+        return len(row.coefficients) == 1 and row.coefficients.get(-1, 0) > 0
+
+    def _search(self) -> dict[int, int] | None:
+        rows = self.rows
+        if witness := next((row for row in rows if self._contradicts(row)), None):
+            return witness.weights
+
+        def retain(row: _AffineRow, remaining: dict[tuple[tuple[int, int], ...], _AffineRow]) -> None:
+            key = tuple(sorted((var, coeff) for var, coeff in row.coefficients.items() if var != -1))
+            previous = remaining.get(key)
+            if previous is None or row.coefficients.get(-1, 0) > previous.coefficients.get(-1, 0):
+                remaining[key] = row
+
+        pairs = 0
+        for index in range(len(self.atoms)):
+            positive: list[tuple[int, _AffineRow]] = []
+            negative: list[tuple[int, _AffineRow]] = []
+            remaining: dict[tuple[tuple[int, int], ...], _AffineRow] = {}
+
+            for row in rows:
+                coefficient = row.coefficients.get(index, 0)
+                if coefficient > 0:
+                    positive.append((coefficient, row))
+                elif coefficient < 0:
+                    negative.append((-coefficient, row))
+                else:
+                    retain(row, remaining)
+            for a, left in positive:
+                for b, right in negative:
+                    if pairs >= MAX_NAT_AFFINE_PAIRS:
+                        raise NatAffineSearchLimitError(f"{MAX_NAT_AFFINE_PAIRS} pair combinations")
+                    pairs += 1
+                    divisor = gcd(a, b)
+                    l_weight, r_weight = b // divisor, a // divisor
+                    coefficients = _linear_combination(left.coefficients, right.coefficients, l_weight, r_weight)
+                    weights = _linear_combination(left.weights, right.weights, l_weight, r_weight)
+                    if any(abs(value).bit_length() > _MAX_AFFINE_BITS for value in coefficients.values()):
+                        raise NatAffineSearchLimitError("coefficient size")
+                    if any(weight > _MAX_AFFINE_LITERAL for weight in weights.values()):
+                        raise NatAffineSearchLimitError("certificate weight")
+                    merged = _AffineRow(coefficients, weights)
+                    if self._contradicts(merged):
+                        return weights
+                    if any(var != -1 for var in coefficients):
+                        retain(merged, remaining)
+            rows = list(remaining.values())
+        return None
+
+    @staticmethod
+    def _scale(weight: int, source: _AffineInput) -> _AffineInput:
+        if weight == 1:
+            return source
+        scalar = _term("nat", value=weight)
+        factor = _app(_constant("holdfast_npe_const"), scalar)
+        return _AffineInput(
+            _apps(_constant("*"), scalar, source.left),
+            _apps(_constant("*"), scalar, source.right),
+            _apps(_constant("holdfast_npe_mul"), factor, source.reflected_left),
+            _apps(_constant("holdfast_npe_mul"), factor, source.reflected_right),
+            _apps(_constant("holdfast_affine_scale"), scalar, source.left, source.right, source.proof),
+        )
+
+    @staticmethod
+    def _add(left: _AffineInput, right: _AffineInput) -> _AffineInput:
+        return _AffineInput(
+            _apps(_constant("+"), left.left, right.left),
+            _apps(_constant("+"), left.right, right.right),
+            _apps(_constant("holdfast_npe_add"), left.reflected_left, right.reflected_left),
+            _apps(_constant("holdfast_npe_add"), left.reflected_right, right.reflected_right),
+            _apps(_constant("holdfast_affine_add"), left.left, left.right, right.left, right.right, left.proof, right.proof),
+        )
+
+    def prove(self, goal: _Term, environment: dict[str, _Binding], facts: tuple[_Binding, ...]) -> _Term | None:
+        target = self._comparison(goal)
+        if target is None or not target[3]:
+            return None
+        lhs, rhs, strict, _ = target
+        operator = _constant("<" if strict else "<=")
+        false_goal = _apps(_constant("Eq"), _BOOL, _apps(operator, lhs, rhs), _term("bool", value=0))
+        assumed = self.elab.fresh(false_goal)
+        self._add_comparison(lhs, rhs, strict, False, assumed)
+        for fact in self.elab._expand_fact_bindings((*facts, *environment.values())):
+            if comparison := self._comparison(fact.type):
+                self._add_comparison(*comparison, fact.term)
+        zero = _term("nat", value=0)
+        for atom in tuple(self.atoms):
+            self._add_input(zero, atom, _app(_constant("holdfast_nat_zero_leb"), atom))
+        weights = self._search()
+        if weights is None:
+            return None
+        used = iter(self._scale(weight, self.inputs[index]) for index, weight in sorted(weights.items()))
+        combined = next(used)
+        for premise in used:
+            combined = self._add(combined, premise)
+        env = NatPolynomialEqualityProver._build_env(tuple(self.atoms))
+        checked = _apps(_constant("Refl"), _BOOL, _term("bool", value=1))
+        contradiction = _apps(
+            _constant("holdfast_affine_contra"), env, combined.reflected_left, combined.reflected_right,
+            checked, combined.proof,
+        )
+        refute = _constant("holdfast_affine_ltb_refute" if strict else "holdfast_affine_leb_refute")
+        return _apps(refute, lhs, rhs, _term("lam", false_goal, contradiction, value=assumed.value))
 
 
 @dataclass(frozen=True)

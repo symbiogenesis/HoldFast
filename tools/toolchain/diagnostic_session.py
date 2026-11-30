@@ -117,6 +117,7 @@ class SearchBudget:
     max_reductions: int = 20_000
     max_explain_steps: int = 128
     max_nat_bound_joins: int = 256
+    max_nat_affine_pairs: int = proof_certificates.MAX_NAT_AFFINE_PAIRS
 
 
 @dataclass(frozen=True)
@@ -847,6 +848,9 @@ class DiagnosticSession:
             )
             stack.enter_context(
                 patch.object(elaborate_proofs, "_MAX_NAT_BOUND_JOINS", self.budget.max_nat_bound_joins)
+            )
+            stack.enter_context(
+                patch.object(proof_certificates, "MAX_NAT_AFFINE_PAIRS", self.budget.max_nat_affine_pairs)
             )
             if parsed_deps:
                 modules = elaborate.elaborate_package([*parsed_deps, (self.source, parsed_main)])

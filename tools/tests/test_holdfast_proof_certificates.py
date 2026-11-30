@@ -2,11 +2,13 @@
 """Host and Rocq kernel replay tests for versioned e-graphs and order certificates."""
 
 from functools import partial
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import elaborate, parser, rocq_cache, solver_ledger
+from toolchain import elaborate, parser, proof_certificates, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.elaborate import _Elaborator
+from toolchain.elaborate_holes import AssertionGoalError
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 from toolchain.elaborate_types import _BOOL, _NAT, _apps, _Binding, _constant, _term
 from toolchain.proof_certificates import (
@@ -206,6 +208,91 @@ public Nat ContradictoryNatBranch(Nat a, Nat b, Nat x)
             raises(HoldFastError, msg=f"invalid Nat difference assertion accepted: {bad_new!r}"),
         ):
             elaborate.elaborate(bad, parser.parse_source(compiled, bad, surface=True))
+
+
+def _nat_affine_capacity_certificates(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    source = b"""module NatAffineCapacity;
+public Nat FillEnd(Nat offset, Nat count, Nat offsetLimit, Nat countLimit, Nat capacity) {
+    if (countLimit < count) {
+        return count;
+    } else {
+        if (offset < offsetLimit) {
+            if (offsetLimit + countLimit <= capacity) {
+                assert offset + count < capacity;
+            }
+        }
+    }
+    return count;
+}
+
+public Nat TwoFills(Nat used, Nat count, Nat limit, Nat capacity) {
+    if (count < limit) {
+        if (used + limit + limit <= capacity) {
+            assert used + count + count + 1 < capacity;
+        }
+    }
+    return used;
+}
+"""
+    with parser.cached_build(TOOLS.parent) as compiled:
+        def check(program: bytes) -> str:
+            return elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True)).gallina
+
+        gallina = check(source)
+        with patch.object(proof_certificates, "MAX_NAT_AFFINE_PAIRS", 0), raises(AssertionGoalError) as exhausted:
+            check(source)
+        pending = exhausted.exception
+        ensure(pending.kind == "limit" and pending.goal.status == "unresolved"
+               and "0 pair combinations: offset + count < capacity" in pending.message,
+               f"wrong pending affine assertion on exhaustion: {pending}")
+        for original, replacement, assertion in (
+            (b"assert offset + count < capacity;", b"assert offset + count + 1 < capacity;",
+             b"assert offset + count + 1 < capacity;"),
+            (b"    return used;", b"    assert used + count + count + 1 < capacity;\n    return used;",
+             b"assert used + count + count + 1 < capacity;"),
+        ):
+            neighbor = source.replace(original, replacement)
+            with raises(HoldFastError, msg=f"invalid Nat affine assertion accepted: {replacement!r}") as failure:
+                check(neighbor)
+            line = neighbor[:neighbor.rindex(assertion)].count(b"\n") + 1
+            ensure(failure.exception.line == line and assertion[7:-1].decode() in failure.exception.message,
+                   f"wrong affine assertion refusal: {failure.exception}")
+
+    module = elaborate.gallina_module_name("NatAffineCapacity")
+    consumers = []
+    tampered = None
+    for label, assertion, statement in (
+        ("fill_end", b"assert offset + count < capacity;",
+         "forall offset count offsetLimit countLimit capacity, Nat.ltb countLimit count = false -> "
+         "Nat.ltb offset offsetLimit = true -> Nat.leb (offsetLimit + countLimit) capacity = true -> "
+         "Nat.ltb (offset + count) capacity = true"),
+        ("two_fills", b"assert used + count + count + 1 < capacity;",
+         "forall used count limit capacity, Nat.ltb count limit = true -> "
+         "Nat.leb (used + limit + limit) capacity = true -> Nat.ltb (used + count + count + 1) capacity = true"),
+    ):
+        start = source.index(assertion)
+        end = start + len(assertion)
+        [name] = [item for item in solver_ledger.math_exports(gallina)
+                  if item.startswith(f"holdfast_assert_{start}_{end}_")]
+        definition_start = gallina.index(f"Definition {name} :")
+        definition_end = gallina.index(".\n", definition_start)
+        definition = gallina[definition_start:definition_end]
+        ensure("holdfast_affine_contra" in definition, f"the {label} witness did not use an affine certificate")
+        if label == "two_fills":
+            correct_scale = "holdfast_affine_scale (2 : Corelib.Init.Datatypes.nat)"
+            wrong_scale = "holdfast_affine_scale (1 : Corelib.Init.Datatypes.nat)"
+            ensure(correct_scale in definition, "the two-fills witness did not use weight two")
+            changed_body = definition.replace(correct_scale, wrong_scale, 1)
+            tampered = gallina[:definition_start] + changed_body + gallina[definition_end:]
+        consumers.append(f"Example {label} : {statement} := {module}.{name}.\nPrint Assumptions {label}.\n")
+    _replay_gallina("NatAffineCapacity", gallina, "".join(consumers), len(consumers), batch=batch)
+    if tampered is None:
+        raise AssertionError("missing affine certificate corruption control")
+    with raises(AssertionError) as rejected:
+        _replay_gallina("NatAffineCapacityTampered", tampered, "", 0, batch=batch)
+    message = str(rejected.exception)
+    ensure("rocq c failed:" in message and "expected to have type" in message,
+           f"wrong Rocq refusal for the corrupt affine certificate: {message}")
 
 
 def _fixed_int_order_certificates(*, batch: rocq_cache.BatchChecker | None = None) -> None:
@@ -819,6 +906,8 @@ def cases() -> list[Case]:
              partial(_assert_by_slotted_egraph_replay, batch=batch), lane="toolchain"),
         Case("weighted-nat-difference-logic",
              partial(_weighted_nat_difference_logic, batch=batch), lane="toolchain"),
+        Case("nat-affine-capacity-certificates",
+             partial(_nat_affine_capacity_certificates, batch=batch), lane="toolchain"),
         Case("fixed-int-order-certificates",
              partial(_fixed_int_order_certificates, batch=batch), lane="toolchain"),
         Case("mizar-equalizer-nat-poly-replay",

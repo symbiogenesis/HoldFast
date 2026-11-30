@@ -29,6 +29,8 @@ from toolchain.elaborate_types import (
 )
 from toolchain.proof_certificates import (
     FixedWidthIntOrderProver,
+    NatAffineProver,
+    NatAffineSearchLimitError,
     NatDifferenceLogicProver,
     NatPolynomialEqualityProver,
     PropositionalPrechecker,
@@ -2507,6 +2509,20 @@ class _ProofsMixin:
                         return _Binding(witness, goal)
                     start, end = cast("list[int]", self.node(node["value"])["span"])
                     proposition = self.protocol.source[start:end].decode("utf-8")
+                    try:
+                        witness = NatAffineProver(self).prove(goal, environment, facts)
+                    except (NatAffineSearchLimitError, HoldFastError) as limit:
+                        if isinstance(limit, HoldFastError) and limit.kind != "limit":
+                            raise
+                        reason = limit.message if isinstance(limit, HoldFastError) else str(limit)
+                        pending = self.fail(
+                            "limit", f"assertion affine proof search exhausted its limit for {reason}: {proposition}; "
+                            "supply an explicit proof with 'by'", node,
+                        )
+                        raise HoleInspection(self).assertion_error(pending, goal, environment, facts) from limit
+                    if witness is not None:
+                        self.uses_affine_bound = True
+                        return _Binding(witness, goal)
                     pending = self.fail(
                         "type", f"assertion could not be established: {proposition}; supply an explicit proof with 'by'", node,
                     )

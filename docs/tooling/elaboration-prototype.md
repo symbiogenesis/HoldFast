@@ -444,6 +444,20 @@ obtained by adding or canceling a common addend. The checker tries up to
 proposition at the assertion, where an explicit `by` proof can supply
 it.
 
+Inline `Nat` comparisons that need several bounds can use an affine
+fallback. It searches for nonnegative integer weights that combine scoped
+inequalities and the negated assertion into a contradiction. The generated
+Gallina term applies the weighted inequalities and checks cancellation of
+the symbolic coefficients in Rocq. It uses the evidence for the actual
+guard arm, including strict and false comparisons.
+
+The fallback allows up to 256 pair combinations per assertion and bounds
+the input size and certificate weights. It reduces addition, successors
+and multiplication by small constants. Literals above 256 and products of
+symbolic terms are opaque, so they can cancel when identical. If the
+relaxation yields no certificate or the search exhausts its budget, the
+assertion needs another proof. [Proof search and replay under change](../assurance/workflow-contract.md#proof-search-and-replay-under-change)
+
 Equality and propositional checks also use bounded e-graph saturation,
 reflective natural semiring normalization and propositional search. A
 `by (h1, h2, ...)` proof can supply several facts. The generated term
