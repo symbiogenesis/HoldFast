@@ -104,6 +104,36 @@ Definition span_state_agrees (left right : byte_span) : Prop :=
   span_descriptor left = span_descriptor right /\
   forall index, span_read left index = span_read right index.
 
+Definition span_execution_agrees (left right : execution byte_span span_event) : Prop :=
+  span_state_agrees (final_state left) (final_state right) /\
+  trace left = trace right /\ result left = result right.
+
+Theorem run_slice_argument_observations_agree : forall argument left right,
+  span_state_agrees left right ->
+  span_execution_agrees (run_slice_argument argument left) (run_slice_argument argument right).
+Proof.
+  intros argument left right [descriptor reads].
+  assert (usable : usable_slice argument left = usable_slice argument right).
+  { destruct left, right. inversion descriptor. now subst. }
+  unfold run_slice_argument. rewrite usable.
+  destruct (usable_slice argument right); unfold span_execution_agrees;
+    cbn [final_state trace result].
+  - rewrite !restore_written_slice.
+    split.
+    + split; [exact descriptor |]. intro index.
+      change ((if holdfast_int_eq 4 index (owner_index argument) then replacement argument
+        else span_read left index) =
+        (if holdfast_int_eq 4 index (owner_index argument) then replacement argument
+        else span_read right index)).
+      now rewrite (reads index).
+    + split; [reflexivity |].
+      destruct (failure_after_write argument); [reflexivity |].
+      change (Returned (holdfast_int_to_nat 0 (span_read left (owner_index argument))) =
+        Returned (holdfast_int_to_nat 0 (span_read right (owner_index argument)))).
+      now rewrite (reads (owner_index argument)).
+  - repeat split; assumption || reflexivity.
+Qed.
+
 Theorem checked_scoped_consumer_observations_agree : forall (D : JoinDomain)
     fuel theta (env : cenv D) (consumer : cterm D) rows left_input right_input left right,
   ErasureDomain D ->
@@ -191,6 +221,51 @@ Definition continue_scoped_execution (executed : execution byte_span span_event)
          trace := trace executed ++ trace next;
          result := result next |}
   end.
+
+Theorem checked_scoped_reborrow_observations_agree : forall (D : JoinDomain)
+    fuel theta (env : cenv D) (consumer : cterm D) rows source_input next left right,
+  ErasureDomain D ->
+  source_check_core_sub env consumer CNat = Ok rows ->
+  erasure_wf_cterm env consumer ->
+  span_state_agrees (final_state left) (final_state right) ->
+  trace left = trace right ->
+  (match result left, result right with
+   | Returned left_extent, Returned right_extent =>
+       forall payload, exists erased_input left_value right_value,
+         EnvRel theta env (hd [] rows) (source_input left_extent payload) erased_input /\
+         EnvRel theta env (hd [] rows) (source_input right_extent payload) erased_input /\
+         eval_cterm fuel (source_input left_extent payload) consumer = Some (RNat left_value) /\
+         eval_cterm fuel (source_input right_extent payload) consumer = Some (RNat right_value)
+   | Failed left_reason, Failed right_reason => left_reason = right_reason
+   | _, _ => False
+   end) ->
+  span_execution_agrees
+    (continue_scoped_execution left (fun extent after =>
+       evaluate_slice_consumer fuel consumer (source_input extent) next after))
+    (continue_scoped_execution right (fun extent after =>
+       evaluate_slice_consumer fuel consumer (source_input extent) next after)).
+Proof.
+  intros D fuel theta env consumer rows source_input next
+    [left_state left_trace [left_extent | left_reason]]
+    [right_state right_trace [right_extent | right_reason]]
+    domain checked well_formed state_agrees trace_agrees outcomes;
+    cbn [span_execution_agrees continue_scoped_execution final_state trace result] in *;
+    try contradiction.
+  - destruct (run_slice_argument_observations_agree next left_state right_state state_agrees)
+      as [next_state [next_trace next_result]].
+    pose proof (checked_scoped_consumer_observations_agree D fuel theta env consumer rows
+      (source_input left_extent) (source_input right_extent)
+      (run_slice_argument next left_state) (run_slice_argument next right_state)
+      domain checked well_formed next_state next_trace) as agrees.
+    assert (related : span_execution_agrees
+        (evaluate_slice_consumer fuel consumer (source_input left_extent) next left_state)
+        (evaluate_slice_consumer fuel consumer (source_input right_extent) next right_state)).
+    { apply agrees. rewrite next_result.
+      destruct (result (run_slice_argument next right_state)); [apply outcomes | reflexivity]. }
+    destruct related as [final [events outcome]].
+    split; [exact final |]. split; [now rewrite trace_agrees, events | exact outcome].
+  - now subst right_reason right_trace.
+Qed.
 
 Theorem checked_nested_then_slice_erasure : forall (D : JoinDomain) fuel theta (env : cenv D)
     (consumer : cterm D) rows source_input erased_input first second owner,
