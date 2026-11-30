@@ -22,7 +22,7 @@ from types import MappingProxyType
 from typing import TextIO, cast, override
 
 from toolchain import graded_inference as gi
-from toolchain import parser, proofenv, rocq_cache
+from toolchain import graded_demand_graph, parser, proofenv, rocq_cache
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_intrinsics import _IntrinsicsMixin
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder, syntax_nodes
@@ -2193,6 +2193,70 @@ class _Definition:
 
 
 @dataclass(frozen=True)
+class _CaptureGraph:
+    bindings: tuple[tuple[str, list[int], int], ...]
+    captures: tuple[dict[int, int], ...]
+    result: dict[int, int]
+    parameter_count: int
+
+    def report(self, checked_row: list[object]) -> dict[str, object]:
+        allowances = {
+            index: allowance
+            for index, (_, _, allowance) in enumerate(self.bindings)
+            if index >= self.parameter_count
+        }
+        totals = graded_demand_graph.transitive_demand(self.captures, self.result, allowances=allowances)
+        if [totals.get(i, 0) for i in range(self.parameter_count)] != checked_row:
+            raise RuntimeError("graded capture propagation disagrees with the Rocq computation row")
+
+        def sparse_row(row: dict[int, int]) -> list[dict[str, int]]:
+            return [{"binding": index, "uses": uses} for index, uses in sorted(row.items())]
+
+        return {
+            "bindings": [
+                {"name": name, "span": span, "allowance": allowance,
+                 "demand": totals.get(index, 0), "captures": sparse_row(self.captures[index])}
+                for index, (name, span, allowance) in enumerate(self.bindings)
+            ],
+            "result": sparse_row(self.result),
+        }
+
+
+def _stable_capture_graph(definition: _Definition) -> _CaptureGraph | None:
+    domain = definition.domain
+    if domain not in (GradeDomain.EXACT, GradeDomain.BOUND) or definition.symbolic_gvars:
+        return None
+    analyzer = _IRAnalyzer(domain)
+    positions: dict[int, int] = {}
+    bindings: list[tuple[str, list[int], int]] = []
+
+    def row(term: IRTerm) -> dict[int, int]:
+        _, demand, _ = analyzer.infer(term)
+        return {positions[uid]: int(_eval_gexpr(uses, domain))
+                for uid, uses in demand.items() if not _is_gzero(uses, domain)}
+
+    body = definition.ir_term
+    for param in definition.top_params:
+        if not isinstance(body, IRLam) or body.uid != param.uid:
+            raise RuntimeError("graded capture graph has a different parameter telescope")
+        positions[body.uid] = len(bindings)
+        bindings.append((param.name, param.span, int(param.allowance)))
+        analyzer.env_types[body.uid] = body.dom
+        body = body.body
+    parameter_count = len(bindings)
+    captures: list[dict[int, int]] = [{} for _ in bindings]
+    while isinstance(body, IRLet) and isinstance(body.rhs, IRLam):
+        captures.append(row(body.rhs))
+        positions[body.uid] = len(bindings)
+        bindings.append((body.name, list(body.span), int(_eval_gexpr(body.s, domain))))
+        analyzer.env_types[body.uid] = body.ann
+        body = body.body
+    if len(bindings) == parameter_count:
+        return None
+    return _CaptureGraph(tuple(bindings), tuple(captures), row(body), parameter_count)
+
+
+@dataclass(frozen=True)
 class BoxExport:
     identity: str
     source_sha256: str
@@ -2351,6 +2415,7 @@ class _CoreLowerer:
         self.annotations: set[int] = set()
         self.binders: dict[int, _IRBinderMeta] = {}
         self.definitions: list[_Definition] = []
+        self.capture_graph: _CaptureGraph | None = None
         self.compiled_defs: dict[str, tuple[IRTerm, IRTy]] = {}
         self.seen_definitions: set[str] = set()
         self.imports: dict[str, tuple[str, GradeExport]] = {}
@@ -4466,6 +4531,20 @@ def _pinned_theorems(lowerer: _CoreLowerer, rows: list[list[list[object]]]) -> s
             f"  - exists j, exp_row. repeat split; assumption.\n"
             f"Qed.\n"
         )
+    if (graph := lowerer.capture_graph) is not None:
+        direct_rows = (*graph.captures[graph.parameter_count:], graph.result)
+        rocq_rows = [
+            _format_rocq_row_literal(
+                [row.get(i, 0) for i in reversed(range(length))], domain,
+            )
+            for length, row in enumerate(direct_rows, start=graph.parameter_count)
+        ]
+        pinned_theorems += (
+            f"Example source_capture_rows_match :\n"
+            f"  source_capture_rows source_open_env_{last_idx} source_open_term_{last_idx}\n"
+            f"  = Ok [{'; '.join(rocq_rows)}].\n"
+            "Proof. vm_compute. reflexivity. Qed.\n"
+        )
     return pinned_theorems
 
 
@@ -5109,6 +5188,7 @@ def check(
                             break
     effective_domain = lowerer.domain
     selected = lowerer.definition(declaration)
+    lowerer.capture_graph = _stable_capture_graph(selected)
     definitions = lowerer.definitions
     source_hash = hashlib.sha256(snapshot.data).hexdigest()
     certificate = _certificate(definitions, source_hash, effective_domain)
@@ -5214,4 +5294,6 @@ def check(
     }
     if selected.inferred_grades:
         output["inferred_grades"] = selected.inferred_grades
+    if lowerer.capture_graph is not None:
+        output["capture_demand"] = lowerer.capture_graph.report(comp_decl)
     return output

@@ -119,6 +119,19 @@ parameter and result types.
 [Source fixture](../../tools/tests/fixtures/graded-dependent.hf) ·
 [Core source replay predicate](../../tools/rocq/graded_core_source.v)
 
+For a concrete `NatExact` or `NatBound` definition whose body begins with
+local lambda bindings, `check-grades` includes `capture_demand`. The report
+lists parameters and local closures in declaration order with their source
+spans, allowances, computation demand and direct captures. Each capture
+names its binding by zero-based position. The `result` row records direct
+uses in the rest of the body. In `NatBound`, a closure initializer's
+captures are scaled by the declared allowance, including when later code
+does not use the closure. Rocq checks the initializer and result rows from
+the emitted term. The report checks propagated parameter demand against
+Rocq's computation row. Locked package admission uses the existing grade
+certificates.
+[Capture graph replay](../../tools/tests/test_holdfast_graded_demand_graph.py)
+
 ### Bounded natural grades
 
 Run `python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-bounded.hf Specialize --domain NatBound`

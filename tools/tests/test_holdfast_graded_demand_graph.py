@@ -19,6 +19,9 @@ def _sparse_paths() -> None:
     rows = ({}, {0: 3}, {0: 5}, {1: 2, 2: 4}, {0: 7})
     ensure(transitive_demand(rows, {3: 2, 0: 1, 4: 0}) == {0: 53, 1: 4, 2: 8, 3: 2},
            "weighted parallel paths, seed demand, or unused vertices were lost")
+    ensure(transitive_demand(rows, {3: 2, 0: 1}, allowances={3: 3, 4: 2})
+           == {0: 93, 1: 6, 2: 12, 3: 2},
+           "loose or unused bounded lets lost their initializer allowance")
     try:
         transitive_demand(({1: 1}, {0: 1}), {0: 1})
     except ValueError:
@@ -56,12 +59,20 @@ def _source_diamond() -> None:
             report = json.loads(output)
             ensure(report["source_sha256"] == hashlib.sha256(provider.read_bytes()).hexdigest(),
                    "grade report bound to stale provider bytes")
-            # The two frozen fixtures differ by one edge from the right lambda.
-            rows = ({}, {}, {0: 1}, {captured_by_right: 1}, {2: 1, 3: 1})
-            totals = transitive_demand(rows, {4: 1})
-            expected = [("source", totals.get(0, 0), 0), ("alternate", totals.get(1, 0), 0)]
+            graph = report["capture_demand"]
+            bindings = graph["bindings"]
+            ensure([binding["name"] for binding in bindings] == ["source", "alternate", "left", "right", "both"],
+                   "capture graph lost the source binder order")
+            ensure([binding["captures"] for binding in bindings] == [
+                [], [], [{"binding": 0, "uses": 1}], [{"binding": captured_by_right, "uses": 1}],
+                [{"binding": 2, "uses": 1}, {"binding": 3, "uses": 1}],
+            ] and graph["result"] == [{"binding": 4, "uses": 1}], "capture graph lost a direct edge or seed")
+            expected = [("source", 2 - captured_by_right, 0), ("alternate", captured_by_right, 0)]
             ensure([(b["name"], b["computation"], b["type"]) for b in report["binders"]] == expected,
                    f"graph and checker disagree on binder demand: {expected}")
+            ensure([binding["demand"] for binding in bindings] == [2 - captured_by_right, captured_by_right, 1, 1, 1],
+                   "sparse propagation disagrees with the source uses")
+            ensure("Example source_capture_rows_match :" in report["gallina"], "direct rows lack Rocq replay")
             verify_source_certificate(workspace, report["kernel_sha256"], report["gallina"], "source_check_core_sound")
 
         provider.write_text(original, encoding="utf-8")
@@ -90,8 +101,32 @@ def _source_diamond() -> None:
         ensure(status == 0 and bundle.read_bytes() != first, error)
 
 
+def _bounded_capture() -> None:
+    original = _FIXTURE.read_text(encoding="utf-8")
+    prefix, _ = original.split(" in let Fn(Nat input @ NatExact(2)) -> Nat both")
+    source = prefix.replace("NatExact", "NatBound").replace("source @ NatBound(2)", "source @ NatBound(3)")
+    source = source.replace("right @ NatBound(1)", "right @ NatBound(2)") + " in left(1);\n"
+    with tempfile.TemporaryDirectory(prefix="holdfast-bounded-capture-") as temporary:
+        workspace = Path(temporary)
+        path = workspace / "bounded.hf"
+        path.write_text(source, encoding="utf-8")
+        command = ["check-grades", str(path), "Evaluate", "--domain", "NatBound"]
+        status, output, error = _parser_command(command)
+        ensure(status == 0, error)
+        report = json.loads(output)
+        bindings = report["capture_demand"]["bindings"]
+        ensure([(b["name"], b["allowance"], b["demand"]) for b in bindings] == [
+            ("source", 3, 3), ("alternate", 0, 0), ("left", 1, 1), ("right", 2, 0),
+        ], "the bounded graph lost the unused closure's positive initializer allowance")
+        verify_source_certificate(workspace, report["kernel_sha256"], report["gallina"], "source_check_core_sub_sound")
+        path.write_text(source.replace("source @ NatBound(3)", "source @ NatBound(2)"), encoding="utf-8")
+        status, output, error = _parser_command(command)
+        ensure(status == 1 and not output and "demand" in error, error)
+
+
 def cases() -> list[Case]:
     return [
         Case("graded capture graph sums weighted parallel paths", _sparse_paths),
         Case("graded capture diamond replays both sides of a locked provider edit", _source_diamond, lane="toolchain"),
+        Case("graded bounded capture scales by a loose let allowance", _bounded_capture, lane="toolchain"),
     ]

@@ -2,6 +2,7 @@
 """Replay and audit graded source certificates used by the behavioral fixtures."""
 
 import hashlib
+import re
 import subprocess
 from pathlib import Path
 
@@ -21,13 +22,19 @@ def verify_source_certificate(directory: Path, kernel_hashes: dict[str, str],
     rocq_cache.materialize_units(directory, support, compiler=compiler)
     unit = directory / "SourceProof.v"
     # The certificate prints computed rows to stdout. Capture the assumption reports separately.
+    capture_marker = "Example source_capture_rows_match :"
+    capture_audit = (
+        'Redirect "CaptureAssumptions" Print Assumptions source_capture_rows_match.\n'
+        if capture_marker in certificate else ""
+    )
     unit.write_text(
         certificate + f'\nRedirect "SoundnessAssumptions" Print Assumptions GradedCoreSource.{soundness_theorem}.\n'
-        'Redirect "CertificateAssumptions" Print Assumptions source_rows_match.\n',
+        'Redirect "CertificateAssumptions" Print Assumptions source_rows_match.\n' + capture_audit,
         encoding="utf-8",
     )
     subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True, check=True, timeout=30)
-    for name in ("SoundnessAssumptions", "CertificateAssumptions"):
+    audits = ("SoundnessAssumptions", "CertificateAssumptions")
+    for name in (*audits, "CaptureAssumptions") if capture_audit else audits:
         output = (directory / f"{name}.out").read_text(encoding="utf-8")
         solver_ledger.audit(output, 1, "GradedCoreSource", ())
 
@@ -39,3 +46,13 @@ def verify_source_certificate(directory: Path, kernel_hashes: dict[str, str],
     refused = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True,
                              text=True, encoding="utf-8", check=False, timeout=30)
     ensure(refused.returncode != 0, refused.stderr)
+
+    if capture_audit:
+        prefix, _, rows = certificate.partition(capture_marker)
+        statement, marker, weights = rows.partition("= Ok [")
+        stale, edits = re.subn(r"\b[0-9]+\b", lambda match: str(int(match[0]) + 1), weights, count=1)
+        ensure(bool(marker) and edits == 1, "certificate has no direct capture weights")
+        unit.write_text(prefix + capture_marker + statement + marker + stale, encoding="utf-8")
+        refused = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True,
+                                 text=True, encoding="utf-8", check=False, timeout=30)
+        ensure(refused.returncode != 0 and "Unable to unify" in refused.stderr, refused.stderr)

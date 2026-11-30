@@ -88,4 +88,17 @@ Proof.
   exists j, exp_row. repeat split; assumption.
 Qed.
 
+Fixpoint source_capture_rows {D : JoinDomain} (env : cenv D) (subject : cterm D)
+  {struct subject} : result (list (list (grade D))) (grade_error D) :=
+  match subject with
+  | CLet x _ _ ann (CLam _ _ _ _ _ as rhs) body =>
+      let* j := core_infer env rhs in
+      let* a := ctype_demand env ann in
+      let* rows := source_capture_rows ({| cbinder := x; cannotation := ann; ctype_uses := a |} :: env) body in
+      Ok (ccomp_demand j :: rows)
+  | _ =>
+      let* j := core_infer env subject in
+      Ok [ccomp_demand j]
+  end.
+
 End GradedCoreSource.

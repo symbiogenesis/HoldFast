@@ -3668,6 +3668,13 @@ After updating the client allowances, the locked build replays. The
 comparison uses independently authored direct rows for the stable closures.
 [Capture graph trial](../../tools/tests/test_holdfast_graded_demand_graph.py)
 
+Standalone `check-grades` now reconstructs the direct rows from the checked
+source IR for each of the provider revisions. Rocq checks the initializer and
+result rows and refuses a changed edge weight. The sparse totals agree with
+the Rocq parameter computation row. A bounded closure with zero body demand
+still contributes its positive initializer allowance to the capture demand.
+[Capture graph reconstruction](../../tools/tests/test_holdfast_graded_demand_graph.py)
+
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
 ## Q25by · Compare fixed modes with a bounded grading increment
