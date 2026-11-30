@@ -113,8 +113,10 @@ computation use can still determine a vector extent.
 
 Symbolic natural grade reconstruction checks each `let` and lambda binder
 under its own allowance, including binders inside conditional and match arms.
-An insufficient allowance reports the local binder's span.
-[Nested binder replay](../../tools/tests/test_holdfast_graded.py#_nested_symbolic_binders)
+Product and record elimination checks each pattern field's computation demand
+against its reconstructed allowance. An insufficient allowance reports the
+local binder's span.
+[Nested binder replay](../../tools/tests/test_holdfast_graded.py#_nested_symbolic_binders) · [Product and record replay](../../tools/tests/test_holdfast_graded.py#_symbolic_pair_and_record_payloads)
 
 Reports bind source digest and declaration span to Rocq replay and support
 digests. Replay proves the reported exact computation and type rows, including
