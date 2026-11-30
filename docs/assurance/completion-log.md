@@ -300,6 +300,13 @@ reproducible Rocq grammar
 (`27a38fdde4322a39e056ba89a1b0d0b2470338e55d91c37c4b584e27753ed1e9`).
 [Current support qualification](../../tools/toolchain/parser_checked.py)
 
+Binary byte offsets in the extracted parser preserve the located JSON and
+refusals at the 64 KiB source limit. Fresh support qualification and the
+parser migration comparison passed. In seven alternating warm WSL samples
+on a 63.5 KiB source, median native parse and serialization time fell from
+640.7 to 35.4 ms with identical framed output. The parser executable grew
+by 104 bytes. [Offset controls](../../tools/tests/test_holdfast_parser_checked.py)
+
 Together with the digest-guarded `Interpreter.v`
 (`69cfbdd086858ef37fa50eed10866379a51bd858113a9716331d88f9e46e7fde`) and
 `Validator_complete.v`
@@ -747,6 +754,12 @@ cannot reconstruct that actual; both calibration columns remain `n/a`.
 
 Landed: Tier A. Independent full reads cover the formatter, lints, compiler and
 atomic publication paths, owner predicates and independent preservation controls.
+
+The default pure check and emission share one parse and elaboration with
+linting. Formatting checks a separate snapshot when it changes the bytes.
+The [CLI controls](../../tools/tests/test_holdfast_authoring_cli.py) count checked
+parses. Seven alternating warm WSL pairs on [expressions.hf](../../examples/expressions.hf)
+reduced median handler time from 104.6 to 32.2 ms with identical output.
 
 <a id="q25u-add-pure-holdfast-editor-formatting-and-semantic-tokens"></a>
 
@@ -1724,6 +1737,17 @@ development delivery.
 
 #### Q25ba · Accept the synchronous component at the exact-artifact endpoint
 
+The scalar emitter erases descriptor self-copies and initializes the shared
+view in caller result storage. The packet checks its checksum before copying.
+In paired CompCert and Sail runs, moving the copy below checksum validation
+reduced checksum refusal from 1,492 to 779 retired instructions, 240 to 160
+peak stack bytes, 16 to 8 backing read bytes and 24 to 8 backing write bytes.
+The two builds matched on all four measurements for the other eight calls.
+Linked executable text fell from 8,696 to 8,664 bytes. Kernel replay and the frozen controls
+passed at the development endpoint.
+[Packet controls](../../tools/tests/test_holdfast_first_slice.py) ·
+[Observation contract](../language/first-release.md#first-slice-qualification)
+
 Partial source-proof delivery on 2026-11-09 under
 [first-slice qualification](../language/first-release.md#first-slice-qualification).
 [Inference rollback](../../tools/toolchain/elaborate.py) retains weak-head
@@ -2472,6 +2496,14 @@ is the default qualification profile, with no broader `--full` verdict.
 
 #### Q25at · Qualify checked synchronous frontend correspondence
 
+Packet lowering reads the runtime representations of parameters, returns,
+locals and intermediate scalar values from the checked elaboration. Resolved
+calls and integer operations retain their source sites. The checked lowering
+tests cover short-circuit order, exact syntax binding, explicit and contextual
+widths, and proof erasure. Whole-source correspondence remains open.
+[Lowering controls](../../tools/tests/test_holdfast_first_slice.py) ·
+[Proof erasure](../../tools/tests/test_holdfast_packet_erasure.py)
+
 The [packet ABI control](../../tools/tests/test_holdfast_first_slice.py#_packet_entry_abi)
 lowers a region rename and an explicit type argument to the same C apart from
 the source digest. Independently elaborated controls
@@ -2676,6 +2708,14 @@ Package graph discovery and elaboration share one validated syntax snapshot
 per module. In 13 alternating WSL samples of the weights and scale modules,
 median CPU time for package elaboration fell from 13.71 to 8.43 ms. Both
 modules emitted identical Gallina and syntax bindings.
+
+Locked package inspection collects syntax, navigation and generated origins
+from one package elaboration. Package assurance also compiles one unit per
+module with a shared versioned prelude and independently checks the compiled
+graph. The Scale and Weights fixture emits 165,938 bytes of linked Gallina
+and 327,096 bytes of standalone Gallina.
+[Inspection controls](../../tools/tests/test_holdfast_math_inspection.py) ·
+[Linked replay control](../../tools/tests/test_holdfast_package_binders.py)
 
 <a id="q25cn-expose-the-actual-build-graph-through-bsp"></a>
 
