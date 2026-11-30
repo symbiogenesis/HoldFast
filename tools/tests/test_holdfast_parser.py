@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import MAX_SOURCE_BYTES, HoldFastError, parser
+from toolchain import MAX_SOURCE_BYTES, HoldFastError, parser, surface
 from toolchain.cli import holdfast_parser as cli
 
 
@@ -354,6 +354,24 @@ def _batch_worker_parity() -> None:
         parser.reset_worker()
 
 
+def _qualified_local_constructor_spans() -> None:
+    pattern = b"Library.Data.Frame(Extent: extent, Samples: samples)"
+    sources = (
+        b"module M; definition Nat Read(Frame frame) => let " + pattern + b" = frame in extent;",
+        b"module M; Nat ReadBlock(Frame frame) { let " + pattern + b" = frame; return extent; }",
+    )
+    with parser.cached_build(TOOLS.parent) as compiled:
+        for source in sources:
+            for layout in (False, True):
+                tree = parser.parse_source(compiled, source, surface=True, layout=layout)["ast"]
+                [node] = [node for node in surface.nodes(tree) if node["kind"] == "constructor_pattern"]
+                name = node["name"]
+                if not isinstance(name, dict):
+                    raise TypeError("constructor pattern has no located name")
+                surface._exact_span(source, node, pattern)
+                surface._exact_span(source, name, b"Library.Data.Frame")
+
+
 def cases() -> list[Case]:
     return [Case("constant-callable-oracle-is-required", _constant_callable_oracle_required),
             Case("extended-expression-oracle-is-required", _extended_expression_oracle_required),
@@ -365,4 +383,5 @@ def cases() -> list[Case]:
             Case("generator-failure-without-receipt", _failed_build),
             Case("qualification-rechecks-tested-inputs", _qualification_freshness),
             Case("cli-failure-without-output", _cli),
-            Case("batch-worker-matches-single-shot-modes", _batch_worker_parity, lane="toolchain")]
+            Case("batch-worker-matches-single-shot-modes", _batch_worker_parity, lane="toolchain"),
+            Case("qualified local constructor name spans", _qualified_local_constructor_spans, lane="toolchain")]
