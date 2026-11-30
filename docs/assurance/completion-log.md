@@ -2547,6 +2547,21 @@ include a signed increment whose guard admits the maximum and a decrement whose
 guard admits the minimum. The kernel audit reported zero solver-trusted
 assumptions. Full source-package correspondence remains open.
 
+The indexed-union replay checks contextual lambda results, conditional
+results and nested matches under constructor-derived index equalities. Rocq
+checks the dependent result equations with closed assumptions. Controls
+refuse an incompatible callback index, a mismatched branch and a use of an
+equality from a sibling arm.
+[Indexed-union replay](../../tools/tests/test_holdfast_indexed_union.py)
+
+The composed Span replay holds a read-only slice live across a disjoint
+update. The emitted function passes two bytes through a length-indexed vector
+with checked exact computation grades. Both bounded indices replay in Rocq
+with the expected result and owner post-state. An insufficient grade, a
+smaller index bound and an overlapping write to the owner refuse during
+ordinary elaboration. This evidence reaches the mathematical model.
+[Composed fixtures](../../tools/toolchain/elaboration_check.py#fixtures)
+
 The [inline assertion replay](../../tools/tests/test_holdfast_inline_witnesses.py)
 uses scoped Boolean equalities from ordinary `Nat` comparison guards. Five
 independent consumers compile and replay in Rocq with zero assumptions. They
@@ -3409,6 +3424,12 @@ samples after one warm-up. Both implementations solved every inequality in
 these samples, which exclude Rocq compilation and kernel replay.
 [Grade solver replay](../../tools/tests/test_holdfast_graded_inference.py)
 
+For a conditional with symbolic callback grades, bounded demand uses the
+maximum of the branch demands. Rocq checks the sufficient allowance for
+all natural valuations. Both branch orders refuse an allowance that covers
+only one demand, and the failure identifies the affected binder.
+[Symbolic branch replay](../../tools/tests/test_holdfast_graded.py#_symbolic_bound_branches)
+
 The default mathematical elaborator replays graded definitions before
 lowering the accepted binders. It binds the source, certificate and Rocq
 support into each receipt digest. The locked package producer records those
@@ -3978,6 +3999,14 @@ same pinned Rust revision rejects the direct spelling and both controls with
 E0506 in all four modes. Each accepts the `split_at_mut` rewrite and passes
 the 16 observation inputs.
 [Branch-view comparison](../language/loan-analysis.md#branch-local-view-use)
+
+Nested and grouped projections keep their loan route through the final
+access, including both indices of a nested sequence read. A new exclusive
+grant after the final field read replays the copied byte, owner writeback and
+frame in Rocq. Moving that grant earlier is refused. The graph diagnostic
+reports the competing grant, original grant and live use at their source
+spans.
+[Projected loan replay](../../tools/tests/test_holdfast_loan_returns.py#_nested_projection_loans)
 
 In the correlated indexed call, the same Boolean chooses a read-only slice
 and the owner write that must preserve it. A common call reads the selected

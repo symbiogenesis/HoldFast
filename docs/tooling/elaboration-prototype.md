@@ -498,10 +498,10 @@ and GMP runtime. A late input change withdraws the receipt.
 
 The composed Span fixture holds a read-only slice live across a disjoint
 owner write. It passes the observed bytes through a graded function whose
-zero-use length indexes its input and output vectors, then selects an element
-with a bounded index. Rocq checks both selections and the caller's post-state.
-Three source edits exercise an insufficient grade,
-a mismatched index and a write overlapping the live slice.
+length indexes its input and output vectors with zero computation demand,
+then selects an element with a bounded index. Rocq checks both selections
+and the caller's post-state. Three source edits exercise an insufficient
+grade, a mismatched index and a write overlapping the live slice.
 [Replay fixtures](../../tools/toolchain/elaboration_check.py#fixtures)
 
 Each `assert`, including its `by` steps, emits a span-indexed
