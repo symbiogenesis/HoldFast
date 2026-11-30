@@ -369,13 +369,12 @@ public Result<ValidatedPacket<'dst>, ValidationError> PrepareAndValidatePacket<r
     {
         return Err(LengthOutOfBounds);
     }
-    CopyPacketToDst(ref dst, in pkt, payloadLen);
     let actualChecksum = ComputePacketChecksum(in pkt, rawLen, payloadLen);
     if (actualChecksum != expectedChecksum)
     {
-        dst.Fill(0, 8, 0x00);
         return Err(ChecksumRejected);
     }
+    CopyPacketToDst(ref dst, in pkt, payloadLen);
     return Ok(ValidatedPacket(payloadLen, in dst.Slice(4, payloadLen).ReadOnly()));
 }
 
