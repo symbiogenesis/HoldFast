@@ -44,8 +44,8 @@ def _result(value: str = "8", value_type: str = "Nat") -> dict[str, object]:
     return {"ok": True, "sourceHash": _DIGEST, "valueType": value_type, "value": value}
 
 
-def _process(response: dict[str, object]) -> playground.subprocess.CompletedProcess[bytes]:
-    return playground.subprocess.CompletedProcess([], 0, json.dumps(response).encode(), b"")
+def _reply(response: dict[str, object]) -> tuple[int, bytes]:
+    return (0, json.dumps(response).encode())
 
 
 def _http_whole_language_request_shape() -> None:
@@ -60,21 +60,23 @@ def _http_dispatch_and_strict_fields() -> None:
     with _running() as server:
         parser = server.mathematical_parser
         request = {"source": _SOURCE, "expression": "Last()", "valueType": "Nat"}
-        with patch.object(playground.subprocess, "run", return_value=_process(_result())) as worker:
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(_result())) as worker:
             ensure(_post(server, "/api/evaluate", request) == _result(),
                    "mathematical HTTP response changed its exact source or typed value")
-        forwarded = json.loads(cast("bytes", worker.call_args.kwargs["input"]))
-        ensure(forwarded == {**request, "action": "evaluate"},
+        _, command, header, payload = worker.call_args.args
+        forwarded = json.loads(payload)
+        ensure(forwarded == {**request, "action": "evaluate"}
+               and header == f"{len(payload)} {playground.COMPILER_TIMEOUT_SECONDS - 0.5}\n".encode(),
                "HTTP dispatch changed authored input")
-        invocation = cast("list[str]", worker.call_args.args[0])
-        ensure(_SOURCE not in " ".join(invocation) and "Last()" not in " ".join(invocation),
+        ensure(command[:3] == [sys.executable, "-I", "-c"] and len(command) == 4
+               and _SOURCE not in " ".join(command) and "Last()" not in " ".join(command),
                "authored mathematical source or expression became an executable argument")
-        ensure(worker.call_args.kwargs["timeout"] == playground.COMPILER_TIMEOUT_SECONDS,
+        ensure(worker.call_args.kwargs["timeout_seconds"] == playground.COMPILER_TIMEOUT_SECONDS,
                "mathematical compilation escaped the isolated worker timeout")
         compile_reply: dict[str, object] = {
             "ok": True, "sourceHash": _DIGEST, "module": "Indexed", "gallina": "Module Indexed.\nEnd Indexed.\n",
             "editorServices": False, "findings": []}
-        with patch.object(playground.subprocess, "run", return_value=_process(compile_reply)):
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(compile_reply)):
             ensure(_post(server, "/api/compile", {"source": _SOURCE}) == compile_reply,
                    "mathematical compilation lost its Gallina result")
         invalid_requests: tuple[tuple[str, dict[str, object]], ...] = (
@@ -85,7 +87,7 @@ def _http_dispatch_and_strict_fields() -> None:
             ("/api/evaluate", {**request, "expression": "x" * 4097}),
             ("/api/compile", {"source": _SOURCE, "mode": {"name": "mathematical"}}),
         )
-        with patch.object(playground.subprocess, "run") as worker:
+        with patch.object(playground._BATCH_WORKER, "request") as worker:
             for path, payload in invalid_requests:
                 status, _, _ = _http(server, path, payload)
                 ensure(status == 400, f"invalid mathematical request reached {path}")
@@ -107,7 +109,7 @@ def _worker_reply_binding() -> None:
              "error": {"kind": "invented", "message": "wrong length", "line": 1, "column": 1}},
         )
         for response in malformed:
-            with patch.object(playground.subprocess, "run", return_value=_process(response)):
+            with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(response)):
                 refused = _post(server, "/api/evaluate", request)
             ensure(refused["ok"] is False and refused["sourceHash"] == _DIGEST
                    and cast("dict[str, object]", refused["error"])["kind"] == "internal"
@@ -118,20 +120,30 @@ def _worker_reply_binding() -> None:
         semantic: dict[str, object] = {"ok": False, "sourceHash": _DIGEST, "error": semantic_error}
         for kind in ("type", "inference", "protocol", "grade"):
             semantic_error["kind"] = kind
-            with patch.object(playground.subprocess, "run", return_value=_process(semantic)):
+            with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(semantic)):
                 ensure(_post(server, "/api/evaluate", request) == semantic,
                        "semantic mathematical refusal was replaced with a success or infrastructure error")
-        with patch.object(playground.subprocess, "run",
-                          side_effect=playground.subprocess.TimeoutExpired("worker", playground.COMPILER_TIMEOUT_SECONDS)):
+        with patch.object(playground._BATCH_WORKER, "request",
+                          side_effect=subprocess.TimeoutExpired("worker", playground.COMPILER_TIMEOUT_SECONDS)):
             refused = _post(server, "/api/evaluate", request)
         ensure(refused["ok"] is False and refused["sourceHash"] == _DIGEST
                and cast("dict[str, object]", refused["error"])["kind"] == "timeout",
                "mathematical worker timeout retained a successful or unbound result")
-        with patch.object(playground.subprocess, "run", return_value=_process(_result())):
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(_result())):
             ensure(_post(server, "/api/evaluate", request) == _result(),
                    "mathematical transport failed recovery after rejected worker replies")
-        interrupted = playground.subprocess.CompletedProcess([], TIMEOUT_EXIT, b"", b"")
-        with patch.object(playground.subprocess, "run", return_value=interrupted):
+        batch_request = playground._BATCH_WORKER.request
+
+        def interrupted(key: object, command: list[str], header: bytes, payload: bytes, *,
+                        timeout_seconds: float, max_body_bytes: int, timeout_exit: int) -> tuple[int, bytes]:
+            script = ("import sys; data = sys.stdin.buffer; "
+                      "data.read(int(data.readline().split()[0])); "
+                      f"raise SystemExit({TIMEOUT_EXIT})")
+            return batch_request((key, "interrupted"), [*command[:3], script], header, payload,
+                                 timeout_seconds=timeout_seconds, max_body_bytes=max_body_bytes,
+                                 timeout_exit=timeout_exit)
+
+        with patch.object(playground._BATCH_WORKER, "request", side_effect=interrupted):
             refused = _post(server, "/api/evaluate", request)
         ensure(cast("dict[str, object]", refused["error"])["kind"] == "timeout",
                "native tool interruption lost its timeout outcome")
@@ -173,25 +185,25 @@ def _changed_parser_refuses() -> None:
         initial = _post(server, "/api/compiler-generation", {})
         ensure(initial.get("current") is True, "prepared compiler generation unavailable")
 
-        def replace_during_worker(*_args: object, **_kwargs: object) -> playground.subprocess.CompletedProcess[bytes]:
+        def replace_during_worker(*_args: object, **_kwargs: object) -> tuple[int, bytes]:
             parser.write_bytes(b"replaced parser with different executable bytes")
-            return _process({"ok": True, "sourceHash": _DIGEST, "module": "Indexed", "gallina": "stale terms",
+            return _reply({"ok": True, "sourceHash": _DIGEST, "module": "Indexed", "gallina": "stale terms",
                              "editorServices": False, "findings": []})
 
         request = {"source": _SOURCE}
-        with patch.object(playground.subprocess, "run", side_effect=replace_during_worker) as worker:
+        with patch.object(playground._BATCH_WORKER, "request", side_effect=replace_during_worker) as worker:
             refused = _post(server, "/api/compile", request)
         ensure(worker.call_count == 1 and refused["ok"] is False and "gallina" not in refused,
                "parser changed during compilation retained its earlier successful result")
         ensure(_post(server, "/api/compiler-generation", {}) == {**initial, "current": False},
                "changed dependency retained the prepared diagnostic generation")
-        with patch.object(playground.subprocess, "run") as worker:
+        with patch.object(playground._BATCH_WORKER, "request") as worker:
             status, _, body = _http(server, "/api/compile", request)
         response = cast("dict[str, object]", json.loads(body))
         ensure(status != 200 or response.get("ok") is False,
                "changed native parser identity retained mathematical compile authority")
         ensure(not worker.called, "changed native parser launched an isolated compiler worker")
-        with patch.object(playground.subprocess, "run") as worker:
+        with patch.object(playground._BATCH_WORKER, "request") as worker:
             pure = _post(server, "/api/compile", {"source": _PURE})
         ensure(pure["ok"] is False and pure["editorServices"] is False and not worker.called,
                "changed parser retained authority for ordinary functions")
@@ -243,15 +255,15 @@ def _mathematical_ref_contract_reply_validation() -> None:
                                 "module": "Contracts", "gallina": "checked-source terms", "editorServices": False,
                                 "findings": [finding, additional]}
     with _running() as server:
-        with patch.object(playground.subprocess, "run", return_value=_process(reply)):
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(reply)):
             ensure(_post(server, "/api/compile", {"source": source}) == reply,
                    "valid ref contract warning prevented mathematical compilation")
         misplaced = {**reply, "findings": [{**finding, "column": 12}]}
-        with patch.object(playground.subprocess, "run", return_value=_process(misplaced)):
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(misplaced)):
             result = _post(server, "/api/compile", {"source": source})
         ensure(result["ok"] is False and "findings" not in result, "a warning in whitespace reached the browser")
         for extra in ([finding, finding], [additional, finding], [{**finding, "code": "HOLDFAST134"}]):
-            with patch.object(playground.subprocess, "run", return_value=_process({**reply, "findings": extra})):
+            with patch.object(playground._BATCH_WORKER, "request", return_value=_reply({**reply, "findings": extra})):
                 result = _post(server, "/api/compile", {"source": source})
             ensure(result["ok"] is False and "findings" not in result,
                    "invalid finding order or an opt-in finding reached the browser")
@@ -310,18 +322,18 @@ def _mathematical_naming_reply_validation() -> None:
         {**valid, "sourceHash": hashlib.sha256(b"old source").hexdigest()},
     )
     with _running() as server:
-        with patch.object(playground.subprocess, "run", return_value=_process(valid)):
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(valid)):
             ensure(_post(server, "/api/compile", request) == valid,
                    "valid naming warnings prevented mathematical compilation")
         for response in malformed:
-            with patch.object(playground.subprocess, "run", return_value=_process(response)):
+            with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(response)):
                 refused = _post(server, "/api/compile", request)
             ensure(refused["ok"] is False and refused["sourceHash"] == digest
                    and cast("dict[str, object]", refused["error"])["kind"] == "internal"
                    and "gallina" not in refused and "findings" not in refused,
                    "invalid naming findings retained compilation output or a clean warning result")
         with patch.object(playground, "MAX_AUTHORING_FINDINGS", 0), \
-                patch.object(playground.subprocess, "run", return_value=_process(valid)):
+                patch.object(playground._BATCH_WORKER, "request", return_value=_reply(valid)):
             refused = _post(server, "/api/compile", request)
         ensure(refused["ok"] is False and "gallina" not in refused,
                "mathematical naming findings escaped their configured count budget")
@@ -329,14 +341,14 @@ def _mathematical_naming_reply_validation() -> None:
         underscored: dict[str, object] = {
             **valid, "sourceHash": hashlib.sha256(underscored_source.encode()).hexdigest(),
             "findings": [{**finding, "message": "generic type parameter 'T_value' should use PascalCase"}]}
-        with patch.object(playground.subprocess, "run", return_value=_process(underscored)):
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(underscored)):
             ensure(_post(server, "/api/compile", {**request, "source": underscored_source}) == underscored,
                    "capital-initial name with underscores was confused with PascalCase")
         capital_source = source.replace("element", "T")
         capital: dict[str, object] = {
             **valid, "sourceHash": hashlib.sha256(capital_source.encode()).hexdigest(),
             "findings": [{**finding, "message": "generic type parameter 'T' should use PascalCase", "column": 30}]}
-        with patch.object(playground.subprocess, "run", return_value=_process(capital)):
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(capital)):
             refused = _post(server, "/api/compile", {**request, "source": capital_source})
         ensure(refused["ok"] is False and "findings" not in refused,
                "clean PascalCase type received a fabricated naming warning")
@@ -345,11 +357,11 @@ def _mathematical_naming_reply_validation() -> None:
                                     "message": "generic type parameter 'item' should use PascalCase"}
         reordered: dict[str, object] = {
             **valid, "sourceHash": hashlib.sha256(two_source.encode()).hexdigest(), "findings": [later, finding]}
-        with patch.object(playground.subprocess, "run", return_value=_process(reordered)):
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(reordered)):
             refused = _post(server, "/api/compile", {**request, "source": two_source})
         ensure(refused["ok"] is False and "findings" not in refused,
                "out-of-order worker naming coordinates bypassed complete reply validation")
-        with patch.object(playground.subprocess, "run", return_value=_process(valid)):
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(valid)):
             ensure(_post(server, "/api/compile", request) == valid,
                    "mathematical naming transport failed recovery after malformed warnings")
         pattern_source = (
@@ -371,7 +383,7 @@ def _mathematical_naming_reply_validation() -> None:
             "editorServices": False,
             "findings": [retired_finding],
         }
-        with patch.object(playground.subprocess, "run", return_value=_process(retired_payload)):
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(retired_payload)):
             refused = _post(server, "/api/compile", {"source": pattern_source})
         ensure(refused["ok"] is False and "findings" not in refused,
                "retired HOLDFAST106 finding code bypassed reply validation")
@@ -406,12 +418,12 @@ def _pure_authoring_rejects_mathematical_lint() -> None:
         **clean, "findings": [{"code": "HOLDFAST105", "message": "unsupported generic type naming finding",
                               "line": 1, "column": 1}]}
     with _running() as server:
-        with patch.object(playground.subprocess, "run", return_value=_process(invalid)):
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(invalid)):
             refused = _post(server, "/api/authoring", {"source": _PURE})
         ensure(refused["ok"] is False and cast("dict[str, object]", refused["error"])["kind"] == "internal"
                and "findings" not in refused and "bindingPreview" not in refused,
                "pure authoring accepted a mathematical-only naming finding")
-        with patch.object(playground.subprocess, "run", return_value=_process(clean)):
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(clean)):
             ensure(_post(server, "/api/authoring", {"source": _PURE}) == clean,
                    "pure authoring failed recovery after a refused mathematical finding")
 
@@ -1551,19 +1563,20 @@ def _assertion_reply_refusals() -> None:
     accepted = {"ok": True, "sourceHash": reply["sourceHash"], "module": "D", "gallina": "gallina",
                 "editorServices": False, "findings": []}
     with _running() as server:
-        with patch.object(playground.subprocess, "run", return_value=_process(reply)):
+        with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(reply)):
             ensure(_post(server, "/api/compile", {"source": source}) == reply, "a valid assertion goal was lost")
         for invalid in invalid_replies:
-            with patch.object(playground.subprocess, "run", return_value=_process(invalid)):
+            with patch.object(playground._BATCH_WORKER, "request", return_value=_reply(invalid)):
                 result = _post(server, "/api/compile", {"source": source})
             ensure(result["ok"] is False and "assertionGoal" not in result, "unbound assertion goal reached the browser")
-        with patch.object(playground.subprocess, "run", return_value=_process({**accepted, "checkedAssertions": [assertion]})):
+        with patch.object(playground._BATCH_WORKER, "request",
+                          return_value=_reply({**accepted, "checkedAssertions": [assertion]})):
             ensure(_post(server, "/api/compile", {"source": source})["checkedAssertions"] == [assertion],
                    "a checked assertion did not reach the browser")
         for invalid_assertions in ([], [assertion, assertion], [{**assertion, "column": start + 1}],
                                    [{**assertion, "branchFacts": [""]}], [{**assertion, "branchFacts": ["x" * 16_385]}]):
-            with patch.object(playground.subprocess, "run",
-                              return_value=_process({**accepted, "checkedAssertions": invalid_assertions})):
+            with patch.object(playground._BATCH_WORKER, "request",
+                              return_value=_reply({**accepted, "checkedAssertions": invalid_assertions})):
                 result = _post(server, "/api/compile", {"source": source})
             ensure(result["ok"] is False and "checkedAssertions" not in result, "invalid checked assertion reached the browser")
 
@@ -1579,7 +1592,7 @@ def _goal_reply_refusals() -> None:
         for invalid in ([{**goal, "name": "?it"}], [{**goal, "status": "checked"}], [{**goal, "line": True}],
                         [{**goal, "status": "unsupported"}], [{**goal, "context": "x" * 65537}],
                         [{**goal, "column": 32}], [goal, goal], []):
-            with patch.object(playground.subprocess, "run", return_value=_process({**reply, "goals": invalid})):
+            with patch.object(playground._BATCH_WORKER, "request", return_value=_reply({**reply, "goals": invalid})):
                 result = _post(server, "/api/compile", {"source": source})
             ensure("goals" not in result and result["ok"] is False, "malformed goals reached the browser")
         binding = server.mathematical_parser.with_suffix(".dependency")
@@ -1587,11 +1600,11 @@ def _goal_reply_refusals() -> None:
         server.compiler_inputs.append(binding)
         server.prepared_compiler_generation = server.current_compiler_generation()
 
-        def replace_frontend(*_args: object, **_kwargs: object) -> playground.subprocess.CompletedProcess[bytes]:
+        def replace_frontend(*_args: object, **_kwargs: object) -> tuple[int, bytes]:
             binding.write_bytes(b"after")
-            return _process({**reply, "goals": [goal]})
+            return _reply({**reply, "goals": [goal]})
 
-        with patch.object(playground.subprocess, "run", side_effect=replace_frontend):
+        with patch.object(playground._BATCH_WORKER, "request", side_effect=replace_frontend):
             changed = _post(server, "/api/compile", {"source": source})
         ensure("goals" not in changed and _post(server, "/api/compiler-generation", {})["current"] is False,
                "the old diagnostic survived a frontend dependency change")

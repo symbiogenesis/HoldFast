@@ -139,26 +139,26 @@ def _worker_boundary() -> None:
     source = b"source"
     digest = hashlib.sha256(source).hexdigest()
     refused = {"status": "unavailable", "reason": "syntax", "source_sha256": digest}
-    done = subprocess.CompletedProcess(["fixed"], 0, json.dumps(refused).encode(), b"")
-    with patch("toolchain.lsp_services.subprocess.run", return_value=done) as run:
+    done = (0, json.dumps(refused).encode())
+    with patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=done) as run:
         ensure(inspect_document(b"source") == {"status": "unavailable", "reason": "syntax"},
                "worker JSON was not consumed")
-        command = run.call_args.args[0]
-        ensure(command[1:3] == ["-I", "-c"] and command[-1] == "--inspect"
-               and run.call_args.kwargs["input"] == b"source"
-               and run.call_args.kwargs["timeout"] == 5,
+        _, command, header, payload = run.call_args.args
+        ensure(command[1:3] == ["-I", "-c"] and len(command) == 4
+               and header == b'6 ["--inspect"]\n' and payload == source
+               and run.call_args.kwargs["timeout_seconds"] == 5,
                "inspection did not use isolated fixed producer and timeout")
-    for done in (subprocess.CompletedProcess(["fixed"], 1, b"", b""),
-                 subprocess.CompletedProcess(["fixed"], 0, b"x" * (MAX_BODY_BYTES + 1), b""),
-                 subprocess.CompletedProcess(["fixed"], 0, b'{"status":"ok","status":"ok"}', b""),
-                 *[subprocess.CompletedProcess([], 0, json.dumps(raw).encode(), b"")
+    for done in ((1, b""),
+                 (0, b"x" * (MAX_BODY_BYTES + 1)),
+                 (0, b'{"status":"ok","status":"ok"}'),
+                 *[(0, json.dumps(raw).encode())
                    for raw in ({"status": "unavailable", "reason": "syntax"},
                                {**refused, "source_sha256": hashlib.sha256(b"other").hexdigest()},
                                {**refused, "source_sha256": None},
                                {**refused, "source_sha256": [digest]})]):
-        with patch("toolchain.lsp_services.subprocess.run", return_value=done):
+        with patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=done):
             _refuses(lambda: inspect_document(b"source"), "bad worker output accepted")
-    with patch("toolchain.lsp_services.subprocess.run", side_effect=subprocess.TimeoutExpired("fixed", 5)):
+    with patch("toolchain.lsp_worker._BATCH_WORKER.request", side_effect=subprocess.TimeoutExpired("fixed", 5)):
         _refuses(lambda: inspect_document(b"source"), "worker timeout accepted")
 
 
@@ -173,16 +173,18 @@ def _inspection_worker_source_binding() -> None:
         producer = (patch.object(lsp_worker, "inspect_source", side_effect=result)
                     if isinstance(result, HoldFastError) else
                     patch.object(lsp_worker, "inspect_source", return_value=copy.deepcopy(result)))
-        with (patch.object(lsp_worker.sys, "stdin", SimpleNamespace(buffer=BytesIO(source))),
-              patch.object(lsp_worker.sys, "stdout", SimpleNamespace(
-                  write=lambda text, output=output: output.write(text.encode()))),
-              patch.object(lsp_worker.sys, "argv", ["worker", "--inspect"]),
+        frame = f'{len(source)} ["--inspect"]\n'.encode() + source
+        with (patch.object(lsp_worker.sys, "stdin", SimpleNamespace(buffer=BytesIO(frame))),
+              patch.object(lsp_worker.sys, "stdout", SimpleNamespace(buffer=output)),
               producer):
-            ensure(lsp_worker.main() == 0, "inspection worker failed to encode a bounded response")
-        raw = json.loads(output.getvalue())
+            ensure(lsp_worker.serve_batch() == 0, "inspection worker failed to encode a bounded response")
+        output.seek(0)
+        code, size = map(int, output.readline().split())
+        body = output.read()
+        ensure(code == 0 and size == len(body) <= MAX_BODY_BYTES, "invalid bounded inspection reply frame")
+        raw = json.loads(body)
         ensure(raw["source_sha256"] == digest and raw["status"] == expected,
                "inspection worker omitted the exact original-byte binding")
-        ensure(len(output.getvalue()) <= MAX_BODY_BYTES, "inspection binding exceeded the worker bound")
         ensure(raw.get("reason") == reason, "inspection worker lost its explicit refusal")
 
 
@@ -191,8 +193,8 @@ def _stale_inspection_transport_recovery() -> None:
     original = _facts()
     stale = {**original, "source_sha256": hashlib.sha256(_TEXT.replace("Demo", "OldM").encode()).hexdigest()}
     current = {**original, "source_sha256": hashlib.sha256(_TEXT.encode()).hexdigest()}
-    outcomes = [subprocess.CompletedProcess([], 0, json.dumps(raw).encode(), b"") for raw in (stale, current)]
-    with patch("toolchain.lsp_services.subprocess.run", side_effect=outcomes) as run:
+    outcomes = [(0, json.dumps(raw).encode()) for raw in (stale, current)]
+    with patch("toolchain.lsp_worker._BATCH_WORKER.request", side_effect=outcomes) as run:
         response = server.handle(_request("textDocument/hover", _params()))
         ensure(_error_code(response) == -32803 and not server._inspection_cache,
                "stale worker facts were published or cached against another source")

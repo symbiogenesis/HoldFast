@@ -192,15 +192,15 @@ def _http_compiler() -> None:
         ensure(preview["ok"] is True and preview["bindingPreview"] != bare and original["ok"] is False
                and original["sourceHash"] == preview["sourceHash"] == hashlib.sha256(bare.encode()).hexdigest(),
                "authoring preview changed the source consumed by compilation")
-        with patch.object(playground.subprocess, "run", side_effect=playground.subprocess.TimeoutExpired("worker", 5)):
+        with patch.object(playground._BATCH_WORKER, "request", side_effect=playground.subprocess.TimeoutExpired("worker", 5)):
             timeout = _post(server, "/api/compile", {"source": _SOURCE})
         ensure(timeout["ok"] is False and timeout["editorServices"] is False
                and cast("dict[str, object]", timeout["error"])["kind"] == "timeout",
                "worker timeout masqueraded as completed compilation")
         malformed = {"ok": False, "sourceHash": digest,
                      "error": {"kind": [], "message": "bad", "line": 1, "column": 1}}
-        process = playground.subprocess.CompletedProcess([], 0, json.dumps(malformed).encode(), b"")
-        with patch.object(playground.subprocess, "run", return_value=process):
+        process = (0, json.dumps(malformed).encode())
+        with patch.object(playground._BATCH_WORKER, "request", return_value=process):
             refused = _post(server, "/api/compile", {"source": _SOURCE})
         ensure(refused["ok"] is False and cast("dict[str, object]", refused["error"])["kind"] == "internal",
                "malformed worker result escaped schema checking")
@@ -287,13 +287,13 @@ def _authoring_worker_refusals() -> None:
     malformed.append({**valid, "findings": [{**finding, "line": 1, "column": 6}]})
     with _running() as server:
         for response in malformed:
-            process = playground.subprocess.CompletedProcess([], 0, json.dumps(response).encode(), b"")
-            with patch.object(playground.subprocess, "run", return_value=process):
+            process = (0, json.dumps(response).encode())
+            with patch.object(playground._BATCH_WORKER, "request", return_value=process):
                 refused = _post(server, "/api/authoring", {"source": source})
             ensure(refused["ok"] is False and cast("dict[str, object]", refused["error"])["kind"] == "internal"
                    and "findings" not in refused and "bindingPreview" not in refused,
                    "malformed authoring worker reply escaped complete-result validation")
-        with patch.object(playground.subprocess, "run", side_effect=playground.subprocess.TimeoutExpired("worker", 5)):
+        with patch.object(playground._BATCH_WORKER, "request", side_effect=playground.subprocess.TimeoutExpired("worker", 5)):
             refused = _post(server, "/api/authoring", {"source": source})
         ensure(refused["ok"] is False and cast("dict[str, object]", refused["error"])["kind"] == "timeout",
                "authoring worker timeout masqueraded as completed analysis")

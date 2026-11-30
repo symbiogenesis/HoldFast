@@ -138,21 +138,20 @@ def _malformed_repairs_and_late_results_refuse() -> None:
            "recovery reply survived producer-generation invalidation")
     ensure(server.documents[_URI] is snapshot, "late recovery mutated the source")
     with (
-        patch("toolchain.lsp_recovery.subprocess.run", return_value=subprocess.CompletedProcess(
-            [], 0, b'{"status":"unavailable","source_sha256":"stale"}', b"")),
+        patch("toolchain.lsp_worker._BATCH_WORKER.request",
+              return_value=(0, b'{"status":"unavailable","source_sha256":"stale"}')),
         raises(InspectionError, msg="worker recovery accepted a stale source binding"),
     ):
         inspect_recovery(snapshot.source, cursor)
     ensure(hashlib.sha256(snapshot.source).hexdigest() != "stale", "digest control did not differ")
     with (
-        patch("toolchain.lsp_recovery.subprocess.run", side_effect=subprocess.TimeoutExpired([], 5)),
+        patch("toolchain.lsp_worker._BATCH_WORKER.request", side_effect=subprocess.TimeoutExpired([], 5)),
         raises(InspectionError, msg="timed-out recovery worker supplied proposals"),
     ):
         inspect_recovery(snapshot.source, cursor)
     with (
         patch("toolchain.lsp_worker.MAX_BODY_BYTES", 1),
-        patch(
-            "toolchain.lsp_recovery.subprocess.run", return_value=subprocess.CompletedProcess([], 0, b"{}", b"")),
+        patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=(0, b"{}")),
         raises(InspectionError, msg="over-budget recovery worker supplied a partial result"),
     ):
         inspect_recovery(snapshot.source, cursor)

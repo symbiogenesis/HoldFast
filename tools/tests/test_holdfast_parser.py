@@ -229,13 +229,17 @@ def _qualification_freshness() -> None:
         inputs, toolchain = {"source": "original"}, {"compiler": "original"}
         surface_fixture = root / parser.SURFACE_FIXTURE
         surface_fixture.parent.mkdir(parents=True)
+        surface_oracle = root / parser.SURFACE_ORACLE
+        surface_oracle.parent.mkdir(parents=True)
         constant_example = example.with_name("constants.hf")
         expression_example = example.with_name("expressions.hf")
         constant_source = source + b"// const"
         expression_source = source + b"// expressions"
-        for change in ("source", "toolchain", "generated", "executable", "example", "surface", "constant", "expression", "none"):
+        for change in ("source", "toolchain", "generated", "executable", "example", "surface", "oracle",
+                       "constant", "expression", "none"):
             example.write_bytes(source)
             surface_fixture.write_bytes(source)
+            surface_oracle.write_bytes(b"fixture oracle")
             constant_example.write_bytes(constant_source)
             expression_example.write_bytes(expression_source)
             for name in (*parser.GENERATED, "holdfast-parser"):
@@ -256,6 +260,8 @@ def _qualification_freshness() -> None:
                     example.write_bytes(source + b"// changed")
                 elif mode == "surface" and surface:
                     surface_fixture.write_bytes(source + b"// changed")
+                elif mode == "oracle":
+                    surface_oracle.write_bytes(b"changed fixture oracle")
                 elif mode == "constant" and _source == constant_source:
                     constant_example.write_bytes(constant_source + b"// changed")
                 elif mode == "expression" and _source == expression_source:
@@ -266,7 +272,7 @@ def _qualification_freshness() -> None:
                     patch.object(parser, "build", return_value=compiled), \
                     patch.object(parser, "_run_pure_fixtures", return_value=["independent"]), \
                     patch.object(parser, "_surface_layout_fixture", return_value="original-surface-tokens-and-comments"), \
-                    patch.object(parser.holdfast_surface, "qualify", return_value=["surface-independent"]), \
+                    patch.object(surface, "qualify", return_value=["surface-independent"]), \
                     patch.object(parser, "parse_source", side_effect=parse_example), \
                     patch.object(parser, "_inputs", return_value={"source": "changed"} if change == "source" else inputs), \
                     patch.object(parser, "_toolchain", return_value={"compiler": "changed"} if change == "toolchain" else toolchain):
@@ -277,6 +283,10 @@ def _qualification_freshness() -> None:
                     ensure(not latest.exists(), "refused qualification preserved a stale passing report")
                 else:
                     ensure(change == "none", f"changed {change} accepted after qualification fixtures")
+                    ensure(report["qualification_inputs"] == {
+                        path: hashlib.sha256((root / path).read_bytes()).hexdigest()
+                        for path in (parser.SURFACE_ORACLE, *parser.QUALIFICATION_EXAMPLES)
+                    }, "qualification omitted fixture input identities")
                     ensure(report["example"] == {"path": "examples/pure.hf",
                                                   "source_sha256": hashlib.sha256(source).hexdigest()},
                            "qualification omitted tested example byte identity")

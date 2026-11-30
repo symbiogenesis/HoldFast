@@ -2876,10 +2876,19 @@ def _sequence(value: Json, description: str) -> list[Json]:
     return value
 
 
-def _exact_span(source: bytes, value: dict[str, Json], spelling: bytes) -> None:
-    start = source.index(spelling)
-    if value.get("span") != [start, start + len(spelling)]:
+def _exact_span(source: bytes, value: dict[str, Json], spelling: bytes, *, after: int = 0) -> int:
+    start = source.index(spelling, after)
+    end = start + len(spelling)
+    if value.get("span") != [start, end]:
         raise ValueError(f"surface original-byte span differs for {spelling!r}")
+    return end
+
+
+def _literal_span(source: bytes, node: dict[str, Json], spelling: bytes, *, after: int = 0, **fields: Json) -> int:
+    for field, expected in fields.items():
+        if node.get(field) != expected:
+            raise ValueError(f"surface {spelling!r} literal {field} differs from {expected!r}")
+    return _exact_span(source, node, spelling, after=after)
 
 
 def _contract_roles(owner: dict[str, Json], roles: list[str]) -> list[dict[str, Json]]:
@@ -3043,12 +3052,8 @@ def _literal_pattern_roles(source: bytes, result: dict[str, Json]) -> None:
                 ("string_pattern", b'"ready"'), ("string_pattern", b'"// {\\"}"'),
                 ("string_pattern", b'""'), ("character_pattern", b"'\\\\'"),
                 ("character_pattern", b"'('"), ("string_pattern", b'"closed"'))
-    if len(patterns) != len(expected):
-        raise ValueError("surface literal pattern roles are missing or conflated with expressions")
     for pattern, (kind, spelling) in zip(patterns, expected, strict=True):
-        if pattern.get("kind") != kind or pattern.get("value") != spelling.decode("utf-8"):
-            raise ValueError("surface literal pattern lost its raw spelling or literal kind")
-        _exact_span(source, pattern, spelling)
+        _literal_span(source, pattern, spelling, kind=kind, value=spelling.decode("utf-8"))
     classify = _named(result.get("ast"), "definition", "Classify")
     motive = _object(_object(classify.get("value"), "literal match").get("motive"), "literal match motive")
     if _texts(motive.get("name")) != ["token"]:
@@ -4217,14 +4222,8 @@ def _indexed_constructor_roles(source: bytes, result: dict[str, Json]) -> None:
 
 def _numeric_pattern_roles(source: bytes, result: dict[str, Json]) -> None:
     patterns = [node for node in nodes(result.get("ast")) if node.get("kind") == "nat_pattern"]
-    expected = ((b"0u8", "0", "u8"), (b"0b01", "0b01", ""))
-    if len(patterns) != len(expected):
-        raise ValueError("surface represented numeric pattern count differs")
-    for pattern, (spelling, digits, suffix) in zip(patterns, expected, strict=True):
-        start = source.index(spelling)
-        if (pattern.get("value") != digits or pattern.get("suffix") != suffix
-                or pattern.get("span") != [start, start + len(spelling)]):
-            raise ValueError("surface numeric pattern lost spelling, representation or byte span")
+    for pattern, (digits, suffix) in zip(patterns, (("0", "u8"), ("0b01", "")), strict=True):
+        _literal_span(source, pattern, (digits + suffix).encode(), value=digits, suffix=suffix)
 
 
 def _handler_roles(result: dict[str, Json]) -> None:
@@ -4615,17 +4614,9 @@ def _numeric_separator_roles(source: bytes, result: dict[str, Json]) -> None:
                       key=span_start)
     expected = (("1_024", "usize"), ("1_000", ""), ("1_024", ""),
                 ("0b1010_0011", "byte"), ("0xA_3", "u8"), ("0xFF_FF", "u16"), ("1_0", ""))
-    if len(literals) != len(expected):
-        raise ValueError("numeric separators changed literal or pattern boundaries")
     cursor = 0
     for literal, (digits, suffix) in zip(literals, expected, strict=True):
-        if literal.get("value") != digits or literal.get("suffix") != suffix:
-            raise ValueError("numeric separator spelling or representation suffix differs")
-        spelling = (digits + suffix).encode()
-        start = source.index(spelling, cursor)
-        cursor = start + len(spelling)
-        if literal.get("span") != [start, cursor]:
-            raise ValueError("numeric separator original-byte span differs")
+        cursor = _literal_span(source, literal, (digits + suffix).encode(), after=cursor, value=digits, suffix=suffix)
 
 
 def _numeric_separator_limits(parse: Callable[[bytes], dict[str, Json]]) -> None:
@@ -4785,14 +4776,10 @@ def _raw_string_and_format_roles(source: bytes, result: dict[str, Json]) -> None
     single_spelling = b'"""exact "quoted" \\raw caf\xc3\xa9"""'
     multi_spelling = b'"""\n    VERSION 1\n    MODE "STRICT" \\raw\n    """'
     for node, spelling in ((single, single_spelling), (multi, multi_spelling)):
-        if node.get("kind") != "string" or node.get("value") != spelling.decode("utf-8"):
-            raise ValueError("raw string literal changed its AST kind or raw spelling")
-        _exact_span(source, node, spelling)
+        _literal_span(source, node, spelling, kind="string", value=spelling.decode("utf-8"))
     pattern = next(node for node in nodes(tree) if node.get("kind") == "string_pattern")
     pattern_spelling = b'""""matched """ \\raw""""'
-    if pattern.get("value") != pattern_spelling.decode("utf-8"):
-        raise ValueError("raw string pattern lost its raw spelling")
-    _exact_span(source, pattern, pattern_spelling)
+    _literal_span(source, pattern, pattern_spelling, value=pattern_spelling.decode("utf-8"))
     header = _named(tree, "function", "WriteHeader")
     clauses = [_object(value, "formatting contract")
                for value in _sequence(header.get("contracts"), "formatting contracts")]
@@ -4805,12 +4792,10 @@ def _raw_string_and_format_roles(source: bytes, result: dict[str, Json]) -> None
         b'$"allocated {id}"',
         b'$"len={builder.Length}"',
     )
-    if len(interpolated) != len(expected):
-        raise ValueError("interpolated format templates were omitted or conflated with ordinary strings")
     for node, spelling in zip(interpolated, expected, strict=True):
-        if node.get("value") != spelling.decode("utf-8") or set(node) != {"kind", "span", "value", "holes"}:
-            raise ValueError("interpolated format template changed its AST fields or spelling")
-        _exact_span(source, node, spelling)
+        if set(node) != {"kind", "span", "value", "holes"}:
+            raise ValueError("interpolated format template changed its AST fields")
+        _literal_span(source, node, spelling, value=spelling.decode("utf-8"))
     for binding_name, target_name in (("first", "builder"), ("second", "scratch")):
         propagated = _object(_named(header, "let", binding_name).get("value"), "propagated .Write")
         call = _object(propagated.get("value"), ".Write call")
@@ -5141,21 +5126,20 @@ def _chained_comparison_roles(source: bytes, result: dict[str, Json]) -> None:
     single = _object(_named(check_ranges, "let", "singleOk").get("value"), "single comparison")
     if single.get("kind") != "binary" or _texts(single.get("operator")) != ["<"]:
         raise ValueError("single comparison stopped producing binary node")
-    asc = _object(_named(check_ranges, "let", "asc").get("value"), "ascending comparison chain")
-    if asc.get("kind") != "comparison_chain":
-        raise ValueError("ascending comparison chain lost comparison_chain role")
-    if len(_sequence(asc.get("operands"), "asc operands")) != 4:
-        raise ValueError("ascending comparison chain operand count differs")
-    if [_texts(op)[0] for op in _sequence(asc.get("operators"), "asc ops")] != ["<=", "<", "=="]:
-        raise ValueError("ascending comparison chain operators differ")
-    _exact_span(source, asc, b"0 <= (a + b) < c == c")
-    desc = _object(_named(check_ranges, "let", "desc").get("value"), "descending comparison chain")
-    if [_texts(op)[0] for op in _sequence(desc.get("operators"), "desc ops")] != [">=", "==", ">"]:
-        raise ValueError("descending comparison chain operators differ")
-    _exact_span(source, desc, b"d >= c == b > 0")
-    eq_only = _object(_named(check_ranges, "let", "eqOnly").get("value"), "equality comparison chain")
-    if [_texts(op)[0] for op in _sequence(eq_only.get("operators"), "eq ops")] != ["==", "=="]:
-        raise ValueError("equality comparison chain operators differ")
+    expected = (
+        ("asc", ["<=", "<", "=="], b"0 <= (a + b) < c == c"),
+        ("desc", [">=", "==", ">"], b"d >= c == b > 0"),
+        ("eqOnly", ["==", "=="], None),
+    )
+    for name, operators, spelling in expected:
+        value = _object(_named(check_ranges, "let", name).get("value"), "comparison chain")
+        if [_texts(op)[0] for op in _sequence(value.get("operators"), "chain operators")] != operators:
+            raise ValueError(f"comparison chain {name} operators differ")
+        if spelling is not None:
+            _exact_span(source, value, spelling)
+        if name == "asc" and (value.get("kind") != "comparison_chain"
+                              or len(_sequence(value.get("operands"), "chain operands")) != 4):
+            raise ValueError("ascending comparison chain kind or operand count differs")
 
 
 _SOURCE_FIXTURE_CHECKS: dict[str, str] = {

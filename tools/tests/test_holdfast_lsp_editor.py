@@ -175,14 +175,13 @@ def _formatter_transport_and_limits() -> None:
     snapshot = SourceSnapshot(_URI, 1, _TEXT, 1)
     valid = _format(snapshot.source)
     ensure(formatting_edits(snapshot, valid) == _edits((1, 32)), "valid format worker result was refused")
-    success = subprocess.CompletedProcess([], 0, json.dumps(valid).encode(), b"")
-    with patch("toolchain.lsp_format.subprocess.run", return_value=success) as worker:
+    success = (0, json.dumps(valid).encode())
+    with patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=success) as worker:
         ensure(format_document(snapshot.source) == valid, "valid worker transport was refused")
-        args, kwargs = worker.call_args
-        command = args[0]
-        ensure(command[0] == sys.executable and command[1] == "-I" and command[-1] == "--format"
-               and kwargs["input"] == snapshot.source and kwargs["timeout"] == 5
-               and kwargs["capture_output"] is True and kwargs["check"] is False,
+        _, command, header, payload = worker.call_args.args
+        ensure(command[:3] == [sys.executable, "-I", "-c"] and len(command) == 4
+               and header == f'{len(snapshot.source)} ["--format"]\n'.encode()
+               and payload == snapshot.source and worker.call_args.kwargs["timeout_seconds"] == 5,
                "formatter isolation, source input or bounded execution changed")
     for raw in ({}, {**valid, "extra": True}, {**valid, "source_sha256": "0" * 64},
                 {**valid, "formatted": ""}, {**valid, "formatted": "x" * 65_537},
@@ -191,15 +190,15 @@ def _formatter_transport_and_limits() -> None:
                 {"status": "unavailable", "reason": [], "source_sha256": valid["source_sha256"]}):
         with raises(InspectionError, msg="malformed, stale or over-budget format result supplied an edit"):
             formatting_edits(snapshot, raw)
-    for done in (subprocess.CompletedProcess([], 1, b"{}", b""),
-                 subprocess.CompletedProcess([], 0, b"x" * (MAX_BODY_BYTES + 1), b""),
-                 subprocess.CompletedProcess([], 0, b'{"status":"ok","status":"ok"}', b"")):
+    for done in ((1, b"{}"),
+                 (0, b"x" * (MAX_BODY_BYTES + 1)),
+                 (0, b'{"status":"ok","status":"ok"}')):
         with (
-            patch("toolchain.lsp_format.subprocess.run", return_value=done),
+            patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=done),
             raises(InspectionError, msg="invalid format worker transport was accepted"),
         ):
             format_document(snapshot.source)
-    with patch("toolchain.lsp_format.subprocess.run", side_effect=subprocess.TimeoutExpired("worker", 5)):
+    with patch("toolchain.lsp_worker._BATCH_WORKER.request", side_effect=subprocess.TimeoutExpired("worker", 5)):
         server = _server()
         server.formatter = format_document
         _error(server, "textDocument/formatting", _params(True), -32803)

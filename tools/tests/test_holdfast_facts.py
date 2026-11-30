@@ -3,9 +3,6 @@
 
 import hashlib
 import json
-import sys
-from contextlib import redirect_stdout
-from io import BytesIO, StringIO, TextIOWrapper
 from typing import cast
 from unittest.mock import patch
 
@@ -153,13 +150,8 @@ def _inspection_limits_only() -> None:
 
 
 def _worker(source: bytes, inspect: bool) -> tuple[int, object]:
-    output = StringIO()
-    with (TextIOWrapper(BytesIO(source), encoding="utf-8") as input_stream,
-          patch.object(sys, "stdin", input_stream),
-          patch.object(sys, "argv", ["holdfast-lsp-worker", *(["--inspect"] if inspect else [])]),
-          redirect_stdout(output)):
-        code = holdfast_lsp_worker.main()
-    return code, json.loads(output.getvalue())
+    code, body = holdfast_lsp_worker._execute(source, ["--inspect"] if inspect else [])
+    return code, json.loads(body)
 
 
 def _worker_modes_and_output_bound() -> None:

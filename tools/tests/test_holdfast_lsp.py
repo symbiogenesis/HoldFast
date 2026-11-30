@@ -338,7 +338,7 @@ def _real_producer_and_timeout() -> None:
     ensure(len(diagnostics) == 1, "producer syntax diagnostic missing")
     start = _record(_record(_record(diagnostics[0]).get("range")).get("start"))
     ensure(start == {"line": 2, "character": 24}, "real producer/newline/UTF-16 location is wrong")
-    with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("checker", 5)):
+    with patch("toolchain.lsp_worker._BATCH_WORKER.request", side_effect=subprocess.TimeoutExpired("checker", 5)):
         diagnostic = diagnose(_GOOD.encode())
     ensure(diagnostic is not None and diagnostic.get("kind") == "timeout",
            "worker timeout did not become a bounded diagnostic")

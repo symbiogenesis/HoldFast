@@ -155,19 +155,3 @@ def serve_batch(*, mathematical_parser: Path, parser_sha256: str) -> int:
             continue
         write_batch_reply(stdout, 0, raw)
     return 0
-
-
-def main(*, mathematical_parser: Path, parser_sha256: str, deadline: float) -> int:
-    try:
-        request = decode_message(sys.stdin.buffer.read(MAX_BODY_BYTES + 1))
-        if request["action"] != "authoring":
-            verify_parser_digest(mathematical_parser, parser_sha256)
-        with REPLAY_DEADLINE.set(deadline):
-            response = handle_compiler_request(request, mathematical_parser=mathematical_parser)
-        raw = _encode_reply(response)
-    except subprocess.TimeoutExpired:
-        return TIMEOUT_EXIT
-    except (KeyError, TypeError, ValueError, UnicodeError, OSError, RuntimeError):
-        return 1
-    sys.stdout.buffer.write(raw)
-    return 0

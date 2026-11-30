@@ -3,7 +3,6 @@
 
 import hashlib
 import json
-import subprocess
 import sys
 from pathlib import Path
 from typing import cast
@@ -22,17 +21,8 @@ from toolchain.completion import recover
 from toolchain.concrete import parts
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message
 
-_SUBPROCESS_RUN = subprocess.run
 _BATCH_WORKER = IsolatedBatchWorker()
 _WORKER_TIMEOUT_SECONDS = 5
-
-
-def worker_command(*args: str) -> list[str]:
-    """Build an isolated `-I` command line for the checkout's fixed worker."""
-    tools = str(Path(__file__).resolve().parents[1])
-    script = (f"import sys; sys.path.insert(0, {tools!r}); "
-              "from toolchain.lsp_worker import main; raise SystemExit(main())")
-    return [sys.executable, "-I", "-c", script, *args]
 
 
 def reset_worker() -> None:
@@ -42,14 +32,14 @@ def reset_worker() -> None:
 
 def run_worker(source: bytes, *args: str) -> bytes:
     """Run one isolated compiler operation with the language server's time and output bounds."""
-    fallback = getattr(subprocess, "run", None) is not _SUBPROCESS_RUN
-    bounded = source if fallback else source[:MAX_SOURCE_BYTES + 1]
+    bounded = source[:MAX_SOURCE_BYTES + 1]
     args_json = json.dumps(list(args), ensure_ascii=True, separators=(",", ":")).encode("utf-8")
     header = f"{len(bounded)} ".encode("ascii") + args_json + b"\n"
-    return _BATCH_WORKER.run_or_batch(
-        fallback=fallback,
-        one_shot_command=worker_command(*args),
-        batch_command=worker_command("--batch"),
+    tools = str(Path(__file__).resolve().parents[1])
+    script = (f"import sys; sys.path.insert(0, {tools!r}); "
+              "from toolchain.lsp_worker import serve_batch; raise SystemExit(serve_batch())")
+    return _BATCH_WORKER.run(
+        command=[sys.executable, "-I", "-c", script],
         key=worker_env_key(max_body_bytes=MAX_BODY_BYTES),
         header=header,
         payload=bounded,
@@ -152,13 +142,3 @@ def serve_batch() -> int:
         code, body = _execute(source, argv_tail)
         write_batch_reply(stdout, code, body)
     return 0
-
-
-def main() -> int:
-    if sys.argv[1:] == ["--batch"]:
-        return serve_batch()
-    source = sys.stdin.buffer.read(MAX_SOURCE_BYTES + 1)
-    code, body = _execute(source, sys.argv[1:])
-    if body:
-        sys.stdout.write(body.decode("utf-8"))
-    return code

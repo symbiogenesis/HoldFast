@@ -69,6 +69,13 @@ def _hit_and_fresh_builds() -> None:
         with parser.cached_build(fixture.root) as third:
             ensure(third.directory == first.directory and fixture.builds == 1,
                    "an unchanged, verified cache hit recompiled the parser")
+        for name in (parser.SURFACE_ORACLE, *parser.QUALIFICATION_EXAMPLES):
+            path = fixture.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"changed qualification input")
+        with parser.cached_build(fixture.root) as after_fixture_edit:
+            ensure(after_fixture_edit.directory == first.directory and fixture.builds == 1,
+                   "qualification-only inputs invalidated the ordinary executable")
         fresh = parser.build(fixture.root)
         another = parser.build(fixture.root)
         ensure(fixture.builds == 3 and fresh.directory != another.directory
@@ -89,17 +96,18 @@ def _changed_identity() -> None:
     with _fixture() as fixture:
         with parser.cached_build(fixture.root) as original:
             original_directory = original.directory
-        for change in ("source", "toolchain", "commands"):
-            if change == "source":
-                (fixture.root / "tools/toolchain/parser/parser.mly").write_text("changed grammar\n", encoding="utf-8")
-            elif change == "toolchain":
+        changes = ("parser/parser.mly", "hashing.py", "jsonutil.py", "atomic.py", "toolchain", "commands")
+        for change in changes:
+            if change == "toolchain":
                 fixture.tools["compiler"] = "fixture-2"
+            elif change != "commands":
+                (fixture.root / "tools/toolchain" / change).write_bytes(b"changed build input")
             flags = (*parser.GENERATION_FLAGS, "--fixture") if change == "commands" else parser.GENERATION_FLAGS
             with patch.object(parser, "GENERATION_FLAGS", flags), parser.cached_build(fixture.root) as changed:
                 ensure(changed.directory != original_directory,
                        f"changed {change} reused the old cache generation")
                 original_directory = changed.directory
-        ensure(fixture.builds == 4 and len(list(fixture.cache.glob("entry-*"))) == 1,
+        ensure(fixture.builds == len(changes) + 1 and len(list(fixture.cache.glob("entry-*"))) == 1,
                "identity changes must rebuild and remove obsolete unused generations")
 
 

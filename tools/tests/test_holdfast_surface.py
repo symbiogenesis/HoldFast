@@ -69,28 +69,13 @@ def _entry_cli() -> None:
         ensure(parse.call_count == 1, "surface failure retried through a fallback parser")
 
 
-def _qualification_input_binding() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-surface-") as temporary:
-        root = Path(temporary)
-        for name in parser.INPUT_PATHS:
-            path = root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(name.encode())
-        initial = parser._inputs(root)
-        for name in ("tools/toolchain/surface.py", "tools/toolchain/hashing.py",
-                     "tools/toolchain/jsonutil.py", "tools/toolchain/atomic.py", parser.SURFACE_FIXTURE,
-                     "examples/constants.hf", "examples/expressions.hf"):
-            path = root / name
-            original = path.read_bytes()
-            path.write_bytes(original + b" changed")
-            changed = parser._inputs(root)
-            ensure(changed[name] != initial[name], f"qualification omitted changed {name}")
-            path.write_bytes(original)
-
-
 def _failed_surface_qualification() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-surface-") as temporary:
         root = Path(temporary)
+        for path in (parser.SURFACE_ORACLE, *parser.QUALIFICATION_EXAMPLES):
+            fixture = root / path
+            fixture.parent.mkdir(parents=True, exist_ok=True)
+            fixture.write_bytes(b"fixture")
         hashes = dict.fromkeys(parser.GENERATED, "same")
         compiled = parser.Build(root, root / "unused", {
             "inputs": {}, "toolchain": {}, "generated_sha256": hashes,
@@ -100,7 +85,7 @@ def _failed_surface_qualification() -> None:
         with patch.object(parser, "_work_root", return_value=root), \
                 patch.object(parser, "build", return_value=compiled), \
                 patch.object(parser, "_run_pure_fixtures", return_value=["pure-passed"]), \
-                patch.object(parser.holdfast_surface, "qualify", side_effect=ValueError("surface oracle differs")):
+                patch.object(surface, "qualify", side_effect=ValueError("surface oracle differs")):
             with raises(ValueError, msg="failed surface oracle produced passing qualification") as raised:
                 parser.qualify(root)
             ensure(str(raised.exception) == "surface oracle differs", "surface qualification failure was replaced")
@@ -184,7 +169,6 @@ def cases() -> list[Case]:
                  partial(_fixture_oracle, "required-static-constants", "_required_static_roles")),
             Case("surface-entry-schema-and-source-binding", _entry_protocol),
             Case("surface-cli-and-no-fallback", _entry_cli),
-            Case("surface-fixture-input-identities", _qualification_input_binding),
             Case("surface-oracle-failure-without-receipt", _failed_surface_qualification),
             Case("shared-primitive-oracle-is-required",
                  partial(_fixture_oracle, "shared-syntax-primitives", "_shared_primitive_roles")),

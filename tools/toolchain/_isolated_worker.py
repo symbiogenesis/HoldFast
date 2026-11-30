@@ -166,12 +166,10 @@ class IsolatedBatchWorker:
                 raise ValueError("compiler worker failed or exceeded its output bound")
             raise ValueError("compiler worker unavailable")
 
-    def run_or_batch(
+    def run(
         self,
         *,
-        fallback: bool,
-        one_shot_command: list[str],
-        batch_command: list[str],
+        command: list[str],
         key: object,
         header: bytes,
         payload: bytes,
@@ -180,23 +178,10 @@ class IsolatedBatchWorker:
         error_message: str,
         timeout_exit: int | None = None,
     ) -> bytes:
-        """Run one isolated request via patched `subprocess.run` or this persistent batch worker."""
-        if fallback:
-            done = subprocess.run(
-                one_shot_command,
-                input=payload,
-                capture_output=True,
-                timeout=timeout_seconds,
-                check=False,
-            )
-            if timeout_exit is not None and done.returncode == timeout_exit:
-                raise subprocess.TimeoutExpired(done.args, timeout_seconds)
-            if done.returncode or len(done.stdout) > max_body_bytes:
-                raise ValueError(error_message)
-            return done.stdout
+        """Return the bounded response from one successful batch request."""
         code, body = self.request(
             key,
-            batch_command,
+            command,
             header,
             payload,
             timeout_seconds=timeout_seconds,
