@@ -1920,6 +1920,18 @@ and all 19 source controls refuse. Binding matches receipt SHA-256
 The deployed functional result and view authority remain pending.
 [Scalar access controls](../../tools/tests/test_holdfast_packet_entry.py#_scalar_instruction_access)
 
+At HoldFast `f0089d8`, the observer checks each scalar load's register,
+extension and cleared tag, and each scalar store's value against the low
+bits of its source register. The controls refuse a missing, misdirected or
+tagged register result, incorrect extension and a wrong store value
+overwritten before return. Pinned CompCert and Sail replay checks nine calls
+in the passing image and seven compiled controls. Rocq checks 78 exports
+with zero solver-trusted obligations and all 19 source controls refuse.
+Binding matches receipt SHA-256
+`d5aabea663dcd6997524afa7a6dc89e960fe9db207e698e45fba149bb8f7ebd3`.
+The deployed functional result and view authority remain pending.
+[Scalar value controls](../../tools/tests/test_holdfast_packet_entry.py#_scalar_instruction_access)
+
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
@@ -3228,6 +3240,17 @@ closed assumptions. Admitted machine resource exits remain open.
 [Lending loop laws](../../tools/rocq/graded_core_cbv_span.v) ·
 [Source-record replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_reborrow_replay)
 
+At HoldFast `d649613`, exact and bounded lending replay restores two nested
+loans after a write and reborrows the same byte through a read-only view.
+Rocq checks source and erased executions, the frame from the combined
+write trace, and observation agreement when the overwritten byte supplies
+a different type-only extent. A failed prefix skips the loop. A failed loop
+step retains its executed writebacks. The laws replay with closed assumptions
+under `rocqchk` in the mathematical `Span<byte>` model. Source-to-machine
+correspondence and admitted resource exits remain open.
+[Lending reborrow laws](../../tools/rocq/graded_core_cbv_span.v) ·
+[Source-record replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_reborrow_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3534,6 +3557,14 @@ results with closed assumptions and pass `rocqchk`. Reducing the Box type-use
 allowance refuses while preserving the previous bundle. All 17 native
 graded-client cases pass.
 [Locked Box replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_result_projection)
+
+At HoldFast `76e7609`, locked `NatExact` and `NatBound` clients destructure a
+tuple before passing its fields to an imported callback that uses its
+argument twice. Pair elimination includes the callback's demand when
+inferring field uses. An independent Rocq equation checks the doubled sum
+with closed assumptions under `rocqchk`. Reducing the computation allowance
+refuses while preserving the checked bundle.
+[Locked tuple replay](../../tools/tests/test_holdfast_graded_client.py#_locked_indexed_record_callbacks)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
@@ -4170,6 +4201,14 @@ edited inner branch that reaches the continuation and an expired branch name
 refuse at their assertions. The 26 native loan-return cases pass. Represented
 lowering remains open.
 [Nested lending exit replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
+
+At HoldFast `7c7b77c`, symbolic break and continue refuse at an
+iteration-local `using` declaration they would cross. With a `using` scope
+around the whole loop, Rocq checks the returned view, byte writeback,
+untouched frame and descriptor restoration on hit, break, exhaustion and the
+empty range with closed assumptions. All 26 native loan-return cases pass.
+Admitted represented lowering remains open.
+[Scoped lending exit replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
