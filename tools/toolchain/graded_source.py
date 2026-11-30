@@ -3428,14 +3428,17 @@ class _CoreLowerer:
             pargs = cast("list[Node]", pat["patterns"])
         else:
             raise self.protocol.error("grade", "expected constructor or tuple pattern for pair", pat)
-        if len(pargs) != 2:
+        wide_product = len(pargs) > 2 and pat["kind"] == "tuple_pattern" and scrut_ty.nominal_name is None
+        if len(pargs) != 2 and not wide_product:
             raise self.protocol.error("grade", "pair pattern requires 2 binders", pat)
         for argument in pargs:
             if argument["kind"] != "binding_pattern":
                 raise self.protocol.error("unsupported", "graded pair patterns require binding patterns", argument)
-        xpat, ypat = pargs
-        xname, yname = _name(xpat["name"]), _name(ypat["name"])
+        xpat, ypat = pargs[:2]
         xuid, yuid = self._fresh_uid(), self._fresh_uid()
+        xname = _name(xpat["name"])
+        # The synthetic tail cannot capture a name in the source body.
+        yname = f"$pair_tail{yuid}" if wide_product else _name(ypat["name"])
         motive_ty = expected_ty
         if motive_node is not None:
             mot_env = dict(env)
@@ -3453,7 +3456,17 @@ class _CoreLowerer:
         bod_env[yname] = (yuid, "val", snd_ty)
         bod_exp = (analyzer._subst_pair_ty(motive_ty, motive_uid, IRIdxVar(xuid), IRIdxVar(yuid))
                    if motive_ty is not None else None)
-        bod_term = self._lower_expr(body_node, bod_env, gvars, expected_ty=bod_exp)
+        if wide_product:
+            if not isinstance(snd_ty, IRSigma) or snd_ty.nominal_name is not None:
+                raise self.protocol.error("grade", "tuple pattern has more fields than the product", pat)
+            # Use the same right association as tuple introduction and retain each checked pair elimination.
+            tail_pattern: Node = {**pat, "patterns": pargs[1:]}
+            bod_term = self._lower_pair_elimination(
+                tail_pattern, IRVar(yuid), snd_ty, body_node, bod_env, gvars,
+                motive_uid=self._fresh_uid(), expected_ty=bod_exp,
+            )
+        else:
+            bod_term = self._lower_expr(body_node, bod_env, gvars, expected_ty=bod_exp)
         analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
         analyzer.env_types.update({xuid: scrut_ty.fst_ty, yuid: snd_ty})
         bod_ty, uses, _ = analyzer.infer(bod_term)
