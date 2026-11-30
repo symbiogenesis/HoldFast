@@ -1039,25 +1039,33 @@ class _BorrowMixin:
     # ------------------------------------------------------------------
 
     def _stmt_may_return(self: _Elaborator, node: Node | list[Node]) -> bool:
+        return self._stmt_may_exit(node, loop_control=False)
+
+    def _stmt_may_exit(self: _Elaborator, node: Node | list[Node], *, loop_control: bool) -> bool:
         if isinstance(node, list):
-            return any(self._stmt_may_return(item) for item in node)
+            return any(self._stmt_may_exit(item, loop_control=loop_control) for item in node)
         kind = node.get("kind")
         if kind == "return":
             return True
+        if kind in {"break", "continue"}:
+            return loop_control
         if kind in {"block", "open_invariant", "effects_block", "while", "foreach", "foreach_collection"}:
             body = node.get("body") if kind != "block" else node
-            return isinstance(body, dict) and self._stmt_may_return(self.nodes(cast("Node", body)["statements"]))
+            return isinstance(body, dict) and self._stmt_may_exit(
+                self.nodes(cast("Node", body)["statements"]),
+                loop_control=loop_control and kind not in {"while", "foreach", "foreach_collection"},
+            )
         if kind == "if":
-            then_r = self._stmt_may_return(self.node(node["then"]))
-            else_r = node.get("else") is not None and self._stmt_may_return(self.node(node["else"]))
-            return then_r or else_r
+            return self._stmt_may_exit(self.node(node["then"]), loop_control=loop_control) or (
+                node.get("else") is not None and self._stmt_may_exit(self.node(node["else"]), loop_control=loop_control)
+            )
         if kind == "match":
             return any(
-                self._stmt_may_return(self.nodes(arm["statements"]))
+                self._stmt_may_exit(self.nodes(arm["statements"]), loop_control=loop_control)
                 for arm in self.nodes(node["cases"])
             )
         if kind in {"let_else", "var_else"}:
-            return self._stmt_may_return(self.node(node["else"]))
+            return self._stmt_may_exit(self.node(node["else"]), loop_control=loop_control)
         return False
 
     def _elaborate_returning_block(
@@ -1130,7 +1138,7 @@ class _BorrowMixin:
                 return make_cont("continue", cur_env), cur_env, "continue"
             if kind == "block":
                 sub_stmts = self.nodes(stmt["statements"])
-                if self._stmt_may_return(sub_stmts):
+                if self._stmt_may_exit(sub_stmts, loop_control=allow_break):
                     sub_acc, sub_env, sub_ctrl = self._elaborate_returning_block(
                         sub_stmts,
                         dict(cur_env),
@@ -1226,7 +1234,7 @@ class _BorrowMixin:
                     cur_env,
                     lambda next_env: step_seq(idx + 1, next_env, cur_facts)[0],
                 ), cur_env, None
-            if kind == "if" and self._stmt_may_return(stmt):
+            if kind == "if" and self._stmt_may_exit(stmt, loop_control=allow_break):
                 cond_node = self.node(stmt["condition"])
                 cond_t = self.check(cond_node, _BOOL, cur_env)
                 self._consume_call_updates(cur_env, cond_node)
@@ -1242,6 +1250,16 @@ class _BorrowMixin:
                         else [self.node(else_raw)]
                     )
                 )
+                if not self._stmt_may_return(stmt) and (evaluated := self.whnf(cond_t)).kind == "bool":
+                    selected = then_stmts if evaluated.value else else_stmts
+                    next_env, ctrl = self._elaborate_non_returning_block(
+                        {"kind": "block", "span": stmt["span"], "statements": selected},
+                        cur_env,
+                        (*facts, *cur_facts),
+                    )
+                    if ctrl in {"break", "continue"}:
+                        return make_cont(ctrl, next_env), next_env, ctrl
+                    return step_seq(idx + 1, next_env, cur_facts)
                 yes_guard = self._branch_guard(cond_t, True)
                 no_guard = self._branch_guard(cond_t, False)
                 saved_uninit = set(self.uninitialized_out_params)
@@ -1262,6 +1280,19 @@ class _BorrowMixin:
                 self.uninitialized_out_params = set(saved_uninit)
                 self.active_facts.append(self._negate_bool_term(cond_t))
                 try:
+                    if not else_stmts and t_ctrl in {"break", "continue"}:
+                        # Only the guard's false path can run the remaining statements.
+                        # [Loop exits](../../docs/language/core-design.md#loans-and-control-flow)
+                        rest_acc, _, _ = self._elaborate_returning_block(
+                            statements[idx + 1:],
+                            cur_env,
+                            ret_type,
+                            (*facts, *cur_facts, *no_guard),
+                            allow_break=allow_break,
+                            snap_names=snap_names,
+                            state_names=state_names,
+                        )
+                        return self._branch_value(acc_type, cond_t, t_acc, rest_acc, yes_guard, no_guard), cur_env, None
                     e_acc, e_env, e_ctrl = self._elaborate_returning_block(
                         else_stmts,
                         dict(cur_env),
