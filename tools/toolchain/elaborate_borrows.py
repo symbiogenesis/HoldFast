@@ -1296,7 +1296,7 @@ class _BorrowMixin:
                 self.uninitialized_out_params = set(saved_uninit)
                 self.active_facts.append(self._negate_bool_term(cond_t))
                 try:
-                    if not else_stmts and t_ctrl in {"break", "continue"}:
+                    if not else_stmts and t_ctrl is not None:
                         # Only the guard's false path can run the remaining statements.
                         # [Loop exits](../../docs/language/core-design.md#loans-and-control-flow)
                         rest_acc, _, _ = self._elaborate_returning_block(
