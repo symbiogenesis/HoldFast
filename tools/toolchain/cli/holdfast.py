@@ -9,8 +9,10 @@ from pathlib import Path
 from typing import cast
 
 from toolchain import (
+    CheckedSource,
     HoldFastError,
     authoring_preview,
+    check_source,
     compiler_trace,
     inspection_reader,
     packet_trace_reader,
@@ -24,7 +26,7 @@ from toolchain import (
     translate,
 )
 from toolchain.atomic import atomic_path, write_report
-from toolchain.authoring import LINT_CODES, format_source, lint_source
+from toolchain.authoring import LINT_CODES, Finding, format_checked, lint_source
 from toolchain.cli import report_findings
 from toolchain.generated_tests import (
     DEFAULT_MAX_EXAMPLES,
@@ -70,18 +72,28 @@ def _publish_checked(output: Path, writer: Callable[[Path], object], *,
             verify()
 
 
-def _lint(path: Path, source: bytes, allowed: set[str], denied: set[str], *,
-          require_complete: bool = True) -> bool:
+def _lint_findings(source: CheckedSource) -> tuple[Finding, ...] | HoldFastError:
     try:
-        findings = lint_source(source)
+        return lint_source(source)
     except HoldFastError as error:
         if error.kind != "inspection-limit":
             raise
+        return error
+
+
+def _report_lints(path: Path, findings: tuple[Finding, ...] | HoldFastError,
+                  allowed: set[str], denied: set[str], *, require_complete: bool) -> bool:
+    if isinstance(findings, HoldFastError):
         level = "error" if require_complete else "warning"
-        print(f"{path}:{error.line}:{error.column}: {level} lint-unavailable: {error.message}",
+        print(f"{path}:{findings.line}:{findings.column}: {level} lint-unavailable: {findings.message}",
               file=sys.stderr)
         return not require_complete
     return report_findings(path, findings, allowed, denied)
+
+
+def _denied_lints(findings: tuple[Finding, ...] | HoldFastError, denied: set[str]) -> bool:
+    return bool(denied) and (isinstance(findings, HoldFastError)
+                             or any(finding.code in denied for finding in findings))
 
 
 def _trace(args: argparse.Namespace) -> int:
@@ -508,50 +520,43 @@ def main(argv: list[str] | None = None) -> int:
             print(encoded)
             return 0 if result["status"] == "checked" else 1
         # A failed complete check never rewrites even syntactically valid input.
-        translation = translate(source.data)
+        lint = args.command != "fmt" and not getattr(args, "no_lint", False)
+        original = check_source(source.data, lint=lint)
         if args.command == "lint":
-            if not _lint(path, source.data, allowed, denied):
-                return 1
-            return 0
+            return 0 if _report_lints(path, _lint_findings(original), allowed, denied, require_complete=True) else 1
         formatting = "check" if args.command == "fmt" and args.check else (
             "write" if args.command == "fmt" else args.format)
-        candidate = source.data if formatting == "off" else format_source(source.data)
-        if formatting == "check" and candidate != source.data:
+        candidate = original if formatting == "off" else format_checked(original)
+        if formatting == "check" and candidate is not original:
             print(f"{path}:1:1: format: source differs from HoldFast style; run holdfast fmt", file=sys.stderr)
             return 1
-        # Fresh emission and lint locations bind exactly the candidate bytes.
-        if candidate != source.data:
-            translation = translate(candidate)
-        if args.command != "fmt" and not args.no_lint:
-            # A denied lint points to the preserved original snapshot.
-            try:
-                findings = lint_source(source.data)
-            except HoldFastError as error:
-                if error.kind != "inspection-limit":
-                    raise
-                if denied:
-                    _lint(path, source.data, allowed, denied)
-                    return 1
-                findings = ()
-            if any(finding.code in denied for finding in findings):
-                _lint(path, source.data, allowed, denied)
+        translation = candidate.translation
+        findings = None
+        if lint:
+            original_findings = _lint_findings(original) if denied else None
+            if original_findings is not None and _denied_lints(original_findings, denied):
+                _report_lints(path, original_findings, allowed, denied, require_complete=True)
+                return 1
+            findings = (original_findings if candidate is original and original_findings is not None
+                        else _lint_findings(candidate))
+            if _denied_lints(findings, denied):
+                _report_lints(path, findings, allowed, denied, require_complete=True)
                 return 1
         destination = args.output if args.command == "emit" else None
         if destination is not None:
             def _emit(pending: Path) -> None:
                 pending.write_text(translation.gallina, encoding="utf-8", newline="")
                 check_destination(path, destination)
-                current = rewrite_source(source, candidate)
+                current = rewrite_source(source, candidate.source)
                 ensure_unchanged(current)
 
             # Stage output before changing source, so a preparation failure writes neither.
             _publish_checked(destination, _emit, destinations=(path,))
         else:
-            current = rewrite_source(source, candidate)
+            current = rewrite_source(source, candidate.source)
             ensure_unchanged(current)
-        if (args.command != "fmt" and not args.no_lint
-                and not _lint(path, candidate, allowed, denied, require_complete=bool(denied))):
-            return 1
+        if findings is not None:
+            _report_lints(path, findings, allowed, denied, require_complete=bool(denied))
         if args.command == "check":
             print(f"ok holdfast: {translation.module}: pure prototype checked; unqualified")
         elif args.command == "emit" and destination is None:

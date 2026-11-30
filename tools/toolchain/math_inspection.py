@@ -1431,23 +1431,16 @@ def inspect_locked_package(
 ) -> MathSnapshot:
     """Inspect a locked mathematical package closure with cross-module navigation and origins."""
     nav = Navigation()
-    raw_lock, closure, outputs = packages.checked_modules(root, workspace, lock_path, navigation=nav)
-    root_name = str(cast("list[object]", closure.lock["root"])[0])
-    root_pkg = cast("Mapping[str, object]", cast("Mapping[str, object]", closure.lock["packages"])[root_name])
-    root_modules = list(cast("Mapping[str, object]", root_pkg["modules"]).keys())
-    if module is None:
-        ordered_roots = [m for m in outputs if m in root_modules]
-        primary_module = ordered_roots[-1] if ordered_roots else root_modules[0]
-    else:
-        if module not in closure.sources:
-            raise ValueError(f"unknown module {module!r} in locked package closure")
-        primary_module = module
-
-    primary_source = closure.sources[primary_module]
-    uri = _module_source_uri(workspace, closure, primary_module)
-    dependencies = _locked_dependencies(raw_lock, closure, primary_module)
-
+    inspection = packages.Inspection(module)
     with parser.cached_build(root) as compiled:
+        raw_lock, closure, outputs = packages.checked_modules(
+            root, workspace, lock_path, navigation=nav, compiled=compiled, inspection=inspection,
+        )
+        primary_module = next(name for name in reversed(outputs) if name in inspection.origins)
+        primary_source = closure.sources[primary_module]
+        uri = _module_source_uri(workspace, closure, primary_module)
+        dependencies = _locked_dependencies(raw_lock, closure, primary_module)
+        concrete_list = _concrete_pieces(primary_source, inspection.layouts[primary_module])
         producer = producer_identity(root, compiled)
         binding = _build_binding(
             uri=uri,
@@ -1459,36 +1452,6 @@ def inspect_locked_package(
         )
         snapshot_id = cast("str", binding["snapshot_sha256"])
 
-        asts_by_module: dict[str, Node] = {}
-        concrete_list: list[dict[str, object]] = []
-        elaborators_by_module: dict[str, elaborate._Elaborator] = {}
-        gallina_by_module: dict[str, str] = {}
-        available: dict[str, elaborate._Elaborator] = {}
-        origins: list[GallinaOrigin] = []
-
-        for mod_name in outputs:
-            mod_source = closure.sources[mod_name]
-            is_primary = mod_name == primary_module
-            parsed_obj = parser.parse_source(compiled, mod_source, surface=True, layout=is_primary)
-            if is_primary:
-                layout = cast("Sequence[Sequence[int]]", parsed_obj.pop("layout"))
-                concrete_list = _concrete_pieces(mod_source, layout)
-            asts_by_module[mod_name] = cast("Node", cast("object", parsed_obj["ast"]))
-            mod_origins = origins if is_primary else None
-            checked_elab, mod_elab = elaborate._checked_elaboration(
-                mod_source,
-                parsed_obj,
-                available_modules=available,
-                package_scope=closure.scopes[mod_name],
-                require_word_proofs=True,
-                origins=mod_origins,
-            )
-            if checked_elab.gallina != outputs[mod_name].gallina:
-                raise ValueError(f"locked module {mod_name!r} elaboration diverged during inspection")
-            available[mod_name] = mod_elab
-            elaborators_by_module[mod_name] = mod_elab
-            gallina_by_module[mod_name] = checked_elab.gallina
-
         declarations: list[dict[str, object]] = []
         imports: list[dict[str, object]] = []
         references: list[dict[str, object]] = []
@@ -1498,7 +1461,7 @@ def inspect_locked_package(
             _extract_module_ast(
                 mod_name,
                 closure.sources[mod_name],
-                asts_by_module[mod_name],
+                inspection.asts[mod_name],
                 snapshot_id,
                 declarations,
                 imports,
@@ -1506,15 +1469,15 @@ def inspect_locked_package(
                 site_to_decl,
                 decl_emitted,
                 nav,
-                elaborators_by_module[mod_name],
+                inspection.contexts[mod_name],
             )
         elaboration_view, analysis_view = _extract_checked_analysis_and_elaboration(
             primary_module=primary_module,
             sources_by_module=closure.sources,
-            asts_by_module=asts_by_module,
-            elaborators_by_module=elaborators_by_module,
-            gallina_by_module=gallina_by_module,
-            origins=origins,
+            asts_by_module=inspection.asts,
+            elaborators_by_module=inspection.contexts,
+            gallina_by_module={name: result.gallina for name, result in outputs.items()},
+            origins=inspection.origins[primary_module],
             nav=nav,
             snapshot_id=snapshot_id,
             declarations=declarations,

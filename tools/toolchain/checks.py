@@ -341,13 +341,13 @@ def holdfast_example_findings(
             findings.append(f"{rel}: cannot read HoldFast example: {err}")
             continue
         try:
-            holdfast.translate(raw)
+            checked = holdfast.check_source(raw)
         except holdfast.HoldFastError as err:
             findings.append(f"{rel}: pure HoldFast example failed translation: {err.message}")
             continue
         if rel in _FORMATTED_EXAMPLES:
             try:
-                formatted = authoring.format_source(raw)
+                formatted = authoring.format_checked(checked).source
             except holdfast.HoldFastError as err:
                 findings.append(f"{rel}: pure HoldFast example failed formatting: {err.message}")
                 continue
@@ -879,11 +879,11 @@ def _playground_asset_findings(root: Path, loaded: corpus.Corpus) -> list[str]:
         ):
             raw_bytes = raw_source.encode("utf-8")
             try:
-                holdfast.translate(raw_bytes)
+                checked = holdfast.check_source(raw_bytes)
             except holdfast.HoldFastError:
                 continue
             try:
-                if authoring.format_source(raw_bytes) != raw_bytes:
+                if authoring.format_checked(checked).source != raw_bytes:
                     findings.append(f"{app_rel}: EXAMPLES.{key} is not canonically formatted")
             except holdfast.HoldFastError as err:
                 findings.append(f"{app_rel}: EXAMPLES.{key} failed canonical formatting: {err}")
