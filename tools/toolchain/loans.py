@@ -287,6 +287,13 @@ class Report:
 
 
 @dataclass(frozen=True)
+class AnalysisMetrics:
+    work: int
+    visited_states: int
+    peak_join_states: int
+
+
+@dataclass(frozen=True)
 class LoweredFunction:
     name: str
     owners: tuple[Owner, ...]
@@ -2268,7 +2275,13 @@ def export_loan_certificate(report: Report) -> dict[str, object]:
     }
 
 
-def analyze(owners: tuple[Owner, ...], graph: Graph, limits: Limits | None = None) -> Report:
+def analyze(
+    owners: tuple[Owner, ...],
+    graph: Graph,
+    limits: Limits | None = None,
+    *,
+    on_metrics: Callable[[AnalysisMetrics], None] | None = None,
+) -> Report:
     """Compute deterministic, I/O-free diagnostics or raise AnalysisRefusalError.
     Clean reports still owe source interpretation and restoration. Exhaustion discards all paths.
 
@@ -2351,9 +2364,12 @@ def analyze(owners: tuple[Owner, ...], graph: Graph, limits: Limits | None = Non
         join_states[graph.entry][entry_key] = initial.clone()
     branch_worklist: list[tuple[str, _State, tuple[object, ...]]] = [(graph.entry, initial, entry_key)]
     terminal_reports: dict[tuple[str, tuple[object, ...]], PathReport] = {}
+    visited_states = 0
 
     while branch_worklist or any(pending_joins.values()):
         budget.spend()
+        if on_metrics is not None:
+            visited_states += 1
         if branch_worklist:
             node_name, state, join_env = branch_worklist.pop()
         else:
@@ -2413,6 +2429,12 @@ def analyze(owners: tuple[Owner, ...], graph: Graph, limits: Limits | None = Non
             else:
                 branch_worklist.append((successor, branch, join_env))
 
+    if on_metrics is not None:
+        on_metrics(AnalysisMetrics(
+            work=limits.work - budget.remaining,
+            visited_states=visited_states,
+            peak_join_states=max(map(len, join_states.values()), default=0),
+        ))
     return Report(tuple(terminal_reports.values()))
 
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Replay pinned Rust and optional Ante decisions on source borrowing trials."""
+"""Replay source borrow comparisons and diagnostic trials."""
 
 import argparse
 import json
@@ -16,6 +16,8 @@ from time import perf_counter_ns
 from toolchain import corpus
 from toolchain.ante_borrow_compare import compare_ante
 from toolchain.hashing import sha256_bytes
+from toolchain.loan_join_trial import compare_correlated_joins
+from toolchain.swift_lending_trial import compare_swift
 
 NIGHTLY = "nightly-2026-11-20"
 REVISION = "6905905bb7727fd0f9223f5fdc9ad4e62236d5a2"
@@ -365,10 +367,27 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--ante-checkout", type=Path,
                         help="build pinned Ante from this checkout and replay the nested-row comparison")
     parser.add_argument("--nested-rows-only", action="store_true", help="select the nested-row Rust trials")
+    parser.add_argument("--mfdd", nargs="?", const=6, type=int, metavar="CHOICES",
+                        help="compare enumerated and guarded loan joins (default 6 choices)")
+    parser.add_argument("--research-origins", action="store_true",
+                        help="compare field projection derivatives and forward loan invalidation")
+    parser.add_argument("--swiftc", metavar="PATH", help="replay only the pinned Swift 6.4.2 lending comparison")
     args = parser.parse_args(argv)
+    standalone_modes = sum((args.mfdd is not None, args.research_origins, args.swiftc is not None))
+    if standalone_modes > 1 or (standalone_modes and (args.measure or args.ante_checkout or args.nested_rows_only)):
+        parser.error("select one standalone comparison or the Rust and Ante comparison options")
     try:
-        report = compare(corpus.find_root(), measure=args.measure, ante_checkout=args.ante_checkout,
-                         nested_rows_only=args.nested_rows_only)
+        if args.mfdd is not None:
+            report = compare_correlated_joins(args.mfdd)
+        elif args.swiftc is not None:
+            report = compare_swift(corpus.find_root(), args.swiftc)
+        elif args.research_origins:
+            from toolchain import loan_research_compare  # noqa: PLC0415
+
+            report = loan_research_compare.compare()
+        else:
+            report = compare(corpus.find_root(), measure=args.measure, ante_checkout=args.ante_checkout,
+                             nested_rows_only=args.nested_rows_only)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"FAIL holdfast-borrow-compare: {error}", file=sys.stderr)
         return 1
