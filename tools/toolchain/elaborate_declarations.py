@@ -44,11 +44,11 @@ from toolchain.elaborate_types import (
     _RecordInvariant,
     _RecordMethod,
     _RecordProperty,
-    runtime_site,
     _Term,
     _term,
     _UnionCtor,
     _UnionInfo,
+    runtime_site,
 )
 
 if TYPE_CHECKING:
