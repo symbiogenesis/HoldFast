@@ -1037,7 +1037,7 @@ proof {{
 
 
 def build_foundation_inventory(trusted: tuple[solver_ledger.TrustedObligation, ...] | None = None) -> dict[str, object]:
-    """Return the checked law, assumption, and blocking-dependency inventory."""
+    """Return the checked laws, assumptions and [packet pilot blockers](../../PLAN.md#q25ba)."""
     inventory: dict[str, object] = {
         "carrier_representation": (
             "holdfast_Span (holdfast_ByteStore = nat -> holdfast_u8, Base, Length, Tag, PermRead, PermWrite)"
@@ -1074,6 +1074,34 @@ def build_foundation_inventory(trusted: tuple[solver_ledger.TrustedObligation, .
             "Q35d / M1.2g / Q35j": (
                 "Mechanized Sail-to-Clight/CompCert refinement and the stock-to-contained Clight "
                 "bridge remain open."
+            ),
+            "Q25am": (
+                "machine-logic owes the operational and resource interpretation and adequacy for the "
+                "validator on the qualified canonical Sail term."
+            ),
+            "Q25an": (
+                "concrete-resources owes the CHERI byte, frame, initialization, loan restoration and "
+                "returned-view laws for the validator's Span<byte> operations on that interpretation."
+            ),
+            "Q25as": (
+                "core-soundness owes the concrete interpretation of the validator's synchronous core "
+                "and its authority, effect, proof isolation and all-exit restoration laws."
+            ),
+            "Q25at": (
+                "core-frontend owes checked correspondence between the exact validator SourcePackage, "
+                "its interpreted core and frontend erasure, including source-bound partial word guards."
+            ),
+            "Q25ao": (
+                "retained-compiler owes the validator's Clight and purecap ABI refinement through the "
+                "retained compiler to canonical Sail execution, including failure exits."
+            ),
+            "Q25ap": (
+                "context-preservation owes the validator's contextual security proof, including "
+                "foreign entry descriptor validity before the first metadata read and returned-view authority."
+            ),
+            "Q25aq": (
+                "artifact-admission owes the validator's independently checked TAL and exact-image "
+                "admission receipt, including the scalar-profile control on the release image."
             ),
         },
         "unrun_or_pending_checks": [

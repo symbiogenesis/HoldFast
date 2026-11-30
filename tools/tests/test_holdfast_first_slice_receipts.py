@@ -507,6 +507,31 @@ def _binding_checks() -> None:
                and "both borrowed descriptors before the first metadata read" in claims["entry_descriptor_validity"]
                and "read-only destination view" in claims["returned_view_authority"],
                "matched development receipt lost a missing target claim")
+        packet_blockers = {
+            "Q25am": ("machine-logic", "qualified canonical Sail term"),
+            "Q25an": ("concrete-resources", "returned-view laws"),
+            "Q25as": ("core-soundness", "all-exit restoration"),
+            "Q25at": ("core-frontend", "exact validator SourcePackage", "frontend erasure"),
+            "Q25ao": ("retained-compiler", "Clight and purecap ABI"),
+            "Q25ap": ("context-preservation", "before the first metadata read"),
+            "Q25aq": ("artifact-admission", "scalar-profile control on the release image"),
+        }
+        inventory = cast("dict[str, object]", report["inventory"])
+        blockers = cast("dict[str, str]", inventory["blocking_dependencies"])
+        for item, evidence in packet_blockers.items():
+            requirement = blockers.get(item, "")
+            ensure("validator" in requirement and all(fragment in requirement for fragment in evidence),
+                   f"receipt omitted the validator-specific dependency for {item}")
+
+        missing_frontend = copy.deepcopy(report)
+        inventory = cast("dict[str, object]", missing_frontend["inventory"])
+        del cast("dict[str, str]", inventory["blocking_dependencies"])["Q25at"]
+        write(missing_frontend)
+        with raises(ValueError, msg="receipt missing checked frontend correspondence matched") as raised:
+            slice_harness.verify_bindings(root, receipt)
+        ensure("foundation inventory" in str(raised.exception),
+               "frontend correspondence omission reached the wrong refusal")
+
         missing_descriptor = copy.deepcopy(report)
         inventory = cast("dict[str, object]", missing_descriptor["inventory"])
         del cast("dict[str, object]", inventory["missing_deployed_evidence"])["entry_descriptor_validity"]
