@@ -1517,24 +1517,15 @@ class _IRAnalyzer:
             return _subst_uid_ty(motive, mot_uid, rep_idx=IRIdxVar(scrut.uid), rep_ty=IRTVar(scrut.uid))
 
         def subst_idx(i: IRIdx) -> IRIdx:
-            if isinstance(i, IRIdxCase) and i.uid == mot_uid:
-                if isinstance(scrut, IRInl):
-                    v = scrut.val.idx if isinstance(scrut.val, IRNatVal) else (
-                        IRIdxVar(scrut.val.uid) if isinstance(scrut.val, IRVar) else None
-                    )
-                    if v is not None:
-                        return _subst_uid_idx(i.left, i.left_uid, v)
-                elif isinstance(scrut, IRInr):
-                    v = scrut.val.idx if isinstance(scrut.val, IRNatVal) else (
-                        IRIdxVar(scrut.val.uid) if isinstance(scrut.val, IRVar) else None
-                    )
-                    if v is not None:
-                        return _subst_uid_idx(i.right, i.right_uid, v)
             if isinstance(i, IRIdxAdd):
                 return IRIdxAdd(subst_idx(i.lhs), subst_idx(i.rhs))
             if isinstance(i, IRIdxProm):
                 return IRIdxProm(i.grade, subst_idx(i.inner))
             if isinstance(i, IRIdxCase):
+                if (i.uid == mot_uid and isinstance(scrut, (IRInl, IRInr))
+                        and (payload := _term_as_idx(scrut.val)) is not None):
+                    branch, binder = (i.left, i.left_uid) if isinstance(scrut, IRInl) else (i.right, i.right_uid)
+                    return _subst_uid_idx(subst_idx(branch), binder, payload)
                 return IRIdxCase(i.uid, i.left_uid, i.right_uid, subst_idx(i.left), subst_idx(i.right))
             return i
 

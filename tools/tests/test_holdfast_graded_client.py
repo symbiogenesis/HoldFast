@@ -1300,6 +1300,15 @@ public definition (Nat, Fn(Vec<Nat, (match (reading) { Bumped(x) => x + 1, AsIs(
         AsIs(x) => (x, (data @ NatExact(1)) => data),
     };
 """
+    for subject in ("reading", "whole"):
+        consumer = consumer.replace(
+            f"match ({subject}) {{ AsIs(x) => x, Bumped(x) => x + 1, }}",
+            f"""match ({subject}) {{
+    AsIs(x) => match ({subject}) {{ AsIs(y) => x, Bumped(y) => x, }},
+    Bumped(x) => match ({subject}) {{ AsIs(y) => x + 1, Bumped(y) => x + 1, }},
+}}""",
+        )
+    consumer = consumer.replace("Open(Reading reading @ NatExact(1, 2))", "Open(Reading reading @ NatExact(1, 4))")
     with tempfile.TemporaryDirectory(prefix="holdfast-graded-sum-callback-") as temporary:
         workspace = Path(temporary)
         lib = _write(workspace, "library", "v1", {}, "SampleProvider") / "module.hf"
