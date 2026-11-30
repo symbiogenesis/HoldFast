@@ -235,7 +235,9 @@ returns in a `while` loop.
 A lending range with explicit branches checks the current index against the
 range bounds. On `break`, it checks the invariants at that index. On a
 continuation, it checks them at the next index and proves that any declared
-measure decreases. A borrowed return must survive the writes on its path.
+measure decreases. A conditional `continue` skips the remainder of its
+iteration, including a later `break`, and carries its writeback to the next
+iteration. A borrowed return must survive the writes on its path.
 Rocq checks the view, descriptor restoration, byte writeback and frame for
 a hit, a break, exhaustion and an empty range starting at the upper bound.
 [Source](../../tools/tests/fixtures/lending-range-exits.hf) ·

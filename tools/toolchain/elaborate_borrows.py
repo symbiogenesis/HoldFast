@@ -35,6 +35,14 @@ if TYPE_CHECKING:
     from toolchain.elaborate import _Elaborator
 
 
+_LOOP_CONTROL = _term("prod", _BOOL, _BOOL)
+
+
+def _loop_control(*, skip_tail: bool, stop_loop: bool) -> _Term:
+    """Pack whether to skip the rest of this iteration and whether to stop the loop."""
+    return _term("pair", _BOOL, _BOOL, _term("bool", value=int(skip_tail)), _term("bool", value=int(stop_loop)))
+
+
 @dataclass(frozen=True)
 class _TypeRegionQualifiers:
     """Region and borrow-mode metadata captured alongside an elaborated type."""
@@ -1063,26 +1071,25 @@ class _BorrowMixin:
         snap_names: tuple[str, ...] = (),
         state_names: tuple[str, ...] = (),
     ) -> tuple[_Term, dict[str, _Binding], str | None]:
-        """Elaborate early returns and fallthrough. Return (acc_term, env_after, terminal_ctrl).
-        Nonterminal acc_term has type sum (prod ret_type snap_type) (prod bool state_type).
-        """
+        """Elaborate early returns and remaining iteration control with their respective state."""
         ret_pack_t = self._pack_state_type(ret_type, snap_names, environment)
-        cont_state_t = self._pack_state_type(_BOOL, state_names, environment)
+        cont_state_t = self._pack_state_type(_LOOP_CONTROL, state_names, environment)
         acc_type = _term("sum", ret_pack_t, cont_state_t)
 
         def make_ret(val_t: _Term, env_here: dict[str, _Binding]) -> _Term:
             snap_pack = self._pack_names_with_head(val_t, snap_names, env_here)
             return _term("inl", ret_pack_t, cont_state_t, snap_pack)
 
-        def make_cont(did_break: bool, env_here: dict[str, _Binding]) -> _Term:
-            st_pack = self._pack_names_with_head(_term("bool", value=int(did_break)), state_names, env_here)
+        def make_cont(control: str | None, env_here: dict[str, _Binding]) -> _Term:
+            tag = _loop_control(skip_tail=control is not None, stop_loop=control == "break")
+            st_pack = self._pack_names_with_head(tag, state_names, env_here)
             return _term("inr", ret_pack_t, cont_state_t, st_pack)
 
         def step_seq(
             idx: int, cur_env: dict[str, _Binding], cur_facts: list[_Binding]
         ) -> tuple[_Term, dict[str, _Binding], str | None]:
             if idx >= len(statements):
-                return make_cont(False, cur_env), cur_env, None
+                return make_cont(None, cur_env), cur_env, None
             stmt = statements[idx]
             kind = cast("str", stmt["kind"])
             self.site = stmt
@@ -1116,11 +1123,11 @@ class _BorrowMixin:
             if kind == "break":
                 if not allow_break:
                     raise self.fail("type", "'break' statement is only permitted inside a loop", stmt)
-                return make_cont(True, cur_env), cur_env, "break"
+                return make_cont("break", cur_env), cur_env, "break"
             if kind == "continue":
                 if not allow_break:
                     raise self.fail("type", "'continue' statement is only permitted inside a loop", stmt)
-                return make_cont(False, cur_env), cur_env, "continue"
+                return make_cont("continue", cur_env), cur_env, "continue"
             if kind == "block":
                 sub_stmts = self.nodes(stmt["statements"])
                 if self._stmt_may_return(sub_stmts):
@@ -1145,10 +1152,8 @@ class _BorrowMixin:
                         lambda next_env: step_seq(idx + 1, next_env, cur_facts)[0],
                     ), cur_env, None
                 next_env, ctrl = self._elaborate_non_returning_block(stmt, dict(cur_env), (*facts, *cur_facts))
-                if ctrl == "break":
-                    return make_cont(True, next_env), next_env, "break"
-                if ctrl == "continue":
-                    return make_cont(False, next_env), next_env, "continue"
+                if ctrl in {"break", "continue"}:
+                    return make_cont(ctrl, next_env), next_env, ctrl
                 return step_seq(idx + 1, next_env, cur_facts)
             if kind == "using":
                 h_name, body_env, run_cleanup, restore_outer = self._prepare_using_cleanup(stmt, dict(cur_env))
@@ -1179,7 +1184,7 @@ class _BorrowMixin:
                     def after_using(next_env: dict[str, _Binding]) -> _Term:
                         dispose_t, cleaned_env = run_cleanup(next_env, stmt)
                         outer_env = restore_outer(cleaned_env)
-                        rest_t = make_cont(False, outer_env)
+                        rest_t = make_cont(None, outer_env)
                         u_var = self.fresh(_UNIT)
                         return _app(_term("lam", _UNIT, rest_t, value=u_var.value), dispose_t)
 
@@ -1386,10 +1391,8 @@ class _BorrowMixin:
                 dict(cur_env),
                 (*facts, *cur_facts),
             )
-            if ctrl == "break":
-                return make_cont(True, next_env), next_env, "break"
-            if ctrl == "continue":
-                return make_cont(False, next_env), next_env, "continue"
+            if ctrl in {"break", "continue"}:
+                return make_cont(ctrl, next_env), next_env, ctrl
             return step_seq(idx + 1, next_env, cur_facts)
 
         saved_active_len = len(self.active_facts)
@@ -1448,13 +1451,14 @@ class _BorrowMixin:
         r_v = self.fresh(ret_pack_t)
         left_lam = _term("lam", ret_pack_t, _term("inl", ret_pack_t, cont_state_t, r_v), value=r_v.value)
         s_v = self.fresh(cont_state_t)
-        did_break, unpacked_state = self._unpack_names_with_head(
-            state_names, base_env, _Binding(s_v, cont_state_t), _BOOL
+        loop_control, unpacked_state = self._unpack_names_with_head(
+            state_names, base_env, _Binding(s_v, cont_state_t), _LOOP_CONTROL,
         )
+        skip_tail = _apps(_constant("Fst"), _BOOL, _BOOL, loop_control)
         next_env = dict(base_env)
         next_env.update(unpacked_state)
         cont_body = cont_fn(next_env)
-        right_body = _term("if", acc_type, did_break, _term("inr", ret_pack_t, cont_state_t, s_v), cont_body)
+        right_body = _term("if", acc_type, skip_tail, _term("inr", ret_pack_t, cont_state_t, s_v), cont_body)
         right_lam = _term("lam", cont_state_t, right_body, value=s_v.value)
         return _term("sum_match", motive, acc_term, left_lam, right_lam)
 
@@ -1513,7 +1517,7 @@ class _BorrowMixin:
             returning = exit_term.kind == "inl"
             if not returning and exit_term.kind != "inr":
                 raise self.fail("unsupported", "cannot inspect the returning loop exit state", statement)
-            names, head_type = (snap_names, ret_type) if returning else (state_names, _BOOL)
+            names, head_type = (snap_names, ret_type) if returning else (state_names, _LOOP_CONTROL)
             packed = exit_term.args[2]
             head, bindings = self._unpack_names_with_head(
                 names, entry, _Binding(packed, self.infer(packed)), head_type,
@@ -1527,7 +1531,7 @@ class _BorrowMixin:
                 if returning:
                     self._check_span_view_use(head, environment, statement, use="return", baseline=entry)
                     return
-                did_break = self.whnf(head)
+                did_break = self.whnf(_apps(_constant("Snd"), _BOOL, _BOOL, head))
                 if did_break.kind != "bool":
                     raise self.fail("unsupported", "cannot distinguish the returning loop exits", statement)
                 facts = self._expand_bool_facts([*self.active_facts, *self._fact_bool_terms((), entry)])
@@ -1607,9 +1611,9 @@ class _BorrowMixin:
         state_names = tuple(n for n in extended if n in self.mutable_locals)
 
         ret_pack_t = self._pack_state_type(ret_type, ref_snap_names, extended)
-        cont_state_t = self._pack_state_type(_BOOL, state_names, extended)
+        cont_state_t = self._pack_state_type(_LOOP_CONTROL, state_names, extended)
         acc_type = _term("sum", ret_pack_t, cont_state_t)
-        init_cont = self._pack_names_with_head(_term("bool", value=0), state_names, extended)
+        init_cont = self._pack_names_with_head(_loop_control(skip_tail=False, stop_loop=False), state_names, extended)
         init_acc = _term("inr", ret_pack_t, cont_state_t, init_cont)
 
         preserved_spans = {
@@ -1634,9 +1638,10 @@ class _BorrowMixin:
                 r_v = self.fresh(ret_pack_t)
                 on_ret = _term("lam", ret_pack_t, _term("inl", ret_pack_t, cont_state_t, r_v), value=r_v.value)
                 s_v = self.fresh(cont_state_t)
-                did_break, unpacked = self._unpack_names_with_head(
-                    state_names, extended, _Binding(s_v, cont_state_t), _BOOL
+                loop_control, unpacked = self._unpack_names_with_head(
+                    state_names, extended, _Binding(s_v, cont_state_t), _LOOP_CONTROL,
                 )
+                stop_loop = _apps(_constant("Snd"), _BOOL, _BOOL, loop_control)
                 sym_env = {**extended, **unpacked, **loop_env_ext}
                 saved_fl = len(self.active_facts)
                 entry_uninitialized = set(self.uninitialized_out_params)
@@ -1675,7 +1680,7 @@ class _BorrowMixin:
                     del self.active_facts[saved_fl:]
                 keep_state = _term("inr", ret_pack_t, cont_state_t, s_v)
                 active_step = _term("if", acc_type, sym_cond, body_acc, keep_state) if sym_cond is not None else body_acc
-                on_cont_body = _term("if", acc_type, did_break, keep_state, active_step)
+                on_cont_body = _term("if", acc_type, stop_loop, keep_state, active_step)
                 on_cont = _term("lam", cont_state_t, on_cont_body, value=s_v.value)
                 step_expr = _term("sum_match", motive, acc_var, on_ret, on_cont)
                 step_fn = self.wrap("lam", [ordinal, acc_var], step_expr)
@@ -1727,7 +1732,9 @@ class _BorrowMixin:
             left_fin = _term("lam", ret_pack_t, ret_val, value=ret_p.value)
 
             cont_s = self.fresh(cont_state_t)
-            _, post_unpacked = self._unpack_names_with_head(state_names, extended, _Binding(cont_s, cont_state_t), _BOOL)
+            _, post_unpacked = self._unpack_names_with_head(
+                state_names, extended, _Binding(cont_s, cont_state_t), _LOOP_CONTROL,
+            )
             for name in preserved_spans:
                 updated = post_unpacked[name]
                 post_unpacked[name] = _Binding(
