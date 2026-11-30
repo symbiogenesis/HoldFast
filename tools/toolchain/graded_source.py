@@ -431,6 +431,20 @@ class GMul(GExpr):
 
 
 @dataclass(frozen=True)
+class GJoin(GExpr):
+    lhs: GExpr
+    rhs: GExpr
+
+    @override
+    def has_var(self) -> bool:
+        return self.lhs.has_var() or self.rhs.has_var()
+
+    @override
+    def has_hole(self) -> bool:
+        return self.lhs.has_hole() or self.rhs.has_hole()
+
+
+@dataclass(frozen=True)
 class GHole(GExpr):
     hole_id: str
     name: str
@@ -468,6 +482,8 @@ def _gexpr_subst(expr: GExpr, mapping: Mapping[str, GExpr]) -> GExpr:
         return GAdd(_gexpr_subst(expr.lhs, mapping), _gexpr_subst(expr.rhs, mapping))
     if isinstance(expr, GMul):
         return GMul(_gexpr_subst(expr.lhs, mapping), _gexpr_subst(expr.rhs, mapping))
+    if isinstance(expr, GJoin):
+        return GJoin(_gexpr_subst(expr.lhs, mapping), _gexpr_subst(expr.rhs, mapping))
     return expr
 
 
@@ -485,6 +501,9 @@ def _eval_gexpr(expr: GExpr, domain: GradeDomain | CustomDomainSpec,
     if isinstance(expr, GMul):
         return _mul_grades(domain, _eval_gexpr(expr.lhs, domain, gvar_env),
                            _eval_gexpr(expr.rhs, domain, gvar_env))
+    if isinstance(expr, GJoin):
+        return _join_grades(domain, _eval_gexpr(expr.lhs, domain, gvar_env),
+                            _eval_gexpr(expr.rhs, domain, gvar_env))
     raise ValueError(f"unsolved grade hole {expr!r}")
 
 
@@ -498,6 +517,19 @@ def _to_rocq_gexpr(expr: GExpr, domain: GradeDomain | CustomDomainSpec, rocq_dom
     if isinstance(expr, GMul):
         return f"(@GMul {rocq_dom} {_to_rocq_gexpr(expr.lhs, domain, rocq_dom)} {_to_rocq_gexpr(expr.rhs, domain, rocq_dom)})"
     raise ValueError(f"cannot serialize unsolved hole {expr!r}")
+
+
+def _to_rocq_bound_expr(expr: GExpr) -> str:
+    match expr:
+        case GAdd(lhs, rhs):
+            ctor = "BoundAdd"
+        case GMul(lhs, rhs):
+            ctor = "BoundMul"
+        case GJoin(lhs, rhs):
+            ctor = "BoundMax"
+        case _:
+            return f"(BoundPoly {_to_rocq_gexpr(expr, GradeDomain.BOUND, 'NatBound')})"
+    return f"({ctor} {_to_rocq_bound_expr(lhs)} {_to_rocq_bound_expr(rhs)})"
 
 
 def _gexpr_add(lhs: GExpr, rhs: GExpr, domain: GradeDomain | CustomDomainSpec) -> GExpr:
@@ -526,6 +558,12 @@ def _gexpr_join(lhs: GExpr, rhs: GExpr, domain: GradeDomain | CustomDomainSpec) 
     if isinstance(lhs, GLit) and isinstance(rhs, GLit):
         return GLit(_join_grades(domain, _rocq_grade_sort_value(domain, lhs.value),
                                  _rocq_grade_sort_value(domain, rhs.value)))
+    if domain == GradeDomain.BOUND:
+        if _is_gzero(lhs, domain):
+            return rhs
+        if _is_gzero(rhs, domain):
+            return lhs
+        return GJoin(lhs, rhs)
     return lhs
 
 
@@ -1930,6 +1968,9 @@ def _to_gi_expr(g: GExpr, domain: GradeDomain | CustomDomainSpec, sec_is_presenc
     if isinstance(g, GMul):
         return gi.GradeMul(_to_gi_expr(g.lhs, domain, sec_is_presence),
                            _to_gi_expr(g.rhs, domain, sec_is_presence))
+    if isinstance(g, GJoin):
+        return gi.GradeJoin(_to_gi_expr(g.lhs, domain, sec_is_presence),
+                            _to_gi_expr(g.rhs, domain, sec_is_presence))
     if isinstance(g, GHole):
         inf_dom = _to_inference_domain(domain)
         return gi.GradeVar(gi.GradeMeta(id=g.hole_id, domain=inf_dom, span=g.span))
@@ -1975,7 +2016,7 @@ def _solve_ir_grade_holes(
     def reg_hole(g: GExpr | None) -> None:
         if isinstance(g, GHole):
             metas[g.hole_id] = gi.GradeMeta(id=g.hole_id, domain=inf_dom, span=g.span)
-        elif isinstance(g, (GAdd, GMul)):
+        elif isinstance(g, (GAdd, GMul, GJoin)):
             reg_hole(g.lhs)
             reg_hole(g.rhs)
 
@@ -4149,15 +4190,21 @@ def _certificate(
             closed_reports.append(
                 f"(_check_open_with_top {uids_str} {es_str} {er_str} {open_call})"
             )
-        for s_idx, (act_g, exp_g, _, _, _) in enumerate(defn.symbolic_obligations):
-            g_dom = base_dom if (subgraded and not isinstance(domain, CustomDomainSpec)) else d_name
+        if isinstance(domain, CustomDomainSpec):
+            continue
+        for act_g, exp_g, _, _, _ in defn.symbolic_obligations:
+            if domain == GradeDomain.BOUND:
+                demand = _to_rocq_bound_expr(act_g)
+                allowance = _to_rocq_bound_expr(exp_g)
+                symbolic_checks.append(f"(bound_expr_allowsb {demand} {allowance})")
+                continue
+            g_dom = base_dom if subgraded else d_name
             g_act = _to_rocq_gexpr(act_g, domain, g_dom)
             g_exp = _to_rocq_gexpr(exp_g, domain, g_dom)
-            if subgraded and not isinstance(domain, CustomDomainSpec):
+            if subgraded:
                 symbolic_checks.append(f"(@gexpr_allowsb {base_dom} {g_act} {g_exp})")
-            elif not isinstance(domain, CustomDomainSpec):
+            else:
                 symbolic_checks.append(f"(@gexpr_eqb {d_name} {g_act} {g_exp})")
-            _ = s_idx
 
     _ = grade_ty
     lines.extend([
@@ -4416,14 +4463,19 @@ def _verdict(lowerer: _CoreLowerer, replay: subprocess.CompletedProcess[str]) ->
         raw_rows = cast("list[list[object]]", payload)
         parsed_rows.append([[_format_grade_atom(v) for v in row] for row in raw_rows])
 
-    for sym_ok in symbolic_eval:
+    symbolic_binders = (
+        (defn, name, uid, demand_kind)
+        for defn in lowerer.definitions
+        if not isinstance(defn.domain, CustomDomainSpec)
+        for _, _, name, uid, demand_kind in defn.symbolic_obligations
+    )
+    for (defn, name, uid, demand_kind), sym_ok in zip(symbolic_binders, symbolic_eval, strict=True):
         if sym_ok is False:
-            defn = lowerer.definitions[-1]
             order = defn.domain.name if isinstance(defn.domain, CustomDomainSpec) else _domain_spec(defn.domain).label
             raise lowerer.protocol.error(
                 "grade",
-                f"polymorphic symbolic grade constraint failed {order} verification",
-                defn.source,
+                f"binder '{name}' fails symbolic {order} {demand_kind} demand verification",
+                {"span": defn.binders[uid].span},
             )
 
     if replay.returncode:
