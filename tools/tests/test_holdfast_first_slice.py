@@ -772,8 +772,8 @@ def _packet_contextual_literals() -> None:
         generated, count = holdfast_first_slice.lower_to_c(source, parsed, checked=checked)
         ensure(count == 20 and generated != holdfast_first_slice.lower_to_c(source, parsed, checked=checked, perturb_check=7)[0],
                "kernel-subject packet failed to emit the behavioral harness and its seventh perturbation")
-        ensure("holdfast_span_restore(dst, dst, &payloadView);" in generated and "CopyPacketToDst(" in generated,
-               "checked lowering lost the mutating helper or the inferred restoration")
+        ensure("holdfast_span_restore" not in generated and "CopyPacketToDst(" in generated,
+               "checked lowering lost the mutating helper or emitted a descriptor self-copy for restoration")
 
         stale = copy.deepcopy(parsed)
         declarations = holdfast_first_slice._extract_decl_map(stale)

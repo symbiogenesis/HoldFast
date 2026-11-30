@@ -1315,7 +1315,6 @@ def _lower_function_to_c(
 
     local_spans: list[str] = []
     local_scalars: list[tuple[str, str]] = []
-    slice_parents: dict[str, str] = {}
 
     def add_local_span(vname: str) -> None:
         if vname not in local_spans and vname not in ptr_spans:
@@ -1363,11 +1362,6 @@ def _lower_function_to_c(
                 is_span, c_ty = infer_local_type(st)
                 if is_span:
                     add_local_span(vname)
-                    val = cast("dict[str, object]", st.get("value", {}))
-                    if _span_call_method(val, "Slice") == "Slice":
-                        receiver = _span_receiver(val)
-                        if receiver.get("kind") == "name":
-                            slice_parents[vname] = _node_text(receiver)
                 else:
                     add_local_scalar(c_ty, vname)
             elif skind == "foreach":
@@ -1560,7 +1554,11 @@ def _lower_function_to_c(
             c_fn = "holdfast_span_invalidate" if method_name == "Invalidate" else "holdfast_span_readonly"
             inner = _span_receiver(expr)
             if _span_call_method(inner) is not None:
-                return [*lower_span_init(dst_ptr, inner, prefix), f"{c_fn}({dst_ptr}, {dst_ptr});"]
+                fields = ("tag", "perm_read", "perm_write") if method_name == "Invalidate" else ("perm_write",)
+                return [
+                    *lower_span_init(dst_ptr, inner, prefix),
+                    *(f"({dst_ptr})->{field} = 0;" for field in fields),
+                ]
             return [f"{c_fn}({dst_ptr}, {span_ptr_expr(inner)});"]
         raise ValueError(f"unsupported Span initializer {method_name!r} in {fname}")
 
@@ -1599,7 +1597,7 @@ def _lower_function_to_c(
                         rhs = compound_rhs(st, f"holdfast_span_read({backing}, {s_ptr}, {idx_c})", prefix)
                     else:
                         idx_c, rhs = ordered([_unwrap_arg(target["index"]), val], prefix)
-                    out_lines.append(f"{indent}holdfast_span_write({backing}, {s_ptr}, {s_ptr}, {idx_c}, {rhs});")
+                    out_lines.append(f"{indent}holdfast_span_write({backing}, {s_ptr}, {idx_c}, {rhs});")
                 elif target.get("kind") == "name":
                     tname = _node_text(target)
                     rhs = compound_rhs(st, tname, prefix) if compound else lower_expr(val, prefix)
@@ -1613,23 +1611,15 @@ def _lower_function_to_c(
                 if method_name == "Fill":
                     s_ptr = span_ptr_expr(_span_receiver(val))
                     scalars = ", ".join(ordered(args, prefix))
-                    out_lines.append(f"{indent}holdfast_span_fill({backing}, {s_ptr}, {s_ptr}, {scalars});")
+                    out_lines.append(f"{indent}holdfast_span_fill({backing}, {s_ptr}, {scalars});")
                 elif method_name == "CopyPrefix":
-                    receiver_node = _span_receiver(val)
-                    d_ptr = span_ptr_expr(receiver_node)
+                    d_ptr = span_ptr_expr(_span_receiver(val))
                     s_ptr = span_ptr_expr(args[0])
-                    out_lines.append(f"{indent}holdfast_span_copy_prefix({backing}, {d_ptr}, {d_ptr}, {s_ptr}, {lower_expr(args[1], prefix)});")
-                    target_node = receiver_node
-                    if target_node.get("kind") == "name":
-                        view_nm = _node_text(target_node)
-                        if view_nm in slice_parents:
-                            parent_nm = slice_parents[view_nm]
-                            p_ptr = parent_nm if parent_nm in ptr_spans else f"&{parent_nm}"
-                            out_lines.append(f"{indent}holdfast_span_restore({p_ptr}, {p_ptr}, {d_ptr});")
+                    count = lower_expr(args[1], prefix)
+                    out_lines.append(f"{indent}holdfast_span_copy_prefix({backing}, {d_ptr}, {s_ptr}, {count});")
                 elif method_name == "Restore":
-                    p_ptr = span_ptr_expr(_span_receiver(val))
-                    v_ptr = span_ptr_expr(args[0])
-                    out_lines.append(f"{indent}holdfast_span_restore({p_ptr}, {p_ptr}, {v_ptr});")
+                    span_ptr_expr(_span_receiver(val))
+                    span_ptr_expr(args[0])
                 else:
                     out_lines.append(f"{indent}{lower_expr(val, prefix)};")
             elif skind == "foreach":
@@ -1876,18 +1866,15 @@ static unsigned char holdfast_span_read(unsigned char *backing, struct holdfast_
 
 static void holdfast_span_write(
     unsigned char *backing,
-    struct holdfast_span_byte *out,
     struct holdfast_span_byte *s,
     unsigned long idx,
     unsigned char val)
 {{
     backing[s->cursor + idx] = val;
-    holdfast_span_copy_meta(out, s);
 }}
 
 static void holdfast_span_fill(
     unsigned char *backing,
-    struct holdfast_span_byte *out,
     struct holdfast_span_byte *s,
     unsigned long off,
     unsigned long count,
@@ -1897,7 +1884,6 @@ static void holdfast_span_fill(
     for (i = 0UL; i < count; i++) {{
         backing[s->cursor + off + i] = val;
     }}
-    holdfast_span_copy_meta(out, s);
 }}
 
 static void holdfast_span_slice(
@@ -1941,7 +1927,6 @@ static int holdfast_span_disjoint(struct holdfast_span_byte *a, struct holdfast_
 
 static void holdfast_span_copy_prefix(
     unsigned char *backing,
-    struct holdfast_span_byte *out,
     struct holdfast_span_byte *dst,
     struct holdfast_span_byte *src,
     unsigned long count)
@@ -1950,16 +1935,6 @@ static void holdfast_span_copy_prefix(
     for (i = 0UL; i < count; i++) {{
         backing[dst->cursor + i] = backing[src->cursor + i];
     }}
-    holdfast_span_copy_meta(out, dst);
-}}
-
-static void holdfast_span_restore(
-    struct holdfast_span_byte *out,
-    struct holdfast_span_byte *parent,
-    struct holdfast_span_byte *view)
-{{
-    (void)view;
-    holdfast_span_copy_meta(out, parent);
 }}
 
 {lowered_functions_c}
@@ -1981,7 +1956,7 @@ int main(void)
 
     /* 1. ValidateEmptyPacketOk: valid 0-byte payload + live frame preservation at index 8 */
     holdfast_span_alloc_zeroed(arena, &dst, 64UL, 10UL);
-    holdfast_span_write(arena, &dst, &dst, 8UL, 0xC3U);
+    holdfast_span_write(arena, &dst, 8UL, 0xC3U);
     holdfast_span_alloc_zeroed(arena, &pkt, 128UL, 8UL);
     WritePacket8(arena, &pkt, 0x56U, 0x00U, 0x5AU, 0x01U, 0x00U, 0x00U, 0x00U, 0x00U);
     PrepareAndValidatePacket(arena, &out, &dst, &pkt);
@@ -2015,7 +1990,7 @@ int main(void)
 
     /* 3. ValidatePartialPacketScrubsStaleAndTrailingBytes: 2-byte payload scrubs [6..8) and preserves frame [8..10) */
     holdfast_span_alloc_zeroed(arena, &dst, 64UL, 10UL);
-    holdfast_span_fill(arena, &dst, &dst, 0UL, 10UL, 0xAAU);
+    holdfast_span_fill(arena, &dst, 0UL, 10UL, 0xAAU);
     holdfast_span_alloc_zeroed(arena, &pkt, 128UL, 8UL);
     WritePacket8(arena, &pkt, 0x56U, 0x02U, 0x6BU, 0x01U, 0x11U, 0x22U, 0xDEU, 0xADU);
     PrepareAndValidatePacket(arena, &out, &dst, &pkt);
@@ -2052,7 +2027,7 @@ int main(void)
 
     /* 7. RejectChecksumScrubsDestinationAndRestores: bad checksum scrubs [0..8), preserves frame at 8, restores dst */
     holdfast_span_alloc_zeroed(arena, &dst, 64UL, 10UL);
-    holdfast_span_fill(arena, &dst, &dst, 0UL, 10UL, 0x77U);
+    holdfast_span_fill(arena, &dst, 0UL, 10UL, 0x77U);
     holdfast_span_alloc_zeroed(arena, &pkt, 128UL, 8UL);
     WritePacket8(arena, &pkt, 0x56U, 0x04U, 0xFFU, 0x01U, 0x10U, 0x20U, 0x30U, 0x40U);
     PrepareAndValidatePacket(arena, &out, &dst, &pkt);
@@ -2070,7 +2045,7 @@ int main(void)
     holdfast_span_alloc_zeroed(arena, &dst, 64UL, 8UL);
     holdfast_span_alloc_zeroed(arena, &pkt, 68UL, 8UL);
     WritePacket8(arena, &pkt, 0x56U, 0x04U, 0x1EU, 0x01U, 0x10U, 0x20U, 0x30U, 0x40U);
-    holdfast_span_write(arena, &dst, &dst, 0UL, 0xA3U);
+    holdfast_span_write(arena, &dst, 0UL, 0xA3U);
     for (i = 0UL; i < 8UL; i++) {{
         before[i] = holdfast_span_read(arena, &dst, i);
     }}
@@ -2086,7 +2061,7 @@ int main(void)
 
     /* Bad flags take precedence over the oversized length; preserve the suffix. */
     holdfast_span_alloc_zeroed(arena, &dst, 64UL, 10UL);
-    holdfast_span_fill(arena, &dst, &dst, 0UL, 10UL, 0xA5U);
+    holdfast_span_fill(arena, &dst, 0UL, 10UL, 0xA5U);
     holdfast_span_alloc_zeroed(arena, &pkt, 128UL, 8UL);
     WritePacket8(arena, &pkt, 0x56U, 0x05U, 0x00U, 0x00U, 0x11U, 0x22U, 0x33U, 0x44U);
     PrepareAndValidatePacket(arena, &out, &dst, &pkt);

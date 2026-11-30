@@ -21,8 +21,8 @@ int main(void)
     struct holdfast_span_byte dst, pkt;
     struct holdfast_Result_ValidatedPacket_ValidationError result;
     holdfast_span_alloc_zeroed(backing, &dst, 0, 9);
-    holdfast_span_fill(backing, &dst, &dst, 0, 8, 0xCC);
-    holdfast_span_write(backing, &dst, &dst, 8, 0xA5);
+    holdfast_span_fill(backing, &dst, 0, 8, 0xCC);
+    holdfast_span_write(backing, &dst, 8, 0xA5);
     holdfast_span_alloc_zeroed(backing, &pkt, 16, 8);
     pkt.length = fread(backing + pkt.cursor, 1, pkt.length, stdin);
     if (ferror(stdin)) {
