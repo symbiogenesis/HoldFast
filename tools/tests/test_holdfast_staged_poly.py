@@ -17,7 +17,7 @@ from toolchain.modal_algebra import (
     Portability,
     lower_surface_mode,
 )
-from toolchain.modal_inference import LatticeOp, ModeOrder, compare_mode_solvers
+from toolchain.modal_inference import LatticeOp, ModeChoice, ModeOrder, compare_mode_solvers
 from toolchain.staged_poly import (
     EffectRow,
     StagedOp,
@@ -107,12 +107,14 @@ def _symbolic_staged_collection_modes() -> None:
         (local_ref, owned, local_ref, local_ref),
         (local_ref, owned, local_ref, merged),
     })
-    ensure(comparison.direct == comparison.decision_diagram == expected, f"mode solvers disagree: {comparison}")
+    ensure(comparison.direct == comparison.decision_diagram == comparison.saturated == expected,
+           f"mode solvers disagree: {comparison}")
     ensure(
         comparison.propagation_passes > 1 and len(expected) < comparison.residual_candidates < 72,
         f"direct constraint propagation did not prune the staged workload: {comparison}",
     )
     ensure(0 < comparison.diagram_nodes < len(expected), f"decision diagram failed to share paths: {comparison}")
+    ensure(comparison.saturated_orders > len(constraints), f"mode order did not saturate: {comparison}")
 
     capture = CaptureSet(frozenset({"span"}))
     checker = ModalChecker()
@@ -158,10 +160,20 @@ def _symbolic_mode_boundaries() -> None:
     domains = {"unused": (global_view, local_view), "actual": (global_view, local_view)}
     reduced = compare_mode_solvers(domains, (ModeOrder("actual", global_view),))
     expected = frozenset({(global_view, global_view), (local_view, global_view)})
-    ensure(reduced.direct == reduced.decision_diagram == expected and reduced.diagram_nodes == 1,
+    ensure(reduced.direct == reduced.decision_diagram == reduced.saturated == expected and reduced.diagram_nodes == 1,
            f"a reduced branch discarded an unconstrained mode: {reduced}")
     conflict = compare_mode_solvers(domains, (ModeOrder(local_view, "actual"), ModeOrder("actual", global_view)))
-    ensure(not conflict.direct and not conflict.decision_diagram, f"inconsistent bounds solved: {conflict}")
+    ensure(not (conflict.direct or conflict.decision_diagram or conflict.saturated),
+           f"inconsistent bounds solved: {conflict}")
+
+    # Removing a provisional binding after an empty elimination can either
+    # discard it where permitted or justify its use at the body mode.
+    provisional = ModeChoice(ModeOrder("unused", global_view), ModeOrder(local_view, "actual"))
+    empty_case = compare_mode_solvers(domains, (provisional,))
+    expected_empty = frozenset({(global_view, global_view), (global_view, local_view), (local_view, local_view)})
+    ensure(empty_case.direct == empty_case.decision_diagram == empty_case.saturated == expected_empty,
+           f"empty elimination lost an alternative: {empty_case}")
+    ensure(empty_case.residual_alternatives == (provisional,), "disjunctive demand must stay explicit")
 
 
 def _single_template_specializations_and_refusals() -> None:

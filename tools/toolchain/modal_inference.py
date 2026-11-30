@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, reduce
 from itertools import product
+from time import perf_counter_ns
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -55,6 +56,23 @@ class ModeOrder:
 
 
 @dataclass(frozen=True)
+class ModeChoice:
+    """A residual alternative, such as weakening or consuming a provisional binding."""
+
+    left: ModeOrder
+    right: ModeOrder
+
+    def variables(self) -> frozenset[str]:
+        return self.left.variables() | self.right.variables()
+
+    def holds(self, assignment: dict[str, Mode]) -> bool:
+        return self.left.holds(assignment) or self.right.holds(assignment)
+
+
+type ModeConstraint = ModeOrder | ModeChoice
+
+
+@dataclass(frozen=True)
 class ModeComparison:
     variables: tuple[str, ...]
     direct: frozenset[ModeRow]
@@ -62,12 +80,17 @@ class ModeComparison:
     propagation_passes: int
     residual_candidates: int
     diagram_nodes: int
+    saturated: frozenset[ModeRow]
+    saturated_orders: int
+    saturated_search_nodes: int
+    residual_alternatives: tuple[ModeChoice, ...]
+    elapsed_ns: tuple[int, int, int]
 
 
 def _direct(
     variables: tuple[str, ...],
     domains: Mapping[str, tuple[Mode, ...]],
-    constraints: tuple[ModeOrder, ...],
+    constraints: tuple[ModeConstraint, ...],
 ) -> tuple[frozenset[ModeRow], int, int]:
     # Each inequality restricts the supported values of every variable it mentions.
     # Repeat those restrictions to a fixed point before enumerating residual choices.
@@ -120,7 +143,7 @@ class _Decision:
 def _diagram(
     variables: tuple[str, ...],
     domains: Mapping[str, tuple[Mode, ...]],
-    constraints: tuple[ModeOrder, ...],
+    constraints: tuple[ModeConstraint, ...],
 ) -> tuple[frozenset[ModeRow], int]:
     # Intern reduced nodes for fixed variable and branch order. Compile each
     # inequality over the variables it mentions and conjoin its diagram.
@@ -133,7 +156,7 @@ def _diagram(
             return first
         return _Decision(index, branches)
 
-    def compile_order(constraint: ModeOrder) -> bool | _Decision:
+    def compile_order(constraint: ModeConstraint) -> bool | _Decision:
         referenced = constraint.variables()
         scope = tuple(index for index, name in enumerate(variables) if name in referenced)
 
@@ -177,11 +200,77 @@ def _diagram(
     return result, len(reachable)
 
 
+def _order_closure(orders: tuple[ModeOrder, ...]) -> tuple[ModeOrder, ...]:
+    edges: dict[ModeExpr, dict[ModeExpr, None]] = {}
+    pending = list(orders)
+    while pending:
+        order = pending.pop()
+        left, right = order.smaller, order.larger
+        targets = edges.setdefault(left, {})
+        if right in targets:
+            continue
+        targets[right] = None
+        if isinstance(left, LatticeOp) and left.operator == "join":
+            pending.extend((ModeOrder(left.left, right), ModeOrder(left.right, right)))
+        if isinstance(right, LatticeOp) and right.operator == "meet":
+            pending.extend((ModeOrder(left, right.left), ModeOrder(left, right.right)))
+
+    closure = []
+    for source, targets in edges.items():
+        reachable = dict(targets)
+        pending_targets = list(targets)
+        while pending_targets:
+            current = pending_targets.pop()
+            for successor in edges.get(current, {}):
+                if successor not in reachable:
+                    reachable[successor] = None
+                    pending_targets.append(successor)
+        closure.extend(ModeOrder(source, target) for target in reachable if source != target)
+    return tuple(closure)
+
+
+def _saturated_models(
+    variables: tuple[str, ...],
+    domains: Mapping[str, tuple[Mode, ...]],
+    orders: tuple[ModeOrder, ...],
+    alternatives: tuple[ModeChoice, ...],
+) -> tuple[frozenset[ModeRow], int]:
+    # Meet and join are monotone. An inequality can only hold if its smallest
+    # possible left side is below its greatest possible right side.
+    lower = {name: reduce(lambda a, b: a.meet(b), values) for name, values in domains.items()}
+    upper = {name: reduce(lambda a, b: a.join(b), values) for name, values in domains.items()}
+    result: set[ModeRow] = set()
+    visited = 0
+
+    def possible(order: ModeOrder) -> bool:
+        return _evaluate(order.smaller, lower).leq(_evaluate(order.larger, upper))
+
+    def search(index: int) -> None:
+        nonlocal visited
+        visited += 1
+        if not all(possible(order) for order in orders):
+            return
+        if not all(possible(choice.left) or possible(choice.right) for choice in alternatives):
+            return
+        if index == len(variables):
+            result.add(tuple(lower[name] for name in variables))
+            return
+        name = variables[index]
+        bounds = lower[name], upper[name]
+        for value in domains[name]:
+            lower[name] = upper[name] = value
+            search(index + 1)
+        lower[name], upper[name] = bounds
+
+    search(0)
+    return frozenset(result), visited
+
+
 def compare_mode_solvers(
     domains: Mapping[str, tuple[Mode, ...]],
-    constraints: tuple[ModeOrder, ...],
+    constraints: tuple[ModeConstraint, ...],
 ) -> ModeComparison:
-    """Return both exact solution sets over finite declared mode choices, in declaration order."""
+    """Compare exact solution sets over finite declared mode choices, in declaration order."""
     if any(not values or len(set(values)) != len(values) for values in domains.values()):
         raise ValueError("mode domains must be nonempty and contain distinct choices")
     for constraint in constraints:
@@ -189,6 +278,17 @@ def compare_mode_solvers(
         if unknown:
             raise ValueError(f"undeclared mode variables: {', '.join(sorted(unknown))}")
     variables = tuple(domains)
+    started = perf_counter_ns()
     direct, passes, candidates = _direct(variables, domains, constraints)
+    direct_finished = perf_counter_ns()
     diagram, nodes = _diagram(variables, domains, constraints)
-    return ModeComparison(variables, direct, diagram, passes, candidates, nodes)
+    diagram_finished = perf_counter_ns()
+    orders = _order_closure(tuple(order for order in constraints if isinstance(order, ModeOrder)))
+    alternatives = tuple(choice for choice in constraints if isinstance(choice, ModeChoice))
+    saturated, visited = _saturated_models(variables, domains, orders, alternatives)
+    saturated_finished = perf_counter_ns()
+    return ModeComparison(
+        variables, direct, diagram, passes, candidates, nodes, saturated, len(orders), visited,
+        alternatives, (direct_finished - started, diagram_finished - direct_finished,
+                       saturated_finished - diagram_finished),
+    )

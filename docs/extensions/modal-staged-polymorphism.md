@@ -47,11 +47,14 @@ The prototype projects synchronous modes into the following coordinates.
 
 The modal checker compares concrete coordinates. The staged collection
 templates each check one mode parameter against an explicitly enumerated set.
-The symbolic staged collection trial compares direct propagation with a
-reduced decision diagram over finite declared modes. Both solve inequalities
-that contain meet and join. The admitted choices replay through the concrete
-staging and capture checks. A separate synchronous control checks loan
-restoration before a write.
+The symbolic staged collection trial compares direct propagation, a reduced
+decision diagram, and a solver that saturates order constraints and prunes
+partial assignments using lattice bounds. All three solve inequalities with
+meet and join over finite declared modes. A control for an empty elimination
+keeps the two ways of discharging a provisional binding as an explicit
+disjunction. The admitted choices replay through the concrete staging and
+capture checks. A separate synchronous control checks loan restoration before
+a write.
 [OxCaml mode crossing](https://people.mpi-sws.org/~bpeters/papers/mode-crossing.pdf) ·
 [Adjoint mode inference](https://arxiv.org/html/2611.24984v1) ·
 [Staged collection workload](../../tools/tests/test_holdfast_staged_poly.py)
