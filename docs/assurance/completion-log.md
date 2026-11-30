@@ -3653,6 +3653,12 @@ Missing or unresolved coverage and executable uses of the indexed union
 refuse. The checked slice uses a trailing natural index and an independent
 mathematical result type. Graded and represented lowering remain open.
 
+The indexed union also replays the result of a polymorphic-length call
+in a branch and in a contextual tuple. Independent Rocq equations check
+vector preservation and the `u8` marker for either constructor flag. The
+frontend refuses a call that adds an element and a tuple literal outside
+the expected `u8` range. [Indexed match replay](../../tools/tests/test_holdfast_indexed_union.py)
+
 Sparse propagation sums the natural weight of both paths to a captured
 binding. In the locked diamond fixture the graph gives computation demands
 `(2, 0)` for the outer binders. A provider edit redirects one edge and the

@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Pattern parsing, dependent pattern typing, and exhaustive match compilation for HoldFast elaboration."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Literal, cast
 
+from toolchain.ast import HoldFastError
 from toolchain.elaborate_flow_lints import branch as lint_branch
 from toolchain.elaborate_flow_lints import forwards_case, observe
 from toolchain.elaborate_types import (
@@ -365,24 +366,27 @@ class _PatternsMixin:
             left, right = self.whnf(lp), self.whnf(rp)
         return equations, False
 
-    def _check_indexed_branch_value(
-        self: _Elaborator, value: Node, expected: _Term, environment: dict[str, _Binding],
-        equations: list[tuple[_Term, _Term, _Term]],
+    def _convert_indexed_branch_value(
+        self: _Elaborator, value: _Binding, expected: _Term, equations: Sequence[tuple[_Term, _Term, _Term]],
     ) -> _Term:
-        unwrapped = self._unwrap_group(value)
-        if unwrapped["kind"] == "name" and (binding := environment.get(self.name(unwrapped["name"]))) is not None:
-            actual = self.whnf(binding.type)
-            if actual != self.whnf(expected):
-                for left, right, proof in reversed(equations):
-                    abstract = self.fresh(_NAT)
-                    template, changed = self._replace_exact(expected, right, abstract)
-                    if not changed:
-                        continue
+        saved = self.snapshot_metas()
+        try:
+            self.unify(value.type, expected)
+        except HoldFastError as error:
+            if error.kind != "type":
+                raise
+            self.restore_metas(saved)
+            for left, right, proof in reversed(equations):
+                abstract = self.fresh(_NAT)
+                template, changed = self._replace_exact(expected, right, abstract)
+                if not changed:
+                    continue
+                source_type = self.substitute(template, cast("int", abstract.value), left)
+                if self.convertible(value.type, source_type):
                     family = _term("lam", _NAT, template, value=abstract.value)
-                    source_type = self.substitute(template, cast("int", abstract.value), left)
-                    if actual == self.whnf(source_type):
-                        return _term("nat_index_transport", left, family, binding.term, right, proof)
-        return self.check(value, expected, environment)
+                    return _term("nat_index_transport", left, family, value.term, right, proof)
+            raise
+        return value.term
 
     def _typecheck_pattern(
         self: _Elaborator,
@@ -1628,10 +1632,8 @@ class _PatternsMixin:
                             evaluated = self.expression(value_node, arm_env)
                             inferred_result = evaluated.type
                             value = evaluated.term
-                        elif index_equations:
-                            value = self._check_indexed_branch_value(value_node, leaf_expected, arm_env, index_equations)
                         else:
-                            value = self.check(value_node, leaf_expected, arm_env)
+                            value = self.check(value_node, leaf_expected, arm_env, index_equations=index_equations)
                         if forwardable:
                             note_forwarding(first.arm_index, value_node, value, leaf_pattern, arm_env)
                         if synthetic:

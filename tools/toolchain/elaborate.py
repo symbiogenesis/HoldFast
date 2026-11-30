@@ -2850,16 +2850,18 @@ class _Elaborator(
             self.sort(result)
         return result
 
-    def check(self, node: Node, expected: _Term, environment: dict[str, _Binding]) -> _Term:
+    def check(
+        self, node: Node, expected: _Term, environment: dict[str, _Binding], *,
+        index_equations: Sequence[tuple[_Term, _Term, _Term]] = (),
+    ) -> _Term:
         self.site = node
         if node["kind"] == "hole" and self.hole_inspection is not None:
             return self.hole_inspection.observe(node, expected, environment).term
         if node["kind"] == "guard_scope":
-            return self.check(self.node(node["value"]), expected, self._guard_environment(node, environment))
-        if node["kind"] == "expression_body":
-            return self.check(self.node(node["value"]), expected, environment)
-        if node["kind"] == "group":
-            return self.check(self.node(node["value"]), expected, environment)
+            return self.check(self.node(node["value"]), expected, self._guard_environment(node, environment),
+                              index_equations=index_equations)
+        if node["kind"] in {"expression_body", "group"}:
+            return self.check(self.node(node["value"]), expected, environment, index_equations=index_equations)
         if (prophecy := self._build_ref_return_lens(node, expected, environment)) is not None:
             return prophecy.term
         if node["kind"] not in {"lambda", "typed_lambda", "block"} and (
@@ -2890,7 +2892,8 @@ class _Elaborator(
         if node["kind"] == "block":
             return self.block(node, environment, expected).term
         if node["kind"] == "let_expression":
-            return self.check(self.node(node["body"]), expected, self.local(self.node(node["binding"]), environment))
+            return self.check(self.node(node["body"]), expected, self.local(self.node(node["binding"]), environment),
+                              index_equations=index_equations)
         if node["kind"] == "if_expression":
             return self.if_expression(node, environment, expected).term
         if node["kind"] == "with_expression":
@@ -2905,12 +2908,12 @@ class _Elaborator(
                 values = self.nodes(node["values"])
                 if len(values) < 2:
                     raise self.fail("protocol", "a product requires at least two components")
-                first = self.check(values[0], expected_normal.args[0], environment)
+                first = self.check(values[0], expected_normal.args[0], environment, index_equations=index_equations)
                 if len(values) == 2:
-                    second = self.check(values[1], expected_normal.args[1], environment)
+                    second = self.check(values[1], expected_normal.args[1], environment, index_equations=index_equations)
                 else:
                     rest = {"kind": "tuple", "span": node["span"], "values": values[1:]}
-                    second = self.check(rest, expected_normal.args[1], environment)
+                    second = self.check(rest, expected_normal.args[1], environment, index_equations=index_equations)
                 return _term("pair", expected_normal.args[0], expected_normal.args[1], first, second)
         if node["kind"] == "nat" and node["suffix"] == "":
             spec = self._int_spec(expected)
@@ -2942,9 +2945,13 @@ class _Elaborator(
         finally:
             self.expected_call_type = prev_expected_call
         self.site = node
-        self.unify(value.type, expected)
+        if index_equations:
+            term = self._convert_indexed_branch_value(value, expected, index_equations)
+        else:
+            self.unify(value.type, expected)
+            term = value.term
         self._check_value_copy(node, value.type)
-        return value.term
+        return term
 
     def lambda_(self, node: Node, environment: dict[str, _Binding], expected: _Term | None = None) -> _Binding:
         parameter_role = "lambda_parameter"

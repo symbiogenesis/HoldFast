@@ -6,11 +6,16 @@ union Indexed<ghost Nat extent> {
     Payload(Nat stored, Vec<Nat, stored> values, bool preferred) : Indexed<(Succ(stored))>;
 }
 
+definition Vec<Nat, n> Keep<ghost Nat n>(Vec<Nat, n> values) => values;
+
 definition Vec<Nat, n> Read<ghost Nat n>(Indexed<(Succ(n))> input) =>
     match (input) as whole : Vec<Nat, n> {
-        Payload(stored, values, true) => values,
+        Payload(stored, values, true) => Keep(values),
         Payload(stored, values, false) => values,
     };
+
+definition (Vec<Nat, n>, u8) Describe<ghost Nat n>(Indexed<(Succ(n))> input) =>
+    match (input) { Payload(stored, values, _) => (Keep(values), 7), };
 
 definition Nat Tag<ghost Nat n>(Indexed<n> input) =>
     match (input) {

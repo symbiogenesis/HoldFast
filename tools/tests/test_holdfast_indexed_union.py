@@ -19,6 +19,7 @@ def _indexed_union() -> None:
     [empty] = re.findall(r"^Definition (\S+_Indexed_Empty) :", gallina, re.MULTILINE)
     [payload] = re.findall(r"^Definition (\S+_Indexed_Payload) :", gallina, re.MULTILINE)
     [read] = re.findall(r"^Definition (\S+_Read) :", gallina, re.MULTILINE)
+    [describe] = re.findall(r"^Definition (\S+_Describe) :", gallina, re.MULTILINE)
     [tag] = re.findall(r"^Definition (\S+_Tag) :", gallina, re.MULTILINE)
     [element] = re.findall(r"^Definition (\S+_Single_Element) :", gallina, re.MULTILINE)
     [get] = re.findall(r"^Definition (\S+_Get) :", gallina, re.MULTILINE)
@@ -29,6 +30,11 @@ Import HoldFast_IndexedUnion.
 Theorem read_preserves_payload : forall n (values : holdfast_Vec nat n) priority,
   @{read} n (@{payload} n values priority) = values.
 Proof. intros n values []; reflexivity. Qed.
+
+Theorem describe_preserves_payload_and_marker : forall n (values : holdfast_Vec nat n) priority,
+  let result := @{describe} n (@{payload} n values priority) in
+  fst result = values /\\ holdfast_int_to_nat 0 (snd result) = 7%nat.
+Proof. intros n values []; split; reflexivity. Qed.
 
 Theorem tag_respects_arm_order : forall n (values : holdfast_Vec nat n),
   @{tag} O (@{empty} tt) = 0%nat /\\
@@ -41,12 +47,13 @@ Theorem single_preserves_element : forall n (value : nat),
 Proof. reflexivity. Qed.
 
 Print Assumptions read_preserves_payload.
+Print Assumptions describe_preserves_payload_and_marker.
 Print Assumptions tag_respects_arm_order.
 Print Assumptions single_preserves_element.
 Print Assumptions {absent}.
 """
     rocq_cache.replay_gallina(
-        "IndexedUnionReplay", gallina, proof, expected_reports=4, audit_module="IndexedUnionReplay",
+        "IndexedUnionReplay", gallina, proof, expected_reports=5, audit_module="IndexedUnionReplay",
     )
 
     original = source.read_text(encoding="utf-8")
@@ -59,6 +66,8 @@ Print Assumptions {absent}.
              "        Payload(stored, values, false) => values,\n        Empty => VNil<Nat>,\n",
              "constructor indices are disjoint"),
             ("as whole : Vec<Nat, n>", "as whole : Vec<Nat, (Succ(n))>", "dependent indices"),
+            ("=> Keep(values),", "=> Keep(VCons(0, values)),", "dependent indices"),
+            ("(Keep(values), 7)", "(Keep(values), 256)", "out of range for 'u8'"),
             ("Single<T, 0> input", "Single<T, 1> input", "non-exhaustive indexed match: missing 'Element'"),
         ):
             candidate.write_text(original.replace(before, after, 1), encoding="utf-8")

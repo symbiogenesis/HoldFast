@@ -350,8 +350,10 @@ yield located refusals.
   expected type in `Type<0>` or `Prop` independent of the scrutinee. The
   expected type can mention its surrounding index. The case tree rejects a
   missing possible constructor and emits a contradiction proof for each
-  impossible branch. It can transfer a named branch value across a checked
-  index equality, including one obtained by projecting equal successors.
+  impossible branch. A named or computed branch value can be transported
+  across a checked index equality, including one obtained by projecting
+  equal successors. Tuple components retain their expected types during
+  this check.
   [Indexed match fixture](../../tools/tests/fixtures/indexed-union.hf)
 - Conditional expressions, pattern tests and `let ... else` carry
   facts and bindings into the appropriate branch. Postfix `?` propagates
