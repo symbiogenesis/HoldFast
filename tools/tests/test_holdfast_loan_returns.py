@@ -1416,26 +1416,54 @@ def _lending_range_exits(*, batch: rocq_cache.BatchChecker | None = None) -> Non
         let selected = buf.Slice(i, 1usize).ReadOnly();
         return Ok(ByteView(in selected));
     }""" + source[end:]
+    split_guard = b"        if (!accept)\n        {\n            break;\n        }"
+    write_prefix = b"            let prefix = 45u8;\n            buf[0usize] = prefix;"
+    explicit_arms = (
+        split_guard + b"\n        else\n        {\n" + write_prefix + b"\n        }",
+        b"        if (accept)\n        {\n" + write_prefix + b"\n        }\n        else\n        {\n            break;\n        }",
+    )
+    explicit_guards = [
+        guarded_source.replace(split_guard, arms).replace(
+            b"assert accept;", b"assert accept;\n        assert buf[0usize] == 45u8;",
+        )
+        for arms in explicit_arms
+    ]
     with parser.cached_build(TOOLS.parent) as compiled:
         gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
         guarded_gallina = elaborate(
             guarded_source, parser.parse_source(compiled, guarded_source, surface=True),
         ).gallina
+        explicit_gallina = [
+            elaborate(candidate, parser.parse_source(compiled, candidate, surface=True)).gallina
+            for candidate in explicit_guards
+        ]
         unreachable_tail = guarded_source.replace(b"if (!accept)", b"if (true)").replace(
             b"assert accept;\n        let selected = buf.Slice(i, 1usize).ReadOnly();\n        return Ok(ByteView(in selected));",
             b"assert false;\n        return Err(false);",
         )
         elaborate(unreachable_tail, parser.parse_source(compiled, unreachable_tail, surface=True))
-        invalid_guard = guarded_source.replace(b"assert accept;", b"assert !accept;")
-        with raises(HoldFastError, msg="the guard's exiting path supplied a fact to its fallthrough") as failure:
-            elaborate(invalid_guard, parser.parse_source(compiled, invalid_guard, surface=True))
-        [(line, column)] = [
-            (n, text.index(b"assert !accept;") + 1)
-            for n, text in enumerate(invalid_guard.splitlines(), 1) if b"assert !accept;" in text
-        ]
-        error = failure.exception
-        ensure(error.kind == "type" and (error.line, error.column) == (line, column)
-               and "assertion could not be established" in error.message, f"wrong guarded path refusal: {error}")
+        for candidate in (guarded_source, *explicit_guards):
+            invalid_guard = candidate.replace(b"assert accept;", b"assert !accept;")
+            with raises(HoldFastError, msg="the guard's exiting path supplied a fact to its fallthrough") as failure:
+                elaborate(invalid_guard, parser.parse_source(compiled, invalid_guard, surface=True))
+            [(line, column)] = [
+                (n, text.index(b"assert !accept;") + 1)
+                for n, text in enumerate(invalid_guard.splitlines(), 1) if b"assert !accept;" in text
+            ]
+            error = failure.exception
+            ensure(error.kind == "type" and (error.line, error.column) == (line, column)
+                   and "assertion could not be established" in error.message, f"wrong guarded path refusal: {error}")
+        for candidate in explicit_guards:
+            invalid_scope = candidate.replace(b"assert accept;", b"assert prefix == 45u8;")
+            with raises(HoldFastError, msg="a guard branch's local escaped into the following statements") as failure:
+                elaborate(invalid_scope, parser.parse_source(compiled, invalid_scope, surface=True))
+            [(line, column)] = [
+                (n, text.index(b"prefix == 45u8") + 1)
+                for n, text in enumerate(invalid_scope.splitlines(), 1) if b"prefix == 45u8" in text
+            ]
+            error = failure.exception
+            ensure(error.kind == "name" and (error.line, error.column) == (line, column) and "prefix" in error.message,
+                   f"wrong guarded branch scope refusal: {error}")
         for anchor, replacement, site, message in (
             (b"return Ok(ByteView(in selected));\n            }",
              b"return Ok(ByteView(in selected));\n            }\n            else\n            {\n"
@@ -1486,7 +1514,7 @@ Local Definition observe buf start accept :=
   (view, (read post 0, read post 1, read post 2, read post 3, read post 4)).
 Example lending_range_paths :
   observe (buffer 7 31) 1 true =
-    (inr (7, (word 21, word 1, true, true, false)), (44, 9, 7, 31, 61)) /\
+    (inr (7, (word 21, word 1, true, true, false)), (hit_prefix, 9, 7, 31, 61)) /\
   observe (buffer 7 31) 1 false = (inl false, (44, 9, 7, 31, 61)) /\
   observe (buffer 0 0) 1 true = (inl false, (44, 9, 9, 9, 61)) /\
   observe (buffer 7 31) 4 true = (inl false, (44, 0, 7, 31, 61)).
@@ -1495,8 +1523,10 @@ Theorem lending_range_preserves_descriptor : forall buf start accept,
   shape ({filter_bytes}_post_buf buf start accept) = shape buf.
 Proof. reflexivity. Qed.
 """
-    for emitted in (gallina, guarded_gallina):
-        _replay_view_proof(emitted, proof, "LendingRangeExits", [
+    replays = [(gallina, 44), (guarded_gallina, 44)]
+    replays.extend((emitted, 45) for emitted in explicit_gallina)
+    for emitted, prefix in replays:
+        _replay_view_proof(emitted, proof.replace("hit_prefix", str(prefix)), "LendingRangeExits", [
             "lending_range_paths", "lending_range_preserves_descriptor",
         ], batch=batch)
 

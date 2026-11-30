@@ -239,8 +239,10 @@ measure decreases. A conditional `continue` skips the remainder of its
 iteration, including a later `break`, and carries its writeback to the next
 iteration. Separate `continue` and `break` guards before a borrowed return
 retain their writeback on exit. The statements that follow each guard are
-checked under its false condition. A borrowed return must survive the writes
-on its path.
+checked under its false condition. When one arm of an explicit `if`/`else`
+ends with `break`, `continue`, or `return`, the remaining body is checked
+under the surviving arm's guard and writeback. The arm's local names expire
+before the remaining body. A borrowed return must survive the writes on its path.
 Rocq checks the view, descriptor restoration, byte writeback and frame for
 a hit, a break, exhaustion and an empty range starting at the upper bound.
 [Source](../../tools/tests/fixtures/lending-range-exits.hf) ·
