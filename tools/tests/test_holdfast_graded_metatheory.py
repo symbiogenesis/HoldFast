@@ -372,6 +372,7 @@ def _source_cbv_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
     _replay(
         "graded_core_cbv_span", "GradedCoreCbvSpan",
         ("core_span_sequence_preserves_owner", "checked_scoped_consumer_erasure",
+         "checked_scoped_consumer_observations_agree",
          "checked_slice_consumer_erasure_preserves_owner", "checked_nested_then_slice_erasure",
          "checked_slice_box_erasure_preserves_owner"),
         (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span"),
@@ -897,6 +898,21 @@ Example sum_erasure_preserves_tags_and_retains_only_the_sampled_payload :
   erased_input true 6 = [EVInr (EVBox (EVNat 6))].
 Proof. split; reflexivity. Qed.
 
+Definition sum_shape := DSum (DBox (D := _D) 0 DNat) (DBox (D := _D) {allowance} DNat).
+
+Lemma sum_inputs_related : forall sampled payload,
+  EnvRel [sum_shape] source_open_env_1 [1] (source_input sampled payload) (erased_input sampled payload).
+Proof.
+  intros sampled payload. unfold EnvRel. repeat split.
+  intros [| [| index]] entry found _; [| discriminate | discriminate].
+  inversion found; subst entry. destruct sampled; cbn.
+  - eexists; eexists. repeat split; try reflexivity.
+    apply VR_Sum_Inr, VR_Box; [discriminate | constructor].
+  - eexists; eexists. repeat split; try reflexivity. apply VR_Sum_Inl.
+    change (ValRel (DBox (D := _D) zero DNat) (RBox (RNat payload)) (EVBox EVErased)).
+    apply VR_Box_Zero.
+Qed.
+
 Theorem scoped_sum_preserves_execution_and_frame : forall sampled owner failure,
   let final := final_state (decoded sampled owner failure) in
   decoded sampled owner failure =
@@ -907,18 +923,11 @@ Theorem scoped_sum_preserves_execution_and_frame : forall sampled owner failure,
 Proof.
   intros sampled owner failure. unfold decoded.
   eapply checked_slice_consumer_erasure_preserves_owner with
-    (theta := [DSum (DBox (D := _D) 0 DNat) (DBox (D := _D) {allowance} DNat)]) (rows := [[1]; [0]; [0]; []]).
+    (theta := [sum_shape]) (rows := [[1]; [0]; [0]; []]).
   - exact {law}.
   - reflexivity.
   - cbn; tauto.
-  - intros payload. unfold EnvRel. repeat split.
-    intros [| [| index]] entry found _; [| discriminate | discriminate].
-    inversion found; subst entry. destruct sampled; cbn.
-    + eexists; eexists. repeat split; try reflexivity.
-      apply VR_Sum_Inr, VR_Box; [discriminate | constructor].
-    + eexists; eexists. repeat split; try reflexivity. apply VR_Sum_Inl.
-      change (ValRel (DBox (D := _D) zero DNat) (RBox (RNat payload)) (EVBox EVErased)).
-      apply VR_Box_Zero.
+  - apply sum_inputs_related.
   - intros payload _. destruct sampled; [exists (payload + payload) | exists 4]; reflexivity.
 Qed.
 
@@ -943,20 +952,52 @@ Proof.
   destruct sampled; reflexivity.
 Qed.
 
-Theorem changing_the_byte_changes_only_the_sampled_result :
-  let owner := span_write initial_owner (at_index 2) (byte 10) in
-  (trace (decoded false owner None), result (decoded false owner None)) = (expected_trace, Returned 4) /\\
-  (trace (decoded true owner None), result (decoded true owner None)) = (expected_trace, Returned 20).
-Proof. split; reflexivity. Qed.
+Definition changed_owner := span_write initial_owner (at_index 2) (byte 10).
+
+Theorem changing_the_erased_byte_preserves_source_observations : forall failure,
+  let original := evaluate_slice_consumer 16 source_open_term_1
+    (source_input false) (argument failure) initial_owner in
+  let changed := evaluate_slice_consumer 16 source_open_term_1
+    (source_input false) (argument failure) changed_owner in
+  span_state_agrees (final_state original) (final_state changed) /\\
+  trace original = trace changed /\\
+  result original = result changed.
+Proof.
+  intro failure. cbn zeta. unfold evaluate_slice_consumer.
+  apply (checked_scoped_consumer_observations_agree _D 16 [sum_shape] source_open_env_1
+    source_open_term_1 [[1]; [0]; [0]; []]).
+  - exact {law}.
+  - reflexivity.
+  - cbn; tauto.
+  - split; [reflexivity |]. intro index.
+    change (span_read expected_final index =
+      span_read (span_write changed_owner (at_index 2) (byte 15)) index).
+    unfold expected_final, changed_owner, span_read, span_write.
+    cbn [graded_cbv_span_carrier.holdfast_Span_Read graded_cbv_span_carrier.holdfast_Span_Write
+      graded_cbv_span_carrier.holdfast_Span_Store graded_cbv_span_carrier.holdfast_store_lookup].
+    destruct (graded_cbv_span_carrier.holdfast_int_eq 4 index (at_index 2)); reflexivity.
+  - reflexivity.
+  - destruct failure as [reason |]; [reflexivity |].
+    exists (erased_input false 6), 4, 4.
+    split; [apply (sum_inputs_related false 6) |].
+    split; [apply (sum_inputs_related false 10) |].
+    split; reflexivity.
+Qed.
+
+Theorem changing_the_sampled_byte_changes_the_result :
+  (trace (decoded true changed_owner None), result (decoded true changed_owner None)) =
+  (expected_trace, Returned 20).
+Proof. reflexivity. Qed.
 
 Redirect "{name}Frame" Print Assumptions scoped_sum_preserves_execution_and_frame.
 Redirect "{name}Return" Print Assumptions both_sum_alternatives_return_after_restoration.
 Redirect "{name}Failure" Print Assumptions failing_sum_argument_keeps_writeback_and_restoration.
-Redirect "{name}Changed" Print Assumptions changing_the_byte_changes_only_the_sampled_result.
+Redirect "{name}Erased" Print Assumptions changing_the_erased_byte_preserves_source_observations.
+Redirect "{name}Changed" Print Assumptions changing_the_sampled_byte_changes_the_result.
 """, encoding="utf-8")
         _audit_erasure_proof(
             proof, compiler, batch, f"{name}Frame.out", f"{name}Return.out", f"{name}Failure.out",
-            f"{name}Changed.out",
+            f"{name}Erased.out", f"{name}Changed.out",
         )
 
 
