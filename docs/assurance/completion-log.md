@@ -1694,6 +1694,26 @@ disposition.
 [Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/25814462693aa198d02c294f646f5afc4b07f980/docs/implementation/retained-evidence/holdfast-q25ba-9cdf5ce-20261129/manifest.json) ·
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/25814462693aa198d02c294f646f5afc4b07f980/docs/implementation/retained-evidence/holdfast-q35-9cdf5ce-20261129/manifest.json)
 
+At HoldFast `6e26b92`, the local Git-object check matches 17 packet replay
+files, including stored and decoded gzip bytes, and all 193 pinned HoldFast
+input digests. The retained receipt agrees with the positive binding record.
+The Gallina, lowered C, Clight, purecap assembly, trace digest and nine target
+call observations match the retained `37f7925` receipt. The producer records
+78 checked exports, zero solver-trusted obligations and 19 source refusals.
+Five retained binding controls record refusals for a stale revision, an
+omitted error-branch observation, missing foundation blockers, missing
+pending checks and substituted host execution.
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/9e705bed69c1e1e26802c9161503c494e86e4c62/docs/implementation/retained-evidence/holdfast-q25ba-6e26b92-20261130/manifest.json)
+
+The Q35 handoff at the same pin matches 12 manifest files, three named
+HoldFast Git blobs and six dependency clauses shared with `37f7925`.
+Five private replay outputs match the handoff digests. The producer's audit
+records 1,079 closed declarations and the same 31 classified floating-point
+axioms in both recursive kernel logs. Q35o hosted emitter qualification,
+Q35n and Q35q production support, Q35p binding acceptance, Q35b whole-term
+replay on qualified support and F-480's axiom disposition remain open.
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/9e705bed69c1e1e26802c9161503c494e86e4c62/docs/implementation/retained-evidence/holdfast-q35-6e26b92-20261130/manifest.json)
+
 Q25ar remains open for external independently checked producer receipts and its
 complete declared coverage. Canonical-machine interpretation, compiler,
 contextual-security and exact-artifact evidence retain their named owners. No
@@ -1998,6 +2018,19 @@ activation development images at both placements. The installed baseline
 still needs a qualified producer, authenticated wiring, measured envelopes
 and exact-image admission.
 [Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/25814462693aa198d02c294f646f5afc4b07f980/docs/implementation/retained-evidence/holdfast-q25bb-pin-9cdf5ce-20261129/manifest.json)
+
+At HoldFast `6e26b92`, the local Git-object check matches 13 replay files,
+the HoldFast toolchain tree and four caller and driver inputs. The source
+record matches 59 blobs from the frozen VerifiedOS revision `498127d6`
+and 15 tool and configuration blobs from its replay revision `9011d96d`.
+Nine preparation output digests match the prior replay. The producer
+records strict C17 syntax success, 15 target controls and five matching
+native-to-target exit comparisons. Both development placements preserve
+5,436 service code bytes and eight ABI offsets, and the activation record
+reports 6,753 retired service instructions per run. The resource record binds
+the HoldFast thresholds. Authenticated installed wiring, qualified per-case
+cycles, installed per-class storage peaks and exact-image admission remain open.
+[Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/9e705bed69c1e1e26802c9161503c494e86e4c62/docs/implementation/retained-evidence/holdfast-q25bb-pin-6e26b92-20261130/manifest.json)
 
 <a id="q25ch-publish-qualified-compiler-inspection-services"></a>
 
@@ -2438,6 +2471,12 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The [packet ABI control](../../tools/tests/test_holdfast_first_slice.py#_packet_entry_abi)
+lowers a region rename and an explicit type argument to the same C apart from
+the source digest. Independently elaborated controls
+refuse a packet borrow tied to the destination region, a renamed result field
+and reordered error discriminants before C emission.
 
 The [word-equation checker](../tooling/elaboration-prototype.md#commands-and-acceptance)
 replays guarded arithmetic over represented signed and unsigned words.
