@@ -1417,6 +1417,13 @@ def _lending_range_exits(*, batch: rocq_cache.BatchChecker | None = None) -> Non
         return Ok(ByteView(in selected));
     }""" + source[end:]
     split_guard = b"        if (!accept)\n        {\n            break;\n        }"
+    returning_guard = guarded_source.replace(
+        split_guard, b"""        if (!accept)
+        {
+            buf[i] = 8u8;
+            return Err(false);
+        }""",
+    )
     write_prefix = b"            let prefix = 45u8;\n            buf[0usize] = prefix;"
     explicit_arms = (
         split_guard + b"\n        else\n        {\n" + write_prefix + b"\n        }",
@@ -1444,6 +1451,9 @@ public impl PrefixHandle : IDispose { public Unit Dispose(in PrefixHandle value)
         guarded_gallina = elaborate(
             guarded_source, parser.parse_source(compiled, guarded_source, surface=True),
         ).gallina
+        returning_gallina = elaborate(
+            returning_guard, parser.parse_source(compiled, returning_guard, surface=True),
+        ).gallina
         explicit_gallina = [
             elaborate(candidate, parser.parse_source(compiled, candidate, surface=True)).gallina
             for candidate in explicit_guards
@@ -1454,7 +1464,7 @@ public impl PrefixHandle : IDispose { public Unit Dispose(in PrefixHandle value)
             b"assert false;\n        return Err(false);",
         )
         elaborate(unreachable_tail, parser.parse_source(compiled, unreachable_tail, surface=True))
-        for candidate in (guarded_source, *explicit_guards):
+        for candidate in (guarded_source, returning_guard, *explicit_guards):
             invalid_guard = candidate.replace(b"assert accept;", b"assert !accept;")
             with raises(HoldFastError, msg="the guard's exiting path supplied a fact to its fallthrough") as failure:
                 elaborate(invalid_guard, parser.parse_source(compiled, invalid_guard, surface=True))
@@ -1501,9 +1511,9 @@ public impl PrefixHandle : IDispose { public Unit Dispose(in PrefixHandle value)
             ensure(error.kind == "type" and (error.line, error.column) == (line, column) and message in error.message,
                    f"wrong refusal for the returning range at {error.line}:{error.column}: {error}")
 
-    replays = [(gallina, 44), (guarded_gallina, 44), (scoped_gallina, 45)]
-    replays.extend((emitted, 45) for emitted in explicit_gallina)
-    for emitted, prefix in replays:
+    replays = [(gallina, 44, 7), (guarded_gallina, 44, 7), (returning_gallina, 44, 8), (scoped_gallina, 45, 7)]
+    replays.extend((emitted, 45, 7) for emitted in explicit_gallina)
+    for emitted, prefix, refused_byte in replays:
         [filter_bytes] = re.findall(r"^Definition (holdfast_d\d+_MarkUntilNonZero) :", emitted, re.MULTILINE)
         [view_bytes] = re.findall(r"^Definition (holdfast_d\d+_ByteView_Bytes) :", emitted, re.MULTILINE)
         proof = rf"""
@@ -1530,7 +1540,7 @@ Local Definition observe buf start accept :=
 Example lending_range_paths :
   observe (buffer 7 31) 1 true =
     (inr (7, (word 21, word 1, true, true, false)), ({prefix}, 9, 7, 31, 61)) /\
-  observe (buffer 7 31) 1 false = (inl false, (44, 9, 7, 31, 61)) /\
+  observe (buffer 7 31) 1 false = (inl false, (44, 9, {refused_byte}, 31, 61)) /\
   observe (buffer 0 0) 1 true = (inl false, (44, 9, 9, 9, 61)) /\
   observe (buffer 7 31) 4 true = (inl false, (44, 0, 7, 31, 61)).
 Proof. vm_compute. repeat split; reflexivity. Qed.
