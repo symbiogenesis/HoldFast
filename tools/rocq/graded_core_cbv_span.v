@@ -57,21 +57,27 @@ Definition continue_scoped_argument (evaluated : execution byte_span span_event)
          result := match consume payload with Some n => Returned n | None => Failed 0 end |}
   end.
 
+Definition select_span_sample {D : JoinDomain} fuel (consumer : cterm D)
+    (source_input : nat -> list (@crval D)) (sample : nat) : option nat :=
+  match eval_cterm fuel (source_input sample) consumer with
+  | Some (RNat selected) => Some selected
+  | _ => None
+  end.
+
+Definition select_erased_span_sample {D : JoinDomain} fuel (env : cenv D) (consumer : cterm D)
+    (erased_input : nat -> list (@ecval D)) (sample : nat) : option nat :=
+  match eval_ecterm fuel (erased_input sample) (erase_cterm env consumer) with
+  | Some (EVNat selected) => Some selected
+  | _ => None
+  end.
+
 Definition evaluate_scoped_consumer {D : JoinDomain} fuel (consumer : cterm D)
     (source_input : nat -> list (@crval D)) executed :=
-  continue_scoped_argument executed (fun payload =>
-    match eval_cterm fuel (source_input payload) consumer with
-    | Some (RNat value) => Some value
-    | _ => None
-    end).
+  continue_scoped_argument executed (select_span_sample fuel consumer source_input).
 
 Definition evaluate_erased_scoped_consumer {D : JoinDomain} fuel (env : cenv D)
     (consumer : cterm D) (erased_input : nat -> list (@ecval D)) executed :=
-  continue_scoped_argument executed (fun payload =>
-    match eval_ecterm fuel (erased_input payload) (erase_cterm env consumer) with
-    | Some (EVNat value) => Some value
-    | _ => None
-    end).
+  continue_scoped_argument executed (select_erased_span_sample fuel env consumer erased_input).
 
 Theorem checked_scoped_consumer_erasure : forall (D : JoinDomain) fuel theta (env : cenv D)
     (consumer : cterm D) rows source_input erased_input executed,
@@ -87,7 +93,8 @@ Theorem checked_scoped_consumer_erasure : forall (D : JoinDomain) fuel theta (en
 Proof.
   intros D fuel theta env consumer rows source_input erased_input executed
     domain checked well_formed inputs_related returns.
-  unfold evaluate_erased_scoped_consumer, evaluate_scoped_consumer, continue_scoped_argument.
+  unfold evaluate_erased_scoped_consumer, evaluate_scoped_consumer, continue_scoped_argument,
+    select_span_sample, select_erased_span_sample.
   destruct executed as [after events outcome].
   cbn [result trace final_state] in *.
   destruct outcome as [payload | reason]; cbn [final_state].
@@ -175,7 +182,7 @@ Proof.
     inversion right_value_related; subst right_erased.
     rewrite left_evaluated in right_evaluated.
     split; [exact state_agrees |]. split; [exact trace_agrees |].
-    rewrite left_run, right_run. congruence.
+    unfold select_span_sample. rewrite left_run, right_run. congruence.
   - split; [exact state_agrees |]. split; [exact trace_agrees |].
     now subst right_reason.
 Qed.
@@ -306,6 +313,34 @@ Proof.
     intros index outside_first outside_second. now rewrite suffix_frame, prefix_frame.
   - split; [reflexivity |]. split; [exact prefix_descriptor |].
     intros index outside_first _. now apply prefix_frame.
+Qed.
+
+Theorem checked_lending_loop_erasure_preserves_owner : forall (D : JoinDomain) fuel theta (env : cenv D)
+    (consumer : cterm D) rows source_input erased_input steps accept owner,
+  ErasureDomain D ->
+  source_check_core_sub env consumer CNat = Ok rows ->
+  erasure_wf_cterm env consumer ->
+  (forall sample, EnvRel theta env (hd [] rows) (source_input sample) (erased_input sample)) ->
+  (forall sample, exists selected, eval_cterm fuel (source_input sample) consumer = Some (RNat selected)) ->
+  let erased := run_lending_loop steps (select_erased_span_sample fuel env consumer erased_input) accept owner in
+  let source := run_lending_loop steps (select_span_sample fuel consumer source_input) accept owner in
+  erased = source /\
+  span_descriptor (lending_owner erased) = span_descriptor owner /\
+  (forall index,
+    (forall value, ~ In (ElementWritten index value) (lending_trace erased)) ->
+    span_read (lending_owner erased) index = span_read owner index).
+Proof.
+  intros D fuel theta env consumer rows source_input erased_input steps accept owner
+    domain checked well_formed inputs_related returns.
+  cbn zeta. split.
+  - apply lending_loop_selectors_agree. intro sample.
+    destruct (returns sample) as [selected source].
+    destruct (core_source_open_sub_erasure_sound D fuel theta env
+      consumer CNat rows _ _ (RNat selected) domain checked well_formed (inputs_related sample) source)
+      as (erased & evaluated & related).
+    inversion related; subst erased.
+    unfold select_erased_span_sample, select_span_sample. now rewrite evaluated, source.
+  - apply lending_loop_preserves_owner.
 Qed.
 
 Definition slice_box_env {D : JoinDomain} binder (q : grade D) : cenv D :=
