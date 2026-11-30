@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+module GradedProxyMatch;
+
+definition T ApplyPair<T>(
+    Fn(Nat left @ NatExact(1), Nat right @ NatExact(1)) -> T combine @ NatExact(1),
+    Nat left @ NatExact(1),
+    Nat right @ NatExact(1)
+) => combine(left, right);
