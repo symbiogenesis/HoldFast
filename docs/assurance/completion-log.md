@@ -1671,6 +1671,17 @@ emitter inputs. The handoff records the remaining producer qualifications
 and the F-480 axiom disposition.
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/db0f562a1dd688a56839f4ee0c3acf7b90bf0804/docs/implementation/retained-evidence/holdfast-q35-317936a-20261129/manifest.json)
 
+At HoldFast `7b65419`, the binding check reconstructs the entire foundation
+inventory from the checkout and retained assumption ledger. Refusal controls
+change the carrier or remove law, contract, scenario, blocker, or pending-check
+entries. The retained CompCert and Sail run checks nine packet calls and seven
+compiled controls. Rocq replays 78 exports with zero solver-trusted obligations,
+and elaboration checks 19 source refusals. Binding matches receipt SHA-256
+`1756a91f5d483662766f1fe266a2b1f9d1d99c6b8c26693fce2fce2218352210`
+and refuses the same receipt with its blocking dependencies omitted.
+[Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py#_binding_checks) ·
+[Qualification contract](../language/first-release.md#qualification-and-receipt-binding)
+
 Q25ar remains open for external independently checked producer receipts and its
 complete declared coverage. Canonical-machine interpretation, compiler,
 contextual-security and exact-artifact evidence retain their named owners. No

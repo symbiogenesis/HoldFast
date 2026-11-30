@@ -145,6 +145,7 @@ conditions pass.
   - Apply the [deployed-claim evidence](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) binding at both client endpoints. Substitute a host packet run for view-authority evidence on the deployed image and require the report to identify the missing target claim.
   - Local bindings check the capacity and control sources, proof-corruption refusal, Sail capability images and complete simulator traces, and optional CompCert processes, effective inputs and images. The packet binding result names the missing deployed functional and view-authority evidence. External producer receipts and artifact admission remain open. [Partial evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts).
   - The VerifiedOS packet development receipts at HoldFast `1f844b42`, `587f4f3`, `d96368a` and `317936a` match their manifests, pinned source closures and retained binding records. The `317936a` machine handoff confirms the private replay and names the remaining qualification owners. [Producer replay checks](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
+  - Local receipt binding checks the whole foundation inventory, including the blocking producers and pending checks. Removing the blockers from a retained CompCert and Sail receipt refuses at binding. [Foundation inventory evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
 
 <a id="language-core-proposals"></a>
 
