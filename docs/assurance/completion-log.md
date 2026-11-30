@@ -2954,6 +2954,21 @@ also refuses the build. The locked upgrade and package policy suites pass on WSL
 
 ## Q25be · Qualify the six graded-foundation law packages
 
+The strict natural fold replay proves the captured demand recurrence from
+the base and every evaluated step, with separate predecessor and accumulator
+uses. It checks zero iterations, a discarded accumulator, a repeated
+accumulator read and failed allowances. The model sequences the scrutinee's
+effects once and preserves argument failure. The core evaluator agrees on
+returned values for the embedded arithmetic fold. The ordinary mathematical
+frontend emits corresponding structural recursion that Rocq proves equal
+at every depth and seed. Source-level usage admission and represented
+execution correspondence remain open. The mathematical emitter substitutes
+the reused local binder into both occurrences.
+[Fold proof](../../tools/rocq/graded_cbv_fold.v) ·
+[Core evaluator replay](../../tools/tests/test_holdfast_graded_fold.py) ·
+[Authored source](../../tools/tests/fixtures/graded-fold-source.hf) ·
+[Authored value replay](../../tools/tests/test_holdfast_graded_fold_source.py)
+
 The pure Rocq checker reconstructs exact natural computation demand and a
 separate type-demand row for a fragment with dependent functions, vectors
 indexed by naturals and application to natural indices. Its soundness theorem
@@ -3255,6 +3270,19 @@ correspondence and admitted resource exits remain open.
 
 ## Q25bj · Reconstruct checked graded-domain evidence
 
+The natural bound solver propagates the greatest contributing lower bound
+through each affected inequality. A reverse-ordered chain, a diamond and an
+anchored cycle produce least assignments. Conflict evidence retains the
+original upper bound and the lower bound's source constraints. Unanchored
+chains and incomparable minimal assignments remain residual. Rocq checks
+the emitted certificate against the unchanged constraints. On synthetic
+reverse-ordered chains, median solve and certificate generation times in
+WSL Python 3.15.2 went from 12.36 to 6.07 milliseconds for 512 variables and
+from 137.72 to 26.63 milliseconds for 2,048 variables. Each timing uses five
+samples after one warm-up. Both implementations solved every inequality in
+these samples, which exclude Rocq compilation and kernel replay.
+[Grade solver replay](../../tools/tests/test_holdfast_graded_inference.py)
+
 The default mathematical elaborator replays graded definitions before
 lowering the accepted binders. It binds the source, certificate and Rocq
 support into each receipt digest. The locked package producer records those
@@ -3460,6 +3488,14 @@ bundle survives these failures. Release erasure remains open.
 
 ## Q25fc · Complete checked graded frontend correspondence
 
+The locked substitution trial specializes two imported natural indices
+with overlapping caller dependencies. Rocq checks the result type and
+reconstructed type-use row in both natural grade domains. An edit to the
+provider's type that preserves computation demand leaves the prior checked
+bundle intact when the rebuilt client refuses it. A forged result row fails
+Rocq replay.
+[Substitution replay](../../tools/tests/test_holdfast_graded_client.py#_locked_simultaneous_grade_substitution)
+
 Locked `NatExact` and `NatBound` clients construct a qualified record with a
 natural index and a vector of that extent. An imported callable returns the
 record for dependent elimination. Replay binds the record's declaration and
@@ -3591,6 +3627,15 @@ The comparison tracks 21 grade annotations and times elaboration and replay.
 Independent client selection, predeclared benefit thresholds and release
 qualification remain open.
 [Telemetry source](../../tools/tests/fixtures/graded-protocol-client.hf)
+
+The fallback comparison adds an exact box and a two-branch supply type to
+the ordinary conditional's operation. The graded selector consumes the
+fallback once on the empty branch. The present alternative carries its own
+value. Rocq checks agreement with the baseline for all inputs. Removing
+or repeating the fallback read fails during elaboration. The trial
+establishes the library encoding for this case.
+[Fallback source](../../tools/tests/fixtures/graded-fallback.hf) ·
+[Paired replay](../../tools/tests/test_holdfast_graded_fallback.py)
 
 <a id="q25bz-trial-derived-modality-combinators"></a>
 
@@ -4358,6 +4403,13 @@ theorems under `Print Assumptions` and `rocqchk`.
 surface loan-mode projection, capture-set escape detection, crossing verification,
 and capability separation checks. Full frontend surface lowering remains open.
 [Modal algebra controls](../../tools/tests/test_holdfast_modal_algebra.py)
+
+The five-axis mode controls and the staged collection workload replay in
+WSL. The 21 collection specializations use a single mode parameter per
+template drawn from an explicit list. This workload gives each lattice
+operation concrete operands, so it supplies no symbolic formulas for a
+decision-diagram comparison.
+[Staged collection controls](../../tools/tests/test_holdfast_staged_poly.py)
 
 <a id="q25eo-qualify-compile-time-mode-and-effect-row-polymorphism"></a>
 

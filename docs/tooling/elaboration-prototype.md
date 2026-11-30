@@ -217,6 +217,14 @@ placeholders before replay. The `derive-combinator` and
 `synthesize-graded` commands exercise bounded derivation and search.
 [Grade inference replay](../../tools/tests/test_holdfast_graded_inference.py) · [Derived combinators](../../tools/tests/test_holdfast_graded_combinators.py) · [Grade-directed synthesis](../../tools/tests/test_holdfast_graded_synthesis.py)
 
+Bounded natural inference propagates concrete lower bounds through
+metavariable-to-metavariable inequalities. An anchored chain such as
+`3 <= a`, `a <= b` gives the least assignment `a = b = 3`. Residual conflicts
+retain the constraints that contributed to the bound. Ambiguous arithmetic
+remains an explicit obligation. A solved assignment carries a Rocq certificate
+for the original constraints.
+[Bound propagation and replay](../../tools/tests/test_holdfast_graded_inference.py)
+
 Separate Rocq trials cover metatheory, call-by-value erasure and skipping
 substitution when the type-use row establishes zero demand. The locked client
 replay checks the projected callable and record interfaces against an importing

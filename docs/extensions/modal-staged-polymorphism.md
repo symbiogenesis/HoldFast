@@ -45,6 +45,14 @@ The prototype projects synchronous modes into the following coordinates.
 | `in T` | `Local` if region-scoped, else `Global` | `Aliased` | `Many` | `Shared` | `Portable` if global and pure, else `Nonportable` |
 | `ref T` or `out T` | `Local` if region-scoped, else `Global` | `Unique` | `Once` | `Uncontended` | `Nonportable` |
 
+The modal checker compares concrete coordinates. The staged collection
+templates each check one mode parameter against an explicitly enumerated set.
+Lattice decision diagrams represent symbolic meet and join formulas. A client
+with interacting symbolic mode variables provides the comparison workload
+for that representation.
+[OxCaml mode crossing](https://people.mpi-sws.org/~bpeters/papers/mode-crossing.pdf) ·
+[Staged collection workload](../../tools/tests/test_holdfast_staged_poly.py)
+
 ### Mode crossing and adjoint boundaries
 
 Mode crossing uses the representation to justify a mode change beyond ordinary

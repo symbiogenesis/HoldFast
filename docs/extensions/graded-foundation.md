@@ -76,6 +76,17 @@ and demand preservation in modeled cases and checks a multi-binder fixture.
 
 Both checkers reject specializing to the old period; graded checking also rejects a zero computation allowance on returned samples. Since the baseline already checks dependent shape and behavior, selection trials need a client obligation that benefits from exact counts at one shared evidence endpoint. [Source fixture](../../tools/tests/fixtures/graded-audio-route.hf) · [Paired replay](../../tools/tests/test_holdfast_graded_client.py)
 
+### Branch-specific fallback supply
+
+A sum places `Box<Nat, 1>` in the empty alternative and the available value in
+the present alternative. Opening the box checks one use of the fallback. The
+present alternative has only the available value. The trial proves that this
+selector agrees with an ordinary conditional for all inputs. It exercises
+branch-dependent use with a library interface and existing grade syntax.
+[Dependent multiplicities](https://arxiv.org/abs/2507.08759v4) ·
+[Fallback source](../../tools/tests/fixtures/graded-fallback.hf) ·
+[Comparison](../../tools/tests/test_holdfast_graded_fallback.py)
+
 ### Conditional usability producers
 
 `derive-combinator` derives distributive combinators for supported structures.
@@ -241,6 +252,20 @@ match p as (x,y) in body : C(p)      subject w+s*z
 Requires the full WF telescope (including `y`'s `r`-dependency on `x`) and checked motive substitution; asymmetric field allowances need graded modalities or a proved eliminator; erased weak pairs give no runtime witness/tag/projection (runtime matching requires a represented scrutinee, barred under security-lattice zero). [Dependent pair replay](../tooling/elaboration-prototype.md#graded-dependent-pair-replay) tests length-indexed vectors sharing computation allowance with exact motive rows.
 
 `Box_q A` scales subject vector by `q` at introduction (fixing type vector) and eliminates with body demand `q` (type demand `q*kappa` for motive box-use `kappa`), adding `z` to body subject and `kappa*z` to body type demand without hiding effects or forging `Dup` (representations/erasure explicit in `rho`; [graded box replay](../tooling/elaboration-prototype.md#graded-box-source-replay)). Finite sums check branches under one advertised demand (substituting constructor dependencies; unequal branch counts stay result-indexed or bounded, never summed); bounded iteration uses inductive invariant, grade recurrence, and termination measure; general inductive eliminators need checked constructor/motive resource rules.
+
+For the strict natural fold trial, the base runs once and the step receives
+the evaluated prior result. For stable captures and a depth `n`, the model
+checks `base demand + n * step demand`. It checks predecessor and accumulator
+reads in separate step rows. The source argument's effects and failure are
+sequenced before the fold. The published call-by-name recursion result supplies
+the separation of step binders. HoldFast's Rocq proof accounts for reads under
+its call-by-value evaluation. A separate theorem agrees with the core
+evaluator on returned values. Authored structural recursion is also compared
+at the value endpoint.
+[ICFP recursion paper](https://icfp26.sigplan.org/details/icfp-2026-icfp-papers/5/On-Recursion-in-Graded-Modal-Type-Theory) ·
+[CBV fold proof](../../tools/rocq/graded_cbv_fold.v) ·
+[Core evaluator agreement](../../tools/rocq/graded_core_cbv_fold.v) ·
+[Authored fold replay](../../tools/tests/test_holdfast_graded_fold_source.py)
 
 ## Resource and computation interface
 
