@@ -20,6 +20,13 @@ RETURN_WORD = dialect.encode("cjalr", [0, 1, 0], 0)
 SPILL_LOAD = dialect.TABLE["lc"]
 SPILL_STORE = dialect.TABLE["sc"]
 SPILL_BYTES = 8
+SCALAR_LOAD = {dialect.TABLE[name].word: width for name, width in (
+    ("lb", 1), ("lbu", 1), ("lh", 2), ("lhu", 2), ("lw", 4), ("lwu", 4), ("ld", 8),
+)}
+SCALAR_STORE = {dialect.TABLE[name].word: width for name, width in (
+    ("sb", 1), ("sh", 2), ("sw", 4), ("sd", 8),
+)}
+SCALAR_MEMORY_MASK = dialect.TABLE["lb"].mask
 
 
 @dataclass(frozen=True)
@@ -255,15 +262,33 @@ def _instructions(records: list[str]) -> Iterator[tuple[str, list[str]]]:
         yield records[start], records[start + 1:]
 
 
-def _check_capability_address(word: int, immediate: int, event: list[str],
-                              registers: dict[int, tuple[int, int]]) -> None:
+def _store_immediate(word: int) -> int:
+    return ((word >> 25) << 5) | ((word >> 7) & 0x1F)
+
+
+def _check_memory_address(word: int, immediate: int, event: list[str], registers: dict[int, tuple[int, int]],
+                          *, access: str, alignment: int = 1) -> None:
     base = (word >> 15) & 0x1F
     tag, bits = registers.get(base, (0, 0)) if base else (0, 0)
     offset = immediate - (1 << 12) if immediate & (1 << 11) else immediate
     address = (bits & CURSOR_MASK) + offset
-    _require(tag == 1, f"capability access requires a tagged base register c{base}")
-    _require(int(event[1], 16) == address and address % SPILL_BYTES == 0,
-             f"capability access disagrees with encoded address {offset:+d}(c{base})")
+    _require(tag == 1, f"{access} access requires a tagged base register c{base}")
+    _require(int(event[1], 16) == address and address % alignment == 0,
+             f"{access} access disagrees with encoded address {offset:+d}(c{base})")
+
+
+def _check_scalar_access(word: int, effects: list[list[str]], registers: dict[int, tuple[int, int]]) -> None:
+    opcode = word & SCALAR_MEMORY_MASK
+    if opcode in SCALAR_LOAD:
+        kind, action, direction, width, immediate = "R", "load", "read", SCALAR_LOAD[opcode], word >> 20
+    elif opcode in SCALAR_STORE:
+        kind, action, direction, width, immediate = "W", "store", "write", SCALAR_STORE[opcode], _store_immediate(word)
+    else:
+        return
+    accesses = [event for event in effects if event[0] in {"R", "W"}]
+    _require(len(accesses) == 1 and accesses[0][0] == kind and int(accesses[0][2]) == width,
+             f"scalar {action} must record one {width}-byte {direction}")
+    _check_memory_address(word, immediate, accesses[0], registers, access="scalar")
 
 
 def _check_capability_transfer(word: int, effects: list[list[str]], registers: dict[int, tuple[int, int]]) -> None:
@@ -272,8 +297,7 @@ def _check_capability_transfer(word: int, effects: list[list[str]], registers: d
         _require(len(effects) == 1 and effects[0][0] == "W" and int(effects[0][2]) == SPILL_BYTES,
                  f"capability store from c{source} must record one eight-byte write")
         store = effects[0]
-        immediate = ((word >> 25) << 5) | ((word >> 7) & 0x1F)
-        _check_capability_address(word, immediate, store, registers)
+        _check_memory_address(word, _store_immediate(word), store, registers, access="capability", alignment=SPILL_BYTES)
         source_value = (0, 0) if source == 0 else registers.get(source)
         _require((int(store[3]), int(store[4], 16)) == source_value,
                  f"capability store disagrees with source register c{source}")
@@ -283,7 +307,7 @@ def _check_capability_transfer(word: int, effects: list[list[str]], registers: d
                  and effects[1][0] == "X" and int(effects[1][1]) == destination,
                  f"capability load into c{destination} must record one eight-byte read and one destination write")
         load, write = effects
-        _check_capability_address(word, word >> 20, load, registers)
+        _check_memory_address(word, word >> 20, load, registers, access="capability", alignment=SPILL_BYTES)
         _require((int(load[3]), int(load[4], 16)) == (int(write[2]), int(write[3], 16)),
                  f"capability load disagrees with destination register c{destination}")
 
@@ -318,6 +342,7 @@ def observe(records: list[str], symbols: dict[str, tuple[str, int]], text: range
         stack_before = registers.get(2)
         if active is not None:
             _check_capability_transfer(word, effects, registers)
+            _check_scalar_access(word, effects, registers)
         for parts in effects:
             kind = parts[0]
             if kind == "X":

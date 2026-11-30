@@ -179,6 +179,38 @@ def _scalar_argument_access() -> None:
         ensure(detail in str(failure.exception), str(failure.exception))
 
 
+def _scalar_instruction_access() -> None:
+    records = _trace()
+    pc = ENTRY + 16
+    load = f"I {pc:016X} {dialect.encode('ld', [5, 8, 13], pc):08X}"
+    read = f"R {PKT + 8:X} 8 0 {128:016X}"
+    loaded = f"X 5 0 {128:016X}"
+    # The negative offset selects a byte in the result from the one-past cursor.
+    result_end = f"X 7 1 {0xC800_0000_0000_0000 | (OUT + packet_entry.RESULT_BYTES):016X}"
+    records[1:1] = [f"X 6 0 {PKT:016X}", result_end]
+    store = f"I {pc:016X} {dialect.encode('sb', [0, -1, 7], pc):08X}"
+    written = f"W {OUT + packet_entry.RESULT_BYTES - 1:X} 1 0 00"
+
+    def with_effects(*effects: str) -> list[str]:
+        return [*records[:-4], *effects, *records[-4:]]
+
+    ensure(packet_entry.observe(with_effects(load, read, loaded, store, written), SYMBOLS, TEXT, 4)
+           == packet_entry.observe(records, SYMBOLS, TEXT, 4), "scalar accesses agree with their encoded operands")
+    untagged = f"I {pc:016X} {dialect.encode('ld', [5, 8, 6], pc):08X}"
+    for effects, detail in (
+        ((load, f"R {PKT:X} 8 0 {128:016X}", loaded), "scalar access disagrees with encoded address +8(c13)"),
+        ((load, f"R {PKT + 8:X} 4 0 {128:08X}", loaded), "scalar load must record one 8-byte read"),
+        ((load, loaded), "scalar load must record one 8-byte read"),
+        ((untagged, read, loaded), "scalar access requires a tagged base register c6"),
+        ((store, f"W {OUT + packet_entry.RESULT_BYTES - 2:X} 1 0 00"),
+         "scalar access disagrees with encoded address -1(c7)"),
+        ((store, f"R {OUT + packet_entry.RESULT_BYTES - 1:X} 1 0 00"), "scalar store must record one 1-byte write"),
+    ):
+        with raises(ValueError, msg=f"call passed with {detail}") as failure:
+            packet_entry.observe(with_effects(*effects), SYMBOLS, TEXT, 4)
+        ensure(detail in str(failure.exception), str(failure.exception))
+
+
 def _callee_frame_spills() -> None:
     records = _trace()
     entry = records.index(f"I {ENTRY:016X} 00000000")
@@ -189,6 +221,7 @@ def _callee_frame_spills() -> None:
     wrong_base = f"I {ENTRY + 16:016X} {dialect.encode('lc', [5, 16, 6], ENTRY + 16):08X}"
     wrong_offset = f"I {ENTRY + 16:016X} {dialect.encode('lc', [5, 24, 2], ENTRY + 16):08X}"
     store_byte = f"I {ENTRY + 20:016X} {dialect.encode('sb', [2, 16, 2], ENTRY + 20):08X}"
+    store_word = f"I {ENTRY + 20:016X} {dialect.encode('sd', [2, 16, 2], ENTRY + 20):08X}"
     spill = f"W {slot:X} 8 1 {bits:016X}"
     reload = f"R {slot:X} 8 1 {bits:016X}"
     cleared_reload = f"R {slot:X} 8 0 {bits:016X}"
@@ -208,7 +241,7 @@ def _callee_frame_spills() -> None:
          "callee frame reload tag disagrees with the last store"),
         ((store, spill, store_byte, same_byte_store, load, reload, tagged_register),
          "callee frame reload tag disagrees with the last store"),
-        ((store_byte, spill), "tagged callee frame write has no capability spill"),
+        ((store_word, spill), "tagged callee frame write has no capability spill"),
         ((store, f"W {slot:X} 8 1 {bits ^ 1:016X}"), "capability store disagrees with source register c2"),
         ((store, f"W {slot:X} 8 0 {bits:016X}"), "capability store disagrees with source register c2"),
         ((store, f"W {slot + 8:X} 8 1 {bits:016X}"), "capability access disagrees with encoded address +16(c2)"),
@@ -282,6 +315,7 @@ def cases() -> list[Case]:
             Case("validator-preserves-the-caller-frame-and-stack-capability", _caller_frame),
             Case("validator-keeps-scalar-arguments-untagged-and-initializes-results-before-reading",
                  _scalar_argument_access),
+            Case("validator-binds-scalar-accesses-to-instruction-widths-and-addresses", _scalar_instruction_access),
             Case("validator-initializes-callee-frame-and-reloads-spill-bytes-and-tags", _callee_frame_spills),
             Case("validator-confines-accesses-and-initialization-to-live-stack-frames", _frame_lifetime),
             Case("validator-resumes-the-caller-through-the-original-sentry", _return_sentry)]

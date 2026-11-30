@@ -543,6 +543,9 @@ value and tag of its encoded source register. A capability load writes the
 recorded memory value and tag to its encoded destination register at the same
 retirement. Both accesses must report the aligned address formed by adding the
 signed instruction offset to the recorded tagged base register's cursor.
+Scalar loads and stores must record one memory event with the instruction's
+read or write direction, encoded width, and address computed from its tagged
+base and signed offset.
 Return restores the tagged stack capability, including its recorded
 bits. The last retired instruction before the caller resumes must be the scalar
 ABI return through the original tagged sentry. The observer compares the sentry
