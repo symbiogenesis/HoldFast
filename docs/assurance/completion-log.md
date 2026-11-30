@@ -1653,6 +1653,24 @@ on the two missing deployed claims. The producer records 78 checked exports,
 zero solver-trusted obligations, 19 source refusals and seven compiled controls.
 [Third replay](https://github.com/symbiogenesis/VerifiedOS/blob/816ea7c48a886ca90e00679f2c134a75cbd989e9/docs/implementation/retained-evidence/holdfast-q25ba-d96368a-20261129/manifest.json)
 
+At HoldFast `317936a`, the VerifiedOS packet replay matches all 12 manifest
+files and 183 pinned input digests, including the stored and decoded receipt.
+An independent local binding run matched the retained receipt on the pinned
+checkout. Both binding runs and the producer comparison identify the same
+pending deployed functional and view-authority evidence. The producer records 78
+checked exports, zero solver-trusted obligations, 19 source refusals and seven
+compiled controls. Its binding controls refuse a stale revision, substituted
+C with refreshed hashes, and a missing error-branch observation.
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/85d6c3bcf73f8ebcab1ececbcedbc905f5b01ee6/docs/implementation/retained-evidence/holdfast-q25ba-317936a-20261129/manifest.json)
+
+The Q35 handoff at `317936a` matches all seven manifest entries, including
+stored and decoded gzip bytes, and all four named HoldFast Git blobs. Its
+private-support replay reports 1,079 audited declarations with closed
+assumptions, 31 classified recursive kernel axioms and a match to the frozen
+emitter inputs. The handoff records the remaining producer qualifications
+and the F-480 axiom disposition.
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/db0f562a1dd688a56839f4ee0c3acf7b90bf0804/docs/implementation/retained-evidence/holdfast-q35-317936a-20261129/manifest.json)
+
 Q25ar remains open for external independently checked producer receipts and its
 complete declared coverage. Canonical-machine interpretation, compiler,
 contextual-security and exact-artifact evidence retain their named owners. No
@@ -1845,6 +1863,17 @@ Binding matches receipt SHA-256
 `9e06a161496d212e66989d224c141fca019c131dffd874625ee4f6a09880bf3a`
 and identifies the deployed functional result and view authority as pending.
 [Register transfer controls](../../tools/tests/test_holdfast_packet_entry.py#_callee_frame_spills)
+
+At HoldFast `27a82e1`, the packet observer checks the aligned address of each
+capability transfer against the cursor in its tagged base register and the
+instruction's signed displacement. The controls refuse a spill to an adjacent
+slot, a reload reported at a different displacement and an untagged base.
+Pinned local CompCert and Sail replay passes nine calls and seven compiled
+controls. Rocq checks 78 source exports with zero solver-trusted obligations
+and all 19 source controls refuse. Binding matches receipt SHA-256
+`55a56e18f46e40ccc4bd3e11e5ed41905371ce8ffefc6c5c362b4783b637769e`
+and identifies the deployed functional result and view authority as pending.
+[Address controls](../../tools/tests/test_holdfast_packet_entry.py#_callee_frame_spills)
 
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
@@ -3101,6 +3130,17 @@ checked source evaluation and proves descriptor and frame preservation for
 any owner. The replay checks result, writeback and ordered restoration on
 success and argument failure. Changing the input byte changes only the
 sampled result. Assumption audits are closed under `rocqchk`.
+[Sum replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_sum_replay)
+
+At HoldFast `4f6d2ae`, `checked_scoped_consumer_observations_agree` proves
+agreement of final descriptor, byte reads, trace and natural outcome for
+checked consumers with related erased argument values and matching state and
+effects. The law also covers matching argument failure. The exact and bounded
+sum replays overwrite different erased payloads with the same byte and check
+agreement. Changing the retained sample or the selected tag still changes the
+result. All 19 metatheory cases pass with closed assumption audits and
+`rocqchk`. Target correspondence remains open.
+[Observation law](../../tools/rocq/graded_core_cbv_span.v) ·
 [Sum replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_sum_replay)
 
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
