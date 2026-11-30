@@ -280,15 +280,32 @@ def _check_memory_address(word: int, immediate: int, event: list[str], registers
 def _check_scalar_access(word: int, effects: list[list[str]], registers: dict[int, tuple[int, int]]) -> None:
     opcode = word & SCALAR_MEMORY_MASK
     if opcode in SCALAR_LOAD:
-        kind, action, direction, width, immediate = "R", "load", "read", SCALAR_LOAD[opcode], word >> 20
+        width = SCALAR_LOAD[opcode]
+        destination = (word >> 7) & 0x1F
+        _require(len(effects) == (2 if destination else 1) and effects[0][0] == "R" and int(effects[0][2]) == width,
+                 f"scalar load must record one {width}-byte read and the encoded destination write, if any")
+        read = effects[0]
+        _check_memory_address(word, word >> 20, read, registers, access="scalar")
+        if destination:
+            write = effects[1]
+            value = int(read[4], 16)
+            bits = width * 8
+            # The high funct3 bit distinguishes zero-extending loads.
+            if not (word & (1 << 14)) and value & (1 << (bits - 1)):
+                value -= 1 << bits
+            _require(write[0] == "X" and int(write[1]) == destination and write[2] == "0"
+                     and int(write[3], 16) == value % (1 << 64),
+                     f"scalar load disagrees with destination register x{destination}")
     elif opcode in SCALAR_STORE:
-        kind, action, direction, width, immediate = "W", "store", "write", SCALAR_STORE[opcode], _store_immediate(word)
-    else:
-        return
-    accesses = [event for event in effects if event[0] in {"R", "W"}]
-    _require(len(accesses) == 1 and accesses[0][0] == kind and int(accesses[0][2]) == width,
-             f"scalar {action} must record one {width}-byte {direction}")
-    _check_memory_address(word, immediate, accesses[0], registers, access="scalar")
+        width = SCALAR_STORE[opcode]
+        source = (word >> 20) & 0x1F
+        _require(len(effects) == 1 and effects[0][0] == "W" and int(effects[0][2]) == width,
+                 f"scalar store must record one {width}-byte write")
+        store = effects[0]
+        _check_memory_address(word, _store_immediate(word), store, registers, access="scalar")
+        source_value = (0, 0) if source == 0 else registers.get(source)
+        _require(source_value is not None and int(store[4], 16) == source_value[1] % (1 << (width * 8)),
+                 f"scalar store disagrees with source register x{source}")
 
 
 def _check_capability_transfer(word: int, effects: list[list[str]], registers: dict[int, tuple[int, int]]) -> None:

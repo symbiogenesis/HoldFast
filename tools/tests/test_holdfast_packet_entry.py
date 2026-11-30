@@ -197,14 +197,34 @@ def _scalar_instruction_access() -> None:
     ensure(packet_entry.observe(with_effects(load, read, loaded, store, written), SYMBOLS, TEXT, 4)
            == packet_entry.observe(records, SYMBOLS, TEXT, 4), "scalar accesses agree with their encoded operands")
     untagged = f"I {pc:016X} {dialect.encode('ld', [5, 8, 6], pc):08X}"
+    signed = f"I {pc:016X} {dialect.encode('lb', [5, 16, 11], pc):08X}"
+    unsigned = f"I {pc:016X} {dialect.encode('lbu', [5, 16, 11], pc):08X}"
+    discarded = f"I {pc:016X} {dialect.encode('lb', [0, 16, 11], pc):08X}"
+    high_byte = f"R {OUT + 16:X} 1 0 84"
+    sign_extended = "X 5 0 FFFFFFFFFFFFFF84"
+    zero_extended = "X 5 0 0000000000000084"
+    low_byte = f"W {OUT + 16:X} 1 0 84"
+    store_byte = f"I {pc:016X} {dialect.encode('sb', [5, 16, 11], pc):08X}"
+    ensure(packet_entry.observe(with_effects(signed, high_byte, sign_extended, store_byte, low_byte,
+                                            unsigned, high_byte, zero_extended, discarded, high_byte), SYMBOLS, TEXT, 4)
+           == packet_entry.observe(records, SYMBOLS, TEXT, 4),
+           "narrow loads extend the read value and stores keep the low bits, including when a load discards its result")
     for effects, detail in (
         ((load, f"R {PKT:X} 8 0 {128:016X}", loaded), "scalar access disagrees with encoded address +8(c13)"),
         ((load, f"R {PKT + 8:X} 4 0 {128:08X}", loaded), "scalar load must record one 8-byte read"),
         ((load, loaded), "scalar load must record one 8-byte read"),
+        ((load, read), "scalar load must record one 8-byte read"),
         ((untagged, read, loaded), "scalar access requires a tagged base register c6"),
+        ((load, read, f"X 6 0 {128:016X}"), "scalar load disagrees with destination register x5"),
+        ((load, read, f"X 5 1 {128:016X}"), "scalar load disagrees with destination register x5"),
+        ((signed, high_byte, zero_extended), "scalar load disagrees with destination register x5"),
+        ((unsigned, high_byte, sign_extended), "scalar load disagrees with destination register x5"),
+        ((discarded, high_byte, f"X 0 0 {128:016X}"), "scalar load must record one 1-byte read"),
         ((store, f"W {OUT + packet_entry.RESULT_BYTES - 2:X} 1 0 00"),
          "scalar access disagrees with encoded address -1(c7)"),
         ((store, f"R {OUT + packet_entry.RESULT_BYTES - 1:X} 1 0 00"), "scalar store must record one 1-byte write"),
+        ((store, f"W {OUT + packet_entry.RESULT_BYTES - 1:X} 1 0 01", store, written),
+         "scalar store disagrees with source register x0"),
     ):
         with raises(ValueError, msg=f"call passed with {detail}") as failure:
             packet_entry.observe(with_effects(*effects), SYMBOLS, TEXT, 4)
