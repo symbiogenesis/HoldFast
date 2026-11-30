@@ -1440,6 +1440,10 @@ def _lower_function_to_c(
                                  "operation": operation, "width": width, "c_expression": expression})
         return expression
 
+    def scalar_representation(node: dict[str, object]) -> str:
+        representation = literal_type(node) if node["kind"] == "nat" else runtime.representation(node)
+        return "u8" if representation == "byte" else representation
+
     def lower_expr(expr: object, prefix: list[str]) -> str:
         node = _unwrap_arg(expr)
         ekind = str(node.get("kind", ""))
@@ -1460,13 +1464,15 @@ def _lower_function_to_c(
             op = _node_text(node.get("operator"))
             if op in ("ref", "in"):
                 return span_ptr_expr(node)
+            if op == "!":
+                return f"!{lower_expr(node['value'], prefix)}"
             if op == "~":
                 checked_op, width = integer_operation(node)
                 c_type = _c_scalar_type(width)
                 promoted = "unsigned int" if c_type == "unsigned char" else c_type
                 operand = lower_expr(node["value"], prefix)
                 return observed(node, checked_op, width, f"({c_type})({checked_op}({promoted})({operand}))")
-            return f"{op}{lower_expr(node.get('value'), prefix)}"
+            raise ValueError(f"unsupported packet unary operator {op!r} in {fname}")
         if ekind == "member":
             method_name = _node_text(node.get("name"))
             rname = _node_text(node.get("value"))
@@ -1493,17 +1499,29 @@ def _lower_function_to_c(
                 prefix.extend(f"    {line}" for line in guarded)
                 prefix.extend((f"    {result} = {right};", "}"))
                 return result
-            lhs, rhs = ordered([_unwrap_arg(node["left"]), _unwrap_arg(node["right"])], prefix)
+            operands = [_unwrap_arg(node["left"]), _unwrap_arg(node["right"])]
             if op in {"&", "|", "^"}:
                 bit_op, width = integer_operation(node)
+                lhs, rhs = ordered(operands, prefix)
                 c_type = _c_scalar_type(width)
                 promoted = "unsigned int" if c_type == "unsigned char" else c_type
                 expression = f"({c_type})(({promoted}){lhs} {bit_op} ({promoted}){rhs})"
                 return observed(node, bit_op, width, expression)
             if op in {"+", "-", "*", "/", "%"}:
                 checked_op, width = integer_operation(node)
+                lhs, rhs = ordered(operands, prefix)
                 return observed(node, checked_op, width, f"({lhs} {checked_op} {rhs})")
-            return f"({lhs} {op} {rhs})"
+            if op in {"==", "!="}:
+                left, right = map(scalar_representation, operands)
+                if left != right or left not in {"u8", "usize", "bool", "ValidationError"}:
+                    raise ValueError(f"unsupported packet comparison {op!r} of {left} and {right} in {fname}")
+                lhs, rhs = ordered(operands, prefix)
+                return f"({lhs} {op} {rhs})"
+            if op in {"<", "<=", ">", ">="}:
+                checked_op, _ = integer_operation(node)
+                lhs, rhs = ordered(operands, prefix)
+                return f"({lhs} {checked_op} {rhs})"
+            raise ValueError(f"unsupported packet binary operator {op!r} in {fname}")
         if ekind == "call":
             callee = cast("dict[str, object]", node.get("callee", {}))
             args = [_unwrap_arg(a) for a in cast("list[object]", node.get("arguments", []))]
@@ -1790,6 +1808,8 @@ def lower_to_c(
         fact = checked.integer_operations.get(start)
         if fact is None or fact[0] != _node_text(operator).removesuffix("="):
             raise ValueError("packet integer operation lacks a checked representation")
+        if fact[1] not in {"u8", "usize"}:
+            raise ValueError(f"unsupported packet integer representation {fact[1]!r} at byte {start}")
         return fact
 
     view_mutation = {

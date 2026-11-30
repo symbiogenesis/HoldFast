@@ -763,6 +763,34 @@ def _packet_affine_index_and_neutral_update() -> None:
     )
 
 
+def _packet_operator_boundary() -> None:
+    root = TOOLS.parent
+    packet = (root / holdfast_first_slice.EXAMPLE).read_bytes()
+    packet = packet.replace(b"module HoldFast.FirstSlice;", b"module HoldFast.FirstSlice;\n"
+                            b"public record PacketOperatorProbe(bool Ready);", 1)
+    insertion = b"    var u8 acc = 0x5A ^ rawLen;"
+    ensure(packet.count(insertion) == 1, "packet operator controls lost their insertion point")
+    with parser.cached_build(root) as compiled:
+        for statement, diagnostic in (
+            (b"let probe = rawLen == 0byte;", None),
+            (b"let probe = PacketOperatorProbe(true) == PacketOperatorProbe(false);",
+             "unsupported packet comparison '==' of PacketOperatorProbe and PacketOperatorProbe"),
+            (b"let probe = false ==> true;", "unsupported packet binary operator '==>'"),
+            (b"let probe = 0i8 < 1i8;", "unsupported packet integer representation 'i8'"),
+            (b"let temporary = 1u8; let probe = move temporary;", "unsupported packet unary operator 'move'"),
+        ):
+            source = packet.replace(insertion, b"    " + statement + b"\n" + insertion, 1)
+            parsed = parser.parse_source(compiled, source, surface=True)
+            checked = holdfast_elaborate.elaborate(source, parsed)
+            if diagnostic is None:
+                generated, _ = holdfast_first_slice.lower_to_c(source, parsed, checked=checked)
+                ensure("probe = (rawLen == 0U);" in generated, "byte alias lost its unsigned equality")
+            else:
+                with raises(ValueError, msg=f"packet lowering accepted {statement!r}") as refused:
+                    holdfast_first_slice.lower_to_c(source, parsed, checked=checked)
+                ensure(diagnostic in str(refused.exception), str(refused.exception))
+
+
 def _packet_contextual_literals() -> None:
     root = TOOLS.parent
     source = (root / "examples/first_slice.hf").read_bytes()
@@ -879,6 +907,7 @@ def cases() -> list[Case]:
         Case("packet-byte-complement-before-widening", _packet_complement_widening, lane="guest"),
         Case("packet-compound-updates-read-before-writing", _packet_compound_updates, lane="guest"),
         Case("packet-affine-index-and-neutral-accumulator", _packet_affine_index_and_neutral_update, lane="guest"),
+        Case("packet-lowering-requires-supported-scalar-operators", _packet_operator_boundary, lane="guest"),
         Case("packet-contextual-literals-match-explicit-representations", _packet_contextual_literals, lane="guest"),
         Case("packet-lowering-requires-the-pilot-entry-abi", _packet_entry_abi, lane="guest"),
     ]
