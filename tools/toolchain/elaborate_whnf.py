@@ -325,6 +325,18 @@ class _WhnfMixin:
                 self.tick(True)
                 return _Term(term.kind, term.value, (term.args[0], scrut_w, *term.args[2:]))
             return term
+        if term.kind == "nat_index_transport":
+            proof = self.whnf(term.args[4])
+            while proof.kind == "app":
+                head, args = self.spine(proof)
+                if head == _constant("Refl") and len(args) == 2:
+                    self.tick(True)
+                    return self.whnf(term.args[2])
+                if head != _constant("Congr") or len(args) != 6:
+                    break
+                self.tick(True)
+                proof = self.whnf(args[-1])
+            return term
         if term.kind == "nat_match":
             scrutinee = self.whnf(term.args[1])
             if scrutinee.kind == "nat":
@@ -344,6 +356,8 @@ class _WhnfMixin:
             if self.definitions[term.value].kind == "fix":
                 return term
             self.tick(True)
+            if self.unfolding_trace is not None:
+                self.unfolding_trace.unfold(term.value)
             return self.whnf(self.definitions[term.value])
         if term.kind != "app":
             return term
@@ -366,6 +380,8 @@ class _WhnfMixin:
                 self.tick(True)
                 fix_id = cast("int", head.value)
                 self_rep = _constant(self.fix_names[fix_id]) if fix_id in self.fix_names else head
+                if self.unfolding_trace is not None:
+                    self.unfolding_trace.unfold(self.fix_names.get(fix_id, "<anonymous fixpoint>"))
                 unfolded = self.substitute(head.args[1], fix_id, self_rep)
                 return self.whnf(_apps(unfolded, *arguments))
             return term
@@ -378,6 +394,8 @@ class _WhnfMixin:
             total_arity = self._lam_arity(fix_term.args[1])
             if len(arguments) >= total_arity and self._is_whnf_constructor(self.whnf(arguments[struct_idx])):
                 self.tick(True)
+                if self.unfolding_trace is not None:
+                    self.unfolding_trace.unfold(name)
                 unfolded = self.substitute(fix_term.args[1], cast("int", fix_term.value), _constant(name))
                 return self.whnf(_apps(unfolded, *arguments))
         if isinstance(name, str) and name in self.record_projections:
@@ -1186,6 +1204,8 @@ class _WhnfMixin:
             return _apps(_constant(rinfo.ctor_const), *args, *f_vals)
         if head.kind == "const" and isinstance(head.value, str) and head.value in self.unions_by_type:
             uinfo = self.unions_by_type[head.value]
+            if uinfo.index_var is not None:
+                raise self.fail("unsupported", "indexed unions need an explicit lookup default")
             if not uinfo.constructors:
                 raise self.fail("unsupported", "empty union has no lookup default")
             ctor = uinfo.constructors[0]

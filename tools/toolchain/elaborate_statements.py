@@ -84,11 +84,14 @@ class _StatementsMixin:
             body = self.node(statement["body"], "block")
             return self._elaborate_proof_statement(body, environment, facts)
 
-    def _branch_guard(self: _Elaborator, condition: _Term, truth: bool) -> tuple[_Binding, ...]:
+    def _branch_guard(
+        self: _Elaborator, condition: _Term, truth: bool, *, stable_alias: bool = False,
+    ) -> tuple[_Binding, ...]:
         if not self.in_executable_function:
             return ()
         cond_w = self.resolve(condition)
-        if cond_w.kind == "var" and self.whnf(self.types[cast("int", cond_w.value)]) == _BOOL:
+        if ((cond_w.kind == "var" and self.whnf(self.types[cast("int", cond_w.value)]) == _BOOL)
+                or (stable_alias and self.whnf(cond_w).kind in {"if", "bool_match", "nat_match"})):
             prop = _apps(_constant("Eq"), _BOOL, cond_w, _term("bool", value=int(truth)))
             return (_Binding(self.fresh(prop), prop),)
         head, _ = self.spine(cond_w)
@@ -104,6 +107,16 @@ class _StatementsMixin:
             return ()
         prop = _apps(_constant("Eq"), _BOOL, cond_w, _term("bool", value=int(truth)))
         return (_Binding(self.fresh(prop), prop),)
+
+    def _stable_guard_alias(
+        self: _Elaborator, node: Node, environment: dict[str, _Binding],
+    ) -> bool:
+        operand = self._unwrap_group(node)
+        if operand["kind"] != "name":
+            return False
+        name = self.name(operand["name"])
+        return (name in environment and name not in self.mutable_locals
+                and name not in self.local_borrows and name not in self.indexed_local_borrows)
 
     def _branch_value(
         self: _Elaborator, value_type: _Term, condition: _Term, yes: _Term, no: _Term,
@@ -2689,8 +2702,9 @@ class _StatementsMixin:
                     saved_uninit = set(self.uninitialized_out_params)
                     saved_indexed: dict[str, _IndexedLocalBorrow] = dict(self.indexed_local_borrows)
                     saved_peer_len = len(self.indexed_borrow_peers)
-                    yes_guard = self._branch_guard(condition, True)
-                    no_guard = self._branch_guard(condition, False)
+                    stable_alias = self._stable_guard_alias(cond_raw, extended)
+                    yes_guard = self._branch_guard(condition, True, stable_alias=stable_alias)
+                    no_guard = self._branch_guard(condition, False, stable_alias=stable_alias)
                     self.active_facts.append(condition)
                     try:
                         then_env, then_ctrl = self._elaborate_non_returning_block(
@@ -4506,8 +4520,9 @@ class _StatementsMixin:
                     saved_uninit = set(self.uninitialized_out_params)
                     saved_indexed = dict(self.indexed_local_borrows)
                     saved_peer_len = len(self.indexed_borrow_peers)
-                    yes_guard = self._branch_guard(condition, True)
-                    no_guard = self._branch_guard(condition, False)
+                    stable_alias = self._stable_guard_alias(cond_raw, extended)
+                    yes_guard = self._branch_guard(condition, True, stable_alias=stable_alias)
+                    no_guard = self._branch_guard(condition, False, stable_alias=stable_alias)
                     self.active_facts.append(condition)
                     try:
                         yes = self.branch(

@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+module IndexedUnion;
+
+union Indexed<ghost Nat extent> {
+    Empty : Indexed<0>;
+    Payload(Nat stored, Vec<Nat, stored> values, bool preferred) : Indexed<(Succ(stored))>;
+}
+
+definition Vec<Nat, n> Read<ghost Nat n>(Indexed<(Succ(n))> input) =>
+    match (input) as whole : Vec<Nat, n> {
+        Payload(stored, values, true) => values,
+        Payload(stored, values, false) => values,
+    };
+
+definition Nat Tag<ghost Nat n>(Indexed<n> input) =>
+    match (input) {
+        Empty => 0,
+        Payload(stored, values, priority) when priority => 1,
+        Payload(stored, values, _) => 2,
+    };
+
+union Single<T, ghost Nat extent> {
+    Element(Nat extent, T value) : Single<T, (Succ(extent))>;
+}
+
+definition T Get<T, ghost Nat extent>(Single<T, (Succ(extent))> input) =>
+    match (input) { Element(stored, value) => value, };
+
+definition Nat Absent<T>(Single<T, 0> input) => match (input) as whole : Nat {};

@@ -400,6 +400,7 @@ class _UnionCtor:
     index: int
     is_dependent: bool = False
     tail_sig_types: tuple[_Term, ...] = ()
+    result_index: _Term | None = None
 
 
 @dataclass(frozen=True)
@@ -410,6 +411,7 @@ class _UnionInfo:
     constructors: tuple[_UnionCtor, ...]
     suffix_types: tuple[_Term, ...]
     propagation: tuple[int, int] | None = None
+    index_var: _Term | None = None
 
 
 @dataclass(frozen=True)

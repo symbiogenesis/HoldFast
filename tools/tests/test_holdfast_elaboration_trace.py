@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Source-bound unfolding observations and scoped term-sharing controls."""
+
+from typing import cast
+
+from tests.harness import TOOLS, Case, ensure
+from toolchain import elaborate, elaboration_benchmark, elaboration_conversion_trial, elaboration_trace, parser
+from toolchain.elaborate_types import _term
+from toolchain.hashing import sha256_bytes
+
+
+def _sharing() -> None:
+    shared = _term("var", value=1)
+    duplicate = _term("var", value=1)
+    different = _term("var", value=2)
+    root = _term("pair", _term("pair", shared, duplicate), _term("pair", shared, different))
+    measured = elaboration_trace._term_sharing((root,), node_limit=20)
+    ensure(measured == {"tree_nodes": 7, "identity_nodes": 6, "structural_nodes": 5, "tree_nodes_capped": False},
+           "sharing conflated distinct free variables or double-counted shared nodes")
+    ensure(elaboration_trace._term_sharing((root,), node_limit=3) is None, "term sharing exceeded its node budget")
+    ensure(elaboration_benchmark._dag_probe(8) == {"tree_nodes": 511, "identity_nodes": 9, "structural_nodes": 9,
+                                                    "tree_nodes_capped": False}, "shared tower measurement grew as a tree")
+    ensure(elaboration_benchmark._dag_probe(64) == {"tree_nodes": elaboration_trace.MAX_EXPANDED_NODES,
+                                                    "identity_nodes": 65, "structural_nodes": 65,
+                                                    "tree_nodes_capped": True}, "tree size cap was not explicit")
+
+
+def _limits() -> None:
+    tracer = elaboration_trace.Recorder(max_rows=1, max_definitions=1)
+    tracer.start({"kind": "definition", "span": [10, 20], "name": {"text": "First"}})
+    tracer.unfold("kept")
+    tracer.unfold("omitted")
+    tracer.unfold("kept")
+    tracer.finish()
+    tracer.start({"kind": "definition", "span": [21, 32], "name": {"text": "Second"}})
+    tracer.unfold("kept")
+    tracer.finish()
+    result = tracer.document()
+    [first] = cast("list[dict[str, object]]", result["declarations"])
+    ensure(first["unfolded_definitions"] == {"kept": 2}, "truncation corrupted retained counts")
+    ensure(result["complete"] is False and result["dropped_declarations"] == 1
+           and result["dropped_unfoldings"] == 2, "trace concealed which observations were dropped")
+
+
+def _lazy_trial() -> None:
+    results = elaboration_conversion_trial.trials(8)
+    ensure([row["expected"] for row in results] == ["equal", "equal", "unequal", "unequal"],
+           "conversion trial lost an independent outcome")
+    for row in results:
+        lazy = cast("dict[str, object]", row["lazy"])
+        ensure(lazy["outcome"] == row["expected"], "lazy trial changed conversion on a closed term")
+    stalled = elaboration_conversion_trial._Comparison({}).compare(
+        _term("nat", value=0), _term("nat", value=1), budget=1)
+    ensure(stalled == {"outcome": "limit", "steps": 1, "unfoldings": 0},
+           "trial reported a semantic result before it finished")
+
+
+def _source_bound() -> None:
+    source = ("// café\nmodule Trace;\n"
+              "definition Nat Identity(Nat value) => value;\n"
+              "const Nat Result = Identity(7);\n").encode()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        syntax = parser.parse_source(compiled, source, surface=True)
+        baseline = elaborate.elaborate(source, syntax)
+        report = elaboration_trace.report(compiled, source, infer_grades=False, measure_terms=True)
+        refused = elaboration_trace.report(compiled, source + b"definition Nat Bad() => true;\n",
+                                           infer_grades=False, measure_terms=False)
+    ensure(report["accepted"] is True and report["complete"] is True, "trace lost a checked module")
+    ensure(report["source_sha256"] == sha256_bytes(source)
+           and report["syntax_sha256"] == sha256_bytes(baseline.syntax)
+           and report["gallina_sha256"] == sha256_bytes(baseline.gallina.encode()), "trace lost source or output identity")
+    [definition, result] = cast("list[dict[str, object]]", report["declarations"])
+    ensure(definition["unfolded_definitions"] == {} and result["unfolded_definitions"] == {"holdfast_d0_Identity": 1},
+           "definition unfolding was omitted or attributed to its callee")
+    [start, end] = cast("list[int]", result["span"])
+    ensure(source[start:end] == b"const Nat Result = Identity(7);", "trace span did not select exact source bytes")
+    terms = cast("dict[str, object]", definition["term_sharing"])
+    ensure(terms["complete"] is True and cast("int", terms["tree_nodes"]) >= cast("int", terms["identity_nodes"]),
+           "recording lost emitted terms or reported an impossible graph")
+    [_, _, bad] = cast("list[dict[str, object]]", refused["declarations"])
+    ensure(refused["accepted"] is False and refused["gallina_sha256"] is None
+           and bad["name"] == "Bad" and bad["complete"] is False and refused["complete"] is False,
+           "refused declaration was treated as complete or retained a Gallina identity")
+
+
+def cases() -> list[Case]:
+    return [Case("bounded sharing preserves free binder identities", _sharing),
+            Case("unfolding truncation preserves retained counters", _limits),
+            Case("isolated lazy conversion returns independently expected outcomes", _lazy_trial),
+            Case("native trace binds source, output, and actual unfolding", _source_bound, lane="toolchain")]

@@ -1032,6 +1032,10 @@ class _DeclarationsMixin:
             private_to=None if self._public_visibility(m_modifiers, member_node) else self.module_name,
         )
 
+    def _contains_indexed_family(self: _Elaborator, term: _Term, name: str) -> bool:
+        self.tick()
+        return term == _constant(name) or any(self._contains_indexed_family(arg, name) for arg in term.args)
+
     def _union_declaration(self: _Elaborator, node: Node, first_meta: int) -> None:
         modifiers = node["modifiers"]
         allowed_modifiers = {"public", "private", "internal"}
@@ -1054,17 +1058,29 @@ class _DeclarationsMixin:
         if not constructors:
             raise self.fail("unsupported", "empty union declarations require the full frontend", node)
         generic_vars, generic_env = self.telescope(generics, [], {}, unit=False)
+        type_emitted = f"{self.emission_prefix}_d{len(self.output)}_{name}"
+        index_var = None
+        ctor_generics = generic_vars
+        if any(ctor["result"] is not None for ctor in constructors):
+            if (not generics or generics[-1]["mode"] != "ghost"
+                    or any(generic["mode"] != "type" for generic in generics[:-1])
+                    or self.whnf(self.types[cast("int", generic_vars[-1].value)]) != _NAT
+                    or decl_regions):
+                raise self.fail("unsupported", "indexed unions require one trailing ghost Nat index", node)
+            index_var = generic_vars[-1]
+            ctor_generics = generic_vars[:-1]
+            generic_env = dict(generic_env)
+            del generic_env[self.name(generics[-1]["name"])]
+            provisional = _Binding(_constant(type_emitted), self.wrap("pi", generic_vars, _SORT), len(generics))
+            self.globals[name] = provisional
+            self.constants[type_emitted] = provisional
         seen_ctors: set[str] = set()
-        ctor_specs: list[tuple[Node, str, list[str], list[_Term], _Term, bool, tuple[_Term, ...]]] = []
+        ctor_specs: list[
+            tuple[Node, str, list[str], list[_Term], _Term, bool, tuple[_Term, ...], _Term | None]
+        ] = []
         for ctor_node in constructors:
             self.node(ctor_node, "constructor")
             self.no_roles(ctor_node, "contracts")
-            if ctor_node["result"] is not None:
-                raise self.fail(
-                    "unsupported",
-                    "indexed union constructor result clauses require the full frontend",
-                    ctor_node,
-                )
             cname = self.name(ctor_node["name"])
             if not cname or not "A" <= cname[0] <= "Z":
                 raise self.fail("name", "constructor declaration requires an uppercase initial", ctor_node)
@@ -1090,9 +1106,11 @@ class _DeclarationsMixin:
                 if param_node.get("const", False):
                     raise self.fail("unsupported", "union constructor fields cannot be marked const", param_node)
                 pt = self.node(param_node["type"])
+                if index_var is not None and pt["kind"] == "modified_type":
+                    raise self.fail("unsupported", "indexed union fields require plain mathematical types", pt)
                 if pt["kind"] == "modified_type" and pt.get("modifier") not in {"in", "ref", "shared_ref", "owned"}:
                     raise self.fail("unsupported", f"union constructor fields cannot have loan modifier '{pt.get('modifier')}'", param_node)
-            field_vars, _ = self.telescope([], cparams, generic_env, unit=False)
+            field_vars, field_env = self.telescope([], cparams, generic_env, unit=False)
             field_names = [self.name(p["name"]) for p in cparams]
             is_dep = False
             for idx, fv in enumerate(field_vars):
@@ -1101,7 +1119,31 @@ class _DeclarationsMixin:
                     is_dep = True
                     break
             tail_sig_types: tuple[_Term, ...] = ()
-            if not field_vars:
+            result_index = None
+            if index_var is not None:
+                if ctor_node["result"] is None:
+                    raise self.fail("type", "indexed union constructor requires a result index", ctor_node)
+                for fv in field_vars:
+                    ftype = self.types[cast("int", fv.value)]
+                    if self._contains_indexed_family(ftype, type_emitted):
+                        raise self.fail("unsupported", "recursive indexed union fields require an inductive family", ctor_node)
+                result_node = self.node(ctor_node["result"])
+                head, args = self.spine(self.type(result_node, field_env))
+                if head != _constant(type_emitted) or args[:-1] != ctor_generics or len(args) != len(generic_vars):
+                    raise self.fail("type", "constructor result must use its union and uniform type parameters", result_node)
+                result_index = args[-1]
+                if self._contains_indexed_family(result_index, type_emitted):
+                    raise self.fail("unsupported", "an indexed union cannot occur in its own result index", result_node)
+                curr_type = _apps(_constant("Eq"), _NAT, result_index, index_var)
+                tails = [curr_type]
+                for fv in reversed(field_vars):
+                    fv_type = self.types[cast("int", fv.value)]
+                    curr_type = _term("sigT", fv_type, _term("lam", fv_type, curr_type, value=fv.value))
+                    tails.append(curr_type)
+                tail_sig_types = tuple(reversed(tails))
+                payload_type = tail_sig_types[0]
+                is_dep = True
+            elif not field_vars:
                 payload_type = _UNIT
             elif len(field_vars) == 1:
                 f0_type = self.types[cast("int", field_vars[0].value)]
@@ -1121,7 +1163,7 @@ class _DeclarationsMixin:
                 payload_type = self.types[cast("int", field_vars[-1].value)]
                 for fv in reversed(field_vars[:-1]):
                     payload_type = _term("prod", self.types[cast("int", fv.value)], payload_type)
-            ctor_specs.append((ctor_node, cname, field_names, field_vars, payload_type, is_dep, tail_sig_types))
+            ctor_specs.append((ctor_node, cname, field_names, field_vars, payload_type, is_dep, tail_sig_types, result_index))
 
         payload_types = [spec[4] for spec in ctor_specs]
         if len(constructors) == 1:
@@ -1142,7 +1184,6 @@ class _DeclarationsMixin:
         for index in range(first_meta, len(self.metas)):
             self.complete(_term("meta", value=index))
             self.complete(self.metas[index].type)
-        type_emitted = f"{self.emission_prefix}_d{len(self.output)}_{name}"
         self.output.append(f"Definition {type_emitted} : {self.render(type_sig)} :=\n  {self.render(type_def)}.")
         type_binding = _Binding(_constant(type_emitted), type_sig, len(generics))
         self.globals[name] = type_binding
@@ -1165,9 +1206,42 @@ class _DeclarationsMixin:
 
         union_type_app = _apps(_constant(type_emitted), *generic_vars)
         union_ctors: list[_UnionCtor] = []
-        for idx, (ctor_node, cname, field_names, field_vars, payload_type, is_dep, tail_sig_types) in enumerate(ctor_specs):
+        for idx, (ctor_node, cname, field_names, field_vars, payload_type, is_dep, tail_sig_types, result_index) in enumerate(ctor_specs):
             self.site = ctor_node
-            if not field_vars:
+            result_type = union_type_app
+            ctor_payload_types = payload_types
+            ctor_suffix_types = suffix_types
+            if index_var is not None and result_index is not None:
+                index_id = cast("int", index_var.value)
+                constructed_fields: list[_Term] = []
+                field_substitutions: list[tuple[int, _Term]] = []
+                for field_name, field_var in zip(field_names, field_vars, strict=True):
+                    field_id = cast("int", field_var.value)
+                    field_type = self.types[field_id]
+                    for previous, replacement in field_substitutions:
+                        field_type = self.substitute(field_type, previous, replacement)
+                    ctor_field = self.fresh(field_type)
+                    self.parameter_names[cast("int", ctor_field.value)] = field_name
+                    constructed_fields.append(ctor_field)
+                    field_substitutions.append((field_id, ctor_field))
+                constructed_index = result_index
+                for field_id, replacement in field_substitutions:
+                    constructed_index = self.substitute(constructed_index, field_id, replacement)
+                result_type = self.substitute(result_type, index_id, constructed_index)
+                ctor_payload_types = [self.substitute(typ, index_id, constructed_index) for typ in payload_types]
+                ctor_suffix_types = [self.substitute(typ, index_id, constructed_index) for typ in suffix_types]
+                ctor_vars = [*ctor_generics, *constructed_fields]
+                if not field_vars:
+                    unit_var = self.fresh(_UNIT)
+                    self.nullary_parameters.add(cast("int", unit_var.value))
+                    ctor_vars.append(unit_var)
+                payload_val = _apps(_constant("Refl"), _NAT, constructed_index)
+                for f_idx in reversed(range(len(constructed_fields))):
+                    sig_ty = self.substitute(tail_sig_types[f_idx], index_id, constructed_index)
+                    for field_id, replacement in field_substitutions[:f_idx]:
+                        sig_ty = self.substitute(sig_ty, field_id, replacement)
+                    payload_val = _term("existT", sig_ty.args[0], sig_ty.args[1], constructed_fields[f_idx], payload_val)
+            elif not field_vars:
                 unit_var = self.fresh(_UNIT)
                 self.nullary_parameters.add(cast("int", unit_var.value))
                 ctor_vars = [*generic_vars, unit_var]
@@ -1199,19 +1273,19 @@ class _DeclarationsMixin:
                 ctor_body = payload_val
             else:
                 ctor_body = (
-                    _term("inl", payload_types[idx], suffix_types[idx + 1], payload_val)
+                    _term("inl", ctor_payload_types[idx], ctor_suffix_types[idx + 1], payload_val)
                     if idx < len(constructors) - 1
                     else payload_val
                 )
                 for j in range(idx - 1, -1, -1):
-                    ctor_body = _term("inr", payload_types[j], suffix_types[j + 1], ctor_body)
-            ctor_sig = self.wrap("pi", ctor_vars, union_type_app)
+                    ctor_body = _term("inr", ctor_payload_types[j], ctor_suffix_types[j + 1], ctor_body)
+            ctor_sig = self.wrap("pi", ctor_vars, result_type)
             ctor_def = self.wrap("lam", ctor_vars, ctor_body)
             self.complete(ctor_sig)
             self.complete(ctor_def)
             ctor_emitted = f"{self.emission_prefix}_d{len(self.output)}_{name}_{cname}"
             self.output.append(f"Definition {ctor_emitted} : {self.render(ctor_sig)} :=\n  {self.render(ctor_def)}.")
-            ctor_binding = _Binding(_constant(ctor_emitted), ctor_sig, len(generics))
+            ctor_binding = _Binding(_constant(ctor_emitted), ctor_sig, len(ctor_generics))
             self.globals[cname] = ctor_binding
             self.constants[ctor_emitted] = ctor_binding
             ctor_fields = tuple(
@@ -1228,6 +1302,7 @@ class _DeclarationsMixin:
                     index=idx,
                     is_dependent=is_dep,
                     tail_sig_types=tail_sig_types,
+                    result_index=result_index,
                 )
             )
 
@@ -1239,7 +1314,7 @@ class _DeclarationsMixin:
              and case_shapes == {"Ok": (generic_vars[0],), "Err": (generic_vars[1],)})
             or (name == "Option" and generic_count == 1
                 and case_shapes == {"Some": (generic_vars[0],), "None": ()}))
-        if standard_cases and not any(cast("int", field.var.value) in self.owned_parameters
+        if index_var is None and standard_cases and not any(cast("int", field.var.value) in self.owned_parameters
                                       for ctor in union_ctors for field in ctor.fields):
             success = next(ctor.index for ctor in union_ctors if ctor.name in {"Ok", "Some"})
             propagation = success, 1 - success
@@ -1250,6 +1325,7 @@ class _DeclarationsMixin:
             constructors=tuple(union_ctors),
             suffix_types=tuple(suffix_types),
             propagation=propagation,
+            index_var=index_var,
         )
         self.unions[name] = union_info
         if self.package_instance is not None:
@@ -4281,6 +4357,10 @@ class _DeclarationsMixin:
                 out = (f"(match {go(scrutinee)} as {binder} return {go(motive.args[1])} with "
                        f"| Corelib.Init.Datatypes.O => {go(zero_branch)} "
                        f"| Corelib.Init.Datatypes.S {pred_binder} => {go(succ_branch.args[1])} end)")
+            elif kind == "nat_index_transport":
+                out = "(@Corelib.Init.Logic.eq_rect Corelib.Init.Datatypes.nat " + " ".join(
+                    go(value) for value in resolved.args
+                ) + ")"
             else:
                 raise self.fail("inference", "cannot emit an unresolved term")
             memo[tid] = (node, out)

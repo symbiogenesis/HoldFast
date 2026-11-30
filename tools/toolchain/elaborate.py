@@ -88,12 +88,14 @@ from toolchain.elaborate_types import (
     _var_bit,
 )
 from toolchain.elaborate_whnf import _WhnfMixin
+from toolchain.elaboration_trace import Recorder as UnfoldingRecorder
 from toolchain.package_navigation import Navigation
 
 FRONTEND_SOURCES = (
     "__init__.py", "ast.py", "authoring.py", "compiler_trace.py", "concrete.py", "documentation.py", "facts.py", "remarks.py",
     "hashing.py", "jsonutil.py", "loans.py", "regions.py", "source.py", "trace_runtime.py", "elaborate.py",
-    "elaborate_types.py", "elaborate_protocol.py", "elaborate_whnf.py", "elaborate_patterns.py", "elaborate_proofs.py",
+    "elaborate_types.py", "elaborate_protocol.py", "elaborate_whnf.py", "elaboration_trace.py",
+    "elaborate_patterns.py", "elaborate_proofs.py",
     "elaborate_holes.py", "elaborate_statements.py", "elaborate_strings.py", "elaborate_solver.py",
     "elaborate_intrinsics.py", "elaborate_borrows.py", "elaborate_declarations.py", "elaborate_graded.py",
     "elaborate_contract_lints.py", "elaborate_descriptor_lints.py", "elaborate_flow_lints.py",
@@ -171,6 +173,7 @@ class _Elaborator(
         self._unsolved_metas = 0
         self._cached_loans_structs: tuple[int, dict[str, loans._StructInfo]] | None = None
         self.whnf_cache: dict[int, tuple[_Term, _Term]] = {}
+        self.unfolding_trace: UnfoldingRecorder | None = None
         self._bool_facts_cache: dict[tuple[int, tuple[_Term, ...]], tuple[list[_Term], set[_Term]]] = {}
         self.types: dict[int, _Term] = {} if builtins is None else builtins.types.copy()
         self.parameter_names: dict[int, str] = {} if builtins is None else builtins.parameter_names.copy()
@@ -1268,6 +1271,9 @@ class _Elaborator(
             return term.args[0]
         if kind in {"bool_match", "unit_match", "pair_match", "sigT_match", "nat_match", "sum_match"}:
             return self.substitute(term.args[0].args[1], cast("int", term.args[0].value), term.args[1])
+        if kind == "nat_index_transport":
+            family = term.args[1]
+            return self.substitute(family.args[1], cast("int", family.value), term.args[3])
         raise self.fail("type", "cannot infer internal term")
 
     def sort(self, term: _Term) -> int:
@@ -1390,6 +1396,15 @@ class _Elaborator(
             raise self.fail("name", f"unknown or forward name '{name}'")
         if self.static_forbidden is not None and id(binding) in self.static_forbidden:
             raise self.fail("type", f"constant initializer depends on nonstatic binding '{name}'")
+        if (binding.term.kind == "const" and not self.in_inline_proof
+                and (self.in_executable_function or (raw and self.in_callable_signature_kind == "function"))):
+            constant_name = cast("str", binding.term.value)
+            union = self.unions_by_type.get(constant_name)
+            constructor = self.unions_by_ctor.get(constant_name)
+            if (union is not None and union.index_var is not None) or (
+                constructor is not None and constructor[0].index_var is not None
+            ):
+                raise self.fail("unsupported", f"'{name}' is an indexed union in the mathematical fragment")
         if (binding.term.kind == "const" and (requirement := self.checked_caller_required.get(str(binding.term.value))) is not None
                 and not self.checked_grade_annotations):
             if requirement == "box":
@@ -1477,6 +1492,8 @@ class _Elaborator(
         if term.kind == "const" and term.value in self.definitions:
             if self.definitions[term.value].kind == "fix":
                 return term
+            if self.unfolding_trace is not None:
+                self.unfolding_trace.unfold(term.value)
             return self.specialize(self.definitions[term.value], depth + 1)
         if term.kind == "app":
             function = self.specialize(term.args[0], depth + 1)
@@ -3171,8 +3188,10 @@ def _checked_elaboration(
     phase: Callable[[str], AbstractContextManager[object]] = nullcontext,
     origins: list[GallinaOrigin] | None = None,
     inspect_assertions: bool = False,
+    unfolding_trace: UnfoldingRecorder | None = None,
 ) -> tuple[CheckedElaboration, _Elaborator]:
     prepared = _prepare_module(source, parsed)
+    prepared.elaborator.unfolding_trace = unfolding_trace
     if inspect_assertions:
         prepared.elaborator.assertion_inspection = AssertionInspection(prepared.elaborator)
     return _elaborate_module(
@@ -3277,6 +3296,9 @@ def _elaborate_module(
                 shared_context=graded_context,
             )
             for declaration in elaborator.nodes(root["declarations"]):
+                unfolding_trace = elaborator.unfolding_trace
+                if unfolding_trace is not None:
+                    unfolding_trace.start(declaration)
                 first = len(elaborator.output)
                 grade_replay.custom_domains.update(elaborator.custom_grade_domains)
                 elaborator.checked_grade_annotations, caller_requirement = grade_replay.check(
@@ -3328,6 +3350,14 @@ def _elaborate_module(
                     declarations.append((start, end))
                     for index in range(first, len(elaborator.output)):
                         chunk_origins[index] = ((start, end), (start, end), "declaration")
+                if unfolding_trace is not None:
+                    if unfolding_trace.measure_terms and declaration["kind"] in {
+                        "definition", "function", "theorem", "lemma", "property", "constant",
+                    }:
+                        binding = elaborator.globals.get(elaborator.name(declaration["name"]))
+                        if binding is not None and (body := elaborator.definitions.get(str(binding.term.value))) is not None:
+                            unfolding_trace.terms(binding.type, body)
+                    unfolding_trace.finish()
             owner = 0
             for assertion_span, witness in elaborator.inline_assertions:
                 if origins is not None:

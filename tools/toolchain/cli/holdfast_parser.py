@@ -476,6 +476,7 @@ def _run_compare_package_evidence(root: Path, args: argparse.Namespace) -> dict[
         client_module=args.client_module,
         client_rocq_check=client_rocq,
         replay_rocq=not args.no_replay,
+        match_theorems=args.match_theorems,
     )
 
 
@@ -1291,6 +1292,7 @@ def main(argv: list[str] | None = None) -> int:
     pkg_evidence.add_argument("--client-module", help="importing client module name")
     pkg_evidence.add_argument("--client-rocq-check", type=Path, help="frozen Rocq theorem snippet for opaque replay")
     pkg_evidence.add_argument("--no-replay", action="store_true", help="skip Rocq kernel replay")
+    pkg_evidence.add_argument("--match-theorems", action="store_true", help="find and replay equivalent theorem statements")
     pkg_evidence.add_argument("--human", action="store_true", help="render a plain-text review summary")
     codec = commands.add_parser(
         "derive-codec", help="reify a union descriptor and derive a bounded HoldFast codec hygienically",
@@ -1481,6 +1483,15 @@ def main(argv: list[str] | None = None) -> int:
                            help="enable an opt-in mathematical lint (repeatable)")
     elaborate.add_argument("--infer-grades", action="store_true",
                            help="infer omitted or '@ _' local grades in graded definitions")
+    unfoldings = commands.add_parser("trace-elaboration", help="report definition unfoldings by source declaration")
+    unfoldings.add_argument("source", type=Path)
+    unfoldings.add_argument("--infer-grades", action="store_true")
+    unfoldings.add_argument("--measure-terms", action="store_true", help="measure sharing in emitted typed terms")
+    benchmark = commands.add_parser("benchmark-elaboration", help="measure dependent elaboration and term sharing")
+    benchmark.add_argument("--size", type=int, choices=range(1, 65), action="append", metavar="1..64",
+                           help="workload size (repeatable, defaults to 8, 16, and 32)")
+    benchmark.add_argument("--replay-rocq", action="store_true", help="compile and check the generated Gallina separately")
+    benchmark.add_argument("--conversion-trial", action="store_true", help="compare lazy and standard conversion on pure terms")
     fmt = commands.add_parser("fmt", help="check and format a mathematically elaborated source")
     fmt.add_argument("source", type=Path, help="source file, or - for an editor buffer with --syntax-only")
     fmt.add_argument("--check", action="store_true", help="report a style difference without writing")
@@ -1496,6 +1507,10 @@ def main(argv: list[str] | None = None) -> int:
     preview.add_argument("source", type=Path)
     preview.add_argument("--line", type=int, required=True, help="one-based warning line")
     preview.add_argument("--column", type=int, required=True, help="one-based warning column")
+    motive = commands.add_parser("motive-preview", help="preview a replayed motive for a Boolean expression match")
+    motive.add_argument("source", type=Path)
+    motive.add_argument("--line", type=int, required=True, help="one-based match line")
+    motive.add_argument("--column", type=int, required=True, help="one-based match column")
     support = commands.add_parser("support", help="build and kernel-check the pinned Rocq support library")
     support.add_argument("--archive", type=Path, help="use an already downloaded authenticated release archive")
     parse = commands.add_parser("parse", help="emit a complete located syntax tree as JSON")
@@ -1549,7 +1564,21 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _publish(args.source, args.output, gallina)
             return 0
-        if args.command == "emit-web":
+        if args.command == "trace-elaboration":
+            from toolchain import elaboration_trace  # noqa: PLC0415
+
+            snapshot = read_source(args.source)
+            with holdfast_parser.cached_build(root) as compiled:
+                output = elaboration_trace.report(compiled, snapshot.data, infer_grades=args.infer_grades,
+                                                  measure_terms=args.measure_terms)
+            ensure_unchanged(snapshot)
+        elif args.command == "benchmark-elaboration":
+            from toolchain import elaboration_benchmark  # noqa: PLC0415
+
+            with holdfast_parser.cached_build(root) as compiled:
+                output = elaboration_benchmark.measure(compiled, args.size or (8, 16, 32), replay=args.replay_rocq,
+                                                       compare_conversion=args.conversion_trial)
+        elif args.command == "emit-web":
             from toolchain import web_output  # noqa: PLC0415
 
             output = web_output.publish(args.source, args.function, args.output)
@@ -1563,6 +1592,13 @@ def main(argv: list[str] | None = None) -> int:
             output = _qualify_compilation_database(root, args.scanner)
         elif args.command == "lint-preview":
             output = _lint_preview(root, args.source, args.line, args.column)
+        elif args.command == "motive-preview":
+            from toolchain import mathematical_preview  # noqa: PLC0415
+
+            selected = read_source(args.source)
+            with holdfast_parser.cached_build(root) as compiled:
+                output = mathematical_preview.preview_motive(compiled, selected.data, args.line, args.column)
+            ensure_unchanged(selected)
         elif args.command == "check-arithmetic":
             from toolchain import elaboration_check as holdfast_elaboration_check  # noqa: PLC0415
 

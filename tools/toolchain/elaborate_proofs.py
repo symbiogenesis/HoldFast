@@ -43,6 +43,8 @@ if TYPE_CHECKING:
 
 
 _MAX_NAT_BOUND_JOINS = 256
+_MAX_EXPLICIT_MATCH_STEPS = 8
+_MAX_EXPLICIT_MATCH_DEPTH = 16
 
 
 class _ProofsMixin:
@@ -1841,7 +1843,91 @@ class _ProofsMixin:
                             for _, eu, ev, ep in edges:
                                 if (eu == lhs or self._try_unify(eu, lhs)) and (ev == ju or self._try_unify(ev, ju)):
                                     return _apps(_constant("Trans"), goal_type, lhs, ju, rhs, ep, jp)
+        return self._normalize_explicit_match_assertion(goal, by_facts, justifications)
+
+    def _explicit_match_context(
+        self: _Elaborator, term: _Term, scrutinee: _Term, proxy: _Term, depth: int = 0,
+    ) -> _Term | None:
+        if depth >= _MAX_EXPLICIT_MATCH_DEPTH:
+            return None
+        term = self.whnf(term)
+        if term.kind in {"if", "bool_match", "nat_match"} and self.whnf(term.args[1]) == scrutinee:
+            motive = term.args[0]
+            if term.kind == "if" or cast("int", motive.value) not in self.free(motive.args[1]):
+                return _Term(term.kind, term.value, (motive, proxy, *term.args[2:]))
+        if term.kind == "app":
+            head, arguments = self.spine(term)
+            for index, argument in enumerate(arguments):
+                if (context := self._explicit_match_context(argument, scrutinee, proxy, depth + 1)) is not None:
+                    return _apps(head, *arguments[:index], context, *arguments[index + 1:])
         return None
+
+    def _normalize_explicit_match_assertion(
+        self: _Elaborator, goal: _Term, facts: tuple[_Binding, ...], justifications: tuple[_Binding, ...],
+    ) -> _Term | None:
+        if self._unsolved_metas or (equality := self._extract_equality(goal)) is None:
+            return None
+        goal_type, current, right = equality
+        truth = _term("bool", value=1)
+        if goal_type != _BOOL or right != truth:
+            return None
+        rewrites: list[tuple[_Term, _Term, _Term, _Term]] = []
+        for fact in justifications:
+            if (equality := self._extract_equality(fact.type)) is None:
+                continue
+            kind, left, right = equality
+            if kind not in {_BOOL, _NAT}:
+                continue
+            canonical_kind = "bool" if kind == _BOOL else "nat"
+            left_w, right_w = self.whnf(left), self.whnf(right)
+            if left_w.kind != canonical_kind and right_w.kind == canonical_kind:
+                rewrites.append((kind, left_w, right_w, fact.term))
+            elif left_w.kind == canonical_kind and right_w.kind != canonical_kind:
+                reverse = _apps(_constant("Symm"), kind, left, right, fact.term)
+                rewrites.append((kind, right_w, left_w, reverse))
+
+        steps: list[tuple[_Term, _Term, _Term]] = []
+        for _ in range(_MAX_EXPLICIT_MATCH_STEPS):
+            for kind, scrutinee, constructor, evidence in rewrites:
+                proxy = self.fresh(kind)
+                context = self._explicit_match_context(current, scrutinee, proxy)
+                if context is None:
+                    continue
+                proxy_id = cast("int", proxy.value)
+                before = self.substitute(context, proxy_id, scrutinee)
+                try:
+                    well_typed = self.convertible(self.infer(context), _BOOL)
+                except HoldFastError as failure:
+                    if failure.kind != "type":
+                        raise
+                    continue
+                if not well_typed or not self.convertible(before, current):
+                    continue
+                after = self.whnf(self.substitute(context, proxy_id, constructor))
+                function = _term("lam", kind, context, value=proxy_id)
+                step = _apps(_constant("Congr"), kind, _BOOL, scrutinee, constructor, function, evidence)
+                steps.append((current, after, step))
+                current = after
+                break
+            else:
+                break
+        if not steps:
+            return None
+        if self.convertible(current, truth):
+            proof = _apps(_constant("Refl"), _BOOL, truth)
+        else:
+            normalized = _apps(_constant("Eq"), _BOOL, current, truth)
+            try:
+                witness = NatAffineProver(self).prove(normalized, {}, facts)
+            except NatAffineSearchLimitError:
+                return None
+            if witness is None:
+                return None
+            self.uses_affine_bound = True
+            proof = witness
+        for before, after, step in reversed(steps):
+            proof = _apps(_constant("Trans"), _BOOL, before, after, truth, step, proof)
+        return proof
 
     def _elaborate_by_expression(
         self: _Elaborator,

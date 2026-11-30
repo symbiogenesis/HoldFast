@@ -32,6 +32,7 @@ from toolchain.elaborate_types import (
     _Term,
     _term,
     _UnionCtor,
+    _UnionInfo,
 )
 
 if TYPE_CHECKING:
@@ -247,19 +248,27 @@ class _PatternsMixin:
             return term
         union_info, ctor_info = self.unions_by_ctor[head.value]
         expected_val_arity = len(ctor_info.fields) if ctor_info.fields else 1
-        if len(args) != len(union_info.generic_vars) + expected_val_arity:
+        generic_count = ctor_info.ctor_binding.generics
+        if len(args) != generic_count + expected_val_arity:
             return term
-        type_args = args[:len(union_info.generic_vars)]
-        field_vals = args[len(union_info.generic_vars):]
-        field_types = [
-            self._instantiate_generic_type(union_info.generic_vars, type_args, rf.type)
-            for rf in ctor_info.fields
-        ]
-        if not ctor_info.fields:
+        type_args = args[:generic_count]
+        field_vals = args[generic_count:]
+        if ctor_info.result_index is not None:
+            if not ctor_info.fields:
+                field_vals = []
+            result_index = self._indexed_field_term(
+                union_info, ctor_info, tuple(type_args), field_vals, ctor_info.result_index,
+            )
+            type_args = [*type_args, result_index]
+            payload_val = self._indexed_payload(
+                union_info, ctor_info, type_args, field_vals, _apps(_constant("Refl"), _NAT, result_index),
+            )
+        elif not ctor_info.fields:
             payload_val = _term("unit")
         elif len(ctor_info.fields) == 1:
             if len(union_info.constructors) == 1:
-                payload_val = _term("pair", field_types[0], _UNIT, field_vals[0], _term("unit"))
+                field_type = self._instantiate_generic_type(union_info.generic_vars, type_args, ctor_info.fields[0].type)
+                payload_val = _term("pair", field_type, _UNIT, field_vals[0], _term("unit"))
             else:
                 payload_val = field_vals[0]
         elif ctor_info.is_dependent:
@@ -267,7 +276,7 @@ class _PatternsMixin:
             for k in range(len(field_vals) - 2, -1, -1):
                 fv = field_vals[k]
                 fvar_id = cast("int", ctor_info.fields[k].var.value)
-                ftype = field_types[k]
+                ftype = self._instantiate_generic_type(union_info.generic_vars, type_args, ctor_info.fields[k].type)
                 tail_type = self._instantiate_generic_type(
                     union_info.generic_vars, type_args, ctor_info.tail_sig_types[k + 1]
                 )
@@ -278,6 +287,10 @@ class _PatternsMixin:
                 fam_lam = _term("lam", ftype, tail_type, value=fvar_id)
                 payload_val = _term("existT", ftype, fam_lam, fv, payload_val)
         else:
+            field_types = [
+                self._instantiate_generic_type(union_info.generic_vars, type_args, rf.type)
+                for rf in ctor_info.fields
+            ]
             payload_val = field_vals[-1]
             acc_type = field_types[-1]
             for fv, ft in reversed(list(zip(field_vals[:-1], field_types[:-1], strict=True))):
@@ -301,6 +314,75 @@ class _PatternsMixin:
         for j in range(idx - 1, -1, -1):
             result = _term("inr", inst_payload_types[j], inst_suffix_types[j + 1], result)
         return result
+
+    def _indexed_field_term(
+        self: _Elaborator, union: _UnionInfo, ctor: _UnionCtor, arguments: tuple[_Term, ...],
+        fields: list[_Term], term: _Term,
+    ) -> _Term:
+        generic_vars = union.generic_vars[:len(arguments)]
+        term = self._instantiate_generic_type(generic_vars, list(arguments), term)
+        for fld, value in zip(ctor.fields, fields, strict=False):
+            term = self.substitute(term, cast("int", fld.var.value), value)
+        return term
+
+    def _indexed_payload(
+        self: _Elaborator, union: _UnionInfo, ctor: _UnionCtor, arguments: list[_Term],
+        fields: list[_Term], proof: _Term,
+    ) -> _Term:
+        part = proof
+        for i in reversed(range(len(fields))):
+            sig_ty = self._indexed_field_term(union, ctor, tuple(arguments), fields[:i], ctor.tail_sig_types[i])
+            part = _term("existT", sig_ty.args[0], sig_ty.args[1], fields[i], part)
+        return part
+
+    def _nat_predecessor(self: _Elaborator, term: _Term) -> _Term | None:
+        if term.kind == "nat" and cast("int", term.value) > 0:
+            return _term("nat", value=cast("int", term.value) - 1)
+        if term.kind == "app" and term.args[0] == _constant("Succ"):
+            return term.args[1]
+        return None
+
+    def _indexed_equations(
+        self: _Elaborator, result_index: _Term, expected_index: _Term, proof: _Term,
+    ) -> tuple[list[tuple[_Term, _Term, _Term]], bool]:
+        equations = []
+        left, right = self.whnf(result_index), self.whnf(expected_index)
+        zero = _term("nat", value=0)
+        while left != right:
+            self.tick()
+            equations.append((left, right, proof))
+            lp, rp = self._nat_predecessor(left), self._nat_predecessor(right)
+            if (left.kind == right.kind == "nat" or (left == zero and rp is not None)
+                    or (right == zero and lp is not None)):
+                return equations, True
+            if lp is None or rp is None:
+                break
+            subject, predecessor = self.fresh(_NAT), self.fresh(_NAT)
+            motive = _term("lam", _NAT, _NAT, value=subject.value)
+            pred_branch = _term("lam", _NAT, predecessor, value=predecessor.value)
+            pred = _term("lam", _NAT, _term("nat_match", motive, subject, zero, pred_branch), value=subject.value)
+            proof = _apps(_constant("Congr"), _NAT, _NAT, left, right, pred, proof)
+            left, right = self.whnf(lp), self.whnf(rp)
+        return equations, False
+
+    def _check_indexed_branch_value(
+        self: _Elaborator, value: Node, expected: _Term, environment: dict[str, _Binding],
+        equations: list[tuple[_Term, _Term, _Term]],
+    ) -> _Term:
+        unwrapped = self._unwrap_group(value)
+        if unwrapped["kind"] == "name" and (binding := environment.get(self.name(unwrapped["name"]))) is not None:
+            actual = self.whnf(binding.type)
+            if actual != self.whnf(expected):
+                for left, right, proof in reversed(equations):
+                    abstract = self.fresh(_NAT)
+                    template, changed = self._replace_exact(expected, right, abstract)
+                    if not changed:
+                        continue
+                    family = _term("lam", _NAT, template, value=abstract.value)
+                    source_type = self.substitute(template, cast("int", abstract.value), left)
+                    if actual == self.whnf(source_type):
+                        return _term("nat_index_transport", left, family, binding.term, right, proof)
+        return self.check(value, expected, environment)
 
     def _typecheck_pattern(
         self: _Elaborator,
@@ -442,9 +524,20 @@ class _PatternsMixin:
             return _apps(_constant(record_info.ctor_const), *type_args, *sub_terms)
         if pat.kind == "union":
             union_info, ctor_info = self.union_ctors[cast("str", pat.value)]
-            type_args = [self.meta(self.types[cast("int", gv.value)], environment) for gv in union_info.generic_vars]
-            expected_union_type = _apps(_constant(union_info.type_const), *type_args)
-            self.unify(expected_type, expected_union_type)
+            if union_info.index_var is not None:
+                if not whole_match_pattern or self.in_executable_function:
+                    raise self.fail("unsupported", "indexed union patterns require a mathematical match", pat.node)
+                head, type_args = self.spine(self.whnf(expected_type))
+                if head != _constant(union_info.type_const) or len(type_args) != len(union_info.generic_vars):
+                    raise self.fail("type", f"constructor '{ctor_info.name}' belongs to a different union", pat.node)
+                result_vars = self.free(cast("_Term", ctor_info.result_index))
+                if any(sub.kind != "wild" and cast("int", field.var.value) in result_vars
+                       for sub, field in zip(pat.args, ctor_info.fields, strict=True)):
+                    raise self.fail("unsupported", "bind an indexed constructor's result index before matching it", pat.node)
+            else:
+                type_args = [self.meta(self.types[cast("int", gv.value)], environment) for gv in union_info.generic_vars]
+                expected_union_type = _apps(_constant(union_info.type_const), *type_args)
+                self.unify(expected_type, expected_union_type)
             sub_terms = []
             for idx, (sub_pat, rf) in enumerate(zip(pat.args, ctor_info.fields, strict=True)):
                 ftype = self._instantiate_generic_type(union_info.generic_vars, type_args, rf.type)
@@ -453,9 +546,8 @@ class _PatternsMixin:
                 sub_terms.append(
                     self._typecheck_pattern(sub_pat, ftype, environment, pattern_bindings, track_verdicts=track_verdicts)
                 )
-            if not sub_terms:
-                return _apps(_constant(ctor_info.ctor_const), *type_args, _term("unit"))
-            return _apps(_constant(ctor_info.ctor_const), *type_args, *sub_terms)
+            return _apps(_constant(ctor_info.ctor_const), *type_args[:ctor_info.ctor_binding.generics],
+                         *(sub_terms or [_term("unit")]))
         if pat.kind == "pair":
             resolved = self.whnf(expected_type)
             if resolved.kind == "meta":
@@ -1312,6 +1404,14 @@ class _PatternsMixin:
             raise self.fail("type", "unexamined Result: match an explicit Ok or Err case", node)
         scrutinee_type = self.whnf(scrutinee.type)
         scrutinee_head, scrutinee_targs = self.spine(scrutinee_type)
+        root_union = self.unions_by_type.get(cast("str", scrutinee_head.value)) if scrutinee_head.kind == "const" else None
+        indexed_root = root_union is not None and root_union.index_var is not None
+        if indexed_root:
+            if self.in_executable_function or not expression_arms or synthetic:
+                raise self.fail("unsupported", "indexed unions require a mathematical match expression", node)
+            result = motive_body if motive_body is not None else expected
+            if result is None or root_var_id in self.free(result) or self.sort(result) > 0:
+                raise self.fail("unsupported", "indexed matches require an independent expected result type at Type<0>", node)
         if (scrutinee_type not in {_UNIT, _BOOL, _NAT, _CHAR}
                 and self._int_spec(scrutinee_type) is None
                 and scrutinee_type.kind != "prod"
@@ -1331,6 +1431,8 @@ class _PatternsMixin:
             )
         inferred_result = expected
         local_visited: set[int] = set()
+        impossible_arms: set[int] = set()
+        index_equations: list[tuple[_Term, _Term, _Term]] = []
         forwarded_arms: set[int] = set()
         forwardable = (
             not synthetic
@@ -1429,10 +1531,10 @@ class _PatternsMixin:
                            pattern_term: _Term, branch_facts: tuple[_Binding, ...] = facts) -> _Term:
             nonlocal inferred_result
             self.tick()
-            if not active_rows:
+            first = active_rows[0] if active_rows else None
+            if first is None and not (indexed_root and len(columns) == 1 and columns[0][0] == root_var):
                 raise self.fail("type", "non-exhaustive match: missing pattern case", node)
-            first = active_rows[0]
-            if all(pat.kind == "wild" for pat in first.patterns):
+            if first is not None and all(pat.kind == "wild" for pat in first.patterns):
                 local_visited.add(first.arm_index)
                 if visited_arms is not None:
                     visited_arms.add(first.arm_index)
@@ -1526,6 +1628,8 @@ class _PatternsMixin:
                             evaluated = self.expression(value_node, arm_env)
                             inferred_result = evaluated.type
                             value = evaluated.term
+                        elif index_equations:
+                            value = self._check_indexed_branch_value(value_node, leaf_expected, arm_env, index_equations)
                         else:
                             value = self.check(value_node, leaf_expected, arm_env)
                         if forwardable:
@@ -1597,7 +1701,7 @@ class _PatternsMixin:
                 finally:
                     self.readonly_in_params = saved_readonly
 
-            index = next(i for i, pat in enumerate(first.patterns) if pat.kind != "wild")
+            index = next(i for i, pat in enumerate(first.patterns) if pat.kind != "wild") if first is not None else 0
             col_var, col_scrutinee, col_type = columns[index]
             col_var_id = cast("int", col_var.value)
             col_type = self.whnf(col_type)
@@ -1608,7 +1712,7 @@ class _PatternsMixin:
                     return self.substitute(motive_body, root_var_id, pattern_term)
                 return cast("_Term", inferred_result)
 
-            if first.patterns[index].kind == "pin":
+            if first is not None and first.patterns[index].kind == "pin":
                 pin_node = first.patterns[index].node
                 self.site = pin_node
                 saved_updates = list(self.last_call_updates)
@@ -1715,7 +1819,7 @@ class _PatternsMixin:
                 ret_ty = column_result_type()
                 return _term("if", ret_ty, eq_cond, yes_branch, no_branch)
 
-            if first.patterns[index].kind == "string":
+            if first is not None and first.patterns[index].kind == "string":
                 target_str = cast("str", first.patterns[index].value)
                 str_b = self._bytes_binding(target_str.encode("latin1"))
                 eq_cond = self._structural_eq_bool(str_b.type, col_scrutinee, str_b.term, node)
@@ -1726,7 +1830,7 @@ class _PatternsMixin:
                     lambda pat: pat.kind == "string" and pat.value == target_str,
                 )
 
-            if col_type == _CHAR:
+            if first is not None and col_type == _CHAR:
                 target_cp = cast("int", first.patterns[index].value)
                 lit_term = _term("char", value=target_cp)
                 return split_literal_column(
@@ -1782,7 +1886,7 @@ class _PatternsMixin:
                 return _term("bool_match", motive_lam, col_scrutinee, yes, no)
 
             col_int_spec = self._int_spec(col_type)
-            if col_int_spec is not None:
+            if first is not None and col_int_spec is not None:
                 target_val = _parse_numeric_magnitude(cast("str", first.patterns[index].node["value"]))
                 lit_term = _int_term(col_int_spec, target_val)
                 return split_literal_column(
@@ -1898,7 +2002,7 @@ class _PatternsMixin:
 
             if record is not None:
                 single_ctor, generics = record, record.generic_vars
-            elif union_info is not None and len(union_info.constructors) == 1:
+            elif union_info is not None and union_info.index_var is None and len(union_info.constructors) == 1:
                 single_ctor, generics = union_info.constructors[0], union_info.generic_vars
             else:
                 single_ctor, generics = None, ()
@@ -1930,6 +2034,8 @@ class _PatternsMixin:
                 return product_branch(ctor, generics, col_scrutinee, col_var_id, col_type)
 
             if union_info is not None:
+                if union_info.index_var is not None and col_var != root_var:
+                    raise self.fail("unsupported", "an indexed union must be the direct match scrutinee", node)
                 inst_payload_types = [
                     self._instantiate_generic_type(union_info.generic_vars, col_type_args, c.payload_type)
                     for c in union_info.constructors
@@ -1954,10 +2060,68 @@ class _PatternsMixin:
                     )
                     return suffix_inj(ctor_idx, base)
 
+                def indexed_branch(ctor: _UnionCtor, payload: _Term, payload_type: _Term) -> _Term:
+                    ctor_term = ctor_inj(ctor.index, payload)
+                    rows = specialize_rows(
+                        active_rows, index, "union", ctor_term, col_var_id, col_type, len(ctor.fields),
+                        ctor_name=ctor.ctor_const,
+                    )
+                    sub_pattern = self.substitute(pattern_term, col_var_id, ctor_term)
+                    result_type = column_result_type()
+                    field_columns: list[tuple[_Term, _Term, _Term]] = []
+
+                    def destruct_payload(subject: _Term, subject_type: _Term) -> _Term:
+                        self.tick()
+                        if len(field_columns) == len(ctor.fields):
+                            fields = [field[0] for field in field_columns]
+                            result_index = self._indexed_field_term(
+                                union_info, ctor, tuple(col_type_args), fields, cast("_Term", ctor.result_index),
+                            )
+                            equations, impossible = self._indexed_equations(result_index, col_type_args[-1], subject)
+                            if impossible:
+                                impossible_arms.update(
+                                    row.arm_index for row in active_rows if row.patterns[index].kind == "union"
+                                    and self.union_ctors[cast("str", row.patterns[index].value)][1] == ctor
+                                )
+                                left, right, proof = equations[-1]
+                                return _apps(_constant("holdfast_nat_eq_contra"), result_type, left, right, proof,
+                                             _apps(_constant("Refl"), _BOOL, _term("bool", value=0)))
+                            if not rows:
+                                detail = " (index remains possible)" if equations else ""
+                                raise self.fail("type", f"non-exhaustive indexed match: missing '{ctor.name}'{detail}", node)
+                            saved = len(index_equations)
+                            index_equations.extend(equations)
+                            try:
+                                return compile_matrix(
+                                    subst_cols(columns[:index], col_var_id, ctor_term)
+                                    + field_columns
+                                    + subst_cols(columns[index + 1:], col_var_id, ctor_term),
+                                    rows, sub_pattern, branch_facts,
+                                )
+                            finally:
+                                del index_equations[saved:]
+                        field_type, family = subject_type.args
+                        field_var = self.fresh(field_type)
+                        tail_type = self.substitute(family.args[1], cast("int", family.value), field_var)
+                        tail_var = self.fresh(tail_type)
+                        field_columns.append((field_var, field_var, field_type))
+                        body = destruct_payload(tail_var, tail_type)
+                        field_columns.pop()
+                        motive = _term("lam", subject_type, result_type, value=subject.value)
+                        branch = _term("lam", field_type, _term("lam", tail_type, body, value=tail_var.value),
+                                       value=field_var.value)
+                        return _term("sigT_match", motive, subject, branch)
+
+                    return destruct_payload(payload, payload_type)
+
                 payload_vars: list[_Term] = []
                 payload_branches: list[_Term] = []
                 for ctor_idx, ctor_info in enumerate(union_info.constructors):
-                    if not ctor_info.fields:
+                    if union_info.index_var is not None:
+                        payload_type = inst_payload_types[ctor_idx]
+                        pvar = self.fresh(payload_type)
+                        pbranch = indexed_branch(ctor_info, pvar, payload_type)
+                    elif not ctor_info.fields:
                         pvar = self.fresh(_UNIT)
                         leaf_body = constructor_body(ctor_info, [])
                         if motive_body is None:
@@ -1989,6 +2153,10 @@ class _PatternsMixin:
                         )
                     payload_vars.append(pvar)
                     payload_branches.append(pbranch)
+
+                if num_ctors == 1:
+                    payload_type = inst_payload_types[0]
+                    return _term("let", payload_type, col_scrutinee, payload_branches[0], value=payload_vars[0].value)
 
                 sum_vars = [self.fresh(inst_suffix_types[i]) for i in range(1, num_ctors - 1)]
                 acc_body = payload_branches[-1]
@@ -2067,6 +2235,8 @@ class _PatternsMixin:
             for arm_index, arm in enumerate(cases):
                 if arm_index in local_visited:
                     continue
+                if arm_index in impossible_arms:
+                    raise self.fail("type", "unreachable match arm: constructor indices are disjoint", arm)
                 arm_env = dict(environment)
                 for bname, bval in arm_pattern_bindings[arm_index].items():
                     self.bind_local(arm_env, bname, bval)
