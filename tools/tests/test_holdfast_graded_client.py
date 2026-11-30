@@ -1835,11 +1835,81 @@ Print Assumptions client_route_independent_of_audit_len.
         ensure(bundle.read_bytes() == checked_bundle, "client dependency edit changed the retained bundle")
 
 
+def _locked_wide_tuple() -> None:
+    provider = """module TripletProvider;
+public definition (Nat, Vec<Nat, n>, Nat) Build(
+    Nat n @ DOMAIN(0), Nat low @ DOMAIN(1), Vec<Nat, n> values @ DOMAIN(1), Nat high @ DOMAIN(1)
+) => (low, values, high);
+public definition Vec<Nat, n> Keep(Nat n @ DOMAIN(0), Vec<Nat, n> values @ DOMAIN(1)) => values;
+"""
+    consumer = """module TripletClient;
+import TripletProvider as Provider;
+public definition (Nat, Vec<Nat, n>, Nat) Route(
+    Nat n @ DOMAIN(0), Nat low @ DOMAIN(1), Vec<Nat, n> values @ DOMAIN(1), Nat high @ DOMAIN(1)
+) => let (first, kept, last) = Provider.Build(n, low, values, high) in
+    (first + 1, Provider.Keep(n, kept), last + 2);
+public definition (Nat, Vec<Nat, n>, Nat) RouteMatch(
+    Nat n @ DOMAIN(0), (Nat, Vec<Nat, n>, Nat) values @ DOMAIN(1)
+) => match (values) {
+    (first, kept, last) => (first + 1, Provider.Keep(n, kept), last + 2),
+};
+"""
+    for domain in ("NatExact", "NatBound"):
+        with tempfile.TemporaryDirectory(prefix="holdfast-graded-triplet-") as temporary:
+            workspace = Path(temporary)
+            lib = _write(workspace, "library", "v1", {}, "TripletProvider") / "module.hf"
+            client = _write(workspace, "main", "v1", {"library": "v1"}, "TripletClient") / "module.hf"
+            lock = workspace / "holdfast.lock.json"
+            bundle = workspace / "checked.json"
+            lock_command = ["lock-package", str(workspace), "main", "v1", "--output", str(lock)]
+            build_command = ["build-package", str(workspace), str(lock), "--output", str(bundle)]
+            lib.write_text(provider.replace("DOMAIN", domain), encoding="utf-8")
+            source = consumer.replace("DOMAIN", domain)
+            client.write_text(source, encoding="utf-8")
+            _fmt(client)
+            status, _, error = _parser_command(lock_command)
+            ensure(status == 0, error)
+            status, _, error = _parser_command(build_command)
+            ensure(status == 0, error)
+
+            checked = bundle.read_bytes()
+            emitted = json.loads(checked)["modules"]["TripletClient"]
+            ensure(all(f"Graded replay {name} {domain}: SHA256" in emitted for name in ("Route", "RouteMatch")),
+                   "missing locked triplet certificate")
+            [module] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
+            [route] = re.findall(r"^Definition (\S+_Route) :", emitted, re.MULTILINE)
+            [route_match] = re.findall(r"^Definition (\S+_RouteMatch) :", emitted, re.MULTILINE)
+            rocq_cache.replay_gallina(
+                "Triplet",
+                emitted,
+                f"""
+Import {module}.
+Theorem triplet_route_preserves_order : forall n low (values : @holdfast_Vec nat n) high,
+  {route} n low values high = (low + 1, (values, high + 2)) /\\
+  {route_match} n (low, (values, high)) = (low + 1, (values, high + 2)).
+Proof. split; reflexivity. Qed.
+Print Assumptions triplet_route_preserves_order.
+""",
+                expected_reports=1,
+                audit_module="Triplet",
+            )
+
+            client.write_text(source.replace(f"high @ {domain}(1)", f"high @ {domain}(0)"), encoding="utf-8")
+            _fmt(client)
+            status, _, error = _parser_command(lock_command)
+            ensure(status == 0, error)
+            status, stdout, error = _parser_command(build_command)
+            ensure(status == 1 and not stdout and "binder 'high'" in error and "computation demand" in error, error)
+            ensure(bundle.read_bytes() == checked, "refused triplet allowance replaced the checked bundle")
+
+
 def cases() -> list[Case]:
     return [Case("exact-natural zero type-use substitution law", _type_irrelevance, lane="toolchain"),
             Case("paired graded and ordinary audio routing replay", _audio_route, lane="toolchain"),
             Case("independent Q25by telemetry protocol client comparison",
                  _graded_protocol_client_comparison, lane="toolchain"),
+            Case("locked graded triplet elimination preserves field order and demand",
+                 _locked_wide_tuple, lane="toolchain"),
             Case("default graded replay in a locked package", _locked_grading, lane="toolchain"),
             Case("graded dependent calls through a locked import", _locked_graded_import, lane="toolchain"),
             Case("graded dependent calls through a transitive locked import", _locked_transitive_grade_import,
