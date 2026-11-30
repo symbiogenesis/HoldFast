@@ -3479,6 +3479,9 @@ results and reversed arm order with closed assumptions under `rocqchk`.
 Insufficient computation and type-use allowances and a result that depends on
 a branch-local index without a motive refuse while preserving the checked
 bundle. The branch-local control also covers an index under a zero-grade box.
+At HoldFast `d91e11b`, an explicit motive containing nested matches on the same
+sum specializes to the callback extent for each constructor. Both domains
+replay the same observations as the inferred motive with a single match.
 [Locked Sum replay](../../tools/tests/test_holdfast_graded_client.py#_locked_sum_callback_elimination)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
