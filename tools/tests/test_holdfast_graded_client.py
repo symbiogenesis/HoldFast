@@ -1148,6 +1148,12 @@ public definition Box<Nat, 1> Pack(Nat n @ NatExact(1)) => Box<Nat, 1>(n + 1);
 """
     consumer = """module BoxClient;
 import BoxProvider as Provider;
+union Offset {
+    Plain(Nat value);
+    Shifted(Nat value);
+}
+public definition Offset ChooseOffset(bool shifted @ NatExact(1), Nat n @ NatExact(1)) =>
+    if (shifted) Shifted(n) else Plain(n);
 public definition Nat ReadPacked(Nat n @ NatExact(1)) => Provider.Pack(n).Value;
 public definition Nat ReadCallback(Fn(Nat x @ NatExact(1)) -> Provider.Box<Nat, 1> pack @ NatExact(1),
     Nat n @ NatExact(1)) => pack(n).Value;
@@ -1161,6 +1167,14 @@ public definition (Nat, Fn(Vec<Nat, (packed.Value)> data @ NatExact(1)) -> Vec<N
 public definition (Nat, Fn(Vec<Nat, (packed.Value)> data @ NatExact(1)) -> Vec<Nat, (packed.Value)>)
     ReadLet(Provider.Box<Nat, 1> packed @ NatExact(1, 2)) =>
     let Provider.Box(value) = packed in (value, (data @ NatExact(1)) => data);
+public definition (Nat,
+    Fn(Vec<Nat, (match (offset) { Plain(n) => packed.Value + n, Shifted(n) => packed.Value + n + 1, })>
+        data @ NatExact(1)) ->
+    Vec<Nat, (match (offset) { Plain(n) => packed.Value + n, Shifted(n) => packed.Value + n + 1, })>)
+    ReadOffset(Provider.Box<Nat, 1> packed @ NatExact(1, 2), Offset offset @ NatExact(0, 2)) =>
+    match (packed) {
+        Provider.Box(value) => (value, (data @ NatExact(1)) => data),
+    };
 public definition (Nat, bool) ReadComputed(Nat n @ NatExact(1)) =>
     let result @ NatExact(1, 0) = match (Provider.Pack(n)) {
         Provider.Box(value) => (value, true),
@@ -1201,8 +1215,8 @@ public definition (Nat, bool) ReadComputedLet(Nat n @ NatExact(1), bool flag @ N
             checked = bundle.read_bytes()
             emitted = str(json.loads(checked)["modules"]["BoxClient"])
             ensure(all(f"Graded replay {name} {domain}: SHA256" in emitted for name in (
-                "ReadPacked", "ReadCallback", "ReadThroughCallback", "ReadMatch", "ReadLet", "ReadComputed",
-                "ReadComputedLet",
+                "ReadPacked", "ReadCallback", "ReadThroughCallback", "ReadMatch", "ReadLet", "ReadOffset",
+                "ReadComputed", "ReadComputedLet",
             )), "boxed callable projection or elimination lost its graded replay")
 
             [module] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
@@ -1210,6 +1224,8 @@ public definition (Nat, bool) ReadComputedLet(Nat n @ NatExact(1), bool flag @ N
             [read_callback] = re.findall(r"^Definition (\S+_ReadThroughCallback) :", emitted, re.MULTILINE)
             [read_match] = re.findall(r"^Definition (\S+_ReadMatch) :", emitted, re.MULTILINE)
             [read_let] = re.findall(r"^Definition (\S+_ReadLet) :", emitted, re.MULTILINE)
+            [read_offset] = re.findall(r"^Definition (\S+_ReadOffset) :", emitted, re.MULTILINE)
+            [offset] = re.findall(r"^Definition (\S+_ChooseOffset) :", emitted, re.MULTILINE)
             [read_computed] = re.findall(r"^Definition (\S+_ReadComputed) :", emitted, re.MULTILINE)
             [read_computed_let] = re.findall(r"^Definition (\S+_ReadComputedLet) :", emitted, re.MULTILINE)
             [pack] = re.findall(r"^Definition (\S+_Pack) :", emitted, re.MULTILINE)
@@ -1225,14 +1241,21 @@ Theorem open_box_results : forall n (data : @holdfast_Vec nat (n + 1)) flag,
   {read_computed} n = (n + 1, true) /\\
   {read_computed_let} n flag = (n + 1, flag).
 Proof. repeat split; reflexivity. Qed.
+Theorem open_box_offset : forall n m (plain : @holdfast_Vec nat (n + 1 + m))
+                                    (shifted : @holdfast_Vec nat (n + 1 + m + 1)),
+  fst ({read_offset} ({pack} n) ({offset} false m)) = n + 1 /\\
+  snd ({read_offset} ({pack} n) ({offset} false m)) plain = plain /\\
+  snd ({read_offset} ({pack} n) ({offset} true m)) shifted = shifted.
+Proof. repeat split; reflexivity. Qed.
 Print Assumptions read_box_results.
 Print Assumptions open_box_results.
+Print Assumptions open_box_offset.
 """, workspace)
             unit = f"BoxProjection{domain}"
             (workspace / f"{unit}.v").write_text(verified, encoding="utf-8")
             replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
                                     capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
-            solver_ledger.audit(replay.stdout, 2, unit, ())
+            solver_ledger.audit(replay.stdout, 3, unit, ())
             rocq_cache.check_kernel(workspace, [unit])
 
             client.write_text(consumer_source.replace(
@@ -1252,6 +1275,15 @@ Print Assumptions open_box_results.
             ensure(status == 1 and not output and "type-use demand" in error
                    and re.search(r"^build-package:[1-9]\d*:[1-9]\d*: grade: module 'BoxClient':", error) is not None, error)
             ensure(bundle.read_bytes() == checked, "undergraded box elimination replaced the checked bundle")
+
+            original = f"ReadOffset(Provider.{box_type} packed @ {domain}(1, 2)"
+            ensure(original in consumer_source, "missing box offset grade control")
+            client.write_text(consumer_source.replace(original, original.replace("(1, 2)", "(1, 1)")),
+                              encoding="utf-8")
+            relock()
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and "binder 'packed' fails" in error and "type-use demand" in error, error)
+            ensure(bundle.read_bytes() == checked, "undergraded box offset replaced the checked bundle")
 
             client.write_text(consumer_source, encoding="utf-8")
             relock()

@@ -54,8 +54,9 @@ open, pass and return it across graded callables and public locked-module
 interfaces. A `.Value` projection on a box returned by a function or callback
 checks the call and consumes one use of its payload under the box's grade.
 For a natural payload, `match` and irrefutable `let` can specialize the expected
-result type of a box variable at its bound payload. Without an expected type,
-either form can infer a result independent of the payload binder.
+result type of a box variable at its bound payload, including in the branches
+of a sum index case. Without an expected type, either form can infer a result
+independent of the payload binder.
 Calling a graded `Box` or callback interface requires a grade-checked caller.
 Unsupported grades yield located refusals before publication.
 [Locked box projection and elimination replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_result_projection)

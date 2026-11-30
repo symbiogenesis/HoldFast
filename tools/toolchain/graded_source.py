@@ -1471,6 +1471,8 @@ class _IRAnalyzer:
                 return IRIdxAdd(subst_idx(i.lhs), subst_idx(i.rhs))
             if isinstance(i, IRIdxProm):
                 return IRIdxProm(i.grade, subst_idx(i.inner))
+            if isinstance(i, IRIdxCase):
+                return IRIdxCase(i.uid, i.left_uid, i.right_uid, subst_idx(i.left), subst_idx(i.right))
             return i
 
         if isinstance(ty, IRVec):
