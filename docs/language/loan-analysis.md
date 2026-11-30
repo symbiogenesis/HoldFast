@@ -239,15 +239,17 @@ measure decreases. A conditional `continue` skips the remainder of its
 iteration, including a later `break`, and carries its writeback to the next
 iteration. Separate `continue`, `break` and early `return` guards before a
 borrowed return retain their writeback on exit. The statements that follow
-each guard are checked under its false condition. When one arm of an explicit
-`if`/`else` ends with `break`, `continue`, or `return`, the remaining body is
-checked under the surviving arm's guard and writeback. The arm's local names
-expire and its `using` resources are disposed before the remaining body. A
-borrowed return must survive the writes on its path.
+each guard are checked under its false condition. When one arm always exits
+through `break`, `continue`, or `return`, the remaining body is checked under
+the surviving arm's guard and writeback. This includes nested blocks and
+nested conditionals whose arms both exit. The surviving arm's local names
+expire and its `using` resources are disposed before the remaining body.
+A borrowed return must survive the writes on its path.
 [Scoped cleanup](first-release.md#scoped-cleanup-and-receiver-calls)
 
 Rocq checks the view, descriptor restoration, byte writeback and frame for
-a hit, a break, exhaustion and an empty range starting at the upper bound.
+a hit, a break, an early error return, exhaustion and an empty range starting
+at the upper bound.
 [Source](../../tools/tests/fixtures/lending-range-exits.hf) ·
 [Replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
 

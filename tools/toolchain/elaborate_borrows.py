@@ -1068,6 +1068,19 @@ class _BorrowMixin:
             return self._stmt_may_exit(self.node(node["else"]), loop_control=loop_control)
         return False
 
+    def _loop_arm_must_exit(self: _Elaborator, node: Node) -> bool:
+        kind = node["kind"]
+        if kind == "block":
+            return any(self._loop_arm_must_exit(stmt) for stmt in self.nodes(node["statements"]))
+        if kind == "if":
+            alternate = node["else"]
+            return (
+                alternate is not None
+                and self._loop_arm_must_exit(self.node(node["then"]))
+                and self._loop_arm_must_exit(self.node(alternate))
+            )
+        return kind in {"return", "break", "continue"}
+
     def _elaborate_returning_block(
         self: _Elaborator,
         statements: list[Node],
@@ -1240,14 +1253,14 @@ class _BorrowMixin:
                 self._consume_call_updates(cur_env, cond_node)
                 then_node = self.node(stmt["then"])
                 then_stmts = self.nodes(then_node["statements"]) if then_node["kind"] == "block" else [then_node]
-                else_raw = stmt["else"]
+                else_node = self.node(stmt["else"]) if stmt["else"] is not None else None
                 else_stmts = (
                     []
-                    if else_raw is None
+                    if else_node is None
                     else (
-                        self.nodes(self.node(else_raw)["statements"])
-                        if self.node(else_raw)["kind"] == "block"
-                        else [self.node(else_raw)]
+                        self.nodes(else_node["statements"])
+                        if else_node["kind"] == "block"
+                        else [else_node]
                     )
                 )
                 if not self._stmt_may_return(stmt) and (evaluated := self.whnf(cond_t)).kind == "bool":
@@ -1261,10 +1274,9 @@ class _BorrowMixin:
                         return make_cont(ctrl, next_env), next_env, ctrl
                     return step_seq(idx + 1, next_env, cur_facts)
                 tail_in_arm = False
-                if allow_break and then_stmts and else_stmts and idx + 1 < len(statements):
-                    exits = {"return", "break", "continue"}
-                    then_exits = then_stmts[-1]["kind"] in exits
-                    else_exits = else_stmts[-1]["kind"] in exits
+                then_exits = allow_break and self._loop_arm_must_exit(then_node)
+                if allow_break and else_node is not None and idx + 1 < len(statements):
+                    else_exits = self._loop_arm_must_exit(else_node)
                     if then_exits != else_exits:
                         # Check the surviving tail with its guard and the arm's writes.
                         # Keep the arm's block so scoped cleanup runs before the tail.
@@ -1272,7 +1284,7 @@ class _BorrowMixin:
                         # [Scoped disposal](../../docs/language/reference.md#statements-and-control-flow)
                         tail = statements[idx + 1:]
                         if then_exits:
-                            else_stmts = [self.node(else_raw), *tail]
+                            else_stmts = [else_node, *tail]
                         else:
                             then_stmts = [then_node, *tail]
                         tail_in_arm = True
@@ -1296,7 +1308,7 @@ class _BorrowMixin:
                 self.uninitialized_out_params = set(saved_uninit)
                 self.active_facts.append(self._negate_bool_term(cond_t))
                 try:
-                    if not else_stmts and t_ctrl is not None:
+                    if not else_stmts and (t_ctrl is not None or then_exits):
                         # Only the guard's false path can run the remaining statements.
                         # [Loop exits](../../docs/language/core-design.md#loans-and-control-flow)
                         rest_acc, _, _ = self._elaborate_returning_block(
