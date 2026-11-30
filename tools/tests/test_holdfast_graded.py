@@ -742,6 +742,45 @@ public definition (Nat, Nat) Apply<grade q : NatExact, grade r : NatExact>(
                    ":7:5: grade: binder 'sample' fails symbolic exact computation branch demand" in error, error)
 
 
+def _nested_symbolic_binders() -> None:
+    source = """module NestedGrades;
+union Choice { Left(Nat value); Right(Nat value); }
+public definition Nat Choose<grade q : NatBound>(
+    bool first @ NatBound(1), Nat original @ NatBound(q + 1)
+) => if (first) (let Nat local @ NatBound(q + 1) = original in local) else 0;
+public definition Nat Read<grade q : NatBound>(Choice item @ NatBound(q + 1)) =>
+    match (item) {
+        Left(value) => (let Nat selected @ NatBound(q + 1) = value in selected),
+        Right(value) => value,
+    };
+public definition Fn(Nat value @ q) -> Nat Callback<grade q : NatBound>(
+    bool first @ NatBound(1), Fn(Nat arg @ q) -> Nat service @ NatBound(1)
+) => if (first) ((Nat inner @ q) => service(inner))
+     else ((Nat other @ q) => service(other));
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-nested-grades-") as temporary:
+        directory = Path(temporary)
+        candidate = directory / "NestedGrades.hf"
+        for definition, before, after, site in (
+            ("Choose", "local @ NatBound(q + 1)", "local @ q", ":5:18: grade: binder 'local'"),
+            ("Read", "selected @ NatBound(q + 1)", "selected @ q", ":8:25: grade: binder 'selected'"),
+            ("Callback", "=> service(inner)", "=> service(0) + inner", ":13:19: grade: binder 'inner'"),
+        ):
+            candidate.write_text(source, encoding="utf-8")
+            status, output, error = _source_command(candidate, definition, "--domain", "NatBound")
+            ensure(status == 0, error)
+            report = json.loads(output)
+            verify_source_certificate(directory, report["kernel_sha256"], report["gallina"], "source_check_core_sub_sound")
+            status, output, error = _elaborate_command(candidate)
+            ensure(status == 0 and bool(output), error)
+
+            candidate.write_text(source.replace(before, after, 1), encoding="utf-8")
+            for status, output, error in (_elaborate_command(candidate),
+                                          _source_command(candidate, definition, "--domain", "NatBound")):
+                ensure(status == 1 and not output and
+                       f"{site} fails symbolic bounded computation demand" in error, error)
+
+
 def _domains_and_grade_polymorphism() -> None:
     dom_poly = TOOLS / "tests" / "fixtures" / "graded-domains-polymorphism.hf"
     ind_fam = TOOLS / "tests" / "fixtures" / "graded-inductive-families.hf"
@@ -1197,6 +1236,7 @@ def cases() -> list[Case]:
             Case("symbolic branch expansion stops at a located proof budget", _symbolic_bound_comparison_budget,
                  lane="toolchain"),
             Case("symbolic exact branch demands prove universal equality", _symbolic_exact_branches, lane="toolchain"),
+            Case("symbolic allowances check nested let and lambda binders", _nested_symbolic_binders, lane="toolchain"),
             Case("custom domain, inductive families, grade polymorphism, local inference, and CLI replay",
                  _domains_and_grade_polymorphism, lane="toolchain"),
             Case("Q25cb zero-type-use substitution skipping agreement and multi-binder benchmark",
