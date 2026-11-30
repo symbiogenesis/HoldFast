@@ -21,8 +21,11 @@ definitions, natural indices, `let` and indexed records. A typed `let`
 supplies its declared callable type to an initializer lambda, including
 dependent parameter and result types. Tuples supply component types to
 lambdas. Indexed record matches specialize those types by branch motive.
+Tuple `let` bindings infer field computation demand using the enclosing
+callable interfaces, including repeated uses advertised by callbacks.
 The locked frame client checks exact and bounded callables and replays the
-emitted product's behavior in Rocq. [Locked frame controls](../../tools/tests/test_holdfast_graded_client.py)
+emitted callback behavior in Rocq.
+[Locked frame controls](../../tools/tests/test_holdfast_graded_client.py#_locked_indexed_record_callbacks)
 
 Locked modules can export a record with a natural index and a vector indexed
 by it. The vector element is `Nat` or the record's single type parameter.
