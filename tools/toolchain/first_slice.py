@@ -1880,7 +1880,9 @@ static void holdfast_span_readonly(struct holdfast_span_byte *out, struct holdfa
 
 static void holdfast_span_invalidate(struct holdfast_span_byte *out, struct holdfast_span_byte *s)
 {{
-    holdfast_span_copy_meta(out, s);
+    out->cursor = s->cursor;
+    out->base = s->base;
+    out->length = s->length;
     out->tag = 0;
     out->perm_read = 0;
     out->perm_write = 0;
