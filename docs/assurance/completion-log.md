@@ -1748,6 +1748,18 @@ passed at the development endpoint.
 [Packet controls](../../tools/tests/test_holdfast_first_slice.py) ·
 [Observation contract](../language/first-release.md#first-slice-qualification)
 
+A follow-up reuses the validated header bytes and keeps the temporary payload
+descriptors in the copy helper. Refusal views initialize their final fields
+directly. Against the checksum-first build, the nine pinned CompCert and Sail
+calls retired fewer instructions. Peak stack fell from 128 to 96 bytes on
+five early refusals and from 240 to 224 bytes on the three successful calls.
+Checksum refusal retained its 160-byte peak. A full packet retired 1,149
+instructions, down from 1,297, and read 12 backing bytes, down from 16.
+Executable text fell from 8,664 to 8,552 bytes. Kernel replay and exact
+development receipt binding passed.
+[Validator source](../../examples/first_slice.hf) ·
+[Scalar emitter](../../tools/toolchain/first_slice.py)
+
 Partial source-proof delivery on 2026-11-09 under
 [first-slice qualification](../language/first-release.md#first-slice-qualification).
 [Inference rollback](../../tools/toolchain/elaborate.py) retains weak-head
