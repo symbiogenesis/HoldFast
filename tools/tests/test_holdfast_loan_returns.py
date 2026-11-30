@@ -1429,12 +1429,23 @@ def _lending_range_exits(*, batch: rocq_cache.BatchChecker | None = None) -> Non
         split_guard + b"\n        else\n        {\n" + write_prefix + b"\n        }",
         b"        if (accept)\n        {\n" + write_prefix + b"\n        }\n        else\n        {\n            break;\n        }",
     )
+    nested_exit = b"""            if (buf[i] == 7u8)
+            {
+                break;
+            }
+            else
+            {
+                buf[i] = 8u8;
+                return Err(false);
+            }"""
     explicit_guards = [
         guarded_source.replace(split_guard, arms).replace(
             b"assert accept;", b"assert accept;\n        assert buf[0usize] == 45u8;",
         )
         for arms in explicit_arms
     ]
+    nested_guard = explicit_guards[0].replace(b"            break;", nested_exit)
+    nested_guard_without_else = guarded_source.replace(b"            break;", nested_exit)
     scoped_guard = explicit_guards[0].replace(
         b"module LendingRangeExits;",
         b"""module LendingRangeExits;
@@ -1458,24 +1469,34 @@ public impl PrefixHandle : IDispose { public Unit Dispose(in PrefixHandle value)
             elaborate(candidate, parser.parse_source(compiled, candidate, surface=True)).gallina
             for candidate in explicit_guards
         ]
+        nested_gallina = elaborate(nested_guard, parser.parse_source(compiled, nested_guard, surface=True)).gallina
+        nested_implicit_gallina = elaborate(
+            nested_guard_without_else, parser.parse_source(compiled, nested_guard_without_else, surface=True),
+        ).gallina
         scoped_gallina = elaborate(scoped_guard, parser.parse_source(compiled, scoped_guard, surface=True)).gallina
         unreachable_tail = guarded_source.replace(b"if (!accept)", b"if (true)").replace(
             b"assert accept;\n        let selected = buf.Slice(i, 1usize).ReadOnly();\n        return Ok(ByteView(in selected));",
             b"assert false;\n        return Err(false);",
         )
         elaborate(unreachable_tail, parser.parse_source(compiled, unreachable_tail, surface=True))
-        for candidate in (guarded_source, returning_guard, *explicit_guards):
-            invalid_guard = candidate.replace(b"assert accept;", b"assert !accept;")
+        invalid_guards = [
+            (candidate.replace(b"assert accept;", b"assert !accept;"), b"assert !accept;")
+            for candidate in (guarded_source, returning_guard, nested_guard, nested_guard_without_else, *explicit_guards)
+        ]
+        invalid_guards.append((
+            nested_guard.replace(b"                return Err(false);\n", b""), b"assert accept;",
+        ))
+        for invalid_guard, assertion in invalid_guards:
             with raises(HoldFastError, msg="the guard's exiting path supplied a fact to its fallthrough") as failure:
                 elaborate(invalid_guard, parser.parse_source(compiled, invalid_guard, surface=True))
             [(line, column)] = [
-                (n, text.index(b"assert !accept;") + 1)
-                for n, text in enumerate(invalid_guard.splitlines(), 1) if b"assert !accept;" in text
+                (n, text.index(assertion) + 1)
+                for n, text in enumerate(invalid_guard.splitlines(), 1) if assertion in text
             ]
             error = failure.exception
             ensure(error.kind == "type" and (error.line, error.column) == (line, column)
                    and "assertion could not be established" in error.message, f"wrong guarded path refusal: {error}")
-        for candidate in explicit_guards:
+        for candidate in (nested_guard, *explicit_guards):
             invalid_scope = candidate.replace(b"assert accept;", b"assert prefix == 45u8;")
             with raises(HoldFastError, msg="a guard branch's local escaped into the following statements") as failure:
                 elaborate(invalid_scope, parser.parse_source(compiled, invalid_scope, surface=True))
@@ -1511,9 +1532,12 @@ public impl PrefixHandle : IDispose { public Unit Dispose(in PrefixHandle value)
             ensure(error.kind == "type" and (error.line, error.column) == (line, column) and message in error.message,
                    f"wrong refusal for the returning range at {error.line}:{error.column}: {error}")
 
-    replays = [(gallina, 44, 7), (guarded_gallina, 44, 7), (returning_gallina, 44, 8), (scoped_gallina, 45, 7)]
-    replays.extend((emitted, 45, 7) for emitted in explicit_gallina)
-    for emitted, prefix, refused_byte in replays:
+    replays = [
+        (gallina, 44, 7, 31), (guarded_gallina, 44, 7, 31), (returning_gallina, 44, 8, 8),
+        (scoped_gallina, 45, 7, 31), (nested_gallina, 45, 7, 8), (nested_implicit_gallina, 44, 7, 8),
+        *((emitted, 45, 7, 31) for emitted in explicit_gallina),
+    ]
+    for emitted, prefix, break_byte, refused_byte in replays:
         [filter_bytes] = re.findall(r"^Definition (holdfast_d\d+_MarkUntilNonZero) :", emitted, re.MULTILINE)
         [view_bytes] = re.findall(r"^Definition (holdfast_d\d+_ByteView_Bytes) :", emitted, re.MULTILINE)
         proof = rf"""
@@ -1540,7 +1564,8 @@ Local Definition observe buf start accept :=
 Example lending_range_paths :
   observe (buffer 7 31) 1 true =
     (inr (7, (word 21, word 1, true, true, false)), ({prefix}, 9, 7, 31, 61)) /\
-  observe (buffer 7 31) 1 false = (inl false, (44, 9, {refused_byte}, 31, 61)) /\
+  observe (buffer 7 31) 1 false = (inl false, (44, 9, {break_byte}, 31, 61)) /\
+  observe (buffer 31 7) 1 false = (inl false, (44, 9, {refused_byte}, 7, 61)) /\
   observe (buffer 0 0) 1 true = (inl false, (44, 9, 9, 9, 61)) /\
   observe (buffer 7 31) 4 true = (inl false, (44, 0, 7, 31, 61)).
 Proof. vm_compute. repeat split; reflexivity. Qed.
