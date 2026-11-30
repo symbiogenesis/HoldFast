@@ -3154,6 +3154,16 @@ result. All 19 metatheory cases pass with closed assumption audits and
 [Observation law](../../tools/rocq/graded_core_cbv_span.v) ·
 [Sum replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_sum_replay)
 
+At HoldFast `a0a069f`, Rocq proves that scoped slice execution preserves
+observational agreement of its inputs. A second law composes that agreement
+with a checked consumer that receives a later reborrow and can erase distinct
+type-only extents. Exact and bounded source records exercise a reborrow of
+the same owner byte after a nested write. The audited replay checks the
+descriptor, every byte read, the trace and the outcome, including failure of
+either argument. Changing a frame byte remains observable.
+[Reborrow laws](../../tools/rocq/graded_core_cbv_span.v) ·
+[Record reborrow replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_reborrow_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3430,6 +3440,14 @@ also infer a record-valued result for a match on an imported call. Rocq and
 assumptions. Reduced computation and type-use allowances refuse while
 preserving the prior bundle. All 16 graded-client cases pass.
 [Match motive replay](../../tools/tests/test_holdfast_graded_client.py#_locked_polymorphic_indexed_record)
+
+At HoldFast `86b7c81`, locked `NatExact` and `NatBound` clients eliminate
+natural boxes through `match` and irrefutable `let`. A stable box specializes
+both vector callback extents in the expected result type. Eliminating a box
+returned by an imported callable infers a natural and Boolean pair. Rocq and
+`rocqchk` check the results with closed assumptions. An insufficient type-use
+allowance refuses at the box parameter and preserves the checked bundle.
+[Locked Box replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_result_projection)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
@@ -4028,6 +4046,16 @@ untouched frame and restored descriptor on hit, break, exhaustion and empty
 range. A constant guard still selects its branch before checking the remaining
 body. The replay uses the mathematical carrier.
 [Guarded exit replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
+
+At HoldFast `fc2ff84`, the remaining body of a returning lending range can use
+the guard and owner writeback of the sole surviving explicit branch. Both arm
+orders replay the selected view, owner bytes, frame and descriptor restoration
+on hit, break, exhaustion and the empty range with closed assumptions. An
+assertion of the opposite guard and a reference to a branch-local name refuse
+at their source locations. A surviving arm with a `using` binding retains
+its lexical cleanup before the remaining body, and replays the same four
+observations at the mathematical endpoint.
+[Branch exit replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
