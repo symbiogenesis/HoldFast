@@ -767,6 +767,8 @@ Open<grade q : NatBound>(Box<Nat, q> packed @ NatBound(1)) =>
     match (packed) as whole : Fn(Vec<Nat, (whole.Value)> values @ NatBound(1)) -> Vec<Nat, (whole.Value)> {
         Box(n) => (Vec<Nat, (Box<Nat, q>(n).Value)> values @ NatBound(1)) => values,
     };
+public definition Nat Project<grade q : NatBound>(Box<Nat, (1 + q)> packed @ NatBound(1)) =>
+    packed.Value;
 """
     with tempfile.TemporaryDirectory(prefix="holdfast-symbolic-box-") as temporary:
         directory = Path(temporary)
@@ -774,6 +776,7 @@ Open<grade q : NatBound>(Box<Nat, q> packed @ NatBound(1)) =>
         for definition, before, after, diagnostic in (
             ("Read", "Box<Nat, (q + 1)>", "Box<Nat, q>", ":4:26: grade: binder 'inner' fails symbolic bounded computation"),
             ("Open", "Box<Nat, q>(n)", "Box<Nat, 1>(n)", ":8:13: grade: binder 'n' fails symbolic bounded type"),
+            ("Project", "Box<Nat, (1 + q)>", "Box<Nat, q>", ":11:5: grade: binder 'Value' fails symbolic bounded computation"),
         ):
             candidate.write_text(source, encoding="utf-8")
             status, output, error = _source_command(candidate, definition, "--domain", "NatBound")
