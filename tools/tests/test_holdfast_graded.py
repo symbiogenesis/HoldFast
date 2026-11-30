@@ -696,6 +696,30 @@ public definition Nat Apply<grade q : NatBound, grade r : NatBound>(
                        ":7:5: grade: binder 'sample' fails symbolic bounded computation demand" in error, error)
 
 
+def _symbolic_bound_comparison_budget() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-graded-branch-budget-") as temporary:
+        candidate = Path(temporary) / "BranchBudget.hf"
+        for count in (8, 9):
+            result = ", ".join(["Nat"] * count)
+            body = ", ".join(["if (first) left(sample) else right(sample)"] * count)
+            candidate.write_text(f"""module BranchBudget;
+
+public definition ({result}) Apply<grade q : NatBound, grade r : NatBound>(
+    bool first @ NatBound({count}),
+    Fn(Nat value @ q) -> Nat left @ NatBound({count}),
+    Fn(Nat value @ r) -> Nat right @ NatBound({count}),
+    Nat sample @ NatBound({count} * (q + r))
+) => ({body});
+""", encoding="utf-8")
+            status, output, error = _source_command(candidate, "Apply", "--domain", "NatBound")
+            if count == 8:
+                ensure(status == 0 and bool(output), error)
+            else:
+                ensure(status == 1 and not output and
+                       ":7:5: grade: binder 'sample' has an unresolved symbolic bounded computation demand" in error
+                       and "branch comparison budget of 256 polynomial pairs exceeded" in error, error)
+
+
 def _symbolic_exact_branches() -> None:
     source = """module GradedExactBranches;
 
@@ -1169,6 +1193,8 @@ def cases() -> list[Case]:
             Case("explicit (s, r) type grades and Presence domain source replay", _type_grades_and_presence_replay,
                  lane="toolchain"),
             Case("symbolic natural bounds check both branches before emission", _symbolic_bound_branches,
+                 lane="toolchain"),
+            Case("symbolic branch expansion stops at a located proof budget", _symbolic_bound_comparison_budget,
                  lane="toolchain"),
             Case("symbolic exact branch demands prove universal equality", _symbolic_exact_branches, lane="toolchain"),
             Case("custom domain, inductive families, grade polymorphism, local inference, and CLI replay",

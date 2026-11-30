@@ -519,6 +519,19 @@ def _to_rocq_gexpr(expr: GExpr, domain: GradeDomain | CustomDomainSpec, rocq_dom
     raise ValueError(f"cannot serialize unsolved hole {expr!r}")
 
 
+_MAX_BOUND_COMPARISONS = 256
+
+
+def _bound_alternative_count(expr: GExpr) -> int:
+    """Count polynomial alternatives up to the point where replay would exceed its budget."""
+    if isinstance(expr, (GAdd, GMul, GJoin)):
+        lhs = _bound_alternative_count(expr.lhs)
+        rhs = _bound_alternative_count(expr.rhs)
+        count = lhs + rhs if isinstance(expr, GJoin) else lhs * rhs
+        return min(count, _MAX_BOUND_COMPARISONS + 1)
+    return 1
+
+
 def _to_rocq_bound_expr(expr: GExpr) -> str:
     match expr:
         case GAdd(lhs, rhs):
@@ -4098,6 +4111,7 @@ _CERT_HEADER = (
 
 
 def _certificate(
+    protocol: _SurfaceSyntaxDecoder,
     definitions: list[_Definition],
     source_hash: str,
     domain: GradeDomain | CustomDomainSpec,
@@ -4206,12 +4220,23 @@ def _certificate(
             )
         if isinstance(domain, CustomDomainSpec):
             continue
-        for act_g, exp_g, _, _, _ in defn.symbolic_obligations:
+        for act_g, exp_g, _, uid, demand_kind in defn.symbolic_obligations:
             if domain == GradeDomain.BOUND:
-                demand = _to_rocq_bound_expr(act_g)
-                allowance = _to_rocq_bound_expr(exp_g)
-                symbolic_checks.append(f"(bound_expr_allowsb {demand} {allowance})")
-                continue
+                comparisons = _bound_alternative_count(act_g) * _bound_alternative_count(exp_g)
+                if comparisons > _MAX_BOUND_COMPARISONS:
+                    binder = defn.binders.get(uid)
+                    subject = f"binder '{binder.name}'" if binder is not None else f"definition '{defn.name}'"
+                    raise protocol.error(
+                        "grade",
+                        f"{subject} has an unresolved symbolic bounded {demand_kind} demand: "
+                        f"branch comparison budget of {_MAX_BOUND_COMPARISONS} polynomial pairs exceeded",
+                        defn.source if binder is None else {"span": binder.span},
+                    )
+                if comparisons > 1:
+                    demand = _to_rocq_bound_expr(act_g)
+                    allowance = _to_rocq_bound_expr(exp_g)
+                    symbolic_checks.append(f"(bound_expr_allowsb {demand} {allowance})")
+                    continue
             g_dom = base_dom if subgraded else d_name
             g_act = _to_rocq_gexpr(act_g, domain, g_dom)
             g_exp = _to_rocq_gexpr(exp_g, domain, g_dom)
@@ -5182,7 +5207,8 @@ class ModuleReplay:
             if any(name not in self.hashes for name in dependencies):
                 self.hashes.update(_support(self.root, self.compiler, self.directory, dependencies))
         source_hash = hashlib.sha256(self.protocol.source).hexdigest()
-        certificate = _certificate(lowerer.definitions, source_hash, lowerer.domain, lowerer.provider_receipts)
+        certificate = _certificate(self.protocol, lowerer.definitions, source_hash, lowerer.domain,
+                                   lowerer.provider_receipts)
         checked: str | None = None
         if use_persistent and certificate.startswith(_CERT_HEADER):
             if self.shared_context is not None:
@@ -5259,7 +5285,7 @@ def check(
     lowerer.capture_graph = _stable_capture_graph(selected)
     definitions = lowerer.definitions
     source_hash = hashlib.sha256(snapshot.data).hexdigest()
-    certificate = _certificate(definitions, source_hash, effective_domain)
+    certificate = _certificate(protocol, definitions, source_hash, effective_domain)
     compiler = proofenv.rocq_command()
     replayed = _replay_with_default_session(root, compiler, lowerer, certificate)
     if replayed is not None:

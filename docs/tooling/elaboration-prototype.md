@@ -238,6 +238,14 @@ that demand. An allowance of `q` requires evidence that it also bounds `r`.
 Failed symbolic checks report the binder's source span.
 [Branch replay](../../tools/tests/test_holdfast_graded.py#_symbolic_bound_branches) · [Bound checker soundness](../../tools/rocq/graded_domains.v#bound_expr_allows_sound)
 
+The frontend checks up to 256 pairs of demand and allowance polynomial
+alternatives per symbolic `NatBound` obligation. Each demand alternative
+needs an allowance alternative whose polynomial coefficients bound its own.
+Above the limit, the frontend reports an unresolved obligation at the
+affected binder before expanding the joins. Expressions without joins use
+the direct polynomial check.
+[Expansion budget controls](../../tools/tests/test_holdfast_graded.py#_symbolic_bound_comparison_budget)
+
 Symbolic `NatExact` checks agreement of the two branch demands before using
 their common demand. Rocq accepts equal polynomials such as `q + r` and
 `r + q` and reports an obligation at the affected binder when equality fails.
