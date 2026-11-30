@@ -242,12 +242,25 @@ def _instructions(records: list[str]) -> Iterator[tuple[str, list[str]]]:
         yield records[start], records[start + 1:]
 
 
+def _check_capability_address(word: int, immediate: int, event: list[str],
+                              registers: dict[int, tuple[int, int]]) -> None:
+    base = (word >> 15) & 0x1F
+    tag, bits = registers.get(base, (0, 0)) if base else (0, 0)
+    offset = immediate - (1 << 12) if immediate & (1 << 11) else immediate
+    address = (bits & CURSOR_MASK) + offset
+    _require(tag == 1, f"capability access requires a tagged base register c{base}")
+    _require(int(event[1], 16) == address and address % SPILL_BYTES == 0,
+             f"capability access disagrees with encoded address {offset:+d}(c{base})")
+
+
 def _check_capability_transfer(word: int, effects: list[list[str]], registers: dict[int, tuple[int, int]]) -> None:
     if dialect.matches_encoding(SPILL_STORE, word):
         source = (word >> 20) & 0x1F
         _require(len(effects) == 1 and effects[0][0] == "W" and int(effects[0][2]) == SPILL_BYTES,
                  f"capability store from c{source} must record one eight-byte write")
         store = effects[0]
+        immediate = ((word >> 25) << 5) | ((word >> 7) & 0x1F)
+        _check_capability_address(word, immediate, store, registers)
         source_value = (0, 0) if source == 0 else registers.get(source)
         _require((int(store[3]), int(store[4], 16)) == source_value,
                  f"capability store disagrees with source register c{source}")
@@ -257,6 +270,7 @@ def _check_capability_transfer(word: int, effects: list[list[str]], registers: d
                  and effects[1][0] == "X" and int(effects[1][1]) == destination,
                  f"capability load into c{destination} must record one eight-byte read and one destination write")
         load, write = effects
+        _check_capability_address(word, word >> 20, load, registers)
         _require((int(load[3]), int(load[4], 16)) == (int(write[2]), int(write[3], 16)),
                  f"capability load disagrees with destination register c{destination}")
 

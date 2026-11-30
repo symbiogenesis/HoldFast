@@ -537,7 +537,9 @@ reloads against the preceding stores. An overlapping scalar store clears the
 spill tag even if it preserves all the bits. A capability store records the
 value and tag of its encoded source register. A capability load writes the
 recorded memory value and tag to its encoded destination register at the same
-retirement. Return restores the tagged stack capability, including its recorded
+retirement. Both accesses must report the aligned address formed by adding the
+signed instruction offset to the recorded tagged base register's cursor.
+Return restores the tagged stack capability, including its recorded
 bits. The last retired instruction before the caller resumes must be the scalar
 ABI return through the original tagged sentry. The observer compares the sentry
 bits at entry, at that instruction and at caller resumption.

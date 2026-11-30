@@ -176,6 +176,8 @@ def _callee_frame_spills() -> None:
     bits = 0xC800_0000_0000_0000 | CALLER_SP
     store = f"I {ENTRY + 12:016X} {dialect.encode('sc', [2, -16, 2], ENTRY + 12):08X}"
     load = f"I {ENTRY + 16:016X} {dialect.encode('lc', [5, -16, 2], ENTRY + 16):08X}"
+    wrong_base = f"I {ENTRY + 16:016X} {dialect.encode('lc', [5, -16, 6], ENTRY + 16):08X}"
+    wrong_offset = f"I {ENTRY + 16:016X} {dialect.encode('lc', [5, -8, 2], ENTRY + 16):08X}"
     store_byte = f"I {ENTRY + 20:016X} {dialect.encode('sb', [2, -16, 2], ENTRY + 20):08X}"
     spill = f"W {slot:X} 8 1 {bits:016X}"
     reload = f"R {slot:X} 8 1 {bits:016X}"
@@ -199,7 +201,11 @@ def _callee_frame_spills() -> None:
         ((store_byte, spill), "tagged callee frame write has no capability spill"),
         ((store, f"W {slot:X} 8 1 {bits ^ 1:016X}"), "capability store disagrees with source register c2"),
         ((store, f"W {slot:X} 8 0 {bits:016X}"), "capability store disagrees with source register c2"),
+        ((store, f"W {slot + 8:X} 8 1 {bits:016X}"), "capability access disagrees with encoded address -16(c2)"),
         ((store,), "capability store from c2 must record one eight-byte write"),
+        ((store, spill, wrong_offset, reload, tagged_register),
+         "capability access disagrees with encoded address -8(c2)"),
+        ((store, spill, wrong_base, reload, tagged_register), "capability access requires a tagged base register c6"),
         ((store, spill, load, reload), "capability load into c5 must record"),
         ((store, spill, load, reload, f"X 6 1 {bits:016X}"), "capability load into c5 must record"),
         ((store, spill, load, reload, untagged_register), "capability load disagrees with destination register c5"),
