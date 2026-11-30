@@ -43,16 +43,16 @@ def _adjust_stack(previous: int, cursor: int) -> list[str]:
 def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
            forbidden_read: bool = False, wrong_output: bool = False,
            header_read: str = "015A0056", descriptor_read: str = "0000000000000080",
-           short_read: bool = False, short_write: bool = False) -> list[str]:
+           short_read: bool = False, short_write: bool = False, arena: int = ARENA) -> list[str]:
     records = [
         f"I {START:016X} 00000000",
         f"X 1 1 {LINK_BITS:016X}",
         *(f"X {reg} 1 {0xC800_0000_0000_0000 | address:016X}"
-          for reg, address in ((2, CALLER_SP), (10, ARENA), (11, OUT), (12, DST), (13, PKT))),
+          for reg, address in ((2, CALLER_SP), (10, arena), (11, OUT), (12, DST), (13, PKT))),
         *_stores(DST, _words((8, 64), (8, 64), (8, 10), (4, 1), (4, 1), (4, 1))),
         *_stores(PKT, _words((8, 128), (8, 128), (8, 8), (4, 1), (4, 1), (4, 1))),
-        *_stores(ARENA + 64, [(0, bytes(8)), (8, b"\xc3\0")]),
-        *_stores(ARENA + 128, [(0, bytes.fromhex("56005a0100000000"))]),
+        *_stores(arena + 64, [(0, bytes(8)), (8, b"\xc3\0")]),
+        *_stores(arena + 128, [(0, bytes.fromhex("56005a0100000000"))]),
     ]
     result = _stores(OUT, _words((4, 1), (4, 0), (8, 0), (8, view_cursor), (8, 68),
                                  (8, 0), (4, 1), (4, 1), (4, 0)))
@@ -66,14 +66,14 @@ def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
     ))
     records.append(f"R {PKT:X} 8 0 {descriptor_read}")
     if short_read:
-        records.extend((f"R {ARENA + 128:X} 2 0 {header_read[4:]}", f"R {ARENA + 130:X} 1 0 {header_read[2:4]}"))
+        records.extend((f"R {arena + 128:X} 2 0 {header_read[4:]}", f"R {arena + 130:X} 1 0 {header_read[2:4]}"))
     else:
-        records.append(f"R {ARENA + 128:X} 4 0 {header_read}")
+        records.append(f"R {arena + 128:X} 4 0 {header_read}")
     after = bytes.fromhex("55005a0100000000" if wrong_output else "56005a0100000000")
     written = [(0, after[:4]), (4, after[4:6]), (6, after[6:7])] if short_write else [(0, after)]
-    records.extend(_stores(ARENA + 64, written))
+    records.extend(_stores(arena + 64, written))
     if forbidden_read:
-        records.append(f"R {ARENA + 132:X} 1 0 00")
+        records.append(f"R {arena + 132:X} 1 0 00")
     if store_result:
         records.extend(result)
     if tag:
@@ -159,6 +159,15 @@ def _entry_objects() -> None:
     with raises(ValueError, msg="call accepted an uninitialized packet length") as failure:
         packet_entry.observe([record for record in original if record != unwritten], SYMBOLS, TEXT, 4)
     ensure(f"byte at {PKT + 16:#x} lacks a recorded write" in str(failure.exception), str(failure.exception))
+
+    expected = packet_entry.observe(original, SYMBOLS, TEXT, 4)
+    for address, field_bytes, object_bytes in ((OUT, 52, 56), (DST, 36, 40), (PKT, 36, 40)):
+        adjacent = _trace(arena=address + object_bytes)
+        ensure(packet_entry.observe(adjacent, SYMBOLS, TEXT, 4) == expected,
+               "the arena may start immediately after a scalar object")
+        with raises(ValueError, msg="the arena may not start in scalar object padding") as failure:
+            packet_entry.observe(_trace(arena=address + field_bytes), SYMBOLS, TEXT, 4)
+        ensure("storage aliases another argument" in str(failure.exception), str(failure.exception))
 
 
 def _shared_descriptor() -> None:

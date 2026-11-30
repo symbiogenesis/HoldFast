@@ -17,6 +17,8 @@ FRAMING_FIELD_OFFSETS = range(8, 24)  # The scalar descriptor's base and length 
 OUTCOME_LAYOUT = struct.Struct("<IIQ")
 RESULT_BYTES = OUTCOME_LAYOUT.size + SPAN_LAYOUT.size
 SCALAR_OBJECT_ALIGNMENT = struct.calcsize("<Q")
+SPAN_OBJECT_BYTES = SPAN_LAYOUT.size + (-SPAN_LAYOUT.size % SCALAR_OBJECT_ALIGNMENT)
+RESULT_OBJECT_BYTES = OUTCOME_LAYOUT.size + SPAN_OBJECT_BYTES
 RETURN_WORD = dialect.encode("cjalr", [0, 1, 0], 0)
 SPILL_LOAD = dialect.TABLE["lc"]
 SPILL_STORE = dialect.TABLE["sc"]
@@ -126,8 +128,8 @@ class ActiveCall:
         for name, address in (("result", result_address), ("destination descriptor", dst_address),
                               ("packet descriptor", pkt_address)):
             _require(address % SCALAR_OBJECT_ALIGNMENT == 0, f"{name} is misaligned at entry: {address:#x}")
-        arguments = ((arena, ARENA_BYTES), (result_address, RESULT_BYTES), (dst_address, SPAN_LAYOUT.size))
-        extents = sorted((*arguments, (pkt_address, SPAN_LAYOUT.size)))
+        extents = sorted(((arena, ARENA_BYTES), (result_address, RESULT_OBJECT_BYTES),
+                          (dst_address, SPAN_OBJECT_BYTES), (pkt_address, SPAN_OBJECT_BYTES)))
         for start, size in extents:
             _require(stack_pointer <= start and start + size <= stack.stop, "argument leaves caller stack frame")
         for (start, size), (following, _) in pairwise(extents):
@@ -146,7 +148,8 @@ class ActiveCall:
             address + offset for address in (dst_address, pkt_address) for offset in FRAMING_FIELD_OFFSETS
         }
         frame = range(stack.start, stack_pointer)
-        writable_arguments = tuple(range(start, start + size) for start, size in arguments)
+        writable_arguments = (range(arena, arena + ARENA_BYTES), range(result_address, result_address + RESULT_BYTES),
+                              range(dst_address, dst_address + SPAN_LAYOUT.size))
         return cls(scenario, return_pc, registers[1], registers[2], frame, stack_pointer, writable_arguments,
                    arena, result_address, dst_address, pkt_address, dst, pkt, unread_framing_addresses)
 
