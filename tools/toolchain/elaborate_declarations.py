@@ -44,6 +44,7 @@ from toolchain.elaborate_types import (
     _RecordInvariant,
     _RecordMethod,
     _RecordProperty,
+    runtime_site,
     _Term,
     _term,
     _UnionCtor,
@@ -2781,6 +2782,9 @@ class _DeclarationsMixin:
         )
         lowerer.checked_receivers = self.checked_receivers
         lowerer.checked_scalar_calls = self.checked_scalar_calls
+        lowerer.checked_scalar_read = (
+            lambda node: self.runtime_value_types.get(runtime_site(node)) in loans._SCALAR_VALUE_TYPES
+        )
         lowerer.checked_returned_ref_args = self.checked_returned_ref_args
         if self.in_executable_function:
             lowerer.result_bindings = dict(self.result_bindings)
