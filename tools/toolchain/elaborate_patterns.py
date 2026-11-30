@@ -1436,7 +1436,6 @@ class _PatternsMixin:
         inferred_result = expected
         local_visited: set[int] = set()
         impossible_arms: set[int] = set()
-        index_equations: list[tuple[_Term, _Term, _Term]] = []
         forwarded_arms: set[int] = set()
         forwardable = (
             not synthetic
@@ -1633,7 +1632,7 @@ class _PatternsMixin:
                             inferred_result = evaluated.type
                             value = evaluated.term
                         else:
-                            value = self.check(value_node, leaf_expected, arm_env, index_equations=index_equations)
+                            value = self.check(value_node, leaf_expected, arm_env)
                         if forwardable:
                             note_forwarding(first.arm_index, value_node, value, leaf_pattern, arm_env)
                         if synthetic:
@@ -2091,8 +2090,8 @@ class _PatternsMixin:
                             if not rows:
                                 detail = " (index remains possible)" if equations else ""
                                 raise self.fail("type", f"non-exhaustive indexed match: missing '{ctor.name}'{detail}", node)
-                            saved = len(index_equations)
-                            index_equations.extend(equations)
+                            enclosing_equation_count = len(self.active_index_equations)
+                            self.active_index_equations.extend(equations)
                             try:
                                 return compile_matrix(
                                     subst_cols(columns[:index], col_var_id, ctor_term)
@@ -2101,7 +2100,7 @@ class _PatternsMixin:
                                     rows, sub_pattern, branch_facts,
                                 )
                             finally:
-                                del index_equations[saved:]
+                                del self.active_index_equations[enclosing_equation_count:]
                         field_type, family = subject_type.args
                         field_var = self.fresh(field_type)
                         tail_type = self.substitute(family.args[1], cast("int", family.value), field_var)

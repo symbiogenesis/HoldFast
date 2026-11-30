@@ -365,8 +365,10 @@ yield located refusals.
   missing possible constructor and emits a contradiction proof for each
   impossible branch. A named or computed branch value can be transported
   across a checked index equality, including one obtained by projecting
-  equal successors. Tuple components retain their expected types during
-  this check.
+  equal successors. Contextual checks of tuple components, conditional results,
+  callback bodies and nested matches retain that equality. A nested indexed
+  match can use its own constructor equality alongside the enclosing equality.
+  Each constructor's equality is scoped to its branch.
   [Indexed match fixture](../../tools/tests/fixtures/indexed-union.hf)
 - Conditional expressions, pattern tests and `let ... else` carry
   facts and bindings into the appropriate branch. Postfix `?` propagates
