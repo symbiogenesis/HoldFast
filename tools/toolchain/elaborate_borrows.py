@@ -1091,6 +1091,7 @@ class _BorrowMixin:
         allow_break: bool = False,
         snap_names: tuple[str, ...] = (),
         state_names: tuple[str, ...] = (),
+        using_scope: tuple[str, Node] | None = None,
     ) -> tuple[_Term, dict[str, _Binding], str | None]:
         """Elaborate early returns and remaining iteration control with their respective state."""
         ret_pack_t = self._pack_state_type(ret_type, snap_names, environment)
@@ -1102,6 +1103,13 @@ class _BorrowMixin:
             return _term("inl", ret_pack_t, cont_state_t, snap_pack)
 
         def make_cont(control: str | None, env_here: dict[str, _Binding]) -> _Term:
+            # Keep loop control inside each active iteration-local disposal scope.
+            # [Scoped disposal](../../docs/language/reference.md#statements-and-control-flow)
+            if control is not None and using_scope is not None:
+                name, declaration = using_scope
+                raise self.fail(
+                    "type", f"cannot '{control}' out of a 'using' scope without closing '{name}'", declaration,
+                )
             tag = _loop_control(skip_tail=control is not None, stop_loop=control == "break")
             st_pack = self._pack_names_with_head(tag, state_names, env_here)
             return _term("inr", ret_pack_t, cont_state_t, st_pack)
@@ -1160,6 +1168,7 @@ class _BorrowMixin:
                         allow_break=allow_break,
                         snap_names=snap_names,
                         state_names=state_names,
+                        using_scope=using_scope,
                     )
                     if sub_ctrl is not None:
                         return sub_acc, sub_env, sub_ctrl
@@ -1190,13 +1199,8 @@ class _BorrowMixin:
                         allow_break=allow_break,
                         snap_names=snap_names,
                         state_names=state_names,
+                        using_scope=(h_name, stmt),
                     )
-                    if sub_ctrl in {"break", "continue"}:
-                        raise self.fail(
-                            "type",
-                            f"cannot '{sub_ctrl}' out of a 'using' scope without closing '{h_name}'",
-                            stmt,
-                        )
                     self.active_using_cleanups.pop()
                     self.active_using_names.discard(h_name)
                     if sub_ctrl == "return":
@@ -1234,6 +1238,7 @@ class _BorrowMixin:
                         allow_break=allow_break,
                         snap_names=snap_names,
                         state_names=state_names,
+                        using_scope=using_scope,
                     )
                     finalize_effects(sub_env)
                 if sub_ctrl is not None:
@@ -1301,6 +1306,7 @@ class _BorrowMixin:
                         allow_break=allow_break,
                         snap_names=snap_names,
                         state_names=state_names,
+                        using_scope=using_scope,
                     )
                     t_uninit = set(self.uninitialized_out_params)
                 finally:
@@ -1319,6 +1325,7 @@ class _BorrowMixin:
                             allow_break=allow_break,
                             snap_names=snap_names,
                             state_names=state_names,
+                            using_scope=using_scope,
                         )
                         return self._branch_value(acc_type, cond_t, t_acc, rest_acc, yes_guard, no_guard), cur_env, None
                     e_acc, e_env, e_ctrl = self._elaborate_returning_block(
@@ -1329,6 +1336,7 @@ class _BorrowMixin:
                         allow_break=allow_break,
                         snap_names=snap_names,
                         state_names=state_names,
+                        using_scope=using_scope,
                     )
                     e_uninit = set(self.uninitialized_out_params)
                 finally:
@@ -1397,6 +1405,7 @@ class _BorrowMixin:
                             allow_break=allow_break,
                             snap_names=snap_names,
                             state_names=state_names,
+                            using_scope=using_scope,
                         )
                         arm_accs.append(a_acc)
                         arm_envs.append(a_env)

@@ -244,6 +244,9 @@ through `break`, `continue`, or `return`, the remaining body is checked under
 the surviving arm's guard and writeback. This includes nested blocks and
 nested conditionals whose arms both exit. The surviving arm's local names
 expire and its `using` resources are disposed before the remaining body.
+A symbolic `break` or `continue` crossing an iteration-local `using` boundary
+is refused at the resource declaration. A `using` scope that encloses the
+whole loop permits those loop exits.
 A borrowed return must survive the writes on its path.
 [Scoped cleanup](first-release.md#scoped-cleanup-and-receiver-calls)
 
