@@ -180,18 +180,31 @@ def _callee_frame_spills() -> None:
     spill = f"W {slot:X} 8 1 {bits:016X}"
     reload = f"R {slot:X} 8 1 {bits:016X}"
     cleared_reload = f"R {slot:X} 8 0 {bits:016X}"
+    tagged_register = f"X 5 1 {bits:016X}"
+    untagged_register = f"X 5 0 {bits:016X}"
     same_byte_store = f"W {slot:X} 1 0 {bits & 0xFF:02X}"
-    for effects in ((store, spill, load, reload), (store, spill, store_byte, same_byte_store, load, cleared_reload)):
+    for effects in ((store, spill, load, reload, tagged_register),
+                    (store, spill, store_byte, same_byte_store, load, cleared_reload, untagged_register)):
         ensure(packet_entry.observe([*records[:-2], *effects, *records[-2:]], SYMBOLS, TEXT, 4)
                == packet_entry.observe(records, SYMBOLS, TEXT, 4), "a spill must recover its last bytes and tag")
 
     for effects, detail in (
-        ((load, reload), "read of uninitialized callee frame bytes"),
-        ((store, spill, load, f"R {slot:X} 8 1 {bits ^ 1:016X}"), "contradicts recorded bytes"),
-        ((store, spill, load, cleared_reload), "callee frame reload tag disagrees with the last store"),
-        ((store, spill, store_byte, same_byte_store, load, reload),
+        ((load, reload, tagged_register), "read of uninitialized callee frame bytes"),
+        ((store, spill, load, f"R {slot:X} 8 1 {bits ^ 1:016X}", f"X 5 1 {bits ^ 1:016X}"),
+         "contradicts recorded bytes"),
+        ((store, spill, load, cleared_reload, untagged_register),
          "callee frame reload tag disagrees with the last store"),
-        ((load, spill), "tagged callee frame write has no capability spill"),
+        ((store, spill, store_byte, same_byte_store, load, reload, tagged_register),
+         "callee frame reload tag disagrees with the last store"),
+        ((store_byte, spill), "tagged callee frame write has no capability spill"),
+        ((store, f"W {slot:X} 8 1 {bits ^ 1:016X}"), "capability store disagrees with source register c2"),
+        ((store, f"W {slot:X} 8 0 {bits:016X}"), "capability store disagrees with source register c2"),
+        ((store,), "capability store from c2 must record one eight-byte write"),
+        ((store, spill, load, reload), "capability load into c5 must record"),
+        ((store, spill, load, reload, f"X 6 1 {bits:016X}"), "capability load into c5 must record"),
+        ((store, spill, load, reload, untagged_register), "capability load disagrees with destination register c5"),
+        ((store, spill, load, reload, f"X 5 1 {bits ^ 1:016X}"),
+         "capability load disagrees with destination register c5"),
     ):
         with raises(ValueError, msg=f"call passed with {detail}") as failure:
             packet_entry.observe([*records[:entry], store, spill, *records[entry:-2], *effects, *records[-2:]],

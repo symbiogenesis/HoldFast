@@ -2,6 +2,7 @@
 """Read finite packet-call observations from the compiled Sail commit trace."""
 
 import struct
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from itertools import pairwise
 
@@ -231,6 +232,35 @@ class ActiveCall:
                 "mismatches": list(mismatches)}
 
 
+def _instructions(records: list[str]) -> Iterator[tuple[str, list[str]]]:
+    start = 0
+    for index, record in enumerate(records):
+        if index and record.startswith("I "):
+            yield records[start], records[start + 1:index]
+            start = index
+    if records:
+        yield records[start], records[start + 1:]
+
+
+def _check_capability_transfer(word: int, effects: list[list[str]], registers: dict[int, tuple[int, int]]) -> None:
+    if dialect.matches_encoding(SPILL_STORE, word):
+        source = (word >> 20) & 0x1F
+        _require(len(effects) == 1 and effects[0][0] == "W" and int(effects[0][2]) == SPILL_BYTES,
+                 f"capability store from c{source} must record one eight-byte write")
+        store = effects[0]
+        source_value = (0, 0) if source == 0 else registers.get(source)
+        _require((int(store[3]), int(store[4], 16)) == source_value,
+                 f"capability store disagrees with source register c{source}")
+    elif dialect.matches_encoding(SPILL_LOAD, word):
+        destination = (word >> 7) & 0x1F
+        _require(len(effects) == 2 and effects[0][0] == "R" and int(effects[0][2]) == SPILL_BYTES
+                 and effects[1][0] == "X" and int(effects[1][1]) == destination,
+                 f"capability load into c{destination} must record one eight-byte read and one destination write")
+        load, write = effects
+        _require((int(load[3]), int(load[4], 16)) == (int(write[2]), int(write[3], 16)),
+                 f"capability load disagrees with destination register c{destination}")
+
+
 def observe(records: list[str], symbols: dict[str, tuple[str, int]], text: range, control: int) -> dict[str, object]:
     """Read validated trace records using symbols from the byte-identical regenerated image."""
     section, entry = symbols.get(ENTRY, ("", 0))
@@ -246,34 +276,35 @@ def observe(records: list[str], symbols: dict[str, tuple[str, int]], text: range
     calls: list[dict[str, object]] = []
     active: ActiveCall | None = None
     sentry_used = None
-    word = 0
-    for record in records:
-        parts = record.split()
-        kind = parts[0]
-        if kind == "I":
-            pc = int(parts[1], 16)
-            if active is not None and pc == active.return_pc:
-                expected = final_mismatches if len(calls) + 1 == count else ()
-                calls.append(active.finish(memory, registers, sentry_used, expected))
-                active = None
-            if pc == entry:
-                _require(active is None and len(calls) < count, "unexpected validator entry")
-                active = ActiveCall.begin(SCENARIOS[len(calls)], registers, memory, stack, text)
-            word = int(parts[2], 16)
-            sentry_used = registers.get(1) if word == RETURN_WORD else None
-        elif kind == "X":
-            registers[int(parts[1])] = (int(parts[2]), int(parts[3], 16))
-        elif kind in {"R", "W"}:
-            start, size = int(parts[1], 16), int(parts[2])
-            _require(0 < size <= 8 and start + size <= (1 << 64), "invalid memory event extent")
-            data = bytes.fromhex(parts[4])[::-1]
-            _require(len(data) == size, "memory event extent differs from its value")
-            if active is not None:
-                active.record_access(kind, word, start, data, parts[3], memory)
-            if kind == "W" and start < stack.stop and stack.start < start + size:
-                for at in range(max(start, stack.start), min(start + size, stack.stop)):
-                    memory[at] = data[at - start]
-        elif kind == "T":
-            raise ValueError("packet entry observation: unexpected trap")
+    for instruction, records_at_pc in _instructions(records):
+        _, pc_text, word_text = instruction.split()
+        pc, word = int(pc_text, 16), int(word_text, 16)
+        if active is not None and pc == active.return_pc:
+            expected = final_mismatches if len(calls) + 1 == count else ()
+            calls.append(active.finish(memory, registers, sentry_used, expected))
+            active = None
+        if pc == entry:
+            _require(active is None and len(calls) < count, "unexpected validator entry")
+            active = ActiveCall.begin(SCENARIOS[len(calls)], registers, memory, stack, text)
+        sentry_used = registers.get(1) if word == RETURN_WORD else None
+        effects = [record.split() for record in records_at_pc]
+        if active is not None:
+            _check_capability_transfer(word, effects, registers)
+        for parts in effects:
+            kind = parts[0]
+            if kind == "X":
+                registers[int(parts[1])] = (int(parts[2]), int(parts[3], 16))
+            elif kind in {"R", "W"}:
+                start, size = int(parts[1], 16), int(parts[2])
+                _require(0 < size <= 8 and start + size <= (1 << 64), "invalid memory event extent")
+                data = bytes.fromhex(parts[4])[::-1]
+                _require(len(data) == size, "memory event extent differs from its value")
+                if active is not None:
+                    active.record_access(kind, word, start, data, parts[3], memory)
+                if kind == "W" and start < stack.stop and stack.start < start + size:
+                    for at in range(max(start, stack.start), min(start + size, stack.stop)):
+                        memory[at] = data[at - start]
+            elif kind == "T":
+                raise ValueError("packet entry observation: unexpected trap")
     _require(active is None and len(calls) == count, "incomplete validator calls")
     return {"scope": "compiled-development-scalar-descriptor", "entry_pc": entry, "calls": calls}
