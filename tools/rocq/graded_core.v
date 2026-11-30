@@ -839,25 +839,29 @@ Fixpoint subst_cidx {D : JoinDomain} (k : nat) (val : cidx D) (i : cidx D) : cid
         (subst_cidx (S k) (lift_cidx 0 1 val) r)
   end.
 
-Fixpoint subst_cidx_in_cty {D : JoinDomain} (k : nat) (val : cidx D) (T : cty D) : cty D :=
+(* Expand each substitution to a structural recursion with its own lifted replacement. *)
+Local Notation "'substitute_type_indices' T k index here under" :=
   match T with
   | CNat => CNat
   | CBool => CBool
-  | CVec elem len => CVec (subst_cidx_in_cty k val elem) (subst_cidx k val len)
+  | CVec elem len => CVec (here elem) (index%function len)
   | CUniv lvl => CUniv lvl
   | CTVar x => CTVar (if x <? k then x else if x =? k then 0 else x - 1)
-  | CTProm q inner => CTProm q (subst_cidx_in_cty k val inner)
+  | CTProm q inner => CTProm q (here inner)
   | CTUnbox b => CTUnbox (if b <? k then b else if b =? k then 0 else b - 1)
-  | CPi x s r dom cod =>
-      CPi x s r (subst_cidx_in_cty k val dom) (subst_cidx_in_cty (S k) (lift_cidx 0 1 val) cod)
-  | CSigma x r fst_ty snd_ty =>
-      CSigma x r (subst_cidx_in_cty k val fst_ty) (subst_cidx_in_cty (S k) (lift_cidx 0 1 val) snd_ty)
-  | CBox q inner => CBox q (subst_cidx_in_cty k val inner)
-  | CSum lhs rhs => CSum (subst_cidx_in_cty k val lhs) (subst_cidx_in_cty k val rhs)
+  | CPi x s r dom cod => CPi x s r (here dom) (under cod)
+  | CSigma x r fst_ty snd_ty => CSigma x r (here fst_ty) (under snd_ty)
+  | CBox q inner => CBox q (here inner)
+  | CSum lhs rhs => CSum (here lhs) (here rhs)
   | CRecord id fields =>
-      CRecord id (map (fun '(fn, fg, ft) => (fn, fg, subst_cidx_in_cty k val ft)) fields)
-  | CInd id indices => CInd id (map (subst_cidx k val) indices)
-  end.
+      CRecord id (map (fun '(fn, fg, ft) => (fn, fg, here ft)) fields)
+  | CInd id indices => CInd id (map index indices)
+  end
+  (at level 10, T, k, index, here, under at level 0, only parsing).
+
+Fixpoint subst_cidx_in_cty {D : JoinDomain} (k : nat) (val : cidx D) (T : cty D) : cty D :=
+  substitute_type_indices T k (subst_cidx k val) (subst_cidx_in_cty k val)
+    (subst_cidx_in_cty (S k) (lift_cidx 0 1 val)).
 
 Fixpoint subst_tvar_in_cidx {D : JoinDomain} (k : nat) (i : cidx D) : cidx D :=
   match i with
@@ -899,22 +903,7 @@ Fixpoint subst_tvar_in_cty {D : JoinDomain} (k : nat) (U T : cty D) : cty D :=
 (* Specialization helpers for dependent elimination motives *)
 
 Fixpoint map_cidx_in_cty {D : JoinDomain} (f : nat -> cidx D -> cidx D) (k : nat) (T : cty D) : cty D :=
-  match T with
-  | CNat => CNat
-  | CBool => CBool
-  | CVec elem len => CVec (map_cidx_in_cty f k elem) (f k len)
-  | CUniv lvl => CUniv lvl
-  | CTVar x => CTVar (if x <? k then x else if x =? k then 0 else x - 1)
-  | CTProm q inner => CTProm q (map_cidx_in_cty f k inner)
-  | CTUnbox b => CTUnbox (if b <? k then b else if b =? k then 0 else b - 1)
-  | CPi x s r dom cod => CPi x s r (map_cidx_in_cty f k dom) (map_cidx_in_cty f (S k) cod)
-  | CSigma x r fst_ty snd_ty => CSigma x r (map_cidx_in_cty f k fst_ty) (map_cidx_in_cty f (S k) snd_ty)
-  | CBox q inner => CBox q (map_cidx_in_cty f k inner)
-  | CSum lhs rhs => CSum (map_cidx_in_cty f k lhs) (map_cidx_in_cty f k rhs)
-  | CRecord id fields =>
-      CRecord id (map (fun '(fn, fg, ft) => (fn, fg, map_cidx_in_cty f k ft)) fields)
-  | CInd id indices => CInd id (map (f k) indices)
-  end.
+  substitute_type_indices T k (f k) (map_cidx_in_cty f k) (map_cidx_in_cty f (S k)).
 
 (* For CLetBox body in (x : A) :: env: replace unboxed 0 with Promoted 0, keep outer >= 1 *)
 Fixpoint spec_box_body_cidx {D : JoinDomain} (q : grade D) (k : nat) (i : cidx D) : cidx D :=
@@ -966,24 +955,8 @@ Fixpoint subst_box_nat_cidx {D : JoinDomain} (k : nat) (q : grade D) (val : cidx
   end.
 
 Fixpoint subst_box_nat_cty {D : JoinDomain} (k : nat) (q : grade D) (val : cidx D) (T : cty D) : cty D :=
-  match T with
-  | CNat => CNat
-  | CBool => CBool
-  | CVec elem len => CVec (subst_box_nat_cty k q val elem) (subst_box_nat_cidx k q val len)
-  | CUniv lvl => CUniv lvl
-  | CTVar x => CTVar (if x <? k then x else if x =? k then 0 else x - 1)
-  | CTProm p inner => CTProm p (subst_box_nat_cty k q val inner)
-  | CTUnbox b => CTUnbox (if b <? k then b else if b =? k then 0 else b - 1)
-  | CPi x s r dom cod =>
-      CPi x s r (subst_box_nat_cty k q val dom) (subst_box_nat_cty (S k) q (lift_cidx 0 1 val) cod)
-  | CSigma x r f s =>
-      CSigma x r (subst_box_nat_cty k q val f) (subst_box_nat_cty (S k) q (lift_cidx 0 1 val) s)
-  | CBox p inner => CBox p (subst_box_nat_cty k q val inner)
-  | CSum l r => CSum (subst_box_nat_cty k q val l) (subst_box_nat_cty k q val r)
-  | CRecord id fields =>
-      CRecord id (map (fun '(fn, fg, ft) => (fn, fg, subst_box_nat_cty k q val ft)) fields)
-  | CInd id indices => CInd id (map (subst_box_nat_cidx k q val) indices)
-  end.
+  substitute_type_indices T k (subst_box_nat_cidx k q val) (subst_box_nat_cty k q val)
+    (subst_box_nat_cty (S k) q (lift_cidx 0 1 val)).
 
 Fixpoint subst_box_ty_cty {D : JoinDomain} (k : nat) (q : grade D) (U T : cty D) : cty D :=
   match T with
@@ -1079,26 +1052,8 @@ Fixpoint subst_pair_cidx {D : JoinDomain} (k : nat) (fst_i snd_i : cidx D) (i : 
   end.
 
 Fixpoint subst_pair_cty {D : JoinDomain} (k : nat) (fst_i snd_i : cidx D) (T : cty D) : cty D :=
-  match T with
-  | CNat => CNat
-  | CBool => CBool
-  | CVec elem len => CVec (subst_pair_cty k fst_i snd_i elem) (subst_pair_cidx k fst_i snd_i len)
-  | CUniv lvl => CUniv lvl
-  | CTVar x => CTVar (if x <? k then x else if x =? k then 0 else x - 1)
-  | CTProm q inner => CTProm q (subst_pair_cty k fst_i snd_i inner)
-  | CTUnbox b => CTUnbox (if b <? k then b else if b =? k then 0 else b - 1)
-  | CPi x s r dom cod =>
-      CPi x s r (subst_pair_cty k fst_i snd_i dom)
-        (subst_pair_cty (S k) (lift_cidx 0 1 fst_i) (lift_cidx 0 1 snd_i) cod)
-  | CSigma x r f s =>
-      CSigma x r (subst_pair_cty k fst_i snd_i f)
-        (subst_pair_cty (S k) (lift_cidx 0 1 fst_i) (lift_cidx 0 1 snd_i) s)
-  | CBox q inner => CBox q (subst_pair_cty k fst_i snd_i inner)
-  | CSum l r => CSum (subst_pair_cty k fst_i snd_i l) (subst_pair_cty k fst_i snd_i r)
-  | CRecord id fields =>
-      CRecord id (map (fun '(fn, fg, ft) => (fn, fg, subst_pair_cty k fst_i snd_i ft)) fields)
-  | CInd id indices => CInd id (map (subst_pair_cidx k fst_i snd_i) indices)
-  end.
+  substitute_type_indices T k (subst_pair_cidx k fst_i snd_i) (subst_pair_cty k fst_i snd_i)
+    (subst_pair_cty (S k) (lift_cidx 0 1 fst_i) (lift_cidx 0 1 snd_i)).
 
 Definition spec_pair_subj_cty {D : JoinDomain} (pr : cterm D) (mot : cty D) : cty D :=
   match pr with
@@ -1167,24 +1122,8 @@ Fixpoint spec_sum_branch_cty {D : JoinDomain} (is_left : bool) (k : nat) (T : ct
   end.
 
 Fixpoint subst_sum_cty {D : JoinDomain} (is_left : bool) (k : nat) (val : cidx D) (T : cty D) : cty D :=
-  match T with
-  | CNat => CNat
-  | CBool => CBool
-  | CVec elem len => CVec (subst_sum_cty is_left k val elem) (subst_sum_cidx is_left k val len)
-  | CUniv lvl => CUniv lvl
-  | CTVar x => CTVar (if x <? k then x else if x =? k then 0 else x - 1)
-  | CTProm q inner => CTProm q (subst_sum_cty is_left k val inner)
-  | CTUnbox b => CTUnbox (if b <? k then b else if b =? k then 0 else b - 1)
-  | CPi x s r dom cod =>
-      CPi x s r (subst_sum_cty is_left k val dom) (subst_sum_cty is_left (S k) (lift_cidx 0 1 val) cod)
-  | CSigma x r f s =>
-      CSigma x r (subst_sum_cty is_left k val f) (subst_sum_cty is_left (S k) (lift_cidx 0 1 val) s)
-  | CBox q inner => CBox q (subst_sum_cty is_left k val inner)
-  | CSum l r => CSum (subst_sum_cty is_left k val l) (subst_sum_cty is_left k val r)
-  | CRecord id fields =>
-      CRecord id (map (fun '(fn, fg, ft) => (fn, fg, subst_sum_cty is_left k val ft)) fields)
-  | CInd id indices => CInd id (map (subst_sum_cidx is_left k val) indices)
-  end.
+  substitute_type_indices T k (subst_sum_cidx is_left k val) (subst_sum_cty is_left k val)
+    (subst_sum_cty is_left (S k) (lift_cidx 0 1 val)).
 
 Definition spec_sum_subj_cty {D : JoinDomain} (scrut : cterm D) (mot : cty D) : cty D :=
   match scrut with
