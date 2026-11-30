@@ -3427,8 +3427,14 @@ these samples, which exclude Rocq compilation and kernel replay.
 For a conditional with symbolic callback grades, bounded demand uses the
 maximum of the branch demands. Rocq checks the sufficient allowance for
 all natural valuations. Both branch orders refuse an allowance that covers
-only one demand, and the failure identifies the affected binder.
-[Symbolic branch replay](../../tools/tests/test_holdfast_graded.py#_symbolic_bound_branches)
+only one demand, and the failure identifies the affected binder. Exact
+demand compares the symbolic branch polynomials. The equal branch replay
+passes, while distinct variables that agree at the sample valuation refuse.
+The bounded check accepts the 256-pair control and reports an unresolved
+obligation for its 512-pair neighbor.
+[Bounded branches](../../tools/tests/test_holdfast_graded.py#_symbolic_bound_branches) ·
+[Exact branches](../../tools/tests/test_holdfast_graded.py#_symbolic_exact_branches) ·
+[Budget controls](../../tools/tests/test_holdfast_graded.py#_symbolic_bound_comparison_budget)
 
 The default mathematical elaborator replays graded definitions before
 lowering the accepted binders. It binds the source, certificate and Rocq

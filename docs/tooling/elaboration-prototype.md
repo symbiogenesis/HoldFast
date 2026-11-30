@@ -251,6 +251,13 @@ their common demand. Rocq accepts equal polynomials such as `q + r` and
 `r + q` and reports an obligation at the affected binder when equality fails.
 [Exact branch controls](../../tools/tests/test_holdfast_graded.py#_symbolic_exact_branches)
 
+The standalone command replays symbolic demand comparisons and checks the
+projected term's dependent types at a sample grade assignment. For example,
+it can report checked demand for a term returning `Box<Nat, q>` where its
+declared result is `Box<Nat, r>`. Ordinary elaboration refuses those
+unrelated indices. General symbolic type correspondence remains open.
+[Frontend correspondence](../../PLAN.md#q25fc)
+
 Use `--infer-grades` to infer omitted local grades and `@ _`
 placeholders before replay. The `derive-combinator` and
 `synthesize-graded` commands exercise bounded derivation and search.
