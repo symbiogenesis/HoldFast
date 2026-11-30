@@ -1417,6 +1417,28 @@ def _lending_range_exits(*, batch: rocq_cache.BatchChecker | None = None) -> Non
         return Ok(ByteView(in selected));
     }""" + source[end:]
     split_guard = b"        if (!accept)\n        {\n            break;\n        }"
+    matched_source = guarded_source.replace(
+        b"""        if (buf[i] == 0u8)
+        {
+            buf[i] = 9u8;
+            continue;
+        }""",
+        b"""        match (buf[i] == 0u8)
+        {
+            true => {
+                buf[i] = 9u8;
+                continue;
+            },
+            false => {},
+        }""",
+    ).replace(
+        split_guard,
+        b"""        match (accept)
+        {
+            false => { break; },
+            true => {},
+        }""",
+    )
     returning_guard = guarded_source.replace(
         split_guard, b"""        if (!accept)
         {
@@ -1464,6 +1486,9 @@ public impl PrefixHandle : IDispose { public Unit Dispose(in PrefixHandle value)
         guarded_gallina = elaborate(
             guarded_source, parser.parse_source(compiled, guarded_source, surface=True),
         ).gallina
+        matched_gallina = elaborate(
+            matched_source, parser.parse_source(compiled, matched_source, surface=True),
+        ).gallina
         returning_gallina = elaborate(
             returning_guard, parser.parse_source(compiled, returning_guard, surface=True),
         ).gallina
@@ -1496,7 +1521,10 @@ public impl PrefixHandle : IDispose { public Unit Dispose(in PrefixHandle value)
         elaborate(unreachable_tail, parser.parse_source(compiled, unreachable_tail, surface=True))
         invalid_guards = [
             (candidate.replace(b"assert accept;", b"assert !accept;"), b"assert !accept;")
-            for candidate in (guarded_source, returning_guard, nested_guard, nested_guard_without_else, *explicit_guards)
+            for candidate in (
+                guarded_source, matched_source, returning_guard, nested_guard, nested_guard_without_else,
+                *explicit_guards,
+            )
         ]
         invalid_guards.append((
             nested_guard.replace(b"                return Err(false);\n", b""), b"assert accept;",
@@ -1548,7 +1576,8 @@ public impl PrefixHandle : IDispose { public Unit Dispose(in PrefixHandle value)
                    f"wrong refusal for the returning range at {error.line}:{error.column}: {error}")
 
     replays = [
-        (gallina, 44, 7, 31), (guarded_gallina, 44, 7, 31), (returning_gallina, 44, 8, 8),
+        (gallina, 44, 7, 31), (guarded_gallina, 44, 7, 31), (matched_gallina, 44, 7, 31),
+        (returning_gallina, 44, 8, 8),
         (scoped_gallina, 45, 7, 31), (outer_gallina, 44, 7, 31),
         (nested_gallina, 45, 7, 8), (nested_implicit_gallina, 44, 7, 8),
         *((emitted, 45, 7, 31) for emitted in explicit_gallina),
