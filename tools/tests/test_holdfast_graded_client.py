@@ -11,10 +11,11 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Literal
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
 from tests.test_holdfast_packages import _write
-from toolchain import packages, proofenv, rocq_cache, solver_ledger
+from toolchain import graded_source, packages, proofenv, rocq_cache, solver_ledger
 from toolchain.cli.holdfast_parser import main as parser_main
 
 INDEPENDENT_CASES = True
@@ -526,6 +527,127 @@ Print Assumptions route_preserves_values.
         repaired = build()
         ensure(receipt != next(line for line in repaired.splitlines() if "Graded replay Route NatExact" in line),
                "updated provider type demand reused the old client receipt")
+
+
+def _locked_simultaneous_grade_substitution() -> None:
+    provider = """module SubstitutionProvider;
+public definition Fn(Nat left @ DOMAIN(0), Nat right @ DOMAIN(0),
+    Vec<Nat, left> leading @ DOMAIN(0), Vec<Nat, (left + right)> samples @ DOMAIN(1),
+    Fn(Vec<Nat, (left + right)> input @ DOMAIN(1)) -> Vec<Nat, (left + right)> callback @ DOMAIN(1))
+    -> Vec<Nat, (left + right)> Route() =>
+    (Nat a @ DOMAIN(0), Nat b @ DOMAIN(0), Vec<Nat, a> pre @ DOMAIN(0), Vec<Nat, (a + b)> values @ DOMAIN(1),
+        Fn(Vec<Nat, (a + b)> input @ DOMAIN(1)) -> Vec<Nat, (a + b)> op @ DOMAIN(1)) => op(input: values);
+"""
+    consumer = """module SubstitutionClient;
+import SubstitutionProvider as Provider;
+public definition Fn(Vec<Nat, (n + n)> leading @ DOMAIN(0), Vec<Nat, ((n + n) + (n + m))> samples @ DOMAIN(1),
+    Fn(Vec<Nat, ((n + n) + (n + m))> input @ DOMAIN(1)) -> Vec<Nat, ((n + n) + (n + m))> callback @ DOMAIN(1))
+    -> Vec<Nat, ((n + n) + (n + m))> Specialize(Nat n @ DOMAIN(0), Nat m @ DOMAIN(0)) =>
+    Provider.Route()(left: n + n, right: n + m);
+"""
+    for domain in ("NatExact", "NatBound"):
+        with tempfile.TemporaryDirectory(prefix="holdfast-graded-substitution-") as temporary:
+            workspace = Path(temporary)
+            lib = _write(workspace, "library", "v1", {}, "SubstitutionProvider") / "module.hf"
+            client = _write(workspace, "main", "v1", {"library": "v1"}, "SubstitutionClient") / "module.hf"
+            lock = workspace / "holdfast.lock.json"
+            bundle = workspace / "checked.json"
+            lock_command = ["lock-package", str(workspace), "main", "v1", "--output", str(lock)]
+            build_command = ["build-package", str(workspace), str(lock), "--output", str(bundle)]
+
+            lib.write_text(provider.replace("DOMAIN", domain), encoding="utf-8")
+            client.write_text(consumer.replace("DOMAIN", domain), encoding="utf-8")
+            _fmt(lib)
+            _fmt(client)
+            status, _, error = _parser_command(lock_command)
+            ensure(status == 0, error)
+
+            certificate = _build_with_grade_certificate(build_command, "Specialize")
+            checked_bundle = bundle.read_bytes()
+            _check_locked_substitution_rows(workspace, *certificate)
+
+            edited_provider = provider.replace("left + right", "left + left").replace("a + b", "a + a")
+            lib.write_text(edited_provider.replace("DOMAIN", domain), encoding="utf-8")
+            _fmt(lib)
+            status, output, error = _parser_command(["check-grades", str(lib), "Route", "--domain", domain])
+            ensure(status == 0, error)
+            report = json.loads(output)
+            ensure([binder["computation"] for binder in report["binders"]] == [0, 0, 0, 1, 1],
+                   "provider dependency edit changed its declared computation allowances")
+            ensure([row["name"] for row in report["result_type_uses"]] == ["left"],
+                   "edited result still depends on the second index")
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and "stale" in error, error)
+            status, _, error = _parser_command(lock_command)
+            ensure(status == 0, error)
+            status, output, error = _parser_command(build_command)
+            diagnostic = ("differs from the declared dependent type" if domain == "NatExact"
+                          else "binder 'm' fails bounded type-use demand")
+            ensure(status == 1 and not output and diagnostic in error, error)
+            ensure(bundle.read_bytes() == checked_bundle, "provider substitution edit replaced the checked bundle")
+
+
+def _build_with_grade_certificate(build_command: list[str], name: str) -> tuple[int, str]:
+    certificates: list[tuple[int, str]] = []
+    replay_check = graded_source.ModuleReplay.check
+
+    def capture_checked_certificate(
+        replay: graded_source.ModuleReplay, declaration: graded_source.Node,
+        resolve_import: graded_source.GradeResolver,
+    ) -> tuple[set[int], str | None]:
+        result = replay_check(replay, declaration, resolve_import)
+        definition = replay.last_definition
+        if definition is not None and definition.name == name:
+            certificates.append((definition.index, replay.definition_certificates[name]))
+        return result
+
+    with patch.object(graded_source.ModuleReplay, "check", capture_checked_certificate):
+        status, _, error = _parser_command(build_command)
+    ensure(status == 0, error)
+    [certificate] = certificates
+    return certificate
+
+
+def _check_locked_substitution_rows(directory: Path, definition: int, certificate: str) -> None:
+    compiler = [*proofenv.rocq_command(), "-q"]
+    rocq_cache.materialize_repo_units(
+        TOOLS.parent, directory, ("graded_pure.v", "graded_domains.v", "graded_core.v", "graded_core_source.v"),
+        compiler=compiler,
+    )
+    unit = directory / "LockedSubstitution.v"
+    proof = certificate + f"""
+Fixpoint substitution_rows (env : cenv _D) (ty : cty _D) : result (list (list (grade _D))) (grade_error _D) :=
+  match ty with
+  | CPi x _ _ dom cod =>
+      let* row := ctype_demand env dom in
+      let* rest := substitution_rows ({{| cbinder := x; cannotation := dom; ctype_uses := row |}} :: env) cod in
+      Ok (row :: rest)
+  | _ => let* row := ctype_demand env ty in Ok [row]
+  end.
+Theorem locked_substitution_agrees :
+  let env := source_open_env_{definition} in
+  match core_infer env source_open_term_{definition} with
+  | Ok j => cty_alpha_eqb (cresult_type j) source_open_type_{definition} = true /\\
+      ccomp_demand j = [0; 0] /\\ ctype_demand_row j = [4; 14] /\\
+      substitution_rows env (cresult_type j) = Ok [[0; 2]; [0; 1; 3]; [0; 0; 2; 6]; [0; 0; 0; 1; 3]]
+  | Err _ => False
+  end.
+Proof. vm_compute. repeat split. Qed.
+Redirect "LockedSubstitutionAssumptions" Print Assumptions locked_substitution_agrees.
+"""
+    unit.write_text(proof, encoding="utf-8")
+    replay = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True,
+                            text=True, encoding="utf-8", check=False, timeout=30)
+    ensure(replay.returncode == 0, replay.stderr)
+    solver_ledger.audit((directory / "LockedSubstitutionAssumptions.out").read_text(encoding="utf-8"),
+                        1, "locked substitution", ())
+    rocq_cache.check_kernel(directory, ["LockedSubstitution"])
+
+    unit.write_text(proof.replace("[0; 0; 0; 1; 3]]", "[0; 0; 0; 0; 3]]"), encoding="utf-8")
+    refused = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True,
+                             text=True, encoding="utf-8", check=False, timeout=30)
+    ensure(refused.returncode != 0 and "incomplete proof" in refused.stderr,
+           f"Rocq did not refuse the stale result dependency row: {refused.stderr}")
 
 
 def _locked_indexed_record_callbacks() -> None:
@@ -1726,6 +1848,8 @@ def cases() -> list[Case]:
                  lane="toolchain"),
             Case("dependent partial calls infer callback types through a locked import",
                  _locked_dependent_partial_callback, lane="toolchain"),
+            Case("locked callable substitution agrees with retained computation and dependency rows",
+                 _locked_simultaneous_grade_substitution, lane="toolchain"),
             Case("indexed record motives type tuples of callbacks through a locked import",
                  _locked_indexed_record_callbacks, lane="toolchain"),
             Case("exported indexed records retain their identity and extent through locked builds",
