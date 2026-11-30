@@ -2984,8 +2984,11 @@ class _CoreLowerer:
                             pat, rhs_term, rhs_ty, body_node, env, gvars,
                             motive_uid=self._fresh_uid(), expected_ty=expected_ty,
                         )
-                    return self._lower_single_constructor_unpack(
-                        pat, rhs_term, rhs_ty, body_node, expected_ty, env, gvars,
+                    if not isinstance(rhs_ty, IRBox):
+                        raise self.protocol.error("unsupported", "graded constructor let requires an indexed record or Box", pat)
+                    return self._lower_box_elimination(
+                        pat, rhs_term, rhs_ty, body_node, env, gvars,
+                        motive_uid=self._fresh_uid(), expected_ty=expected_ty,
                     )
                 if pat["kind"] == "tuple_pattern":
                     return self._lower_tuple_unpack(pat, rhs_term, rhs_ty, body_node, expected_ty, env, gvars)
@@ -3322,30 +3325,55 @@ class _CoreLowerer:
                 fields.append(argument)
         return fields
 
-    def _lower_single_constructor_unpack(
+    def _lower_box_elimination(
         self,
         pat: Node,
-        rhs_term: IRTerm,
-        rhs_ty: IRTy,
+        scrut_term: IRTerm,
+        scrut_ty: IRBox,
         body_node: Node,
-        expected_ty: IRTy | None,
         env: Mapping[str, tuple[int, str, IRTy]],
         gvars: Mapping[str, int],
+        *,
+        motive_uid: int,
+        expected_ty: IRTy | None,
+        motive_node: Node | None = None,
+        kappa: GExpr | None = None,
     ) -> IRLetBox:
-        cname = _name(pat["name"])
+        if pat["kind"] != "constructor_pattern" or not self._is_box_name(_name(pat["name"]), pat):
+            raise self.protocol.error("grade", "Box scrutinee must match a Box constructor pattern", pat)
         pargs = cast("list[Node]", pat["arguments"])
-        if not self._is_box_name(cname, pat) or len(pargs) != 1 or not isinstance(rhs_ty, IRBox):
-            raise self.protocol.error("unsupported", f"let-pattern '{cname}' requires Box<T, q>", pat)
-        bpat = pargs[0]
-        bname = _name(bpat["name"])
-        kappa = _gzero(self.domain)
+        if len(pargs) != 1 or pargs[0]["kind"] not in {"binding_pattern", "wildcard_pattern"}:
+            raise self.protocol.error("unsupported", "graded Box patterns require one binding or wildcard", pat)
+        [bpat] = pargs
+        bname = _name(bpat["name"]) if bpat["kind"] == "binding_pattern" else "_"
         xuid = self._fresh_uid()
-        muid = self._fresh_uid()
+        motive_ty = expected_ty
+        if motive_node is not None:
+            mot_env = dict(env)
+            mot_env[_name(motive_node["name"])] = (motive_uid, "unbox", scrut_ty)
+            motive_ty = self._lower_type(cast("Node", motive_node["type"]), mot_env, gvars)
+        elif motive_ty is not None and isinstance(scrut_term, IRVar):
+            # Abstract the stable box for
+            # [motive specialization](../../docs/extensions/graded-foundation.md#dependent-data-and-elimination).
+            motive_ty = _subst_uid_ty(motive_ty, scrut_term.uid, rep_idx=IRIdxVar(motive_uid))
+
+        analyzer = _IRAnalyzer(self.domain, infer_holes=self.infer_grades)
+        body_expected = motive_ty
+        if motive_ty is not None and isinstance(scrut_ty.inner, IRNat):
+            body_expected = analyzer._subst_box_nat_ty(motive_ty, motive_uid, scrut_ty.grade, IRIdxVar(xuid))
         local_env = dict(env)
-        local_env[bname] = (xuid, "val", rhs_ty.inner)
-        bod = self._lower_expr(body_node, local_env, gvars, expected_ty=expected_ty)
-        bod_ty, _, _ = _IRAnalyzer(self.domain, infer_holes=self.infer_grades).infer(bod)
-        return IRLetBox(xuid, bname, tuple(_span(bpat)), kappa, muid, expected_ty or bod_ty, rhs_term, bod)
+        if bname != "_":
+            local_env[bname] = (xuid, "val", scrut_ty.inner)
+        body = self._lower_expr(body_node, local_env, gvars, expected_ty=body_expected)
+        if motive_ty is None:
+            analyzer.env_types.update((uid, ty) for uid, _, ty in local_env.values())
+            analyzer.env_types[xuid] = scrut_ty.inner
+            motive_ty, _, _ = analyzer.infer(body)
+            if xuid in analyzer.ty_demand(motive_ty):
+                raise self.protocol.error("grade", "dependent Box elimination requires an expected result type", body_node)
+        if kappa is None:
+            kappa = analyzer.ty_demand(motive_ty).get(motive_uid, _gzero(self.domain))
+        return IRLetBox(xuid, bname, tuple(_span(bpat)), kappa, motive_uid, motive_ty, scrut_term, body)
 
     def _lower_tuple_unpack(
         self,
@@ -3479,28 +3507,14 @@ class _CoreLowerer:
         if isinstance(scrut_ty, IRBox):
             if len(cases) != 1:
                 raise self.protocol.error("grade", "Box match requires exactly 1 Box(...) branch", node)
-            pat = cast("Node", cases[0]["pattern"])
-            if pat["kind"] != "constructor_pattern" or not self._is_box_name(_name(pat["name"]), pat):
-                raise self.protocol.error("grade", "Box scrutinee must match a Box constructor pattern", pat)
-            pargs = cast("list[Node]", pat["arguments"])
-            bpat = pargs[0]
-            bname = _name(bpat["name"]) if bpat.get("name") else "v"
-            xuid = self._fresh_uid()
-            mot_env = dict(env)
-            mot_env[mot_var] = (muid, "unbox", scrut_ty)
-            if motive_node is not None:
-                motive_ty = self._lower_type(cast("Node", motive_node["type"]), mot_env, gvars)
-            else:
-                motive_ty = expected_ty if expected_ty is not None else IRNat()
-            if not explicit_kappa:
-                kappa_g = an.ty_demand(motive_ty).get(muid, _gzero(self.domain))
-            else:
+            if explicit_kappa:
                 self._register_binder(f"{mot_var}(motive)", _span(motive_node or node), kappa_g, kappa_g, True, role="motive", uid=0)
-            bod_env = dict(env)
-            bod_env[bname] = (xuid, "val", scrut_ty.inner)
-            bod_exp = an._subst_box_nat_ty(motive_ty, muid, scrut_ty.grade, IRIdxVar(xuid)) if isinstance(scrut_ty.inner, IRNat) else motive_ty
-            bod_term = self._lower_expr(cast("Node", cases[0]["value"]), bod_env, gvars, expected_ty=bod_exp)
-            return IRLetBox(xuid, bname, tuple(_span(bpat)), kappa_g, muid, motive_ty, scrut_term, bod_term)
+            arm = cases[0]
+            return self._lower_box_elimination(
+                cast("Node", arm["pattern"]), scrut_term, scrut_ty, cast("Node", arm["value"]), env, gvars,
+                motive_uid=muid, expected_ty=expected_ty, motive_node=motive_node,
+                kappa=kappa_g if explicit_kappa else None,
+            )
 
         # Lower dependent pair / Sigma match
         if isinstance(scrut_ty, IRSigma):

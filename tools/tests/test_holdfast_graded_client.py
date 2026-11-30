@@ -1152,6 +1152,21 @@ public definition Nat ReadPacked(Nat n @ NatExact(1)) => Provider.Pack(n).Value;
 public definition Nat ReadCallback(Fn(Nat x @ NatExact(1)) -> Provider.Box<Nat, 1> pack @ NatExact(1),
     Nat n @ NatExact(1)) => pack(n).Value;
 public definition Nat ReadThroughCallback(Nat n @ NatExact(1)) => ReadCallback(Provider.Pack, n);
+public definition (Nat, Fn(Vec<Nat, (packed.Value)> data @ NatExact(1)) -> Vec<Nat, (packed.Value)>)
+    ReadMatch(Provider.Box<Nat, 1> packed @ NatExact(1, 2)) =>
+    match (packed) {
+        Provider.Box(value) => (value,
+            (Vec<Nat, (Provider.Box<Nat, 1>(value).Value)> data @ NatExact(1)) => data),
+    };
+public definition (Nat, Fn(Vec<Nat, (packed.Value)> data @ NatExact(1)) -> Vec<Nat, (packed.Value)>)
+    ReadLet(Provider.Box<Nat, 1> packed @ NatExact(1, 2)) =>
+    let Provider.Box(value) = packed in (value, (data @ NatExact(1)) => data);
+public definition (Nat, bool) ReadComputed(Nat n @ NatExact(1)) =>
+    let result @ NatExact(1, 0) = match (Provider.Pack(n)) {
+        Provider.Box(value) => (value, true),
+    } in result;
+public definition (Nat, bool) ReadComputedLet(Nat n @ NatExact(1), bool flag @ NatExact(1, 0)) =>
+    let result @ NatExact(1, 0) = (let Provider.Box(value) = Provider.Pack(n) in (value, flag)) in result;
 """
     with tempfile.TemporaryDirectory(prefix="holdfast-box-result-projection-") as temporary:
         workspace = Path(temporary)
@@ -1173,7 +1188,11 @@ public definition Nat ReadThroughCallback(Nat n @ NatExact(1)) => ReadCallback(P
             provider_source = provider.replace("NatExact(1)", annotation).replace("NatExact", domain).replace(
                 "Box<Nat, 1>", box_type,
             )
-            consumer_source = consumer.replace("NatExact(1)", annotation).replace("Box<Nat, 1>", box_type)
+            consumer_source = (
+                consumer.replace("NatExact(1)", annotation)
+                .replace("NatExact", domain)
+                .replace("Box<Nat, 1>", box_type)
+            )
             lib.write_text(provider_source, encoding="utf-8")
             client.write_text(consumer_source, encoding="utf-8")
             relock()
@@ -1182,23 +1201,38 @@ public definition Nat ReadThroughCallback(Nat n @ NatExact(1)) => ReadCallback(P
             checked = bundle.read_bytes()
             emitted = str(json.loads(checked)["modules"]["BoxClient"])
             ensure(all(f"Graded replay {name} {domain}: SHA256" in emitted for name in (
-                "ReadPacked", "ReadCallback", "ReadThroughCallback",
-            )), "boxed callable projection lost its graded replay")
+                "ReadPacked", "ReadCallback", "ReadThroughCallback", "ReadMatch", "ReadLet", "ReadComputed",
+                "ReadComputedLet",
+            )), "boxed callable projection or elimination lost its graded replay")
 
             [module] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
             [read] = re.findall(r"^Definition (\S+_ReadPacked) :", emitted, re.MULTILINE)
             [read_callback] = re.findall(r"^Definition (\S+_ReadThroughCallback) :", emitted, re.MULTILINE)
+            [read_match] = re.findall(r"^Definition (\S+_ReadMatch) :", emitted, re.MULTILINE)
+            [read_let] = re.findall(r"^Definition (\S+_ReadLet) :", emitted, re.MULTILINE)
+            [read_computed] = re.findall(r"^Definition (\S+_ReadComputed) :", emitted, re.MULTILINE)
+            [read_computed_let] = re.findall(r"^Definition (\S+_ReadComputedLet) :", emitted, re.MULTILINE)
+            [pack] = re.findall(r"^Definition (\S+_Pack) :", emitted, re.MULTILINE)
             verified, _ = rocq_cache.use_cached_prelude(emitted + f"""
 Import {module}.
 Theorem read_box_results : forall n : nat, {read} n = n + 1 /\\ {read_callback} n = n + 1.
 Proof. split; reflexivity. Qed.
+Theorem open_box_results : forall n (data : @holdfast_Vec nat (n + 1)) flag,
+  fst ({read_match} ({pack} n)) = n + 1 /\\
+  snd ({read_match} ({pack} n)) data = data /\\
+  fst ({read_let} ({pack} n)) = n + 1 /\\
+  snd ({read_let} ({pack} n)) data = data /\\
+  {read_computed} n = (n + 1, true) /\\
+  {read_computed_let} n flag = (n + 1, flag).
+Proof. repeat split; reflexivity. Qed.
 Print Assumptions read_box_results.
+Print Assumptions open_box_results.
 """, workspace)
             unit = f"BoxProjection{domain}"
             (workspace / f"{unit}.v").write_text(verified, encoding="utf-8")
             replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
                                     capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
-            solver_ledger.audit(replay.stdout, 1, unit, ())
+            solver_ledger.audit(replay.stdout, 2, unit, ())
             rocq_cache.check_kernel(workspace, [unit])
 
             client.write_text(consumer_source.replace(
@@ -1208,6 +1242,16 @@ Print Assumptions read_box_results.
             status, output, error = _parser_command(build_command)
             ensure(status == 1 and not output and "computation demand" in error, error)
             ensure(bundle.read_bytes() == checked, "undergraded box projection replaced the checked bundle")
+
+            client.write_text(consumer_source.replace(
+                f"ReadMatch(Provider.{box_type} packed @ {domain}(1, 2))",
+                f"ReadMatch(Provider.{box_type} packed @ {domain}(1, 1))",
+            ), encoding="utf-8")
+            relock()
+            status, output, error = _parser_command(build_command)
+            ensure(status == 1 and not output and "type-use demand" in error
+                   and re.search(r"^build-package:[1-9]\d*:[1-9]\d*: grade: module 'BoxClient':", error) is not None, error)
+            ensure(bundle.read_bytes() == checked, "undergraded box elimination replaced the checked bundle")
 
             client.write_text(consumer_source, encoding="utf-8")
             relock()
@@ -1535,7 +1579,7 @@ def cases() -> list[Case]:
                  lane="toolchain"),
             Case("graded box callable and locked module interfaces", _locked_graded_box_import,
                  lane="toolchain"),
-            Case("computed box projections retain graded locked callable interfaces",
+            Case("locked box projections and eliminators retain graded callable interfaces",
                  _locked_box_result_projection, lane="toolchain"),
             Case("locked box construction and elimination respect the provider domain",
                  _locked_box_declaration_domain, lane="toolchain")]
