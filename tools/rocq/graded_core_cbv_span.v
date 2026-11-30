@@ -100,6 +100,56 @@ Proof.
   - split; reflexivity.
 Qed.
 
+Definition span_state_agrees (left right : byte_span) : Prop :=
+  span_descriptor left = span_descriptor right /\
+  forall index, span_read left index = span_read right index.
+
+Theorem checked_scoped_consumer_observations_agree : forall (D : JoinDomain)
+    fuel theta (env : cenv D) (consumer : cterm D) rows left_input right_input left right,
+  ErasureDomain D ->
+  source_check_core_sub env consumer CNat = Ok rows ->
+  erasure_wf_cterm env consumer ->
+  span_state_agrees (final_state left) (final_state right) ->
+  trace left = trace right ->
+  (match result left, result right with
+   | Returned left_payload, Returned right_payload =>
+       exists erased_input left_value right_value,
+         EnvRel theta env (hd [] rows) (left_input left_payload) erased_input /\
+         EnvRel theta env (hd [] rows) (right_input right_payload) erased_input /\
+         eval_cterm fuel (left_input left_payload) consumer = Some (RNat left_value) /\
+         eval_cterm fuel (right_input right_payload) consumer = Some (RNat right_value)
+   | Failed left_reason, Failed right_reason => left_reason = right_reason
+   | _, _ => False
+   end) ->
+  let evaluated_left := evaluate_scoped_consumer fuel consumer left_input left in
+  let evaluated_right := evaluate_scoped_consumer fuel consumer right_input right in
+  span_state_agrees (final_state evaluated_left) (final_state evaluated_right) /\
+  trace evaluated_left = trace evaluated_right /\
+  result evaluated_left = result evaluated_right.
+Proof.
+  intros D fuel theta env consumer rows left_input right_input left right
+    domain checked well_formed state_agrees trace_agrees outcome.
+  destruct left as [left_state left_trace [left_payload | left_reason]];
+    destruct right as [right_state right_trace [right_payload | right_reason]];
+    cbn [evaluate_scoped_consumer continue_scoped_argument final_state trace result] in *;
+    try contradiction.
+  - destruct outcome as
+      (erased & left_value & right_value & left_related & right_related & left_run & right_run).
+    destruct (core_source_open_sub_erasure_sound D fuel theta env
+      consumer CNat rows _ _ _ domain checked well_formed left_related left_run)
+      as (left_erased & left_evaluated & left_value_related).
+    destruct (core_source_open_sub_erasure_sound D fuel theta env
+      consumer CNat rows _ _ _ domain checked well_formed right_related right_run)
+      as (right_erased & right_evaluated & right_value_related).
+    inversion left_value_related; subst left_erased.
+    inversion right_value_related; subst right_erased.
+    rewrite left_evaluated in right_evaluated.
+    split; [exact state_agrees |]. split; [exact trace_agrees |].
+    rewrite left_run, right_run. congruence.
+  - split; [exact state_agrees |]. split; [exact trace_agrees |].
+    now subst right_reason.
+Qed.
+
 Definition evaluate_slice_consumer {D : JoinDomain} fuel (consumer : cterm D)
     (source_input : nat -> list (@crval D)) argument owner :=
   evaluate_scoped_consumer fuel consumer source_input (run_slice_argument argument owner).
