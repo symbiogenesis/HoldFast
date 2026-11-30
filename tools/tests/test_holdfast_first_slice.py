@@ -774,6 +774,10 @@ def _packet_contextual_literals() -> None:
                "kernel-subject packet failed to emit the behavioral harness and its seventh perturbation")
         ensure("holdfast_span_restore" not in generated and "CopyPacketToDst(" in generated,
                "checked lowering lost the mutating helper or emitted a descriptor self-copy for restoration")
+        entry = generated[generated.index("void PrepareAndValidatePacket("):].split("\n}\n", 1)[0]
+        ensure(entry.count("holdfast_span_fill(") == 1
+               and entry.index("actualChecksum != expectedChecksum") < entry.index("CopyPacketToDst("),
+               "checksum rejection must use the original clear and skip copying")
 
         stale = copy.deepcopy(parsed)
         declarations = holdfast_first_slice._extract_decl_map(stale)
