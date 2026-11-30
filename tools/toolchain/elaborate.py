@@ -65,6 +65,9 @@ from toolchain.elaborate_types import (
     GallinaOrigin,
     Node,
     PackageScope,
+    RuntimeSignature,
+    RuntimeSite,
+    RuntimeTyping,
     _app,
     _apps,
     _Binding,
@@ -87,6 +90,7 @@ from toolchain.elaborate_types import (
     _UnionCtor,
     _UnionInfo,
     _var_bit,
+    runtime_site,
 )
 from toolchain.elaborate_whnf import _WhnfMixin
 from toolchain.elaboration_trace import Recorder as UnfoldingRecorder
@@ -166,6 +170,8 @@ class _Elaborator(
         self.inline_assertions: list[tuple[tuple[int, int], str]] = []
         self.contextual_literal_types: dict[int, str] = {}
         self.integer_operations: dict[int, tuple[str, str]] = {}
+        self.runtime_signatures: dict[int, RuntimeSignature] = {}
+        self.runtime_value_types: dict[RuntimeSite, str | None] = {}
         self.serial = 0 if builtins is None else builtins.serial
         self.binder_stride = 1
         self.work = MAX_WORK
@@ -935,6 +941,31 @@ class _Elaborator(
         if resolved.kind == "const" and isinstance(resolved.value, str):
             return _INT_SPECS.get(resolved.value)
         return None
+
+    def _runtime_representation(self, type_term: _Term) -> str | None:
+        head, arguments = self.spine(self.resolve(type_term))
+        if head.kind != "const":
+            return None
+        name = cast("str", head.value)
+        if spec := _INT_SPECS.get(name):
+            return spec.name
+        if head in (_BOOL, _UNIT, _NAT):
+            return name
+        if name == "Span" and arguments == [_U8]:
+            return name
+        if name == "holdfast_Result":
+            return "Result"
+        if record := self.records_by_type.get(name):
+            return record.name
+        if union := self.unions_by_type.get(name):
+            return union.name
+        return None
+
+    def _note_runtime_type(self, node: Node, type_term: _Term) -> None:
+        site = runtime_site(node)
+        representation = self._runtime_representation(type_term)
+        if self.runtime_value_types.setdefault(site, representation) != representation:
+            self.runtime_value_types[site] = None
 
     def meta(self, value_type: _Term, environment: dict[str, _Binding]) -> _Term:
         index = len(self.metas)
@@ -2896,6 +2927,8 @@ class _Elaborator(
             return self.check(self.node(node["body"]), expected, self.local(self.node(node["binding"]), environment),
                               index_equations=index_equations)
         if node["kind"] == "if_expression":
+            if self.in_executable_function and not self.in_inline_proof:
+                self._note_runtime_type(node, expected)
             return self.if_expression(node, environment, expected).term
         if node["kind"] == "with_expression":
             return self.with_expression(node, environment, expected).term
@@ -2932,11 +2965,15 @@ class _Elaborator(
             res_u = self._elaborate_unary(node, environment, expected_int=expected)
             self.site = node
             self.unify(res_u.type, expected)
+            if self.in_executable_function and not self.in_inline_proof:
+                self._note_runtime_type(node, expected)
             return res_u.term
         if node["kind"] == "binary" and self._int_spec(expected) is not None:
             res_b = self._elaborate_binary(node, environment, expected_int=expected)
             self.site = node
             self.unify(res_b.type, expected)
+            if self.in_executable_function and not self.in_inline_proof:
+                self._note_runtime_type(node, expected)
             return res_b.term
         prev_expected_call = self.expected_call_type
         if node["kind"] == "call":
@@ -3423,6 +3460,8 @@ def _elaborate_module(
                                       if message is not None
                                   }),
                                   integer_operations=MappingProxyType(elaborator.integer_operations.copy()),
+                                  runtime=RuntimeTyping(MappingProxyType(elaborator.runtime_signatures.copy()),
+                                                        MappingProxyType(elaborator.runtime_value_types.copy())),
                                   borrow_origins=tuple(elaborator.borrow_origin_observations or ())), elaborator
     except RecursionError as error:
         raise protocol.error("limit", "elaboration nesting exceeds the host stack bound") from error

@@ -27,6 +27,7 @@ from toolchain.elaborate_types import (
     _UNIT,
     _USIZE,
     Node,
+    RuntimeSignature,
     _app,
     _apps,
     _Binding,
@@ -3778,6 +3779,13 @@ class _DeclarationsMixin:
             emitted = f"{self.emission_prefix}_d{len(self.output)}_{name}"
             if kind == "function":
                 self.checked_resource_consumers.add(emitted)
+                self.runtime_signatures[cast("list[int]", node["span"])[0]] = RuntimeSignature(
+                    name,
+                    tuple((pname, self._runtime_representation(environment[pname].type))
+                          for parameter in parameters if parameter["name"] is not None
+                          for pname in (self.name(parameter["name"]),)),
+                    self._runtime_representation(result),
+                )
             if kind in {"function", "definition", "property"}:
                 phase_body = self.node(node["value"]) if kind == "property" else body_node
                 self._classify_phase(emitted, phase_body, executable=kind == "function")

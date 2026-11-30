@@ -49,6 +49,8 @@ from toolchain.atomic import publish_report
 from toolchain.elaborate_types import (
     _INT_SPECS,
     CheckedElaboration,
+    RuntimeSignature,
+    RuntimeTyping,
     _int_term,
     _parse_numeric_magnitude,
 )
@@ -1275,20 +1277,23 @@ def _span_call_method(expr: dict[str, object], *methods: str) -> str | None:
 
 def _lower_function_to_c(
     decl: dict[str, object],
+    signature: RuntimeSignature,
+    runtime: RuntimeTyping,
     ctor_map: dict[str, int],
     record_fields: dict[str, list[tuple[str, str]]],
     literal_type: Callable[[dict[str, object]], str],
-    function_results: dict[str, str],
+    function_names: set[str],
     resolve_call: Callable[[dict[str, object]], str],
     integer_operation: Callable[[dict[str, object]], tuple[str, str]],
     observations: list[dict[str, object]] | None = None,
 ) -> str:
-    fname = _node_text(decl.get("name"))
-    params = cast("list[dict[str, object]]", decl.get("parameters", []))
-    _, ret_type = _type_info(decl.get("result"))
+    fname = signature.name
+    ret_type = signature.result
     body = decl.get("body")
     if not isinstance(body, dict) or body.get("kind") != "block":
         raise ValueError(f"function {fname} missing executable AST block body")
+    if ret_type is None:
+        raise ValueError(f"function {fname} has no checked runtime result representation")
 
     ptr_spans: set[str] = set()
     c_params: list[str] = []
@@ -1304,9 +1309,9 @@ def _lower_function_to_c(
     else:
         c_ret = _c_scalar_type(ret_type)
 
-    for param in params:
-        pname = _node_text(param.get("name"))
-        _, ptype = _type_info(param.get("type"))
+    for pname, ptype in signature.parameters:
+        if ptype is None:
+            raise ValueError(f"parameter {pname} of {fname} has no checked runtime representation")
         if ptype == "Span":
             ptr_spans.add(pname)
             c_params.append(f"struct holdfast_span_byte *{pname}")
@@ -1324,46 +1329,18 @@ def _lower_function_to_c(
         if all(existing != vname for _, existing in local_scalars):
             local_scalars.append((c_ty, vname))
 
-    def infer_local_type(stmt: dict[str, object]) -> tuple[bool, str]:
-        ty_node = stmt.get("type")
-        if isinstance(ty_node, dict):
-            _, tname = _type_info(ty_node)
-            return (tname == "Span"), _c_scalar_type(tname)
-        val = cast("dict[str, object]", stmt.get("value", {}))
-        if _span_call_method(val) is not None:
-            return True, "struct holdfast_span_byte"
-        vkind = str(val.get("kind", ""))
-        if vkind == "nat":
-            return False, _c_scalar_type(literal_type(val))
-        if vkind == "index":
-            return False, "unsigned char"
-        if vkind == "call":
-            callee = val.get("callee")
-            if (
-                isinstance(callee, dict)
-                and callee.get("kind") == "member"
-                and _node_text(callee.get("value")) == "usize"
-                and _node_text(callee.get("name")) == "From"
-            ):
-                return False, "unsigned long"
-            if isinstance(callee, dict) and callee.get("kind") == "name":
-                return False, _c_scalar_type(function_results[resolve_call(val)])
-        if vkind == "unary" and _node_text(val.get("operator")) == "~":
-            return False, _c_scalar_type(integer_operation(val)[1])
-        if vkind == "binary" and _node_text(val.get("operator")) in {"+", "-", "*", "/", "%", "&", "|", "^"}:
-            return False, _c_scalar_type(integer_operation(val)[1])
-        raise ValueError(f"cannot infer local C type for statement in {fname}: {stmt!r}")
-
     def collect_locals(stmts: list[dict[str, object]]) -> None:
         for st in stmts:
             skind = str(st.get("kind", ""))
-            if skind in ("var", "let"):
+            if skind in ("var", "let", "typed_local"):
                 vname = _node_text(st.get("name"))
-                is_span, c_ty = infer_local_type(st)
-                if is_span:
+                representation = runtime.representation(st)
+                if representation == "Span":
                     add_local_span(vname)
+                elif representation == "Nat":
+                    raise ValueError(f"packet local {vname} requires an explicit type annotation or suffix")
                 else:
-                    add_local_scalar(c_ty, vname)
+                    add_local_scalar(_c_scalar_type(representation), vname)
             elif skind == "foreach":
                 iname = _node_text(st.get("name"))
                 add_local_scalar("unsigned long", iname)
@@ -1393,9 +1370,8 @@ def _lower_function_to_c(
                 return f"&{vname}"
         raise ValueError(f"expected Span variable in {fname}, got {expr!r}")
 
-    scalar_types = {**{_node_text(p.get("name")): _c_scalar_type(_type_info(p.get("type"))[1]) for p in params},
-                    **{name: c_ty for c_ty, name in local_scalars}}
-    used_names = {*scalar_types, *local_spans, *ptr_spans, *function_results, "out"}
+    used_names = {*(name for name, _ in signature.parameters), *(name for _, name in local_scalars),
+                  *local_spans, *function_names, "out"}
     backing = "backing"
     while backing in used_names:
         backing += "_"
@@ -1412,32 +1388,6 @@ def _lower_function_to_c(
                 add_local_scalar(c_ty, name)
                 return name
 
-    def scalar_type(node: dict[str, object]) -> str:
-        kind = node["kind"]
-        if kind == "name":
-            return "int" if _node_text(node) in ctor_map else scalar_types[_node_text(node)]
-        if kind == "nat":
-            return _c_scalar_type(literal_type(node))
-        if kind == "bool":
-            return "int"
-        if kind == "index":
-            return "unsigned char"
-        if kind == "member":
-            return "int" if _node_text(node["name"]) == "Tag" else "unsigned long"
-        if kind == "unary":
-            return "int" if _node_text(node["operator"]) == "!" else scalar_type(_unwrap_arg(node["value"]))
-        if kind == "binary":
-            if _node_text(node["operator"]) in ("==", "!=", "<", "<=", ">", ">=", "&&", "||"):
-                return "int"
-            return _c_scalar_type(integer_operation(node)[1])
-        if kind == "call":
-            callee = _unwrap_arg(node["callee"])
-            if callee.get("kind") == "member":
-                return "int" if _span_call_method(node, "Disjoint") is not None else "unsigned long"
-            name = _node_text(callee)
-            return "int" if name in ctor_map else _c_scalar_type(function_results[resolve_call(node)])
-        raise ValueError(f"unsupported scalar argument {node!r} in {fname}")
-
     def ordered(nodes: list[dict[str, object]], prefix: list[str]) -> list[str]:
         # Span arguments denote stable addresses. Scalar arguments can read or change the referenced storage.
         values = []
@@ -1448,7 +1398,7 @@ def _lower_function_to_c(
                 continue
             value = lower_expr(node, prefix)
             if len(nodes) > 1 and node["kind"] not in ("bool", "nat", "name"):
-                saved = temp(scalar_type(node))
+                saved = temp(_c_scalar_type(runtime.representation(node)))
                 prefix.append(f"{saved} = {value};")
                 value = saved
             values.append(value)
@@ -1577,7 +1527,7 @@ def _lower_function_to_c(
                 continue
             prefix: list[str] = []
             first_line = len(out_lines)
-            if skind in ("var", "let"):
+            if skind in ("var", "let", "typed_local"):
                 vname = _node_text(st.get("name"))
                 val = cast("dict[str, object]", st.get("value", {}))
                 if vname in local_spans:
@@ -1776,8 +1726,13 @@ def lower_to_c(
     union_c, ctor_map = _lower_union_to_c(decl_map["ValidationError"])
     record_c, packet_fields = _lower_record_to_c(decl_map["ValidatedPacket"])
     record_fields = {"ValidatedPacket": packet_fields}
-    function_results = {name: _type_info(decl_map[name].get("result"))[1] for name, kind in required_callables if kind == "function"}
-    functions_by_site = {cast("list[int]", decl_map[name]["span"])[0]: name for name in function_results}
+    functions = [decl_map[name] for name, kind in required_callables if kind == "function"]
+    function_sites = [cast("list[int]", function["span"])[0] for function in functions]
+    if any(site not in checked.runtime.signatures for site in function_sites):
+        raise ValueError("packet functions lack checked runtime signatures")
+    signatures = [checked.runtime.signatures[site] for site in function_sites]
+    functions_by_site = dict(zip(function_sites, (signature.name for signature in signatures), strict=True))
+    function_names = set(functions_by_site.values())
 
     def resolve_call(node: dict[str, object]) -> str:
         site = checked.call_declarations.get(cast("list[int]", node["span"])[0])
@@ -1794,14 +1749,9 @@ def lower_to_c(
         return fact
 
     fn_c_blocks = [
-        _lower_function_to_c(decl_map[fn_name], ctor_map, record_fields, literal_type, function_results,
-                             resolve_call, integer_operation, observations)
-        for fn_name in (
-            "WritePacket8",
-            "CopyPacketToDst",
-            "ComputePacketChecksum",
-            "PrepareAndValidatePacket",
-        )
+        _lower_function_to_c(function, signature, checked.runtime, ctor_map, record_fields, literal_type,
+                             function_names, resolve_call, integer_operation, observations)
+        for function, signature in zip(functions, signatures, strict=True)
     ]
     lowered_functions_c = "\n\n".join(fn_c_blocks)
 

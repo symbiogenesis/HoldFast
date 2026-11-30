@@ -5,7 +5,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cache
-from typing import Literal, override
+from typing import Literal, cast, override
 
 from toolchain.ast import MAX_LITERAL_DIGITS
 from toolchain.borrow_origins import ReturnOrigins
@@ -39,6 +39,35 @@ class GallinaOrigin:
     stage: str
 
 
+type Node = dict[str, object]
+type RuntimeSite = tuple[str, int, int]
+
+
+def runtime_site(node: Node) -> RuntimeSite:
+    start, end = cast("list[int]", node["span"])
+    return cast("str", node["kind"]), start, end
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeSignature:
+    name: str
+    parameters: tuple[tuple[str, str | None], ...]
+    result: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeTyping:
+    """Representations resolved during executable checking, with exact source sites."""
+
+    signatures: Mapping[int, RuntimeSignature]
+    value_types: Mapping[RuntimeSite, str | None]
+
+    def representation(self, node: Node) -> str:
+        if (representation := self.value_types.get(runtime_site(node))) is None:
+            raise ValueError(f"no checked runtime representation for {node['kind']} at {node['span']}")
+        return representation
+
+
 @dataclass(frozen=True)
 class CheckedElaboration(Elaboration):
     source_sha256: str
@@ -49,15 +78,12 @@ class CheckedElaboration(Elaboration):
     constructor_suggestions: Mapping[int, str]
     semantic_lints: Mapping[tuple[str, int], str]
     integer_operations: Mapping[int, tuple[str, str]]
+    runtime: RuntimeTyping
     borrow_origins: tuple[ReturnOrigins, ...] = ()
 
     @staticmethod
     def encode_syntax(parsed: object) -> bytes:
         return json.dumps(parsed, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("ascii")
-
-
-type Node = dict[str, object]
-
 
 
 _HAS_META = 1 << 64

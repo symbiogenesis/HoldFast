@@ -21,6 +21,7 @@ from toolchain import (
 )
 from toolchain import parser, solver_ledger
 from toolchain.ast import HoldFastError
+from toolchain.elaborate_types import RuntimeSignature, RuntimeTyping, runtime_site
 
 INDEPENDENT_CASES = True
 
@@ -572,21 +573,20 @@ def _purecap_error_branch_profile() -> None:
 
 def _ordered_scalar_calls() -> None:
     def call(name: str, *values: Node) -> Node:
-        return {"kind": "call", "callee": {"kind": "name", "name": {"text": name}},
+        return {"kind": "call", "span": [len(name), len(name) + 1], "callee": {"kind": "name", "name": {"text": name}},
                 "arguments": [{"kind": "argument", "value": v} for v in values]}
 
-    bool_type = {"kind": "type", "name": {"text": "bool"}}
-    results = {"Probe": "bool", "First": "bool", "Second": "bool", "Both": "bool"}
+    signature = RuntimeSignature("Probe", (("holdfast_eval_0", "bool"), ("backing", "bool")), "bool")
+    first, second = call("First"), call("Second")
+    runtime = RuntimeTyping({}, {runtime_site(node): "bool" for node in (first, second)})
     condition = {"kind": "binary", "operator": {"text": "&&"},
                  "left": {"kind": "name", "name": {"text": "holdfast_eval_0"}},
-                 "right": call("Both", call("First"), call("Second"))}
-    declaration: Node = {"name": {"text": "Probe"}, "result": bool_type,
-                         "parameters": [{"name": {"text": "holdfast_eval_0"}, "type": bool_type},
-                                        {"name": {"text": "backing"}, "type": bool_type}],
-                         "body": {"kind": "block", "statements": [{"kind": "return", "value": condition}]}}
-    code = holdfast_first_slice._lower_function_to_c(declaration, {}, {}, lambda _: "usize", results,
-                                                lambda node: holdfast_first_slice._node_text(node["callee"]),
-                                                lambda _: ("&&", "bool"))
+                 "right": call("Both", first, second)}
+    declaration: Node = {"body": {"kind": "block", "statements": [{"kind": "return", "value": condition}]}}
+    code = holdfast_first_slice._lower_function_to_c(
+        declaration, signature, runtime, {}, {}, lambda _: "usize", {"Probe", "First", "Second", "Both"},
+        lambda node: holdfast_first_slice._node_text(node["callee"]), lambda _: ("&&", "bool"),
+    )
     expected = """    holdfast_eval_3 = holdfast_eval_0;
     if (holdfast_eval_3) {
         holdfast_eval_1 = First(backing_);

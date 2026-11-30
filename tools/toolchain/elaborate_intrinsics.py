@@ -3379,6 +3379,8 @@ class _IntrinsicsMixin:
         self: _Elaborator, node: Node, environment: dict[str, _Binding], *, standalone_call: bool = False
     ) -> _Binding:
         binding = self._expression(node, environment, standalone_call=standalone_call)
+        if self.in_executable_function and not self.in_inline_proof:
+            self._note_runtime_type(node, binding.type)
         if self.specification_values:
             resolved, _ = self.spine(self.resolve(binding.term))
             if resolved.kind == "const" and str(resolved.value) in self.specification_values:

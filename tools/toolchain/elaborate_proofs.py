@@ -2720,6 +2720,9 @@ class _ProofsMixin:
     ) -> dict[str, _Binding]:
         previous_keys = set(environment)
         extended = self.local(statement, environment)
+        if (self.in_executable_function and not self.in_inline_proof
+                and statement["kind"] in {"let", "typed_local", "var"}):
+            self._note_runtime_type(statement, extended[self.name(statement["name"])].type)
         for new_key in set(extended) - previous_keys:
             bound = extended[new_key]
             if self._is_prop_type(bound.type):
