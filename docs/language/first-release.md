@@ -501,8 +501,10 @@ execution checks. [Qualification implementation](../../tools/toolchain/first_sli
 checks a schema-2 receipt against the checkout and its tools. It regenerates
 Gallina and C, reassembles controls, derives verdicts and error locations from
 transcripts, checks proof exports, replay records, and CompCert inputs, and
-compares regenerated C against the retained inventory. The local inventory
-limit is 4,096 entries and 256 MiB. Missing or substituted artifacts,
+compares regenerated C against the retained inventory. It checks the entire
+foundation inventory against the checkout and the retained assumption ledger,
+including the blocking producers and pending checks. The local artifact
+inventory limit is 4,096 entries and 256 MiB. Missing or substituted artifacts,
 contradictions, and changes during the run cause refusal.
 
 Compiler-enabled receipts also check the entry and return observations for nine

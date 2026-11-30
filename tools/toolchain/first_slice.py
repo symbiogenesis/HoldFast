@@ -905,9 +905,6 @@ def _verify_retained_proof(root: Path, report: dict[str, object], directory: Pat
         (directory / "CapGate.kernel.log").read_text(encoding="utf-8"),
         allowed_axioms=(),
     )
-    inventory = report.get("inventory")
-    assumptions = ("Closed under the global context (0 axioms)" if not trusted
-                   else f"{len(trusted)} solver-trusted axioms; no other assumptions")
     if (type(report.get("assumption_exports_count")) is not int
             or report["assumption_exports_count"] != len(exports)
             or report.get("statements_sha256") != statements_sha256
@@ -915,11 +912,11 @@ def _verify_retained_proof(root: Path, report: dict[str, object], directory: Pat
             or report["solver_trusted_count"] != len(trusted)
             or report.get("solver_trusted_axioms") != reported
             or report.get("accepted") is not (not trusted)
-            or report.get("kernel_checked") is not (not trusted)
-            or not isinstance(inventory, dict)
-            or inventory.get("solver_trusted_obligations") != [entry.as_json() for entry in trusted]
-            or inventory.get("global_assumptions") != assumptions):
+            or report.get("kernel_checked") is not (not trusted)):
         raise ValueError("first-slice receipt source-proof status contradicts its retained assumption ledger")
+    if CheckedElaboration.encode_syntax(report.get("inventory")) != CheckedElaboration.encode_syntax(
+            build_foundation_inventory(trusted)):
+        raise ValueError("first-slice receipt foundation inventory differs from the checkout or retained assumption ledger")
 
 
 def _unqualified_deployed_claims() -> dict[str, str]:
@@ -1034,9 +1031,9 @@ proof {{
     return text.encode("utf-8")
 
 
-def build_foundation_inventory() -> dict[str, object]:
+def build_foundation_inventory(trusted: tuple[solver_ledger.TrustedObligation, ...] | None = None) -> dict[str, object]:
     """Return the checked law, assumption, and blocking-dependency inventory."""
-    return {
+    inventory: dict[str, object] = {
         "carrier_representation": (
             "holdfast_Span (holdfast_ByteStore = nat -> holdfast_u8, Base, Length, Tag, PermRead, PermWrite)"
         ),
@@ -1082,6 +1079,13 @@ def build_foundation_inventory() -> dict[str, object]:
             "User-managed Host CI and Guest CI runs (deferred to user handoff)",
         ],
     }
+    if trusted is not None:
+        inventory["solver_trusted_obligations"] = [entry.as_json() for entry in trusted]
+        inventory["global_assumptions"] = (
+            f"{len(trusted)} solver-trusted axioms; no other assumptions" if trusted
+            else "Closed under the global context (0 axioms)"
+        )
+    return inventory
 
 
 def _extract_decl_map(parsed: object) -> dict[str, dict[str, object]]:
@@ -2591,12 +2595,6 @@ def _qualify_attempt(
     entry_observations = _verify_retained_execution(
         {"execution_inputs": _execution_inputs(ccomp_path), "purecap_cheri_runs": purecap_runs,
          "scalar_cold_branch": scalar_cold_branch, "compcert_sail": ccomp_evidence}, directory, dict(_artifacts(directory)))
-    inventory = build_foundation_inventory()
-    inventory["solver_trusted_obligations"] = [entry.as_json() for entry in trusted]
-    inventory["global_assumptions"] = (
-        "Closed under the global context (0 axioms)" if not trusted
-        else f"{len(trusted)} solver-trusted axioms; no other assumptions"
-    )
     return {
         # Acceptance also requires an empty solver-trust ledger.
         "status": "passed",
@@ -2621,7 +2619,7 @@ def _qualify_attempt(
         "scalar_cold_branch": scalar_cold_branch,
         "compcert_sail": ccomp_evidence,
         "target_entry_observations": entry_observations,
-        "inventory": inventory,
+        "inventory": build_foundation_inventory(trusted),
     }
 
 

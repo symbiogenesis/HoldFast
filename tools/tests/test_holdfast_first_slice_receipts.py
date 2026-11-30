@@ -528,6 +528,16 @@ def _binding_checks() -> None:
         ensure("lacks exact-image evidence" in str(raised.exception)
                and "returned_view_authority" in str(raised.exception),
                "host evidence substitution lost its missing target claim")
+        for field, changed in (("blocking_dependencies", {}), ("unrun_or_pending_checks", []),
+                               ("carrier_laws", []), ("validator_contract_obligations", []),
+                               ("scenario_theorems", []), ("carrier_representation", "different carrier")):
+            damaged = copy.deepcopy(report)
+            cast("dict[str, object]", damaged["inventory"])[field] = changed
+            write(damaged)
+            with raises(ValueError, msg=f"changed foundation inventory field {field} was accepted") as raised:
+                slice_harness.verify_bindings(root, receipt)
+            ensure("foundation inventory" in str(raised.exception),
+                   "changed foundation inventory lost its binding diagnostic")
         changed_map = copy.deepcopy(report)
         cast("dict[str, object]", changed_map["lowering_provenance"])["integer_arithmetic_and_literals"] = [
             {"kind": "assignment", "operation": "-", "width": "u8", "span": [0, 1], "c_expression": "(a - b)"}
