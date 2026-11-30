@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+module GradedFallback;
+
+record Box<T, grade q: NatExact>(T Value @ q);
+
+union FallbackSupply<F, V>
+{
+    Empty(F fallback);
+    Present(V value);
+}
+
+public definition Nat ChooseBaseline(bool empty, Nat fallback, Nat value) => if (empty) fallback
+else value;
+
+public definition Nat ChooseSupplied(FallbackSupply<Box<Nat, 1>, Nat> supply @ NatExact(1, 0)) => match (supply) as input: Nat
+{
+    Empty(packed) => match (packed) as box: Nat
+    {
+        Box(fallback) => fallback,
+    }, Present(value) => value,
+};
