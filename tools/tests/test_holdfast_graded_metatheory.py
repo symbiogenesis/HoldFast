@@ -376,7 +376,8 @@ def _source_cbv_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
          "checked_scoped_reborrow_observations_agree",
          "checked_slice_consumer_erasure_preserves_owner", "checked_nested_then_slice_erasure",
          "checked_lending_loop_erasure_preserves_owner", "lending_loop_observations_agree",
-         "checked_lending_loop_observations_agree", "checked_slice_box_erasure_preserves_owner"),
+         "checked_lending_loop_observations_agree", "checked_nested_then_lending_erasure",
+         "checked_lending_reborrow_observations_agree", "checked_slice_box_erasure_preserves_owner"),
         (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span"),
         (("graded_cbv_span_carrier", _PRELUDE),), batch=batch,
     )
@@ -1241,6 +1242,64 @@ Theorem lending_loop_exits_keep_only_the_executed_writebacks :
        lending_result := LendingFailed 0 |}}.
 Proof. repeat split; reflexivity. Qed.
 
+Definition source_nested_lending owner failure steps accept :=
+  continue_lending_execution (run_nested_slice_argument (save_extent failure) owner)
+    (fun extent after => run_source_loop extent steps accept after).
+Definition erased_nested_lending owner failure steps accept :=
+  continue_lending_execution (run_nested_slice_argument (save_extent failure) owner)
+    (fun _ after => run_erased_loop 0 steps accept after).
+
+Theorem nested_lending_erasure_preserves_the_combined_trace_and_frame : forall owner failure steps accept,
+  let erased := erased_nested_lending owner failure steps accept in
+  erased = source_nested_lending owner failure steps accept /\\
+  span_descriptor (lending_owner erased) = span_descriptor owner /\\
+  (forall index,
+    (forall value, ~ In (ElementWritten index value) (lending_trace erased)) ->
+    span_read (lending_owner erased) index = span_read owner index).
+Proof.
+  intros owner failure steps accept. cbn zeta.
+  apply (checked_nested_then_lending_erasure _D 16 [DNat; DNat]
+    source_open_env_1 source_open_term_1 demand_rows source_input (erased_input 0)
+    (save_extent failure) steps accept owner {law} record_checked record_erasure_wf).
+  - intros extent sample. apply (record_inputs_related extent sample).
+  - intros extent sample. exists (sample + sample). reflexivity.
+Qed.
+
+Theorem changing_the_old_nested_byte_preserves_lending_observations : forall failure steps accept,
+  lending_execution_agrees
+    (source_nested_lending initial_owner failure steps accept)
+    (source_nested_lending changed_extent_owner failure steps accept).
+Proof.
+  intros failure steps accept.
+  apply (checked_lending_reborrow_observations_agree _D 16 [DNat; DNat]
+    source_open_env_1 source_open_term_1 demand_rows source_input (erased_input 0)
+    steps accept _ _ {law} record_checked record_erasure_wf).
+  - intros extent sample. apply (record_inputs_related extent sample).
+  - intros extent sample. exists (sample + sample). reflexivity.
+  - apply overwritten_extents_leave_related_owners.
+  - reflexivity.
+  - destruct failure; reflexivity || exact I.
+Qed.
+
+Definition overlapping_steps := map (fun base => lending_step base None) [0; 2; 1].
+
+Theorem nested_lending_reborrow_returns_the_restored_byte :
+  let hit := erased_nested_lending initial_owner None overlapping_steps true in
+  observe_lending_view hit = Some ((at_index 14, at_index 1, true, true, false), byte 15) /\\
+  lending_owner hit = marked 1 (after_extent initial_owner) /\\
+  lending_trace hit = extent_trace ++ mark_trace 0 1 /\\
+  span_read (lending_owner hit) (at_index 2) = byte 6.
+Proof. repeat split; reflexivity. Qed.
+
+Theorem nested_lending_failures_leave_only_executed_writes :
+  erased_nested_lending initial_owner (Some 11) overlapping_steps true =
+    {{| lending_owner := after_extent initial_owner; lending_trace := extent_trace;
+       lending_result := LendingFailed 11 |}} /\\
+  erased_nested_lending initial_owner None [lending_step 0 (Some 19); lending_step 2 None] true =
+    {{| lending_owner := marked 1 (after_extent initial_owner); lending_trace := extent_trace ++ mark_trace 0 1;
+       lending_result := LendingFailed 19 |}}.
+Proof. split; reflexivity. Qed.
+
 Redirect "{name}Frame" Print Assumptions record_reborrow_preserves_execution_and_frame.
 Redirect "{name}Return" Print Assumptions reborrow_reads_the_restored_write.
 Redirect "{name}Changed" Print Assumptions changed_type_only_value_has_the_same_observations.
@@ -1252,12 +1311,17 @@ Redirect "{name}LoopChanged" Print Assumptions changed_type_only_extent_preserve
 Redirect "{name}LoopHit" Print Assumptions lending_loop_hit_returns_a_read_only_owner_view.
 Redirect "{name}LoopChangedView" Print Assumptions changed_retained_lending_sample_changes_the_returned_view.
 Redirect "{name}LoopExits" Print Assumptions lending_loop_exits_keep_only_the_executed_writebacks.
+Redirect "{name}NestedLendingFrame" Print Assumptions nested_lending_erasure_preserves_the_combined_trace_and_frame.
+Redirect "{name}NestedLendingChanged" Print Assumptions changing_the_old_nested_byte_preserves_lending_observations.
+Redirect "{name}NestedLendingView" Print Assumptions nested_lending_reborrow_returns_the_restored_byte.
+Redirect "{name}NestedLendingFailures" Print Assumptions nested_lending_failures_leave_only_executed_writes.
 """, encoding="utf-8")
         _audit_erasure_proof(
             proof, compiler, batch, f"{name}Frame.out", f"{name}Return.out", f"{name}Changed.out",
             f"{name}ChangedFrame.out", f"{name}FirstFailure.out", f"{name}SecondFailure.out",
             f"{name}LoopErasure.out", f"{name}LoopChanged.out", f"{name}LoopHit.out",
-            f"{name}LoopChangedView.out", f"{name}LoopExits.out",
+            f"{name}LoopChangedView.out", f"{name}LoopExits.out", f"{name}NestedLendingFrame.out",
+            f"{name}NestedLendingChanged.out", f"{name}NestedLendingView.out", f"{name}NestedLendingFailures.out",
         )
 
 

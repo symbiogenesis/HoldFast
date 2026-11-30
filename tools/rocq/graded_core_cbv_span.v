@@ -430,6 +430,94 @@ Proof.
   apply lending_loop_observations_agree; [reflexivity | exact owners].
 Qed.
 
+Definition continue_lending_execution (executed : execution byte_span span_event)
+    (continue : nat -> byte_span -> lending_execution) : lending_execution :=
+  let next := match result executed with
+              | Returned value => continue value (final_state executed)
+              | Failed reason => stop_lending (final_state executed) (LendingFailed reason)
+              end in
+  {| lending_owner := lending_owner next;
+     lending_trace := trace executed ++ lending_trace next;
+     lending_result := lending_result next |}.
+
+Theorem checked_nested_then_lending_erasure : forall (D : JoinDomain)
+    fuel theta (env : cenv D) (consumer : cterm D) rows
+    source_input erased_input first steps accept owner,
+  ErasureDomain D ->
+  source_check_core_sub env consumer CNat = Ok rows ->
+  erasure_wf_cterm env consumer ->
+  (forall extent sample, EnvRel theta env (hd [] rows) (source_input extent sample) (erased_input sample)) ->
+  (forall extent sample, exists selected,
+    eval_cterm fuel (source_input extent sample) consumer = Some (RNat selected)) ->
+  let prefix := run_nested_slice_argument first owner in
+  let erased := continue_lending_execution prefix (fun _ after =>
+    run_lending_loop steps (select_erased_span_sample fuel env consumer erased_input) accept after) in
+  let source := continue_lending_execution prefix (fun extent after =>
+    run_lending_loop steps (select_span_sample fuel consumer (source_input extent)) accept after) in
+  erased = source /\
+  span_descriptor (lending_owner erased) = span_descriptor owner /\
+  (forall index,
+    (forall value, ~ In (ElementWritten index value) (lending_trace erased)) ->
+    span_read (lending_owner erased) index = span_read owner index).
+Proof.
+  intros D fuel theta env consumer rows source_input erased_input first steps accept owner
+    domain checked well_formed inputs_related returns.
+  pose proof (proj1 (nested_slice_argument_preserves_owner first owner)) as prefix_descriptor.
+  pose proof (nested_slice_argument_preserves_trace_frame first owner) as prefix_frame.
+  cbn zeta in *.
+  destruct (run_nested_slice_argument first owner) as [after events [extent | reason]];
+    unfold continue_lending_execution;
+    cbn [final_state trace result lending_owner lending_trace lending_result stop_lending] in *.
+  - destruct (checked_lending_loop_erasure_preserves_owner D fuel theta env consumer rows
+      (source_input extent) erased_input steps accept after domain checked well_formed
+      (inputs_related extent) (returns extent)) as [agrees [descriptor frame]].
+    split; [now rewrite agrees |]. split; [now rewrite descriptor |].
+    intros index outside.
+    rewrite frame by (intros value member; apply (outside value), in_or_app; now right).
+    apply prefix_frame. intros value member. apply (outside value), in_or_app. now left.
+  - split; [reflexivity |]. split; [exact prefix_descriptor |].
+    intros index outside. apply prefix_frame.
+    intros value member. apply (outside value), in_or_app. now left.
+Qed.
+
+Theorem checked_lending_reborrow_observations_agree : forall (D : JoinDomain)
+    fuel theta (env : cenv D) (consumer : cterm D) rows source_input erased_input
+    steps accept (left right : execution byte_span span_event),
+  ErasureDomain D ->
+  source_check_core_sub env consumer CNat = Ok rows ->
+  erasure_wf_cterm env consumer ->
+  (forall extent sample, EnvRel theta env (hd [] rows) (source_input extent sample) (erased_input sample)) ->
+  (forall extent sample, exists selected,
+    eval_cterm fuel (source_input extent sample) consumer = Some (RNat selected)) ->
+  span_state_agrees (final_state left) (final_state right) ->
+  trace left = trace right ->
+  (match result left, result right with
+   | Returned _, Returned _ => True
+   | Failed left_reason, Failed right_reason => left_reason = right_reason
+   | _, _ => False
+   end) ->
+  lending_execution_agrees
+    (continue_lending_execution left (fun extent after =>
+       run_lending_loop steps (select_span_sample fuel consumer (source_input extent)) accept after))
+    (continue_lending_execution right (fun extent after =>
+       run_lending_loop steps (select_span_sample fuel consumer (source_input extent)) accept after)).
+Proof.
+  intros D fuel theta env consumer rows source_input erased_input steps accept
+    [left_state left_trace [left_extent | left_reason]]
+    [right_state right_trace [right_extent | right_reason]]
+    domain checked well_formed inputs_related returns owners events outcomes;
+    unfold lending_execution_agrees, continue_lending_execution;
+    cbn [final_state trace result lending_owner lending_trace lending_result stop_lending] in *;
+    try contradiction.
+  - destruct (checked_lending_loop_observations_agree D fuel theta env consumer rows
+      (source_input left_extent) (source_input right_extent) erased_input steps accept left_state right_state
+      domain checked well_formed (inputs_related left_extent) (inputs_related right_extent)
+      (returns left_extent) (returns right_extent) owners) as [states [traces exits]].
+    split; [exact states |]. split; [| exact exits].
+    now rewrite events, traces.
+  - subst right_reason right_trace. split; [exact owners | split; reflexivity].
+Qed.
+
 Definition slice_box_env {D : JoinDomain} binder (q : grade D) : cenv D :=
   [{| cbinder := binder; cannotation := CBox q CNat; ctype_uses := [] |}].
 
