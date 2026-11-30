@@ -1524,6 +1524,23 @@ Accepted on 2026-11-09 under the [mathematical elaboration contract](../tooling/
 
 Landed: Tier A. Full review of consuming `owned`/`move` elaboration, general `in`/`ref` runtime value loans, closed `effects` (`reads`/`writes`/`calls`/`none`) checking, and 166-fixture zero-axiom Rocq kernel replay.
 
+<a id="q25ap-establish-contextual-security-preservation-for-the-release-closure"></a>
+
+#### Q25ap · Establish contextual security preservation for the release closure
+
+The packet proof relates a logical span to bytes at a common arena origin.
+When the cursor and logical base agree and the span fits the arena, logical
+disjointness is equivalent to physical byte disjointness. The concrete controls
+cover valid short and overlapping spans and show why a mismatched cursor needs
+an entry refusal. Rocq and `rocqchk` check six exports with zero assumptions.
+The packet observer checks separation using the full 40-byte
+descriptor and 56-byte result object sizes. Exact adjacency passes and an arena
+overlapping only the tail padding refuses before descriptor reads. The deployed
+calling mechanism still owes capability validity and initialized metadata.
+[Layout proof](../../tools/rocq/packet_span_layout.v) ·
+[Kernel audit](../../tools/tests/test_holdfast_packet_outcome.py) ·
+[Entry controls](../../tools/tests/test_holdfast_packet_entry.py)
+
 <a id="q25ar-integrate-and-recheck-prerequisite-producer-receipts"></a>
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
@@ -1727,6 +1744,27 @@ Q35n and Q35q production support, Q35p binding acceptance, Q35b whole-term
 replay on qualified support and F-480's axiom disposition remain open.
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/9e705bed69c1e1e26802c9161503c494e86e4c62/docs/implementation/retained-evidence/holdfast-q35-6e26b92-20261130/manifest.json)
 
+At the VerifiedOS pilot pin `5c8482e`, the local Git-object check matches
+all 19 packet replay files, including the stored and decoded qualification
+receipt, and 193 pinned HoldFast input digests. The positive binding record
+names the three pending deployed claims. Six retained controls record refusals
+for a stale revision, an omitted cold-branch observation, missing foundation
+blockers, missing pending checks, an omitted descriptor-validity claim and a
+host-run substitution. VerifiedOS reports 78 checked exports with zero
+solver-trusted obligations, nine baseline and 25 perturbed target calls
+matching after accounting for relocated entry and resume addresses, and 133
+focused HoldFast and nine VerifiedOS cases passing.
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/c71be70e376e0a1998d24c82c3e35f58d5defda4/docs/implementation/retained-evidence/holdfast-q25ba-5c8482e-20261130/manifest.json)
+
+The Q35 handoff at the same pin matches all 12 manifest files, three HoldFast
+consumer blobs and six dependency clauses at both revisions, and five private
+replay output digests. Both retained recursive kernel logs contain the 31
+classified floating-point axioms. VerifiedOS reports 1,079 closed declarations
+and agreement across 133 frozen emitter inputs and both emulator toolchain
+populations. The hosted qualification, production bindings, qualified
+whole-term replay and axiom disposition remain pending.
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/c71be70e376e0a1998d24c82c3e35f58d5defda4/docs/implementation/retained-evidence/holdfast-q35-5c8482e-20261130/manifest.json)
+
 The schema-2 foundation inventory names the validator-specific obligations
 for Q25am, Q25an, Q25as, Q25at, Q25ao, Q25ap and Q25aq alongside the
 VerifiedOS prerequisites. Binding refuses a receipt that omits frontend
@@ -1748,6 +1786,15 @@ development delivery.
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
 #### Q25ba · Accept the synchronous component at the exact-artifact endpoint
+
+The CompCert and Sail replay at `877ff7f` passes nine baseline and 25
+perturbed call observations. Rocq checks 78 exports with zero solver-trusted
+obligations, and the 19 source controls and corrupted-proof control refuse.
+The replayed ELF has SHA-256
+`8b7c7042738b803f99238f5c53ba29598141facecd0ed8c8e03b7b5816ab0414`,
+matching the earlier development image at `5c8482e`. Receipt binding matches
+and reports all three deployed claims pending.
+[First-slice qualification](../language/first-release.md#first-slice-qualification)
 
 The scalar emitter erases descriptor self-copies and initializes the shared
 view in caller result storage. The packet checks its checksum before copying.
@@ -2079,6 +2126,25 @@ reports 6,753 retired service instructions per run. The resource record binds
 the HoldFast thresholds. Authenticated installed wiring, qualified per-case
 cycles, installed per-class storage peaks and exact-image admission remain open.
 [Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/9e705bed69c1e1e26802c9161503c494e86e4c62/docs/implementation/retained-evidence/holdfast-q25bb-pin-6e26b92-20261130/manifest.json)
+
+At HoldFast `5c8482e`, the local Git-object check matches all 15 replay
+files, the HoldFast toolchain tree and four caller and driver inputs.
+The source record matches 57 blobs from the frozen VerifiedOS revision
+`498127d6` and 17 from the replay revision `13284ece`. All nine preparation
+output digests match the previous pin. The retained development layout and
+activation records bind both placements, 5,436 service code bytes and all
+eight public ABI offsets. VerifiedOS reports five matching native-to-target
+exit comparisons, 15 target controls, 6,873 retired service words for each
+fresh fixed-layout replay and 6,753 for each archived activation. The resource
+record leaves authenticated installed wiring, qualified per-case cycles,
+installed per-class storage peaks and exact-image admission pending.
+[Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/c71be70e376e0a1998d24c82c3e35f58d5defda4/docs/implementation/retained-evidence/holdfast-q25bb-pin-5c8482e-20261130/manifest.json)
+
+The frozen native baseline at `498127d6` also replays locally with the bound
+prepared header and GCC 15.2. The target ABI declarations pass strict C17
+syntax checking. The caller accepts the baseline and refuses the four changed
+implementations at the expected payload, prefix, suffix and refusal checks.
+[Replay command](../../tools/README.md#copy-service-trial-replay)
 
 <a id="q25ch-publish-qualified-compiler-inspection-services"></a>
 
@@ -2519,6 +2585,14 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The packet C lowerer checks matching scalar representations before emitting
+equality and requires checked unsigned word operations for ordering and
+arithmetic. Independently elaborated controls accept equality across byte
+aliases and refuse structural equality, implication, signed ordering and an
+ownership transfer expression. The validator's C and the seven control C
+sources match their prior bytes and arithmetic records.
+[Lowering controls](../../tools/tests/test_holdfast_first_slice.py)
 
 Packet lowering reads the runtime representations of parameters, returns,
 locals and intermediate scalar values from the checked elaboration. Resolved

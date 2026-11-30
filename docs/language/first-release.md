@@ -471,6 +471,8 @@ emitting C. The destination is a `ref` tied to the returned view's region, the
 packet is a shared `in` borrow, and `ValidatedPacket` carries an `in` view with
 that region. The four payload-free error cases have fixed discriminants in
 declaration order. Region parameter names can change without affecting the ABI.
+Binary comparisons use checked scalar representations. Structural equality
+and operators outside the supported packet subset refuse at lowering.
 
 The generated C harness uses one backing array. Cursor and logical base start
 at the same offset and advance together when forming a slice. The harness
@@ -509,6 +511,13 @@ Short extents with otherwise valid descriptors also reach that refusal.
 [Deployed entry evidence](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) ·
 [Foreign entry qualification](../../PLAN.md#q25ap)
 
+For the layout where each descriptor's cursor equals its logical base, the
+Rocq model relates logical disjointness to disjoint backing bytes at a common
+arena origin. It also checks the distinct outcomes of short, overlapping and
+misbound extents. The deployed caller supplies the representation premises and
+the capability and initialization evidence for entry.
+[Packet span layout](../../tools/rocq/packet_span_layout.v)
+
 #### Qualification and receipt binding
 
 `python tools/run.py holdfast-parser first-slice` runs fresh proof and
@@ -535,9 +544,11 @@ contradictions, and changes during the run cause refusal.
 
 Compiler-enabled receipts also check the entry and return observations for nine
 frozen inputs. The observer checks tagged argument registers, alignment of the
-descriptor and result objects, disjoint fixture storage, recorded descriptor
-and backing bytes, resource restoration, framing before byte access, and
-scalar view fields. Its controls cover malformed entry observations, a
+descriptor and result objects, disjoint fixture storage including the 40-byte
+descriptor and 56-byte result objects, recorded descriptor and backing bytes,
+resource restoration, framing before byte access, and scalar view fields.
+Field initialization covers 36 descriptor bytes and 52 result bytes. Its
+controls cover malformed entry observations, including padding-only aliases, a
 redirected cursor, a writable returned view, and a tagged store to a result
 field. Exact-image proofs still owe entry capability validity and the
 returned-view authority relation for every admitted call.
