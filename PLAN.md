@@ -256,6 +256,7 @@ conditions pass.
   - Compiled replay requires the scalar ABI return instruction to use the original tagged sentry. A changed tag, changed bits with the same cursor, or a jump through another register refuses. [Return evidence](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
   - Compiled replay bounds each read to the callee frame or a declared argument, checks scalar accesses for untagged values, and requires result bytes to be initialized before they are read. [Memory-access evidence](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
   - Compiled replay checks that frame bytes were written during the call and that capability reloads recover the bytes and tag recorded by prior stores. [Frame-spill evidence](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
+  - Compiled replay checks each capability spill and reload against the tag and value of the register encoded in the instruction. [Register transfer evidence](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
 
 <a id="q25bb"></a>
 
@@ -392,6 +393,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Exact and bounded consumers erase a zero-use record field whose extent still indexes two callback types. Scoped `Span<byte>` replay checks zero and repeated payload demand and preserves writeback, ordered restoration and the frame through success and argument failure. [Record erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Nested `Span<byte>` replay checks graded box erasure through two exclusive slices. It proves writeback in owner coordinates and restoration on success and failure, and refuses an inner range outside its immediate parent. [Nested erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Graded record erasure preserves nested `Span<byte>` writeback before a later argument reborrows the same owner coordinate. Rocq checks the frame and restoration through success and either argument failure. [Reborrow evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
+  - Exact and bounded sum consumers preserve the selected tag while erasing a box payload used only in a vector callback's parameter and result types. Rocq checks both results, scoped writeback, owner restoration and the frame, including argument failure. [Sum erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Extend the checked ordered domains and modal semirings with target cost and handler/cell interpretations. Extend indexed record and box rules to broader indexed data and connect demand, evaluation and erasure. Carry the scoped-span and box results, including frame restoration and failure effects, through source correspondence to admitted resource exits. [Domain laws](docs/extensions/graded-foundation.md#dimensions-and-lawful-domains) · [Source and model replay](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
 
 <a id="q25bf"></a>
@@ -434,6 +436,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - Locked exact and bounded clients construct and match imported polymorphic indexed records using declaration-order labels. An incompatible provider field rename refuses while preserving the checked bundle. [Labeled record evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
     - Locked exact and bounded clients project a declared natural index through a variable, constructor, imported function or callback. Replay keeps computation demand for the receiver and checks its separate type-use rows. [Index projection evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
     - Ordinary addition retains the computation demand of a constructor's payload when using its projected natural index. Locked exact and bounded clients check the result and refuse a zero payload allowance. [Arithmetic projection evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
+    - Locked exact and bounded clients open labeled indexed records with irrefutable `let` bindings. Replay checks specialization of the expected result type, inferred nested bindings, and refusal for an incorrect label or type-use allowance. [Record binding evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
 
 <a id="q25bk"></a>
 
@@ -575,6 +578,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - A shared input borrow carried through `while` retains its declared region. Rocq checks the returned byte, owner writeback and frame on early, ordinary and zero-iteration exits. Returning a reference from an unrelated region is refused at that return. [Region replay](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
     - Returning `while` loops check positive measures on active iterations, preservation of invariants and strict progress on continuing paths. Rocq replay checks descriptor restoration and caller reuse for a carried mutable `Span<byte>`. [Returning-loop evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
     - A nonzero-start lending range checks invariants at break and on continuing paths, strict progress on continuation, and same-iteration write history at a borrowed-view return. Rocq checks writeback, frame and restoration across the four exits. [Returning-range evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
+    - A conditional `continue` skips a following break and carries its byte writeback to the next iteration. Rocq checks the hit, break, exhaustion and empty-range observations and descriptor restoration. [Conditional continuation evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
 
 <a id="q25cg"></a>
 

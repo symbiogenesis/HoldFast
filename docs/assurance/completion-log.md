@@ -1834,6 +1834,18 @@ refuses all 19 source controls. Binding matches receipt SHA-256
 and identifies the exact-image functional result and view authority as pending.
 [Frame-spill controls](../../tools/tests/test_holdfast_packet_entry.py#_callee_frame_spills)
 
+At HoldFast `17c1298`, the packet observer checks that a capability store's
+recorded bytes and tag agree with its encoded source register. A load must
+read the memory value and tag and write them to its encoded destination in the
+same retirement. Controls refuse missing effects, changed bits or tags, and
+an unrelated destination register. Local CompCert and Sail replay passes nine
+main-image calls and seven compiled controls. Rocq checks 78 source exports
+with zero solver-trusted obligations, and all 19 source controls refuse.
+Binding matches receipt SHA-256
+`9e06a161496d212e66989d224c141fca019c131dffd874625ee4f6a09880bf3a`
+and identifies the deployed functional result and view authority as pending.
+[Register transfer controls](../../tools/tests/test_holdfast_packet_entry.py#_callee_frame_spills)
+
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
@@ -3071,6 +3083,18 @@ runtime use of the extent is refused. Both source-model replays have closed
 assumptions under `rocqchk`.
 [Reborrow replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_reborrow_replay)
 
+At HoldFast `70b5604`, exact and bounded consumers check a two-alternative
+`Reading`. `Skipped` erases the box payload while retaining the vector extents
+in a callback's parameter and result types. `Sampled` retains the byte and uses
+it twice. The source checker refuses a runtime read of the extent and a sampled
+allowance of one.
+At the mathematical `Span<byte>` endpoint, Rocq relates erased execution to
+checked source evaluation and proves descriptor and frame preservation for
+any owner. The replay checks result, writeback and ordered restoration on
+success and argument failure. Changing the input byte changes only the
+sampled result. Assumption audits are closed under `rocqchk`.
+[Sum replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_sum_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3328,6 +3352,17 @@ computation demand. Rocq checks the resulting equation in `NatExact` and
 `NatBound` with closed assumptions under `rocqchk`. Both domains refuse a
 zero payload allowance and preserve the earlier checked bundle.
 [Arithmetic projection replay](../../tools/tests/test_holdfast_graded_client.py#_locked_indexed_record_projection)
+
+At HoldFast `84a1025`, locked `NatExact` and `NatBound` clients open imported
+indexed records with labeled constructor `let` bindings in expressions and
+statement blocks.
+The binder specializes a result type that depends on the receiver's index.
+A nested untyped binding infers the result of repacking the record. Rocq and
+`rocqchk` check both round trips with closed assumptions. Wrong labels and
+type-use allowances refuse while preserving the previous bundle. HoldFast
+`43047f2` keeps the qualified constructor's name span separate from its
+argument patterns.
+[Locked record binding replay](../../tools/tests/test_holdfast_graded_client.py#_locked_polymorphic_indexed_record)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
@@ -3909,6 +3944,14 @@ replays the view, writeback, descriptor and untouched frame on a hit, break,
 exhaustion and the empty range with closed assumptions. The replay uses the
 mathematical carrier.
 [Returning-range replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
+
+At HoldFast `58c4760`, a conditional `continue` in the returning lending range
+skips a later break in the same iteration. Rocq checks that the next iteration
+sees the prefix writeback and that the hit, break, exhaustion and empty range
+preserve the frame and restore the descriptor. The prior elaborator fails the
+hit oracle by returning the break result. All 26 guest loan-return cases pass.
+Admitted represented exits remain open.
+[Conditional continuation replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
