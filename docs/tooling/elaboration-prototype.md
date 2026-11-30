@@ -212,6 +212,14 @@ writeback, including failure during either argument. A first-argument
 failure skips the reborrow.
 [Reborrow replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_reborrow_replay)
 
+An exact and bounded sum consumer keeps the selected alternative when it
+erases a box payload that indexes the parameter and result types of a vector
+callback. The other alternative uses its payload twice. Rocq checks both
+results against the checked source and preserves scoped writeback, owner
+restoration and the untouched frame, including an argument failure before
+the sum is opened.
+[Sum replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_sum_replay)
+
 ## Client upgrade replay
 
 `python tools/run.py holdfast-parser check-upgrade old.hf new.hf --client client.hf`
