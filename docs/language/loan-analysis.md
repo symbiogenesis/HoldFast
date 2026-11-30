@@ -64,6 +64,13 @@ names leave separation to a separate proof.
 
 Access needs a grant unsuspended by overlapping descendants. Disjoint fields
 stay accessible, and unknown projections or aliases leave overlap obligations.
+Nested member and index accesses retain the route of the originating handle
+through grouping. Index expressions are evaluated in projection order.
+A copied scalar can outlive the loan, and a competing grant before the last
+projected read reports the original grant, the competing grant and the use.
+[Core loan rules](core-design.md#loans-and-control-flow) ·
+[Source and Rocq replay](../../tools/tests/test_holdfast_loan_returns.py#_nested_projection_loans)
+
 An explicit return summary can transfer a shared view of a declared borrowed
 parameter, retaining ancestor restoration duties and suspending overlapping
 parent access. Scoped ancestry survives moves, nested reborrows, wrapper
