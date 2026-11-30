@@ -176,15 +176,16 @@ End SupportBoundary.
 
 HOLDFAST_PURE_AST_V = """(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Bool Arith List Ascii String.
+From Stdlib Require Import NArith.BinNat.
 Import ListNotations.
 Open Scope string_scope.
 
-Definition span : Type := (nat * nat)%type.
+Definition span : Type := (N * N)%type.
 
 Inductive json : Type :=
 | JNull : json
 | JBoolean : bool -> json
-| JNumber : nat -> json
+| JNumber : N -> json
 | JString : string -> json
 | JArray : list json -> json
 | JObject : list (string * json) -> json.
@@ -202,7 +203,7 @@ Record node : Type := {
 
 Inductive outcome (A : Type) : Type :=
 | Accepted : A -> outcome A
-| Refused : string -> nat -> string -> outcome A.
+| Refused : string -> N -> string -> outcome A.
 Arguments Accepted {A} _.
 Arguments Refused {A} _ _ _.
 
@@ -218,10 +219,10 @@ Definition loc_text (sp : span) (value : string) : located_text :=
 Definition loc_json (item : located_text) : json :=
   JObject [("text", JString (loc_value item)); ("span", span_json (loc_span item))].
 
-Definition loc_start (item : located_text) : nat := fst (loc_span item).
-Definition loc_end (item : located_text) : nat := snd (loc_span item).
-Definition node_start (item : node) : nat := fst (node_span item).
-Definition node_end (item : node) : nat := snd (node_span item).
+Definition loc_start (item : located_text) : N := fst (loc_span item).
+Definition loc_end (item : located_text) : N := snd (loc_span item).
+Definition node_start (item : node) : N := fst (node_span item).
+Definition node_end (item : node) : N := snd (node_span item).
 
 Fixpoint max_depth (items : list node) : nat :=
   match items with
@@ -229,7 +230,7 @@ Fixpoint max_depth (items : list node) : nat :=
   | item :: rest => Nat.max (node_depth item) (max_depth rest)
   end.
 
-Definition make_node (kind : string) (first_pos last_pos : nat)
+Definition make_node (kind : string) (first_pos last_pos : N)
   (fields : list (string * json)) (children : list node) : outcome node :=
   let depth := S (max_depth children) in
   if Nat.ltb max_syntax_depth depth then
@@ -265,7 +266,7 @@ Fixpoint sequence_outcomes {A : Type} (items : list (outcome A)) : outcome (list
       Accepted (head :: tail)))
   end.
 
-Fixpoint last_end (fallback : nat) (items : list node) : nat :=
+Fixpoint last_end (fallback : N) (items : list node) : N :=
   match items with
   | [] => fallback
   | [item] => node_end item
@@ -573,10 +574,12 @@ comma_tail(item):
 
 HOLDFAST_PURE_PROOFS_V = """(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Bool Arith List String.
+From Stdlib Require Import NArith.BinNat.
 From MenhirLib Require Import HoldFastPureAst HoldFastPureGrammar.
 Import ListNotations.
 Import HoldFastPureGrammar.Gram HoldFastPureGrammar.Aut.GramDefs.
 Open Scope string_scope.
+Local Open Scope N_scope.
 
 Definition version_guard : unit := HoldFastPureGrammar.version_check.
 
@@ -688,27 +691,27 @@ Definition sample_EmptyModule_tokens : list HoldFastPureGrammar.token := [
 ].
 
 Theorem holdfast_file_positive_precedence :
-  match parse_tokens 6 sample_Precedence_tokens (46, 46) with
+  match parse_tokens 6%nat sample_Precedence_tokens (46, 46) with
   | Some (Accepted parsed) =>
-      (Nat.eqb (fst (node_span parsed)) 0 &&
-       Nat.eqb (snd (node_span parsed)) 46 &&
-       Nat.eqb (node_depth parsed) 7)%bool
+      (N.eqb (fst (node_span parsed)) 0 &&
+       N.eqb (snd (node_span parsed)) 46 &&
+       Nat.eqb (node_depth parsed) 7%nat)%bool
   | _ => false
   end = true.
 Proof. lazy; reflexivity. Qed.
 
 Theorem holdfast_file_bare_local_refused :
-  parse_tokens 6 sample_BareLocal_tokens (49, 49) =
+  parse_tokens 6%nat sample_BareLocal_tokens (49, 49) =
   Some (Refused "syntax" 27
     "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')").
 Proof. lazy; reflexivity. Qed.
 
 Theorem holdfast_file_empty_module_rejected :
-  parse_tokens 6 sample_EmptyModule_tokens (9, 9) = None.
+  parse_tokens 6%nat sample_EmptyModule_tokens (9, 9) = None.
 Proof. lazy; reflexivity. Qed.
 
 Theorem holdfast_file_zero_fuel_timeout :
-  HoldFastPureGrammar.file 0 (token_stream sample_Precedence_tokens (46, 46)) =
+  HoldFastPureGrammar.file 0%nat (token_stream sample_Precedence_tokens (46, 46)) =
   HoldFastPureGrammar.MenhirLibParser.Inter.Timeout_pr.
 Proof. lazy; reflexivity. Qed.
 
@@ -734,41 +737,32 @@ Extraction "holdfast_checked_parser.ml" HoldFastPureGrammar.file.
 CHECKED_MAIN_ML = """(* SPDX-License-Identifier: Apache-2.0 *)
 (* Execute the extracted Rocq pure parser over the shared UTF-8/lexer boundary. *)
 
-let peano = ref (Array.make 64 Holdfast_checked_parser.O)
-let peano_len = ref 1
-
-let ensure_peano n =
-  let cur_cap = Array.length !peano in
-  if n >= cur_cap then begin
-    let next_cap = ref cur_cap in
-    while n >= !next_cap do
-      next_cap := !next_cap * 2
-    done;
-    let grown = Array.make !next_cap Holdfast_checked_parser.O in
-    Array.blit !peano 0 grown 0 !peano_len;
-    peano := grown
-  end;
-  if n >= !peano_len then begin
-    let tbl = !peano in
-    for i = !peano_len to n do
-      tbl.(i) <- Holdfast_checked_parser.S tbl.(i - 1)
-    done;
-    peano_len := n + 1
-  end
-
-let nat_of_int n =
-  if n <= 0 then Holdfast_checked_parser.O
-  else begin
-    ensure_peano n;
-    (!peano).(n)
-  end
-
-let int_of_nat n =
-  let rec loop acc = function
-    | Holdfast_checked_parser.O -> acc
-    | Holdfast_checked_parser.S rest -> loop (acc + 1) rest
+let log_fuel =
+  let rec unary = function
+    | 0 -> Holdfast_checked_parser.O
+    | n -> Holdfast_checked_parser.S (unary (n - 1))
   in
-  loop 0 n
+  unary 30
+
+let binary_of_int n =
+  let rec positive n =
+    if n = 1 then Holdfast_checked_parser.XH
+    else
+      let rest = positive (n lsr 1) in
+      if n land 1 = 0 then Holdfast_checked_parser.XO rest
+      else Holdfast_checked_parser.XI rest
+  in
+  if n = 0 then Holdfast_checked_parser.N0
+  else Holdfast_checked_parser.Npos (positive n)
+
+let int_of_binary =
+  let rec positive = function
+    | Holdfast_checked_parser.XH -> 1
+    | Holdfast_checked_parser.XO rest -> positive rest lsl 1
+    | Holdfast_checked_parser.XI rest -> (positive rest lsl 1) lor 1
+  in function
+  | Holdfast_checked_parser.N0 -> 0
+  | Holdfast_checked_parser.Npos n -> positive n
 
 let bit b = if b then Holdfast_checked_parser.True else Holdfast_checked_parser.False
 
@@ -830,7 +824,7 @@ let rec ast_json_of_coq_json = function
   | Holdfast_checked_parser.JNull -> Ast.Null
   | Holdfast_checked_parser.JBoolean Holdfast_checked_parser.True -> Ast.Boolean true
   | Holdfast_checked_parser.JBoolean Holdfast_checked_parser.False -> Ast.Boolean false
-  | Holdfast_checked_parser.JNumber n -> Ast.Number (int_of_nat n)
+  | Holdfast_checked_parser.JNumber n -> Ast.Number (int_of_binary n)
   | Holdfast_checked_parser.JString s -> Ast.String (string_of_coq_string s)
   | Holdfast_checked_parser.JArray items ->
       Ast.Array (List.map ast_json_of_coq_json (list_of_coq_list items))
@@ -843,7 +837,7 @@ let rec ast_json_of_coq_json = function
       )
 
 let coq_span start_pos end_pos =
-  Holdfast_checked_parser.Pair (nat_of_int start_pos, nat_of_int end_pos)
+  Holdfast_checked_parser.Pair (binary_of_int start_pos, binary_of_int end_pos)
 
 let convert_token start_pos end_pos (raw : Parser.token) : Holdfast_checked_parser.token0 =
   let sp = coq_span start_pos end_pos in
@@ -1000,7 +994,6 @@ let parse_source_string raw_source =
     let lexbuf = Lexing.from_string raw_source in
     let state = Lexer.create ~surface:false () in
     let stream = token_stream state lexbuf current history in
-    let log_fuel = nat_of_int 30 in
     match Holdfast_checked_parser.file log_fuel stream with
     | Holdfast_checked_parser.MenhirLibParser.Inter.Parsed_pr (Holdfast_checked_parser.Accepted node, _) ->
         let syntax = ast_json_of_coq_json node.Holdfast_checked_parser.node_syntax in
@@ -1008,7 +1001,7 @@ let parse_source_string raw_source =
     | Holdfast_checked_parser.MenhirLibParser.Inter.Parsed_pr
         (Holdfast_checked_parser.Refused (kind, offset, message), _) ->
         (1, Ast.encode (diagnostic raw_source (string_of_coq_string kind)
-                          (int_of_nat offset) (string_of_coq_string message)))
+                          (int_of_binary offset) (string_of_coq_string message)))
     | Holdfast_checked_parser.MenhirLibParser.Inter.Fail_pr_full _ ->
         let kind, offset, message = classify_failure state lexbuf !current !history in
         (1, Ast.encode (diagnostic raw_source kind offset message))

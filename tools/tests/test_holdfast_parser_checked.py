@@ -268,6 +268,30 @@ def _changed_observations() -> None:
                 ensure(changed is None, "changed proof probe or transcript acquired qualification")
 
 
+def _binary_source_offset_boundary() -> None:
+    def pad_to_limit(body: bytes) -> bytes:
+        comment = b"// caf\xc3\xa9"
+        padding = holdfast.MAX_SOURCE_BYTES - len(comment) - 2 - len(body)
+        return comment + b" " * padding + b"\r\n" + body
+
+    body = b"module M; public Nat F() => 1;"
+    source = pad_to_limit(body)
+    envelope = checked.parse_checked(source)
+    ast = envelope["ast"]
+    ensure(isinstance(ast, dict) and ast["span"] == [len(source) - len(body), len(source)],
+           "checked parser changed byte coordinates at the 64 KiB source boundary")
+    ensure(holdfast.translate_ast(source, envelope).module == "M",
+           "checked parser changed a child span at the source boundary")
+
+    invalid = b"module M; public Nat F() { Nat value = 1; return value; }"
+    with raises(holdfast.HoldFastError, msg="high-offset bare local was accepted") as raised:
+        checked.parse_checked(pad_to_limit(invalid))
+    error = raised.exception
+    ensure((error.kind, error.line, error.column) == ("syntax", 2, invalid.index(b"Nat value") + 1)
+           and "local declaration requires" in error.message,
+           "checked parser changed the located grammar refusal near the source boundary")
+
+
 def _host_replacement_and_retirement() -> None:
     ensure(not hasattr(holdfast, "_Parser"), "legacy Python recursive-descent parser is still present")
     source = b"module M; public const Nat Base = 4; public Nat F(Nat x) => x + Base;"
@@ -400,4 +424,5 @@ def cases() -> list[Case]:
             Case("locked-generator-and-prover-controls", _toolchain_controls),
             Case("changed-probes-and-transcripts-refuse", _changed_observations),
             Case("failed-qualification-discards-stale-success", _refused_qualification),
+            Case("binary-source-offset-boundary", _binary_source_offset_boundary),
             Case("host-replacement-and-python-retirement", _host_replacement_and_retirement)]
