@@ -595,6 +595,19 @@ The optional bundle maps full module names to generated Gallina and binds the
 ordered module, lock, source, instance and output digests. Limits are 64
 packages, 256 files, 16 MiB of input and 32 MiB of Gallina.
 
+Use `build-package --linked-proofs --output FILE` to export a linked bundle.
+Its `files` entries give the Gallina source bytes as UTF-8 text. Write them to
+the named files and compile them in `file_order`. Each module has one file and
+imports its dependencies and the versioned shared prelude. The bundle binds
+the prelude digest and the source, instance and output digests per module.
+The default export keeps each module independently replayable.
+
+Package assurance compiles the linked graph and audits every emitted export
+against the same closure. The provider's body is available to its own proofs.
+Importers use its published contracts at the same opacity boundary as the
+standalone export. The kernel checker separately checks the compiled graph.
+[Package assurance](../extensions/assurance-profiles.md#composition-across-mixed-assurance)
+
 `holdfast-parser compare-package-evidence` accepts `--match-theorems` to find
 possible matches among changed, added and removed public theorem statements in
 the same module. The supported fragment covers closed equality statements with

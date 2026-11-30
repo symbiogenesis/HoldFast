@@ -68,6 +68,18 @@ class RuntimeTyping:
         return representation
 
 
+PROOF_PRELUDE = "HoldFastPreludeV1"
+PROOF_PRELUDE_REQUIRE = "From Corelib Require Init.Datatypes Init.Nat Init.Logic Init.Specif Init.Peano.\n"
+PROOF_PRELUDE_IMPORT = "Import Init.Datatypes Init.Nat Init.Logic Init.Specif Init.Peano.\n"
+
+
+@dataclass(frozen=True)
+class ProofUnit:
+    name: str
+    module: str
+    dependencies: tuple[str, ...]
+
+
 @dataclass(frozen=True)
 class CheckedElaboration(Elaboration):
     source_sha256: str
@@ -80,6 +92,7 @@ class CheckedElaboration(Elaboration):
     integer_operations: Mapping[int, tuple[str, str]]
     runtime: RuntimeTyping
     borrow_origins: tuple[ReturnOrigins, ...] = ()
+    proof_unit: ProofUnit | None = None
 
     @staticmethod
     def encode_syntax(parsed: object) -> bytes:

@@ -11,7 +11,7 @@ import subprocess
 import tomllib
 from collections import deque
 from collections.abc import Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
@@ -19,7 +19,7 @@ from typing import Literal, cast
 from toolchain import packages, parser, proofenv, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError
-from toolchain.elaborate_types import CheckedElaboration
+from toolchain.elaborate_types import PROOF_PRELUDE, CheckedElaboration
 
 Preset = Literal["safe", "contracted", "complete"]
 ClaimStatus = Literal["established", "checked-on-success", "conditional", "unestablished"]
@@ -75,7 +75,6 @@ _CONTRACT_CLAUSE_ROLES: frozenset[str] = frozenset({
     "theorem",
     "lemma",
 })
-_HOLDFAST_MODULE_RE = re.compile(r"^Module (HoldFastPackage_\w+)\.$", re.MULTILINE)
 _ASSUMPTION_INPUT_NAMES: frozenset[str] = frozenset({
     "assumptions.json",
     "external-assumptions.json",
@@ -715,39 +714,44 @@ def _match_ledger_obligation(
 def _replay_outputs_in_rocq(
     outputs: Mapping[str, CheckedElaboration],
 ) -> tuple[list[str], dict[str, tuple[solver_ledger.TrustedObligation, ...]]]:
-    """Compile and kernel-verify every elaborated Gallina unit in Rocq 9.3.0 + rocqchk."""
+    """Compile each linked unit once, audit exports, then independently check the graph."""
     errors: list[str] = []
     ledgers: dict[str, tuple[solver_ledger.TrustedObligation, ...]] = {}
     compiler = [*proofenv.rocq_command(), "-q"]
     solver_ledger.check_prover_flags(compiler)
     batch = rocq_cache.BatchChecker(prefix="holdfast-assurance-replay-")
-    all_allowed_axioms: list[str] = []
     try:
         work_dir = batch.work_dir
-        used_any_prelude = False
-        tasks: list[tuple[str, str, str, int]] = []
-        for index, (mod_name, output) in enumerate(outputs.items()):
-            ledgers[mod_name] = solver_ledger.ledger(output.gallina)
-            unit_stem = f"AssuranceUnit{index}"
-            unit_text, used_prelude = rocq_cache.use_cached_prelude(
-                output.gallina, work_dir, compiler=compiler
-            )
-            if used_prelude:
-                used_any_prelude = True
-            pkg_mods = _HOLDFAST_MODULE_RE.findall(output.gallina)
-            pkg_mod = pkg_mods[0] if len(pkg_mods) == 1 else ""
-            exports = solver_ledger.math_exports(output.gallina) if pkg_mod else []
+        prelude = rocq_cache.prelude_source()
+        if solver_ledger.ledger(prelude.decode("utf-8")):
+            return ["the shared Gallina prelude has solver-trusted obligations"], ledgers
+        rocq_cache.materialize_units(work_dir, [(f"{PROOF_PRELUDE}.v", prelude)], compiler=compiler)
+        batch.register(PROOF_PRELUDE)
+        tasks: dict[str, tuple[str, tuple[str, ...], int]] = {}
+        all_allowed_axioms: list[str] = []
+        for mod_name, output in outputs.items():
+            unit = output.proof_unit
+            if unit is None:
+                return [f"module '{mod_name}' has no linked proof unit"], ledgers
+            ledgers[mod_name] = ledger = solver_ledger.ledger(output.gallina)
+            all_allowed_axioms.extend(f"{unit.name}.{unit.module}.{entry.axiom}" for entry in ledger)
+            exports = solver_ledger.math_exports(output.gallina)
+            unit_text = output.gallina
             if exports:
                 unit_text += "\nSet Printing All.\n" + "".join(
-                    f"Print Assumptions {pkg_mod}.{exp}.\n" for exp in exports
+                    f"Print Assumptions {unit.module}.{exp}.\n" for exp in exports
                 )
-            (work_dir / f"{unit_stem}.v").write_text(unit_text, encoding="utf-8")
-            tasks.append((mod_name, unit_stem, pkg_mod, len(exports)))
+            (work_dir / f"{unit.name}.v").write_text(unit_text, encoding="utf-8", newline="\n")
+            tasks[mod_name] = (unit.name, unit.dependencies, len(exports))
+            batch.register(unit.name)
 
-        def compile_and_audit(item: tuple[str, str, str, int]) -> str | None:
-            mod_name, unit_stem, pkg_mod, export_count = item
+        def compile_unit(
+            mod_name: str, stem: str, parents: tuple[Future[tuple[str, str | None]], ...],
+        ) -> tuple[str, str | None]:
+            if any(parent.result()[1] is not None for parent in parents):
+                return "", f"proof dependency failed for module '{mod_name}'"
             compiled = subprocess.run(
-                [*compiler, f"{unit_stem}.v"],
+                [*compiler, f"{stem}.v"],
                 cwd=work_dir,
                 capture_output=True,
                 text=True,
@@ -757,33 +761,26 @@ def _replay_outputs_in_rocq(
             )
             if compiled.returncode != 0:
                 detail = (compiled.stderr or compiled.stdout).strip()
-                return f"Rocq compilation failed for module '{mod_name}': {detail[-1000:]}"
-            if not pkg_mod:
-                return f"module '{mod_name}' emitted unexpected HoldFastPackage wrapper count"
-            if export_count:
-                try:
-                    solver_ledger.audit(compiled.stdout, export_count, pkg_mod, ledgers[mod_name])
-                except ValueError as err:
-                    return f"Rocq assumption mismatch for '{mod_name}': {err}"
-            return None
+                return "", f"Rocq compilation failed for module '{mod_name}': {detail[-1000:]}"
+            return compiled.stdout, None
 
-        if len(tasks) <= 1:
-            unit_results = [compile_and_audit(item) for item in tasks]
-        else:
-            workers = min(len(tasks), max(2, os.cpu_count() or 2))
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                unit_results = list(pool.map(compile_and_audit, tasks))
-
-        for (mod_name, unit_stem, pkg_mod, _), err_msg in zip(tasks, unit_results, strict=True):
-            if err_msg is not None:
-                errors.append(err_msg)
-                continue
-            all_allowed_axioms.extend(f"{unit_stem}.{pkg_mod}.{entry.axiom}" for entry in ledgers[mod_name])
-            batch.register(unit_stem)
-        if used_any_prelude:
-            batch.register("HoldFastPrelude")
-        if not errors and batch.units:
+        workers = min(max(1, len(tasks)), os.process_cpu_count() or 1)
+        compiled_units: dict[str, Future[tuple[str, str | None]]] = {}
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for mod_name, (stem, dependencies, _) in tasks.items():
+                compiled_units[mod_name] = pool.submit(
+                    compile_unit, mod_name, stem, tuple(compiled_units[dependency] for dependency in dependencies),
+                )
+        audit_reports: list[tuple[str, int]] = []
+        for mod_name, future in compiled_units.items():
+            report, error = future.result()
+            if error is None:
+                audit_reports.append((report, tasks[mod_name][2]))
+            else:
+                errors.append(error)
+        if not errors:
             try:
+                solver_ledger.audit_linked(audit_reports, all_allowed_axioms)
                 rocq_cache.check_kernel(
                     work_dir,
                     batch.units,
@@ -791,7 +788,9 @@ def _replay_outputs_in_rocq(
                     allowed_axioms=all_allowed_axioms,
                 )
             except (RuntimeError, ValueError) as err:
-                errors.append(f"rocqchk kernel audit failed: {err}")
+                errors.append(f"Rocq proof graph audit failed: {err}")
+    except (RuntimeError, ValueError) as err:
+        errors.append(f"Rocq proof graph preparation failed: {err}")
     finally:
         batch.close()
     return errors, ledgers
@@ -948,7 +947,7 @@ def evaluate_package_assurance(
     open_hole_modules: set[str] = set()
     try:
         _, _, outputs = packages.checked_modules(
-            root, workspace, lock_path, closure=closure, parsed_modules=parsed_modules,
+            root, workspace, lock_path, closure=closure, parsed_modules=parsed_modules, linked_proofs=True,
         )
     except OpenGoalsError as err:
         elaboration_error = f"open typed hole refuses package acceptance: {err.message}"

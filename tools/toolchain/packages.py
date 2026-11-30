@@ -12,12 +12,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from toolchain import borrow_origins, mathematical, mathematical_authoring, parser
+from toolchain import borrow_origins, mathematical, mathematical_authoring, parser, rocq_cache
 from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.atomic import atomic_path
 from toolchain.authoring import OPT_IN_MATHEMATICAL_LINTS, Finding
 from toolchain.elaborate import FRONTEND_SOURCES, _Elaborator, elaborate_package
 from toolchain.elaborate_types import (
+    PROOF_PRELUDE,
     CheckedElaboration,
     GallinaOrigin,
     Node,
@@ -320,6 +321,7 @@ def checked_modules(
     navigation: Navigation | None = None,
     build_findings: dict[Path, tuple[Finding, ...]] | None = None,
     closure: Closure | None = None,
+    linked_proofs: bool = False,
     parsed_modules: Mapping[str, Mapping[str, object]] | None = None,
     observe_borrow_origins: bool = False,
     compiled: parser.Build | None = None,
@@ -364,6 +366,7 @@ def checked_modules(
                 inspection.asts[module] = ast
             modules.append((source, parsed))
         outputs = elaborate_package(modules, scopes=closure.scopes, require_word_proofs=True,
+                                    linked_proofs=linked_proofs,
                                     output_limit=MAX_GENERATED_BYTES, navigation=navigation,
                                     observe_borrow_origins=observe_borrow_origins,
                                     inspection_origins=inspection.origins if inspection is not None else None,
@@ -381,21 +384,29 @@ def checked_modules(
     return raw, closure, outputs
 
 
+def proof_sources(outputs: Mapping[str, CheckedElaboration]) -> dict[str, str]:
+    """Return the exact source files for the linked Gallina closure in build order."""
+    sources = {f"{PROOF_PRELUDE}.v": rocq_cache.prelude_source().decode("utf-8")}
+    for output in outputs.values():
+        unit = output.proof_unit
+        if unit is None:
+            raise ValueError(f"module '{output.module}' has no linked proof unit")
+        path = f"{unit.name}.v"
+        if path in sources:
+            raise ValueError(f"module '{output.module}' has a conflicting proof unit")
+        sources[path] = output.gallina
+    return sources
+
+
 def build_package(root: Path, workspace: Path, lock_path: Path, destination: Path | None, *,
                   report_lints: Callable[[Path, tuple[Finding, ...]], None] | None = None,
-                  observe_borrow_origins: bool = False) -> Object:
+                  observe_borrow_origins: bool = False, linked_proofs: bool = False) -> Object:
     findings: dict[Path, tuple[Finding, ...]] = {}
     raw, closure, outputs = checked_modules(
         root, workspace, lock_path, build_findings=findings, observe_borrow_origins=observe_borrow_origins,
+        linked_proofs=linked_proofs,
     )
     binding = _sha(raw)
-    if destination is not None:
-        _publish(destination, {"schema": 1, "lock_sha256": binding,
-                               "modules": {module: result.gallina for module, result in outputs.items()}},
-                 closure.files | {lock_path.resolve()})
-    if report_lints is not None:
-        for path, warnings in findings.items():
-            report_lints(path, warnings)
     modules: dict[str, Object] = {}
     for module, output in outputs.items():
         info: Object = {
@@ -403,7 +414,25 @@ def build_package(root: Path, workspace: Path, lock_path: Path, destination: Pat
             "source_sha256": output.source_sha256,
             "gallina_sha256": _sha(output.gallina.encode()),
         }
+        if output.proof_unit is not None:
+            info["file"] = f"{output.proof_unit.name}.v"
+            info["dependencies"] = list(output.proof_unit.dependencies)
         if observe_borrow_origins:
             info["borrow_origins"] = borrow_origins.report(output.borrow_origins)
         modules[module] = info
+    if destination is not None:
+        bundle: Object
+        if linked_proofs:
+            files = proof_sources(outputs)
+            bundle = {
+                "schema": 2, "lock_sha256": binding, "file_order": list(files), "files": files, "modules": modules,
+                "prelude_sha256": _sha(files[f"{PROOF_PRELUDE}.v"].encode("utf-8")),
+            }
+        else:
+            bundle = {"schema": 1, "lock_sha256": binding,
+                      "modules": {module: result.gallina for module, result in outputs.items()}}
+        _publish(destination, bundle, closure.files | {lock_path.resolve()})
+    if report_lints is not None:
+        for path, warnings in findings.items():
+            report_lints(path, warnings)
     return {"status": "elaborated", "lock_sha256": binding, "build_order": list(outputs), "modules": modules}

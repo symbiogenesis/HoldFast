@@ -60,11 +60,15 @@ from toolchain.elaborate_types import (
     MAX_STRING_BYTES,
     MAX_UNIVERSE,
     MAX_WORK,
+    PROOF_PRELUDE,
+    PROOF_PRELUDE_IMPORT,
+    PROOF_PRELUDE_REQUIRE,
     CheckedElaboration,
     Elaboration,
     GallinaOrigin,
     Node,
     PackageScope,
+    ProofUnit,
     RuntimeSignature,
     RuntimeSite,
     RuntimeTyping,
@@ -264,6 +268,7 @@ class _Elaborator(
         self.sealed_updates: dict[str, tuple[tuple[int, ...], dict[int, _Term]]] = {}
         self.private_symbols: set[str] = set()
         self.available_modules: dict[str, _Elaborator] = {}
+        self.proof_unit: ProofUnit | None = None
         self.grade_exports: dict[str, graded_source.GradeExport] = {}
         self.imported_modules: set[str] = set()
         self.module_aliases: set[str] = set()
@@ -3259,6 +3264,7 @@ def _elaborate_module(
     navigation: Navigation | None,
     require_word_proofs: bool,
     enable_zero_type_use_skip: bool,
+    linked_proofs: bool = False,
     infer_grades: bool = False,
     graded_context: graded_source.SharedReplayContext | None = None,
     phase: Callable[[str], AbstractContextManager[object]] = nullcontext,
@@ -3292,6 +3298,9 @@ def _elaborate_module(
             elaborator.emission_prefix = f"holdfast_m{module_key}"
             generated_module = "HoldFastPackage_" + module_key
             elaborator.available_modules = dict(available_modules)
+            if linked_proofs:
+                unit_name = "HoldFastUnit_" + hashlib.sha256(module_key.encode("ascii")).hexdigest()
+                elaborator.proof_unit = ProofUnit(unit_name, generated_module, ())
         if protocol.holes:
             elaborator.navigation = None
             elaborator.hole_inspection = HoleInspection(elaborator)
@@ -3431,12 +3440,33 @@ def _elaborate_module(
         elaborator.grade_exports = {str(elaborator.globals[name].term.value): export
                                     for name, export in grade_replay.exports.items()}
         with phase("generate-gallina"):
+            proof_unit = elaborator.proof_unit
+            requires = ""
+            prelude = _PRELUDE
+            if proof_unit is not None:
+                imported = elaborator.imported_modules.copy()
+                for dependency in elaborator.imported_modules:
+                    unit = elaborator.available_modules[dependency].proof_unit
+                    if unit is None:
+                        raise RuntimeError(f"module '{dependency}' has no linked proof unit")
+                    imported.update(unit.dependencies)
+                dependencies = tuple(sorted(imported))
+                proof_unit = ProofUnit(proof_unit.name, proof_unit.module, dependencies)
+                elaborator.proof_unit = proof_unit
+                requires = f"Require Import {PROOF_PRELUDE}.\n" + PROOF_PRELUDE_REQUIRE
+                prelude = f"Export {PROOF_PRELUDE}.\n" + PROOF_PRELUDE_IMPORT
+                for dependency in dependencies:
+                    unit = elaborator.available_modules[dependency].proof_unit
+                    if unit is None:
+                        raise RuntimeError(f"module '{dependency}' has no linked proof unit")
+                    requires += f"Require {unit.name}.\n"
+                    prelude += f"Import {unit.name}.{unit.module}.\n"
             # REUSE-IgnoreStart
             header = ("(* SPDX-License-Identifier: Apache-2.0 *)\n"
                        # REUSE-IgnoreEnd
                        "(* HoldFast mathematical elaboration: unqualified kernel proposal. "
                        f"Source SHA256: {source_digest} *)\n"
-                      + "".join(grade_replay.receipts) + f"Module {generated_module}.\n\n" + _PRELUDE + "\n"
+                      + "".join(grade_replay.receipts) + requires + f"Module {generated_module}.\n\n" + prelude + "\n"
                       + (_EXTENT_PRELUDE + "\n" if elaborator.uses_extent_bound or elaborator.word_proofs else "")
                       + (_AFFINE_PRELUDE + "\n" if elaborator.uses_affine_bound else ""))
             body, hoisted_lines = _proof_module_body(elaborator.output)
@@ -3462,7 +3492,8 @@ def _elaborate_module(
                                   integer_operations=MappingProxyType(elaborator.integer_operations.copy()),
                                   runtime=RuntimeTyping(MappingProxyType(elaborator.runtime_signatures.copy()),
                                                         MappingProxyType(elaborator.runtime_value_types.copy())),
-                                  borrow_origins=tuple(elaborator.borrow_origin_observations or ())), elaborator
+                                  borrow_origins=tuple(elaborator.borrow_origin_observations or ()),
+                                  proof_unit=proof_unit), elaborator
     except RecursionError as error:
         raise protocol.error("limit", "elaboration nesting exceeds the host stack bound") from error
 
@@ -3491,6 +3522,7 @@ def elaborate(
 
 
 def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_proofs: bool = False,
+                      linked_proofs: bool = False,
                       scopes: dict[str, PackageScope] | None = None, output_limit: int | None = None,
                       navigation: Navigation | None = None,
                       enable_zero_type_use_skip: bool = True,
@@ -3549,7 +3581,7 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
     elaborations: dict[str, CheckedElaboration] = {}
     package_instances: dict[str, list[_ImplInstance]] = {}
     instance_variable_types: dict[int, _Term] = {}
-    generated_size = 0
+    generated_size = len(_PRELUDE.encode("utf-8")) if linked_proofs and output_limit is not None else 0
     with ExitStack() as pkg_grade_stack:
         graded_context = graded_source.SharedReplayContext(pkg_grade_stack)
         for mname in topo:
@@ -3559,6 +3591,7 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
                     prepared.elaborator.borrow_origin_observations = []
                 elab, elaborator = _elaborate_module(
                     prepared, available_modules=available, require_word_proofs=require_word_proofs,
+                    linked_proofs=linked_proofs,
                     package_scope=scopes[mname] if scopes is not None else None, navigation=navigation,
                     enable_zero_type_use_skip=enable_zero_type_use_skip, graded_context=graded_context,
                     origins=inspection_origins.get(mname) if inspection_origins is not None else None,

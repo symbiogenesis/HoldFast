@@ -1550,13 +1550,14 @@ class _DeclarationsMixin:
         self.untracked_effect_functions.update(mod.untracked_effect_functions)
         self.checked_resource_consumers.update(mod.checked_resource_consumers)
         self.fix_names.update(mod.fix_names)
-        if mod.uses_extent_bound or mod.word_proofs:
-            self.uses_extent_bound = True
         existing_out = set(self.output)
-        for line in mod.output:
-            if line not in existing_out:
-                self.output.append(line)
-                existing_out.add(line)
+        if self.proof_unit is None:
+            if mod.uses_extent_bound or mod.word_proofs:
+                self.uses_extent_bound = True
+            for line in mod.output:
+                if line not in existing_out:
+                    self.output.append(line)
+                    existing_out.add(line)
         # The supplier's proofs can unfold its own definitions until this import boundary.
         for name in sorted(mod.sealed_bodies):
             directive = f"Opaque {name}."
