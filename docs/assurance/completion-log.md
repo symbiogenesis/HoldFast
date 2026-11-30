@@ -1682,6 +1682,18 @@ and refuses the same receipt with its blocking dependencies omitted.
 [Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py#_binding_checks) ·
 [Qualification contract](../language/first-release.md#qualification-and-receipt-binding)
 
+At HoldFast `9cdf5ce`, the local manifest check matches 13 packet replay files
+and all 183 pinned HoldFast input digests. The retained binding verdict matches,
+and the qualification records nine calls, 78 checked exports, zero
+solver-trusted obligations and 19 source refusals. The Q35 handoff matches
+its seven files and all four pinned HoldFast Git blobs. Its private-support
+replay reports 1,079 closed declarations and the same 31 classified
+floating-point axioms. The handoff still requires qualified emitter, support
+and semantic bindings, whole-term replay on that support and F-480's axiom
+disposition.
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/25814462693aa198d02c294f646f5afc4b07f980/docs/implementation/retained-evidence/holdfast-q25ba-9cdf5ce-20261129/manifest.json) ·
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/25814462693aa198d02c294f646f5afc4b07f980/docs/implementation/retained-evidence/holdfast-q35-9cdf5ce-20261129/manifest.json)
+
 Q25ar remains open for external independently checked producer receipts and its
 complete declared coverage. Canonical-machine interpretation, compiler,
 contextual-security and exact-artifact evidence retain their named owners. No
@@ -1897,6 +1909,17 @@ and all 19 source controls refuse. Binding matches receipt SHA-256
 and leaves the deployed functional result and view authority pending.
 [Live frame controls](../../tools/tests/test_holdfast_packet_entry.py#_frame_lifetime)
 
+At HoldFast `45a9b17`, the compiled observer binds scalar memory events to the
+retired instruction's direction, width and effective address. The controls
+refuse an equal-valued read at a different address, a narrower or missing read,
+an untagged base, a changed negative displacement and a read in place of a
+store. Pinned CompCert and Sail replay passes nine main-image calls and seven
+compiled controls. Rocq checks 78 exports with zero solver-trusted obligations
+and all 19 source controls refuse. Binding matches receipt SHA-256
+`6a818204b2e897e9a7ecccb85ccfc2e37b0c986f586a70fa2f5f030db0de700c`.
+The deployed functional result and view authority remain pending.
+[Scalar access controls](../../tools/tests/test_holdfast_packet_entry.py#_scalar_instruction_access)
+
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
@@ -1955,6 +1978,14 @@ at the service's byte store. Both refusal runs leave expectations unset.
 The trial still needs a qualified producer, authenticated installed wiring,
 target envelopes and admission for the exact baseline image.
 [Bounded handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/ea77e8e609274cae5fa6bb8e45644ad9d5e115a9/docs/implementation/retained-evidence/m71a-copy-activation-20261129/manifest.json)
+
+The local check of the VerifiedOS replay at HoldFast `9cdf5ce` matches all
+nine manifest files. Its retained comparison matches the 5,436 executable
+bytes and all eight public ABI offsets in the fixed-package and bounded
+activation development images at both placements. The installed baseline
+still needs a qualified producer, authenticated wiring, measured envelopes
+and exact-image admission.
+[Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/25814462693aa198d02c294f646f5afc4b07f980/docs/implementation/retained-evidence/holdfast-q25bb-pin-9cdf5ce-20261129/manifest.json)
 
 <a id="q25ch-publish-qualified-compiler-inspection-services"></a>
 
@@ -3186,6 +3217,17 @@ Admitted machine resource exits remain open.
 [Lending loop law](../../tools/rocq/graded_core_cbv_span.v) ·
 [Source-record replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_reborrow_replay)
 
+At HoldFast `1191341`, `checked_lending_loop_observations_agree` relates
+two checked selectors with the same erased input and observationally equal
+owners. The mathematical executions agree on owner descriptor and reads,
+write trace and exit. A returned read-only view agrees on its descriptor
+and reads. Exact and bounded record replays change a type-only extent while
+preserving those observations. With equal view descriptors, changing a
+retained byte changes the read from 6 to 10. Rocq checks the laws with
+closed assumptions. Admitted machine resource exits remain open.
+[Lending loop laws](../../tools/rocq/graded_core_cbv_span.v) ·
+[Source-record replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_reborrow_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3483,6 +3525,15 @@ At HoldFast `d91e11b`, an explicit motive containing nested matches on the same
 sum specializes to the callback extent for each constructor. Both domains
 replay the same observations as the inferred motive with a single match.
 [Locked Sum replay](../../tools/tests/test_holdfast_graded_client.py#_locked_sum_callback_elimination)
+
+At HoldFast `814edfd`, locked `NatExact` and `NatBound` clients open a Box and
+return a callback whose extent matches a separate sum. Both index arms use the
+Box's natural payload. The checked specialization substitutes the payload in
+both arms before checking the callback. Independent Rocq equations replay both
+results with closed assumptions and pass `rocqchk`. Reducing the Box type-use
+allowance refuses while preserving the previous bundle. All 17 native
+graded-client cases pass.
+[Locked Box replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_result_projection)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
@@ -4110,6 +4161,15 @@ success, exhaustion and the empty range. The replay has closed assumptions.
 An assertion of the opposite guard refuses at the source assertion. All 26
 guest loan-return cases pass at the mathematical endpoint.
 [Guarded return replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
+
+At HoldFast `86ac2c1`, a returning lending range preserves the guard and owner
+writeback of the surviving path when an inner conditional can break or return
+an error. Rocq checks explicit and implicit fallthrough, the returned view,
+error writeback, frame preservation and restoration. An opposite guard, an
+edited inner branch that reaches the continuation and an expired branch name
+refuse at their assertions. The 26 native loan-return cases pass. Represented
+lowering remains open.
+[Nested lending exit replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
