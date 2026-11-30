@@ -3585,6 +3585,14 @@ class _FunctionLowerer:
             return self._try_place(borrow_info[1])
         return None
 
+    def _projection_route(self, expr: dict[str, object]) -> str | None:
+        root = self._unwrap_group_expr(expr)
+        while root is not None and root.get("kind") in {"member", "index", "range_index"}:
+            root = self._unwrap_group_expr(root.get("receiver") or root.get("value"))
+        if root is not None and _is_ident(root):
+            return self.handles.get(_id_text(root["name"]))
+        return None
+
     def _resolve_borrow_target(
         self, current: str | None, expr: dict[str, object]
     ) -> tuple[str | None, str, Place]:
@@ -3640,6 +3648,7 @@ class _FunctionLowerer:
     def _eval_index_subexpressions(
         self, current: str | None, expr: dict[str, object]
     ) -> str | None:
+        expr = self._unwrap_group_expr(expr) or expr
         kind = expr.get("kind")
         if kind == "member":
             recv = expr.get("receiver") or expr.get("value")
@@ -4032,15 +4041,9 @@ class _FunctionLowerer:
                         current = self._use_result(current, ".".join((place.owner, *place.fields)), case_only=case_only)
                     if place.fields and "*" not in place.fields:
                         self._add_owner_field(place.owner, place.fields)
-                    recv = expr.get("receiver") or expr.get("value")
-                    if isinstance(recv, dict) and _is_ident(recv):
-                        rname = _id_text(recv["name"])
-                        if rname in self.handles:
-                            via = self.handles[rname]
-                            current = self._emit(current, Access(place, "read", via=via), "read_member")
-                            return current, (via,)
-                    current = self._emit(current, Access(place, "read"), "read_member")
-                    return current, ()
+                    via = self._projection_route(expr)
+                    current = self._emit(current, Access(place, "read", via=via), "read_member")
+                    return current, (via,) if via is not None else ()
                 recv = expr.get("receiver") or expr.get("value")
                 if isinstance(recv, dict):
                     return self._lower_expr(current, recv)
@@ -4050,15 +4053,9 @@ class _FunctionLowerer:
                 current = self._eval_index_subexpressions(current, expr)
                 place = self._try_place(expr)
                 if place is not None:
-                    recv = expr.get("receiver") or expr.get("value")
-                    if isinstance(recv, dict) and _is_ident(recv):
-                        rname = _id_text(recv["name"])
-                        if rname in self.handles:
-                            via = self.handles[rname]
-                            current = self._emit(current, Access(place, "read", via=via), "read_index")
-                            return current, (via,)
-                    current = self._emit(current, Access(place, "read"), "read_index")
-                    return current, ()
+                    via = self._projection_route(expr)
+                    current = self._emit(current, Access(place, "read", via=via), "read_index")
+                    return current, (via,) if via is not None else ()
                 return current, ()
 
             borrow_info = _extract_borrow_expr(expr)
@@ -4786,17 +4783,9 @@ class _FunctionLowerer:
                             current = self._emit(
                                 current, InvalidateSymbol(f"@{tname}"), f"invalidate_{tname}"
                             )
-                    recv = target.get("receiver") or target.get("value")
-                    if isinstance(recv, dict) and _is_ident(recv):
-                        rname = _id_text(recv["name"])
-                        if rname in self.handles:
-                            return self._emit(
-                                current,
-                                Access(place, "write", via=self.handles[rname], stability=stability),
-                                "write_field",
-                            )
+                    via = self._projection_route(target)
                     return self._emit(
-                        current, Access(place, "write", stability=stability), "write_field"
+                        current, Access(place, "write", via=via, stability=stability), "write_field"
                     )
                 return current
 

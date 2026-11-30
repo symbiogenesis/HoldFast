@@ -2013,6 +2013,90 @@ Proof. vm_compute. repeat split; reflexivity. Qed.
     ], batch=batch)
 
 
+def _nested_projection_loans(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    source = b"""module NestedProjectionLoans;
+
+public record Payload(byte Value, byte Frame);
+public record Packet(Payload Data, byte Marker);
+public record Envelope(Packet Body, byte Header);
+
+public byte Rewrite(ref Envelope owner) {
+    let part = ref owner.Body;
+    (part).Data = Payload(3u8, (part.Data).Frame);
+    let byte copied = (part.Data).Value;
+    let refreshed = ref owner.Body.Data.Value;
+    refreshed = 9u8;
+    return copied;
+}
+
+public byte ReadCell(in Seq<Seq<byte>> data, Nat row, Nat column)
+    requires row < data.Count && column < data[row].Count
+{
+    let rows = in data;
+    return (rows[row])[column];
+}
+"""
+    invalid = source.replace(
+        b"    let byte copied = (part.Data).Value;\n    let refreshed = ref owner.Body.Data.Value;",
+        b"    let refreshed = ref owner.Body.Data.Value;\n    let byte copied = (part.Data).Value;",
+    )
+    with parser.cached_build(TOOLS.parent) as compiled:
+        ast = parser.parse_source(compiled, source, surface=True)
+        lowered = loans.lower_function(ast, "Rewrite")
+        projected = loans.Place("owner", ("Body", "Data", "Value"))
+        events = {node.event: node.name for node in lowered.graph.nodes}
+        grouped_write = loans.Access(loans.Place("owner", ("Body", "Data")), "write", via="part")
+        nested_read = loans.Access(projected, "read", via="part")
+        ensure(grouped_write in events and nested_read in events, "projected access lost the borrow route")
+        [path] = loans.analyze(lowered.owners, lowered.graph).paths
+        ensure(not path.issues and [end.node for end in path.restorations if end.loan == "part"]
+               == [events[nested_read]], f"borrow was not restored at the last projected read: {path}")
+        indexed = loans.lower_function(ast, "ReadCell")
+        cell = loans.Access(loans.Place("data", ("@row", "@column")), "read", via="rows")
+        reads = [node.event for node in indexed.graph.nodes if isinstance(node.event, loans.Access)]
+        ensure(reads == [loans.Access(loans.Place("row"), "read"), loans.Access(loans.Place("column"), "read"), cell],
+               f"grouping changed index evaluation or the loan route: {reads}")
+        gallina = elaborate(source, ast).gallina
+
+        invalid_ast = parser.parse_source(compiled, invalid, surface=True)
+        invalid_lowered = loans.lower_function(invalid_ast, "Rewrite")
+        [invalid_path] = loans.analyze(invalid_lowered.owners, invalid_lowered.graph).paths
+        [issue] = [item for item in invalid_path.issues if item.kind == "competing-loans"]
+        ensure(issue.origin_node is not None and issue.live_use_node is not None,
+               f"overlap did not identify the live loan route: {issue}")
+        for node, expected in ((issue.origin_node, b"let part"), (issue.node, b"owner.Body.Data.Value"),
+                               (issue.live_use_node, b"(part.Data).Value")):
+            start, end = cast("list[int]", invalid_lowered.node_sites[node]["span"])
+            ensure(expected in invalid[start:end], f"incorrect conflict span: {invalid[start:end]!r}")
+        with raises(HoldFastError, msg="conflicting nested loan reached Gallina emission") as failure:
+            elaborate(invalid, invalid_ast)
+        ensure(failure.exception.kind == "type" and failure.exception.line == 10,
+               f"wrong rejection for nested loan conflict: {failure.exception}")
+
+    [payload] = re.findall(r"^Definition (holdfast_d\d+_Payload_ctor) :", gallina, re.MULTILINE)
+    [packet] = re.findall(r"^Definition (holdfast_d\d+_Packet_ctor) :", gallina, re.MULTILINE)
+    [envelope] = re.findall(r"^Definition (holdfast_d\d+_Envelope_ctor) :", gallina, re.MULTILINE)
+    [rewrite] = re.findall(r"^Definition (holdfast_d\d+_Rewrite) :", gallina, re.MULTILINE)
+    [read_cell] = re.findall(r"^Definition (holdfast_d\d+_ReadCell) :", gallina, re.MULTILINE)
+    proof = rf"""
+Import HoldFast_NestedProjectionLoans.
+Local Definition trial_byte (n : nat) := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
+Local Definition trial_owner (n : nat) :=
+  {envelope} ({packet} ({payload} (trial_byte n) (trial_byte 6)) (trial_byte 7)) (trial_byte 8).
+Theorem nested_projection_replay :
+  holdfast_int_to_nat 0 ({rewrite} (trial_owner 1)) = 3 /\
+  {rewrite}_post_owner (trial_owner 1) = trial_owner 9.
+Proof. vm_compute. split; reflexivity. Qed.
+Theorem grouped_index_replay :
+  let row := holdfast_Seq_Singleton _ (trial_byte 5) in
+  let grid := holdfast_Seq_Singleton _ row in
+  holdfast_int_to_nat 0 ({read_cell} grid 0 0) = 5.
+Proof. reflexivity. Qed.
+"""
+    _replay_view_proof(gallina, proof, "NestedProjectionLoans",
+                       ["nested_projection_replay", "grouped_index_replay"], batch=batch)
+
+
 def _loop_cursor_reborrow(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = (TOOLS / "tests" / "fixtures" / "loop-cursor-reborrow.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
@@ -2918,6 +3002,8 @@ def cases() -> list[Case]:
              _subslice_disjoint_writeback, lane="toolchain"),
         Case("same-index disjoint record fields, 2D borrows, and path-sensitive clear",
              _field_and_multidim_borrows, lane="toolchain"),
+        Case("nested projection routes, last-use restoration, and Rocq writeback",
+             _nested_projection_loans, lane="toolchain"),
         Case("loop-carried cursor reborrowing and conditional returned view",
              _loop_cursor_reborrow, lane="toolchain"),
         Case("higher-ranked region-polymorphic view callbacks",
