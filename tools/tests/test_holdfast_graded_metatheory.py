@@ -827,6 +827,139 @@ Redirect "{name}Failure" Print Assumptions scoped_record_failure_preserves_write
             _audit_erasure_proof(proof, compiler, batch, f"{name}Return.out", f"{name}Failure.out", f"{name}Changed.out")
 
 
+def _source_scoped_sum_replay(*, batch: rocq_cache.BatchChecker) -> None:
+    source = """module GradedScopedSum;
+
+union Reading<A, B> {
+    Skipped(A value);
+    Sampled(B value);
+}
+record Box<T, grade q : DOMAIN>(T Value @ q);
+
+definition Nat Decode(Reading<Box<Nat, 0>, Box<Nat, ALLOWANCE>> reading @ DOMAIN(1)) =>
+    match (reading) as whole : Nat {
+        Skipped(boxed) =>
+            match (boxed) as skipped : Nat {
+                Box(extent) =>
+                    let Fn(Vec<Nat, extent> values @ DOMAIN(1)) ->
+                        Vec<Nat, extent> identity @ DOMAIN(0) =
+                        (values @ DOMAIN(1)) => values
+                    in 4,
+            },
+        Sampled(boxed) =>
+            match (boxed) as sampled : Nat { Box(counter) => counter + counter, },
+    };
+"""
+    compiler = [*proofenv.rocq_command(), "-q"]
+    for domain, allowance, law in (("NatExact", 2, "nat_exact_erasure"), ("NatBound", 3, "nat_bound_erasure")):
+        name = f"{domain}ScopedSum"
+        candidate = batch.work_dir / f"{name}.hf"
+        text = source.replace("DOMAIN", domain).replace("ALLOWANCE", str(allowance))
+        candidate.write_text(text, encoding="utf-8")
+        status, output, error = _source_command(candidate, "Decode", "--domain", domain)
+        ensure(status == 0, error)
+        certificate = cast("str", json.loads(output)["gallina"])
+        for invalid, diagnostic in (
+            (text.replace("in 4,", "in 4 + extent,"), "computation demand (expected 0, got 1)"),
+            (text.replace(f"Box<Nat, {allowance}>", "Box<Nat, 1>"), "computation demand (expected 1, got 2)"),
+        ):
+            candidate.write_text(invalid, encoding="utf-8")
+            status, _, error = _source_command(candidate, "Decode", "--domain", domain)
+            ensure(status != 0 and diagnostic in error, error)
+
+        proof = candidate.with_suffix(".v")
+        proof.write_text(certificate + f"""
+Require Import graded_core_metatheory graded_core_erasure graded_core_cbv_span graded_cbv_span graded_cbv.
+Import GradedCoreMetatheory GradedCoreErasure GradedCoreCbvSpan GradedCbvSpan GradedCbv.
+
+Definition argument failure := store_at 1 1 15 1 1 failure.
+Definition source_input (sampled : bool) payload : list (@crval _D) :=
+  [if sampled then RInr (RBox (RNat payload)) else RInl (RBox (RNat payload))].
+Definition erased_input (sampled : bool) payload : list (@ecval _D) :=
+  [if sampled then EVInr (erased_slice_box (D := _D) {allowance} payload)
+   else EVInl (erased_slice_box (D := _D) 0 payload)].
+Definition decoded sampled owner failure :=
+  evaluate_erased_slice_consumer 16 source_open_env_1 source_open_term_1
+    (erased_input sampled) (argument failure) owner.
+
+Example skipped_extent_retains_both_type_uses :
+  match source_open_term_1 with
+  | CMatchSum skipped _ _ _ _ _ (CLetBox extent _ _ _ (CLet _ _ _ annotation _ _)) _ =>
+      ctype_demand ({{| cbinder := extent; cannotation := CNat; ctype_uses := [] |}} ::
+                    {{| cbinder := skipped; cannotation := CBox (D := _D) 0 CNat; ctype_uses := [] |}} ::
+                    source_open_env_1) annotation = Ok [2; 0; 0]
+  | _ => False
+  end.
+Proof. vm_compute. reflexivity. Qed.
+
+Example sum_erasure_preserves_tags_and_retains_only_the_sampled_payload :
+  erased_input false 6 = [EVInl (EVBox EVErased)] /\\
+  erased_input true 6 = [EVInr (EVBox (EVNat 6))].
+Proof. split; reflexivity. Qed.
+
+Theorem scoped_sum_preserves_execution_and_frame : forall sampled owner failure,
+  let final := final_state (decoded sampled owner failure) in
+  decoded sampled owner failure =
+    evaluate_slice_consumer 16 source_open_term_1 (source_input sampled) (argument failure) owner /\\
+  span_descriptor final = span_descriptor owner /\\
+  (forall index, graded_cbv_span_carrier.holdfast_int_ne 4 (owner_index (argument failure)) index = true ->
+    span_read final index = span_read owner index).
+Proof.
+  intros sampled owner failure. unfold decoded.
+  eapply checked_slice_consumer_erasure_preserves_owner with
+    (theta := [DSum (DBox (D := _D) 0 DNat) (DBox (D := _D) {allowance} DNat)]) (rows := [[1]; [0]; [0]; []]).
+  - exact {law}.
+  - reflexivity.
+  - cbn; tauto.
+  - intros payload. unfold EnvRel. repeat split.
+    intros [| [| index]] entry found _; [| discriminate | discriminate].
+    inversion found; subst entry. destruct sampled; cbn.
+    + eexists; eexists. repeat split; try reflexivity.
+      apply VR_Sum_Inr, VR_Box; [discriminate | constructor].
+    + eexists; eexists. repeat split; try reflexivity. apply VR_Sum_Inl.
+      change (ValRel (DBox (D := _D) zero DNat) (RBox (RNat payload)) (EVBox EVErased)).
+      apply VR_Box_Zero.
+  - intros payload _. destruct sampled; [exists (payload + payload) | exists 4]; reflexivity.
+Qed.
+
+Definition expected_final := span_write initial_owner (at_index 2) (byte 15).
+Definition expected_trace := [SliceBorrowed (at_index 1) (at_index 2);
+  ElementWritten (at_index 2) (byte 15); OwnerRestored].
+
+Theorem both_sum_alternatives_return_after_restoration : forall sampled,
+  decoded sampled initial_owner None =
+    {{| final_state := expected_final; trace := expected_trace;
+       result := Returned (if sampled then 12 else 4) |}}.
+Proof.
+  intro sampled. rewrite (proj1 (scoped_sum_preserves_execution_and_frame sampled initial_owner None)).
+  destruct sampled; reflexivity.
+Qed.
+
+Theorem failing_sum_argument_keeps_writeback_and_restoration : forall sampled,
+  decoded sampled initial_owner (Some 11) =
+    {{| final_state := expected_final; trace := expected_trace; result := Failed 11 |}}.
+Proof.
+  intro sampled. rewrite (proj1 (scoped_sum_preserves_execution_and_frame sampled initial_owner (Some 11))).
+  destruct sampled; reflexivity.
+Qed.
+
+Theorem changing_the_byte_changes_only_the_sampled_result :
+  let owner := span_write initial_owner (at_index 2) (byte 10) in
+  (trace (decoded false owner None), result (decoded false owner None)) = (expected_trace, Returned 4) /\\
+  (trace (decoded true owner None), result (decoded true owner None)) = (expected_trace, Returned 20).
+Proof. split; reflexivity. Qed.
+
+Redirect "{name}Frame" Print Assumptions scoped_sum_preserves_execution_and_frame.
+Redirect "{name}Return" Print Assumptions both_sum_alternatives_return_after_restoration.
+Redirect "{name}Failure" Print Assumptions failing_sum_argument_keeps_writeback_and_restoration.
+Redirect "{name}Changed" Print Assumptions changing_the_byte_changes_only_the_sampled_result.
+""", encoding="utf-8")
+        _audit_erasure_proof(
+            proof, compiler, batch, f"{name}Frame.out", f"{name}Return.out", f"{name}Failure.out",
+            f"{name}Changed.out",
+        )
+
+
 def _source_scoped_record_reborrow_replay(*, batch: rocq_cache.BatchChecker) -> None:
     source = """module GradedScopedRecordReborrow;
 
@@ -1064,6 +1197,9 @@ def cases() -> list[Case]:
              lane="toolchain"),
         Case("graded source record erasure preserves scoped writeback, restoration, and failure",
              partial(_source_scoped_record_replay, batch=batch),
+             lane="toolchain"),
+        Case("graded source sum erasure preserves tags and scoped argument effects",
+             partial(_source_scoped_sum_replay, batch=batch),
              lane="toolchain"),
         Case("graded source record erasure preserves nested restoration before an overlapping reborrow",
              partial(_source_scoped_record_reborrow_replay, batch=batch),
