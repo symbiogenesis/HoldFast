@@ -502,10 +502,20 @@ def _binding_checks() -> None:
                and not result["artifact_accepted"] and not result["production_admission"],
                "binding check claimed fresh proof or admission authority")
         claims = cast("dict[str, str]", result["missing_deployed_evidence"])
-        ensure(set(claims) == {"packet_functional_result", "returned_view_authority"}
+        ensure(set(claims) == {"packet_functional_result", "returned_view_authority", "entry_descriptor_validity"}
                and all("exact admitted image and entry point" in requirement for requirement in claims.values())
-               and "descriptor validity" in claims["returned_view_authority"],
-               "matched development receipt lost the two missing target claims")
+               and "both borrowed descriptors before the first metadata read" in claims["entry_descriptor_validity"]
+               and "read-only destination view" in claims["returned_view_authority"],
+               "matched development receipt lost a missing target claim")
+        missing_descriptor = copy.deepcopy(report)
+        inventory = cast("dict[str, object]", missing_descriptor["inventory"])
+        del cast("dict[str, object]", inventory["missing_deployed_evidence"])["entry_descriptor_validity"]
+        write(missing_descriptor)
+        with raises(ValueError, msg="missing pre-metadata descriptor claim retained a matching receipt") as raised:
+            slice_harness.verify_bindings(root, receipt)
+        ensure("lacks exact-image evidence" in str(raised.exception)
+               and "entry_descriptor_validity" in str(raised.exception),
+               "descriptor validity omission reached the wrong refusal")
         changed_entries = copy.deepcopy(report)
         changed_entries["target_entry_observations"] = {}
         write(changed_entries)

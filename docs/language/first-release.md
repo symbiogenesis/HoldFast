@@ -469,6 +469,12 @@ validity before the validator reads metadata.
 [Core loan rules](core-design.md#loans-and-control-flow) ·
 [Foreign entry qualification](../../PLAN.md#q25ap)
 
+The scalar packet lowerer checks the public entry, result and error ABI before
+emitting C. The destination is a `ref` tied to the returned view's region, the
+packet is a shared `in` borrow, and `ValidatedPacket` carries an `in` view with
+that region. The four payload-free error cases have fixed discriminants in
+declaration order. Region parameter names can change without affecting the ABI.
+
 The generated C harness uses one backing array. Cursor and logical base start
 at the same offset and advance together when forming a slice. The harness
 checks the returned cursor and base independently, including for empty views,
@@ -514,10 +520,11 @@ redirected cursor, a writable returned view, and a tagged store to a result
 field. [Packet observer](../../tools/toolchain/packet_entry.py)
 
 A binding match reports `status: matched` and `proof_replayed: false`.
-`missing_deployed_evidence` lists the functional result and returned-view
-authority claims that still need exact-image evidence. The inventory names
-the missing producers for source correspondence, canonical Sail resource
-laws, compiler refinement, contextual preservation, and admission.
+`missing_deployed_evidence` lists the functional result, pre-metadata entry
+descriptor validity and returned-view authority claims that still need
+exact-image evidence. The inventory names the missing producers for source
+correspondence, canonical Sail resource laws, compiler refinement, contextual
+preservation, and admission.
 [Deployed evidence](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) ·
 [Exact executable acceptance](../../PLAN.md#q25ba)
 

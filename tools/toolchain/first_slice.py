@@ -925,7 +925,10 @@ def _unqualified_deployed_claims() -> dict[str, str]:
             "Checked packet outcome and destination byte effects for the exact admitted image and entry point"
         ),
         "returned_view_authority": (
-            "Checked descriptor validity at entry and read-only destination view bounds, origin and permissions "
+            "Checked read-only destination view bounds, origin and permissions for the exact admitted image and entry point"
+        ),
+        "entry_descriptor_validity": (
+            "Checked machine-level validity of both borrowed descriptors before the first metadata read "
             "for the exact admitted image and entry point"
         ),
     }
@@ -1123,6 +1126,64 @@ def _type_info(type_node: object) -> tuple[str | None, str]:
     if kind == "type":
         return None, _node_text(type_node.get("name"))
     raise ValueError(f"unsupported type AST node kind {kind!r}")
+
+
+def _packet_abi_type(node: object) -> str:
+    ty = cast("dict[str, object]", node)
+    while ty["kind"] in {"group_type", "type_argument"}:
+        ty = cast("dict[str, object]", ty["type"])
+    if ty["kind"] == "lifetime":
+        return _node_text(ty["name"])
+    if ty["kind"] == "modified_type":
+        lifetime = ty.get("lifetime")
+        region = f"<{_packet_abi_type(lifetime)}>" if lifetime is not None else ""
+        return f"{ty['modifier']}{region} {_packet_abi_type(ty['type'])}"
+    if ty["kind"] != "type":
+        return "<unsupported type>"
+    name = _node_text(ty["name"])
+    if name == "byte":
+        name = "u8"
+    arguments = cast("list[object]", ty["arguments"])
+    return f"{name}<{', '.join(map(_packet_abi_type, arguments))}>" if arguments else name
+
+
+def _packet_abi_region(declaration: dict[str, object]) -> str:
+    generics = cast("list[dict[str, object]]", declaration["generics"])
+    if len(generics) != 1 or generics[0]["mode"] != "region":
+        raise ValueError(f"packet ABI {_node_text(declaration['name'])} requires one region parameter")
+    return _node_text(generics[0]["name"])
+
+
+def _check_packet_abi(declarations: dict[str, dict[str, object]]) -> None:
+    """Check the [public entry and result ABI](../../docs/language/first-release.md#first-slice-qualification)."""
+    entry = declarations["PrepareAndValidatePacket"]
+    record = declarations["ValidatedPacket"]
+    error = declarations["ValidationError"]
+    for declaration in (entry, record, error):
+        if declaration["modifiers"] != ["public"]:
+            raise ValueError(f"packet ABI requires public {_node_text(declaration['name'])}")
+
+    entry_region = _packet_abi_region(entry)
+    parameters = cast("list[dict[str, object]]", entry["parameters"])
+    expected_parameters = [f"ref<{entry_region}> Span<u8>", "in Span<u8>"]
+    if ([_packet_abi_type(param["type"]) for param in parameters] != expected_parameters
+            or any(param["grade"] is not None or param.get("const") for param in parameters)):
+        raise ValueError("packet ABI PrepareAndValidatePacket requires a region-bound ref destination and an in packet")
+    if _packet_abi_type(entry["result"]) != f"Result<ValidatedPacket<{entry_region}>, ValidationError>":
+        raise ValueError("packet ABI PrepareAndValidatePacket result must carry the destination region")
+
+    record_region = _packet_abi_region(record)
+    fields = cast("list[dict[str, object]]", record["parameters"])
+    expected_fields = [("CopiedBytes", "usize"), ("PayloadView", f"in<{record_region}> Span<u8>")]
+    if ([(_node_text(field["name"]), _packet_abi_type(field["type"])) for field in fields] != expected_fields
+            or any(field["grade"] is not None or field.get("const") for field in fields)):
+        raise ValueError("packet ABI ValidatedPacket requires CopiedBytes and a region-bound shared PayloadView")
+
+    constructors = cast("list[dict[str, object]]", error["constructors"])
+    expected_errors = ["FramingShort", "BadMagicOrFlags", "LengthOutOfBounds", "ChecksumRejected"]
+    if (error["generics"] or [_node_text(ctor["name"]) for ctor in constructors] != expected_errors
+            or any(ctor["parameters"] or ctor["result"] is not None for ctor in constructors)):
+        raise ValueError("packet ABI ValidationError requires the four payload-free cases in their declared ABI order")
 
 
 def _c_scalar_type(type_name: str) -> str:
@@ -1710,6 +1771,7 @@ def lower_to_c(
             raise ValueError(f"first_slice AST missing executable declaration {name} ({expected_kind}), got {actual}")
         if expected_kind == "function" and cast("list[int]", decl_map[name]["span"])[0] in checked.recursive_declarations:
             raise ValueError(f"packet function {name!r} is recursive and has no admitted stack bound")
+    _check_packet_abi(decl_map)
 
     def literal_type(node: dict[str, object]) -> str:
         width = node.get("suffix")

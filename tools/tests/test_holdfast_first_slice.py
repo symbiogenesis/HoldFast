@@ -830,6 +830,35 @@ def _packet_contextual_literals() -> None:
            "packet lowering lost contextual index or byte widths")
 
 
+def _packet_entry_abi() -> None:
+    root = TOOLS.parent
+    source = (root / holdfast_first_slice.EXAMPLE).read_bytes()
+    with parser.cached_build(root) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+        generated, count = holdfast_first_slice.lower_to_c(source, parsed)
+        renamed = source.replace(b"'dst", b"'destination").replace(
+            b"ref<'destination> Span<byte> dst", b"ref<'destination> Span<type (byte)> dst",
+        )
+        renamed_parsed = parser.parse_source(compiled, renamed, surface=True)
+        renamed_c, renamed_count = holdfast_first_slice.lower_to_c(renamed, renamed_parsed)
+        normalized_c = renamed_c.replace(hashlib.sha256(renamed).hexdigest(), hashlib.sha256(source).hexdigest())
+        ensure((normalized_c, renamed_count) == (generated, count),
+               "equivalent type syntax changed the packet ABI")
+
+        for before, after, diagnostic in (
+            (b"in Span<byte> pkt)\n    effects", b"in<'dst> Span<byte> pkt)\n    effects", "ref destination and an in packet"),
+            (b"Span<byte> PayloadView", b"Span<byte> Payload", "shared PayloadView"),
+            (b"    FramingShort;\n    BadMagicOrFlags;", b"    BadMagicOrFlags;\n    FramingShort;", "declared ABI order"),
+        ):
+            changed = source.replace(before, after)
+            ensure(changed != source, "missing source for the changed packet ABI")
+            changed_parsed = parser.parse_source(compiled, changed, surface=True)
+            checked = holdfast_elaborate.elaborate(changed, changed_parsed)
+            with raises(ValueError, msg=f"packet ABI accepted {after!r}") as refused:
+                holdfast_first_slice.lower_to_c(changed, changed_parsed, checked=checked)
+            ensure(diagnostic in str(refused.exception), str(refused.exception))
+
+
 def cases() -> list[Case]:
     return [
         Case("capacity-invariance-and-restores-ensures-obligations", _capacity_invariance_and_contracts),
@@ -845,4 +874,5 @@ def cases() -> list[Case]:
         Case("packet-compound-updates-read-before-writing", _packet_compound_updates, lane="guest"),
         Case("packet-affine-index-and-neutral-accumulator", _packet_affine_index_and_neutral_update, lane="guest"),
         Case("packet-contextual-literals-match-explicit-representations", _packet_contextual_literals, lane="guest"),
+        Case("packet-lowering-requires-the-pilot-entry-abi", _packet_entry_abi, lane="guest"),
     ]

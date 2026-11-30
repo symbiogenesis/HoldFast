@@ -75,6 +75,18 @@ untrusted tools and premise-to-claim paths for [changed assumptions](workflow-co
 For the packet, trace results, view authority and pre-metadata descriptor checks to proofs. Include foreign adapters in the evidence and cost ledger.
 Substituting host execution must reveal missing target evidence.
 
+The packet entry proof must establish that the incoming capabilities cover
+live, aligned and initialized descriptor fields with the required read and
+write permissions. It must relate the descriptors' cursor, logical base,
+length and permission fields to the authorized backing storage and the caller's
+loans. Both descriptor objects, the writable result object and the backing
+arena must be pairwise disjoint before the first metadata read. Valid short
+packets and overlapping extents described within the arena still reach the
+framing refusal. The deployed result and returned-view obligations use the
+admitted entry state and have their own checked evidence.
+[Validator entry and ABI](../language/first-release.md#first-slice-qualification) ·
+[Contextual preservation](../../PLAN.md#q25ap)
+
 For the library, trace one proof or ownership erasure through inlining to admitted bytes. Compare surviving checks, copies, allocations, refcounts and
 indirect calls to the [handwritten baseline](workflow-contract.md#cost-of-the-verified-abstraction) using measured or proved bounds and units. Use
 `n/a` where inapplicable. Each image has its own evidence, assumptions and costs.
