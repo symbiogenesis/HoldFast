@@ -375,7 +375,7 @@ def _source_cbv_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
          "run_slice_argument_observations_agree", "checked_scoped_consumer_observations_agree",
          "checked_scoped_reborrow_observations_agree",
          "checked_slice_consumer_erasure_preserves_owner", "checked_nested_then_slice_erasure",
-         "checked_slice_box_erasure_preserves_owner"),
+         "checked_lending_loop_erasure_preserves_owner", "checked_slice_box_erasure_preserves_owner"),
         (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span"),
         (("graded_cbv_span_carrier", _PRELUDE),), batch=batch,
     )
@@ -1152,16 +1152,78 @@ Theorem later_argument_failure_keeps_both_writebacks :
     {{| final_state := after_counter initial_owner; trace := extent_trace ++ counter_trace; result := Failed 19 |}}.
 Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_owner None (Some 19))). reflexivity. Qed.
 
+Definition run_source_loop extent steps accept owner :=
+  run_lending_loop steps (select_span_sample 16 source_open_term_1 (source_input extent)) accept owner.
+Definition run_erased_loop extent steps accept owner :=
+  run_lending_loop steps
+    (select_erased_span_sample 16 source_open_env_1 source_open_term_1 (erased_input extent)) accept owner.
+
+Theorem lending_loop_uses_the_same_view_and_frame_after_erasure : forall extent steps accept owner,
+  let erased := run_erased_loop extent steps accept owner in
+  erased = run_source_loop extent steps accept owner /\\
+  span_descriptor (lending_owner erased) = span_descriptor owner /\\
+  (forall index,
+    (forall value, ~ In (ElementWritten index value) (lending_trace erased)) ->
+    span_read (lending_owner erased) index = span_read owner index).
+Proof.
+  intros extent steps accept owner. cbn zeta. unfold run_erased_loop, run_source_loop.
+  apply (checked_lending_loop_erasure_preserves_owner _D 16 [DNat; DNat]
+    source_open_env_1 source_open_term_1 demand_rows (source_input extent) (erased_input extent)
+    steps accept owner {law} record_checked record_erasure_wf (record_inputs_related extent)).
+  intro sample. exists (sample + sample). reflexivity.
+Qed.
+
+Definition lending_step base failure := store_at base 1 9 2 {allowance} failure.
+Definition lending_steps := map (fun base => lending_step base None) [0; 1; 2].
+Definition marked index owner := span_write owner (at_index index) (byte 9).
+Definition mark_trace start index :=
+  [SliceBorrowed (at_index start) (at_index 2); ElementWritten (at_index index) (byte 9); OwnerRestored].
+Definition observe_lending_view execution :=
+  match lending_result execution with
+  | LendingView selected => Some (span_descriptor selected, span_read selected (at_index 0))
+  | _ => None
+  end.
+
+Theorem lending_loop_hit_returns_a_read_only_owner_view :
+  let hit := run_erased_loop 21 lending_steps true initial_owner in
+  observe_lending_view hit = Some ((at_index 13, at_index 1, true, true, false), byte 6) /\\
+  lending_owner hit = marked 1 initial_owner /\\ lending_trace hit = mark_trace 0 1.
+Proof.
+  cbn zeta. rewrite (proj1 (lending_loop_uses_the_same_view_and_frame_after_erasure 21 lending_steps true initial_owner)).
+  repeat split; reflexivity.
+Qed.
+
+Theorem lending_loop_exits_keep_only_the_executed_writebacks :
+  run_erased_loop 10 lending_steps false initial_owner =
+    {{| lending_owner := marked 1 initial_owner; lending_trace := mark_trace 0 1;
+       lending_result := LendingBreak |}} /\\
+  run_erased_loop 21 lending_steps true empty_owner =
+    {{| lending_owner := marked 3 (marked 2 (marked 1 empty_owner));
+       lending_trace := mark_trace 0 1 ++ mark_trace 1 2 ++ mark_trace 2 3;
+       lending_result := LendingExhausted |}} /\\
+  run_erased_loop 21 [] true initial_owner = stop_lending initial_owner LendingExhausted /\\
+  run_erased_loop 21 [lending_step 0 None; lending_step 1 (Some 19); lending_step 2 None] true empty_owner =
+    {{| lending_owner := marked 2 (marked 1 empty_owner); lending_trace := mark_trace 0 1 ++ mark_trace 1 2;
+       lending_result := LendingFailed 19 |}} /\\
+  run_erased_loop 21 [lending_step 0 None; lending_step 3 None] true initial_owner =
+    {{| lending_owner := marked 1 initial_owner; lending_trace := mark_trace 0 1;
+       lending_result := LendingFailed 0 |}}.
+Proof. repeat split; reflexivity. Qed.
+
 Redirect "{name}Frame" Print Assumptions record_reborrow_preserves_execution_and_frame.
 Redirect "{name}Return" Print Assumptions reborrow_reads_the_restored_write.
 Redirect "{name}Changed" Print Assumptions changed_type_only_value_has_the_same_observations.
 Redirect "{name}ChangedFrame" Print Assumptions a_changed_frame_byte_remains_observable_after_the_reborrow.
 Redirect "{name}FirstFailure" Print Assumptions zero_use_argument_failure_skips_reborrow.
 Redirect "{name}SecondFailure" Print Assumptions later_argument_failure_keeps_both_writebacks.
+Redirect "{name}LoopErasure" Print Assumptions lending_loop_uses_the_same_view_and_frame_after_erasure.
+Redirect "{name}LoopHit" Print Assumptions lending_loop_hit_returns_a_read_only_owner_view.
+Redirect "{name}LoopExits" Print Assumptions lending_loop_exits_keep_only_the_executed_writebacks.
 """, encoding="utf-8")
         _audit_erasure_proof(
             proof, compiler, batch, f"{name}Frame.out", f"{name}Return.out", f"{name}Changed.out",
             f"{name}ChangedFrame.out", f"{name}FirstFailure.out", f"{name}SecondFailure.out",
+            f"{name}LoopErasure.out", f"{name}LoopHit.out", f"{name}LoopExits.out",
         )
 
 
@@ -1280,7 +1342,7 @@ def cases() -> list[Case]:
         Case("graded source sum erasure preserves tags and scoped argument effects",
              partial(_source_scoped_sum_replay, batch=batch),
              lane="toolchain"),
-        Case("graded source record erasure preserves nested restoration before an overlapping reborrow",
+        Case("graded record erasure preserves nested reborrows and lending loop exits",
              partial(_source_scoped_record_reborrow_replay, batch=batch),
              lane="toolchain"),
         Case("kernel check metatheory, semiring, and erasure proofs with rocqchk",

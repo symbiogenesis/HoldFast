@@ -208,6 +208,106 @@ Definition store_next := store_at 1 1 15 2 3 None.
 Definition store_failing := store_at 1 1 15 2 3 (Some 9).
 Definition store_suffix := store_at 0 0 17 3 0 None.
 
+Inductive lending_exit :=
+| LendingExhausted
+| LendingBreak
+| LendingView (selected : byte_span)
+| LendingFailed (reason : nat).
+
+Record lending_execution := {
+  lending_owner : byte_span;
+  lending_trace : list span_event;
+  lending_result : lending_exit;
+}.
+
+Definition stop_lending (owner : byte_span) (exit : lending_exit) : lending_execution :=
+  {| lending_owner := owner; lending_trace := []; lending_result := exit |}.
+
+(* A zero selector result marks the sampled slot and continues. A positive result
+   reaches the caller's accept guard, which either returns a view or breaks.
+   [Lending exit contract](../../docs/language/loan-analysis.md#lending-filtering-loops-with-borrowed-returns) *)
+Fixpoint run_lending_loop (steps : list slice_argument) (select : nat -> option nat)
+    (accept : bool) (owner : byte_span) : lending_execution :=
+  match steps with
+  | [] => stop_lending owner LendingExhausted
+  | argument :: rest =>
+      if usable_slice argument owner then
+        let index := owner_index argument in
+        match select (holdfast_int_to_nat 0 (span_read owner index)) with
+        | Some 0 =>
+            let step := run_slice_argument argument owner in
+            let next := match result step with
+                        | Returned _ => run_lending_loop rest select accept (final_state step)
+                        | Failed reason => stop_lending (final_state step) (LendingFailed reason)
+                        end in
+            {| lending_owner := lending_owner next;
+               lending_trace := trace step ++ lending_trace next;
+               lending_result := lending_result next |}
+        | Some (S _) =>
+            if accept then
+              stop_lending owner (LendingView (holdfast_Span_ReadOnly _ (span_slice owner index (at_index 1))))
+            else stop_lending owner LendingBreak
+        | None => stop_lending owner (LendingFailed 0)
+        end
+      else stop_lending owner (LendingFailed 0)
+  end.
+
+Theorem lending_loop_selectors_agree : forall steps left right accept owner,
+  (forall sample, left sample = right sample) ->
+  run_lending_loop steps left accept owner = run_lending_loop steps right accept owner.
+Proof.
+  induction steps as [| argument rest IH]; intros left right accept owner agreement.
+  - reflexivity.
+  - cbn [run_lending_loop]. destruct (usable_slice argument owner); [| reflexivity].
+    rewrite agreement.
+    destruct (right (holdfast_int_to_nat 0 (span_read owner (owner_index argument)))) as [[| value] |];
+      try reflexivity.
+    destruct (result (run_slice_argument argument owner)); [| reflexivity].
+    now rewrite (IH left right accept (final_state (run_slice_argument argument owner)) agreement).
+Qed.
+
+Lemma scoped_argument_preserves_trace_frame : forall argument owner index,
+  (forall value, ~ In (ElementWritten index value) (trace (run_slice_argument argument owner))) ->
+  span_read (final_state (run_slice_argument argument owner)) index = span_read owner index.
+Proof.
+  intros argument owner index framed.
+  destruct (scoped_argument_preserves_owner argument owner) as [_ preserves].
+  destruct (usable_slice argument owner) eqn:usable.
+  - apply preserves. unfold holdfast_int_ne, holdfast_not.
+    destruct (holdfast_int_eq 4 (owner_index argument) index) eqn:same; [| reflexivity].
+    exfalso. apply holdfast_int_eq_true in same. subst index.
+    apply (framed (replacement argument)).
+    unfold run_slice_argument. rewrite usable. cbn. auto.
+  - unfold run_slice_argument. now rewrite usable.
+Qed.
+
+Theorem lending_loop_preserves_owner : forall steps select accept owner,
+  let executed := run_lending_loop steps select accept owner in
+  span_descriptor (lending_owner executed) = span_descriptor owner /\
+  (forall index,
+    (forall value, ~ In (ElementWritten index value) (lending_trace executed)) ->
+    span_read (lending_owner executed) index = span_read owner index).
+Proof.
+  induction steps as [| argument rest IH]; intros select accept owner; cbn [run_lending_loop].
+  - split; reflexivity.
+  - destruct (usable_slice argument owner) eqn:usable; [| split; reflexivity].
+    destruct (select (holdfast_int_to_nat 0 (span_read owner (owner_index argument)))) as [[| value] |];
+      [| destruct accept; split; reflexivity | split; reflexivity].
+    destruct (scoped_argument_preserves_owner argument owner) as [descriptor _].
+    remember (run_slice_argument argument owner) as step eqn:step_eq in *.
+    assert (frame : forall index,
+      (forall value, ~ In (ElementWritten index value) (trace step)) ->
+      span_read (final_state step) index = span_read owner index).
+    { subst step. apply scoped_argument_preserves_trace_frame. }
+    destruct (result step); cbn [lending_owner lending_trace stop_lending].
+    + destruct (IH select accept (final_state step)) as [next_descriptor next_frame].
+      split; [now rewrite next_descriptor |]. intros index outside.
+      rewrite next_frame by (intros written member; apply (outside written), in_or_app; now right).
+      apply frame. intros written member. apply (outside written), in_or_app. now left.
+    + split; [exact descriptor |]. intros index outside. apply frame.
+      intros written member. apply (outside written), in_or_app. now left.
+Qed.
+
 Definition slice_events argument := map ArgumentEvent
   [SliceBorrowed (start argument) (length argument);
    ElementWritten (owner_index argument) (replacement argument); OwnerRestored].
