@@ -25,7 +25,7 @@ Definition visit_pair_expected first second visit left right :=
 
 def _generated(gallina: str, name: str) -> str:
     [definition] = re.finditer(rf"^Definition (holdfast_d\d+_{name})\s*:", gallina, re.MULTILINE)
-    return definition[1]
+    return str(definition[1])
 
 
 def _batch_traversal() -> None:
