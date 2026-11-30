@@ -306,7 +306,7 @@ class PlaygroundServer(HTTPServer):
         self.mathematical_parser = mathematical_parser
         self.parser_sha256 = file_sha256(mathematical_parser)
         tools = Path(__file__).resolve().parent
-        self.compiler_inputs = [tools / name for name in (*FRONTEND_SOURCES, "parser.py", "surface.py",
+        self.compiler_inputs = [tools / name for name in (*FRONTEND_SOURCES, "parser.py",
                                                           "_isolated_worker.py", "mathematical.py",
                                                           "playground_worker.py", "proofenv.py")]
         self.compiler_inputs.extend(tools.parent / "rocq" / name for name in SUPPORT_FILES)
