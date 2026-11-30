@@ -372,7 +372,8 @@ def _source_cbv_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
     _replay(
         "graded_core_cbv_span", "GradedCoreCbvSpan",
         ("core_span_sequence_preserves_owner", "checked_scoped_consumer_erasure",
-         "checked_scoped_consumer_observations_agree",
+         "run_slice_argument_observations_agree", "checked_scoped_consumer_observations_agree",
+         "checked_scoped_reborrow_observations_agree",
          "checked_slice_consumer_erasure_preserves_owner", "checked_nested_then_slice_erasure",
          "checked_slice_box_erasure_preserves_owner"),
         (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span"),
@@ -1043,6 +1044,9 @@ Definition evaluated owner first_failure second_failure :=
   continue_scoped_execution (run_nested_slice_argument (save_extent first_failure) owner) (fun extent after =>
     evaluate_erased_slice_consumer 16 source_open_env_1 source_open_term_1
       (erased_input extent) (sample_counter second_failure) after).
+Definition source_evaluated owner first_failure second_failure :=
+  continue_scoped_execution (run_nested_slice_argument (save_extent first_failure) owner) (fun extent after =>
+    evaluate_slice_consumer 16 source_open_term_1 (source_input extent) (sample_counter second_failure) after).
 
 Example type_only_extent_retains_both_callback_dependencies :
   match source_open_term_1 with
@@ -1055,33 +1059,40 @@ Example type_only_extent_retains_both_callback_dependencies :
   end.
 Proof. vm_compute. reflexivity. Qed.
 
+Definition demand_rows : list (list nat) := [[{allowance}; 0]; [0; 0]; [0; 0]; [0]; []].
+
+Lemma record_checked : source_check_core_sub source_open_env_1 source_open_term_1 CNat = Ok demand_rows.
+Proof. vm_compute. reflexivity. Qed.
+
+Lemma record_erasure_wf : erasure_wf_cterm source_open_env_1 source_open_term_1.
+Proof. cbn; tauto. Qed.
+
+Lemma record_inputs_related : forall extent sample, EnvRel [DNat; DNat] source_open_env_1 (hd [] demand_rows)
+    (source_input extent sample) (erased_input extent sample).
+Proof.
+  intros extent sample. unfold EnvRel. repeat split.
+  intros [| [| index]] entry found used; [| | destruct index; discriminate].
+  - inversion found; subst entry. exists (RNat sample), (EVNat sample). repeat split; constructor.
+  - exfalso. apply used. reflexivity.
+Qed.
+
 Theorem record_reborrow_preserves_execution_and_frame : forall owner first_failure second_failure,
   let erased := evaluated owner first_failure second_failure in
   let final := final_state erased in
-  erased = continue_scoped_execution (run_nested_slice_argument (save_extent first_failure) owner)
-      (fun extent after =>
-        evaluate_slice_consumer 16 source_open_term_1 (source_input extent) (sample_counter second_failure) after) /\\
+  erased = source_evaluated owner first_failure second_failure /\\
   span_descriptor final = span_descriptor owner /\\
   (forall index, graded_cbv_span_carrier.holdfast_int_ne 4 (at_index 3) index = true ->
     span_read final index = span_read owner index).
 Proof.
-  intros owner first_failure second_failure. cbn zeta. unfold evaluated.
+  intros owner first_failure second_failure. cbn zeta. unfold evaluated, source_evaluated.
   pose proof (checked_nested_then_slice_erasure _D 16 [DNat; DNat] source_open_env_1
-    source_open_term_1 [[{allowance}; 0]; [0; 0]; [0; 0]; [0]; []] source_input erased_input
-    (save_extent first_failure) (sample_counter second_failure) owner {law}) as preserved.
-  assert (checked : source_check_core_sub source_open_env_1 source_open_term_1 CNat =
-    Ok [[{allowance}; 0]; [0; 0]; [0; 0]; [0]; []]) by (vm_compute; reflexivity).
-  assert (well_formed : erasure_wf_cterm source_open_env_1 source_open_term_1) by (cbn; tauto).
-  assert (related : forall extent sample, EnvRel [DNat; DNat] source_open_env_1 [{allowance}; 0]
-    (source_input extent sample) (erased_input extent sample)).
-  {{ intros extent sample. unfold EnvRel. repeat split.
-     intros [| [| index]] entry found used; [| | destruct index; discriminate].
-     - inversion found; subst entry. exists (RNat sample), (EVNat sample). repeat split; constructor.
-     - exfalso. apply used. reflexivity. }}
+    source_open_term_1 demand_rows source_input erased_input
+    (save_extent first_failure) (sample_counter second_failure) owner {law}
+    record_checked record_erasure_wf record_inputs_related) as preserved.
   assert (returns : forall extent sample, exists value,
     eval_cterm 16 (source_input extent sample) source_open_term_1 = Some (RNat value)).
   {{ intros extent sample. exists (sample + sample). reflexivity. }}
-  destruct (preserved checked well_formed related (fun extent sample _ _ => returns extent sample))
+  destruct (preserved (fun extent sample _ _ => returns extent sample))
     as [agrees [descriptor frame]].
   repeat split; try assumption.
   intros index outside. apply frame; exact outside.
@@ -1099,11 +1110,37 @@ Theorem reborrow_reads_the_restored_write :
     {{| final_state := after_counter initial_owner; trace := extent_trace ++ counter_trace; result := Returned 30 |}}.
 Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_owner None None)). reflexivity. Qed.
 
-Theorem changed_type_only_value_has_the_same_observations :
-  let owner := span_write initial_owner (at_index 3) (byte 10) in
-  (trace (evaluated owner None None), result (evaluated owner None None)) =
-    (extent_trace ++ counter_trace, Returned 30).
-Proof. reflexivity. Qed.
+Definition changed_extent_owner := span_write initial_owner (at_index 3) (byte 10).
+
+Theorem changed_type_only_value_has_the_same_observations : forall first_failure second_failure,
+  span_execution_agrees
+    (source_evaluated initial_owner first_failure second_failure)
+    (source_evaluated changed_extent_owner first_failure second_failure).
+Proof.
+  intros first_failure second_failure. unfold source_evaluated.
+  apply (checked_scoped_reborrow_observations_agree _D 16 [DNat; DNat] source_open_env_1
+    source_open_term_1 demand_rows source_input (sample_counter second_failure) _ _
+    {law} record_checked record_erasure_wf).
+  - split; [reflexivity |]. intro index.
+    change (span_read (after_extent initial_owner) index = span_read (after_extent changed_extent_owner) index).
+    unfold after_extent, changed_extent_owner, span_read, span_write.
+    cbn [graded_cbv_span_carrier.holdfast_Span_Read graded_cbv_span_carrier.holdfast_Span_Write
+      graded_cbv_span_carrier.holdfast_Span_Store graded_cbv_span_carrier.holdfast_store_lookup].
+    destruct (graded_cbv_span_carrier.holdfast_int_eq 4 index (at_index 3)); reflexivity.
+  - reflexivity.
+  - destruct first_failure as [reason |]; [reflexivity |].
+    intro payload. exists (erased_input 21 payload), (payload + payload), (payload + payload).
+    split; [apply (record_inputs_related 21 payload) |].
+    split; [apply (record_inputs_related 10 payload) |].
+    split; reflexivity.
+Qed.
+
+Theorem a_changed_frame_byte_remains_observable_after_the_reborrow :
+  ~ span_execution_agrees (source_evaluated initial_owner None None)
+    (source_evaluated (span_write initial_owner (at_index 2) (byte 10)) None None).
+Proof.
+  intros [[_ reads] _]. specialize (reads (at_index 2)). vm_compute in reads. discriminate.
+Qed.
 
 Theorem zero_use_argument_failure_skips_reborrow :
   evaluated initial_owner (Some 11) None =
@@ -1118,12 +1155,13 @@ Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_own
 Redirect "{name}Frame" Print Assumptions record_reborrow_preserves_execution_and_frame.
 Redirect "{name}Return" Print Assumptions reborrow_reads_the_restored_write.
 Redirect "{name}Changed" Print Assumptions changed_type_only_value_has_the_same_observations.
+Redirect "{name}ChangedFrame" Print Assumptions a_changed_frame_byte_remains_observable_after_the_reborrow.
 Redirect "{name}FirstFailure" Print Assumptions zero_use_argument_failure_skips_reborrow.
 Redirect "{name}SecondFailure" Print Assumptions later_argument_failure_keeps_both_writebacks.
 """, encoding="utf-8")
         _audit_erasure_proof(
             proof, compiler, batch, f"{name}Frame.out", f"{name}Return.out", f"{name}Changed.out",
-            f"{name}FirstFailure.out", f"{name}SecondFailure.out",
+            f"{name}ChangedFrame.out", f"{name}FirstFailure.out", f"{name}SecondFailure.out",
         )
 
 
