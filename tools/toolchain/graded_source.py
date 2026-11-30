@@ -1109,7 +1109,7 @@ class _IRAnalyzer:
     infer_holes: bool = False
     constraints: list[gi.GradeConstraint] = field(default_factory=list)
     exact_branch_checks: dict[tuple[int, GExpr, GExpr, str], None] | None = None
-    observe_binder: Callable[[IRLam | IRLet, GExpr, GExpr], None] | None = None
+    observe_grade: Callable[[int, GExpr, GExpr, str], None] | None = None
 
     def zero(self) -> GExpr:
         return _gzero(self.domain)
@@ -1259,8 +1259,10 @@ class _IRAnalyzer:
                 self.env_types[term.uid] = old
             actual_s = u_b.pop(term.uid, self.zero())
             actual_r = v_b.pop(term.uid, self.zero())
-            if self.observe_binder is not None:
-                self.observe_binder(term, actual_s, actual_r)
+            if self.observe_grade is not None:
+                self.observe_grade(term.uid, actual_s, term.s, "computation")
+                if term.r is not None:
+                    self.observe_grade(term.uid, actual_r, term.r, "type")
             r_eff = actual_r if term.r is None else term.r
             return (
                 IRPi(term.uid, term.s, r_eff, term.dom, res_ty, label=term.name),
@@ -1293,8 +1295,10 @@ class _IRAnalyzer:
                 self.env_types[term.uid] = old
             actual_s = u_bod.pop(term.uid, self.zero())
             actual_r = v_bod.pop(term.uid, self.zero())
-            if self.observe_binder is not None:
-                self.observe_binder(term, actual_s, actual_r)
+            if self.observe_grade is not None:
+                self.observe_grade(term.uid, actual_s, term.s, "computation")
+                if term.r is not None:
+                    self.observe_grade(term.uid, actual_r, term.r, "type")
             r_eff = actual_r if term.r is None else term.r
             z_ty = v_rhs if isinstance(term.ann, IRUniv) and isinstance(term.rhs, IRTypeVal) else u_rhs
             out_ty = self._app_ty(term.ann, bod_ty, term.rhs, term.uid) if term.uid in self.ty_demand(bod_ty) else bod_ty
@@ -1356,12 +1360,15 @@ class _IRAnalyzer:
             q = bx_ty.grade if isinstance(bx_ty, IRBox) else self.one()
             old = self.env_types.get(term.x_uid)
             self.env_types[term.x_uid] = inner_ty
-            _, u_b, _ = self.infer(term.body)
+            _, u_b, v_b = self.infer(term.body)
             if old is None:
                 self.env_types.pop(term.x_uid, None)
             else:
                 self.env_types[term.x_uid] = old
-            u_b.pop(term.x_uid, None)
+            actual_s = u_b.pop(term.x_uid, self.zero())
+            if self.observe_grade is not None and self.domain in (GradeDomain.EXACT, GradeDomain.BOUND):
+                self.observe_grade(term.x_uid, actual_s, q, "computation")
+                self.observe_grade(term.x_uid, v_b.get(term.x_uid, self.zero()), self.mul(q, term.kappa), "type")
             res_ty = self._spec_box_subj(term.box_term, term.motive, term.motive_uid)
             z_ty = self.scale_map(q, v_bx) if isinstance(term.box_term, IRPromote) and isinstance(term.box_term.val, IRTypeVal) else u_bx
             return (
@@ -3512,6 +3519,7 @@ class _CoreLowerer:
                 raise self.protocol.error("grade", "dependent Box elimination requires an expected result type", body_node)
         if kappa is None:
             kappa = analyzer.ty_demand(motive_ty).get(motive_uid, _gzero(self.domain))
+        self._register_binder(bname, _span(bpat), scrut_ty.grade, None, False, role="pattern", uid=xuid)
         return IRLetBox(xuid, bname, tuple(_span(bpat)), kappa, motive_uid, motive_ty, scrut_term, body)
 
     def _lower_pair_elimination(
@@ -3901,15 +3909,12 @@ class _CoreLowerer:
             exact_branch_checks: dict[tuple[int, GExpr, GExpr, str], None] | None = (
                 {} if self.domain == GradeDomain.EXACT else None
             )
-            def observe_binder(binder: IRLam | IRLet, computation: GExpr, type_use: GExpr) -> None:
-                if binder.uid not in self.binders:
-                    return
-                if binder.s.has_var() or computation.has_var():
-                    symbolic_obs.append((computation, binder.s, binder.name, binder.uid, "computation"))
-                if binder.r is not None and (binder.r.has_var() or type_use.has_var()):
-                    symbolic_obs.append((type_use, binder.r, binder.name, binder.uid, "type"))
+            def observe_grade(uid: int, actual: GExpr, allowance: GExpr, demand_kind: str) -> None:
+                binder = self.binders.get(uid)
+                if binder is not None and (actual.has_var() or allowance.has_var()):
+                    symbolic_obs.append((actual, allowance, binder.name, uid, demand_kind))
 
-            an = _IRAnalyzer(self.domain, exact_branch_checks=exact_branch_checks, observe_binder=observe_binder)
+            an = _IRAnalyzer(self.domain, exact_branch_checks=exact_branch_checks, observe_grade=observe_grade)
             an.infer(filled_term)
             if exact_branch_checks is not None:
                 an.ty_demand(filled_exp)

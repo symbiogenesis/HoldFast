@@ -757,6 +757,38 @@ public definition Fn(Nat value @ q) -> Nat Callback<grade q : NatBound>(
                        f"{site} fails symbolic bounded computation demand" in error, error)
 
 
+def _symbolic_box_payload() -> None:
+    source = """module SymbolicBox;
+record Box<T, grade q : NatBound>(T Value @ q);
+public definition Nat Read<grade q : NatBound>(Box<Nat, (q + 1)> packed @ NatBound(1)) =>
+    match (packed) { Box(inner) => inner, };
+public definition Fn(Vec<Nat, (packed.Value)> values @ NatBound(1)) -> Vec<Nat, (packed.Value)>
+Open<grade q : NatBound>(Box<Nat, q> packed @ NatBound(1)) =>
+    match (packed) as whole : Fn(Vec<Nat, (whole.Value)> values @ NatBound(1)) -> Vec<Nat, (whole.Value)> {
+        Box(n) => (Vec<Nat, (Box<Nat, q>(n).Value)> values @ NatBound(1)) => values,
+    };
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-symbolic-box-") as temporary:
+        directory = Path(temporary)
+        candidate = directory / "SymbolicBox.hf"
+        for definition, before, after, diagnostic in (
+            ("Read", "Box<Nat, (q + 1)>", "Box<Nat, q>", ":4:26: grade: binder 'inner' fails symbolic bounded computation"),
+            ("Open", "Box<Nat, q>(n)", "Box<Nat, 1>(n)", ":8:13: grade: binder 'n' fails symbolic bounded type"),
+        ):
+            candidate.write_text(source, encoding="utf-8")
+            status, output, error = _source_command(candidate, definition, "--domain", "NatBound")
+            ensure(status == 0, error)
+            report = json.loads(output)
+            verify_source_certificate(directory, report["kernel_sha256"], report["gallina"], "source_check_core_sub_sound")
+            status, output, error = _elaborate_command(candidate)
+            ensure(status == 0 and bool(output), error)
+
+            candidate.write_text(source.replace(before, after, 1), encoding="utf-8")
+            for status, output, error in (_elaborate_command(candidate),
+                                          _source_command(candidate, definition, "--domain", "NatBound")):
+                ensure(status == 1 and not output and f"{diagnostic} demand verification" in error, error)
+
+
 def _domains_and_grade_polymorphism() -> None:
     dom_poly = TOOLS / "tests" / "fixtures" / "graded-domains-polymorphism.hf"
     ind_fam = TOOLS / "tests" / "fixtures" / "graded-inductive-families.hf"
@@ -1211,6 +1243,7 @@ def cases() -> list[Case]:
                  lane="toolchain"),
             Case("symbolic exact branch demands prove universal equality", _symbolic_exact_branches, lane="toolchain"),
             Case("symbolic allowances check nested let and lambda binders", _nested_symbolic_binders, lane="toolchain"),
+            Case("symbolic box payloads check computation and type demand", _symbolic_box_payload, lane="toolchain"),
             Case("custom domain, inductive families, grade polymorphism, local inference, and CLI replay",
                  _domains_and_grade_polymorphism, lane="toolchain"),
             Case("Q25cb zero-type-use substitution skipping agreement and multi-binder benchmark",
