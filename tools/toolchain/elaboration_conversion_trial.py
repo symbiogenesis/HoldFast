@@ -178,7 +178,7 @@ def trials(depth: int) -> list[dict[str, object]]:
          _term("pair", _NAT, _BOOL, expensive_one, _term("bool", value=1)), "unequal"),
         ("transparent-mismatch", _app(_constant("Layer0"), zero), _app(_constant("Layer0"), one), "unequal"),
     )
-    reports = []
+    reports: list[dict[str, object]] = []
     for name, left, right, expected in cases:
         baseline = _baseline(definitions, left, right)
         candidate = _Comparison(definitions).compare(left, right)

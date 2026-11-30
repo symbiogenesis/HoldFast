@@ -9,7 +9,15 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from toolchain import elaborate, elaboration_conversion_trial, elaboration_trace, parser, proofenv, rocq_cache, solver_ledger
+from toolchain import (
+    elaborate,
+    elaboration_conversion_trial,
+    elaboration_trace,
+    parser,
+    proofenv,
+    rocq_cache,
+    solver_ledger,
+)
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import _term
 from toolchain.hashing import file_sha256, sha256_bytes

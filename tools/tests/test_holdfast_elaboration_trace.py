@@ -4,7 +4,13 @@
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure
-from toolchain import elaborate, elaboration_benchmark, elaboration_conversion_trial, elaboration_trace, parser
+from toolchain import (
+    elaborate,
+    elaboration_benchmark,
+    elaboration_conversion_trial,
+    elaboration_trace,
+    parser,
+)
 from toolchain.elaborate_types import _term
 from toolchain.hashing import sha256_bytes
 

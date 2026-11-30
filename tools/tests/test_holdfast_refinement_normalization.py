@@ -7,7 +7,6 @@ from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import elaborate, elaborate_proofs, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 
-
 _ALIAS_SOURCE = b"""module StableGuard;
 public bool Observe(bool flag, Nat n) {
     var count = n;
