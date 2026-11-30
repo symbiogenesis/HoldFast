@@ -402,7 +402,28 @@ Idris 2's fixed quantities reflect one implementation of Atkey and McBride's QTT
 
 **Two 2026 Agda erasure results:** Danielsson ([arXiv:2609.08578](https://arxiv.org/abs/2609.08578), 8 Sept 2026) proves transport along erased identity proofs safe without quotients/postulates (or with equality reflection), but incompatible with erased postulated univalence—informing [elaborator-inserted transports](#layered-proof-and-staging). Theocharis and Brady ([arXiv:2605.00655](https://arxiv.org/abs/2605.00655), FSCD 2026) frame erasure as a phase proposition conservative over MLTT with gluing extraction soundness and a toy elaborator (assuming funext, UIP, QIITs), backing HoldFast's separation of [phase/representation](../extensions/graded-foundation.md#dimensions-and-lawful-domains) from computation use. Both target MLTT without impredicative `Prop`, state, or handlers; source terms unread.
 
-**Dependent multiplicities:** Doré ([arXiv:2507.08759](https://arxiv.org/abs/2507.08759), revised 19 May 2026, no venue) embeds index-dependent multiplicities (e.g., leaf-exact tree recursors) into unmodified dependent type theory via supply witnesses, checking type-former lemmas in Agda with hand-built witnesses for value linearity (not cost bounds). Closest precedent for [host-interpreted index grades](../extensions/graded-foundation.md#substitution-and-structural-rules); claims Rocq portability without a build, and anonymous artifact terms are unread.
+**Dependent multiplicities** use supply witnesses to embed index-dependent
+counts in a host dependent type theory. Doré gives a tree recursor with
+exact leaf demand and demonstrates the approach in Agda. The reported
+mechanization covers value use. HoldFast trials branch-specific counts with
+boxes and checks the resulting Rocq terms independently.
+[May 2026 preprint](https://arxiv.org/abs/2507.08759v4) ·
+[POPL 2027 program](https://popl27.sigplan.org/track/POPL-2027-popl-research-papers) ·
+[HoldFast trial](../extensions/graded-foundation.md#branch-specific-fallback-supply)
+
+**Graded intersection types:** Cerda and Dal Lago give arrow domains as
+semiring-weighted multisets of types and prove reduction and expansion under
+algebraic premises. A qualification client would need the same higher-order
+argument to carry different grades at different types. Its analysis and
+checking cost belong in the [grade selection comparison](../extensions/graded-foundation.md#extension-selection-and-qualification).
+[November 2026 preprint](https://arxiv.org/abs/2611.17127)
+
+**Tropical coeffects:** Cerda and Dal Lago use min-plus grades for logical
+delay and guarded productivity. A reactive client that needs availability
+after multiple logical steps can compare them with the
+[finite-observation interaction tree model](../extensions/credits-reactive-layouts.md#guarded-interaction-trees).
+The calculus tracks logical steps. Target timing has its own cost model.
+[November 2026 revision](https://arxiv.org/abs/2608.02596v3)
 
 Erasing proofs by sort leaves any computation that uses an index, such as a
 `Nat` length, to be handled by a separate erasure argument. Rosain, Sozeau,

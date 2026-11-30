@@ -87,6 +87,12 @@ branch-dependent use with a library interface and existing grade syntax.
 [Fallback source](../../tools/tests/fixtures/graded-fallback.hf) ·
 [Comparison](../../tools/tests/test_holdfast_graded_fallback.py)
 
+The batch comparison traverses two independent sums. Each sum selects a
+one-sample or two-sample record, with a callback supplied in a box of grade
+one or two respectively. Both dispatches use the same visitor. The graded
+and fixed-mode paths use the same Rocq result equation.
+[Batch comparison](../../tools/tests/test_holdfast_graded_batch_traversal.py)
+
 ### Conditional usability producers
 
 `derive-combinator` derives distributive combinators for supported structures.
@@ -226,6 +232,13 @@ each later M row becomes   substDemand(that row,x,z)
 
 Earlier rows stay unchanged and `x`'s row drops; capture-avoiding substitution also updates types, motives, index-dependent grades, captures, and exit predicates across the whole telescope (`GF-substitution` requires simultaneous typing/WF and image-agreement proofs, never unchecked solver rewrites or computed indices).
 
+A stable closure trial replays capture demand over a graph of direct bindings.
+One reverse declaration-order pass multiplies along captures and adds demand
+from all paths. The trial compares those totals with checked computation demand
+before and after a locked provider edit. Direct type-use rows retain their
+telescope interpretation. [Grade graphs](https://arxiv.org/html/2507.13792v5#S7) ·
+[Capture replay](../../tools/tests/test_holdfast_graded_demand_graph.py)
+
 | Structural operation | Admissibility condition |
 | --- | --- |
 | Extend an unused declaration | Construct type row, zero-pad subsequent rows and demand vectors; preserve prior dependencies. |
@@ -252,6 +265,13 @@ match p as (x,y) in body : C(p)      subject w+s*z
 Requires the full WF telescope (including `y`'s `r`-dependency on `x`) and checked motive substitution; asymmetric field allowances need graded modalities or a proved eliminator; erased weak pairs give no runtime witness/tag/projection (runtime matching requires a represented scrutinee, barred under security-lattice zero). [Dependent pair replay](../tooling/elaboration-prototype.md#graded-dependent-pair-replay) tests length-indexed vectors sharing computation allowance with exact motive rows.
 
 `Box_q A` scales subject vector by `q` at introduction (fixing type vector) and eliminates with body demand `q` (type demand `q*kappa` for motive box-use `kappa`), adding `z` to body subject and `kappa*z` to body type demand without hiding effects or forging `Dup` (representations/erasure explicit in `rho`; [graded box replay](../tooling/elaboration-prototype.md#graded-box-source-replay)). Finite sums check branches under one advertised demand (substituting constructor dependencies; unequal branch counts stay result-indexed or bounded, never summed); bounded iteration uses inductive invariant, grade recurrence, and termination measure; general inductive eliminators need checked constructor/motive resource rules.
+
+The shared-length vector trial compares an index-specialized proxy for the
+second vector with an ordinary dependent motive in Rocq. The common
+observation model checks ordered evaluation and applies a separately
+checked callback on nonempty inputs.
+[Proxy-based small inversions](https://www.floc-conference.org/publications/paper/xHSb5) ·
+[Trial and measurements](../assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
 
 For the strict natural fold trial, the base runs once and the step receives
 the evaluated prior result. For stable captures and a depth `n`, the model

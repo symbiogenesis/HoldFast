@@ -3602,6 +3602,27 @@ with closed assumptions under `rocqchk`. Reducing the computation allowance
 refuses while preserving the checked bundle.
 [Locked tuple replay](../../tools/tests/test_holdfast_graded_client.py#_locked_indexed_record_callbacks)
 
+A Rocq trial specializes the second of two same-length vectors with a
+proxy and checks agreement with the ordinary dependent motive. Both preserve
+the order and failure of argument evaluation in the model. Empty inputs
+perform zero callback applications and nonempty inputs perform one. The
+authored callback separately replays its exact demand and erasure.
+Fully printed Gallina bodies including helpers occupied 527 bytes for the
+motive and 672 bytes for the proxy. Eleven alternating fresh kernel checks
+per variant had medians of 529 and 567 milliseconds with overlapping ranges.
+Measurements include process startup. A source elaboration trial that needs
+equality transports remains open.
+[Proxy match trial](../../tools/tests/test_holdfast_graded_proxy_match.py)
+
+Sparse propagation sums the natural weight of both paths to a captured
+binding. In the locked diamond fixture the graph gives computation demands
+`(2, 0)` for the outer binders. A provider edit redirects one edge and the
+graph and source checker both give `(1, 1)`. The original lock and the
+relocked client with stale allowances refuse while preserving the bundle.
+After updating the client allowances, the locked build replays. The
+comparison uses independently authored direct rows for the stable closures.
+[Capture graph trial](../../tools/tests/test_holdfast_graded_demand_graph.py)
+
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
 ## Q25by · Compare fixed modes with a bounded grading increment
@@ -3636,6 +3657,22 @@ or repeating the fallback read fails during elaboration. The trial
 establishes the library encoding for this case.
 [Fallback source](../../tools/tests/fixtures/graded-fallback.hf) ·
 [Paired replay](../../tools/tests/test_holdfast_graded_fallback.py)
+
+The two-batch traversal trial uses a sum of single-sample and paired-sample
+records. Each branch stores its callback in a box with its exact use allowance.
+The fixed-mode baseline and erased graded traversal replay the same result
+equation for all branch choices, callbacks and samples. Removing one callback
+use takes one source edit in each branch of the comparison. The graded source
+checker refuses the edit during elaboration. The fixed-mode source elaborates
+and the independent Rocq proof refuses it. The trial also refuses an extra
+callback use on the graded path. The fixture has six explicit grade sites
+and the baseline has zero. In one local sample, elaboration took 0.51 seconds
+for fixed modes and 5.39 seconds for graded checking. Replay of the emitted
+Gallina and result obligation took 1.30 and 0.90 seconds respectively. These
+wall-clock samples include process overhead and support cache effects.
+[Graded source](../../tools/tests/fixtures/graded-batch-traversal.hf) ·
+[Fixed source](../../tools/tests/fixtures/fixed-batch-traversal.hf) ·
+[Paired replay](../../tools/tests/test_holdfast_graded_batch_traversal.py)
 
 <a id="q25bz-trial-derived-modality-combinators"></a>
 
@@ -4411,6 +4448,15 @@ operation concrete operands, so it supplies no symbolic formulas for a
 decision-diagram comparison.
 [Staged collection controls](../../tools/tests/test_holdfast_staged_poly.py)
 
+A symbolic staged collection client adds inequalities over interacting
+mode choices, including meet and join. Direct constraint propagation reaches
+closure in three passes and checks 12 residual assignments. A reduced
+decision diagram has four reachable decision nodes. Both agree with the
+eight expected admissible assignments out of 72. Capture escape, overlapping
+exclusive access, writes before loan restoration and missing memory authority
+refuse. The restoration control replays in Rocq with zero assumptions.
+[Symbolic mode trial](../../tools/tests/test_holdfast_staged_poly.py)
+
 <a id="q25eo-qualify-compile-time-mode-and-effect-row-polymorphism"></a>
 
 ## Q25eo · Qualify compile-time mode and effect-row polymorphism
@@ -4502,6 +4548,19 @@ underflow/forging/zero-cost loops, and compiles step sequences into `PotentialJu
 Gallina modules replayed against `resource_credits.v` in Rocq (`TwoStackFlush`,
 `BoundedLoopBatch`). Target WCET joins remain open.
 [Resource credit controls](../../tools/tests/test_holdfast_resource_credits.py)
+
+The affine solver infers one natural potential coefficient from transition
+rows. Rocq proves the emitted inequalities for all natural input sizes and
+refuses the old coefficient after a change in transfer cost. Inference
+selects coefficients one and two, and refuses the conflicting constraints
+for transfer cost three. The queue model preserves FIFO and the public
+amortized budget for both admitted costs.
+A locked client uses the same three published guarantees after the provider
+adds a private cached length and changes its accounting. Rocq connects
+the two-enqueue, two-dequeue source program to the model for both revisions.
+The modeled costs are six and eight work units under the same public bound
+of eight. Machine timing remains a separate obligation.
+[Queue and inference controls](../../tools/tests/test_holdfast_resource_credits.py)
 
 <a id="q25et-qualify-cofixpoint-free-guarded-interaction-trees"></a>
 

@@ -47,10 +47,13 @@ The prototype projects synchronous modes into the following coordinates.
 
 The modal checker compares concrete coordinates. The staged collection
 templates each check one mode parameter against an explicitly enumerated set.
-Lattice decision diagrams represent symbolic meet and join formulas. A client
-with interacting symbolic mode variables provides the comparison workload
-for that representation.
+The symbolic staged collection trial compares direct propagation with a
+reduced decision diagram over finite declared modes. Both solve inequalities
+that contain meet and join. The admitted choices replay through the concrete
+staging and capture checks. A separate synchronous control checks loan
+restoration before a write.
 [OxCaml mode crossing](https://people.mpi-sws.org/~bpeters/papers/mode-crossing.pdf) ·
+[Adjoint mode inference](https://arxiv.org/html/2611.24984v1) ·
 [Staged collection workload](../../tools/tests/test_holdfast_staged_poly.py)
 
 ### Mode crossing and adjoint boundaries

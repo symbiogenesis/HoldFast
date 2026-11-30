@@ -457,6 +457,8 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - Locked exact and bounded sum matches infer callback results for computed receivers and specialize declared or inferred motives at the constructors of stable sums. Specialization resolves nested matches on the same sum in index expressions. Invalid allowances and branch-local indices without a motive refuse while preserving the checked bundle. [Sum elimination evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
     - Locked exact and bounded Box consumers specialize a natural payload in both arms of a sum index used by a returned callback. Rocq checks both callback results. A reduced type-use allowance refuses while preserving the checked bundle. [Box and sum evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
     - Locked exact and bounded clients destructure a tuple and pass its fields to an imported callback that uses its argument twice. Rocq checks the doubled sum. Reducing the computation allowance refuses while preserving the checked bundle. [Tuple binding evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
+    - A proxy-based match agrees with the ordinary dependent motive in the shared-length vector trial. Trial a case that needs equality transports before selecting a source elaboration rule. [Proxy match evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
+    - Sparse weighted propagation agrees with the checked demand of stable closures before and after a locked provider capture edit. Qualify reconstruction of direct capture edges from source before using propagation for admission. [Capture graph evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
 
 <a id="q25bk"></a>
 
@@ -551,6 +553,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Freeze a client contract that requires a computation allowance and independence of an exported result type from a designated input. Check the same obligations with fixed modes and explicit proofs, then with reconstructed grades. Compare the annotations, repair work and checking cost of one computation edit and one dependency edit at the shared endpoint.
   - The telemetry prototype exercises a header computation edit and a type-only change to an exported frame. Graded replay refuses both during elaboration. The fixed-mode build accepts both source edits, and its frozen Rocq checks refuse them. Both paths replay after restoring the original contract. [Paired edit replay](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment)
   - The fallback comparison uses one exact box payload on the empty branch and checks agreement with an ordinary conditional. Use a client with recurring branch-dependent obligations to measure any benefit from surface grade expressions. [Fallback evidence](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment)
+  - A two-batch visitor checks one or two callback uses per branch with ordinary sum and box syntax. The exact-use checker and the fixed-mode behavioral proof detect a removed visit at different stages. Use an independent client to measure the remaining authoring cost of the library encoding. [Traversal comparison](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment)
 
 <a id="q25bz"></a>
 
@@ -618,7 +621,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25en · Unify modal and capture-reachability modes**
   - **Owner:** `modal-algebra`. **Start:** Graded core and synchronous loan modes. **Check:** Prove the five-axis modal semilattice, capture escape refusal, and mode-crossing soundness under the [modal unification contract](docs/extensions/modal-staged-polymorphism.md#modal-and-adjoint-unification), with full source lowering remaining open for target integration.
   - `tools/rocq/modal_adjoint.v` (`ModalAdjoint`, 22 zero-axiom theorems under `rocqchk` including `lock_unlock_galois` and `modal_typed_closure_valid`), `tools/toolchain/modal_algebra.py` (`holdfast-parser check-modal`), and [Modal algebra controls](tools/tests/test_holdfast_modal_algebra.py) pass locally; full parser/elaborator surface lowering and the core composition gap ([Q25am](#q25am)–[Q25as](#q25as)) remain open. [Partial evidence](docs/assurance/completion-log.md#q25en-unify-modal-and-capture-reachability-modes).
-  - Compare a lattice decision diagram against direct solving when a modal client produces interacting symbolic mode constraints. [Modal comparison workload](docs/extensions/modal-staged-polymorphism.md#modal-and-adjoint-unification)
+  - Direct propagation and a reduced decision diagram agree on a symbolic staged collection workload. Measure total solving and reconstruction on an independently authored client before selecting a mode-inference algorithm. [Solver comparison](docs/assurance/completion-log.md#q25en-unify-modal-and-capture-reachability-modes)
 
 <a id="q25eo"></a>
 
@@ -649,6 +652,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25es · Unify linear resource and amortized time credits in Delta**
   - **Owner:** `resource-credits`. **Start:** Graded resource context and cost instrumentation. **Check:** Prove credit conservation, frame preservation, finite-credit termination, and amortized potential accounting under the [resource credits contract](docs/extensions/credits-reactive-layouts.md#unified-linear-resource-credits).
   - `tools/rocq/resource_credits.v` (`ResourceCredits`, 11 zero-axiom theorems including `PotentialJudg` and two-stack amortized queue under `rocqchk`), `tools/toolchain/resource_credits.py` (`holdfast-parser check-credits`), compiled budget replay, and [Resource credit controls](tools/tests/test_holdfast_resource_credits.py) pass locally; WCET machine transport remains open. [Partial evidence](docs/assurance/completion-log.md#q25es-unify-linear-resource-and-amortized-time-credits-in-delta).
+  - Affine potential inference replays both queue representations behind one FIFO and amortized work interface. Extend source accounting to other clients with checked resource and cost interpretations. [Locked cost trial](docs/assurance/completion-log.md#q25es-unify-linear-resource-and-amortized-time-credits-in-delta)
 
 <a id="q25et"></a>
 

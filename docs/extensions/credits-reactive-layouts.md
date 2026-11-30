@@ -33,6 +33,31 @@ budgets. Each credit can be spent once.
   The two-stack queue proofs use that potential to pay for occasional transfers
   under a constant amortized operation budget.
 
+The affine inference trial chooses the least natural coefficient `k` for
+`Phi(size) = k * size`. Each transition requires
+`cost + k * after <= budget + k * before` for all natural input sizes.
+The input gives `before`, `after`, `cost` and `budget` as nonnegative
+`[constant, slope]` pairs in a `transitions` array. The producer computes
+coefficient bounds and emits a Rocq proof of the inequalities over those
+rows. The locked queue trial connects the rows to provider behavior and
+checks an unchanged caller against a private representation edit. Its budget
+uses a source operation count.
+[Potential Functions as Types](https://arxiv.org/html/2607.08547v2) ·
+[Command](../../tools/README.md#commands) ·
+[Queue replay](../../tools/tests/test_holdfast_resource_credits.py)
+
+This input infers coefficient two. Enqueue adds one item of potential, and
+refill spends two work units per pending item.
+
+```json
+{
+  "transitions": [
+    {"label": "enqueue", "before": [0, 1], "after": [1, 1], "cost": [1, 0], "budget": [3, 0]},
+    {"label": "refill", "before": [0, 1], "after": [0, 0], "cost": [1, 2], "budget": [1, 0]}
+  ]
+}
+```
+
 <a id="guarded-interaction-trees"></a>
 
 ## Interaction trees and copattern guarded recursion
