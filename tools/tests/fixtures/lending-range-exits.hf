@@ -22,16 +22,13 @@ public Result<ByteView<'owner>, bool> MarkUntilNonZero<region 'owner>(ref<'owner
                 let selected = buf.Slice(i, 1usize).ReadOnly();
                 return Ok(ByteView(in selected));
             }
-            else
-            {
-                break;
-            }
         }
         else
         {
             buf[i] = 9u8;
             continue;
         }
+        break;
     }
     return Err(false);
 }

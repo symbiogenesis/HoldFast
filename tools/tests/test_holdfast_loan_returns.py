@@ -1402,7 +1402,9 @@ def _lending_range_exits(*, batch: rocq_cache.BatchChecker | None = None) -> Non
     with parser.cached_build(TOOLS.parent) as compiled:
         gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
         for anchor, replacement, site, message in (
-            (b"break;", b"buf = buf.Slice(0usize, 0usize);\n                break;",
+            (b"return Ok(ByteView(in selected));\n            }",
+             b"return Ok(ByteView(in selected));\n            }\n            else\n            {\n"
+             b"                buf = buf.Slice(0usize, 0usize);\n                break;\n            }",
              b"invariant buf.Length == len", "could not be established on loop break"),
             (b"buf[i] = 9u8;", b"buf = buf.Slice(0usize, 0usize);",
              b"invariant buf.Length == len", "could not be established on loop inductive step"),
@@ -1422,7 +1424,7 @@ def _lending_range_exits(*, batch: rocq_cache.BatchChecker | None = None) -> Non
             ]
             error = failure.exception
             ensure(error.kind == "type" and (error.line, error.column) == (line, column) and message in error.message,
-                   f"wrong refusal for the returning range: {error}")
+                   f"wrong refusal for the returning range at {error.line}:{error.column}: {error}")
 
     [filter_bytes] = re.findall(r"^Definition (holdfast_d\d+_MarkUntilNonZero) :", gallina, re.MULTILINE)
     [view_bytes] = re.findall(r"^Definition (holdfast_d\d+_ByteView_Bytes) :", gallina, re.MULTILINE)
