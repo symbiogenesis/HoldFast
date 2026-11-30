@@ -3488,6 +3488,14 @@ bundle survives these failures. Release erasure remains open.
 
 ## Q25fc · Complete checked graded frontend correspondence
 
+HoldFast `c694d8b` checks flat three-field `let` and `match` patterns in locked
+`NatExact` and `NatBound` clients. The consecutive pair eliminations retain
+field order and the vector's dependent extent through an imported callable.
+Rocq and `rocqchk` check the two result equations with closed assumptions.
+Reducing the third field's computation allowance refuses while preserving
+the earlier bundle. Broader correspondence and release erasure remain open.
+[Locked triplet replay](../../tools/tests/test_holdfast_graded_client.py#_locked_wide_tuple)
+
 The locked substitution trial specializes two imported natural indices
 with overlapping caller dependencies. Rocq checks the result type and
 reconstructed type-use row in both natural grade domains. An edit to the
@@ -4152,6 +4160,15 @@ resource correspondence remain in the parent milestone.
 <a id="q25fa-qualify-carried-loans-and-represented-lending-exits"></a>
 
 ## Q25fa · Qualify carried loans and represented lending exits
+
+HoldFast `205467d` checks literal, unguarded, exhaustive Boolean statement
+matches in a returning lending range. Both arm orders replay `continue` and
+`break`, preserving prior writeback, the read-only returned view, owner
+descriptor and frame through hit, break, exhaustion and the empty range.
+The opposite surviving-branch assertion refuses. All 26 focused loan-return
+cases pass. Concrete resource correspondence and represented lowering remain
+open.
+[Returning-range replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
 
 The mathematical build carries an exclusive loan of a fixed nested record
 field through a symbolic `while` loop. Rocq checks the returned byte, full
