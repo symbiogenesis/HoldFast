@@ -127,16 +127,28 @@ def _validator_items_map_footprint() -> None:
 def _checked_grammar_sources_and_assumptions() -> None:
     root = Path(__file__).resolve().parents[2]
     mly_text = (root / "tools/toolchain/parser/parser.mly").read_text(encoding="utf-8")
-    pure_mly, token_stub = checked._emit_checked_grammar_sources(mly_text)
-    ensure(pure_mly == checked.HOLDFAST_PURE_GRAMMAR_MLY, "pure grammar view differed from checked specification")
-    ensure("type token =" in token_stub and "let generic_application_prefix _ _ : unit = raise Error" in token_stub,
-           "token stub omitted token definitions or prefix entry")
+    template = checked.CHECKED_GRAMMAR_TEMPLATE
+    pure_mly, token_stub = checked._emit_checked_grammar_sources(mly_text, template)
+    grammar_digest = "07bfb0efc1acf43cb5ed30dc21668634501dfebaeb8d1f2e8548d5a22c46da4f"
+    stub_digest = "24612c07133549f77d584e3eb26101a5ef49f004ae84291b4d0b8c3978683b44"
+    ensure(checked._sha256(pure_mly.encode()) == grammar_digest, "emitted checked grammar changed")
+    ensure(checked._sha256(token_stub.encode()) == stub_digest, "emitted OCaml lexer token stub changed")
     for mutated in (
         mly_text.replace("MODULE module_name=name SEMICOLON", "MODULE module_name=name"),
+        mly_text.replace("MODULE module_name=name SEMICOLON", "MODULE module_name=name DOT"),
         mly_text.replace("%token MODULE ", "%token "),
     ):
         with raises(ValueError, msg="drifted parser.mly pure grammar skeleton accepted"):
-            checked._emit_checked_grammar_sources(mutated)
+            checked._emit_checked_grammar_sources(mutated, template)
+    with raises(ValueError, msg="checked action lacking a production binding accepted"):
+        checked._emit_checked_grammar_sources(mly_text, template.replace("file:\n  m=@", "file:\n  m=", 1))
+    wanted = checked._runtime_inputs(root)
+    ensure(wanted["holdfast_pure_grammar_mly_sha256"] == grammar_digest
+           and wanted["checked_token_stub_ml_sha256"] == stub_digest, "runtime key omitted generated grammar inputs")
+    with patch.object(checked, "CHECKED_GRAMMAR_TEMPLATE", template.replace('loc_text sp "!"', 'loc_text sp "~"', 1)):
+        changed = checked._runtime_inputs(root)
+    ensure(changed["holdfast_pure_grammar_mly_sha256"] != grammar_digest
+           and changed["checked_token_stub_ml_sha256"] == stub_digest, "checked action change could reuse stale runtime")
     closed = "Closed under the global context\n" * len(checked.THEOREMS)
     checked._check_closed_assumptions(closed, len(checked.THEOREMS))
     for unclosed in ("Axioms:\nAut.Gram.token : Type\n", "Closed under the global context\n"):

@@ -87,8 +87,10 @@ failures replay without random generation. [Campaign implementation](../../tools
 
 ## Checked parser boundary
 
-Both backends generate their pure grammar from the same Menhir source. The
-checked route uses conflict-free grammar generation, replays the concrete
+Both backends generate their pure productions from the same Menhir source.
+The checked generator binds a separate set of Rocq actions to those productions
+and refuses production changes against a reviewed fingerprint. The checked
+route uses conflict-free grammar generation, replays the concrete
 correctness and completeness theorems, and checks the extracted runtime's
 identity before use. The theorems concern parsing a token stream. Source spans,
 diagnostics, lexical correctness and checked source correspondence have separate
@@ -130,6 +132,7 @@ bare-local, empty-module and zero-fuel controls. The assumption audit requires
 a closed global context and recursive `rocqchk` validates the support closure.
 
 Extraction links the checked OCaml parser with the authored AST, lexer and
-driver. Runtime builds are keyed by the digest of their checked inputs, so
+driver. Runtime builds are keyed by the digest of their checked inputs,
+including the generated Rocq-action grammar and lexer token stub, so
 worktrees with identical inputs can share a receipt-verified executable.
 The lexer, framing and JSON decoder remain outside the token-parser theorem.

@@ -18,6 +18,7 @@ import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import cast
 
@@ -85,60 +86,9 @@ PURE_TERMINALS: tuple[str, ...] = (
     "EQ", "LE", "NE", "LT", "GT", "GE", "AND", "OR", "NOT", "EOF",
     "IDENT", "DECIMAL",
 )
-EXPECTED_PURE_SKELETON: dict[str, tuple[tuple[str, ...], ...]] = {
-    "file": (("MODULE", "name", "SEMICOLON", "nonempty_list(pure_declaration)", "EOF"),),
-    "pure_declaration": (
-        ("PUBLIC", "ioption(CONST)", "value_type", "name", "LPAREN", "comma_list(parameter)", "RPAREN", "function_body"),
-        ("PUBLIC", "CONST", "value_type", "name", "EQUAL", "expression", "SEMICOLON"),
-    ),
-    "name": (("IDENT",),),
-    "value_type": (("NAT",), ("BOOL",)),
-    "function_body": (("block",), ("FATARROW", "expression", "SEMICOLON")),
-    "parameter": (("option(CONST)", "value_type", "name"),),
-    "block": (("LBRACE", "list(binding)", "exit", "RBRACE"),),
-    "binding": (
-        ("LET", "name", "EQUAL", "expression", "SEMICOLON"),
-        ("LET", "value_type", "name", "EQUAL", "expression", "SEMICOLON"),
-        ("value_type", "name", "EQUAL", "expression", "SEMICOLON"),
-        ("name", "EQUAL", "expression", "SEMICOLON"),
-        ("CONST", "value_type", "name", "EQUAL", "expression", "SEMICOLON"),
-    ),
-    "exit": (
-        ("RETURN", "expression", "SEMICOLON"),
-        ("IF", "LPAREN", "expression", "RPAREN", "block", "ELSE", "block"),
-    ),
-    "expression": (("left_binary(conjunction,s_disjunction_operator)",),),
-    "conjunction": (("left_binary(comparison,s_conjunction_operator)",),),
-    "comparison": (("sum",), ("sum", "comparison_operator", "sum")),
-    "comparison_operator": (("EQ",), ("LE",), ("NE",), ("LT",), ("GT",), ("GE",)),
-    "sum": (("left_binary(product,s_sum_operator)",),),
-    "plus_operator": (("PLUS",),),
-    "product": (("left_binary(unary,s_product_operator)",),),
-    "star_operator": (("STAR",),),
-    "unary": (("atom",), ("negation_operator", "unary")),
-    "negation_operator": (("NOT",),),
-    "atom": (
-        ("DECIMAL",), ("TRUE",), ("FALSE",), ("name",),
-        ("name", "LPAREN", "comma_list(call_argument(expression,name))", "RPAREN"),
-        ("NAT", "DOT", "name", "LPAREN", "comma_list(call_argument(expression,name))", "RPAREN"),
-        ("LPAREN", "expression", "RPAREN"),
-    ),
-    "call_argument(expression,identifier)": (
-        ("expression",),
-        ("identifier", "COLON", "expression"),
-    ),
-    "left_binary(operand,operator)": (
-        ("operand",),
-        ("left_binary(operand,operator)", "operator", "operand"),
-    ),
-    "s_disjunction_operator": (("OR",),),
-    "s_conjunction_operator": (("AND",),),
-    "s_sum_operator": (("plus_operator",), ("MINUS",)),
-    "s_product_operator": (("star_operator",), ("SLASH",), ("PERCENT",)),
-    "comma_list(item)": ((), ("comma_nonempty_list(item)",)),
-    "comma_nonempty_list(item)": (("item", "comma_tail(item)"),),
-    "comma_tail(item)": ((), ("COMMA",), ("COMMA", "item", "comma_tail(item)")),
-}
+# Keep a reviewed digest of the common productions so a syntax change also
+# requires review of the checked semantic actions and proofs.
+PURE_PRODUCTIONS_SHA256 = "187d0f60387c52297df8936b4e5af7a8aebd5822d394be7af004dda6f20e2fec"
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 TIMEOUT = 180
 
@@ -281,7 +231,9 @@ Definition binary_node (op : located_text) (left_out right_out : outcome node) :
     [left_node; right_node])).
 """
 
-HOLDFAST_PURE_GRAMMAR_MLY = """/* SPDX-License-Identifier: Apache-2.0 */
+# From file onward each @ is one producer from parser.mly. Only the Rocq
+# bindings and actions are supplied here.
+CHECKED_GRAMMAR_TEMPLATE = """/* SPDX-License-Identifier: Apache-2.0 */
 %{
 From Stdlib Require Import Bool Arith List String.
 From MenhirLib Require Import HoldFastPureAst.
@@ -331,15 +283,15 @@ nonempty_list(X):
   { cons x xs }
 
 file:
-  m=MODULE module_name=name s=SEMICOLON declarations=nonempty_list(pure_declaration) EOF
+  m=@ module_name=@ s=@ declarations=@ @
     { bind (sequence_outcomes declarations) (fun decl_nodes =>
       make_node "file" (fst m) (last_end (snd s) decl_nodes)
         [("name", loc_json module_name); ("declarations", array_json decl_nodes)]
         decl_nodes) }
 
 pure_declaration:
-  p=PUBLIC result=value_type function_name=name LPAREN
-  parameters=comma_list(parameter) RPAREN body=function_body
+  p=@ result=@ function_name=@ @
+  parameters=@ @ body=@
     { bind result (fun result_node =>
       bind (sequence_outcomes parameters) (fun param_nodes =>
       bind body (fun body_node =>
@@ -348,8 +300,8 @@ pure_declaration:
           ("parameters", array_json param_nodes); ("body", node_syntax body_node)]
          ++ const_fields None)
         (result_node :: body_node :: param_nodes)))) }
-| p=PUBLIC c=CONST result=value_type function_name=name LPAREN
-  parameters=comma_list(parameter) RPAREN body=function_body
+| p=@ c=@ result=@ function_name=@ @
+  parameters=@ @ body=@
     { bind result (fun result_node =>
       bind (sequence_outcomes parameters) (fun param_nodes =>
       bind body (fun body_node =>
@@ -358,7 +310,7 @@ pure_declaration:
           ("parameters", array_json param_nodes); ("body", node_syntax body_node)]
          ++ const_fields (Some c))
         (result_node :: body_node :: param_nodes)))) }
-| p=PUBLIC CONST vtype=value_type constant_name=name EQUAL value=expression s=SEMICOLON
+| p=@ @ vtype=@ constant_name=@ @ value=@ s=@
     { bind vtype (fun type_node =>
       bind value (fun value_node =>
       make_node "constant" (fst p) (snd s)
@@ -367,25 +319,25 @@ pure_declaration:
         [type_node; value_node])) }
 
 name:
-  spelling=IDENT
+  spelling=@
     { loc_text (fst spelling) (snd spelling) }
 
 value_type:
-  sp=NAT
+  sp=@
     { make_node "type" (fst sp) (snd sp) [("name", JString "Nat")] [] }
-| sp=BOOL
+| sp=@
     { make_node "type" (fst sp) (snd sp) [("name", JString "bool")] [] }
 
 function_body:
-  value=block
+  value=@
     { value }
-| arrow=FATARROW value=expression s=SEMICOLON
+| arrow=@ value=@ s=@
     { bind value (fun value_node =>
       make_node "expression_body" (fst arrow) (snd s)
         [("value", node_syntax value_node)] [value_node]) }
 
 parameter:
-  constant=option(CONST) parameter_type=value_type parameter_name=name
+  constant=@ parameter_type=@ parameter_name=@
     { bind parameter_type (fun type_node =>
       let first_pos := match constant with
                        | Some sp => fst sp
@@ -397,7 +349,7 @@ parameter:
         [type_node]) }
 
 block:
-  open_b=LBRACE bindings=list(binding) terminal=exit close_b=RBRACE
+  open_b=@ bindings=@ terminal=@ close_b=@
     { bind (sequence_outcomes bindings) (fun binding_nodes =>
       bind terminal (fun terminal_node =>
       if Nat.ltb max_block_bindings (List.length binding_nodes) then
@@ -408,30 +360,30 @@ block:
           (terminal_node :: binding_nodes))) }
 
 binding:
-  kw=LET binding_name=name EQUAL value=expression s=SEMICOLON
+  kw=@ binding_name=@ @ value=@ s=@
     { bind value (fun value_node =>
       make_node "let" (fst kw) (snd s)
         [("name", loc_json binding_name); ("value", node_syntax value_node)]
         [value_node]) }
-| kw=LET annotation=value_type binding_name=name EQUAL value=expression s=SEMICOLON
+| kw=@ annotation=@ binding_name=@ @ value=@ s=@
     { bind annotation (fun type_node =>
       bind value (fun value_node =>
       make_node "let" (fst kw) (snd s)
         [("name", loc_json binding_name); ("type", node_syntax type_node);
          ("value", node_syntax value_node)]
         [type_node; value_node])) }
-| annotation=value_type binding_name=name EQUAL value=expression SEMICOLON
+| annotation=@ binding_name=@ @ value=@ @
     { bind annotation (fun type_node =>
       bind value (fun _ =>
       let _ := binding_name in
       Refused "syntax" (node_start type_node)
         "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')")) }
-| binding_name=name EQUAL value=expression s=SEMICOLON
+| binding_name=@ @ value=@ s=@
     { bind value (fun value_node =>
       make_node "reassignment" (loc_start binding_name) (snd s)
         [("name", loc_json binding_name); ("value", node_syntax value_node)]
         [value_node]) }
-| kw=CONST vtype=value_type constant_name=name EQUAL value=expression s=SEMICOLON
+| kw=@ vtype=@ constant_name=@ @ value=@ s=@
     { bind vtype (fun type_node =>
       bind value (fun value_node =>
       make_node "constant_local" (fst kw) (snd s)
@@ -440,11 +392,11 @@ binding:
         [type_node; value_node])) }
 
 exit:
-  kw=RETURN value=expression s=SEMICOLON
+  kw=@ value=@ s=@
     { bind value (fun value_node =>
       make_node "return" (fst kw) (snd s)
         [("value", node_syntax value_node)] [value_node]) }
-| kw=IF LPAREN condition=expression RPAREN yes=block ELSE no=block
+| kw=@ @ condition=@ @ yes=@ @ no=@
     { bind condition (fun cond_node =>
       bind yes (fun yes_node =>
       bind no (fun no_node =>
@@ -454,122 +406,122 @@ exit:
         [cond_node; yes_node; no_node]))) }
 
 expression:
-  value=left_binary(conjunction, s_disjunction_operator)
+  value=@
     { value }
 
 conjunction:
-  value=left_binary(comparison, s_conjunction_operator)
+  value=@
     { value }
 
 comparison:
-  value=sum
+  value=@
     { value }
-| left=sum op=comparison_operator right=sum
+| left=@ op=@ right=@
     { binary_node op left right }
 
 comparison_operator:
-  sp=EQ { loc_text sp "==" }
-| sp=LE { loc_text sp "<=" }
-| sp=NE { loc_text sp "!=" }
-| sp=LT { loc_text sp "<" }
-| sp=GT { loc_text sp ">" }
-| sp=GE { loc_text sp ">=" }
+  sp=@ { loc_text sp "==" }
+| sp=@ { loc_text sp "<=" }
+| sp=@ { loc_text sp "!=" }
+| sp=@ { loc_text sp "<" }
+| sp=@ { loc_text sp ">" }
+| sp=@ { loc_text sp ">=" }
 
 sum:
-  value=left_binary(product, s_sum_operator)
+  value=@
     { value }
 
 plus_operator:
-  sp=PLUS { loc_text sp "+" }
+  sp=@ { loc_text sp "+" }
 
 product:
-  value=left_binary(unary, s_product_operator)
+  value=@
     { value }
 
 star_operator:
-  sp=STAR { loc_text sp "*" }
+  sp=@ { loc_text sp "*" }
 
 unary:
-  value=atom
+  value=@
     { value }
-| operator=negation_operator value=unary
+| operator=@ value=@
     { bind value (fun value_node =>
       make_node "unary" (loc_start operator) (node_end value_node)
         [("operator", loc_json operator); ("value", node_syntax value_node)]
         [value_node]) }
 
 negation_operator:
-  sp=NOT { loc_text sp "!" }
+  sp=@ { loc_text sp "!" }
 
 atom:
-  value=DECIMAL
+  value=@
     { make_node "nat" (fst (fst value)) (snd (fst value))
         [("value", JString (snd value))] [] }
-| sp=TRUE
+| sp=@
     { make_node "bool" (fst sp) (snd sp) [("value", JBoolean true)] [] }
-| sp=FALSE
+| sp=@
     { make_node "bool" (fst sp) (snd sp) [("value", JBoolean false)] [] }
-| value=name
+| value=@
     { make_node "name" (loc_start value) (loc_end value)
         [("name", loc_json value)] [] }
-| callee=name LPAREN arguments=comma_list(call_argument(expression, name)) close_p=RPAREN
+| callee=@ @ arguments=@ close_p=@
     { bind (sequence_outcomes arguments) (fun arg_nodes =>
       make_node "call" (loc_start callee) (snd close_p)
         [("callee", loc_json callee); ("arguments", array_json arg_nodes)]
         arg_nodes) }
-| qualifier=NAT DOT callee=name LPAREN arguments=comma_list(call_argument(expression, name)) close_p=RPAREN
+| qualifier=@ @ callee=@ @ arguments=@ close_p=@
     { bind (sequence_outcomes arguments) (fun arg_nodes =>
       make_node "call" (fst qualifier) (snd close_p)
         [("qualifier", loc_json (loc_text qualifier "Nat")); ("callee", loc_json callee);
          ("arguments", array_json arg_nodes)]
         arg_nodes) }
-| open_p=LPAREN value=expression close_p=RPAREN
+| open_p=@ value=@ close_p=@
     { bind value (fun value_node =>
       make_node "group" (fst open_p) (snd close_p)
         [("value", node_syntax value_node)] [value_node]) }
 
 call_argument(expression, identifier):
-  value=expression
+  value=@
     { bind value (fun value_node =>
       make_node "argument" (node_start value_node) (node_end value_node)
         [("label", JNull); ("value", node_syntax value_node)] [value_node]) }
-| label=identifier COLON value=expression
+| label=@ @ value=@
     { bind value (fun value_node =>
       make_node "argument" (loc_start label) (node_end value_node)
         [("label", loc_json label); ("value", node_syntax value_node)] [value_node]) }
 
 left_binary(operand, operator):
-  value=operand
+  value=@
     { value }
-| left=left_binary(operand, operator) op=operator right=operand
+| left=@ op=@ right=@
     { binary_node op left right }
 
 s_disjunction_operator:
-  sp=OR { loc_text sp "||" }
+  sp=@ { loc_text sp "||" }
 
 s_conjunction_operator:
-  sp=AND { loc_text sp "&&" }
+  sp=@ { loc_text sp "&&" }
 
 s_sum_operator:
-  value=plus_operator { value }
-| sp=MINUS { loc_text sp "-" }
+  value=@ { value }
+| sp=@ { loc_text sp "-" }
 
 s_product_operator:
-  value=star_operator { value }
-| sp=SLASH { loc_text sp "/" }
-| sp=PERCENT { loc_text sp "%" }
+  value=@ { value }
+| sp=@ { loc_text sp "/" }
+| sp=@ { loc_text sp "%" }
 
 comma_list(item):
   { (@nil _) }
-| values=comma_nonempty_list(item) { values }
+| values=@ { values }
 
 comma_nonempty_list(item):
-  first=item rest=comma_tail(item) { cons first rest }
+  first=@ rest=@ { cons first rest }
 
 comma_tail(item):
   { (@nil _) }
-| COMMA { (@nil _) }
-| COMMA first=item rest=comma_tail(item) { cons first rest }
+| @ { (@nil _) }
+| @ first=@ rest=@ { cons first rest }
 """
 
 HOLDFAST_PURE_PROOFS_V = """(* SPDX-License-Identifier: Apache-2.0 *)
@@ -1101,8 +1053,54 @@ def _strip_comments_and_actions(body: str) -> str:
     return "".join(out)
 
 
-def _emit_checked_grammar_sources(mly_text: str) -> tuple[str, str]:
-    """Verify the pure grammar skeleton in parser.mly and emit HoldFastPureGrammar.mly and a token stub."""
+_RULE_HEADER = re.compile(r"(?m)^\s*(?:%inline\s+)?([a-z_][a-z0-9_]*(?:\([^)]*\))?)\s*:")
+_ALTERNATIVE = re.compile(r"(?m)^\|")
+_GRAMMAR_PATH = "tools/toolchain/parser/parser.mly"
+
+
+def _rule_name(match: re.Match[str]) -> str:
+    return re.sub(r"\s+", "", match[1])
+
+
+def _checked_production(template: str, symbols: tuple[str, ...]) -> str:
+    prefix, brace, action = template.partition("{")
+    if not brace or prefix.count("@") != len(symbols):
+        raise ValueError("checked action bindings do not fit the pure grammar production")
+    producers = iter(symbols)
+    return re.sub("@", lambda _: next(producers).replace(",", ", "), prefix) + brace + action
+
+
+def _pure_grammar(template: str, rules: dict[str, tuple[tuple[str, ...], ...]]) -> str:
+    prelude, body = template.split("\nfile:", 1)
+    body = "file:" + body
+    headers = list(_RULE_HEADER.finditer(body))
+    shared = {name: rules.get(name, ()) for name in map(_rule_name, headers)}
+    digest = _sha256(json.dumps(shared, sort_keys=True).encode())
+    if digest != PURE_PRODUCTIONS_SHA256:
+        raise ValueError(f"pure grammar skeleton in parser.mly drifted from the checked specification ({digest})")
+
+    # Coq actions bind lexical spans directly, so Menhir's inline CONST option
+    # uses one action for an unmarked function and another for a const function.
+    function, *other = shared["pure_declaration"]
+    index = function.index("ioption(CONST)")
+    before, after = function[:index], function[index + 1:]
+    shared["pure_declaration"] = (before + after, (*before, "CONST", *after), *other)
+
+    parts = [prelude, "\n"]
+    for index, header in enumerate(headers):
+        end = headers[index + 1].start() if index + 1 < len(headers) else len(body)
+        alternatives = _ALTERNATIVE.split(body[header.end():end])
+        productions = shared[_rule_name(header)]
+        if len(alternatives) != len(productions):
+            raise ValueError("checked actions do not cover the pure grammar alternatives")
+        parts.append(header[0])
+        parts.append("|".join(_checked_production(action, rhs)
+                              for action, rhs in zip(alternatives, productions, strict=True)))
+    return "".join(parts)
+
+
+def _emit_checked_grammar_sources(mly_text: str, template: str) -> tuple[str, str]:
+    """Emit the shared pure productions with checked actions, and the OCaml lexer stub."""
     header, sep, body = mly_text.partition("\n%%\n")
     if sep != "\n%%\n":
         raise ValueError("parser.mly is missing its %% section separator")
@@ -1122,11 +1120,10 @@ def _emit_checked_grammar_sources(mly_text: str) -> tuple[str, str]:
     if not set(PURE_TERMINALS).issubset(declared_tokens):
         raise ValueError("parser.mly omits required pure terminals")
     cleaned = _strip_comments_and_actions(body)
-    rule_header_re = re.compile(r"(?m)^\s*(?:%inline\s+)?([a-z_][a-z0-9_]*(?:\([^)]*\))?)\s*:")
-    matches = list(rule_header_re.finditer(cleaned))
+    matches = list(_RULE_HEADER.finditer(cleaned))
     rules: dict[str, tuple[tuple[str, ...], ...]] = {}
     for idx, match in enumerate(matches):
-        head = re.sub(r"\s+", "", match.group(1))
+        head = _rule_name(match)
         start = match.end()
         end = matches[idx + 1].start() if idx + 1 < len(matches) else len(cleaned)
         rhs_block = cleaned[start:end].strip()
@@ -1138,9 +1135,6 @@ def _emit_checked_grammar_sources(mly_text: str) -> tuple[str, str]:
             raw_e = re.sub(r"\s*,\s*", ",", raw_e)
             alts.append(tuple(raw_e.split()))
         rules[head] = tuple(alts)
-    extracted = {name: rules.get(name, ()) for name in EXPECTED_PURE_SKELETON}
-    if extracted != EXPECTED_PURE_SKELETON:
-        raise ValueError("pure grammar skeleton in parser.mly drifted from the checked specification")
     token_stub = f"""(* SPDX-License-Identifier: Apache-2.0 *)
 type token =
 {"\n".join(constructors)}
@@ -1149,7 +1143,7 @@ exception Error
 let generic_application_prefix _ _ : unit = raise Error
 let format_expression _ _ : Ast.node * int * bool = raise Error
 """
-    return HOLDFAST_PURE_GRAMMAR_MLY, token_stub
+    return _pure_grammar(template, rules), token_stub
 
 
 def _repair_interpreter_proof_openings(source: bytes, *, reference: bool = False) -> bytes:
@@ -1483,24 +1477,42 @@ def _read_file_bytes(path: Path) -> bytes:
 RUNTIME_INPUT_PATHS = (
     "tools/toolchain/parser/ast.ml",
     "tools/toolchain/parser/lexer.mll",
-    "tools/toolchain/parser/parser.mly",
+    _GRAMMAR_PATH,
     "tools/opam/menhir.lock",
     "tools/opam/rocq.lock",
     "tools/toolchain/proofenv.py",
 )
 
 
+@lru_cache(maxsize=4)
+def _runtime_grammar_digests(path: Path, source_digest: str, template: str) -> tuple[str, str]:
+    source = _read_file_bytes(path)
+    _require(_sha256(source) == source_digest, "checked parser grammar changed during input collection")
+    grammar, token_stub = _emit_checked_grammar_sources(source.decode("utf-8"), template)
+    return _sha256(grammar.encode("utf-8")), _sha256(token_stub.encode("utf-8"))
+
+
+@lru_cache(maxsize=8)
+def _text_digest(source: str) -> str:
+    return _sha256(source.encode("utf-8"))
+
+
 def _runtime_inputs(root: Path) -> dict[str, str]:
     files = {path: file_sha256(root / path) for path in RUNTIME_INPUT_PATHS}
+    grammar_digest, token_stub_digest = _runtime_grammar_digests(
+        root / _GRAMMAR_PATH, files[_GRAMMAR_PATH], CHECKED_GRAMMAR_TEMPLATE,
+    )
     return {
         **files,
+        "holdfast_pure_grammar_mly_sha256": grammar_digest,
+        "checked_token_stub_ml_sha256": token_stub_digest,
         "archive_sha512": ARCHIVE_SHA512,
         "candidate_sha256": CANDIDATE_SHA256,
         "validator_complete_candidate_sha256": VALIDATOR_COMPLETE_CANDIDATE_SHA256,
-        "holdfast_pure_ast_v_sha256": _sha256(HOLDFAST_PURE_AST_V.encode("utf-8")),
-        "holdfast_pure_proofs_v_sha256": _sha256(HOLDFAST_PURE_PROOFS_V.encode("utf-8")),
-        "holdfast_pure_extraction_v_sha256": _sha256(HOLDFAST_PURE_EXTRACTION_V.encode("utf-8")),
-        "checked_main_ml_sha256": _sha256(CHECKED_MAIN_ML.encode("utf-8")),
+        "holdfast_pure_ast_v_sha256": _text_digest(HOLDFAST_PURE_AST_V),
+        "holdfast_pure_proofs_v_sha256": _text_digest(HOLDFAST_PURE_PROOFS_V),
+        "holdfast_pure_extraction_v_sha256": _text_digest(HOLDFAST_PURE_EXTRACTION_V),
+        "checked_main_ml_sha256": _text_digest(CHECKED_MAIN_ML),
         "ocaml_backend": "ocamlopt",
     }
 
@@ -1642,8 +1654,8 @@ def _build_runtime(repo: Path, cache: Path, directory: Path,
         _stage(sources, stage_dir, reference=False)
         _compile(stage_dir, steps)
         publish_report(stamp_path, menhirlib_stamp)
-    mly_source = _read_file_bytes(repo / "tools/toolchain/parser/parser.mly").decode("utf-8")
-    pure_mly, token_stub = _emit_checked_grammar_sources(mly_source)
+    mly_source = _read_file_bytes(repo / _GRAMMAR_PATH).decode("utf-8")
+    pure_mly, token_stub = _emit_checked_grammar_sources(mly_source, CHECKED_GRAMMAR_TEMPLATE)
     _compile_grammar_and_extract(stage_dir, pure_mly, steps)
     _compile_checked_executable(repo, stage_dir, token_stub, steps)
     _require(_runtime_inputs(repo) == wanted, "checked parser runtime inputs changed during build")
@@ -1886,8 +1898,8 @@ def qualify(root: Path, *, archive: Path | None = None) -> dict[str, object]:
             runtime = _runtime(directory, steps)
             contents = _archive(archive, directory)
             sources = _release_sources(contents)
-            mly_source = (root / "tools/toolchain/parser/parser.mly").read_text(encoding="utf-8")
-            pure_mly, token_stub = _emit_checked_grammar_sources(mly_source)
+            mly_source = (root / _GRAMMAR_PATH).read_text(encoding="utf-8")
+            pure_mly, token_stub = _emit_checked_grammar_sources(mly_source, CHECKED_GRAMMAR_TEMPLATE)
             candidate, reference = directory / "candidate", directory / "reference"
             _stage(sources, candidate, reference=False)
             _stage(sources, reference, reference=True)
@@ -2027,9 +2039,9 @@ def qualify(root: Path, *, archive: Path | None = None) -> dict[str, object]:
                            "public_reading_equal": True, "reading_sha256": _sha256(frozen),
                            "query_sha256": _sha256(FROZEN_QUERY.encode())},
                 "grammar": {
-                    "owner": "tools/toolchain/parser/parser.mly",
+                    "owner": _GRAMMAR_PATH,
                     "terminals": list(PURE_TERMINALS),
-                    "rules": list(EXPECTED_PURE_SKELETON),
+                    "rules": [_rule_name(match) for match in _RULE_HEADER.finditer(pure_mly, pure_mly.index("\nfile:"))],
                     "holdfast_pure_ast_v_sha256": _sha256(HOLDFAST_PURE_AST_V.encode()),
                     "holdfast_pure_grammar_mly_sha256": _sha256(pure_mly.encode()),
                     "holdfast_pure_grammar_v_sha256": _sha256(generated_v),
