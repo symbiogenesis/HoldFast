@@ -811,7 +811,7 @@ s_local_pattern_atom:
 | first=s_value_identifier values=s_pattern_arguments
     { build_pattern $startpos $endpos first (Some values) None }
 | first=s_value_identifier rest=nonempty_list(s_path_segment) values=option(s_pattern_arguments)
-    { let target = name $startpos $endpos (String.concat "." (name_text first :: rest)) in
+    { let target = name $startpos(first) $endpos(rest) (String.concat "." (name_text first :: rest)) in
       build_pattern $startpos $endpos target values None }
 s_else_pin_pattern:
   value=s_pin_pattern { value }
