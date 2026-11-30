@@ -1570,6 +1570,46 @@ definition bool OutsideSlice() => HasMark(Marked().Slice(2usize, 1usize));
 definition bool InEmpty() => HasMark(Span.AllocZeroed(0usize));
 """, observations=(("holdfast_d3_Nonempty tt", "3"), ("holdfast_d4_InSlice tt", "true"),
                    ("holdfast_d5_OutsideSlice tt", "false"), ("holdfast_d6_InEmpty tt", "false")))
+    composed_span = b"""module ComposedSpan;
+
+definition Vec<Nat, length> Keep(
+    Nat length @ NatExact(0), Vec<Nat, length> samples @ NatExact(1)
+) => samples;
+
+Nat SampleAndMark(ref Span<byte> bytes, Fin<2> selected)
+    effects writes(bytes)
+    requires bytes.CanRead && bytes.CanWrite
+    requires 3usize <= bytes.Length
+{
+    let head = bytes.Slice(0usize, 1usize).ReadOnly();
+    bytes[1usize] = 9u8;
+    let samples = VCons(Nat(head[0usize]), VCons(Nat(bytes[1usize]), VNil<Nat>()));
+    return At(Keep(2, samples), selected);
+}
+
+(Nat, Nat, Nat, Nat) Exercise(Fin<2> selected)
+{
+    var bytes = Span.AllocZeroed(3usize).Write(0usize, 4u8).Write(2usize, 7u8);
+    let sample = SampleAndMark(ref bytes, selected);
+    return (sample, Nat(bytes[0usize]), Nat(bytes[1usize]), Nat(bytes[2usize]));
+}
+"""
+    composed_checks = (
+        Fixture("graded-dependent-span", composed_span, observations=(
+            ("holdfast_d8_Exercise (HoldFast_ComposedSpan.holdfast_FZero 1 tt)", "(4, (4, (9, 7)))"),
+            ("holdfast_d8_Exercise (HoldFast_ComposedSpan.holdfast_FSucc 1 "
+             "(HoldFast_ComposedSpan.holdfast_FZero 0 tt))", "(9, (4, (9, 7)))"),
+        )),
+        Fixture("graded-dependent-span-demand",
+                composed_span.replace(b"samples @ NatExact(1)", b"samples @ NatExact(0)"),
+                "grade", refusal_contains="fails exact computation demand"),
+        Fixture("graded-dependent-span-index",
+                composed_span.replace(b"Fin<2> selected", b"Fin<1> selected", 1),
+                "type", refusal_contains="dependent indices are not definitionally equal"),
+        Fixture("graded-dependent-span-overlap",
+                composed_span.replace(b"bytes[1usize] = 9u8;", b"bytes[0usize] = 9u8;"),
+                "type", refusal_contains="cannot prove Span view read is disjoint from an update to 'bytes'"),
+    )
     intervals = Fixture("span-interval-boundaries", b"""module Extents;
 definition bool Apart(usize a, usize n, usize b, usize m) =>
     Span.AllocZeroed(a, n).Disjoint(Span.AllocZeroed(b, m));
@@ -1745,7 +1785,8 @@ lemma First() ensures At(Table, FZero<0>()) == 5 proof { assert At(Table, FZero<
             *(Fixture(name, ("module SignedNegative; " + source).encode(), "type", word_proofs=True,
                       refusal_contains=f"integer {operation} may overflow") for name, source, operation in signed_refusals),
             Fixture("authored-example", example), Fixture("borrowed-word-count", word_count),
-            pure, division, natural_arithmetic, dependent_playground, intervals, span_model, slots, capacity, widths,
+            pure, division, natural_arithmetic, dependent_playground, intervals, span_model, *composed_checks,
+            slots, capacity, widths,
             *(Fixture(name, ("module NatNegativeReplay; " + source).encode(), "type", refusal_contains=message)
               for name, source, message in natural_negatives),
             *(Fixture(name, ("module PureNegativeReplay; " + source).encode(), expected, pure=True)
