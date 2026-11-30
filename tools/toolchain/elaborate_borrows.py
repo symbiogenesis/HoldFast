@@ -1260,6 +1260,21 @@ class _BorrowMixin:
                     if ctrl in {"break", "continue"}:
                         return make_cont(ctrl, next_env), next_env, ctrl
                     return step_seq(idx + 1, next_env, cur_facts)
+                tail_in_arm = False
+                if allow_break and then_stmts and else_stmts and idx + 1 < len(statements):
+                    exits = {"return", "break", "continue"}
+                    then_exits = then_stmts[-1]["kind"] in exits
+                    else_exits = else_stmts[-1]["kind"] in exits
+                    if then_exits != else_exits:
+                        # Check the surviving tail with its guard and the arm's writes.
+                        # [Loop exits](../../docs/language/core-design.md#loans-and-control-flow)
+                        leave_scope: Node = {"kind": "guard_scope", "span": stmt["span"], "locals": tuple(cur_env)}
+                        tail = [leave_scope, *statements[idx + 1:]]
+                        if then_exits:
+                            else_stmts = [*else_stmts, *tail]
+                        else:
+                            then_stmts = [*then_stmts, *tail]
+                        tail_in_arm = True
                 yes_guard = self._branch_guard(cond_t, True)
                 no_guard = self._branch_guard(cond_t, False)
                 saved_uninit = set(self.uninitialized_out_params)
@@ -1315,7 +1330,7 @@ class _BorrowMixin:
                 else:
                     self.uninitialized_out_params = t_uninit | e_uninit
                 merged_acc = self._branch_value(acc_type, cond_t, t_acc, e_acc, yes_guard, no_guard)
-                if idx + 1 >= len(statements):
+                if tail_in_arm or idx + 1 >= len(statements):
                     merged_env = dict(cur_env)
                     for k in state_names:
                         tb = t_env.get(k, cur_env[k])
