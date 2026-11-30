@@ -256,7 +256,7 @@ projected term's dependent types at a sample grade assignment. For example,
 it can report checked demand for a term returning `Box<Nat, q>` where its
 declared result is `Box<Nat, r>`. Ordinary elaboration refuses those
 unrelated indices. General symbolic type correspondence remains open.
-[Frontend correspondence](../../PLAN.md#q25fc)
+[Graded frontend plan](../../PLAN.md#q25bj)
 
 Use `--infer-grades` to infer omitted local grades and `@ _`
 placeholders before replay. The `derive-combinator` and
