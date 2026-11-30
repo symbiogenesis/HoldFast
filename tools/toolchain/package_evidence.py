@@ -8,7 +8,6 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 
 from toolchain import (
@@ -237,14 +236,12 @@ def _parse_print_assumptions(output: str, allowed_raw: set[str]) -> tuple[list[s
     reported: set[str] = set()
     unledgered: set[str] = set()
     in_axioms = False
-    has_axiom = False
     for raw_line in output.splitlines():
         line = raw_line.rstrip()
         if not line.strip():
             continue
         if line in {"Closed under the global context", "Axioms:"}:
             in_axioms = line == "Axioms:"
-            has_axiom = False
             continue
         if line[0].isspace():
             continue
@@ -254,11 +251,8 @@ def _parse_print_assumptions(output: str, allowed_raw: set[str]) -> tuple[list[s
             reported.add(name)
             if name not in allowed_raw:
                 unledgered.add(name)
-            has_axiom = True
         else:
             in_axioms = False
-            has_axiom = False
-    _ = has_axiom
     return sorted(reported), sorted(unledgered)
 
 
@@ -279,11 +273,11 @@ def _replay_gallina_in_rocq(
     gallina: str,
     *,
     stem: str,
+    batch: rocq_cache.BatchChecker,
+    batch_allowed_axioms: list[str],
     extra_rocq: str | None = None,
-    batch: rocq_cache.BatchChecker | None = None,
-    batch_allowed_axioms: list[str] | None = None,
 ) -> tuple[bool, list[str], str | None]:
-    """Compile Gallina in Rocq 9.3.0, audit assumptions, and verify with ``rocqchk``."""
+    """Compile and audit Gallina, then register the unit for the batch kernel check."""
     try:
         ledger_entries = solver_ledger.ledger(gallina)
     except ValueError as err:
@@ -305,59 +299,20 @@ def _replay_gallina_in_rocq(
     compiler = [*proofenv.rocq_command(), "-q"]
     allowed_raw = {f"{rocq_module}.{entry.axiom}" for entry in ledger_entries}
 
-    if batch is not None:
-        try:
-            actual_stem, proc, _ = batch.compile_gallina(
-                stem, gallina + extra, compiler=compiler, timeout=180
-            )
-        except (OSError, subprocess.TimeoutExpired) as err:
-            return False, [], f"Rocq execution failed: {err}"
-        if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout).strip()
-            return False, [], f"Rocq compilation failed: {detail[-2000:]}"
+    try:
+        actual_stem, proc, _ = batch.compile_gallina(stem, gallina + extra, compiler=compiler, timeout=180)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return False, [], f"Rocq execution failed: {err}"
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()
+        return False, [], f"Rocq compilation failed: {detail[-2000:]}"
 
-        reported, unledgered = _parse_print_assumptions(proc.stdout, allowed_raw)
-        if unledgered:
-            return False, reported, f"unledgered kernel assumptions reported: {unledgered}"
+    reported, unledgered = _parse_print_assumptions(proc.stdout, allowed_raw)
+    if unledgered:
+        return False, reported, f"unledgered kernel assumptions reported: {unledgered}"
 
-        if batch_allowed_axioms is not None:
-            batch_allowed_axioms.extend(
-                f"{actual_stem}.{rocq_module}.{entry.axiom}" for entry in ledger_entries
-            )
-        batch.register(actual_stem)
-        return True, reported, None
-
-    allowed_chk = [f"{stem}.{rocq_module}.{entry.axiom}" for entry in ledger_entries]
-    with TemporaryDirectory(prefix="holdfast-pkg-evidence-") as tmp:
-        directory = Path(tmp)
-        unit_text, used_prelude = rocq_cache.use_cached_prelude(gallina + extra, directory, compiler=compiler)
-        (directory / f"{stem}.v").write_text(unit_text, encoding="utf-8")
-        try:
-            proc = subprocess.run(
-                [*compiler, f"{stem}.v"],
-                cwd=directory,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=False,
-                timeout=180,
-            )
-        except (OSError, subprocess.TimeoutExpired) as err:
-            return False, [], f"Rocq execution failed: {err}"
-        if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout).strip()
-            return False, [], f"Rocq compilation failed: {detail[-2000:]}"
-
-        reported, unledgered = _parse_print_assumptions(proc.stdout, allowed_raw)
-        if unledgered:
-            return False, reported, f"unledgered kernel assumptions reported: {unledgered}"
-
-        units = ["HoldFastPrelude", stem] if used_prelude else [stem]
-        try:
-            rocq_cache.check_kernel(directory, units, allowed_axioms=allowed_chk)
-        except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as err:
-            return False, reported, f"rocqchk verification failed: {err}"
-
+    batch_allowed_axioms.extend(f"{actual_stem}.{rocq_module}.{entry.axiom}" for entry in ledger_entries)
+    batch.register(actual_stem)
     return True, reported, None
 
 
@@ -478,10 +433,9 @@ def _evaluate_witness(
     outputs: dict[str, CheckedElaboration],
     witness: DomainWitness,
     *,
-    replay_rocq: bool,
     index: int,
-    batch: rocq_cache.BatchChecker | None = None,
-    batch_allowed_axioms: list[str] | None = None,
+    batch: rocq_cache.BatchChecker | None,
+    batch_allowed_axioms: list[str],
 ) -> tuple[bool, str | None]:
     target_mod, target_err = _resolve_witness_target_module(witness, closure, outputs)
     if target_mod is None:
@@ -497,7 +451,7 @@ def _evaluate_witness(
     )
     if checked is None:
         return False, err
-    if replay_rocq:
+    if batch is not None:
         replayed, _, replay_err = _replay_gallina_in_rocq(
             checked.gallina,
             stem=f"WitnessProbe{index}",
@@ -931,7 +885,7 @@ def compare_locked_packages(
                 refusal_reasons.append(f"baseline frozen client elaboration failed: {b_elab_err}")
             else:
                 b_opaque = sorted(_OPAQUE_RE.findall(b_checked.gallina))
-                if replay_rocq:
+                if batch is not None:
                     b_client_replayed, b_kernel_ax, b_client_err = _replay_gallina_in_rocq(
                         b_checked.gallina,
                         stem="BaselineClient",
@@ -948,7 +902,7 @@ def compare_locked_packages(
                 breaking_reasons.append(f"frozen client elaboration failed on candidate: {c_elab_err}")
             else:
                 c_opaque = sorted(_OPAQUE_RE.findall(c_checked.gallina))
-                if replay_rocq:
+                if batch is not None:
                     c_client_replayed, c_kernel_ax, c_client_err = _replay_gallina_in_rocq(
                         c_checked.gallina,
                         stem="CandidateClient",
@@ -984,7 +938,6 @@ def compare_locked_packages(
                 b_closure,
                 b_outputs,
                 witness,
-                replay_rocq=replay_rocq,
                 index=idx,
                 batch=batch,
                 batch_allowed_axioms=batch_allowed_axioms,
@@ -994,7 +947,6 @@ def compare_locked_packages(
                 c_closure,
                 c_outputs,
                 witness,
-                replay_rocq=replay_rocq,
                 index=idx,
                 batch=batch,
                 batch_allowed_axioms=batch_allowed_axioms,
