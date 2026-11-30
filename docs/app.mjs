@@ -2207,10 +2207,14 @@ function checkPureBlock(
   return body;
 }
 
+let cachedPureSyntax = null;
+
 function parsePureModule(sourceText) {
+  if (cachedPureSyntax?.sourceText === sourceText) return cachedPureSyntax;
   const parser = new PureParser(tokenizePureSource(sourceText));
   const parsed = parser.parseModule();
-  return { parsed, declarationSites: parser.declarationSites };
+  cachedPureSyntax = { sourceText, parsed, declarationSites: parser.declarationSites };
+  return cachedPureSyntax;
 }
 
 function translatePureSource(sourceText, collectFacts = false, { sourceHash = "" } = {}) {
@@ -2363,7 +2367,7 @@ function translatePureSource(sourceText, collectFacts = false, { sourceHash = ""
     module: parsed.name.text,
     gallina,
     parsed,
-    evaluator,
+    declarationSites,
     facts: facts ? facts.result() : null,
   };
 }
@@ -2467,10 +2471,11 @@ function renderPureParts(parts) {
 }
 
 function formatPureSource(sourceText) {
-  translatePureSource(sourceText, false);
+  translatePureSource(sourceText);
   const parts = collectPureFormatParts(sourceText);
   const result = renderPureParts(parts);
-  translatePureSource(result, false);
+  if (result === sourceText) return result;
+  translatePureSource(result);
   const rendered = collectPureFormatParts(result);
   const unchanged = parts.length === rendered.length && parts.every((part, i) => {
     const copy = rendered[i];
@@ -2535,8 +2540,7 @@ function lintPureBlock(block, findings) {
 }
 
 function lintPureSource(sourceText) {
-  const { parsed, declarationSites } = parsePureModule(sourceText);
-  translatePureSource(sourceText, false);
+  const { parsed, declarationSites } = translatePureSource(sourceText);
   const findings = [];
   for (const decl of parsed.declarations) {
     const siteKey = `${decl.name.site.line}:${decl.name.site.column}`;
@@ -2594,8 +2598,6 @@ function previewPureBindings(sourceText) {
     const offset = insertOffsets[i];
     updated = `${updated.slice(0, offset)}let ${updated.slice(offset)}`;
   }
-  checkSourceText(updated);
-  translatePureSource(updated, false);
   return updated;
 }
 
@@ -4555,24 +4557,32 @@ const MATH_BUILTINS = new Set([
   "Err",
 ]);
 
+let cachedMathSyntax = null;
+
+function parseMathSyntax(sourceText, allowFragment = false) {
+  if (cachedMathSyntax?.sourceText === sourceText) return cachedMathSyntax;
+  const parser = new MathParser(tokenizeMathSource(sourceText));
+  const hasModuleHeader = parser.current.kind === "word" && parser.current.text === "module";
+  let module = null;
+  let error = null;
+  try {
+    if (allowFragment && !hasModuleHeader) parser.parseDeclarations();
+    else module = parser.parseModule();
+  } catch (failure) {
+    error = failure;
+  }
+  const syntax = { sourceText, module, declarations: parser.declarations, error };
+  if (hasModuleHeader) cachedMathSyntax = syntax;
+  return syntax;
+}
+
 export function projectGrammarSemanticTokens(sourceText) {
   if (typeof sourceText !== "string" || !sourceText.trim()) {
     return { tokens: [], data: [] };
   }
-  let declarations = [];
+  let declarations;
   try {
-    const lexed = tokenizeMathSource(sourceText);
-    const parser = new MathParser(lexed);
-    try {
-      if (parser.current.kind === "word" && parser.current.text === "module") {
-        const parsed = parser.parseModule();
-        declarations = parsed.declarations;
-      } else {
-        declarations = parser.parseDeclarations();
-      }
-    } catch {
-      declarations = parser.declarations;
-    }
+    ({ declarations } = parseMathSyntax(sourceText, true));
   } catch {
     return { tokens: [], data: [] };
   }
@@ -6706,8 +6716,9 @@ function compileBrowserModule(sourceText, sourceHash) {
   let translation;
   let error;
   try {
-    const parser = new MathParser(tokenizeMathSource(sourceText));
-    elaborator = new MathElaborator(parser.parseModule());
+    const syntax = parseMathSyntax(sourceText);
+    if (syntax.error) throw syntax.error;
+    elaborator = new MathElaborator(syntax.module);
     translation = elaborator.elaborate();
   } catch (err) {
     error = err;
