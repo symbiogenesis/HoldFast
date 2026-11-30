@@ -8,7 +8,7 @@ Report residuals for ambiguity, nonlinearity, underconstraint, inconsistency and
 from __future__ import annotations
 
 import hashlib
-import math
+import heapq
 import re
 import subprocess
 import tempfile
@@ -147,13 +147,14 @@ type ResidualKind = Literal[
 
 @dataclass(frozen=True)
 class ResidualGoal:
-    """Explicit unresolved constraint goal returned rather than guessing without proof."""
+    """Unresolved constraint with its primary and supporting source obligations."""
 
     constraint: GradeConstraint | None
     kind: ResidualKind
     message: str
     remaining_variables: tuple[int | str, ...] = ()
     origin_span: tuple[int, ...] = _DEFAULT_SPAN
+    related_constraints: tuple[GradeConstraint, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -638,16 +639,17 @@ def _solve_bounded_inequalities(
     meta_ids: set[int | str],
     concrete: dict[int | str, int],
 ) -> tuple[list[_ActiveConstraint], dict[int | str, int], ResidualGoal | None]:
-    """Compute minimal satisfying assignments for bounded domains (NatBound / Affine / Presence)."""
-    lowers: dict[int | str, list[int]] = {}
-    uppers: dict[int | str, list[int]] = {}
+    """Compute the least assignment for anchored NatBound and Affine constraints."""
+    lowers: dict[int | str, tuple[int, GradeConstraint]] = {}
+    uppers: dict[int | str, tuple[int, GradeConstraint | None]] = {}
     unhandled: list[_ActiveConstraint] = []
-    pair_le_edges: list[tuple[int | str, int | str]] = []
+    successors: dict[int | str, list[tuple[int | str, GradeConstraint]]] = {}
+    neighbors: dict[int | str, dict[int | str, GradeConstraint]] = {}
 
     if domain == InferenceDomain.AFFINE:
         for v in meta_ids:
             if v not in concrete:
-                uppers.setdefault(v, []).append(1)
+                uppers[v] = (1, None)
 
     for item in active:
         pl = _expr_to_poly(item.lhs, domain)
@@ -696,7 +698,10 @@ def _solve_bounded_inequalities(
                 )
             slack = rem_cr - rem_cl
             for v, coeff in net_l.items():
-                uppers.setdefault(v, []).append(slack // coeff)
+                ub = slack // coeff
+                old_upper = uppers.get(v)
+                if old_upper is None or ub < old_upper[0] or (ub == old_upper[0] and old_upper[1] is None):
+                    uppers[v] = (ub, item.original)
             continue
 
         # rem_cl <= sum(c_i * x_i) + rem_cr (lower bounds)
@@ -704,8 +709,10 @@ def _solve_bounded_inequalities(
             if len(net_r) == 1:
                 (v, coeff) = next(iter(net_r.items()))
                 need = max(0, rem_cl - rem_cr)
-                lb = math.ceil(need / coeff) if need > 0 else 0
-                lowers.setdefault(v, []).append(lb)
+                lb = (need + coeff - 1) // coeff
+                old_lower = lowers.get(v)
+                if old_lower is None or lb > old_lower[0]:
+                    lowers[v] = (lb, item.original)
                 continue
             if rem_cl <= rem_cr:
                 # 0 <= sum(c_i * x_i) + (rem_cr - rem_cl) always holds!
@@ -718,60 +725,98 @@ def _solve_bounded_inequalities(
             (vx, cx) = next(iter(net_l.items()))
             (vy, cy) = next(iter(net_r.items()))
             if cx == 1 and cy == 1:
-                pair_le_edges.append((vx, vy))
+                successors.setdefault(vx, []).append((vy, item.original))
+                neighbors.setdefault(vx, {})[vy] = item.original
+                neighbors.setdefault(vy, {})[vx] = item.original
                 continue
         unhandled.append(item)
 
     if unhandled:
         return unhandled, {}, None
 
-    candidate_vars = (set(lowers) | set(uppers) | {u for edge in pair_le_edges for u in edge}) - set(concrete)
-    solved = dict(concrete)
-    for v in sorted(candidate_vars, key=_var_sort_key):
-        # If a variable only appears in x <= y without any concrete bound, treat as underconstrained.
-        if v not in lowers and v not in uppers:
-            return active, {}, ResidualGoal(
-                None,
-                "underconstrained",
-                f"bounded variable {v!r} has no concrete lower or upper bound",
-                (v,),
-                (),
-            )
-        solved[v] = max(lowers.get(v, [0]))
+    # Components consisting only of unresolved variable inequalities remain underconstrained.
+    anchored = set(lowers) | set(uppers)
+    pending = list(anchored)
+    while pending:
+        for neighbor in neighbors.get(pending.pop(), {}):
+            if neighbor not in anchored:
+                anchored.add(neighbor)
+                pending.append(neighbor)
+    unanchored = neighbors.keys() - anchored
+    if unanchored:
+        v = min(unanchored, key=_var_sort_key)
+        origin = next(iter(neighbors[v].values()))
+        return active, {}, ResidualGoal(
+            origin,
+            "underconstrained",
+            f"bounded variable {v!r} has no concrete bound in its constraint component",
+            (v,),
+            origin.origin_span,
+        )
 
-    # Propagate x <= y edges minimally (raise y to max(y, x)).
-    for _ in range(len(pair_le_edges) + 1):
-        changed = False
-        for vx, vy in pair_le_edges:
-            if solved[vx] > solved[vy]:
-                solved[vy] = solved[vx]
-                changed = True
-        if not changed:
-            break
+    solved = dict(concrete)
+    for v in sorted(anchored - concrete.keys(), key=_var_sort_key):
+        solved[v] = lowers[v][0] if v in lowers else 0
+
+    # Grades only propagate unchanged along edges, so visit the largest bounds first.
+    worklist = [(-solved[v], _var_sort_key(v), v) for v in successors if solved[v] > 0]
+    heapq.heapify(worklist)
+    predecessors: dict[int | str, tuple[int | str, GradeConstraint]] = {}
+    while worklist:
+        negative_bound, _, source = heapq.heappop(worklist)
+        bound = -negative_bound
+        if bound != solved[source]:
+            continue
+        for target, reason in successors[source]:
+            if bound > solved[target]:
+                solved[target] = bound
+                predecessors[target] = (source, reason)
+                if target in successors:
+                    heapq.heappush(worklist, (-bound, _var_sort_key(target), target))
+
+    def lower_sources(variable: int | str) -> tuple[GradeConstraint, ...]:
+        trace: list[GradeConstraint] = []
+        while variable in predecessors:
+            variable, reason = predecessors[variable]
+            trace.append(reason)
+        if variable in lowers:
+            trace.append(lowers[variable][1])
+        return tuple(reversed(trace))
 
     # Validate all upper bounds and domain limits.
-    for v, bound_list in uppers.items():
+    for v in sorted(uppers, key=_var_sort_key):
         val = solved[v]
-        for ub in bound_list:
-            if val > ub:
-                return active, {}, ResidualGoal(
-                    None,
-                    "inconsistent",
-                    f"variable {v!r} requires >= {val} but upper bound is {ub}",
-                    (v,),
-                    (),
-                )
+        ub, origin = uppers[v]
+        if val > ub:
+            trace = lower_sources(v)
+            if origin is None and trace:
+                origin = trace[-1]
+                trace = trace[:-1]
+            return active, {}, ResidualGoal(
+                origin,
+                "inconsistent",
+                f"variable {v!r} requires >= {val} but upper bound is {ub}",
+                (v,),
+                origin.origin_span if origin is not None else _DEFAULT_SPAN,
+                trace,
+            )
     # Re-verify every original active constraint concretely under `solved`.
     for item in active:
         lv = _eval_concrete(item.lhs, solved, domain)
         rv = _eval_concrete(item.rhs, solved, domain)
         if lv is None or rv is None or not _allows_concrete(domain, item.op, lv, rv):
+            variables = tuple(sorted(_expr_vars(item.lhs) | _expr_vars(item.rhs), key=_var_sort_key))
+            reasons = tuple(dict.fromkeys(
+                reason for variable in variables for reason in lower_sources(variable)
+                if reason != item.original
+            ))
             return active, {}, ResidualGoal(
                 item.original,
                 "inconsistent",
                 f"bounded assignment violates constraint {item.original.reason or ''}".strip(),
-                tuple(sorted(_expr_vars(item.lhs) | _expr_vars(item.rhs), key=_var_sort_key)),
+                variables,
                 item.original.origin_span,
+                reasons,
             )
 
     return [], solved, None

@@ -178,6 +178,64 @@ def _test_symbolic_polynomials_and_joins() -> None:
            f"NatExact accepted unequal branch join: {join_exact_bad}")
 
 
+def _test_natural_bound_worklist() -> None:
+    domain = gi.InferenceDomain.NAT_BOUND
+    variables = tuple(gi.GradeVar(f"bound{index}") for index in range(12))
+    edges = tuple(
+        gi.GradeConstraint(variables[index], "le", variables[index + 1], (index, 0), "forward demand")
+        for index in reversed(range(len(variables) - 1))
+    )
+    lower = gi.GradeConstraint(gi.GradeLit(5), "le", variables[0], (12, 0), "required demand")
+    upper = gi.GradeConstraint(variables[-1], "le", gi.GradeLit(6), (13, 0), "available allowance")
+    constraints = (*edges, lower, upper)
+    solved = gi.solve_constraints(constraints, domain)
+    ensure(solved.ok and solved.assignments == {var.var_id: 5 for var in variables},
+           f"chain did not produce the least bound: {solved}")
+    ensure(solved.certificate is not None and solved.certificate.constraints == constraints,
+           "bound certificate must retain every input constraint")
+
+    start, left, right, end = variables[:4]
+    diamond = tuple(
+        gi.GradeConstraint(lhs, "le", rhs)
+        for lhs, rhs in ((start, left), (start, right), (left, end), (right, end), (end, left))
+    )
+    stronger = gi.GradeConstraint(gi.GradeLit(7), "le", right)
+    joined = gi.solve_constraints((*diamond, lower, stronger), domain)
+    ensure(joined.ok and joined.assignments == {start.var_id: 5, left.var_id: 7, right.var_id: 7, end.var_id: 7},
+           f"diamond and anchored cycle did not share the strongest reachable bound: {joined}")
+
+    tight = gi.GradeConstraint(variables[-1], "le", gi.GradeLit(4), (14, 0), "reduced allowance")
+    conflict = gi.solve_constraints((*edges, lower, tight), domain)
+    ensure(conflict.status == "inconsistent" and conflict.certificate is None,
+           f"contradictory bounds must refuse: {conflict}")
+    reason = conflict.residuals[0]
+    ensure(reason.constraint == tight and reason.origin_span == tight.origin_span,
+           f"conflict must point to the failed allowance: {reason}")
+    ensure(reason.related_constraints == (lower, *reversed(edges)),
+           f"conflict lost its demand or propagation spans: {reason}")
+
+    demand = gi.GradeAdd(variables[0], variables[1])
+    sum_lower = gi.GradeConstraint(gi.GradeLit(1), "le", demand, (15, 0), "shared demand")
+    ambiguous = gi.solve_constraints((sum_lower,), domain)
+    ensure(ambiguous.status == "residual" and not ambiguous.assignments and ambiguous.certificate is None,
+           f"incomparable minimum assignments must stay unresolved: {ambiguous}")
+    ensure(ambiguous.residuals[0].kind == "ambiguous"
+           and ambiguous.residuals[0].origin_span == sum_lower.origin_span,
+           f"ambiguity must retain its source origin: {ambiguous.residuals}")
+
+    sum_upper = gi.GradeConstraint(demand, "le", gi.GradeLit(9), (16, 0), "combined allowance")
+    combined = gi.solve_constraints((lower, edges[-1], sum_upper), domain)
+    ensure(combined.status == "inconsistent" and combined.certificate is None,
+           f"individually valid bounds must still satisfy the original sum: {combined}")
+    ensure(combined.residuals[0].constraint == sum_upper
+           and combined.residuals[0].related_constraints == (lower, edges[-1]),
+           f"combined-bound refusal lost its sources: {combined.residuals}")
+
+    unanchored = gi.solve_constraints(edges, domain)
+    ensure(unanchored.status == "residual" and unanchored.residuals[0].kind == "underconstrained",
+           f"unanchored bounds must stay unresolved: {unanchored}")
+
+
 def _test_residuals_and_negative_controls() -> None:
     # Ambiguous multi-variable sum: x + y = 3 in NatExact
     x = gi.GradeMeta("x", gi.InferenceDomain.NAT_EXACT, (1, 0))
@@ -258,17 +316,19 @@ def _test_rocq_certificate_replay_and_tamper_refusal() -> None:
 
     # Bounded + Presence + Affine + Linear Rocq replays with zero axioms
     b = gi.GradeMeta("b", gi.InferenceDomain.NAT_BOUND)
+    forwarded = gi.GradeMeta("forwarded", gi.InferenceDomain.NAT_BOUND)
     bounded_res = gi.solve_constraints(
         [
             gi.GradeConstraint(gi.GradeLit(2), "le", gi.GradeVar(b)),
-            gi.GradeConstraint(gi.GradeVar(b), "le", gi.GradeLit(4)),
+            gi.GradeConstraint(gi.GradeVar(b), "le", gi.GradeVar(forwarded)),
+            gi.GradeConstraint(gi.GradeVar(forwarded), "le", gi.GradeLit(4)),
             gi.GradeConstraint(gi.GradeVar("q"), "le", gi.GradeAdd(gi.GradeVar("q"), gi.GradeVar("r"))),
         ],
         gi.InferenceDomain.NAT_BOUND,
-        metas=(b,),
+        metas=(b, forwarded),
         verify_rocq=True,
     )
-    ensure(bounded_res.ok, "NatBound Rocq replay failed")
+    ensure(bounded_res.ok and bounded_res.assignments == {"b": 2, "forwarded": 2}, "NatBound Rocq replay failed")
 
     p = gi.GradeMeta("p", gi.InferenceDomain.PRESENCE)
     pres_res = gi.solve_constraints(
@@ -340,6 +400,7 @@ def cases() -> list[Case]:
         Case("exact and linear constraint propagation without weakening", _test_exact_and_linear_propagation),
         Case("bounded, presence, and affine minimal constraint solving", _test_bounded_presence_and_affine),
         Case("symbolic polynomial normal forms and branch joins", _test_symbolic_polynomials_and_joins),
+        Case("natural bound worklist, source reasons, and ambiguous sum refusal", _test_natural_bound_worklist),
         Case("explicit residual goals for ambiguous, non-linear, underconstrained, and budgeted cases",
              _test_residuals_and_negative_controls),
         Case("Rocq certificate kernel replay and tampered certificate refusal",
