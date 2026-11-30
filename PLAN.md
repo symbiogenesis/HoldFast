@@ -2,50 +2,78 @@
 
 ## Current execution
 
-**Next milestone: accept the packet validator's exact executable.** Its source
-proofs cover byte values and the returned view with zero solver-trusted
-obligations. [Authored validator](examples/first_slice.hf) · [Artifact acceptance](#q25ba)
+**First VerifiedOS pilot: accept the packet validator's exact executable
+([Q25ba](#q25ba)).** Advance it alongside VerifiedOS scalar bring-up through the
+existing C/Clight lowering, contained CHERI-CompCert and validated Sail simulator.
+The validator's source proofs cover byte values and the returned view with zero
+solver-trusted obligations. Acceptance still requires checked source
+correspondence and deployed proofs of the packet result, descriptor validity
+before the first metadata read, and returned-view authority.
+[VerifiedOS sequencing](https://github.com/symbiogenesis/VerifiedOS/blob/main/PLAN.md#sequencing) ·
+[Authored validator](examples/first_slice.hf) ·
+[Deployed claims](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 
-VerifiedOS has checked the private tag-outcome replay and frozen emitter inputs.
-Repeat emulator isolation after any input revision. [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
-[Emulator isolation check](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check)
+1. **While the shared inputs qualify**, prepare the validator-specific core and
+   frontend checks ([Q25as](#q25as), [Q25at](#q25at)), review the foreign entry
+   contract ([Q25ap](#q25ap)), and replay the packet evidence and frozen
+   copy-service baseline. VerifiedOS has checked the private tag-outcome replay
+   and frozen emitter inputs. Repeat emulator isolation after any input
+   revision. Use `inventory.blocking_dependencies` from the retained
+   `holdfast-parser first-slice` result to track missing producers.
+   [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
+   [Emulator isolation](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
+   [First-slice qualification](docs/language/first-release.md#first-slice-qualification)
+2. **Qualify the canonical machine and byte laws.** VerifiedOS owes Q35o hosted
+   emitter qualification and Q35n and Q35q production support qualification,
+   including census, controls and cold re-import. On that support, Q35p must
+   qualify the bindings and Q35b must supply strict whole-term replay, size and
+   exact assumption closure. F-480 (R-05-164) owns disposition of the 31
+   floating-point axioms. With those inputs, `machine-logic` closes
+   [Q25am](#q25am), then `concrete-resources` establishes [Q25an](#q25an).
+   [Q35 emission requirements](https://github.com/symbiogenesis/VerifiedOS/blob/fd6e2ba3fd862bc3c6baba08bcc772dbf3507ccd/docs/assurance/sail-rocq-emission.md#remaining-acceptance) ·
+   [Q35p binding requirements](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/assurance/sail-memory-bindings.md#bound-and-remaining-acceptance)
+3. **Join the validator proofs at the deployed image.** Close the
+   validator-specific core and frontend evidence in parallel with the retained
+   compiler refinement ([Q25ao](#q25ao)) as their inputs pass. The compiler
+   refinement joins M1.2g, Q35j and Q35d. Q35d requires the qualified Q39
+   compiler and laws from Q35k and Q35l, with dependency refusals tracked under
+   Q35m. Establish contextual preservation ([Q25ap](#q25ap)), obtain
+   exact-image admission ([Q25aq](#q25aq)), and bind each checked receipt to the
+   exact inputs as it arrives ([Q25ar](#q25ar)). Publish the validator receipts
+   for Q25ba as soon as they pass.
 
-Resume [Q25am](#q25am) when `machine-logic` supplies Q35p binding qualification,
-Q35o immutable emitter qualification, Q35n and Q35q production support, and
-Q35b whole-term replay and assumption closure on that support. F-480 (R-05-164)
-owns the open decision on 31 floating-point axioms.
-[Q35 emission requirements](https://github.com/symbiogenesis/VerifiedOS/blob/fd6e2ba3fd862bc3c6baba08bcc772dbf3507ccd/docs/assurance/sail-rocq-emission.md#remaining-acceptance) ·
-[Q35p binding requirements](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/assurance/sail-memory-bindings.md#bound-and-remaining-acceptance)
+**Broader VerifiedOS adoption: run the independent copy-service trial
+([Q25bb](#q25bb)).** Before adapting the client, obtain the qualified Q39
+producer, authenticated installed image and capability wiring (M7.1a/d), and
+exact-image baseline evidence (M7.1c/e and the artifact-admission owners).
+Freeze the target envelopes, including qualified per-case cycles and installed
+per-class storage peaks, and the benefit thresholds. Run the trial after Q25ba
+with [locked packages](#q25ax), [qualified represented libraries](#q25ay) and
+[checked lowering receipts](#q25az). Require the client's own admission receipt
+and decide broader adoption from matched workflow and target evidence under
+the frozen limits.
+[Copy-service admission handoff](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/contracts/production-admission.md#first-case-eligibility-and-consumer-disposition) ·
+[Adoption criteria](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption)
 
-Find blocking producers in the retained `holdfast-parser first-slice` result at
-`inventory.blocking_dependencies`. [First-slice qualification](docs/language/first-release.md#first-slice-qualification)
-
-In parallel, carry separate computation and type-use demand through callable
-interfaces and dependent eliminators in the ordinary build. Extend locked
-first-order replay to higher-order and box interfaces and use the graded laws
-to relate those derivations to evaluation and erasure. On independent borrowing
-clients, qualify path-specific loan liveness and proof-backed separation in owner
-coordinates. Compare direct source, invalid edits and safe rewrites against pinned
-Rust modes and the implemented Ante subset. Extend resource replay to lending
-and loop exits.
-[Graded laws](#q25be) · [Graded frontend](#q25bj) · [Borrow comparison](#q25cc)
+VerifiedOS selects a distributable resident backend in M1.10 after M8a.
+The [direct HoldFast backend](#q25dd) and [self-hosting](#q25dk) are a candidate
+for that decision. The [whole-system migration](#holdfast-whole-system-authoring-proposal)
+has its own acceptance gates. [Resident backend screening](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/comparisons/resident-backend-distribution.md)
 
 ### HoldFast first-release delivery
 
-Start tasks when their required interfaces pass. Record missing inputs with
-their owners and the evidence needed to resume.
+Prioritize the pilot and the independent trial above. Start wider release work
+as its required interfaces pass. Record missing inputs with their owners and
+the evidence needed to resume.
 
 | Available input | Work it unlocks |
 | --- | --- |
-| Canonical term and compatibility evidence | Establish the machine interpretation ([Q25am](#q25am)), then the concrete byte and scoped-loan laws ([Q25an](#q25an)). |
-| Machine and resource laws for the validator | Two paths can proceed in parallel as their inputs arrive. Prove the core laws and publish checked frontend correspondence ([Q25as](#q25as), [Q25at](#q25at)). Connect the retained compiler to Sail, prove contextual security, then obtain first-client image admission ([Q25ao](#q25ao), [Q25ap](#q25ap), [Q25aq](#q25aq)). |
-| A producer publishes a checked result | Bind it to the exact inputs as it arrives ([Q25ar](#q25ar)). Join the first-client receipts to the existing narrow lowering to accept the validator ([Q25ba](#q25ba)). Wider frontend, admission and receipt coverage can stay open. |
-| Checked frontend results | Feed checked derivations to diagnostics ([Q25au](#q25au)). Combine the frontend and core laws with concrete resources for the repair trial ([Q25av](#q25av)). Reuse the landed [locked mathematical package build](#q25ax) for release qualification. |
 | Accepted validator | Publish the scalar and text representations ([Q25aw](#q25aw)). Use the required primitive laws to build the ownership libraries ([Q25ay](#q25ay)). General lowering consumes published representation laws and returns a checked receipt for each operation, so each library can finish qualification ([Q25az](#q25az)). |
+| Checked frontend results | Feed checked derivations to diagnostics ([Q25au](#q25au)). Combine the frontend and core laws with concrete resources for the repair trial ([Q25av](#q25av)). Reuse the landed [locked mathematical package build](#q25ax) for release qualification. |
 | Core loan and effect derivations, locked package graph | Qualify implicit `ref` receiver reservations ([Q25cd](#q25cd)) and inference for package-internal effects ([Q25em](#q25em)) before the supported release. |
 | Natural grade derivations, checked source and resource interpretations | Qualify [default graded checking](docs/language/first-release.md#default-graded-checking) through [Q25be](#q25be), [Q25bj](#q25bj) and the [graded client replay](#q25by). |
 | Checked loan derivations, concrete resource laws and frozen comparison inputs | Qualify [default borrow checking](docs/language/first-release.md#default-borrow-checking) through the [held-out comparison](#q25cc) and [loop borrowing](#q25cf). |
-| Frozen copy-service client and qualified baseline | Finish freezing the target envelope before adapting the client. When its packages, libraries and lowering qualify, run the trial and obtain its own admission receipt ([Q25bb](#q25bb)). Close shared coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
+| Both clients admitted and required language checks qualified | Close shared evidence coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
 | Independent hosted application and pinned host | Freeze the application, ABI and baseline ([Q25eh](#q25eh)). Use the common language rules and qualify the hosted runtime and bindings through their own evidence endpoint. Exercise the actual application workflow and recovery once those interfaces qualify ([Q25ei](#q25ei)). |
 
 **Start** and **Check** give each item's inputs and acceptance criteria.
@@ -255,7 +283,7 @@ conditions pass.
 - [ ] **Q25ba · Accept the synchronous component at the exact-artifact endpoint**
   - **Owner** `holdfast-first-slice`
   - **Start** Use the [authored validator](examples/first_slice.hf), its existing narrow lowering and independently checked first-client core, machine, compiler, security and admission receipts.
-  - **Check** Bind the exact source, existing proof and emitted bytes to those receipts. Check independent expected outputs, aliasing and restoration, wrong operations, stale inputs and corruption. [First-slice qualification](docs/language/first-release.md#first-slice-qualification).
+  - **Check** Bind the exact source, source correspondence, existing proof and deployed image bytes to those receipts. Require deployed evidence for the packet result and bytes on each exit, descriptor validity before the first metadata read, and returned-view authority. Check independent expected outputs, aliasing and restoration, wrong operations, stale inputs and corruption. [First-slice qualification](docs/language/first-release.md#first-slice-qualification) · [Deployed claims](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
   - The [opaque caller](tools/tests/test_holdfast_packet_outcome.py) consumes the public error and copied-count law. The [compiled development observer](tools/toolchain/packet_entry.py) checks all nine calls at entry and return, including bad flags with an oversized length, zeroed work area and preserved suffix. It distinguishes altered cursor and write-permission fields at return. Production acceptance still requires checked source correspondence, authority evidence and admission for the exact image. [Partial evidence](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint).
   - Qualification and receipt binding check recorded reads against preceding writes and require each frozen call's complete backing byte footprint, including empty footprints on framing refusal. The first backing access follows the reads of both descriptors' framing fields, and the shared packet descriptor remains read-only. [Compiled replay](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
   - Compiled replay checks that stores stay in the callee stack or writable arguments and that return restores the tagged stack capability. [Caller-frame evidence](docs/assurance/completion-log.md#q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint)
