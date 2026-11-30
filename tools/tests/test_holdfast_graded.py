@@ -696,6 +696,28 @@ public definition Nat Apply<grade q : NatBound, grade r : NatBound>(
                        ":7:5: grade: binder 'sample' fails symbolic bounded computation demand" in error, error)
 
 
+def _symbolic_exact_branches() -> None:
+    source = """module GradedExactBranches;
+
+public definition (Nat, Nat) Apply<grade q : NatExact, grade r : NatExact>(
+    bool first @ NatExact(1),
+    Fn(Nat value @ (q + r)) -> Nat left @ NatExact(1),
+    Fn(Nat value @ (r + q)) -> Nat right @ NatExact(1),
+    Nat sample @ NatExact(q + r)
+) => if (first) (left(sample), right(0)) else (left(0), right(sample));
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-exact-branches-") as temporary:
+        candidate = Path(temporary) / "GradedExactBranches.hf"
+        candidate.write_text(source, encoding="utf-8")
+        for status, output, error in (_source_command(candidate, "Apply"), _elaborate_command(candidate)):
+            ensure(status == 0 and bool(output), error)
+
+        candidate.write_text(source.replace("@ (r + q)", "@ (q + q)"), encoding="utf-8")
+        for status, output, error in (_source_command(candidate, "Apply"), _elaborate_command(candidate)):
+            ensure(status == 1 and not output and
+                   ":7:5: grade: binder 'sample' fails symbolic exact computation branch demand" in error, error)
+
+
 def _domains_and_grade_polymorphism() -> None:
     dom_poly = TOOLS / "tests" / "fixtures" / "graded-domains-polymorphism.hf"
     ind_fam = TOOLS / "tests" / "fixtures" / "graded-inductive-families.hf"
@@ -1148,6 +1170,7 @@ def cases() -> list[Case]:
                  lane="toolchain"),
             Case("symbolic natural bounds check both branches before emission", _symbolic_bound_branches,
                  lane="toolchain"),
+            Case("symbolic exact branch demands prove universal equality", _symbolic_exact_branches, lane="toolchain"),
             Case("custom domain, inductive families, grade polymorphism, local inference, and CLI replay",
                  _domains_and_grade_polymorphism, lane="toolchain"),
             Case("Q25cb zero-type-use substitution skipping agreement and multi-binder benchmark",

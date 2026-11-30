@@ -238,6 +238,11 @@ that demand. An allowance of `q` requires evidence that it also bounds `r`.
 Failed symbolic checks report the binder's source span.
 [Branch replay](../../tools/tests/test_holdfast_graded.py#_symbolic_bound_branches) · [Bound checker soundness](../../tools/rocq/graded_domains.v#bound_expr_allows_sound)
 
+Symbolic `NatExact` checks agreement of the two branch demands before using
+their common demand. Rocq accepts equal polynomials such as `q + r` and
+`r + q` and reports an obligation at the affected binder when equality fails.
+[Exact branch controls](../../tools/tests/test_holdfast_graded.py#_symbolic_exact_branches)
+
 Use `--infer-grades` to infer omitted local grades and `@ _`
 placeholders before replay. The `derive-combinator` and
 `synthesize-graded` commands exercise bounded derivation and search.

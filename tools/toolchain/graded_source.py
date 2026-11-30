@@ -1108,6 +1108,7 @@ class _IRAnalyzer:
     env_types: dict[int, IRTy] = field(default_factory=dict)
     infer_holes: bool = False
     constraints: list[gi.GradeConstraint] = field(default_factory=list)
+    exact_branch_checks: dict[tuple[int, GExpr, GExpr, str], None] | None = None
 
     def zero(self) -> GExpr:
         return _gzero(self.domain)
@@ -1132,12 +1133,17 @@ class _IRAnalyzer:
             return {}
         return {uid: self.mul(q, val) for uid, val in a.items()}
 
-    def branch_map(self, a: dict[int, GExpr], b: dict[int, GExpr]) -> dict[int, GExpr]:
+    def require_exact_branch_agreement(self, uid: int, lhs: GExpr, rhs: GExpr, demand_kind: str) -> None:
+        if self.exact_branch_checks is not None and lhs != rhs and (lhs.has_var() or rhs.has_var()):
+            self.exact_branch_checks[uid, lhs, rhs, demand_kind] = None
+
+    def branch_map(self, a: dict[int, GExpr], b: dict[int, GExpr], demand_kind: str) -> dict[int, GExpr]:
         keys = set(a) | set(b)
         out: dict[int, GExpr] = {}
         for uid in keys:
             va = a.get(uid, self.zero())
             vb = b.get(uid, self.zero())
+            self.require_exact_branch_agreement(uid, va, vb, demand_kind)
             out[uid] = _gexpr_join(va, vb, self.domain)
         return out
 
@@ -1158,7 +1164,7 @@ class _IRAnalyzer:
             s = _gexpr_join(ul, ur, self.domain)
             if _is_gzero(s, self.domain):
                 s = self.one()
-            return self.add_maps({idx.uid: s}, self.branch_map(dl, dr))
+            return self.add_maps({idx.uid: s}, self.branch_map(dl, dr, "index"))
         return {}
 
     def ty_demand(self, ty: IRTy) -> dict[int, GExpr]:
@@ -1380,18 +1386,18 @@ class _IRAnalyzer:
                     self.env_types.pop(uid, None)
                 else:
                     self.env_types[uid] = prev
-            u_l.pop(term.x_uid, None)
-            u_r.pop(term.y_uid, None)
+            self.require_exact_branch_agreement(term.x_uid, u_l.pop(term.x_uid, self.zero()), term.s, "computation")
+            self.require_exact_branch_agreement(term.y_uid, u_r.pop(term.y_uid, self.zero()), term.s, "computation")
             return (
                 self._spec_sum_subj(term.scrut, term.motive, term.motive_uid),
-                self.add_maps(self.scale_map(term.s, u_s), self.branch_map(u_l, u_r)),
+                self.add_maps(self.scale_map(term.s, u_s), self.branch_map(u_l, u_r, "computation")),
                 self.add_maps(v_mot, self.scale_map(term.kappa, u_s)),
             )
         if isinstance(term, IRIf):
             _, u_c, _ = self.infer(term.cond)
             t_t, u_t, v_t = self.infer(term.then_br)
             _, u_e, v_e = self.infer(term.else_br)
-            return t_t, self.add_maps(u_c, self.branch_map(u_t, u_e)), self.branch_map(v_t, v_e)
+            return t_t, self.add_maps(u_c, self.branch_map(u_t, u_e, "computation")), self.branch_map(v_t, v_e, "type")
         if isinstance(term, IRRecordMk):
             u_all: dict[int, GExpr] = {}
             v_all: dict[int, GExpr] = {}
@@ -3887,8 +3893,14 @@ class _CoreLowerer:
                 else _domain_spec(self.domain).one
             )
             gvar_env = dict.fromkeys(gvars.values(), default_sample)
-            an = _IRAnalyzer(self.domain)
-            _, u_closed, v_closed = an.infer(filled_term)
+            exact_branch_checks: dict[tuple[int, GExpr, GExpr, str], None] | None = (
+                {} if self.domain == GradeDomain.EXACT else None
+            )
+            an = _IRAnalyzer(self.domain, exact_branch_checks=exact_branch_checks)
+            if exact_branch_checks is not None:
+                an.infer(filled_term)
+                an.ty_demand(filled_exp)
+
             def _visit_binder(
                 uid: int,
                 ty: IRTy,
@@ -3924,8 +3936,10 @@ class _CoreLowerer:
                     z_t = v_r if isinstance(t.ann, IRUniv) and isinstance(t.rhs, IRTypeVal) else u_r
                     return an.add_maps(u_b, an.scale_map(t.s, u_r)), an.add_maps(v_b, an.scale_map(v_act, z_t))
                 return an.infer(t)[1:]
-            _ = (u_closed, v_closed)
             _collect_sym(filled_term)
+            for uid, lhs, rhs, demand_kind in exact_branch_checks or ():
+                binder = self.binders.get(uid)
+                symbolic_obs.append((lhs, rhs, "" if binder is None else binder.name, uid, f"{demand_kind} branch"))
 
         # Build parameter list for JSON report (peeled params + trailing Pi params in declaration order!)
         report_binders = [*peeled_binders, *trailing_pi_params]
@@ -4472,10 +4486,12 @@ def _verdict(lowerer: _CoreLowerer, replay: subprocess.CompletedProcess[str]) ->
     for (defn, name, uid, demand_kind), sym_ok in zip(symbolic_binders, symbolic_eval, strict=True):
         if sym_ok is False:
             order = defn.domain.name if isinstance(defn.domain, CustomDomainSpec) else _domain_spec(defn.domain).label
+            binder = defn.binders.get(uid)
+            subject = f"binder '{name}'" if binder is not None else f"definition '{defn.name}'"
             raise lowerer.protocol.error(
                 "grade",
-                f"binder '{name}' fails symbolic {order} {demand_kind} demand verification",
-                {"span": defn.binders[uid].span},
+                f"{subject} fails symbolic {order} {demand_kind} demand verification",
+                defn.source if binder is None else {"span": binder.span},
             )
 
     if replay.returncode:
