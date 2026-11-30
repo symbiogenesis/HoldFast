@@ -239,9 +239,11 @@ measure decreases. A conditional `continue` skips the remainder of its
 iteration, including a later `break`, and carries its writeback to the next
 iteration. Separate `continue`, `break` and early `return` guards before a
 borrowed return retain their writeback on exit. The statements that follow
-each guard are checked under its false condition. When one arm always exits
-through `break`, `continue`, or `return`, the remaining body is checked under
-the surviving arm's guard and writeback. This includes nested blocks and
+each guard are checked under its false condition. An exhaustive Boolean match
+with unguarded `true` and `false` arms uses the same path checks, regardless
+of arm order. When one arm always exits through `break`, `continue`, or
+`return`, the remaining body is checked under the surviving arm's guard and
+writeback. This includes nested blocks and
 nested conditionals whose arms both exit. The surviving arm's local names
 expire and its `using` resources are disposed before the remaining body.
 A symbolic `break` or `continue` crossing an iteration-local `using` boundary
