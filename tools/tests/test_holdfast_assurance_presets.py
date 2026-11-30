@@ -81,50 +81,74 @@ def _find_claim(report: assurance_presets.AssuranceReport, module: str, declarat
 
 
 def _ordinary_service_trial() -> None:
+    # Each request occupies two fields. Reserve a status slot for every
+    # request and payload slots only for the two declared opcodes.
+    expected = {
+        (2, 0): 2,
+        (2, 1): 3,
+        (2, 2): 1,
+        (2, 255): 1,
+        (0, 1): 1,
+        (1, 1): 1,
+        (3, 1): 1,
+    }
     service = """module Replies.Service;
 import Replies.Request as Request;
 import Replies.Queue as Queue;
-public Nat ReplyCount(Nat opcode, Nat item, Nat spare)
+public Nat ReplyCount(Nat fields, Nat opcode, Nat item, Nat spare)
 {
-    let pending = Queue.Collect(Request.HasBackup(opcode), item, spare);
-    let extra = Queue.ExtraCount(pending);
-    return 1 + extra;
+    let request = Request.Parse(fields, opcode);
+    let pending = Queue.Collect(request, item, spare);
+    let count = Queue.PayloadCount(pending);
+    return 1 + count;
 }
 """
-    # The protocol reserves one reply for every opcode, and a backup only for opcode two.
-    expected = {0: 3, 1: 3, 2: 4, 3: 3}
     with TemporaryDirectory() as temporary:
         workspace = Path(temporary)
-        provider = _write_pkg(workspace, "replies", "v1", {}, {
+        request = _write_pkg(workspace, "reply-request", "v1", {}, {
             "Replies.Request": """module Replies.Request;
-public definition bool HasBackup(Nat opcode) => opcode == 2;
+public union Request { Invalid; PrimaryOnly; WithBackup; }
+public definition Request Parse(Nat fields, Nat opcode) =>
+    if (fields != 2) Invalid
+    else if (opcode == 0) PrimaryOnly
+    else if (opcode == 1) WithBackup
+    else Invalid;
 """,
+        })
+        queue = _write_pkg(workspace, "reply-queue", "v1", {"reply-request": "v1"}, {
             "Replies.Queue": """module Replies.Queue;
-public union Backup { NoBackup; BackupItem(Nat Item); }
-public record Batch(Nat Primary, Backup Secondary);
-public definition Batch Collect(bool backup, Nat item, Nat spare) =>
-    Batch(item, if (backup) BackupItem(spare) else NoBackup);
-public definition Nat ExtraCount(Batch pending) => match (pending.Secondary) {
-    NoBackup => 0,
-    BackupItem(_) => 1,
+import Replies.Request as Request;
+public union Batch { Empty; Single(Nat Item); Pair(Nat Item, Nat Spare); }
+public definition Batch Collect(Request.Request request, Nat item, Nat spare) => match (request) {
+    Request.Invalid => Empty,
+    Request.PrimaryOnly => Single(item),
+    Request.WithBackup => Pair(item, spare),
+};
+public definition Nat PayloadCount(Batch pending) => match (pending) {
+    Empty => 0,
+    Single(_) => 1,
+    Pair(_, _) => 2,
 };
 """,
-            "Replies.Service": service,
         })
+        provider = _write_pkg(
+            workspace, "replies", "v1", {"reply-request": "v1", "reply-queue": "v1"},
+            {"Replies.Service": service},
+        )
         client = _write_pkg(workspace, "reservation", "v1", {"replies": "v1"}, {
             "Reservation": """module Reservation;
 import Replies.Service as Service;
-public Nat RequiredSlots(Nat opcode) => Service.ReplyCount(opcode, 17, 29) + 2;
+public Nat RequiredSlots(Nat fields, Nat opcode) => Service.ReplyCount(fields, opcode, 17, 29);
 """,
         }) / "mod_0.hf"
-        _write_pkg(workspace, "reply-proof", "v1", {"replies": "v1"}, {
+        proof = _write_pkg(workspace, "reply-proof", "v1", {"replies": "v1"}, {
             "ReplyProof": """module ReplyProof;
 import Replies.Service as Service;
-public lemma ReplyHasSlot(Nat opcode, Nat item, Nat spare)
-    ensures Service.ReplyCount(opcode, item, spare) >= 1
-    proof { assert Service.ReplyCount(opcode, item, spare) >= 1; }
+public lemma ReplyHasSlot(Nat fields, Nat opcode, Nat item, Nat spare)
+    ensures Service.ReplyCount(fields, opcode, item, spare) >= 1
+    proof { assert Service.ReplyCount(fields, opcode, item, spare) >= 1; }
 """,
-        })
+        }) / "mod_0.hf"
         provider_lock = workspace / "provider.json"
         client_lock = workspace / "client.json"
         proof_lock = workspace / "proof.json"
@@ -132,10 +156,13 @@ public lemma ReplyHasSlot(Nat opcode, Nat item, Nat spare)
         contracted_policy = assurance_presets.parse_policy({
             "preset": "contracted", "selected_claims": ["Replies.Service.ReplyCount"],
         })
+        _lock_root(workspace, "reply-request", "v1", workspace / "request.json")
+        _lock_root(workspace, "reply-queue", "v1", workspace / "queue.json")
         _lock_root(workspace, "replies", "v1", provider_lock)
         _lock_root(workspace, "reservation", "v1", client_lock)
         _lock_root(workspace, "reply-proof", "v1", proof_lock)
-        ordinary_caller = client.read_bytes()
+        unchanged_paths = (client, proof, request / "mod_0.hf", queue / "mod_0.hf")
+        unchanged_sources = {path: path.read_bytes() for path in unchanged_paths}
 
         start = time.perf_counter()
         safe = assurance_presets.evaluate_package_assurance(ROOT, workspace, client_lock, safe_policy, replay=True)
@@ -153,14 +180,15 @@ public lemma ReplyHasSlot(Nat opcode, Nat item, Nat spare)
         else:
             raise AssertionError("the caller proof used an unpublished Safe guarantee")
 
-        service_path = provider / "mod_2.hf"
+        service_path = provider / "mod_0.hf"
         service_path.write_text(service.replace(
             "Nat spare)\n{", "Nat spare)\n    ensures result >= 1\n{",
-        ).replace("    return 1 + extra;", "    assert 1 + extra >= 1;\n    return 1 + extra;"), encoding="utf-8")
+        ).replace("    return 1 + count;", "    assert 1 + count >= 1;\n    return 1 + count;"), encoding="utf-8")
         _lock_root(workspace, "replies", "v1", provider_lock)
         _lock_root(workspace, "reservation", "v1", client_lock, format_root=False)
         _lock_root(workspace, "reply-proof", "v1", proof_lock, format_root=False)
-        ensure(client.read_bytes() == ordinary_caller, "promotion changed the ordinary caller")
+        for path, source in unchanged_sources.items():
+            ensure(path.read_bytes() == source, f"promotion changed {path.relative_to(workspace)}")
         start = time.perf_counter()
         contracted = assurance_presets.evaluate_package_assurance(
             ROOT, workspace, client_lock, contracted_policy, replay=True,
@@ -186,8 +214,10 @@ public lemma ReplyHasSlot(Nat opcode, Nat item, Nat spare)
                 [module] = re.findall(r"^Module (HoldFastPackage_\w+)\.$", gallina, re.MULTILINE)
                 [operation] = re.findall(r"^Definition (\w+_RequiredSlots) :", gallina, re.MULTILINE)
                 [reply_count] = re.findall(r"^Definition (\w+_ReplyCount) :", gallina, re.MULTILINE)
-                checks = "".join(f"Example slots_{opcode} : {module}.{operation} {opcode} = {slots} := eq_refl.\n"
-                                 for opcode, slots in expected.items())
+                checks = "".join(
+                    f"Example slots_{fields}_{opcode} : {module}.{operation} {fields} {opcode} = {slots} := eq_refl.\n"
+                    for (fields, opcode), slots in expected.items()
+                )
                 unit, result, _ = batch.compile_gallina(stem, f"{gallina}\n{checks}")
                 ensure(result.returncode == 0, result.stdout + result.stderr)
                 batch.register(unit)
@@ -195,11 +225,11 @@ public lemma ReplyHasSlot(Nat opcode, Nat item, Nat spare)
                 client_operations[stem] = f"{unit}.{module}.{operation}"
 
             unit, result, _ = batch.compile_gallina("SameComputation", f"""Require Safe Contracted.
-Example same_service : forall opcode item spare,
-  {service_operations['Safe']} opcode item spare = {service_operations['Contracted']} opcode item spare
-  := fun _ _ _ => eq_refl.
-Example same_caller : forall opcode,
-  {client_operations['Safe']} opcode = {client_operations['Contracted']} opcode := fun _ => eq_refl.
+Example same_service : forall fields opcode item spare,
+  {service_operations['Safe']} fields opcode item spare = {service_operations['Contracted']} fields opcode item spare
+  := fun _ _ _ _ => eq_refl.
+Example same_caller : forall fields opcode,
+  {client_operations['Safe']} fields opcode = {client_operations['Contracted']} fields opcode := fun _ _ => eq_refl.
 """)
             ensure(result.returncode == 0, result.stdout + result.stderr)
             batch.register(unit)
@@ -211,7 +241,7 @@ Example same_caller : forall opcode,
             unit, result, _ = batch.compile_gallina("OpaqueCaller", f"""{gallina}
 Import {module}.
 Opaque {operation}.
-Example promised_slot : forall opcode item spare, Nat.leb 1 ({operation} opcode item spare) = true := {lemma}.
+Example promised_slot : forall fields opcode item spare, Nat.leb 1 ({operation} fields opcode item spare) = true := {lemma}.
 Print Assumptions promised_slot.
 """)
             ensure(result.returncode == 0, result.stdout + result.stderr)
