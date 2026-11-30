@@ -1023,7 +1023,7 @@ def _subst_uid_ty(ty: IRTy, target_uid: int, rep_ty: IRTy | None = None, rep_idx
     if isinstance(ty, IRTProm):
         return IRTProm(ty.grade, _subst_uid_ty(ty.inner, target_uid, rep_ty, rep_idx))
     if isinstance(ty, IRTUnbox):
-        return ty
+        return IRTUnbox(rep_ty.uid) if ty.uid == target_uid and isinstance(rep_ty, IRTVar) else ty
     if isinstance(ty, IRPi):
         return replace(
             ty,
@@ -1186,7 +1186,8 @@ class _IRAnalyzer:
         return _subst_uid_ty(cod, binder_uid)
 
     def _ty_uses_uid(self, ty: IRTy, uid: int) -> bool:
-        return uid in self.ty_demand(ty)
+        # Zero demand can still leave a reference under a zero-grade box.
+        return _subst_uid_ty(ty, uid, rep_ty=IRTVar(-1), rep_idx=IRIdxVar(-1)) != ty
 
     def infer(self, term: IRTerm) -> tuple[IRTy, dict[int, GExpr], dict[int, GExpr]]:
         """Return `(result_type, comp_demand_by_uid, type_demand_by_uid)`."""
@@ -1512,6 +1513,9 @@ class _IRAnalyzer:
         return ty
 
     def _spec_sum_subj(self, scrut: IRTerm, motive: IRTy, mot_uid: int) -> IRTy:
+        if isinstance(scrut, IRVar):
+            return _subst_uid_ty(motive, mot_uid, rep_idx=IRIdxVar(scrut.uid), rep_ty=IRTVar(scrut.uid))
+
         def subst_idx(i: IRIdx) -> IRIdx:
             if isinstance(i, IRIdxCase) and i.uid == mot_uid:
                 if isinstance(scrut, IRInl):
@@ -1526,12 +1530,12 @@ class _IRAnalyzer:
                     )
                     if v is not None:
                         return _subst_uid_idx(i.right, i.right_uid, v)
-                elif isinstance(scrut, IRVar):
-                    return IRIdxCase(scrut.uid, i.left_uid, i.right_uid, i.left, i.right)
             if isinstance(i, IRIdxAdd):
                 return IRIdxAdd(subst_idx(i.lhs), subst_idx(i.rhs))
             if isinstance(i, IRIdxProm):
                 return IRIdxProm(i.grade, subst_idx(i.inner))
+            if isinstance(i, IRIdxCase):
+                return IRIdxCase(i.uid, i.left_uid, i.right_uid, subst_idx(i.left), subst_idx(i.right))
             return i
 
         if isinstance(ty := motive, IRVec):
@@ -1539,9 +1543,19 @@ class _IRAnalyzer:
         if isinstance(ty, IRPi):
             return replace(ty, dom=self._spec_sum_subj(scrut, ty.dom, mot_uid),
                            cod=self._spec_sum_subj(scrut, ty.cod, mot_uid))
+        if isinstance(ty, IRSigma):
+            return replace(ty, fst_ty=self._spec_sum_subj(scrut, ty.fst_ty, mot_uid),
+                           snd_ty=self._spec_sum_subj(scrut, ty.snd_ty, mot_uid))
+        if isinstance(ty, (IRBox, IRTProm)):
+            return replace(ty, inner=self._spec_sum_subj(scrut, ty.inner, mot_uid))
         if isinstance(ty, IRSum):
             return IRSum(self._spec_sum_subj(scrut, ty.lhs, mot_uid),
                          self._spec_sum_subj(scrut, ty.rhs, mot_uid), ty.nominal_name)
+        if isinstance(ty, IRRecord):
+            return replace(ty, fields=tuple(
+                (name, grade, self._spec_sum_subj(scrut, field_ty, mot_uid))
+                for name, grade, field_ty in ty.fields
+            ))
         if isinstance(ty, IRInd):
             return IRInd(ty.ind_id, tuple(subst_idx(i) for i in ty.indices), ty.nominal_name)
         return motive
@@ -2643,6 +2657,15 @@ class _CoreLowerer:
         self.union_specs[uname] = spec
         return spec
 
+    def _ordered_sum_cases(self, ty: IRSum, cases: list[Node]) -> tuple[Node, Node]:
+        first, second = cases
+        spec = self.union_specs.get(ty.nominal_name or "")
+        pattern = cast("Node", first["pattern"])
+        if (spec is not None and pattern["kind"] == "constructor_pattern"
+                and _name(pattern["name"]).rsplit(".", 1)[-1] == spec.ctors[1][0]):
+            return second, first
+        return first, second
+
     def _ensure_inductive(self, iname: str) -> _InductiveSpec:
         if iname in self.inductive_specs:
             return self.inductive_specs[iname]
@@ -2746,32 +2769,35 @@ class _CoreLowerer:
             scrut_node = cast("Node", node["value"])
             if scrut_node["kind"] != "name" or _name(scrut_node) not in env:
                 raise self.protocol.error("grade", "sum index case expects a scrutinee variable", node)
-            uid, _, _ = env[_name(scrut_node)]
+            uid, _, scrut_ty = env[_name(scrut_node)]
+            if not isinstance(scrut_ty, IRSum):
+                raise self.protocol.error("grade", "sum index case expects a sum type", scrut_node)
             cases = cast("list[Node]", node["cases"])
             if len(cases) != 2:
                 raise self.protocol.error("grade", "sum index case expects 2 branches", node)
+            l_case, r_case = self._ordered_sum_cases(scrut_ty, cases)
             l_uid = self._fresh_uid()
             r_uid = self._fresh_uid()
             l_env = dict(env)
             r_env = dict(env)
-            l_pat = cast("Node", cases[0]["pattern"])
-            r_pat = cast("Node", cases[1]["pattern"])
+            l_pat = cast("Node", l_case["pattern"])
+            r_pat = cast("Node", r_case["pattern"])
             l_args = cast("list[Node]", l_pat["arguments"]) if l_pat["kind"] == "constructor_pattern" else []
             if l_args:
                 l_arg = l_args[0]
                 l_name = _name(l_arg["name"]) if l_arg.get("name") else "l"
-                l_env[l_name] = (l_uid, "val", IRNat())
+                l_env[l_name] = (l_uid, "val", scrut_ty.lhs)
             r_args = cast("list[Node]", r_pat["arguments"]) if r_pat["kind"] == "constructor_pattern" else []
             if r_args:
                 r_arg = r_args[0]
                 r_name = _name(r_arg["name"]) if r_arg.get("name") else "r"
-                r_env[r_name] = (r_uid, "val", IRNat())
+                r_env[r_name] = (r_uid, "val", scrut_ty.rhs)
             return IRIdxCase(
                 uid,
                 l_uid,
                 r_uid,
-                self._lower_idx(cast("Node", cases[0]["value"]), l_env, gvars),
-                self._lower_idx(cast("Node", cases[1]["value"]), r_env, gvars),
+                self._lower_idx(cast("Node", l_case["value"]), l_env, gvars),
+                self._lower_idx(cast("Node", r_case["value"]), r_env, gvars),
             )
         raise self.protocol.error("grade", f"unsupported index expression kind '{kind}'", node)
 
@@ -3531,13 +3557,7 @@ class _CoreLowerer:
         if isinstance(scrut_ty, IRSum):
             if len(cases) != 2:
                 raise self.protocol.error("grade", "sum match requires 2 branches", node)
-            uspec = self.union_specs.get(scrut_ty.nominal_name or "")
-            lcase, rcase = cases[0], cases[1]
-            if uspec is not None:
-                c0_name = uspec.ctors[0][0]
-                p0 = cast("Node", lcase["pattern"])
-                if p0["kind"] == "constructor_pattern" and _name(p0["name"]) != c0_name:
-                    lcase, rcase = rcase, lcase
+            lcase, rcase = self._ordered_sum_cases(scrut_ty, cases)
             lp, rp = cast("Node", lcase["pattern"]), cast("Node", rcase["pattern"])
             lp_args = cast("list[Node]", lp["arguments"]) if lp.get("arguments") else []
             rp_args = cast("list[Node]", rp["arguments"]) if rp.get("arguments") else []
@@ -3547,26 +3567,34 @@ class _CoreLowerer:
             yname = _name(ypat["name"]) if ypat.get("name") else "r"
             xuid = self._fresh_uid()
             yuid = self._fresh_uid()
-            mot_env = dict(env)
-            mot_env[mot_var] = (muid, "sum_scrut", scrut_ty)
-            motive_ty = (
-                self._lower_type(cast("Node", motive_node["type"]), mot_env, gvars)
-                if motive_node is not None else (expected_ty if expected_ty is not None else IRNat())
-            )
-            if not explicit_kappa:
-                kappa_g = an.ty_demand(motive_ty).get(muid, _gzero(self.domain))
+            motive_ty = expected_ty
+            if motive_node is not None:
+                mot_env = dict(env)
+                mot_env[mot_var] = (muid, "sum_scrut", scrut_ty)
+                motive_ty = self._lower_type(cast("Node", motive_node["type"]), mot_env, gvars)
+            elif motive_ty is not None and isinstance(scrut_term, IRVar):
+                # Abstract the stable sum before
+                # [motive specialization](../../docs/extensions/graded-foundation.md#dependent-data-and-elimination).
+                motive_ty = an._spec_sum_subj(IRVar(muid), motive_ty, scrut_term.uid)
             l_env = dict(env)
             l_env[xname] = (xuid, "val", scrut_ty.lhs)
             r_env = dict(env)
             r_env[yname] = (yuid, "val", scrut_ty.rhs)
-            lb = self._lower_expr(cast("Node", lcase["value"]), l_env, gvars, expected_ty=expected_ty)
-            rb = self._lower_expr(cast("Node", rcase["value"]), r_env, gvars, expected_ty=expected_ty)
-            bod_an = _IRAnalyzer(self.domain)
-            bod_an.env_types.update(an.env_types)
-            bod_an.env_types[xuid] = scrut_ty.lhs
-            _, u_l, _ = bod_an.infer(lb)
-            bod_an.env_types[yuid] = scrut_ty.rhs
-            _, u_r, _ = bod_an.infer(rb)
+            l_expected = (an._spec_sum_subj(IRInl(scrut_ty.rhs, IRVar(xuid)), motive_ty, muid)
+                          if motive_ty is not None else None)
+            lb = self._lower_expr(cast("Node", lcase["value"]), l_env, gvars, expected_ty=l_expected)
+            an.env_types[xuid] = scrut_ty.lhs
+            l_type, u_l, _ = an.infer(lb)
+            if motive_ty is None:
+                if an._ty_uses_uid(l_type, xuid):
+                    raise self.protocol.error("grade", "dependent sum elimination requires an expected result type", lcase)
+                motive_ty = l_type
+            r_expected = an._spec_sum_subj(IRInr(scrut_ty.lhs, IRVar(yuid)), motive_ty, muid)
+            rb = self._lower_expr(cast("Node", rcase["value"]), r_env, gvars, expected_ty=r_expected)
+            an.env_types[yuid] = scrut_ty.rhs
+            _, u_r, _ = an.infer(rb)
+            if not explicit_kappa:
+                kappa_g = an.ty_demand(motive_ty).get(muid, _gzero(self.domain))
             ux = u_l.get(xuid, _gzero(self.domain))
             uy = u_r.get(yuid, _gzero(self.domain))
             s_g = _gexpr_join(ux, uy, self.domain)
