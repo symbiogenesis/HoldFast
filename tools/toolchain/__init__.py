@@ -29,10 +29,12 @@ __all__ = [
     "MAX_EXPRESSION_DEPTH",
     "MAX_LITERAL_DIGITS",
     "MAX_SOURCE_BYTES",
+    "CheckedSource",
     "HoldFastError",
     "StaticEvaluation",
     "Translation",
     "ValueType",
+    "check_source",
     "evaluate",
     "inspect_source",
     "parse_module",
@@ -68,6 +70,26 @@ def _nat_term(value: int) -> str:
 class Translation:
     module: str
     gallina: str
+
+
+@dataclass(frozen=True)
+class CheckedSource:
+    source: bytes
+    module: syntax.Module
+    translation: Translation
+    _facts: Facts | None
+    _lint_error: HoldFastError | None
+
+    @property
+    def collects_lints(self) -> bool:
+        return self._facts is not None
+
+    def lint_facts(self) -> dict[str, object]:
+        if self._lint_error is not None:
+            raise self._lint_error
+        if self._facts is None:
+            raise ValueError("checked source did not collect lint facts")
+        return self._facts.result()
 
 
 @dataclass(frozen=True)
@@ -201,7 +223,8 @@ def _natural_result(op: str, left: int, right: int) -> int | None:
 class _Elaborator:
     """Resolve and type located syntax, emitting only the established pure terms."""
 
-    def __init__(self, facts: Facts | None = None, *, decisions: Decisions | None = None) -> None:
+    def __init__(self, facts: Facts | None = None, *, decisions: Decisions | None = None,
+                 lint_facts: bool = False) -> None:
         self.functions: dict[str, _Signature] = {}
         # Functions see earlier constants only. Later declarations add fresh names.
         self.constants: dict[str, _Local] = {}
@@ -211,6 +234,8 @@ class _Elaborator:
         self.fresh_argument = 0
         self.facts = facts
         self.decisions = decisions
+        self.lint_facts = lint_facts
+        self.lint_error: HoldFastError | None = None
 
     def copy(self) -> _Elaborator:
         cloned = _Elaborator()
@@ -224,13 +249,27 @@ class _Elaborator:
 
     def _declare(self, name: syntax.Name, kind: SymbolKind, detail: str, value_type: PureType, *,
                  inferred: bool | None = None) -> int | None:
-        return None if self.facts is None else self.facts.declare(name, kind, detail, value_type, inferred=inferred)
+        if self.facts is not None:
+            try:
+                return self.facts.declare(name, kind, detail, value_type, inferred=inferred)
+            except HoldFastError as error:
+                self._lint_limit(error)
+        return None
+
+    def _lint_limit(self, error: HoldFastError) -> None:
+        if not self.lint_facts or error.kind != "inspection-limit":
+            raise error
+        self.lint_error = error
+        self.facts = None
 
     def _reference(self, identity: int | None, site: syntax.Site) -> None:
         if self.facts is not None:
             if identity is None:
                 raise RuntimeError("pure inspection is missing a resolved declaration identity")
-            self.facts.reference(identity, site)
+            try:
+                self.facts.reference(identity, site)
+            except HoldFastError as error:
+                self._lint_limit(error)
 
     def _bounded(self, value_type: ValueType, gallina: str,
                  children: tuple[_Expression, ...], site: syntax.Site) -> _Expression:
@@ -823,6 +862,27 @@ def parse_module(source: bytes, *, trace: Recorder | None = None) -> syntax.Modu
         return syntax.decode(source, parsed)
 
 
+def _facts_for_module(source: bytes, module: syntax.Module, *, syntax_tree: bool = False,
+                      completion_options: bool = False) -> Facts:
+    declaration_sites = {declaration.name.site: declaration.site for declaration in module.declarations}
+    facts = Facts(source, declaration_sites, expression_types=syntax_tree,
+                  completion_options=completion_options)
+    facts.enter_scope("module", module.name.site)
+    return facts
+
+
+def _check_parsed(source: bytes, module: syntax.Module, *, lint: bool) -> CheckedSource:
+    facts = _facts_for_module(source, module) if lint else None
+    elaborator = _Elaborator(facts, lint_facts=lint)
+    translation = _translate(source, module, elaborator=elaborator)
+    return CheckedSource(source, module, translation, facts, elaborator.lint_error)
+
+
+def check_source(source: bytes, *, lint: bool = False) -> CheckedSource:
+    """Check one exact source snapshot and optionally retain bounded lint facts."""
+    return _check_parsed(source, parse_module(source), lint=lint)
+
+
 def translate(source: bytes, *, trace: Recorder | None = None) -> Translation:
     """Validate the complete bounded source through the Rocq-extracted checked parser."""
     global _LAST_ELABORATED  # noqa: PLW0603
@@ -893,11 +953,7 @@ def inspect_source(source: bytes, *, syntax_tree: bool = False,
         module = syntax.decode(source, response)
     else:
         module = parse_module(source)
-    declaration_sites = {declaration.name.site: declaration.site
-                         for declaration in module.declarations}
-    facts = Facts(source, declaration_sites, expression_types=syntax_tree,
-                  completion_options=completion_options)
-    facts.enter_scope("module", module.name.site)
+    facts = _facts_for_module(source, module, syntax_tree=syntax_tree, completion_options=completion_options)
     _translate(source, module, facts)
     result = facts.result(expression_types=syntax_tree)
     if response is not None:

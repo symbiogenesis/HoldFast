@@ -211,23 +211,37 @@ def _render(parts: list[_Part]) -> bytes:
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def format_source(source: bytes, *, syntax_only: bool = False) -> bytes:
-    """Return canonical bytes, with semantic checks unless only layout was requested."""
-    original = holdfast.parse_module(source)
-    if not syntax_only:
-        holdfast._translate(source, original)
+def _format(
+    source: bytes, original: syntax.Module, *, checked: holdfast.CheckedSource | None,
+) -> tuple[bytes, holdfast.CheckedSource | None]:
     parts = _parts(source)
     result = _render(parts)
+    if result == source:
+        return source, checked
     # Checking the candidate also enforces its expanded byte and syntax bounds.
     candidate = holdfast.parse_module(result)
-    if not syntax_only:
-        holdfast._translate(result, candidate)
+    if checked is not None:
+        checked = holdfast._check_parsed(result, candidate, lint=checked.collects_lints)
     rendered = _parts(result)
     if _fingerprint(parts) != _fingerprint(rendered) or _shape(original) != _shape(candidate):
         raise syntax.HoldFastError("format", 1, 1, "formatting changed tokens, comments or syntax")
     if _render(rendered) != result:
         raise syntax.HoldFastError("format", 1, 1, "formatting did not reach a stable layout")
-    return result
+    return result, checked
+
+
+def format_checked(source: holdfast.CheckedSource) -> holdfast.CheckedSource:
+    """Return the checked snapshot for the canonical layout."""
+    _, checked = _format(source.source, source.module, checked=source)
+    assert checked is not None  # noqa: S101
+    return checked
+
+
+def format_source(source: bytes, *, syntax_only: bool = False) -> bytes:
+    """Return canonical bytes, with semantic checks unless only layout was requested."""
+    if syntax_only:
+        return _format(source, holdfast.parse_module(source), checked=None)[0]
+    return format_checked(holdfast.check_source(source)).source
 
 
 def _unwrapped(value: syntax.Expression) -> syntax.Expression:
@@ -236,10 +250,10 @@ def _unwrapped(value: syntax.Expression) -> syntax.Expression:
     return value
 
 
-def lint_source(source: bytes) -> tuple[Finding, ...]:
+def lint_source(source: bytes | holdfast.CheckedSource) -> tuple[Finding, ...]:
     """Report optional findings only after complete compiler acceptance."""
-    facts = holdfast.inspect_source(source)
-    module = holdfast.parse_module(source)
+    checked = holdfast.check_source(source, lint=True) if isinstance(source, bytes) else source
+    facts = checked.lint_facts()
     findings: list[Finding] = []
 
     def report(code: str, message: str, site: syntax.Site) -> None:
@@ -272,7 +286,7 @@ def lint_source(source: bytes) -> tuple[Finding, ...]:
     symbols = cast("list[dict[str, object]]", facts["symbols"])
     documented = {(symbol["line"], symbol["column"]) for symbol in symbols
                   if symbol.get("documentation") is not None}
-    for declaration in module.declarations:
+    for declaration in checked.module.declarations:
         name = declaration.name
         if not _MEMBER.fullmatch(name.text):
             report("HOLDFAST100", f"public member '{name.text}' should use PascalCase", name.site)

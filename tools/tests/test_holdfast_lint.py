@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independent finding identities, locations and supported-syntax lint controls."""
 
-from typing import cast
 from unittest.mock import patch
 
 import toolchain as holdfast
 from tests.harness import Case, ensure
 from toolchain import HoldFastError
 from toolchain.authoring import LINT_CODES, RETIRED_LINT_CODES, lint_source
+from toolchain.documentation import Documentation, DocumentationSource
 from toolchain.facts import MAX_SYMBOLS
 
 INDEPENDENT_CASES = True
@@ -30,10 +30,8 @@ def _findings_and_sites() -> None:
 
 def _uses_compiler_doc_facts() -> None:
     source = b"module M; public Nat Good(Nat value) => value;"
-    facts = holdfast.inspect_source(source)
-    symbols = cast("list[dict[str, object]]", facts["symbols"])
-    symbols[0]["documentation"] = {"text": "A compiler-owned summary."}
-    with patch.object(holdfast, "inspect_source", return_value=facts):
+    documentation = Documentation("A compiler-owned summary.", 0, 0, 0)
+    with patch.object(DocumentationSource, "at", return_value=documentation):
         ensure(lint_source(source) == (), "missing-documentation lint ignored the compiler declaration fact")
     ensure(tuple(item.code for item in lint_source(source)) == ("HOLDFAST102",),
            "undocumented public member did not receive its advisory finding")
@@ -77,9 +75,10 @@ def _invalid_programs_never_get_partial_findings() -> None:
 def _unavailable_inspection_is_not_clean() -> None:
     parameters = ",".join(f"Nat p{index}" for index in range(MAX_SYMBOLS))
     source = ("module M;public Nat Good(" + parameters + ") => 0;").encode()
-    holdfast.translate(source)
+    checked = holdfast.check_source(source, lint=True)
+    ensure(checked.translation == holdfast.translate(source), "lint exhaustion changed checked output")
     try:
-        lint_source(source)
+        lint_source(checked)
     except HoldFastError as error:
         ensure(error.kind == "inspection-limit", "bounded lint facts lost their unavailable status")
         return

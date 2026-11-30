@@ -10,8 +10,9 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+import toolchain as holdfast
 from tests.harness import Case, ensure
-from toolchain import MAX_SOURCE_BYTES, HoldFastError, Translation, translate
+from toolchain import MAX_SOURCE_BYTES, HoldFastError, translate
 from toolchain.cli import holdfast as cli
 
 INDEPENDENT_CASES = True
@@ -40,8 +41,10 @@ def _defaults_and_provenance() -> None:
         for _ in range(2):
             for arguments in (["check", str(source)], ["emit", str(source)],
                               ["emit", str(source), "--output", str(destination)]):
-                with patch.object(cli, "format_source", side_effect=AssertionError("unexpected formatter")):
+                with (patch.object(cli, "format_checked", side_effect=AssertionError("unexpected formatter")),
+                      patch.object(holdfast, "parse_module", wraps=holdfast.parse_module) as parse):
                     code, output, errors = _call(arguments)
+                ensure(parse.call_count == 1, "source-preserving compilation repeated the checked parse")
                 ensure(code == 0 and not errors, f"default authoring command failed: {errors}")
                 after = source.stat()
                 ensure(source.read_bytes() == _COMPACT and after.st_ino == before.st_ino
@@ -185,14 +188,14 @@ def _concurrent_edit_and_special_files() -> None:
         output.write_bytes(b"previous")
         changed = b"module Example;public Nat Other()=>7;"
 
-        def edit_during_check(data: bytes) -> Translation:
-            result = translate(data)
+        def edit_during_check(data: bytes, *, lint: bool = False) -> holdfast.CheckedSource:
+            result = holdfast.check_source(data, lint=lint)
             source.write_bytes(changed)
             return result
 
         for options in ([], ["--format", "write"]):
             source.write_bytes(_COMPACT)
-            with patch.object(cli, "translate", side_effect=edit_during_check):
+            with patch.object(cli, "check_source", side_effect=edit_during_check):
                 code, stdout, errors = _call(["emit", str(source), "--output", str(output), *options])
             ensure(code == 1 and not stdout and "source changed" in errors,
                    "concurrent edit was not refused")
