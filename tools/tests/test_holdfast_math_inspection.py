@@ -227,7 +227,11 @@ def _locked_package_cross_module_and_impl() -> None:
         lock_path = workspace / "lock.json"
         packages.lock_package(ROOT, workspace, "scale", "v1", lock_path)
 
-        snap = math_inspection.inspect_locked_package(ROOT, workspace, lock_path)
+        with (patch.object(parser, "parse_source", wraps=parser.parse_source) as parse,
+              patch.object(elaborate, "_elaborate_module", wraps=elaborate._elaborate_module) as elaborate_module):
+            snap = math_inspection.inspect_locked_package(ROOT, workspace, lock_path)
+        ensure(parse.call_count == elaborate_module.call_count == 2,
+               "locked inspection did not check each module exactly once")
         exported = snap.export()
         validate(math_inspection.SCHEMA_PATH, exported)
         ensure(exported["status"] == "checked" and exported["complete"] is True,

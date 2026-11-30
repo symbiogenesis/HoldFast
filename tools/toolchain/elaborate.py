@@ -3456,7 +3456,9 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
                       navigation: Navigation | None = None,
                       enable_zero_type_use_skip: bool = True,
                       telemetry: dict[str, tuple[int, int]] | None = None,
-                      observe_borrow_origins: bool = False) -> dict[str, CheckedElaboration]:
+                      observe_borrow_origins: bool = False,
+                      inspection_origins: dict[str, list[GallinaOrigin]] | None = None,
+                      inspection_contexts: dict[str, _Elaborator] | None = None) -> dict[str, CheckedElaboration]:
     """Check a linked module graph in dependency order, with one owner per import path."""
     decoded: dict[str, tuple[_PreparedModule, list[tuple[str, Node]]]] = {}
     for src, parsed in modules:
@@ -3520,6 +3522,7 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
                     prepared, available_modules=available, require_word_proofs=require_word_proofs,
                     package_scope=scopes[mname] if scopes is not None else None, navigation=navigation,
                     enable_zero_type_use_skip=enable_zero_type_use_skip, graded_context=graded_context,
+                    origins=inspection_origins.get(mname) if inspection_origins is not None else None,
                 )
                 if telemetry is not None:
                     telemetry[mname] = (elaborator.substitute_calls, elaborator.substitute_skips)
@@ -3545,6 +3548,8 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
 
     if scopes is not None:
         _enforce_package_policies(topo, scopes, available)
+    if inspection_contexts is not None:
+        inspection_contexts.update(available)
 
     return elaborations
 

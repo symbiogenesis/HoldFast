@@ -6,8 +6,9 @@ import re
 import shlex
 import sys
 import tomllib
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
@@ -15,8 +16,14 @@ from toolchain import borrow_origins, mathematical, mathematical_authoring, pars
 from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.atomic import atomic_path
 from toolchain.authoring import OPT_IN_MATHEMATICAL_LINTS, Finding
-from toolchain.elaborate import FRONTEND_SOURCES, elaborate_package
-from toolchain.elaborate_types import CheckedElaboration, PackagePolicy, PackageScope
+from toolchain.elaborate import FRONTEND_SOURCES, _Elaborator, elaborate_package
+from toolchain.elaborate_types import (
+    CheckedElaboration,
+    GallinaOrigin,
+    Node,
+    PackagePolicy,
+    PackageScope,
+)
 from toolchain.graded_source import SUPPORT_FILES
 from toolchain.hashing import file_sha256
 from toolchain.hashing import sha256_bytes as _sha
@@ -103,6 +110,17 @@ class Closure:
     sources: dict[str, bytes]
     scopes: dict[str, PackageScope]
     files: set[Path]
+
+
+@dataclass
+class Inspection:
+    """Collect views from the ordinary checked package build."""
+
+    module: str | None
+    asts: dict[str, Node] = field(default_factory=dict)
+    layouts: dict[str, Sequence[Sequence[int]]] = field(default_factory=dict)
+    origins: dict[str, list[GallinaOrigin]] = field(default_factory=dict)
+    contexts: dict[str, _Elaborator] = field(default_factory=dict)
 
 
 def _parse_policy(raw: object, path: Path) -> tuple[Object, PackagePolicy]:
@@ -304,35 +322,58 @@ def checked_modules(
     closure: Closure | None = None,
     parsed_modules: Mapping[str, Mapping[str, object]] | None = None,
     observe_borrow_origins: bool = False,
+    compiled: parser.Build | None = None,
+    inspection: Inspection | None = None,
 ) -> tuple[bytes, Closure, dict[str, CheckedElaboration]]:
     raw, lock, name, revision = read_lock(lock_path)
-    with parser.cached_build(root) as compiled:
+    with (parser.cached_build(root) if compiled is None else nullcontext(compiled)) as active_parser:
         if closure is None:
-            closure = resolve(workspace, name, revision, _producer(root, compiled), locked=lock)
+            closure = resolve(workspace, name, revision, _producer(root, active_parser), locked=lock)
         authoring_paths = _authoring_paths(workspace, closure.lock, name, revision) if build_findings is not None else {}
+        if inspection is not None:
+            if inspection.module is None:
+                root_package = _object(_object(closure.lock["packages"], "packages")[name], "root package")
+                for module in _object(root_package["modules"], "root modules"):
+                    inspection.origins[module] = []
+            elif inspection.module in closure.sources:
+                inspection.origins[inspection.module] = []
+            else:
+                raise ValueError(f"unknown module {inspection.module!r} in locked package closure")
         modules = []
         documents = {}
         for module, source in closure.sources.items():
+            collect_layout = inspection is not None and module in inspection.origins
             if module in authoring_paths:
-                documents[module] = document = mathematical_authoring.Document.read(compiled, source)
+                documents[module] = document = mathematical_authoring.Document.read(active_parser, source)
                 parsed = document.parsed
+                if collect_layout:
+                    inspection.layouts[module] = [
+                        (token.start, token.start + len(token.spelling)) for token in document.layout_tokens
+                    ]
+            elif collect_layout:
+                parsed = parser.parse_source(active_parser, source, layout=True)
+                inspection.layouts[module] = cast("Sequence[Sequence[int]]", parsed.pop("layout"))
             elif parsed_modules is not None and module in parsed_modules:
                 parsed = dict(parsed_modules[module])
             else:
-                parsed = parser.parse_source(compiled, source, surface=True)
+                parsed = parser.parse_source(active_parser, source, surface=True)
             ast = _object(parsed["ast"], "parsed source")
             if _object(ast["name"], "module name").get("text") != module:
                 raise ValueError(f"manifest module {module} differs from the source declaration")
+            if inspection is not None:
+                inspection.asts[module] = ast
             modules.append((source, parsed))
         outputs = elaborate_package(modules, scopes=closure.scopes, require_word_proofs=True,
                                     output_limit=MAX_GENERATED_BYTES, navigation=navigation,
-                                    observe_borrow_origins=observe_borrow_origins)
+                                    observe_borrow_origins=observe_borrow_origins,
+                                    inspection_origins=inspection.origins if inspection is not None else None,
+                                    inspection_contexts=inspection.contexts if inspection is not None else None)
         findings = {
-            path: _check_authoring(compiled, path, closure.sources[module], documents[module], outputs[module])
+            path: _check_authoring(active_parser, path, closure.sources[module], documents[module], outputs[module])
             for module, path in authoring_paths.items()
         }
-        _recheck_parser(root, compiled)
-        resolve(workspace, name, revision, _producer(root, compiled), locked=lock)
+        _recheck_parser(root, active_parser)
+        resolve(workspace, name, revision, _producer(root, active_parser), locked=lock)
         if raw != _read(lock_path, MAX_INPUT_BYTES):
             raise ValueError("package lock changed during the build")
         if build_findings is not None:
