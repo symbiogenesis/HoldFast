@@ -279,6 +279,7 @@ class _Elaborator(
             "Err", "Ok", "Overflow", "ZeroDivisor", "InvalidShift", "OutOfRange",
         }
         self.active_facts: list[_Term] = []
+        self.active_index_equations: list[tuple[_Term, _Term, _Term]] = []
         self.callable_preconditions: dict[str, list[tuple[tuple[int, ...], _Term]]] = (
             {} if builtins is None else {
                 name: conditions.copy() for name, conditions in builtins.callable_preconditions.items()
@@ -2887,18 +2888,14 @@ class _Elaborator(
             self.sort(result)
         return result
 
-    def check(
-        self, node: Node, expected: _Term, environment: dict[str, _Binding], *,
-        index_equations: Sequence[tuple[_Term, _Term, _Term]] = (),
-    ) -> _Term:
+    def check(self, node: Node, expected: _Term, environment: dict[str, _Binding]) -> _Term:
         self.site = node
         if node["kind"] == "hole" and self.hole_inspection is not None:
             return self.hole_inspection.observe(node, expected, environment).term
         if node["kind"] == "guard_scope":
-            return self.check(self.node(node["value"]), expected, self._guard_environment(node, environment),
-                              index_equations=index_equations)
+            return self.check(self.node(node["value"]), expected, self._guard_environment(node, environment))
         if node["kind"] in {"expression_body", "group"}:
-            return self.check(self.node(node["value"]), expected, environment, index_equations=index_equations)
+            return self.check(self.node(node["value"]), expected, environment)
         if (prophecy := self._build_ref_return_lens(node, expected, environment)) is not None:
             return prophecy.term
         if node["kind"] not in {"lambda", "typed_lambda", "block"} and (
@@ -2929,8 +2926,7 @@ class _Elaborator(
         if node["kind"] == "block":
             return self.block(node, environment, expected).term
         if node["kind"] == "let_expression":
-            return self.check(self.node(node["body"]), expected, self.local(self.node(node["binding"]), environment),
-                              index_equations=index_equations)
+            return self.check(self.node(node["body"]), expected, self.local(self.node(node["binding"]), environment))
         if node["kind"] == "if_expression":
             if self.in_executable_function and not self.in_inline_proof:
                 self._note_runtime_type(node, expected)
@@ -2947,12 +2943,12 @@ class _Elaborator(
                 values = self.nodes(node["values"])
                 if len(values) < 2:
                     raise self.fail("protocol", "a product requires at least two components")
-                first = self.check(values[0], expected_normal.args[0], environment, index_equations=index_equations)
+                first = self.check(values[0], expected_normal.args[0], environment)
                 if len(values) == 2:
-                    second = self.check(values[1], expected_normal.args[1], environment, index_equations=index_equations)
+                    second = self.check(values[1], expected_normal.args[1], environment)
                 else:
                     rest = {"kind": "tuple", "span": node["span"], "values": values[1:]}
-                    second = self.check(rest, expected_normal.args[1], environment, index_equations=index_equations)
+                    second = self.check(rest, expected_normal.args[1], environment)
                 return _term("pair", expected_normal.args[0], expected_normal.args[1], first, second)
         if node["kind"] == "nat" and node["suffix"] == "":
             spec = self._int_spec(expected)
@@ -2988,8 +2984,8 @@ class _Elaborator(
         finally:
             self.expected_call_type = prev_expected_call
         self.site = node
-        if index_equations:
-            term = self._convert_indexed_branch_value(value, expected, index_equations)
+        if self.active_index_equations:
+            term = self._convert_indexed_branch_value(value, expected, self.active_index_equations)
         else:
             self.unify(value.type, expected)
             term = value.term
