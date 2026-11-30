@@ -1250,6 +1250,16 @@ class _BorrowMixin:
                         else [self.node(else_raw)]
                     )
                 )
+                if not self._stmt_may_return(stmt) and (evaluated := self.whnf(cond_t)).kind == "bool":
+                    selected = then_stmts if evaluated.value else else_stmts
+                    next_env, ctrl = self._elaborate_non_returning_block(
+                        {"kind": "block", "span": stmt["span"], "statements": selected},
+                        cur_env,
+                        (*facts, *cur_facts),
+                    )
+                    if ctrl in {"break", "continue"}:
+                        return make_cont(ctrl, next_env), next_env, ctrl
+                    return step_seq(idx + 1, next_env, cur_facts)
                 yes_guard = self._branch_guard(cond_t, True)
                 no_guard = self._branch_guard(cond_t, False)
                 saved_uninit = set(self.uninitialized_out_params)

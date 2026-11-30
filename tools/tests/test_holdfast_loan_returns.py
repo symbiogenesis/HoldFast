@@ -1421,6 +1421,11 @@ def _lending_range_exits(*, batch: rocq_cache.BatchChecker | None = None) -> Non
         guarded_gallina = elaborate(
             guarded_source, parser.parse_source(compiled, guarded_source, surface=True),
         ).gallina
+        unreachable_tail = guarded_source.replace(b"if (!accept)", b"if (true)").replace(
+            b"assert accept;\n        let selected = buf.Slice(i, 1usize).ReadOnly();\n        return Ok(ByteView(in selected));",
+            b"assert false;\n        return Err(false);",
+        )
+        elaborate(unreachable_tail, parser.parse_source(compiled, unreachable_tail, surface=True))
         invalid_guard = guarded_source.replace(b"assert accept;", b"assert !accept;")
         with raises(HoldFastError, msg="the guard's exiting path supplied a fact to its fallthrough") as failure:
             elaborate(invalid_guard, parser.parse_source(compiled, invalid_guard, surface=True))
