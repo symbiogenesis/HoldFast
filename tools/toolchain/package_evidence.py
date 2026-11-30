@@ -19,6 +19,7 @@ from toolchain import (
     proofenv,
     rocq_cache,
     solver_ledger,
+    theorem_matching,
 )
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import CheckedElaboration, PackageScope
@@ -35,6 +36,8 @@ _MODULE_NAME_RE = re.compile(r"^Module ([^\s.]+)\.$", re.MULTILINE)
 _OPAQUE_RE = re.compile(r"^Opaque (\w+)\.$", re.MULTILINE)
 _ASSUMPTION_NAME_RE = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_'.]*) :")
 _TEMPLATE_DEF_RE = re.compile(r"\{def:([A-Za-z0-9_]+)\}")
+_THEOREM_DEFINITION_RE = re.compile(r"^Definition (\w+) : ([^\n]+) :=$", re.MULTILINE)
+_THEOREM_MATCH_LIMIT = 32
 
 
 @dataclass(frozen=True)
@@ -737,6 +740,87 @@ def _aggregate_contract_diffs(
     return diff_summary, risk_flags, breaking_reasons
 
 
+def _theorem_candidates(
+    output: CheckedElaboration, names: set[str],
+) -> dict[str, theorem_matching.EqualityStatement]:
+    tree = cast("contract_diff.Node", json.loads(output.syntax))
+    eligible = {
+        name for name, declaration in _public_declarations_in_ast(cast("contract_diff.Node", tree["ast"])).items()
+        if name in names and declaration.get("kind") in {"lemma", "theorem"}
+    }
+    exports = set(solver_ledger.math_exports(output.gallina))
+    candidates: dict[str, theorem_matching.EqualityStatement] = {}
+    duplicate_names: set[str] = set()
+    for match in _THEOREM_DEFINITION_RE.finditer(output.gallina):
+        emitted, statement = match.groups()
+        name = _normalize_export_name(emitted)
+        if emitted not in exports or name not in eligible:
+            continue
+        if name in candidates:
+            duplicate_names.add(name)
+        if (typed := theorem_matching.fingerprint(statement)) is not None:
+            candidates[name] = typed
+    return {name: value for name, value in candidates.items() if name not in duplicate_names}
+
+
+def _compare_theorems(
+    modules: Mapping[str, Object], baseline: dict[str, CheckedElaboration],
+    candidate: dict[str, CheckedElaboration], *, replay: bool,
+) -> Object:
+    matches: list[Object] = []
+    proof_units: list[str] = []
+    truncated = False
+    for module, diff in modules.items():
+        changed = set(cast("Mapping[str, object]", diff["changed"]))
+        removed = set(cast("Mapping[str, object]", diff["removed"]))
+        added = set(cast("Mapping[str, object]", diff["added"]))
+        before = _theorem_candidates(baseline[module], changed | removed)
+        after = _theorem_candidates(candidate[module], changed | added)
+        buckets: dict[str, list[tuple[str, theorem_matching.EqualityStatement]]] = {}
+        for name, theorem in after.items():
+            buckets.setdefault(theorem.fingerprint, []).append((name, theorem))
+        for old_name, old in before.items():
+            for new_name, new in buckets.get(old.fingerprint, []):
+                if old_name != new_name and (old_name not in removed or new_name not in added):
+                    continue
+                if len(matches) == _THEOREM_MATCH_LIMIT:
+                    truncated = True
+                    break
+                proof_name = f"statement_match_{len(matches)}"
+                proof_units.append(theorem_matching.equivalence(proof_name, old, new))
+                matches.append({
+                    "baseline": f"{module}.{old_name}",
+                    "candidate": f"{module}.{new_name}",
+                    "fingerprint": old.fingerprint,
+                    "baseline_statement_sha256": sha256_bytes(old.source.encode("utf-8")),
+                    "candidate_statement_sha256": sha256_bytes(new.source.encode("utf-8")),
+                    "baseline_gallina_sha256": sha256_bytes(baseline[module].gallina.encode("utf-8")),
+                    "candidate_gallina_sha256": sha256_bytes(candidate[module].gallina.encode("utf-8")),
+                    "proof": proof_name,
+                })
+            if truncated:
+                break
+        if truncated:
+            break
+
+    report: Object = {"status": "candidates" if matches else "no-candidates", "matches": matches, "truncated": truncated}
+    if replay and matches:
+        source = "Require Corelib.Init.Logic Corelib.Init.Nat.\n\n" + "\n".join(proof_units)
+        try:
+            solver_ledger.check_kernel_profile(source)
+            rocq_cache.verify_gallina_units(
+                [("StatementMatches.v", source.encode("utf-8"))],
+                audit_imports=("StatementMatches",),
+                theorem_refs=[str(item["proof"]) for item in matches],
+                module_name="StatementMatches",
+            )
+        except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
+            report.update(status="replay-failed", error=str(error))
+        else:
+            report.update(status="replayed", proof_sha256=sha256_bytes(source.encode("utf-8")))
+    return report
+
+
 def compare_locked_packages(
     root: Path,
     baseline_ws: Path,
@@ -749,6 +833,7 @@ def compare_locked_packages(
     client_rocq_check: str | None = None,
     domain_witnesses: Sequence[DomainWitness] = (),
     replay_rocq: bool = True,
+    match_theorems: bool = False,
 ) -> Object:
     """Compare two locked HoldFast package closures at the `source-verified` endpoint."""
     b_loaded = _load_checked_closure(root, baseline_ws, baseline_lock)
@@ -769,6 +854,10 @@ def compare_locked_packages(
     diff_summary, risk_flags, breaking_reasons = _aggregate_contract_diffs(
         b_closure, b_outputs, c_closure, c_outputs,
     )
+    if match_theorems:
+        diff_summary["theorem_matches"] = _compare_theorems(
+            cast("Mapping[str, Object]", diff_summary["modules"]), b_outputs, c_outputs, replay=replay_rocq,
+        )
 
     b_assumptions, b_ledger_errs = _collect_assumptions(b_closure, b_outputs)
     c_assumptions, c_ledger_errs = _collect_assumptions(c_closure, c_outputs)
@@ -1058,6 +1147,13 @@ def format_human(report: Mapping[str, object]) -> str:
             f"added={cast('list[str]', diff.get('added_modules', []))}, "
             f"removed={cast('list[str]', diff.get('removed_modules', []))}"
         )
+    theorem_matches = cast("Mapping[str, object]", diff.get("theorem_matches", {}))
+    if theorem_matches:
+        matches = cast("list[Mapping[str, object]]", theorem_matches["matches"])
+        lines.append(f"Theorem statement matching ({theorem_matches['status']}):")
+        lines.extend(f"  - {item['baseline']} -> {item['candidate']}" for item in matches)
+        if theorem_matches["truncated"]:
+            lines.append("  ... match limit reached")
 
     if replay.get("requested"):
         lines.append(

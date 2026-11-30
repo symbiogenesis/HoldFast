@@ -7,7 +7,14 @@ from typing import cast
 
 from tests.harness import TOOLS, Case, ensure
 from tests.test_holdfast_packages import _write
-from toolchain import mathematical_authoring, package_evidence, packages, parser
+from toolchain import (
+    mathematical_authoring,
+    package_evidence,
+    packages,
+    parser,
+    rocq_cache,
+    theorem_matching,
+)
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -448,6 +455,55 @@ def _stale_lock_refusal() -> None:
         ensure("stale package lock" in reasons, f"stale lock refusal omitted cause: {report}")
 
 
+def _theorem_statement_matching() -> None:
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for side, declaration in (
+            ("baseline", "Original(Nat left, bool flag, Nat right) ensures 0 + (left + right) == left + right"),
+            ("candidate", "Renamed(bool test, Nat second, Nat first) ensures first + second == first + second"),
+        ):
+            workspace = root / side
+            path = _write(workspace, "algebra", "v1", {}, "Algebra") / "module.hf"
+            statement = declaration.split(" ensures ", 1)[1]
+            path.write_text(
+                f"module Algebra;\npublic lemma {declaration} proof {{ assert {statement}; }}\n", encoding="utf-8",
+            )
+            _format_and_lock(workspace, "algebra", "v1", workspace / "lock.json", [path])
+
+        baseline, candidate = root / "baseline", root / "candidate"
+        for replay, expected in ((False, "candidates"), (True, "replayed")):
+            report = package_evidence.compare_locked_packages(
+                ROOT, baseline, baseline / "lock.json", candidate, candidate / "lock.json",
+                match_theorems=True, replay_rocq=replay,
+            )
+            diff = _as_dict(report["contract_diff"], "contract_diff")
+            ensure("theorem_matches" in diff, f"locked theorem comparison refused: {report['refusal_reasons']}")
+            matching = _as_dict(diff["theorem_matches"], "theorem_matches")
+            ensure(matching["status"] == expected, f"expected {expected}: {matching}")
+            matches = _as_list(matching["matches"], "matches")
+            ensure(len(matches) == 1, f"expected one theorem match: {matching}")
+            match = _as_dict(matches[0], "match")
+            ensure(match["candidate"] == "Algebra.Renamed" and match["baseline"] == "Algebra.Original",
+                   f"wrong theorem pair: {match}")
+            ensure(report["verdict"] == "breaking-contract-change", "theorem match hid a removed export")
+
+    nat = "Corelib.Init.Datatypes.nat"
+    eq = f"@Corelib.Init.Logic.eq {nat}"
+    left = theorem_matching.fingerprint(f"(forall (holdfast_v0 : {nat}), ({eq} holdfast_v0 (0 : {nat})))")
+    right = theorem_matching.fingerprint(f"(forall (holdfast_v1 : {nat}), ({eq} (0 : {nat}) holdfast_v1))")
+    changed = theorem_matching.fingerprint(f"(forall (holdfast_v1 : {nat}), ({eq} (1 : {nat}) holdfast_v1))")
+    if left is None or right is None or changed is None:
+        raise AssertionError("plain natural equalities should be indexed")
+    ensure(left.fingerprint == right.fingerprint != changed.fingerprint, "equality fingerprints lost operand identity")
+    dependent = f"(forall (holdfast_v0 : {nat}), (forall (holdfast_v1 : holdfast_v0), ({eq} holdfast_v0 holdfast_v0)))"
+    ensure(theorem_matching.fingerprint(dependent) is None, "dependent telescope was reordered")
+    proof = theorem_matching.equivalence("symmetry", left, right)
+    rocq_cache.verify_gallina_units(
+        [("StatementSymmetry.v", ("Require Corelib.Init.Logic.\n" + proof).encode("utf-8"))],
+        audit_imports=("StatementSymmetry",), theorem_refs=("symmetry",), module_name="StatementSymmetry",
+    )
+
+
 def cases() -> list[Case]:
     return [
         Case("private refactor preserves public contract and replays opaque client",
@@ -462,4 +518,6 @@ def cases() -> list[Case]:
              _widened_effects_and_removed_prohibition, lane="toolchain"),
         Case("stale package lock is refused before compatibility credit",
              _stale_lock_refusal, lane="toolchain"),
+        Case("reordered theorem statements remain advisory after independent replay",
+             _theorem_statement_matching, lane="toolchain"),
     ]
