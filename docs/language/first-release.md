@@ -530,12 +530,14 @@ requires reads of both descriptors' base and length fields before the first
 backing access. It refuses any write to the shared packet descriptor, including
 a write followed by restoration before return.
 
-During each observed call, each read must fit within the callee's development
-stack below the entry stack pointer or within one argument. Each store must fit
-within the same stack extent or within one writable argument. Scalar argument
-accesses carry an untagged memory value. The call must write each callee-frame
-byte before reading it. The observer checks the bytes and tags of capability
-reloads against the preceding stores. An overlapping scalar store clears the
+During each observed call, each read must fit within the live callee stack or
+within one argument. Each store must fit within the live stack or one writable
+argument. The live stack lies between the current tagged stack cursor and its
+entry cursor. Raising the cursor clears the observer's initialization and spill
+records for the released bytes. The call must write each live callee-frame byte
+before reading it. Scalar argument accesses carry an untagged memory value.
+The observer checks the bytes and tags of capability reloads against the
+preceding stores. An overlapping scalar store clears the
 spill tag even if it preserves all the bits. A capability store records the
 value and tag of its encoded source register. A capability load writes the
 recorded memory value and tag to its encoded destination register at the same

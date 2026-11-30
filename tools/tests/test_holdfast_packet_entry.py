@@ -10,6 +10,7 @@ RETURN = START + 12
 TEXT = range(START, START + 32)
 STACK = 0x8000_9000
 CALLER_SP = STACK + 0x80
+FRAME_SP = CALLER_SP - 32
 LINK_BITS = 0xC800_0000_0000_0000 | RETURN
 RETURN_INSTRUCTION = f"I {ENTRY + 8:016X} {dialect.encode('cjalr', [0, 1, 0], ENTRY + 8):08X}"
 ARENA = STACK + 0x100
@@ -33,6 +34,12 @@ def _words(*fields: tuple[int, int]) -> list[tuple[int, bytes]]:
     return result
 
 
+def _adjust_stack(previous: int, cursor: int) -> list[str]:
+    pc = START + 4
+    word = dialect.encode("cincoffsetimm", [2, 2, cursor - previous], pc)
+    return [f"I {pc:016X} {word:08X}", f"X 2 1 {0xC800_0000_0000_0000 | cursor:016X}"]
+
+
 def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
            forbidden_read: bool = False, wrong_output: bool = False,
            header_read: str = "015A0056", descriptor_read: str = "0000000000000080",
@@ -51,6 +58,8 @@ def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
                                  (8, 0), (4, 1), (4, 1), (4, 0)))
     records.extend(result)  # Prior values cannot cover fields omitted by this call.
     records.append(f"I {ENTRY:016X} 00000000")
+    records.extend(_adjust_stack(CALLER_SP, FRAME_SP))
+    records.append(f"I {ENTRY + 12:016X} 00000000")
     records.extend(_stores(CALLER_SP - 8, _words((8, 0))))
     records.extend(f"R {address:X} 8 0 {value:016X}" for address, value in (
         (DST + 16, 10), (PKT + 16, 8), (DST + 8, 64), (PKT + 8, 128),
@@ -69,6 +78,7 @@ def _trace(*, view_cursor: int = 132, store_result: bool = True, tag: int = 0,
         records.extend(result)
     if tag:
         records.append(f"W {OUT + 16:X} 8 1 {view_cursor:016X}")
+    records.extend(_adjust_stack(FRAME_SP, CALLER_SP))
     records.append(RETURN_INSTRUCTION)
     records.append(f"I {RETURN:016X} 00000000")
     return records
@@ -173,12 +183,12 @@ def _callee_frame_spills() -> None:
     records = _trace()
     entry = records.index(f"I {ENTRY:016X} 00000000")
     slot = CALLER_SP - 16
-    bits = 0xC800_0000_0000_0000 | CALLER_SP
-    store = f"I {ENTRY + 12:016X} {dialect.encode('sc', [2, -16, 2], ENTRY + 12):08X}"
-    load = f"I {ENTRY + 16:016X} {dialect.encode('lc', [5, -16, 2], ENTRY + 16):08X}"
-    wrong_base = f"I {ENTRY + 16:016X} {dialect.encode('lc', [5, -16, 6], ENTRY + 16):08X}"
-    wrong_offset = f"I {ENTRY + 16:016X} {dialect.encode('lc', [5, -8, 2], ENTRY + 16):08X}"
-    store_byte = f"I {ENTRY + 20:016X} {dialect.encode('sb', [2, -16, 2], ENTRY + 20):08X}"
+    bits = 0xC800_0000_0000_0000 | FRAME_SP
+    store = f"I {ENTRY + 12:016X} {dialect.encode('sc', [2, 16, 2], ENTRY + 12):08X}"
+    load = f"I {ENTRY + 16:016X} {dialect.encode('lc', [5, 16, 2], ENTRY + 16):08X}"
+    wrong_base = f"I {ENTRY + 16:016X} {dialect.encode('lc', [5, 16, 6], ENTRY + 16):08X}"
+    wrong_offset = f"I {ENTRY + 16:016X} {dialect.encode('lc', [5, 24, 2], ENTRY + 16):08X}"
+    store_byte = f"I {ENTRY + 20:016X} {dialect.encode('sb', [2, 16, 2], ENTRY + 20):08X}"
     spill = f"W {slot:X} 8 1 {bits:016X}"
     reload = f"R {slot:X} 8 1 {bits:016X}"
     cleared_reload = f"R {slot:X} 8 0 {bits:016X}"
@@ -187,7 +197,7 @@ def _callee_frame_spills() -> None:
     same_byte_store = f"W {slot:X} 1 0 {bits & 0xFF:02X}"
     for effects in ((store, spill, load, reload, tagged_register),
                     (store, spill, store_byte, same_byte_store, load, cleared_reload, untagged_register)):
-        ensure(packet_entry.observe([*records[:-2], *effects, *records[-2:]], SYMBOLS, TEXT, 4)
+        ensure(packet_entry.observe([*records[:-4], *effects, *records[-4:]], SYMBOLS, TEXT, 4)
                == packet_entry.observe(records, SYMBOLS, TEXT, 4), "a spill must recover its last bytes and tag")
 
     for effects, detail in (
@@ -201,10 +211,10 @@ def _callee_frame_spills() -> None:
         ((store_byte, spill), "tagged callee frame write has no capability spill"),
         ((store, f"W {slot:X} 8 1 {bits ^ 1:016X}"), "capability store disagrees with source register c2"),
         ((store, f"W {slot:X} 8 0 {bits:016X}"), "capability store disagrees with source register c2"),
-        ((store, f"W {slot + 8:X} 8 1 {bits:016X}"), "capability access disagrees with encoded address -16(c2)"),
+        ((store, f"W {slot + 8:X} 8 1 {bits:016X}"), "capability access disagrees with encoded address +16(c2)"),
         ((store,), "capability store from c2 must record one eight-byte write"),
         ((store, spill, wrong_offset, reload, tagged_register),
-         "capability access disagrees with encoded address -8(c2)"),
+         "capability access disagrees with encoded address +24(c2)"),
         ((store, spill, wrong_base, reload, tagged_register), "capability access requires a tagged base register c6"),
         ((store, spill, load, reload), "capability load into c5 must record"),
         ((store, spill, load, reload, f"X 6 1 {bits:016X}"), "capability load into c5 must record"),
@@ -213,8 +223,34 @@ def _callee_frame_spills() -> None:
          "capability load disagrees with destination register c5"),
     ):
         with raises(ValueError, msg=f"call passed with {detail}") as failure:
-            packet_entry.observe([*records[:entry], store, spill, *records[entry:-2], *effects, *records[-2:]],
+            packet_entry.observe([*records[:entry], store, spill, *records[entry:-4], *effects, *records[-4:]],
                                  SYMBOLS, TEXT, 4)
+        ensure(detail in str(failure.exception), str(failure.exception))
+
+
+def _frame_lifetime() -> None:
+    records = _trace()
+    inner_sp = FRAME_SP - 16
+    allocate = _adjust_stack(FRAME_SP, inner_sp)
+    release = _adjust_stack(inner_sp, FRAME_SP)
+    pc = ENTRY + 12
+    bits = 0xC800_0000_0000_0000 | inner_sp
+    store = [f"I {pc:016X} {dialect.encode('sc', [2, 0, 2], pc):08X}", f"W {inner_sp:X} 8 1 {bits:016X}"]
+    load = [f"I {pc:016X} {dialect.encode('lc', [5, 0, 2], pc):08X}", f"R {inner_sp:X} 8 1 {bits:016X}",
+            f"X 5 1 {bits:016X}"]
+    nested = [*allocate, *store, *release, *allocate]
+    fresh = [*records[:-4], *nested, *store, *load, *release, *records[-4:]]
+    ensure(packet_entry.observe(fresh, SYMBOLS, TEXT, 4) == packet_entry.observe(records, SYMBOLS, TEXT, 4),
+           "reused frame storage can be initialized by its new allocation")
+
+    for effects, detail in (
+        ([f"W {inner_sp:X} 1 0 00"], "callee frame access below the current stack cursor"),
+        ([f"R {inner_sp:X} 1 0 00"], "callee frame access below the current stack cursor"),
+        ([*nested, *load, *release], "read of uninitialized callee frame bytes"),
+        (_adjust_stack(FRAME_SP, CALLER_SP + 16), "callee stack cursor leaves the call frame"),
+    ):
+        with raises(ValueError, msg=f"call passed with {detail}") as failure:
+            packet_entry.observe([*records[:-4], *effects, *records[-4:]], SYMBOLS, TEXT, 4)
         ensure(detail in str(failure.exception), str(failure.exception))
 
 
@@ -247,4 +283,5 @@ def cases() -> list[Case]:
             Case("validator-keeps-scalar-arguments-untagged-and-initializes-results-before-reading",
                  _scalar_argument_access),
             Case("validator-initializes-callee-frame-and-reloads-spill-bytes-and-tags", _callee_frame_spills),
+            Case("validator-confines-accesses-and-initialization-to-live-stack-frames", _frame_lifetime),
             Case("validator-resumes-the-caller-through-the-original-sentry", _return_sentry)]

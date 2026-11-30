@@ -87,6 +87,7 @@ class ActiveCall:
     return_sentry: tuple[int, int]
     stack_capability: tuple[int, int]
     frame: range
+    frame_cursor: int
     writable_arguments: tuple[range, ...]
     arena: int
     result_address: int
@@ -135,7 +136,7 @@ class ActiveCall:
         }
         frame = range(stack.start, stack_pointer)
         writable_arguments = tuple(range(start, start + size) for start, size in arguments)
-        return cls(scenario, return_pc, registers[1], registers[2], frame, writable_arguments,
+        return cls(scenario, return_pc, registers[1], registers[2], frame, stack_pointer, writable_arguments,
                    arena, result_address, dst_address, pkt_address, dst, pkt, unread_framing_addresses)
 
     def record_access(self, kind: str, word: int, start: int, data: bytes, tag: str, memory: dict[int, int]) -> None:
@@ -174,6 +175,7 @@ class ActiveCall:
 
     def record_frame_access(self, kind: str, word: int, start: int, end: int, tag: str) -> None:
         case = self.scenario.name
+        _require(start >= self.frame_cursor, f"{case}: callee frame access below the current stack cursor at {start:#x}")
         spill = start % SPILL_BYTES == 0 and end - start == SPILL_BYTES
         if kind == "R":
             _require(self.frame_stores.issuperset(range(start, end)),
@@ -191,6 +193,17 @@ class ActiveCall:
             first = start - start % SPILL_BYTES
             self.tagged_spills.difference_update(range(first, end, SPILL_BYTES))
         self.frame_stores.update(range(start, end))
+
+    def move_stack_cursor(self, capability: tuple[int, int]) -> None:
+        tag, bits = capability
+        cursor = bits & CURSOR_MASK
+        _require(tag == 1 and self.frame.start <= cursor <= self.frame.stop,
+                 f"{self.scenario.name}: callee stack cursor leaves the call frame")
+        if cursor > self.frame_cursor:
+            self.frame_stores.difference_update(range(self.frame_cursor, cursor))
+            first_slot = self.frame_cursor - self.frame_cursor % SPILL_BYTES
+            self.tagged_spills.difference_update(range(first_slot, cursor, SPILL_BYTES))
+        self.frame_cursor = cursor
 
     def finish(self, memory: dict[int, int], registers: dict[int, tuple[int, int]],
                sentry_used: tuple[int, int] | None, expected_mismatches: tuple[str, ...]) -> dict[str, object]:
@@ -302,6 +315,7 @@ def observe(records: list[str], symbols: dict[str, tuple[str, int]], text: range
             active = ActiveCall.begin(SCENARIOS[len(calls)], registers, memory, stack, text)
         sentry_used = registers.get(1) if word == RETURN_WORD else None
         effects = [record.split() for record in records_at_pc]
+        stack_before = registers.get(2)
         if active is not None:
             _check_capability_transfer(word, effects, registers)
         for parts in effects:
@@ -320,5 +334,7 @@ def observe(records: list[str], symbols: dict[str, tuple[str, int]], text: range
                         memory[at] = data[at - start]
             elif kind == "T":
                 raise ValueError("packet entry observation: unexpected trap")
+        if active is not None and registers[2] != stack_before:
+            active.move_stack_cursor(registers[2])
     _require(active is None and len(calls) == count, "incomplete validator calls")
     return {"scope": "compiled-development-scalar-descriptor", "entry_pc": entry, "calls": calls}
