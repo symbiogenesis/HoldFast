@@ -1587,18 +1587,18 @@ Nat SampleAndMark(ref Span<byte> bytes, Fin<2> selected)
     return At(Keep(2, samples), selected);
 }
 
-(Nat, Nat, Nat, Nat) Exercise(Fin<2> selected)
+(Nat, Nat, Nat, Nat) Exercise(bool first)
 {
     var bytes = Span.AllocZeroed(3usize).Write(0usize, 4u8).Write(2usize, 7u8);
+    let selected = if (first) FZero<1>() else FSucc(FZero<0>());
     let sample = SampleAndMark(ref bytes, selected);
     return (sample, Nat(bytes[0usize]), Nat(bytes[1usize]), Nat(bytes[2usize]));
 }
 """
     composed_checks = (
         Fixture("graded-dependent-span", composed_span, observations=(
-            ("holdfast_d8_Exercise (HoldFast_ComposedSpan.holdfast_FZero 1 tt)", "(4, (4, (9, 7)))"),
-            ("holdfast_d8_Exercise (HoldFast_ComposedSpan.holdfast_FSucc 1 "
-             "(HoldFast_ComposedSpan.holdfast_FZero 0 tt))", "(9, (4, (9, 7)))"),
+            ("holdfast_d8_Exercise true", "(4, (4, (9, 7)))"),
+            ("holdfast_d8_Exercise false", "(9, (4, (9, 7)))"),
         )),
         Fixture("graded-dependent-span-demand",
                 composed_span.replace(b"samples @ NatExact(1)", b"samples @ NatExact(0)"),
