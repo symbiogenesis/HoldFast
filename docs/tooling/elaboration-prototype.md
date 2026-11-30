@@ -192,6 +192,12 @@ of `n` in the result type. An over-budget branch, an inconsistent motive or
 an altered type-demand row fails replay.
 [Bounded modal fixture](../../tools/tests/fixtures/graded-modal-bounded.hf)
 
+When the box grade `q` is symbolic, Rocq replays the payload computation
+allowance `q` and type-use allowance `q * kappa` for the motive allowance
+`kappa`. Both checks cover every natural grade assignment. A refusal points to
+the payload binder.
+[Symbolic payload replay](../../tools/tests/test_holdfast_graded.py#_symbolic_box_payload)
+
 ### Graded dependent pair replay
 
 Run `python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-dependent-pair.hf OpenIndexed`
