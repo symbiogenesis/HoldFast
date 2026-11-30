@@ -1399,8 +1399,38 @@ Proof. vm_compute. repeat split; reflexivity. Qed.
 
 def _lending_range_exits(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = (TOOLS / "tests" / "fixtures" / "lending-range-exits.hf").read_bytes()
+    body_start = b"        if (buf[i] != 0u8)"
+    body_end = b"        break;\n    }"
+    start = source.index(body_start)
+    end = source.index(body_end) + len(body_end)
+    guarded_source = source[:start] + b"""        if (buf[i] == 0u8)
+        {
+            buf[i] = 9u8;
+            continue;
+        }
+        if (!accept)
+        {
+            break;
+        }
+        assert accept;
+        let selected = buf.Slice(i, 1usize).ReadOnly();
+        return Ok(ByteView(in selected));
+    }""" + source[end:]
     with parser.cached_build(TOOLS.parent) as compiled:
         gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
+        guarded_gallina = elaborate(
+            guarded_source, parser.parse_source(compiled, guarded_source, surface=True),
+        ).gallina
+        invalid_guard = guarded_source.replace(b"assert accept;", b"assert !accept;")
+        with raises(HoldFastError, msg="the guard's exiting path supplied a fact to its fallthrough") as failure:
+            elaborate(invalid_guard, parser.parse_source(compiled, invalid_guard, surface=True))
+        [(line, column)] = [
+            (n, text.index(b"assert !accept;") + 1)
+            for n, text in enumerate(invalid_guard.splitlines(), 1) if b"assert !accept;" in text
+        ]
+        error = failure.exception
+        ensure(error.kind == "type" and (error.line, error.column) == (line, column)
+               and "assertion could not be established" in error.message, f"wrong guarded path refusal: {error}")
         for anchor, replacement, site, message in (
             (b"return Ok(ByteView(in selected));\n            }",
              b"return Ok(ByteView(in selected));\n            }\n            else\n            {\n"
@@ -1460,9 +1490,10 @@ Theorem lending_range_preserves_descriptor : forall buf start accept,
   shape ({filter_bytes}_post_buf buf start accept) = shape buf.
 Proof. reflexivity. Qed.
 """
-    _replay_view_proof(gallina, proof, "LendingRangeExits", [
-        "lending_range_paths", "lending_range_preserves_descriptor",
-    ], batch=batch)
+    for emitted in (gallina, guarded_gallina):
+        _replay_view_proof(emitted, proof, "LendingRangeExits", [
+            "lending_range_paths", "lending_range_preserves_descriptor",
+        ], batch=batch)
 
 
 def _returning_loop_out_initialization(*, batch: rocq_cache.BatchChecker | None = None) -> None:
