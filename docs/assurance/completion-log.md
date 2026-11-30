@@ -4128,6 +4128,12 @@ advances. It rejects a second same-scope advance after the previous span's
 last use, a retained overlapping iterator loan, and an escaping iterator view.
 [Research comparison commands](../language/loan-analysis.md#borrow-research-trials)
 
+The source-lowered loan graph discharges symbolic index overlap under a
+dominating positive offset guard. A sibling branch, a join with an unproved
+path, a direct assignment, a write through `ref` and a shadowed offset each
+retain an overlap obligation. The focused loan suite passed 44 cases.
+[Offset guard controls](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
+
 <a id="q25cd-qualify-two-phase-receiver-borrowing-for-the-first-release"></a>
 
 ## Q25cd · Qualify two-phase receiver borrowing for the first release

@@ -21,6 +21,7 @@ from toolchain.loans import (
     AssumeDisjoint,
     AssumeDistinctIndices,
     AssumeNoRealloc,
+    AssumePositiveIndex,
     AssumeRefinement,
     AssumeTagPreserved,
     Bind,
@@ -3178,16 +3179,43 @@ def _lowered_proved_facts_and_richer_guards() -> None:
     ensure(any(isinstance(e, AssumeNoRealloc) for e in events), "proved_facts missed AssumeNoRealloc")
     ensure(any(isinstance(e, AssumeRefinement) for e in events), "proved_facts missed AssumeRefinement")
     ensure(any(isinstance(e, UseRefinement) for e in events), "proved_facts missed UseRefinement")
-    ensure(any(isinstance(e, AssumeDistinctIndices) and e.left == "@i" and e.right == "@_0" for e in events),
-           "i != 0 guard did not lower to AssumeDistinctIndices(@i, @_0)")
-    ensure(any(isinstance(e, AssumeDistinctIndices) and e.left == "@a" and e.right == "@b" for e in events),
-           "m > 0 && a + m <= b did not lower to AssumeDistinctIndices(@a, @b)")
+    ensure(AssumePositiveIndex("@i") in events, "nonzero unsigned i did not imply a positive index")
+    ensure(AssumeDistinctIndices("@a", "@b", "@m", requires_positive_offset=True) in events,
+           "non-strict bound did not retain its offset premise")
     ensure(any(isinstance(e, AssumeDistinctIndices) and e.left == "@r1" and e.right == "@r2" for e in events)
            and any(isinstance(e, AssumeDistinctIndices) and e.left == "@c1" and e.right == "@c2" for e in events),
            "r1 != r2 || c1 != c2 did not lower both disjunct AssumeDistinctIndices facts")
     report = analyze_function(fn_ast, proved_facts=facts)
     ensure(all(not p.issues for p in report.paths),
            f"richer guards and proved_facts reported unexpected issues: {report.paths}")
+
+    def branch(condition: dict[str, object], then: list[dict[str, object]],
+               otherwise: list[dict[str, object]] | None = None) -> dict[str, object]:
+        return {"kind": "if", "condition": condition, "then_body": then, "else_body": otherwise or []}
+
+    def overlap_after(statements: list[dict[str, object]]) -> bool:
+        candidate = {**fn_ast, "body": {"kind": "block", "statements": statements}}
+        return any(ob.kind == "overlap" for path in analyze_function(candidate).paths for ob in path.obligations)
+
+    borrows = [
+        {"kind": "let", "name": id_node(handle), "value": borrow_expr("ref", index_expr(name_expr("vec"), name_expr(index)))}
+        for handle, index in (("first", "a"), ("second", "b"))
+    ]
+    borrows.extend({"kind": "expression", "expression": name_expr(handle)} for handle in ("first", "second"))
+    positive = bin_expr(">", name_expr("m"), nat_lit("0"))
+    bound = branch(bin_expr("<=", bin_expr("+", name_expr("a"), name_expr("m")), name_expr("b")), borrows)
+    assignment = {"kind": "assignment", "target": name_expr("m"), "value": nat_lit("0")}
+    ref_call = {"kind": "expression", "expression": {
+        "kind": "call", "callee": name_expr("Reset"),
+        "arguments": [{"kind": "call_argument", "mode": "ref", "value": name_expr("m")}],
+    }}
+    shadow = {"kind": "let", "name": id_node("m"), "type": name_expr("usize"), "value": nat_lit("0")}
+    ensure(not overlap_after([branch(positive, [bound])]), "dominating positivity did not discharge overlap")
+    ensure(overlap_after([branch(positive, [], [bound])]), "false branch used the positive offset")
+    ensure(overlap_after([branch(positive, []), bound]), "join lost the path with an unproved offset")
+    ensure(overlap_after([branch(positive, [assignment, bound])]), "assignment left the offset proof usable")
+    ensure(overlap_after([branch(positive, [ref_call, bound])]), "write through ref left the offset proof usable")
+    ensure(overlap_after([branch(positive, [shadow, bound])]), "shadow used proof about a different binding")
 
 
 def cases() -> list[Case]:

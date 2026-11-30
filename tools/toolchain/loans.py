@@ -155,6 +155,15 @@ class AssumeDistinctIndices:
 
     left: str
     right: str
+    offset: str | None = None
+    requires_positive_offset: bool = False
+
+
+@dataclass(frozen=True)
+class AssumePositiveIndex:
+    """Record a positive index offset on the current path."""
+
+    symbol: str
 
 
 @dataclass(frozen=True)
@@ -206,7 +215,8 @@ class Nop:
 
 
 type Event = (Borrow | Reserve | Activate | Access | Bind | Use | Drop | Move | Return | Checkpoint
-              | OpenInvariant | CloseInvariant | AssumeDisjoint | AssumeDistinctIndices | InvalidateSymbol
+              | OpenInvariant | CloseInvariant | AssumeDisjoint | AssumeDistinctIndices
+              | AssumePositiveIndex | InvalidateSymbol
               | AssumeRefinement | UseRefinement | DropRefinement
               | AssumeTagPreserved | AssumeNoRealloc | Nop)
 
@@ -471,7 +481,7 @@ def _validate_loan_graph(
         nodes[node.name] = node
         if not isinstance(node.event, (Borrow, Reserve, Activate, Access, Bind, Use, Drop, Move, Return,
                                        Checkpoint, OpenInvariant, CloseInvariant,
-                                       AssumeDisjoint, AssumeDistinctIndices, InvalidateSymbol,
+                                       AssumeDisjoint, AssumeDistinctIndices, AssumePositiveIndex, InvalidateSymbol,
                                        AssumeRefinement, UseRefinement, DropRefinement,
                                        AssumeTagPreserved, AssumeNoRealloc, Nop)):
             raise AnalysisRefusalError("unknown event")
@@ -556,8 +566,14 @@ def _validate_loan_graph(
         if isinstance(event, AssumeDistinctIndices):
             _normalize_symbol_name(event.left)
             _normalize_symbol_name(event.right)
+            if event.offset is not None:
+                _normalize_symbol_name(event.offset)
+            if type(event.requires_positive_offset) is not bool or (
+                event.requires_positive_offset and event.offset is None
+            ):
+                raise AnalysisRefusalError("malformed index offset premise")
             budget.spend()
-        if isinstance(event, InvalidateSymbol):
+        if isinstance(event, (AssumePositiveIndex, InvalidateSymbol)):
             _normalize_symbol_name(event.symbol)
             budget.spend()
         if isinstance(event, AssumeRefinement):
@@ -1003,9 +1019,11 @@ def _compute_cfg_relevance(
                 places.extend((left, right))
             case AssumeTagPreserved(place) | AssumeNoRealloc(place):
                 places.append(place)
-            case AssumeDistinctIndices(left, right):
+            case AssumeDistinctIndices(left, right, offset, requires_positive_offset):
                 local_symbols[name].update((_normalize_symbol_name(left), _normalize_symbol_name(right)))
-            case InvalidateSymbol(symbol):
+                if requires_positive_offset:
+                    local_symbols[name].add(_normalize_symbol_name(offset))
+            case AssumePositiveIndex(symbol) | InvalidateSymbol(symbol):
                 local_symbols[name].add(_normalize_symbol_name(symbol))
             case AssumeRefinement(rname, place):
                 local_refinements[name].add(rname)
@@ -1081,6 +1099,7 @@ class _State:
         self.invalid: set[str] = set()
         self.disjoint_places: set[tuple[Place, Place]] = set()
         self.disjoint_symbols: set[tuple[str, str]] = set()
+        self.positive_indices: set[str] = set()
         self.tag_preserved: set[Place] = set()
         self.no_realloc: set[Place] = set()
         self.refinements: dict[str, Place] = {}
@@ -1124,6 +1143,7 @@ class _State:
         copy.invalid = set(self.invalid)
         copy.disjoint_places = set(self.disjoint_places)
         copy.disjoint_symbols = set(self.disjoint_symbols)
+        copy.positive_indices = set(self.positive_indices)
         copy.tag_preserved = set(self.tag_preserved)
         copy.no_realloc = set(self.no_realloc)
         copy.refinements = dict(self.refinements)
@@ -1211,6 +1231,7 @@ class _State:
                 pair for pair in self.disjoint_symbols
                 if pair[0] in active_symbols or pair[1] in active_symbols
             ),
+            frozenset(self.positive_indices & active_symbols),
             frozenset(p for p in self.tag_preserved if p.owner in active_owners),
             frozenset(p for p in self.no_realloc if p.owner in active_owners),
             frozenset(
@@ -1485,6 +1506,22 @@ class _State:
                 self.stale_refinements.add(rname)
                 self.refinement_invalidated_node[rname] = node.name
 
+    def _invalidate_symbol(self, node: Node, symbol: str) -> None:
+        sym = _normalize_symbol_name(symbol)
+        self.positive_indices.discard(sym)
+        self.disjoint_symbols = {pair for pair in self.disjoint_symbols if sym not in pair}
+        self.disjoint_places = {
+            pair for pair in self.disjoint_places
+            if sym not in pair[0].fields and sym not in pair[1].fields
+        }
+        self.tag_preserved = {_replace_symbol_in_place(p, sym) for p in self.tag_preserved}
+        self.no_realloc = {_replace_symbol_in_place(p, sym) for p in self.no_realloc}
+        for lname in self.active | self.reserved:
+            eplace = self._effective_place(lname)
+            if sym in eplace.fields:
+                self.frozen_places[lname] = _replace_symbol_in_place(eplace, sym)
+        self._invalidate_refinements(node, lambda _rname, rplace: sym in rplace.fields)
+
     def access(self, node: Node, event: Access, route: str | None) -> None:
         self.obligation(node, "access-interpretation", event.place.owner, event.kind)
         self.obligation(node, "effect-interpretation", event.place.owner, event.kind)
@@ -1641,6 +1678,8 @@ class _State:
                 self._invalidate_refinements(
                     node, lambda _rname, rplace: rplace.owner == event.place.owner
                 )
+        if event.kind != "read" and not event.place.fields:
+            self._invalidate_symbol(node, event.place.owner)
 
     def end_dead(self, fallback_node: str, live: frozenset[str]) -> None:
         # Every child is deeper than its ancestor. Lexical names only break ties.
@@ -1890,12 +1929,17 @@ class _State:
             case AssumeDisjoint(left, right):
                 self.disjoint_places.add(_canonical_place_pair(left, right))
                 self.obligation(node, "disjointness-assumption", left.owner, right.owner)
-            case AssumeDistinctIndices(left, right):
+            case AssumeDistinctIndices(left, right, offset, requires_positive_offset):
                 left_sym = _normalize_symbol_name(left)
                 right_sym = _normalize_symbol_name(right)
-                if left_sym != right_sym:
-                    self.disjoint_symbols.add(_canonical_symbol_pair(left_sym, right_sym))
-                self.obligation(node, "disjointness-assumption", left_sym, right_sym)
+                if not requires_positive_offset or _normalize_symbol_name(offset) in self.positive_indices:
+                    if left_sym != right_sym:
+                        self.disjoint_symbols.add(_canonical_symbol_pair(left_sym, right_sym))
+                    self.obligation(node, "disjointness-assumption", left_sym, right_sym)
+            case AssumePositiveIndex(symbol):
+                sym = _normalize_symbol_name(symbol)
+                self.positive_indices.add(sym)
+                self.obligation(node, "positive-index-assumption", sym)
             case AssumeTagPreserved(place):
                 self.tag_preserved.add(place)
                 self.obligation(node, "tag-preservation-assumption", place.owner, *place.fields)
@@ -1903,23 +1947,7 @@ class _State:
                 self.no_realloc.add(place)
                 self.obligation(node, "no-realloc-assumption", place.owner, *place.fields)
             case InvalidateSymbol(symbol):
-                sym = _normalize_symbol_name(symbol)
-                self.disjoint_symbols = {pair for pair in self.disjoint_symbols if sym not in pair}
-                self.disjoint_places = {
-                    pair for pair in self.disjoint_places
-                    if sym not in pair[0].fields and sym not in pair[1].fields
-                }
-                self.tag_preserved = {
-                    _replace_symbol_in_place(p, sym) for p in self.tag_preserved
-                }
-                self.no_realloc = {
-                    _replace_symbol_in_place(p, sym) for p in self.no_realloc
-                }
-                for lname in self.active | self.reserved:
-                    eplace = self._effective_place(lname)
-                    if sym in eplace.fields:
-                        self.frozen_places[lname] = _replace_symbol_in_place(eplace, sym)
-                self._invalidate_refinements(node, lambda _rname, rplace: sym in rplace.fields)
+                self._invalidate_symbol(node, symbol)
             case AssumeRefinement(name, place):
                 self.refinements[name] = place
                 self.refinement_origin_node[name] = node.name
@@ -2662,18 +2690,12 @@ def _type_modifiers(type_node: object) -> set[str]:
     return mods
 
 
-_SCALAR_VALUE_TYPES = frozenset({
-    "Nat",
+_NONNEGATIVE_INDEX_TYPES = frozenset({"Nat", "byte", "u8", "u16", "u32", "u64", "usize"})
+_SCALAR_VALUE_TYPES = _NONNEGATIVE_INDEX_TYPES | frozenset({
     "bool",
     "char",
     "Unit",
     "unit",
-    "byte",
-    "u8",
-    "u16",
-    "u32",
-    "u64",
-    "usize",
     "i8",
     "i16",
     "i32",
@@ -3129,7 +3151,7 @@ class _FunctionLowerer:
         self.handle_places: dict[str, Place] = {}
         self.handle_modes: dict[str, Mode] = {}
         self.handle_origins: dict[str, str] = {}
-        self.positive_vars: set[str] = set()
+        self.shadowed_index_symbols: set[str] = set()
         self.cursor_binders: set[str] = set()
         self.used_binders: set[str] = set()
         self.nodes: list[Node] = []
@@ -3704,6 +3726,7 @@ class _FunctionLowerer:
         for bname in binders:
             if not _NAME.fullmatch(bname) or bname == "_" or bname[0].isupper():
                 continue
+            self._record_index_shadow(bname)
             if captures:
                 if len(captures) == 1 and captures[0] in self.handle_places:
                     parent_handle = captures[0]
@@ -3773,7 +3796,9 @@ class _FunctionLowerer:
                 return base, lit, None
         return None
 
-    def _extract_index_distinctness(self, operand: dict[str, object]) -> tuple[str, str, bool] | None:
+    def _extract_index_guard(
+        self, operand: dict[str, object],
+    ) -> tuple[AssumeDistinctIndices | AssumePositiveIndex, bool] | None:
         curr = operand
         negated = False
         while True:
@@ -3803,11 +3828,13 @@ class _FunctionLowerer:
             if add_pair is not None:
                 (base, lit, offset_var), other_name, strict = add_pair
                 if base != other_name and _NAME.fullmatch(other_name):
-                    positive = strict or (lit is not None and lit >= 1) or (
-                        offset_var is not None and offset_var in self.positive_vars
-                    )
-                    if positive:
-                        return f"@{base}", f"@{other_name}", True
+                    if offset_var is not None:
+                        nonnegative = self.owner_types.get(offset_var) in _NONNEGATIVE_INDEX_TYPES
+                        return AssumeDistinctIndices(
+                            f"@{base}", f"@{other_name}", f"@{offset_var}", requires_positive_offset=not (strict and nonnegative)
+                        ), True
+                    if strict or (lit is not None and lit >= 1):
+                        return AssumeDistinctIndices(f"@{base}", f"@{other_name}"), True
 
         if op in {"!=", "<", ">"}:
             if negated and op in {"<", ">"}:
@@ -3822,17 +3849,15 @@ class _FunctionLowerer:
             lname = _id_text(left["name"])
             rname = _id_text(right["name"])
             if lname != rname and _NAME.fullmatch(lname) and _NAME.fullmatch(rname):
-                return f"@{lname}", f"@{rname}", on_true
-        if on_true:
-            for ident_side, lit_side, is_gt in (
-                (left, right, op == ">"),
-                (right, left, op == "<"),
-            ):
-                if _is_ident(ident_side) and self._nat_literal(lit_side) == 0:
-                    iname = _id_text(ident_side["name"])
-                    if _NAME.fullmatch(iname) and (op == "!=" or is_gt or (op == "==" and negated)):
-                        self.positive_vars.add(iname)
-                        return f"@{iname}", "@_0", True
+                return AssumeDistinctIndices(f"@{lname}", f"@{rname}"), on_true
+        for ident_side, lit_side, is_gt in ((left, right, op == ">"), (right, left, op == "<")):
+            if _is_ident(ident_side) and self._nat_literal(lit_side) == 0:
+                iname = _id_text(ident_side["name"])
+                if not _NAME.fullmatch(iname) or iname in self.handles:
+                    continue
+                nonzero_is_positive = op in {"==", "!="} and self.owner_types.get(iname) in _NONNEGATIVE_INDEX_TYPES
+                if is_gt or nonzero_is_positive:
+                    return AssumePositiveIndex(f"@{iname}"), on_true
         return None
 
     def _extract_no_realloc_guard(self, operand: dict[str, object]) -> Place | None:
@@ -3889,10 +3914,9 @@ class _FunctionLowerer:
                 continue
             targets = self._comparison_chain_pairs(operand) if operand.get("kind") == "comparison_chain" else [operand]
             for target in targets:
-                distinctness = self._extract_index_distinctness(target)
-                if distinctness is not None and distinctness[2]:
-                    left, right, _ = distinctness
-                    current = self._emit(current, AssumeDistinctIndices(left, right), "assume_ne")
+                index_guard = self._extract_index_guard(target)
+                if index_guard is not None and index_guard[1]:
+                    current = self._emit(current, index_guard[0], "assume_index")
                 norealloc = self._extract_no_realloc_guard(target)
                 if norealloc is not None:
                     current = self._emit(current, AssumeNoRealloc(norealloc), "assume_norealloc")
@@ -3905,7 +3929,7 @@ class _FunctionLowerer:
         failure = self._fresh_node("if_else")
         outer_handles: dict[str, str] | None = None
         conjunct_count = 0
-        else_fact: tuple[str, str] | None = None
+        else_fact: AssumeDistinctIndices | AssumePositiveIndex | None = None
         while pending:
             operand = pending.pop()
             if operand.get("kind") == "group":
@@ -3937,21 +3961,20 @@ class _FunctionLowerer:
             self._connect(split, failure)
             if operand.get("kind") == "comparison_chain":
                 for pair_node in self._comparison_chain_pairs(operand):
-                    pair_distinctness = self._extract_index_distinctness(pair_node)
-                    if pair_distinctness is not None and pair_distinctness[2]:
-                        left, right, _ = pair_distinctness
-                        current = self._emit(current, AssumeDistinctIndices(left, right), "assume_ne")
+                    pair_guard = self._extract_index_guard(pair_node)
+                    if pair_guard is not None and pair_guard[1]:
+                        current = self._emit(current, pair_guard[0], "assume_index")
                     pair_norealloc = self._extract_no_realloc_guard(pair_node)
                     if pair_norealloc is not None:
                         current = self._emit(current, AssumeNoRealloc(pair_norealloc), "assume_norealloc")
             else:
-                distinctness = self._extract_index_distinctness(operand)
-                if distinctness is not None:
-                    left_sym, right_sym, on_true = distinctness
+                index_guard = self._extract_index_guard(operand)
+                if index_guard is not None:
+                    fact, on_true = index_guard
                     if on_true:
-                        current = self._emit(current, AssumeDistinctIndices(left_sym, right_sym), "assume_ne")
+                        current = self._emit(current, fact, "assume_index")
                     else:
-                        else_fact = (left_sym, right_sym)
+                        else_fact = fact
                 norealloc = self._extract_no_realloc_guard(operand)
                 if norealloc is not None:
                     current = self._emit(current, AssumeNoRealloc(norealloc), "assume_norealloc")
@@ -3960,7 +3983,7 @@ class _FunctionLowerer:
                     current, _ast_node(operand["pattern"]), captures, self._try_place(_ast_node(operand["value"])),
                 )
         if conjunct_count == 1 and else_fact is not None:
-            failure = self._emit(failure, AssumeDistinctIndices(*else_fact), "assume_else_ne")
+            failure = self._emit(failure, else_fact, "assume_else_index")
         return current, failure, outer_handles if outer_handles is not None else {}
 
     def _lower_expr(
@@ -4501,6 +4524,7 @@ class _FunctionLowerer:
     ) -> str | None:
         if current is None:
             return None
+        self._record_index_shadow(binder_name)
         mods = _type_modifiers(local_type)
         scoped = "scoped" in mods
         explicit_loan_mode: Mode | None = None
@@ -4928,11 +4952,13 @@ class _FunctionLowerer:
                     body_curr, _ = self._lower_expr(body_curr, _ast_node(stmt["condition"]))
                 elif kind == "foreach":
                     iname = _id_text(stmt["name"])
+                    self._record_index_shadow(iname)
                     self._register_owner(iname, borrowed=False)
                     if _NAME.fullmatch(iname):
                         body_curr = self._emit(body_curr, InvalidateSymbol(f"@{iname}"), f"iter_sym_{iname}")
                 elif kind == "foreach_collection":
                     iname = _id_text(stmt["name"])
+                    self._record_index_shadow(iname)
                     imode = str(stmt.get("mode", "value"))
                     coll = _ast_node(stmt["collection"])
                     if coll.get("kind") != "range" and imode in {"in", "ref"}:
@@ -5047,6 +5073,17 @@ class _FunctionLowerer:
                 current = self._emit(current, UseRefinement(rname), "fact_use_ref")
         return current
 
+    def _record_index_shadow(self, name: str) -> None:
+        if name in self.owners or name in self.handles:
+            self.shadowed_index_symbols.add(f"@{name}")
+
+    def _graph_event(self, event: Event) -> Event:
+        # Bare projection names do not distinguish shadowed source bindings.
+        if isinstance(event, AssumeDistinctIndices) and event.offset is not None:
+            if self.shadowed_index_symbols.intersection((event.left, event.right, event.offset)):
+                return Nop()
+        return event
+
     def build(self) -> LoweredFunction:
         self._collect_signature_facts()
         self.visible_results = set(self.result_parameters)
@@ -5095,7 +5132,7 @@ class _FunctionLowerer:
         built_nodes = tuple(
             Node(
                 name,
-                self.events[name],
+                self._graph_event(self.events[name]),
                 tuple(succ for succ in self.edges[name] if succ in reached),
             )
             for name in self.events

@@ -55,6 +55,13 @@ reborrows. Infer ends at last use, descendants first. Each end records a
 restoration obligation with path and location. Restoration proof, cleanup,
 tracked disposal and verdict handling remain separate duties.
 
+For a symbolic bound such as `a + m <= b`, the diagnostic needs an earlier
+proof that `m > 0` on the same path before it records `a` and `b` as
+distinct. Whole-value writes to `m`, including through a mutable argument,
+invalidate that positivity fact. Dynamic offset guards involving shadowed
+names leave separation to a separate proof.
+[Control-flow cases](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
+
 Access needs a grant unsuspended by overlapping descendants. Disjoint fields
 stay accessible, and unknown projections or aliases leave overlap obligations.
 An explicit return summary can transfer a shared view of a declared borrowed
