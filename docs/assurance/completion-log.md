@@ -3412,6 +3412,14 @@ type-use allowances refuse while preserving the previous bundle. HoldFast
 argument patterns.
 [Locked record binding replay](../../tools/tests/test_holdfast_graded_client.py#_locked_polymorphic_indexed_record)
 
+At HoldFast `7cf6fde`, locked `NatExact` and `NatBound` clients infer a
+dependent motive from a record variable and its expected result type. They
+also infer a record-valued result for a match on an imported call. Rocq and
+`rocqchk` check the round-trip equations for every element type with closed
+assumptions. Reduced computation and type-use allowances refuse while
+preserving the prior bundle. All 16 graded-client cases pass.
+[Match motive replay](../../tools/tests/test_holdfast_graded_client.py#_locked_polymorphic_indexed_record)
+
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
 ## Q25by · Compare fixed modes with a bounded grading increment
@@ -4000,6 +4008,15 @@ preserve the frame and restore the descriptor. The prior elaborator fails the
 hit oracle by returning the break result. All 26 guest loan-return cases pass.
 Admitted represented exits remain open.
 [Conditional continuation replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
+
+At HoldFast `8d976a4`, independently guarded `continue` and `break` paths before
+a borrowed-view return preserve writeback. The remaining body can prove facts
+from the false conditions of the guards it passed. A negated surviving fact
+refuses at its assertion. Rocq checks the selected view, owner writeback,
+untouched frame and restored descriptor on hit, break, exhaustion and empty
+range. A constant guard still selects its branch before checking the remaining
+body. The replay uses the mathematical carrier.
+[Guarded exit replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 

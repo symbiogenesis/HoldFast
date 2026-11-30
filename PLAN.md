@@ -440,6 +440,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - Locked exact and bounded clients project a declared natural index through a variable, constructor, imported function or callback. Replay keeps computation demand for the receiver and checks its separate type-use rows. [Index projection evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
     - Ordinary addition retains the computation demand of a constructor's payload when using its projected natural index. Locked exact and bounded clients check the result and refuse a zero payload allowance. [Arithmetic projection evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
     - Locked exact and bounded clients open labeled indexed records with irrefutable `let` bindings. Replay checks specialization of the expected result type, inferred nested bindings, and refusal for an incorrect label or type-use allowance. [Record binding evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
+    - Locked exact and bounded matches infer dependent motives from a stable record's expected result and infer independent result types for computed receivers. Reduced computation and type-use allowances refuse while preserving the checked bundle. [Match motive evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
 
 <a id="q25bk"></a>
 
@@ -582,6 +583,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - Returning `while` loops check positive measures on active iterations, preservation of invariants and strict progress on continuing paths. Rocq replay checks descriptor restoration and caller reuse for a carried mutable `Span<byte>`. [Returning-loop evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
     - A nonzero-start lending range checks invariants at break and on continuing paths, strict progress on continuation, and same-iteration write history at a borrowed-view return. Rocq checks writeback, frame and restoration across the four exits. [Returning-range evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
     - A conditional `continue` skips a following break and carries its byte writeback to the next iteration. Rocq checks the hit, break, exhaustion and empty-range observations and descriptor restoration. [Conditional continuation evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
+    - Separate `continue` and `break` guards before a borrowed return preserve byte writeback and check the remaining body under each false guard. Rocq checks the four exits and a proof obligation that uses the surviving path fact. [Guarded exit evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
 
 <a id="q25cg"></a>
 
