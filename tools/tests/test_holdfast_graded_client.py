@@ -727,12 +727,21 @@ public definition (Nat, Vec<A, (frame.Extent + frame.Extent)>) Read<A>(Provider.
     match (frame) as whole : (Nat, Vec<A, (whole.Extent + whole.Extent)>) {
         Provider.Frame(Extent: extent, Samples: payload) => (extent, payload),
     };
+public definition (Nat, Vec<A, (frame.Extent + frame.Extent)>) ReadInferred<A>(
+    Provider.Frame<A> frame @ NatExact(1, 2)) =>
+    match (frame) {
+        Provider.Frame(Extent: extent, Samples: payload) => (extent, payload),
+    };
 public definition (Nat, Vec<A, (frame.Extent + frame.Extent)>) ReadLet<A>(Provider.Frame<A> frame @ NatExact(1)) =>
     let Provider.Frame(Extent: extent, Samples: payload) = frame in (extent, payload);
 public definition Provider.Frame<A> CopyNested<A>(Provider.Frame<A> frame @ NatExact(1)) =>
     let repacked @ NatExact(1) = (let Provider.Frame(Extent: extent, Samples: payload) = frame in
         Provider.Frame<A>(extent, Samples: payload))
     in repacked;
+public definition Provider.Frame<A> CopyNestedMatch<A>(Provider.Frame<A> frame @ NatExact(1, 0)) =>
+    let repacked @ NatExact(1) = match (Provider.Keep(type A, frame)) {
+        Provider.Frame(Extent: extent, Samples: payload) => Provider.Frame<A>(extent, Samples: payload),
+    } in repacked;
 public Provider.Frame<Nat> CopyLet(Provider.Frame<Nat> frame @ NatExact(1))
 {
     let Provider.Frame(Extent: extent, Samples: payload) = Provider.Keep(type Nat, frame);
@@ -756,7 +765,12 @@ public Provider.Frame<Nat> CopyLet(Provider.Frame<Nat> frame @ NatExact(1))
 
         for domain, allowance in (("NatExact", 1), ("NatBound", 2)):
             provider_source = provider.replace("NatExact(1)", f"{domain}({allowance})").replace("NatExact", domain)
-            consumer_source = consumer.replace("NatExact(1)", f"{domain}({allowance})")
+            composed_allowance = allowance * allowance
+            consumer_source = (
+                consumer.replace("NatExact(1, 0)", f"{domain}({composed_allowance}, 0)")
+                .replace("NatExact(1)", f"{domain}({allowance})")
+                .replace("NatExact", domain)
+            )
             lib.write_text(provider_source, encoding="utf-8")
             client.write_text(consumer_source, encoding="utf-8")
             relock()
@@ -766,23 +780,28 @@ public Provider.Frame<Nat> CopyLet(Provider.Frame<Nat> frame @ NatExact(1))
             modules = json.loads(checked)["modules"]
             emitted = str(modules["FrameClient"])
             ensure(f"Graded replay Keep {domain}: SHA256" in str(modules["FrameProvider"])
-                   and all(f"Graded replay {name} {domain}: SHA256" in emitted
-                           for name in ("Build", "Read", "ReadLet", "CopyNested", "CopyLet")),
+                   and all(f"Graded replay {name} {domain}: SHA256" in emitted for name in (
+                       "Build", "Read", "ReadInferred", "ReadLet", "CopyNested", "CopyNestedMatch", "CopyLet",
+                   )),
                    "locked polymorphic record build omitted provider or caller replay")
 
             [module_name] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
             [build] = re.findall(r"^Definition (\S+_Build) :", emitted, re.MULTILINE)
             [read] = re.findall(r"^Definition (\S+_Read) :", emitted, re.MULTILINE)
+            [read_inferred] = re.findall(r"^Definition (\S+_ReadInferred) :", emitted, re.MULTILINE)
             [read_let] = re.findall(r"^Definition (\S+_ReadLet) :", emitted, re.MULTILINE)
             [copy_nested] = re.findall(r"^Definition (\S+_CopyNested) :", emitted, re.MULTILINE)
+            [copy_nested_match] = re.findall(r"^Definition (\S+_CopyNestedMatch) :", emitted, re.MULTILINE)
             [copy_let] = re.findall(r"^Definition (\S+_CopyLet) :", emitted, re.MULTILINE)
             frame = f"({build} A n samples)"
             proof, _ = rocq_cache.use_cached_prelude(emitted + f"""
 Import {module_name}.
 Theorem polymorphic_frame_round_trip :
   forall (A : Type) n (samples : @holdfast_Vec A (n + n)),
-    {read} A {frame} = (n, samples) /\\ {read_let} A {frame} = (n, samples) /\\
-    {read_let} A ({copy_nested} A {frame}) = (n, samples).
+    {read} A {frame} = (n, samples) /\\ {read_inferred} A {frame} = (n, samples) /\\
+    {read_let} A {frame} = (n, samples) /\\
+    {read_let} A ({copy_nested} A {frame}) = (n, samples) /\\
+    {read_inferred} A ({copy_nested_match} A {frame}) = (n, samples).
 Proof. repeat split; reflexivity. Qed.
 Theorem frame_copy_round_trip : forall n (samples : @holdfast_Vec nat (n + n)),
   {read_let} nat ({copy_let} ({build} nat n samples)) = (n, samples).
@@ -807,6 +826,9 @@ Print Assumptions frame_copy_round_trip.
                 ("(Extent: extent, Samples: payload)", "(Extent: extent, payload)",
                  "positional pattern arguments cannot follow a labeled pattern argument"),
                 (f"frame @ {domain}({allowance})", f"frame @ {domain}(0)", "computation demand"),
+                (f"frame @ {domain}(1, 2)", f"frame @ {domain}(1, 1)", "type-use demand"),
+                (f"frame @ {domain}({composed_allowance}, 0)", f"frame @ {domain}({composed_allowance - 1}, 0)",
+                 "computation demand"),
                 (f"ReadLet<A>(Provider.Frame<A> frame @ {domain}({allowance}))",
                  f"ReadLet<A>(Provider.Frame<A> frame @ {domain}({allowance}, 0))", "type-use demand"),
                 ("let Provider.Frame(Extent: extent, Samples: payload) = frame",
