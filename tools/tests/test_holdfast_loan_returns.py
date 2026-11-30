@@ -2056,7 +2056,8 @@ public byte ReadCell(in Seq<Seq<byte>> data, Nat row, Nat column)
         reads = [node.event for node in indexed.graph.nodes if isinstance(node.event, loans.Access)]
         ensure(reads == [loans.Access(loans.Place("row"), "read"), loans.Access(loans.Place("column"), "read"), cell],
                f"grouping changed index evaluation or the loan route: {reads}")
-        gallina = elaborate(source, ast).gallina
+        inferred = source.replace(b"let byte copied", b"let copied")
+        gallina = elaborate(inferred, parser.parse_source(compiled, inferred, surface=True)).gallina
 
         invalid_ast = parser.parse_source(compiled, invalid, surface=True)
         invalid_lowered = loans.lower_function(invalid_ast, "Rewrite")
@@ -2066,7 +2067,7 @@ public byte ReadCell(in Seq<Seq<byte>> data, Nat row, Nat column)
                f"overlap did not identify the live loan route: {issue}")
         for node, expected in ((issue.origin_node, b"let part"), (issue.node, b"owner.Body.Data.Value"),
                                (issue.live_use_node, b"(part.Data).Value")):
-            start, end = cast("list[int]", invalid_lowered.node_sites[node]["span"])
+            start, end = cast("list[int]", invalid_lowered.node_sites[cast("str", node)]["span"])
             ensure(expected in invalid[start:end], f"incorrect conflict span: {invalid[start:end]!r}")
         with raises(HoldFastError, msg="conflicting nested loan reached Gallina emission") as failure:
             elaborate(invalid, invalid_ast)

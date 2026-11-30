@@ -3137,6 +3137,7 @@ class _FunctionLowerer:
         )
         self.checked_receivers: dict[tuple[int, ...], _Receiver | None] = {}
         self.checked_scalar_calls: set[tuple[int, ...]] = set()
+        self.checked_scalar_read: Callable[[dict[str, object]], bool] | None = None
         self.checked_returned_ref_args: dict[tuple[int, ...], int] = {}
         self.returned_ref_handles: set[str] = set()
         self.owners: dict[str, Owner] = {}
@@ -4033,29 +4034,31 @@ class _FunctionLowerer:
                     current = self._emit(current, Access(Place(name), "read"), f"read_{name}")
                 return current, ()
 
-            if kind == "member":
-                current = self._eval_index_subexpressions(current, expr)
-                place = self._try_place(expr)
-                if place is not None:
-                    if handles_result and place.fields:
-                        current = self._use_result(current, ".".join((place.owner, *place.fields)), case_only=case_only)
-                    if place.fields and "*" not in place.fields:
-                        self._add_owner_field(place.owner, place.fields)
-                    via = self._projection_route(expr)
-                    current = self._emit(current, Access(place, "read", via=via), "read_member")
-                    return current, (via,) if via is not None else ()
-                recv = expr.get("receiver") or expr.get("value")
-                if isinstance(recv, dict):
-                    return self._lower_expr(current, recv)
-                return current, ()
-
-            if kind in {"index", "range_index"}:
-                current = self._eval_index_subexpressions(current, expr)
+            if kind in {"member", "index", "range_index"}:
                 place = self._try_place(expr)
                 if place is not None:
                     via = self._projection_route(expr)
-                    current = self._emit(current, Access(place, "read", via=via), "read_index")
-                    return current, (via,) if via is not None else ()
+                    current = self._eval_index_subexpressions(current, expr)
+                    if kind == "member" and place.fields:
+                        if handles_result:
+                            current = self._use_result(
+                                current, ".".join((place.owner, *place.fields)), case_only=case_only
+                            )
+                        if "*" not in place.fields:
+                            self._add_owner_field(place.owner, place.fields)
+                    prefix = "read_member" if kind == "member" else "read_index"
+                    current = self._emit(current, Access(place, "read", via=via), prefix)
+                    if via is None or (
+                        not preserve_named_loan and self.checked_scalar_read is not None and self.checked_scalar_read(expr)
+                    ):
+                        return current, ()
+                    return current, (via,)
+                if kind == "member":
+                    recv = expr.get("receiver") or expr.get("value")
+                    if isinstance(recv, dict):
+                        return self._lower_expr(current, recv)
+                else:
+                    current = self._eval_index_subexpressions(current, expr)
                 return current, ()
 
             borrow_info = _extract_borrow_expr(expr)
