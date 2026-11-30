@@ -830,6 +830,91 @@ Proof.
   rewrite <- !normalize_gexpr_sound. apply gpoly_allows_sound; exact H.
 Qed.
 
+Inductive BoundExpr : Type :=
+| BoundPoly (expr : GradeExpr NatBound)
+| BoundAdd (left right : BoundExpr)
+| BoundMul (left right : BoundExpr)
+| BoundMax (left right : BoundExpr).
+
+Fixpoint eval_bound_expr (rho : nat -> nat) (expr : BoundExpr) : nat :=
+  match expr with
+  | BoundPoly p => eval_gexpr (D := NatBound) rho p
+  | BoundAdd l r => eval_bound_expr rho l + eval_bound_expr rho r
+  | BoundMul l r => eval_bound_expr rho l * eval_bound_expr rho r
+  | BoundMax l r => Nat.max (eval_bound_expr rho l) (eval_bound_expr rho r)
+  end.
+
+Fixpoint bound_alternatives (expr : BoundExpr) : list (GradeExpr NatBound) :=
+  match expr with
+  | BoundPoly p => [p]
+  | BoundAdd l r =>
+      let rhs := bound_alternatives r in
+      flat_map (fun p => map (GAdd p) rhs) (bound_alternatives l)
+  | BoundMul l r =>
+      let rhs := bound_alternatives r in
+      flat_map (fun p => map (GMul p) rhs) (bound_alternatives l)
+  | BoundMax l r => bound_alternatives l ++ bound_alternatives r
+  end.
+
+Lemma bound_alternative_le : forall rho expr p,
+  In p (bound_alternatives expr) -> eval_gexpr (D := NatBound) rho p <= eval_bound_expr rho expr.
+Proof.
+  intros rho expr. induction expr as [poly | l IHl r IHr | l IHl r IHr | l IHl r IHr]; cbn.
+  - intros p [<- | []]. apply Nat.le_refl.
+  - intros p H. apply in_flat_map in H as [pl [Hl H]].
+    apply in_map_iff in H as [pr [<- Hr]].
+    change (eval_gexpr (D := NatBound) rho pl + eval_gexpr (D := NatBound) rho pr <=
+            eval_bound_expr rho l + eval_bound_expr rho r).
+    apply Nat.add_le_mono; eauto.
+  - intros p H. apply in_flat_map in H as [pl [Hl H]].
+    apply in_map_iff in H as [pr [<- Hr]].
+    change (eval_gexpr (D := NatBound) rho pl * eval_gexpr (D := NatBound) rho pr <=
+            eval_bound_expr rho l * eval_bound_expr rho r).
+    apply Nat.mul_le_mono; eauto.
+  - intros p H. apply in_app_iff in H as [Hl | Hr].
+    + exact (Nat.le_trans _ _ _ (IHl p Hl) (Nat.le_max_l _ _)).
+    + exact (Nat.le_trans _ _ _ (IHr p Hr) (Nat.le_max_r _ _)).
+Qed.
+
+Lemma bound_alternative_attained : forall rho expr,
+  exists p, In p (bound_alternatives expr) /\ eval_gexpr (D := NatBound) rho p = eval_bound_expr rho expr.
+Proof.
+  intros rho expr. induction expr as [poly | l IHl r IHr | l IHl r IHr | l IHl r IHr]; cbn.
+  - exists poly. auto.
+  - destruct IHl as [pl [Hl El]], IHr as [pr [Hr Er]].
+    exists (GAdd pl pr). split.
+    + apply in_flat_map. exists pl. split; [exact Hl | now apply in_map].
+    + change (eval_gexpr (D := NatBound) rho pl + eval_gexpr (D := NatBound) rho pr =
+              eval_bound_expr rho l + eval_bound_expr rho r).
+      now rewrite El, Er.
+  - destruct IHl as [pl [Hl El]], IHr as [pr [Hr Er]].
+    exists (GMul pl pr). split.
+    + apply in_flat_map. exists pl. split; [exact Hl | now apply in_map].
+    + change (eval_gexpr (D := NatBound) rho pl * eval_gexpr (D := NatBound) rho pr =
+              eval_bound_expr rho l * eval_bound_expr rho r).
+      now rewrite El, Er.
+  - destruct (Nat.le_ge_cases (eval_bound_expr rho l) (eval_bound_expr rho r)) as [H | H].
+    + destruct IHr as [p [Hp Ep]]. exists p. rewrite Nat.max_r by exact H.
+      split; [apply in_app_iff; now right | exact Ep].
+    + destruct IHl as [p [Hp Ep]]. exists p. rewrite Nat.max_l by exact H.
+      split; [apply in_app_iff; now left | exact Ep].
+Qed.
+
+Definition bound_expr_allowsb (demand allowance : BoundExpr) : bool :=
+  let allowances := bound_alternatives allowance in
+  forallb (fun p => existsb (gexpr_allowsb p) allowances) (bound_alternatives demand).
+
+Theorem bound_expr_allows_sound : forall demand allowance,
+  bound_expr_allowsb demand allowance = true ->
+  forall rho, eval_bound_expr rho demand <= eval_bound_expr rho allowance.
+Proof.
+  intros demand allowance H rho. unfold bound_expr_allowsb in H.
+  destruct (bound_alternative_attained rho demand) as [p [Hp Ep]]. rewrite <- Ep.
+  apply forallb_forall with (x := p) in H; [| exact Hp].
+  apply existsb_exists in H as [q [Hq Hpq]].
+  eapply Nat.le_trans; [exact (gexpr_allows_sound _ _ _ Hpq rho) | now apply bound_alternative_le].
+Qed.
+
 Fixpoint gvars_eqb (xs ys : gvars) : bool :=
   match xs, ys with
   | [], [] => true

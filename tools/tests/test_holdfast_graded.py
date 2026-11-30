@@ -56,6 +56,7 @@ _DOMAIN_PROOFS = (
     "bound_rejects_stale_dependency",
     "presence_reconstructs_dependency",
     "presence_cannot_recover_counts",
+    "bound_expr_allows_sound",
 )
 
 
@@ -663,6 +664,38 @@ Print Assumptions keep_double_id.
         ensure(status == 1 and not output and "fails exact type-use demand" in error, error)
 
 
+def _symbolic_bound_branches() -> None:
+    source = """module GradedBranches;
+
+public definition Nat Apply<grade q : NatBound, grade r : NatBound>(
+    bool first @ NatBound(1),
+    Fn(Nat value @ q) -> Nat left @ NatBound(1),
+    Fn(Nat value @ r) -> Nat right @ NatBound(1),
+    Nat sample @ NatBound(q + r)
+) => if (first) left(sample) else right(sample);
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-graded-branches-") as temporary:
+        directory = Path(temporary)
+        candidate = directory / "GradedBranches.hf"
+        candidate.write_text(source, encoding="utf-8")
+        status, output, error = _source_command(candidate, "Apply", "--domain", "NatBound")
+        ensure(status == 0, error)
+        report = json.loads(output)
+        ensure("BoundMax" in report["gallina"], "symbolic replay lost the branch maximum")
+        verify_source_certificate(directory, report["kernel_sha256"], report["gallina"], "source_check_core_sub_sound")
+        status, output, error = _elaborate_command(candidate)
+        ensure(status == 0 and bool(output), error)
+
+        weakened = source.replace("NatBound(q + r)", "NatBound(q)")
+        reversed_branches = weakened.replace("left(sample) else right(sample)", "right(sample) else left(sample)")
+        for body in (weakened, reversed_branches):
+            candidate.write_text(body, encoding="utf-8")
+            for status, output, error in (_elaborate_command(candidate),
+                                          _source_command(candidate, "Apply", "--domain", "NatBound")):
+                ensure(status == 1 and not output and
+                       ":7:5: grade: binder 'sample' fails symbolic bounded computation demand" in error, error)
+
+
 def _domains_and_grade_polymorphism() -> None:
     dom_poly = TOOLS / "tests" / "fixtures" / "graded-domains-polymorphism.hf"
     ind_fam = TOOLS / "tests" / "fixtures" / "graded-inductive-families.hf"
@@ -1112,6 +1145,8 @@ def cases() -> list[Case]:
             Case("graded locals keep Box and dependent callback types", _graded_let_modal, lane="toolchain"),
             Case("default elaboration checks source grades before Gallina emission", _default_source_replay, lane="toolchain"),
             Case("explicit (s, r) type grades and Presence domain source replay", _type_grades_and_presence_replay,
+                 lane="toolchain"),
+            Case("symbolic natural bounds check both branches before emission", _symbolic_bound_branches,
                  lane="toolchain"),
             Case("custom domain, inductive families, grade polymorphism, local inference, and CLI replay",
                  _domains_and_grade_polymorphism, lane="toolchain"),

@@ -231,6 +231,13 @@ symbolic grade polynomials, custom `domain` declarations and
 `<grade q : D>` polymorphism. Failures identify the relevant source spans.
 [Unified graded replay](../../tools/tests/test_holdfast_graded.py#_domains_and_grade_polymorphism) · [General modal replay](../../tools/tests/test_holdfast_graded_modal.py#_general_modal_source_replay) · [Sums and presence replay](../../tools/tests/test_holdfast_graded_modal.py#_sums_and_presence_modal_replay)
 
+Symbolic `NatBound` demand takes the maximum of branch demands. Rocq checks
+the bound under every grade assignment, including when a callable consumes
+`q` uses in one branch and `r` in the other. An allowance of `q + r` admits
+that demand. An allowance of `q` requires evidence that it also bounds `r`.
+Failed symbolic checks report the binder's source span.
+[Branch replay](../../tools/tests/test_holdfast_graded.py#_symbolic_bound_branches) · [Bound checker soundness](../../tools/rocq/graded_domains.v#bound_expr_allows_sound)
+
 Use `--infer-grades` to infer omitted local grades and `@ _`
 placeholders before replay. The `derive-combinator` and
 `synthesize-graded` commands exercise bounded derivation and search.
