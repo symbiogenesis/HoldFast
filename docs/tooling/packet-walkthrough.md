@@ -35,16 +35,18 @@ A three-byte packet reaches `pkt[3]` without a bounds proof.
 python tools/run.py holdfast-parser packet-example "56 02 FF 01 11 22"
 ```
 
-Length and flags pass. The validator copies the two payload bytes before
-checking the supplied `FF` against `5A ^ 02 ^ 11 ^ 22`, or `6B`.
+Length and flags pass. The validator checks the supplied `FF` against
+`5A ^ 02 ^ 11 ^ 22`, or `6B`, before copying the packet. The working bytes
+were cleared after the framing guard.
 
 ```text
 Err(ChecksumRejected)
 after  00 00 00 00 00 00 00 00 A5
 ```
 
-Change `dst.Fill(0, 8, 0x00)` to clear nine bytes. That would wipe the caller's
-`A5` and overrun an eight-byte destination. The checker reports an unproved bound.
+Change the `dst.Fill(0, 8, 0x00)` immediately after the framing guard to clear
+nine bytes. That would wipe the caller's `A5` and overrun an eight-byte
+destination. The checker reports an unproved bound.
 
 ## Success returns a read-only view of the destination
 
@@ -61,12 +63,14 @@ payload 11 22
 after  56 02 6B 01 11 22 00 00 A5
 ```
 
-Change `let payloadView` to `var payloadView` and insert this write before
-the return. Index zero exists and the binding is mutable, but `.ReadOnly()`
-removed write permission. The diagnostic names `Span.CanWrite`.
+Replace the success return with these statements. The write has an in-bounds
+index and a mutable binding. The view's read-only permission causes the checker
+to refuse it at `Span.CanWrite`.
 
 ```hf
+var payloadView = dst.Slice(4, payloadLen).ReadOnly();
 if (payloadLen > 0) { payloadView[0] = 0x00; }
+return Ok(ValidatedPacket(payloadLen, in payloadView));
 ```
 
 Replay the original proofs in Rocq and run Sail capability controls with

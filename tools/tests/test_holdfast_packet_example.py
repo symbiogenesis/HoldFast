@@ -32,14 +32,18 @@ def _walkthrough_edits() -> None:
     root = TOOLS.parent
     validator = (root / EXAMPLE).read_text(encoding="utf-8")
     framing_guard = "    if (dst.Length < 8 || pkt.Length < 4 || !dst.Disjoint(pkt))\n    {"
-    view = "let payloadView = dst.Slice(4, payloadLen).ReadOnly();"
+    clear = "\n    dst.Fill(0, 8, 0x00);\n    let magic"
+    view = "return Ok(ValidatedPacket(payloadLen, in dst.Slice(4, payloadLen).ReadOnly()));"
+    write_view = (
+        "var payloadView = dst.Slice(4, payloadLen).ReadOnly();\n"
+        "    if (payloadLen > 0) { payloadView[0] = 0x00; }\n"
+        "    return Ok(ValidatedPacket(payloadLen, in payloadView));"
+    )
     edits = (
         (framing_guard, framing_guard.replace("pkt.Length < 4", "pkt.Length < 3"),
          "Span index is within Span.Length bounds"),
-        ("        dst.Fill(0, 8, 0x00);", "        dst.Fill(0, 9, 0x00);",
-         "Span.Fill subrange"),
-        (view, view.replace("let ", "var ") + "\n    if (payloadLen > 0) { payloadView[0] = 0x00; }",
-         "write permission (Span.CanWrite)"),
+        (clear, clear.replace("0, 8,", "0, 9,"), "Span.Fill subrange"),
+        (view, write_view, "write permission (Span.CanWrite)"),
     )
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "packet.hf"
