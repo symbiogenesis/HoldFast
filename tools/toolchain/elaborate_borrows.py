@@ -1267,13 +1267,14 @@ class _BorrowMixin:
                     else_exits = else_stmts[-1]["kind"] in exits
                     if then_exits != else_exits:
                         # Check the surviving tail with its guard and the arm's writes.
+                        # Keep the arm's block so scoped cleanup runs before the tail.
                         # [Loop exits](../../docs/language/core-design.md#loans-and-control-flow)
-                        leave_scope: Node = {"kind": "guard_scope", "span": stmt["span"], "locals": tuple(cur_env)}
-                        tail = [leave_scope, *statements[idx + 1:]]
+                        # [Scoped disposal](../../docs/language/reference.md#statements-and-control-flow)
+                        tail = statements[idx + 1:]
                         if then_exits:
-                            else_stmts = [*else_stmts, *tail]
+                            else_stmts = [self.node(else_raw), *tail]
                         else:
-                            then_stmts = [*then_stmts, *tail]
+                            then_stmts = [then_node, *tail]
                         tail_in_arm = True
                 yes_guard = self._branch_guard(cond_t, True)
                 no_guard = self._branch_guard(cond_t, False)
