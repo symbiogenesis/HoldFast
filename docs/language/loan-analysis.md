@@ -242,7 +242,10 @@ retain their writeback on exit. The statements that follow each guard are
 checked under its false condition. When one arm of an explicit `if`/`else`
 ends with `break`, `continue`, or `return`, the remaining body is checked
 under the surviving arm's guard and writeback. The arm's local names expire
-before the remaining body. A borrowed return must survive the writes on its path.
+and its `using` resources are disposed before the remaining body. A borrowed
+return must survive the writes on its path.
+[Scoped cleanup](first-release.md#scoped-cleanup-and-receiver-calls)
+
 Rocq checks the view, descriptor restoration, byte writeback and frame for
 a hit, a break, exhaustion and an empty range starting at the upper bound.
 [Source](../../tools/tests/fixtures/lending-range-exits.hf) ·

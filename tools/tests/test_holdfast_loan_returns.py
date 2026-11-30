@@ -1428,6 +1428,17 @@ def _lending_range_exits(*, batch: rocq_cache.BatchChecker | None = None) -> Non
         )
         for arms in explicit_arms
     ]
+    scoped_guard = explicit_guards[0].replace(
+        b"module LendingRangeExits;",
+        b"""module LendingRangeExits;
+public interface IDispose { Unit Dispose(in This value); }
+public record PrefixHandle(byte Byte);
+public impl PrefixHandle : IDispose { public Unit Dispose(in PrefixHandle value) => (); }
+""",
+    ).replace(
+        write_prefix,
+        b"            using let prefix = PrefixHandle(45u8);\n            buf[0usize] = prefix.Byte;",
+    )
     with parser.cached_build(TOOLS.parent) as compiled:
         gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
         guarded_gallina = elaborate(
@@ -1437,6 +1448,7 @@ def _lending_range_exits(*, batch: rocq_cache.BatchChecker | None = None) -> Non
             elaborate(candidate, parser.parse_source(compiled, candidate, surface=True)).gallina
             for candidate in explicit_guards
         ]
+        scoped_gallina = elaborate(scoped_guard, parser.parse_source(compiled, scoped_guard, surface=True)).gallina
         unreachable_tail = guarded_source.replace(b"if (!accept)", b"if (true)").replace(
             b"assert accept;\n        let selected = buf.Slice(i, 1usize).ReadOnly();\n        return Ok(ByteView(in selected));",
             b"assert false;\n        return Err(false);",
@@ -1489,9 +1501,12 @@ def _lending_range_exits(*, batch: rocq_cache.BatchChecker | None = None) -> Non
             ensure(error.kind == "type" and (error.line, error.column) == (line, column) and message in error.message,
                    f"wrong refusal for the returning range at {error.line}:{error.column}: {error}")
 
-    [filter_bytes] = re.findall(r"^Definition (holdfast_d\d+_MarkUntilNonZero) :", gallina, re.MULTILINE)
-    [view_bytes] = re.findall(r"^Definition (holdfast_d\d+_ByteView_Bytes) :", gallina, re.MULTILINE)
-    proof = rf"""
+    replays = [(gallina, 44), (guarded_gallina, 44), (scoped_gallina, 45)]
+    replays.extend((emitted, 45) for emitted in explicit_gallina)
+    for emitted, prefix in replays:
+        [filter_bytes] = re.findall(r"^Definition (holdfast_d\d+_MarkUntilNonZero) :", emitted, re.MULTILINE)
+        [view_bytes] = re.findall(r"^Definition (holdfast_d\d+_ByteView_Bytes) :", emitted, re.MULTILINE)
+        proof = rf"""
 Import HoldFast_LendingRangeExits.
 Local Definition byte := holdfast_int 0.
 Local Definition word n := holdfast_mk_int 4 (holdfast_nat_to_bits 64 n).
@@ -1514,7 +1529,7 @@ Local Definition observe buf start accept :=
   (view, (read post 0, read post 1, read post 2, read post 3, read post 4)).
 Example lending_range_paths :
   observe (buffer 7 31) 1 true =
-    (inr (7, (word 21, word 1, true, true, false)), (hit_prefix, 9, 7, 31, 61)) /\
+    (inr (7, (word 21, word 1, true, true, false)), ({prefix}, 9, 7, 31, 61)) /\
   observe (buffer 7 31) 1 false = (inl false, (44, 9, 7, 31, 61)) /\
   observe (buffer 0 0) 1 true = (inl false, (44, 9, 9, 9, 61)) /\
   observe (buffer 7 31) 4 true = (inl false, (44, 0, 7, 31, 61)).
@@ -1523,10 +1538,7 @@ Theorem lending_range_preserves_descriptor : forall buf start accept,
   shape ({filter_bytes}_post_buf buf start accept) = shape buf.
 Proof. reflexivity. Qed.
 """
-    replays = [(gallina, 44), (guarded_gallina, 44)]
-    replays.extend((emitted, 45) for emitted in explicit_gallina)
-    for emitted, prefix in replays:
-        _replay_view_proof(emitted, proof.replace("hit_prefix", str(prefix)), "LendingRangeExits", [
+        _replay_view_proof(emitted, proof, "LendingRangeExits", [
             "lending_range_paths", "lending_range_preserves_descriptor",
         ], batch=batch)
 
