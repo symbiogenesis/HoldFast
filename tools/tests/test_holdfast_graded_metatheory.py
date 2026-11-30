@@ -1114,6 +1114,13 @@ Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_own
 
 Definition changed_extent_owner := span_write initial_owner (at_index 3) (byte 10).
 
+Lemma saved_extent_outcomes : forall failure,
+  result (run_nested_slice_argument (save_extent failure) initial_owner) =
+    (match failure with Some reason => Failed reason | None => Returned 21 end) /\\
+  result (run_nested_slice_argument (save_extent failure) changed_extent_owner) =
+    (match failure with Some reason => Failed reason | None => Returned 10 end).
+Proof. intro failure. vm_compute. split; reflexivity. Qed.
+
 Lemma overwritten_extents_leave_related_owners :
   span_state_agrees (after_extent initial_owner) (after_extent changed_extent_owner).
 Proof.
@@ -1135,7 +1142,9 @@ Proof.
     {law} record_checked record_erasure_wf).
   - apply overwritten_extents_leave_related_owners.
   - reflexivity.
-  - destruct first_failure as [reason |]; [reflexivity |].
+  - destruct (saved_extent_outcomes first_failure) as [left_outcome right_outcome].
+    rewrite left_outcome, right_outcome.
+    destruct first_failure as [reason |]; [reflexivity |].
     intro payload. exists (erased_input 21 payload), (payload + payload), (payload + payload).
     split; [apply (record_inputs_related 21 payload) |].
     split; [apply (record_inputs_related 10 payload) |].
@@ -1278,7 +1287,9 @@ Proof.
   - intros extent sample. exists (sample + sample). reflexivity.
   - apply overwritten_extents_leave_related_owners.
   - reflexivity.
-  - destruct failure; reflexivity || exact I.
+  - destruct (saved_extent_outcomes failure) as [left_outcome right_outcome].
+    rewrite left_outcome, right_outcome.
+    destruct failure; [reflexivity | exact I].
 Qed.
 
 Definition overlapping_steps := map (fun base => lending_step base None) [0; 2; 1].
