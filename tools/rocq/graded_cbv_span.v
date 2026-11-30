@@ -140,6 +140,25 @@ Proof.
   - split; reflexivity.
 Qed.
 
+Lemma nested_slice_argument_preserves_trace_frame : forall argument owner index,
+  (forall value, ~ In (ElementWritten index value) (trace (run_nested_slice_argument argument owner))) ->
+  span_read (final_state (run_nested_slice_argument argument owner)) index = span_read owner index.
+Proof.
+  intros argument owner index framed.
+  rewrite nested_slice_argument_writeback.
+  destruct (writable_span_range (outer_start argument) (outer_length argument) owner) eqn:outer;
+    [| reflexivity].
+  cbn [andb].
+  destruct (usable_slice (inner_slice argument)
+    (span_slice owner (outer_start argument) (outer_length argument))) eqn:inner; [| reflexivity].
+  apply holdfast_Span_Read_write_other_ne. unfold holdfast_int_ne, holdfast_not.
+  destruct (holdfast_int_eq 4 (nested_owner_index argument) index) eqn:same; [| reflexivity].
+  exfalso. apply holdfast_int_eq_true in same. subst index.
+  apply (framed (replacement (inner_slice argument))).
+  unfold run_nested_slice_argument. rewrite outer. unfold run_slice_argument. rewrite inner.
+  cbn [trace map outer_coordinates app In]. unfold nested_owner_index. auto.
+Qed.
+
 Theorem span_sequence_preserves_owner : forall arguments values body owner,
   let final := final_state (evaluate_span_sequence arguments values body owner) in
   span_descriptor final = span_descriptor owner /\
