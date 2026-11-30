@@ -727,6 +727,17 @@ public definition (Nat, Vec<A, (frame.Extent + frame.Extent)>) Read<A>(Provider.
     match (frame) as whole : (Nat, Vec<A, (whole.Extent + whole.Extent)>) {
         Provider.Frame(Extent: extent, Samples: payload) => (extent, payload),
     };
+public definition (Nat, Vec<A, (frame.Extent + frame.Extent)>) ReadLet<A>(Provider.Frame<A> frame @ NatExact(1)) =>
+    let Provider.Frame(Extent: extent, Samples: payload) = frame in (extent, payload);
+public definition Provider.Frame<A> CopyNested<A>(Provider.Frame<A> frame @ NatExact(1)) =>
+    let repacked @ NatExact(1) = (let Provider.Frame(Extent: extent, Samples: payload) = frame in
+        Provider.Frame<A>(extent, Samples: payload))
+    in repacked;
+public Provider.Frame<Nat> CopyLet(Provider.Frame<Nat> frame @ NatExact(1))
+{
+    let Provider.Frame(Extent: extent, Samples: payload) = Provider.Keep(type Nat, frame);
+    return Provider.Frame<Nat>(extent, Samples: payload);
+}
 """
     located = re.compile(r"^build-package:[1-9]\d*:[1-9]\d*: \w+: module 'FrameClient':", re.MULTILINE)
     with tempfile.TemporaryDirectory(prefix="holdfast-polymorphic-indexed-record-") as temporary:
@@ -755,25 +766,35 @@ public definition (Nat, Vec<A, (frame.Extent + frame.Extent)>) Read<A>(Provider.
             modules = json.loads(checked)["modules"]
             emitted = str(modules["FrameClient"])
             ensure(f"Graded replay Keep {domain}: SHA256" in str(modules["FrameProvider"])
-                   and all(f"Graded replay {name} {domain}: SHA256" in emitted for name in ("Build", "Read")),
+                   and all(f"Graded replay {name} {domain}: SHA256" in emitted
+                           for name in ("Build", "Read", "ReadLet", "CopyNested", "CopyLet")),
                    "locked polymorphic record build omitted provider or caller replay")
 
             [module_name] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
             [build] = re.findall(r"^Definition (\S+_Build) :", emitted, re.MULTILINE)
             [read] = re.findall(r"^Definition (\S+_Read) :", emitted, re.MULTILINE)
+            [read_let] = re.findall(r"^Definition (\S+_ReadLet) :", emitted, re.MULTILINE)
+            [copy_nested] = re.findall(r"^Definition (\S+_CopyNested) :", emitted, re.MULTILINE)
+            [copy_let] = re.findall(r"^Definition (\S+_CopyLet) :", emitted, re.MULTILINE)
+            frame = f"({build} A n samples)"
             proof, _ = rocq_cache.use_cached_prelude(emitted + f"""
 Import {module_name}.
 Theorem polymorphic_frame_round_trip :
   forall (A : Type) n (samples : @holdfast_Vec A (n + n)),
-    {read} A ({build} A n samples) = (n, samples).
+    {read} A {frame} = (n, samples) /\\ {read_let} A {frame} = (n, samples) /\\
+    {read_let} A ({copy_nested} A {frame}) = (n, samples).
+Proof. repeat split; reflexivity. Qed.
+Theorem frame_copy_round_trip : forall n (samples : @holdfast_Vec nat (n + n)),
+  {read_let} nat ({copy_let} ({build} nat n samples)) = (n, samples).
 Proof. reflexivity. Qed.
 Print Assumptions polymorphic_frame_round_trip.
+Print Assumptions frame_copy_round_trip.
 """, workspace)
             unit = f"PolymorphicFrame{domain}"
             (workspace / f"{unit}.v").write_text(proof, encoding="utf-8")
             replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
                                     capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
-            solver_ledger.audit(replay.stdout, 1, unit, ())
+            solver_ledger.audit(replay.stdout, 2, unit, ())
             rocq_cache.check_kernel(workspace, [unit])
 
             for original, replacement, diagnostic in (
@@ -786,6 +807,11 @@ Print Assumptions polymorphic_frame_round_trip.
                 ("(Extent: extent, Samples: payload)", "(Extent: extent, payload)",
                  "positional pattern arguments cannot follow a labeled pattern argument"),
                 (f"frame @ {domain}({allowance})", f"frame @ {domain}(0)", "computation demand"),
+                (f"ReadLet<A>(Provider.Frame<A> frame @ {domain}({allowance}))",
+                 f"ReadLet<A>(Provider.Frame<A> frame @ {domain}({allowance}, 0))", "type-use demand"),
+                ("let Provider.Frame(Extent: extent, Samples: payload) = frame",
+                 "let Provider.Frame(Extent: extent, Extent: payload) = frame",
+                 "expected pattern field label 'Samples', got 'Extent'"),
             ):
                 ensure(original in consumer_source, f"missing polymorphic frame control {original!r}")
                 client.write_text(consumer_source.replace(original, replacement, 1), encoding="utf-8")

@@ -2979,6 +2979,17 @@ class _CoreLowerer:
             if bname is None:
                 pat = cast("Node", binding["pattern"])
                 if pat["kind"] == "constructor_pattern":
+                    if isinstance(rhs_ty, IRSigma) and rhs_ty.nominal_name is not None:
+                        motive_uid = self._fresh_uid()
+                        motive = expected_ty
+                        if motive is not None and isinstance(rhs_term, IRVar):
+                            # Abstract the stable scrutinee from the expected type for
+                            # [motive specialization](../../docs/extensions/graded-foundation.md#dependent-data-and-elimination).
+                            motive = _subst_uid_ty(motive, rhs_term.uid, rep_idx=IRIdxVar(motive_uid))
+                        return self._lower_pair_elimination(
+                            pat, rhs_term, rhs_ty, body_node, env, gvars,
+                            motive_uid=motive_uid, expected_ty=motive,
+                        )
                     return self._lower_single_constructor_unpack(
                         pat, rhs_term, rhs_ty, body_node, expected_ty, env, gvars,
                     )
@@ -3374,6 +3385,74 @@ class _CoreLowerer:
         return IRLetPair(xuid, yuid, xname, yname, tuple(_span(sub_pats[0])), tuple(_span(sub_pats[1])),
                          s, _gzero(self.domain), muid, expected_ty or bod_ty, rhs_term, bod)
 
+    def _lower_pair_elimination(
+        self,
+        pat: Node,
+        scrut_term: IRTerm,
+        scrut_ty: IRSigma,
+        body_node: Node,
+        env: Mapping[str, tuple[int, str, IRTy]],
+        gvars: Mapping[str, int],
+        *,
+        motive_uid: int,
+        expected_ty: IRTy | None,
+        motive_node: Node | None = None,
+        kappa: GExpr | None = None,
+    ) -> IRLetPair:
+        if pat["kind"] == "constructor_pattern":
+            pat_cname = _name(pat["name"])
+            pat_record = self._resolve_record_spec(pat_cname, pat)
+            if (scrut_ty.nominal_name is not None
+                    and (pat_record is None or pat_record.identity != scrut_ty.nominal_name)):
+                record_name = self.record_specs[scrut_ty.nominal_name].name
+                raise self.protocol.error(
+                    "grade",
+                    f"inferred graded type differs from the declared dependent type ('{pat_cname}' vs '{record_name}')",
+                    pat,
+                )
+            pargs = (self._record_pattern_arguments(pat_record, pat) if pat_record is not None
+                     else cast("list[Node]", pat["arguments"]))
+        elif pat["kind"] == "tuple_pattern":
+            pargs = cast("list[Node]", pat["patterns"])
+        else:
+            raise self.protocol.error("grade", "expected constructor or tuple pattern for pair", pat)
+        if len(pargs) != 2:
+            raise self.protocol.error("grade", "pair pattern requires 2 binders", pat)
+        for argument in pargs:
+            if argument["kind"] != "binding_pattern":
+                raise self.protocol.error("unsupported", "graded pair patterns require binding patterns", argument)
+        xpat, ypat = pargs
+        xname, yname = _name(xpat["name"]), _name(ypat["name"])
+        xuid, yuid = self._fresh_uid(), self._fresh_uid()
+        motive_ty = expected_ty
+        if motive_node is not None:
+            mot_env = dict(env)
+            mot_env[_name(motive_node["name"])] = (motive_uid, "record_scrut", scrut_ty)
+            motive_ty = self._lower_type(cast("Node", motive_node["type"]), mot_env, gvars)
+        analyzer = _IRAnalyzer(self.domain)
+        zero = _gzero(self.domain)
+        bod_env = dict(env)
+        snd_ty = _subst_uid_ty(scrut_ty.snd_ty, scrut_ty.uid, rep_idx=IRIdxVar(xuid), rep_ty=IRTVar(xuid))
+        bod_env[xname] = (xuid, "val", scrut_ty.fst_ty)
+        bod_env[yname] = (yuid, "val", snd_ty)
+        bod_exp = (analyzer._subst_pair_ty(motive_ty, motive_uid, IRIdxVar(xuid), IRIdxVar(yuid))
+                   if motive_ty is not None else None)
+        bod_term = self._lower_expr(body_node, bod_env, gvars, expected_ty=bod_exp)
+        analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
+        analyzer.env_types.update({xuid: scrut_ty.fst_ty, yuid: snd_ty})
+        bod_ty, uses, _ = analyzer.infer(bod_term)
+        if motive_ty is None:
+            if {xuid, yuid}.intersection(analyzer.ty_demand(bod_ty)):
+                raise self.protocol.error("grade", "dependent record let requires an expected result type", body_node)
+            motive_ty = bod_ty
+        if kappa is None:
+            kappa = analyzer.ty_demand(motive_ty).get(motive_uid, zero)
+        s_g = _gexpr_join(uses.get(xuid, zero), uses.get(yuid, zero), self.domain)
+        if xpat.get("grade") is not None:
+            s_g, _, _ = self._parse_grade_ann(cast("Node", xpat["grade"]), xpat, gvars)
+        return IRLetPair(xuid, yuid, xname, yname, tuple(_span(xpat)), tuple(_span(ypat)),
+                         s_g, kappa, motive_uid, motive_ty, scrut_term, bod_term)
+
     def _lower_match_expr(
         self,
         node: Node,
@@ -3429,60 +3508,12 @@ class _CoreLowerer:
         if isinstance(scrut_ty, IRSigma):
             if len(cases) != 1:
                 raise self.protocol.error("grade", "dependent record match requires 1 branch", node)
-            pat = cast("Node", cases[0]["pattern"])
-            if pat["kind"] == "constructor_pattern":
-                pat_cname = _name(pat["name"])
-                pat_record = self._resolve_record_spec(pat_cname, pat)
-                if (scrut_ty.nominal_name is not None
-                        and (pat_record is None or pat_record.identity != scrut_ty.nominal_name)):
-                    record_name = self.record_specs[scrut_ty.nominal_name].name
-                    raise self.protocol.error(
-                        "grade",
-                        f"inferred graded type differs from the declared dependent type ('{pat_cname}' vs '{record_name}')",
-                        pat,
-                    )
-                pargs = (self._record_pattern_arguments(pat_record, pat) if pat_record is not None
-                         else cast("list[Node]", pat["arguments"]))
-            elif pat["kind"] == "tuple_pattern":
-                pargs = cast("list[Node]", pat["patterns"])
-            else:
-                raise self.protocol.error("grade", "expected constructor or tuple pattern for pair", pat)
-            if len(pargs) != 2:
-                raise self.protocol.error("grade", "pair pattern requires 2 binders", pat)
-            for argument in pargs:
-                if argument["kind"] != "binding_pattern":
-                    raise self.protocol.error("unsupported", "graded pair patterns require binding patterns", argument)
-            xname = _name(pargs[0]["name"])
-            yname = _name(pargs[1]["name"])
-            xuid = self._fresh_uid()
-            yuid = self._fresh_uid()
-            mot_env = dict(env)
-            mot_env[mot_var] = (muid, "record_scrut", scrut_ty)
-            motive_ty = (
-                self._lower_type(cast("Node", motive_node["type"]), mot_env, gvars)
-                if motive_node is not None else (expected_ty if expected_ty is not None else IRNat())
+            arm = cases[0]
+            return self._lower_pair_elimination(
+                cast("Node", arm["pattern"]), scrut_term, scrut_ty, cast("Node", arm["value"]), env, gvars,
+                motive_uid=muid, expected_ty=expected_ty if expected_ty is not None else IRNat(), motive_node=motive_node,
+                kappa=kappa_g if explicit_kappa else None,
             )
-            if not explicit_kappa:
-                kappa_g = an.ty_demand(motive_ty).get(muid, _gzero(self.domain))
-            bod_env = dict(env)
-            bod_env[xname] = (xuid, "val", scrut_ty.fst_ty)
-            snd_ty = _subst_uid_ty(scrut_ty.snd_ty, scrut_ty.uid, rep_idx=IRIdxVar(xuid), rep_ty=IRTVar(xuid))
-            bod_env[yname] = (yuid, "val", snd_ty)
-            bod_exp = an._subst_pair_ty(motive_ty, muid, IRIdxVar(xuid), IRIdxVar(yuid))
-            bod_term = self._lower_expr(cast("Node", cases[0]["value"]), bod_env, gvars, expected_ty=bod_exp)
-            # Determine s from x and y uses in bod_term
-            bod_an = _IRAnalyzer(self.domain)
-            bod_an.env_types.update(an.env_types)
-            bod_an.env_types[xuid] = scrut_ty.fst_ty
-            bod_an.env_types[yuid] = snd_ty
-            _, u_b, _ = bod_an.infer(bod_term)
-            ux = u_b.get(xuid, _gzero(self.domain))
-            uy = u_b.get(yuid, _gzero(self.domain))
-            s_g = _gexpr_join(ux, uy, self.domain)
-            if pargs[0].get("grade") is not None:
-                s_g, _, _ = self._parse_grade_ann(cast("Node", pargs[0]["grade"]), pargs[0], gvars)
-            return IRLetPair(xuid, yuid, xname, yname, tuple(_span(pargs[0])), tuple(_span(pargs[1])),
-                             s_g, kappa_g, muid, motive_ty, scrut_term, bod_term)
 
         # Lower Sum match (2 constructors)
         if isinstance(scrut_ty, IRSum):
@@ -3590,7 +3621,7 @@ class _CoreLowerer:
                 return cast("Node", last["value"])
             raise self.protocol.error("unsupported", "graded function block must end in a return expression", last)
         head = stmts[0]
-        if head["kind"] not in {"let", "var", "typed_local"}:
+        if head["kind"] not in {"let", "let_pattern", "var", "typed_local"}:
             raise self.protocol.error("unsupported", f"statement '{head['kind']}' in graded function is unsupported", head)
         return {
             "kind": "let_expression",
