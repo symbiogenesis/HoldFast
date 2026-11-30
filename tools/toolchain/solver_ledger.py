@@ -7,7 +7,7 @@ Acceptance requires an empty ledger.
 
 import hashlib
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from toolchain import proofenv
@@ -294,11 +294,30 @@ def audit(output: str, audited: int, module: str,
     """Return sorted ledger axioms reported by Print Assumptions for audited exports.
     Refuse extra assumptions, missing reports and axioms used by no export.
     """
+    allowed = {f"{module}.{entry.axiom}": f"{module}.{entry.axiom}" for entry in entries}
+    return _finish_audit(_audit_names(output, audited, allowed), set(allowed))
+
+
+def audit_linked(reports: Sequence[tuple[str, int]], axioms: Sequence[str]) -> list[str]:
+    """Resolve the Rocq audit's qualified axiom names inside the exact linked closure."""
+    allowed: dict[str, str] = {}
+    for qualified in axioms:
+        _, module, axiom = qualified.split(".")
+        for name in (qualified, f"{module}.{axiom}"):
+            if name in allowed and allowed[name] != qualified:
+                raise ValueError(f"ambiguous linked assumption name: {name}")
+            allowed[name] = qualified
+    reported: set[str] = set()
+    for output, audited in reports:
+        reported.update(_audit_names(output, audited, allowed))
+    return _finish_audit(reported, set(axioms))
+
+
+def _audit_names(output: str, audited: int, allowed: Mapping[str, str]) -> set[str]:
     lines = [line.rstrip() for line in output.splitlines() if line.strip()]
     reports = sum(1 for line in lines if line in {"Closed under the global context", "Axioms:"})
     if reports != audited:
         raise ValueError(f"expected {audited} assumption reports, found {reports}")
-    allowed = {f"{module}.{entry.axiom}" for entry in entries}
     reported: set[str] = set()
     in_axioms = False
     has_axiom = False
@@ -319,12 +338,17 @@ def audit(output: str, audited: int, module: str,
         name = match["name"]
         if name not in allowed:
             raise ValueError(f"exports depend on an unledgered assumption: {name}")
-        reported.add(name)
+        reported.add(allowed[name])
         has_axiom = True
     if in_axioms and not has_axiom:
         raise ValueError("empty or malformed kernel assumption report")
-    if reported != allowed:
-        raise ValueError(f"ledger axioms not reported by any export: {sorted(allowed - reported)}")
+    return reported
+
+
+def _finish_audit(reported: set[str], expected: set[str]) -> list[str]:
+    missing = expected - reported
+    if missing:
+        raise ValueError(f"ledger axioms not reported by any export: {sorted(missing)}")
     return sorted(reported)
 
 

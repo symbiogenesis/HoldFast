@@ -22,7 +22,7 @@ from tests.test_holdfast_elaborate import (
 from tests.test_holdfast_packages import _write
 from toolchain import mathematical_authoring, packages, parser, proofenv, rocq_cache
 from toolchain.elaborate import elaborate_package
-from toolchain.elaborate_types import PackageScope
+from toolchain.elaborate_types import PROOF_PRELUDE, PackageScope
 
 INDEPENDENT_CASES = True
 
@@ -181,7 +181,27 @@ public definition bool UsedMarker() => Marker() is Ok(_);
         lock, output = workspace / "lock.json", workspace / "bundle.json"
         packages.lock_package(TOOLS.parent, workspace, "consumer", "v1", lock)
         packages.build_package(TOOLS.parent, workspace, lock, output)
-        _kernel_consumer(json.loads(output.read_bytes())["modules"]["Consumer"], "UsedMarker", "true")
+        standalone = json.loads(output.read_bytes())
+        _kernel_consumer(standalone["modules"]["Consumer"], "UsedMarker", "true")
+        packages.build_package(TOOLS.parent, workspace, lock, output, linked_proofs=True)
+        linked = json.loads(output.read_bytes())
+        provider_file = linked["modules"]["Readings"]["file"]
+        client_file = linked["modules"]["Consumer"]["file"]
+        files = linked["files"]
+        ensure(linked["schema"] == 2 and linked["lock_sha256"] == standalone["lock_sha256"]
+               and linked["file_order"] == [f"{PROOF_PRELUDE}.v", provider_file, client_file],
+               "linked bundle changed its locked closure or build order")
+        [operation] = re.findall(r"^Definition (\w+_Read) :", files[provider_file], re.MULTILINE)
+        ensure(f"Opaque {operation}." in files[client_file]
+               and f"Definition {operation} " not in files[client_file],
+               "linked importer lost provider opacity or copied its body")
+        units = [(name, files[name].encode("utf-8")) for name in linked["file_order"]]
+        ensure(sum(len(source) for _, source in units) < sum(len(source) for source in standalone["modules"].values()),
+               "the linked proof graph duplicated standalone support")
+        proof_dir = workspace / "proofs"
+        proof_dir.mkdir()
+        rocq_cache.materialize_units(proof_dir, units, use_default_cache=False)
+        rocq_cache.check_kernel(proof_dir, [Path(filename).stem for filename, _ in units])
 
 
 def cases() -> list[Case]:

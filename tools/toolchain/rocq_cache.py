@@ -22,11 +22,8 @@ from toolchain.hashing import file_sha256, sha256_bytes
 type CompileFn = Callable[[list[str], Path, str], subprocess.CompletedProcess[str]]
 
 _PRELUDE_UNIT = "HoldFastPrelude"
-_PRELUDE_REQUIRES = "From Corelib Require Init.Datatypes Init.Nat Init.Logic Init.Specif Init.Peano.\n"
-_PRELUDE_IMPORTS = (
-    "Export HoldFastPrelude.\n"
-    "Import Init.Datatypes Init.Nat Init.Logic Init.Specif Init.Peano.\n"
-)
+_PRELUDE_REQUIRES = elaborate_types.PROOF_PRELUDE_REQUIRE
+_PRELUDE_IMPORTS = f"Export {_PRELUDE_UNIT}.\n" + elaborate_types.PROOF_PRELUDE_IMPORT
 
 def support_cache_root() -> Path | None:
     """Return the persistent native Rocq `.vo` cache root, or `None` if unavailable."""
