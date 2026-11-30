@@ -21,8 +21,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TextIO, cast, override
 
-from toolchain import graded_inference as gi
 from toolchain import graded_demand_graph, parser, proofenv, rocq_cache
+from toolchain import graded_inference as gi
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_intrinsics import _IntrinsicsMixin
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder, syntax_nodes

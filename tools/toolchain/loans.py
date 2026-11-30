@@ -5079,9 +5079,9 @@ class _FunctionLowerer:
 
     def _graph_event(self, event: Event) -> Event:
         # Bare projection names do not distinguish shadowed source bindings.
-        if isinstance(event, AssumeDistinctIndices) and event.offset is not None:
-            if self.shadowed_index_symbols.intersection((event.left, event.right, event.offset)):
-                return Nop()
+        if (isinstance(event, AssumeDistinctIndices) and event.offset is not None
+                and self.shadowed_index_symbols.intersection((event.left, event.right, event.offset))):
+            return Nop()
         return event
 
     def build(self) -> LoweredFunction:

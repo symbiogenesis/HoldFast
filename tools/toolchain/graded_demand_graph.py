@@ -21,14 +21,15 @@ def transitive_demand(
             raise ValueError("capture row must have natural weights and refer to earlier bindings")
     if any(not 0 <= binder < len(captures) or uses < 0 for binder, uses in demand.items()):
         raise ValueError("demand must have natural weights and refer to known bindings")
-    limits: Mapping[int, int] = {} if allowances is None else allowances
-    if any(not 0 <= binder < len(captures) or limit < 0 for binder, limit in limits.items()):
+    if allowances is not None and any(
+        not 0 <= binder < len(captures) or limit < 0 for binder, limit in allowances.items()
+    ):
         raise ValueError("allowances must have natural weights and refer to known bindings")
 
     totals = {binder: uses for binder, uses in demand.items() if uses}
     for binder in reversed(range(len(captures))):
         uses = totals.get(binder, 0)
-        scale = limits.get(binder, uses)
+        scale = uses if allowances is None else allowances.get(binder, uses)
         if scale < uses:
             raise ValueError("capture demand exceeds the let allowance")
         if scale:

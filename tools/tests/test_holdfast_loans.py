@@ -3197,19 +3197,21 @@ def _lowered_proved_facts_and_richer_guards() -> None:
         candidate = {**fn_ast, "body": {"kind": "block", "statements": statements}}
         return any(ob.kind == "overlap" for path in analyze_function(candidate).paths for ob in path.obligations)
 
-    borrows = [
+    borrows: list[dict[str, object]] = [
         {"kind": "let", "name": id_node(handle), "value": borrow_expr("ref", index_expr(name_expr("vec"), name_expr(index)))}
         for handle, index in (("first", "a"), ("second", "b"))
     ]
     borrows.extend({"kind": "expression", "expression": name_expr(handle)} for handle in ("first", "second"))
     positive = bin_expr(">", name_expr("m"), nat_lit("0"))
     bound = branch(bin_expr("<=", bin_expr("+", name_expr("a"), name_expr("m")), name_expr("b")), borrows)
-    assignment = {"kind": "assignment", "target": name_expr("m"), "value": nat_lit("0")}
-    ref_call = {"kind": "expression", "expression": {
+    assignment: dict[str, object] = {"kind": "assignment", "target": name_expr("m"), "value": nat_lit("0")}
+    ref_call: dict[str, object] = {"kind": "expression", "expression": {
         "kind": "call", "callee": name_expr("Reset"),
         "arguments": [{"kind": "call_argument", "mode": "ref", "value": name_expr("m")}],
     }}
-    shadow = {"kind": "let", "name": id_node("m"), "type": name_expr("usize"), "value": nat_lit("0")}
+    shadow: dict[str, object] = {
+        "kind": "let", "name": id_node("m"), "type": name_expr("usize"), "value": nat_lit("0"),
+    }
     ensure(not overlap_after([branch(positive, [bound])]), "dominating positivity did not discharge overlap")
     ensure(overlap_after([branch(positive, [], [bound])]), "false branch used the positive offset")
     ensure(overlap_after([branch(positive, []), bound]), "join lost the path with an unproved offset")
