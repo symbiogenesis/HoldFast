@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+module FixedBatchTraversal;
+
+public definition Nat VisitFixed(bool doubled, Fn(Nat sample) -> Nat visit, Nat left, Nat right) => if (doubled) visit(left) + visit(right)
+else visit(left);
+
+public definition Nat VisitFixedPair(bool first, bool second, Fn(Nat sample) -> Nat visit, Nat left, Nat right) => VisitFixed(first, visit, left, right) + VisitFixed(second, visit, left, right);

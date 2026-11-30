@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+module GradedBatchTraversal;
+
+record Box<T, grade q: NatExact>(T Value @ q);
+
+record Single(Box<Fn(Nat input @ NatExact(1)) -> Nat, 1> Visit, Nat Sample);
+
+record Pair(Box<Fn(Nat input @ NatExact(1)) -> Nat, 2> Visit, Nat Left, Nat Right);
+
+union Batch<A, B>
+{
+    One(A job);
+    Two(B jobs);
+}
+
+public definition Nat VisitGraded(Batch<Single, Pair> batch @ NatExact(1)) => match (batch) as whole: Nat
+{
+    One(job) => match (job) as single: Nat
+    {
+        Single(packed, sample) => match (packed) as once: Nat
+        {
+            Box(visit) => visit(sample),
+        },
+    }, Two(jobs) => match (jobs) as pair: Nat
+    {
+        Pair(packed, left, right) => match (packed) as twice: Nat
+        {
+            Box(visit) => visit(left) + visit(right),
+        },
+    },
+};
+
+public definition Nat VisitGradedPair(Batch<Single, Pair> first @ NatExact(1), Batch<Single, Pair> second @ NatExact(1)) => VisitGraded(first) + VisitGraded(second);
