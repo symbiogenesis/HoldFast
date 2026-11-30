@@ -18,13 +18,17 @@ union Choice<L, R> { Left(L val); Right(R val); }
 
 public definition Nat UseTiny(Nat x @ TinyNat(2)) => x + x;
 
-public definition Box<T, (q * r)> NestedMul<T, grade q : NatExact, grade r : NatExact>(
+public definition Box<Box<T, r>, q> NestedMul<T, grade q : NatExact, grade r : NatExact>(
     Box<Box<T, r>, q> bb @ NatExact(1)
 ) => match (bb) {
-    Box(inner) => match (inner) {
-        Box(v) => Box<T, (q * r)>(v),
-    },
+    Box(inner) => Box<Box<T, r>, q>(match (inner) {
+        Box(v) => Box<T, r>(v),
+    }),
 };
+
+public definition Box<Box<T, r>, q> PromoteNested<T, grade q : NatExact, grade r : NatExact>(
+    T value @ (q * r)
+) => Box<Box<T, r>, q>(Box<T, r>(value));
 
 public definition Box<Nat, (q + r)> PromAdd<grade q : NatExact, grade r : NatExact>(
     Nat n @ (q + r)

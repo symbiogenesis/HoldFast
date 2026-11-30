@@ -855,6 +855,7 @@ def _domains_and_grade_polymorphism() -> None:
     for decl, extra in (
         ("UseTiny", ()),
         ("NestedMul", ()),
+        ("PromoteNested", ()),
         ("PromAdd", ()),
         ("MixedPoly", ()),
         ("InferLocal", ("--infer-grades",)),
@@ -870,6 +871,20 @@ def _domains_and_grade_polymorphism() -> None:
 
     with tempfile.TemporaryDirectory(prefix="holdfast-domains-cli-") as temporary:
         directory = Path(temporary)
+        invalid_flatten = directory / "InvalidFlatten.hf"
+        invalid_flatten.write_text("""module InvalidFlatten;
+record Box<T, grade q : NatExact>(T Value @ NatExact(q));
+public definition Box<T, (q * r)> NestedMul<T, grade q : NatExact, grade r : NatExact>(
+    Box<Box<T, r>, q> bb @ NatExact(1)
+) => match (bb) {
+    Box(inner) => match (inner) {
+        Box(v) => Box<T, (q * r)>(v),
+    },
+};
+""", encoding="utf-8")
+        for status, output, error in (_elaborate_command(invalid_flatten), _source_command(invalid_flatten, "NestedMul")):
+            ensure(status == 1 and not output and "binder 'v' fails symbolic exact computation demand" in error, error)
+
         # Standalone Linear / Affine / SecurityLoHi checks
         for name, dom, body in (
             ("LinId", "Linear", "definition Nat LinId(Nat x @ Linear(LOne)) => x;\n"),
