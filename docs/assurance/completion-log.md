@@ -1727,6 +1727,18 @@ Q35n and Q35q production support, Q35p binding acceptance, Q35b whole-term
 replay on qualified support and F-480's axiom disposition remain open.
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/9e705bed69c1e1e26802c9161503c494e86e4c62/docs/implementation/retained-evidence/holdfast-q35-6e26b92-20261130/manifest.json)
 
+The schema-2 foundation inventory names the validator-specific obligations
+for Q25am, Q25an, Q25as, Q25at, Q25ao, Q25ap and Q25aq alongside the
+VerifiedOS prerequisites. Binding refuses a receipt that omits frontend
+correspondence. The finite Sail observer checks result and descriptor
+alignment at entry. Its controls refuse misaligned objects, untagged and
+aliased descriptor arguments, and an unwritten descriptor field. The foreign
+entry contract specifies the four argument objects and the required evidence
+for a protected entry or an adapter.
+[Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py) ·
+[Entry controls](../../tools/tests/test_holdfast_packet_entry.py) ·
+[Foreign entry contract](../language/first-release.md#foreign-entry)
+
 Q25ar remains open for external independently checked producer receipts and its
 complete declared coverage. Canonical-machine interpretation, compiler,
 contextual-security and exact-artifact evidence retain their named owners. No

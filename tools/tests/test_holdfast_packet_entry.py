@@ -134,6 +134,33 @@ def _ordered_framing() -> None:
            "two narrower reads cover the same framing field")
 
 
+def _entry_objects() -> None:
+    original = _trace()
+    for register, address, name in ((11, OUT, "result"), (12, DST, "destination descriptor"),
+                                    (13, PKT, "packet descriptor")):
+        records = original.copy()
+        index = records.index(f"X {register} 1 {0xC800_0000_0000_0000 | address:016X}")
+        records[index] = f"X {register} 1 {0xC800_0000_0000_0000 | (address + 1):016X}"
+        with raises(ValueError, msg=f"call accepted a misaligned {name}") as failure:
+            packet_entry.observe(records, SYMBOLS, TEXT, 4)
+        ensure(f"{name} is misaligned at entry" in str(failure.exception), str(failure.exception))
+
+    packet_argument = f"X 13 1 {0xC800_0000_0000_0000 | PKT:016X}"
+    for replacement, detail in (
+        (f"X 13 0 {0xC800_0000_0000_0000 | PKT:016X}", "missing tagged argument or return register c13"),
+        (f"X 13 1 {0xC800_0000_0000_0000 | DST:016X}", "storage aliases another argument"),
+    ):
+        records = [replacement if record == packet_argument else record for record in original]
+        with raises(ValueError, msg=f"call accepted an invalid entry: {detail}") as failure:
+            packet_entry.observe(records, SYMBOLS, TEXT, 4)
+        ensure(detail in str(failure.exception), str(failure.exception))
+
+    unwritten = f"W {PKT + 16:X} 8 0 {8:016X}"
+    with raises(ValueError, msg="call accepted an uninitialized packet length") as failure:
+        packet_entry.observe([record for record in original if record != unwritten], SYMBOLS, TEXT, 4)
+    ensure(f"byte at {PKT + 16:#x} lacks a recorded write" in str(failure.exception), str(failure.exception))
+
+
 def _shared_descriptor() -> None:
     records = _trace()
     restore = _stores(PKT, _words((8, 64))) + _stores(PKT, _words((8, 128)))
@@ -331,6 +358,7 @@ def _return_sentry() -> None:
 def cases() -> list[Case]:
     return [Case("validator-return-proves-neither-htif-success-nor-a-caller-assertion", _boundary),
             Case("observed-framing-reads-precede-backing-access", _ordered_framing),
+            Case("validator-entry-objects-are-aligned-tagged-disjoint-and-initialized", _entry_objects),
             Case("validator-never-writes-the-shared-packet-descriptor", _shared_descriptor),
             Case("validator-preserves-the-caller-frame-and-stack-capability", _caller_frame),
             Case("validator-keeps-scalar-arguments-untagged-and-initializes-results-before-reading",

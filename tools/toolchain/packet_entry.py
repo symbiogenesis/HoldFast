@@ -16,6 +16,7 @@ SPAN_LAYOUT = struct.Struct("<QQQIII")
 FRAMING_FIELD_OFFSETS = range(8, 24)  # The scalar descriptor's base and length fields.
 OUTCOME_LAYOUT = struct.Struct("<IIQ")
 RESULT_BYTES = OUTCOME_LAYOUT.size + SPAN_LAYOUT.size
+SCALAR_OBJECT_ALIGNMENT = struct.calcsize("<Q")
 RETURN_WORD = dialect.encode("cjalr", [0, 1, 0], 0)
 SPILL_LOAD = dialect.TABLE["lc"]
 SPILL_STORE = dialect.TABLE["sc"]
@@ -122,6 +123,9 @@ class ActiveCall:
         stack_pointer = cursor(2)
         _require(stack.start <= stack_pointer <= stack.stop, "stack pointer leaves development stack")
         arena, result_address, dst_address, pkt_address = map(cursor, (10, 11, 12, 13))
+        for name, address in (("result", result_address), ("destination descriptor", dst_address),
+                              ("packet descriptor", pkt_address)):
+            _require(address % SCALAR_OBJECT_ALIGNMENT == 0, f"{name} is misaligned at entry: {address:#x}")
         arguments = ((arena, ARENA_BYTES), (result_address, RESULT_BYTES), (dst_address, SPAN_LAYOUT.size))
         extents = sorted((*arguments, (pkt_address, SPAN_LAYOUT.size)))
         for start, size in extents:

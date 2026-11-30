@@ -153,7 +153,7 @@ conditions pass.
   - **Owner** `context-preservation`
   - **Start** Use the [machine interpretation](#q25am), [retained compiler theorem](#q25ao) and an independently reviewed contract for observations and adversarial contexts.
   - **Check** Prove authority, confidentiality and contextual preservation at the selected endpoint, including linking, callbacks, leakage and resource assumptions.
-  - For the packet entry point, identify who establishes descriptor validity before the first metadata read. Prove the calling mechanism excludes invalid descriptors from untrusted linked callers, or qualify an adapter that checks them and charge its runtime costs. In the adapter case, supply an invalid descriptor and check the specified refusal or isolation outcome. [Validator entry contract](docs/language/first-release.md#first-slice-qualification)
+  - For the packet entry point, identify who establishes descriptor validity before the first metadata read. Prove the calling mechanism excludes invalid descriptors from untrusted linked callers, or qualify an adapter that checks them and charge its runtime costs. In the adapter case, supply an invalid descriptor and check the specified refusal or isolation outcome. [Validator entry contract](docs/language/first-release.md#foreign-entry)
 
 <a id="q25aq"></a>
 
@@ -176,6 +176,7 @@ conditions pass.
   - Local receipt binding checks the whole foundation inventory, including the blocking producers and pending checks. Removing the blockers from a retained CompCert and Sail receipt refuses at binding. [Foundation inventory evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - The VerifiedOS development packet replay and Q35 handoff at HoldFast `9cdf5ce` match their manifests and pinned HoldFast inputs. Production support and binding qualification remain open. [Producer replay checks](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - The VerifiedOS packet replay and Q35 handoff at HoldFast `6e26b92` match their manifests, pinned inputs and retained binding and kernel records. The replay confirms the nine development call observations. Q35 production qualification remains open. [Producer replay checks](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
+  - Local receipts name the outstanding validator obligations and producer roles alongside the shared prerequisites. Entry observations check descriptor and result alignment before reading fixture metadata. Production entry and admission evidence remain open. [Receipt controls](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
 
 <a id="language-core-proposals"></a>
 

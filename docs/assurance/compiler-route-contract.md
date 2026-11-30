@@ -75,17 +75,24 @@ untrusted tools and premise-to-claim paths for [changed assumptions](workflow-co
 For the packet, trace results, view authority and pre-metadata descriptor checks to proofs. Include foreign adapters in the evidence and cost ledger.
 Substituting host execution must reveal missing target evidence.
 
-The packet entry proof must establish that the incoming capabilities cover
-live, aligned and initialized descriptor fields with the required read and
-write permissions. It must relate the descriptors' cursor, logical base,
-length and permission fields to the authorized backing storage and the caller's
-loans. Both descriptor objects, the writable result object and the backing
-arena must be pairwise disjoint before the first metadata read. Valid short
-packets and overlapping extents described within the arena still reach the
-framing refusal. The deployed result and returned-view obligations use the
-admitted entry state and have their own checked evidence.
-[Validator entry and ABI](../language/first-release.md#first-slice-qualification) ·
-[Contextual preservation](../../PLAN.md#q25ap)
+Bind the packet entry proof to the [four argument objects and span representation](../language/first-release.md#foreign-entry).
+Identify the calling mechanism that establishes those premises before the
+first validator metadata read. For a protected entry, prove that all admitted
+links and callers establish the premises and that an untrusted caller cannot
+bypass the mechanism and reach the raw entry. For an entry adapter, prove its
+own descriptor-reading steps safe, then show it establishes the premises
+before handing control to the validator. Bind the adapter and its refusal or
+isolation behavior and costs to the same admitted image.
+
+For an adapter, exercise a capability whose bounds exclude a required
+descriptor field and require the specified refusal or isolation before the
+validator reads metadata. For a protected entry, use that invalid input to
+check the applicable linkage or caller refusal. Keep a valid short packet and
+valid descriptors describing overlapping extents as controls that enter the
+validator and return `FramingShort`. The deployed result and returned-view
+claims each need checked evidence under the established entry premises.
+[Contextual preservation](../../PLAN.md#q25ap) ·
+[Exact-artifact admission](../../PLAN.md#q25aq)
 
 For the library, trace one proof or ownership erasure through inlining to admitted bytes. Compare surviving checks, copies, allocations, refcounts and
 indirect calls to the [handwritten baseline](workflow-contract.md#cost-of-the-verified-abstraction) using measured or proved bounds and units. Use

@@ -464,10 +464,7 @@ bounds, and permissions. The described byte extents may overlap. Framing checks
 the metadata and rejects overlap before any backing-byte access. After framing,
 the validator uses exclusive destination access and shared packet access. Success
 transfers the destination view loan to the result. Ordinary calls follow the
-core loan rules. A foreign entry must establish machine-level descriptor
-validity before the validator reads metadata.
-[Core loan rules](core-design.md#loans-and-control-flow) ·
-[Foreign entry qualification](../../PLAN.md#q25ap)
+core loan rules. [Core loan rules](core-design.md#loans-and-control-flow)
 
 The scalar packet lowerer checks the public entry, result and error ABI before
 emitting C. The destination is a `ref` tied to the returned view's region, the
@@ -488,6 +485,29 @@ Loan restoration uses the immediate parent or its view-updated state. The
 elaborator generates equalities that preserve all five metadata fields for each
 eligible `ref` span parameter.
 [Mathematical elaboration](../tooling/elaboration-prototype.md)
+
+#### Foreign entry
+
+The current C lowering takes the backing arena, writable result storage, the
+destination descriptor and the packet descriptor in that order.
+Each input descriptor stores the cursor, logical base, length, tag and
+permission fields as scalars. Backing accesses use the arena and the cursor.
+Framing compares the logical bases and lengths. The foreign entry proof must
+relate both computations to the same byte extents and caller loans, including
+representable ends and the required read and write authority. The packet
+descriptor is borrowed for reading. The caller supplies writable result space
+for initialization by the validator.
+[Scalar lowering](../../tools/toolchain/first_slice.py)
+
+Before the validator's first metadata read, the calling mechanism must
+establish all four objects' live provenance, layout, bounds and required
+permissions. Both descriptors must have initialized fields at their aligned
+locations. The two descriptor objects, the result object and the backing arena
+must be pairwise disjoint. This object separation permits the described packet
+and destination extents within the arena to overlap and reach `FramingShort`.
+Short extents with otherwise valid descriptors also reach that refusal.
+[Deployed entry evidence](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) ·
+[Foreign entry qualification](../../PLAN.md#q25ap)
 
 #### Qualification and receipt binding
 
@@ -514,17 +534,22 @@ inventory limit is 4,096 entries and 256 MiB. Missing or substituted artifacts,
 contradictions, and changes during the run cause refusal.
 
 Compiler-enabled receipts also check the entry and return observations for nine
-frozen inputs. The observer checks byte values, resource restoration, framing
-before byte access, and scalar view fields. Its negative cases include a
+frozen inputs. The observer checks tagged argument registers, alignment of the
+descriptor and result objects, disjoint fixture storage, recorded descriptor
+and backing bytes, resource restoration, framing before byte access, and
+scalar view fields. Its controls cover malformed entry observations, a
 redirected cursor, a writable returned view, and a tagged store to a result
-field. [Packet observer](../../tools/toolchain/packet_entry.py)
+field. Exact-image proofs still owe entry capability validity and the
+returned-view authority relation for every admitted call.
+[Packet observer](../../tools/toolchain/packet_entry.py)
 
 A binding match reports `status: matched` and `proof_replayed: false`.
 `missing_deployed_evidence` lists the functional result, pre-metadata entry
 descriptor validity and returned-view authority claims that still need
-exact-image evidence. The inventory names the missing producers for source
-correspondence, canonical Sail resource laws, compiler refinement, contextual
-preservation, and admission.
+exact-image evidence. `inventory.blocking_dependencies` names the open
+VerifiedOS prerequisites and the local validator obligations for machine
+interpretation, byte and loan laws, the synchronous core, frontend
+correspondence, compiler refinement, contextual preservation and admission.
 [Deployed evidence](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) ·
 [Exact executable acceptance](../../PLAN.md#q25ba)
 
