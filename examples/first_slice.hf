@@ -298,11 +298,6 @@ private Unit CopyPacketToDst(ref Span<byte> dst, in Span<byte> pkt, usize payloa
     requires 4 + payloadLen <= pkt.Length
     requires 4 + payloadLen <= dst.Length
 {
-    foreach (let i in 0..4usize)
-        invariant dst.CanRead && dst.CanWrite && dst.Base == old(dst.Base) && dst.Length == old(dst.Length)
-    {
-        dst[i] = pkt[i];
-    }
     var payloadView = dst.Slice(4, payloadLen);
     let pktPayload = pkt.Slice(4, payloadLen);
     payloadView.CopyPrefix(pktPayload, payloadLen);
@@ -374,6 +369,10 @@ public Result<ValidatedPacket<'dst>, ValidationError> PrepareAndValidatePacket<r
     {
         return Err(ChecksumRejected);
     }
+    dst[0] = magic;
+    dst[1] = rawLen;
+    dst[2] = expectedChecksum;
+    dst[3] = flags;
     CopyPacketToDst(ref dst, in pkt, payloadLen);
     return Ok(ValidatedPacket(payloadLen, in dst.Slice(4, payloadLen).ReadOnly()));
 }
