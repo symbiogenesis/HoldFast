@@ -2450,6 +2450,7 @@ class _Receiver:
     retained: bool
     two_phase: bool = False
     scalar_result: bool = False
+    projections: tuple[tuple[str, ...], ...] | None = None
 
 
 @dataclass
@@ -2459,6 +2460,7 @@ class _StructInfo:
     invariants: tuple[str, ...]
     methods: dict[str, _Receiver | None] = field(default_factory=dict)
     field_types: dict[str, str | None] = field(default_factory=dict)
+    compound_views: dict[str, tuple[tuple[str, ...], ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -2824,6 +2826,7 @@ def _collect_structs(declarations: list[dict[str, object]]) -> dict[str, _Struct
         name = _id_text(decl["name"])
         field_paths: list[tuple[str, ...]] = []
         views: dict[str, tuple[str, ...]] = {}
+        compound_views: dict[str, tuple[tuple[str, ...], ...]] = {}
         invariants: list[str] = []
         methods: dict[str, _Receiver | None] = {}
         field_types: dict[str, str | None] = {}
@@ -2854,9 +2857,12 @@ def _collect_structs(declarations: list[dict[str, object]]) -> dict[str, _Struct
                 vname = _id_text(member["name"])
                 if "parts" in member:
                     parts = _ast_nodes(member["parts"])
-                    # A compound or indexed view needs range evidence. Cover its whole receiver.
-                    path = _view_field(parts[0].get("value")) if len(parts) == 1 else None
-                    views[vname] = path or ()
+                    paths = tuple(_view_field(part.get("value")) if not part.get("grows") else None for part in parts)
+                    projections = tuple(dict.fromkeys(path[:1] for path in paths if path is not None and len(path) > 0))
+                    fixed = all(path is not None and len(path) > 0 for path in paths)
+                    if fixed:
+                        compound_views[vname] = projections
+                    views[vname] = projections[0] if fixed and len(projections) == 1 else ()
                     continue
                 clauses = _ast_nodes(member.get("clauses", []))
                 primary_field: str | None = None
@@ -2903,9 +2909,11 @@ def _collect_structs(declarations: list[dict[str, object]]) -> dict[str, _Struct
                 view = _id_text(member["name"])
                 path = views[view]
                 views[view] = path[:1] if path and path[0] in field_types else ()
+                if any(path[0] not in field_types for path in compound_views.get(view, ())):
+                    del compound_views[view]
         if name in structs:
             raise AnalysisRefusalError(f"ambiguous receiver type {name!r}")
-        structs[name] = _StructInfo(tuple(field_paths), views, tuple(invariants), methods, field_types)
+        structs[name] = _StructInfo(tuple(field_paths), views, tuple(invariants), methods, field_types, compound_views)
     return structs
 
 
@@ -3078,7 +3086,8 @@ class _FunctionLowerer:
                         if vpath and vpath not in fields:
                             fields.append(vpath)
                     merged_structs[tname] = _StructInfo(
-                        tuple(fields), views, info.invariants, dict(info.methods), dict(info.field_types)
+                        tuple(fields), views, info.invariants, dict(info.methods), dict(info.field_types),
+                        {name: paths for name, paths in info.compound_views.items() if name not in extra_views},
                     )
                 else:
                     merged_structs[tname] = _StructInfo(
@@ -3092,7 +3101,8 @@ class _FunctionLowerer:
                     methods = dict(info.methods)
                     methods.update(extra_methods)
                     merged_structs[tname] = _StructInfo(
-                        info.fields, dict(info.views), info.invariants, methods, dict(info.field_types)
+                        info.fields, dict(info.views), info.invariants, methods, dict(info.field_types),
+                        dict(info.compound_views),
                     )
                 else:
                     merged_structs[tname] = _StructInfo((), {}, (), dict(extra_methods))
@@ -4287,9 +4297,9 @@ class _FunctionLowerer:
 
         while callee.get("kind") in {"generic_application", "group"}:
             callee = _ast_node(callee["value"])
-        receiver_loan: Loan | None = None
-        receiver_footprint: Place | None = None
+        receiver_loans: list[Loan] = []
         reserve_receiver = False
+        checked_receiver_write = False
         call_stability: Stability = "unstable" if self._is_unstable_call(callee) else "stable"
         span = tuple(cast("list[int]", expr.get("span", [])))
         scalar_result = span in self.checked_scalar_calls
@@ -4299,8 +4309,8 @@ class _FunctionLowerer:
         if callee.get("kind") == "member":
             recv = _ast_node(callee.get("receiver") or callee["value"])
             place = self._try_place(recv)
-            projection: tuple[str, ...] = ()
             signature: _Receiver | None = None
+            info: _StructInfo | None = None
             if span in self.checked_receivers:
                 signature = self.checked_receivers[span]
                 if signature is None:
@@ -4314,10 +4324,6 @@ class _FunctionLowerer:
                     signature = self._builtin_method_signature(place_type, method)
                 if signature is None:
                     raise AnalysisRefusalError(f"cannot resolve receiver mode for {place.owner}.{method}")
-                if signature.view is not None:
-                    if info is None or signature.view not in info.views:
-                        raise AnalysisRefusalError(f"unknown receiver view {signature.view!r} for {method}")
-                    projection = info.views[signature.view]
             else:
                 method = _id_text(callee.get("name") or callee.get("member"))
                 recv_type = self._infer_expr_type(recv)
@@ -4327,11 +4333,15 @@ class _FunctionLowerer:
                     signature = self._builtin_method_signature(recv_type, method)
                 if signature is None and not _is_ident(recv) and _view_field(recv) is None:
                     raise AnalysisRefusalError("cannot resolve receiver of computed method call")
-                if signature is not None and signature.view is not None:
-                    if info is None or signature.view not in info.views:
-                        raise AnalysisRefusalError(f"unknown receiver view {signature.view!r} for {method}")
-                    projection = info.views[signature.view]
             if signature is not None:
+                projections = signature.projections or ((),)
+                checked_receiver_write = signature.projections is not None and signature.mode == "exclusive"
+                if signature.view is not None:
+                    if info is None or signature.view not in info.views:
+                        raise AnalysisRefusalError(f"unknown receiver view {signature.view!r}")
+                    projections = (info.views[signature.view],)
+                    if not signature.retained:
+                        projections = info.compound_views.get(signature.view, projections)
                 scalar_result = scalar_result or signature.scalar_result
                 if place is not None:
                     current, parent, _ = self._resolve_borrow_target(current, recv)
@@ -4347,19 +4357,19 @@ class _FunctionLowerer:
                         base = self.handle_places[parent]
                     else:
                         raise AnalysisRefusalError("cannot resolve the origin of a computed receiver")
-                footprint = Place(base.owner, (*base.fields, *projection))
-                receiver_footprint = footprint
-                self._add_owner_field(footprint.owner, footprint.fields)
-                receiver_loan = Loan(self._fresh_loan("recv"), parent, footprint, mode=signature.mode,
-                                     scoped=not signature.retained)
                 reserve_receiver = signature.two_phase
                 self.current_site = receiver_site
-                event = Reserve(receiver_loan) if reserve_receiver else Borrow(receiver_loan)
-                current = self._emit(current, event, "call_recv")
+                for projection in projections:
+                    footprint = Place(base.owner, (*base.fields, *projection))
+                    self._add_owner_field(footprint.owner, footprint.fields)
+                    loan = Loan(self._fresh_loan("recv"), parent, footprint, mode=signature.mode,
+                                scoped=not signature.retained)
+                    receiver_loans.append(loan)
+                    current = self._emit(current, Reserve(loan) if reserve_receiver else Borrow(loan), "call_recv")
+                    if signature.retained:
+                        self._bind_loan_handle(loan.name, footprint, signature.mode)
+                        captured_handles.append(loan.name)
                 self.current_site = expr
-                if signature.retained:
-                    self._bind_loan_handle(receiver_loan.name, footprint, signature.mode)
-                    captured_handles.append(receiver_loan.name)
 
         # Evaluate arguments in order, reusing handles or creating scoped loans. Demand them together at call time.
         for arg_index, arg in enumerate(args):
@@ -4437,16 +4447,16 @@ class _FunctionLowerer:
         for name in transferred_results:
             current = self._use_result(current, name)
 
-        if reserve_receiver and receiver_loan is not None:
+        if reserve_receiver:
             live_args = tuple(dict.fromkeys(name for name, _, _, _ in arg_loans))
+            receiver_names = {loan.name for loan in receiver_loans}
             possible_captures = tuple(
                 name for name in dict.fromkeys(captured_handles)
-                if name != receiver_loan.name and name not in live_args
+                if name not in receiver_names and name not in live_args
             )
             self.current_site = receiver_site
-            current = self._emit(
-                current, Activate(receiver_loan.name, live_args, possible_captures), "call_activate"
-            )
+            for loan in receiver_loans:
+                current = self._emit(current, Activate(loan.name, live_args, possible_captures), "call_activate")
             self.current_site = expr
 
         # At the call execution point, demand all active `in`/`ref`/`out` argument loans.
@@ -4463,19 +4473,20 @@ class _FunctionLowerer:
                 else:
                     current = self._emit(current, Drop(loan_name), "call_drop")
 
-        if receiver_loan is not None:
-            self.current_site = receiver_site
-            if receiver_loan.mode == "exclusive" and call_stability == "unstable" and receiver_footprint is not None:
+        self.current_site = receiver_site
+        for loan in receiver_loans:
+            if loan.mode == "exclusive" and (checked_receiver_write or call_stability == "unstable"):
                 current = self._emit(
                     current,
-                    Access(receiver_footprint, "write", via=receiver_loan.name, stability="unstable"),
+                    Access(loan.place, "write", via=loan.name, stability=call_stability),
                     "call_receiver_write",
                 )
             else:
-                current = self._emit(current, Use(receiver_loan.name), "call_receiver_use")
-            if receiver_loan.scoped:
-                current = self._emit(current, Drop(receiver_loan.name), "call_receiver_drop")
-            self.current_site = expr
+                current = self._emit(current, Use(loan.name), "call_receiver_use")
+        for loan in receiver_loans:
+            if loan.scoped:
+                current = self._emit(current, Drop(loan.name), "call_receiver_drop")
+        self.current_site = expr
         if returned_ref_handle is not None:
             return current, (returned_ref_handle,)
         return current, () if scalar_result else tuple(captured_handles)

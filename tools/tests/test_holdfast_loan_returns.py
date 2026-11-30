@@ -11,7 +11,7 @@ from typing import cast
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import loans, parser, proofenv, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
-from toolchain.elaborate import elaborate
+from toolchain.elaborate import elaborate, elaborate_package
 from toolchain.elaborate_borrows import _BorrowMixin
 from toolchain.elaborate_types import Node
 
@@ -19,7 +19,7 @@ INDEPENDENT_CASES = True
 
 
 def _replay_view_proof(gallina: str, proof: str, module: str, theorems: list[str], *,
-                       batch: rocq_cache.BatchChecker | None = None) -> None:
+                       batch: rocq_cache.BatchChecker | None = None, audit_module: str | None = None) -> None:
     entries = solver_ledger.ledger(gallina)
     ensure(not entries, "view return depended on a solver assumption")
     exports = [*solver_ledger.math_exports(gallina), *theorems]
@@ -29,7 +29,7 @@ def _replay_view_proof(gallina: str, proof: str, module: str, theorems: list[str
         gallina,
         proof + audit,
         expected_reports=len(exports),
-        audit_module=f"HoldFast_{module}",
+        audit_module=audit_module if audit_module is not None else f"HoldFast_{module}",
         entries=entries,
         separator="",
         batch=batch,
@@ -2355,6 +2355,115 @@ Proof. vm_compute. repeat split; reflexivity. Qed.
     ], batch=batch)
 
 
+def _compound_receiver_view(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    source = (TOOLS / "tests" / "fixtures" / "compound-receiver-view.hf").read_bytes()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+        gallina = elaborate(source, parsed).gallina
+        for old, new, site, message in (
+            (b"buf.Update(in audit);", b"buf.Update(in buf.Left);", b"buf.Update", "competing-loans"),
+            (b"buf.Update(in audit);", b"buf.Update(in buf.Right);", b"buf.Update", "competing-loans"),
+            (b"this.Left = this.Left.WrappingAdd(delta);", b"this.Audit = this.Left.WrappingAdd(delta);",
+             b"this.Audit", "outside receiver view 'Payload'"),
+            (b"return this.Left.WrappingAdd(this.Right);", b"return this.Audit;",
+             b"this.Audit", "outside receiver view 'Payload'"),
+            (b"this.Left = this.Left.WrappingAdd(delta);", b"this = Buffer(delta, delta, delta);",
+             b"this", "cannot access the whole receiver"),
+            (b"let ref byte audit = ref buf.Audit;", b"let ref byte audit = ref buf.Right;",
+             b"buf.Total", "competing-loans"),
+            (b"MarkAudit(ref buf.Audit)", b"MarkAudit(ref buf.Right)",
+             b"ref buf.Right", "conflicting-receiver-reservation"),
+        ):
+            invalid = source.replace(old, new)
+            with raises(HoldFastError, msg="invalid compound receiver reached Gallina emission") as failure:
+                elaborate(invalid, parser.parse_source(compiled, invalid, surface=True))
+            error = failure.exception
+            at = invalid.index(site, invalid.index(new))
+            line = invalid.count(b"\n", 0, at) + 1
+            column = at - invalid.rfind(b"\n", 0, at)
+            ensure(
+                error.kind == "type" and (error.line, error.column) == (line, column) and message in error.message,
+                f"wrong compound receiver rejection: {error.line}:{error.column}: {error}",
+            )
+        qualified = source.replace(b"buf.Update(in audit);", b"Buffer.Update(ref buf, in audit);")
+        with raises(HoldFastError, msg="type-qualified compound receiver call bypassed writeback") as failure:
+            elaborate(qualified, parser.parse_source(compiled, qualified, surface=True))
+        ensure(failure.exception.kind == "unsupported" and "requires a value receiver" in failure.exception.message,
+               f"wrong type-qualified receiver rejection: {failure.exception}")
+
+        provider = source.split(b"public byte UpdateWithRetainedAudit", 1)[0].replace(
+            b"public Unit Update(ref this.Payload, in byte delta) {",
+            b"public Unit Update(ref this.Payload, in byte delta) effects reads(this, delta), writes(this) {",
+        )
+        client = b"""module CompoundReceiverClient;
+import CompoundReceiverView as API;
+public byte Observe(ref API.Buffer buf)
+    effects reads(buf), writes(buf), calls(API.Buffer.Update)
+{
+    let in byte audit = in buf.Audit;
+    buf.Update(in audit);
+    return audit;
+}
+"""
+
+        def linked(source: bytes) -> str:
+            modules = [(item, parser.parse_source(compiled, item, surface=True)) for item in (provider, source)]
+            return elaborate_package(modules)["CompoundReceiverClient"].gallina
+
+        imported = linked(client)
+        with raises(HoldFastError, msg="imported compound receiver lost its exclusive footprint") as failure:
+            linked(client.replace(b"buf.Update(in audit);", b"buf.Update(in buf.Right);"))
+        ensure(failure.exception.kind == "type" and "competing-loans" in failure.exception.message,
+               f"wrong importing receiver rejection: {failure.exception}")
+
+    [ctor] = re.findall(r"^Definition (holdfast_d\d+_Buffer_ctor) :", gallina, re.MULTILINE)
+    [left] = re.findall(r"^Definition (holdfast_d\d+_Buffer_Left) :", gallina, re.MULTILINE)
+    [right] = re.findall(r"^Definition (holdfast_d\d+_Buffer_Right) :", gallina, re.MULTILINE)
+    [audit] = re.findall(r"^Definition (holdfast_d\d+_Buffer_Audit) :", gallina, re.MULTILINE)
+    [update] = re.findall(r"^Definition (holdfast_d\d+_UpdateWithRetainedAudit) :", gallina, re.MULTILINE)
+    [read] = re.findall(r"^Definition (holdfast_d\d+_ReadPayload) :", gallina, re.MULTILINE)
+    [activate] = re.findall(r"^Definition (holdfast_d\d+_ReadBeforeActivation) :", gallina, re.MULTILINE)
+    [write] = re.findall(r"^Definition (holdfast_d\d+_PreserveArgumentWrite) :", gallina, re.MULTILINE)
+    [cancel] = re.findall(r"^Definition (holdfast_d\d+_CancelOrActivate) :", gallina, re.MULTILINE)
+    proof = rf"""
+Import HoldFast_CompoundReceiverView.
+Local Definition add := holdfast_int_wrap_add 0.
+Local Definition one := holdfast_mk_int 0 (holdfast_nat_to_bits 8 1).
+Theorem compound_receiver_frame : forall buf value,
+  {update} buf = {audit} buf /\
+  {update}_post_buf buf = {ctor} (add ({left} buf) ({audit} buf)) (add ({right} buf) ({audit} buf)) ({audit} buf) /\
+  {read} buf value = add ({left} buf) ({right} buf) /\
+  {read}_post_buf buf value = {ctor} ({left} buf) ({right} buf) value /\
+  (let total := add ({left} buf) ({right} buf) in
+   {activate}_post_buf buf = {ctor} total total ({audit} buf)) /\
+  (let marked := add ({audit} buf) one in
+   {write}_post_buf buf = {ctor} marked marked marked).
+Proof. intros. repeat split; reflexivity. Qed.
+Theorem compound_receiver_argument_failure : forall buf value,
+  {cancel} buf (inl false) = inl false /\
+  {cancel}_post_buf buf (inl false) = buf /\
+  {cancel} buf (inr value) = inr ({audit} buf) /\
+  {cancel}_post_buf buf (inr value) = {ctor} value value ({audit} buf).
+Proof. intros. repeat split; reflexivity. Qed.
+"""
+    _replay_view_proof(
+        gallina, proof, "CompoundReceiverView", ["compound_receiver_frame", "compound_receiver_argument_failure"],
+        batch=batch,
+    )
+    [imported_audit] = re.findall(r"^Definition (\w+_Buffer_Audit) :", imported, re.MULTILINE)
+    [observe] = re.findall(r"^Definition (\w+_Observe) :", imported, re.MULTILINE)
+    [post_this] = re.findall(r"^Definition (\w+_Buffer_Update_post_this) :", imported, re.MULTILINE)
+    [imported_module] = re.findall(r"^Module (HoldFastPackage_\w+)\.$", imported, re.MULTILINE)
+    ensure(f"Opaque {post_this}." in imported, "the importing caller could unfold the receiver writeback")
+    _replay_view_proof(imported, rf"""
+Import {imported_module}.
+Theorem imported_receiver_frame : forall buf,
+  {observe} buf = {imported_audit} buf /\
+  {imported_audit} ({observe}_post_buf buf) = {imported_audit} buf.
+Proof. intros. split; reflexivity. Qed.
+""", "CompoundReceiverClient", ["imported_receiver_frame"], batch=batch, audit_module=imported_module)
+
+
 def _exclusive_conditional_return_and_prophecy(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     fixtures = TOOLS / "tests" / "fixtures"
     source = (fixtures / "exclusive-conditional-return.hf").read_bytes()
@@ -2815,6 +2924,8 @@ def cases() -> list[Case]:
              _higher_ranked_view_callback, lane="toolchain"),
         Case("two-phase receiver elaboration, evaluation order, and Rocq replay",
              _two_phase_receiver_replay, lane="toolchain"),
+        Case("compound receiver field permissions, activation, and frame replay",
+             _compound_receiver_view, lane="toolchain"),
         Case("exclusive conditional ref return and prophecy writeback replay",
              _exclusive_conditional_return_and_prophecy, lane="toolchain"),
         Case("GAT LendingIterator and FnMut/FnOnce HRTB callback replay",

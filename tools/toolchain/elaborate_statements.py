@@ -505,6 +505,8 @@ class _StatementsMixin:
         environment: dict[str, _Binding],
         target_return_type: _Term,
         continuation: Callable[[str, _Binding, dict[str, _Binding]], _Term],
+        *,
+        carry_post_state: bool = False,
     ) -> _Term:
         self.site = prop_node
         if prop_node["kind"] == "binary":
@@ -530,6 +532,9 @@ class _StatementsMixin:
                 prop_node,
             )
         scrutinee = self.expression(self.node(prop_node["value"]), environment)
+        if carry_post_state:
+            environment = dict(environment)
+            self._consume_call_updates(environment, prop_node)
         scrut_type = self.whnf(scrutinee.type)
         scrut_head, scrut_type_args = self.spine(scrut_type)
         if (
@@ -577,8 +582,9 @@ class _StatementsMixin:
             )
             self.unify(inst_payload_types[err_idx], ret_err_type)
             early_return_term = _apps(_constant(err_ctor.ctor_const), *ret_type_args, err_var)
+        early_env = environment
         if self.active_using_cleanups:
-            early_return_term, _ = self._apply_using_cleanups(
+            early_return_term, early_env = self._apply_using_cleanups(
                 early_return_term, target_return_type, environment, prop_node
             )
         ok_type = inst_payload_types[ok_idx]
@@ -596,6 +602,23 @@ class _StatementsMixin:
         else:
             left_lam = _term("lam", inst_payload_types[0], early_return_term, value=err_var.value)
             right_lam = _term("lam", ok_type, ok_branch_term, value=ok_var.value)
+        if carry_post_state:
+            post = dict(environment)
+            merged = self.mutable_locals & self.entry_env.keys() & early_env.keys() & self.final_ref_bindings.keys()
+            for name in sorted(merged):
+                on_error, on_success = early_env[name], self.final_ref_bindings[name]
+                if on_error.term == on_success.term:
+                    post[name] = on_error
+                    continue
+                self.unify(on_error.type, on_success.type)
+                ok_post = _term("lam", ok_type, on_success.term, value=ok_var.value)
+                err_post = _term("lam", inst_payload_types[err_idx], on_error.term, value=err_var.value)
+                left_post, right_post = (ok_post, err_post) if ok_idx == 0 else (err_post, ok_post)
+                motive = _term("lam", scrut_type, on_error.type, value=scrut_var.value)
+                term = _term("sum_match", motive, scrutinee.term, left_post, right_post)
+                post[name] = _Binding(term, on_error.type)
+            self.final_ref_bindings = post
+            self.final_return_facts = []
         return _term("sum_match", motive_lam, scrutinee.term, left_lam, right_lam)
 
     def _elaborate_short_circuit_propagate(
@@ -4044,6 +4067,7 @@ class _StatementsMixin:
                     target_ret,
                     facts=combined_f,
                 ).term,
+                carry_post_state=bool(self.in_executable_function and self.mutable_locals & self.entry_env.keys()),
             )
             return finish(_Binding(term, target_ret))
 

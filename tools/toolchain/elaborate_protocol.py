@@ -45,6 +45,8 @@ _FIELDS: dict[str, set[str]] = {
     "impl": {"target", "interface", "generics", "contracts", "declarations", "modifiers"},
     "associated_type": {"name", "generics", "kind_annotation", "contracts", "definition", "modifiers"},
     "record": {"name", "generics", "parameters", "contracts", "declarations", "modifiers"},
+    "view": {"name", "parts", "modifiers"},
+    "view_part": {"value", "grows"},
     "distinct": {"name", "generics", "type", "contracts", "declarations", "modifiers"},
     "union": {"name", "generics", "contracts", "constructors", "modifiers"},
     "inductive": {"name", "generics", "contracts", "constructors", "modifiers"},
@@ -436,6 +438,31 @@ class _SurfaceSyntaxDecoder:
                 cursor = self._token(node, cursor, b";")
             else:
                 cursor = self._child(node, span, cursor, node["body"])
+        elif kind == "view":
+            modifiers = node["modifiers"]
+            if not isinstance(modifiers, list) or any(not isinstance(item, str) for item in modifiers):
+                raise self.error("protocol", "view modifiers must be a name list", node)
+            for modifier in modifiers:
+                cursor = self._token(node, cursor, cast("str", modifier).encode())
+            cursor = self._token(node, cursor, b"view")
+            cursor = self._child(node, span, cursor, node["name"])
+            cursor = self._token(node, cursor, b"=")
+            parts = node["parts"]
+            if not isinstance(parts, list) or not parts or any(
+                not isinstance(part, dict) or part.get("kind") != "view_part" for part in parts
+            ):
+                raise self.error("protocol", "view requires a nonempty list of view parts", node)
+            for index, part in enumerate(parts):
+                if index:
+                    cursor = self._token(node, cursor, b",")
+                cursor = self._child(node, span, cursor, part)
+            cursor = self._token(node, cursor, b";")
+        elif kind == "view_part":
+            if not isinstance(node["grows"], bool):
+                raise self.error("protocol", "invalid view part growth flag", node)
+            cursor = self._child(node, span, cursor, node["value"])
+            if node["grows"]:
+                cursor = self._token(node, cursor, b"grows")
         elif kind == "domain_entry":
             role = node["role"]
             if role not in {"carrier", "zero", "one", "add", "mul", "admits", "interpret", "laws"}:

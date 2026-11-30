@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+module CompoundReceiverView;
+
+public record Buffer(byte Left, byte Right, byte Audit) {
+    public view Payload = Left, Right;
+
+    public Unit Update(ref this.Payload, in byte delta) {
+        this.Left = this.Left.WrappingAdd(delta);
+        this.Right = this.Right.WrappingAdd(delta);
+        return ();
+    }
+
+    public byte Total(in this.Payload) {
+        return this.Left.WrappingAdd(this.Right);
+    }
+
+    public Unit SetBoth(ref this.Payload, byte value) {
+        this.Left = value;
+        this.Right = value;
+        return ();
+    }
+}
+
+public byte UpdateWithRetainedAudit(ref Buffer buf) {
+    let in byte audit = in buf.Audit;
+    buf.Update(in audit);
+    return audit;
+}
+
+public byte ReadPayload(ref Buffer buf, byte value) {
+    let ref byte audit = ref buf.Audit;
+    let byte total = buf.Total();
+    audit = value;
+    return total;
+}
+
+public Unit ReadBeforeActivation(ref Buffer buf) {
+    buf.SetBoth(buf.Total());
+}
+
+private byte MarkAudit(ref byte audit) {
+    audit = audit.WrappingAdd(1u8);
+    return audit;
+}
+
+public Unit PreserveArgumentWrite(ref Buffer buf) {
+    buf.SetBoth(MarkAudit(ref buf.Audit));
+}
+
+public Result<byte, bool> CancelOrActivate(ref Buffer buf, Result<byte, bool> selected) {
+    buf.SetBoth(selected?);
+    return Ok(buf.Audit);
+}

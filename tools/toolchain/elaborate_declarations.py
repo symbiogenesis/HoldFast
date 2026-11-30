@@ -616,9 +616,31 @@ class _DeclarationsMixin:
         record_info: _RecordInfo,
     ) -> None:
         member_declarations = self.nodes(node["declarations"])
+        field_names = {record_field.name for record_field in record_fields}
+        for member_node in member_declarations:
+            if member_node["kind"] != "view":
+                continue
+            modifiers = cast("list[str]", member_node["modifiers"])
+            if any(modifier not in allowed_modifiers for modifier in modifiers) or len(modifiers) > 1:
+                raise self.fail("unsupported", "receiver views accept one visibility modifier", member_node)
+            view_name = self.name(member_node["name"])
+            if view_name in field_names or view_name in record_info.receiver_views or view_name in {"this", "_"}:
+                raise self.fail("name", f"duplicate or reserved receiver view '{view_name}'", member_node)
+            names: list[str] = []
+            for part in self.nodes(member_node["parts"]):
+                path = loans._view_field(part["value"])
+                if path is None or len(path) != 1 or part["grows"]:
+                    raise self.fail("unsupported", "receiver views require fixed record fields", part)
+                (field_name,) = path
+                if field_name not in field_names:
+                    raise self.fail("name", f"unknown receiver view field '{field_name}'", part)
+                if field_name in names:
+                    raise self.fail("type", f"repeated receiver view field '{field_name}'", part)
+                names.append(field_name)
+            record_info.receiver_views[view_name] = tuple(names)
         for member_node in member_declarations:
             self.site = member_node
-            if member_node["kind"] not in {"property", "definition", "function"}:
+            if member_node["kind"] not in {"property", "definition", "function", "view"}:
                 raise self.fail(
                     "unsupported",
                     f"record member '{member_node['kind']}' requires the full frontend",
@@ -636,6 +658,7 @@ class _DeclarationsMixin:
             prop_name = self.name(member_node["name"])
             if (prop_name in {"Type", "_", "this"} or "." in prop_name
                     or any(rf.name == prop_name for rf in record_fields)
+                    or prop_name in record_info.receiver_views
                     or prop_name in record_info.properties):
                 raise self.fail("name", f"duplicate or reserved property '{prop_name}' on record '{name}'", member_node)
             self_var = self.fresh(record_type_app)
@@ -733,6 +756,25 @@ class _DeclarationsMixin:
                     allowed_modifiers,
                 )
 
+    def _check_receiver_view_body(
+        self: _Elaborator, node: Node, fields: tuple[str, ...], view_name: str,
+    ) -> None:
+        # Only a selected field can introduce a runtime use of the receiver.
+        if node.get("kind") == "name" and self.name(node["name"]) == "this":
+            raise self.fail("type", f"receiver view '{view_name}' cannot access the whole receiver", node)
+        if node.get("kind") == "member":
+            base = self._unwrap_group(self.node(node["value"]))
+            if base["kind"] == "name" and self.name(base["name"]) == "this":
+                member = self.name(node["name"])
+                if member not in fields:
+                    raise self.fail("type", f"field '{member}' is outside receiver view '{view_name}'", node)
+                return
+        for value in node.values():
+            children = value if isinstance(value, list) else (value,)
+            for child in children:
+                if isinstance(child, dict) and "kind" in child:
+                    self._check_receiver_view_body(cast("Node", child), fields, view_name)
+
     def _elaborate_record_method_declaration(
         self: _Elaborator,
         record_info: _RecordInfo,
@@ -765,6 +807,7 @@ class _DeclarationsMixin:
             or any(rf.name == method_name for rf in record_fields)
             or method_name in record_info.properties
             or method_name in record_info.methods
+            or method_name in record_info.receiver_views
         ):
             raise self.fail(
                 "name", f"duplicate or reserved member '{method_name}' on record '{name}'", member_node
@@ -791,6 +834,38 @@ class _DeclarationsMixin:
         if len(effects_clauses) > 1:
             raise self.fail("type", "at most one effects clause is permitted", effects_clauses[1])
         m_params = self.nodes(member_node["parameters"])
+        try:
+            receiver = loans._receiver_parameter(m_params[0]) if m_params else None
+        except loans.AnalysisRefusalError as error:
+            raise self.fail("unsupported", str(error), m_params[0]) from error
+        view_name = receiver[1] if receiver is not None else None
+        receiver_fields: tuple[str, ...] = ()
+        mutable_receiver = False
+        if view_name is not None and receiver is not None:
+            receiver_param = m_params[0]
+            receiver_type = self.node(receiver_param["type"])
+            self.no_roles(receiver_param, "grade")
+            if (
+                receiver_param.get("const", False)
+                or receiver_type["kind"] != "modified_type"
+                or receiver_type.get("lifetime") is not None
+                or self.node(receiver_type["type"]).get("arguments")
+                or m_kind != "function"
+                or (receiver[0] == "exclusive" and not receiver[2])
+            ):
+                raise self.fail("unsupported", "receiver views require an executable in or ref receiver", receiver_param)
+            receiver_fields = record_info.receiver_views.get(view_name, ())
+            if not receiver_fields:
+                raise self.fail("name", f"unknown receiver view '{view_name}'", receiver_param)
+            mutable_receiver = receiver[2]
+            if mutable_receiver and (record_info.is_dependent or record_info.invariants):
+                raise self.fail("unsupported", "exclusive receiver views require independent record fields without invariants", receiver_param)
+            if not loans._is_scalar_value_type(member_node["result"]):
+                raise self.fail("unsupported", "receiver view methods require a scalar result", self.node(member_node["result"]))
+            m_params = m_params[1:]
+            for param in m_params:
+                if loans._type_modifiers(param["type"]) & {"ref", "out", "shared_mut"}:
+                    raise self.fail("unsupported", "receiver view methods do not return updates through other arguments", param)
         m_param_names: set[str] = set()
         m_param_labels: list[str | None] = []
         for p_node in m_params:
@@ -812,20 +887,25 @@ class _DeclarationsMixin:
         self_var = self.fresh(record_type_app)
         base_env = dict(generic_env)
         base_env["this"] = _Binding(self_var, record_type_app)
-        for idx, rf in enumerate(record_fields):
-            if rf.name not in generic_env and rf.name not in m_param_names:
-                rf_type = self._instantiate_record_field_type(record_info, list(generic_vars), idx, self_var)
-                base_env[rf.name] = _Binding(_apps(_constant(rf.proj_const), *generic_vars, self_var), rf_type)
-        for pname, rp in record_info.properties.items():
-            if pname not in generic_env and pname not in m_param_names:
-                rp_type = self.substitute(rp.type, cast("int", rp.self_var.value), self_var)
-                base_env[pname] = _Binding(_apps(_constant(rp.prop_const), *generic_vars, self_var), rp_type)
+        if view_name is None:
+            for idx, rf in enumerate(record_fields):
+                if rf.name not in generic_env and rf.name not in m_param_names:
+                    rf_type = self._instantiate_record_field_type(record_info, list(generic_vars), idx, self_var)
+                    base_env[rf.name] = _Binding(_apps(_constant(rf.proj_const), *generic_vars, self_var), rf_type)
+            for pname, rp in record_info.properties.items():
+                if pname not in generic_env and pname not in m_param_names:
+                    rp_type = self.substitute(rp.type, cast("int", rp.self_var.value), self_var)
+                    base_env[pname] = _Binding(_apps(_constant(rp.prop_const), *generic_vars, self_var), rp_type)
         self.mutable_locals = set()
         self.local_borrows.clear()
         self.indexed_local_borrows.clear()
         self.indexed_borrow_peers.clear()
         self.indexed_borrow_serial = 0
         self.readonly_in_params.clear()
+        if mutable_receiver:
+            self.mutable_locals.add("this")
+        elif view_name is not None:
+            self.readonly_in_params.add("this")
         self.final_return_facts = []
         m_vars, method_env = self.telescope(m_generics, m_params, base_env, unit=True)
         m_gen_vars = m_vars[:len(m_generics)]
@@ -892,6 +972,8 @@ class _DeclarationsMixin:
         if raw_body is None:
             raise self.fail("unsupported", "abstract callable signatures have no emitted implementation", member_node)
         body_node = self.node(raw_body)
+        if view_name is not None:
+            self._check_receiver_view_body(body_node, receiver_fields, view_name)
         prev_ret = self.current_return_type
         self.current_return_type = result_ty
         entry_body_facts = [*req_bool_terms, *self._fact_bool_terms((), method_env)]
@@ -953,6 +1035,16 @@ class _DeclarationsMixin:
         self.definitions[m_emitted] = m_def
         if m_kind == "function":
             self.sealed_bodies.add(m_emitted)
+        receiver_post_const = None
+        if mutable_receiver:
+            receiver_post_const = f"{m_emitted}_post_this"
+            post_sig = self.wrap("pi", all_vars, record_type_app)
+            post_def = self.wrap("lam", all_vars, self.final_ref_bindings["this"].term)
+            self.complete(post_def)
+            self.output.append(f"Definition {receiver_post_const} : {self.render(post_sig)} :=\n  {self.render(post_def)}.")
+            self.constants[receiver_post_const] = _Binding(_constant(receiver_post_const), post_sig, len(generics) + len(m_generics))
+            self.definitions[receiver_post_const] = post_def
+            self.sealed_bodies.add(receiver_post_const)
         self.callable_source_names[m_emitted] = f"{name}.{method_name}"
         if effects_clauses:
             self.callable_has_effects.add(m_emitted)
@@ -973,6 +1065,8 @@ class _DeclarationsMixin:
             self.callable_preconditions[m_emitted] = list(preconditions)
         if ensures_clauses:
             post_env = dict(method_env)
+            if mutable_receiver:
+                post_env["this"] = self.final_ref_bindings["this"]
             call_term = _apps(_constant(m_emitted), *all_vars)
             post_env["result"] = _Binding(call_term, result_ty)
             post_vars = [*all_vars, *req_vars]
@@ -1031,6 +1125,8 @@ class _DeclarationsMixin:
             param_labels=tuple(m_param_labels),
             nullary=not bool(m_params),
             private_to=None if self._public_visibility(m_modifiers, member_node) else self.module_name,
+            receiver_fields=receiver_fields,
+            receiver_post_const=receiver_post_const,
         )
 
     def _contains_indexed_family(self: _Elaborator, term: _Term, name: str) -> bool:
@@ -2687,7 +2783,7 @@ class _DeclarationsMixin:
         if self.in_executable_function:
             lowerer.result_bindings = dict(self.result_bindings)
             for param in self.nodes(fn_node["parameters"]):
-                if param["kind"] == "parameter":
+                if param["kind"] == "parameter" and param["name"] is not None:
                     pname = self.name(param["name"])
                     ptype = self.node(param["type"])
                     if ptype.get("modifier") not in {"in", "ref", "shared_ref", "out"} and pname in self.entry_env:

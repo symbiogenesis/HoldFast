@@ -3149,11 +3149,25 @@ class _IntrinsicsMixin:
         if self.inferred_effect_calls is not None:
             self._unresolved_effect_call("private effect inference requires direct top-level callees; declare method effects explicitly", node)
         self.site = node
+        receiver_post = rmethod.receiver_post_const
+        if receiver_post is not None and recv_node is None:
+            raise self.fail("unsupported", "an exclusive receiver view call requires a value receiver", node)
         if recv_node is not None:
-            self.checked_receivers[tuple(cast("list[int]", node["span"]))] = loans._Receiver("shared", None, rmethod.returns_receiver_loan)
+            self.checked_receivers[tuple(cast("list[int]", node["span"]))] = loans._Receiver(
+                "exclusive" if receiver_post is not None else "shared", None, rmethod.returns_receiver_loan,
+                two_phase=receiver_post is not None,
+                scalar_result=bool(rmethod.receiver_fields),
+                projections=tuple((name,) for name in rmethod.receiver_fields) or None,
+            )
             if rmethod.reads_receiver:
                 self._note_runtime_access(recv_node, self.runtime_reads)
             unwrapped_recv = self._unwrap_group(recv_node)
+            if receiver_post is not None:
+                if not self.in_executable_function or unwrapped_recv["kind"] != "name":
+                    raise self.fail("unsupported", "an exclusive receiver view call requires a named mutable receiver", recv_node)
+                if self.name(unwrapped_recv["name"]) in self.indexed_local_borrows:
+                    raise self.fail("unsupported", "exclusive receiver view writeback through an indexed loan is unsupported", recv_node)
+                self._resolve_local_borrow_target("ref", unwrapped_recv, environment, recv_node)
             if unwrapped_recv["kind"] == "name":
                 r_vname = self.name(unwrapped_recv["name"])
                 lifted_set = self.lifted_invariants.get(r_vname)
@@ -3200,7 +3214,21 @@ class _IntrinsicsMixin:
                     for pid, arg_val in zip(param_ids, full_args, strict=False):
                         inst_req = self.substitute(inst_req, pid, arg_val)
                     self._check_precondition_term(inst_req, environment, node)
-        return self.apply(_Binding(term, value_type), call_args, environment)
+        result = self.apply(_Binding(term, value_type), call_args, environment)
+        if receiver_post is not None and recv_node is not None:
+            head, args = self.spine(self.resolve(result.term))
+            if head != _constant(rmethod.method_const) or len(call_args) != len(rmethod.param_labels):
+                raise self.fail("unsupported", "an exclusive receiver view call requires all runtime arguments", node)
+            post = _apps(_constant(receiver_post), *args)
+            for index, record_field in enumerate(rinfo.fields):
+                if record_field.name not in rmethod.receiver_fields:
+                    continue
+                target = {"kind": "member", "value": recv_node, "span": recv_node["span"],
+                          "name": {"text": record_field.name, "span": recv_node["span"]}}
+                post_field = _apps(_constant(record_field.proj_const), *rec_targs, post)
+                field_type = self._instantiate_record_field_type(rinfo, rec_targs, index, post)
+                self._record_call_update(target, _Binding(post_field, field_type))
+        return result
 
     def _elaborate_int_intrinsic(
         self: _Elaborator,
@@ -3624,6 +3652,11 @@ class _IntrinsicsMixin:
                 recv_for_method: _Binding | None = None
                 iface_receiver = self.node(receiver["value"]) if receiver["kind"] == "generic_application" else receiver
                 iface_path = self._dotted_member_path(iface_receiver)
+                if iface_path is not None and iface_path.split(".", 1)[0] not in environment:
+                    receiver_record = self.records.get(iface_path)
+                    record_method = receiver_record.methods.get(member_name) if receiver_record is not None else None
+                    if record_method is not None and record_method.receiver_fields:
+                        raise self.fail("unsupported", "a named receiver view method requires a value receiver", base_callee)
                 if iface_path in self.interfaces and iface_path.split(".", 1)[0] not in environment:
                     raise self.fail("name", "interface calls use the implementing type or a value receiver", node)
                 if receiver["kind"] == "name" and self.name(receiver["name"]) == "Seq" and "Seq" not in environment:

@@ -374,6 +374,8 @@ class _RecordMethod:
     param_labels: tuple[str | None, ...]
     nullary: bool = False
     private_to: str | None = None
+    receiver_fields: tuple[str, ...] = ()
+    receiver_post_const: str | None = None
 
 
 @dataclass
@@ -390,6 +392,7 @@ class _RecordInfo:
     tail_sig_types: tuple[_Term, ...] = ()
     invariants: tuple[_RecordInvariant, ...] = ()
     methods: dict[str, _RecordMethod] = field(default_factory=dict)
+    receiver_views: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
