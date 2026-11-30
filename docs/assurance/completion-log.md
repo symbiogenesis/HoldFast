@@ -4109,6 +4109,49 @@ extend these cases to:
 [Rocq soundness audit](../../tools/tests/test_holdfast_loan_soundness.py) ·
 [Comparison suite](../../tools/tests/test_holdfast_borrow_comparison.py#_comparison_fixture_contracts)
 
+The guarded join trial agrees with the enumerating diagnostic on 256 paths for
+each eight-choice graph. The conflict occurs on 128 paths in the negative.
+The disjoint case records 16 reachable decision nodes and 4,943 serialized
+witness bytes, compared with 256 peak join states and 555,521 bytes in the
+enumerated witness. The comparison expands the guarded witness for validation.
+The projection and origin trials agree on five structural interference cases and
+on the conditional invalidating write. The locked build ties the observed
+`Ok` backing and `Err` exit to exact source spans for the conditional view.
+Swift 6.4.2 accepts the input-derived view and sequential explicitly scoped
+advances. It rejects a second same-scope advance after the previous span's
+last use, a retained overlapping iterator loan, and an escaping iterator view.
+[Research comparison commands](../language/loan-analysis.md#borrow-research-trials)
+
+<a id="q25cd-qualify-two-phase-receiver-borrowing-for-the-first-release"></a>
+
+## Q25cd · Qualify two-phase receiver borrowing for the first release
+
+Fixed-field compound views accept shared and exclusive receiver methods in the
+mathematical fragment. The client retains a shared loan of an unselected
+field across an update and retains an exclusive loan of the same field across
+a read. The fixture also checks a read during reservation and a disjoint
+write during argument evaluation. Rocq replays both field updates, the
+result, and the unselected field. An `Err` argument propagates before
+activation and returns the original owner. The importing client replays
+the unselected field with the provider's writeback opaque. The source
+controls refuse a live overlap, an undeclared read or write, and
+whole-receiver use. Represented lowering remains open.
+[Compound receiver source](../../tools/tests/fixtures/compound-receiver-view.hf) ·
+[Replay](../../tools/tests/test_holdfast_loan_returns.py#_compound_receiver_view)
+
+<a id="q25ce-trial-a-selected-local-borrowing-alias-extension"></a>
+
+## Q25ce · Trial a selected local borrowing-alias extension
+
+Rocq replays transferring the release duty of a stable backing into a cleanup
+holder with a live exclusive child. The normal and early exits preserve the
+frame and check restoration before disposal. The controls refuse premature
+release or relocation, a second transfer or disposal, and child use after
+restoration. Fourteen theorems and examples passed the assumption audit and
+`rocqchk`. A source capture rule and represented cleanup remain open.
+[Rocq trial](../../tools/rocq/borrowability_trial.v) ·
+[Replay](../../tools/tests/test_holdfast_borrowability_trial.py)
+
 <a id="q25cf-trial-selected-loop-carried-borrowing"></a>
 
 ## Q25cf · Trial selected loop-carried borrowing

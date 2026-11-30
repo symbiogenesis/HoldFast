@@ -21,6 +21,8 @@ or a command for its options.
 | `python tools/run.py test` | host / guest | Run the `test_*.py` behavioral test suite |
 | `python tools/run.py holdfast` | host / guest | Pure HoldFast prototype checker, formatter, linter, Gallina emitter, and generated-test runner |
 | `python tools/run.py holdfast-borrow-compare` | host / guest | Replay pinned Rust and optional Ante decisions and execute accepted observations for the [borrowing comparison](../docs/language/loan-analysis.md#conditional-borrowing-comparison) |
+| `python tools/run.py holdfast-borrow-compare --mfdd [CHOICES]` or `--research-origins` | host / guest | Run the [bounded join, projection and origin comparisons](../docs/language/loan-analysis.md#borrow-research-trials) |
+| `python tools/run.py holdfast-borrow-compare --swiftc PATH` | host / guest | Replay the [Swift 6.4.2 lending comparison](../docs/language/loan-analysis.md#borrow-research-trials) |
 | `python tools/run.py holdfast sarif` | host / guest | Export source-bound pure batch diagnostics and optional format previews as [SARIF 2.1.0](../docs/tooling/tooling-protocols.md#qualified-pure-batch-sarif), with an explicit external schema |
 | `python tools/run.py holdfast-copy-trial` | Linux / WSL | Replay the [frozen Q25bb public observations](#copy-service-trial-replay) with a native C compiler |
 | `python tools/run.py holdfast-lsp` | host / guest | Serve pure HoldFast editor features over stdio, with optional wire-transcript recording |
@@ -37,7 +39,7 @@ or a command for its options.
 | `python tools/run.py holdfast-parser fmt - --syntax-only` | guest | Read a UTF-8 editor buffer from standard input and return its canonical layout on standard output. |
 | `python tools/run.py holdfast-parser lint FILE` | guest | Inspect mathematical source for declaration, binding, documentation, pattern, expression and contract warnings |
 | `python tools/run.py holdfast-parser lock-package WORKSPACE NAME REVISION --output LOCK` | guest | Resolve and bind the explicit local dependency closure for the [mathematical batch target](../docs/tooling/elaboration-prototype.md#locked-mathematical-packages) |
-| `python tools/run.py holdfast-parser build-package WORKSPACE LOCK [--output BUNDLE]` | guest | Check the lock and module graph, elaborate in dependency order and optionally publish the bound Gallina bundle |
+| `python tools/run.py holdfast-parser build-package WORKSPACE LOCK [--output BUNDLE] [--borrow-origins]` | guest | Check the locked module graph, elaborate in dependency order and optionally publish the bound Gallina bundle or report [observed return origins](../docs/language/loan-analysis.md#borrow-research-trials) |
 | `python tools/run.py holdfast-parser diff-contract BASELINE CANDIDATE [--human]` | guest | Compare [authored public declarations and effect clauses](../docs/language/first-release.md#public-api-evolution) for one module and optionally render a plain-text PR audit summary |
 | `python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK [--preset safe\|contracted\|complete] [--replay]` | guest | Evaluate a locked package under the [assurance policy](../docs/extensions/assurance-profiles.md#claim-status-and-what-each-status-licenses), enforcing mixed-linking and policy refusals |
 | `python tools/run.py holdfast-parser compare-package-evidence B_WS B_LOCK C_WS C_LOCK [--human]` | guest | Compare locked package guarantees, transitive assumptions, and opaque client Rocq replay under the [upgrade contract](../docs/assurance/workflow-contract.md#reviewing-a-public-contract-change) |

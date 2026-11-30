@@ -335,7 +335,8 @@ public Nat CountTo(Nat limit)
 | `ref T x` / `ref place` | Initialized exclusive loan | M |
 | `out T x` / `out place` | Initialization loan: no read before initialization, initialized on every normal return | M |
 | `out var x` | Declares a fresh mutable output local in a standalone `Unit` call. Its type comes from the `out` parameter and its scope begins after the call | M (checked callee output) |
-| Receiver `this`, `ref this.Tail` | The receiver and a receiver loan limited to a named view | M (`this`), S (views) |
+| Receiver `this`, `ref this.Payload`, `in this.Payload` | The receiver and a receiver loan limited to a named [fixed-field view](loan-analysis.md#two-phase-receiver-trial) | M (fixed fields) |
+| Named view `view Payload = Left, Right;` | A record's selected fixed-field footprint available for a receiver loan | M |
 | Named view `view Tail = slots[length], length grows;` | A part of a record a signature can lend separately | S |
 | Place-named loan `'input`, `'this.text`, or declared `region 'r` | A loan tied to a parameter, field, or declared region | M (selected forms) |
 | Returned loan `ref<'a> T` or `Result<ref<'table> V, E>` | The caller inherits the loan and its restoration duty. The [mathematical replay](loan-analysis.md#symbolic-span-separation) checks selected exclusive returns. The [synchronous fixture](core-design.md#loans-and-control-flow) returns a shared view. | M (selected forms), D (deferred contracts) |

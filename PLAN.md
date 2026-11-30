@@ -183,6 +183,7 @@ conditions pass.
   - **Start** Use the [core loan laws](#q25as), [checked frontend](#q25at) and [retained lowering interfaces](#q25az) as their relevant results become available.
   - **Check** Interpret and lower the [receiver phases](docs/language/core-design.md#two-phase-receiver-borrows). Run the [receiver qualification cases](docs/language/loan-analysis.md#two-phase-receiver-trial) through checked source correspondence and lowering. Replay argument order, activation, cancellation and restoration, including the first conflicting access in nearby invalid cases.
   - CFG reservation/activation analysis (`tools/toolchain/loans.py`) and mathematical Rocq replay cover computed receivers, side-effecting argument evaluation, failure before activation, and conflicting-mutation negatives ([Two-phase receiver replay](tools/tests/test_holdfast_loan_returns.py#_two_phase_receiver_replay)); target lowering remains open.
+  - Fixed-field compound receiver views preserve a disjoint loan and update only the selected fields. Qualify indexed and mixed-mode footprints on an independent client when required. [Compound receiver evidence](docs/assurance/completion-log.md#q25cd-qualify-two-phase-receiver-borrowing-for-the-first-release)
 
 <a id="q25au"></a>
 
@@ -583,11 +584,13 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Hold two exclusive element loans from one owner under scoped evidence that the indices differ. Write through both and check the restored owner contents. Force the second loan to reuse the first index and require rejection at the call. Report direct Rust acceptance and any safe rewrite separately, including its source edits and required runtime checks.
   - Reuse the symbolic-index, nested-row, local shared and exclusive borrow, mixed-loan and owner-coordinate trials. Carry their separation and restoration checks into held-out control-flow cases, including views valid across all prior write histories. [Nested row invalidation](docs/language/loan-analysis.md#nested-row-invalidation) · [Partial evidence](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
   - Extend checked source and restoration through conditional returns, lending filter-return loops and higher-ranked clients. Use branch-specific grants to test a joined handle whose write conflicts on one incoming path. Connect reported loan ends and conflicts to checked derivations. [Join controls](docs/language/loan-analysis.md#diagnostic-disposition) · [Lending comparison](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
+  - Generated branch swaps compare enumerated CFG analysis with guarded loan and restoration witnesses. Fixed field projections and local origin transfer have separate differential trials. The locked build can report observed input roots on checked return paths, and Swift has a pinned lending comparison. Extend these trials to independent clients and measure replay at the represented endpoint. [Research trials](docs/language/loan-analysis.md#borrow-research-trials) · [Comparison evidence](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
 
 <a id="q25ce"></a>
 
 - [ ] **Q25ce · Trial a selected local borrowing-alias extension**
   - **Owner:** `borrow-alias`. **Start:** Measured alias need and borrow-comparison selection. **Check:** Qualify one selected local-alias rule with explicit identity/lifetime, restoration, interference and escape controls under the [borrowing promotion contract](docs/language/core-design.md#borrow-analysis-promotion). No general alias facility follows from this envelope.
+  - The abstract movable-handle trial checks a unique release duty and fixed backing while a child loan stays live. A source client still needs checked capture, cleanup and represented lowering. [Resource replay](docs/assurance/completion-log.md#q25ce-trial-a-selected-local-borrowing-alias-extension)
 
 <a id="q25cf"></a>
 

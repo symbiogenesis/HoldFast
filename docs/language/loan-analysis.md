@@ -20,8 +20,9 @@ overlap leaves an obligation.
 
 For supported implicit `ref` calls such as `buf.Update(buf.length)`, reserve
 before the read and activate after it. A live overlapping view conflicts
-at activation. Single-field views use the field's footprint. Compound and
-indexed views cover the whole receiver conservatively.
+at activation. Fixed-field receiver views reserve and activate one loan for
+each selected field. Indexed and growth-sensitive views require a separate
+range proof.
 [Receiver timing](core-design.md#two-phase-receiver-borrows) ·
 [Fixtures](../../tools/tests/test_holdfast_loans.py#_located_receiver_timing)
 
@@ -384,7 +385,7 @@ frontend reports that case at the rebinding assignment.
 
 For loop restructuring comparisons, keep the original loop and move one use past the write for the conflicting case (freezing place, last use, and expected restoration per path). Recent 2025–2026 analyses and proof-engineering comparators include:
 
-- MoveLight regex path summaries ([OOPSLA 2026](https://2026.splashcon.org/details/oopsla-2026/147/Tracking-Borrows-with-Regular-Expressions) · [Lean artifact](https://zenodo.org/records/21850968)): test whether structured-path summaries separate the two live ranges.
+- MoveLight regex path summaries ([OOPSLA 2026](https://2026.splashcon.org/details/oopsla-2026/147/Tracking-Borrows-with-Regular-Expressions) · [Lean artifact](https://zenodo.org/records/21850968)) summarize structural projections across borrows. Retain explicit control-flow liveness and checked index and range arithmetic.
 - Wu, Wang, and Chen forward Polonius abstract interpretation ([Nov 2026 preprint](https://arxiv.org/abs/2611.06319v1)): compare write-site alias decisions on the common fragment and record preserved places/CFG edges.
 - Local commutation diagrams ([Reynaud Michez, JFLA 2026](https://hal.science/hal-05428143)): structural proof-engineering comparator for HoldFast's mechanized CFG soundness (`tools/rocq/loan_soundness.v`).
 - Creusot's scaled prophecy encoding ([Denis et al., HAL `hal-04816198`](https://inria.hal.science/hal-04816198v1/document)): reference for preventing ghost-state and prophecy causality loops when combining `ghost`/`tracked` state with `restores`/`final` contracts.
@@ -416,6 +417,59 @@ budgets, and cases that exhaust a budget. Limit findings to the tested
 workloads and evidence endpoints.
 [Measurement and sampling](../assurance/workflow-contract.md#measurement-record-and-sampling)
 
+### Borrow research trials
+
+`holdfast-borrow-compare --mfdd [CHOICES]` compares ordinary finite-graph
+analysis with reduced decision diagrams over branch choices on a generated
+acyclic graph. Each choice swaps two exclusive field grants. The second
+workload writes to a place overlapped by a grant on one incoming route.
+Analysis compares path-specific conflicts, grant and use locations, and
+restoration destinations. The compact witness records a branch choice for
+the conflict and retains a guard for each restoration. The report samples
+time, peak Python allocations, and serialized witness bytes on the same graph.
+The solvers count different operations and the expanded witness comparison
+still enumerates paths. The trial supports one to eight choices.
+[Map family decision diagrams](https://www.jot.fm/issues/issue_2026_01/a14.pdf) ·
+[Place Capability Graphs](https://arxiv.org/html/2503.21691v3) ·
+[Trial](../../tools/toolchain/loan_join_trial.py)
+
+`holdfast-borrow-compare --research-origins` compares derivatives of
+`tree.next*.payload` against explicit field loans for enclosing, nested,
+and sibling writes. It also compares the region solver with a forward
+analysis that reports invalidation at a later use. Both recover the invalidating
+write when a transferred loan is used on that branch. Both accept a write
+on the sibling branch that exits without another use. The trial covers a
+fixed field repetition and local origin transfer.
+[Projection and origin trial](../../tools/toolchain/loan_research_compare.py) ·
+[Forward abstract interpretation](https://arxiv.org/html/2611.06319v1#S7)
+
+`holdfast-parser build-package WORKSPACE LOCK --borrow-origins` includes
+possible input roots observed at each source exit.
+Direct calls to the resolved built-in `Ok` and `Err` constructors identify
+their corresponding exits. Unclassified exits have a null outcome. An empty
+`observed_inputs` list supplies no negative provenance guarantee. Alternative
+routes at one source span can contribute to the same observation. The build
+checks the source, loan analysis, and locked module graph before publication.
+Callers rely on the declared region and restoration contracts for permission.
+[Return-origin report](../../tools/toolchain/borrow_origins.py) ·
+[Vx borrow clauses](https://arxiv.org/html/2611.32217v1#S3.SS5)
+
+`holdfast-borrow-compare --swiftc PATH` checks
+an input-derived view, sequential iterator access, and attempted escape or
+overlap of a view whose lifetime depends on the iterator. The tool reports
+an unavailable or different compiler as unsupported.
+[Swift comparison runner](../../tools/toolchain/swift_lending_trial.py) ·
+[Swift borrowing iteration](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0516-borrowing-sequence.md)
+
+The [movable owning handle trial](../../tools/rocq/borrowability_trial.v)
+models transferring a release duty to a cleanup holder while a child loan
+remains live. The child grants determine when the holder can dispose of the
+fixed backing. The trial checks normal and early exits, writeback and frame,
+and refuses early disposal, relocation, and duplicate cleanup. The
+source rules for transferring a release duty through a closure require
+their own capture and lowering derivations.
+[Borrowability calculus](https://arxiv.org/html/2611.31798v1)
+
 <a id="two-phase-receiver-trial"></a>
 
 ### Two-phase receiver qualification
@@ -435,3 +489,14 @@ evaluation, a shared argument or capture live at activation, and an explicit
 permission check. The corresponding disjoint named-view case succeeds even
 when the shared loan is retained. Promotion requires source correspondence and
 the [core borrow obligations](core-design.md#borrow-analysis-promotion).
+
+A record can declare a fixed view such as `view Payload = Left, Right;`.
+An executable method with `in this.Payload` receives a shared grant for
+each field. A method with `ref this.Payload` reserves an exclusive grant
+for each field before argument evaluation and activates the grants before
+entry. The body accesses the receiver through explicit selected fields.
+Writeback updates only those fields in the caller. The mathematical slice
+checks scalar results and exclusive receivers on records with independent
+fields and no declared record invariants.
+[Fixture](../../tools/tests/fixtures/compound-receiver-view.hf) ·
+[Frame replay](../../tools/tests/test_holdfast_loan_returns.py#_compound_receiver_view)

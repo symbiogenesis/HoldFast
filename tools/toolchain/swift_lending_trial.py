@@ -9,7 +9,6 @@ from tempfile import TemporaryDirectory
 
 from toolchain.hashing import sha256_bytes
 
-
 VERSION = "6.4.2"
 FIXTURE = "swift_lending_trial.swift"
 FLAGS = ("-swift-version", "6", "-enable-experimental-feature", "Lifetimes")
