@@ -31,10 +31,10 @@ constructor, pass and return it through imported callables, and specialize
 match motives from its fields. Construction and constructor patterns accept
 a positional prefix followed by field labels in provider declaration order.
 An irrefutable `let` in an expression or a pure function body uses the same
-checked field demands as `match`. When a binding opens a record variable, the
-checker can specialize the expected result type using the bound index.
-Without an expected type, the body can infer a result type independent of its
-pattern bindings.
+checked field demands as `match`. A `let` or a match with an omitted motive
+can specialize the expected result type for a record variable using the bound
+index. Without an expected type, either form can infer a result type independent
+of its pattern bindings.
 Replay binds declaration identity and exact provider source, checks labels,
 element type and extent, and refuses identical shapes from other declarations.
 [Exported record replay](../../tools/tests/test_holdfast_graded_client.py#_locked_exported_indexed_record) ·

@@ -2980,15 +2980,9 @@ class _CoreLowerer:
                 pat = cast("Node", binding["pattern"])
                 if pat["kind"] == "constructor_pattern":
                     if isinstance(rhs_ty, IRSigma) and rhs_ty.nominal_name is not None:
-                        motive_uid = self._fresh_uid()
-                        motive = expected_ty
-                        if motive is not None and isinstance(rhs_term, IRVar):
-                            # Abstract the stable scrutinee from the expected type for
-                            # [motive specialization](../../docs/extensions/graded-foundation.md#dependent-data-and-elimination).
-                            motive = _subst_uid_ty(motive, rhs_term.uid, rep_idx=IRIdxVar(motive_uid))
                         return self._lower_pair_elimination(
                             pat, rhs_term, rhs_ty, body_node, env, gvars,
-                            motive_uid=motive_uid, expected_ty=motive,
+                            motive_uid=self._fresh_uid(), expected_ty=expected_ty,
                         )
                     return self._lower_single_constructor_unpack(
                         pat, rhs_term, rhs_ty, body_node, expected_ty, env, gvars,
@@ -3429,6 +3423,10 @@ class _CoreLowerer:
             mot_env = dict(env)
             mot_env[_name(motive_node["name"])] = (motive_uid, "record_scrut", scrut_ty)
             motive_ty = self._lower_type(cast("Node", motive_node["type"]), mot_env, gvars)
+        elif motive_ty is not None and isinstance(scrut_term, IRVar):
+            # Abstract the stable scrutinee for
+            # [motive specialization](../../docs/extensions/graded-foundation.md#dependent-data-and-elimination).
+            motive_ty = _subst_uid_ty(motive_ty, scrut_term.uid, rep_idx=IRIdxVar(motive_uid))
         analyzer = _IRAnalyzer(self.domain)
         zero = _gzero(self.domain)
         bod_env = dict(env)
@@ -3443,7 +3441,7 @@ class _CoreLowerer:
         bod_ty, uses, _ = analyzer.infer(bod_term)
         if motive_ty is None:
             if {xuid, yuid}.intersection(analyzer.ty_demand(bod_ty)):
-                raise self.protocol.error("grade", "dependent record let requires an expected result type", body_node)
+                raise self.protocol.error("grade", "dependent record elimination requires an expected result type", body_node)
             motive_ty = bod_ty
         if kappa is None:
             kappa = analyzer.ty_demand(motive_ty).get(motive_uid, zero)
@@ -3511,7 +3509,7 @@ class _CoreLowerer:
             arm = cases[0]
             return self._lower_pair_elimination(
                 cast("Node", arm["pattern"]), scrut_term, scrut_ty, cast("Node", arm["value"]), env, gvars,
-                motive_uid=muid, expected_ty=expected_ty if expected_ty is not None else IRNat(), motive_node=motive_node,
+                motive_uid=muid, expected_ty=expected_ty, motive_node=motive_node,
                 kappa=kappa_g if explicit_kappa else None,
             )
 
