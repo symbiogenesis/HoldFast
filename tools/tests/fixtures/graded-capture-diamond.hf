@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
+module GradedCaptureDiamond;
+
+public definition Nat Evaluate(Nat source @ NatExact(2), Nat alternate @ NatExact(0)) => let Fn(Nat input @ NatExact(1)) -> Nat left @ NatExact(1) = (Nat input @ NatExact(1)) => input + source in let Fn(Nat input @ NatExact(1)) -> Nat right @ NatExact(1) = (Nat input @ NatExact(1)) => source + input in let Fn(Nat input @ NatExact(2)) -> Nat both @ NatExact(1) = (Nat input @ NatExact(2)) => left(input) + right(input) in both(1);
