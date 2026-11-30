@@ -375,7 +375,8 @@ def _source_cbv_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
          "run_slice_argument_observations_agree", "checked_scoped_consumer_observations_agree",
          "checked_scoped_reborrow_observations_agree",
          "checked_slice_consumer_erasure_preserves_owner", "checked_nested_then_slice_erasure",
-         "checked_lending_loop_erasure_preserves_owner", "checked_slice_box_erasure_preserves_owner"),
+         "checked_lending_loop_erasure_preserves_owner", "lending_loop_observations_agree",
+         "checked_lending_loop_observations_agree", "checked_slice_box_erasure_preserves_owner"),
         (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span"),
         (("graded_cbv_span_carrier", _PRELUDE),), batch=batch,
     )
@@ -1112,6 +1113,16 @@ Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_own
 
 Definition changed_extent_owner := span_write initial_owner (at_index 3) (byte 10).
 
+Lemma overwritten_extents_leave_related_owners :
+  span_state_agrees (after_extent initial_owner) (after_extent changed_extent_owner).
+Proof.
+  split; [reflexivity |]. intro index.
+  unfold after_extent, changed_extent_owner, span_read, span_write.
+  cbn [graded_cbv_span_carrier.holdfast_Span_Read graded_cbv_span_carrier.holdfast_Span_Write
+    graded_cbv_span_carrier.holdfast_Span_Store graded_cbv_span_carrier.holdfast_store_lookup].
+  destruct (graded_cbv_span_carrier.holdfast_int_eq 4 index (at_index 3)); reflexivity.
+Qed.
+
 Theorem changed_type_only_value_has_the_same_observations : forall first_failure second_failure,
   span_execution_agrees
     (source_evaluated initial_owner first_failure second_failure)
@@ -1121,12 +1132,7 @@ Proof.
   apply (checked_scoped_reborrow_observations_agree _D 16 [DNat; DNat] source_open_env_1
     source_open_term_1 demand_rows source_input (sample_counter second_failure) _ _
     {law} record_checked record_erasure_wf).
-  - split; [reflexivity |]. intro index.
-    change (span_read (after_extent initial_owner) index = span_read (after_extent changed_extent_owner) index).
-    unfold after_extent, changed_extent_owner, span_read, span_write.
-    cbn [graded_cbv_span_carrier.holdfast_Span_Read graded_cbv_span_carrier.holdfast_Span_Write
-      graded_cbv_span_carrier.holdfast_Span_Store graded_cbv_span_carrier.holdfast_store_lookup].
-    destruct (graded_cbv_span_carrier.holdfast_int_eq 4 index (at_index 3)); reflexivity.
+  - apply overwritten_extents_leave_related_owners.
   - reflexivity.
   - destruct first_failure as [reason |]; [reflexivity |].
     intro payload. exists (erased_input 21 payload), (payload + payload), (payload + payload).
@@ -1173,6 +1179,22 @@ Proof.
   intro sample. exists (sample + sample). reflexivity.
 Qed.
 
+Theorem changed_type_only_extent_preserves_lending_observations : forall steps accept,
+  lending_execution_agrees
+    (run_source_loop 21 steps accept (after_extent initial_owner))
+    (run_source_loop 10 steps accept (after_extent changed_extent_owner)).
+Proof.
+  intros steps accept. unfold run_source_loop.
+  apply (checked_lending_loop_observations_agree _D 16 [DNat; DNat]
+    source_open_env_1 source_open_term_1 demand_rows (source_input 21) (source_input 10)
+    (erased_input 21) steps accept _ _ {law} record_checked record_erasure_wf).
+  - apply (record_inputs_related 21).
+  - apply (record_inputs_related 10).
+  - intro sample. exists (sample + sample). reflexivity.
+  - intro sample. exists (sample + sample). reflexivity.
+  - apply overwritten_extents_leave_related_owners.
+Qed.
+
 Definition lending_step base failure := store_at base 1 9 2 {allowance} failure.
 Definition lending_steps := map (fun base => lending_step base None) [0; 1; 2].
 Definition marked index owner := span_write owner (at_index index) (byte 9).
@@ -1192,6 +1214,15 @@ Proof.
   cbn zeta. rewrite (proj1 (lending_loop_uses_the_same_view_and_frame_after_erasure 21 lending_steps true initial_owner)).
   repeat split; reflexivity.
 Qed.
+
+Theorem changed_retained_lending_sample_changes_the_returned_view :
+  let descriptor := (at_index 13, at_index 1, true, true, false) in
+  observe_lending_view (run_source_loop 21 lending_steps true (after_extent initial_owner)) =
+    Some (descriptor, byte 6) /\\
+  observe_lending_view (run_source_loop 10 lending_steps true
+    (span_write (after_extent changed_extent_owner) (at_index 2) (byte 10))) =
+      Some (descriptor, byte 10).
+Proof. vm_compute. split; reflexivity. Qed.
 
 Theorem lending_loop_exits_keep_only_the_executed_writebacks :
   run_erased_loop 10 lending_steps false initial_owner =
@@ -1217,13 +1248,16 @@ Redirect "{name}ChangedFrame" Print Assumptions a_changed_frame_byte_remains_obs
 Redirect "{name}FirstFailure" Print Assumptions zero_use_argument_failure_skips_reborrow.
 Redirect "{name}SecondFailure" Print Assumptions later_argument_failure_keeps_both_writebacks.
 Redirect "{name}LoopErasure" Print Assumptions lending_loop_uses_the_same_view_and_frame_after_erasure.
+Redirect "{name}LoopChanged" Print Assumptions changed_type_only_extent_preserves_lending_observations.
 Redirect "{name}LoopHit" Print Assumptions lending_loop_hit_returns_a_read_only_owner_view.
+Redirect "{name}LoopChangedView" Print Assumptions changed_retained_lending_sample_changes_the_returned_view.
 Redirect "{name}LoopExits" Print Assumptions lending_loop_exits_keep_only_the_executed_writebacks.
 """, encoding="utf-8")
         _audit_erasure_proof(
             proof, compiler, batch, f"{name}Frame.out", f"{name}Return.out", f"{name}Changed.out",
             f"{name}ChangedFrame.out", f"{name}FirstFailure.out", f"{name}SecondFailure.out",
-            f"{name}LoopErasure.out", f"{name}LoopHit.out", f"{name}LoopExits.out",
+            f"{name}LoopErasure.out", f"{name}LoopChanged.out", f"{name}LoopHit.out",
+            f"{name}LoopChangedView.out", f"{name}LoopExits.out",
         )
 
 

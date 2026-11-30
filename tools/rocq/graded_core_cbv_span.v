@@ -115,14 +115,19 @@ Definition span_execution_agrees (left right : execution byte_span span_event) :
   span_state_agrees (final_state left) (final_state right) /\
   trace left = trace right /\ result left = result right.
 
+Lemma usable_slice_agrees : forall argument left right,
+  span_descriptor left = span_descriptor right ->
+  usable_slice argument left = usable_slice argument right.
+Proof.
+  intros argument left right descriptor. destruct left, right. inversion descriptor. now subst.
+Qed.
+
 Theorem run_slice_argument_observations_agree : forall argument left right,
   span_state_agrees left right ->
   span_execution_agrees (run_slice_argument argument left) (run_slice_argument argument right).
 Proof.
   intros argument left right [descriptor reads].
-  assert (usable : usable_slice argument left = usable_slice argument right).
-  { destruct left, right. inversion descriptor. now subst. }
-  unfold run_slice_argument. rewrite usable.
+  unfold run_slice_argument. rewrite (usable_slice_agrees argument left right descriptor).
   destruct (usable_slice argument right); unfold span_execution_agrees;
     cbn [final_state trace result].
   - rewrite !restore_written_slice.
@@ -341,6 +346,88 @@ Proof.
     inversion related; subst erased.
     unfold select_erased_span_sample, select_span_sample. now rewrite evaluated, source.
   - apply lending_loop_preserves_owner.
+Qed.
+
+Definition lending_exit_agrees (left right : lending_exit) : Prop :=
+  match left, right with
+  | LendingView left_view, LendingView right_view => span_state_agrees left_view right_view
+  | _, _ => left = right
+  end.
+
+Definition lending_execution_agrees (left right : lending_execution) : Prop :=
+  span_state_agrees (lending_owner left) (lending_owner right) /\
+  lending_trace left = lending_trace right /\
+  lending_exit_agrees (lending_result left) (lending_result right).
+
+Lemma read_only_slice_agrees : forall offset size left right,
+  span_state_agrees left right ->
+  span_state_agrees (holdfast_Span_ReadOnly _ (span_slice left offset size))
+    (holdfast_Span_ReadOnly _ (span_slice right offset size)).
+Proof.
+  intros offset size left right [descriptor reads]. split.
+  - destruct left, right. inversion descriptor. now subst.
+  - intro index.
+    change (span_read left (holdfast_int_add 4 offset index) =
+      span_read right (holdfast_int_add 4 offset index)).
+    apply reads.
+Qed.
+
+Theorem lending_loop_observations_agree : forall steps left_select right_select accept left right,
+  (forall sample, left_select sample = right_select sample) ->
+  span_state_agrees left right ->
+  lending_execution_agrees (run_lending_loop steps left_select accept left)
+    (run_lending_loop steps right_select accept right).
+Proof.
+  induction steps as [| argument rest IH]; intros left_select right_select accept left right selectors owners.
+  - split; [exact owners | split; reflexivity].
+  - cbn [run_lending_loop].
+    rewrite (usable_slice_agrees argument left right (proj1 owners)).
+    destruct (usable_slice argument right); [| split; [exact owners | split; reflexivity]].
+    rewrite (proj2 owners (owner_index argument)), selectors.
+    destruct (right_select (holdfast_int_to_nat 0 (span_read right (owner_index argument))))
+      as [[| selected] |].
+    + destruct (run_slice_argument_observations_agree argument left right owners)
+        as [after [events outcomes]].
+      rewrite outcomes.
+      destruct (result (run_slice_argument argument right)).
+      * destruct (IH left_select right_select accept _ _ selectors after)
+          as [next_owner [next_trace next_result]].
+        split; [exact next_owner |]. split; [| exact next_result].
+        cbn [lending_trace]. now rewrite events, next_trace.
+      * split; [exact after |]. split; [| reflexivity].
+        cbn [stop_lending lending_trace]. now rewrite events.
+    + destruct accept.
+      * split; [exact owners |]. split; [reflexivity |].
+        apply read_only_slice_agrees. exact owners.
+      * split; [exact owners | split; reflexivity].
+    + split; [exact owners | split; reflexivity].
+Qed.
+
+Theorem checked_lending_loop_observations_agree : forall (D : JoinDomain)
+    fuel theta (env : cenv D) (consumer : cterm D) rows
+    left_input right_input erased_input steps accept left right,
+  ErasureDomain D ->
+  source_check_core_sub env consumer CNat = Ok rows ->
+  erasure_wf_cterm env consumer ->
+  (forall sample, EnvRel theta env (hd [] rows) (left_input sample) (erased_input sample)) ->
+  (forall sample, EnvRel theta env (hd [] rows) (right_input sample) (erased_input sample)) ->
+  (forall sample, exists selected, eval_cterm fuel (left_input sample) consumer = Some (RNat selected)) ->
+  (forall sample, exists selected, eval_cterm fuel (right_input sample) consumer = Some (RNat selected)) ->
+  span_state_agrees left right ->
+  lending_execution_agrees
+    (run_lending_loop steps (select_span_sample fuel consumer left_input) accept left)
+    (run_lending_loop steps (select_span_sample fuel consumer right_input) accept right).
+Proof.
+  intros D fuel theta env consumer rows left_input right_input erased_input steps accept left right
+    domain checked well_formed left_related right_related left_returns right_returns owners.
+  destruct (checked_lending_loop_erasure_preserves_owner D fuel theta env consumer rows
+    left_input erased_input steps accept left domain checked well_formed left_related left_returns)
+    as [left_erases _].
+  destruct (checked_lending_loop_erasure_preserves_owner D fuel theta env consumer rows
+    right_input erased_input steps accept right domain checked well_formed right_related right_returns)
+    as [right_erases _].
+  rewrite <- left_erases, <- right_erases.
+  apply lending_loop_observations_agree; [reflexivity | exact owners].
 Qed.
 
 Definition slice_box_env {D : JoinDomain} binder (q : grade D) : cenv D :=
