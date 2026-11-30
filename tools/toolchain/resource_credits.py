@@ -8,6 +8,78 @@ from typing import Literal
 
 
 @dataclass(frozen=True)
+class AffineCost:
+    constant: int
+    slope: int = 0
+
+
+@dataclass(frozen=True)
+class PotentialTransition:
+    label: str
+    before: AffineCost
+    after: AffineCost
+    cost: AffineCost
+    budget: AffineCost
+
+
+def infer_potential(transitions: tuple[PotentialTransition, ...]) -> int:
+    """Find the least natural coefficient for potential proportional to the tracked size."""
+    lower = 0
+    upper: int | None = None
+    lower_source = "nonnegative potential"
+    upper_source = ""
+    if not transitions:
+        raise ValueError("potential inference requires at least one transition")
+    for row in transitions:
+        terms = (row.before, row.after, row.cost, row.budget)
+        for part, values in (("constant", [term.constant for term in terms]), ("slope", [term.slope for term in terms])):
+            before, after, cost, budget = values
+            if min(before, after, cost, budget) < 0:
+                raise ValueError(f"{row.label}: negative {part}")
+            delta = before - after
+            required = cost - budget
+            if delta > 0:
+                bound = -(-required // delta)
+                if bound > lower:
+                    lower, lower_source = bound, row.label
+            elif delta < 0:
+                bound = required // delta
+                if upper is None or bound < upper:
+                    upper, upper_source = bound, row.label
+            elif required > 0:
+                raise ValueError(f"{row.label}: {part} cost exceeds budget without a potential transfer")
+    if upper is not None and lower > upper:
+        raise ValueError(f"potential conflict: {lower_source} requires at least {lower}, {upper_source} allows at most {upper}")
+    return lower
+
+
+def emit_potential_certificate(transitions: tuple[PotentialTransition, ...]) -> tuple[int, str]:
+    """Emit a reflected certificate for the original transition rows and inferred coefficient."""
+    coefficient = infer_potential(transitions)
+    rows = ";\n  ".join(
+        "(mkPotentialTransition " + " ".join(
+            f"(mkAffineCost {term.constant} {term.slope})"
+            for term in (row.before, row.after, row.cost, row.budget)
+        ) + ")"
+        for row in transitions
+    )
+    return coefficient, (
+        "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+        "From Stdlib Require Import Lists.List.\n"
+        "Require Import resource_credits.\n"
+        "Import ListNotations ResourceCredits.\n"
+        f"Definition inferred_coefficient : nat := {coefficient}.\n"
+        f"Definition transitions : list PotentialTransition := [\n  {rows}\n].\n"
+        "Lemma transitions_valid : forallb (potential_transition_valid inferred_coefficient) transitions = true.\n"
+        "Proof. reflexivity. Qed.\n"
+        "Theorem inferred_budget :\n"
+        "  forall row, In row transitions -> forall n,\n"
+        "    potential_inequality inferred_coefficient row n.\n"
+        "Proof. exact (potential_transitions_sound _ _ transitions_valid). Qed.\n"
+    )
+
+
+@dataclass(frozen=True)
 class CostStep:
     label: str
     kind: Literal["tick", "deposit_potential", "release_potential", "frame_call", "loop"]

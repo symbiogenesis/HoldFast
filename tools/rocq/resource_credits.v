@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
 Import ListNotations.
 
 (* Unified linear resource credits and AARA amortized potential in Delta for [credits-reactive-layouts](../../docs/extensions/credits-reactive-layouts.md#unified-linear-resource-credits). *)
@@ -141,6 +141,53 @@ Proof.
     rewrite <- Nat.add_assoc in IHHJ2. exact IHHJ2.
 Qed.
 
+Record AffineCost : Type := mkAffineCost {
+  affine_constant : nat;
+  affine_slope : nat;
+}.
+
+Definition affine_at (a : AffineCost) (n : nat) : nat :=
+  affine_constant a + affine_slope a * n.
+
+Record PotentialTransition : Type := mkPotentialTransition {
+  potential_before : AffineCost;
+  potential_after : AffineCost;
+  transition_cost : AffineCost;
+  transition_budget : AffineCost;
+}.
+
+Definition potential_inequality (k : nat) (row : PotentialTransition) (n : nat) : Prop :=
+  affine_at (transition_cost row) n + k * affine_at (potential_after row) n <=
+  affine_at (transition_budget row) n + k * affine_at (potential_before row) n.
+
+Definition potential_transition_valid (k : nat) (row : PotentialTransition) : bool :=
+  let valid get :=
+    Nat.leb (get (transition_cost row) + k * get (potential_after row))
+            (get (transition_budget row) + k * get (potential_before row)) in
+  valid affine_constant && valid affine_slope.
+
+Theorem potential_transition_sound : forall k row,
+  potential_transition_valid k row = true -> forall n, potential_inequality k row n.
+Proof.
+  intros k [before after cost budget] H n.
+  apply andb_true_iff in H as [Hconstant Hslope].
+  apply Nat.leb_le in Hconstant, Hslope.
+  unfold potential_inequality, affine_at; cbn in *.
+  apply (Nat.mul_le_mono_r _ _ n) in Hslope.
+  rewrite !Nat.mul_add_distr_r in Hslope.
+  rewrite !Nat.mul_add_distr_l, !Nat.mul_assoc.
+  lia.
+Qed.
+
+Theorem potential_transitions_sound : forall k rows,
+  forallb (potential_transition_valid k) rows = true ->
+  forall row, In row rows -> forall n, potential_inequality k row n.
+Proof.
+  intros k rows H row Hin.
+  apply potential_transition_sound.
+  rewrite forallb_forall in H. exact (H row Hin).
+Qed.
+
 (* ================================================================= *)
 (* Part 2: Amortized Potential for Two-Stack Queue                   *)
 (* ================================================================= *)
@@ -248,6 +295,137 @@ Proof.
           (PJ_Deposit (avail - phi_after) 0 phi_after)
           avail (eq_sym Heq_sum)). }
       exact Hdep.
+Qed.
+
+Definition queue_model (q : TwoStackQueue) : list nat :=
+  q_back q ++ rev (q_front q).
+
+Definition queue_transitions (move_cost : nat) : list PotentialTransition :=
+  let depth := mkAffineCost 0 1 in
+  let zero := mkAffineCost 0 0 in
+  let tick := mkAffineCost 1 0 in
+  [mkPotentialTransition depth (mkAffineCost 1 1) tick (mkAffineCost 3 0);
+   mkPotentialTransition depth depth tick tick;
+   mkPotentialTransition depth zero (mkAffineCost 1 move_cost) tick].
+
+Definition queue_dequeue (move_cost : nat) (q : TwoStackQueue)
+    : option nat * TwoStackQueue * nat :=
+  match q_dequeue_step q with
+  | (None, _) => (None, q, 1)
+  | (Some (x, q'), cost) => (Some x, q', 1 + move_cost * (cost - 1))
+  end.
+
+Definition pop_model (xs : list nat) : option nat * list nat :=
+  match xs with [] => (None, []) | x :: tail => (Some x, tail) end.
+
+Theorem queue_enqueue_refines_fifo : forall x q,
+  queue_model (q_enqueue x q) = queue_model q ++ [x].
+Proof. intros x [front back]. cbn [queue_model q_enqueue q_front q_back rev]. apply app_assoc. Qed.
+
+Theorem queue_dequeue_refines_fifo : forall rate q result q' cost,
+  queue_dequeue rate q = (result, q', cost) ->
+  (result, queue_model q') = pop_model (queue_model q).
+Proof.
+  intros rate [front [|head tail]] result q' cost H.
+  - unfold queue_dequeue, q_dequeue_step in H. cbn in H.
+    destruct (rev front) as [|x xs] eqn:Hrev; inversion H; subst;
+      cbn [queue_model q_front q_back rev pop_model app]; now rewrite ?Hrev, ?app_nil_r.
+  - inversion H; reflexivity.
+Qed.
+
+Theorem queue_inferred_enqueue_bound : forall rate k x q,
+  forallb (potential_transition_valid k) (queue_transitions rate) = true ->
+  1 + k * queue_phi (q_enqueue x q) <= 3 + k * queue_phi q.
+Proof.
+  intros rate k x [front back] H.
+  pose proof (potential_transitions_sound k _ H _ (or_introl eq_refl) (length front)) as Bound.
+  change (potential_inequality k (mkPotentialTransition (mkAffineCost 0 1)
+    (mkAffineCost 1 1) (mkAffineCost 1 0) (mkAffineCost 3 0)) (length front)) in Bound.
+  unfold potential_inequality, affine_at in Bound.
+  cbn in Bound.
+  rewrite ?Nat.mul_0_l, ?Nat.add_0_r in Bound.
+  change (1 + k * S (length front) <= 3 + k * length front).
+  exact Bound.
+Qed.
+
+Theorem queue_inferred_dequeue_bound : forall rate k q result q' cost,
+  forallb (potential_transition_valid k) (queue_transitions rate) = true ->
+  queue_dequeue rate q = (result, q', cost) ->
+  cost + k * queue_phi q' <= 1 + k * queue_phi q.
+Proof.
+  intros rate k [front [|head tail]] result q' cost Hrows Hstep.
+  - unfold queue_dequeue, q_dequeue_step in Hstep. cbn in Hstep.
+    destruct (rev front) as [|x xs] eqn:Hrev; inversion Hstep; subst.
+    + apply Nat.le_refl.
+    + pose proof (potential_transitions_sound k _ Hrows _ (or_intror (or_intror (or_introl eq_refl)))
+        (length front)) as Bound.
+      change (potential_inequality k (mkPotentialTransition (mkAffineCost 0 1)
+        (mkAffineCost 0 0) (mkAffineCost 1 rate) (mkAffineCost 1 0)) (length front)) in Bound.
+      unfold potential_inequality, affine_at in Bound. cbn in Bound.
+      rewrite ?Nat.mul_0_l, ?Nat.mul_0_r, ?Nat.add_0_r in Bound.
+      change (1 + rate * (length front - 0) + k * 0 <= 1 + k * length front).
+      now rewrite Nat.sub_0_r, Nat.mul_0_r, Nat.add_0_r.
+  - inversion Hstep; subst.
+    change (1 + rate * 0 + k * length front <= 1 + k * length front).
+    now rewrite Nat.mul_0_r.
+Qed.
+
+Inductive QueueCommand : Type := Push (value : nat) | Pop.
+
+Fixpoint queue_budget (commands : list QueueCommand) : nat :=
+  match commands with
+  | [] => 0
+  | Push _ :: tail => 3 + queue_budget tail
+  | Pop :: tail => 1 + queue_budget tail
+  end.
+
+Fixpoint fifo_run (commands : list QueueCommand) (xs : list nat) : list (option nat) * list nat :=
+  match commands with
+  | [] => ([], xs)
+  | Push x :: tail => fifo_run tail (xs ++ [x])
+  | Pop :: tail =>
+      let '(x, xs') := pop_model xs in
+      let '(results, remainder) := fifo_run tail xs' in
+      (x :: results, remainder)
+  end.
+
+Fixpoint queue_run (rate : nat) (commands : list QueueCommand) (q : TwoStackQueue)
+    : list (option nat) * TwoStackQueue * nat :=
+  match commands with
+  | [] => ([], q, 0)
+  | Push x :: tail =>
+      let '(results, q', cost) := queue_run rate tail (q_enqueue x q) in
+      (results, q', 1 + cost)
+  | Pop :: tail =>
+      let '(x, q', cost) := queue_dequeue rate q in
+      let '(results, q'', rest) := queue_run rate tail q' in
+      (x :: results, q'', cost + rest)
+  end.
+
+Theorem queue_run_correct : forall rate k commands q results q' cost,
+  forallb (potential_transition_valid k) (queue_transitions rate) = true ->
+  queue_run rate commands q = (results, q', cost) ->
+  (results, queue_model q') = fifo_run commands (queue_model q) /\
+  cost + k * queue_phi q' <= queue_budget commands + k * queue_phi q.
+Proof.
+  intros rate k commands. induction commands as [|[x|] tail IH]; intros q results q' cost Hrows Hrun.
+  - inversion Hrun; subst; split; [reflexivity | apply Nat.le_refl].
+  - cbn [queue_run] in Hrun.
+    destruct (queue_run rate tail (q_enqueue x q)) as [[out final] rest] eqn:Htail.
+    inversion Hrun; subst.
+    destruct (IH _ _ _ _ Hrows Htail) as [Hfifo Hcost].
+    pose proof (queue_inferred_enqueue_bound rate k x q Hrows) as Hpush.
+    cbn [fifo_run queue_budget]. rewrite <- queue_enqueue_refines_fifo.
+    split; [exact Hfifo | lia].
+  - cbn [queue_run] in Hrun.
+    destruct (queue_dequeue rate q) as [[head next] spent] eqn:Hstep.
+    destruct (queue_run rate tail next) as [[out final] rest] eqn:Htail.
+    inversion Hrun; subst.
+    destruct (IH _ _ _ _ Hrows Htail) as [Hfifo Hcost].
+    pose proof (queue_dequeue_refines_fifo rate q head next spent Hstep) as Hpop.
+    pose proof (queue_inferred_dequeue_bound rate k q head next spent Hrows Hstep) as Hspent.
+    cbn [fifo_run queue_budget]. rewrite <- Hpop, <- Hfifo.
+    split; [reflexivity | lia].
 Qed.
 
 End ResourceCredits.

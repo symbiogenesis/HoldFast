@@ -781,10 +781,51 @@ def _run_check_session(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _run_check_credits(args: argparse.Namespace) -> dict[str, object]:
+def _run_infer_potential(root: Path, spec: dict[str, object] | None) -> dict[str, object]:
+    from toolchain import resource_credits, rocq_cache  # noqa: PLC0415
+
+    rows = spec.get("transitions") if spec is not None else None
+    if not isinstance(rows, list):
+        raise TypeError("potential inference requires a --spec with a transitions array")
+
+    def affine(value: object, field: str) -> resource_credits.AffineCost:
+        if not isinstance(value, list) or len(value) != 2:
+            raise ValueError(f"{field}: expected [constant, slope]")
+        constant, slope = value
+        if type(constant) is not int or type(slope) is not int:
+            raise TypeError(f"{field}: affine components must be integers")
+        return resource_credits.AffineCost(constant, slope)
+
+    transitions = []
+    for position, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            raise TypeError(f"transition {position}: expected an object")
+        label = row.get("label", f"transition {position}")
+        if not isinstance(label, str) or not label:
+            raise ValueError(f"transition {position}: label must be a nonempty string")
+        transitions.append(resource_credits.PotentialTransition(
+            label, affine(row.get("before"), f"{label}.before"), affine(row.get("after"), f"{label}.after"),
+            affine(row.get("cost"), f"{label}.cost"), affine(row.get("budget"), f"{label}.budget"),
+        ))
+    coefficient, certificate = resource_credits.emit_potential_certificate(tuple(transitions))
+    assumptions, _, _ = rocq_cache.verify_gallina_units(
+        [("resource_credits.v", (root / "tools" / "rocq" / "resource_credits.v").read_bytes()),
+         ("InferredPotential.v", certificate.encode("utf-8"))],
+        audit_imports=("InferredPotential",), theorem_refs=("InferredPotential.inferred_budget",),
+        module_name="InferredPotential",
+    )
+    if assumptions:
+        raise ValueError(f"potential certificate has unexpected assumptions: {', '.join(assumptions)}")
+    return {"accepted": True, "coefficient": coefficient, "checked_transitions": len(transitions),
+            "assumptions": [], "gallina": certificate}
+
+
+def _run_check_credits(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import resource_credits  # noqa: PLC0415
 
     spec = _load_json_spec(getattr(args, "spec", None))
+    if args.infer_potential:
+        return _run_infer_potential(root, spec)
     raw_budget = spec.get("budget", args.budget) if spec is not None else args.budget
     budget = int(raw_budget) if isinstance(raw_budget, (int, str)) else int(args.budget)
     c_name = str(spec.get("name", "CliBudget")) if spec is not None else "CliBudget"
@@ -1303,6 +1344,7 @@ def main(argv: list[str] | None = None) -> int:
     c_cred = commands.add_parser("check-credits", help="check linear and amortized credit conservation")
     c_cred.add_argument("--budget", type=int, default=4)
     c_cred.add_argument("--spec", type=Path, help="optional JSON input specification")
+    c_cred.add_argument("--infer-potential", action="store_true", help="infer and kernel-check an affine potential from --spec")
     c_itree = commands.add_parser("check-itree", help="check cofixpoint-free copattern guardedness and simulate horizon")
     c_itree.add_argument("--fuel", type=int, default=4)
     c_itree.add_argument("--unguarded", action="store_true")
@@ -1596,7 +1638,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "check-session":
             output = _run_check_session(args)
         elif args.command == "check-credits":
-            output = _run_check_credits(args)
+            output = _run_check_credits(root, args)
         elif args.command == "check-itree":
             output = _run_check_itree(args)
         elif args.command == "check-layout":
