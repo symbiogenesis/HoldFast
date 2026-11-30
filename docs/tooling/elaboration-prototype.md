@@ -344,6 +344,15 @@ yield located refusals.
   constructor patterns, declaration-order labels and bounded `Nat`
   patterns. A match can state a dependent motive with `as name : Type`.
   Irrefutable product and record patterns also work in `let` bindings.
+  The mathematical checker also accepts nonrecursive unions with uniform type
+  parameters, one trailing `ghost Nat` index, and an explicit constructor
+  result for every constructor. Indexed matches use a direct scrutinee and an
+  expected type in `Type<0>` or `Prop` independent of the scrutinee. The
+  expected type can mention its surrounding index. The case tree rejects a
+  missing possible constructor and emits a contradiction proof for each
+  impossible branch. It can transfer a named branch value across a checked
+  index equality, including one obtained by projecting equal successors.
+  [Indexed match fixture](../../tools/tests/fixtures/indexed-union.hf)
 - Conditional expressions, pattern tests and `let ... else` carry
   facts and bindings into the appropriate branch. Postfix `?` propagates
   through the checked two-variant `Option<T>` and `Result<T, E>`
@@ -493,6 +502,14 @@ reflective natural semiring normalization and propositional search. A
 `by (h1, h2, ...)` proof can supply several facts. The generated term
 is the subject of replay.
 
+A guard on a stable immutable local can contribute a scoped Boolean equality
+when its initializer is an unreduced conditional or match. An explicit `by`
+proof can use literal `Nat` and `bool` equalities to specialize fixed-result
+matches in its obligation. It composes the resulting equality proofs with
+the existing bound reconstruction. Mutation, joins, missing premises and
+exhausted search cannot supply an equality witness.
+[Refinement and normalization controls](../../tools/tests/test_holdfast_refinement_normalization.py)
+
 Run `holdfast-parser check-arithmetic SOURCE` to replay the supported
 word-operation equations. Each emitted theorem equates a checked operation to
 `Ok` of the ordinary operation, including shift-count checking for
@@ -502,6 +519,18 @@ under checked guards. Wider cases include signed and unsigned addition,
 subtraction, quotient and remainder, signed negation, and supported shifts.
 Unsupported operands receive no equation verdict.
 [Replay fixtures](../../tools/toolchain/elaboration_check.py)
+
+### Elaboration performance trials
+
+Run `holdfast-parser trace-elaboration SOURCE --measure-terms` for an input-bound
+report of definition unfoldings by source declaration. The optional term
+measurements distinguish expanded tree size, existing object sharing and
+structurally distinct terms. The report records truncated data and located
+refusals. Run `holdfast-parser benchmark-elaboration --replay-rocq --conversion-trial`
+to compare generated dependent workloads and replay accepted outputs. The lazy
+comparison trial interleaves unfolding and structural comparison on closed pure
+terms. The standard elaborator continues to make the compilation decision.
+[Performance controls](../../tools/tests/test_holdfast_elaboration_trace.py)
 
 ## Named goals
 
@@ -515,6 +544,15 @@ Outstanding goals block compilation, evaluation and package builds. The
 playground ties reports to the active buffer. Goal inspection retains the
 obligations imposed by copying, cleanup and returned views.
 [Playground reports](playground.md#browser-behavior) · [Diagnostic contract](../language/core-design.md#typed-holes-and-invalidation)
+
+Run `holdfast-parser motive-preview SOURCE --line N --column N` at the start
+of a failing Boolean expression match with two unguarded arms of distinct
+literal types (`Nat` and `bool`). The preview constructs a type-valued match
+using the existing motive syntax, checks the entire edited source and replays
+the generated Gallina in Rocq. It returns one byte-range insertion bound to the
+source, candidate and compiler identities. Consumers revalidate a retained
+preview against the current source before applying it.
+[Motive preview controls](../../tools/tests/test_holdfast_motive_preview.py)
 
 ## Locked mathematical packages
 
@@ -541,6 +579,16 @@ the root package. [Locked package authoring](authoring-tools.md#locked-package-a
 The optional bundle maps full module names to generated Gallina and binds the
 ordered module, lock, source, instance and output digests. Limits are 64
 packages, 256 files, 16 MiB of input and 32 MiB of Gallina.
+
+`holdfast-parser compare-package-evidence` accepts `--match-theorems` to find
+possible matches among changed, added and removed public theorem statements in
+the same module. The supported fragment covers closed equality statements with
+up to five independent scalar binders. The matcher canonicalizes binder
+order, equality symmetry and left-neutral natural addition. Rocq replay checks
+both implications between the exact emitted propositions. With `--no-replay`,
+the report identifies candidates. Package compatibility and assumption review
+still use the original locks, declarations and client evidence.
+[Package review contract](../assurance/workflow-contract.md#reviewing-a-public-contract-change)
 
 ## Try the mathematical fragment
 

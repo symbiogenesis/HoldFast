@@ -2201,6 +2201,16 @@ browser rendering. [Q25dx](#q25dx-complete-runtime-and-broader-compiler-trace-qu
 covers runtime identities, packet phases, proof workers and the workload-specific
 overhead budget. The parent carries no duplicate hours.
 
+The mathematical trace reports definition unfolding counts by source
+declaration. The dependent benchmark accepted and kernel-replayed eight
+of twelve size 8, 16, 32 and 64 workloads with no assumptions. Shared-let
+cases at size 16 and above hit the work limit, and the size-64 telescope
+hit the supported arity bound. At size 8 the shared term had 2,050 expanded
+nodes and 24 objects. The opt-in lazy comparator decided all eight closed
+pure probes. The benchmark retains each refusal and reports compilation and
+kernel replay separately.
+[Elaboration trace and benchmark controls](../../tools/tests/test_holdfast_elaboration_trace.py)
+
 <a id="q25do-qualify-compiler-backed-completion-at-checked-literals"></a>
 
 #### Q25do · Qualify compiler-backed completion at checked literals
@@ -2450,6 +2460,13 @@ source site, and completion with an explicit lemma. The wrong arm, a fact
 reused after both arms join and an unsupported stronger bound refuse at the
 assertion. The [packet erasure controls](../../tools/tests/test_holdfast_packet_erasure.py)
 still regenerate identical guest executables at both optimization levels.
+
+The [refinement replay](../../tools/tests/test_holdfast_refinement_normalization.py)
+checks the emitted equality witnesses for both branches of an immutable
+match alias and compares the observed behavior. An explicit proof specializes
+nested natural and Boolean scrutinees and reconstructs an affine bound from
+the supplied facts. Rocq audits the exact assertions with zero assumptions.
+Mutation, branch joins, changed premises and exhausted normalization refuse.
 
 The [scoped bound replay](../../tools/tests/test_holdfast_inline_witnesses.py)
 joins a positive strict guard with a negative strict guard. Its independent
@@ -2730,6 +2747,12 @@ context for each named goal in the current source. Repeated names at distinct
 sites retain separate judgments. The [elaborator controls](../../tools/tests/test_holdfast_elaborate.py)
 exercise proof hypotheses, operand inference and bounded output. An open
 required goal refuses compilation.
+
+A source-bound Boolean [motive preview](../../tools/tests/test_holdfast_motive_preview.py)
+inserts a type-valued match using the distinct `Nat` and `bool` literal
+arms. The edited module replays through Rocq and `rocqchk`. The control
+checks UTF-8 edit offsets and name freshness. Changed source, guarded arms
+and failed kernel replay refuse the preview.
 
 Through the [native playground](../tooling/playground.md), changing the bound
 in a dependent equality changes the displayed goal. The
@@ -3622,6 +3645,14 @@ Measurements include process startup. A source elaboration trial that needs
 equality transports remains open.
 [Proxy match trial](../../tools/tests/test_holdfast_graded_proxy_match.py)
 
+The [indexed union trial](../../tools/tests/test_holdfast_indexed_union.py)
+replays four closed consumer checks. It transports a named vector across
+the equality of predecessor indices, checks ordered guarded arms, covers
+a uniform generic parameter and accepts a match with no possible constructor.
+Missing or unresolved coverage and executable uses of the indexed union
+refuse. The checked slice uses a trailing natural index and an independent
+mathematical result type. Graded and represented lowering remain open.
+
 Sparse propagation sums the natural weight of both paths to a captured
 binding. In the locked diamond fixture the graph gives computation demands
 `(2, 0)` for the outer binders. A provider edit redirects one edge and the
@@ -4325,6 +4356,14 @@ weakened postconditions, tightened preconditions, widened effects / removed `!`
 prohibitions, and stale locks. Artifact and binary-endpoint comparison remain open.
 [Package evidence controls](../../tools/tests/test_holdfast_package_evidence.py)
 
+The opt-in statement matcher finds a renamed equality theorem whose
+independent parameters changed order. The pair's generated equivalence
+and a separate equality symmetry control replay in Rocq and `rocqchk`
+with empty assumption sets. A distinct numeral gives a different
+fingerprint, and a dependent telescope lies outside the supported fragment.
+The removed export still causes the locked package comparison to refuse
+compatibility.
+
 <a id="q25bo-implement-assurance-preset-selection-and-evidence-status"></a>
 
 ## Q25bo · Implement assurance-preset selection and evidence status
@@ -4481,6 +4520,12 @@ eight expected admissible assignments out of 72. Capture escape, overlapping
 exclusive access, writes before loan restoration and missing memory authority
 refuse. The restoration control replays in Rocq with zero assumptions.
 [Symbolic mode trial](../../tools/tests/test_holdfast_staged_poly.py)
+
+Saturating mode inequalities and pruning partial assignments with lattice
+bounds gives the same eight rows. The empty-elimination control keeps both
+disjuncts for a provisional binding and checks all three admitted rows
+against the other solvers. Selection of a mode-inference algorithm still
+requires an independently authored client and reconstruction measurements.
 
 <a id="q25eo-qualify-compile-time-mode-and-effect-row-polymorphism"></a>
 

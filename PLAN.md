@@ -174,6 +174,7 @@ conditions pass.
   - Inline assertions replay ordinary `Nat` comparison guards on their branches, join scoped bounds by transitivity and preserve the order under common addends. The controls refuse a changed guard, different addends and a fact reused past a join. An exhausted search reports the outstanding proposition, and an explicit proof replays under the same limit. Wider release arithmetic remains open. [Arithmetic evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence).
   - Scoped `Nat` comparisons also cancel shared offsets on either side of addition, including bounds obtained from false guards. [Cancellation replay](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Inline `Nat` assertions can also replay exact weighted combinations of scoped inequalities. [Affine reconstruction](docs/tooling/elaboration-prototype.md#commands-and-acceptance) · [Qualification evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - Scoped Boolean facts from stable match aliases and explicit equality-driven match specialization replay in the supported assertion fragment. [Refinement evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
 
 <a id="q25cd"></a>
 
@@ -195,6 +196,7 @@ conditions pass.
   - The local playground compares a checked assertion with its unresolved counterpart after one guard edit and shows the lost branch facts. The example restores the proof with a named lemma and replays the saved certificate in Rocq with search off. [Proof repair exercise](docs/tooling/playground.md#repair-an-inline-assertion).
   - `tools/toolchain/diagnostic_session.py` (`holdfast-parser diagnose-session`) adds generation-tracked `DiagnosticSession` orchestration across typed holes, budget-exhausted residuals, copy-guard/cleanup/post-match loan conflicts (`conflict_spans` and exit obligations), late stale-generation reply rejection, search-off Rocq 9.3.0 + `rocqchk` certificate replay, and opaque-provider refactor checks ([Diagnostic session controls](tools/tests/test_holdfast_diagnostic_session.py)). [Partial evidence](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation).
   - Opaque-provider replay compares remapped witnesses before invoking Rocq. Changed witnesses still require compilation, assumption auditing and `rocqchk` for the rediscovered proof. [Replay measurements](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation).
+  - The Boolean motive preview checks one source-bound insertion through the native elaborator and Rocq. [Preview evidence](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation)
 
 <a id="q25av"></a>
 
@@ -343,6 +345,7 @@ applicable and refuse stale edits. [Diagnostics](#q25au) · [Inspection](#q25ch)
   - **Start** Use the locked interfaces and checked evidence of the two release clients and the [authored contract comparison](#q25ec).
   - **Check** Review public types, caller domains, outcomes, permissions, resource limits, progress and leakage to the extent each interface promises them. Show old and new assumption owners and dependency paths, including an unchanged signature with changed trust. Replay a frozen client against both releases and report the strongest compatibility verdict justified at the claimed endpoint. [Workflow contract](docs/assurance/workflow-contract.md#reviewing-a-public-contract-change)
   - `tools/toolchain/package_evidence.py` (`holdfast-parser compare-package-evidence`) implements locked-package comparison at `source-verified` with dependency-DAG assumption attribution (`unchanged_signature_trust_expanded`), frozen opaque-client Rocq 9.3.0 + `rocqchk` replay, and `DomainWitness` caller-domain/vacuity checks ([Package evidence controls](tools/tests/test_holdfast_package_evidence.py)); artifact/binary comparison remains open. [Partial evidence](docs/assurance/completion-log.md#q25eg-compare-locked-package-guarantees-and-transitive-assumptions).
+  - Opt-in theorem matching replays both directions between closed equality statements for review. [Statement comparison evidence](docs/assurance/completion-log.md#q25eg-compare-locked-package-guarantees-and-transitive-assumptions)
 
 <a id="q25el"></a>
 
@@ -459,6 +462,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - Locked exact and bounded Box consumers specialize a natural payload in both arms of a sum index used by a returned callback. Rocq checks both callback results. A reduced type-use allowance refuses while preserving the checked bundle. [Box and sum evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
     - Locked exact and bounded clients destructure a tuple and pass its fields to an imported callback that uses its argument twice. Rocq checks the doubled sum. Reducing the computation allowance refuses while preserving the checked bundle. [Tuple binding evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
     - A proxy-based match agrees with the ordinary dependent motive in the shared-length vector trial. Trial a case that needs equality transports before selecting a source elaboration rule. [Proxy match evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
+    - The mathematical frontend replays a vector transport and constructor coverage for a trailing `Nat` index. Compare proxy and ordinary encodings on the transport case and qualify graded demand and represented lowering before extending the release fragment. [Indexed match evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
     - Sparse weighted propagation agrees with the checked demand of stable closures before and after a locked provider capture edit. Qualify reconstruction of direct capture edges from source before using propagation for admission. [Capture graph evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
 
 <a id="q25bk"></a>
@@ -620,7 +624,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25en · Unify modal and capture-reachability modes**
   - **Owner:** `modal-algebra`. **Start:** Graded core and synchronous loan modes. **Check:** Prove the five-axis modal semilattice, capture escape refusal, and mode-crossing soundness under the [modal unification contract](docs/extensions/modal-staged-polymorphism.md#modal-and-adjoint-unification), with full source lowering remaining open for target integration.
   - `tools/rocq/modal_adjoint.v` (`ModalAdjoint`, 22 zero-axiom theorems under `rocqchk` including `lock_unlock_galois` and `modal_typed_closure_valid`), `tools/toolchain/modal_algebra.py` (`holdfast-parser check-modal`), and [Modal algebra controls](tools/tests/test_holdfast_modal_algebra.py) pass locally; full parser/elaborator surface lowering and the core composition gap ([Q25am](#q25am)–[Q25as](#q25as)) remain open. [Partial evidence](docs/assurance/completion-log.md#q25en-unify-modal-and-capture-reachability-modes).
-  - Direct propagation and a reduced decision diagram agree on a symbolic staged collection workload. Measure total solving and reconstruction on an independently authored client before selecting a mode-inference algorithm. [Solver comparison](docs/assurance/completion-log.md#q25en-unify-modal-and-capture-reachability-modes)
+  - Direct propagation, a reduced decision diagram and saturated order bounds agree on a symbolic staged collection workload. The empty-elimination control preserves a disjunctive residual. Measure total solving and reconstruction on an independently authored client before selecting a mode-inference algorithm. [Solver comparison](docs/assurance/completion-log.md#q25en-unify-modal-and-capture-reachability-modes)
 
 <a id="q25eo"></a>
 
