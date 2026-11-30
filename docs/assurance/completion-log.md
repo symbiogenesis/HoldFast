@@ -1886,6 +1886,17 @@ and all 19 source controls refuse. Binding matches receipt SHA-256
 and identifies the deployed functional result and view authority as pending.
 [Address controls](../../tools/tests/test_holdfast_packet_entry.py#_callee_frame_spills)
 
+At HoldFast `a3f47d2`, the packet observer rejects reads and writes below the
+current tagged stack cursor. A pop clears recorded initialization and spill
+tags for the released bytes. A test reuses a nested frame and checks that a
+fresh capability store permits a reload while a stale reload refuses.
+Pinned CompCert and Sail replay passes nine main-image calls and seven compiled
+controls. Rocq checks 78 source exports with zero solver-trusted obligations,
+and all 19 source controls refuse. Binding matches receipt SHA-256
+`5ae029af0f59a39a6160ac05bccb12037040d9b7f4618baea84211e3679f3a45`
+and leaves the deployed functional result and view authority pending.
+[Live frame controls](../../tools/tests/test_holdfast_packet_entry.py#_frame_lifetime)
+
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
@@ -3164,6 +3175,17 @@ either argument. Changing a frame byte remains observable.
 [Reborrow laws](../../tools/rocq/graded_core_cbv_span.v) ·
 [Record reborrow replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_reborrow_replay)
 
+At HoldFast `c331018`, `checked_lending_loop_erasure_preserves_owner` lifts
+checked consumer erasure through a finite list of scoped `Span<byte>` steps.
+The mathematical model preserves each owner byte outside the executed writes.
+Exact and bounded source-record replays check the base and byte of a tagged
+read-only view, writeback and restoration. They cover view return, break,
+exhaustion, the empty range, consumer failure after writeback and refusal of
+an out-of-range step. The replay checks closed assumptions with `rocqchk`.
+Admitted machine resource exits remain open.
+[Lending loop law](../../tools/rocq/graded_core_cbv_span.v) ·
+[Source-record replay](../../tools/tests/test_holdfast_graded_metatheory.py#_source_scoped_record_reborrow_replay)
+
 <a id="q25bj-reconstruct-checked-graded-domain-evidence"></a>
 
 ## Q25bj · Reconstruct checked graded-domain evidence
@@ -3448,6 +3470,16 @@ returned by an imported callable infers a natural and Boolean pair. Rocq and
 `rocqchk` check the results with closed assumptions. An insufficient type-use
 allowance refuses at the box parameter and preserves the checked bundle.
 [Locked Box replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_result_projection)
+
+At HoldFast `483262d`, locked `NatExact` and `NatBound` clients infer the
+callback result of a match on a computed sum. For stable sums, each constructor
+specializes the declared or inferred motive before checking the branch's
+contextual lambda. Independent Rocq equations cover both vector callback
+results and reversed arm order with closed assumptions under `rocqchk`.
+Insufficient computation and type-use allowances and a result that depends on
+a branch-local index without a motive refuse while preserving the checked
+bundle. The branch-local control also covers an index under a zero-grade box.
+[Locked Sum replay](../../tools/tests/test_holdfast_graded_client.py#_locked_sum_callback_elimination)
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
@@ -3798,6 +3830,16 @@ refusals. The unflagged default agrees with Alpha on the shared fixtures.
 Held-out clients, matched checker cost measurements and checked runtime
 correspondence remain open.
 
+At HoldFast `d0783da`, the Windows ARM64 comparison at Rust nightly
+`2026-11-20` checks 254 configurations. There are 91 accepted observation
+runs and 163 located refusals across the pinned modes and the callback's
+next-generation solver. The report has SHA-256
+`76f4fdad30feb304d0754439c2c259c19f88cc3fcea47774df259d1e075fdf6e`.
+The retained Ante nested-row report still matches all five fixture digests,
+including the generated coincident edit. The Ante compiler was absent from
+this run.
+[Comparison command](../language/loan-analysis.md#conditional-borrowing-comparison)
+
 The loan diagnostic keeps branch-specific grants through joins. The controls
 require independent restoration of three alternative exclusive grants, detect
 an overlapping write on only its conflicting branch, and check a retained
@@ -4056,6 +4098,15 @@ at their source locations. A surviving arm with a `using` binding retains
 its lexical cleanup before the remaining body, and replays the same four
 observations at the mathematical endpoint.
 [Branch exit replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
+
+At HoldFast `d0783da`, a returning lending range checks the continuation
+under the false condition of a guard whose true branch returns an error.
+Rocq checks the error's byte write and owner restoration, the successful
+borrowed view and writeback, and the frame and descriptor across error,
+success, exhaustion and the empty range. The replay has closed assumptions.
+An assertion of the opposite guard refuses at the source assertion. All 26
+guest loan-return cases pass at the mathematical endpoint.
+[Guarded return replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
