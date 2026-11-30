@@ -3436,6 +3436,14 @@ obligation for its 512-pair neighbor.
 [Exact branches](../../tools/tests/test_holdfast_graded.py#_symbolic_exact_branches) ·
 [Budget controls](../../tools/tests/test_holdfast_graded.py#_symbolic_bound_comparison_budget)
 
+The demand walk checks authored `let` and lambda binders below conditionals
+and sum matches. Positive controls replay in Rocq. A symbolic allowance that
+admits one use at the sample and zero uses for another assignment refuses at
+the binder. Box payload replay checks computation demand against the box
+grade and type demand against the product of the grade and motive use.
+[Nested binder controls](../../tools/tests/test_holdfast_graded.py#_nested_symbolic_binders) ·
+[Box payload controls](../../tools/tests/test_holdfast_graded.py#_symbolic_box_payload)
+
 The default mathematical elaborator replays graded definitions before
 lowering the accepted binders. It binds the source, certificate and Rocq
 support into each receipt digest. The locked package producer records those
