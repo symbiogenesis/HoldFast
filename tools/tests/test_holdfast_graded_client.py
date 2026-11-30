@@ -532,6 +532,7 @@ def _locked_indexed_record_callbacks() -> None:
     provider = """module FrameProvider;
 public definition Vec<Nat, (length + length)> Keep(Nat length @ NatExact(0),
     Vec<Nat, (length + length)> input @ NatExact(1)) => input;
+public definition Nat Double(Nat value @ NatExact(2)) => value + value;
 """
     consumer = """module FrameClient;
 import FrameProvider as Provider;
@@ -545,6 +546,11 @@ UseFrame(Nat n @ NatExact(0, 10), Vec<Nat, (n + n)> samples @ NatExact(0)) =>
         Frame(extent, payload) => ((copy @ NatExact(1)) => Provider.Keep(extent, copy), 7,
             (again @ NatExact(1)) => Provider.Keep(extent, again)),
     };
+definition Nat ApplyPair(Fn(Nat value @ NatExact(2)) -> Nat apply @ NatExact(1),
+    Nat first @ NatExact(2), Nat second @ NatExact(2)) =>
+    let (left, right) = (first, second) in apply(left + right);
+public definition Nat DoublePair(Nat first @ NatExact(2), Nat second @ NatExact(2)) =>
+    ApplyPair(Provider.Double, first, second);
 """
     with tempfile.TemporaryDirectory(prefix="holdfast-indexed-record-callbacks-") as temporary:
         workspace = Path(temporary)
@@ -576,12 +582,15 @@ UseFrame(Nat n @ NatExact(0, 10), Vec<Nat, (n + n)> samples @ NatExact(0)) =>
             checked = bundle.read_bytes()
             modules = json.loads(checked)["modules"]
             emitted = str(modules["FrameClient"])
-            ensure(f"Graded replay Keep {domain}: SHA256" in str(modules["FrameProvider"])
-                   and f"Graded replay UseFrame {domain}: SHA256" in emitted,
+            ensure(all(f"Graded replay {name} {domain}: SHA256" in str(modules["FrameProvider"])
+                       for name in ("Keep", "Double"))
+                   and all(f"Graded replay {name} {domain}: SHA256" in emitted
+                           for name in ("UseFrame", "ApplyPair", "DoublePair")),
                    "locked frame build omitted provider or caller replay")
 
             [module_name] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
             [use_frame] = re.findall(r"^Definition (\S+_UseFrame) :", emitted, re.MULTILINE)
+            [double_pair] = re.findall(r"^Definition (\S+_DoublePair) :", emitted, re.MULTILINE)
             proof, _ = rocq_cache.use_cached_prelude(emitted + f"""
 Import {module_name}.
 Theorem frame_callbacks_preserve_input :
@@ -591,18 +600,23 @@ Theorem frame_callbacks_preserve_input :
     fst (snd fields) = 7 /\\
     snd (snd fields) inputs = inputs.
 Proof. repeat split; reflexivity. Qed.
+Theorem pair_callback_uses_both_fields : forall first second,
+  {double_pair} first second = (first + second) + (first + second).
+Proof. reflexivity. Qed.
 Print Assumptions frame_callbacks_preserve_input.
+Print Assumptions pair_callback_uses_both_fields.
 """, workspace)
             unit = f"Frame{domain}"
             (workspace / f"{unit}.v").write_text(proof, encoding="utf-8")
             replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
                                     capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
-            solver_ledger.audit(replay.stdout, 1, unit, ())
+            solver_ledger.audit(replay.stdout, 2, unit, ())
             rocq_cache.check_kernel(workspace, [unit])
 
             advertised = 1 if domain == "NatExact" else 2
             for original, replacement, diagnostic in (
                 (f"again @ {domain}({advertised})", f"again @ {domain}(0)", "computation demand"),
+                (f"first @ {domain}(2), Nat second", f"first @ {domain}(1), Nat second", "computation demand"),
                 (f"n @ {domain}(0, 10)", f"n @ {domain}(0, 9)", "type-use demand (expected 9, got 10)"),
                 ("whole.Extent + whole.Extent", "whole.Extent + 1", "declared dependent type"),
             ):

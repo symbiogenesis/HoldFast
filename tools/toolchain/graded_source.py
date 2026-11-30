@@ -2997,12 +2997,15 @@ class _CoreLowerer:
             rhs_ty, _, _ = analyzer.infer(rhs_term)
             if bname is None:
                 pat = cast("Node", binding["pattern"])
+                if isinstance(rhs_ty, IRSigma) and (
+                    pat["kind"] == "tuple_pattern"
+                    or (pat["kind"] == "constructor_pattern" and rhs_ty.nominal_name is not None)
+                ):
+                    return self._lower_pair_elimination(
+                        pat, rhs_term, rhs_ty, body_node, env, gvars,
+                        motive_uid=self._fresh_uid(), expected_ty=expected_ty,
+                    )
                 if pat["kind"] == "constructor_pattern":
-                    if isinstance(rhs_ty, IRSigma) and rhs_ty.nominal_name is not None:
-                        return self._lower_pair_elimination(
-                            pat, rhs_term, rhs_ty, body_node, env, gvars,
-                            motive_uid=self._fresh_uid(), expected_ty=expected_ty,
-                        )
                     if not isinstance(rhs_ty, IRBox):
                         raise self.protocol.error("unsupported", "graded constructor let requires an indexed record or Box", pat)
                     return self._lower_box_elimination(
@@ -3010,7 +3013,7 @@ class _CoreLowerer:
                         motive_uid=self._fresh_uid(), expected_ty=expected_ty,
                     )
                 if pat["kind"] == "tuple_pattern":
-                    return self._lower_tuple_unpack(pat, rhs_term, rhs_ty, body_node, expected_ty, env, gvars)
+                    raise self.protocol.error("unsupported", "tuple unpack requires a binary dependent or product pair", pat)
                 raise self.protocol.error("unsupported", f"unsupported let pattern '{pat['kind']}'", pat)
             ann_ty = rhs_ty if ann_ty is None else ann_ty
             s_g, r_g, explicit_r = self._parse_grade_ann(
@@ -3394,38 +3397,6 @@ class _CoreLowerer:
             kappa = analyzer.ty_demand(motive_ty).get(motive_uid, _gzero(self.domain))
         return IRLetBox(xuid, bname, tuple(_span(bpat)), kappa, motive_uid, motive_ty, scrut_term, body)
 
-    def _lower_tuple_unpack(
-        self,
-        pat: Node,
-        rhs_term: IRTerm,
-        rhs_ty: IRTy,
-        body_node: Node,
-        expected_ty: IRTy | None,
-        env: Mapping[str, tuple[int, str, IRTy]],
-        gvars: Mapping[str, int],
-    ) -> IRLetPair:
-        sub_pats = cast("list[Node]", pat["patterns"])
-        if len(sub_pats) != 2 or not isinstance(rhs_ty, IRSigma):
-            raise self.protocol.error("unsupported", "tuple unpack requires a binary dependent or product pair", pat)
-        xname = _name(sub_pats[0]["name"])
-        yname = _name(sub_pats[1]["name"])
-        xuid = self._fresh_uid()
-        yuid = self._fresh_uid()
-        local_env = dict(env)
-        local_env[xname] = (xuid, "val", rhs_ty.fst_ty)
-        snd_ty = _subst_uid_ty(rhs_ty.snd_ty, rhs_ty.uid, rep_idx=IRIdxVar(xuid), rep_ty=IRTVar(xuid))
-        local_env[yname] = (yuid, "val", snd_ty)
-        bod = self._lower_expr(body_node, local_env, gvars, expected_ty=expected_ty)
-        an = _IRAnalyzer(self.domain)
-        an.env_types.update({xuid: rhs_ty.fst_ty, yuid: snd_ty})
-        bod_ty, u_b, _ = an.infer(bod)
-        ux = u_b.get(xuid, _gzero(self.domain))
-        uy = u_b.get(yuid, _gzero(self.domain))
-        s = _gexpr_join(ux, uy, self.domain)
-        muid = self._fresh_uid()
-        return IRLetPair(xuid, yuid, xname, yname, tuple(_span(sub_pats[0])), tuple(_span(sub_pats[1])),
-                         s, _gzero(self.domain), muid, expected_ty or bod_ty, rhs_term, bod)
-
     def _lower_pair_elimination(
         self,
         pat: Node,
@@ -3488,7 +3459,7 @@ class _CoreLowerer:
         bod_ty, uses, _ = analyzer.infer(bod_term)
         if motive_ty is None:
             if {xuid, yuid}.intersection(analyzer.ty_demand(bod_ty)):
-                raise self.protocol.error("grade", "dependent record elimination requires an expected result type", body_node)
+                raise self.protocol.error("grade", "dependent pair elimination requires an expected result type", body_node)
             motive_ty = bod_ty
         if kappa is None:
             kappa = analyzer.ty_demand(motive_ty).get(motive_uid, zero)
