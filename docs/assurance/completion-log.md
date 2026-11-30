@@ -3441,8 +3441,11 @@ and sum matches. Positive controls replay in Rocq. A symbolic allowance that
 admits one use at the sample and zero uses for another assignment refuses at
 the binder. Box payload replay checks computation demand against the box
 grade and type demand against the product of the grade and motive use.
+Product patterns check each field against the shared allowance. Record
+patterns check each field against its scaled allowance.
 [Nested binder controls](../../tools/tests/test_holdfast_graded.py#_nested_symbolic_binders) ·
-[Box payload controls](../../tools/tests/test_holdfast_graded.py#_symbolic_box_payload)
+[Box payload controls](../../tools/tests/test_holdfast_graded.py#_symbolic_box_payload) ·
+[Product and record controls](../../tools/tests/test_holdfast_graded.py#_symbolic_pair_and_record_payloads)
 
 The default mathematical elaborator replays graded definitions before
 lowering the accepted binders. It binds the source, certificate and Rocq
