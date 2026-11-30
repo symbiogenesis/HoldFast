@@ -1286,6 +1286,8 @@ def _lower_function_to_c(
     resolve_call: Callable[[dict[str, object]], str],
     integer_operation: Callable[[dict[str, object]], tuple[str, str]],
     observations: list[dict[str, object]] | None = None,
+    *,
+    view_mutation: str | None = None,
 ) -> str:
     fname = signature.name
     ret_type = signature.result
@@ -1512,6 +1514,14 @@ def _lower_function_to_c(
             return [f"{c_fn}({dst_ptr}, {span_ptr_expr(inner)});"]
         raise ValueError(f"unsupported Span initializer {method_name!r} in {fname}")
 
+    def lower_span_result(dst_ptr: str, expr: dict[str, object], prefix: list[str]) -> list[str]:
+        value = expr
+        if expr["kind"] == "unary" and _node_text(expr["operator"]) == "in":
+            value = _unwrap_arg(expr["value"])
+        if _span_call_method(value) is not None:
+            return lower_span_init(dst_ptr, value, prefix)
+        return [f"holdfast_span_copy_meta({dst_ptr}, {span_ptr_expr(expr)});"]
+
     def compound_rhs(st: dict[str, object], read: str, prefix: list[str]) -> str:
         op, width = integer_operation(st)
         old = temp(_c_scalar_type(width))
@@ -1607,7 +1617,7 @@ def _lower_function_to_c(
                     continue
                 val = _unwrap_arg(raw_val)
                 if ret_type == "Span":
-                    out_lines.append(f"{indent}holdfast_span_copy_meta(out, {span_ptr_expr(val)});")
+                    out_lines.extend(f"{indent}{line}" for line in lower_span_result("out", val, prefix))
                     out_lines.append(f"{indent}return;")
                 elif ret_type == "Result":
                     callee = cast("dict[str, object]", val.get("callee", {}))
@@ -1629,7 +1639,10 @@ def _lower_function_to_c(
                         out_lines.append(f"{indent}out->err = 0;")
                         for (f_name, f_type), arg_val in zip(fields, ok_args, strict=True):
                             if f_type == "Span":
-                                out_lines.append(f"{indent}holdfast_span_copy_meta(&out->ok.{f_name}, {span_ptr_expr(arg_val)});")
+                                out_lines.extend(f"{indent}{line}" for line in
+                                                 lower_span_result(f"&out->ok.{f_name}", arg_val, prefix))
+                                if view_mutation is not None:
+                                    out_lines.append(f"{indent}{view_mutation}")
                             else:
                                 out_lines.append(f"{indent}out->ok.{f_name} = {lower_expr(arg_val, prefix)};")
                         out_lines.append(f"{indent}return;")
@@ -1642,7 +1655,8 @@ def _lower_function_to_c(
                         raise ValueError(f"record return in {fname} expected {len(fields)} fields, got {len(args)}")
                     for (f_name, f_type), arg_val in zip(fields, args, strict=True):
                         if f_type == "Span":
-                            out_lines.append(f"{indent}holdfast_span_copy_meta(&out->{f_name}, {span_ptr_expr(arg_val)});")
+                            out_lines.extend(f"{indent}{line}" for line in
+                                             lower_span_result(f"&out->{f_name}", arg_val, prefix))
                         else:
                             out_lines.append(f"{indent}out->{f_name} = {lower_expr(arg_val, prefix)};")
                     out_lines.append(f"{indent}return;")
@@ -1656,6 +1670,8 @@ def _lower_function_to_c(
     param_sig = ",\n    ".join(c_params) if c_params else "void"
     header = f"static {c_ret} {fname}(\n    {param_sig})\n{{"
     stmt_lines = lower_stmts(body_stmts, "    ")
+    if view_mutation is not None and sum(line.lstrip() == view_mutation for line in stmt_lines) != 1:
+        raise ValueError("packet view control requires a unique returned-view initialization")
     decl_lines = [
         *(f"    struct holdfast_span_byte {s_name};" for s_name in local_spans),
         *(f"    {c_ty} {v_name};" for c_ty, v_name in local_scalars),
@@ -1748,9 +1764,15 @@ def lower_to_c(
             raise ValueError("packet integer operation lacks a checked representation")
         return fact
 
+    view_mutation = {
+        4: "if (out->ok.PayloadView.length == 0UL) out->ok.PayloadView.cursor = pkt->cursor + 4UL;",
+        6: "if (out->ok.PayloadView.length == 4UL) out->ok.PayloadView.cursor = pkt->cursor + 4UL;",
+        10: "if (out->ok.PayloadView.length == 2UL) out->ok.PayloadView.perm_write = 1;",
+    }.get(perturb_check)
     fn_c_blocks = [
         _lower_function_to_c(function, signature, checked.runtime, ctor_map, record_fields, literal_type,
-                             function_names, resolve_call, integer_operation, observations)
+                             function_names, resolve_call, integer_operation, observations,
+                             view_mutation=view_mutation if signature.name == "PrepareAndValidatePacket" else None)
         for function, signature in zip(functions, signatures, strict=True)
     ]
     lowered_functions_c = "\n\n".join(fn_c_blocks)
@@ -2027,16 +2049,6 @@ int main(void)
     return 0;
 }}
 """
-    view_mutation = {
-        4: "if (out->ok.PayloadView.length == 0UL) out->ok.PayloadView.cursor = pkt->cursor + 4UL;",
-        6: "if (out->ok.PayloadView.length == 4UL) out->ok.PayloadView.cursor = pkt->cursor + 4UL;",
-        10: "if (out->ok.PayloadView.length == 2UL) out->ok.PayloadView.perm_write = 1;",
-    }.get(perturb_check)
-    if view_mutation is not None:
-        return_view = "holdfast_span_copy_meta(&out->ok.PayloadView, &payloadView);"
-        if c_source.count(return_view) != 1:
-            raise ValueError("packet view control requires a unique returned-view assignment")
-        c_source = c_source.replace(return_view, f"{return_view}\n    {view_mutation}")
     return c_source, 20
 
 

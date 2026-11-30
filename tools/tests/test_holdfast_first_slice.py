@@ -828,6 +828,8 @@ def _packet_contextual_literals() -> None:
 
     ensure("magic = holdfast_span_read(backing, pkt, 0UL);" in generated and "(magic != 0x56U)" in generated,
            "packet lowering lost contextual index or byte widths")
+    ensure("holdfast_span_slice(&out->ok.PayloadView, dst," in generated,
+           "packet lowering materialized a temporary returned-view descriptor")
 
 
 def _packet_entry_abi() -> None:

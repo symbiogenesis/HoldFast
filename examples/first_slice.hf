@@ -376,8 +376,7 @@ public Result<ValidatedPacket<'dst>, ValidationError> PrepareAndValidatePacket<r
         dst.Fill(0, 8, 0x00);
         return Err(ChecksumRejected);
     }
-    let payloadView = dst.Slice(4, payloadLen).ReadOnly();
-    return Ok(ValidatedPacket(payloadLen, in payloadView));
+    return Ok(ValidatedPacket(payloadLen, in dst.Slice(4, payloadLen).ReadOnly()));
 }
 
 public theorem ValidateEmptyPacketOk(ref Span<byte> dst, in Span<byte> pkt, usize frameIdx)
