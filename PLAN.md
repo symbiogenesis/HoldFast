@@ -498,11 +498,8 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25br"></a>
 
-- [ ] **Q25br · Qualify ordinary applications under increasing assurance**
-  - **Owner** `preset-client`
-  - **Start** Use preset-policy and real parser, collection and service application interfaces.
-  - **Check** Move the same application from Safe to Contracted by adding one checked public functional guarantee. Recheck an ordinary caller and a caller proof that uses the new guarantee. Record the edits and effort under the [ordinary-application qualification protocol](docs/extensions/assurance-profiles.md#ordinary-application-trial).
-  - A locked reply-reservation prototype adds a checked lower bound with one postcondition and one assertion. The ordinary caller and service compute the same values for every input. The frozen caller proof requires the exported Contracted guarantee. [Source trial evidence](docs/assurance/completion-log.md#q25br-qualify-ordinary-applications-under-increasing-assurance)
+- [x] **Q25br · Qualify ordinary applications under increasing assurance**
+  - The locked reply-reservation application adds a checked minimum slot guarantee with byte-identical parser, collection and caller sources. The opaque proof caller fails under Safe and replays under Contracted. [Landing evidence](docs/assurance/completion-log.md#q25br-qualify-ordinary-applications-under-increasing-assurance).
 
 <a id="q25bs"></a>
 
@@ -1015,14 +1012,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,649.9 |
-| Total estimate range h | 13,591.9–35,707.9 |
-| Completed scope h | 1,949.9 |
-| Complete by estimate % | 7.9 |
-| Remaining h | 22,700 |
-| Open class I h | 2,696 |
+| Total estimate range h | 13,601.9–35,697.9 |
+| Completed scope h | 1,973.9 |
+| Complete by estimate % | 8.0 |
+| Remaining h | 22,676 |
+| Open class I h | 2,672 |
 | Open class X h | 20,004 |
-| Retained completion estimate h | 1,946.5 |
-| Unmeasured completed items | 62 |
+| Retained completion estimate h | 1,970.5 |
+| Unmeasured completed items | 63 |
 <!-- estimate-summary:end -->
 
 The table counts each checklist leaf once. Completed work contributes actual
