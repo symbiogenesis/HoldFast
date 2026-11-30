@@ -792,6 +792,38 @@ public definition Nat Project<grade q : NatBound>(Box<Nat, (1 + q)> packed @ Nat
                 ensure(status == 1 and not output and f"{diagnostic} demand verification" in error, error)
 
 
+def _symbolic_pair_and_record_payloads() -> None:
+    pair = """module SymbolicPair;
+public definition Nat Read<grade q : NatExact>(
+    (Nat, Nat) pair @ q, Fn(Nat arg @ q) -> Nat invoke @ NatExact(2)
+) => let (left, right) = pair in invoke(left) + invoke(right);
+"""
+    record = """module SymbolicRecord;
+record Packed<grade q : NatBound>(Nat Value @ NatBound(q + 1));
+public definition Nat Read<grade q : NatBound>(Packed<q> input @ NatBound(1)) =>
+    match (input) { Packed(inner) => inner, };
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-symbolic-payloads-") as temporary:
+        directory = Path(temporary)
+        for module, source, domain, before, after, diagnostic in (
+            ("SymbolicPair", pair, "NatExact", "invoke(right)", "invoke(0) + right", "binder 'right' fails symbolic exact"),
+            ("SymbolicRecord", record, "NatBound", "NatBound(q + 1)", "q", "binder 'inner' fails symbolic bounded"),
+        ):
+            candidate = directory / f"{module}.hf"
+            candidate.write_text(source, encoding="utf-8")
+            status, output, error = _source_command(candidate, "Read", "--domain", domain)
+            ensure(status == 0, error)
+            report = json.loads(output)
+            soundness = "source_check_core_sound" if domain == "NatExact" else "source_check_core_sub_sound"
+            verify_source_certificate(directory, report["kernel_sha256"], report["gallina"], soundness)
+            status, output, error = _elaborate_command(candidate)
+            ensure(status == 0 and bool(output), error)
+
+            candidate.write_text(source.replace(before, after, 1), encoding="utf-8")
+            for status, output, error in (_elaborate_command(candidate), _source_command(candidate, "Read", "--domain", domain)):
+                ensure(status == 1 and not output and f"{diagnostic} computation demand" in error, error)
+
+
 def _domains_and_grade_polymorphism() -> None:
     dom_poly = TOOLS / "tests" / "fixtures" / "graded-domains-polymorphism.hf"
     ind_fam = TOOLS / "tests" / "fixtures" / "graded-inductive-families.hf"
@@ -1247,6 +1279,8 @@ def cases() -> list[Case]:
             Case("symbolic exact branch demands prove universal equality", _symbolic_exact_branches, lane="toolchain"),
             Case("symbolic allowances check nested let and lambda binders", _nested_symbolic_binders, lane="toolchain"),
             Case("symbolic box payloads check computation and type demand", _symbolic_box_payload, lane="toolchain"),
+            Case("symbolic product and record payloads check computation demand", _symbolic_pair_and_record_payloads,
+                 lane="toolchain"),
             Case("custom domain, inductive families, grade polymorphism, local inference, and CLI replay",
                  _domains_and_grade_polymorphism, lane="toolchain"),
             Case("Q25cb zero-type-use substitution skipping agreement and multi-binder benchmark",

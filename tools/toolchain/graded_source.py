@@ -1341,8 +1341,11 @@ class _IRAnalyzer:
                     self.env_types.pop(uid, None)
                 else:
                     self.env_types[uid] = prev
-            u_b.pop(term.x_uid, None)
-            u_b.pop(term.y_uid, None)
+            actual_x = u_b.pop(term.x_uid, self.zero())
+            actual_y = u_b.pop(term.y_uid, self.zero())
+            if self.observe_grade is not None and self.domain in (GradeDomain.EXACT, GradeDomain.BOUND):
+                self.observe_grade(term.x_uid, actual_x, term.s, "computation")
+                self.observe_grade(term.y_uid, actual_y, term.s, "computation")
             res_ty = self._spec_pair_subj(term.pair, term.motive, term.motive_uid)
             return (
                 res_ty,
@@ -1423,18 +1426,20 @@ class _IRAnalyzer:
         if isinstance(term, IRMatchRecord):
             r_ty, u_s, _ = self.infer(term.scrut)
             v_mot = self.ty_demand(term.motive)
-            saved: dict[int, IRTy | None] = {}
+            saved: dict[int, tuple[IRTy | None, GExpr]] = {}
             fields = r_ty.fields if isinstance(r_ty, IRRecord) else ()
-            for (b_uid, _, _), (_, _, ft) in zip(term.binders, fields, strict=False):
-                saved[b_uid] = self.env_types.get(b_uid)
+            for (b_uid, _, _), (_, fg, ft) in zip(term.binders, fields, strict=False):
+                saved[b_uid] = self.env_types.get(b_uid), fg
                 self.env_types[b_uid] = ft
             _, u_b, _ = self.infer(term.body)
-            for b_uid, prev in saved.items():
+            for b_uid, (prev, fg) in saved.items():
                 if prev is None:
                     self.env_types.pop(b_uid, None)
                 else:
                     self.env_types[b_uid] = prev
-                u_b.pop(b_uid, None)
+                actual = u_b.pop(b_uid, self.zero())
+                if self.observe_grade is not None and self.domain in (GradeDomain.EXACT, GradeDomain.BOUND):
+                    self.observe_grade(b_uid, actual, self.mul(term.s, fg), "computation")
             return term.motive, self.add_maps(self.scale_map(term.s, u_s), u_b), v_mot
         if isinstance(term, IRSubgrade):
             _, u_b, _ = self.infer(term.body)
@@ -3604,6 +3609,8 @@ class _CoreLowerer:
         s_g = _gexpr_join(uses.get(xuid, zero), uses.get(yuid, zero), self.domain)
         if xpat.get("grade") is not None:
             s_g, _, _ = self._parse_grade_ann(cast("Node", xpat["grade"]), xpat, gvars)
+        self._register_binder(xname, _span(xpat), s_g, None, False, role="pattern", uid=xuid)
+        self._register_binder(yname, _span(ypat), s_g, None, False, role="pattern", uid=yuid)
         return IRLetPair(xuid, yuid, xname, yname, tuple(_span(xpat)), tuple(_span(ypat)),
                          s_g, kappa, motive_uid, motive_ty, scrut_term, bod_term)
 
@@ -3713,9 +3720,9 @@ class _CoreLowerer:
             pargs = cast("list[Node]", pat["arguments"])
             binders: list[tuple[int, str, tuple[int, ...]]] = []
             bod_env = dict(env)
-            for parg, (_, _, ft) in zip(pargs, scrut_ty.fields, strict=True):
+            for parg, (_, fg, ft) in zip(pargs, scrut_ty.fields, strict=True):
                 bname = _name(parg["name"])
-                buid = self._fresh_uid()
+                buid = self._register_binder(bname, _span(parg), fg, None, False, role="pattern")
                 binders.append((buid, bname, tuple(_span(parg))))
                 bod_env[bname] = (buid, "val", ft)
             mot_ty = (
