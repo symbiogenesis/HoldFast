@@ -1068,7 +1068,32 @@ class _BorrowMixin:
             return self._stmt_may_exit(self.node(node["else"]), loop_control=loop_control)
         return False
 
+    def _returning_bool_match(self: _Elaborator, node: Node) -> Node:
+        """Use the returning branch path for an exhaustive literal Boolean match."""
+        if node["kind"] != "match" or node.get("motive") is not None:
+            return node
+        cases = self.nodes(node["cases"])
+        if len(cases) != 2:
+            return node
+        branches: dict[bool, Node] = {}
+        for arm in cases:
+            pattern = self.node(arm["pattern"])
+            value = pattern.get("value")
+            if arm.get("guard") is not None or pattern["kind"] != "bool_pattern" or not isinstance(value, bool):
+                return node
+            branches[value] = {"kind": "block", "span": arm["span"], "statements": arm["statements"]}
+        if len(branches) != 2:
+            return node
+        return {
+            "kind": "if",
+            "span": node["span"],
+            "condition": node["value"],
+            "then": branches[True],
+            "else": branches[False],
+        }
+
     def _loop_arm_must_exit(self: _Elaborator, node: Node) -> bool:
+        node = self._returning_bool_match(node)
         kind = node["kind"]
         if kind == "block":
             return any(self._loop_arm_must_exit(stmt) for stmt in self.nodes(node["statements"]))
@@ -1119,7 +1144,7 @@ class _BorrowMixin:
         ) -> tuple[_Term, dict[str, _Binding], str | None]:
             if idx >= len(statements):
                 return make_cont(None, cur_env), cur_env, None
-            stmt = statements[idx]
+            stmt = self._returning_bool_match(statements[idx]) if allow_break else statements[idx]
             kind = cast("str", stmt["kind"])
             self.site = stmt
             if kind == "return":

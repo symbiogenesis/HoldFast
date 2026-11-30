@@ -200,6 +200,12 @@ contributes two more uses of the index without any computation demand.
 [Dependent pair fixture](../../tools/tests/fixtures/graded-dependent-pair.hf) ·
 [Elimination rules](../../tools/rocq/graded_modal.v)
 
+Flat product patterns with three or more binding names use nested eliminations
+of the right-associated product. Each pair applies the same computation rule,
+and Rocq checks the dependent result type. The locked exact and bounded replay
+checks both a computed `let` scrutinee and a parameter matched in place.
+[Locked triplet replay](../../tools/tests/test_holdfast_graded_client.py#_locked_wide_tuple)
+
 ### General modal domains, sums and type-grade replay
 
 `holdfast-parser check-grades` replays projected source in the Rocq

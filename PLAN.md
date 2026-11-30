@@ -444,6 +444,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - Exact and bounded locked builds check a dependent record match that returns a product of contextual callbacks. Rocq checks the returned functions and intervening value against the resolved provider. [Landing evidence](docs/assurance/completion-log.md#q25fb-qualify-contextual-callbacks-in-indexed-record-results).
   - [ ] **Q25fc · Complete checked graded frontend correspondence**
     - Bind the remaining projections and evidence to the checked source interpretation and release erasure. Qualify the exported dependent record interfaces, unresolved obligations and broader domain reconstruction under the parent checks.
+    - Locked `NatExact` and `NatBound` clients bind a flat three-field product through `let` and `match`. Rocq checks the field order and dependent vector extent through an imported call. Reducing the third field's allowance refuses while preserving the bundle. [Tuple replay](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence).
     - Replay simultaneous substitutions of two indices into a locked dependent callable and check its independent result-type demand row. Refuse a provider edit that changes a type dependency while preserving the body. [Substitution evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
     - Exact and bounded locked builds check an exported natural/vector record through qualified construction, a provider call and dependent elimination. Independent equations replay with zero assumptions. [Partial evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence).
     - Locked clients project boxes returned by imported callables and callbacks in both natural grade domains. Insufficient allowances and incompatible provider edits preserve the previous bundle. [Projection evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
@@ -500,11 +501,8 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25br"></a>
 
-- [ ] **Q25br · Qualify ordinary applications under increasing assurance**
-  - **Owner** `preset-client`
-  - **Start** Use preset-policy and real parser, collection and service application interfaces.
-  - **Check** Move the same application from Safe to Contracted by adding one checked public functional guarantee. Recheck an ordinary caller and a caller proof that uses the new guarantee. Record the edits and effort under the [ordinary-application qualification protocol](docs/extensions/assurance-profiles.md#ordinary-application-trial).
-  - A locked reply-reservation prototype adds a checked lower bound with one postcondition and one assertion. The ordinary caller and service compute the same values for every input. The frozen caller proof requires the exported Contracted guarantee. [Source trial evidence](docs/assurance/completion-log.md#q25br-qualify-ordinary-applications-under-increasing-assurance)
+- [x] **Q25br · Qualify ordinary applications under increasing assurance**
+  - The locked reply-reservation application adds a checked minimum slot guarantee with byte-identical parser, collection and caller sources. The opaque proof caller fails under Safe and replays under Contracted. [Landing evidence](docs/assurance/completion-log.md#q25br-qualify-ordinary-applications-under-increasing-assurance).
 
 <a id="q25bs"></a>
 
@@ -597,6 +595,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - The default build replays guarded break and continue paths with element writeback and restoration. Connected loan certificates check regrant and exit on the bounded source graph projection. [Landing evidence](docs/assurance/completion-log.md#q25ez-qualify-scoped-symbolic-span-lending-at-the-mathematical-endpoint).
   - [ ] **Q25fa · Qualify carried loans and represented lending exits**
     - Select a held-out carried-loan shape. Bind the source loop invariants and exit derivations to concrete resources and represented lowering, including the existing early borrowed-view return. [Current lending replay](docs/language/loan-analysis.md#lending-filtering-loops-with-borrowed-returns).
+    - Returning ranges check exhaustive Boolean matches with `continue` and `break` in either arm order. Replay checks subsequent writeback and returned-view, descriptor and frame observations on all four exits. An opposite surviving-branch assertion refuses. [Match exit replay](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits).
     - A symbolic `while` carries an exclusive loan of a fixed nested field. Rocq checks writeback, frame and caller reuse on empty, early and ordinary exits. Rebinding to a different place is refused at the assignment. [Partial evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits).
     - The lending filter checks a borrowed-view return alongside `out` initialization. Rocq checks the selected index, view and owner at a hit, exhaustion and the empty range. Removing an assignment refuses at the corresponding return. [Exit evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
     - A shared input borrow carried through `while` retains its declared region. Rocq checks the returned byte, owner writeback and frame on early, ordinary and zero-iteration exits. Returning a reference from an unrelated region is refused at that return. [Region replay](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
@@ -1019,14 +1018,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,649.9 |
-| Total estimate range h | 13,591.9–35,707.9 |
-| Completed scope h | 1,949.9 |
-| Complete by estimate % | 7.9 |
-| Remaining h | 22,700 |
-| Open class I h | 2,696 |
+| Total estimate range h | 13,601.9–35,697.9 |
+| Completed scope h | 1,973.9 |
+| Complete by estimate % | 8.0 |
+| Remaining h | 22,676 |
+| Open class I h | 2,672 |
 | Open class X h | 20,004 |
-| Retained completion estimate h | 1,946.5 |
-| Unmeasured completed items | 62 |
+| Retained completion estimate h | 1,970.5 |
+| Unmeasured completed items | 63 |
 <!-- estimate-summary:end -->
 
 The table counts each checklist leaf once. Completed work contributes actual

@@ -3488,6 +3488,14 @@ bundle survives these failures. Release erasure remains open.
 
 ## Q25fc · Complete checked graded frontend correspondence
 
+HoldFast `c694d8b` checks flat three-field `let` and `match` patterns in locked
+`NatExact` and `NatBound` clients. The consecutive pair eliminations retain
+field order and the vector's dependent extent through an imported callable.
+Rocq and `rocqchk` check the two result equations with closed assumptions.
+Reducing the third field's computation allowance refuses while preserving
+the earlier bundle. Broader correspondence and release erasure remain open.
+[Locked triplet replay](../../tools/tests/test_holdfast_graded_client.py#_locked_wide_tuple)
+
 The locked substitution trial specializes two imported natural indices
 with overlapping caller dependencies. Rocq checks the result type and
 reconstructed type-use row in both natural grade domains. An edit to the
@@ -4190,6 +4198,15 @@ resource correspondence remain in the parent milestone.
 
 ## Q25fa · Qualify carried loans and represented lending exits
 
+HoldFast `205467d` checks literal, unguarded, exhaustive Boolean statement
+matches in a returning lending range. Both arm orders replay `continue` and
+`break`, preserving prior writeback, the read-only returned view, owner
+descriptor and frame through hit, break, exhaustion and the empty range.
+The opposite surviving-branch assertion refuses. All 26 focused loan-return
+cases pass. Concrete resource correspondence and represented lowering remain
+open.
+[Returning-range replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
+
 The mathematical build carries an exclusive loan of a fixed nested record
 field through a symbolic `while` loop. Rocq checks the returned byte, full
 owner and untouched sibling on the empty, early and ordinary exits. The caller
@@ -4355,20 +4372,28 @@ Deployed target-endpoint refusals remain open.
 
 ## Q25br · Qualify ordinary applications under increasing assurance
 
-A bounded locked reply-reservation application parses an opcode, collects a
-primary and an optional backup entry and reports the reply count. The Safe
-and Contracted builds retain the same mathematical target. The upgrade adds
-one postcondition, `result >= 1`, and one proof assertion in the service.
-The ordinary caller's source is byte-identical. Independent Rocq checks cover
-the four sampled opcodes and prove that both builds give the same service and
-caller results for every input. The frozen importing proof fails at its own
-assertion against Safe and replays against the Contracted interface with
-the service opaque. The declaration evidence reports `established` at
-`source-verified` and the replay has zero assumptions under `rocqchk`.
+The source-verified trial selects a bounded reply-reservation application.
+The separately locked request parser accepts the two-field form and its two
+supported opcodes. The collection contributes zero, one or two payload entries.
+The service reserves one status slot on every request. An independent review
+derived all seven expected counts from those rules, including short and long
+requests and unknown opcodes.
 
-One warm WSL replay measured 1.083 s for Safe policy checking, 0.718 s for
-Contracted policy checking and 0.498 s for the independent Rocq checks.
-Independent application selection and review effort remain open.
+Safe and Contracted builds use the same mathematical execution profile. The
+upgrade adds one postcondition, `result >= 1`, and one proof assertion in the
+service. The parser, collection, ordinary caller and proof-caller sources are
+byte-identical. Rocq checks the seven cases in both builds and proves equal
+service and ordinary-caller results for every input. The frozen importing
+proof refuses at its assertion under Safe and replays under Contracted with
+the service opaque. The declaration reports `established` at `source-verified`.
+The assumptions audit is empty and `rocqchk` accepts.
+
+Establishing and rechecking the upgraded trial took about eight minutes of
+agent work. Independent review took about four minutes. Total attended effort
+across the original prototype and this upgrade is unmeasured. One warm WSL
+replay took 1.597 s for Safe checking, 1.096 s for Contracted checking and
+0.982 s for independent Rocq replay. All six focused assurance-preset cases
+passed, including the trial.
 [Ordinary application trial](../../tools/tests/test_holdfast_assurance_presets.py#_ordinary_service_trial)
 
 <a id="q25dt-complete-the-remaining-compiler-inspection-qualification"></a>
