@@ -4,9 +4,20 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 from tests.harness import TOOLS, Case, ensure
 from toolchain import rocq_cache, solver_ledger
+from toolchain.core_soundness import CoreProgram, CoreSoundnessChecker, CoreStep
+from toolchain.modal_algebra import (
+    CaptureSet,
+    Locality,
+    ModalChecker,
+    ModalType,
+    Portability,
+    lower_surface_mode,
+)
+from toolchain.modal_inference import LatticeOp, ModeOrder, compare_mode_solvers
 from toolchain.staged_poly import (
     EffectRow,
     StagedOp,
@@ -44,6 +55,113 @@ def _rocq_staged_polymorphism_proofs() -> None:
         prefix="holdfast-staged-",
     )
     ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+    checker = CoreSoundnessChecker()
+    restored = checker.verify_program(_staged_mode_loan())
+    ensure(restored.accepted, f"staged collection restoration failed: {restored.errors}")
+    units = checker.verify_in_rocq((restored,))
+    ensure(units == ("sync_core", "sync_core_prog_1"), f"staged collection replay omitted a unit: {units}")
+
+
+def _staged_mode_loan() -> CoreProgram:
+    return CoreProgram(
+        name="StagedSpanWrite",
+        initial_store={1: 7},
+        initial_init={1: "Init"},
+        held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_writes=(1,),
+        steps=(
+            CoreStep(label="callback_loan", kind="acquire_loan", loan_id=10, parent=1, duty_id=100),
+            CoreStep(label="end_callback_loan", kind="close_loan", loan_id=10),
+            CoreStep(label="write_after_callback", kind="write", loc=1, value=9),
+        ),
+    )
+
+
+def _symbolic_staged_collection_modes() -> None:
+    global_view = lower_surface_mode("in")
+    local_view = lower_surface_mode("in", region_scoped=True)
+    local_ref = lower_surface_mode("ref", region_scoped=True)
+    owned = lower_surface_mode("owned")
+    merged = local_view.join(local_ref)
+    domains = {
+        "span": (global_view, local_view, local_ref),
+        "callback": (global_view, local_view, owned),
+        "writer": (owned, local_ref),
+        "result": (global_view, local_view, local_ref, merged),
+    }
+    span_callback = LatticeOp("join", "span", "callback")
+    constraints = (
+        ModeOrder(span_callback, "result"),
+        ModeOrder("writer", span_callback),
+        ModeOrder(LatticeOp("meet", "callback", "writer"), "span"),
+        ModeOrder(local_ref, "span"),
+    )
+    comparison = compare_mode_solvers(domains, constraints)
+    expected = frozenset({
+        (local_ref, global_view, owned, merged),
+        (local_ref, global_view, local_ref, merged),
+        (local_ref, local_view, owned, merged),
+        (local_ref, local_view, local_ref, merged),
+        (local_ref, owned, owned, local_ref),
+        (local_ref, owned, owned, merged),
+        (local_ref, owned, local_ref, local_ref),
+        (local_ref, owned, local_ref, merged),
+    })
+    ensure(comparison.direct == comparison.decision_diagram == expected, f"mode solvers disagree: {comparison}")
+    ensure(
+        comparison.propagation_passes > 1 and len(expected) < comparison.residual_candidates < 72,
+        f"direct constraint propagation did not prune the staged workload: {comparison}",
+    )
+    ensure(0 < comparison.diagram_nodes < len(expected), f"decision diagram failed to share paths: {comparison}")
+
+    capture = CaptureSet(frozenset({"span"}))
+    checker = ModalChecker()
+    specializer = StagingSpecializer()
+    template = build_standard_map_template()
+    for span, _, writer, result in comparison.direct:
+        mode = "ref" if writer == local_ref else "owned"
+        specialization = specializer.specialize(template, mode_arg=mode, effects_arg=template.max_effects)
+        ensure(specialization.accepted and specialization.receipt is not None, f"mode failed staging: {mode}")
+        env = {"span": ModalType("span", "mutable_ref", span)}
+        local = checker.check_closure(declared_mode=result, captures=capture, env=env)
+        escaping = replace(result, locality=Locality.GLOBAL, portability=Portability.PORTABLE)
+        denied = checker.check_closure(declared_mode=escaping, captures=capture, env=env)
+        ensure(local.accepted, "local checked capture was refused")
+        ensure(
+            {diagnostic.code for diagnostic in denied.diagnostics}
+            == {"modal-local-capture-escape", "modal-nonportable-capture"},
+            "mode solution permitted a local capability to escape",
+        )
+    ensure(not checker.check_disjoint_call(
+        left_captures=capture, right_captures=capture, require_exclusive=True,
+    ).accepted, "mode solution supplied exclusive access to overlapping captures")
+
+    program = _staged_mode_loan()
+    core = CoreSoundnessChecker()
+    restored = core.verify_program(program)
+    borrow, close, write = program.steps
+    premature = core.verify_program(replace(program, steps=(borrow, write, close)))
+    unauthorized = core.verify_program(replace(program, held_auths=("AuthEffect",)))
+    ensure(
+        restored.accepted and restored.final_store == {1: 9} and not restored.remaining_duties,
+        "write after restoration was refused",
+    )
+    ensure(not premature.accepted and any("suspended" in error for error in premature.errors),
+           "mode solution overrode the outstanding loan")
+    ensure(not unauthorized.accepted and any("AuthMemoryLoan" in error for error in unauthorized.errors),
+           "mode solution supplied missing memory authority")
+
+
+def _symbolic_mode_boundaries() -> None:
+    global_view = lower_surface_mode("in")
+    local_view = lower_surface_mode("in", region_scoped=True)
+    domains = {"unused": (global_view, local_view), "actual": (global_view, local_view)}
+    reduced = compare_mode_solvers(domains, (ModeOrder("actual", global_view),))
+    expected = frozenset({(global_view, global_view), (local_view, global_view)})
+    ensure(reduced.direct == reduced.decision_diagram == expected and reduced.diagram_nodes == 1,
+           f"a reduced branch discarded an unconstrained mode: {reduced}")
+    conflict = compare_mode_solvers(domains, (ModeOrder(local_view, "actual"), ModeOrder("actual", global_view)))
+    ensure(not conflict.direct and not conflict.decision_diagram, f"inconsistent bounds solved: {conflict}")
 
 
 def _single_template_specializations_and_refusals() -> None:
@@ -184,4 +302,6 @@ def cases() -> list[Case]:
             "standard-library staged templates, memoization cache, and refusals",
             _stdlib_templates_and_cache,
         ),
+        Case("symbolic staged collection mode solvers and resource refusals", _symbolic_staged_collection_modes),
+        Case("symbolic mode reduction and inconsistent bounds", _symbolic_mode_boundaries),
     ]
