@@ -1267,6 +1267,110 @@ Print Assumptions open_box_results.
             ensure(bundle.read_bytes() == checked, "changed box allowance replaced the checked bundle")
 
 
+def _locked_sum_callback_elimination() -> None:
+    provider = """module SampleProvider;
+public record Box<T, grade q : NatExact>(T Value @ q);
+public definition Nat Bump(Nat value @ NatExact(1)) => value + 1;
+"""
+    consumer = """module SampleClient;
+import SampleProvider as Provider;
+union Reading {
+    AsIs(Nat value);
+    Bumped(Nat value);
+}
+definition Reading Select(bool bump @ NatExact(1), Nat value @ NatExact(1)) =>
+    if (bump) Bumped(value) else AsIs(value);
+public definition (Nat, Vec<Nat, n>) Route(Nat n @ NatExact(0), Vec<Nat, n> samples @ NatExact(1),
+    bool bump @ NatExact(1), Nat value @ NatExact(1)) =>
+    let apply @ NatExact(1, 0) = match (Select(bump, value)) {
+        AsIs(x) => (Vec<Nat, n> data @ NatExact(1)) => (x, data),
+        Bumped(x) => (data @ NatExact(1)) => (Provider.Bump(x), data),
+    } in apply(data: samples);
+public definition (Nat, Fn(Vec<Nat, (match (reading) { AsIs(x) => x, Bumped(x) => x + 1, })> data @ NatExact(1)) ->
+    Vec<Nat, (match (reading) { AsIs(x) => x, Bumped(x) => x + 1, })>) Open(Reading reading @ NatExact(1, 2)) =>
+    match (reading) as whole : (Nat, Fn(Vec<Nat, (match (whole) { AsIs(x) => x, Bumped(x) => x + 1, })> data @ NatExact(1)) ->
+        Vec<Nat, (match (whole) { AsIs(x) => x, Bumped(x) => x + 1, })>) {
+        AsIs(x) => (x, (data @ NatExact(1)) => data),
+        Bumped(x) => (Provider.Bump(x), (data @ NatExact(1)) => data),
+    };
+public definition (Nat, Fn(Vec<Nat, (match (reading) { Bumped(x) => x + 1, AsIs(x) => x, })> data @ NatExact(1)) ->
+    Vec<Nat, (match (reading) { Bumped(x) => x + 1, AsIs(x) => x, })>) OpenInferred(Reading reading @ NatExact(1, 2)) =>
+    match (reading) {
+        Bumped(x) => (Provider.Bump(x), (data @ NatExact(1)) => data),
+        AsIs(x) => (x, (data @ NatExact(1)) => data),
+    };
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-graded-sum-callback-") as temporary:
+        workspace = Path(temporary)
+        lib = _write(workspace, "library", "v1", {}, "SampleProvider") / "module.hf"
+        client = _write(workspace, "main", "v1", {"library": "v1"}, "SampleClient") / "module.hf"
+        lock = workspace / "holdfast.lock.json"
+        bundle = workspace / "checked.json"
+        lock_command = ["lock-package", str(workspace), "main", "v1", "--output", str(lock)]
+        build_command = ["build-package", str(workspace), str(lock), "--output", str(bundle)]
+
+        def relock() -> None:
+            _fmt(client)
+            status, _, error = _parser_command(lock_command)
+            ensure(status == 0, error)
+
+        for domain in ("NatExact", "NatBound"):
+            provider_source = provider.replace("NatExact", domain)
+            consumer_source = consumer.replace("NatExact", domain)
+            lib.write_text(provider_source, encoding="utf-8")
+            client.write_text(consumer_source, encoding="utf-8")
+            relock()
+            status, _, error = _parser_command(build_command)
+            ensure(status == 0, error)
+            checked = bundle.read_bytes()
+            emitted = str(json.loads(checked)["modules"]["SampleClient"])
+            ensure(all(f"Graded replay {name} {domain}: SHA256" in emitted for name in ("Open", "OpenInferred", "Route")),
+                   "sum callback lost its grade receipt")
+            [module] = re.findall(r"^Module (HoldFastPackage_\S+)\.", emitted, re.MULTILINE)
+            [route] = re.findall(r"^Definition (\S+_Route) :", emitted, re.MULTILINE)
+            [open_reading] = re.findall(r"^Definition (\S+_Open) :", emitted, re.MULTILINE)
+            [open_inferred] = re.findall(r"^Definition (\S+_OpenInferred) :", emitted, re.MULTILINE)
+            [select] = re.findall(r"^Definition (\S+_Select) :", emitted, re.MULTILINE)
+            proof, _ = rocq_cache.use_cached_prelude(emitted + f"""
+Import {module}.
+Theorem sum_callback_routes_samples : forall n (samples : @holdfast_Vec nat n) value,
+  {route} n samples false value = (value, samples) /\\
+  {route} n samples true value = (value + 1, samples).
+Proof. split; reflexivity. Qed.
+Theorem sum_motive_specializes_callbacks : forall n (plain : @holdfast_Vec nat n) (bumped : @holdfast_Vec nat (n + 1)),
+  {open_reading} ({select} false n) = (n, fun data => data) /\\
+  snd ({open_reading} ({select} false n)) plain = plain /\\
+  {open_reading} ({select} true n) = (n + 1, fun data => data) /\\
+  snd ({open_reading} ({select} true n)) bumped = bumped /\\
+  {open_inferred} ({select} false n) = {open_reading} ({select} false n) /\\
+  {open_inferred} ({select} true n) = {open_reading} ({select} true n).
+Proof. repeat split; reflexivity. Qed.
+Print Assumptions sum_callback_routes_samples.
+Print Assumptions sum_motive_specializes_callbacks.
+""", workspace)
+            unit = f"SumCallback{domain}"
+            (workspace / f"{unit}.v").write_text(proof, encoding="utf-8")
+            replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
+                                    capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+            solver_ledger.audit(replay.stdout, 2, unit, ())
+            rocq_cache.check_kernel(workspace, [unit])
+
+            for original, replacement, diagnostic in (
+                (f"Nat n @ {domain}(0)", f"Nat n @ {domain}(0, 1)", "type-use demand"),
+                (f"Nat value @ {domain}(1)) =>\n    let apply", f"Nat value @ {domain}(0)) =>\n    let apply", "computation demand"),
+                (f"reading @ {domain}(1, 2)", f"reading @ {domain}(1, 1)", "type-use demand"),
+                ("AsIs(x) => (Vec<Nat, n>", "AsIs(x) => (Vec<Nat, x>", "dependent sum elimination requires an expected result type"),
+                ("AsIs(x) => (Vec<Nat, n>", "AsIs(x) => (Vec<Nat, (Provider.Box<Nat, 0>(x).Value)>",
+                 "dependent sum elimination requires an expected result type"),
+            ):
+                ensure(original in consumer_source, f"missing sum callback control {original!r}")
+                client.write_text(consumer_source.replace(original, replacement, 1), encoding="utf-8")
+                relock()
+                status, output, error = _parser_command(build_command)
+                ensure(status == 1 and not output and diagnostic in error, error)
+                ensure(bundle.read_bytes() == checked, "invalid sum callback replaced the checked bundle")
+
+
 def _check_protocol_client_behavior(
     directory: Path, name: str, gallina: str, *, refusal: Literal["computation", "dependency"] | None = None,
 ) -> float:
@@ -1581,5 +1685,7 @@ def cases() -> list[Case]:
                  lane="toolchain"),
             Case("locked box projections and eliminators retain graded callable interfaces",
                  _locked_box_result_projection, lane="toolchain"),
+            Case("locked sum elimination infers an indexed callback interface",
+                 _locked_sum_callback_elimination, lane="toolchain"),
             Case("locked box construction and elimination respect the provider domain",
                  _locked_box_declaration_domain, lane="toolchain")]

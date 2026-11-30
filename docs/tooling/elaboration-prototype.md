@@ -60,6 +60,14 @@ Calling a graded `Box` or callback interface requires a grade-checked caller.
 Unsupported grades yield located refusals before publication.
 [Locked box projection and elimination replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_result_projection)
 
+A two-constructor sum match supplies each branch with its specialization of
+the motive. For a stable sum variable, the expected result type can supply
+that motive. With neither an explicit motive nor an expected type, the match
+can infer a shared result type independent of the branch binders. Locked
+clients use these rules to construct callbacks with indexed vector parameters
+and results. Computation and type-use allowances are checked separately.
+[Locked sum callback replay](../../tools/tests/test_holdfast_graded_client.py#_locked_sum_callback_elimination)
+
 Grade receipts bind source, certificate and Rocq support. Locked build identity
 also binds support sources. `check-grades` reports separate demand rows and the
 certificate. Pure graded callers can use public first-order, type-polymorphic,
