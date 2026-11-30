@@ -2366,6 +2366,14 @@ including false guard arms, and composes a nested cancellation with another
 path bound. Unequal offsets, reversed guards and reuse across a branch join
 each refuse at the assertion.
 
+The [affine capacity replay](../../tools/tests/test_holdfast_proof_certificates.py)
+checks two source-span `Nat` assertions modeled on fill bounds. One combines
+strict and negated path facts. The other weights a count bound by two.
+Independent Rocq 9.3.0 consumers replay both statements with zero assumptions
+and `rocqchk`. A stronger bound and a fact reused across a branch join refuse
+at the assertion. Zero search budget leaves an unresolved goal. Changing one
+weight in the generated witness causes kernel replay to refuse.
+
 The [locked-client replay](../../tools/tests/test_holdfast_locked_clients.py)
 instantiates public guarantees through opaque provider calls. Two independent
 Rocq consumers replay with zero assumptions. An isolated client applies the

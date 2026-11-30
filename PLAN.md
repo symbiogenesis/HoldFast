@@ -171,6 +171,7 @@ conditions pass.
   - Extend inline proof reconstruction over the release arithmetic fragment. Replay a bound that follows from a branch guard and its negated neighbor against that exact path, including strict comparisons. When reconstruction runs out of evidence, report the outstanding proposition at the assertion and allow an explicit lemma to supply it. [Kernel boundary](docs/tooling/elaboration-prototype.md#commands-and-acceptance)
   - Inline assertions replay ordinary `Nat` comparison guards on their branches, join scoped bounds by transitivity and preserve the order under common addends. The controls refuse a changed guard, different addends and a fact reused past a join. An exhausted search reports the outstanding proposition, and an explicit proof replays under the same limit. Wider release arithmetic remains open. [Arithmetic evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence).
   - Scoped `Nat` comparisons also cancel shared offsets on either side of addition, including bounds obtained from false guards. [Cancellation replay](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - Inline `Nat` assertions can also replay exact weighted combinations of scoped inequalities. [Affine reconstruction](docs/tooling/elaboration-prototype.md#commands-and-acceptance) · [Qualification evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
 
 <a id="q25cd"></a>
 

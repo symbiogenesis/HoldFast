@@ -772,6 +772,11 @@ _GALLINA = {
     "holdfast_npe_add": "holdfast_npe_add",
     "holdfast_npe_mul": "holdfast_npe_mul",
     "holdfast_npoly_sound": "holdfast_npoly_sound",
+    "holdfast_affine_add": "holdfast_affine_add",
+    "holdfast_affine_scale": "holdfast_affine_scale",
+    "holdfast_affine_contra": "holdfast_affine_contra",
+    "holdfast_affine_leb_refute": "holdfast_affine_leb_refute",
+    "holdfast_affine_ltb_refute": "holdfast_affine_ltb_refute",
     "holdfast_not_involutive": "holdfast_not_involutive",
     "holdfast_not_true_to_false": "holdfast_not_true_to_false",
     "holdfast_not_false_to_true": "holdfast_not_false_to_true",
@@ -4064,6 +4069,174 @@ Proof.
   rewrite <- (holdfast_npoly_norm_eval env e1), <- (holdfast_npoly_norm_eval env e2), H.
   reflexivity.
 Qed.
+"""
+
+_AFFINE_PRELUDE = """
+Module HoldFastAffine.
+From Stdlib Require Import Lists.List ZArith.ZArith Lia.
+Local Open Scope Z_scope.
+
+Definition form := (Z * list Z)%type.
+
+Fixpoint unit (i : nat) : list Z :=
+  match i with O => 1 :: nil | S j => 0 :: unit j end.
+
+Fixpoint add_coefficients (xs ys : list Z) : list Z :=
+  match xs, ys with
+  | nil, _ => ys
+  | _, nil => xs
+  | x :: xt, y :: yt => (x + y) :: add_coefficients xt yt
+  end.
+
+Definition add (a b : form) : form :=
+  (fst a + fst b, add_coefficients (snd a) (snd b)).
+
+Definition scale (k : Z) (a : form) : form :=
+  (k * fst a, if Z.eqb k 0 then nil else List.map (Z.mul k) (snd a)).
+
+Definition multiply (a b : form) : option form :=
+  match snd a, snd b with
+  | nil, _ => Some (scale (fst a) b)
+  | _, nil => Some (scale (fst b) a)
+  | _, _ => None
+  end.
+
+Fixpoint normalize (e : holdfast_npoly_expr) : option form :=
+  match e with
+  | holdfast_npe_const n => Some (Z.of_nat n, nil)
+  | holdfast_npe_var i => Some (0, unit i)
+  | holdfast_npe_add a b =>
+    match normalize a, normalize b with
+    | Some x, Some y => Some (add x y)
+    | _, _ => None
+    end
+  | holdfast_npe_mul a b =>
+    match normalize a, normalize b with
+    | Some x, Some y => multiply x y
+    | _, _ => None
+    end
+  end.
+
+Fixpoint dot (env : holdfast_Seq nat) (i : nat) (xs : list Z) : Z :=
+  match xs with
+  | nil => 0
+  | x :: rest => x * Z.of_nat (holdfast_Seq_At nat 0%nat env i) + dot env (S i) rest
+  end.
+
+Definition value (env : holdfast_Seq nat) (a : form) : Z := fst a + dot env O (snd a).
+
+Lemma dot_unit env j i : dot env j (unit i) = Z.of_nat (holdfast_Seq_At nat 0%nat env (j + i)%nat).
+Proof.
+  revert j. induction i as [|i IH]; intro j; cbn [dot unit].
+  - rewrite Nat.add_0_r. ring.
+  - rewrite IH, Nat.add_succ_r. cbn [Nat.add]. ring.
+Qed.
+
+Lemma dot_add env j xs ys : dot env j (add_coefficients xs ys) = dot env j xs + dot env j ys.
+Proof.
+  induction xs as [|x xs IH] in j, ys |- *; destruct ys as [|y ys];
+    cbn [dot add_coefficients]; try ring.
+  rewrite IH. ring.
+Qed.
+
+Lemma dot_scale env j k xs : dot env j (List.map (Z.mul k) xs) = k * dot env j xs.
+Proof.
+  induction xs as [|x xs IH] in j |- *; cbn [List.map dot]; [ring |].
+  rewrite IH. ring.
+Qed.
+
+Lemma value_add env a b : value env (add a b) = value env a + value env b.
+Proof. unfold value, add. cbn [fst snd]. rewrite dot_add. ring. Qed.
+
+Lemma value_scale env k a : value env (scale k a) = k * value env a.
+Proof.
+  unfold value, scale. cbn [fst snd]. destruct (Z.eqb k 0) eqn:Hk.
+  - apply Z.eqb_eq in Hk. subst k. cbn [dot]. ring.
+  - rewrite dot_scale. ring.
+Qed.
+
+Lemma value_multiply env a b result : multiply a b = Some result ->
+  value env result = value env a * value env b.
+Proof.
+  destruct a as [a [|x xs]], b as [b [|y ys]]; cbn [multiply fst snd];
+    intro H; try discriminate; inversion H; subst result;
+    rewrite value_scale; unfold value; cbn [fst snd dot]; ring.
+Qed.
+
+Lemma normalize_sound env e result : normalize e = Some result ->
+  Z.of_nat (holdfast_npoly_eval env e) = value env result.
+Proof.
+  revert result. induction e as [n|i|a IHa b IHb|a IHa b IHb]; intros result H.
+  - inversion H; subst result. unfold value. cbn [holdfast_npoly_eval fst snd dot]. ring.
+  - inversion H; subst result. unfold value. cbn [holdfast_npoly_eval fst snd].
+    rewrite dot_unit. cbn [Nat.add]. ring.
+  - cbn [normalize] in H.
+    destruct (normalize a) as [x|], (normalize b) as [y|]; try discriminate.
+    inversion H; subst result. cbn [holdfast_npoly_eval].
+    rewrite Nat2Z.inj_add, (IHa x eq_refl), (IHb y eq_refl), value_add. reflexivity.
+  - cbn [normalize] in H.
+    destruct (normalize a) as [x|], (normalize b) as [y|]; try discriminate.
+    cbn [holdfast_npoly_eval].
+    rewrite Nat2Z.inj_mul, (IHa x eq_refl), (IHb y eq_refl), (value_multiply env x y result H).
+    reflexivity.
+Qed.
+
+Fixpoint coefficients_eqb (xs ys : list Z) : bool :=
+  match xs, ys with
+  | nil, nil => true
+  | x :: xt, y :: yt => andb (Z.eqb x y) (coefficients_eqb xt yt)
+  | _, _ => false
+  end.
+
+Lemma coefficients_eqb_eq xs ys : coefficients_eqb xs ys = true -> xs = ys.
+Proof.
+  induction xs as [|x xs IH] in ys |- *; destruct ys as [|y ys];
+    cbn [coefficients_eqb]; intro H; try discriminate; try reflexivity.
+  apply Bool.andb_true_iff in H as [Hxy Hrest].
+  apply Z.eqb_eq in Hxy. rewrite Hxy, (IH ys Hrest). reflexivity.
+Qed.
+
+Definition check (lhs rhs : holdfast_npoly_expr) : bool :=
+  match normalize lhs, normalize rhs with
+  | Some (lc, lx), Some (rc, rx) => andb (coefficients_eqb lx rx) (Z.ltb rc lc)
+  | _, _ => false
+  end.
+
+Lemma contradiction env lhs rhs : check lhs rhs = true ->
+  Nat.leb (holdfast_npoly_eval env lhs) (holdfast_npoly_eval env rhs) = true -> False.
+Proof.
+  unfold check. destruct (normalize lhs) as [[lc lx]|] eqn:Hl,
+    (normalize rhs) as [[rc rx]|] eqn:Hr; try discriminate.
+  intros Hcheck Hle. apply Bool.andb_true_iff in Hcheck as [Hcoeff Hlt].
+  apply coefficients_eqb_eq in Hcoeff. subst rx. apply Z.ltb_lt in Hlt.
+  apply HoldFastNat.leb_to_le in Hle. apply Nat2Z.inj_le in Hle.
+  rewrite (normalize_sound env lhs _ Hl), (normalize_sound env rhs _ Hr) in Hle.
+  unfold value in Hle. cbn [fst snd] in Hle. lia.
+Qed.
+
+Lemma add_le (a b c d : nat) : Nat.leb a b = true -> Nat.leb c d = true ->
+  Nat.leb (Nat.add a c) (Nat.add b d) = true.
+Proof. intros H1 H2. apply HoldFastNat.le_to_leb, HoldFastNat.add_le_mono;
+  now apply HoldFastNat.leb_to_le.
+Qed.
+
+Lemma scale_le (k a b : nat) : Nat.leb a b = true ->
+  Nat.leb (Nat.mul k a) (Nat.mul k b) = true.
+Proof. intro H. apply HoldFastNat.le_to_leb, Nat.mul_le_mono_l, HoldFastNat.leb_to_le. exact H. Qed.
+
+Lemma leb_refute (a b : nat) : (Nat.leb a b = false -> False) -> Nat.leb a b = true.
+Proof. destruct (Nat.leb a b); intro H; [reflexivity | exfalso; exact (H eq_refl)]. Qed.
+
+Lemma ltb_refute (a b : nat) : (Nat.ltb a b = false -> False) -> Nat.ltb a b = true.
+Proof. destruct (Nat.ltb a b); intro H; [reflexivity | exfalso; exact (H eq_refl)]. Qed.
+End HoldFastAffine.
+
+Definition holdfast_affine_check := HoldFastAffine.check.
+Definition holdfast_affine_add := HoldFastAffine.add_le.
+Definition holdfast_affine_scale := HoldFastAffine.scale_le.
+Definition holdfast_affine_contra := HoldFastAffine.contradiction.
+Definition holdfast_affine_leb_refute := HoldFastAffine.leb_refute.
+Definition holdfast_affine_ltb_refute := HoldFastAffine.ltb_refute.
 """
 
 _PRELUDE = _PRELUDE + _PRELUDE_NPOLY_CONT

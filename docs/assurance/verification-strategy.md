@@ -520,6 +520,19 @@ nonlinear arithmetic. Keep initialized prefixes and vacant suffixes symbolic
 in the capacity. The capacity trial requires the same obligation counts and
 proof and certificate structure at $N = 4$ and $N = 10^9$ after substituting
 the capacity numeral. Report elapsed time alongside the structural checks.
+
+An affine assertion certificate uses a nonnegative combination of scoped
+inequalities to refute the negated goal. Exact Farkas witnesses are also an
+output of the November 2026 LP preprint. Its dimension-based arithmetic step
+bound and the companion lower bound on polytope edge walks inform solver
+selection. Measure discovery and replay on source goals under the proof-search
+budget. A feasible rational relaxation leaves an integer goal open. Word
+operations require the representation and guard equations.
+[LP certificate formats](https://github.com/openai/math/blob/main/preprints/Strongly-polynomial-linear-programming-November-24-2026/build/introduction.tex) ·
+[Edge-distance result](https://github.com/openai/math/blob/main/lean/docs/380.md) ·
+[Proof-search contract](workflow-contract.md#proof-search-and-replay-under-change) ·
+[Arithmetic replay](../tooling/elaboration-prototype.md#commands-and-acceptance)
+
 R-05-017 requires proof reconstruction for SMT results. A failed or timed-out
 search leaves an open goal. Report obligation counts, discharge rates, latency,
 edit stability, and manual proof effort. [Release qualification](../language/first-release.md#qualification)
