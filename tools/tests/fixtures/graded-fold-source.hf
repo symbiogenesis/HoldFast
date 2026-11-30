@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+module GradedFoldSource;
+
+definition Nat FoldOnce(Nat depth, Nat seed)
+    decreases depth
+=> match (depth)
+{
+    0 => seed, Succ(previous) => FoldOnce(previous, seed) + seed,
+};
+
+definition Nat ReuseAccumulator(Nat depth, Nat seed)
+    decreases depth
+=> match (depth)
+{
+    0 => seed, Succ(previous) => let Nat accumulator = ReuseAccumulator(previous, seed) in (accumulator + accumulator) + (seed + previous),
+};

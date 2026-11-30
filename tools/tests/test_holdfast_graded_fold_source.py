@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Replay value agreement between authored structural recursion and the counted fold."""
+
+import hashlib
+import re
+
+from tests.harness import TOOLS, Case, ensure
+from tests.test_holdfast_graded import _elaborate_command
+from toolchain import rocq_cache
+
+
+def _fold_source() -> None:
+    source = TOOLS / "tests" / "fixtures" / "graded-fold-source.hf"
+    status, gallina, error = _elaborate_command(source)
+    ensure(status == 0, error)
+    source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    ensure(f"Source SHA256: {source_digest} " in gallina, "stale structural fold elaboration")
+    [once] = re.findall(r"^Definition (\S+_FoldOnce) :", gallina, re.MULTILINE)
+    [reuse] = re.findall(r"^Definition (\S+_ReuseAccumulator) :", gallina, re.MULTILINE)
+    proof = rf"""
+Require Import GradedFoldSourceEmission graded_pure graded_cbv graded_cbv_fold.
+Import HoldFast_GradedFoldSource GradedPure GradedCbv GradedCbvFold.
+
+Module GradedFoldSourceAgreement.
+
+Definition once_step : index := IndexAdd (IndexVar 2) (IndexVar 4).
+
+Theorem fold_once_agrees : forall depth seed,
+  {once} depth seed =
+    fst (evaluate_fold trial_binders (fun _ => seed) trial_base once_step depth).
+Proof.
+  intros depth seed. induction depth as [|depth IH]; [reflexivity |].
+  change ({once} depth seed + seed =
+    fst (evaluate_fold trial_binders (fun _ => seed) trial_base once_step (S depth))).
+  unfold evaluate_fold in *.
+  cbn [trial_base evaluate_index evaluate_steps] in *.
+  destruct (evaluate_steps trial_binders (fun _ => seed) once_step depth seed).
+  cbn in IH. now rewrite IH.
+Qed.
+
+Theorem reused_accumulator_agrees : forall depth seed,
+  {reuse} depth seed =
+    fst (evaluate_fold trial_binders (fun _ => seed) trial_base trial_step depth).
+Proof.
+  intros depth seed. induction depth as [|depth IH]; [reflexivity |].
+  change (({reuse} depth seed + {reuse} depth seed) + (seed + depth) =
+    fst (evaluate_fold trial_binders (fun _ => seed) trial_base trial_step (S depth))).
+  unfold evaluate_fold in *.
+  cbn [trial_base evaluate_index evaluate_steps] in *.
+  destruct (evaluate_steps trial_binders (fun _ => seed) trial_step depth seed).
+  cbn in IH. now rewrite IH.
+Qed.
+
+Theorem counted_reuse_requires_both_reads : forall depth,
+  check_fold Nat.eqb trial_captures trial_binders trial_base trial_step depth 1 1
+    (fun _ => S depth) = false /\
+  check_fold Nat.leb trial_captures trial_binders trial_base trial_step depth 1 1
+    (fun _ => S depth) = false.
+Proof. intro depth. split; reflexivity. Qed.
+
+End GradedFoldSourceAgreement.
+"""
+    # The two equality proofs concern returned values in the
+    # [mathematical prototype](../../docs/tooling/elaboration-prototype.md#types-calls-and-proofs).
+    support = ("graded_pure.v", "graded_domains.v", "graded_cbv.v", "graded_cbv_fold.v")
+    module = "GradedFoldSourceAgreement"
+    rocq_cache.verify_gallina_units(
+        [
+            *((name, (TOOLS / "rocq" / name).read_bytes()) for name in support),
+            ("GradedFoldSourceEmission.v", gallina.encode("utf-8")),
+            ("GradedFoldSourceAgreement.v", proof.encode("utf-8")),
+        ],
+        audit_imports=(module,),
+        theorem_refs=tuple(f"{module}.{name}" for name in (
+            "fold_once_agrees", "reused_accumulator_agrees", "counted_reuse_requires_both_reads",
+        )),
+        module_name=module,
+    )
+
+
+def cases() -> list[Case]:
+    return [Case("authored structural folds agree with the counted model", _fold_source, lane="toolchain")]
