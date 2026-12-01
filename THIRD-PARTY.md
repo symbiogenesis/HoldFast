@@ -149,11 +149,11 @@ The setup action installs the exact `uv` version from the
 [tool manifest](tools/pyproject.toml). `uv` 0.13.10 is available under
 Apache-2.0 or MIT and checks the Python lock against upstream advisories in the
 [dependency audit workflow](.github/workflows/dependency-audit.yml).
-The [static workflow](.github/workflows/static.yml) uses locked `zizmor` 1.31.1
+The [static workflow](.github/workflows/static.yml) uses locked `zizmor` 1.33.1
 (MIT) for offline workflow analysis. These tools stay in the development environment.
 [uv Apache-2.0](https://github.com/astral-sh/uv/blob/0.13.10/LICENSE-APACHE)
 · [uv MIT](https://github.com/astral-sh/uv/blob/0.13.10/LICENSE-MIT)
-· [zizmor license](https://github.com/zizmorcore/zizmor/blob/v1.31.1/LICENSE)
+· [zizmor license](https://github.com/zizmorcore/zizmor/blob/v1.33.1/LICENSE)
 
 <a id="browser-editor-assets"></a>
 
