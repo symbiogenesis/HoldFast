@@ -5,14 +5,18 @@ import json
 import subprocess
 import tempfile
 import time
-from functools import partial
+from collections.abc import Callable
+from dataclasses import replace
+from functools import cache, partial
 from pathlib import Path
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure
-from tests.test_holdfast_graded import _replay, _source_command
+from tests.test_holdfast_graded import _closed_assumption_script, _replay, _source_command
 from toolchain import proofenv, rocq_cache, solver_ledger
 from toolchain.elaborate_types import _PRELUDE
+
+INDEPENDENT_CASES = True
 
 _METATHEORY_PROOFS = (
     "derives_allows_mono",
@@ -119,6 +123,7 @@ _GRADED_CORE_ERASURE_PROOFS = (
 _GRADED_CORE_ERASURE_DEPENDENCIES = (
     "graded_pure", "graded_domains", "graded_core", "graded_core_source", "graded_core_metatheory",
 )
+_SPAN_DEPENDENCIES = (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span")
 
 
 def _replay_grtt_core(*, batch: rocq_cache.BatchChecker | None = None) -> None:
@@ -140,7 +145,6 @@ def _audit_erasure_proof(proof: Path, compiler: list[str], batch: rocq_cache.Bat
     batch.register(proof.stem)
 
 
-# The metatheory cases materialize the erasure support in the same batch.
 def _source_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
     source = """module GradedSourceErasure;
 
@@ -378,7 +382,7 @@ def _source_cbv_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
          "checked_lending_loop_erasure_preserves_owner", "lending_loop_observations_agree",
          "checked_lending_loop_observations_agree", "checked_nested_then_lending_erasure",
          "checked_lending_reborrow_observations_agree", "checked_slice_box_erasure_preserves_owner"),
-        (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span"),
+        _SPAN_DEPENDENCIES,
         (("graded_cbv_span_carrier", _PRELUDE),), batch=batch,
     )
     source = """module GradedCbvSource;
@@ -824,11 +828,12 @@ Theorem changed_payload_observation :
   (trace actual, result actual) = (expected_trace, Returned {alternate_returned}).
 Proof. reflexivity. Qed.
 
-Redirect "{name}Changed" Print Assumptions changed_payload_observation.
-Redirect "{name}Return" Print Assumptions scoped_record_returns_after_writeback_and_restoration.
-Redirect "{name}Failure" Print Assumptions scoped_record_failure_preserves_writeback_and_restoration.
-""", encoding="utf-8")
-            _audit_erasure_proof(proof, compiler, batch, f"{name}Return.out", f"{name}Failure.out", f"{name}Changed.out")
+""" + _closed_assumption_script((
+                "changed_payload_observation",
+                "scoped_record_returns_after_writeback_and_restoration",
+                "scoped_record_failure_preserves_writeback_and_restoration",
+            ), report=f"{name}Assumptions"), encoding="utf-8")
+            _audit_erasure_proof(proof, compiler, batch, f"{name}Assumptions.out")
 
 
 def _source_scoped_sum_replay(*, batch: rocq_cache.BatchChecker) -> None:
@@ -1311,29 +1316,24 @@ Theorem nested_lending_failures_leave_only_executed_writes :
        lending_result := LendingFailed 19 |}}.
 Proof. split; reflexivity. Qed.
 
-Redirect "{name}Frame" Print Assumptions record_reborrow_preserves_execution_and_frame.
-Redirect "{name}Return" Print Assumptions reborrow_reads_the_restored_write.
-Redirect "{name}Changed" Print Assumptions changed_type_only_value_has_the_same_observations.
-Redirect "{name}ChangedFrame" Print Assumptions a_changed_frame_byte_remains_observable_after_the_reborrow.
-Redirect "{name}FirstFailure" Print Assumptions zero_use_argument_failure_skips_reborrow.
-Redirect "{name}SecondFailure" Print Assumptions later_argument_failure_keeps_both_writebacks.
-Redirect "{name}LoopErasure" Print Assumptions lending_loop_uses_the_same_view_and_frame_after_erasure.
-Redirect "{name}LoopChanged" Print Assumptions changed_type_only_extent_preserves_lending_observations.
-Redirect "{name}LoopHit" Print Assumptions lending_loop_hit_returns_a_read_only_owner_view.
-Redirect "{name}LoopChangedView" Print Assumptions changed_retained_lending_sample_changes_the_returned_view.
-Redirect "{name}LoopExits" Print Assumptions lending_loop_exits_keep_only_the_executed_writebacks.
-Redirect "{name}NestedLendingFrame" Print Assumptions nested_lending_erasure_preserves_the_combined_trace_and_frame.
-Redirect "{name}NestedLendingChanged" Print Assumptions changing_the_old_nested_byte_preserves_lending_observations.
-Redirect "{name}NestedLendingView" Print Assumptions nested_lending_reborrow_returns_the_restored_byte.
-Redirect "{name}NestedLendingFailures" Print Assumptions nested_lending_failures_leave_only_executed_writes.
-""", encoding="utf-8")
-        _audit_erasure_proof(
-            proof, compiler, batch, f"{name}Frame.out", f"{name}Return.out", f"{name}Changed.out",
-            f"{name}ChangedFrame.out", f"{name}FirstFailure.out", f"{name}SecondFailure.out",
-            f"{name}LoopErasure.out", f"{name}LoopChanged.out", f"{name}LoopHit.out",
-            f"{name}LoopChangedView.out", f"{name}LoopExits.out", f"{name}NestedLendingFrame.out",
-            f"{name}NestedLendingChanged.out", f"{name}NestedLendingView.out", f"{name}NestedLendingFailures.out",
-        )
+""" + _closed_assumption_script((
+            "record_reborrow_preserves_execution_and_frame",
+            "reborrow_reads_the_restored_write",
+            "changed_type_only_value_has_the_same_observations",
+            "a_changed_frame_byte_remains_observable_after_the_reborrow",
+            "zero_use_argument_failure_skips_reborrow",
+            "later_argument_failure_keeps_both_writebacks",
+            "lending_loop_uses_the_same_view_and_frame_after_erasure",
+            "changed_type_only_extent_preserves_lending_observations",
+            "lending_loop_hit_returns_a_read_only_owner_view",
+            "changed_retained_lending_sample_changes_the_returned_view",
+            "lending_loop_exits_keep_only_the_executed_writebacks",
+            "nested_lending_erasure_preserves_the_combined_trace_and_frame",
+            "changing_the_old_nested_byte_preserves_lending_observations",
+            "nested_lending_reborrow_returns_the_restored_byte",
+            "nested_lending_failures_leave_only_executed_writes",
+        ), report=f"{name}Assumptions"), encoding="utf-8")
+        _audit_erasure_proof(proof, compiler, batch, f"{name}Assumptions.out")
 
 
 def _q25cb_substitution_skipping_benchmark() -> None:
@@ -1396,7 +1396,22 @@ Qed.
 
 def cases() -> list[Case]:
     batch = rocq_cache.BatchChecker()
-    return [
+
+    @cache
+    def load_erasure_support(scoped: bool) -> None:
+        dependencies = (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure")
+        units: list[tuple[str, bytes]] = []
+        if scoped:
+            dependencies = (*_SPAN_DEPENDENCIES, "graded_core_cbv_span")
+            units.append(("graded_cbv_span_carrier.v", _PRELUDE.encode("utf-8")))
+        units.extend((f"{name}.v", (TOOLS / "rocq" / f"{name}.v").read_bytes()) for name in dependencies)
+        rocq_cache.materialize_units(batch.work_dir, units)
+
+    def erasure(replay: Callable[[], None], *, scoped: bool = False) -> None:
+        load_erasure_support(scoped)
+        replay()
+
+    proofs = [
         Case("graded structural and substitution metatheory",
              partial(_replay, "graded_metatheory", "GradedMetatheory", _METATHEORY_PROOFS,
                      ("graded_pure", "graded_domains"), batch=batch),
@@ -1431,32 +1446,32 @@ def cases() -> list[Case]:
                      _GRADED_CORE_ERASURE_DEPENDENCIES, batch=batch),
              lane="toolchain"),
         Case("graded source evaluator and erasure agree through a higher-order box call",
-             partial(_source_erasure_replay, batch=batch),
+             partial(erasure, partial(_source_erasure_replay, batch=batch)),
              lane="toolchain"),
         Case("graded open erasure composes a box provider with an independent callback consumer",
-             partial(_open_source_erasure_composition, batch=batch),
+             partial(erasure, partial(_open_source_erasure_composition, batch=batch)),
              lane="toolchain"),
         Case("graded source evaluator and erasure agree for asymmetric record fields",
-             partial(_asymmetric_record_erasure_replay, batch=batch),
+             partial(erasure, partial(_asymmetric_record_erasure_replay, batch=batch)),
              lane="toolchain"),
         Case("graded source call-by-value erasure preserves effects and scoped restoration",
              partial(_source_cbv_erasure_replay, batch=batch),
              lane="toolchain"),
         Case("graded source box erasure preserves scoped writeback, restoration, and failure",
-             partial(_source_scoped_box_replay, batch=batch),
+             partial(erasure, partial(_source_scoped_box_replay, batch=batch), scoped=True),
              lane="toolchain"),
         Case("graded source record erasure preserves scoped writeback, restoration, and failure",
-             partial(_source_scoped_record_replay, batch=batch),
+             partial(erasure, partial(_source_scoped_record_replay, batch=batch), scoped=True),
              lane="toolchain"),
         Case("graded source sum erasure preserves tags and scoped argument effects",
-             partial(_source_scoped_sum_replay, batch=batch),
+             partial(erasure, partial(_source_scoped_sum_replay, batch=batch), scoped=True),
              lane="toolchain"),
         Case("graded record erasure preserves nested reborrows and lending loop exits",
-             partial(_source_scoped_record_reborrow_replay, batch=batch),
+             partial(erasure, partial(_source_scoped_record_reborrow_replay, batch=batch), scoped=True),
              lane="toolchain"),
-        Case("kernel check metatheory, semiring, and erasure proofs with rocqchk",
-             batch.verify_all,
-             lane="toolchain"),
+    ]
+    return [
+        *(replace(case, final_check=batch.verify_all) for case in proofs),
         Case("Q25cb zero-type-use substitution skipping on deep telescope",
              _q25cb_substitution_skipping_benchmark,
              lane="toolchain"),

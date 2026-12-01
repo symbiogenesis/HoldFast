@@ -20,12 +20,14 @@ class Case:
     """A test passes by returning None and fails by raising.
     Slow cases need --slow. Any runs on either OS, host on Windows, guest on Linux/WSL.
     Toolchain uses the pinned parser and proof tools. Target runs live simulator cases.
+    Successful cases can share a final check that runs once per worker slice.
     """
 
     name: str
     fn: Callable[[], None]
     slow: bool = False
     lane: Lane = "any"
+    final_check: Callable[[], None] | None = None
 
 
 def ensure(cond: bool, msg: str) -> None:

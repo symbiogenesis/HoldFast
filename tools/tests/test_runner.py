@@ -60,6 +60,30 @@ def _failure_coverage() -> None:
            "failure reports must retain both the finding and skipped coverage")
 
 
+def _final_checks() -> None:
+    calls: list[str] = []
+
+    def audit() -> None:
+        calls.append("audit")
+        raise ValueError("fixture kernel failure")
+
+    def skipped_audit() -> None:
+        calls.append("unexpected audit")
+
+    cases = [
+        Case("first", lambda: calls.append("first"), final_check=audit),
+        Case("other shard", skipped_audit, final_check=skipped_audit),
+        Case("second", lambda: calls.append("second"), final_check=audit),
+        Case("other shard again", skipped_audit, final_check=skipped_audit),
+        Case("slow skipped", skipped_audit, slow=True, final_check=skipped_audit),
+    ]
+    report = runner._run_cases("fixture", cases, False, _LANES, Shard(1, 2))
+    ensure(calls == ["first", "second", "audit"], f"wrong proof batch execution: {calls}")
+    ensure(report.cases == 2 and report.findings == 1 and report.skipped_slow == 1
+           and report.failure_messages == ["shared check for first, second: fixture kernel failure"],
+           "an unsuccessful final check must fail the shard and identify its cases")
+
+
 def _aggregate_coverage() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-runner-coverage-") as directory:
         record = Path(directory) / "timings.json"
@@ -146,6 +170,7 @@ def cases() -> list[Case]:
     return [Case("runner reports slow and unavailable-lane skips", _filter_coverage),
             Case("runner counts only its shard's skipped cases", _shard_coverage),
             Case("runner retains skipped coverage alongside failures", _failure_coverage),
+            Case("runner checks shared proofs once for the selected cases", _final_checks),
             Case("runner aggregates coverage in reports and timings", _aggregate_coverage),
             Case("runner schedules LPT slices and merges independent fan-out", _lpt_and_fanout_merging),
             Case("runner can require the native toolchain lane", _required_toolchain_lane),

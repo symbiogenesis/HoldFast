@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import time
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from functools import partial
@@ -147,6 +148,7 @@ def _run_cases(name: str, cases: list[Case] | str, slow: bool,
 
     listed = len(cases)
     failures: list[str] = []
+    final_checks: dict[Callable[[], None], list[str]] = {}
     for case in cases if case_shard is None else case_shard.select_cases(cases):
         if case.slow and not slow:
             rep.skipped_slow += 1
@@ -159,6 +161,14 @@ def _run_cases(name: str, cases: list[Case] | str, slow: bool,
             case.fn()
         except (Exception, SystemExit) as err:  # an unexpected exit is a failed case
             failures.append(f"{case.name}: {err}")
+        else:
+            if case.final_check is not None:
+                final_checks.setdefault(case.final_check, []).append(case.name)
+    for check, names in final_checks.items():
+        try:
+            check()
+        except (Exception, SystemExit) as err:
+            failures.append(f"shared check for {', '.join(names)}: {err}")
     rep.failure_messages.extend(failures)
     if emit:
         rep.report(name, "failure(s):", failures,

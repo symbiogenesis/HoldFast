@@ -8,6 +8,7 @@ import json
 import subprocess
 import tempfile
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from unittest.mock import patch
 
@@ -60,6 +61,16 @@ _DOMAIN_PROOFS = (
 )
 
 
+def _closed_assumption_script(theorems: Iterable[str], *, report: str | None = None) -> str:
+    """Audit the union of transitive assumptions of every named proof."""
+    members = ", ".join(f"@{theorem}" for theorem in theorems)
+    redirect = "" if report is None else f'Redirect "{report}" '
+    return (
+        f"Definition holdfast_proofs_under_audit := ({members}, tt).\n"
+        f"{redirect}Print Assumptions holdfast_proofs_under_audit.\n"
+    )
+
+
 def _replay(unit: str, module: str, proofs: tuple[str, ...], dependencies: tuple[str, ...] = (),
             generated: tuple[tuple[str, str], ...] = (), *,
             batch: rocq_cache.BatchChecker | None = None) -> None:
@@ -76,11 +87,13 @@ def _replay(unit: str, module: str, proofs: tuple[str, ...], dependencies: tuple
         rocq_cache.materialize_units(directory, units, compiler=compile_unit)
         audit_stem = batch.unique_stem(f"GradeAudit_{unit}") if batch is not None else "GradeAudit"
         audit = directory / f"{audit_stem}.v"
-        audit.write_text(f"Require Import {unit}.\n" + "".join(
-            f"Print Assumptions {module}.{name}.\n" for name in proofs), encoding="utf-8")
+        audit.write_text(
+            f"Require Import {unit}.\n" + _closed_assumption_script(f"{module}.{name}" for name in proofs),
+            encoding="utf-8",
+        )
         report = subprocess.run([*compile_unit, audit.name], cwd=directory, capture_output=True,
                                 text=True, encoding="utf-8", check=True, timeout=180)
-        solver_ledger.audit(report.stdout, len(proofs), module, ())
+        solver_ledger.audit(report.stdout, 1, module, ())
         if batch is not None:
             batch.register(unit)
         else:
