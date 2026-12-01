@@ -26,6 +26,7 @@ from typing import cast
 
 from toolchain import (
     env,
+    menhir_fork,
     proofenv,
 )
 from toolchain._isolated_worker import (
@@ -48,6 +49,7 @@ SURFACE_ORACLE_INPUTS = ("tools/toolchain/surface.py", "tools/toolchain/surface_
 INPUT_PATHS = (
     *(f"tools/toolchain/parser/{name}" for name in SOURCES),
     "tools/opam/menhir.lock", "tools/toolchain/parser.py", "tools/toolchain/proofenv.py",
+    "tools/toolchain/menhir_fork.py",
     "tools/toolchain/_isolated_worker.py", "tools/toolchain/hashing.py",
     "tools/toolchain/jsonutil.py", "tools/toolchain/atomic.py",
 )
@@ -91,16 +93,6 @@ def interpreter_digest(compiled: Build) -> str:
     return runtime_digest
 
 
-def _locked_versions(root: Path) -> dict[str, str]:
-    text = (root / "tools/opam/menhir.lock").read_text(encoding="utf-8")
-    result = {"menhir": proofenv.MENHIR_VERSION, "ocaml-base-compiler": proofenv.MENHIR_OCAML_VERSION}
-    for package, wanted in result.items():
-        versions = set(re.findall(r'"' + re.escape(package) + r'\.([^"\s]+)"', text))
-        if versions != {wanted}:
-            raise ValueError(f"Menhir lock must pin {package} {wanted}")
-    return result
-
-
 def _run(arguments: list[str], directory: Path, *, timeout: int = BUILD_TIMEOUT) -> str:
     run_env: dict[str, str] | None = None
     if (arguments and (bin_dir := proofenv.switch_bin(proofenv.MENHIR_SWITCH)) is not None
@@ -119,19 +111,21 @@ def _run(arguments: list[str], directory: Path, *, timeout: int = BUILD_TIMEOUT)
 
 
 def _opam(arguments: list[str]) -> list[str]:
-    if (arguments and (bin_dir := proofenv.switch_bin(proofenv.MENHIR_SWITCH)) is not None
+    if (arguments and not Path(arguments[0]).is_absolute()
+            and (bin_dir := proofenv.switch_bin(proofenv.MENHIR_SWITCH)) is not None
             and (bin_dir / arguments[0]).is_file()):
         return [str(bin_dir / arguments[0]), *arguments[1:]]
     return ["opam", "exec", "--switch", proofenv.MENHIR_SWITCH, "--", *arguments]
 
 
 def _toolchain(root: Path) -> dict[str, object]:
-    wanted = _locked_versions(root)
-    menhir = _run(_opam(["menhir", "--version"]), root)
+    wanted = menhir_fork.locked_versions(root)
+    generator = menhir_fork.ensure_generator(root)
+    menhir = _run([str(generator), "--version"], root)
     ocaml = _run(_opam(["ocamlc", "-version"]), root)
     lexer = _run(_opam(["ocamllex", "-version"]), root)
-    if menhir != f"menhir, version {wanted['menhir']}":
-        raise ValueError(f"Menhir identity differs from locked release: {menhir}")
+    if menhir != f"menhir, version {menhir_fork.GENERATOR_VERSION}":
+        raise ValueError(f"Menhir identity differs from the pinned fork: {menhir}")
     if ocaml != wanted["ocaml-base-compiler"]:
         raise ValueError(f"OCaml identity differs from locked release: {ocaml}")
     if lexer != f"The OCaml lexer generator, version {ocaml}":
@@ -142,9 +136,11 @@ def _toolchain(root: Path) -> dict[str, object]:
     if not binary_dir.is_absolute():
         raise ValueError("opam returned a relative tool directory")
     return {"switch": proofenv.MENHIR_SWITCH, "menhir": menhir, "ocamlc": ocaml,
+            "menhir_executable": str(generator), "menhir_revision": menhir_fork.SOURCE_REVISION,
+            "menhir_archive_sha512": menhir_fork.ARCHIVE_SHA512,
             "ocamllex": lexer, "bytecode_interpreter": str(binary_dir / "ocamlrun"),
-            "binary_sha256": {name: _digest(binary_dir / name)
-                              for name in ("menhir", "ocamlc", "ocamllex", "ocamlrun")}}
+            "binary_sha256": {"menhir": _digest(generator),
+                              **{name: _digest(binary_dir / name) for name in ("ocamlc", "ocamllex", "ocamlrun")}}}
 
 
 def _unpatched(name: str, original: object) -> bool:
@@ -180,16 +176,23 @@ def _cached_toolchain(root: Path) -> dict[str, object]:
     lock_metadata = _tool_file_metadata(root / "tools/opam/menhir.lock")
     if bin_dir is None or lock_metadata is None:
         return _toolchain(root)
-    tool_metadata = tuple(_tool_file_metadata(bin_dir / name) for name in ("menhir", "ocamlc", "ocamllex", "ocamlrun"))
+    tool_metadata = tuple(_tool_file_metadata(bin_dir / name)
+                          for name in ("dune", "ocamlc", "ocamlopt", "ocamllex", "ocamlrun"))
     if any(metadata is None for metadata in tool_metadata):
         return _toolchain(root)
-    cache_key: tuple[object, ...] = (proofenv.MENHIR_SWITCH, str(bin_dir), lock_metadata, tool_metadata)
+    cache_key: tuple[object, ...] = (proofenv.MENHIR_SWITCH, str(bin_dir), proofenv.build_root(),
+                                    lock_metadata, tool_metadata)
     with _TOOLCHAIN_CACHE_LOCK:
-        if _TOOLCHAIN_CACHE is not None and _TOOLCHAIN_CACHE[0] == cache_key:
-            return _TOOLCHAIN_CACHE[1].copy()
+        if _TOOLCHAIN_CACHE is not None:
+            previous_key, previous = _TOOLCHAIN_CACHE
+            generator_metadata = _tool_file_metadata(_generator_executable(previous))
+            if previous_key == (*cache_key, generator_metadata):
+                return previous.copy()
     fresh = _toolchain(root)
+    generator_metadata = _tool_file_metadata(_generator_executable(fresh))
     with _TOOLCHAIN_CACHE_LOCK:
-        _TOOLCHAIN_CACHE = (cache_key, fresh.copy())
+        if generator_metadata is not None:
+            _TOOLCHAIN_CACHE = ((*cache_key, generator_metadata), fresh.copy())
     return fresh
 
 
@@ -197,12 +200,19 @@ def _inputs(root: Path) -> dict[str, str]:
     return {name: _digest(root / name) for name in INPUT_PATHS}
 
 
+def _generator_executable(tools: dict[str, object]) -> Path:
+    generator = tools.get("menhir_executable")
+    if not isinstance(generator, str) or not Path(generator).is_absolute():
+        raise ValueError("parser toolchain did not select an absolute Menhir executable")
+    return Path(generator)
+
+
 def _commands(tools: dict[str, object]) -> tuple[list[str], ...]:
     runtime = tools.get("bytecode_interpreter")
     if not isinstance(runtime, str) or not Path(runtime).is_absolute():
         raise ValueError("parser toolchain did not select an absolute bytecode interpreter")
     return (["ocamlc", "-c", "ast.ml"],
-            ["menhir", *GENERATION_FLAGS, "parser.mly"],
+            [str(_generator_executable(tools)), *GENERATION_FLAGS, "parser.mly"],
             ["ocamllex", "lexer.mll"],
             ["ocamlc", "-c", "parser.mli"],
             ["ocamlc", "-c", "parser.ml"],

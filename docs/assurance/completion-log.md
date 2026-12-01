@@ -446,6 +446,17 @@ refused `require_20260209`.
 [Support qualification](../tooling/parser.md#rocq-support-prerequisite) ·
 [Snapshot terms](../../THIRD-PARTY.md#holdfast-parser-support-library)
 
+On 2026-12-01, both parser routes qualified with the Menhir fork at
+`48584ba907991fedd139fe450b2ca3b15e4d132c`. An authenticated Git fetch
+reproduced the pinned archive. Matching generator and Rocq support builds
+reproduced the Gallina and extracted OCaml bytes, closed all nine parser
+theorems, and passed recursive kernel checking of 14 modules. The syntax
+campaigns passed development parser qualification and the pure parser
+comparison. The tested fork tip `bfb2f767` exceeded the extraction timeout.
+[Fork pin](../../tools/toolchain/menhir_fork.py) ·
+[Support qualification](../tooling/parser.md#rocq-support-prerequisite) ·
+[Syntax campaigns](../tooling/parser.md#generated-syntax-campaigns)
+
 <a id="q25i-extend-the-menhir-grammar-across-the-holdfast-authoring-surface"></a>
 
 #### Q25i · Extend the Menhir grammar across the HoldFast authoring surface

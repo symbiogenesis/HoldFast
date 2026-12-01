@@ -190,18 +190,30 @@ headers in Linux or WSL. On Ubuntu, the packages are `opam`, `build-essential`,
 From the HoldFast checkout, create and import the switches using the default repository.
 
 ```sh
-opam switch create holdfast-menhir-20260209-ocaml-5.5.2 --repos=default --empty --no-switch
-opam switch import tools/opam/menhir.lock --switch=holdfast-menhir-20260209-ocaml-5.5.2
+opam switch create holdfast-menhir-ocaml-5.5.2 --repos=default --empty --no-switch
+opam switch import tools/opam/menhir.lock --switch=holdfast-menhir-ocaml-5.5.2
 opam switch create holdfast-rocq-9.3.0-ocaml-5.4.1 --repos=default --empty --no-switch
 opam switch import tools/opam/rocq.lock --switch=holdfast-rocq-9.3.0-ocaml-5.4.1
 ```
 
-The development parser uses the released generator from the Menhir switch.
-The checked parser builds its pinned generator with that switch's Dune and OCaml
-and uses the Rocq switch for proof replay and extraction. Separate prefixes keep
-the proof runtime inventory scoped to the proof switch. Each switch pins its own
-OCaml compiler.
+The development and checked parsers build the pinned Menhir fork with the
+Menhir switch's Dune and OCaml. The checked parser uses the Rocq switch for
+proof replay and extraction. Separate prefixes keep the proof runtime
+inventory scoped to the proof switch. Each switch pins its own OCaml compiler.
 [Parser qualification](../docs/tooling/parser.md) · [Packet replay](../docs/language/first-release.md#first-slice-qualification)
+
+On a cold build, Git in the native guest needs read access to the Menhir fork.
+For an offline build, make the filtered source archive from a checkout of the
+fork and supply it to `holdfast-parser support`. The archive is checked against
+the pinned digest and cached for both parser routes.
+
+```sh
+menhir_rev=48584ba907991fedd139fe450b2ca3b15e4d132c
+git -C /path/to/Menhir -c tar.umask=0000 -c core.autocrlf=false -c core.eol=lf archive --format=tar \
+    --prefix="Menhir-$menhir_rev/" "$menhir_rev" -- . \
+    ':(exclude)releases' ':(exclude)benchmarks' ':(exclude)test' ':(exclude)www' > menhir.tar
+python3 tools/run.py holdfast-parser support --archive menhir.tar
+```
 
 Full validation also needs Node.js, `readelf` from `binutils`, and the
 VerifiedOS `sail_riscv_sim` executable with its `config/verifiedos.json` profile.
@@ -234,7 +246,8 @@ cached under `out/oxlint/`.
 The [dependency audit workflow](../.github/workflows/dependency-audit.yml) runs
 the same dependency command used for local reviews. The audit needs network
 access to upstream registries, release and advisory APIs. It requires the pinned
-Python minor and `uv` for the locked Python advisory check.
+Python minor and `uv` for the locked Python advisory check. The native audit
+uses the installed Git credential helper to check the Menhir fork revision.
 
 ```text
 python tools/run.py dependencies --report out/dependency-audit.json
@@ -274,7 +287,7 @@ findings, and the validation performed with the release evidence.
 | [Python lock](uv.lock) and [SARIF qualification inputs](../THIRD-PARTY.md#independent-sarif-importer) | Audit the locked packages and verify the OASIS schema's published bytes against the recorded digest. Inspect release notes for changed packages. |
 | [CI actions](../.github/workflows/) and [Python and uv bootstrap](pyproject.toml) | Check advisories for selected action revisions, their upstream production npm locks, and interpreter and installer versions. |
 | [Browser bundle and its build inputs](../THIRD-PARTY.md#browser-editor-assets) | Check advisories and bundled dependency notices for the exact npm versions. Rebuild and test the published assets in the recorded browser runtime. |
-| [Menhir lock](opam/menhir.lock), [Rocq lock](opam/rocq.lock), [Sail simulator](#native-tooling), and [other qualification tools](../THIRD-PARTY.md) | Check advisories for the locked packages, the frozen Ante Cargo lock, and separately provisioned binaries, wheels, and clients. Recheck recorded hashes, including the [copy-service replay inputs](#copy-service-trial-replay), and rerun the affected qualifications. |
+| [Menhir fork](../THIRD-PARTY.md#development-parser-generator), [Menhir lock](opam/menhir.lock), [Rocq lock](opam/rocq.lock), [Sail simulator](#native-tooling), and [other qualification tools](../THIRD-PARTY.md) | Check advisories for the locked packages, the frozen Ante Cargo lock, and separately provisioned binaries, wheels, and clients. Recheck recorded hashes, including the [copy-service replay inputs](#copy-service-trial-replay), and rerun the affected qualifications. |
 
 <a id="checked-references-in-source-comments"></a>
 

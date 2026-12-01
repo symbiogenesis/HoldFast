@@ -25,6 +25,7 @@ class _Fixture:
     root: Path
     native: Path
     runtime: Path
+    generator: Path
     tools: dict[str, object] = field(default_factory=lambda: {"compiler": "fixture-1"})
     builds: int = 0
 
@@ -40,8 +41,8 @@ class _Fixture:
         return ""
 
     def toolchain(self, _root: Path) -> dict[str, object]:
-        return {**self.tools, "bytecode_interpreter": str(self.runtime),
-                "binary_sha256": {"ocamlrun": parser._digest(self.runtime)}}
+        return {**self.tools, "bytecode_interpreter": str(self.runtime), "menhir_executable": str(self.generator),
+                "binary_sha256": {"ocamlrun": parser._digest(self.runtime), "menhir": parser._digest(self.generator)}}
 
 
 @contextmanager
@@ -56,7 +57,9 @@ def _fixture() -> Generator[_Fixture]:
         native.mkdir()
         runtime = native / "ocamlrun"
         runtime.write_bytes(b"fixture runtime")
-        fixture = _Fixture(root, native, runtime)
+        generator = native / "menhir"
+        generator.write_bytes(b"fixture generator")
+        fixture = _Fixture(root, native, runtime, generator)
         with (patch.object(parser, "_work_root", return_value=native),
               patch.object(parser, "_toolchain", side_effect=fixture.toolchain),
               patch.object(parser, "bytecode_interpreter", return_value=runtime),
@@ -101,12 +104,15 @@ def _changed_identity() -> None:
     with _fixture() as fixture:
         with parser.cached_build(fixture.root) as original:
             original_directory = original.directory
-        changes = ("parser/parser.mly", "hashing.py", "jsonutil.py", "atomic.py", "toolchain", "runtime", "commands")
+        changes = ("parser/parser.mly", "hashing.py", "jsonutil.py", "atomic.py", "menhir_fork.py",
+                   "toolchain", "runtime", "generator", "commands")
         for change in changes:
             if change == "toolchain":
                 fixture.tools["compiler"] = "fixture-2"
             elif change == "runtime":
                 fixture.runtime.write_bytes(b"changed runtime")
+            elif change == "generator":
+                fixture.generator.write_bytes(b"changed generator")
             elif change != "commands":
                 (fixture.root / "tools/toolchain" / change).write_bytes(b"changed build input")
             flags = (*parser.GENERATION_FLAGS, "--fixture") if change == "commands" else parser.GENERATION_FLAGS

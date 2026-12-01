@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import urlencode
 
-from toolchain import dependency_python
+from toolchain import corpus, dependency_python
 from toolchain.dependency_audit import (
     OSV,
     Finding,
@@ -37,6 +37,7 @@ NODE = "https://nodejs.org/dist"
 LAUNCHPAD = "https://api.launchpad.net/1.0/ubuntu"
 NOTICE = Path("THIRD-PARTY.md")
 PROOFENV = Path("tools/toolchain/proofenv.py")
+MENHIR_FORK = Path("tools/toolchain/menhir_fork.py")
 ANTE_COMPARE = Path("tools/toolchain/ante_borrow_compare.py")
 COPY_TRIAL = Path("tools/toolchain/cli/holdfast_copy_trial.py")
 NODE_RUNTIME = Path("tools/toolchain/node_runtime.py")
@@ -163,8 +164,8 @@ def _opam_findings(locks: dict[Path, str]) -> list[Finding]:
         registry_name = _OCAML_COMPILER if name in _OCAML_VERSIONED else name
         url = f"{OPAM}/packages/{registry_name}/"
         detail = ""
-        if name.startswith(("menhir", "rocq-")):
-            detail = "Refresh the checked-parser repair or the proof kernel advisory register and replay qualification."
+        if name.startswith("rocq-"):
+            detail = "Refresh the proof kernel advisory register and replay qualification."
         elif name not in _OPAM_UPGRADE | _OCAML_VERSIONED:
             detail = "Verify the updated package's upstream terms and its effect on the qualified opam closure."
         finding = _observe("opam", name, version, url, lambda: _latest_opam(url, fixed=_COMPILER_METADATA.get(name)),
@@ -318,6 +319,22 @@ def _copy_service_finding(root: Path) -> Finding:
     return replace(finding, detail=detail) if finding.status == "current" else finding
 
 
+def _menhir_finding(root: Path) -> Finding:
+    revision = _constant(root, MENHIR_FORK, "SOURCE_REVISION")
+    remote = _constant(root, MENHIR_FORK, "SOURCE_URL")
+
+    def head() -> str:
+        try:
+            environment = corpus.git_environment(root) or os.environ.copy()
+            environment.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+            output = _command(root, ["git", "ls-remote", "--exit-code", remote, "HEAD"], environment, timeout=20)
+        except (RuntimeError, subprocess.SubprocessError) as error:
+            raise ValueError(f"Git could not read the Menhir fork: {error}") from error
+        return _pin(output, rf"^({_HASH})\tHEAD$")
+
+    return _observe("snapshot", "Menhir", revision, remote.removesuffix(".git"), head, _SNAPSHOT, snapshot=True)
+
+
 def _external_findings(root: Path) -> list[Finding]:
     notice = _read(root, NOTICE)
     release_pins = (
@@ -371,6 +388,7 @@ def _external_findings(root: Path) -> list[Finding]:
         lambda: _observe("comparison", "Swift", _constant(root, "tools/toolchain/swift_lending_trial.py", "VERSION"),
                          swift, _swift_version, _SNAPSHOT, snapshot=True),
         lambda: _copy_service_finding(root),
+        lambda: _menhir_finding(root),
     ]
     for name, current, repo in release_pins:
         def release(name: str = name, current: str = current, repo: str = repo) -> Finding:
@@ -474,7 +492,8 @@ def _switch_plan(name: str, lock: str, selected: dict[str, str]) -> tuple[str, s
     compiler_members = _compiler_packages(lock, previous) - {_OCAML_COMPILER}
     expected = {package: selected.get(package, version) for package, version in previous.items()
                 if compiler == previous["ocaml-base-compiler"] or package not in compiler_members}
-    switch = f"holdfast-{name}-{roots['menhir' if name == 'menhir' else 'rocq-core']}-ocaml-{compiler}"
+    proof_version = "" if name == "menhir" else f"-{roots['rocq-core']}"
+    switch = f"holdfast-{name}{proof_version}-ocaml-{compiler}"
     atoms = [f"{package}.{version}" for package, version in expected.items() if package not in compiler_members]
     return switch, compiler, expected, atoms
 
