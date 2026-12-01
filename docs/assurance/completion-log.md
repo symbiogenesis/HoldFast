@@ -3094,6 +3094,11 @@ unrelated edit, a late compiler reply and a compiler dependency change.
 [Playground controls](../../tools/tests/test_holdfast_playground_math.py) ·
 [Replay controls](../../tools/tests/test_holdfast_diagnostic_session.py)
 
+A diagnostic check now freezes its source, dependencies and search budget while
+Rocq runs. A control pauses successful replay across a guard edit and verifies
+that the late result cannot replace the current unresolved goal or publish the
+old certificate. [Diagnostic publication controls](../../tools/tests/test_holdfast_diagnostic_session.py)
+
 `tools/toolchain/diagnostic_session.py` (`holdfast-parser diagnose-session`)
 adds generation-tracked `DiagnosticSession` orchestration across typed holes,
 budget-exhausted inline assertions (`pending-budget-exhausted`), copy-guard,
