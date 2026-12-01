@@ -624,12 +624,6 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - **Owner:** `session-choreography`. **Start:** Linear endpoints and `CopyRingService` state machines. **Check:** Prove involutive duality, binary choreography EPP duality, priority deadlock-freedom, and linear exit preservation under the [session choreography contract](docs/extensions/quotients-relational-sessions.md#dependent-session-types-and-choreographies).
   - `tools/rocq/session_choreography.v` (`SessionChoreography`, 11 zero-axiom theorems under `rocqchk`), `tools/toolchain/session_types.py` (`holdfast-parser check-session`), compiled choreography replay, and [Session choreography controls](tools/tests/test_holdfast_session_types.py) pass locally; runtime compartment codegen remains open. [Partial evidence](docs/assurance/completion-log.md#q25er-qualify-priority-ordered-linear-session-choreographies).
 
-<a id="q25et"></a>
-
-- [ ] **Q25et · Qualify cofixpoint-free guarded interaction trees**
-  - **Owner:** `guarded-itrees`. **Start:** Minimal CIC ban on coinduction and async service loops. **Check:** Prove step-indexed ITree monad, handler, and productive loop laws strictly without coinduction under the [guarded ITree contract](docs/extensions/credits-reactive-layouts.md#guarded-interaction-trees).
-  - `tools/rocq/guarded_itrees.v` (`GuardedITrees`, 11 zero-axiom theorems with zero `CoInductive`/`CoFixpoint` under `rocqchk`), `tools/toolchain/guarded_itrees.py` (`holdfast-parser check-itree`), compiled service replay, and [Guarded ITree controls](tools/tests/test_holdfast_guarded_itrees.py) pass locally; async service extraction remains open. [Partial evidence](docs/assurance/completion-log.md#q25et-qualify-cofixpoint-free-guarded-interaction-trees).
-
 ### Deferred numerical workload selection
 
 The e-means candidate is outside the priced portfolio. Revisit it when an independent
@@ -825,14 +819,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,773.9 |
-| Total estimate range h | 13,851.9–35,695.9 |
-| Completed scope h | 2,397.9 |
-| Complete by estimate % | 9.7 |
-| Remaining h | 22,376 |
-| Open class I h | 2,172 |
+| Total estimate range h | 13,883.9–35,663.9 |
+| Completed scope h | 2,477.9 |
+| Complete by estimate % | 10.0 |
+| Remaining h | 22,296 |
+| Open class I h | 2,092 |
 | Open class X h | 20,204 |
-| Retained completion estimate h | 2,394.5 |
-| Unmeasured completed items | 69 |
+| Retained completion estimate h | 2,474.5 |
+| Unmeasured completed items | 70 |
 <!-- estimate-summary:end -->
 
 The table combines the open calibration below with the
@@ -917,4 +911,3 @@ total range. After a status or estimate changes, refresh the table with
 | Q25ep | I | 88 | 56–120 | n/a | n/a |
 | Q25eq | I | 88 | 56–120 | n/a | n/a |
 | Q25er | I | 96 | 60–132 | n/a | n/a |
-| Q25et | I | 80 | 48–112 | n/a | n/a |

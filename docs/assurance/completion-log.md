@@ -91,6 +91,7 @@ carry no completed hours.
 | Q25ew | I | 112 | 64–160 | n/a | n/a |
 | Q25eo | I | 72 | 44–100 | n/a | n/a |
 | Q25es | I | 72 | 44–100 | n/a | n/a |
+| Q25et | I | 80 | 48–112 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -5071,10 +5072,12 @@ up to finite `ITTau` steps (`eutt_n_refl`, `eutt_n_tau_l`, `eutt_n_tau_r`,
 `bind_ret_l`, `bind_ret_r`, `bind_assoc`, `guarded_iter_productive`,
 `guarded_iter_coherent`, `interp_ret`, `interp_bind`, `echo_server_responds`)
 under the minimal CIC profile and `rocqchk`. `tools/toolchain/guarded_itrees.py`
-(`holdfast-parser check-itree`) enforces syntactic productivity under
-`Tau`/`Vis`, simulates finite horizons, and compiles `CopatternNode` ASTs into
-`ServiceEvent`/`StepF`/`guarded_iter` Gallina modules replayed in Rocq. Async
-runtime extraction remains open.
+(`holdfast-parser check-itree`) enforces guarded recursion under `Tau`/`Vis`.
+The simulator and emitted Gallina use the authored sequence, finite return
+and recursive restart. Three WSL cases check productivity at every emitted
+state, independent echo, heartbeat and terminating traces, and refusal of
+unguarded recursion or an unhandled event beyond the replay horizon.
+Async extraction requires the [selected service runtime](../../PLAN.md#q25bw).
 [Guarded ITree controls](../../tools/tests/test_holdfast_guarded_itrees.py)
 
 <a id="q25eu-qualify-declarative-bit-level-layouts-and-cheri-lens-proofs"></a>
