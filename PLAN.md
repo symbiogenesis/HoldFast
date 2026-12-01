@@ -410,7 +410,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25eh · Qualify a hosted application runtime and foreign bindings**
   - **Owner** `hosted-runtime`
   - **Start** Select one independent application, pinned host and ABI, capability policy and executable semantics. Use checked shared language and resource rules as the relevant producers qualify.
-  - **Check** Qualify the shared operations on both profiles and the hosted collection, allocation and cleanup behavior. Exercise validation, retained or moving foreign state, reentry, expired handles, exhaustion and exception translation. State the runtime and binding trust base under the selected assurance policy. [Hosted profile](docs/language/application-profile.md#foreign-calls-and-callbacks)
+  - **Check** Qualify the shared operations on both profiles and the hosted collection, allocation and cleanup behavior. Exercise validation, retained or moving foreign state, reentry, expired handles, exhaustion and exception translation. State the runtime and binding trust base under the selected assurance policy. [Hosted allocation](docs/language/application-profile.md#shared-language-and-hosted-libraries) · [Foreign calls and callbacks](docs/language/application-profile.md#foreign-calls-and-callbacks)
 
 <a id="q25ei"></a>
 
@@ -565,7 +565,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 <a id="q25bs"></a>
 
 - [ ] **Q25bs · Qualify the asynchronous systems-resource boundary**
-  - **Owner:** `systems-extension-trial`. **Start:** handler-laws, mutation-laws, selected runtime and concrete resources. **Check:** Complete the reviewed systems-qualification row over an explicit arena and asynchronous operation: cancellation, late completion, failure/exhaustion, quiescence and actual release-gate backing reuse.
+  - **Owner:** `systems-extension-trial`. **Start:** handler-laws, mutation-laws, selected runtime and concrete resources. **Check:** Run the [fixed-capacity arena trial](docs/language/systems-profile.md#fixed-capacity-arena-trial) with an asynchronous operation. Exercise alignment-induced exhaustion with state preserved, cancellation with a live grant, reset refusal, quiescence, release-gate backing reuse and a late completion. Record peak live payload and peak backing consumed, and account for the reservation in the admitted memory budget.
 
 <a id="q25bt"></a>
 
@@ -592,6 +592,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25bx · Qualify an explicit bounded-pool library**
   - **Owner:** `bounded-pool`. **Start:** Concrete ownership laws and the release or service client needing allocation. **Check:** Supply allocator/free-list representation, manifests, capacity/exhaustion, initialization, cancellation/quiescence and reuse proofs under the [bounded-pool boundary](docs/language/first-release.md#release-boundary). Reuse shared backing laws; no implicit allocation, retry or new OS allocator is assumed.
   - Reject reclamation while a surviving list points to backing acquired after the checkpoint. Accept the [owned-copy case](docs/language/first-release.md#ownership-libraries) and verify its retained bytes after the reclaimed storage is reused.
+  - For the named client, record peak live payload and peak pool backing occupied or awaiting reclamation. Account for the pool reservation and metadata in its [admitted memory budget](docs/extensions/assurance-profiles.md#what-complete-coverage-must-mean).
   - `tools/rocq/bounded_pool.v` (`BoundedPool`, 10 zero-axiom theorems under `rocqchk`), `tools/toolchain/bounded_pool.py` (`holdfast-parser check-pool`) with compiled restore-hazard and owned-copy Rocq trace replay, and [Bounded pool controls](tools/tests/test_holdfast_bounded_pool.py) pass locally; concrete CHERI memory lowering and release-client integration remain open. [Partial evidence](docs/assurance/completion-log.md#q25bx-qualify-an-explicit-bounded-pool-library).
 
 <a id="q25ea"></a>

@@ -38,6 +38,38 @@ backing unavailable. A reclamation deadline requires a bound on quiescence or
 on a containment mechanism that terminates device access.
 [Publication and reclamation](../extensions/interior-mutability.md#immutable-publication-and-reclamation)
 
+### Fixed-capacity arena trial
+
+Use a bump arena over one caller-owned byte region for the
+[asynchronous systems-resource trial](../../PLAN.md#q25bs). Each successful
+allocation derives a correctly aligned, bounded view from that region and
+advances the cursor past its extent. Establish disjointness from live views
+and preserve the backing identity, permissions and initialization guarantees
+through the actual device binding. Report capacity exhaustion as an explicit
+result that preserves the cursor, existing allocations and caller ownership.
+
+For the alignment and exhaustion case, use a 16-byte region with a base aligned
+to 8 bytes. Allocate 3 bytes at alignment 1 and 1 byte at alignment 8. The cursor
+is then 9, with 4 live payload bytes and 5 padding bytes. A further 1-byte
+request at alignment 8 would end at offset 17. Verify that it fails with the
+cursor still at 9 and the existing allocations intact.
+
+End the first allocation and verify that its 3 bytes still consume arena
+backing. For the device case, allocate a region with the extent and alignment
+the binding requires. Exercise submission failure under the binding contract.
+On successful submission, cancel while the device grant is outstanding and
+verify that reset refuses and keeps the backing unavailable. Observe completion
+or prove abort and drain. Discharge the remaining loans and cleanup obligations
+and satisfy the [release gate](../extensions/handlers-async.md#cancellation-commit-and-all-exits)
+before resetting the arena and reissuing the backing. Replay a late completion
+for the previous grant and verify that the new grant stays live.
+
+Record peak live payload bytes and peak backing consumed over the workload.
+Backing consumed includes alignment padding and ended allocations that occupy
+space until reset, including buffers superseded by growth. Charge the full
+backing reservation for its lifetime to the
+[admitted memory budget](../extensions/assurance-profiles.md#what-complete-coverage-must-mean).
+
 ## Low-level operations and portability
 
 Keep scalar, atomic, device and vector operations distinct in the target
@@ -64,8 +96,12 @@ call operands, stores, and branches relative to a hand-written implementation
 that meets the same contract. A claim of closure-free static specialization
 or non-escaping locality needs corresponding evidence in the final image.
 Compare Rust on the same target when the guarantees, ABI, and backend permit
-it. Account for costs due to a different hardware representation or trust
-boundary separately.
+it. For scoped allocation, Rust 1.100 `Vec` and `Box` support a per-instance
+allocator. Freeze the allocator policy, workload, and failure and cleanup
+behavior for the comparison. Account for costs due to a different hardware
+representation or trust boundary separately.
+[Rust 1.100 allocator API](https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/#allocator-api) ·
+[Allocation examples](https://cetra3.github.io/blog/state-of-allocators-2026-finally-stabilised/) ·
 [Staging reference](../extensions/metaprogramming.md#design-references) ·
 [Final-image cost protocol](../assurance/workflow-contract.md#cost-of-the-verified-abstraction)
 
