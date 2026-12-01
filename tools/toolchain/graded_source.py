@@ -4259,10 +4259,11 @@ def _certificate(
         f"Definition source_symbolic : list bool := [{'; '.join(symbolic_checks)}].",
         # Keep the computed rows and their checked equalities together. Printing,
         # pinning and consuming the rows can then project the same result.
-        "Definition source_checks_computed : { rows | source_checks = rows }.",
-        "Proof. eexists. vm_compute. reflexivity. Defined.",
-        "Definition source_reports_computed : { rows | source_reports = rows }.",
-        "Proof. eexists. vm_compute. reflexivity. Defined.",
+        # Inline tactics keep intermediate goals out of the interactive output.
+        "Definition source_checks_computed : { rows | source_checks = rows } :=",
+        "  ltac:(eexists; vm_compute; reflexivity).",
+        "Definition source_reports_computed : { rows | source_reports = rows } :=",
+        "  ltac:(eexists; vm_compute; reflexivity).",
         "Set Printing Width 100000.",
         "Set Printing Depth 100000.",
         "Eval lazy in proj1_sig source_checks_computed.",
