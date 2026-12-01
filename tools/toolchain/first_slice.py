@@ -75,6 +75,12 @@ PACKET_LAYOUT_THEOREMS: Final = (
     "protected_entry_metadata_and_backing",
     "protected_entry_short_and_overlap_reach_framing",
     "protected_entry_objects_refuse",
+    "result_fields_writable_and_disjoint",
+    "truncated_result_bounds_refuse",
+    "returned_view_narrowing_sound",
+    "returned_view_refuses_write_or_packet_origin",
+    "guard_refuses_writable_packet_and_misaligned_or_shifted_cursor",
+    "packet_usize_add_no_overflow",
 )
 RECEIPT_BYTES: Final = 16 * 1024 * 1024
 ARTIFACT_ENTRIES: Final = 4_096

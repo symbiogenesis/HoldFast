@@ -426,5 +426,187 @@ Proof.
     destruct Hinitialized as [_ Hmissing]. apply Hmissing. reflexivity.
 Qed.
 
+Inductive ResultField :=
+  | ResultOkFlag
+  | ResultErrorCode
+  | ResultCopiedBytes
+  | ResultViewField (field : DescriptorField).
+
+Definition result_field_offset (field : ResultField) : N :=
+  match field with
+  | ResultOkFlag => 0
+  | ResultErrorCode => 4
+  | ResultCopiedBytes => 8
+  | ResultViewField f => 16 + descriptor_field_offset f
+  end.
+
+Definition result_field_width (field : ResultField) : N :=
+  match field with
+  | ResultOkFlag | ResultErrorCode => 4
+  | ResultCopiedBytes => 8
+  | ResultViewField f => descriptor_field_width f
+  end.
+
+Definition result_field_writable (call : PacketCall) (field : ResultField) : Prop :=
+  let offset := result_field_offset field in
+  let width := result_field_width field in
+  descriptor_live (argument_capability (result_argument call)) /\
+  argument_can_write (result_argument call) /\
+  aligned (argument_address (result_argument call) + offset) width /\
+  descriptor_covers (argument_capability (result_argument call)) offset width.
+
+Definition result_byte (call : PacketCall) (address : N) : Prop :=
+  argument_address (result_argument call) <= address < argument_address (result_argument call) + 52.
+
+Theorem result_fields_writable_and_disjoint : forall call initialized dst pkt,
+  protected_entry_inputs call initialized dst pkt ->
+  (forall field, result_field_writable call field) /\
+  forall address, result_byte call address ->
+    ~ (argument_address (arena_argument call) <= address <
+       argument_address (arena_argument call) + arena_length call) /\
+    ~ (argument_address (destination_argument call) <= address <
+       argument_address (destination_argument call) + 40) /\
+    ~ (argument_address (packet_argument call) <= address <
+       argument_address (packet_argument call) + 40).
+Proof.
+  intros call initialized dst pkt Hentry.
+  split.
+  - intro field.
+    pose proof (result_live _ _ _ _ Hentry) as Hlive.
+    pose proof (result_writable _ _ _ _ Hentry) as Hwrite.
+    pose proof (result_aligned _ _ _ _ Hentry) as [slot Haligned].
+    pose proof (result_object_bounds _ _ _ _ Hentry) as [Hbase [Hend Hlimit]].
+    assert (Hbound : result_field_offset field + result_field_width field <= 52).
+    { destruct field as [| | | []]; vm_compute; discriminate. }
+    unfold result_field_writable, descriptor_covers, argument_address in *.
+    split; [exact Hlive |].
+    split; [exact Hwrite |].
+    split.
+    + unfold aligned.
+      destruct field as [| | | []];
+        cbn [result_field_offset result_field_width descriptor_field_offset descriptor_field_width];
+        [exists (2 * slot) | exists (2 * slot + 1) | exists (slot + 1) |
+         exists (slot + 2) | exists (slot + 3) | exists (slot + 4) |
+         exists (2 * slot + 10) | exists (2 * slot + 11) | exists (2 * slot + 12)]; lia.
+    + repeat split; lia.
+  - intros address [Hlo Hhi].
+    pose proof (call_objects_separate _ _ _ _ Hentry) as [Har [_ [_ [Hrd [Hrp _]]]]].
+    unfold separate_objects in Har, Hrd, Hrp.
+    repeat split; lia.
+Qed.
+
+Example truncated_result_bounds_refuse :
+  let dst := span 64 64 8 in
+  let pkt := span 128 128 3 in
+  let bad_result := call_argument (descriptor_capability 160 160 212 True True) True in
+  let bad_call := packet_call (example_call_argument 0 136 True) bad_result
+    (example_call_argument 216 256 True) (example_call_argument 256 296 False) 136 in
+  let short_result := call_argument (descriptor_capability 160 160 208 True True) True in
+  let short_call := packet_call (example_call_argument 0 136 True) short_result
+    (example_call_argument 216 256 True) (example_call_argument 256 296 False) 136 in
+  ~ protected_entry_inputs bad_call (example_metadata_initialized 216) dst pkt /\
+  ~ result_field_writable short_call (ResultViewField WritePermissionField).
+Proof.
+  split.
+  - intro Hentry.
+    pose proof (result_object_bounds _ _ _ _ Hentry) as [_ [Hend _]].
+    cbn in Hend. lia.
+  - intros [_ [_ [_ [_ [Hend _]]]]].
+    cbn in Hend. lia.
+Qed.
+
+Definition returned_payload_view (dst : Span) (payload_len : N) : Span :=
+  span (cursor dst + 4) (logical_base dst + 4) payload_len.
+
+Definition returned_view_authority (call : PacketCall) (dst pkt view : Span)
+    (view_can_read view_can_write : Prop) : Prop :=
+  view_can_read /\ ~ view_can_write /\
+  represents (arena_length call) view /\
+  backing_access_in_bounds call view /\
+  (forall addr, backing_byte (argument_address (arena_argument call)) view addr ->
+    backing_byte (argument_address (arena_argument call)) dst addr /\
+    argument_address (arena_argument call) + cursor dst + 4 <= addr) /\
+  (forall addr, backing_byte (argument_address (arena_argument call)) view addr ->
+    ~ backing_byte (argument_address (arena_argument call)) pkt addr).
+
+Theorem returned_view_narrowing_sound : forall call initialized dst pkt payload_len,
+  protected_entry_inputs call initialized dst pkt ->
+  framing_test dst pkt = true ->
+  payload_len <= 4 ->
+  4 + payload_len <= length dst ->
+  returned_view_authority call dst pkt (returned_payload_view dst payload_len) True False.
+Proof.
+  intros call initialized dst pkt payload_len Hentry Hframe Hmax Hfit.
+  pose proof (destination_representation _ _ _ _ Hentry) as [Hcur_dst Hlen_dst].
+  pose proof (packet_representation _ _ _ _ Hentry) as Hpkt_rep.
+  pose proof (arena_object_bounds _ _ _ _ Hentry) as [Hbase [Hend Hlimit]].
+  pose proof (framing_accepts_disjoint_backing
+    (argument_address (arena_argument call)) (arena_length call) dst pkt
+    (conj Hcur_dst Hlen_dst) Hpkt_rep Hframe) as [_ [_ Hdisj]].
+  assert (Hview_rep : represents (arena_length call) (returned_payload_view dst payload_len)).
+  { unfold represents, returned_payload_view. cbn [cursor logical_base length]. lia. }
+  unfold returned_view_authority.
+  split; [exact I |].
+  split; [exact (fun impossible : False => impossible) |].
+  split; [exact Hview_rep |].
+  split.
+  - intros index Hindex.
+    unfold returned_payload_view in Hindex. cbn [length] in Hindex.
+    unfold descriptor_covers, returned_payload_view. cbn [cursor].
+    repeat split; lia.
+  - split.
+    + intros addr Haddr.
+      unfold backing_byte, returned_payload_view in Haddr. cbn [cursor length] in Haddr.
+      unfold backing_byte. lia.
+    + intros addr Haddr.
+      unfold backing_byte, returned_payload_view in Haddr. cbn [cursor length] in Haddr.
+      apply Hdisj. unfold backing_byte. lia.
+Qed.
+
+Example returned_view_refuses_write_or_packet_origin :
+  let call := example_call 216 296 True in
+  let dst := span 64 64 8 in
+  let pkt := span 128 128 8 in
+  ~ returned_view_authority call dst pkt (returned_payload_view dst 4) True True /\
+  ~ returned_view_authority call dst pkt (span 132 132 4) True False.
+Proof.
+  cbn. split.
+  - intros [_ [Hno_write _]]. apply Hno_write. exact I.
+  - intros [_ [_ [_ [_ [Hin_dst _]]]]].
+    specialize (Hin_dst 132).
+    assert (Hbyte : backing_byte 0 (span 132 132 4) 132) by (unfold backing_byte; cbn; lia).
+    destruct (Hin_dst Hbyte) as [[_ Hout] _].
+    cbn in Hout. lia.
+Qed.
+
+Example guard_refuses_writable_packet_and_misaligned_or_shifted_cursor :
+  let dst := span 64 64 8 in
+  let pkt := span 128 128 3 in
+  let writable_pkt := call_argument (descriptor_capability 256 256 296 True True) True in
+  let writable_pkt_call := packet_call (example_call_argument 0 136 True)
+    (example_call_argument 160 216 True) (example_call_argument 216 256 True) writable_pkt 136 in
+  let misaligned_arg := call_argument (descriptor_capability 260 260 300 True True) False in
+  let shifted_arg := call_argument (descriptor_capability 256 264 296 True True) False in
+  ~ protected_entry_inputs writable_pkt_call (example_metadata_initialized 216) dst pkt /\
+  ~ guarded_object misaligned_arg 40 /\
+  ~ guarded_object shifted_arg 40 /\
+  ~ guard_precedes (example_call_argument 256 296 True) 40 (example_call_argument 216 256 False).
+Proof.
+  cbn. split; [| split; [| split]].
+  - intro Hentry. apply (packet_descriptor_read_only _ _ _ _ Hentry). exact I.
+  - intros [_ _ [slot Haligned] _ _ _].
+    cbv zeta iota beta delta [argument_address argument_capability descriptor_address] in Haligned.
+    destruct (N.le_gt_cases slot 32); lia.
+  - intros [_ _ _ Hbase _ _]. cbn in Hbase. discriminate.
+  - intro Horder. apply Horder. vm_compute. reflexivity.
+Qed.
+
+Theorem packet_usize_add_no_overflow : forall x,
+  x <= 4 -> 4 + x <= 8 /\ 4 + x < 2 ^ 64.
+Proof.
+  intros x Hx.
+  assert (Hpow : 8 < 2 ^ 64) by (vm_compute; reflexivity).
+  lia.
+Qed.
 
 End PacketSpanLayout.
