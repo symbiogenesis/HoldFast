@@ -37,6 +37,7 @@ _STAGED_POLY_PROOFS = (
     "erased_object_stage_free",
     "instantiate_preserves_typing",
     "effect_row_sub_monotonic",
+    "instantiated_effect_row_accounts_for_body",
     "unconstrained_mode_cannot_mutate",
     "pure_instantiation_has_no_effects",
 )
