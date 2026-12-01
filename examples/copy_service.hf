@@ -1,0 +1,516 @@
+// SPDX-License-Identifier: Apache-2.0
+// Serialized VerifiedOS 498127d6 copy-service core in HoldFast.
+// Contract owners: [Q25bb](../PLAN.md#q25bb) and [Frozen client header](../tools/tests/fixtures/q25bb-copy-client.h).
+module Examples.CopyService;
+
+public const u32 CAPACITY = 64u32;
+public const u32 INDEX_SPAN = 256u32;
+public const u32 MAX_BATCH = 8u32;
+public const u32 OPERATION_COUNT = 5u32;
+
+public const usize MAX_PAYLOAD = 4096usize;
+public const usize LIMIT_READ_EXTENT = 4096usize;
+public const usize LIMIT_WRITE_EXTENT = 4096usize;
+public const usize LIMIT_FLUSH = 0usize;
+public const usize LIMIT_QUERY_GEOMETRY = 64usize;
+public const usize LIMIT_POLL_STATUS = 0usize;
+
+public const usize META_STRIDE = 16usize;
+public const usize STAGE_STRIDE = 4096usize;
+public const usize META_BYTES = 1024usize;
+public const usize STAGING_BYTES = 262144usize;
+
+public union SlotState
+{
+    Free;
+    Writing;
+    Submitted;
+    Accepted;
+    Terminal;
+    Reclaimed;
+}
+
+public record RingHeader(
+    u32 Generation,
+    u32 Produced,
+    u32 Consumed);
+
+public u32 RingOccupancy(u32 produced, u32 consumed)
+    effects none
+    ensures result <= 255u32
+{
+    let raw = (produced.WrappingSub(consumed)) & 0xFFu32;
+    if (raw <= 255u32) {
+        return raw;
+    }
+    return 0u32;
+}
+
+public bool ViewValid(u32 produced, u32 consumed)
+    effects none
+    ensures result == (RingOccupancy(produced, consumed) <= CAPACITY)
+{
+    return RingOccupancy(produced, consumed) <= CAPACITY;
+}
+
+public u32 SlotIndex(u32 index)
+    effects none
+    ensures result < CAPACITY
+{
+    let raw = index & 63u32;
+    if (raw < CAPACITY) {
+        return raw;
+    }
+    return 0u32;
+}
+
+public definition usize SpecPayloadLimit(u32 op) =>
+    if (op == 0u32) LIMIT_READ_EXTENT
+    else if (op == 1u32) LIMIT_WRITE_EXTENT
+    else if (op == 2u32) LIMIT_FLUSH
+    else if (op == 3u32) LIMIT_QUERY_GEOMETRY
+    else if (op == 4u32) LIMIT_POLL_STATUS
+    else 0usize;
+
+public usize PayloadLimit(u32 op)
+    effects none
+    ensures result <= MAX_PAYLOAD
+    ensures result == SpecPayloadLimit(op)
+{
+    if (op == 0u32) {
+        return LIMIT_READ_EXTENT;
+    }
+    if (op == 1u32) {
+        return LIMIT_WRITE_EXTENT;
+    }
+    if (op == 2u32) {
+        return LIMIT_FLUSH;
+    }
+    if (op == 3u32) {
+        return LIMIT_QUERY_GEOMETRY;
+    }
+    if (op == 4u32) {
+        return LIMIT_POLL_STATUS;
+    }
+    return 0usize;
+}
+
+public definition bool SpecCanTransitionSlot(SlotState current, SlotState next, u32 readers) =>
+    match (current)
+    {
+        Free => next is Writing,
+        Writing => next is Submitted,
+        Submitted => next is Accepted,
+        Accepted => next is Terminal,
+        Terminal => (next is Reclaimed) && (readers == 0u32),
+        Reclaimed => next is Free,
+    };
+
+public bool CanTransitionSlot(SlotState current, SlotState next, u32 readers)
+    effects none
+    ensures result == SpecCanTransitionSlot(current, next, readers)
+{
+    match (current)
+    {
+        Free => { return next is Writing; },
+        Writing => { return next is Submitted; },
+        Submitted => { return next is Accepted; },
+        Accepted => { return next is Terminal; },
+        Terminal => { return (next is Reclaimed) && (readers == 0u32); },
+        Reclaimed => { return next is Free; }
+    }
+}
+
+public SlotState StepSlotTransition(SlotState current, SlotState next, u32 readers)
+    effects none
+{
+    if (CanTransitionSlot(current, next, readers)) {
+        return next;
+    }
+    return current;
+}
+
+private byte SlotStateCode(SlotState state)
+    effects none
+{
+    match (state)
+    {
+        Free => { return 0u8; },
+        Writing => { return 1u8; },
+        Submitted => { return 2u8; },
+        Accepted => { return 3u8; },
+        Terminal => { return 4u8; },
+        Reclaimed => { return 5u8; }
+    }
+}
+
+private SlotState DecodeSlotState(byte code)
+    effects none
+{
+    if (code == 1u8) { return Writing; }
+    if (code == 2u8) { return Submitted; }
+    if (code == 3u8) { return Accepted; }
+    if (code == 4u8) { return Terminal; }
+    if (code == 5u8) { return Reclaimed; }
+    return Free;
+}
+
+private byte LowByte(u32 v)
+    effects none
+{
+    match (u8.TryFrom(v & 0xFFu32))
+    {
+        Ok(b) => { return b; },
+        Err(_) => { return 0u8; }
+    }
+}
+
+private Unit WriteU32(ref Span<byte> buf, usize off, u32 v)
+    effects writes(buf)
+    requires buf.CanRead && buf.CanWrite
+    requires off <= 1024usize && off + 4usize <= buf.Length
+{
+    var sub = buf.Slice(off, 4usize);
+    sub[0usize] = LowByte(v);
+    sub[1usize] = LowByte(v.ShiftRight(8usize));
+    sub[2usize] = LowByte(v.ShiftRight(16usize));
+    sub[3usize] = LowByte(v.ShiftRight(24usize));
+    return ();
+}
+
+private u32 ReadU32(in Span<byte> buf, usize off)
+    effects reads(buf)
+    requires buf.CanRead
+    requires off <= 1024usize && off + 4usize <= buf.Length
+{
+    let sub = buf.Slice(off, 4usize);
+    let b0 = u32.From(sub[0usize]);
+    let b1 = (u32.From(sub[1usize])).ShiftLeft(8usize);
+    let b2 = (u32.From(sub[2usize])).ShiftLeft(16usize);
+    let b3 = (u32.From(sub[3usize])).ShiftLeft(24usize);
+    return (b0 | b1) | (b2 | b3);
+}
+
+private u32 UsizeToU32(usize v)
+    effects none
+{
+    match (u32.TryFrom(v))
+    {
+        Ok(x) => { return x; },
+        Err(_) => { return 0u32; }
+    }
+}
+
+private Unit WriteSlotStateBytes(ref Span<byte> meta, usize metaOff, byte stateCode, byte readers)
+    effects writes(meta)
+    requires meta.CanRead && meta.CanWrite
+    requires metaOff <= 1008usize && metaOff + META_STRIDE <= meta.Length
+{
+    var sub = meta.Slice(metaOff, META_STRIDE);
+    sub[12usize] = stateCode;
+    sub[13usize] = readers;
+    return ();
+}
+
+public bool InitGeneration(ref RingHeader ring, u32 generation)
+    effects writes(ring)
+    ensures (generation == 0u32) ==> (!result && ring == old(ring))
+    ensures result ==> (ring.Generation == generation
+        && ring.Produced == old(ring.Produced) && ring.Consumed == old(ring.Consumed))
+    ensures !result ==> (ring == old(ring))
+{
+    if (generation == 0u32) {
+        return false;
+    }
+    if (RingOccupancy(ring.Produced, ring.Consumed) != 0u32) {
+        return false;
+    }
+    ring.Generation = generation;
+    return true;
+}
+
+public bool HasLiveRequestId(in RingHeader ring, in Span<byte> meta, u32 requestId)
+    effects reads(ring, meta)
+    requires meta.CanRead && meta.Length >= META_BYTES
+{
+    let occ = RingOccupancy(ring.Produced, ring.Consumed);
+    if (occ > CAPACITY) {
+        return true;
+    }
+    var bool found = false;
+    foreach (let i in 0u32..occ)
+    {
+        let wireIdx = (ring.Consumed.WrappingAdd(i)) & 0xFFu32;
+        let slotIdx = SlotIndex(wireIdx);
+        let metaOff = usize.From(slotIdx) * META_STRIDE;
+        if (metaOff <= 1008usize) {
+            let metaSlice = meta.Slice(metaOff, META_STRIDE);
+            let st = DecodeSlotState(metaSlice[12usize]);
+            if (!(st is Free)) {
+                let liveId = ReadU32(in meta, metaOff);
+                if (liveId == requestId) {
+                    found = true;
+                }
+            }
+        }
+    }
+    return found;
+}
+
+public bool CanSubmit(
+    in RingHeader ring,
+    in Span<byte> meta,
+    u32 generation,
+    u32 requestId,
+    u32 op,
+    usize extent,
+    usize length)
+    effects reads(ring, meta)
+    requires meta.CanRead && meta.Length >= META_BYTES
+{
+    if (ring.Generation == 0u32 || generation != ring.Generation) {
+        return false;
+    }
+    if (op >= OPERATION_COUNT) {
+        return false;
+    }
+    let limit = PayloadLimit(op);
+    if (length > extent || length > limit) {
+        return false;
+    }
+    let occ = RingOccupancy(ring.Produced, ring.Consumed);
+    if (occ >= CAPACITY) {
+        return false;
+    }
+    if (HasLiveRequestId(in ring, in meta, requestId)) {
+        return false;
+    }
+    let slotIdx = SlotIndex(ring.Produced);
+    let metaOff = usize.From(slotIdx) * META_STRIDE;
+    if (metaOff > 1008usize) {
+        return false;
+    }
+    let metaSlice = meta.Slice(metaOff, META_STRIDE);
+    if (!(DecodeSlotState(metaSlice[12usize]) is Free)) {
+        return false;
+    }
+    return true;
+}
+
+public bool Submit(
+    ref RingHeader ring,
+    ref Span<byte> meta,
+    ref Span<byte> staging,
+    u32 generation,
+    u32 requestId,
+    u32 op,
+    in Span<byte> src,
+    usize extent,
+    usize length,
+    ref u32 signal)
+    effects reads(src), writes(ring, meta, staging, signal)
+{
+    if (!meta.CanRead || !meta.CanWrite || meta.Length < META_BYTES
+        || !staging.CanRead || !staging.CanWrite || staging.Length < STAGING_BYTES
+        || !staging.Disjoint(meta) || !src.CanRead
+        || !src.Disjoint(meta) || !src.Disjoint(staging)) {
+        return false;
+    }
+    if (length > MAX_PAYLOAD || length > extent || length > src.Length) {
+        return false;
+    }
+    if (!CanSubmit(in ring, in meta, generation, requestId, op, extent, length)) {
+        return false;
+    }
+    let slotIdx = SlotIndex(ring.Produced);
+    let metaOff = usize.From(slotIdx) * META_STRIDE;
+    let stageOff = usize.From(slotIdx) * STAGE_STRIDE;
+    if (metaOff > 1008usize || stageOff > 258048usize) {
+        return false;
+    }
+    let curSlice = meta.Slice(metaOff, META_STRIDE);
+    let curCode = curSlice[12usize];
+    let stWriting = StepSlotTransition(DecodeSlotState(curCode), Writing, 0u32);
+    if (!(stWriting is Writing)) {
+        return false;
+    }
+    WriteSlotStateBytes(ref meta, metaOff, SlotStateCode(stWriting), 0u8);
+
+    var stageSub = staging.Slice(stageOff, length);
+    let srcSub = src.Slice(0usize, length);
+    stageSub.CopyPrefix(srcSub, length);
+
+    WriteU32(ref meta, metaOff, requestId);
+    WriteU32(ref meta, metaOff + 4usize, op);
+    WriteU32(ref meta, metaOff + 8usize, UsizeToU32(length));
+    let stSubmitted = StepSlotTransition(stWriting, Submitted, 0u32);
+    let stAccepted = StepSlotTransition(stSubmitted, Accepted, 0u32);
+    WriteSlotStateBytes(ref meta, metaOff, SlotStateCode(stAccepted), 0u8);
+
+    ring.Produced = (ring.Produced.WrappingAdd(1u32)) & 0xFFu32;
+    signal = 0u32;
+    return true;
+}
+
+public bool CanTake(in RingHeader ring, in Span<byte> meta, usize capacity)
+    effects reads(ring, meta)
+    requires meta.CanRead && meta.Length >= META_BYTES
+{
+    let occ = RingOccupancy(ring.Produced, ring.Consumed);
+    if (occ == 0u32 || occ > CAPACITY) {
+        return false;
+    }
+    let slotIdx = SlotIndex(ring.Consumed);
+    let metaOff = usize.From(slotIdx) * META_STRIDE;
+    if (metaOff > 1008usize) {
+        return false;
+    }
+    let metaSlice = meta.Slice(metaOff, META_STRIDE);
+    if (!(DecodeSlotState(metaSlice[12usize]) is Accepted)) {
+        return false;
+    }
+    let stagedLen = usize.From(ReadU32(in meta, metaOff + 8usize));
+    if (stagedLen > MAX_PAYLOAD || capacity < stagedLen) {
+        return false;
+    }
+    return true;
+}
+
+public Unit CopyStagedPrefix(
+    ref Span<byte> dst,
+    in Span<byte> staging,
+    usize stageOff,
+    usize count)
+    effects reads(staging), writes(dst)
+    requires dst.CanRead && dst.CanWrite && staging.CanRead
+    requires dst.Disjoint(staging)
+    requires stageOff <= 258048usize && count <= MAX_PAYLOAD
+    requires stageOff + count <= staging.Length
+    requires count <= dst.Length
+    ensures dst.Base == old(dst.Base) && dst.Length == old(dst.Length)
+    ensures dst.CanRead && dst.CanWrite
+{
+    var dstSub = dst.Slice(0usize, count);
+    let stageSub = staging.Slice(stageOff, count);
+    dstSub.CopyPrefix(stageSub, count);
+    return ();
+}
+
+public bool Take(
+    ref RingHeader ring,
+    ref Span<byte> meta,
+    in Span<byte> staging,
+    ref Span<byte> dst,
+    usize capacity,
+    ref usize outLength,
+    ref u32 outRequestId)
+    effects reads(staging), writes(ring, meta, dst, outLength, outRequestId)
+{
+    if (!meta.CanRead || !meta.CanWrite || meta.Length < META_BYTES
+        || !staging.CanRead || staging.Length < STAGING_BYTES
+        || !staging.Disjoint(meta) || !dst.CanRead || !dst.CanWrite
+        || !dst.Disjoint(meta) || !dst.Disjoint(staging)) {
+        return false;
+    }
+    if (!CanTake(in ring, in meta, capacity)) {
+        return false;
+    }
+    let slotIdx = SlotIndex(ring.Consumed);
+    let metaOff = usize.From(slotIdx) * META_STRIDE;
+    let stageOff = usize.From(slotIdx) * STAGE_STRIDE;
+    if (metaOff > 1008usize || stageOff > 258048usize) {
+        return false;
+    }
+    let stagedLen = usize.From(ReadU32(in meta, metaOff + 8usize));
+    if (stagedLen > MAX_PAYLOAD || stagedLen > dst.Length || capacity < stagedLen) {
+        return false;
+    }
+    let reqId = ReadU32(in meta, metaOff);
+    let metaView = meta.Slice(metaOff, META_STRIDE);
+    let readers = u32.From(metaView[13usize]);
+    let stTerminal = StepSlotTransition(DecodeSlotState(metaView[12usize]), Terminal, readers);
+    let stReclaimed = StepSlotTransition(stTerminal, Reclaimed, readers);
+    if (!(stReclaimed is Reclaimed)) {
+        return false;
+    }
+
+    CopyStagedPrefix(ref dst, in staging, stageOff, stagedLen);
+
+    let stFree = StepSlotTransition(stReclaimed, Free, readers);
+    WriteU32(ref meta, metaOff, 0u32);
+    WriteU32(ref meta, metaOff + 4usize, 0u32);
+    WriteU32(ref meta, metaOff + 8usize, 0u32);
+    WriteSlotStateBytes(ref meta, metaOff, SlotStateCode(stFree), 0u8);
+
+    ring.Consumed = (ring.Consumed.WrappingAdd(1u32)) & 0xFFu32;
+    outLength = stagedLen;
+    outRequestId = reqId;
+    return true;
+}
+
+public theorem LawZeroGenerationRejected(ref RingHeader ring)
+    ensures ring.Generation == old(ring.Generation)
+        && ring.Produced == old(ring.Produced)
+        && ring.Consumed == old(ring.Consumed)
+    proof
+    {
+        let ok = InitGeneration(ref ring, 0u32);
+        assert !ok
+            && ring.Generation == old(ring.Generation)
+            && ring.Produced == old(ring.Produced)
+            && ring.Consumed == old(ring.Consumed);
+    }
+
+public theorem LawPayloadLimitTable()
+    ensures SpecPayloadLimit(0u32) == 4096usize
+        && SpecPayloadLimit(1u32) == 4096usize
+        && SpecPayloadLimit(2u32) == 0usize
+        && SpecPayloadLimit(3u32) == 64usize
+        && SpecPayloadLimit(4u32) == 0usize
+        && SpecPayloadLimit(5u32) == 0usize
+    proof
+    {
+        assert SpecPayloadLimit(0u32) == 4096usize
+            && SpecPayloadLimit(1u32) == 4096usize
+            && SpecPayloadLimit(2u32) == 0usize
+            && SpecPayloadLimit(3u32) == 64usize
+            && SpecPayloadLimit(4u32) == 0usize
+            && SpecPayloadLimit(5u32) == 0usize;
+    }
+
+public theorem LawReclaimRequiresZeroReaders(u32 readers)
+    requires readers != 0u32
+    ensures !SpecCanTransitionSlot(Terminal, Reclaimed, readers)
+        && SpecCanTransitionSlot(Terminal, Reclaimed, 0u32)
+    proof
+    {
+        assert !(readers == 0u32);
+        assert !SpecCanTransitionSlot(Terminal, Reclaimed, readers)
+            && SpecCanTransitionSlot(Terminal, Reclaimed, 0u32);
+    }
+
+public theorem LawDisjointStagedCopyFrame(
+    ref Span<byte> dst,
+    in Span<byte> staging,
+    usize frameIdx)
+    requires dst.CanRead && dst.CanWrite && staging.CanRead
+    requires dst.Disjoint(staging)
+    requires staging.Length >= 8usize
+    requires dst.Length >= 8usize
+    requires 4usize <= frameIdx && frameIdx < dst.Length
+    ensures dst.Base == old(dst.Base)
+        && dst.Length == old(dst.Length)
+        && dst[0usize] == staging[0usize]
+        && dst[3usize] == staging[3usize]
+        && dst[frameIdx] == old(dst[frameIdx])
+    proof
+    {
+        var dstSub = dst.Slice(0usize, 4usize);
+        let stageSub = staging.Slice(0usize, 4usize);
+        dstSub.CopyPrefix(stageSub, 4usize);
+        assert dst.Base == old(dst.Base)
+            && dst.Length == old(dst.Length)
+            && dst[0usize] == staging[0usize]
+            && dst[3usize] == staging[3usize]
+            && dst[frameIdx] == old(dst[frameIdx]);
+    }
