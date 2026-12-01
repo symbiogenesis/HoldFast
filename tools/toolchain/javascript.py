@@ -103,16 +103,19 @@ def lint_findings(root: Path, paths: Sequence[str]) -> list[str]:
     if not paths:
         return []
     try:
-        result = subprocess.run(
-            [str(executable(root)), "--config", str(root / ".oxlintrc.json"),
-             "--disable-nested-config", "--no-ignore", "--deny-warnings", "--format", "unix", "--", *paths],
-            cwd=root, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8",
-            errors="replace", timeout=60, check=False,
-        )
+        command = [str(executable(root)), "--config", str(root / ".oxlintrc.json"),
+                   "--disable-nested-config", "--no-ignore", "--deny-warnings", "--format", "unix"]
+        # With the scoped rule off, every inline disable directive is unused.
+        directives = ("--allow", "no-undef", "--report-unused-disable-directives-severity", "error")
+        for flags in ((), directives):
+            result = subprocess.run(
+                [*command, *flags, "--", *paths], cwd=root, stdin=subprocess.DEVNULL,
+                capture_output=True, encoding="utf-8", errors="replace", timeout=60, check=False,
+            )
+            if result.returncode:
+                return (result.stdout + result.stderr).strip().splitlines() or [
+                    f"Oxlint {VERSION} exited {result.returncode} without diagnostics"
+                ]
     except (OSError, ValueError, KeyError, tarfile.TarError, zipfile.BadZipFile, subprocess.SubprocessError) as err:
         return [f"Oxlint {VERSION} could not run: {err}"]
-    if result.returncode == 0:
-        return []
-    return (result.stdout + result.stderr).strip().splitlines() or [
-        f"Oxlint {VERSION} exited {result.returncode} without diagnostics"
-    ]
+    return []

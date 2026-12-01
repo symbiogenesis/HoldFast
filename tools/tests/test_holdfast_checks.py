@@ -323,6 +323,17 @@ def _javascript_and_playground_controls() -> None:
             ensure(any("Unexpected token" in item for item in syntax),
                    f"Oxlint must refuse invalid JavaScript syntax: {syntax!r}")
 
+            for directive in ("/* oxlint-disable no-undef */", "// eslint-disable-next-line"):
+                (root / app).write_text(f"{directive}\nexport const value = HIDDEN;\n",
+                                        encoding="utf-8", newline="\n")
+                findings = javascript.lint_findings(root, [app])
+                ensure(any("disable directive" in item for item in findings),
+                       f"Oxlint must refuse {directive!r}: {findings!r}")
+            (root / app).write_text('export const text = "/* oxlint-disable */";\n',
+                                    encoding="utf-8", newline="\n")
+            ensure(javascript.lint_findings(root, [app]) == [],
+                   "comment-like strings must pass the inline directive check")
+
         (root / app).write_text(clean_js, encoding="utf-8", newline="\n")
         clean_corpus = corpus.Corpus(root, [], {}, tracked, set(tracked))
         clean_assets = checks._playground_asset_findings(root, clean_corpus, native_examples=False)
