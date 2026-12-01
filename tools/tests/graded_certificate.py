@@ -46,7 +46,7 @@ def verify_source_certificate(directory: Path, kernel_hashes: dict[str, str],
     unit.write_text(prefix + marker + "[].\n" + proofs, encoding="utf-8")
     refused = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True,
                              text=True, encoding="utf-8", check=False, timeout=30)
-    ensure(refused.returncode != 0 and "while it is expected to have type" in refused.stderr, refused.stderr)
+    ensure(refused.returncode != 0 and "Unable to unify" in refused.stderr, refused.stderr)
 
     if capture_audit:
         prefix, _, rows = certificate.partition(capture_marker)

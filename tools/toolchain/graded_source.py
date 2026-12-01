@@ -4257,17 +4257,10 @@ def _certificate(
         f"Definition source_reports : list (result (list (list (grade {d_name}))) (grade_error {d_name})) :=",
         f"  [{'; '.join(open_reports)}].",
         f"Definition source_symbolic : list bool := [{'; '.join(symbolic_checks)}].",
-        # Keep the computed rows and their checked equalities together. Printing,
-        # pinning and consuming the rows can then project the same result.
-        # Inline tactics keep intermediate goals out of the interactive output.
-        "Definition source_checks_computed : { rows | source_checks = rows } :=",
-        "  ltac:(eexists; vm_compute; reflexivity).",
-        "Definition source_reports_computed : { rows | source_reports = rows } :=",
-        "  ltac:(eexists; vm_compute; reflexivity).",
         "Set Printing Width 100000.",
         "Set Printing Depth 100000.",
-        "Eval lazy in proj1_sig source_checks_computed.",
-        "Eval lazy in proj1_sig source_reports_computed.",
+        "Eval vm_compute in source_checks.",
+        "Eval vm_compute in source_reports.",
         "Eval vm_compute in source_symbolic.",
     ])
     if symbolic_sum_demands:
@@ -4276,10 +4269,6 @@ def _certificate(
             "Eval vm_compute in map bound_expr_positiveb source_sum_demands.",
         ])
     lines.extend([
-        "Example source_checks_ok : forallb accepted source_checks = true.",
-        "Proof. rewrite (proj2_sig source_checks_computed). reflexivity. Qed.",
-        "Example source_replays : forallb accepted source_reports = true.",
-        "Proof. rewrite (proj2_sig source_reports_computed). reflexivity. Qed.",
         "Example source_symbolic_ok : forallb (fun b => b) source_symbolic = true.",
         "Proof. vm_compute. reflexivity. Qed.",
     ])
@@ -4360,7 +4349,7 @@ def _parse_gallina_value(tokens: list[str], pos: int) -> tuple[object, int]:
 
 
 def _extract_vm_evals(stdout: str) -> list[object]:
-    """Parse each `= <value> : <type>` block printed by Rocq evaluation."""
+    """Parse each `= <value> : <type>` block printed by `Eval vm_compute in ...`."""
     results: list[object] = []
     pattern = re.compile(r"(?m)^\s*=\s*(.*?)\s*:\s*list\s+", re.DOTALL)
     for match in pattern.finditer(stdout):
@@ -4595,11 +4584,17 @@ def _pinned_theorems(lowerer: _CoreLowerer, rows: list[list[list[object]]]) -> s
     ]
     pinned_open = "; ".join(pinned_items)
     pinned_closed = "; ".join("Ok [[]; []; []]" for _ in rows)
+    # Acceptance and soundness consume the checked row equalities without
+    # evaluating the source checker again.
     pinned_theorems = (
         f"Example source_checks_match : source_checks = [{pinned_closed}].\n"
-        "Proof. exact (proj2_sig source_checks_computed). Qed.\n"
+        "Proof. vm_compute. reflexivity. Qed.\n"
         f"Example source_rows_match : source_reports = [{pinned_open}].\n"
-        "Proof. exact (proj2_sig source_reports_computed). Qed.\n"
+        "Proof. vm_compute. reflexivity. Qed.\n"
+        "Example source_checks_ok : forallb accepted source_checks = true.\n"
+        "Proof. rewrite source_checks_match. reflexivity. Qed.\n"
+        "Example source_replays : forallb accepted source_reports = true.\n"
+        "Proof. rewrite source_rows_match. reflexivity. Qed.\n"
     )
     last_defn = lowerer.definitions[-1]
     last_idx = last_defn.index
@@ -4769,7 +4764,7 @@ class _PersistentRocqSession:
             out_start = len(self._out_lines)
             err_start = len(self._err_lines)
         self._stdin.write(
-            f"Module {mod_name}.\n{body}\nCheck source_replays.\n"
+            f"Module {mod_name}.\n{body}\n"
             f"Eval vm_compute in (tt, {2 * seq}).\n"
         )
         self._stdin.flush()
