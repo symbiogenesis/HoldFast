@@ -234,14 +234,14 @@ Proof.
     + destruct e; cbn; apply IH.
 Qed.
 
-Theorem guarded_iter_productive : forall St R n (body : St -> StepF EchoEvent St R) st,
+Theorem guarded_iter_productive : forall E St R n (body : St -> StepF E St R) st,
   match body st with
   | SRet r => guarded_iter (S n) body st = ITRet r
   | STau st' => guarded_iter (S n) body st = ITTau (guarded_iter n body st')
   | @SVis _ _ _ A0 e k => guarded_iter (S n) body st = ITVis e (fun ans : A0 => guarded_iter n body (k ans))
   end.
 Proof.
-  intros St R n body st. cbn. destruct (body st); reflexivity.
+  intros E St R n body st. cbn. destruct (body st); reflexivity.
 Qed.
 
 Record CoherentEutt (R : Type) : Type := mkCoherentEutt {
