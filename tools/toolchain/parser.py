@@ -200,7 +200,8 @@ def _commands() -> tuple[list[str], ...]:
             ["ocamlc", "-c", "parser.ml"],
             ["ocamlc", "-c", "lexer.ml"],
             ["ocamlc", "-c", "main.ml"],
-            ["ocamlc", "-o", "holdfast-parser", "ast.cmo", "parser.cmo", "lexer.cmo", "main.cmo"])
+            ["ocamlc", "-runtime-search", "disable", "-o", "holdfast-parser",
+             "ast.cmo", "parser.cmo", "lexer.cmo", "main.cmo"])
 
 
 def _compile(root: Path, directory: Path, tools: dict[str, object]) -> Build:
