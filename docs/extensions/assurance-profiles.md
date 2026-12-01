@@ -293,7 +293,7 @@ check a caller proof that needs the new guarantee. The proof must fail at the
 missing guarantee against the Safe interface and replay against the Contracted
 interface with current checked evidence. Record the established claim and its
 endpoint beside the declaration.
-[Q25br](../../PLAN.md#q25br) ·
+[Q25br](../assurance/completion-log.md#q25br-qualify-ordinary-applications-under-increasing-assurance) ·
 [Public-contract review](../assurance/workflow-contract.md#reviewing-a-public-contract-change)
 
 <a id="what-this-dossier-does-not-establish"></a>

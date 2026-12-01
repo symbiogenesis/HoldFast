@@ -19,6 +19,16 @@ _ORIGINAL = (
     "old figures\n<!-- estimate-summary:end -->\n\nAfter.\n"
 )
 _UPDATED = _ORIGINAL.replace("old figures", "new figures")
+_COMPLETION_LOG = "# Completion log\n"
+
+
+def _write_inputs(root: Path) -> Path:
+    plan = root / "PLAN.md"
+    plan.write_bytes(_ORIGINAL.encode("utf-8"))
+    completion_log = root / estimates.COMPLETION_LOG
+    completion_log.parent.mkdir(parents=True)
+    completion_log.write_text(_COMPLETION_LOG, encoding="utf-8")
+    return plan
 
 
 def _default_is_read_only() -> None:
@@ -26,8 +36,7 @@ def _default_is_read_only() -> None:
     rep.report("fixture", "finding(s):", ["summary is stale"])
     with tempfile.TemporaryDirectory(prefix="holdfast-check-cli-") as td:
         root = Path(td)
-        plan = root / "PLAN.md"
-        plan.write_bytes(_ORIGINAL.encode("utf-8"))
+        plan = _write_inputs(root)
         output = StringIO()
         with patch.object(check.corpus, "find_root", return_value=root), \
                 patch.object(check.checks, "run", return_value=rep) as run, \
@@ -48,8 +57,7 @@ def _fix_then_check() -> None:
     rep.report("fixture", "finding(s):", ["unrelated hygiene failure"])
     with tempfile.TemporaryDirectory(prefix="holdfast-check-cli-") as td:
         root = Path(td)
-        plan = root / "PLAN.md"
-        plan.write_bytes(_ORIGINAL.encode("utf-8"))
+        plan = _write_inputs(root)
 
         def checked(repaired_root: Path) -> Reporter:
             ensure(repaired_root == root, "checks must use the selected repository")
@@ -64,7 +72,9 @@ def _fix_then_check() -> None:
                 redirect_stdout(output):
             code = check.main(["--fix"])
         ensure(code == 1, "summary repair must not hide remaining check failures")
-        update.assert_called_once_with(_ORIGINAL)
+        update.assert_called_once_with(_ORIGINAL, _COMPLETION_LOG)
+        ensure((root / estimates.COMPLETION_LOG).read_text(encoding="utf-8") == _COMPLETION_LOG,
+               "summary repair must leave the completion log unchanged")
         run.assert_called_once_with(root)
         ensure("unrelated hygiene failure" in output.getvalue(),
                "repair must retain the normal check reporter")
@@ -73,8 +83,7 @@ def _fix_then_check() -> None:
 def _malformed_fix_preserves_input() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-check-cli-") as td:
         root = Path(td)
-        plan = root / "PLAN.md"
-        plan.write_bytes(_ORIGINAL.encode("utf-8"))
+        plan = _write_inputs(root)
         output, errors = StringIO(), StringIO()
         with patch.object(check.corpus, "find_root", return_value=root), \
                 patch.object(check.checks, "run") as run, \

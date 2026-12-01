@@ -2,7 +2,89 @@
 
 Landing and partial qualification evidence. Early entries come from
 [VerifiedOS](https://github.com/symbiogenesis/VerifiedOS). Current status lives in the [plan](../../PLAN.md).
-Hosted CI is user-managed. The plan also owns [estimates and actuals](../../PLAN.md#calibration-record-q25-series).
+Hosted CI is user-managed. The plan owns [open estimates](../../PLAN.md#calibration-record-q25-series).
+
+## Completed calibration (Q25 series)
+
+These rows retain the estimates and measured hours used by the
+[plan summary](../../PLAN.md#current-summary). Each row has a matching completion
+entry below. Completed batches used parallel agent sessions. Withdrawn items
+carry no completed hours.
+
+| Item | Class | Estimate (h) | Range (h) | Actual (h) | Ratio |
+| --- | --- | --- | --- | --- | --- |
+| Q25a | X-authored | 10 | n/a | 0.2 | 0.02 |
+| Q25b | X-authored | 12 | n/a | 0.2 | 0.02 |
+| Q25c | X-authored | 10 | n/a | 0.2 | 0.02 |
+| Q25d | X-authored | 10 | n/a | 0.9 | 0.09 |
+| Q25e | I | 8 | n/a | 0.3 | 0.04 |
+| Q25f | I | 2 | n/a | 0.1 | 0.05 |
+| Q25g | I | 6 | 4–8 | n/a | n/a |
+| Q25h | X | 16 | 8–24 | n/a | n/a |
+| Q25i | I | 24 | 16–32 | n/a | n/a |
+| Q25j | I | 12 | 8–16 | n/a | n/a |
+| Q25k | I | 24 | 16–32 | n/a | n/a |
+| Q25l | I | 2 | n/a | 0.3 | 0.15 |
+| Q25m | n/a | n/a | n/a | 0.5 | n/a |
+| Q25n | I | 6 | 4–8 | n/a | n/a |
+| Q25o | I | 8 | 6–10 | n/a | n/a |
+| Q25p | I | 8 | 6–10 | n/a | n/a |
+| Q25q | I | 16 | 8–24 | n/a | n/a |
+| Q25r | I | 12 | 8–16 | n/a | n/a |
+| Q25s | I | 12 | 8–16 | n/a | n/a |
+| Q25t | I | 24 | 16–32 | n/a | n/a |
+| Q25u | I | 12 | 8–16 | n/a | n/a |
+| Q25v | I | 4 | 2–6 | 0.7 | 0.18 |
+| Q25w | X | 24 | 16–32 | n/a | n/a |
+| Q25x | X | 6 | 4–8 | n/a | n/a |
+| Q25y | X | 4.5 | 3–6 | n/a | n/a |
+| Q25z | I | 32 | 24–40 | n/a | n/a |
+| Q25aa | I | 12 | 8–16 | n/a | n/a |
+| Q25ab | I | 8 | 6–10 | n/a | n/a |
+| Q25ac | I | 8 | 6–10 | n/a | n/a |
+| Q25ad | I | 6 | 4–8 | n/a | n/a |
+| Q25ae | I | 16 | 12–20 | n/a | n/a |
+| Q25af | I | 24 | 16–32 | n/a | n/a |
+| Q25ag | I | 24 | 16–32 | n/a | n/a |
+| Q25ah | I | 16 | 12–20 | n/a | n/a |
+| Q25ai | I | 12 | 8–16 | n/a | n/a |
+| Q25aj | I | 8 | 6–12 | n/a | n/a |
+| Q25ak | I | 16 | 12–20 | n/a | n/a |
+| Q25al | I | 12 | 8–16 | n/a | n/a |
+| Q25ax | I | 96 | 64–128 | n/a | n/a |
+| Q25fb | X | 8 | 4–12 | n/a | n/a |
+| Q25br | I | 24 | 14–34 | n/a | n/a |
+| Q25bz | X | 64 | 32–96 | n/a | n/a |
+| Q25ca | X | 48 | 24–72 | n/a | n/a |
+| Q25cb | X | 32 | 16–48 | n/a | n/a |
+| Q25ez | X | 24 | 12–36 | n/a | n/a |
+| Q25ds | I | 24 | 12–36 | n/a | n/a |
+| Q25do | I | 8 | 4–12 | n/a | n/a |
+| Q25du | I | 16 | 8–24 | n/a | n/a |
+| Q25cj | I | 56 | 32–80 | n/a | n/a |
+| Q25dy | I | 8 | 4–12 | n/a | n/a |
+| Q25dz | I | 64 | 36–92 | n/a | n/a |
+| Q25cl | I | 28 | 16–40 | n/a | n/a |
+| Q25cm | I | 44 | 24–64 | n/a | n/a |
+| Q25cn | I | 44 | 24–64 | n/a | n/a |
+| Q25co | I | 28 | 16–40 | n/a | n/a |
+| Q25dq | I | 6 | 4–8 | n/a | n/a |
+| Q25dw | I | 14 | 8–20 | n/a | n/a |
+| Q25dx | I | 8 | 4–12 | n/a | n/a |
+| Q25cr | I | 96 | 48–144 | n/a | n/a |
+| Q25cs | I | 112 | 64–160 | n/a | n/a |
+| Q25cu | I | 192 | 96–288 | n/a | n/a |
+| Q25cv | I | 38 | 20–56 | n/a | n/a |
+| Q25cw | I | 72 | 40–104 | n/a | n/a |
+| Q25da | I | 192 | 96–288 | n/a | n/a |
+| Q25eb | I | 12 | 8–16 | n/a | n/a |
+| Q25ec | I | 12 | 8–16 | n/a | n/a |
+| Q25ed | I | 8 | 4–12 | n/a | n/a |
+| Q25ee | I | 8 | 4–12 | n/a | n/a |
+| Q25ef | I | 16 | 8–24 | n/a | n/a |
+| Q25el | I | 40 | 24–56 | n/a | n/a |
+| Q25ex | I | 24 | 14–34 | n/a | n/a |
+| Q25ev | I | 96 | 60–132 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
