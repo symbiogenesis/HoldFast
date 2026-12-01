@@ -3898,6 +3898,13 @@ vector preservation and the `u8` marker for either constructor flag. The
 frontend refuses a call that adds an element and a tuple literal outside
 the expected `u8` range. [Indexed match replay](../../tools/tests/test_holdfast_indexed_union.py)
 
+The nested indexed-union replay transports a callback result through two
+constructor equalities. Rocq checks that the consumer calls the callback at the
+original lengths and preserves its result, including when both constructors
+refine to the same length. A changed result index and a reduced search budget
+both refuse at the branch expression.
+[Composed transport replay](../../tools/tests/test_holdfast_indexed_union.py)
+
 Sparse propagation sums the natural weight of both paths to a captured
 binding. In the locked diamond fixture the graph gives computation demands
 `(2, 0)` for the outer binders. A provider edit redirects one edge and the

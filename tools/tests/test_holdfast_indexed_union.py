@@ -4,6 +4,7 @@
 import re
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
 from tests.test_holdfast_graded import _elaborate_command
@@ -22,6 +23,8 @@ def _indexed_union() -> None:
     [describe] = re.findall(r"^Definition (\S+_Describe) :", gallina, re.MULTILINE)
     [read_later] = re.findall(r"^Definition (\S+_ReadLater) :", gallina, re.MULTILINE)
     [read_both] = re.findall(r"^Definition (\S+_ReadBoth) :", gallina, re.MULTILINE)
+    [combine] = re.findall(r"^Definition (\S+_Combine) :", gallina, re.MULTILINE)
+    [combine_equal] = re.findall(r"^Definition (\S+_CombineEqual) :", gallina, re.MULTILINE)
     [read_or_empty] = re.findall(r"^Definition (\S+_ReadOrEmpty) :", gallina, re.MULTILINE)
     [tag] = re.findall(r"^Definition (\S+_Tag) :", gallina, re.MULTILINE)
     [element] = re.findall(r"^Definition (\S+_Single_Element) :", gallina, re.MULTILINE)
@@ -47,6 +50,18 @@ Theorem nested_match_preserves_both_payloads : forall n m (left : holdfast_Vec n
   @{read_both} n m (@{payload} n left true) (@{payload} m right false) = (left, right).
 Proof. reflexivity. Qed.
 
+Theorem nested_match_composes_index_transports : forall n m
+  (left : holdfast_Vec nat n) (right : holdfast_Vec nat m)
+  (join : forall x y, holdfast_Vec nat x -> holdfast_Vec nat y -> holdfast_Vec nat (x + y)),
+  @{combine} n m (@{payload} n left true) (@{payload} m right false) join = join n m left right.
+Proof. reflexivity. Qed.
+
+Theorem nested_match_transports_both_indices_to_the_same_index : forall n
+  (left right : holdfast_Vec nat n)
+  (join : forall x y, holdfast_Vec nat x -> holdfast_Vec nat y -> holdfast_Vec nat (x + y)),
+  @{combine_equal} n (@{payload} n left true) (@{payload} n right false) join = join n n left right.
+Proof. reflexivity. Qed.
+
 Theorem empty_branch_refines_the_index : forall (fallback : holdfast_Vec nat O),
   @{read_or_empty} O (@{empty} tt) fallback false = @holdfast_VNil nat tt.
 Proof. reflexivity. Qed.
@@ -65,16 +80,25 @@ Print Assumptions read_preserves_payload.
 Print Assumptions describe_preserves_payload_and_marker.
 Print Assumptions returned_callback_preserves_payload.
 Print Assumptions nested_match_preserves_both_payloads.
+Print Assumptions nested_match_composes_index_transports.
+Print Assumptions nested_match_transports_both_indices_to_the_same_index.
 Print Assumptions empty_branch_refines_the_index.
 Print Assumptions tag_respects_arm_order.
 Print Assumptions single_preserves_element.
 Print Assumptions {absent}.
 """
     rocq_cache.replay_gallina(
-        "IndexedUnionReplay", gallina, proof, expected_reports=8, audit_module="IndexedUnionReplay",
+        "IndexedUnionReplay", gallina, proof, expected_reports=10, audit_module="IndexedUnionReplay",
     )
 
     original = source.read_text(encoding="utf-8")
+    combine_line = next(number for number, line in enumerate(original.splitlines(), 1)
+                        if "=> combine(leftLength" in line)
+    with patch("toolchain.elaborate_patterns.MAX_INDEX_TRANSPORT_TYPES", 1):
+        status, output, error = _elaborate_command(source)
+    ensure(status == 1 and not output and f"{source.name}:{combine_line}:" in error
+           and "indexed match transport search budget exhausted" in error, error)
+
     with tempfile.TemporaryDirectory(prefix="holdfast-indexed-union-") as temporary:
         candidate = Path(temporary) / source.name
         for before, after, message in (
@@ -87,6 +111,7 @@ Print Assumptions {absent}.
             ("=> Keep(values),", "=> Keep(VCons(0, values)),", "dependent indices"),
             ("else values,", "else VCons(0, values),", "dependent indices"),
             ("(Keep(leftValues), Keep(rightValues))", "(Keep(rightValues), Keep(rightValues))", "dependent indices"),
+            ("definition Vec<Nat, (n + m)> Combine", "definition Vec<Nat, (n + n)> Combine", "dependent indices"),
             ("Payload(stored, values, _) => fallback,",
              "Payload(stored, values, _) => VNil<Nat>(),", "dependent indices"),
             ("(Keep(values), 7)", "(Keep(values), 256)", "out of range for 'u8'"),

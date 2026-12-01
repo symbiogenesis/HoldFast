@@ -406,10 +406,12 @@ yield located refusals.
   impossible branch. A named or computed branch value can be transported
   across a checked index equality, including one obtained by projecting
   equal successors. Contextual checks of tuple components, conditional results,
-  callback bodies and nested matches retain that equality. A nested indexed
-  match can use its own constructor equality alongside the enclosing equality.
-  Each constructor's equality is scoped to its branch.
-  [Indexed match fixture](../../tools/tests/fixtures/indexed-union.hf)
+  callback bodies and nested matches retain that equality. Nested matches can
+  compose constructor equalities when a computed result depends on more than
+  one refined index, such as the sum of two vector lengths. Each equality is
+  scoped to its branch. The composed search bounds the number of intermediate
+  types and reports exhaustion at the branch expression.
+  [Indexed match fixture](../../tools/tests/fixtures/indexed-union.hf) · [Rocq replay](../../tools/tests/test_holdfast_indexed_union.py)
 - Conditional expressions, pattern tests and `let ... else` carry
   facts and bindings into the appropriate branch. Postfix `?` propagates
   through the checked two-variant `Option<T>` and `Result<T, E>`

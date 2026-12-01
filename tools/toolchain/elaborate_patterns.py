@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Pattern parsing, dependent pattern typing, and exhaustive match compilation for HoldFast elaboration."""
 
+from collections import deque
 from collections.abc import Callable, Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Literal, cast
@@ -38,6 +39,9 @@ from toolchain.elaborate_types import (
 
 if TYPE_CHECKING:
     from toolchain.elaborate import _Elaborator
+
+
+MAX_INDEX_TRANSPORT_TYPES = 256
 
 
 class _PatternsMixin:
@@ -366,6 +370,21 @@ class _PatternsMixin:
             left, right = self.whnf(lp), self.whnf(rp)
         return equations, False
 
+    def _index_transport_family(self: _Elaborator, value_type: _Term, index: _Term) -> _Term | None:
+        abstract = self.fresh(_NAT)
+        template, changed = self._replace_exact(value_type, index, abstract)
+        if not changed:
+            return None
+        # Abstracting an index can invalidate the arguments of a dependent call inside the type.
+        with self.speculative_metas():
+            try:
+                self.sort(template)
+            except HoldFastError as error:
+                if error.kind == "type":
+                    return None
+                raise
+        return _term("lam", _NAT, template, value=abstract.value)
+
     def _convert_indexed_branch_value(
         self: _Elaborator, value: _Binding, expected: _Term, equations: Sequence[tuple[_Term, _Term, _Term]],
     ) -> _Term:
@@ -376,17 +395,40 @@ class _PatternsMixin:
             if error.kind != "type":
                 raise
             self.restore_metas(saved)
+            mismatch = error
+        else:
+            return value.term
+
+        # Abstract the expected index first to preserve the other occurrences of the source index.
+        for left, right, proof in reversed(equations):
+            family = self._index_transport_family(expected, right)
+            if family is None:
+                continue
+            source = self.substitute(family.args[1], cast("int", family.value), left)
+            if self.convertible(value.type, source):
+                return _term("nat_index_transport", left, family, value.term, right, proof)
+
+        # Each intermediate term transports the preceding term along one in-scope equation.
+        pending = deque([(value.type, value.term)])
+        seen = {value.type}
+        while pending:
+            current_type, current = pending.popleft()
             for left, right, proof in reversed(equations):
-                abstract = self.fresh(_NAT)
-                template, changed = self._replace_exact(expected, right, abstract)
-                if not changed:
+                self.tick()
+                family = self._index_transport_family(current_type, left)
+                if family is None:
                     continue
-                source_type = self.substitute(template, cast("int", abstract.value), left)
-                if self.convertible(value.type, source_type):
-                    family = _term("lam", _NAT, template, value=abstract.value)
-                    return _term("nat_index_transport", left, family, value.term, right, proof)
-            raise
-        return value.term
+                target = self.substitute(family.args[1], cast("int", family.value), right)
+                if target in seen:
+                    continue
+                if len(seen) == MAX_INDEX_TRANSPORT_TYPES:
+                    raise self.fail("limit", "indexed match transport search budget exhausted")
+                transported = _term("nat_index_transport", left, family, current, right, proof)
+                if self.convertible(target, expected):
+                    return transported
+                seen.add(target)
+                pending.append((target, transported))
+        raise mismatch
 
     def _typecheck_pattern(
         self: _Elaborator,
