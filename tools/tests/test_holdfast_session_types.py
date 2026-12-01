@@ -3,9 +3,10 @@
 
 from __future__ import annotations
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import rocq_cache, solver_ledger
 from toolchain.session_types import (
+    GlobalChoice,
     GlobalComm,
     GlobalEnd,
     SessionEnd,
@@ -26,10 +27,15 @@ _SESSION_PROOFS = (
     "project_binary_dual",
     "dual_pair_progress",
     "step_preserves_duality",
+    "run_preserves_duality",
+    "step_preserves_priority",
+    "run_preserves_priority",
+    "run_pair_exits_together",
     "prio_ordered_no_deadlock",
     "copy_ring_projection_dual",
     "copy_ring_priority_ordered",
     "copy_ring_deadlock_free",
+    "copy_ring_branch_reaches_exit",
     "priority_cycle_deadlocks",
     "multichannel_min_prio_progress",
 )
@@ -119,6 +125,13 @@ def _copy_ring_choreography_and_refusals() -> None:
     })
     ensure(not bad_mc and len(mc_diags) >= 2, "2-channel priority cycle must be refused")
 
+    # The binary proof carrier must preserve every branch of an admitted choice.
+    for labels in (("commit",), ("commit", "cancel", "retry")):
+        choice = GlobalChoice("Client", "CopyRingService", 1, {label: GlobalEnd() for label in labels})
+        with raises(ValueError) as refusal:
+            emit_session_gallina("WrongBranchArity", choice)
+        ensure("exactly two branches per choice" in str(refusal.exception), "branch arity refusal lost its reason")
+
 
 def _compiled_choreography_rocq_replay() -> None:
     copy_ring = build_copy_ring_choreography()
@@ -135,19 +148,28 @@ def _compiled_choreography_rocq_replay() -> None:
     solver_ledger.check_kernel_profile(g1)
     solver_ledger.check_kernel_profile(g2)
 
+    bridge = """\
+Require Import session_choreography emit_copy_ring.
+Theorem copy_ring_emission_matches :
+  Session_CopyRing.proto = SessionChoreography.copy_ring_proto.
+Proof. reflexivity. Qed.
+"""
+
     base_rocq = (TOOLS / "rocq" / "session_choreography.v").read_bytes()
     reported, _, _ = rocq_cache.verify_gallina_units(
         [
             ("session_choreography.v", base_rocq),
             ("emit_copy_ring.v", g1.encode("utf-8")),
             ("emit_ping_pong.v", g2.encode("utf-8")),
+            ("copy_ring_bridge.v", bridge.encode("utf-8")),
         ],
-        audit_imports=("emit_copy_ring", "emit_ping_pong"),
+        audit_imports=("emit_copy_ring", "emit_ping_pong", "copy_ring_bridge"),
         theorem_refs=(
             "Session_CopyRing.proto_binary_dual",
             "Session_CopyRing.proto_priority_ordered",
             "Session_PingPong.proto_binary_dual",
             "Session_PingPong.proto_priority_ordered",
+            "copy_ring_emission_matches",
         ),
         module_name="Session_Emitted",
         audit_filename="AuditEmittedSessions.v",

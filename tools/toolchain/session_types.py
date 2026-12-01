@@ -296,9 +296,9 @@ def _render_global_protocol(choreo: GlobalChoreography, role_ids: dict[str, int]
             f"{_render_payload_type(choreo.payload)} {choreo.prio} "
             f"{_render_global_protocol(choreo.cont, role_ids)})"
         )
-    branch_list = list(choreo.branches.values())
-    left = _render_global_protocol(branch_list[0], role_ids) if branch_list else "SessionChoreography.GEnd"
-    right = _render_global_protocol(branch_list[1], role_ids) if len(branch_list) > 1 else left
+    if len(choreo.branches) != 2:
+        raise ValueError("Rocq choreography replay requires exactly two branches per choice")
+    left, right = (_render_global_protocol(branch, role_ids) for branch in choreo.branches.values())
     return (
         f"(SessionChoreography.GChoice {role_ids[choreo.decider]} {role_ids[choreo.other]} "
         f"{choreo.prio} {left} {right})"
