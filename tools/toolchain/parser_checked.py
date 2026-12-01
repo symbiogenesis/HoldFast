@@ -839,19 +839,6 @@ let convert_token start_pos end_pos (raw : Parser.token) : Holdfast_checked_pars
   | _ ->
       raise (Ast.Refusal ("syntax", start_pos, "unexpected token or incomplete input"))
 
-let read_source () =
-  let bytes = Bytes.create (Ast.max_source_bytes + 1) in
-  let rec read count =
-    if count = Bytes.length bytes then count
-    else
-      let got = input stdin bytes count (Bytes.length bytes - count) in
-      if got = 0 then count else read (count + got)
-  in
-  let count = read 0 in
-  if count > Ast.max_source_bytes then
-    raise (Ast.Refusal ("limit", 0, "source exceeds 65536 bytes"));
-  Bytes.sub_string bytes 0 count
-
 let validate_utf8 source =
   if String.starts_with ~prefix:"\\xEF\\xBB\\xBF" source then
     raise (Ast.Refusal ("encoding", 0, "remove the initial UTF-8 byte-order mark"));
@@ -884,26 +871,6 @@ let validate_utf8 source =
   in
   walk 0
 
-let position source target =
-  let limit = min target (String.length source) in
-  let rec scan index line column =
-    if index >= limit then (line, column)
-    else match source.[index] with
-      | '\\r' ->
-          let width = if index + 1 < limit && source.[index + 1] = '\\n' then 2 else 1 in
-          scan (index + width) (line + 1) 1
-      | '\\n' -> scan (index + 1) (line + 1) 1
-      | character when Char.code character land 0xc0 = 0x80 ->
-          scan (index + 1) line column
-      | _ -> scan (index + 1) line (column + 1)
-  in
-  scan 0 1 1
-
-let diagnostic source kind offset message =
-  let line, column = position source offset in
-  Ast.Object [("kind", Ast.String kind); ("line", Ast.Number line);
-              ("column", Ast.Number column); ("message", Ast.String message)]
-
 let rec token_stream state lexbuf current history =
   lazy (
     let raw = Lexer.token state lexbuf in
@@ -916,34 +883,12 @@ let rec token_stream state lexbuf current history =
       (tok, token_stream state lexbuf current history)
   )
 
-let classify_failure state lexbuf default_offset history =
-  let next_is_equal () =
-    try Lexer.token state lexbuf = Parser.EQUAL
-    with _ -> false
-  in
-  match history with
-  | (curr_pos, Parser.CONST) :: (_, Parser.CONST) :: (_, Parser.PUBLIC) :: _ ->
-      ("syntax", curr_pos, "repeated const declaration modifier")
-  | (curr_pos, Parser.CONST) :: (_, Parser.CONST) :: _ ->
-      ("syntax", curr_pos, "repeated const parameter qualifier")
-  | (_, Parser.IDENT _) :: (type_pos, Parser.IDENT type_name) :: _ ->
-      ("unsupported", type_pos, "type '" ^ type_name ^ "' is outside Nat and bool")
-  | (type_pos, Parser.IDENT type_name) :: (_, (Parser.PUBLIC | Parser.LPAREN | Parser.COMMA)) :: _ ->
-      ("unsupported", type_pos, "type '" ^ type_name ^ "' is outside Nat and bool")
-  | (type_pos, Parser.IDENT type_name) :: (_, Parser.CONST) :: _ ->
-      if next_is_equal () then
-        ("syntax", type_pos, "const requires an explicit type before its name")
-      else
-        ("unsupported", type_pos, "type '" ^ type_name ^ "' is outside Nat and bool")
-  | _ ->
-      ("syntax", default_offset, "unexpected token or incomplete input")
-
 let parse_source_string raw_source =
   let current = ref 0 in
   let history = ref [] in
   try
     if String.length raw_source > Ast.max_source_bytes then
-      raise (Ast.Refusal ("limit", 0, "source exceeds 65536 bytes"));
+      raise (Ast.Refusal ("limit", 0, Ast.source_limit));
     validate_utf8 raw_source;
     let lexbuf = Lexing.from_string raw_source in
     let state = Lexer.create ~surface:false () in
@@ -954,20 +899,20 @@ let parse_source_string raw_source =
         (0, Ast.encode (Ast.Object [("schema", Ast.Number 1); ("ast", syntax)]))
     | Holdfast_checked_parser.MenhirLibParser.Inter.Parsed_pr
         (Holdfast_checked_parser.Refused (kind, offset, message), _) ->
-        (1, Ast.encode (diagnostic raw_source (string_of_coq_string kind)
-                          (int_of_binary offset) (string_of_coq_string message)))
+        Ast.diagnostic raw_source (string_of_coq_string kind)
+          (int_of_binary offset) (string_of_coq_string message)
     | Holdfast_checked_parser.MenhirLibParser.Inter.Fail_pr_full _ ->
-        let kind, offset, message = classify_failure state lexbuf !current !history in
-        (1, Ast.encode (diagnostic raw_source kind offset message))
+        let kind, offset, message = Lexer.classify_pure_failure state lexbuf !current !history in
+        Ast.diagnostic raw_source kind offset message
     | Holdfast_checked_parser.MenhirLibParser.Inter.Timeout_pr ->
-        (1, Ast.encode (diagnostic raw_source "limit" !current "checked parser step fuel exhausted"))
+        Ast.diagnostic raw_source "limit" !current "checked parser step fuel exhausted"
   with
   | Ast.Refusal (kind, offset, message) ->
-      (1, Ast.encode (diagnostic raw_source kind offset message))
+      Ast.diagnostic raw_source kind offset message
   | Stack_overflow ->
-      (1, Ast.encode (diagnostic raw_source "limit" !current "native parser stack limit exceeded"))
+      Ast.diagnostic raw_source "limit" !current "native parser stack limit exceeded"
   | Sys_error message ->
-      (1, Ast.encode (diagnostic raw_source "io" !current message))
+      Ast.diagnostic raw_source "io" !current message
 
 let run_batch () =
   try
@@ -983,15 +928,11 @@ let run_batch () =
           try int_of_string (String.trim header)
           with Failure _ -> -1
         in
-        if count < 0 || count > Ast.max_source_bytes + 1 then begin
-          let payload = Ast.encode (diagnostic "" "limit" 0 "source exceeds 65536 bytes") in
-          output_string stdout ("1 " ^ payload ^ "\\n");
-          flush stdout
-        end else begin
+        if count < 0 || count > Ast.max_source_bytes + 1 then
+          Ast.write_batch (Ast.diagnostic "" "limit" 0 Ast.source_limit)
+        else begin
           let raw_source = really_input_string stdin count in
-          let code, payload = parse_source_string raw_source in
-          output_string stdout (string_of_int code ^ " " ^ payload ^ "\\n");
-          flush stdout
+          Ast.write_batch (parse_source_string raw_source)
         end
       end
     done
@@ -1001,23 +942,10 @@ let () =
   set_binary_mode_in stdin true;
   set_binary_mode_out stdout true;
   match Array.to_list Sys.argv with
-  | [_] ->
-      (try
-         let raw_source = read_source () in
-         let code, payload = parse_source_string raw_source in
-         print_endline payload;
-         if code <> 0 then exit code
-       with
-       | Ast.Refusal (kind, offset, message) ->
-           print_endline (Ast.encode (diagnostic "" kind offset message));
-           exit 1
-       | Sys_error message ->
-           print_endline (Ast.encode (diagnostic "" "io" 0 message));
-           exit 1)
+  | [_] -> Ast.run_single parse_source_string
   | [_; "--batch"] -> run_batch ()
   | _ ->
-      print_endline (Ast.encode (diagnostic "" "syntax" 0 "expected no arguments"));
-      exit 1
+      Ast.write_single (Ast.diagnostic "" "syntax" 0 "expected no arguments")
 """
 
 
