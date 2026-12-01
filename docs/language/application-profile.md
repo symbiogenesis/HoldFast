@@ -36,6 +36,13 @@ also establishes stability for the view's lifetime.
 Each allocating operation declares its effect and what happens when allocation
 fails, including whether the host terminates the process. A bounded caller can
 use an adapter with caller-supplied storage and explicit capacity failure.
+Add allocator-generic collection interfaces when a named client needs the same
+collection operations with different allocation policies.
+
+A scoped allocator may report when tracked allocations cross a memory-pressure
+threshold. Document which allocations it counts, the units, and when it
+observes a crossing. The [admitted memory budget](../extensions/assurance-profiles.md#what-complete-coverage-must-mean)
+accounts for reservations and retained backing across the composition.
 
 The profile specifies how shared object graphs are reclaimed, including cycles,
 and accounts for allocations, retained handles, and collection. The test graph
@@ -107,6 +114,11 @@ assumptions separately for application code and the foreign runtime.
 | Reentrancy and closure | Retained callbacks use live state. Unsubscribing prevents further authorized effects according to the binding, including callbacks already in flight. Every file and registration has one accountable close. |
 | Commit, interruption and restart | Inject loss before submission, after durable commit but before reply, and after process restart. Reconcile by operation identity. Replaying the same key produces at most one durable side effect within the promised interval. |
 | Daily use | Record setup and authoring time, first useful diagnostic and edit-to-run latency, annotations, repairs after the two changes, framework glue, allocation or copying at the binding, peak memory and request latency. Include failed and abandoned attempts. |
+
+For a workload with a scoped allocator, record peak live payload bytes, peak
+backing consumed including padding and backing awaiting reclamation, and any
+reserved capacity. The [fixed-capacity arena trial](systems-profile.md#fixed-capacity-arena-trial)
+illustrates these measurements for a bump allocator.
 
 Use the [adoption protocol](../assurance/workflow-contract.md#first-release-qualification-and-adoption)
 to judge usability against the frozen task. A successful host-native run supplies

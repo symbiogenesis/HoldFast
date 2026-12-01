@@ -170,7 +170,7 @@ Complete requires property-by-boundary coverage, following the platform's [cover
 | --- | --- | --- |
 | Functional behavior | Specified request response | Express intent independently of implementation |
 | Safety | No invalid access on admitted inputs | Include foreign calls, callbacks, generated code, aliases and failures |
-| Resources | Admitted memory budget | Count stack, frames, metadata, retained buffers and reclamation delay |
+| Resources | Admitted memory budget | Count stack, frames, metadata and backing reservations for their full lifetimes, including foreign retention and reclamation delay |
 | Progress | Allowed terminal result per admitted request | Establish scheduler/device premises; fairness is no deadline |
 | Security | Policy confines authority and information | Functional equivalence and memory safety imply neither guarantee |
 | Executable correspondence | Source properties hold of shipped image | Connect lowering, optimization, linkage and runtime |
@@ -259,7 +259,7 @@ specifies checked interpretation and concrete-law requirements.
 | --- | --- | --- |
 | Policy semantics | Claim status and mixed-assurance rules on bounded core | Reject an unproved exported clause under every preset, a flag-only contract downgrade, scratch claims used as facts, invented invariants, unresolved safety goals, hidden assumptions and unjustified optimizations |
 | Ordinary application | Parser, collection and service using application interfaces alone | Add one checked public functional guarantee with executable reuse and show what a caller gains. [Trial](#ordinary-application-trial) |
-| Later systems boundary | Separately commissioned arena and hardware-facing async operation through cancellation, late completion, errors and exhaustion | Establish when backing becomes reusable under cancellation and quiescence rules; this extension is no first synchronous-release dependency |
+| Later systems boundary | [Fixed-capacity arena and hardware-facing async operation](../language/systems-profile.md#fixed-capacity-arena-trial) | Preserve state on capacity refusal, establish when backing becomes reusable, and account for the reservation under the admitted memory budget |
 | Complete release | Requirements over declared closure and endpoint | Dependency changes, callbacks, foreign interfaces and generated code invalidate affected evidence in test |
 | Maintenance | Representation change, concurrency, new failure path, replaced library | Separate executable/specification churn, proof repair, checking cost and target resources |
 
