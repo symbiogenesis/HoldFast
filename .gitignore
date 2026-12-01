@@ -13,6 +13,7 @@
 # Derived tool environments, caches, and build outputs.
 /out/
 /build/
+/sail_smt_cache
 __pycache__/
 .ruff_cache/
 .rumdl_cache/
