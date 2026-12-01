@@ -795,6 +795,43 @@ def _packet_operator_boundary() -> None:
                 ensure(diagnostic in str(refused.exception), str(refused.exception))
 
 
+def _packet_sibling_bindings_keep_representations() -> None:
+    root = TOOLS.parent
+    packet = (root / holdfast_first_slice.EXAMPLE).read_bytes()
+    insertion = b"    return acc;"
+    ensure(packet.count(insertion) == 1, "packet checksum lost its final return")
+    branches = b"""    if (rawLen != 4u8)
+    {
+        let probe = 1u8;
+    }
+    else
+    {
+        let probe = 256usize;
+        if (probe == 0usize) { acc = 0u8; }
+    }
+"""
+    reused = packet.replace(insertion, branches + insertion)
+    renamed = reused.replace(b"probe = 256usize;\n        if (probe", b"wideProbe = 256usize;\n        if (wideProbe")
+    with parser.cached_build(root) as compiled:
+        reused_ast = parser.parse_source(compiled, reused, surface=True)
+        renamed_ast = parser.parse_source(compiled, renamed, surface=True)
+    checked = holdfast_elaborate.elaborate(reused, reused_ast)
+    ensure(not solver_ledger.ledger(checked.gallina), "sibling bindings changed the source proof")
+    with raises(ValueError, msg="packet C lowered two runtime widths to the same binding") as refused:
+        holdfast_first_slice.lower_to_c(reused, reused_ast, checked=checked)
+    site = reused.index(b"probe = 256usize")
+    ensure(f"ComputePacketChecksum reuses runtime binding 'probe' at byte {site}" in str(refused.exception),
+           f"reuse diagnostic missed the second binder: {refused.exception}")
+
+    generated, _ = holdfast_first_slice.lower_to_c(renamed, renamed_ast)
+    with tempfile.TemporaryDirectory() as temporary:
+        executable = Path(temporary) / "packet"
+        subprocess.run(["cc", "-std=c11", "-x", "c", "-", "-o", str(executable)], input=generated.encode(),
+                       check=True, timeout=30)
+        ensure(subprocess.run([str(executable)], check=False, timeout=5).returncode == 0,
+               "distinct packet bindings changed the checksum verdict")
+
+
 def _packet_contextual_literals() -> None:
     root = TOOLS.parent
     source = (root / "examples/first_slice.hf").read_bytes()
@@ -912,6 +949,7 @@ def cases() -> list[Case]:
         Case("packet-compound-updates-read-before-writing", _packet_compound_updates, lane="guest"),
         Case("packet-affine-index-and-neutral-accumulator", _packet_affine_index_and_neutral_update, lane="guest"),
         Case("packet-lowering-requires-supported-scalar-operators", _packet_operator_boundary, lane="guest"),
+        Case("packet-lowering-refuses-reused-sibling-bindings", _packet_sibling_bindings_keep_representations, lane="guest"),
         Case("packet-contextual-literals-match-explicit-representations", _packet_contextual_literals, lane="guest"),
         Case("packet-lowering-requires-the-pilot-entry-abi", _packet_entry_abi, lane="guest"),
     ]

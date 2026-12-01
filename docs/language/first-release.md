@@ -472,7 +472,9 @@ packet is a shared `in` borrow, and `ValidatedPacket` carries an `in` view with
 that region. The four payload-free error cases have fixed discriminants in
 declaration order. Region parameter names can change without affecting the ABI.
 Binary comparisons use checked scalar representations. Structural equality
-and operators outside the supported packet subset refuse at lowering.
+and operators outside the supported packet subset refuse at lowering. Runtime
+bindings need distinct names within each lowered function. Lowering reports
+the source location of a repeated name, including in sibling branches.
 
 The generated C harness uses one backing array. Cursor and logical base start
 at the same offset and advance together when forming a slice. The harness

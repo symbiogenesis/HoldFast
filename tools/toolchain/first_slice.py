@@ -1436,6 +1436,7 @@ def _lower_function_to_c(
     else:
         c_ret = _c_scalar_type(ret_type)
 
+    binding_names = {name for name, _ in signature.parameters}
     for pname, ptype in signature.parameters:
         if ptype is None:
             raise ValueError(f"parameter {pname} of {fname} has no checked runtime representation")
@@ -1448,29 +1449,29 @@ def _lower_function_to_c(
     local_spans: list[str] = []
     local_scalars: list[tuple[str, str]] = []
 
-    def add_local_span(vname: str) -> None:
-        if vname not in local_spans and vname not in ptr_spans:
-            local_spans.append(vname)
-
-    def add_local_scalar(c_ty: str, vname: str) -> None:
-        if all(existing != vname for _, existing in local_scalars):
-            local_scalars.append((c_ty, vname))
+    def claim_local_name(statement: dict[str, object]) -> str:
+        binder = cast("dict[str, object]", statement["name"])
+        name = _node_text(binder)
+        if name in binding_names:
+            start = cast("list[int]", binder["span"])[0]
+            raise ValueError(f"packet function {fname} reuses runtime binding '{name}' at byte {start}")
+        binding_names.add(name)
+        return name
 
     def collect_locals(stmts: list[dict[str, object]]) -> None:
         for st in stmts:
             skind = str(st.get("kind", ""))
             if skind in ("var", "let", "typed_local"):
-                vname = _node_text(st.get("name"))
+                vname = claim_local_name(st)
                 representation = runtime.representation(st)
                 if representation == "Span":
-                    add_local_span(vname)
+                    local_spans.append(vname)
                 elif representation == "Nat":
                     raise ValueError(f"packet local {vname} requires an explicit type annotation or suffix")
                 else:
-                    add_local_scalar(_c_scalar_type(representation), vname)
+                    local_scalars.append((_c_scalar_type(representation), vname))
             elif skind == "foreach":
-                iname = _node_text(st.get("name"))
-                add_local_scalar("unsigned long", iname)
+                local_scalars.append(("unsigned long", claim_local_name(st)))
                 fbody = st.get("body")
                 if isinstance(fbody, dict):
                     collect_locals(cast("list[dict[str, object]]", fbody.get("statements", [])))
@@ -1497,8 +1498,7 @@ def _lower_function_to_c(
                 return f"&{vname}"
         raise ValueError(f"expected Span variable in {fname}, got {expr!r}")
 
-    used_names = {*(name for name, _ in signature.parameters), *(name for _, name in local_scalars),
-                  *local_spans, *function_names, "out"}
+    used_names = binding_names | function_names | {"out"}
     backing = "backing"
     while backing in used_names:
         backing += "_"
@@ -1512,7 +1512,7 @@ def _lower_function_to_c(
             temp_index += 1
             if name not in used_names:
                 used_names.add(name)
-                add_local_scalar(c_ty, name)
+                local_scalars.append((c_ty, name))
                 return name
 
     def ordered(nodes: list[dict[str, object]], prefix: list[str]) -> list[str]:

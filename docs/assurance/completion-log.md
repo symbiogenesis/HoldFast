@@ -2619,6 +2619,13 @@ widths, and proof erasure. Whole-source correspondence remains open.
 [Lowering controls](../../tools/tests/test_holdfast_first_slice.py) ·
 [Proof erasure](../../tools/tests/test_holdfast_packet_erasure.py)
 
+Packet lowering refuses repeated runtime binding names at the second binder.
+In the sibling-branch regression, the old C lowering stored a `usize` value
+in the `u8` local from the other branch and changed the checksum result. The
+renamed case compiles and passes the packet harness. All eight existing packet
+C sources match their previous bytes.
+[Sibling binding control](../../tools/tests/test_holdfast_first_slice.py#_packet_sibling_bindings_keep_representations)
+
 The [packet ABI control](../../tools/tests/test_holdfast_first_slice.py#_packet_entry_abi)
 lowers a region rename and an explicit type argument to the same C apart from
 the source digest. Independently elaborated controls
