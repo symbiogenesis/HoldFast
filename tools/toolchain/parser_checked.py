@@ -16,13 +16,13 @@ import tarfile
 import tempfile
 import threading
 import time
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import cast
 
 from toolchain import (
+    menhir_fork,
     migration,
     proofenv,
     pyversion,
@@ -43,21 +43,9 @@ from toolchain.atomic import atomic_path, publish_report
 from toolchain.hashing import file_sha256, read_bounded
 from toolchain.hashing import sha256_bytes as _sha256
 
-SOURCE_REVISION = "37749ba2dd53cb3f04af783abe1c2eccfbf717d2"
-ARCHIVE_QUERY = f"sha={SOURCE_REVISION}&exclude_paths=releases%2Cbenchmarks%2Ctest%2Cwww"
-ARCHIVE_URL = f"https://gitlab.inria.fr/api/v4/projects/fpottier%2Fmenhir/repository/archive.tar.gz?{ARCHIVE_QUERY}"
-ARCHIVE_SHA512 = (
-    "45adf3b3a62b0c3e3e0eea9fa85b99ee50835047e52b640c9daa4a18e054be4f78"
-    "d728ceb4e3860c15bd15ab481ae41611720acda928b8de9cf8db579e4565ac"
-)
-GENERATOR_VERSION = "unreleased"
-VERSION_GUARD = f"require_{GENERATOR_VERSION}"
-RELEASE_GUARD = f"require_{proofenv.MENHIR_VERSION}"
-SOURCE_DIRECTORY = f"menhir-{SOURCE_REVISION}-{SOURCE_REVISION}"
-GENERATOR_TARGET = "executable/stage2/main.exe"
-GENERATOR_BINARY = Path(SOURCE_DIRECTORY) / "_build/default" / GENERATOR_TARGET
-VALIDATOR_COMPLETE_SHA256 = "c7e1f4f25be2a4371d06dd1d01ea2adb21d889c1c18739ebf74afca8408b4f64"
-VALIDATOR_COMPLETE_CANDIDATE_SHA256 = "1a284ece0e5b547e2b816c0f7623ee1ee628d30385f5d3dde4dd1a180589cb66"
+VERSION_GUARD = f"require_{menhir_fork.GENERATOR_VERSION}"
+RELEASE_GUARD = "require_20260209"
+VALIDATOR_COMPLETE_SHA256 = "75344444f0b48442a9aa5897d1a358d68e772227ab7e2b670304cb0a3f7491ee"
 VERSION_SHA256 = "bf43f3514119a5e7898415b08d4b85632f2bdc7188ce30a6eeab40359870fc9d"
 LICENSES = {
     "LICENSE": "9c97527b92b577647880abd2a5eaf5bf0f3b3df1bd09d9f93fc4e103eb1d30d5",
@@ -91,7 +79,6 @@ PURE_TERMINALS: tuple[str, ...] = (
 # Keep a reviewed digest of the common productions so a syntax change also
 # requires review of the checked semantic actions and proofs.
 PURE_PRODUCTIONS_SHA256 = "187d0f60387c52297df8936b4e5af7a8aebd5822d394be7af004dda6f20e2fec"
-MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 TIMEOUT = 180
 
 FROZEN_QUERY = """From MenhirLib Require Import Automaton Interpreter Validator_complete.
@@ -1076,44 +1063,6 @@ let format_expression _ _ : Ast.node * int * bool = raise Error
     return _pure_grammar(template, rules), token_stub
 
 
-def _repair_validator_items_map(source: bytes, *, reference: bool = False) -> bytes:
-    """Keep IsItemsMap abstract in is_validator_forall_items so rocqchk does not unroll items_map."""
-    if _sha256(source) != VALIDATOR_COMPLETE_SHA256:
-        raise ValueError("unsupported Menhir Validator_complete source; items_map repair refused")
-    if reference:
-        return source
-    old_block = (
-        "Proof.\n"
-        "  intros -> Hval1 Hval2 Val st prod fut lookahead (pos & -> & Hlookahead).\n"
-        "  rewrite /forallb_items StateProdPosMap.fold_1 in Val.\n"
-        "  assert (match future_of_prod prod pos with\n"
-        "          | [] => b1 st prod pos (find_items_map (items_map ()) st prod pos)\n"
-        "          | s :: fut' => b2 st prod pos (find_items_map (items_map ()) st prod pos) s fut'\n"
-        "          end = true).\n"
-        "  - unfold find_items_map in *.\n"
-        "    assert (Hfind := @StateProdPosMap.find_2 _ (items_map ()) (st, prod, pos))."
-    )
-    new_block = (
-        "Proof.\n"
-        "  intros Him Hval1 Hval2 Val st prod fut lookahead (pos & -> & Hlookahead).\n"
-        "  rewrite -Him in Hlookahead.\n"
-        "  rewrite /forallb_items StateProdPosMap.fold_1 in Val.\n"
-        "  assert (match future_of_prod prod pos with\n"
-        "          | [] => b1 st prod pos (find_items_map im st prod pos)\n"
-        "          | s :: fut' => b2 st prod pos (find_items_map im st prod pos) s fut'\n"
-        "          end = true).\n"
-        "  - unfold find_items_map in *.\n"
-        "    assert (Hfind := @StateProdPosMap.find_2 _ im (st, prod, pos))."
-    )
-    text = source.decode("utf-8")
-    if text.count(old_block) != 1:
-        raise ValueError("unsupported Validator_complete proof opening")
-    candidate = text.replace(old_block, new_block, 1).encode("utf-8")
-    if _sha256(candidate) != VALIDATOR_COMPLETE_CANDIDATE_SHA256:
-        raise ValueError("Menhir Validator_complete repair differs from the reviewed candidate")
-    return candidate
-
-
 def _check_closed_assumptions(reading: str, expected_count: int) -> None:
     """Refuse any concrete theorem whose Print Assumptions output is not closed."""
     lines = [line.strip() for line in reading.strip().splitlines() if line.strip()]
@@ -1123,20 +1072,20 @@ def _check_closed_assumptions(reading: str, expected_count: int) -> None:
 
 def _support_sources(archive: bytes) -> dict[str, bytes]:
     """Read only the needed regular files from the authenticated immutable archive."""
-    if len(archive) > MAX_ARCHIVE_BYTES or hashlib.sha512(archive).hexdigest() != ARCHIVE_SHA512:
+    if len(archive) > menhir_fork.MAX_ARCHIVE_BYTES or hashlib.sha512(archive).hexdigest() != menhir_fork.ARCHIVE_SHA512:
         raise ValueError("Menhir archive digest differs from the selected source")
     selected = {f"coq-menhirlib/src/{name}.v" for name in MODULES}
     selected.update(("coq-menhirlib/src/_CoqProject", *LICENSES))
     sources: dict[str, bytes] = {}
     total = 0
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as bundle:
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as bundle:
         for ordinal, member in enumerate(bundle):
             if ordinal > 5000:
                 raise ValueError("Menhir archive exceeds its member bound")
             parts = PurePosixPath(member.name).parts
-            if len(parts) == 1 and member.isdir():
+            if parts == (menhir_fork.SOURCE_DIRECTORY,) and member.isdir():
                 continue
-            if (len(parts) < 2 or PurePosixPath(member.name).is_absolute()
+            if (len(parts) < 2 or parts[0] != menhir_fork.SOURCE_DIRECTORY
                     or ".." in parts or "\\" in member.name):
                 raise ValueError("unsafe Menhir archive member")
             relative = PurePosixPath(*parts[1:]).as_posix()
@@ -1145,16 +1094,17 @@ def _support_sources(archive: bytes) -> dict[str, bytes]:
             if relative in sources or not member.isfile() or member.size < 0:
                 raise ValueError("ambiguous or non-regular Menhir source")
             total += member.size
-            if total > MAX_ARCHIVE_BYTES:
+            if total > menhir_fork.MAX_ARCHIVE_BYTES:
                 raise ValueError("Menhir support sources exceed their byte bound")
             stream = bundle.extractfile(member)
             if stream is None:
                 raise ValueError("unreadable Menhir archive source")
             with stream:
-                sources[relative] = read_bounded(stream, MAX_ARCHIVE_BYTES)
+                sources[relative] = read_bounded(stream, menhir_fork.MAX_ARCHIVE_BYTES)
     if set(sources) != selected:
         raise ValueError("Menhir archive omits selected support sources")
-    for name, wanted in (*LICENSES.items(), ("coq-menhirlib/src/Version.v", VERSION_SHA256)):
+    for name, wanted in (*LICENSES.items(), ("coq-menhirlib/src/Version.v", VERSION_SHA256),
+                         ("coq-menhirlib/src/Validator_complete.v", VALIDATOR_COMPLETE_SHA256)):
         if _sha256(sources[name]) != wanted:
             raise ValueError(f"Menhir reviewed source differs: {name}")
     return sources
@@ -1205,6 +1155,7 @@ def _run(arguments: list[str], directory: Path, log: Path,
 def _inputs(root: Path) -> dict[str, str]:
     return {name: file_sha256(root / name) for name in (
         "tools/opam/rocq.lock", "tools/opam/menhir.lock", "tools/toolchain/parser_checked.py", "tools/toolchain/proofenv.py",
+        "tools/toolchain/menhir_fork.py",
         "tools/toolchain/_isolated_worker.py", "tools/toolchain/hashing.py", "tools/toolchain/atomic.py",
         "tools/toolchain/parser/ast.ml", "tools/toolchain/parser/parser.mly",
         "tools/toolchain/parser/lexer.mll", "examples/pure.hf",
@@ -1212,7 +1163,7 @@ def _inputs(root: Path) -> dict[str, str]:
 
 
 def _toolchain(root: Path, directory: Path, steps: list[dict[str, object]]) -> dict[str, object]:
-    holdfast_parser._locked_versions(root)
+    generator_tools = menhir_fork.locked_versions(root)
     lock = (root / "tools/opam/rocq.lock").read_text(encoding="utf-8")
     runtime_tcb = solver_ledger.locked_runtime_tcb(lock)
     if findings := solver_ledger.verify_critical_bug_register(lock):
@@ -1232,10 +1183,14 @@ def _toolchain(root: Path, directory: Path, steps: list[dict[str, object]]) -> d
                            directory / "tool-path.stdout", steps).strip())
     if not binary_dir.is_absolute():
         raise ValueError("opam returned a relative support tool directory")
-    generator = _run(_opam(["menhir", "--version"], switch=proofenv.MENHIR_SWITCH), root,
-                     directory / "menhir.stdout", steps).strip()
-    if generator != f"menhir, version {proofenv.MENHIR_VERSION}":
-        raise ValueError("Menhir generator executable differs from the locked release")
+    generator_dune = _run(_opam(["dune", "--version"], switch=proofenv.MENHIR_SWITCH), root,
+                          directory / "menhir-dune.stdout", steps).strip()
+    if generator_dune != generator_tools["dune"]:
+        raise ValueError("Menhir build Dune differs from the project switch")
+    generator_ocaml = _run(_opam(["ocamlc", "-version"], switch=proofenv.MENHIR_SWITCH), root,
+                           directory / "menhir-ocaml.stdout", steps).strip()
+    if generator_ocaml != generator_tools["ocaml-base-compiler"]:
+        raise ValueError("Menhir build OCaml compiler differs from the project switch")
     generator_bin = Path(_run(["opam", "var", "bin", "--switch", proofenv.MENHIR_SWITCH], root,
                               directory / "menhir-tool-path.stdout", steps).strip())
     if not generator_bin.is_absolute():
@@ -1245,12 +1200,12 @@ def _toolchain(root: Path, directory: Path, steps: list[dict[str, object]]) -> d
         "generator_switch": proofenv.MENHIR_SWITCH,
         "rocq": version.strip(),
         "ocamlc": compiler,
-        "menhir": generator,
+        "generator_dune": generator_dune,
+        "generator_ocamlc": generator_ocaml,
         "runtime_tcb": runtime_tcb,
         "binary_sha256": {
             **{name: file_sha256(binary_dir / name)
                for name in ("rocq", "rocqchk", "ocamlc", "ocamlopt", "ocamllex")},
-            "menhir": file_sha256(generator_bin / "menhir"),
             **{f"menhir_switch_{name}": file_sha256(generator_bin / name)
                for name in ("dune", "ocamlc", "ocamlopt")},
         },
@@ -1316,18 +1271,18 @@ def _runtime(directory: Path, steps: list[dict[str, object]]) -> dict[str, objec
     return {"config": config, "load_path": load_path, "files_sha256": files}
 
 
-def _stage(sources: dict[str, bytes], directory: Path, *, reference: bool) -> None:
+def _staged_name(path: str) -> str:
+    if path == "LICENSE":
+        return "LICENSE.generator"
+    if path == "coq-menhirlib/LICENSE":
+        return "LICENSE.support"
+    return path.removeprefix("coq-menhirlib/src/")
+
+
+def _stage(sources: dict[str, bytes], directory: Path) -> None:
     directory.mkdir()
     for path, source in sources.items():
-        relative = path.removeprefix("coq-menhirlib/src/")
-        # The selected license notices accompany every private build tree.
-        if path in LICENSES:
-            relative = "LICENSE.generator" if path == "LICENSE" else "LICENSE.support"
-        if relative == "Validator_complete.v":
-            content = _repair_validator_items_map(source, reference=reference)
-        else:
-            content = source
-        (directory / relative).write_bytes(content)
+        (directory / _staged_name(path)).write_bytes(source)
 
 
 def _compile(directory: Path, steps: list[dict[str, object]], *, jobs: int | None = None) -> None:
@@ -1340,14 +1295,14 @@ def _compile(directory: Path, steps: list[dict[str, object]], *, jobs: int | Non
 
 def _build_generator(archive: bytes, directory: Path, steps: list[dict[str, object]]) -> Path:
     """Build the generator from the authenticated archive."""
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as bundle:
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as bundle:
         bundle.extractall(directory, filter="data")
     _run(["opam", "exec", "--switch", proofenv.MENHIR_SWITCH, "--",
-          "dune", "build", "--profile", "release", "--display", "quiet", GENERATOR_TARGET],
-         directory / SOURCE_DIRECTORY, directory / "generator-build.stdout", steps)
-    generator = directory / GENERATOR_BINARY
+          "dune", "build", "--profile", "release", "--display", "quiet", menhir_fork.GENERATOR_TARGET],
+         directory / menhir_fork.SOURCE_DIRECTORY, directory / "generator-build.stdout", steps)
+    generator = directory / menhir_fork.GENERATOR_BINARY
     version = _run([str(generator), "--version"], directory, directory / "generator-version.stdout", steps).strip()
-    _require(version == f"menhir, version {GENERATOR_VERSION}", "checked Menhir generator has the wrong version")
+    _require(version == f"menhir, version {menhir_fork.GENERATOR_VERSION}", "checked Menhir generator has the wrong version")
     return generator
 
 
@@ -1395,6 +1350,7 @@ RUNTIME_INPUT_PATHS = (
     _GRAMMAR_PATH,
     "tools/opam/menhir.lock",
     "tools/opam/rocq.lock",
+    "tools/toolchain/menhir_fork.py",
     "tools/toolchain/proofenv.py",
 )
 
@@ -1421,8 +1377,8 @@ def _runtime_inputs(root: Path) -> dict[str, str]:
         **files,
         "holdfast_pure_grammar_mly_sha256": grammar_digest,
         "checked_token_stub_ml_sha256": token_stub_digest,
-        "archive_sha512": ARCHIVE_SHA512,
-        "validator_complete_candidate_sha256": VALIDATOR_COMPLETE_CANDIDATE_SHA256,
+        "archive_sha512": menhir_fork.ARCHIVE_SHA512,
+        "validator_complete_sha256": VALIDATOR_COMPLETE_SHA256,
         "holdfast_pure_ast_v_sha256": _text_digest(HOLDFAST_PURE_AST_V),
         "holdfast_pure_proofs_v_sha256": _text_digest(HOLDFAST_PURE_PROOFS_V),
         "holdfast_pure_extraction_v_sha256": _text_digest(HOLDFAST_PURE_EXTRACTION_V),
@@ -1516,14 +1472,11 @@ def _read_runtime(directory: Path, wanted: dict[str, str]) -> holdfast_parser.Bu
     return holdfast_parser.Build(directory, exe, receipt)
 
 
-def _install_runtime_build(root: Path, source_tree: Path, contents: bytes | None = None) -> holdfast_parser.Build:
+def _install_runtime_build(root: Path, source_tree: Path) -> holdfast_parser.Build:
     cache = _runtime_root()
     wanted = _runtime_inputs(root)
     directory = _runtime_entry(cache, wanted)
     with holdfast_parser._file_lock(directory / "runtime.lock", timeout=TIMEOUT):
-        if contents is not None:
-            with holdfast_parser._file_lock(cache / "runtime.lock", timeout=TIMEOUT), atomic_path(cache / "menhir.tar.gz") as pending_tar:
-                pending_tar.write_bytes(contents)
         return _publish_runtime_build(directory, source_tree, wanted)
 
 
@@ -1544,34 +1497,29 @@ def ensure_checked_build(root: Path | None = None, *, archive: Path | None = Non
 def _build_runtime(repo: Path, cache: Path, directory: Path,
                    wanted: dict[str, str], archive: Path | None) -> holdfast_parser.Build:
     stage_dir = cache / "stage"
-    generator = stage_dir / GENERATOR_BINARY
+    contents = menhir_fork.read_archive(archive) if archive is not None else None
+    generator = menhir_fork.ensure_generator(repo)
     stage_inputs = {
-        "archive_sha512": ARCHIVE_SHA512,
-        "validator_complete_candidate_sha256": VALIDATOR_COMPLETE_CANDIDATE_SHA256,
+        "archive_sha512": menhir_fork.ARCHIVE_SHA512,
+        "validator_complete_sha256": VALIDATOR_COMPLETE_SHA256,
         "menhir_lock": wanted["tools/opam/menhir.lock"],
         "rocq_lock": wanted["tools/opam/rocq.lock"],
+        "generator_sha256": file_sha256(generator),
     }
     stamp_path = stage_dir / "menhirlib.json"
     reuse_stage = False
-    if stamp_path.is_file() and generator.is_file() and all((stage_dir / f"{name}.vo").is_file() for name in MODULES):
+    if stamp_path.is_file() and all((stage_dir / f"{name}.vo").is_file() for name in MODULES):
         try:
-            reuse_stage = json.loads(_read_file_bytes(stamp_path).decode("utf-8")) == {
-                **stage_inputs, "generator_sha256": file_sha256(generator),
-            }
+            reuse_stage = json.loads(_read_file_bytes(stamp_path).decode("utf-8")) == stage_inputs
         except (OSError, UnicodeDecodeError, ValueError):
             reuse_stage = False
     steps: list[dict[str, object]] = []
     if not reuse_stage:
         shutil.rmtree(stage_dir, ignore_errors=True)
-        cached_tar = cache / "menhir.tar.gz"
-        contents = _archive(cached_tar, cache) if archive is None and cached_tar.is_file() else None
-        if contents is None or hashlib.sha512(contents).hexdigest() != ARCHIVE_SHA512:
-            contents = _archive(archive, cache)
-        sources = _support_sources(contents)
-        _stage(sources, stage_dir, reference=False)
-        generator = _build_generator(contents, stage_dir, steps)
+        sources = _support_sources(contents if contents is not None else menhir_fork.read_archive())
+        _stage(sources, stage_dir)
         _compile(stage_dir, steps)
-        publish_report(stamp_path, {**stage_inputs, "generator_sha256": file_sha256(generator)})
+        publish_report(stamp_path, stage_inputs)
     mly_source = _read_file_bytes(repo / _GRAMMAR_PATH).decode("utf-8")
     pure_mly, token_stub = _emit_checked_grammar_sources(mly_source, CHECKED_GRAMMAR_TEMPLATE)
     _compile_grammar_and_extract(stage_dir, pure_mly, generator, steps)
@@ -1773,19 +1721,9 @@ def trace_worker_pids() -> tuple[int, int]:
         return proc.pid, int(reply[1])
 
 
-def _archive(path: Path | None, directory: Path) -> bytes:
-    if path is not None:
-        with path.open("rb") as stream:
-            return read_bounded(stream, MAX_ARCHIVE_BYTES)
-    with urllib.request.urlopen(ARCHIVE_URL, timeout=TIMEOUT) as response:
-        source = read_bounded(response, MAX_ARCHIVE_BYTES)
-    (directory / "menhir.tar.gz").write_bytes(source)
-    return source
-
-
-def _observations(candidate: Path, reference: Path, guard: str,
+def _observations(candidate: Path, repeat: Path, guard: str,
                   steps: list[dict[str, object]]) -> dict[str, str]:
-    probes = {candidate / "Frozen.v": FROZEN_QUERY, reference / "Frozen.v": FROZEN_QUERY,
+    probes = {candidate / "Frozen.v": FROZEN_QUERY, repeat / "Frozen.v": FROZEN_QUERY,
               candidate / "Assumptions.v": ASSUMPTIONS_QUERY,
               candidate / "VersionAccepted.v": guard,
               candidate / "VersionRefused.v": guard.replace(VERSION_GUARD, RELEASE_GUARD)}
@@ -1814,15 +1752,15 @@ def qualify(root: Path, *, archive: Path | None = None) -> dict[str, object]:
             inputs = _inputs(root)
             tools = _toolchain(root, directory, steps)
             runtime = _runtime(directory, steps)
-            contents = _archive(archive, directory)
+            contents = menhir_fork.read_archive(archive)
             sources = _support_sources(contents)
             generator = _build_generator(contents, directory, steps)
             generator_sha256 = file_sha256(generator)
             mly_source = (root / _GRAMMAR_PATH).read_text(encoding="utf-8")
             pure_mly, token_stub = _emit_checked_grammar_sources(mly_source, CHECKED_GRAMMAR_TEMPLATE)
-            candidate, reference = directory / "candidate", directory / "reference"
-            _stage(sources, candidate, reference=False)
-            _stage(sources, reference, reference=True)
+            candidate, repeat = directory / "candidate", directory / "repeat"
+            _stage(sources, candidate)
+            _stage(sources, repeat)
             tree_jobs = max(1, (os.process_cpu_count() or 2) // 2)
 
             def _build_tree(tree: Path) -> list[dict[str, object]]:
@@ -1835,27 +1773,27 @@ def qualify(root: Path, *, archive: Path | None = None) -> dict[str, object]:
                 return tree_steps
 
             with ThreadPoolExecutor(max_workers=2) as pool:
-                cand_steps, ref_steps = list(pool.map(_build_tree, (candidate, reference)))
+                cand_steps, repeat_steps = list(pool.map(_build_tree, (candidate, repeat)))
             steps.extend(cand_steps)
-            steps.extend(ref_steps)
+            steps.extend(repeat_steps)
             generated_v = (candidate / "HoldFastPureGrammar.v").read_bytes()
-            _require(bool(generated_v) and generated_v == (reference / "HoldFastPureGrammar.v").read_bytes(),
+            _require(bool(generated_v) and generated_v == (repeat / "HoldFastPureGrammar.v").read_bytes(),
                      "fresh menhir --rocq --strict generation changed HoldFastPureGrammar.v bytes")
             _require(f"MenhirLib.Version.{VERSION_GUARD}".encode() in generated_v,
                      "generated HoldFastPureGrammar.v omits the MenhirLib version guard")
             extracted_ml = (candidate / "holdfast_checked_parser.ml").read_bytes()
             extracted_mli = (candidate / "holdfast_checked_parser.mli").read_bytes()
-            _require(bool(extracted_ml) and extracted_ml == (reference / "holdfast_checked_parser.ml").read_bytes()
-                     and bool(extracted_mli) and extracted_mli == (reference / "holdfast_checked_parser.mli").read_bytes(),
+            _require(bool(extracted_ml) and extracted_ml == (repeat / "holdfast_checked_parser.ml").read_bytes()
+                     and bool(extracted_mli) and extracted_mli == (repeat / "holdfast_checked_parser.mli").read_bytes(),
                      "fresh Rocq extraction changed holdfast_checked_parser.ml/.mli bytes")
             outputs = {str(tree.name): {f"{name}.vo": file_sha256(tree / f"{name}.vo")
-                                       for name in ALL_MODULES} for tree in (candidate, reference)}
+                                       for name in ALL_MODULES} for tree in (candidate, repeat)}
             frozen = (candidate / "frozen.stdout").read_bytes()
-            _require(bool(frozen) and frozen == (reference / "frozen.stdout").read_bytes(),
-                     "same-prover Menhir public types, bodies, universes or assumptions differ")
+            _require(bool(frozen) and frozen == (repeat / "frozen.stdout").read_bytes(),
+                     "fresh Menhir support readings differ")
             proofs_reading = (candidate / "holdfastpureproofs.stdout").read_text(encoding="utf-8")
-            _require(proofs_reading.encode() == (reference / "holdfastpureproofs.stdout").read_bytes(),
-                     "concrete checked-parser assumption reading differs between candidate and reference")
+            _require(proofs_reading.encode() == (repeat / "holdfastpureproofs.stdout").read_bytes(),
+                     "fresh concrete checked-parser assumption readings differ")
             _check_closed_assumptions(proofs_reading, len(THEOREMS))
             (candidate / "Assumptions.v").write_text(ASSUMPTIONS_QUERY, encoding="utf-8", newline="")
             guard = f"From MenhirLib Require Version.\nDefinition generator_version : unit := Version.{VERSION_GUARD}.\n"
@@ -1903,7 +1841,7 @@ def qualify(root: Path, *, archive: Path | None = None) -> dict[str, object]:
             )
             passed_fixtures = holdfast_parser._run_pure_fixtures(checked_build)
             if (root / "tools/toolchain/parser/parser.mly").is_file():
-                _install_runtime_build(root, candidate, contents)
+                _install_runtime_build(root, candidate)
                 reset_checked_worker()
             examples_verified: dict[str, str] = {}
             for rel_example in ("examples/pure.hf", "examples/constants.hf", "examples/expressions.hf"):
@@ -1922,36 +1860,26 @@ def qualify(root: Path, *, archive: Path | None = None) -> dict[str, object]:
             _require(file_sha256(generator) == generator_sha256, "checked Menhir generator changed during qualification")
             _require(_runtime(directory, steps) == runtime,
                      "support installed library inputs changed during execution")
-            for tree, vc_wanted in (
-                (candidate, VALIDATOR_COMPLETE_CANDIDATE_SHA256),
-                (reference, VALIDATOR_COMPLETE_SHA256),
-            ):
+            for tree in (candidate, repeat):
                 for path, source in sources.items():
-                    name = path.removeprefix("coq-menhirlib/src/")
-                    if path in LICENSES:
-                        name = "LICENSE.generator" if path == "LICENSE" else "LICENSE.support"
-                    digest = vc_wanted if name == "Validator_complete.v" else _sha256(source)
-                    _require(file_sha256(tree / name) == digest,
+                    _require(file_sha256(tree / _staged_name(path)) == _sha256(source),
                              "Menhir support source changed during qualification")
                 for name, digest in outputs[tree.name].items():
                     _require(file_sha256(tree / name) == digest,
                              "Menhir support compiled output changed during qualification")
-            probes = _observations(candidate, reference, guard, steps)
+            probes = _observations(candidate, repeat, guard, steps)
             report: dict[str, object] = {
                 **attempt, "status": "passed", "inputs": inputs, "toolchain": tools,
                 "installed_libraries": runtime, "compiled_sha256": outputs, "probes_sha256": probes,
                 "generator_pair_qualified": True, "checked_holdfast_parser": True, "python_retired": True,
                 "host_routes": ["linux", "win32"],
-                "source": {"revision": SOURCE_REVISION, "url": ARCHIVE_URL,
-                           "sha512": ARCHIVE_SHA512, "sha256": _sha256(contents),
+                "source": {"revision": menhir_fork.SOURCE_REVISION, "url": menhir_fork.SOURCE_URL,
+                           "sha512": menhir_fork.ARCHIVE_SHA512, "sha256": _sha256(contents),
                            "licenses": LICENSES, "files_sha256": {
                                path: _sha256(source) for path, source in sources.items()}},
-                "checked_generator": {"version": GENERATOR_VERSION, "binary_sha256": generator_sha256},
-                "repair": {"scope": "abstract-IsItemsMap-in-is_validator_forall_items",
-                           "validator_complete_candidate_sha256": VALIDATOR_COMPLETE_CANDIDATE_SHA256,
-                           "validator_complete_reference_sha256": VALIDATOR_COMPLETE_SHA256,
-                           "public_reading_equal": True, "reading_sha256": _sha256(frozen),
-                           "query_sha256": _sha256(FROZEN_QUERY.encode())},
+                "checked_generator": {"version": menhir_fork.GENERATOR_VERSION, "binary_sha256": generator_sha256},
+                "support_reading": {"repeat_equal": True, "reading_sha256": _sha256(frozen),
+                                    "query_sha256": _sha256(FROZEN_QUERY.encode())},
                 "grammar": {
                     "owner": _GRAMMAR_PATH,
                     "terminals": list(PURE_TERMINALS),

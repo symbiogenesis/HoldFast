@@ -1543,7 +1543,7 @@ def main(argv: list[str] | None = None) -> int:
     motive.add_argument("--line", type=int, required=True, help="one-based match line")
     motive.add_argument("--column", type=int, required=True, help="one-based match column")
     support = commands.add_parser("support", help="build and kernel-check the pinned Rocq support library")
-    support.add_argument("--archive", type=Path, help="use an already downloaded authenticated Menhir snapshot")
+    support.add_argument("--archive", type=Path, help="use the filtered Git archive of the pinned Menhir fork")
     parse = commands.add_parser("parse", help="emit a complete located syntax tree as JSON")
     parse.add_argument("--surface", action="store_true", help="parse the full development surface and emit its AST")
     parse.add_argument("source", type=Path)

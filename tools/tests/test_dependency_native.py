@@ -75,11 +75,13 @@ def _ocaml_switch_keeps_exact_proof_roots() -> None:
 def _ocaml_export_accepts_only_recognized_virtual_metadata() -> None:
     lock = (
         'compiler: ["ocaml.5.4.1" "ocaml-base-compiler.5.4.1"]\n'
-        'roots: ["menhir.20260209" "ocaml-base-compiler.5.4.1"]\n'
-        'installed: ["dune.3.24.2" "menhir.20260209" "ocaml.5.4.1" "ocaml-base-compiler.5.4.1"]\n'
+        'roots: ["dune.3.24.2" "ocaml-base-compiler.5.4.1"]\n'
+        'installed: ["dune.3.24.2" "ocaml.5.4.1" "ocaml-base-compiler.5.4.1"]\n'
     )
     selected = {"ocaml-base-compiler": "5.5.2"}
-    _, _, expected, _ = native._switch_plan("menhir", lock, selected)
+    switch, _, expected, atoms = native._switch_plan("menhir", lock, selected)
+    ensure(switch == "holdfast-menhir-ocaml-5.5.2" and set(atoms) == {"dune.3.24.2", "ocaml-base-compiler.5.5.2"},
+           "Menhir toolchain replay lost its compiler or Dune pin")
     upgraded = lock.replace("5.4.1", "5.5.2").replace("installed: [", 'installed: ["compiler-cloning.enabled" ')
     native._check_switch_export("menhir", lock, expected, upgraded)
     for wrong in (
