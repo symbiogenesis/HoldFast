@@ -89,6 +89,8 @@ carry no completed hours.
 | Q25en | I | 64 | 40–88 | n/a | n/a |
 | Q25eu | I | 80 | 48–112 | n/a | n/a |
 | Q25ew | I | 112 | 64–160 | n/a | n/a |
+| Q25eo | I | 72 | 44–100 | n/a | n/a |
+| Q25es | I | 72 | 44–100 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -4963,8 +4965,11 @@ immutable standard collection templates and value-keyed specialization results.
 Across 21 canonical specializations, the median warm batch fell from 49.5 to
 14.9 µs and the median fresh-specializer batch from 272.0 to 247.7 µs in
 alternating Windows Python 3.14 samples. Specialization receipts were identical.
-The controls exercise unconstrained mutation and effect escape refusals.
-Represented runtime lowering remains open.
+Five WSL cases exercise stage erasure, specialization and refusal of
+unconstrained mutation or excess effects. Rocq checks that the substituted
+effect row admits a typed specialization exactly when it covers the body's
+effects. Represented runtime lowering requires checked source and resource
+interpretations.
 [Staged polymorphism controls](../../tools/tests/test_holdfast_staged_poly.py)
 
 <a id="q25ep-qualify-surface-per-quotients-adaptt-casts-and-trocq-transfer"></a>
@@ -5025,10 +5030,10 @@ remains open.
 
 ## Q25es · Unify linear resource and amortized time credits in Delta
 
-`tools/rocq/resource_credits.v` (`ResourceCredits`) proves 11 zero-axiom
+`tools/rocq/resource_credits.v` (`ResourceCredits`) proves 12 zero-axiom
 theorems covering linear credit soundness and splitting (`credit_soundness`,
 `credit_frame_rule`, `credit_conservation`, `credit_split`,
-`finite_credit_implies_termination`, `loop_exec_bounded_by_credits`), unified
+`finite_positive_credit_loop_terminates`, `loop_exec_bounded_by_credits`), unified
 `PotentialJudg` soundness (`potential_judg_sound`), and two-stack amortized queue
 bounds (`two_stack_enqueue_amortized`, `two_stack_dequeue_amortized`,
 `two_stack_enqueue_potential_judg`, `two_stack_dequeue_potential_judg`) under
@@ -5036,7 +5041,10 @@ bounds (`two_stack_enqueue_amortized`, `two_stack_dequeue_amortized`,
 verifies linear credit budgets and potential transfers, rejects
 underflow/forging/zero-cost loops, and compiles step sequences into `PotentialJudg`
 Gallina modules replayed against `resource_credits.v` in Rocq (`TwoStackFlush`,
-`BoundedLoopBatch`). Target WCET joins remain open.
+`BoundedLoopBatch`). Seven WSL cases qualify this endpoint. The
+well-founded step relation allows different positive debits per iteration,
+and a fixed-cost trace gives exact spending and a bound on executed
+iterations. Target WCET requires machine cost transport.
 [Resource credit controls](../../tools/tests/test_holdfast_resource_credits.py)
 
 The affine solver infers one natural potential coefficient from transition

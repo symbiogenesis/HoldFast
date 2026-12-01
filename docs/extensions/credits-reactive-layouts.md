@@ -27,7 +27,7 @@ budgets. Each credit can be spent once.
   credits outside a call's budget.
 - When every loop iteration or recursive call spends at least one credit, a
   finite budget bounds the number of iterations or calls. The model checks
-  this connection with `finite_credit_implies_termination` and
+  this connection with `finite_positive_credit_loop_terminates` and
   `loop_exec_bounded_by_credits`.
 - `PotentialJudg` combines credits with stored potential `Phi(state)`.
   The two-stack queue proofs use that potential to pay for occasional transfers
@@ -102,7 +102,7 @@ and CHERI-capable structures.
 
 | Obligation | Required artifact and refusal predicate |
 | --- | --- |
-| `RC-soundness` | Prove `credit_soundness`, `credit_frame_rule`, `credit_conservation`, and `finite_credit_implies_termination`; reject credit underflow or forged/duplicated tokens. |
+| `RC-soundness` | Prove `credit_soundness`, `credit_frame_rule`, `credit_conservation`, and `finite_positive_credit_loop_terminates`; reject credit underflow or forged/duplicated tokens. |
 | `RC-amortized` | Prove potential-transfer invariants (including two-stack queue `enqueue`/`dequeue` constant amortized credits); reject unbounded loops without decreasing potential. |
 | `IT-monad-eutt` | Prove `ITree` monad and `interp` laws in minimal CIC strictly without `CoInductive`/`CoFixpoint`/`cofix`; reject any coinductive kernel construct. |
 | `IT-productive` | Prove `guarded_iter` advances horizon fuel across every loop path; reject unguarded silent recursion (`RecCall` not behind `Tau`/`Vis`). |
@@ -119,4 +119,4 @@ and CHERI-capable structures.
 | Guardedness/ITree prototype | [guarded_itrees.py](../../tools/toolchain/guarded_itrees.py) | Copattern guardedness checker, ITree simulator, and minimal-CIC emitter |
 | Rocq layout lens mechanization | [layout_lenses.v](../../tools/rocq/layout_lenses.v) | Zero-axiom `LayoutLenses` bitfield get/set, frame, padding, and CHERI granule proofs (`rocqchk`) |
 | Layout lens prototype | [layout_algebra.py](../../tools/toolchain/layout_algebra.py) | Bit-layout validator, runtime lens, and Gallina `.Model` lemma emitter |
-| Backlog items | [Q25es](../../PLAN.md#q25es) · [Q25et](../../PLAN.md#q25et) · [Q25eu](../assurance/completion-log.md#q25eu-qualify-declarative-bit-level-layouts-and-cheri-lens-proofs) | Linear credits, guarded ITrees, and bit-level layout tracks |
+| Qualification tracks | [Q25es](../assurance/completion-log.md#q25es-unify-linear-resource-and-amortized-time-credits-in-delta) · [Q25et](../../PLAN.md#q25et) · [Q25eu](../assurance/completion-log.md#q25eu-qualify-declarative-bit-level-layouts-and-cheri-lens-proofs) | Linear credits, guarded ITrees, and bit-level layouts |

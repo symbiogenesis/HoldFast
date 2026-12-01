@@ -13,8 +13,8 @@ single definition across several concrete interfaces.
 
 Specialization resolves these parameters before runtime and produces a
 monomorphic signature. The prototype checks the specialization and records its
-inputs in a digest. Represented runtime lowering remains open under
-[Q25eo](../../PLAN.md#q25eo). Exclusive access still requires the
+inputs in a digest. Represented runtime lowering requires
+[extension target transport](../../PLAN.md#q25bu). Exclusive access still requires the
 [resource evidence](graded-foundation.md#resource-and-computation-interface)
 carried in `Delta`.
 
@@ -120,4 +120,4 @@ template fn Get<mode m in [In, Ref], effects E <= {reads(self)}>
 | Modal checker prototype | [modal_algebra.py](../../tools/toolchain/modal_algebra.py) | Five-axis `Mode`, `CaptureSet`, crossing rules, and surface mode lowering |
 | Rocq 2LTT mechanization | [staged_polymorphism.v](../../tools/rocq/staged_polymorphism.v) | Zero-axiom `StagedPolymorphism` template typing, stage erasure, and safety theorems (`rocqchk`) |
 | Staged specializer prototype | [staged_poly.py](../../tools/toolchain/staged_poly.py) | Symbolic template checker, monomorphic specializer, and SHA-256 specialization receipts |
-| Backlog items | [Q25en](../assurance/completion-log.md#q25en-unify-modal-and-capture-reachability-modes) · [Q25eo](../../PLAN.md#q25eo) | Frontier modal/staged qualification tracks |
+| Qualification records | [Q25en](../assurance/completion-log.md#q25en-unify-modal-and-capture-reachability-modes) · [Q25eo](../assurance/completion-log.md#q25eo-qualify-compile-time-mode-and-effect-row-polymorphism) | Modal and staged polymorphism |

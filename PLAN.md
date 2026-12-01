@@ -606,12 +606,6 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 #### Next-generation type-system, verification, and kernel-diversity extensions
 
-<a id="q25eo"></a>
-
-- [ ] **Q25eo · Qualify compile-time mode and effect-row polymorphism**
-  - **Owner:** `staged-polymorphism`. **Start:** Modal lattice and closed effect footprints. **Check:** Prove two-level stage erasure, specialization preservation, and unconstrained mutation refusal under the [staged polymorphism contract](docs/extensions/modal-staged-polymorphism.md#two-level-staged-polymorphism).
-  - `tools/rocq/staged_polymorphism.v` (`StagedPolymorphism`, 7 zero-axiom theorems under `rocqchk`), `tools/toolchain/staged_poly.py` (`holdfast-parser specialize-staged`) with specialization memoization and reusable standard-library collection templates (`Span`, `Seq`, `Slots`, `Vec`), and [Staged polymorphism controls](tools/tests/test_holdfast_staged_poly.py) pass locally. Represented runtime lowering remains open. [Partial evidence and timings](docs/assurance/completion-log.md#q25eo-qualify-compile-time-mode-and-effect-row-polymorphism).
-
 <a id="q25ep"></a>
 
 - [ ] **Q25ep · Qualify surface PER quotients, AdapTT casts, and Trocq transfer**
@@ -629,13 +623,6 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25er · Qualify priority-ordered linear session choreographies**
   - **Owner:** `session-choreography`. **Start:** Linear endpoints and `CopyRingService` state machines. **Check:** Prove involutive duality, binary choreography EPP duality, priority deadlock-freedom, and linear exit preservation under the [session choreography contract](docs/extensions/quotients-relational-sessions.md#dependent-session-types-and-choreographies).
   - `tools/rocq/session_choreography.v` (`SessionChoreography`, 11 zero-axiom theorems under `rocqchk`), `tools/toolchain/session_types.py` (`holdfast-parser check-session`), compiled choreography replay, and [Session choreography controls](tools/tests/test_holdfast_session_types.py) pass locally; runtime compartment codegen remains open. [Partial evidence](docs/assurance/completion-log.md#q25er-qualify-priority-ordered-linear-session-choreographies).
-
-<a id="q25es"></a>
-
-- [ ] **Q25es · Unify linear resource and amortized time credits in Delta**
-  - **Owner:** `resource-credits`. **Start:** Graded resource context and cost instrumentation. **Check:** Prove credit conservation, frame preservation, finite-credit termination, and amortized potential accounting under the [resource credits contract](docs/extensions/credits-reactive-layouts.md#unified-linear-resource-credits).
-  - `tools/rocq/resource_credits.v` (`ResourceCredits`, 11 zero-axiom theorems including `PotentialJudg` and two-stack amortized queue under `rocqchk`), `tools/toolchain/resource_credits.py` (`holdfast-parser check-credits`), compiled budget replay, and [Resource credit controls](tools/tests/test_holdfast_resource_credits.py) pass locally; WCET machine transport remains open. [Partial evidence](docs/assurance/completion-log.md#q25es-unify-linear-resource-and-amortized-time-credits-in-delta).
-  - Affine potential inference replays both queue representations behind one FIFO and amortized work interface. Extend source accounting to other clients with checked resource and cost interpretations. [Locked cost trial](docs/assurance/completion-log.md#q25es-unify-linear-resource-and-amortized-time-credits-in-delta)
 
 <a id="q25et"></a>
 
@@ -838,14 +825,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,773.9 |
-| Total estimate range h | 13,795.9–35,751.9 |
-| Completed scope h | 2,253.9 |
-| Complete by estimate % | 9.1 |
-| Remaining h | 22,520 |
-| Open class I h | 2,316 |
+| Total estimate range h | 13,851.9–35,695.9 |
+| Completed scope h | 2,397.9 |
+| Complete by estimate % | 9.7 |
+| Remaining h | 22,376 |
+| Open class I h | 2,172 |
 | Open class X h | 20,204 |
-| Retained completion estimate h | 2,250.5 |
-| Unmeasured completed items | 67 |
+| Retained completion estimate h | 2,394.5 |
+| Unmeasured completed items | 69 |
 <!-- estimate-summary:end -->
 
 The table combines the open calibration below with the
@@ -927,9 +914,7 @@ total range. After a status or estimate changes, refresh the table with
 | Q25ej | X | 480 | 240–720 | n/a | n/a |
 | Q25ek | X | 320 | 160–480 | n/a | n/a |
 | Q25ey | I | 32 | 18–46 | n/a | n/a |
-| Q25eo | I | 72 | 44–100 | n/a | n/a |
 | Q25ep | I | 88 | 56–120 | n/a | n/a |
 | Q25eq | I | 88 | 56–120 | n/a | n/a |
 | Q25er | I | 96 | 60–132 | n/a | n/a |
-| Q25es | I | 72 | 44–100 | n/a | n/a |
 | Q25et | I | 80 | 48–112 | n/a | n/a |
