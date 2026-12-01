@@ -78,6 +78,14 @@ and a copattern guardedness check within the cofixpoint-free kernel profile.
   `eutt_n_tau_r`) discharge reactive protocol theorems such as bounded
   request-response packet echo services (`echo_server_responds`).
 
+The finite copattern prototype visits sequence and branch children in their
+listed order and checks guardedness separately for each branch alternative.
+A reachable recursive call restarts the body. A finite body emits a return
+state, with each internal or visible step consuming one unit of horizon fuel.
+The handler must cover every reachable visible event, including events beyond
+the simulated prefix. Rocq replays the emitted service's state equations and
+independently specified traces. [Replay controls](../../tools/tests/test_holdfast_guarded_itrees.py)
+
 <a id="declarative-bit-level-layouts"></a>
 
 ## Declarative bit-level layout and lens algebra
