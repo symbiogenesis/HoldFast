@@ -12,6 +12,7 @@ from toolchain.hashing import file_sha256
 
 GUARD = "__holdfast_packet_checked_entry"
 REFUSE = "__holdfast_packet_entry_refused"
+PACKET_BOUND_CHECK = "__holdfast_packet_descriptor_bound_check"
 RESUME = "__holdfast_packet_caller_resume"
 RAW = "__holdfast_packet_raw_entry"
 
@@ -69,12 +70,15 @@ def assembly(case: str) -> str:
     lines.extend(("li a0, 0", "j __holdfast_packet_test_return", "__holdfast_packet_test_fail:", "li a0, 2",
                   "__holdfast_packet_test_return:", f"lc cra, {SAVED_LINK}(csp)",
                   f"cincoffsetimm csp, csp, {FRAME}", "ret", f"{GUARD}:"))
-    for index, (_, reg, _, size, permission) in enumerate(ARGUMENTS):
+    for index, (name, reg, _, size, permission) in enumerate(ARGUMENTS):
         lines.extend((f"cgettag t0, c{reg}", f"beqz t0, {REFUSE}",
                       f"cgetsealed t0, c{reg}", f"bnez t0, {REFUSE}",
                       f"cgetbase t1, c{reg}", f"cgetaddr t0, c{reg}", f"bne t0, t1, {REFUSE}",
                       "andi t0, t1, 7", f"bnez t0, {REFUSE}",
-                      f"cgetlen t0, c{reg}", f"li t2, {size}", f"bne t0, t2, {REFUSE}",
+                      f"cgetlen t0, c{reg}", f"li t2, {size}"))
+        if name == "packet_descriptor":
+            lines.append(f"{PACKET_BOUND_CHECK}:")
+        lines.extend((f"bne t0, t2, {REFUSE}",
                       f"cgetperm t0, c{reg}", f"li t2, {permission}", f"bne t0, t2, {REFUSE}"))
         if index:
             lines.append(f"bltu t1, t3, {REFUSE}")
@@ -91,6 +95,7 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
     packet_length_word = dialect.encode("cgetlen", [5, 13], guard)
     expected_length = TRUNCATED if case == "truncated" else packet_entry.SPAN_OBJECT_BYTES
     boundary = []
+    guard_path = []
     registers: dict[int, tuple[int, int]] = {}
     caller_writes: dict[int, int] = {}
     result_writes: dict[int, int] = {}
@@ -103,6 +108,9 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
         pc, word = int(pc_text, 16), int(word_text, 16)
         if pc in (guard, refused, body, resume):
             boundary.append(pc)
+        in_guard = boundary in ([guard], [guard, refused])
+        if in_guard:
+            guard_path.append(pc)
         if pc == guard:
             tag, cap = registers.get(2, (0, 0))
             if tag != 1:
@@ -134,7 +142,7 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
                     packet_lengths.append(bits)
             if kind not in {"R", "W"}:
                 continue
-            if boundary in ([guard], [guard, refused]):
+            if in_guard:
                 raise ValueError("packet protected guard touched memory")
             address, size = int(parts[1], 16), int(parts[2])
             data = bytes.fromhex(parts[4])[::-1]
@@ -157,6 +165,13 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
                             result_writes[at] = value
     if boundary != [guard, expected, resume]:
         raise ValueError("packet protected entry, branch and return sequence changed")
+    if case == "truncated":
+        bound_check = symbols[PACKET_BOUND_CHECK][1]
+        expected_path = [*range(guard, bound_check + 4, 4), refused, refused + 4]
+    else:
+        expected_path = list(range(guard, refused, 4))
+    if guard_path != expected_path:
+        raise ValueError("packet protected guard instruction path changed")
     if packet_lengths != [expected_length]:
         raise ValueError("packet protected entry did not observe the expected packet capability length")
     if case == "truncated":
@@ -222,7 +237,8 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
         if (verdict, htif) != ("pass", 0):
             raise ValueError(f"packet protected entry case {case} failed: {verdict}, {htif}")
         results[case] = {**observe(case, records, labels),
-                         "symbols": {label: labels[label][1] for label in (GUARD, REFUSE, RAW, RESUME, "tohost")},
+                         "symbols": {label: labels[label][1]
+                                     for label in (GUARD, REFUSE, PACKET_BOUND_CHECK, RAW, RESUME, "tohost")},
                          "assembly_sha256": file_sha256(asm_path),
                          "elf_sha256": file_sha256(elf_path), "log_sha256": file_sha256(log),
                          "normalized_trace_digest": commit_trace.digest(records), "process": processes[0]}

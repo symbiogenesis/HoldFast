@@ -9,12 +9,21 @@ FRAME = BASE + 0x1000
 RESULT = FRAME + packet_protected.RESULT_OFFSET
 DESTINATION = FRAME + packet_protected.DESTINATION_OFFSET
 PACKET = FRAME + packet_protected.PACKET_OFFSET
-GUARD, REFUSAL, RAW, RESUME = (BASE + offset for offset in (4, 8, 12, 16))
+GUARD = BASE + 4
+READ_LENGTH = BASE + 8
+BOUND_CHECK = BASE + 16
+REFUSAL = BASE + 24
+RAW = BASE + 32
+RESUME = BASE + 36
 SYMBOLS = {
     label: (".text", address)
-    for label, address in zip((packet_protected.GUARD, packet_protected.REFUSE,
-                               packet_protected.RAW, packet_protected.RESUME),
-                              (GUARD, REFUSAL, RAW, RESUME), strict=True)
+    for label, address in (
+        (packet_protected.GUARD, GUARD),
+        (packet_protected.PACKET_BOUND_CHECK, BOUND_CHECK),
+        (packet_protected.REFUSE, REFUSAL),
+        (packet_protected.RAW, RAW),
+        (packet_protected.RESUME, RESUME),
+    )
 }
 
 
@@ -35,13 +44,16 @@ def _trace(case: str) -> list[str]:
         *_write(PACKET, spans.pack(offset, offset, len(pkt), 1, 1, 1)),
         f"I {GUARD:016X} 00000000",
     ]
-    cgetlen = dialect.encode("cgetlen", [5, 13], BASE + 20)
+    cgetlen = dialect.encode("cgetlen", [5, 13], READ_LENGTH)
     bound = packet_protected.TRUNCATED if case == "truncated" else packet_entry.SPAN_OBJECT_BYTES
-    records.extend((f"I {BASE + 20:016X} {cgetlen:08X}", f"X 5 0 {bound:016X}"))
+    records.extend((f"I {READ_LENGTH:016X} {cgetlen:08X}", f"X 5 0 {bound:016X}",
+                    f"I {BOUND_CHECK - 4:016X} 00000000", f"I {BOUND_CHECK:016X} 00000000"))
     if case == "truncated":
-        records.extend((f"I {REFUSAL:016X} 00000000", "X 10 0 0000000000000001"))
+        records.extend((f"I {REFUSAL:016X} 00000000", "X 10 0 0000000000000001",
+                        f"I {REFUSAL + 4:016X} 00000000"))
     else:
-        records.extend((f"I {RAW:016X} 00000000", *_write(RESULT, b"\0" * 4 + b"\1\0\0\0")))
+        records.extend((f"I {BOUND_CHECK + 4:016X} 00000000", f"I {RAW:016X} 00000000",
+                        *_write(RESULT, b"\0" * 4 + b"\1\0\0\0")))
     return [*records, f"I {RESUME:016X} 00000000"]
 
 
@@ -62,6 +74,9 @@ def _refusals() -> None:
     missing_field = f"W {PACKET + 35:X} 1 0 00"
     wrong_byte = f"W {PACKET:X} 1 0 00"
     raw_caller_resume = f"I {RESUME:016X} 00000000"
+    bound_branch = f"I {BOUND_CHECK:016X} 00000000"
+    refusal_return = f"I {REFUSAL + 4:016X} 00000000"
+    final_guard_instruction = f"I {BOUND_CHECK + 4:016X} 00000000"
     for case, trace, message in (
         ("short", [line for line in short if line != missing_field], "lacks a recorded write"),
         ("short", [wrong_byte if line == f"W {PACKET:X} 1 0 80" else line for line in short],
@@ -71,6 +86,9 @@ def _refusals() -> None:
         ("truncated", [*truncated[:refusal_at], *short[body_at:]], "branch and return sequence changed"),
         ("truncated", [line for line in truncated if line != f"X 5 0 {packet_protected.TRUNCATED:016X}"],
          "did not observe the expected packet capability length"),
+        ("truncated", [line for line in truncated if line != bound_branch], "guard instruction path changed"),
+        ("truncated", [line for line in truncated if line != refusal_return], "guard instruction path changed"),
+        ("short", [line for line in short if line != final_guard_instruction], "guard instruction path changed"),
         ("short", [*short[:body_at + 1], raw_caller_resume], "did not freshly write FramingShort"),
         ("short", [*short, *short[body_at:]], "branch and return sequence changed"),
     ):
