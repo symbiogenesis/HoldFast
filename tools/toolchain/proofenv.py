@@ -34,7 +34,7 @@ MENHIR_SWITCH = f"holdfast-menhir-{MENHIR_VERSION}-ocaml-{MENHIR_OCAML_VERSION}"
 ROCQ_SWITCH = f"holdfast-rocq-{ROCQ_VERSION}-ocaml-{ROCQ_OCAML_VERSION}"
 
 SWITCH_TOOLS = {
-    MENHIR_SWITCH: ("menhir", "ocamlc", "ocamllex", "ocamlrun"),
+    MENHIR_SWITCH: ("menhir", "dune", "ocamlc", "ocamlopt", "ocamllex", "ocamlrun"),
     ROCQ_SWITCH: ("rocq", "rocqchk", "ocamlc", "ocamlopt", "ocamllex"),
 }
 

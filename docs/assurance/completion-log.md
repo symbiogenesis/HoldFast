@@ -433,6 +433,17 @@ drift-checked pure grammar view, nine zero-axiom Rocq parser theorems, extracted
 `holdfast-checked-parser` runtime, 173-fixture migration comparison and complete
 retirement of the Python `_Parser`.
 
+On 2026-11-30, the checked parser qualified the matching generator and Rocq
+support library from Menhir snapshot `37749ba2dd53cb3f04af783abe1c2eccfbf717d2`.
+The upstream `Interpreter.v` fix replaces the proof-command relocation. The
+only local proof adaptation keeps `IsItemsMap` abstract in `Validator_complete.v`.
+Fresh qualification reproduced grammar generation and extraction against the
+upstream reference, checked all 14 modules recursively, and reported nine
+closed parser theorems. The version controls accepted `require_unreleased` and
+refused `require_20260209`.
+[Support qualification](../tooling/parser.md#rocq-support-prerequisite) ·
+[Snapshot terms](../../THIRD-PARTY.md#holdfast-parser-support-library)
+
 <a id="q25i-extend-the-menhir-grammar-across-the-holdfast-authoring-surface"></a>
 
 #### Q25i · Extend the Menhir grammar across the HoldFast authoring surface

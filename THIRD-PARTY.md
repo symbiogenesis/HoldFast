@@ -305,15 +305,19 @@ qualification of their terms. [Parser qualification](docs/tooling/parser.md#prom
 ### HoldFast parser support library
 
 The [checked-parser qualification](docs/tooling/parser.md#rocq-support-prerequisite)
-builds `coq-menhirlib` from the authenticated Menhir 20260209 archive above.
-The `coq-menhirlib/LICENSE` specifies LGPL-3.0-or-later and has SHA-256
-`218c42550a9b4ff6e48bf38218908755fe156b2e5c586531c2eb8893248a102d`. The bounded `Interpreter.v`
-proof-command relocation and `Validator_complete.v` abstract `IsItemsMap` proof
-adaptation, the generated `HoldFastPureGrammar.v`, the compiled Rocq library, and the
+builds the generator and `coq-menhirlib` from the authenticated Menhir snapshot
+[`37749ba2dd53cb3f04af783abe1c2eccfbf717d2`](https://gitlab.inria.fr/fpottier/menhir/-/commit/37749ba2dd53cb3f04af783abe1c2eccfbf717d2).
+The GPL-2.0-only generator has the same root `LICENSE` digest as the release
+above. Its bundled Fix and PPrint libraries use LGPL-2.0-only with their
+OCaml linking exceptions. The `coq-menhirlib/LICENSE` specifies
+LGPL-3.0-or-later and has SHA-256
+`218c42550a9b4ff6e48bf38218908755fe156b2e5c586531c2eb8893248a102d`.
+The snapshot includes the upstream [proof-command fix](https://gitlab.inria.fr/fpottier/menhir/-/commit/6dedce5de5df8f139c42326f3bd95e7a1c878674).
+The `Validator_complete.v` proof adaptation keeps `IsItemsMap` abstract.
+The generator, generated `HoldFastPureGrammar.v`, compiled Rocq library and
 extracted `holdfast-checked-parser` executable remain in isolated native build
 directories with `LICENSE.generator` and `LICENSE.support` staged alongside them.
-Only JSON receipts are exported; this use conveys no upstream source, library,
-generator, or runtime binary into the tracked tree.
+Exports are limited to JSON receipts.
 
 ### Generated development tests
 
