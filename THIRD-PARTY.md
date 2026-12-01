@@ -277,6 +277,10 @@ opam prefixes.
 · [Rocq license](https://github.com/rocq-prover/rocq/blob/V9.3.0/LICENSE)
 · [Stdlib license](https://github.com/rocq-prover/stdlib/blob/V9.2.0/LICENSE)
 
+The Menhir switch uses the `compiler-cloning.enabled` virtual build package
+to select how opam constructs OCaml. Its opam metadata is CC0-1.0+ and stays
+in the local switch. [Package definition](https://opam.ocaml.org/packages/compiler-cloning/compiler-cloning.enabled/opam)
+
 HoldFast runs Menhir's code backend in isolated native build directories.
 It links no Menhir runtime into the development parser. The
 [release archive](https://opam.ocaml.org/packages/menhir/menhir.20260209/)
