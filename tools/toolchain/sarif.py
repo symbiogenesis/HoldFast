@@ -161,8 +161,8 @@ def check_schema_current(schema_path: Path) -> None:
 
 def schema_validator(schema_path: Path) -> Callable[[object], None]:
     """Load the offline schema and SARIF coordinate codec before sampling the producer."""
-    from jsonschema import Draft4Validator  # noqa: PLC0415
-    from referencing import Registry  # noqa: PLC0415
+    from jsonschema import Draft4Validator
+    from referencing import Registry
 
     codecs.lookup("utf-16-le")
     raw = _schema_bytes(schema_path)

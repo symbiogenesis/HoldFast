@@ -152,8 +152,8 @@ def _linux_images(process: Path) -> dict[str, Path]:
 def _windows_images(pid: int) -> dict[str, Path]:
     if sys.platform != "win32":
         raise ValueError("Windows module observation requires Windows")
-    import ctypes  # noqa: PLC0415
-    from ctypes import wintypes  # noqa: PLC0415
+    import ctypes
+    from ctypes import wintypes
 
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     open_process = kernel.OpenProcess

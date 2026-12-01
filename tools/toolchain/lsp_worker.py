@@ -78,7 +78,7 @@ def _execute(source: bytes, argv_tail: list[str]) -> tuple[int, bytes]:
             return 0, json.dumps(error_data, ensure_ascii=True).encode("utf-8")
         case ["--comparison-action", first, last]:
             # The preview consumes the snapshot worker, which imports this entry point.
-            from toolchain.authoring_preview import selection  # noqa: PLC0415
+            from toolchain.authoring_preview import selection
 
             try:
                 start, end = int(first), int(last)

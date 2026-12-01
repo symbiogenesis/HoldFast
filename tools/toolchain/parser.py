@@ -1079,7 +1079,7 @@ def _surface_layout_fixture(compiled: Build) -> str:
 
 
 def qualify(root: Path) -> dict[str, object]:
-    from toolchain import surface  # noqa: PLC0415
+    from toolchain import surface
 
     latest = _work_root(root) / "qualification.json"
     latest.unlink(missing_ok=True)

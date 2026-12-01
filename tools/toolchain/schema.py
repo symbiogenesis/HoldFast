@@ -27,7 +27,7 @@ def _is_integer(_checker: object, value: object) -> bool:
 @cache
 def _validator_class() -> type[Validator]:
     # Defer importing jsonschema until validation is requested.
-    from jsonschema import Draft202012Validator, validators  # noqa: PLC0415
+    from jsonschema import Draft202012Validator, validators
 
     checker = Draft202012Validator.TYPE_CHECKER.redefine("integer", _is_integer)
     return validators.extend(Draft202012Validator, type_checker=checker)
@@ -46,7 +46,7 @@ def _schema_cache_key(schema_path: Path, info: os.stat_result) -> tuple[str, int
 
 
 def _compiled_validator(schema_path: Path) -> Validator:
-    from referencing import Registry  # noqa: PLC0415
+    from referencing import Registry
 
     before = schema_path.stat()
     now_ns = time.time_ns()
@@ -79,8 +79,8 @@ def _compiled_validator(schema_path: Path) -> Validator:
 
 def validate(schema_path: Path, value: object) -> None:
     """Validate `value` against the JSON Schema at `schema_path` with offline reference resolution."""
-    from jsonschema.exceptions import SchemaError  # noqa: PLC0415
-    from referencing.exceptions import Unresolvable  # noqa: PLC0415
+    from jsonschema.exceptions import SchemaError
+    from referencing.exceptions import Unresolvable
 
     try:
         validator = _compiled_validator(schema_path)

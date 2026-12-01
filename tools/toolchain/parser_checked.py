@@ -1882,7 +1882,7 @@ def _observations(candidate: Path, reference: Path, guard: str,
 
 def qualify(root: Path, *, archive: Path | None = None) -> dict[str, object]:
     """Freshly build, compare, kernel-check, extract and qualify the checked pure parser."""
-    from filelock import FileLock  # noqa: PLC0415
+    from filelock import FileLock
 
     work = _work_root(root)
     with FileLock(work / "qualification.lock", timeout=1):

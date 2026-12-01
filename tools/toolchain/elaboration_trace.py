@@ -135,7 +135,7 @@ class Recorder:
 
 
 def producer_identity(compiled: Build) -> dict[str, str]:
-    from toolchain.elaborate import FRONTEND_SOURCES  # noqa: PLC0415
+    from toolchain.elaborate import FRONTEND_SOURCES
 
     toolchain = Path(__file__).parent
     return {
@@ -150,7 +150,7 @@ def diagnostic(error: HoldFastError) -> dict[str, str | int]:
 
 
 def report(compiled: Build, source: bytes, *, infer_grades: bool, measure_terms: bool) -> dict[str, object]:
-    from toolchain import elaborate, parser  # noqa: PLC0415
+    from toolchain import elaborate, parser
 
     recorder = Recorder(measure_terms=measure_terms)
     producer = producer_identity(compiled)
