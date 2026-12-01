@@ -59,6 +59,9 @@ def _lens_runtime_cheri_and_rocq_replay() -> None:
     updated = lens.set(zeroed, "kind", 0x2A5)
     ensure(lens.get(updated, "kind") == 0x2A5, "lens set/get roundtrip failed")
     ensure(lens.get(updated, "flags") == 0x1F, "frame law violated on sibling bitfield")
+    ensure(updated == bytes.fromhex("bf54") + bytes(14) + raw[16:], "wrong exact layout bytes")
+    overwritten = lens.set(updated, "kind", 0x12)
+    ensure(overwritten == lens.set(zeroed, "kind", 0x12), "earlier field write survived overwrite")
 
     base_rocq = (TOOLS / "rocq" / "layout_lenses.v").read_bytes()
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
@@ -71,9 +74,12 @@ def _lens_runtime_cheri_and_rocq_replay() -> None:
             "LayoutModel_CheriPacketDesc.disjoint_flags_kind",
             "LayoutModel_CheriPacketDesc.disjoint_flags_cap_ptr",
             "LayoutModel_CheriPacketDesc.cheri_aligned_cap_ptr",
+            "LayoutModel_CheriPacketDesc.range_cap_ptr",
             "LayoutModel_CheriPacketDesc.get_set_same_kind",
             "LayoutModel_CheriPacketDesc.get_set_other_flags_kind",
+            "LayoutModel_CheriPacketDesc.set_set_same_kind",
             "LayoutModel_CheriPacketDesc.zero_padding_preserves_cap_ptr",
+            "LayoutModel_CheriPacketDesc.zero_padding_clears",
             "LayoutModel_CheriPacketDesc.layout_total_byte_aligned",
         ),
         module_name="LayoutModel_CheriPacketDesc",
