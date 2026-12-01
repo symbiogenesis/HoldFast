@@ -52,29 +52,24 @@ authored source. [Upstream linter](https://github.com/scip-code/scip/blob/1c2b6d
 ## Independent SARIF importer
 
 The optional [pure batch SARIF qualification](docs/tooling/tooling-protocols.md#qualified-pure-batch-sarif)
-uses the external `sarif-tools` 3.0.5 importer with the exact wheels below.
-The [release license](https://github.com/microsoft/sarif-tools/blob/v3.0.5/LICENSE)
-and wheel license specify MIT, copyright Microsoft Corporation. Qualification
-imports the reader API with `jsonpath-ng` 1.7.0
-([release](https://pypi.org/project/jsonpath-ng/1.7.0/)), `ply` 3.11
-([release](https://pypi.org/project/ply/3.11/)) and PyYAML 6.0.3
-([release](https://pypi.org/project/PyYAML/6.0.3/)).
-`jsonpath_ng-1.7.0.dist-info/LICENSE` specifies Apache-2.0.
-PLY's `ply/lex.py` and `ply/yacc.py` carry the three-clause BSD license,
-copyright 2001–2018 David M. Beazley (Dabeaz LLC).
-`pyyaml-6.0.3.dist-info/licenses/LICENSE` is MIT, copyright 2017–2021 Ingy döt Net
-and 2006–2016 Kirill Simonov. The isolated process loads pure Python directly
-from the verified wheel ZIPs; PyYAML's native extension and sarif-tools' chart,
-HTML and document-export dependencies are not imported. The named PyYAML wheel
-is an input archive for pure imports, with no claim to execute its native payload
-on other platforms.
+uses the external `sarif-tools` 3.0.5 importer. Its wheel license specifies MIT,
+copyright Microsoft Corporation. Qualification imports its reader API with
+`jsonpath-ng` 1.16.0 (Apache-2.0) and PyYAML 6.0.4 (MIT, copyright
+2017–2021 Ingy döt Net and 2006–2016 Kirill Simonov).
+The `jsonpath-ng` wheel includes PLY 3.11. Its `lex.py` and `yacc.py`
+carry the three-clause BSD license, copyright 2001–2018 David M. Beazley
+(Dabeaz LLC).
+The isolated process reads the pinned wheel ZIPs directly. The PyYAML
+wheel's native extension and the reader's report-export dependencies are
+outside the exercised pure-Python closure.
+
+[Reader license](https://github.com/microsoft/sarif-tools/blob/v3.0.5/LICENSE) · [jsonpath-ng release](https://pypi.org/project/jsonpath-ng/1.16.0/) · [PyYAML release](https://pypi.org/project/PyYAML/6.0.4/)
 
 | External wheel | SHA-256 |
 | --- | --- |
 | `sarif_tools-3.0.5-py3-none-any.whl` | `682d22559095ca4a210a401e21f0585fdb8015e826c0d160ab3cbadee326952f` |
-| `jsonpath_ng-1.7.0-py3-none-any.whl` | `f3d7f9e848cba1b6da28c55b1c26ff915dc9e0b1ba7e752a53d6da8d5cbd00b6` |
-| `ply-3.11-py2.py3-none-any.whl` | `096f9b8350b65ebd2fd1346b12452efe5b9607f7482813ffca50c22722a807ce` |
-| `pyyaml-6.0.3-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl` | `501a031947e3a9025ed4405a168e6ef5ae3126c59f90ce0cd6f2bfc477be31b7` |
+| `jsonpath_ng-1.16.0-py3-none-any.whl` | `c5e28ddd70ebcaeba9af3c2b880933fbfeb108b5e68c9edb84e1b57803091218` |
+| `pyyaml-6.0.4-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl` | `872d2a592289061c1b987e335b3568a2616b474be02bd0608d8f551a385441cd` |
 
 The schema input is the official
 [OASIS SARIF 2.1.0 schema](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json),
