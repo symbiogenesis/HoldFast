@@ -134,7 +134,7 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
                     packet_lengths.append(bits)
             if kind not in {"R", "W"}:
                 continue
-            if boundary == [guard] or boundary == [guard, refused]:
+            if boundary in ([guard], [guard, refused]):
                 raise ValueError("packet protected guard touched memory")
             address, size = int(parts[1], 16), int(parts[2])
             data = bytes.fromhex(parts[4])[::-1]
@@ -215,7 +215,7 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
         log = directory / f"{case}.sail.log"
         code = processes[0].get("returncode")
         if not isinstance(code, int):
-            raise ValueError("packet protected entry simulator exit is missing")
+            raise TypeError("packet protected entry simulator exit is missing")
         verdict, htif, records = first_slice.validate_simulator_transcript(
             log.read_text(encoding="utf-8"), code, text=first_slice._linked_text(elf_path.read_bytes()),
         )
