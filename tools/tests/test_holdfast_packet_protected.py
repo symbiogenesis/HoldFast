@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Controls for the protected packet entry transcript reader."""
 
+import struct
+import tempfile
+from pathlib import Path
+
 from tests.harness import Case, ensure, raises
+from toolchain import compiler_diff as cd
 from toolchain import dialect, packet_entry, packet_protected
 
 BASE = 0x8000_0000
@@ -97,6 +102,40 @@ def _refusals() -> None:
         ensure(message in str(failure.exception), str(failure.exception))
 
 
+def _guard_elf_verification() -> None:
+    stream = packet_protected.assembly("short") + f"{packet_protected.RAW}:\nret\n"
+    labels: dict[str, tuple[str, int]] = {}
+    with tempfile.TemporaryDirectory(prefix="holdfast-guard-elf-") as tmp:
+        elf_path = Path(tmp) / "guard.elf"
+        refusals, _ = cd.assemble(stream, "guard", elf_path, labels=labels)
+        ensure(not refusals, f"guard assembly failed: {refusals}")
+        elf_bytes = elf_path.read_bytes()
+    packet_protected.verify_guard_elf(elf_bytes, labels)
+
+    # Locate the executable PT_LOAD offset in the ELF64 header so mutations patch exact code words.
+    phoff = struct.unpack_from("<Q", elf_bytes, 32)[0]
+    text_file_offset = struct.unpack_from("<Q", elf_bytes, phoff + 8)[0]
+    text_base = cd.asm.TEXT_BASE
+    nop = dialect.encode("addi", [0, 0, 0], 0)
+    bound_check = labels[packet_protected.PACKET_BOUND_CHECK][1]
+    refused = labels[packet_protected.REFUSE][1]
+
+    def patch_word(pc: int, word: int) -> bytes:
+        offset = text_file_offset + (pc - text_base)
+        return elf_bytes[:offset] + struct.pack("<I", word) + elf_bytes[offset + 4:]
+
+    mutations = (
+        patch_word(bound_check, nop),
+        patch_word(bound_check - 4, dialect.encode("addiw", [7, 0, 32], bound_check - 4)),
+        patch_word(refused - 4, nop),
+        patch_word(refused, dialect.encode("addiw", [10, 0, 0], refused)),
+    )
+    for mutated in mutations:
+        with raises(ValueError, msg="mutated guard ELF was accepted"):
+            packet_protected.verify_guard_elf(mutated, labels)
+
+
 def cases() -> list[Case]:
     return [Case("protected-packet-entry-distinguishes-framing-from-capability-refusal", _outcomes),
-            Case("protected-packet-entry-refuses-changed-transcript", _refusals)]
+            Case("protected-packet-entry-refuses-changed-transcript", _refusals),
+            Case("protected-packet-guard-elf-verifies-instructions-and-refuses-mutations", _guard_elf_verification)]

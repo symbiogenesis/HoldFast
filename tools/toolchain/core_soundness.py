@@ -1031,6 +1031,187 @@ def default_programs() -> tuple[CoreProgram, ...]:
     return (real_init, all_exit_loans)
 
 
+def packet_validator_core_programs() -> dict[str, CoreProgram]:
+    """Validator-specific synchronous core models across framing, error, and returned-view exits."""
+    base_init: dict[int, InitState] = {1: "Init", 2: "Init", 3: "Uninit"}
+    base_auths: tuple[AuthKind, ...] = ("AuthMemoryLoan", "AuthEffect")
+    framing_short = CoreProgram(
+        name="PacketFramingShort",
+        initial_store={1: 99, 2: 0x56, 3: 0},
+        initial_init=dict(base_init),
+        held_auths=base_auths,
+        declared_reads=(1, 2),
+        declared_writes=(3,),
+        required_init_locs=(1, 2, 3),
+        expected_exit="ExitResultErr",
+        steps=(
+            CoreStep(label="read_dst_meta", kind="read", loc=1),
+            CoreStep(label="read_pkt_meta", kind="read", loc=2),
+            CoreStep(label="write_err_result", kind="write", loc=3, value=1),
+            CoreStep(label="exit_framing_short", kind="exit", exit_kind="ExitResultErr", exit_code=1),
+        ),
+    )
+    protocol_error = CoreProgram(
+        name="PacketProtocolError",
+        initial_store={1: 99, 2: 0x56, 3: 0},
+        initial_init=dict(base_init),
+        held_auths=base_auths,
+        declared_reads=(1, 2),
+        declared_writes=(1, 3),
+        required_init_locs=(1, 2, 3),
+        expected_exit="ExitResultErr",
+        steps=(
+            CoreStep(label="scrub_dst", kind="write", loc=1, value=0),
+            CoreStep(label="read_pkt", kind="read", loc=2),
+            CoreStep(
+                label="borrow_dst_slice",
+                kind="acquire_loan",
+                loan_id=1,
+                parent=1,
+                shared=False,
+                local=True,
+                duty_id=10,
+            ),
+            CoreStep(label="write_err_result", kind="write", loc=3, value=4),
+            CoreStep(label="exit_checksum_err", kind="exit", exit_kind="ExitResultErr", exit_code=4),
+        ),
+    )
+    ok_steps = (
+        CoreStep(label="scrub_dst", kind="write", loc=1, value=0),
+        CoreStep(label="read_pkt", kind="read", loc=2),
+        CoreStep(
+            label="acquire_copy_slice",
+            kind="acquire_loan",
+            loan_id=1,
+            parent=1,
+            shared=False,
+            local=True,
+            duty_id=10,
+        ),
+        CoreStep(label="close_copy_slice", kind="close_loan", loan_id=1),
+        CoreStep(label="copy_payload", kind="write", loc=1, value=0x56),
+        CoreStep(label="write_ok_result", kind="write", loc=3, value=1),
+        CoreStep(
+            label="acquire_returned_view",
+            kind="acquire_loan",
+            loan_id=2,
+            parent=1,
+            shared=True,
+            local=False,
+            duty_id=20,
+        ),
+        CoreStep(
+            label="return_payload_view",
+            kind="exit",
+            exit_kind="ExitReturnedLoan",
+            returned_loan_id=2,
+        ),
+    )
+    success_returned_view = CoreProgram(
+        name="PacketSuccessReturnedView",
+        initial_store={1: 99, 2: 0x56, 3: 0},
+        initial_init=dict(base_init),
+        held_auths=base_auths,
+        declared_reads=(1, 2),
+        declared_writes=(1, 3),
+        required_init_locs=(1, 2, 3),
+        expected_exit="ExitReturnedLoan",
+        steps=ok_steps,
+    )
+    success_with_inline_proof = CoreProgram(
+        name="PacketSuccessWithInlineProof",
+        initial_store={1: 99, 2: 0x56, 3: 0},
+        initial_init=dict(base_init),
+        held_auths=base_auths,
+        declared_reads=(1, 2),
+        declared_writes=(1, 3),
+        required_init_locs=(1, 2, 3),
+        expected_exit="ExitReturnedLoan",
+        steps=(
+            *ok_steps[:-1],
+            CoreStep(label="validator_post_note", kind="inline_proof", proof_id=42, post_ok=True),
+            ok_steps[-1],
+        ),
+    )
+    return {
+        "framing_short": framing_short,
+        "protocol_error": protocol_error,
+        "success_returned_view": success_returned_view,
+        "success_with_inline_proof": success_with_inline_proof,
+    }
+
+
+def packet_validator_core_negatives() -> dict[str, CoreProgram]:
+    """Refusal neighbors for the packet validator's synchronous core obligations."""
+    base_init: dict[int, InitState] = {1: "Init", 2: "Init", 3: "Uninit"}
+    base_auths: tuple[AuthKind, ...] = ("AuthMemoryLoan", "AuthEffect")
+    return {
+        "write_shared_pkt": CoreProgram(
+            name="PacketWriteSharedPkt",
+            initial_store={1: 99, 2: 0x56, 3: 0},
+            initial_init=dict(base_init),
+            held_auths=base_auths,
+            declared_reads=(1, 2),
+            declared_writes=(1, 3),
+            required_init_locs=(1, 2, 3),
+            expected_exit="ExitResultErr",
+            steps=(
+                CoreStep(label="illegal_pkt_write", kind="write", loc=2, value=0),
+                CoreStep(label="write_err_result", kind="write", loc=3, value=1),
+                CoreStep(label="exit_err", kind="exit", exit_kind="ExitResultErr", exit_code=1),
+            ),
+        ),
+        "dropped_error_loan_restore": CoreProgram(
+            name="PacketDroppedErrorLoanRestore",
+            initial_store={1: 99, 2: 0x56, 3: 0},
+            initial_init=dict(base_init),
+            held_auths=base_auths,
+            declared_reads=(1, 2),
+            declared_writes=(1, 3),
+            required_init_locs=(1, 2, 3),
+            expected_exit="ExitResultErr",
+            steps=(
+                CoreStep(
+                    label="borrow_dst_slice",
+                    kind="acquire_loan",
+                    loan_id=1,
+                    parent=1,
+                    shared=False,
+                    local=True,
+                    duty_id=10,
+                ),
+                CoreStep(label="write_err_result", kind="write", loc=3, value=4),
+                CoreStep(
+                    label="skip_restore_exit",
+                    kind="exit",
+                    exit_kind="ExitResultErr",
+                    exit_code=4,
+                    skip_cleanup=True,
+                ),
+            ),
+        ),
+        "proof_only_result_init": CoreProgram(
+            name="PacketProofOnlyResultInit",
+            initial_store={1: 99, 2: 0x56, 3: 0},
+            initial_init=dict(base_init),
+            held_auths=base_auths,
+            declared_reads=(1, 2),
+            declared_writes=(1,),
+            required_init_locs=(1, 2, 3),
+            expected_exit="ExitNormal",
+            steps=(
+                CoreStep(
+                    label="proof_only_result",
+                    kind="inline_proof",
+                    proof_id=7,
+                    post_ok=True,
+                    claims_init_loc=3,
+                ),
+            ),
+        ),
+    }
+
+
 def load_spec(path: Path) -> dict[str, object]:
     """Load a JSON specification object for synchronous core soundness checking."""
     loaded = json.loads(path.read_text(encoding="utf-8"))

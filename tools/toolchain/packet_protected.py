@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the packet entry's concrete pre-metadata checks in Sail."""
 
+import struct
 import tempfile
 from pathlib import Path
 
@@ -85,6 +86,74 @@ def assembly(case: str) -> str:
         lines.append(f"addi t3, t1, {size}")
     lines.extend((f"j {RAW}", f"{REFUSE}:", f"li a0, {REFUSAL}", "ret"))
     return "\n".join(lines) + "\n"
+
+
+def verify_guard_elf(elf_bytes: bytes, symbols: dict[str, tuple[str, int]]) -> None:
+    """Verify the exact CHERI-RISC-V guard and refusal instructions in the linked ELF."""
+    text = first_slice._linked_text(elf_bytes)
+    text_base = cd.asm.TEXT_BASE
+    text_end = text_base + len(text)
+    required = (GUARD, PACKET_BOUND_CHECK, REFUSE, RAW)
+    missing = [name for name in required if name not in symbols]
+    if missing:
+        raise ValueError(f"packet guard ELF is missing symbols: {', '.join(missing)}")
+    addresses: dict[str, int] = {}
+    for name in required:
+        section, address = symbols[name]
+        if section != ".text" or address % 4 or not text_base <= address < text_end:
+            raise ValueError(f"packet guard symbol {name} is outside aligned executable text")
+        addresses[name] = address
+    guard, bound_check, refused, raw = (addresses[name] for name in required)
+    if not guard < bound_check < refused or refused + 8 > text_end:
+        raise ValueError("packet guard symbols have invalid layout order")
+
+    t0, t1, t2, t3, a0 = (dialect.REGISTERS[name] for name in ("t0", "t1", "t2", "t3", "a0"))
+    expected: list[tuple[int, int]] = []
+    pc = guard
+    for index, (name, reg, _, size, permission) in enumerate(ARGUMENTS):
+        steps = [
+            ("cgettag", [t0, reg]),
+            ("beq", [t0, 0, refused]),
+            ("cgetsealed", [t0, reg]),
+            ("bne", [t0, 0, refused]),
+            ("cgetbase", [t1, reg]),
+            ("cgetaddr", [t0, reg]),
+            ("bne", [t0, t1, refused]),
+            ("andi", [t0, t1, 7]),
+            ("bne", [t0, 0, refused]),
+            ("cgetlen", [t0, reg]),
+            ("addiw", [t2, 0, size]),
+        ]
+        for mnemonic, operands in steps:
+            expected.append((pc, dialect.encode(mnemonic, operands, pc)))
+            pc += 4
+        if name == "packet_descriptor" and pc != bound_check:
+            raise ValueError(f"packet guard bound check expected at {pc:#x}, got {bound_check:#x}")
+        tail: list[tuple[str, list[int]]] = [
+            ("bne", [t0, t2, refused]),
+            ("cgetperm", [t0, reg]),
+            ("addiw", [t2, 0, permission]),
+            ("bne", [t0, t2, refused]),
+        ]
+        if index:
+            tail.append(("bltu", [t1, t3, refused]))
+        tail.append(("addi", [t3, t1, size]))
+        for mnemonic, operands in tail:
+            expected.append((pc, dialect.encode(mnemonic, operands, pc)))
+            pc += 4
+    expected.append((pc, dialect.encode("cjal", [0, raw], pc)))
+    pc += 4
+    if pc != refused:
+        raise ValueError(f"packet guard end {pc:#x} disagrees with refusal label {refused:#x}")
+    for mnemonic, operands in (("addiw", [a0, 0, REFUSAL]), ("cjalr", [0, 1, 0])):
+        expected.append((pc, dialect.encode(mnemonic, operands, pc)))
+        pc += 4
+    for word_pc, want in expected:
+        actual, = struct.unpack_from("<I", text, word_pc - text_base)
+        if actual != want:
+            raise ValueError(
+                f"packet guard ELF instruction mismatch at {word_pc:#x}: expected {want:#010x}, got {actual:#010x}"
+            )
 
 
 def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) -> dict[str, object]:
@@ -223,6 +292,7 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
         refusals, _ = cd.assemble(stream, case, elf_path, labels=labels)
         if refusals:
             raise ValueError(f"packet protected entry assembly refused: {refusals}")
+        verify_guard_elf(elf_path.read_bytes(), labels)
         processes: list[dict[str, object]] = []
         cd.run_image([str(simulator)], profile, elf_path, directory, inst_limit=2_000, observations=processes)
         if len(processes) != 1:

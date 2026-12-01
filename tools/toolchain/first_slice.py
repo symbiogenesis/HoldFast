@@ -921,10 +921,39 @@ def _derive_compilation(programs: object, files: dict[str, object], directory: P
     return compiler, entry_observations
 
 
-def _lowering_provenance(checked: CheckedElaboration, generated: str, operations: list[dict[str, object]]) -> dict[str, object]:
-    return {"schema": 1, "source_sha256": checked.source_sha256, "syntax_sha256": _sha256(checked.syntax),
-            "gallina_sha256": _sha256(checked.gallina.encode()), "lowered_c_sha256": _sha256(generated.encode()),
-            "integer_arithmetic_and_literals": operations}
+def _lowering_provenance(
+    checked: CheckedElaboration,
+    generated: str,
+    operations: list[dict[str, object]],
+    correspondence: dict[str, object] | None = None,
+) -> dict[str, object]:
+    partial_word_guards: list[dict[str, object]] = []
+    for op in operations:
+        if op.get("operation") in {"+", "-", "*", "/", "%"}:
+            if op.get("operation") != "+" or op.get("width") != "usize":
+                raise ValueError(
+                    f"partial word operation {op.get('operation')!r} ({op.get('width')}) lacks a checked guard theorem"
+                )
+            partial_word_guards.append({
+                "declaration": op["declaration"],
+                "span": op["span"],
+                "operation": op["operation"],
+                "width": op["width"],
+                "c_expression": op["c_expression"],
+                "guard_theorem": "PacketSpanLayout.packet_usize_add_no_overflow",
+            })
+    extra = correspondence or {}
+    return {
+        "schema": 1,
+        "source_sha256": checked.source_sha256,
+        "syntax_sha256": _sha256(checked.syntax),
+        "gallina_sha256": _sha256(checked.gallina.encode()),
+        "lowered_c_sha256": _sha256(generated.encode()),
+        "integer_arithmetic_and_literals": operations,
+        "executable_signatures": extra.get("executable_signatures", []),
+        "resolved_calls": extra.get("resolved_calls", []),
+        "partial_word_guards": partial_word_guards,
+    }
 
 
 def _reconstruct_lowering(
@@ -935,15 +964,16 @@ def _reconstruct_lowering(
         parsed = holdfast_parser.parse_source(local, source, surface=True)
     checked = holdfast_elaborate.elaborate(source, parsed)
     operations: list[dict[str, object]] = []
+    correspondence: dict[str, object] = {}
     controls = PERTURBED_CASES if compiler_available else ()
     sources = _lower_c_variants(source, parsed, (0, *(check for check, _ in controls)),
-                                checked=checked, observations=operations)
+                                checked=checked, observations=operations, correspondence=correspondence)
     generated = sources[0]
     compiler_sources: dict[str, str] = {}
     if compiler_available:
         compiler_sources["first_slice"] = _sha256(generated.encode())
         compiler_sources.update((name, _sha256(sources[check].encode())) for check, name in controls)
-    return _lowering_provenance(checked, generated, operations), compiler_sources
+    return _lowering_provenance(checked, generated, operations, correspondence), compiler_sources
 
 
 def _verify_retained_proof(root: Path, report: dict[str, object], directory: Path,
@@ -1849,6 +1879,7 @@ def lower_protected_component(source: bytes, parsed: object) -> str:
 def _lower_c_variants(
     source: bytes, parsed: object, perturb_checks: tuple[int, ...], *, checked: CheckedElaboration | None = None,
     observations: list[dict[str, object]] | None = None, protected_component: bool = False,
+    correspondence: dict[str, object] | None = None,
 ) -> dict[int, str]:
     """Check the frozen ValidationError, ValidatedPacket, WritePacket8, CopyPacketToDst,
     ComputePacketChecksum and PrepareAndValidatePacket signatures, carrier laws and seven
@@ -1915,12 +1946,39 @@ def _lower_c_variants(
     signatures = [checked.runtime.signatures[site] for site in function_sites]
     functions_by_site = dict(zip(function_sites, (signature.name for signature in signatures), strict=True))
     function_names = set(functions_by_site.values())
+    if correspondence is not None:
+        correspondence["executable_signatures"] = [
+            {
+                "name": signature.name,
+                "span": decl["span"],
+                "parameters": [[param_name, param_type] for param_name, param_type in signature.parameters],
+                "result": signature.result,
+            }
+            for decl, signature in zip(functions, signatures, strict=True)
+        ]
+        correspondence["resolved_calls"] = []
 
     def resolve_call(node: dict[str, object]) -> str:
-        site = checked.call_declarations.get(cast("list[int]", node["span"])[0])
+        node_span = cast("list[int]", node["span"])
+        site = checked.call_declarations.get(node_span[0])
         if site is None or site not in functions_by_site:
             raise ValueError("packet call requires a resolved declaration in the executable subset")
-        return functions_by_site[site]
+        callee_name = functions_by_site[site]
+        if correspondence is not None:
+            callers = [
+                signature.name
+                for decl, signature in zip(functions, signatures, strict=True)
+                if cast("list[int]", decl["span"])[0] <= node_span[0] < node_span[1] <= cast("list[int]", decl["span"])[1]
+            ]
+            if len(callers) != 1:
+                raise ValueError(f"packet call at {node_span} lacks a unique enclosing declaration")
+            cast("list[dict[str, object]]", correspondence["resolved_calls"]).append({
+                "caller": callers[0],
+                "span": node_span,
+                "callee": callee_name,
+                "callee_span": decl_map[callee_name]["span"],
+            })
+        return callee_name
 
     def integer_operation(node: dict[str, object]) -> tuple[str, str]:
         operator = _unwrap_arg(node["operator"])
@@ -2646,9 +2704,11 @@ def _qualify_attempt(
 
         # Finish the compiler recording as soon as the C translation is available.
         operations: list[dict[str, object]] = []
+        correspondence: dict[str, object] = {}
         with phase("lower-to-c"):
             sources = _lower_c_variants(source, parsed, (0, *(check for check, _ in controls)),
-                                        checked=translated, observations=operations)
+                                        checked=translated, observations=operations,
+                                        correspondence=correspondence)
         c_source = sources[0]
 
     # Require the kernel to reject a corrupted copy of FirstSlice.v.
@@ -2760,7 +2820,7 @@ def _qualify_attempt(
         "capacity_invariance": cap_gate,
         "negative_controls_count": len(neg_controls),
         "negative_controls": neg_controls,
-        "lowering_provenance": _lowering_provenance(translated, c_source, operations),
+        "lowering_provenance": _lowering_provenance(translated, c_source, operations, correspondence),
         "lowered_c": str(c_path),
         "lowered_c_sha256": file_sha256(c_path),
         "purecap_cheri_runs": purecap_runs,

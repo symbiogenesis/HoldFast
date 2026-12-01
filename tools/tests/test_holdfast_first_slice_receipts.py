@@ -198,7 +198,8 @@ def _execution_variants(
 
 
 def _fixture_lowering(source: bytes, outputs: Path) -> dict[str, object]:
-    return {"schema": 1, "integer_arithmetic_and_literals": [], "source_sha256": slice_harness._sha256(source),
+    return {"schema": 1, "integer_arithmetic_and_literals": [], "executable_signatures": [],
+            "resolved_calls": [], "partial_word_guards": [], "source_sha256": slice_harness._sha256(source),
             "syntax_sha256": "a" * 64, "gallina_sha256": slice_harness._sha256((outputs / "FirstSlice.v").read_bytes()),
             "lowered_c_sha256": slice_harness._sha256((outputs / "first_slice.c").read_bytes())}
 
@@ -622,15 +623,20 @@ def _binding_checks() -> None:
                 slice_harness.verify_bindings(root, receipt)
             ensure("foundation inventory" in str(raised.exception),
                    "changed foundation inventory lost its binding diagnostic")
-        changed_map = copy.deepcopy(report)
-        cast("dict[str, object]", changed_map["lowering_provenance"])["integer_arithmetic_and_literals"] = [
-            {"kind": "assignment", "operation": "-", "width": "u8", "span": [0, 1], "c_expression": "(a - b)"}
-        ]
-        write(changed_map)
-        with raises(ValueError,
-                    msg="substituted typed operation provenance retained a matching receipt") as raised:
-            slice_harness.verify_bindings(root, receipt)
-        ensure("integer lowering" in str(raised.exception), "changed operation map lost its binding diagnostic")
+        for key, replacement in (
+            ("integer_arithmetic_and_literals",
+             [{"kind": "assignment", "operation": "-", "width": "u8", "span": [0, 1], "c_expression": "(a - b)"}]),
+            ("executable_signatures", [{"name": "PrepareAndValidatePacket", "span": [0, 1]}]),
+            ("resolved_calls", [{"caller": "PrepareAndValidatePacket", "callee": "CopyPacketToDst"}]),
+            ("partial_word_guards", [{"declaration": "PrepareAndValidatePacket", "guard_theorem": "Tampered"}]),
+        ):
+            changed_map = copy.deepcopy(report)
+            cast("dict[str, object]", changed_map["lowering_provenance"])[key] = replacement
+            write(changed_map)
+            with raises(ValueError,
+                        msg=f"substituted {key} provenance retained a matching receipt") as raised:
+                slice_harness.verify_bindings(root, receipt)
+            ensure("integer lowering" in str(raised.exception), f"changed {key} lost its binding diagnostic")
         substituted = copy.deepcopy(report)
         changed_source = outputs / "perturbed-full-view-origin.c"
         previous = changed_source.read_bytes()
