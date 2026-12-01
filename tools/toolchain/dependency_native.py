@@ -14,6 +14,7 @@ import tempfile
 import tomllib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
@@ -537,7 +538,17 @@ def _applied_opam_findings(locks: dict[Path, str], findings: list[Finding],
     return result
 
 
-def _opam_upgrade(root: Path, locks: dict[Path, str], findings: list[Finding]) -> list[Finding]:
+def opam_environment(directory: Path) -> dict[str, str]:
+    """Build the isolated switch and proof-cache environment used for candidate validation."""
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.startswith("OPAM") and key not in {"VOS_ROCQ", "VOS_ROCQCHK"}}
+    environment.update(OPAMROOT=str(directory / "opam"), OPAMCOLOR="never",
+                       OPAMJOBS=str(min(os.process_cpu_count() or 1, 4)), VOS_BUILD_ROOT=str(directory / "build"))
+    return environment
+
+
+def _opam_upgrade(root: Path, locks: dict[Path, str], findings: list[Finding],
+                  opam_workspace: Path | None) -> list[Finding]:
     candidates = [row for row in findings if row.category == "opam" and row.status == "outdated"
                   and row.name in _OPAM_UPGRADE]
     if not candidates:
@@ -563,14 +574,16 @@ def _opam_upgrade(root: Path, locks: dict[Path, str], findings: list[Finding]) -
                                  "The tracked opam switch set changed. Map its runtime selectors and replay commands first.")]
     selected = {path: {name: licensed[name, version] for name, version in _section(locks[path], "installed").items()
                        if (name, version) in licensed} for path in opam_locks}
-    with tempfile.TemporaryDirectory(prefix="holdfast-opam-audit-", dir=Path.home()) as tmp:
+    workspace = (nullcontext(opam_workspace) if opam_workspace is not None
+                 else tempfile.TemporaryDirectory(prefix="holdfast-opam-audit-", dir=Path.home()))
+    with workspace as tmp:
         directory = Path(tmp)
-        environment = {key: value for key, value in os.environ.items()
-                       if not key.startswith("OPAM") and key not in {"VOS_ROCQ", "VOS_ROCQCHK"}}
-        environment.update(OPAMROOT=str(directory / "opam"), OPAMCOLOR="never",
-                           OPAMJOBS=str(min(os.process_cpu_count() or 1, 4)), VOS_BUILD_ROOT=str(directory / "build"))
+        directory.mkdir(exist_ok=True)
+        environment = opam_environment(directory)
         try:
-            _command(root, [opam, "init", "--bare", "--no-setup", "--yes", "default", OPAM], environment, timeout=180)
+            if not (directory / "opam" / "config").is_file():
+                _command(root, [opam, "init", "--bare", "--no-setup", "--yes", "default", OPAM],
+                         environment, timeout=180)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             return [*result, Finding("opam", "isolated solver", "", "", "error", OPAM, str(error))]
         for attempt in _opam_attempts(selected):
@@ -617,7 +630,7 @@ def _node_archive(version: str) -> tuple[str, bytes]:
         return digest, executable.read()
 
 
-def _node_upgrade(root: Path, origin: Path, finding: Finding) -> Finding:
+def _node_upgrade(root: Path, origin: Path, finding: Finding, environment: dict[str, str]) -> Finding:
     if sys.platform != "linux" or platform.machine() not in {"aarch64", "arm64"}:
         return replace(finding, status="manual", detail="Node replay requires the pinned Linux ARM64 lane.")
     inputs = origin / "out" / "highlight-consumers"
@@ -640,8 +653,7 @@ def _node_upgrade(root: Path, origin: Path, finding: Finding) -> Finding:
             node = directory / "node"
             node.write_bytes(executable)
             node.chmod(0o700)
-            environment = os.environ.copy()
-            environment["PATH"] = str(directory) + os.pathsep + environment.get("PATH", "")
+            node_environment = {**environment, "PATH": str(directory) + os.pathsep + environment.get("PATH", "")}
             commands = [
                 ["holdfast-parser", "qualify-web"],
                 ["holdfast-parser", "qualify-source-maps", "--node", str(node)],
@@ -650,7 +662,7 @@ def _node_upgrade(root: Path, origin: Path, finding: Finding) -> Finding:
                  "--oniguruma-package", str(inputs / "vscode-oniguruma"),
                  "--node", str(node), "--output", str(root / "out" / "dependency-audit-node.json")],
             ]
-            _validate_changes(root, {NODE_RUNTIME: owner, NOTICE: docs}, lambda: _replay(root, commands, environment))
+            _validate_changes(root, {NODE_RUNTIME: owner, NOTICE: docs}, lambda: _replay(root, commands, node_environment))
     except (KeyError, OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
         return replace(finding, status="manual", detail=str(error))
     return replace(finding, status="applied", detail="Verified archive and replayed all three Node qualification consumers.")
@@ -689,7 +701,7 @@ def _perfetto_license_terms(data: bytes) -> bytes:
                         b"Files: src/perfetto_sql/syntaqlite/syntaqlite_perfetto.{c, h}")
 
 
-def _perfetto_upgrade(root: Path, finding: Finding) -> Finding:
+def _perfetto_upgrade(root: Path, finding: Finding, environment: dict[str, str]) -> Finding:
     target = _perfetto_target()
     if not target:
         return replace(finding, status="manual", detail="Run the Perfetto replay on a pinned Windows or Linux target.")
@@ -729,13 +741,13 @@ def _perfetto_upgrade(root: Path, finding: Finding) -> Finding:
                 executable.chmod(0o700)
             commands = [["holdfast", f"trace-qualify-{prefix}viewer", "--trace-processor", str(executable),
                          "--output", str(directory / f"{prefix}trace.json")] for prefix in ("", "packet-")]
-            _validate_changes(root, changes, lambda: _replay(root, commands, os.environ.copy()))
+            _validate_changes(root, changes, lambda: _replay(root, commands, environment))
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         return replace(finding, status="manual", detail=str(error))
     return replace(finding, status="applied", detail=f"Verified the publication hashes and replayed both consumers on {target}.")
 
 
-def review(root: Path, *, apply: bool, origin: Path | None = None) -> list[Finding]:
+def review(root: Path, *, apply: bool, origin: Path | None = None, opam_workspace: Path | None = None) -> list[Finding]:
     """Review locked native packages, runtime tools and qualified external bytes."""
     locks = {path.relative_to(root): path.read_text(encoding="utf-8")
              for path in sorted((root / "tools" / "opam").glob("*.lock"))}
@@ -744,11 +756,16 @@ def review(root: Path, *, apply: bool, origin: Path | None = None) -> list[Findi
     findings = _opam_findings(locks) + _external_findings(root) + _ante_cargo_findings(root) + _ambient_findings(root)
     if not apply:
         return findings
-    upgrades = _opam_upgrade(root, locks, findings)
+    upgrades = _opam_upgrade(root, locks, findings, opam_workspace)
+    environment = (
+        opam_environment(opam_workspace)
+        if opam_workspace is not None and any(row.status == "applied" for row in upgrades)
+        else os.environ.copy()
+    )
     if node := next((row for row in findings if row.name == "Node.js" and row.status == "outdated"), None):
-        upgrades.append(_node_upgrade(root, origin or root, node))
+        upgrades.append(_node_upgrade(root, origin or root, node, environment))
     if perfetto := next((row for row in findings if row.name == "Perfetto" and row.status == "outdated"), None):
-        upgrades.append(_perfetto_upgrade(root, perfetto))
+        upgrades.append(_perfetto_upgrade(root, perfetto, environment))
     superseded = {(row.category, row.name, row.current) for row in upgrades if row.current}
     return [row for row in findings if row.status != "outdated"
             or (row.category, row.name, row.current) not in superseded] + upgrades

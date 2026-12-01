@@ -170,6 +170,34 @@ def _checker_fallback() -> None:
         restore.assert_called_once_with(root, b"prior")
 
 
+def _native_candidate_uses_replayed_switches() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-opam-test-") as temp:
+        workspace = Path(temp)
+        stage = workspace / "checkout"
+        stage.mkdir()
+        opam_workspace = workspace / dependencies._OPAM_WORKSPACE
+        opam_workspace.mkdir()
+        log = workspace / "validation.log"
+        with (patch.object(dependencies, "_git", side_effect=[b"tools/opam/menhir.lock\0", b"", b""]),
+              patch.object(dependencies.dependency_python, "validation_uv", return_value=None),
+              patch.object(dependencies.subprocess, "run") as run):
+            run.return_value.returncode = 0
+            ensure(dependencies._validate(stage, log), "the native candidate did not reach ordinary validation")
+            environment = run.call_args.kwargs["env"]
+        ensure(environment["OPAMROOT"] == str(opam_workspace / "opam")
+               and environment["VOS_BUILD_ROOT"] == str(opam_workspace / "build"),
+               "ordinary validation lost the replayed switches or proof cache")
+
+        with (patch.object(dependencies, "_git", return_value=b""),
+              patch.object(dependencies.dependency_python, "validation_uv", return_value=None),
+              patch.object(dependencies.subprocess, "run") as run):
+            run.return_value.returncode = 0
+            ensure(dependencies._validate(stage, log), "the recovered candidate did not validate")
+            environment = run.call_args.kwargs["env"]
+        ensure(environment.get("OPAMROOT") != str(opam_workspace / "opam"),
+               "validation reused candidate tools after rolling back the native lock changes")
+
+
 def cases() -> list[Case]:
     return [Case("dependency advisory batches require complete coverage", _osv_coverage),
             Case("dependency action tags resolve to their selected commit", _action_references),
@@ -178,4 +206,5 @@ def cases() -> list[Case]:
             Case("dependency inventory detects new editor package dependencies", _textmate_inventory),
             Case("public GitHub references preserve annotated tag commits", _github_public_refs),
             Case("dependency upgrades keep independent validated changes", _upgrade_transaction),
+            Case("candidate validation uses isolated switches for staged opam locks", _native_candidate_uses_replayed_switches),
             Case("a failed Python checker pin does not block independent updates", _checker_fallback)]

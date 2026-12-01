@@ -40,6 +40,7 @@ _TEXTMATE_MANIFEST = "tools/editor/textmate/package.json"
 _NPM_DEPENDENCIES = ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
                      "bundledDependencies", "bundleDependencies")
 _CHECKER_FAILURE = re.compile(rb"^FAIL (ty|ruff|rumdl|zizmor)(?:-config)?:", re.MULTILINE)
+_OPAM_WORKSPACE = "opam-qualification"
 
 
 def _git(root: Path, *args: str, data: bytes | None = None) -> bytes:
@@ -98,7 +99,8 @@ def _reviewers(origin: Path, browser: Path | None) -> dict[str, Reviewer]:
         "python": lambda root, apply: dependency_python.review(root, apply=apply),
         "ci": lambda root, apply: dependency_ci.review(root, apply=apply),
         "browser": lambda root, apply: dependency_browser.review(root, apply=apply, browser=browser, inputs=syntax_inputs),
-        "native": lambda root, apply: dependency_native.review(root, apply=apply, origin=native_origin),
+        "native": lambda root, apply: dependency_native.review(
+            root, apply=apply, origin=native_origin, opam_workspace=root.parent / _OPAM_WORKSPACE),
         "inventory": _inventory,
     }
 
@@ -145,7 +147,12 @@ def _stage(root: Path, section: str, review: Reviewer, *,
 def _validate(root: Path, log: Path) -> bool:
     python = Path(sys.executable)
     uv = dependency_python.validation_uv(root)
-    env = os.environ.copy()
+    opam_workspace = root.parent / _OPAM_WORKSPACE
+    env = (
+        dependency_native.opam_environment(opam_workspace)
+        if opam_workspace.is_dir() and _git(root, "diff", "--name-only", "-z", "HEAD", "--", "tools/opam")
+        else os.environ.copy()
+    )
     if uv is not None:
         env["PATH"] = os.pathsep.join((str(uv.parent), env.get("PATH", "")))
     env.pop("VIRTUAL_ENV", None)
@@ -228,7 +235,8 @@ def _upgrade(root: Path, reviewers: dict[str, Reviewer]) -> list[Finding]:
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=output, prefix="validate-", suffix=".log", delete=False) as stream:
         log = Path(stream.name)
-    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-candidate-") as target:
+    persistent = Path.home() if sys.platform == "linux" and "native" in reviewers else None
+    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-candidate-", dir=persistent) as target:
         stage = Path(target).resolve() / "checkout"
         _git(root, "worktree", "add", "--detach", "--quiet", str(stage), baseline)
         try:
