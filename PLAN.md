@@ -976,7 +976,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 <a id="q25dk"></a>
 
 - [ ] **Q25dk · Qualify verified self-hosting and resident rebuilding**
-  - **Owner:** `holdfast-bootstrap`. **Start:** Qualified native compiler definition and sufficient HoldFast proof authorship. **Check:** Meet the [bootstrap contract](docs/extensions/unified-source-contract.md#bootstrap-and-qualification): connect proved definition, reviewed seed and successive exact binaries, self-compile the declared closure, and qualify reproducibility, runtime/helper/licence closure and resident rebuilding. Reproducibility alone is not the compiler theorem.
+  - **Owner:** `holdfast-bootstrap`. **Start:** Qualified native compiler definition and sufficient HoldFast proof authorship. **Check:** Under the [bootstrap contract](docs/extensions/unified-source-contract.md#bootstrap-and-qualification), connect the proved definition, reviewed seed and successive exact binaries. Qualify self-compilation of the declared closure, reproducibility, runtime/helper/licence closure and resident rebuilding with Menhir unavailable after the seed stage. Reproducibility alone is not the compiler theorem.
 
 <a id="q25dl"></a>
 

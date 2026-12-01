@@ -97,6 +97,9 @@ identity before use. The theorems concern parsing a token stream. Source spans,
 diagnostics, lexical correctness and checked source correspondence have separate
 obligations. [Verification strategy](../assurance/verification-strategy.md)
 
+The [self-hosting contract](../extensions/unified-source-contract.md#bootstrap-and-qualification)
+governs retirement of Menhir from the required build and migration of syntax consumers.
+
 <a id="executable-migration-preparation"></a>
 
 ### Pure parser comparison

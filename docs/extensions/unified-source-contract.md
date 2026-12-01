@@ -102,9 +102,10 @@ remains available throughout qualification of the replacement.
 
 Development uses the [Menhir route](../assurance/verification-strategy.md#development-parser-and-grammar)
 with a reviewed grammar and located AST, preserving separate lexer, parsing,
-elaboration and source-correspondence duties. The selected native HoldFast compiler
-includes its parser; verified bootstrap accounts for Menhir development/seed dependencies
-until retirement preserves accepted grammar and source meaning.
+elaboration and source-correspondence duties. The selected native compiler includes
+a HoldFast-authored parser qualified against the reviewed grammar and corpus.
+Adopting a general-purpose parser generator requires its own consumer and
+qualification decision.
 
 Select [LSP, DAP and DWARF interoperability](../tooling/tooling-protocols.md) according to
 actual compiler/editor and execution-backend consumers. The initial software
@@ -185,6 +186,15 @@ The compiler must compile its declared HoldFast closure into a successor with ch
 compiler correspondence; reproducible stages are an additional check. Resident
 compiler/helpers meet storage, runtime and admission rules. Declare initial
 checker/bootstrap trust boundaries; self-compilation alone proves no soundness.
+
+Record any Menhir dependency used by the seed. Qualify the successor's resident
+rebuild of the declared compiler closure with Menhir unavailable, including any
+parser generation the rebuild requires. Before retiring Menhir from development,
+establish the successor grammar as the syntax owner, preserve accepted syntax and
+source meaning, and qualify required [syntax campaigns](../tooling/parser.md#generated-syntax-campaigns)
+and [editor assets](../tooling/tooling-protocols.md#syntax-grammars-and-highlighting)
+against the successor grammar and shared corpus. Historical seed replay and
+optional parser comparisons may use pinned Menhir outside the required rebuild.
 
 Qualify competitive optimization separately on representative systems/compute
 clients, including held-out ones, at identical semantics, security, target and
