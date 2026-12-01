@@ -3070,6 +3070,17 @@ Qed.
 
 
 
+Local Lemma subst_index_eqb_false : forall x c k,
+  x <> S (c + k) ->
+  (c + k = 0 -> (x =? 0) = false) ->
+  ((if x <? c then x else if x =? c then 0 else x - 1) =? c + k) = false.
+Proof.
+  intros x c k Hshift Hzero. apply Nat.eqb_neq.
+  destruct (Nat.ltb_spec x c); [lia |].
+  destruct (Nat.eqb_spec x c); [| lia].
+  intro Hz. pose proof (proj1 (Nat.eqb_neq x 0) (Hzero (eq_sym Hz))). lia.
+Qed.
+
 Lemma cidx_uses_kinds_tvar_subst_cidx : forall (D : JoinDomain) (i val : cidx D) c k,
   (c + k = 0 -> cidx_uses_kinds true false false false false 0 i = false) ->
   cidx_uses_kinds false false false false false (S (c + k)) i = false ->
@@ -3084,23 +3095,16 @@ Proof.
     nat_bool_hyps.
   - destruct (Nat.eqb_spec x c); [subst x; unfold lift_cidx; eapply cidx_uses_kinds_ren_tvar_gen with (k := k); [intros y Hy; unfold ren_lift; destruct (Nat.ltb_spec y 0); cbn; lia | exact Hval] |].
     destruct (Nat.ltb_spec x c); cbn; apply Nat.eqb_neq; lia.
-  - destruct (Nat.ltb_spec b c); [cbn; apply Nat.eqb_neq; lia |].
-    destruct (Nat.eqb_spec b c); [subst b; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz]; [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | cbn; apply Nat.eqb_neq; lia] | cbn; apply Nat.eqb_neq; lia].
-  - destruct (Nat.ltb_spec p c); [cbn; apply Nat.eqb_neq; lia |].
-    destruct (Nat.eqb_spec p c); [subst p; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz]; [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | cbn; apply Nat.eqb_neq; lia] | cbn; apply Nat.eqb_neq; lia].
-  - destruct (Nat.ltb_spec p c); [cbn; apply Nat.eqb_neq; lia |].
-    destruct (Nat.eqb_spec p c); [subst p; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz]; [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | cbn; apply Nat.eqb_neq; lia] | cbn; apply Nat.eqb_neq; lia].
+  - apply subst_index_eqb_false; assumption.
+  - apply subst_index_eqb_false; assumption.
+  - apply subst_index_eqb_false; assumption.
   - apply orb_false_iff in Hi as [H12 H3]; apply orb_false_iff in H12 as [H1 H2]; nat_bool_hyps.
     rewrite lift_cidx_add. cbn [Nat.add].
     pose proof (IHi1 val (S c) k ltac:(lia) H2 Hval) as Hi1'.
     pose proof (IHi2 val (S c) k ltac:(lia) H3 Hval) as Hi2'.
     rewrite Nat.add_succ_l in Hi1', Hi2'. rewrite Hi1', Hi2'.
-    replace ((if s <? c then s else if s =? c then 0 else s - 1) =? c + k) with false; [reflexivity |].
-    symmetry. apply Nat.eqb_neq.
-    destruct (Nat.ltb_spec s c); [lia |]; destruct (Nat.eqb_spec s c); [| lia].
-    subst s. destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz]; [| lia].
-    specialize (H0 Hz). cbn in H0. apply orb_false_iff in H0 as [H01 _].
-    apply orb_false_iff in H01 as [H01 _]. apply Nat.eqb_neq in H01. lia.
+    rewrite (subst_index_eqb_false _ _ _ H1); [reflexivity |].
+    intro Hz. exact (proj1 (orb_false_elim _ _ (proj1 (orb_false_elim _ _ (H0 Hz))))).
 Qed.
 
 Lemma cty_uses_kinds_tvar_subst_cidx_0 : forall (D : JoinDomain) (T : cty D) (val : cidx D) k,
@@ -3124,9 +3128,7 @@ Proof.
       rewrite (IHT0 _ _ Hv (fun Hz => proj1 (orb_false_elim _ _ (H0 Hz))) Hk1),
               (cidx_uses_kinds_tvar_subst_cidx _ _ _ _ _ (fun Hz => proj2 (orb_false_elim _ _ (H0 Hz))) Hk2 Hv).
       reflexivity.
-    - nat_bool_hyps. destruct (Nat.ltb_spec b c); [| destruct (Nat.eqb_spec b c)]; cbn; apply Nat.eqb_neq;
-        try lia; subst b; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-        [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
+    - nat_bool_hyps. apply subst_index_eqb_false; assumption.
     - apply orb_false_iff in Hsk as [Hk1 Hk2].
       rewrite (IHT0_1 _ _ Hv (fun Hz => proj1 (orb_false_elim _ _ (H0 Hz))) Hk1).
       pose proof (IHT0_2 (S c) val0 Hv ltac:(lia) Hk2) as H2.
@@ -3158,27 +3160,16 @@ Proof.
                  (IHi2 _ _ (fun Hz => proj2 (orb_false_elim _ _ (H0 Hz))) H2); reflexivity);
     try (apply (IHi _ _ H0 Hi));
     nat_bool_hyps.
-  - destruct (Nat.ltb_spec x c); [| destruct (Nat.eqb_spec x c)]; cbn; apply Nat.eqb_neq;
-      try lia; subst x; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-      [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
-  - destruct (Nat.ltb_spec b c); [| destruct (Nat.eqb_spec b c)]; cbn; apply Nat.eqb_neq;
-      try lia; subst b; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-      [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
-  - destruct (Nat.ltb_spec p c); [| destruct (Nat.eqb_spec p c)]; cbn; apply Nat.eqb_neq;
-      try lia; subst p; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-      [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
-  - destruct (Nat.ltb_spec p c); [| destruct (Nat.eqb_spec p c)]; cbn; apply Nat.eqb_neq;
-      try lia; subst p; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-      [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
+  - apply subst_index_eqb_false; assumption.
+  - apply subst_index_eqb_false; assumption.
+  - apply subst_index_eqb_false; assumption.
+  - apply subst_index_eqb_false; assumption.
   - apply orb_false_iff in Hi as [H12 H3]; apply orb_false_iff in H12 as [H1 H2]; nat_bool_hyps.
     pose proof (IHi1 (S c) k ltac:(lia) H2) as Hi1'.
     pose proof (IHi2 (S c) k ltac:(lia) H3) as Hi2'.
     rewrite Nat.add_succ_l in Hi1', Hi2'. rewrite Hi1', Hi2'.
-    replace ((if s <? c then s else if s =? c then 0 else s - 1) =? c + k) with false; [reflexivity |].
-    symmetry. apply Nat.eqb_neq. destruct (Nat.ltb_spec s c); [| destruct (Nat.eqb_spec s c)]; try lia.
-    subst s. destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz]; [| lia].
-    specialize (H0 Hz). cbn in H0. apply orb_false_iff in H0 as [H01 _].
-    apply orb_false_iff in H01 as [H01 _]. apply Nat.eqb_neq in H01. lia.
+    rewrite (subst_index_eqb_false _ _ _ H1); [reflexivity |].
+    intro Hz. exact (proj1 (orb_false_elim _ _ (proj1 (orb_false_elim _ _ (H0 Hz))))).
 Qed.
 
 Lemma cty_uses_kinds_tvar_subst_tvar_0 : forall (D : JoinDomain) (T U : cty D) k,
@@ -3206,9 +3197,7 @@ Proof.
       + subst x. unfold lift_cty. eapply cty_uses_kinds_tvar_ren_gen with (k := k); [| exact Hu].
         intros y Hy. unfold ren_lift. destruct (Nat.ltb_spec y 0); cbn; lia.
       + destruct (Nat.ltb_spec x c); reflexivity.
-    - nat_bool_hyps. destruct (Nat.ltb_spec b c); [| destruct (Nat.eqb_spec b c)]; cbn; apply Nat.eqb_neq;
-        try lia; subst b; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-        [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
+    - nat_bool_hyps. apply subst_index_eqb_false; assumption.
     - apply orb_false_iff in Hsk as [Hk1 Hk2].
       rewrite (IHT0_1 _ _ Hu (fun Hz => proj1 (orb_false_elim _ _ (H0 Hz))) Hk1).
       pose proof (IHT0_2 (S c) U0 Hu ltac:(lia) Hk2) as H2.
@@ -3243,12 +3232,8 @@ Proof.
                  (IHi2 _ _ _ _ (fun Hz => proj2 (orb_false_elim _ _ (H0 Hz))) H2 Hf Hs); reflexivity);
     try (apply (IHi _ _ _ _ H0 Hi Hf Hs));
     nat_bool_hyps.
-  - destruct (Nat.ltb_spec x c); [| destruct (Nat.eqb_spec x c)]; cbn; apply Nat.eqb_neq;
-      try lia; subst x; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-      [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
-  - destruct (Nat.ltb_spec b c); [| destruct (Nat.eqb_spec b c)]; cbn; apply Nat.eqb_neq;
-      try lia; subst b; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-      [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
+  - apply subst_index_eqb_false; assumption.
+  - apply subst_index_eqb_false; assumption.
   - destruct (Nat.eqb_spec p c); [subst p; unfold lift_cidx; eapply cidx_uses_kinds_ren_tvar_gen with (k := k); [intros y Hy; unfold ren_lift; destruct (Nat.ltb_spec y 0); cbn; lia | exact Hf] |].
     destruct (Nat.ltb_spec p c); cbn; apply Nat.eqb_neq; lia.
   - destruct (Nat.eqb_spec p c); [subst p; unfold lift_cidx; eapply cidx_uses_kinds_ren_tvar_gen with (k := k); [intros y Hy; unfold ren_lift; destruct (Nat.ltb_spec y 0); cbn; lia | exact Hs] |].
@@ -3258,11 +3243,8 @@ Proof.
     pose proof (IHi1 fi si (S c) k ltac:(lia) H2 Hf Hs) as Hi1'.
     pose proof (IHi2 fi si (S c) k ltac:(lia) H3 Hf Hs) as Hi2'.
     rewrite Nat.add_succ_l in Hi1', Hi2'. rewrite Hi1', Hi2'.
-    replace ((if s <? c then s else if s =? c then 0 else s - 1) =? c + k) with false; [reflexivity |].
-    symmetry. apply Nat.eqb_neq. destruct (Nat.ltb_spec s c); [| destruct (Nat.eqb_spec s c)]; try lia.
-    subst s. destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz]; [| lia].
-    specialize (H0 Hz). cbn in H0. apply orb_false_iff in H0 as [H01 _].
-    apply orb_false_iff in H01 as [H01 _]. apply Nat.eqb_neq in H01. lia.
+    rewrite (subst_index_eqb_false _ _ _ H1); [reflexivity |].
+    intro Hz. exact (proj1 (orb_false_elim _ _ (proj1 (orb_false_elim _ _ (H0 Hz))))).
 Qed.
 
 Lemma cty_uses_kinds_tvar_subst_pair_0 : forall (D : JoinDomain) (T : cty D) (fi si : cidx D) k,
@@ -3289,9 +3271,7 @@ Proof.
       rewrite (IHT0 _ _ _ Hf0 Hs0 (fun Hz => proj1 (orb_false_elim _ _ (H0 Hz))) Hk1),
               (cidx_uses_kinds_tvar_subst_pair _ _ _ _ _ _ (fun Hz => proj2 (orb_false_elim _ _ (H0 Hz))) Hk2 Hf0 Hs0).
       reflexivity.
-    - nat_bool_hyps. destruct (Nat.ltb_spec b c); [| destruct (Nat.eqb_spec b c)]; cbn; apply Nat.eqb_neq;
-        try lia; subst b; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-        [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
+    - nat_bool_hyps. apply subst_index_eqb_false; assumption.
     - apply orb_false_iff in Hsk as [Hk1 Hk2].
       rewrite (IHT0_1 _ _ _ Hf0 Hs0 (fun Hz => proj1 (orb_false_elim _ _ (H0 Hz))) Hk1).
       pose proof (IHT0_2 (S c) fi0 si0 Hf0 Hs0 ltac:(lia) Hk2) as H2.
@@ -3324,27 +3304,18 @@ Proof.
                  (IHi2 q0 _ _ _ (fun Hz => proj2 (orb_false_elim _ _ (H0 Hz))) H2 Hval); reflexivity);
     try (apply (IHi q0 _ _ _ H0 Hi Hval));
     nat_bool_hyps.
-  - destruct (Nat.ltb_spec x c); [| destruct (Nat.eqb_spec x c)]; cbn; apply Nat.eqb_neq;
-      try lia; subst x; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-      [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
+  - apply subst_index_eqb_false; assumption.
   - destruct (Nat.eqb_spec b c); [subst b; unfold lift_cidx; eapply cidx_uses_kinds_ren_tvar_gen with (k := k); [intros y Hy; unfold ren_lift; destruct (Nat.ltb_spec y 0); cbn; lia | exact Hval] |].
     destruct (Nat.ltb_spec b c); cbn; apply Nat.eqb_neq; lia.
-  - destruct (Nat.ltb_spec p c); [| destruct (Nat.eqb_spec p c)]; cbn; apply Nat.eqb_neq;
-      try lia; subst p; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-      [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
-  - destruct (Nat.ltb_spec p c); [| destruct (Nat.eqb_spec p c)]; cbn; apply Nat.eqb_neq;
-      try lia; subst p; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-      [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
+  - apply subst_index_eqb_false; assumption.
+  - apply subst_index_eqb_false; assumption.
   - apply orb_false_iff in Hi as [H12 H3]; apply orb_false_iff in H12 as [H1 H2]; nat_bool_hyps.
     rewrite lift_cidx_add. cbn [Nat.add].
     pose proof (IHi1 q0 val (S c) k ltac:(lia) H2 Hval) as Hi1'.
     pose proof (IHi2 q0 val (S c) k ltac:(lia) H3 Hval) as Hi2'.
     rewrite Nat.add_succ_l in Hi1', Hi2'. rewrite Hi1', Hi2'.
-    replace ((if s <? c then s else if s =? c then 0 else s - 1) =? c + k) with false; [reflexivity |].
-    symmetry. apply Nat.eqb_neq. destruct (Nat.ltb_spec s c); [| destruct (Nat.eqb_spec s c)]; try lia.
-    subst s. destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz]; [| lia].
-    specialize (H0 Hz). cbn in H0. apply orb_false_iff in H0 as [H01 _].
-    apply orb_false_iff in H01 as [H01 _]. apply Nat.eqb_neq in H01. lia.
+    rewrite (subst_index_eqb_false _ _ _ H1); [reflexivity |].
+    intro Hz. exact (proj1 (orb_false_elim _ _ (proj1 (orb_false_elim _ _ (H0 Hz))))).
 Qed.
 
 Lemma cty_uses_kinds_tvar_subst_box_nat_0 : forall (D : JoinDomain) (T : cty D) q val k,
@@ -3368,9 +3339,7 @@ Proof.
       rewrite (IHT0 _ _ Hv (fun Hz => proj1 (orb_false_elim _ _ (H0 Hz))) Hk1),
               (cidx_uses_kinds_tvar_subst_box_nat _ _ _ _ _ _ (fun Hz => proj2 (orb_false_elim _ _ (H0 Hz))) Hk2 Hv).
       reflexivity.
-    - nat_bool_hyps. destruct (Nat.ltb_spec b c); [| destruct (Nat.eqb_spec b c)]; cbn; apply Nat.eqb_neq;
-        try lia; subst b; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-        [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
+    - nat_bool_hyps. apply subst_index_eqb_false; assumption.
     - apply orb_false_iff in Hsk as [Hk1 Hk2].
       rewrite (IHT0_1 _ _ Hv (fun Hz => proj1 (orb_false_elim _ _ (H0 Hz))) Hk1).
       pose proof (IHT0_2 (S c) val0 Hv ltac:(lia) Hk2) as H2.
@@ -3449,18 +3418,10 @@ Proof.
                  (IHi2 _ _ _ (fun Hz => proj2 (orb_false_elim _ _ (H0 Hz))) (fun Hz => proj2 (andb_prop _ _ (Hbr0 Hz))) H2 Hval); reflexivity);
     try (apply (IHi _ _ _ H0 Hbr0 Hi Hval));
     nat_bool_hyps.
-  - destruct (Nat.ltb_spec x c); [| destruct (Nat.eqb_spec x c)]; cbn; apply Nat.eqb_neq;
-      try lia; subst x; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-      [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
-  - destruct (Nat.ltb_spec b c); [| destruct (Nat.eqb_spec b c)]; cbn; apply Nat.eqb_neq;
-      try lia; subst b; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-      [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
-  - destruct (Nat.ltb_spec p c); [| destruct (Nat.eqb_spec p c)]; cbn; apply Nat.eqb_neq;
-      try lia; subst p; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-      [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
-  - destruct (Nat.ltb_spec p c); [| destruct (Nat.eqb_spec p c)]; cbn; apply Nat.eqb_neq;
-      try lia; subst p; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-      [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
+  - apply subst_index_eqb_false; assumption.
+  - apply subst_index_eqb_false; assumption.
+  - apply subst_index_eqb_false; assumption.
+  - apply subst_index_eqb_false; assumption.
   - apply orb_false_iff in Hi as [H12 H3]; apply orb_false_iff in H12 as [H1 H2]; nat_bool_hyps.
     destruct (Nat.eqb_spec s c).
     + subst s.
@@ -3581,9 +3542,7 @@ Proof.
       rewrite (IHT0 _ _ Hv (fun Hz => proj1 (orb_false_elim _ _ (H0 Hz))) (fun Hz => proj1 (andb_prop _ _ (Hbr Hz))) Hk1),
               (cidx_uses_kinds_tvar_subst_sum _ _ is_left _ _ _ (fun Hz => proj2 (orb_false_elim _ _ (H0 Hz))) (fun Hz => proj2 (andb_prop _ _ (Hbr Hz))) Hk2 Hv).
       reflexivity.
-    - nat_bool_hyps. destruct (Nat.ltb_spec b c); [| destruct (Nat.eqb_spec b c)]; cbn; apply Nat.eqb_neq;
-        try lia; subst b; destruct (Nat.eq_dec (c + k) 0) as [Hz | Hnz];
-        [specialize (H0 Hz); cbn in H0; apply Nat.eqb_neq in H0; lia | lia].
+    - nat_bool_hyps. apply subst_index_eqb_false; assumption.
     - apply orb_false_iff in Hsk as [Hk1 Hk2].
       rewrite (IHT0_1 _ _ Hv (fun Hz => proj1 (orb_false_elim _ _ (H0 Hz))) (fun Hz => proj1 (andb_prop _ _ (Hbr Hz))) Hk1).
       pose proof (IHT0_2 (S c) val0 Hv ltac:(lia) ltac:(lia) Hk2) as H2.
