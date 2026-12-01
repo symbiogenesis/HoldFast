@@ -11,7 +11,7 @@ from io import StringIO
 from pathlib import Path
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import proofenv, rocq_cache, solver_ledger
 from toolchain.cli import holdfast_parser as cli
 from toolchain.hashing import sha256_bytes
@@ -32,7 +32,9 @@ from toolchain.minicic_checker import (
     Rel,
     TypeSort,
     check_gallina_package,
+    convertible,
     parse_and_check_gallina,
+    whnf,
 )
 
 INDEPENDENT_CASES = True
@@ -109,6 +111,12 @@ Fixpoint myadd (a : mynat) (b : mynat) : mynat :=
   | myS k => myS (myadd k b)
   end.
 
+Fixpoint add_right (a : mynat) (b : mynat) {struct b} : mynat :=
+  match b return mynat with
+  | myO => a
+  | myS k => myS (add_right a k)
+  end.
+
 Lemma id_poly_twice_eq : forall (x : mybool),
   myeq mybool (id_poly mybool (id_poly mybool x)) x.
 Proof.
@@ -141,6 +149,14 @@ Qed.
 
 Lemma add_one_two_eq :
   myeq mynat (myadd (myS myO) (myS (myS myO))) (myS (myS (myS myO))).
+Proof.
+  exact (myrefl mynat (myS (myS (myS myO)))).
+Qed.
+
+Lemma partial_add_right_eq :
+  myeq mynat
+    ((let add_one : mynat -> mynat := add_right (myS myO) in add_one) (myS (myS myO)))
+    (myS (myS (myS myO))).
 Proof.
   exact (myrefl mynat (myS (myS (myS myO)))).
 Qed.
@@ -232,7 +248,8 @@ def _dual_kernel_rocq_and_minicic_agreement() -> None:
             "Print Assumptions DualKernelCorpus.neg_swapped_true_is_false.\n"
             "Print Assumptions DualKernelCorpus.pair_fst_eq.\n"
             "Print Assumptions DualKernelCorpus.pair_snd_eq.\n"
-            "Print Assumptions DualKernelCorpus.add_one_two_eq.\n",
+            "Print Assumptions DualKernelCorpus.add_one_two_eq.\n"
+            "Print Assumptions DualKernelCorpus.partial_add_right_eq.\n",
             encoding="utf-8",
         )
         report = subprocess.run(
@@ -244,7 +261,7 @@ def _dual_kernel_rocq_and_minicic_agreement() -> None:
             check=True,
             timeout=180,
         )
-        solver_ledger.audit(report.stdout, 6, "DualKernelCorpus", ())
+        solver_ledger.audit(report.stdout, 7, "DualKernelCorpus", ())
         reported_axioms = rocq_cache.check_kernel(directory, ["dual_corpus"])
         ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
@@ -330,6 +347,16 @@ def _kernel_ast_and_soundness_refusals() -> None:
     env.add_definition(valid_add)
     app_ok = DefDecl("test_zero", Ind("nat"), App(Const("is_zero"), Ctor("nat", 0)))
     env.add_definition(app_ok)
+    with raises(MiniCicError) as exhausted_normalization:
+        whnf(env, Const("test_zero"), fuel=1)
+    ensure("normalization fuel exhausted" in str(exhausted_normalization.exception),
+           "normalization must report exhaustion instead of returning a partially reduced term")
+    with raises(MiniCicError) as exhausted_conversion:
+        convertible(env, Const("test_zero"), Ctor("nat", 0), fuel=0)
+    ensure("conversion fuel exhausted" in str(exhausted_conversion.exception),
+           "conversion must report exhaustion instead of claiming the terms differ")
+    ensure(convertible(env, Const("test_zero"), Ctor("nat", 0)),
+           "conversion with sufficient fuel must still agree")
 
     # 6. Adversarial soundness exploit refusals (former bugs 1-5)
     exploit_cases = (
