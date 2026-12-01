@@ -519,8 +519,14 @@ arena origin. The model derives aligned, in-bounds access to all six scalar
 fields from abstract live read authority, 40-byte object bounds and 36
 initialized bytes. Its controls exercise valid short and overlapping spans,
 misbound extents, and a descriptor bound that excludes a required field. The
-deployed caller supplies concrete capability, representation and initialization
-evidence for entry.
+protected-entry interface combines those laws with role-specific authority,
+bounds and alignment for the four objects. Its controls admit valid short and
+overlapping spans while refusing a truncated descriptor, aliased arguments,
+missing result write authority, or an uninitialized descriptor field byte.
+The deployed caller supplies concrete evidence for the interface's premises
+and binds the spans to values decoded from those descriptor objects.
+The installed linkage must restrict untrusted callers to the checked entry
+and keep the raw entry unreachable to them.
 [Packet span layout](../../tools/rocq/packet_span_layout.v)
 
 #### Qualification and receipt binding
