@@ -12,7 +12,7 @@ for lambda and beta equalities. [Existing certificates](../../tools/toolchain/pr
 The independent minimal-CIC checker addresses bugs that `rocq c` and `rocqchk`
 could share because both use Rocq's OCaml implementation. The Python checker
 can recheck selected Gallina units alongside Rocq through `check-minicic --dual`.
-Broader qualification remains open under [Q25ew](../../PLAN.md#q25ew).
+Local package replay uses the [declared Gallina subset](#local-gallina-packages).
 
 <a id="slotted-e-graphs-for-binders"></a>
 
@@ -109,4 +109,4 @@ wider checker or a compatible proof-term producer.
 | Slotted e-graph prototype | [slotted_egraph.py](../../tools/toolchain/slotted_egraph.py) | Canonical-slot α-hash-consing, versioned saturation, shortest-path explanations and Gallina emission |
 | Rocq minimal-CIC spec | [minicic_spec.v](../../tools/rocq/minicic_spec.v) | Zero-axiom `MiniCicSpec` universe non-circularity and negative-inductive refusal specification (`rocqchk`) |
 | Independent second kernel | [minicic_checker.py](../../tools/toolchain/minicic_checker.py) | Standalone minimal-CIC typechecker, Gallina parser, positivity/guard checker, and SHA-256 verdicts |
-| Backlog items | [Q25ev](../../PLAN.md#q25ev) · [Q25ew](../../PLAN.md#q25ew) | Slotted e-graph and independent kernel diversity tracks |
+| Qualification records | [Q25ev](../assurance/completion-log.md#q25ev-qualify-binder-aware-slotted-e-graph-equality-saturation) · [Q25ew](../assurance/completion-log.md#q25ew-qualify-independent-minimal-cic-second-proof-checker) | Slotted e-graph and independent kernel diversity tracks |

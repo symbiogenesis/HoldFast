@@ -23,7 +23,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             path = root / "PLAN.md"
             text = path.read_text(encoding="utf-8")
-            updated = estimates.update_summary(text)
+            completion_log = (root / estimates.COMPLETION_LOG).read_text(encoding="utf-8")
+            updated = estimates.update_summary(text, completion_log)
             if updated != text:
                 path.write_text(updated, encoding="utf-8", newline="\n")
                 print("Updated PLAN.md's generated estimate summary.")

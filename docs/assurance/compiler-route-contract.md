@@ -246,4 +246,4 @@ inventory](../../THIRD-PARTY.md#development-tools-contained-by-use)
 
 ## Readiness decision
 
-Conditional on [entry packages](#re-entry-packages); keep correspondence, admission, resource evidence, and target timings distinct and compare cost/performance only once both arms reach the same endpoint. [Backlog](../../PLAN.md#q-assessment-actions)
+Conditional on [entry packages](#re-entry-packages); keep correspondence, admission, resource evidence, and target timings distinct and compare cost/performance only once both arms reach the same endpoint. [Backlog](../../PLAN.md#current-execution)

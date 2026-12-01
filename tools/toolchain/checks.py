@@ -786,11 +786,18 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
         return rep
     raw_cache, text_cache = _load_tracked_caches(root, loaded)
     plan = loaded.get("PLAN.md")
+    completion_log = loaded.get(estimates.COMPLETION_LOG)
+    missing = [
+        f"{path} is missing"
+        for path, doc in (("PLAN.md", plan), (estimates.COMPLETION_LOG, completion_log))
+        if doc is None
+    ]
     rep.report(
         "estimates",
         "plan-summary finding(s):",
-        estimates.findings(plan.raw) if plan is not None else ["PLAN.md is missing"],
-        "the plan summary matches its priced checklist leaves and calibration record",
+        estimates.findings(plan.raw, completion_log.raw)
+        if plan is not None and completion_log is not None else missing,
+        "the plan summary matches open and completed calibration",
     )
     rep.report(
         "licensing",

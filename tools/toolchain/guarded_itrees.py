@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -66,6 +67,25 @@ class GuardednessChecker:
         return (not errors, tuple(errors))
 
 
+def _observable_steps(node: CopatternNode) -> Iterator[CopatternNode]:
+    if node.kind == "ret":
+        return
+    if node.kind not in ("seq", "branch"):
+        yield node
+    for child in node.children:
+        yield from _observable_steps(child)
+
+
+def _service_steps(body: CopatternNode) -> tuple[list[CopatternNode], bool]:
+    steps: list[CopatternNode] = []
+    for step in _observable_steps(body):
+        if step.kind == "reccall":
+            return steps, True
+        steps.append(step)
+    steps.append(CopatternNode("ret"))
+    return steps, False
+
+
 def simulate_finite_horizon(
     body: CopatternNode,
     *,
@@ -79,136 +99,50 @@ def simulate_finite_horizon(
     if fuel <= 0:
         return ITreeVerdict(False, True, (), "", ("simulation fuel must be positive",))
 
+    steps, repeats = _service_steps(body)
+    unhandled = next((step for step in steps if step.kind == "vis" and step.event not in handled_events), None)
     observed: list[str] = []
-    errors: list[str] = []
-    remaining = fuel
+    for index in range(fuel):
+        step = steps[index % len(steps)]
+        if step.kind == "ret" or step is unhandled:
+            break
+        if step.kind == "vis":
+            observed.append(step.event)
+    if unhandled is not None:
+        error = f"unhandled visible event {unhandled.event!r}"
+        return ITreeVerdict(False, True, tuple(observed), "", (error,))
 
-    def _run(node: CopatternNode) -> None:
-        nonlocal remaining
-        if remaining <= 0 or errors:
-            return
-        if node.kind == "ret":
-            return
-        if node.kind == "tau":
-            remaining -= 1
-            for child in node.children:
-                _run(child)
-            return
-        if node.kind == "vis":
-            if node.event not in handled_events:
-                errors.append(f"unhandled visible event {node.event!r}")
-                return
-            observed.append(node.event)
-            remaining -= 1
-            for child in node.children:
-                _run(child)
-            return
-        if node.kind == "reccall":
-            _run(body)
-            return
-        for child in node.children:
-            _run(child)
-
-    _run(body)
-    if errors:
-        return ITreeVerdict(False, True, tuple(observed), "", tuple(errors))
-
-    events_sorted = sorted(handled_events)
-    gallina = _emit_itree_gallina(body, events_sorted)
     return ITreeVerdict(
         accepted=True,
         productive=True,
         observed_events=tuple(observed),
-        emitted_gallina=gallina,
+        emitted_gallina=_emit_itree_gallina(steps, repeats, sorted(handled_events)),
         errors=(),
     )
 
 
 def _sanitize_gallina_identifier(raw: str) -> str:
-    cleaned = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in raw)
-    return cleaned or "ev"
+    return "".join(ch if ch.isascii() and (ch.isalnum() or ch == "_") else "_" for ch in raw)
 
 
-def _render_copattern_step(
-    node: CopatternNode,
-    event_ctor: dict[str, str],
-) -> tuple[str, int]:
-    """Compile a CopatternNode into a `GuardedITrees.StepF` body (plus emitted step count)."""
-    if node.kind == "ret":
-        return "GuardedITrees.SRet tt", 0
-    if node.kind == "tau":
-        if node.children and node.children[0].kind == "reccall":
-            return "GuardedITrees.STau tt", 1
-        return "GuardedITrees.STau tt", 1
-    if node.kind == "vis":
-        ctor = event_ctor[node.event]
-        return f"GuardedITrees.SVis {ctor} (fun _ => tt)", 1
-    if node.kind == "seq":
-        for ch in node.children:
-            if ch.kind in ("vis", "tau"):
-                return _render_copattern_step(ch, event_ctor)
-        return "GuardedITrees.STau tt", 1
-    if node.kind == "branch":
-        for ch in node.children:
-            if ch.kind in ("vis", "tau"):
-                return _render_copattern_step(ch, event_ctor)
-        return "GuardedITrees.SRet tt", 0
-    return "GuardedITrees.SRet tt", 0
-
-
-def _emit_itree_gallina(body: CopatternNode, events: list[str]) -> str:
-    ev_ctors = {ev: f"SEv_{_sanitize_gallina_identifier(ev)}" for ev in events}
+def _emit_itree_gallina(steps: list[CopatternNode], repeats: bool, events: list[str]) -> str:
+    ev_ctors = {ev: f"SEv_{i}_{_sanitize_gallina_identifier(ev)}" for i, ev in enumerate(events)}
     ctor_defs = "\n".join(f"| {ctor} : ServiceEvent unit" for ctor in ev_ctors.values())
     if not ctor_defs:
         ctor_defs = "| SEv_Idle : ServiceEvent unit"
 
-    # Build a state machine over the sequential/vis chain of `body`
-    steps: list[tuple[str, str]] = []
-
-    def _collect_steps(n: CopatternNode) -> None:
-        if n.kind == "vis":
-            steps.append(("vis", ev_ctors[n.event]))
-            for c in n.children:
-                _collect_steps(c)
-        elif n.kind == "tau":
-            steps.append(("tau", ""))
-            for c in n.children:
-                _collect_steps(c)
-        elif n.kind in ("seq", "branch"):
-            for c in n.children:
-                _collect_steps(c)
-                if steps:
-                    break
-
-    _collect_steps(body)
-    if not steps:
-        steps.append(("tau", ""))
-
     n_states = len(steps)
     state_defs = "\n".join(f"| SState_{i} : ServiceState" for i in range(n_states))
     match_arms: list[str] = []
-    for i, (skind, sarg) in enumerate(steps):
-        nxt = f"SState_{(i + 1) % n_states}"
-        if skind == "vis":
-            match_arms.append(f"  | SState_{i} => GuardedITrees.SVis {sarg} (fun _ => {nxt})")
+    for i, step in enumerate(steps):
+        nxt = "SState_0" if repeats and i == n_states - 1 else f"SState_{i + 1}"
+        if step.kind == "ret":
+            match_arms.append(f"  | SState_{i} => GuardedITrees.SRet tt")
+        elif step.kind == "vis":
+            match_arms.append(f"  | SState_{i} => GuardedITrees.SVis {ev_ctors[step.event]} (fun _ => {nxt})")
         else:
             match_arms.append(f"  | SState_{i} => GuardedITrees.STau {nxt}")
     arms_text = "\n".join(match_arms)
-    first_kind, first_arg = steps[0]
-    first_target = f"SState_{1 % n_states}"
-    if first_kind == "vis":
-        prod_stmt = (
-            "exists k_obs, service_tree (S fuel) =\n"
-            f"    GuardedITrees.ITVis {first_arg} k_obs /\\\n"
-            f"    k_obs tt = GuardedITrees.guarded_iter fuel service_step {first_target}."
-        )
-        prod_proof = "intros fuel. unfold service_tree; cbn. eexists _. split; reflexivity."
-    else:
-        prod_stmt = (
-            "service_tree (S fuel) =\n"
-            f"    GuardedITrees.ITTau (GuardedITrees.guarded_iter fuel service_step {first_target})."
-        )
-        prod_proof = "intros fuel. unfold service_tree; cbn. reflexivity."
 
     return (
         "(* SPDX-License-Identifier: Apache-2.0 *)\n"
@@ -225,10 +159,19 @@ def _emit_itree_gallina(body: CopatternNode, events: list[str]) -> str:
         "  end.\n"
         "Definition service_tree (fuel : nat) : GuardedITrees.ITree ServiceEvent unit :=\n"
         "  GuardedITrees.guarded_iter fuel service_step SState_0.\n"
-        "Theorem service_productive : forall fuel,\n"
-        f"  {prod_stmt}\n"
+        "Theorem service_productive : forall fuel st,\n"
+        "  match service_step st with\n"
+        "  | GuardedITrees.SRet r =>\n"
+        "      GuardedITrees.guarded_iter (S fuel) service_step st = GuardedITrees.ITRet r\n"
+        "  | GuardedITrees.STau next =>\n"
+        "      GuardedITrees.guarded_iter (S fuel) service_step st =\n"
+        "      GuardedITrees.ITTau (GuardedITrees.guarded_iter fuel service_step next)\n"
+        "  | @GuardedITrees.SVis _ _ _ A e k =>\n"
+        "      GuardedITrees.guarded_iter (S fuel) service_step st =\n"
+        "      GuardedITrees.ITVis e (fun ans : A => GuardedITrees.guarded_iter fuel service_step (k ans))\n"
+        "  end.\n"
         "Proof.\n"
-        f"  {prod_proof}\n"
+        "  intros fuel st. apply GuardedITrees.guarded_iter_productive.\n"
         "Qed.\n"
         "End EmittedReactiveService.\n"
     )

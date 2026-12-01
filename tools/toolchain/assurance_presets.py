@@ -932,6 +932,13 @@ def evaluate_package_assurance(
 
     pkg_presets, pkg_assumptions, metadata_errors = _load_package_metadata(workspace, closure.lock)
     violations: list[str] = list(metadata_errors)
+    endpoint_error = None
+    if policy.endpoint != "source-verified":
+        endpoint_error = (
+            f"missing evidence for endpoint '{policy.endpoint}': "
+            "locked package assurance supports only 'source-verified' evidence"
+        )
+        violations.append(endpoint_error)
 
     current_contract_sigs: set[tuple[str, str, str]] = set()
     for mod_exports in exports_by_module.values():
@@ -1163,7 +1170,7 @@ def evaluate_package_assurance(
             has_contract = bool(exp.ensures_nodes or exp.restores_nodes or exp.invariant_nodes or exp.kind in {"theorem", "lemma"})
             assumptions, assumption_paths = propagated_assumptions(exp)
 
-            claim_error = elaboration_error if exp.module in open_hole_modules else None
+            claim_error = elaboration_error if exp.module in open_hole_modules else endpoint_error
             if empty_domains and (offset := _empty_caller_domain(exp, empty_domains)) is not None:
                 line = _line_of_offset(closure.sources[mod_name], offset)
                 claim_error = f"{mod_name}:{line}: public callable '{exp.declaration}' has an empty caller domain"
