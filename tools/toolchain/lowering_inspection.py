@@ -1,0 +1,535 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Bounded schema-1 lowering inspection snapshots and offline query verification.
+
+Contract owners:
+- [Compiler inspection API](../../docs/tooling/tooling-protocols.md#compiler-inspection-api)
+- [Q25az](../../PLAN.md#q25az)
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Final, cast
+
+from toolchain import (
+    elaborate as holdfast_elaborate,
+)
+from toolchain import math_inspection, solver_ledger, sync_lowering
+from toolchain import (
+    parser as holdfast_parser,
+)
+from toolchain.atomic import atomic_path, write_report
+from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import canonical_bytes
+
+SCHEMA_VERSION: Final = 1
+VIEW: Final = "lowering"
+CONFIGURATION: Final = "sync-lowering-v1"
+TARGET: Final = "c11-clight"
+MAX_EXPORT_BYTES: Final = 4_194_304
+MAX_QUERY_RESULTS: Final = 256
+
+SUPPORTED_VIEWS: Final[frozenset[str]] = frozenset({VIEW})
+SUPPORTED_OPERATIONS: Final[frozenset[str]] = frozenset({
+    "c-line-origin",
+    "source-to-c",
+    "erased-proofs",
+    "operation-receipts",
+    "lowering-receipt",
+})
+
+
+def _encoded(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+
+
+def _line_starts(source: bytes) -> list[int]:
+    starts = [0]
+    idx = 0
+    n = len(source)
+    while idx < n:
+        byte = source[idx]
+        if byte == 0x0D:
+            idx += 2 if idx + 1 < n and source[idx + 1] == 0x0A else 1
+            starts.append(idx)
+        elif byte == 0x0A:
+            idx += 1
+            starts.append(idx)
+        else:
+            idx += 1
+    return starts
+
+
+def _span_line_range(starts: Sequence[int], span: Sequence[int]) -> tuple[int, int]:
+    start_off = int(span[0])
+    end_off = max(start_off, int(span[1]) - 1) if len(span) >= 2 and int(span[1]) > start_off else start_off
+
+    def line_of(offset: int) -> int:
+        lo, hi = 0, len(starts) - 1
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if starts[mid] <= offset:
+                lo = mid
+            else:
+                hi = mid - 1
+        return lo + 1
+
+    return line_of(start_off), line_of(end_off)
+
+
+def _refuse(
+    code: str,
+    message: str,
+    *,
+    operation: str | None = None,
+    binding: Mapping[str, object] | None = None,
+    detail: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    response: dict[str, object] = {
+        "schema": SCHEMA_VERSION,
+        "view": VIEW,
+        "status": "refused",
+        "complete": False,
+        "code": code,
+        "reason": code,
+        "message": message,
+        "operation": operation,
+        "total": 0,
+        "truncated": False,
+        "items": [],
+    }
+    if binding is not None:
+        response["binding"] = dict(binding)
+    if detail is not None:
+        response["detail"] = dict(detail)
+    return response
+
+
+def export_lowering_snapshot(
+    root: Path,
+    source_path: Path,
+    *,
+    output_path: Path | None = None,
+) -> dict[str, object]:
+    """Export a bounded schema-1 lowering inspection snapshot for `source_path`."""
+    source = holdfast_parser.read_source(source_path)
+    with holdfast_parser.cached_build(root) as compiled:
+        parsed = holdfast_parser.parse_source(compiled, source, surface=True)
+        producer = math_inspection.producer_identity(root, compiled)
+
+    checked = holdfast_elaborate.elaborate(source, parsed)
+    solver_ledger.check_kernel_profile(checked.gallina)
+    if ledger := solver_ledger.ledger(checked.gallina):
+        raise ValueError(f"{source_path} relies on solver axioms: {ledger}")
+
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    receipt = dict(lowered.receipt)
+
+    core_binding: dict[str, object] = {
+        "uri": source_path.resolve().as_uri(),
+        "view": VIEW,
+        "module": lowered.module_name,
+        "source_sha256": receipt["source_sha256"],
+        "syntax_sha256": receipt["syntax_sha256"],
+        "gallina_sha256": receipt["gallina_sha256"],
+        "lowered_c_sha256": receipt["lowered_c_sha256"],
+        "source_map_sha256": receipt["source_map_sha256"],
+        "producer": producer,
+        "configuration": CONFIGURATION,
+        "target": TARGET,
+        "coordinate_unit": "utf8-byte",
+    }
+    snapshot_sha256 = sha256_bytes(_encoded(core_binding))
+    binding = {**core_binding, "snapshot_sha256": snapshot_sha256}
+
+    pending_producers = cast("dict[str, str]", receipt["pending_external_producers"])
+    snapshot: dict[str, object] = {
+        "schema": SCHEMA_VERSION,
+        "view": VIEW,
+        "status": "checked",
+        "complete": True,
+        "binding": binding,
+        "module": lowered.module_name,
+        "source_sha256": receipt["source_sha256"],
+        "syntax_sha256": receipt["syntax_sha256"],
+        "gallina_sha256": receipt["gallina_sha256"],
+        "lowered_c_sha256": receipt["lowered_c_sha256"],
+        "source_map_sha256": receipt["source_map_sha256"],
+        "source_line_count": len(source.decode("utf-8").splitlines()),
+        "c_line_count": len(lowered.c_source.splitlines()),
+        "source_map": list(lowered.source_map),
+        "lowering": {
+            "executable_signatures": receipt["executable_signatures"],
+            "resolved_calls": receipt["resolved_calls"],
+            "erased_proof_sites": receipt["erased_proof_sites"],
+            "operation_receipts": receipt["operation_receipts"],
+            "pending_external_producers": pending_producers,
+            "pending_external_producers_sha256": sha256_bytes(canonical_bytes(pending_producers)),
+        },
+        "receipt": receipt,
+    }
+
+    encoded = _encoded(snapshot)
+    if len(encoded) > MAX_EXPORT_BYTES:
+        raise ValueError(f"lowering inspection snapshot exceeds {MAX_EXPORT_BYTES} bytes")
+
+    if output_path is not None:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        with atomic_path(output_path) as pending:
+            write_report(pending, snapshot)
+
+    return snapshot
+
+
+def _verify_snapshot_binding(
+    snapshot: Mapping[str, object],
+    source: bytes,
+    c_source: bytes,
+    operation: str | None,
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    if type(snapshot.get("schema")) is not int or snapshot.get("schema") != SCHEMA_VERSION:
+        return None, _refuse(
+            "schema-version",
+            f"unsupported lowering snapshot schema version: {snapshot.get('schema')!r}",
+            operation=operation,
+        )
+    if snapshot.get("view") != VIEW:
+        return None, _refuse(
+            "unsupported-view",
+            f"unsupported lowering snapshot view: {snapshot.get('view')!r}",
+            operation=operation,
+        )
+
+    binding_raw = snapshot.get("binding")
+    if not isinstance(binding_raw, Mapping):
+        return None, _refuse("malformed-snapshot", "snapshot missing binding metadata", operation=operation)
+    binding: dict[str, object] = {
+        str(k): v for k, v in cast("Mapping[object, object]", binding_raw).items()
+    }
+    core_binding = {k: v for k, v in binding.items() if k != "snapshot_sha256"}
+    if binding.get("snapshot_sha256") != sha256_bytes(_encoded(core_binding)):
+        return None, _refuse(
+            "tampered-snapshot",
+            "snapshot_sha256 does not match binding payload",
+            operation=operation,
+            binding=binding,
+        )
+
+    for digest_key in ("source_sha256", "syntax_sha256", "gallina_sha256", "lowered_c_sha256", "source_map_sha256"):
+        if snapshot.get(digest_key) != binding.get(digest_key):
+            return None, _refuse(
+                "tampered-snapshot",
+                f"snapshot {digest_key} disagrees with binding",
+                operation=operation,
+                binding=binding,
+            )
+
+    source_map = snapshot.get("source_map")
+    if not isinstance(source_map, list) or sha256_bytes(canonical_bytes(source_map)) != binding.get("source_map_sha256"):
+        return None, _refuse(
+            "tampered-source-map",
+            "source_map does not match bound source_map_sha256",
+            operation=operation,
+            binding=binding,
+        )
+
+    if sha256_bytes(source) != binding.get("source_sha256"):
+        return None, _refuse(
+            "stale-input",
+            "HoldFast source bytes differ from snapshot source_sha256",
+            operation=operation,
+            binding=binding,
+            detail={"input": "source"},
+        )
+    if sha256_bytes(c_source) != binding.get("lowered_c_sha256"):
+        return None, _refuse(
+            "stale-input",
+            "lowered C source bytes differ from snapshot lowered_c_sha256",
+            operation=operation,
+            binding=binding,
+            detail={"input": "c_source"},
+        )
+
+    return binding, None
+
+
+def query_lowering_snapshot(
+    snapshot: Mapping[str, object],
+    source: bytes,
+    c_source: bytes,
+    request: Mapping[str, object],
+) -> dict[str, object]:
+    """Verify exact source and lowered-C bindings and execute one bounded lowering inspection query."""
+    raw_op = request.get("operation")
+    op_hint = raw_op if isinstance(raw_op, str) else None
+
+    binding, refusal = _verify_snapshot_binding(snapshot, source, c_source, op_hint)
+    if refusal is not None or binding is None:
+        assert refusal is not None  # noqa: S101
+        return refusal
+
+    def refuse(code: str, message: str, *, operation: str | None = op_hint) -> dict[str, object]:
+        return _refuse(code, message, operation=operation, binding=binding)
+
+    if "schema" in request and (type(request["schema"]) is not int or request["schema"] != SCHEMA_VERSION):
+        return refuse("schema-version", f"unsupported query schema version: {request.get('schema')!r}")
+    if "snapshot" in request and request["snapshot"] != binding["snapshot_sha256"]:
+        return refuse("stale-snapshot", "query snapshot digest does not match snapshot binding")
+    if "view" in request:
+        req_view = request["view"]
+        if not isinstance(req_view, str) or req_view not in SUPPORTED_VIEWS:
+            return refuse("unsupported-view", f"unsupported inspection view: {req_view!r}")
+
+    if not isinstance(raw_op, str) or raw_op not in SUPPORTED_OPERATIONS:
+        return refuse("unsupported-operation", f"unsupported lowering operation: {raw_op!r}")
+    operation = raw_op
+
+    limit = request.get("limit", MAX_QUERY_RESULTS)
+    if type(limit) is not int or not 1 <= limit <= MAX_QUERY_RESULTS:
+        return refuse("query-limit", f"query limit must be an integer in 1..{MAX_QUERY_RESULTS}", operation=operation)
+
+    allowed_keys = {"schema", "snapshot", "view", "operation", "limit"}
+    if operation == "c-line-origin":
+        allowed_keys.add("c_line")
+    elif operation == "source-to-c":
+        allowed_keys |= {"line", "declaration"}
+    elif operation == "erased-proofs":
+        allowed_keys |= {"declaration", "kind"}
+    elif operation == "operation-receipts":
+        allowed_keys |= {"declaration", "c_symbol", "rocq_theorem"}
+
+    unknown_keys = set(request) - allowed_keys
+    if unknown_keys:
+        return refuse("malformed-request", f"unexpected query keys: {sorted(unknown_keys)}", operation=operation)
+
+    source_map = cast("list[dict[str, object]]", snapshot["source_map"])
+    lowering = cast("dict[str, object]", snapshot["lowering"])
+    receipt = cast("dict[str, object]", snapshot["receipt"])
+    op_receipts = cast("list[dict[str, object]]", lowering["operation_receipts"])
+    resolved_calls = cast("list[dict[str, object]]", lowering["resolved_calls"])
+    erased_sites = cast("list[dict[str, object]]", lowering["erased_proof_sites"])
+    exec_sigs = cast("list[dict[str, object]]", lowering["executable_signatures"])
+    exec_names = {str(sig["name"]) for sig in exec_sigs}
+
+    source_lines = source.decode("utf-8").splitlines()
+    c_lines = c_source.decode("utf-8").splitlines()
+    line_starts = _line_starts(source)
+
+    items: list[dict[str, object]] = []
+
+    if operation == "c-line-origin":
+        c_line = request.get("c_line")
+        if type(c_line) is not int or not 1 <= c_line <= len(c_lines):
+            return refuse(
+                "invalid-c-line",
+                f"c_line must be an integer in 1..{len(c_lines)}",
+                operation=operation,
+            )
+        entry = sync_lowering.lookup_source_for_c_line(source_map, c_line)
+        if entry is not None:
+            decl = str(entry["declaration"])
+            matched_ops = [
+                dict(op)
+                for op in op_receipts
+                if str(op["declaration"]) == decl
+                and int(cast("int", op["c_start_line"])) <= c_line <= int(cast("int", op["c_end_line"]))
+            ]
+            theorems = sorted({str(op["rocq_theorem"]) for op in matched_ops})
+            span = cast("list[int]", entry["source_span"])
+            items.append({
+                "c_line": c_line,
+                "c_start_line": entry["c_start_line"],
+                "c_end_line": entry["c_end_line"],
+                "source_span": span,
+                "source_line": entry["source_line"],
+                "source_column": entry["source_column"],
+                "declaration": decl,
+                "rule_family": entry["rule_family"],
+                "source_text": source[span[0] : span[1]].decode("utf-8", errors="replace"),
+                "c_text": c_lines[c_line - 1],
+                "operation_receipts": matched_ops,
+                "rocq_theorems": theorems,
+                "rocq_theorem": theorems[0] if theorems else None,
+            })
+
+    elif operation == "source-to-c":
+        has_line = "line" in request
+        has_decl = "declaration" in request
+        if not has_line and not has_decl:
+            return refuse("malformed-request", "source-to-c requires 'line' or 'declaration'", operation=operation)
+        line_filter: int | None = None
+        decl_filter: str | None = None
+        if has_line:
+            raw_line = request["line"]
+            if type(raw_line) is not int or not 1 <= raw_line <= len(source_lines):
+                return refuse(
+                    "invalid-source-line",
+                    f"line must be an integer in 1..{len(source_lines)}",
+                    operation=operation,
+                )
+            line_filter = raw_line
+        if has_decl:
+            raw_decl = request["declaration"]
+            if not isinstance(raw_decl, str) or not raw_decl:
+                return refuse("malformed-request", "declaration must be a non-empty string", operation=operation)
+            decl_filter = raw_decl
+
+        seen_erased_spans: set[tuple[str, int, int]] = set()
+        for entry in source_map:
+            decl = str(entry["declaration"])
+            if decl_filter is not None and decl != decl_filter:
+                continue
+            span = cast("list[int]", entry["source_span"])
+            s_line, e_line = _span_line_range(line_starts, span)
+            if line_filter is not None and not (s_line <= line_filter <= e_line):
+                continue
+
+            c_start = int(cast("int", entry["c_start_line"]))
+            c_end = int(cast("int", entry["c_end_line"]))
+            rule_family = str(entry["rule_family"])
+            if rule_family == "erased_proof":
+                seen_erased_spans.add((decl, span[0], span[1]))
+                matched_ops: list[dict[str, object]] = []
+                c_symbols: list[str] = []
+            else:
+                matched_ops = [
+                    dict(op)
+                    for op in op_receipts
+                    if str(op["declaration"]) == decl
+                    and not (
+                        int(cast("int", op["c_end_line"])) < c_start
+                        or int(cast("int", op["c_start_line"])) > c_end
+                    )
+                ]
+                matched_calls = [
+                    call
+                    for call in resolved_calls
+                    if str(call["caller"]) == decl
+                    and not (
+                        int(cast("int", call["c_end_line"])) < c_start
+                        or int(cast("int", call["c_start_line"])) > c_end
+                    )
+                ]
+                sym_list: list[str] = []
+                for sym in (
+                    *(str(op["c_symbol"]) for op in matched_ops),
+                    *(str(call["callee"]) for call in matched_calls),
+                    *([decl] if decl in exec_names or decl.startswith("hf_dispose_") else []),
+                ):
+                    if sym not in sym_list:
+                        sym_list.append(sym)
+                c_symbols = sym_list
+
+            items.append({
+                "declaration": decl,
+                "source_span": span,
+                "source_line": entry["source_line"],
+                "source_column": entry["source_column"],
+                "c_start_line": c_start,
+                "c_end_line": c_end,
+                "rule_family": rule_family,
+                "c_function": decl if c_start > 0 else None,
+                "c_symbols": c_symbols,
+                "operation_receipts": matched_ops,
+            })
+
+        for site in erased_sites:
+            decl = str(site["declaration"])
+            span = cast("list[int]", site["span"])
+            if (decl, span[0], span[1]) in seen_erased_spans:
+                continue
+            if decl_filter is not None and decl != decl_filter:
+                continue
+            s_line, e_line = _span_line_range(line_starts, span)
+            if line_filter is not None and not (s_line <= line_filter <= e_line):
+                continue
+            items.append({
+                "declaration": decl,
+                "source_span": span,
+                "source_line": site["source_line"],
+                "source_column": site["source_column"],
+                "c_start_line": 0,
+                "c_end_line": 0,
+                "rule_family": "erased_proof",
+                "c_function": None,
+                "c_symbols": [],
+                "operation_receipts": [],
+            })
+
+    elif operation == "erased-proofs":
+        decl_filter = request.get("declaration") if isinstance(request.get("declaration"), str) else None
+        kind_filter = request.get("kind") if isinstance(request.get("kind"), str) else None
+        if ("declaration" in request and decl_filter is None) or ("kind" in request and kind_filter is None):
+            return refuse("malformed-request", "erased-proofs filters must be strings", operation=operation)
+        for site in erased_sites:
+            if decl_filter is not None and site["declaration"] != decl_filter:
+                continue
+            if kind_filter is not None and site["kind"] != kind_filter:
+                continue
+            span = cast("list[int]", site["span"])
+            items.append({
+                "declaration": site["declaration"],
+                "kind": site["kind"],
+                "source_span": span,
+                "span": span,
+                "source_line": site["source_line"],
+                "source_column": site["source_column"],
+                "c_start_line": 0,
+                "c_end_line": 0,
+            })
+
+    elif operation == "operation-receipts":
+        decl_filter = request.get("declaration") if isinstance(request.get("declaration"), str) else None
+        sym_filter = request.get("c_symbol") if isinstance(request.get("c_symbol"), str) else None
+        thm_filter = request.get("rocq_theorem") if isinstance(request.get("rocq_theorem"), str) else None
+        if (
+            ("declaration" in request and decl_filter is None)
+            or ("c_symbol" in request and sym_filter is None)
+            or ("rocq_theorem" in request and thm_filter is None)
+        ):
+            return refuse("malformed-request", "operation-receipts filters must be strings", operation=operation)
+        for op in op_receipts:
+            if decl_filter is not None and op["declaration"] != decl_filter:
+                continue
+            if sym_filter is not None and op["c_symbol"] != sym_filter:
+                continue
+            if thm_filter is not None and op["rocq_theorem"] != thm_filter:
+                continue
+            items.append(dict(op))
+
+    elif operation == "lowering-receipt":
+        pending = cast("dict[str, str]", receipt["pending_external_producers"])
+        items.append({
+            "schema": receipt["schema"],
+            "module": receipt["module"],
+            "snapshot_sha256": binding["snapshot_sha256"],
+            "source_sha256": receipt["source_sha256"],
+            "syntax_sha256": receipt["syntax_sha256"],
+            "gallina_sha256": receipt["gallina_sha256"],
+            "lowered_c_sha256": receipt["lowered_c_sha256"],
+            "source_map_sha256": receipt["source_map_sha256"],
+            "producer": binding["producer"],
+            "executable_signatures": exec_sigs,
+            "resolved_calls_count": len(resolved_calls),
+            "erased_proof_sites_count": len(erased_sites),
+            "operation_receipts_count": len(op_receipts),
+            "source_map_count": len(source_map),
+            "pending_external_producers": dict(pending),
+            "pending_external_producers_sha256": sha256_bytes(canonical_bytes(pending)),
+        })
+
+    truncated = len(items) > limit
+    return {
+        "schema": SCHEMA_VERSION,
+        "view": VIEW,
+        "binding": binding,
+        "status": "partial" if truncated else "checked",
+        "complete": not truncated,
+        "reason": "result-limit" if truncated else None,
+        "operation": operation,
+        "total": len(items),
+        "truncated": truncated,
+        "items": items[:limit],
+    }

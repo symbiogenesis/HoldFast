@@ -1,0 +1,542 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Behavioral and refusal tests for Q25cq sync DWARF sidecars and Q25dt lowering inspection."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import shutil
+import struct
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import cast
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import (
+    dwarf_debug,
+    elaborate,
+    first_slice,
+    image,
+    lowering_inspection,
+    parser,
+    sync_dwarf,
+    sync_lowering,
+)
+from toolchain.hashing import sha256_bytes
+
+INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
+
+MULTI_FEATURE_PROOF_SOURCE = b"""module SyncDwarfInspectFixture;
+
+public record Pair(u32 Left, u32 Right);
+
+public definition Nat SpecSum(Nat a, Nat b) => a + b;
+
+public theorem LawZeroRight(Nat x)
+    ensures x + 0 == x
+    proof
+    {
+        assert x + 0 == x;
+    }
+
+public Result<u32, ArithmeticError> CheckedCombine(u32 a, u32 b)
+    requires a <= 1000u32 && b <= 1000u32
+{
+    let checked_total = u32.CheckedAdd(a, b)?;
+    let exact_sum = a + b;
+    assert exact_sum == a + b;
+    proof
+    {
+        assert exact_sum == a + b;
+    }
+    let doubled = checked_total.WrappingAdd(exact_sum);
+    return Ok(doubled);
+}
+
+public u32 NarrowAndSum(Span<byte> buf, u32 x, u32 y)
+    requires buf.CanRead && buf.CanWrite && buf.Length >= 4usize
+    requires x <= 500u32 && y <= 500u32
+{
+    var b = buf;
+    b[0usize] = 0x2Au8;
+    let ro = b.Slice(0usize, 2usize).ReadOnly();
+    assert ro.Length == 2usize;
+    let p = Pair(x, y);
+    return p.Left.WrappingAdd(p.Right);
+}
+"""
+
+
+def _readelf() -> Path:
+    found = sync_dwarf.default_readelf() or shutil.which("readelf")
+    if found is None:
+        raise AssertionError("readelf is required for sync DWARF verification tests")
+    return Path(found)
+
+
+def _refusal(action: Callable[[], object], expected_fragment: str) -> None:
+    with raises(ValueError) as caught:
+        action()
+    ensure(
+        expected_fragment in str(caught.exception),
+        f"expected refusal containing {expected_fragment!r}, got {caught.exception!r}",
+    )
+
+
+def _rewrite_elf_section(
+    elf_bytes: bytes,
+    section_name: str,
+    new_data: bytes,
+    *,
+    new_flags: int | None = None,
+) -> bytes:
+    e_shoff = struct.unpack_from("<Q", elf_bytes, 40)[0]
+    e_shnum, e_shstrndx = struct.unpack_from("<HH", elf_bytes, 60)
+    _, _, _, _, str_off, str_size, *_ = struct.unpack_from(
+        "<IIQQQQIIQQ", elf_bytes, e_shoff + e_shstrndx * image.SHDR_SIZE
+    )
+    shstrtab = elf_bytes[str_off : str_off + str_size]
+    target_idx = -1
+    target_off = 0
+    for idx in range(e_shnum):
+        sh_name, _sh_type, _sh_flags, _sh_addr, sh_offset, _sh_size, *_ = struct.unpack_from(
+            "<IIQQQQIIQQ", elf_bytes, e_shoff + idx * image.SHDR_SIZE
+        )
+        end = shstrtab.find(b"\0", sh_name)
+        if shstrtab[sh_name:end].decode("ascii") == section_name:
+            target_idx = idx
+            target_off = sh_offset
+            break
+    ensure(target_idx >= 0, f"missing ELF section {section_name!r}")
+
+    out = bytearray(elf_bytes)
+    hdr_off = e_shoff + target_idx * image.SHDR_SIZE
+    if len(new_data) <= len(elf_bytes) - target_off:
+        out[target_off : target_off + len(new_data)] = new_data
+    else:
+        new_offset = len(out)
+        out += new_data
+        struct.pack_into("<Q", out, hdr_off + 24, new_offset)
+    struct.pack_into("<Q", out, hdr_off + 32, len(new_data))
+    if new_flags is not None:
+        struct.pack_into("<Q", out, hdr_off + 8, new_flags)
+    return bytes(out)
+
+
+def _rebind_manifest_sidecar(manifest_path: Path, sidecar_path: Path, sidecar_bytes: bytes) -> None:
+    sidecar_path.write_bytes(sidecar_bytes)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["sidecar"]["size"] = len(sidecar_bytes)
+    manifest["sidecar"]["sha256"] = hashlib.sha256(sidecar_bytes).hexdigest()
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _lower_bytes(source: bytes) -> sync_lowering.LoweredModule:
+    with parser.cached_build(ROOT) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    checked = elaborate.elaborate(source, parsed)
+    return sync_lowering.lower_module(source, parsed, checked=checked)
+
+
+def _sync_dwarf_first_slice_and_multifeature() -> None:
+    readelf = _readelf()
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+
+        # 1. examples/first_slice.hf
+        fs_out = tmp_dir / "first_slice"
+        fs_bundle = sync_dwarf.emit_sync_debug_bundle(ROOT, ROOT / first_slice.EXAMPLE, fs_out)
+        ensure(fs_bundle["schema"] == sync_dwarf.MANIFEST_SCHEMA, f"wrong schema: {fs_bundle['schema']}")
+        ensure(fs_bundle["language_code"] == 0x8048, f"wrong language code: {fs_bundle['language_code']}")
+        ensure(fs_bundle["build_id"] == fs_bundle["executable_sha256"], "build-id mismatch")
+        fs_verified = cast("dict[str, object]", fs_bundle["verified"])
+        ensure(fs_verified["readelf_verified"] is True, "readelf verification did not run on first_slice")
+        fs_sps = {cast("str", s["name"]) for s in cast("list[dict[str, object]]", fs_verified["subprograms"])}
+        ensure(
+            {"WritePacket8", "CopyPacketToDst", "PrepareAndValidatePacket"}.issubset(fs_sps),
+            f"missing lowered subprograms in first_slice DWARF: {fs_sps}",
+        )
+        fs_erased = cast("list[str]", fs_verified["erased_variables"])
+        ensure(len(fs_erased) >= 20, f"expected erased theorems/defs from first_slice, got {len(fs_erased)}")
+        fs_readelf = cast("str", fs_verified["readelf_output"])
+        ensure("0x8048" in fs_readelf and f"Build ID: {fs_bundle['build_id']}" in fs_readelf,
+               "readelf output missing language or Build ID")
+
+        # 2. Multi-feature module with inline assert/proof and module theorem/definition.
+        mf_src_path = tmp_dir / "multi_feature_proof.hf"
+        mf_src_path.write_bytes(MULTI_FEATURE_PROOF_SOURCE)
+        mf_out = tmp_dir / "multi_feature"
+        mf_bundle = sync_dwarf.emit_sync_debug_bundle(ROOT, mf_src_path, mf_out)
+        mf_verified = cast("dict[str, object]", mf_bundle["verified"])
+        ensure(mf_verified["readelf_verified"] is True, "readelf verification did not run on multi-feature")
+        mf_sps = {cast("str", s["name"]) for s in cast("list[dict[str, object]]", mf_verified["subprograms"])}
+        ensure(mf_sps == {"CheckedCombine", "NarrowAndSum"}, f"unexpected subprograms: {mf_sps}")
+        mf_vars = cast("list[dict[str, object]]", mf_verified["variables"])
+        erased_names = {cast("str", v["name"]) for v in mf_vars if v["erased"] is True}
+        ensure(any("SpecSum" in n for n in erased_names), f"missing erased definition SpecSum: {erased_names}")
+        ensure(any("LawZeroRight" in n for n in erased_names), f"missing erased theorem LawZeroRight: {erased_names}")
+        ensure(any("CheckedCombine" in n and "assert" in n for n in erased_names),
+               f"missing inline erased assert in CheckedCombine: {erased_names}")
+        ensure(any("CheckedCombine" in n and "proof" in n for n in erased_names),
+               f"missing inline erased proof in CheckedCombine: {erased_names}")
+        ensure(all(v["erased"] is True for v in mf_vars), "erased proof DIE unexpectedly carried DW_AT_location")
+
+        # 3. Optional ccomp integration with an explicit mock ccomp executable.
+        fake_ccomp = tmp_dir / "fake-ccomp"
+        fake_ccomp.write_text(
+            """#!/bin/sh
+out=""
+mode="compile"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -E) mode="pp" ;;
+    -S) mode="asm" ;;
+    -o) out="$2" ; shift ;;
+    *) src="$1" ;;
+  esac
+  shift
+done
+if [ "$mode" = "pp" ]; then
+  cp "$src" "$out"
+else
+  printf '\\t.text\\nCheckedCombine:\\n\\taddi a0, zero, 0\\n\\tret\\n' > "$out"
+fi
+""",
+            encoding="utf-8",
+        )
+        fake_ccomp.chmod(0o700)
+        cc_bundle = sync_dwarf.emit_sync_debug_bundle(
+            ROOT, mf_src_path, tmp_dir / "with_ccomp", ccomp_path=fake_ccomp
+        )
+        cc_meta = cast("dict[str, object]", cc_bundle["ccomp"])
+        expected_asm = b"\t.text\nCheckedCombine:\n\taddi a0, zero, 0\n\tret\n"
+        ensure(
+            cc_meta["available"] is True
+            and cc_meta["assembly_sha256"] == sha256_bytes(expected_asm)
+            and cc_meta["instruction_count"] == 2
+            and cc_meta["mnemonics"] == {"addi": 1, "ret": 1},
+            f"unexpected ccomp metadata: {cc_meta}",
+        )
+
+        # Re-verify explicitly with readelf.
+        rechecked = sync_dwarf.verify_sync_dwarf_sidecar(
+            Path(cast("str", mf_bundle["sidecar_path"])),
+            Path(cast("str", mf_bundle["manifest_path"])),
+            Path(cast("str", mf_bundle["executable_path"])),
+            readelf_path=readelf,
+        )
+        ensure(rechecked["build_id"] == mf_bundle["executable_sha256"], "rechecked build-id mismatch")
+
+
+def _sync_dwarf_refusal_controls() -> None:
+    readelf = _readelf()
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        src_path = tmp_dir / "refusal_fixture.hf"
+        src_path.write_bytes(MULTI_FEATURE_PROOF_SOURCE)
+
+        # 1. Stale executable (1-byte flip invalidates manifest + build-id).
+        b1 = sync_dwarf.emit_sync_debug_bundle(ROOT, src_path, tmp_dir / "stale_exe")
+        exe1 = Path(cast("str", b1["executable_path"]))
+        dbg1 = Path(cast("str", b1["sidecar_path"]))
+        man1 = Path(cast("str", b1["manifest_path"]))
+        exe_mut = bytearray(exe1.read_bytes())
+        exe_mut[-1] ^= 0x01
+        exe1.write_bytes(bytes(exe_mut))
+        _refusal(
+            lambda: sync_dwarf.verify_executable_build_id(dbg1, exe1),
+            "build-id does not match",
+        )
+        _refusal(
+            lambda: sync_dwarf.verify_sync_dwarf_sidecar(dbg1, man1, exe1, readelf_path=readelf),
+            "executable ELF bytes do not match",
+        )
+
+        # 2. SHF_ALLOC != 0 on .debug_info section refused.
+        b2 = sync_dwarf.emit_sync_debug_bundle(ROOT, src_path, tmp_dir / "alloc_dbg")
+        dbg2 = Path(cast("str", b2["sidecar_path"]))
+        man2 = Path(cast("str", b2["manifest_path"]))
+        exe2 = Path(cast("str", b2["executable_path"]))
+        orig_dbg = dbg2.read_bytes()
+        _, _, secs = dwarf_debug._parse_elf_sections(orig_dbg, "sidecar")
+        alloc_dbg = _rewrite_elf_section(
+            orig_dbg, ".debug_info", secs[".debug_info"].data, new_flags=image.SHF_ALLOC
+        )
+        _rebind_manifest_sidecar(man2, dbg2, alloc_dbg)
+        _refusal(lambda: sync_dwarf.verify_no_alloc_debug_sections(dbg2), "SHF_ALLOC")
+        _refusal(
+            lambda: sync_dwarf.verify_sync_dwarf_sidecar(dbg2, man2, exe2, readelf_path=readelf),
+            "SHF_ALLOC",
+        )
+
+        # 3. Malformed sidecar sections refused (truncated .debug_info, bad DWARF version, out-of-.text PC).
+        b3 = sync_dwarf.emit_sync_debug_bundle(ROOT, src_path, tmp_dir / "trunc_info")
+        dbg3 = Path(cast("str", b3["sidecar_path"]))
+        man3 = Path(cast("str", b3["manifest_path"]))
+        exe3 = Path(cast("str", b3["executable_path"]))
+        _rebind_manifest_sidecar(
+            man3, dbg3, _rewrite_elf_section(orig_dbg, ".debug_info", secs[".debug_info"].data[:-5])
+        )
+        _refusal(
+            lambda: sync_dwarf.verify_sync_dwarf_sidecar(dbg3, man3, exe3, readelf_path=readelf),
+            "unit_length",
+        )
+
+        b4 = sync_dwarf.emit_sync_debug_bundle(ROOT, src_path, tmp_dir / "bad_ver")
+        dbg4 = Path(cast("str", b4["sidecar_path"]))
+        man4 = Path(cast("str", b4["manifest_path"]))
+        exe4 = Path(cast("str", b4["executable_path"]))
+        bad_line = bytearray(secs[".debug_line"].data)
+        struct.pack_into("<H", bad_line, 4, 6)
+        _rebind_manifest_sidecar(man4, dbg4, _rewrite_elf_section(orig_dbg, ".debug_line", bytes(bad_line)))
+        _refusal(
+            lambda: sync_dwarf.verify_sync_dwarf_sidecar(dbg4, man4, exe4, readelf_path=readelf),
+            "DWARF version",
+        )
+
+        b5 = sync_dwarf.emit_sync_debug_bundle(ROOT, src_path, tmp_dir / "bad_pc")
+        dbg5 = Path(cast("str", b5["sidecar_path"]))
+        man5 = Path(cast("str", b5["manifest_path"]))
+        exe5 = Path(cast("str", b5["executable_path"]))
+        line_bad_pc = bytearray(secs[".debug_line"].data)
+        header_len = struct.unpack_from("<I", line_bad_pc, 6)[0]
+        set_addr_off = 10 + header_len + 3
+        struct.pack_into("<Q", line_bad_pc, set_addr_off, 0x9000_0000)
+        _rebind_manifest_sidecar(man5, dbg5, _rewrite_elf_section(orig_dbg, ".debug_line", bytes(line_bad_pc)))
+        _refusal(
+            lambda: sync_dwarf.verify_sync_dwarf_sidecar(dbg5, man5, exe5, readelf_path=readelf),
+            "outside .text",
+        )
+
+        b6 = sync_dwarf.emit_sync_debug_bundle(ROOT, src_path, tmp_dir / "bad_frame")
+        dbg6 = Path(cast("str", b6["sidecar_path"]))
+        man6 = Path(cast("str", b6["manifest_path"]))
+        exe6 = Path(cast("str", b6["executable_path"]))
+        frame_bad = bytearray(secs[".debug_frame"].data)
+        cie_len = struct.unpack_from("<I", frame_bad, 0)[0]
+        struct.pack_into("<Q", frame_bad, 4 + cie_len + 8, 0x9000_0000)
+        _rebind_manifest_sidecar(man6, dbg6, _rewrite_elf_section(orig_dbg, ".debug_frame", bytes(frame_bad)))
+        _refusal(
+            lambda: sync_dwarf.verify_sync_dwarf_sidecar(dbg6, man6, exe6, readelf_path=readelf),
+            "outside .text",
+        )
+
+
+def _lowering_inspection_queries_and_refusals() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+
+        # 1. Exercise examples/first_slice.hf through export + all 5 query ops.
+        fs_path = ROOT / first_slice.EXAMPLE
+        fs_source = fs_path.read_bytes()
+        fs_low = _lower_bytes(fs_source)
+        fs_c_bytes = fs_low.c_source.encode("utf-8")
+        fs_snap_file = tmp_dir / "first_slice.lowering.json"
+        fs_snap = lowering_inspection.export_lowering_snapshot(ROOT, fs_path, output_path=fs_snap_file)
+        ensure(fs_snap_file.is_file(), "export_lowering_snapshot did not write output_path")
+        ensure(fs_snap["schema"] == 1 and fs_snap["view"] == "lowering", "wrong snapshot schema/view")
+        ensure(
+            fs_snap["source_sha256"] == fs_low.receipt["source_sha256"]
+            and fs_snap["syntax_sha256"] == fs_low.receipt["syntax_sha256"]
+            and fs_snap["gallina_sha256"] == fs_low.receipt["gallina_sha256"]
+            and fs_snap["lowered_c_sha256"] == fs_low.receipt["lowered_c_sha256"]
+            and fs_snap["source_map_sha256"] == fs_low.receipt["source_map_sha256"],
+            "lowering snapshot digests disagree with lower_module receipt",
+        )
+
+        # Find a C line in PrepareAndValidatePacket that executes holdfast_span_slice.
+        slice_op = next(
+            op
+            for op in cast("list[dict[str, object]]", fs_low.receipt["operation_receipts"])
+            if op["declaration"] == "PrepareAndValidatePacket" and op["c_symbol"] == "holdfast_span_slice"
+        )
+        c_line_target = cast("int", slice_op["c_start_line"])
+        c_origin_resp = lowering_inspection.query_lowering_snapshot(
+            fs_snap,
+            fs_source,
+            fs_c_bytes,
+            {"schema": 1, "view": "lowering", "operation": "c-line-origin", "c_line": c_line_target},
+        )
+        ensure(c_origin_resp["status"] == "checked" and c_origin_resp["complete"] is True,
+               f"c-line-origin failed: {c_origin_resp}")
+        origin_items = cast("list[dict[str, object]]", c_origin_resp["items"])
+        ensure(len(origin_items) == 1, f"expected 1 origin item, got {origin_items}")
+        origin_item = origin_items[0]
+        ensure(
+            origin_item["declaration"] == "PrepareAndValidatePacket"
+            and origin_item["source_line"] == slice_op["source_line"]
+            and "PacketSpanLayout.returned_view_narrowing_sound" in cast("list[str]", origin_item["rocq_theorems"]),
+            f"unexpected c-line-origin item: {origin_item}",
+        )
+
+        # source-to-c by declaration and by source line.
+        s2c_decl = lowering_inspection.query_lowering_snapshot(
+            fs_snap,
+            fs_source,
+            fs_c_bytes,
+            {"operation": "source-to-c", "declaration": "PrepareAndValidatePacket"},
+        )
+        ensure(s2c_decl["status"] == "checked" and cast("int", s2c_decl["total"]) > 0, f"source-to-c failed: {s2c_decl}")
+        s2c_line = lowering_inspection.query_lowering_snapshot(
+            fs_snap,
+            fs_source,
+            fs_c_bytes,
+            {"operation": "source-to-c", "line": slice_op["source_line"]},
+        )
+        s2c_line_items = cast("list[dict[str, object]]", s2c_line["items"])
+        ensure(
+            any("holdfast_span_slice" in cast("list[str]", item["c_symbols"]) for item in s2c_line_items),
+            f"source-to-c missed holdfast_span_slice symbol: {s2c_line_items}",
+        )
+
+        # erased-proofs on first_slice.hf
+        fs_erased = lowering_inspection.query_lowering_snapshot(
+            fs_snap, fs_source, fs_c_bytes, {"operation": "erased-proofs"}
+        )
+        fs_erased_items = cast("list[dict[str, object]]", fs_erased["items"])
+        ensure(
+            len(fs_erased_items) >= 20 and all(item["c_start_line"] == 0 for item in fs_erased_items),
+            f"erased-proofs failed: {fs_erased}",
+        )
+
+        # operation-receipts on first_slice.hf
+        fs_ops = lowering_inspection.query_lowering_snapshot(
+            fs_snap, fs_source, fs_c_bytes, {"operation": "operation-receipts"}
+        )
+        fs_ops_items = cast("list[dict[str, object]]", fs_ops["items"])
+        ensure(
+            any(
+                op["c_symbol"] == "holdfast_span_readonly"
+                and op["rocq_theorem"] == "PacketSpanLayout.returned_view_refuses_write_or_packet_origin"
+                for op in fs_ops_items
+            ),
+            f"operation-receipts missing holdfast_span_readonly: {fs_ops_items}",
+        )
+
+        # lowering-receipt on first_slice.hf
+        fs_rec = lowering_inspection.query_lowering_snapshot(
+            fs_snap, fs_source, fs_c_bytes, {"operation": "lowering-receipt"}
+        )
+        rec_items = cast("list[dict[str, object]]", fs_rec["items"])
+        ensure(len(rec_items) == 1, f"expected 1 lowering-receipt item, got {rec_items}")
+        rec_item = rec_items[0]
+        ensure(
+            rec_item["lowered_c_sha256"] == fs_low.receipt["lowered_c_sha256"]
+            and set(cast("dict[str, str]", rec_item["pending_external_producers"])) == {"Q25am", "Q25an", "Q25ao", "Q25aq"}
+            and isinstance(rec_item["pending_external_producers_sha256"], str),
+            f"unexpected lowering-receipt summary: {rec_item}",
+        )
+
+        # 2. Multi-feature module with inline assert/proof blocks.
+        mf_path = tmp_dir / "multi_feature_proof.hf"
+        mf_path.write_bytes(MULTI_FEATURE_PROOF_SOURCE)
+        mf_low = _lower_bytes(MULTI_FEATURE_PROOF_SOURCE)
+        mf_c_bytes = mf_low.c_source.encode("utf-8")
+        mf_snap = lowering_inspection.export_lowering_snapshot(ROOT, mf_path)
+
+        mf_erased = lowering_inspection.query_lowering_snapshot(
+            mf_snap, MULTI_FEATURE_PROOF_SOURCE, mf_c_bytes, {"operation": "erased-proofs"}
+        )
+        mf_erased_items = cast("list[dict[str, object]]", mf_erased["items"])
+        ensure(
+            any(item["kind"] == "assert" and item["declaration"] == "CheckedCombine" and item["c_start_line"] == 0
+                for item in mf_erased_items)
+            and any(item["kind"] == "proof" and item["declaration"] == "CheckedCombine" and item["c_start_line"] == 0
+                    for item in mf_erased_items),
+            f"missing inline erased assert/proof in multi-feature erased-proofs: {mf_erased_items}",
+        )
+
+        # Querying erased declaration via source-to-c reports c_start_line == 0.
+        mf_erased_s2c = lowering_inspection.query_lowering_snapshot(
+            mf_snap, MULTI_FEATURE_PROOF_SOURCE, mf_c_bytes, {"operation": "source-to-c", "declaration": "LawZeroRight"}
+        )
+        erased_s2c_items = cast("list[dict[str, object]]", mf_erased_s2c["items"])
+        ensure(
+            len(erased_s2c_items) == 1
+            and erased_s2c_items[0]["c_start_line"] == 0
+            and erased_s2c_items[0]["c_symbols"] == [],
+            f"erased theorem source-to-c unexpected: {erased_s2c_items}",
+        )
+
+        # Truncated limit -> status == "partial", complete is False.
+        limited = lowering_inspection.query_lowering_snapshot(
+            mf_snap, MULTI_FEATURE_PROOF_SOURCE, mf_c_bytes, {"operation": "operation-receipts", "limit": 1}
+        )
+        ensure(
+            limited["status"] == "partial"
+            and limited["complete"] is False
+            and limited["truncated"] is True
+            and len(cast("list[object]", limited["items"])) == 1,
+            f"limit truncation did not report partial: {limited}",
+        )
+
+        # 3. Strict stale-input refusals (1-byte flip in source OR lowered C).
+        mut_src = bytearray(MULTI_FEATURE_PROOF_SOURCE)
+        mut_src[-1] ^= 0x20
+        stale_src = lowering_inspection.query_lowering_snapshot(
+            mf_snap, bytes(mut_src), mf_c_bytes, {"operation": "lowering-receipt"}
+        )
+        ensure(
+            stale_src["status"] == "refused" and stale_src["code"] == "stale-input",
+            f"1-byte HoldFast source edit not refused: {stale_src}",
+        )
+
+        mut_c = bytearray(mf_c_bytes)
+        mut_c[-1] ^= 0x01
+        stale_c = lowering_inspection.query_lowering_snapshot(
+            mf_snap, MULTI_FEATURE_PROOF_SOURCE, bytes(mut_c), {"operation": "lowering-receipt"}
+        )
+        ensure(
+            stale_c["status"] == "refused" and stale_c["code"] == "stale-input",
+            f"1-byte lowered C edit not refused: {stale_c}",
+        )
+
+        # 4. Unsupported view / operation / malformed request / tampered snapshot refusals.
+        bad_view = lowering_inspection.query_lowering_snapshot(
+            mf_snap, MULTI_FEATURE_PROOF_SOURCE, mf_c_bytes, {"view": "elaboration", "operation": "lowering-receipt"}
+        )
+        ensure(
+            bad_view["status"] == "refused" and bad_view["code"] == "unsupported-view",
+            f"unsupported view not refused: {bad_view}",
+        )
+
+        bad_op = lowering_inspection.query_lowering_snapshot(
+            mf_snap, MULTI_FEATURE_PROOF_SOURCE, mf_c_bytes, {"operation": "nonexistent-op"}
+        )
+        ensure(
+            bad_op["status"] == "refused" and bad_op["code"] == "unsupported-operation",
+            f"unsupported op not refused: {bad_op}",
+        )
+
+        tampered = copy.deepcopy(mf_snap)
+        cast("dict[str, object]", tampered["binding"])["source_sha256"] = "0" * 64
+        bad_snap = lowering_inspection.query_lowering_snapshot(
+            tampered, MULTI_FEATURE_PROOF_SOURCE, mf_c_bytes, {"operation": "lowering-receipt"}
+        )
+        ensure(
+            bad_snap["status"] == "refused" and bad_snap["code"] == "tampered-snapshot",
+            f"tampered snapshot not refused: {bad_snap}",
+        )
+
+
+def cases() -> list[Case]:
+    return [
+        Case(
+            "sync-dwarf-first-slice-and-multifeature-readelf",
+            _sync_dwarf_first_slice_and_multifeature,
+            lane="toolchain",
+        ),
+        Case(
+            "sync-dwarf-stale-image-malformed-and-shf-alloc-refusals",
+            _sync_dwarf_refusal_controls,
+            lane="toolchain",
+        ),
+        Case(
+            "lowering-inspection-all-views-and-stale-refusals",
+            _lowering_inspection_queries_and_refusals,
+            lane="toolchain",
+        ),
+    ]
