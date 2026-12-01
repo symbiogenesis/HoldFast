@@ -851,6 +851,7 @@ class IRMatchSum(IRTerm):
     scrut: IRTerm
     lbranch: IRTerm
     rbranch: IRTerm
+    span: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -1010,7 +1011,7 @@ def _subst_gexpr_term(term: IRTerm, mapping: Mapping[str, GExpr]) -> IRTerm:
                           term.motive_uid, _subst_gexpr_ty(term.motive, mapping),
                           _subst_gexpr_term(term.scrut, mapping),
                           _subst_gexpr_term(term.lbranch, mapping),
-                          _subst_gexpr_term(term.rbranch, mapping))
+                          _subst_gexpr_term(term.rbranch, mapping), term.span)
     if isinstance(term, IRIf):
         return IRIf(_subst_gexpr_term(term.cond, mapping),
                     _subst_gexpr_term(term.then_br, mapping),
@@ -1123,6 +1124,7 @@ class _IRAnalyzer:
     constraints: list[gi.GradeConstraint] = field(default_factory=list)
     exact_branch_checks: dict[tuple[int, GExpr, GExpr, str], None] | None = None
     observe_grade: Callable[[int, GExpr, GExpr, str], None] | None = None
+    symbolic_sum_demands: dict[tuple[GExpr, tuple[int, ...]], None] | None = None
 
     def zero(self) -> GExpr:
         return _gzero(self.domain)
@@ -1399,6 +1401,8 @@ class _IRAnalyzer:
             rhs_ty, u_v, v_v = self.infer(term.val)
             return IRSum(term.lhs_ty, rhs_ty, term.nominal_name), u_v, self.add_maps(self.ty_demand(term.lhs_ty), v_v)
         if isinstance(term, IRMatchSum):
+            if self.symbolic_sum_demands is not None and term.s.has_var():
+                self.symbolic_sum_demands[term.s, term.span] = None
             s_ty, u_s, _ = self.infer(term.scrut)
             v_mot = self.ty_demand(term.motive)
             v_mot.pop(term.motive_uid, None)
@@ -1741,7 +1745,7 @@ def _fill_omitted_r_and_pi(
         if isinstance(t, IRMatchSum):
             return IRMatchSum(t.x_uid, t.y_uid, t.x_name, t.y_name, t.x_span, t.y_span,
                               t.s, t.kappa, t.motive_uid, walk_ty(t.motive),
-                              walk_term(t.scrut), walk_term(t.lbranch), walk_term(t.rbranch))
+                              walk_term(t.scrut), walk_term(t.lbranch), walk_term(t.rbranch), t.span)
         if isinstance(t, IRIf):
             return IRIf(walk_term(t.cond), walk_term(t.then_br), walk_term(t.else_br))
         if isinstance(t, IRRecordMk):
@@ -2261,6 +2265,7 @@ class _Definition:
     records: tuple[str, ...] = ()
     symbolic_gvars: tuple[tuple[str, int], ...] = ()
     symbolic_obligations: tuple[tuple[GExpr, GExpr, str, int, str], ...] = ()
+    symbolic_sum_demands: tuple[tuple[GExpr, tuple[int, ...]], ...] = ()
     inferred_grades: dict[str, object] = field(default_factory=dict)
     context: str | None = None
     open_uids_db: tuple[int, ...] = ()
@@ -3723,7 +3728,7 @@ class _CoreLowerer:
             if _is_gzero(s_g, self.domain):
                 s_g = _gone(self.domain)
             return IRMatchSum(xuid, yuid, xname, yname, tuple(_span(xpat)), tuple(_span(ypat)),
-                              s_g, kappa_g, muid, motive_ty, scrut_term, lb, rb)
+                              s_g, kappa_g, muid, motive_ty, scrut_term, lb, rb, tuple(_span(node)))
 
         # Lower general non-dependent record match
         if isinstance(scrut_ty, IRRecord):
@@ -3919,6 +3924,7 @@ class _CoreLowerer:
         # Compute symbolic sample valuation (for <grade q : D> polymorphism) + symbolic gexpr obligations
         gvar_env: dict[int, str] | None = None
         symbolic_obs: list[tuple[GExpr, GExpr, str, int, str]] = []
+        symbolic_sum_demands: dict[tuple[GExpr, tuple[int, ...]], None] = {}
         if gvars:
             default_sample = (
                 self.domain.one_expr
@@ -3934,7 +3940,8 @@ class _CoreLowerer:
                 if binder is not None and (actual.has_var() or allowance.has_var()):
                     symbolic_obs.append((actual, allowance, binder.name, uid, demand_kind))
 
-            an = _IRAnalyzer(self.domain, exact_branch_checks=exact_branch_checks, observe_grade=observe_grade)
+            an = _IRAnalyzer(self.domain, exact_branch_checks=exact_branch_checks, observe_grade=observe_grade,
+                             symbolic_sum_demands=symbolic_sum_demands)
             an.infer(filled_term)
             if exact_branch_checks is not None:
                 an.ty_demand(filled_exp)
@@ -4072,6 +4079,7 @@ class _CoreLowerer:
             records=used_records,
             symbolic_gvars=tuple(gvars.items()),
             symbolic_obligations=tuple(dict.fromkeys(symbolic_obs)),
+            symbolic_sum_demands=tuple(symbolic_sum_demands),
             inferred_grades=inferred_info,
             context="core" if closed_compatible else "core-open",
             open_uids_db=tuple(open_uids_db),
@@ -4182,6 +4190,7 @@ def _certificate(
     closed_reports: list[str] = []
     open_reports: list[str] = []
     symbolic_checks: list[str] = []
+    symbolic_sum_demands: list[str] = []
 
     for defn in definitions:
         num = defn.index
@@ -4206,6 +4215,14 @@ def _certificate(
             closed_reports.append(
                 f"(_check_open_with_top {uids_str} {es_str} {er_str} {open_call})"
             )
+        for demand, span in defn.symbolic_sum_demands:
+            if domain not in (GradeDomain.EXACT, GradeDomain.BOUND):
+                label = domain.name if isinstance(domain, CustomDomainSpec) else domain.value
+                raise protocol.error(
+                    "unsupported", f"symbolic sum matching in {label} requires nonzero demand evidence",
+                    {"span": list(span)},
+                )
+            symbolic_sum_demands.append(_to_rocq_bound_expr(demand))
         if isinstance(domain, CustomDomainSpec):
             continue
         for act_g, exp_g, _, uid, demand_kind in defn.symbolic_obligations:
@@ -4245,6 +4262,13 @@ def _certificate(
         "Eval vm_compute in source_checks.",
         "Eval vm_compute in source_reports.",
         "Eval vm_compute in source_symbolic.",
+    ])
+    if symbolic_sum_demands:
+        lines.extend([
+            f"Definition source_sum_demands : list BoundExpr := [{'; '.join(symbolic_sum_demands)}].",
+            "Eval vm_compute in map bound_expr_positiveb source_sum_demands.",
+        ])
+    lines.extend([
         "Example source_checks_ok : forallb accepted source_checks = true.",
         "Proof. vm_compute. reflexivity. Qed.",
         "Example source_replays : forallb accepted source_reports = true.",
@@ -4252,6 +4276,18 @@ def _certificate(
         "Example source_symbolic_ok : forallb (fun b => b) source_symbolic = true.",
         "Proof. vm_compute. reflexivity. Qed.",
     ])
+    if symbolic_sum_demands:
+        lines.extend([
+            "Example source_sum_demands_ok : forallb bound_expr_positiveb source_sum_demands = true.",
+            "Proof. vm_compute. reflexivity. Qed.",
+            "Theorem source_sum_demands_positive : forall demand,",
+            "  In demand source_sum_demands -> forall rho, 0 < eval_bound_expr rho demand.",
+            "Proof.",
+            "  intros demand H. apply bound_expr_positive_sound.",
+            "  pose proof source_sum_demands_ok as Hchecked.",
+            "  apply forallb_forall with (x := demand) in Hchecked; assumption.",
+            "Qed.",
+        ])
     return "\n".join(lines) + "\n"
 
 
@@ -4471,11 +4507,13 @@ def _raise_decoded_grade_error(
 
 def _verdict(lowerer: _CoreLowerer, replay: subprocess.CompletedProcess[str]) -> list[list[list[object]]]:
     evals = _extract_vm_evals(replay.stdout)
-    if len(evals) < 2:
+    sum_spans = [span for defn in lowerer.definitions for _, span in defn.symbolic_sum_demands]
+    if len(evals) < 2 or (sum_spans and len(evals) < 4):
         raise RuntimeError(f"graded core replay gave incomplete verdict: {replay.stderr.strip()}")
     closed_eval = cast("list[object]", evals[0])
     open_eval = cast("list[object]", evals[1])
     symbolic_eval = cast("list[object]", evals[2]) if len(evals) >= 3 else []
+    sum_eval = cast("list[object]", evals[3]) if sum_spans else []
 
     for defn, closed_item in zip(lowerer.definitions, closed_eval, strict=True):
         tag, payload = _unwrap_result_item(closed_item)
@@ -4489,6 +4527,12 @@ def _verdict(lowerer: _CoreLowerer, replay: subprocess.CompletedProcess[str]) ->
             _raise_decoded_grade_error(lowerer.protocol, defn, payload, defn.domain)
         raw_rows = cast("list[list[object]]", payload)
         parsed_rows.append([[_format_grade_atom(v) for v in row] for row in raw_rows])
+
+    for span, positive in zip(sum_spans, sum_eval, strict=True):
+        if positive is False:
+            raise lowerer.protocol.error(
+                "grade", "sum match demand must be nonzero for every grade assignment", {"span": list(span)},
+            )
 
     symbolic_binders = (
         (defn, name, uid, demand_kind)

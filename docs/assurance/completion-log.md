@@ -3898,6 +3898,20 @@ vector preservation and the `u8` marker for either constructor flag. The
 frontend refuses a call that adds an element and a tuple literal outside
 the expected `u8` range. [Indexed match replay](../../tools/tests/test_holdfast_indexed_union.py)
 
+The nested indexed-union replay transports a callback result through two
+constructor equalities. Rocq checks that the consumer calls the callback at the
+original lengths and preserves its result, including when both constructors
+refine to the same length. A changed result index and a reduced search budget
+both refuse at the branch expression.
+[Composed transport replay](../../tools/tests/test_holdfast_indexed_union.py)
+
+Natural sum matches replay symbolic scrutinee demand in Rocq. The certificate
+proves positivity at every valuation from positivity at zero. `NatExact` and
+`NatBound` both accept `q + 1` and refuse `q` at the match, including through
+ordinary mathematical elaboration. A bounded join replays `max(q, 1)`.
+Symbolic `Presence` discrimination produces a located unsupported obligation.
+[Symbolic sum replay](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_sum_demand)
+
 Sparse propagation sums the natural weight of both paths to a captured
 binding. In the locked diamond fixture the graph gives computation demands
 `(2, 0)` for the outer binders. A provider edit redirects one edge and the
@@ -4139,6 +4153,14 @@ Rocq 9.3.0 replays both writes, the untouched elements and the unchanged failure
 state in the emitted `Span` model with closed assumptions. Replacing the
 second argument with the first index is refused during elaboration at the call.
 [Source case and replay](../../tools/tests/test_holdfast_loans.py)
+
+The indexed-call control also returns early when `i >= j`. The ordinary
+mathematical check emits Gallina with an empty solver ledger, and the source CFG
+reports separation on the remaining path. Either failing conjunct of
+`i <= j && i >= j` establishes separation. If an unrelated conjunct fails,
+overlap remains possible. A reassignment invalidates a positive offset proved
+on a false edge.
+[Failure-edge controls](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
 
 The paired Rust fixture uses edition 2024 and `nightly-2026-11-20` on Windows
 ARM64 (`6905905bb7727fd0f9223f5fdc9ad4e62236d5a2`). With each of

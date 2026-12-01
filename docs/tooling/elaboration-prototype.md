@@ -264,6 +264,14 @@ their common demand. Rocq accepts equal polynomials such as `q + r` and
 `r + q` and reports an obligation at the affected binder when equality fails.
 [Exact branch controls](../../tools/tests/test_holdfast_graded.py#_symbolic_exact_branches)
 
+For natural grades, Rocq checks that a symbolic sum match has positive demand
+under every assignment. Addition, multiplication and bounded branch maxima
+are monotone, so a positive demand at the all-zero assignment establishes the
+premise. A demand such as `q + 1` passes, and `q` leaves a located obligation
+at the match. Symbolic demands in other domains require domain-specific
+nonzero evidence and currently receive a located refusal.
+[Sum demand replay](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_sum_demand)
+
 The standalone command replays symbolic demand comparisons and checks the
 projected term's dependent types at a sample grade assignment. For example,
 it can report checked demand for a term returning `Box<Nat, q>` where its
@@ -406,10 +414,12 @@ yield located refusals.
   impossible branch. A named or computed branch value can be transported
   across a checked index equality, including one obtained by projecting
   equal successors. Contextual checks of tuple components, conditional results,
-  callback bodies and nested matches retain that equality. A nested indexed
-  match can use its own constructor equality alongside the enclosing equality.
-  Each constructor's equality is scoped to its branch.
-  [Indexed match fixture](../../tools/tests/fixtures/indexed-union.hf)
+  callback bodies and nested matches retain that equality. Nested matches can
+  compose constructor equalities when a computed result depends on more than
+  one refined index, such as the sum of two vector lengths. Each equality is
+  scoped to its branch. The composed search bounds the number of intermediate
+  types and reports exhaustion at the branch expression.
+  [Indexed match fixture](../../tools/tests/fixtures/indexed-union.hf) · [Rocq replay](../../tools/tests/test_holdfast_indexed_union.py)
 - Conditional expressions, pattern tests and `let ... else` carry
   facts and bindings into the appropriate branch. Postfix `?` propagates
   through the checked two-variant `Option<T>` and `Result<T, E>`

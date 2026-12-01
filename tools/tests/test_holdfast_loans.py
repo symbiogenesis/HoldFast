@@ -1607,6 +1607,16 @@ public bool Client(ref Span<byte> values, usize i, usize j)
     with parser.cached_build(TOOLS.parent) as compiled:
         tree = parser.parse_source(compiled, source, surface=True)
         gallina = elaborate(source, tree).gallina
+        else_source = source.replace(b"    ensures result == (i < 4usize && j < 4usize && i != j)\n", b"").replace(
+            b"if (i < 4usize && j < 4usize && i != j) {",
+            b"if (i < 4usize && j < 4usize) {\n        if (i >= j) { return false; }",
+        )
+        else_tree = parser.parse_source(compiled, else_source, surface=True)
+        result = elaborate(else_source, else_tree)
+        ensure(not solver_ledger.ledger(result.gallina), "strict false guard required an unchecked solver assumption")
+        else_report = analyze_module(else_tree)["Client"]
+        ensure(all(ob.kind != "overlap" for path in else_report.paths for ob in path.obligations),
+               "strict false guard left the indexed call with an overlap obligation")
         invalid = source.replace(b"ref values[j]", b"ref values[i]")
         bad_tree = parser.parse_source(compiled, invalid, surface=True)
         with raises(HoldFastError, msg="coincident loans reached Gallina emission") as failure:
@@ -3218,6 +3228,25 @@ def _lowered_proved_facts_and_richer_guards() -> None:
     ensure(overlap_after([branch(positive, [assignment, bound])]), "assignment left the offset proof usable")
     ensure(overlap_after([branch(positive, [ref_call, bound])]), "write through ref left the offset proof usable")
     ensure(overlap_after([branch(positive, [shadow, bound])]), "shadow used proof about a different binding")
+
+    def negate(guard: dict[str, object]) -> dict[str, object]:
+        return {"kind": "unary", "operator": {"kind": "operator", "text": "!"}, "value": guard}
+
+    less_or_equal = bin_expr("<=", name_expr("a"), name_expr("b"))
+    greater_or_equal = bin_expr(">=", name_expr("a"), name_expr("b"))
+    for guard in (less_or_equal, greater_or_equal):
+        ensure(not overlap_after([branch(guard, [], borrows)]), "false non-strict comparison lost separation")
+        ensure(not overlap_after([branch(negate(guard), borrows)]), "negated non-strict comparison lost separation")
+        ensure(overlap_after([branch(guard, borrows)]), "non-strict comparison incorrectly ruled out equality")
+        ensure(overlap_after([branch(negate(guard), [], borrows)]), "false negation incorrectly ruled out equality")
+    ensure(not overlap_after([branch(bin_expr("&&", less_or_equal, greater_or_equal), [], borrows)]),
+           "a short-circuit path out of an equality test lost its separation fact")
+    unrelated = bin_expr("==", name_expr("m"), nat_lit("0"))
+    ensure(overlap_after([branch(bin_expr("&&", less_or_equal, unrelated), [], borrows)]),
+           "failure of an unrelated conjunct incorrectly separated the indices")
+    nonpositive = bin_expr("<=", name_expr("m"), nat_lit("0"))
+    ensure(not overlap_after([branch(nonpositive, [], [bound])]), "false guard lost positive offset proof")
+    ensure(overlap_after([branch(nonpositive, [], [assignment, bound])]), "offset write retained false guard proof")
 
 
 def cases() -> list[Case]:
