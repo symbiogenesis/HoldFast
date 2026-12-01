@@ -62,7 +62,7 @@ def _ocaml_export_accepts_only_recognized_virtual_metadata() -> None:
     )
     selected = {"ocaml-base-compiler": "5.5.2"}
     _, _, expected, _ = native._switch_plan("menhir", lock, selected)
-    upgraded = lock.replace("5.4.1", "5.5.2").replace('installed: [', 'installed: ["compiler-cloning.enabled" ')
+    upgraded = lock.replace("5.4.1", "5.5.2").replace("installed: [", 'installed: ["compiler-cloning.enabled" ')
     native._check_switch_export("menhir", lock, expected, upgraded)
     for wrong in (
         upgraded.replace("compiler-cloning.enabled", "compiler-cloning.disabled"),
