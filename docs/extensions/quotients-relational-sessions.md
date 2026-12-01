@@ -79,6 +79,8 @@ commit/cancel protocol under `R-12-097`.
   (`project_binary_dual`). Linear endpoint checking requires consumption through
   `SEnd` on each represented branch, including those for normal, error and
   cancellation outcomes.
+  The Rocq emitter admits exactly two branches per choice so the certificate
+  covers the complete declared choice.
 
 ## Proof obligations
 
@@ -104,4 +106,4 @@ commit/cancel protocol under `R-12-097`.
 | Relational/IFC prototype | [relational_ifc.py](../../tools/toolchain/relational_ifc.py) | Secret/public & CT verifier and product-program Gallina builder |
 | Rocq session mechanization | [session_choreography.v](../../tools/rocq/session_choreography.v) | Zero-axiom `SessionChoreography` EPP duality, priority deadlock-freedom, and `CopyRingService` proofs (`rocqchk`) |
 | Session/choreography prototype | [session_types.py](../../tools/toolchain/session_types.py) | Global choreography projector, linear endpoint checker, and priority cycle detector |
-| Backlog items | [Q25ep](../../PLAN.md#q25ep) · [Q25eq](../../PLAN.md#q25eq) · [Q25er](../../PLAN.md#q25er) | Quotient/transfer, relational IFC, and session/choreography tracks |
+| Qualification tracks | [Q25ep](../../PLAN.md#q25ep) · [Q25eq](../../PLAN.md#q25eq) · [Q25er](../assurance/completion-log.md#q25er-qualify-priority-ordered-linear-session-choreographies) | Quotient transfer, relational IFC, and session choreographies |

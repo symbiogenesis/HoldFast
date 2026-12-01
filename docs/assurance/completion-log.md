@@ -92,6 +92,7 @@ carry no completed hours.
 | Q25eo | I | 72 | 44–100 | n/a | n/a |
 | Q25es | I | 72 | 44–100 | n/a | n/a |
 | Q25et | I | 80 | 48–112 | n/a | n/a |
+| Q25er | I | 96 | 60–132 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -5013,7 +5014,7 @@ programs (`MaskedKey`, `PublicBranch`). TAL and binary leakage joins remain open
 
 ## Q25er · Qualify priority-ordered linear session choreographies
 
-`tools/rocq/session_choreography.v` (`SessionChoreography`) proves 11 zero-axiom
+`tools/rocq/session_choreography.v` (`SessionChoreography`) proves 16 zero-axiom
 theorems covering `dual_involutive`, `prio_ordered_dual`, binary endpoint
 projection duality (`project_binary_dual`), single- and multi-channel progress
 (`dual_pair_progress`, `step_preserves_duality`, `prio_ordered_no_deadlock`,
@@ -5023,8 +5024,12 @@ projection duality (`project_binary_dual`), single- and multi-channel progress
 `tools/toolchain/session_types.py` (`holdfast-parser check-session`) projects
 choreographies, rejects priority inversions, cross-channel cycles, unconsumed
 endpoints, use-after-close, and non-dual pairs, and compiles choreographies into
-Rocq `GlobalProto` modules replayed under `rocqchk`. Target compartment emission
-remains open.
+Rocq `GlobalProto` modules replayed under `rocqchk`. Three WSL cases check the
+emitted CopyRing protocol against the proved model and replay synchronized
+terminal states with distinct typed commit and cancel replies. The kernel
+proof preserves duality and priority across every reachable pair. Emission
+refuses choices with fewer or more than two branches. Target compartments
+require [extension target transport](../../PLAN.md#q25bu).
 [Session choreography controls](../../tools/tests/test_holdfast_session_types.py)
 
 <a id="q25es-unify-linear-resource-and-amortized-time-credits-in-delta"></a>

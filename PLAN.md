@@ -618,12 +618,6 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - **Owner:** `relational-ifc`. **Start:** Closed effects and TAL constant-time requirements. **Check:** Prove low-equivalence noninterference, constant-time leakage-trace equivalence, and self-composed product-program soundness under the [relational IFC contract](docs/extensions/quotients-relational-sessions.md#relational-and-information-flow-contracts).
   - `tools/rocq/relational_ifc.v` (`RelationalIFC`, 9 zero-axiom theorems bridged to `GradedDomains.SecurityBase` under `rocqchk`), `tools/toolchain/relational_ifc.py` (`holdfast-parser check-ifc`), compiled product replay, and [Relational IFC controls](tools/tests/test_holdfast_relational_ifc.py) pass locally; TAL lowering joins remain open. [Partial evidence](docs/assurance/completion-log.md#q25eq-qualify-relational-and-constant-time-information-flow-contracts).
 
-<a id="q25er"></a>
-
-- [ ] **Q25er · Qualify priority-ordered linear session choreographies**
-  - **Owner:** `session-choreography`. **Start:** Linear endpoints and `CopyRingService` state machines. **Check:** Prove involutive duality, binary choreography EPP duality, priority deadlock-freedom, and linear exit preservation under the [session choreography contract](docs/extensions/quotients-relational-sessions.md#dependent-session-types-and-choreographies).
-  - `tools/rocq/session_choreography.v` (`SessionChoreography`, 11 zero-axiom theorems under `rocqchk`), `tools/toolchain/session_types.py` (`holdfast-parser check-session`), compiled choreography replay, and [Session choreography controls](tools/tests/test_holdfast_session_types.py) pass locally; runtime compartment codegen remains open. [Partial evidence](docs/assurance/completion-log.md#q25er-qualify-priority-ordered-linear-session-choreographies).
-
 ### Deferred numerical workload selection
 
 The e-means candidate is outside the priced portfolio. Revisit it when an independent
@@ -819,14 +813,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,773.9 |
-| Total estimate range h | 13,883.9–35,663.9 |
-| Completed scope h | 2,477.9 |
-| Complete by estimate % | 10.0 |
-| Remaining h | 22,296 |
-| Open class I h | 2,092 |
+| Total estimate range h | 13,919.9–35,627.9 |
+| Completed scope h | 2,573.9 |
+| Complete by estimate % | 10.4 |
+| Remaining h | 22,200 |
+| Open class I h | 1,996 |
 | Open class X h | 20,204 |
-| Retained completion estimate h | 2,474.5 |
-| Unmeasured completed items | 70 |
+| Retained completion estimate h | 2,570.5 |
+| Unmeasured completed items | 71 |
 <!-- estimate-summary:end -->
 
 The table combines the open calibration below with the
@@ -910,4 +904,3 @@ total range. After a status or estimate changes, refresh the table with
 | Q25ey | I | 32 | 18–46 | n/a | n/a |
 | Q25ep | I | 88 | 56–120 | n/a | n/a |
 | Q25eq | I | 88 | 56–120 | n/a | n/a |
-| Q25er | I | 96 | 60–132 | n/a | n/a |
