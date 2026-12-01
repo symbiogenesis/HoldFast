@@ -663,8 +663,11 @@ def _execute_generated_packet_c() -> None:
     checked = holdfast_elaborate.elaborate(source, parsed)
     with tempfile.TemporaryDirectory() as temporary:
         workdir = Path(temporary)
+        control_ids = tuple(check for check, _ in holdfast_first_slice.PERTURBED_CASES)
+        lowered = holdfast_first_slice._lower_c_variants(source, parsed, (0, *control_ids), checked=checked)
         generated, checks = holdfast_first_slice.lower_to_c(source, parsed, checked=checked)
         ensure(checks == 20, "emitted packet scenario check count changed")
+        ensure(lowered[0] == generated, "batched controls changed the passing C source")
         bad_header = "out->err = VOS_ERR_BadMagicOrFlags;"
         ensure(generated.count(bad_header) == 1, "missing lowered bad-header return")
         first_read = "if (holdfast_span_read(arena, &out.ok.PayloadView, 0UL) != 16U)"
@@ -676,9 +679,10 @@ def _execute_generated_packet_c() -> None:
             else { out->err = VOS_ERR_BadMagicOrFlags; }"""), 20),
             ("first_read", generated.replace(first_read, "out.ok.PayloadView.cursor = pkt.cursor;\n    " + first_read), 7),
         ]
-        for expected, _ in holdfast_first_slice.PERTURBED_CASES:
+        for expected in control_ids:
             perturbed, _ = holdfast_first_slice.lower_to_c(source, parsed, checked=checked, perturb_check=expected)
-            variants.append((f"perturbed_{expected}", perturbed, expected))
+            ensure(lowered[expected] == perturbed, f"batched control {expected} changed the perturbed C source")
+            variants.append((f"perturbed_{expected}", lowered[expected], expected))
 
         tasks = [(tag, optimization, program, expected)
                  for tag, program, expected in variants

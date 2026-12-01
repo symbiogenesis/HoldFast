@@ -56,7 +56,7 @@ from toolchain.elaborate_types import (
 )
 from toolchain.hashing import file_sha256, read_bounded
 from toolchain.hashing import sha256_bytes as _sha256
-from toolchain.jsonutil import unique_object
+from toolchain.jsonutil import canonical_bytes, unique_object
 
 TIMEOUT: Final = 120
 EXAMPLE: Final = "examples/first_slice.hf"
@@ -83,6 +83,14 @@ PERTURBED_CASES: Final = (
     (16, "perturbed-checksum-error-code"),
     (17, "perturbed-unscrubbed-checksum-dst"),
 )
+_VIEW_PERTURBATIONS: Final = {
+    4: "if (out->ok.PayloadView.length == 0UL) out->ok.PayloadView.cursor = pkt->cursor + 4UL;",
+    6: "if (out->ok.PayloadView.length == 4UL) out->ok.PayloadView.cursor = pkt->cursor + 4UL;",
+    10: "if (out->ok.PayloadView.length == 2UL) out->ok.PayloadView.perm_write = 1;",
+}
+# A NUL line marks where to render the control after the returned view is initialized.
+_VIEW_CONTROL_SITE: Final = re.compile(r"^( *)\x00\n", re.MULTILINE)
+_HARNESS_CHECKS: Final = 20
 
 DEFAULT_CCOMP_CANDIDATES: Final[tuple[str, ...]] = (
     "/root/build/lane-scalar-effects-20260926/kernel-protected-final/plain/ccomp",
@@ -684,80 +692,94 @@ def _verify_retained_simulator_process(process: object, elf: Path, simulator: st
 
 def _verify_retained_execution(report: dict[str, object], directory: Path,
                                artifacts: dict[str, object]) -> dict[str, object] | None:
-    """Reconstruct retained simulator observations and bind optional compiler coverage."""
-    execution, runs = report.get("execution_inputs"), report.get("purecap_cheri_runs")
+    """Compare the retained summaries with observations derived from their artifacts."""
+    execution, runs, compiler = (report.get(key) for key in ("execution_inputs", "purecap_cheri_runs", "compcert_sail"))
+    if not isinstance(runs, dict) or any(not isinstance(row, dict) for row in runs.values()):
+        raise ValueError("first-slice receipt capability execution coverage is incomplete")
+    if not isinstance(compiler, dict):
+        raise TypeError("first-slice receipt CompCert coverage is malformed")
+    if isinstance(execution, dict) and compiler.get("available") is not execution.get("compcert_available"):
+        raise ValueError("first-slice receipt CompCert availability contradicts execution identity")
+    purecap, compcert, entry = _derive_execution(
+        execution, {name: row.get("process") for name, row in runs.items()},
+        report.get("scalar_cold_branch"), compiler.get("programs"), directory, artifacts,
+    )
+    for mode, derived in purecap.items():
+        expected = {key: value for key, value in derived.items() if key != "process"}
+        retained = {key: runs[mode].get(key) for key in expected}
+        if canonical_bytes(retained) != canonical_bytes(expected):
+            raise ValueError("first-slice receipt capability image, trace or verdict changed")
+    if compcert == {"available": False}:
+        if compiler != compcert or compiler.get("available") is not False:
+            raise ValueError("first-slice receipt unavailable CompCert carries execution claims")
+    else:
+        expected = {key: value for key, value in compcert.items() if key != "programs"}
+        retained = {key: compiler.get(key) for key in expected}
+        if canonical_bytes(retained) != canonical_bytes(expected):
+            raise ValueError("first-slice receipt CompCert subjects, execution summary or controls changed")
+    return entry
+
+
+def _derive_execution(
+    execution: object, purecap_processes: dict[str, object], cold_branch: object, programs: object,
+    directory: Path, artifacts: dict[str, object],
+) -> tuple[dict[str, dict[str, object]], dict[str, object], dict[str, object] | None]:
     if not isinstance(execution, dict) or not isinstance(execution.get("files"), dict):
         raise TypeError("first-slice receipt execution identities are malformed")
     files = execution["files"]
     for key in ("simulator", "profile"):
         if not isinstance(files.get(key), dict) or not isinstance(files[key].get("path"), str):
             raise TypeError("first-slice receipt simulator or profile identity is missing")
-    if not isinstance(runs, dict) or runs.keys() != {case[0] for case in PURECAP_CASES}:
+    if purecap_processes.keys() != {case[0] for case in PURECAP_CASES}:
         raise ValueError("first-slice receipt capability execution coverage is incomplete")
+    available = execution.get("compcert_available")
+    if type(available) is not bool or ("ccomp" in files) is not available:
+        raise ValueError("first-slice receipt CompCert availability contradicts execution identity")
     simulator, profile = files["simulator"]["path"], files["profile"]["path"]
+    purecap: dict[str, dict[str, object]] = {}
     with tempfile.TemporaryDirectory(prefix="image-bindings-", dir=directory.parent) as temporary:
         for mode, verdict, code in PURECAP_CASES:
-            row = runs[mode]
-            if not isinstance(row, dict) or not isinstance(row.get("process"), dict):
-                raise TypeError("first-slice receipt capability process is missing or malformed")
+            process = purecap_processes[mode]
             elf = directory / f"purecap_{mode}.elf"
             retained_image = elf.read_bytes()
             control_text = _check_purecap_control_image(retained_image)
-            observation = _verify_retained_simulator_process(row["process"], elf, simulator, profile, artifacts, control_text)
+            observation = _verify_retained_simulator_process(process, elf, simulator, profile, artifacts, control_text)
             observed_verdict, observed_code, records = observation
             regenerated = Path(temporary) / elf.name
             refused, image_bytes = cd.assemble(_purecap_cheri_asm_stream(mode), elf.stem, regenerated)
             if (refused or regenerated.read_bytes() != retained_image
-                    or (observed_verdict, observed_code) != (verdict, code) or not records
-                    or row.get("verdict") != verdict or type(row.get("code")) is not int or row["code"] != code
-                    or type(row.get("records")) is not int or row["records"] != len(records)
-                    or row.get("trace_digest") != commit_trace.digest(records)
-                    or row.get("cap_roundtrip") is not cd.cap_roundtrip(records)
-                    or type(row.get("image_bytes")) is not int or row["image_bytes"] != image_bytes):
+                    or (observed_verdict, observed_code) != (verdict, code) or not records):
                 raise ValueError("first-slice receipt capability image, trace or verdict changed")
+            purecap[mode] = {"verdict": verdict, "code": code, "records": len(records),
+                             "trace_digest": commit_trace.digest(records), "cap_roundtrip": cd.cap_roundtrip(records),
+                             "image_bytes": image_bytes, "process": process}
             if mode == "pass":
-                _verify_retained_scalar_cold_branch(report.get("scalar_cold_branch"), directory, artifacts,
-                                                    simulator, profile, retained_image, observation)
-    compiler = report.get("compcert_sail")
-    available = execution.get("compcert_available")
-    if (type(available) is not bool or not isinstance(compiler, dict)
-            or compiler.get("available") is not available
-            or ("ccomp" in files) is not available):
-        raise ValueError("first-slice receipt CompCert availability contradicts execution identity")
+                _verify_retained_scalar_cold_branch(cold_branch, directory, artifacts, simulator, profile,
+                                                    retained_image, observation)
     if not available:
-        if compiler != {"available": False}:
-            raise ValueError("first-slice receipt unavailable CompCert carries execution claims")
-        return None
-    ccomp = files["ccomp"]
+        return purecap, {"available": False}, None
+    compiler, entry = _derive_compilation(programs, files, directory, artifacts)
+    return purecap, compiler, entry
+
+
+def _derive_compilation(programs: object, files: dict[str, object], directory: Path,
+                        artifacts: dict[str, object]) -> tuple[dict[str, object], dict[str, object]]:
+    """Bind each compiler reading and derive its summary from retained process subjects."""
     clight, assembly = directory / "first_slice/first_slice.light.c", directory / "first_slice/first_slice.s"
-    if (not isinstance(ccomp, dict) or compiler.get("ccomp_path") != ccomp.get("path")
-            or compiler.get("ccomp_sha256") != ccomp.get("sha256")
-            or compiler.get("clight_path") != str(clight) or str(clight) not in artifacts
-            or compiler.get("clight_sha256") != artifacts[str(clight)] or str(assembly) not in artifacts
-            or compiler.get("asm_sha256") != artifacts[str(assembly)]
-            or type(compiler.get("asm_lines")) is not int
-            or compiler["asm_lines"] != len(assembly.read_text(encoding="utf-8").splitlines())
-            or type(compiler.get("interp_exit_code")) is not int or compiler["interp_exit_code"] != 0
-            or compiler.get("sail_verdict") != "pass"
-            or type(compiler.get("sail_records")) is not int or compiler["sail_records"] <= 0
-            or not isinstance(compiler.get("sail_trace_digest"), str)
-            or re.fullmatch(r"[0-9a-f]{16}", compiler["sail_trace_digest"]) is None
-            or type(compiler.get("sail_cap_roundtrip")) is not bool):
-        raise ValueError("first-slice receipt CompCert subjects or execution summary changed")
-    controls = compiler.get("perturbed_controls")
-    expected = [{"name": label, "check_id": check, "verdict": "fail", "target_code": check,
-                 "interp_code": check} for check, label in PERTURBED_CASES]
-    if (not isinstance(controls, list) or controls != expected
-            or any(type(row.get(key)) is not int for row in controls
-                   for key in ("check_id", "target_code", "interp_code"))):
-        raise ValueError("first-slice receipt perturbed compiler coverage is incomplete")
-    return _verify_retained_compilation(compiler, files, directory, artifacts)
-
-
-def _verify_retained_compilation(compiler: dict[str, object], files: dict[str, object], directory: Path,
-                                 artifacts: dict[str, object]) -> dict[str, object]:
-    """Bind each compiler reading and target verdict to retained process subjects."""
-    programs = compiler.get("programs")
+    compiler_file = files["ccomp"]
+    if (not isinstance(compiler_file, dict) or not isinstance(compiler_file.get("path"), str)
+            or not isinstance(compiler_file.get("sha256"), str)
+            or str(clight) not in artifacts or str(assembly) not in artifacts):
+        raise ValueError("first-slice receipt CompCert subjects changed")
+    compiler: dict[str, object] = {
+        "available": True, "ccomp_path": compiler_file["path"], "ccomp_sha256": compiler_file["sha256"],
+        "clight_path": str(clight), "clight_sha256": artifacts[str(clight)],
+        "asm_sha256": artifacts[str(assembly)],
+        "programs": programs, "perturbed_controls": [
+            {"name": label, "check_id": check, "verdict": "fail", "target_code": check, "interp_code": check}
+            for check, label in PERTURBED_CASES
+        ],
+    }
     expected = {"first_slice": 0, **{label: check for check, label in PERTURBED_CASES}}
     if not isinstance(programs, list) or len(programs) != len(expected):
         raise ValueError("first-slice receipt compiler process coverage is incomplete")
@@ -812,31 +834,40 @@ def _verify_retained_compilation(compiler: dict[str, object], files: dict[str, o
                         or type(process.get("returncode")) is not int or process["returncode"] < 0
                         or (not log.endswith(".sail.log") and process["returncode"] != process_exit)):
                     raise ValueError("first-slice receipt compiler process subject or verdict changed")
-                stdout = _read_retained_stdout(process).decode("utf-8")
+                raw = Path(log).read_bytes()
+                if _sha256(raw) != artifacts[log]:
+                    raise ValueError("first-slice receipt compiler process log changed")
+                stdout = _read_retained_stdout(process, raw=raw).decode("utf-8")
                 observed[log] = stdout
                 if log.endswith(".interpret.log"):
                     ended = cd._TERMINATED_RE.findall(stdout)
                     if len(ended) != 1 or int(ended[0]) != expected[name]:
                         raise ValueError("first-slice receipt interpreter transcript contradicts its verdict")
                 elif log.endswith(".sail.log"):
-                    transcript = Path(log).read_bytes().decode("utf-8")
+                    transcript = raw.decode("utf-8")
                     verdict, code, records = validate_simulator_transcript(transcript, process["returncode"], text=text)
                     if ((verdict, code) != ("pass" if expected[name] == 0 else "fail", expected[name])
                             or not records):
                         raise ValueError("first-slice receipt compiler target transcript contradicts its verdict")
-                    if name == "first_slice" and (compiler.get("sail_records") != len(records)
-                            or compiler.get("sail_trace_digest") != commit_trace.digest(records)
-                            or compiler.get("sail_cap_roundtrip") is not cd.cap_roundtrip(records)):
-                        raise ValueError("first-slice receipt compiler target summary changed")
+                    if name == "first_slice":
+                        compiler.update(interp_exit_code=0, sail_verdict=verdict, sail_records=len(records),
+                                        sail_trace_digest=commit_trace.digest(records),
+                                        sail_cap_roundtrip=cd.cap_roundtrip(records))
             regenerated = Path(temporary) / elf.name
             labels: dict[str, tuple[str, int]] = {}
-            refused, image_bytes = cd.assemble(assembly.read_text(encoding="utf-8"), name, regenerated, labels=labels)
+            assembly_raw = assembly.read_bytes()
+            if _sha256(assembly_raw) != artifacts[str(assembly)]:
+                raise ValueError("first-slice receipt compiler assembly changed")
+            stream = assembly_raw.decode("utf-8")
+            refused, image_bytes = cd.assemble(stream, name, regenerated, labels=labels)
             if (refused or regenerated.read_bytes() != linked
                     or type(program.get("image_bytes")) is not int or program["image_bytes"] != image_bytes):
                 raise ValueError("first-slice receipt compiler image differs from retained assembly")
+            if name == "first_slice":
+                compiler["asm_lines"] = len(stream.splitlines())
             addresses = range(cd.asm.TEXT_BASE, cd.asm.TEXT_BASE + len(text))
             entry_observations[name] = packet_entry.observe(records, labels, addresses, expected[name])
-    return entry_observations
+    return compiler, entry_observations
 
 
 def _lowering_provenance(checked: CheckedElaboration, generated: str, operations: list[dict[str, object]]) -> dict[str, object]:
@@ -853,13 +884,14 @@ def _reconstruct_lowering(
         parsed = holdfast_parser.parse_source(local, source, surface=True)
     checked = holdfast_elaborate.elaborate(source, parsed)
     operations: list[dict[str, object]] = []
-    generated, _ = lower_to_c(source, parsed, checked=checked, observations=operations)
+    controls = PERTURBED_CASES if compiler_available else ()
+    sources = _lower_c_variants(source, parsed, (0, *(check for check, _ in controls)),
+                                checked=checked, observations=operations)
+    generated = sources[0]
     compiler_sources: dict[str, str] = {}
     if compiler_available:
         compiler_sources["first_slice"] = _sha256(generated.encode())
-        for check, name in PERTURBED_CASES:
-            variant, _ = lower_to_c(source, parsed, checked=checked, perturb_check=check)
-            compiler_sources[name] = _sha256(variant.encode())
+        compiler_sources.update((name, _sha256(sources[check].encode())) for check, name in controls)
     return _lowering_provenance(checked, generated, operations), compiler_sources
 
 
@@ -1315,7 +1347,7 @@ def _lower_function_to_c(
     integer_operation: Callable[[dict[str, object]], tuple[str, str]],
     observations: list[dict[str, object]] | None = None,
     *,
-    view_mutation: str | None = None,
+    mark_view_control: bool = False,
 ) -> str:
     fname = signature.name
     ret_type = signature.result
@@ -1687,8 +1719,8 @@ def _lower_function_to_c(
                             if f_type == "Span":
                                 out_lines.extend(f"{indent}{line}" for line in
                                                  lower_span_result(f"&out->ok.{f_name}", arg_val, prefix))
-                                if view_mutation is not None:
-                                    out_lines.append(f"{indent}{view_mutation}")
+                                if mark_view_control:
+                                    out_lines.append(f"{indent}\0")
                             else:
                                 out_lines.append(f"{indent}out->ok.{f_name} = {lower_expr(arg_val, prefix)};")
                         out_lines.append(f"{indent}return;")
@@ -1716,8 +1748,6 @@ def _lower_function_to_c(
     param_sig = ",\n    ".join(c_params) if c_params else "void"
     header = f"static {c_ret} {fname}(\n    {param_sig})\n{{"
     stmt_lines = lower_stmts(body_stmts, "    ")
-    if view_mutation is not None and sum(line.lstrip() == view_mutation for line in stmt_lines) != 1:
-        raise ValueError("packet view control requires a unique returned-view initialization")
     decl_lines = [
         *(f"    struct holdfast_span_byte {s_name};" for s_name in local_spans),
         *(f"    {c_ty} {v_name};" for c_ty, v_name in local_scalars),
@@ -1730,6 +1760,15 @@ def lower_to_c(
     source: bytes, parsed: object, *, perturb_check: int = 0, checked: CheckedElaboration | None = None,
     observations: list[dict[str, object]] | None = None,
 ) -> tuple[str, int]:
+    """Lower one packet validator and its behavioral harness."""
+    return _lower_c_variants(source, parsed, (perturb_check,), checked=checked,
+                             observations=observations)[perturb_check], _HARNESS_CHECKS
+
+
+def _lower_c_variants(
+    source: bytes, parsed: object, perturb_checks: tuple[int, ...], *, checked: CheckedElaboration | None = None,
+    observations: list[dict[str, object]] | None = None,
+) -> dict[int, str]:
     """Check the frozen ValidationError, ValidatedPacket, WritePacket8, CopyPacketToDst,
     ComputePacketChecksum and PrepareAndValidatePacket signatures, carrier laws and seven
     scenarios before verifiedos-scalar-source-v1 C lowering.
@@ -1812,24 +1851,32 @@ def lower_to_c(
             raise ValueError(f"unsupported packet integer representation {fact[1]!r} at byte {start}")
         return fact
 
-    view_mutation = {
-        4: "if (out->ok.PayloadView.length == 0UL) out->ok.PayloadView.cursor = pkt->cursor + 4UL;",
-        6: "if (out->ok.PayloadView.length == 4UL) out->ok.PayloadView.cursor = pkt->cursor + 4UL;",
-        10: "if (out->ok.PayloadView.length == 2UL) out->ok.PayloadView.perm_write = 1;",
-    }.get(perturb_check)
+    mark_view_control = any(check in _VIEW_PERTURBATIONS for check in perturb_checks)
     fn_c_blocks = [
         _lower_function_to_c(function, signature, checked.runtime, ctor_map, record_fields, literal_type,
                              function_names, resolve_call, integer_operation, observations,
-                             view_mutation=view_mutation if signature.name == "PrepareAndValidatePacket" else None)
+                             mark_view_control=mark_view_control and signature.name == "PrepareAndValidatePacket")
         for function, signature in zip(functions, signatures, strict=True)
     ]
     lowered_functions_c = "\n\n".join(fn_c_blocks)
+    if mark_view_control and len(_VIEW_CONTROL_SITE.findall(lowered_functions_c)) != 1:
+        raise ValueError("packet view control requires a unique returned-view initialization")
+    source_hash = checked.source_sha256
+    return {check: _render_c_harness(source_hash, union_c, record_c, lowered_functions_c, check)
+            for check in perturb_checks}
+
+
+def _render_c_harness(source_hash: str, union_c: str, record_c: str, functions_c: str, perturb_check: int) -> str:
+    mutation = _VIEW_PERTURBATIONS.get(perturb_check)
+    lowered_functions_c = _VIEW_CONTROL_SITE.sub(
+        "" if mutation is None else lambda match: f"{match[1]}{mutation}\n", functions_c,
+    )
 
     def exp(check_num: int, val: int) -> int:
         return val + (1 if check_num == perturb_check else 0)
 
-    c_source = f"""/* SPDX-License-Identifier: Apache-2.0 */
-/* Lowered from examples/first_slice.hf (SHA256: {_sha256(source)}) */
+    return f"""/* SPDX-License-Identifier: Apache-2.0 */
+/* Lowered from examples/first_slice.hf (SHA256: {source_hash}) */
 /* Source profile: verifiedos-scalar-source-v1 */
 
 {union_c}
@@ -2099,7 +2146,6 @@ int main(void)
     return 0;
 }}
 """
-    return c_source, 20
 
 
 def _linked_text(raw: bytes) -> memoryview:
@@ -2438,6 +2484,8 @@ def _qualify_attempt(
 ) -> dict[str, object]:
     source_path = root / EXAMPLE
     source = holdfast_parser.read_source(source_path)
+    resolved_ccomp = _resolve_ccomp(ccomp_path)
+    controls = PERTURBED_CASES if resolved_ccomp is not None else ()
     phase = nullcontext if timing is None else timing.span
     with phase("packet"):
         if timing is not None:
@@ -2504,7 +2552,9 @@ def _qualify_attempt(
         # Finish the compiler recording as soon as the C translation is available.
         operations: list[dict[str, object]] = []
         with phase("lower-to-c"):
-            c_source, check_count = lower_to_c(source, parsed, checked=translated, observations=operations)
+            sources = _lower_c_variants(source, parsed, (0, *(check for check, _ in controls)),
+                                        checked=translated, observations=operations)
+        c_source = sources[0]
 
     # Require the kernel to reject a corrupted copy of FirstSlice.v.
     corrupted_v = directory / "FirstSliceCorrupted.v"
@@ -2544,11 +2594,11 @@ def _qualify_attempt(
     simulator = [str(sim_path)]
 
     # Execute the handwritten capability and fault controls in the Sail simulator.
-    purecap_runs: dict[str, object] = {}
+    purecap_processes: dict[str, object] = {}
     for mode, expected_verdict, expected_code in PURECAP_CASES:
         asm_stream = _purecap_cheri_asm_stream(mode)
         asm_elf = directory / f"purecap_{mode}.elf"
-        refusals, img_bytes = cd.assemble(asm_stream, f"purecap_{mode}", asm_elf)
+        refusals, _ = cd.assemble(asm_stream, f"purecap_{mode}", asm_elf)
         if refusals:
             raise ValueError(f"purecap_{mode} assembly refused: {refusals}")
         _check_purecap_control_image(asm_elf.read_bytes())
@@ -2559,91 +2609,42 @@ def _qualify_attempt(
                 f"purecap_{mode} expected ({expected_verdict}, {expected_code}), "
                 f"got ({simulation.verdict}, {simulation.htif_code}): {simulation.detail}"
             )
-        purecap_runs[mode] = {
-            "verdict": simulation.verdict,
-            "code": simulation.htif_code,
-            "records": simulation.record_count,
-            "trace_digest": simulation.trace_digest,
-            "cap_roundtrip": simulation.cap_roundtrip,
-            "image_bytes": img_bytes,
-            "process": processes[0],
-        }
+        purecap_processes[mode] = processes[0]
     scalar_cold_branch = _run_scalar_cold_branch(simulator, profile, directory)
 
     # Compare CompCert's Clight interpretation with Sail execution of its compiled output.
-    resolved_ccomp = _resolve_ccomp(ccomp_path)
-    ccomp_evidence: dict[str, object] = {"available": resolved_ccomp is not None}
+    programs: list[dict[str, object]] = []
+    assembly_sha256: str | None = None
     if resolved_ccomp is not None:
         ccomp_cmd = [str(resolved_ccomp), "-fverifiedos-typed", "-dclight"]
-        main_program = cd.Program("first_slice", "given", c_source, check_count, 0)
-        main_processes: list[dict[str, object]] = []
-        main_report = cd.run_program(main_program, ccomp_cmd, directory, simulator, profile, "",
-                                     interp=True, observations=main_processes)
-        if (
-            main_report.verdict != "pass"
-            or main_report.interpreted is None
-            or main_report.interpreted.program_exit_code != 0
-            or main_report.simulation is None
-            or main_report.compiled is None
-        ):
-            raise ValueError(
-                f"CompCert/Sail execution of first_slice.c failed: verdict={main_report.verdict}, "
-                f"detail={main_report.detail}, interp={main_report.interpreted}"
-            )
-        clight_file = directory / "first_slice" / "first_slice.light.c"
-        if not clight_file.is_file():
-            raise ValueError("CompCert -dclight did not emit first_slice.light.c")
-
-        programs: list[dict[str, object]] = [{
-            "name": main_program.name, "expect": 0, "source_sha256": main_report.source_sha256,
-            "preprocessed_sha256": main_report.compiled.preprocessed.sha256,
-            "image_bytes": main_report.image_bytes, "processes": main_processes,
-        }]
-        perturbed_runs: list[dict[str, object]] = []
-        for check_id, label in PERTURBED_CASES:
-            control_source, control_check_count = lower_to_c(source, parsed, perturb_check=check_id, checked=translated)
-            control_program = cd.Program(label, "given", control_source, control_check_count, check_id)
+        for check_id, label in ((0, "first_slice"), *controls):
+            program = cd.Program(label, "given", sources[check_id], _HARNESS_CHECKS, check_id)
             processes: list[dict[str, object]] = []
-            control_report = cd.run_program(control_program, ccomp_cmd, directory, simulator, profile, "",
-                                            interp=True, observations=processes)
-            if (not cd.as_expected(control_report) or control_report.interpreted is None
-                    or control_report.interpreted.program_exit_code != check_id or control_report.compiled is None):
+            run = cd.run_program(program, ccomp_cmd, directory, simulator, profile, "",
+                                 interp=True, observations=processes)
+            if (not cd.as_expected(run) or run.interpreted is None or run.interpreted.program_exit_code != check_id
+                    or run.simulation is None or run.compiled is None):
+                subject = (f"perturbed C control {label} (check {check_id}) did not fail as expected"
+                           if check_id else "CompCert/Sail execution of first_slice.c failed")
                 raise ValueError(
-                    f"perturbed C control {label} (check {check_id}) did not fail as expected: "
-                    f"verdict={control_report.verdict}, detail={control_report.detail}, interp={control_report.interpreted}"
+                    f"{subject}: verdict={run.verdict}, detail={run.detail}, interp={run.interpreted}"
                 )
-            perturbed_runs.append({
-                "name": label,
-                "check_id": check_id,
-                "verdict": control_report.verdict,
-                "target_code": cd.target_program_exit_code(control_report.simulation),
-                "interp_code": control_report.interpreted.program_exit_code,
-            })
+            if check_id == 0:
+                if not (directory / "first_slice/first_slice.light.c").is_file():
+                    raise ValueError("CompCert -dclight did not emit first_slice.light.c")
+                assembly_sha256 = run.compiled.stream_sha256
             programs.append({
-                "name": label, "expect": check_id, "source_sha256": control_report.source_sha256,
-                "preprocessed_sha256": control_report.compiled.preprocessed.sha256,
-                "image_bytes": control_report.image_bytes, "processes": processes,
+                "name": label, "expect": check_id, "source_sha256": run.source_sha256,
+                "preprocessed_sha256": run.compiled.preprocessed.sha256,
+                "image_bytes": run.image_bytes, "processes": processes,
             })
 
-        ccomp_evidence.update({
-            "ccomp_path": str(resolved_ccomp),
-            "ccomp_sha256": file_sha256(resolved_ccomp),
-            "clight_path": str(clight_file),
-            "clight_sha256": file_sha256(clight_file),
-            "asm_sha256": main_report.compiled.stream_sha256,
-            "asm_lines": main_report.compiled.assembly_line_count,
-            "interp_exit_code": main_report.interpreted.program_exit_code,
-            "sail_verdict": main_report.verdict,
-            "sail_records": main_report.simulation.record_count,
-            "sail_trace_digest": main_report.simulation.trace_digest,
-            "sail_cap_roundtrip": main_report.simulation.cap_roundtrip,
-            "perturbed_controls": perturbed_runs,
-            "programs": programs,
-        })
-
-    entry_observations = _verify_retained_execution(
-        {"execution_inputs": _execution_inputs(ccomp_path), "purecap_cheri_runs": purecap_runs,
-         "scalar_cold_branch": scalar_cold_branch, "compcert_sail": ccomp_evidence}, directory, dict(_artifacts(directory)))
+    artifacts: dict[str, object] = dict(_artifacts(directory))
+    if assembly_sha256 is not None and artifacts.get(str(directory / "first_slice/first_slice.s")) != assembly_sha256:
+        raise ValueError("first-slice assembly changed after compilation")
+    purecap_runs, ccomp_evidence, entry_observations = _derive_execution(
+        _execution_inputs(ccomp_path), purecap_processes, scalar_cold_branch, programs, directory, artifacts,
+    )
     return {
         # Acceptance also requires an empty solver-trust ledger.
         "status": "passed",
