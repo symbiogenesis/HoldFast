@@ -44,4 +44,4 @@ for (const fixture of fixtures) {
   }
   observations.push({name: fixture.name, assertions, spans});
 }
-console.log(JSON.stringify({engine: 'vscode-textmate', version: '9.2.0', observations}));
+console.log(JSON.stringify({engine: 'vscode-textmate', version: '9.4.0', observations}));
