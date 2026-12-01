@@ -60,7 +60,6 @@ proof that `m > 0` on the same path before it records `a` and `b` as
 distinct. Whole-value writes to `m`, including through a mutable argument,
 invalidate that positivity fact. Dynamic offset guards involving shadowed
 names leave separation to a separate proof.
-[Control-flow cases](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
 
 The diagnostic records strict index separation where a non-strict comparison
 is false, for example on the continuation after `if (i >= j) { return ...; }`.

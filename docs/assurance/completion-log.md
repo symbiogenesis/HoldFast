@@ -4154,6 +4154,14 @@ state in the emitted `Span` model with closed assumptions. Replacing the
 second argument with the first index is refused during elaboration at the call.
 [Source case and replay](../../tools/tests/test_holdfast_loans.py)
 
+The indexed-call control also returns early when `i >= j`. The ordinary
+mathematical check emits Gallina with an empty solver ledger, and the source CFG
+reports separation on the remaining path. Either failing conjunct of
+`i <= j && i >= j` establishes separation. If an unrelated conjunct fails,
+overlap remains possible. A reassignment invalidates a positive offset proved
+on a false edge.
+[Failure-edge controls](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
+
 The paired Rust fixture uses edition 2024 and `nightly-2026-11-20` on Windows
 ARM64 (`6905905bb7727fd0f9223f5fdc9ad4e62236d5a2`). With each of
 `-Zpolonius=off`, `-Zpolonius=legacy` and `-Zpolonius=next`, both `--cfg direct`
