@@ -27,16 +27,16 @@ _ESBUILD_SHA256 = {
     "win32-arm64": "b3cffeaa165134f7da679c8619266953afd5f41641a254615a57e757f67c7336",
     "win32-x64": "7286c3611b6f1f4c4d9ec90adcbc478407ff0d28ead96567f361d53e67613e19",
 }
-_BUNDLE_SHA256 = "093105c0b7ff4851b3d0cfc8862e484783af1950146632e60ad8c19eb23719d3"
+_BUNDLE_SHA256 = "2ce94b7df5cabb65189eb72412db31eed3e485f03a5262029085fe73808f6cdb"
 _NOTICES = {"LICENSE.txt": "package/LICENSE", "ThirdPartyNotices.txt": "package/ThirdPartyNotices.txt"}
 _REGISTRY = "https://registry.npmjs.org"
-_DOMPURIFY_VERSION = "3.4.17"
-_DOMPURIFY_REPLACEMENT = False
+_DOMPURIFY_VERSION = "3.5.0"
+_DOMPURIFY_REPLACEMENT = True
 _DIFF_VERSION = "0.0.2-145"
 _LICENSE_ARCHIVES = {
     "DOMPurify-LICENSE.txt": (
         f"{_REGISTRY}/dompurify/-/dompurify-{_DOMPURIFY_VERSION}.tgz",
-        "056cbdae276897208b88c21d1d779adfa09ad7be488a2f510a28e900d3bbffe7",
+        "faa5f2bfe2814384b83d6edb4ed66812fbfdb2a654b4d59edd4b12304058ec20",
     ),
     "VSCode-Diff-LICENSE.txt": (
         f"{_REGISTRY}/@vscode/diff/-/diff-{_DIFF_VERSION}.tgz",

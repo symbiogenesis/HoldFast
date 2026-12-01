@@ -168,11 +168,13 @@ Its `LICENSE` specifies MIT, copyright 2016–present Microsoft Corporation.
 Pages and the loopback server distribute verified minified modules, styles,
 the original Codicons font and the following notices under `monaco/`.
 The [asset preparation tool](tools/toolchain/site_monaco.py) owns the byte pins.
+Preparation replaces Monaco's embedded DOMPurify module with the exact release
+listed below. The dependency updater qualifies the resulting editor and worker in Chromium.
 
 | Published notice | Scope |
 | --- | --- |
 | `LICENSE.txt` and `ThirdPartyNotices.txt` | Monaco MIT and the upstream notices, including marked, TypeScript, Unicode, DOM, WebGL and HTML materials under their stated terms |
-| `DOMPurify-LICENSE.txt` | Cure53 and contributors, using the Apache-2.0 option from [DOMPurify 3.4.17](https://github.com/cure53/DOMPurify/blob/3.4.17/LICENSE) |
+| `DOMPurify-LICENSE.txt` | Cure53 and contributors, using the Apache-2.0 option from [DOMPurify 3.5.0](https://github.com/cure53/DOMPurify/blob/3.5.0/LICENSE) |
 | `babel-LICENSE.txt` | MIT copyright Sebastian McKenzie and contributors, and Facebook, Inc. for the regenerator helper bundled by DOMPurify. [Upstream license](https://github.com/babel/babel/blob/a0690e39ea63cdcc3d9282ece739e6677c83ad6e/packages/babel-helpers/LICENSE) |
 | `VSCode-Diff-LICENSE.txt` | MIT copyright Microsoft Corporation from the [@vscode/diff 0.0.2-145 package](https://registry.npmjs.org/@vscode/diff/-/diff-0.0.2-145.tgz) |
 | `Codicons-LICENSE.txt` | CC-BY-4.0 attribution and terms for [Microsoft and contributors' Codicons](https://github.com/microsoft/vscode-codicons#legal-notices) |
@@ -183,9 +185,9 @@ is MIT, copyright 2020 Evan Wallace. The esbuild executable, input archives and
 generated browser assets remain outside the tracked tree. Only the generated
 browser assets and their notices enter the Pages artifact and loopback allowlist.
 
-The [playground header](docs/index.html) embeds Primer Octicons v19.21.2's
-[16-pixel GitHub mark](https://github.com/primer/octicons/blob/v19.21.2/icons/mark-github-16.svg)
-as a link to the HoldFast repository. Its [release license](https://github.com/primer/octicons/blob/v19.21.2/LICENSE)
+The [playground header](docs/index.html) embeds Primer Octicons v19.43.0's
+[16-pixel GitHub mark](https://github.com/primer/octicons/blob/35b70b19ae02abf88ae6d91af1e523ac44b9d9eb/icons/mark-github-16.svg)
+as a link to the HoldFast repository. Its [release license](https://github.com/primer/octicons/blob/35b70b19ae02abf88ae6d91af1e523ac44b9d9eb/LICENSE)
 is MIT, copyright 2026 GitHub Inc. Both the hosted and local playgrounds serve
 the SVG and license notice inline. Use of the mark follows
 [GitHub's logo guidelines](https://brand.github.com/foundations/logo).
