@@ -341,7 +341,7 @@ def _batch_worker_parity() -> None:
     with parser.cached_build(root) as compiled:
         toolchain = compiled.receipt["toolchain"]
         if not isinstance(toolchain, dict) or not isinstance(binaries := toolchain.get("binary_sha256"), dict):
-            raise ValueError("parser build omitted its toolchain")
+            raise TypeError("parser build omitted its toolchain")
         runtime = parser.bytecode_interpreter(compiled.executable)
         ensure(str(runtime) == toolchain["bytecode_interpreter"] and runtime.name == "ocamlrun",
                "parser used an implicit runtime launcher outside its build receipt")

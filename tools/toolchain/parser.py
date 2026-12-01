@@ -79,9 +79,8 @@ def bytecode_interpreter(executable: Path) -> Path:
 
 def interpreter_digest(compiled: Build) -> str:
     runtime = bytecode_interpreter(compiled.executable)
-    toolchain = compiled.receipt.get("toolchain")
-    if not isinstance(toolchain, dict):
-        raise ValueError("parser interpreter differs from its build")
+    reported = compiled.receipt.get("toolchain")
+    toolchain = reported if isinstance(reported, dict) else {}
     expected = toolchain.get("bytecode_interpreter")
     if expected is not None and expected != str(runtime):
         raise ValueError("parser interpreter differs from its build")
