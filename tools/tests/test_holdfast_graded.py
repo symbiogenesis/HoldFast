@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.graded_certificate import verify_source_certificate
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import elaborate as hf_elaborate
 from toolchain import elaborate_types, graded_source, proofenv, rocq_cache, solver_ledger
 from toolchain import parser as hf_parser
@@ -532,50 +532,54 @@ Print Assumptions keep_double_returns_values.
 def _support_cache_controls() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-graded-support-cache-") as temporary:
         base = Path(temporary)
-        repo = base / "repo"
-        rocq_dir = repo / "tools" / "rocq"
-        rocq_dir.mkdir(parents=True)
-        (rocq_dir / "graded_pure.v").write_text("(* pure *)\n", encoding="utf-8")
-        (rocq_dir / "graded_domains.v").write_text("(* domains *)\n", encoding="utf-8")
         cache = base / "cache"
-        files = ("graded_pure.v", "graded_domains.v")
+        sources = [
+            ("Parent.v", b"Definition parent := 0.\n"),
+            ("Child.v", b"Require Import Parent.\nDefinition child := parent.\n"),
+            ("Independent.v", b"Definition independent := 1.\n"),
+        ]
         compiled_calls: list[str] = []
 
         def fake_rocq(_compiler: list[str], directory: Path, name: str) -> subprocess.CompletedProcess[str]:
             compiled_calls.append(name)
-            (directory / f"{Path(name).stem}.vo").write_bytes(b"vo:" + (directory / name).read_bytes())
+            content = (directory / name).read_bytes()
+            if name == "Child.v":
+                content += (directory / "Parent.vo").read_bytes()
+            (directory / f"{Path(name).stem}.vo").write_bytes(b"vo:" + content)
             return subprocess.CompletedProcess(["rocq"], 0, "", "")
 
-        with (patch.object(graded_source, "_support_cache_root", return_value=cache),
-              patch.object(graded_source, "_compiler_sha256", return_value="c" * 64),
-              patch.object(graded_source, "_run_rocq", side_effect=fake_rocq)):
-            out1 = base / "out1"
-            out1.mkdir()
-            graded_source._support(repo, ["rocq", "c"], out1, files)
-            ensure(len(compiled_calls) == 2 and (out1 / "graded_pure.vo").is_file(),
-                   "cold support build did not compile and materialize .vo artifacts")
+        def materialize(name: str) -> Path:
+            directory = base / name
+            directory.mkdir()
+            rocq_cache.materialize_units(
+                directory, sources, compiler=["rocq", "c"], cache_dir=cache,
+                compiler_digest="c" * 64, compile_fn=fake_rocq,
+            )
+            return directory
 
-            out2 = base / "out2"
-            out2.mkdir()
-            graded_source._support(repo, ["rocq", "c"], out2, files)
-            ensure(len(compiled_calls) == 2 and (out2 / "graded_domains.vo").is_file(),
-                   "warm support hit recompiled unchanged .v files")
+        cold = materialize("cold")
+        ensure(sorted(compiled_calls) == sorted(name for name, _ in sources)
+               and all((cold / f"{Path(name).stem}.vo").is_file() for name, _ in sources),
+               "cold support build did not compile and materialize the proof graph")
+        child = (cold / "Child.vo").read_bytes()
+        compiled_calls.clear()
+        warm = materialize("warm")
+        ensure(not compiled_calls and (warm / "Child.vo").read_bytes() == child,
+               "warm support hit recompiled unchanged .v files")
 
-            entries = [entry for entry in cache.iterdir() if entry.is_dir()]
-            ensure(len(entries) == 1, f"expected one cache entry, found {len(entries)}")
-            (entries[0] / "graded_pure.vo").write_bytes(b"corrupted")
-            out3 = base / "out3"
-            out3.mkdir()
-            graded_source._support(repo, ["rocq", "c"], out3, files)
-            ensure(len(compiled_calls) == 4 and (out3 / "graded_pure.vo").read_bytes().startswith(b"vo:"),
-                   "corrupted cached .vo was reused without rebuilding")
+        parent_entry = next(entry for entry in cache.iterdir() if entry.is_dir() and
+                            set(json.loads((entry / "receipt.json").read_bytes())["vo_sha256"]) == {"Parent.vo"})
+        (parent_entry / "Parent.vo").write_bytes(b"corrupted")
+        repaired = materialize("repaired")
+        ensure(compiled_calls == ["Parent.v"] and (repaired / "Parent.vo").read_bytes() == (cold / "Parent.vo").read_bytes()
+               and (repaired / "Child.vo").read_bytes() == child,
+               "corrupted cached .vo was not repaired independently")
 
-            (rocq_dir / "graded_pure.v").write_text("(* pure v2 *)\n", encoding="utf-8")
-            out4 = base / "out4"
-            out4.mkdir()
-            graded_source._support(repo, ["rocq", "c"], out4, files)
-            ensure(len(compiled_calls) == 6 and len([entry for entry in cache.iterdir() if entry.is_dir()]) == 2,
-                   "editing support source did not invalidate the cache key")
+        compiled_calls.clear()
+        sources[0] = ("Parent.v", b"Definition parent := 2.\n")
+        changed = materialize("changed")
+        ensure(compiled_calls == ["Parent.v", "Child.v"] and (changed / "Child.vo").read_bytes() != child,
+               "support source edit did not invalidate exactly the affected units")
 
 
 def _type_grades_and_presence_replay() -> None:
@@ -1176,7 +1180,7 @@ def _persistent_replay_session_and_recovery() -> None:
         bad_parsed = hf_parser.parse_source(compiled, bad_src, surface=True)
 
     persistent_res, _ = hf_elaborate._checked_elaboration(valid_src, valid_parsed)
-    with patch.object(graded_source, "_support", side_effect=graded_source._support):
+    with patch.object(graded_source, "_rocq_top_command", return_value=None):
         single_res, _ = hf_elaborate._checked_elaboration(valid_src, valid_parsed)
     ensure(
         persistent_res.gallina == single_res.gallina,
@@ -1198,6 +1202,25 @@ def _persistent_replay_session_and_recovery() -> None:
             recovered_res.gallina == first_res.gallina,
             "shared rocq top session did not recover cleanly after rejected declaration",
         )
+
+
+    source = TOOLS / "tests" / "fixtures" / "graded-dependent.hf"
+    standalone = graded_source.check(root, source, "Quadruple")
+    with patch.object(graded_source._PersistentRocqSession, "replay", side_effect=RuntimeError("worker exited")):
+        fallback = graded_source.check(root, source, "Quadruple")
+    ensure(fallback == standalone, "standalone batch fallback changed the checked demand or certificate")
+    ensure(graded_source.check(root, source, "Quadruple") == standalone,
+           "standalone Rocq replay did not renew its worker after a batch fallback")
+
+    deadline = graded_source.REPLAY_DEADLINE.set(0.0)
+    try:
+        with (patch.object(graded_source, "_replay", side_effect=AssertionError("a timeout cannot fall back")),
+              raises(subprocess.TimeoutExpired)):
+            graded_source.check(root, source, "Quadruple")
+    finally:
+        graded_source.REPLAY_DEADLINE.reset(deadline)
+    ensure(graded_source.check(root, source, "Quadruple") == standalone,
+           "standalone Rocq replay did not recover after a timeout")
 
 
 def _batch_checker_controls() -> None:

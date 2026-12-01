@@ -68,18 +68,10 @@ def _compile_all(
 ) -> None:
     for name, source in sources.items():
         (directory / name).write_bytes(source)
-        compiled = compile_fn(compiler, directory, name)
-        if compiled.returncode:
-            detail = (compiled.stderr or compiled.stdout).strip()
-            raise RuntimeError(f"Rocq compilation of {name} failed: {detail}")
+        _compile_unit(compiler, directory, name, compile_fn)
 
 
-def _cache_hit(
-    entry: Path,
-    key: str,
-    names: Sequence[str],
-    hashes: dict[str, str],
-) -> bool:
+def _cache_hit(entry: Path, key: str, name: str, source_hash: str) -> bool:
     receipt_path = entry / "receipt.json"
     if not receipt_path.is_file():
         return False
@@ -90,44 +82,34 @@ def _cache_hit(
     if not isinstance(receipt, dict) or receipt.get("key") != key:
         return False
     vo_digests = receipt.get("vo_sha256")
-    if not isinstance(vo_digests, dict):
+    vo_name = f"{Path(name).stem}.vo"
+    if not isinstance(vo_digests, dict) or set(vo_digests) != {vo_name}:
         return False
-    expected_vo = {f"{Path(name).stem}.vo" for name in names}
-    if set(vo_digests) != expected_vo:
-        return False
+    source_file = entry / name
+    vo_file = entry / vo_name
     try:
-        for name in names:
-            source_file = entry / name
-            vo_name = f"{Path(name).stem}.vo"
-            vo_file = entry / vo_name
-            if not source_file.is_file() or not vo_file.is_file():
-                return False
-            if file_sha256(source_file) != hashes[name]:
-                return False
-            if file_sha256(vo_file) != vo_digests[vo_name]:
-                return False
+        return (source_file.is_file() and vo_file.is_file()
+                and file_sha256(source_file) == source_hash and file_sha256(vo_file) == vo_digests[vo_name])
     except OSError:
         return False
-    return True
 
 
-def _copy_artifacts(source_dir: Path, target_dir: Path, names: Sequence[str]) -> None:
-    for name in names:
-        stem = Path(name).stem
-        for artifact in (name, f"{stem}.vo", f"{stem}.vos", f"{stem}.glob"):
-            src = source_dir / artifact
-            if not src.is_file():
-                continue
-            with tempfile.NamedTemporaryFile(
-                dir=target_dir, prefix=f".{artifact}.", delete=False,
-            ) as tmp:
-                tmp_path = Path(tmp.name)
-            try:
-                shutil.copyfile(src, tmp_path)
-                tmp_path.replace(target_dir / artifact)
-            except BaseException:
-                tmp_path.unlink(missing_ok=True)
-                raise
+def _copy_artifacts(source_dir: Path, target_dir: Path, name: str) -> None:
+    stem = Path(name).stem
+    for artifact in (name, f"{stem}.vo", f"{stem}.vos", f"{stem}.glob"):
+        src = source_dir / artifact
+        if not src.is_file():
+            continue
+        with tempfile.NamedTemporaryFile(
+            dir=target_dir, prefix=f".{artifact}.", delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+        try:
+            shutil.copyfile(src, tmp_path)
+            tmp_path.replace(target_dir / artifact)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
 
 
 _REQUIRE_RE = re.compile(
@@ -168,54 +150,6 @@ def _local_dependencies(
     return local_deps, external_deps
 
 
-def _materialize_legacy_tuple(
-    directory: Path,
-    names: list[str],
-    sources: dict[str, bytes],
-    hashes: dict[str, str],
-    active_compiler: list[str],
-    active_compile: CompileFn,
-    active_cache: Path,
-    active_digest: str,
-) -> None:
-    identity = json.dumps(
-        {
-            "compiler_sha256": active_digest,
-            "compiler_args": active_compiler[1:],
-            "files": [[name, hashes[name]] for name in names],
-        },
-        separators=(",", ":"),
-    )
-    key = sha256_bytes(identity.encode("utf-8"))
-    entry = active_cache / key
-    try:
-        if _cache_hit(entry, key, names, hashes):
-            _copy_artifacts(entry, directory, names)
-            return
-    except OSError:
-        pass
-    with FileLock(active_cache / f"{key}.lock", timeout=600):
-        if not _cache_hit(entry, key, names, hashes):
-            shutil.rmtree(entry, ignore_errors=True)
-            stage = Path(tempfile.mkdtemp(prefix=f"stage-{key}-", dir=active_cache))
-            try:
-                _compile_all(active_compiler, stage, sources, active_compile)
-                vo_digests = {
-                    f"{Path(name).stem}.vo": file_sha256(stage / f"{Path(name).stem}.vo")
-                    for name in names
-                }
-                (stage / "receipt.json").write_text(
-                    json.dumps({"key": key, "vo_sha256": vo_digests}, sort_keys=True),
-                    encoding="utf-8",
-                    newline="\n",
-                )
-                stage.replace(entry)
-            except BaseException:
-                shutil.rmtree(stage, ignore_errors=True)
-                raise
-        _copy_artifacts(entry, directory, names)
-
-
 def _compile_unit(compiler: list[str], stage: Path, name: str, compile_fn: CompileFn) -> None:
     compiled = compile_fn(compiler, stage, name)
     if compiled.returncode:
@@ -239,18 +173,18 @@ def _materialize_unit(
 ) -> None:
     entry = unit_entries[name]
     try:
-        if _cache_hit(entry, unit_key, [name], {name: source_hash}):
-            _copy_artifacts(entry, target_directory, [name])
+        if _cache_hit(entry, unit_key, name, source_hash):
+            _copy_artifacts(entry, target_directory, name)
             return
     except OSError:
         pass
     with FileLock(active_cache / f"{unit_key}.lock", timeout=600):
-        if not _cache_hit(entry, unit_key, [name], {name: source_hash}):
+        if not _cache_hit(entry, unit_key, name, source_hash):
             shutil.rmtree(entry, ignore_errors=True)
             stage = Path(tempfile.mkdtemp(prefix=f"stage-{unit_key}-", dir=active_cache))
             try:
                 for dep in transitive_deps:
-                    _copy_artifacts(unit_entries[dep], stage, [dep])
+                    _copy_artifacts(unit_entries[dep], stage, dep)
                 for ext_vo, _ in ext_vo_deps:
                     src_vo = source_directory / ext_vo
                     if src_vo.is_file():
@@ -268,7 +202,7 @@ def _materialize_unit(
             except BaseException:
                 shutil.rmtree(stage, ignore_errors=True)
                 raise
-        _copy_artifacts(entry, target_directory, [name])
+        _copy_artifacts(entry, target_directory, name)
 
 
 def materialize_units(
@@ -300,13 +234,6 @@ def materialize_units(
         _compile_all(active_compiler, directory, sources, active_compile)
         return hashes
     active_cache.mkdir(parents=True, exist_ok=True)
-    # Preserve single-entry tuple caching when a caller injects a custom compile_fn (e.g. mocked tests).
-    if compile_fn is not None:
-        _materialize_legacy_tuple(
-            directory, names, sources, hashes, active_compiler, active_compile, active_cache, active_digest,
-        )
-        return hashes
-
     local_deps, ext_deps = _local_dependencies(names, sources, directory)
     unit_keys: dict[str, str] = {}
     unit_entries: dict[str, Path] = {}
