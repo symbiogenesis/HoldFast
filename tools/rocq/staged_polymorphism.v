@@ -287,6 +287,52 @@ Proof.
   - apply Hsub. exact H.
 Qed.
 
+Lemma retype_at_used_effects : forall bound e ty used,
+  ObjectTyped bound e ty used ->
+  forall selected, eff_sub used selected -> ObjectTyped selected e ty used.
+Proof.
+  intros bound e ty used HT.
+  induction HT; intros selected Hrow; constructor.
+  - apply Hrow. reflexivity.
+  - exact H.
+  - apply Hrow. reflexivity.
+  - apply IHHT1. intros effect Hused. apply Hrow.
+    unfold eff_mem in *. rewrite existsb_app, Hused. reflexivity.
+  - apply IHHT2. intros effect Hused. apply Hrow.
+    unfold eff_mem in *. rewrite existsb_app, Hused, Bool.orb_true_r. reflexivity.
+  - apply Hrow. destruct eff; reflexivity.
+  - apply IHHT. intros effect Hused. apply Hrow.
+    unfold eff_mem in *. cbn. rewrite Hused, Bool.orb_true_r. reflexivity.
+Qed.
+
+Lemma typed_effects_bounded : forall bound e ty used,
+  ObjectTyped bound e ty used -> eff_sub used bound.
+Proof.
+  intros bound e ty used HT.
+  induction HT; intros effect Hused; try discriminate.
+  - destruct effect; cbn in Hused; try discriminate; assumption.
+  - destruct effect; cbn in Hused; try discriminate; assumption.
+  - unfold eff_mem in Hused. rewrite existsb_app, Bool.orb_true_iff in Hused.
+    destruct Hused as [Hleft | Hright]; [apply IHHT1 | apply IHHT2]; assumption.
+  - unfold eff_mem in Hused. cbn in Hused. apply Bool.orb_true_iff in Hused.
+    destruct Hused as [Hhead | Htail].
+    + destruct effect, eff; cbn in Hhead; try discriminate; assumption.
+    + apply IHHT. exact Htail.
+Qed.
+
+Theorem instantiated_effect_row_accounts_for_body : forall allowed bound env e ty used row,
+  EnvRespects allowed env ->
+  TemplateTyped allowed bound e ty used ->
+  ObjectTyped (subst_eff env row) (specialize_expr env e) (specialize_ty env ty) used <->
+  eff_sub used (subst_eff env row).
+Proof.
+  intros allowed bound env e ty used row Henv Htemplate.
+  split.
+  - apply typed_effects_bounded.
+  - apply retype_at_used_effects with (bound := bound).
+    eapply instantiate_preserves_typing; eassumption.
+Qed.
+
 Theorem unconstrained_mode_cannot_mutate : forall allowed max_eff v,
   In ObjIn (allowed v) ->
   ~ TemplateTyped allowed max_eff (SEMutWrite (SMVar v)) (STBase TyUnit) [EffWrite].

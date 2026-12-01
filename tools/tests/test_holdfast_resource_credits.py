@@ -32,6 +32,7 @@ _CREDIT_PROOFS = (
     "credit_conservation",
     "credit_split",
     "finite_credit_implies_termination",
+    "finite_positive_credit_loop_terminates",
     "loop_exec_bounded_by_credits",
     "potential_judg_sound",
     "two_stack_enqueue_amortized",
