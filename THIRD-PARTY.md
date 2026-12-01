@@ -135,10 +135,10 @@ separate notices for bundled dependencies.
 
 The static, Pages and dependency audit workflows use the shared
 [tool setup action](.github/actions/setup-toolchain/action.yml). It invokes
-`actions/setup-python` v7.0.0 at `5fda3b95a4ea91299a34e894583c3862153e4b97`.
+`actions/setup-python` v7.1.0 at `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0`.
 The action is MIT, copyright 2018 GitHub, Inc. and contributors. Its upstream
 code and runtime stay in hosted development tooling.
-[Action license](https://github.com/actions/setup-python/blob/5fda3b95a4ea91299a34e894583c3862153e4b97/LICENSE)
+[Action license](https://github.com/actions/setup-python/blob/6d4fd22b20465ccc0f7354476588e8df7c9ca0e0/LICENSE)
 
 The setup action installs the exact `uv` version from the
 [tool manifest](tools/pyproject.toml). `uv` 0.13.10 is available under
