@@ -20,11 +20,11 @@ bare CR. The envelope binds the original bytes by digest and preserves decimal
 spelling, including leading zeros within the digit limit. Comments accept UTF-8
 and identifiers use ASCII.
 
-The [Menhir lock](../../tools/opam/menhir.lock) pins the generator and OCaml
-compiler in a [dedicated tool switch](../../tools/README.md#native-tooling).
-Build receipts bind authored inputs, tools, arguments and
-generated files. Generated parser source and binaries stay in native build
-directories. [Generator terms](../../THIRD-PARTY.md#development-parser-generator)
+The development parser builds the [pinned Menhir fork](../../tools/toolchain/menhir_fork.py)
+with Dune and OCaml from the [locked tool switch](../../tools/README.md#native-tooling).
+Build receipts bind authored inputs, tools, arguments and generated files.
+Generated parser source and binaries stay in native build directories.
+[Generator terms](../../THIRD-PARTY.md#development-parser-generator)
 
 The driver bounds source bytes and literal digits and caps delimiter and raw
 tree depth at 256, including groups, files, functions, blocks and returns.
@@ -97,6 +97,9 @@ identity before use. The theorems concern parsing a token stream. Source spans,
 diagnostics, lexical correctness and checked source correspondence have separate
 obligations. [Verification strategy](../assurance/verification-strategy.md)
 
+The [self-hosting contract](../extensions/unified-source-contract.md#bootstrap-and-qualification)
+governs retirement of Menhir from the required build and migration of syntax consumers.
+
 <a id="executable-migration-preparation"></a>
 
 ### Pure parser comparison
@@ -117,16 +120,17 @@ command. The receipt binds source, tools and generated parser bytes.
 ### Rocq support prerequisite
 
 `python tools/run.py holdfast-parser support` authenticates the pinned Menhir
-archive, builds its Rocq support library under the
-[locked proof switch](../../tools/opam/rocq.lock), and generates the concrete
-pure grammar with `menhir --coq --strict`. Supply `--archive FILE` to reuse an
-authenticated archive. The support build applies exact-digest-guarded source
-adaptations to relocate three `Proof` commands and keep an item-map parameter
-abstract during kernel checking. It checks public types, universes, executable
-bodies and assumptions against the reference and exercises the generator-version
-guard with passing and failing clients. [Support build](../../tools/toolchain/parser_checked.py) · [Support library terms](../../THIRD-PARTY.md#holdfast-parser-support-library)
+fork. It builds the generator with the [locked Menhir switch](../../tools/opam/menhir.lock),
+builds Rocq support from the same fork revision under the [locked proof switch](../../tools/opam/rocq.lock),
+and generates the concrete pure grammar with `menhir --rocq --strict`.
+Supply `--archive FILE` to use a [filtered archive](../../tools/README.md#native-tooling).
+The fork includes the `Interpreter.v` proof-command fix, keeps the item map
+abstract in `Validator_complete.v` and optimizes the safety and completeness
+validators. The version control accepts `require_unreleased` and refuses
+`require_20260209`.
+[Support build](../../tools/toolchain/parser_checked.py) · [Support library terms](../../THIRD-PARTY.md#holdfast-parser-support-library)
 
-The build checks deterministic grammar generation and replays
+The build checks deterministic grammar generation and extraction and replays
 `holdfast_file_safe`, `holdfast_file_complete_validator`, `holdfast_file_correct`,
 `holdfast_file_complete`, `holdfast_file_unambiguity` and the concrete precedence,
 bare-local, empty-module and zero-fuel controls. The assumption audit requires

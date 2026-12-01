@@ -3,11 +3,14 @@
 
 import subprocess
 import tempfile
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
 from toolchain import checks, corpus, markdown, proofenv
+from toolchain.cli import gate
 from toolchain.report import Reporter
 
 INDEPENDENT_CASES = True
@@ -25,9 +28,9 @@ def _shared_corpus_and_verdicts() -> None:
             patch.object(checks, "run", return_value=check_report) as check, \
             patch.object(markdown, "run", return_value=markdown_report) as lint, \
             patch.object(checks.typecheck, "run", return_value=type_report):
-        report = checks.run_gate(root)
+        report = checks.run_gate(root, native_examples=False)
     load.assert_called_once_with(root)
-    check.assert_called_once_with(root, loaded=loaded)
+    check.assert_called_once_with(root, loaded=loaded, native_examples=False)
     lint.assert_called_once_with(root, loaded=loaded)
     ensure(report.findings == 3 and report.out == expected,
            "sharing the corpus lost an independent verdict or changed report ordering")
@@ -49,6 +52,49 @@ def _shared_load_failure() -> None:
            "both corpus-dependent gate components must explain their unavailable input")
     ensure(any("independent failure" in line for line in report.out),
            "a failed corpus load prevented independent Python checking")
+
+
+def _portable_cli_selection() -> None:
+    root = Path("checkout")
+    for args, native_examples in (([], True), (["--portable"], False)):
+        report = Reporter()
+        report.report("fixture", "finding(s):", ["failed check"])
+        with patch.object(corpus, "find_root", return_value=root), \
+                patch.object(checks, "run_gate", return_value=report) as run, redirect_stdout(StringIO()):
+            ensure(gate.main(args) == 1, "gate CLI lost the failed verdict")
+        run.assert_called_once_with(root, native_examples=native_examples)
+
+
+def _portable_playground_checks() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-portable-playground-") as directory:
+        root = Path(directory)
+        (root / "docs").mkdir()
+        tracked = ["docs/app.mjs", "docs/index.html"]
+        (root / tracked[0]).write_text(
+            "export const EXAMPLES = {\n"
+            "  example: { source: `module Example;` },\n"
+            "};\n"
+            "const UTF8_ENCODER = new TextEncoder();\n",
+            encoding="utf-8",
+        )
+        (root / tracked[1]).write_text(
+            '<select id="examples"><option value="missing">Missing</option></select>\n',
+            encoding="utf-8",
+        )
+        loaded = corpus.Corpus(root, [], {}, tracked)
+        with patch.object(checks.holdfast, "check_source") as parse, \
+                patch.object(checks.authoring, "format_checked") as format_checked:
+            format_checked.return_value.source = b"module Example;\n"
+            portable = checks._playground_asset_findings(root, loaded, native_examples=False)
+            parse.assert_not_called()
+            format_checked.assert_not_called()
+            full = checks._playground_asset_findings(root, loaded, native_examples=True)
+            parse.assert_called_once_with(b"module Example;")
+            format_checked.assert_called_once_with(parse.return_value)
+        ensure(any("option value='missing'" in finding for finding in portable),
+               "portable checks skipped playground catalog consistency")
+        ensure(full == [*portable, "docs/app.mjs: EXAMPLES.example is not canonically formatted"],
+               "the native gate lost its playground source format check")
 
 
 def _documentation_examples() -> None:
@@ -126,6 +172,8 @@ def _translation_deadline() -> None:
 def cases() -> list[Case]:
     return [Case("static gate shares corpus and preserves verdicts", _shared_corpus_and_verdicts),
             Case("static gate shares load failure without hiding independent checks", _shared_load_failure),
+            Case("gate CLI selects portable or native checks", _portable_cli_selection),
+            Case("portable playground checks preserve catalog consistency", _portable_playground_checks),
             Case("marked documentation examples retain their intended verdicts", _documentation_examples),
             Case("Git index probe has a deadline", _git_deadline),
             Case("Git discovers the tracked worktree without leaking environment overrides", _git_worktree_environment),

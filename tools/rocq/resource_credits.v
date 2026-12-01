@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Arith.Wf_nat Bool.Bool Lia.
 Import ListNotations.
 
 (* Unified linear resource credits and AARA amortized potential in Delta for [credits-reactive-layouts](../../docs/extensions/credits-reactive-layouts.md#unified-linear-resource-credits). *)
@@ -84,15 +84,24 @@ Proof.
     exact (credit_frame_rule b post2 post1 op2 H2).
 Qed.
 
-(* General operational unbounded loop execution where termination follows by strong induction on pre credits *)
-Inductive LoopExec (step_cost : nat) : nat -> nat -> Prop :=
-| LE_Stop : forall c, LoopExec step_cost c c
-| LE_Step : forall pre mid post,
-    step_cost >= 1 ->
-    pre >= step_cost ->
-    LoopExec step_cost (pre - step_cost) mid ->
-    mid = post ->
-    LoopExec step_cost pre post.
+Definition loop_credit_step (step_cost next current : nat) : Prop :=
+  0 < step_cost /\ step_cost <= current /\ next = current - step_cost.
+
+Theorem finite_positive_credit_loop_terminates :
+  well_founded (fun next current => exists step_cost, loop_credit_step step_cost next current).
+Proof.
+  intro current.
+  induction current as [current IH] using lt_wf_ind.
+  constructor. intros next [step_cost [Hpositive [Hfunded Hnext]]].
+  apply IH. lia.
+Qed.
+
+Inductive LoopExec (step_cost : nat) : nat -> nat -> nat -> Prop :=
+| LE_Stop : forall c, LoopExec step_cost 0 c c
+| LE_Step : forall steps pre mid post,
+    loop_credit_step step_cost mid pre ->
+    LoopExec step_cost steps mid post ->
+    LoopExec step_cost (S steps) pre post.
 
 Theorem finite_credit_implies_termination : forall pre op,
   CreditJudg pre op 0 ->
@@ -103,13 +112,15 @@ Proof.
   rewrite Nat.add_0_r in H. exact H.
 Qed.
 
-Theorem loop_exec_bounded_by_credits : forall step_cost pre post,
-  LoopExec step_cost pre post ->
-  post <= pre.
+Theorem loop_exec_bounded_by_credits : forall step_cost steps pre post,
+  LoopExec step_cost steps pre post ->
+  steps * step_cost + post = pre /\ steps <= pre.
 Proof.
-  intros step_cost pre post Hexec.
-  induction Hexec; [apply Nat.le_refl |].
-  subst. eapply Nat.le_trans; [exact IHHexec | apply Nat.le_sub_l].
+  intros step_cost steps pre post Hexec.
+  induction Hexec as [c | steps pre mid post Hstep Hexec IH].
+  - cbn. lia.
+  - destruct Hstep as [Hpositive [Hfunded Hmid]].
+    cbn. lia.
 Qed.
 
 (* Unified Linear Credit + Amortized Potential Judgment: PotentialJudg pre phi op post phi' *)

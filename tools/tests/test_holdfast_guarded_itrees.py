@@ -78,24 +78,46 @@ def _emitted_service_rocq_replay() -> None:
         handled_events=frozenset({"heartbeat"}),
     )
     ensure(verdict2.accepted and verdict2.productive, "heartbeat loop should be productive")
-    ensure(verdict1.emitted_gallina != verdict2.emitted_gallina, "distinct services must emit distinct Gallina")
-    solver_ledger.check_kernel_profile(verdict1.emitted_gallina)
-    solver_ledger.check_kernel_profile(verdict2.emitted_gallina)
+
+    finite = CopatternNode("seq", children=(
+        CopatternNode("vis", event="packet-send"),
+        CopatternNode("branch", children=(CopatternNode("tau"), CopatternNode("vis", event="packet_send"))),
+        CopatternNode("ret"),
+    ))
+    verdict3 = simulate_finite_horizon(finite, fuel=8, handled_events=frozenset({"packet-send", "packet_send"}))
+    ensure(verdict3.accepted and verdict3.observed_events == ("packet-send", "packet_send"),
+           "the sequence must finish after both visible events")
 
     base_rocq = (TOOLS / "rocq" / "guarded_itrees.v").read_bytes()
-    for unit_stem, emitted, audit_name in (
-        ("emitted_echo", verdict1.emitted_gallina, "AuditEmittedITree.v"),
-        ("emitted_heartbeat", verdict2.emitted_gallina, "AuditEmittedITree2.v"),
+    for unit_stem, verdict, expected, horizon in (
+        ("emitted_echo", verdict1, """
+  ITVis SEv_0_recv_packet (fun _ =>
+    ITVis SEv_1_send_packet (fun _ => ITVis SEv_0_recv_packet (fun _ => ITFuelOut)))
+""", "3"),
+        ("emitted_heartbeat", verdict2, """
+  ITTau (ITVis SEv_0_heartbeat (fun _ => ITTau ITFuelOut))
+""", "3"),
+        ("emitted_finite", verdict3, """
+  ITVis SEv_0_packet_send (fun _ => ITTau (ITVis SEv_1_packet_send (fun _ => ITRet tt)))
+""", "4"),
     ):
+        solver_ledger.check_kernel_profile(verdict.emitted_gallina)
+        control = (
+            f"Require Import guarded_itrees {unit_stem}.\n"
+            "Import GuardedITrees EmittedReactiveService.\n"
+            f"Theorem expected_trace : service_tree {horizon} = {expected}.\n"
+            "Proof. reflexivity. Qed.\n"
+        )
         reported_axioms, _, _ = rocq_cache.verify_gallina_units(
             [
                 ("guarded_itrees.v", base_rocq),
-                (f"{unit_stem}.v", emitted.encode("utf-8")),
+                (f"{unit_stem}.v", verdict.emitted_gallina.encode("utf-8")),
+                ("TraceControl.v", control.encode("utf-8")),
             ],
-            audit_imports=(unit_stem,),
-            theorem_refs=("EmittedReactiveService.service_productive",),
-            module_name="EmittedReactiveService",
-            audit_filename=audit_name,
+            audit_imports=(unit_stem, "TraceControl"),
+            theorem_refs=("EmittedReactiveService.service_productive", "TraceControl.expected_trace"),
+            module_name="TraceControl",
+            audit_filename="AuditEmittedITree.v",
             prefix="holdfast-itree-emit-",
         )
         ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
@@ -121,6 +143,12 @@ def _guardedness_refusals() -> None:
         handled_events=frozenset({"recv_packet"}),
     )
     ensure(not bad_handler.accepted and "unhandled visible event" in bad_handler.errors[0], "unhandled event")
+    delayed_unknown = CopatternNode("tau", children=(unknown_ev,))
+    short_horizon = simulate_finite_horizon(delayed_unknown, fuel=1, handled_events=frozenset())
+    ensure(not short_horizon.accepted and "ambient_clock" in short_horizon.errors[0],
+           "the handler must cover all reachable events even past the simulation horizon")
+    ensure(not short_horizon.observed_events and not short_horizon.emitted_gallina,
+           "an unhandled event beyond the horizon must refuse without emitting a model")
 
 
 def cases() -> list[Case]:

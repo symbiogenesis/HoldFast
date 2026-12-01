@@ -733,6 +733,7 @@ class DiagnosticSession:
     """Generation-tracked diagnostic and search-off certificate-replay session."""
 
     def __init__(self, *, budget: SearchBudget | None = None) -> None:
+        self._lock = threading.RLock()
         self.generation: int = 0
         self.budget: SearchBudget = budget if budget is not None else SearchBudget()
         self.source: bytes = b""
@@ -784,37 +785,38 @@ class DiagnosticSession:
         budget: SearchBudget | None = None,
     ) -> int:
         """Advance generation monotonically and withdraw stale retained verdicts."""
-        self.generation += 1
-        self.source = bytes(source)
-        self.dependencies = (
-            {name: bytes(content) for name, content in dependencies.items()}
-            if dependencies is not None
-            else {}
-        )
-        if budget is not None:
-            self.budget = budget
-        new_closure = _compute_closure_sha256(self.source, self.dependencies)
-        closure_changed = new_closure != self.closure_sha256
-        self.closure_sha256 = new_closure
-        if closure_changed:
-            self._goals = [
-                replace(goal, status="stale-withdrawn")
-                if goal.status == "discharged" or goal.binding_sha256 != new_closure
-                else goal
-                for goal in self._goals
-            ]
-            self._certificates = [
-                replace(cert, status="stale-withdrawn")
-                if cert.status == "discharged" or cert.closure_sha256 != new_closure
-                else cert
-                for cert in self._certificates
-            ]
-            if self._status == "discharged":
-                self._status = "stale-withdrawn"
-            self._diagnostics = [
-                "stale-withdrawn: source or dependency closure changed before recheck"
-            ]
-        return self.generation
+        with self._lock:
+            self.generation += 1
+            self.source = bytes(source)
+            self.dependencies = (
+                {name: bytes(content) for name, content in dependencies.items()}
+                if dependencies is not None
+                else {}
+            )
+            if budget is not None:
+                self.budget = budget
+            new_closure = _compute_closure_sha256(self.source, self.dependencies)
+            closure_changed = new_closure != self.closure_sha256
+            self.closure_sha256 = new_closure
+            if closure_changed:
+                self._goals = [
+                    replace(goal, status="stale-withdrawn")
+                    if goal.status == "discharged" or goal.binding_sha256 != new_closure
+                    else goal
+                    for goal in self._goals
+                ]
+                self._certificates = [
+                    replace(cert, status="stale-withdrawn")
+                    if cert.status == "discharged" or cert.closure_sha256 != new_closure
+                    else cert
+                    for cert in self._certificates
+                ]
+                if self._status == "discharged":
+                    self._status = "stale-withdrawn"
+                self._diagnostics = [
+                    "stale-withdrawn: source or dependency closure changed before recheck"
+                ]
+            return self.generation
 
     def _snapshot(self) -> SessionResult:
         return SessionResult(
@@ -1189,7 +1191,24 @@ class DiagnosticSession:
 
     def check_current(self, root: Path, *, replay_rocq: bool = True) -> SessionResult:
         """Elaborate the current document under frozen limits and optionally check in Rocq."""
-        self._last_root = root
+        with self._lock:
+            self._last_root = root
+            worker = DiagnosticSession(budget=self.budget)
+            worker.generation = self.generation
+            worker.source = self.source
+            worker.dependencies = self.dependencies.copy()
+            worker.closure_sha256 = self.closure_sha256
+
+        result = worker._check_current(root, replay_rocq=replay_rocq)
+        with self._lock:
+            self.submit_worker_result(replace(
+                result,
+                replayed_count=self._replayed_count,
+                rediscovered_count=self._rediscovered_count + result.rediscovered_count,
+            ))
+            return self._snapshot()
+
+    def _check_current(self, root: Path, *, replay_rocq: bool) -> SessionResult:
         gen = self.generation
         closure = self.closure_sha256
         parsed_main: object = {}
@@ -1241,16 +1260,17 @@ class DiagnosticSession:
 
     def submit_worker_result(self, result: SessionResult) -> bool:
         """Accept a worker result only when its generation and closure match the active state."""
-        if result.generation != self.generation or result.closure_sha256 != self.closure_sha256:
-            self._dropped_stale_replies += 1
-            return False
-        self._goals = list(result.goals)
-        self._certificates = list(result.certificates)
-        self._diagnostics = list(result.diagnostics)
-        self._status = result.status
-        self._replayed_count = result.replayed_count
-        self._rediscovered_count = result.rediscovered_count
-        return True
+        with self._lock:
+            if result.generation != self.generation or result.closure_sha256 != self.closure_sha256:
+                self._dropped_stale_replies += 1
+                return False
+            self._goals = list(result.goals)
+            self._certificates = list(result.certificates)
+            self._diagnostics = list(result.diagnostics)
+            self._status = result.status
+            self._replayed_count = result.replayed_count
+            self._rediscovered_count = result.rediscovered_count
+            return True
 
     def replay_saved_certificate(
         self,
@@ -1307,7 +1327,8 @@ class DiagnosticSession:
         if replayed_hashes.get(first_target) != certificate.proposition_sha256:
             return (False, "stale-withdrawn: replayed canonical statement digest mismatch")
 
-        self._replayed_count += 1
+        with self._lock:
+            self._replayed_count += 1
         return (
             True,
             f"replayed {len(certificate.checked_theorems)} theorem(s) with search off "

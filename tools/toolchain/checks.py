@@ -18,6 +18,7 @@ from toolchain import (
     corpus,
     estimates,
     highlight_qualification,
+    javascript,
     licensing,
     markdown,
     solver_ledger,
@@ -75,37 +76,6 @@ _FORBIDDEN_CHAR_RE = re.compile(
 )
 _MOJIBAKE_RE = re.compile("|".join(re.escape(token) for token in _MOJIBAKE_TOKENS))
 
-_JS_KEYWORDS = frozenset({
-    "async", "await", "break", "case", "catch", "class", "const", "continue",
-    "debugger", "default", "delete", "do", "else", "export", "extends", "false",
-    "finally", "for", "from", "function", "if", "import", "in", "instanceof",
-    "let", "new", "null", "of", "return", "static", "super", "switch", "this",
-    "throw", "true", "try", "typeof", "undefined", "var", "void", "while",
-    "with", "yield",
-})
-
-_JS_GLOBALS = frozenset({
-    "AbortController", "Array", "Blob", "Boolean", "BigInt", "Console",
-    "CustomEvent", "DataView", "Date", "Document", "Element", "Error", "Event",
-    "EventSource", "FileReader", "Float32Array", "Float64Array", "FormData",
-    "Function", "HTMLElement", "Headers", "History", "Image", "Infinity",
-    "Int8Array", "Int16Array", "Int32Array", "Intl", "JSON", "KeyboardEvent",
-    "Map", "Math", "MouseEvent", "MutationObserver", "NaN", "Node", "NodeList",
-    "Number", "Object", "Promise", "Proxy", "RangeError", "ReferenceError",
-    "Reflect", "RegExp", "ResizeObserver", "Request", "Response", "Set",
-    "SharedArrayBuffer", "String", "Symbol", "SyntaxError", "TextDecoder",
-    "TextEncoder", "TypeError", "URIError", "URL", "URLSearchParams",
-    "Uint8Array", "Uint8ClampedArray", "Uint16Array", "Uint32Array", "WeakMap",
-    "WeakSet", "WebSocket", "Window", "Worker", "alert", "atob", "btoa",
-    "cancelAnimationFrame", "clearInterval", "clearTimeout", "confirm",
-    "console", "crypto", "decodeURI", "decodeURIComponent", "document",
-    "encodeURI", "encodeURIComponent", "eval", "fetch", "getComputedStyle",
-    "globalThis", "history", "isFinite", "isNaN", "localStorage", "location",
-    "navigator", "parseFloat", "parseInt", "performance", "process",
-    "queueMicrotask", "requestAnimationFrame", "self", "sessionStorage",
-    "setInterval", "setTimeout", "structuredClone", "window",
-})
-
 _JS_REGEX_PREV_PUNC = frozenset({
     "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "${",
     "+", "-", "*", "/", "%", "~", "^", "<", ">", "<=", ">=", "==", "!=",
@@ -116,12 +86,6 @@ _JS_REGEX_PREV_PUNC = frozenset({
 _JS_REGEX_PREV_KW = frozenset({
     "return", "throw", "case", "in", "of", "typeof", "void", "delete",
     "new", "instanceof", "yield", "await", "else", "do",
-})
-
-_JS_NON_METHOD_HEADS = frozenset({
-    "if", "for", "while", "switch", "catch", "with", "return", "throw",
-    "typeof", "delete", "void", "new", "await", "yield", "case", "in",
-    "of", "instanceof", "else",
 })
 
 _JS_MULTI_OPS = (
@@ -586,190 +550,6 @@ def _tokenize_js(rel: str, src: str) -> tuple[list[tuple[str, str, int, int]], l
     return tokens, findings
 
 
-def _collect_js_pattern_ids(
-    tokens: Sequence[tuple[str, str, int, int]],
-    start: int,
-    stop_tokens: frozenset[str],
-) -> tuple[set[str], int]:
-    declared: set[str] = set()
-    j = start
-    m = len(tokens)
-    depth = 0
-    skip_default_depth: int | None = None
-    while j < m:
-        tk, tv, _, _ = tokens[j]
-        if skip_default_depth is not None:
-            if tk == "punc" and tv in {"(", "[", "{", "${"}:
-                depth += 1
-            elif tk == "punc" and tv in {")", "]", "}"}:
-                if depth == skip_default_depth:
-                    skip_default_depth = None
-                    continue
-                depth -= 1
-            elif tk == "punc" and tv == "," and depth == skip_default_depth:
-                skip_default_depth = None
-                j += 1
-                continue
-            j += 1
-            continue
-        if depth == 0 and tk in {"punc", "id"} and tv in stop_tokens:
-            break
-        if tk == "punc" and tv in {"(", "[", "{", "${"}:
-            depth += 1
-        elif tk == "punc" and tv in {")", "]", "}"}:
-            if depth == 0:
-                break
-            depth -= 1
-        elif tk == "punc" and tv == "=":
-            if "=" in stop_tokens and depth == 0:
-                break
-            skip_default_depth = depth
-        elif tk == "id" and tv not in _JS_KEYWORDS:
-            nxt = tokens[j + 1] if j + 1 < m else None
-            if nxt is not None and nxt[0] == "punc" and nxt[1] == ":":
-                j += 1
-            else:
-                declared.add(tv)
-        j += 1
-    return declared, j
-
-
-def _collect_js_declarations(tokens: Sequence[tuple[str, str, int, int]]) -> set[str]:
-    declared: set[str] = set()
-    m = len(tokens)
-    decl_stops = frozenset({"=", ";", "in", "of", ","})
-    paren_stops = frozenset({")"})
-    for idx, (kind, val, _, _) in enumerate(tokens):
-        if kind == "id" and val in {"const", "let", "var"}:
-            j = idx + 1
-            while j < m:
-                ids, j = _collect_js_pattern_ids(tokens, j, decl_stops)
-                declared.update(ids)
-                if j < m and tokens[j][0] == "punc" and tokens[j][1] == "=":
-                    j += 1
-                    d = 0
-                    while j < m:
-                        tk, tv, _, _ = tokens[j]
-                        if tk == "punc" and tv in {"(", "[", "{", "${"}:
-                            d += 1
-                        elif tk == "punc" and tv in {")", "]", "}"}:
-                            if d == 0:
-                                break
-                            d -= 1
-                        elif d == 0 and tk == "punc" and tv in {",", ";"}:
-                            break
-                        j += 1
-                if j < m and tokens[j][0] == "punc" and tokens[j][1] == ",":
-                    j += 1
-                    continue
-                break
-        elif kind == "id" and val in {"function", "class"}:
-            j = idx + 1
-            if j < m and tokens[j][0] == "punc" and tokens[j][1] == "*":
-                j += 1
-            if j < m and tokens[j][0] == "id" and tokens[j][1] not in _JS_KEYWORDS:
-                declared.add(tokens[j][1])
-                j += 1
-            if val == "function" and j < m and tokens[j][0] == "punc" and tokens[j][1] == "(":
-                ids, _ = _collect_js_pattern_ids(tokens, j + 1, paren_stops)
-                declared.update(ids)
-        elif (
-            kind == "id"
-            and val == "catch"
-            and idx + 1 < m
-            and tokens[idx + 1][0] == "punc"
-            and tokens[idx + 1][1] == "("
-        ):
-            ids, _ = _collect_js_pattern_ids(tokens, idx + 2, paren_stops)
-            declared.update(ids)
-        elif kind == "id" and val == "import":
-            j = idx + 1
-            while (
-                j < m
-                and not (tokens[j][0] == "id" and tokens[j][1] == "from")
-                and not (tokens[j][0] == "punc" and tokens[j][1] == ";")
-            ):
-                if tokens[j][0] == "id" and tokens[j][1] not in _JS_KEYWORDS and tokens[j][1] != "as":
-                    if j + 1 < m and tokens[j + 1][0] == "id" and tokens[j + 1][1] == "as":
-                        j += 2
-                        if j < m and tokens[j][0] == "id":
-                            declared.add(tokens[j][1])
-                    else:
-                        declared.add(tokens[j][1])
-                j += 1
-        elif kind == "punc" and val == "=>":
-            if idx - 1 >= 0:
-                prev_k, prev_v, _, _ = tokens[idx - 1]
-                if prev_k == "id" and prev_v not in _JS_KEYWORDS:
-                    declared.add(prev_v)
-                elif prev_k == "punc" and prev_v == ")":
-                    d = 1
-                    j = idx - 2
-                    while j >= 0 and d > 0:
-                        tk, tv, _, _ = tokens[j]
-                        if tk == "punc" and tv == ")":
-                            d += 1
-                        elif tk == "punc" and tv == "(":
-                            d -= 1
-                        j -= 1
-                    ids, _ = _collect_js_pattern_ids(tokens, j + 2, paren_stops)
-                    declared.update(ids)
-        elif (
-            kind == "punc"
-            and val == "("
-            and idx - 1 >= 0
-            and tokens[idx - 1][0] == "id"
-            and tokens[idx - 1][1] not in _JS_NON_METHOD_HEADS
-        ):
-            ids, end_j = _collect_js_pattern_ids(tokens, idx + 1, paren_stops)
-            if end_j + 1 < m and tokens[end_j + 1][0] == "punc" and tokens[end_j + 1][1] == "{":
-                declared.update(ids)
-    return declared
-
-
-def _js_module_findings(rel: str, text: str) -> list[str]:
-    tokens, findings = _tokenize_js(rel, text)
-    if findings:
-        return findings
-    declared = _collect_js_declarations(tokens)
-    known = declared | _JS_GLOBALS | _JS_KEYWORDS
-    if rel == "tools/editor/tree-sitter/grammar.js":
-        known |= {"module", "grammar", "seq", "choice", "optional", "repeat", "repeat1", "token", "alias"}
-    paren_stops = frozenset({")"})
-    m = len(tokens)
-    for idx, (kind, val, ln, cl) in enumerate(tokens):
-        if kind != "id" or val in known:
-            continue
-        prev = tokens[idx - 1] if idx > 0 else None
-        nxt = tokens[idx + 1] if idx + 1 < m else None
-        if prev is not None and prev[0] == "punc" and prev[1] in {".", "?."}:
-            continue
-        if (
-            nxt is not None
-            and nxt[0] == "punc"
-            and nxt[1] == ":"
-            and prev is not None
-            and prev[0] == "punc"
-            and prev[1] in {"{", ","}
-        ):
-            continue
-        if (
-            val in {"get", "set"}
-            and nxt is not None
-            and nxt[0] == "id"
-            and idx + 2 < m
-            and tokens[idx + 2][0] == "punc"
-            and tokens[idx + 2][1] == "("
-        ):
-            continue
-        if nxt is not None and nxt[0] == "punc" and nxt[1] == "(":
-            _, end_j = _collect_js_pattern_ids(tokens, idx + 2, paren_stops)
-            if end_j + 1 < m and tokens[end_j + 1][0] == "punc" and tokens[end_j + 1][1] == "{":
-                continue
-        findings.append(f"{rel}:{ln}:{cl}: reference to undeclared JavaScript identifier {val!r}")
-    return findings
-
-
 def _extract_js_object_keys(
     tokens: Sequence[tuple[str, str, int, int]],
     const_name: str,
@@ -808,7 +588,7 @@ def _extract_js_object_keys(
     return None
 
 
-def _playground_asset_findings(root: Path, loaded: corpus.Corpus) -> list[str]:
+def _playground_asset_findings(root: Path, loaded: corpus.Corpus, *, native_examples: bool) -> list[str]:
     indexed = loaded.indexed
     findings: list[str] = [
         f"{rel}: duplicate playground asset; docs/ is the single canonical asset directory"
@@ -870,7 +650,7 @@ def _playground_asset_findings(root: Path, loaded: corpus.Corpus) -> list[str]:
             for key in sorted(option_keys - example_keys)
         )
 
-    if "export const EXAMPLES = {" in app_text and "\nconst UTF8_ENCODER" in app_text:
+    if native_examples and "export const EXAMPLES = {" in app_text and "\nconst UTF8_ENCODER" in app_text:
         examples_block = app_text.split("export const EXAMPLES = {", 1)[1].split("\nconst UTF8_ENCODER", 1)[0]
         for key, raw_source in re.findall(
             r"^\s{2}([A-Za-z_][A-Za-z0-9_]*):\s*\{.*?source:\s*`([^`]*)`",
@@ -920,20 +700,12 @@ def javascript_findings(
     root: Path,
     loaded: corpus.Corpus,
     *,
-    text_cache: Mapping[str, str] | None = None,
+    native_examples: bool = True,
 ) -> list[str]:
-    """Check tracked JavaScript modules for lexical/identifier integrity and playground DOM bindings."""
-    findings: list[str] = []
-    for rel in loaded.tracked:
-        if not rel.endswith((".mjs", ".js")):
-            continue
-        try:
-            text = text_cache[rel] if text_cache is not None and rel in text_cache else (root / rel).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as err:
-            findings.append(f"{rel}: cannot read JavaScript file: {err}")
-            continue
-        findings.extend(_js_module_findings(rel, text))
-    findings.extend(_playground_asset_findings(root, loaded))
+    """Check JavaScript syntax, scope, and the playground asset contracts."""
+    paths = [rel for rel in loaded.tracked if rel.endswith((".mjs", ".js"))]
+    findings = javascript.lint_findings(root, paths)
+    findings.extend(_playground_asset_findings(root, loaded, native_examples=native_examples))
     return findings
 
 
@@ -1000,10 +772,10 @@ def _load_tracked_caches(root: Path, loaded: corpus.Corpus) -> tuple[dict[str, b
     return raw_cache, text_cache
 
 
-def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None) -> Reporter:
+def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, native_examples: bool = True) -> Reporter:
     """Run all repository hygiene, licensing, source-reference, and plan-summary checks."""
     rep = Reporter()
-    rep.line("=== check ===")
+    rep.line("=== check ===" if native_examples else "=== check (portable) ===")
     try:
         if isinstance(loaded, RuntimeError):
             raise loaded
@@ -1014,11 +786,18 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None) -> Re
         return rep
     raw_cache, text_cache = _load_tracked_caches(root, loaded)
     plan = loaded.get("PLAN.md")
+    completion_log = loaded.get(estimates.COMPLETION_LOG)
+    missing = [
+        f"{path} is missing"
+        for path, doc in (("PLAN.md", plan), (estimates.COMPLETION_LOG, completion_log))
+        if doc is None
+    ]
     rep.report(
         "estimates",
         "plan-summary finding(s):",
-        estimates.findings(plan.raw) if plan is not None else ["PLAN.md is missing"],
-        "the plan summary matches its priced checklist leaves and calibration record",
+        estimates.findings(plan.raw, completion_log.raw)
+        if plan is not None and completion_log is not None else missing,
+        "the plan summary matches open and completed calibration",
     )
     rep.report(
         "licensing",
@@ -1050,22 +829,23 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None) -> Re
         source_ref_findings(root, loaded, text_cache=text_cache),
         "every relative link and #fragment in source comments and docstrings resolves",
     )
-    rep.report(
-        "holdfast-examples",
-        "HoldFast example finding(s):",
-        holdfast_example_findings(root, loaded.tracked, raw_cache=raw_cache),
-        "all tracked pure HoldFast example files translate and hold to their canonical layout",
-    )
-    rep.report(
-        "holdfast-documentation",
-        "HoldFast documentation example finding(s):",
-        holdfast_documentation_findings(loaded.docs),
-        "all marked HoldFast examples check or reach the documented refusal",
-    )
+    if native_examples:
+        rep.report(
+            "holdfast-examples",
+            "HoldFast example finding(s):",
+            holdfast_example_findings(root, loaded.tracked, raw_cache=raw_cache),
+            "all tracked pure HoldFast example files translate and hold to their canonical layout",
+        )
+        rep.report(
+            "holdfast-documentation",
+            "HoldFast documentation example finding(s):",
+            holdfast_documentation_findings(loaded.docs),
+            "all marked HoldFast examples check or reach the documented refusal",
+        )
     rep.report(
         "javascript",
         "JavaScript and playground asset finding(s):",
-        javascript_findings(root, loaded, text_cache=text_cache),
+        javascript_findings(root, loaded, native_examples=native_examples),
         "all tracked JavaScript modules and playground DOM/asset bindings resolve cleanly",
     )
     if "tools/editor/tree-sitter/grammar.js" in loaded.tracked:
@@ -1081,7 +861,7 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None) -> Re
     return rep
 
 
-def run_gate(root: Path) -> Reporter:
+def run_gate(root: Path, *, native_examples: bool = True) -> Reporter:
     """Run check, markdown, and typecheck in one unified static gate."""
     with ThreadPoolExecutor(max_workers=3) as pool:
         type_future = pool.submit(typecheck.run, root)
@@ -1089,7 +869,7 @@ def run_gate(root: Path) -> Reporter:
             loaded: corpus.Corpus | RuntimeError = corpus.load(root)
         except (OSError, ValueError, RuntimeError) as error:
             loaded = RuntimeError(str(error))
-        check_future = pool.submit(run, root, loaded=loaded)
+        check_future = pool.submit(run, root, loaded=loaded, native_examples=native_examples)
         markdown_future = pool.submit(markdown.run, root, loaded=loaded)
         rep = check_future.result()
         rep.extend(markdown_future.result())

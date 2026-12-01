@@ -3,10 +3,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
-from toolchain import elaborate, rocq_cache
+from toolchain import diagnostic_session, elaborate, rocq_cache
 from toolchain.diagnostic_session import (
     DiagnosticSession,
     SearchBudget,
@@ -397,6 +400,42 @@ public Nat Joined(Nat n, Nat m, Nat k) {
     )
     ensure(not session.submit_worker_result(mismatched_closure), "mismatched closure reply was accepted")
     ensure(session.dropped_stale_replies == 2, f"expected dropped_stale_replies == 2, got {session.dropped_stale_replies}")
+
+    entered_replay = Event()
+    finish_replay = Event()
+    audit = diagnostic_session._run_rocq_audit
+
+    def audit_after_edit(
+        gallina: str, module_name: str, targets: Sequence[str], *, check_kernel: bool
+    ) -> dict[str, str]:
+        entered_replay.set()
+        ensure(finish_replay.wait(timeout=30), "the edit did not release the in-flight audit")
+        return audit(gallina, module_name, targets, check_kernel=check_kernel)
+
+    session.update_document(good_source)
+    with patch.object(diagnostic_session, "_run_rocq_audit", side_effect=audit_after_edit), ThreadPoolExecutor() as pool:
+        in_flight = pool.submit(session.check_current, _ROOT, replay_rocq=True)
+        try:
+            ensure(entered_replay.wait(timeout=30), "the first-generation audit never started")
+            current_generation = session.update_document(bad_source)
+            current = session.check_current(_ROOT, replay_rocq=True)
+            ensure(current.status == "unresolved" and not current.certificates, f"unexpected edit result: {current}")
+        finally:
+            finish_replay.set()
+        after_replay = in_flight.result(timeout=30)
+
+    ensure(
+        after_replay.generation == current_generation
+        and after_replay.status == "unresolved"
+        and after_replay.goals == current.goals
+        and not after_replay.certificates
+        and after_replay.rediscovered_count == current.rediscovered_count
+        and session.status == "unresolved"
+        and not session.certificates
+        and session.dropped_stale_replies == 3,
+        f"in-flight audit changed the current verdict to {after_replay.status} "
+        f"with {len(after_replay.certificates)} certificates",
+    )
 
 
 def _private_provider_refactor_opaque_replay() -> None:

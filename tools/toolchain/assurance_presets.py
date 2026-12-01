@@ -45,6 +45,8 @@ _DEFAULT_REQUIRED_PROPERTIES: dict[Preset, tuple[str, ...]] = {
     "contracted": ("type-safety", "ownership", "effects", "selected-contracts"),
     "complete": ("memory-safety", "functional", "bounded-memory"),
 }
+_SOURCE_PROPERTIES = frozenset({"type-safety", "ownership", "effects", "selected-contracts", "functional"})
+_ENGINE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 _STATUS_LABEL: dict[ClaimStatus, str] = {
     "established": "Established",
     "checked-on-success": "Checked on success",
@@ -192,13 +194,16 @@ class AssuranceReport:
     policy: dict[str, object]
 
     def to_dict(self) -> dict[str, object]:
+        claims = [claim.to_dict() for claim in self.claims]
         return {
             "status": self.status,
             "preset": self.preset,
             "endpoint": self.endpoint,
             "lock_sha256": self.lock_sha256,
             "closure_sha256": self.closure_sha256,
-            "claims": [claim.to_dict() for claim in self.claims],
+            "engine_sha256": _ENGINE_SHA256,
+            "claims": claims,
+            "claims_sha256": _canonical_sha256(claims),
             "violations": list(self.violations),
             "coverage": self.coverage,
             "dependency_edges": [dict(edge) for edge in self.dependency_edges],
@@ -221,7 +226,7 @@ class _ExportedDecl:
     declaration: str
     kind: str
     result_type: str | None
-    has_requires: bool
+    requires_nodes: tuple[dict[str, object], ...]
     has_effects: bool
     ensures_nodes: tuple[dict[str, object], ...]
     restores_nodes: tuple[dict[str, object], ...]
@@ -261,13 +266,13 @@ def parse_policy(raw: Mapping[str, object]) -> AssurancePolicy:
     if unknown_inner := set(flat) - _FLAT_POLICY_KEYS:
         raise ValueError(f"unsupported policy field(s): {sorted(unknown_inner)}")
 
-    scope = _require_str(flat["scope"], "scope") if "scope" in flat else _DEFAULT_SCOPE[preset]
-
-    required_properties = (
-        _require_str_tuple(flat["required_properties"], "required_properties")
-        if "required_properties" in flat
-        else _DEFAULT_REQUIRED_PROPERTIES[preset]
-    )
+    source_complete = preset == "complete" and flat.get("endpoint", "source-verified") == "source-verified"
+    default_scope = "locked-mathematical-closure" if source_complete else _DEFAULT_SCOPE[preset]
+    scope = _require_str(flat.get("scope", default_scope), "scope")
+    default_properties = _DEFAULT_REQUIRED_PROPERTIES[preset]
+    if source_complete:
+        default_properties = ("type-safety", "ownership", "effects", "functional")
+    required_properties = _require_str_tuple(flat.get("required_properties", default_properties), "required_properties")
 
     raw_pending = (
         _require_str(flat["pending_required_goals"], "pending_required_goals")
@@ -470,10 +475,10 @@ def _collect_module_exports(
             return
         raw_contracts = decl.get("contracts")
         contracts = raw_contracts if isinstance(raw_contracts, list) else []
+        requires_nodes: list[dict[str, object]] = []
         ensures_nodes: list[dict[str, object]] = []
         restores_nodes: list[dict[str, object]] = []
         invariant_nodes: list[dict[str, object]] = []
-        has_requires = False
         has_effects = False
         for item in contracts:
             if not isinstance(item, dict):
@@ -484,7 +489,7 @@ def _collect_module_exports(
             elif ckind == "contract":
                 role = item.get("role")
                 if role == "requires":
-                    has_requires = True
+                    requires_nodes.append(item)
                 elif role == "ensures":
                     ensures_nodes.append(item)
                 elif role == "restores":
@@ -505,7 +510,7 @@ def _collect_module_exports(
                 declaration=full_name,
                 kind=kind,
                 result_type=_return_type_name(decl.get("result")),
-                has_requires=has_requires,
+                requires_nodes=tuple(requires_nodes),
                 has_effects=has_effects,
                 ensures_nodes=tuple(ensures_nodes),
                 restores_nodes=tuple(restores_nodes),
@@ -521,6 +526,17 @@ def _collect_module_exports(
         if isinstance(decl, dict):
             visit_decl(decl)
     return tuple(exports)
+
+
+def _empty_caller_domain(exp: _ExportedDecl, sites: frozenset[int]) -> int | None:
+    if exp.kind not in {"function", "definition", "property"}:
+        return None
+    for requirement in exp.requires_nodes:
+        start, end = _span_tuple(requirement)
+        offset = min((site for site in sites if start <= site < end), default=None)
+        if offset is not None:
+            return offset
+    return None
 
 
 def _collect_module_imports(ast: dict[str, object]) -> tuple[str, ...]:
@@ -695,7 +711,7 @@ def _match_ledger_obligation(
         elif "_restores_" in stem and exp.declaration == base_decl:
             clause_role = "restores"
         elif exp.kind in {"theorem", "lemma"} and exp.declaration == base_decl:
-            clause_role = "theorem"
+            clause_role = exp.kind
         else:
             for c_node in (*exp.ensures_nodes, *exp.restores_nodes, *exp.invariant_nodes):
                 start, _ = _span_tuple(c_node)
@@ -717,10 +733,10 @@ def _replay_outputs_in_rocq(
     """Compile each linked unit once, audit exports, then independently check the graph."""
     errors: list[str] = []
     ledgers: dict[str, tuple[solver_ledger.TrustedObligation, ...]] = {}
-    compiler = [*proofenv.rocq_command(), "-q"]
-    solver_ledger.check_prover_flags(compiler)
     batch = rocq_cache.BatchChecker(prefix="holdfast-assurance-replay-")
     try:
+        compiler = [*proofenv.rocq_command(), "-q"]
+        solver_ledger.check_prover_flags(compiler)
         work_dir = batch.work_dir
         prelude = rocq_cache.prelude_source()
         if solver_ledger.ledger(prelude.decode("utf-8")):
@@ -789,7 +805,7 @@ def _replay_outputs_in_rocq(
                 )
             except (RuntimeError, ValueError) as err:
                 errors.append(f"Rocq proof graph audit failed: {err}")
-    except (RuntimeError, ValueError) as err:
+    except (OSError, RuntimeError, SystemExit, ValueError, subprocess.TimeoutExpired) as err:
         errors.append(f"Rocq proof graph preparation failed: {err}")
     finally:
         batch.close()
@@ -921,6 +937,17 @@ def evaluate_package_assurance(
 
     pkg_presets, pkg_assumptions, metadata_errors = _load_package_metadata(workspace, closure.lock)
     violations: list[str] = list(metadata_errors)
+    endpoint_error = None
+    missing_properties: list[str] = []
+    if policy.endpoint != "source-verified":
+        endpoint_error = (
+            f"missing evidence for endpoint '{policy.endpoint}': "
+            "locked package assurance supports only 'source-verified' evidence"
+        )
+        violations.append(endpoint_error)
+    else:
+        missing_properties = sorted(set(policy.required_properties) - _SOURCE_PROPERTIES)
+        violations.extend(f"missing source evidence producer for required property '{prop}'" for prop in missing_properties)
 
     current_contract_sigs: set[tuple[str, str, str]] = set()
     for mod_exports in exports_by_module.values():
@@ -944,7 +971,6 @@ def evaluate_package_assurance(
 
     outputs: dict[str, CheckedElaboration] = {}
     elaboration_error: str | None = None
-    open_hole_modules: set[str] = set()
     try:
         _, _, outputs = packages.checked_modules(
             root, workspace, lock_path, closure=closure, parsed_modules=parsed_modules, linked_proofs=True,
@@ -952,33 +978,31 @@ def evaluate_package_assurance(
     except OpenGoalsError as err:
         elaboration_error = f"open typed hole refuses package acceptance: {err.message}"
         violations.append(elaboration_error)
-        open_hole_modules.update(parsed_asts)
     except AssertionGoalError as err:
         elaboration_error = (
             f"unresolved assertion goal refuses package acceptance: expected {err.goal.expected}"
         )
         violations.append(elaboration_error)
-        open_hole_modules.update(parsed_asts)
     except HoldFastError as err:
         elaboration_error = f"elaboration error: {err.message}"
         violations.append(elaboration_error)
-        for mod_name in parsed_asts:
-            if f"module '{mod_name}'" in err.message:
-                open_hole_modules.add(mod_name)
-        if not open_hole_modules:
-            open_hole_modules.update(parsed_asts)
 
     ledgers_by_module: dict[str, tuple[solver_ledger.TrustedObligation, ...]] = {}
+    replay_error: str | None = None
+    kernel_checked = False
     if outputs:
         if replay:
             replay_errors, ledgers_by_module = _replay_outputs_in_rocq(outputs)
             violations.extend(replay_errors)
+            replay_error = next(iter(replay_errors), None)
+            kernel_checked = replay_error is None
         else:
             for mod_name, output in outputs.items():
                 try:
                     ledgers_by_module[mod_name] = solver_ledger.ledger(output.gallina)
                 except ValueError as err:
-                    violations.append(f"Gallina ledger audit failed for '{mod_name}': {err}")
+                    replay_error = f"Gallina ledger audit failed for '{mod_name}': {err}"
+                    violations.append(replay_error)
 
     prefix_to_module = {
         f"holdfast_m{closure.scopes[m].instance}_{m.encode('ascii').hex()}_": m
@@ -1015,6 +1039,7 @@ def evaluate_package_assurance(
 
     # Validate package-declared external/environment assumptions and internal solver axioms.
     # Record approved conditional assumptions per (pkg, decl_filter_or_None).
+    before_assumption_checks = len(violations)
     approved_pkg_assumptions: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
     for pkg_name, declared_items in sorted(pkg_assumptions.items()):
         paths_from_root = _dependency_paths(root_pkg, pkg_name, pkg_deps)
@@ -1069,6 +1094,10 @@ def evaluate_package_assurance(
                 continue
             approved_pkg_assumptions.setdefault(owner_pkg, []).append((entry.axiom, ()))
 
+    trust_error = next(iter(violations[before_assumption_checks:]), None)
+    if metadata_errors:
+        trust_error = metadata_errors[0]
+
     policy_dict = policy.to_dict()
     policy_sha256 = _canonical_sha256(policy_dict)
 
@@ -1083,6 +1112,8 @@ def evaluate_package_assurance(
             "package_instance": closure.scopes[exp.module].instance,
             "source_sha256": hashlib.sha256(closure.sources[exp.module]).hexdigest(),
             "gallina_sha256": gallina_sha,
+            "kernel_checked": kernel_checked,
+            "engine_sha256": _ENGINE_SHA256,
             "policy_sha256": policy_sha256,
             "endpoint": policy.endpoint,
             "package": exp.package,
@@ -1143,42 +1174,50 @@ def evaluate_package_assurance(
 
     claims: list[ClaimRecord] = []
     missing_coverage: list[str] = []
+    missing_replay = "exported proof requires Rocq and rocqchk replay (--replay)"
 
     for mod_name in closure.sources:
+        output = outputs.get(mod_name)
+        empty_domains = output.empty_caller_domains if output is not None and policy.preset == "complete" else frozenset()
         for exp in exports_by_module.get(mod_name, ()):
-            binding = claim_binding(exp, "ensures")
-            has_contract = bool(exp.ensures_nodes or exp.restores_nodes or exp.invariant_nodes or exp.kind in {"theorem", "lemma"})
+            clause_roles: list[str] = []
+            if exp.kind in {"theorem", "lemma"}:
+                clause_roles.append(exp.kind)
+            elif exp.ensures_nodes:
+                clause_roles.append("ensures")
+            if exp.restores_nodes:
+                clause_roles.append("restores")
+            if exp.invariant_nodes:
+                clause_roles.append("invariant")
             assumptions, assumption_paths = propagated_assumptions(exp)
 
-            if exp.module in open_hole_modules and elaboration_error is not None:
-                claims.append(
+            claim_error = endpoint_error or replay_error or trust_error
+            if output is None:
+                claim_error = elaboration_error or "checked frontend output is missing"
+            if empty_domains and (offset := _empty_caller_domain(exp, empty_domains)) is not None:
+                line = _line_of_offset(closure.sources[mod_name], offset)
+                claim_error = f"{mod_name}:{line}: public callable '{exp.declaration}' has an empty caller domain"
+                violations.append(claim_error)
+            if claim_error is not None:
+                claims.extend(
                     ClaimRecord(
                         package=exp.package,
                         module=exp.module,
                         declaration=exp.declaration,
-                        clause_role="ensures" if has_contract else "baseline",
+                        clause_role=role,
                         status="unestablished",
                         endpoint=policy.endpoint,
                         assumptions=assumptions,
                         assumption_paths=assumption_paths,
                         establishing_outcome=None,
-                        binding_sha256=binding,
-                        reason=elaboration_error,
+                        binding_sha256=claim_binding(exp, role),
+                        reason=claim_error,
                     )
+                    for role in clause_roles or ["baseline"]
                 )
                 continue
 
-            if has_contract:
-                clause_roles: list[str] = []
-                if exp.kind in {"theorem", "lemma"}:
-                    clause_roles.append(exp.kind)
-                if exp.ensures_nodes and exp.kind not in {"theorem", "lemma"}:
-                    clause_roles.append("ensures")
-                if exp.restores_nodes:
-                    clause_roles.append("restores")
-                if exp.invariant_nodes:
-                    clause_roles.append("invariant")
-
+            if clause_roles:
                 for role in clause_roles:
                     role_binding = claim_binding(exp, role)
                     if (exp.module, exp.declaration, role) in unestablished_clauses:
@@ -1196,6 +1235,23 @@ def evaluate_package_assurance(
                                 establishing_outcome=None,
                                 binding_sha256=role_binding,
                                 reason=f"unproved exported {role}: {entries[0].reason}",
+                            )
+                        )
+                    elif not kernel_checked:
+                        violations.append(missing_replay)
+                        claims.append(
+                            ClaimRecord(
+                                package=exp.package,
+                                module=exp.module,
+                                declaration=exp.declaration,
+                                clause_role=role,
+                                status="unestablished",
+                                endpoint=policy.endpoint,
+                                assumptions=assumptions,
+                                assumption_paths=assumption_paths,
+                                establishing_outcome=None,
+                                binding_sha256=role_binding,
+                                reason=missing_replay,
                             )
                         )
                     elif role == "ensures" and exp.validating_outcome is not None:
@@ -1253,18 +1309,14 @@ def evaluate_package_assurance(
                 continue
 
             # No explicit ensures/invariant/theorem contract: check contracted/complete requirements.
+            binding = claim_binding(exp, "baseline")
             is_callable = exp.kind in {"function", "definition"}
             selected_missing = (
                 policy.preset == "contracted"
                 and is_callable
                 and _is_selected(exp.module, exp.declaration, policy.selected_claims)
             )
-            complete_missing = (
-                policy.preset == "complete"
-                and is_callable
-                and "functional" in policy.required_properties
-                and not assumptions
-            )
+            functional_missing = is_callable and "functional" in policy.required_properties
             pkg_hint = pkg_presets.get(exp.package)
             mixed_safe_missing = (
                 policy.preset == "complete"
@@ -1272,7 +1324,7 @@ def evaluate_package_assurance(
                 and is_callable
                 and not assumptions
             )
-            if selected_missing or complete_missing or mixed_safe_missing:
+            if selected_missing or functional_missing or mixed_safe_missing:
                 if selected_missing:
                     reason = (
                         f"contracted policy requires explicit contract on selected declaration "
@@ -1280,7 +1332,7 @@ def evaluate_package_assurance(
                     )
                 else:
                     reason = (
-                        f"complete policy requires functional contract/evidence on reachable "
+                        f"{policy.preset} policy requires functional contract/evidence on reachable "
                         f"declaration '{exp.module}.{exp.declaration}' (package '{exp.package}' "
                         f"preset={pkg_hint or 'uncontracted'})"
                     )
@@ -1380,6 +1432,8 @@ def evaluate_package_assurance(
         "preset": policy.preset,
         "endpoint": policy.endpoint,
         "required_properties": list(policy.required_properties),
+        "missing_property_evidence": missing_properties,
+        "kernel_checked": kernel_checked,
         "reachable_packages": sorted(raw_packages),
         "reachable_modules": sorted(closure.sources),
         "claim_counts": counts,
@@ -1416,6 +1470,8 @@ def verify_evidence_freshness(
     """Recheck assurance against the current lock, closure and policy."""
     if report_dict.get("status") != "accepted":
         return False, "stale or unestablished evidence: prior report was not accepted"
+    if report_dict.get("engine_sha256") != _ENGINE_SHA256:
+        return False, "stale evidence: assurance engine changed"
     if report_dict.get("lock_sha256") != current_lock_sha256:
         return False, "stale evidence: package lock digest changed"
     if report_dict.get("closure_sha256") != current_closure_sha256:
@@ -1425,13 +1481,16 @@ def verify_evidence_freshness(
     if report_dict.get("endpoint") != policy.endpoint:
         return False, "stale evidence: evidence endpoint changed"
     prior_policy = report_dict.get("policy")
-    if isinstance(prior_policy, Mapping) and dict(prior_policy) != policy.to_dict():
+    if not isinstance(prior_policy, Mapping) or dict(prior_policy) != policy.to_dict():
         return False, "stale evidence: assurance policy configuration changed"
     raw_claims = report_dict.get("claims")
-    if isinstance(raw_claims, list):
-        for item in raw_claims:
-            if isinstance(item, Mapping) and item.get("status") == "unestablished":
-                return False, "unestablished claim invalidates evidence freshness"
+    if not isinstance(raw_claims, list) or any(
+        not isinstance(item, Mapping) or item.get("status") not in ("established", "checked-on-success", "conditional")
+        for item in raw_claims
+    ):
+        return False, "missing or unestablished claims invalidate evidence freshness"
+    if report_dict.get("claims_sha256") != _canonical_sha256(raw_claims):
+        return False, "stale evidence: claim records changed"
     return True, "evidence is fresh and bound to current lock, closure, policy, and endpoint"
 
 
@@ -1439,7 +1498,11 @@ def licenses_optimization(claim: ClaimRecord, current_binding_sha256: str) -> bo
     """Return True only when an established claim matches the active exact build binding."""
     if not current_binding_sha256:
         return False
-    return claim.status == "established" and claim.binding_sha256 == current_binding_sha256
+    return (
+        claim.status == "established"
+        and claim.establishing_outcome == "kernel-proof"
+        and claim.binding_sha256 == current_binding_sha256
+    )
 
 
 def format_declaration_evidence(claim: ClaimRecord) -> str:

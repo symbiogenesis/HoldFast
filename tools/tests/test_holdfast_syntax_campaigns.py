@@ -327,10 +327,11 @@ def _campaign_freshness_and_cli_controls() -> None:
         menhir_bytes = b"locked-menhir-binary"
         menhir_hash = hashlib.sha256(menhir_bytes).hexdigest()
         menhir_path = directory / "menhir"
-        menhir_path.write_bytes(menhir_bytes)
-        toolchain = {"compiler": "original", "binary_sha256": {"menhir": menhir_hash}}
+        toolchain = {"compiler": "original", "menhir_executable": str(menhir_path),
+                     "binary_sha256": {"menhir": menhir_hash}}
 
-        for mode in ("inputs", "toolchain", "output", "negative-cst", "none"):
+        for mode in ("inputs", "toolchain", "generator", "output", "negative-cst", "none"):
+            menhir_path.write_bytes(b"changed generator" if mode == "generator" else menhir_bytes)
             for name in (*holdfast_parser.GENERATED, "holdfast-parser"):
                 (directory / name).write_bytes(b"original")
             outputs = {
@@ -364,7 +365,6 @@ def _campaign_freshness_and_cli_controls() -> None:
                     "qualify",
                     return_value={"status": "agreed", "differences": [], "build": receipt},
                 ),
-                patch.object(campaigns, "_menhir_binary", return_value=menhir_path),
                 patch.object(campaigns, "_generate_menhir_sentence", return_value=sample_sentence),
                 patch.object(campaigns, "_interpret_menhir_sentences", side_effect=fake_interpret),
                 patch.object(

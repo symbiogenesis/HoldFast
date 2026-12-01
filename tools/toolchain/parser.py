@@ -26,6 +26,7 @@ from typing import cast
 
 from toolchain import (
     env,
+    menhir_fork,
     proofenv,
 )
 from toolchain._isolated_worker import (
@@ -48,6 +49,7 @@ SURFACE_ORACLE_INPUTS = ("tools/toolchain/surface.py", "tools/toolchain/surface_
 INPUT_PATHS = (
     *(f"tools/toolchain/parser/{name}" for name in SOURCES),
     "tools/opam/menhir.lock", "tools/toolchain/parser.py", "tools/toolchain/proofenv.py",
+    "tools/toolchain/menhir_fork.py",
     "tools/toolchain/_isolated_worker.py", "tools/toolchain/hashing.py",
     "tools/toolchain/jsonutil.py", "tools/toolchain/atomic.py",
 )
@@ -78,22 +80,17 @@ def bytecode_interpreter(executable: Path) -> Path:
 
 
 def interpreter_digest(compiled: Build) -> str:
-    runtime_digest = _digest(bytecode_interpreter(compiled.executable))
-    toolchain = compiled.receipt.get("toolchain")
-    binaries = toolchain.get("binary_sha256") if isinstance(toolchain, dict) else None
+    runtime = bytecode_interpreter(compiled.executable)
+    reported = compiled.receipt.get("toolchain")
+    toolchain = reported if isinstance(reported, dict) else {}
+    expected = toolchain.get("bytecode_interpreter")
+    if expected is not None and expected != str(runtime):
+        raise ValueError("parser interpreter differs from its build")
+    runtime_digest = _digest(runtime)
+    binaries = toolchain.get("binary_sha256")
     if not isinstance(binaries, dict) or binaries.get("ocamlrun") != runtime_digest:
         raise ValueError("parser interpreter differs from its build")
     return runtime_digest
-
-
-def _locked_versions(root: Path) -> dict[str, str]:
-    text = (root / "tools/opam/menhir.lock").read_text(encoding="utf-8")
-    result = {"menhir": proofenv.MENHIR_VERSION, "ocaml-base-compiler": proofenv.MENHIR_OCAML_VERSION}
-    for package, wanted in result.items():
-        versions = set(re.findall(r'"' + re.escape(package) + r'\.([^"\s]+)"', text))
-        if versions != {wanted}:
-            raise ValueError(f"Menhir lock must pin {package} {wanted}")
-    return result
 
 
 def _run(arguments: list[str], directory: Path, *, timeout: int = BUILD_TIMEOUT) -> str:
@@ -114,19 +111,21 @@ def _run(arguments: list[str], directory: Path, *, timeout: int = BUILD_TIMEOUT)
 
 
 def _opam(arguments: list[str]) -> list[str]:
-    if (arguments and (bin_dir := proofenv.switch_bin(proofenv.MENHIR_SWITCH)) is not None
+    if (arguments and not Path(arguments[0]).is_absolute()
+            and (bin_dir := proofenv.switch_bin(proofenv.MENHIR_SWITCH)) is not None
             and (bin_dir / arguments[0]).is_file()):
         return [str(bin_dir / arguments[0]), *arguments[1:]]
     return ["opam", "exec", "--switch", proofenv.MENHIR_SWITCH, "--", *arguments]
 
 
 def _toolchain(root: Path) -> dict[str, object]:
-    wanted = _locked_versions(root)
-    menhir = _run(_opam(["menhir", "--version"]), root)
+    wanted = menhir_fork.locked_versions(root)
+    generator = menhir_fork.ensure_generator(root)
+    menhir = _run([str(generator), "--version"], root)
     ocaml = _run(_opam(["ocamlc", "-version"]), root)
     lexer = _run(_opam(["ocamllex", "-version"]), root)
-    if menhir != f"menhir, version {wanted['menhir']}":
-        raise ValueError(f"Menhir identity differs from locked release: {menhir}")
+    if menhir != f"menhir, version {menhir_fork.GENERATOR_VERSION}":
+        raise ValueError(f"Menhir identity differs from the pinned fork: {menhir}")
     if ocaml != wanted["ocaml-base-compiler"]:
         raise ValueError(f"OCaml identity differs from locked release: {ocaml}")
     if lexer != f"The OCaml lexer generator, version {ocaml}":
@@ -137,9 +136,11 @@ def _toolchain(root: Path) -> dict[str, object]:
     if not binary_dir.is_absolute():
         raise ValueError("opam returned a relative tool directory")
     return {"switch": proofenv.MENHIR_SWITCH, "menhir": menhir, "ocamlc": ocaml,
-            "ocamllex": lexer,
-            "binary_sha256": {name: _digest(binary_dir / name)
-                              for name in ("menhir", "ocamlc", "ocamllex", "ocamlrun")}}
+            "menhir_executable": str(generator), "menhir_revision": menhir_fork.SOURCE_REVISION,
+            "menhir_archive_sha512": menhir_fork.ARCHIVE_SHA512,
+            "ocamllex": lexer, "bytecode_interpreter": str(binary_dir / "ocamlrun"),
+            "binary_sha256": {"menhir": _digest(generator),
+                              **{name: _digest(binary_dir / name) for name in ("ocamlc", "ocamllex", "ocamlrun")}}}
 
 
 def _unpatched(name: str, original: object) -> bool:
@@ -159,12 +160,12 @@ _TOOLCHAIN_CACHE_LOCK = threading.Lock()
 _TOOLCHAIN_CACHE: tuple[tuple[object, ...], dict[str, object]] | None = None
 
 
-def _tool_file_metadata(path: Path) -> tuple[int, int, int, int] | None:
+def _tool_file_metadata(path: Path) -> tuple[int, int, int, int, int] | None:
     try:
         st = path.stat()
     except OSError:
         return None
-    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
 def _cached_toolchain(root: Path) -> dict[str, object]:
@@ -175,16 +176,23 @@ def _cached_toolchain(root: Path) -> dict[str, object]:
     lock_metadata = _tool_file_metadata(root / "tools/opam/menhir.lock")
     if bin_dir is None or lock_metadata is None:
         return _toolchain(root)
-    tool_metadata = tuple(_tool_file_metadata(bin_dir / name) for name in ("menhir", "ocamlc", "ocamllex", "ocamlrun"))
+    tool_metadata = tuple(_tool_file_metadata(bin_dir / name)
+                          for name in ("dune", "ocamlc", "ocamlopt", "ocamllex", "ocamlrun"))
     if any(metadata is None for metadata in tool_metadata):
         return _toolchain(root)
-    cache_key: tuple[object, ...] = (proofenv.MENHIR_SWITCH, str(bin_dir), lock_metadata, tool_metadata)
+    cache_key: tuple[object, ...] = (proofenv.MENHIR_SWITCH, str(bin_dir), proofenv.build_root(),
+                                    lock_metadata, tool_metadata)
     with _TOOLCHAIN_CACHE_LOCK:
-        if _TOOLCHAIN_CACHE is not None and _TOOLCHAIN_CACHE[0] == cache_key:
-            return _TOOLCHAIN_CACHE[1].copy()
+        if _TOOLCHAIN_CACHE is not None:
+            previous_key, previous = _TOOLCHAIN_CACHE
+            generator_metadata = _tool_file_metadata(_generator_executable(previous))
+            if previous_key == (*cache_key, generator_metadata):
+                return previous.copy()
     fresh = _toolchain(root)
+    generator_metadata = _tool_file_metadata(_generator_executable(fresh))
     with _TOOLCHAIN_CACHE_LOCK:
-        _TOOLCHAIN_CACHE = (cache_key, fresh.copy())
+        if generator_metadata is not None:
+            _TOOLCHAIN_CACHE = ((*cache_key, generator_metadata), fresh.copy())
     return fresh
 
 
@@ -192,15 +200,25 @@ def _inputs(root: Path) -> dict[str, str]:
     return {name: _digest(root / name) for name in INPUT_PATHS}
 
 
-def _commands() -> tuple[list[str], ...]:
+def _generator_executable(tools: dict[str, object]) -> Path:
+    generator = tools.get("menhir_executable")
+    if not isinstance(generator, str) or not Path(generator).is_absolute():
+        raise ValueError("parser toolchain did not select an absolute Menhir executable")
+    return Path(generator)
+
+
+def _commands(tools: dict[str, object]) -> tuple[list[str], ...]:
+    runtime = tools.get("bytecode_interpreter")
+    if not isinstance(runtime, str) or not Path(runtime).is_absolute():
+        raise ValueError("parser toolchain did not select an absolute bytecode interpreter")
     return (["ocamlc", "-c", "ast.ml"],
-            ["menhir", *GENERATION_FLAGS, "parser.mly"],
+            [str(_generator_executable(tools)), *GENERATION_FLAGS, "parser.mly"],
             ["ocamllex", "lexer.mll"],
             ["ocamlc", "-c", "parser.mli"],
             ["ocamlc", "-c", "parser.ml"],
             ["ocamlc", "-c", "lexer.ml"],
             ["ocamlc", "-c", "main.ml"],
-            ["ocamlc", "-runtime-search", "disable", "-o", "holdfast-parser",
+            ["ocamlc", "-use-runtime", runtime, "-o", "holdfast-parser",
              "ast.cmo", "parser.cmo", "lexer.cmo", "main.cmo"])
 
 
@@ -208,7 +226,7 @@ def _compile(root: Path, directory: Path, tools: dict[str, object]) -> Build:
     inputs = _inputs(root)
     for name in SOURCES:
         shutil.copyfile(root / "tools/toolchain/parser" / name, directory / name)
-    commands = _commands()
+    commands = _commands(tools)
     for arguments in commands:
         _run(_opam(arguments), directory)
     if _inputs(root) != inputs:
@@ -222,8 +240,10 @@ def _compile(root: Path, directory: Path, tools: dict[str, object]) -> Build:
         "inputs": inputs, "toolchain": tools, "commands": commands,
         "generated_sha256": outputs, "directory": str(directory),
     }
+    compiled = Build(directory, executable, receipt)
+    interpreter_digest(compiled)
     publish_report(directory / "receipt.json", receipt)
-    return Build(directory, executable, receipt)
+    return compiled
 
 
 def _work_root(root: Path) -> Path:
@@ -303,7 +323,7 @@ def _cache_hit(directory: Path, inputs: dict[str, str], tools: dict[str, object]
                 or receipt.get("scope") != "holdfast-syntax-only-development-parser"
                 or receipt.get("status") != "built" or receipt.get("inputs") != inputs
                 or receipt.get("toolchain") != tools or receipt.get("directory") != str(directory)
-                or receipt.get("commands") != list(_commands())):
+                or receipt.get("commands") != list(_commands(tools))):
             return None
         outputs = receipt.get("generated_sha256")
         if not isinstance(outputs, dict) or set(outputs) != {*GENERATED, "holdfast-parser"}:
@@ -312,9 +332,11 @@ def _cache_hit(directory: Path, inputs: dict[str, str], tools: dict[str, object]
             path = directory / name
             if path.is_symlink() or _digest(path) != outputs[name]:
                 return None
+        compiled = Build(directory, directory / "holdfast-parser", receipt)
+        interpreter_digest(compiled)
     except (OSError, ValueError, TypeError, RecursionError):
         return None
-    return Build(directory, directory / "holdfast-parser", receipt)
+    return compiled
 
 
 def _cache_leased(cache: Path, entry: Path) -> bool:
@@ -362,7 +384,7 @@ def cached_build(root: Path) -> Generator[Build]:
         with _file_lock(cache / "cache.lock", timeout=BUILD_TIMEOUT):
             inputs, tools = _inputs(root), _cached_toolchain(root)
             identity = json.dumps({"inputs": inputs,
-                                   "toolchain": tools, "commands": _commands()}, sort_keys=True)
+                                   "toolchain": tools, "commands": _commands(tools)}, sort_keys=True)
             key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
             entry = _current_cache_entry(cache)
             pointer_damaged = (cache / "current").exists() and entry is None
@@ -1080,7 +1102,7 @@ def _surface_layout_fixture(compiled: Build) -> str:
 
 
 def qualify(root: Path) -> dict[str, object]:
-    from toolchain import surface  # noqa: PLC0415
+    from toolchain import surface
 
     latest = _work_root(root) / "qualification.json"
     latest.unlink(missing_ok=True)

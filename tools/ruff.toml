@@ -17,6 +17,7 @@ select = [
     "E4",     # imports: E402 keeps the deliberate post-sys.path imports annotated
     "E7",     # statement-level errors: comparisons to None/True, bare `l` names
     "E9",     # syntax and IO errors
+    "W605",   # invalid escape sequences in string and bytes literals
     "ANN",    # annotation coverage, the group ty cannot supply
     "ARG",    # unused function, method, and lambda arguments
     "B",      # bugbear: zip without strict, mutable defaults, loop-variable capture
@@ -42,12 +43,11 @@ select = [
     "RUF",    # ruff's own
     "PLE",    # pylint errors: these are always defects
     "PLW",    # pylint warnings
-    "PLC",    # pylint conventions, including imports below the top of a file
+    "PLC",    # pylint conventions, less the import placement rule below
     "PLR",    # pylint refactorings, less the structural-count thresholds below
     "SIM",    # simplifications that are also clarifications
     "S",      # bandit, less the two process rules below
     "T10",    # no leftover debugger invocations
-    "TD",     # TODO comment formatting
     "TRY",    # exception handling, less the message-shape rule below
     "SLOT",   # __slots__ on the classes that want them
     "INT",    # printf-string correctness
@@ -67,6 +67,10 @@ ignore = [
     # and it is deliberate.
     "S603",
     "S607",
+
+    # CLI subcommands and platform-specific paths deliberately defer imports.
+    # TID253 and the gate's platform-import scan still check platform availability.
+    "PLC0415",
 
     # tryceratops' rule that an exception carry its message in its class rather than
     # at the raise site. The standard library does not work that way and neither

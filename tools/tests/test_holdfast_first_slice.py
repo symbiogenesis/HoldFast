@@ -934,6 +934,54 @@ def _packet_entry_abi() -> None:
             ensure(diagnostic in str(refused.exception), str(refused.exception))
 
 
+def _packet_frontend_correspondence() -> None:
+    root = TOOLS.parent
+    provenance, _ = holdfast_first_slice._reconstruct_lowering(root, compiler_available=False)
+    ensure(
+        provenance["gallina_sha256"] == "555e6c69448be0d085aa195050e2765253591c69003448a3c2e812577ae0dde6",
+        f"unexpected FirstSlice.v SHA-256: {provenance['gallina_sha256']}",
+    )
+    ensure(
+        provenance["lowered_c_sha256"] == "154f8734efb41ce8f3489bb680bfd4e010e1dd68c163716cb24829f83e65542f",
+        f"unexpected first_slice.c SHA-256: {provenance['lowered_c_sha256']}",
+    )
+    signatures = cast("list[dict[str, object]]", provenance["executable_signatures"])
+    ensure(
+        [entry["name"] for entry in signatures] == [
+            "WritePacket8", "CopyPacketToDst", "ComputePacketChecksum", "PrepareAndValidatePacket",
+        ],
+        f"unexpected executable_signatures: {signatures}",
+    )
+    calls = cast("list[dict[str, object]]", provenance["resolved_calls"])
+    ensure(
+        [(entry["caller"], entry["callee"]) for entry in calls] == [
+            ("PrepareAndValidatePacket", "ComputePacketChecksum"),
+            ("PrepareAndValidatePacket", "CopyPacketToDst"),
+        ],
+        f"unexpected resolved_calls: {calls}",
+    )
+    guards = cast("list[dict[str, object]]", provenance["partial_word_guards"])
+    ensure(
+        [(entry["declaration"], entry["operation"], entry["width"], entry["guard_theorem"]) for entry in guards] == [
+            ("ComputePacketChecksum", "+", "usize", "PacketSpanLayout.packet_usize_add_no_overflow"),
+            ("PrepareAndValidatePacket", "+", "usize", "PacketSpanLayout.packet_usize_add_no_overflow"),
+            ("PrepareAndValidatePacket", "+", "usize", "PacketSpanLayout.packet_usize_add_no_overflow"),
+        ],
+        f"unexpected partial_word_guards: {guards}",
+    )
+    source = (root / holdfast_first_slice.EXAMPLE).read_bytes()
+    with parser.cached_build(root) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    checked = holdfast_elaborate.elaborate(source, parsed)
+    with raises(ValueError, msg="unguarded u8 subtraction was accepted in provenance"):
+        holdfast_first_slice._lowering_provenance(
+            checked,
+            "",
+            [{"declaration": "Bad", "span": [0, 1], "kind": "binary", "operation": "-", "width": "u8",
+              "c_expression": "(a - b)"}],
+        )
+
+
 def cases() -> list[Case]:
     return [
         Case("capacity-invariance-and-restores-ensures-obligations", _capacity_invariance_and_contracts),
@@ -952,4 +1000,5 @@ def cases() -> list[Case]:
         Case("packet-lowering-refuses-reused-sibling-bindings", _packet_sibling_bindings_keep_representations, lane="guest"),
         Case("packet-contextual-literals-match-explicit-representations", _packet_contextual_literals, lane="guest"),
         Case("packet-lowering-requires-the-pilot-entry-abi", _packet_entry_abi, lane="guest"),
+        Case("packet-frontend-correspondence-and-partial-word-guards", _packet_frontend_correspondence, lane="guest"),
     ]

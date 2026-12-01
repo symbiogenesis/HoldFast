@@ -8,7 +8,7 @@
 All three presets require operation safety and evidence for authored exports.
 **Contracted** and **Complete** add obligations and coverage, which library
 proofs and automation can discharge.
-[Preset implementation](../../PLAN.md#q25bo)
+[Preset implementation](../assurance/completion-log.md#q25bo-implement-assurance-preset-selection-and-evidence-status)
 
 > **Optional specifications may be omitted. An exported promise must be discharged before its interface is accepted.**
 
@@ -30,6 +30,14 @@ govern binary admission. [Assurance tiers](https://github.com/symbiogenesis/Veri
 | Evidence endpoint | Which representation does the claim concern? | [Source-verified, artifact-connected or production-qualified](../assurance/verification-strategy.md#expected-developer-experience), with explicit assumptions |
 
 A build reports properties, scope, assumptions and endpoint. Source-level Complete supplies no machine-code theorem; a safety-certified executable need not prove every aspect of application intent.
+The locked mathematical `check-assurance` command reports at `source-verified`.
+Its default Complete scope covers the locked mathematical closure. The required
+properties are type safety, ownership, effects and functional contracts. An
+explicit request for a property without a source producer, such as bounded
+memory, refuses. Use `--replay` to establish exported proofs with Rocq and
+`rocqchk`. Skipped or failed replay cannot license proof-based optimization.
+Requests for an artifact-connected or production endpoint refuse with missing
+evidence, leaving the requested claims unestablished.
 
 Shared constructs retain their semantics across presets: overflow, evaluation order, ownership, exits and cancellation belong to the [language rules](../assurance/verification-strategy.md#feature-decisions). A checked operation retains its failure behavior; eliminating its check requires preservation on every admitted input.
 
@@ -84,8 +92,12 @@ assumptions. [Assumption policy](https://github.com/symbiogenesis/VerifiedOS/blo
 
 Every preset enforces public `requires` and `ensures`. Callers establish entry
 conditions. For those inputs, implementations establish postconditions, safety
-and resource duties. Independent review detects vacuity using valid entry
-witnesses and distinguishing negative cases.
+and resource duties. For locked mathematical packages, `check-assurance` under
+Complete refuses a public callable when its checked requirements prove its
+caller domain empty. Guard and range vacuity produce advisory findings.
+[Authoring lint policy](../tooling/authoring-tools.md#lint-policy)
+Independent review uses valid entry witnesses and distinguishing negative cases
+to assess contract adequacy.
 
 A checked boundary establishes a premise or result on explicit success.
 Its interface includes failure, effects and cost. External interfaces name
@@ -170,7 +182,7 @@ Complete requires property-by-boundary coverage, following the platform's [cover
 | --- | --- | --- |
 | Functional behavior | Specified request response | Express intent independently of implementation |
 | Safety | No invalid access on admitted inputs | Include foreign calls, callbacks, generated code, aliases and failures |
-| Resources | Admitted memory budget | Count stack, frames, metadata, retained buffers and reclamation delay |
+| Resources | Admitted memory budget | Count stack, frames, metadata and backing reservations for their full lifetimes, including foreign retention and reclamation delay |
 | Progress | Allowed terminal result per admitted request | Establish scheduler/device premises; fairness is no deadline |
 | Security | Policy confines authority and information | Functional equivalence and memory safety imply neither guarantee |
 | Executable correspondence | Source properties hold of shipped image | Connect lowering, optimization, linkage and runtime |
@@ -259,7 +271,7 @@ specifies checked interpretation and concrete-law requirements.
 | --- | --- | --- |
 | Policy semantics | Claim status and mixed-assurance rules on bounded core | Reject an unproved exported clause under every preset, a flag-only contract downgrade, scratch claims used as facts, invented invariants, unresolved safety goals, hidden assumptions and unjustified optimizations |
 | Ordinary application | Parser, collection and service using application interfaces alone | Add one checked public functional guarantee with executable reuse and show what a caller gains. [Trial](#ordinary-application-trial) |
-| Later systems boundary | Separately commissioned arena and hardware-facing async operation through cancellation, late completion, errors and exhaustion | Establish when backing becomes reusable under cancellation and quiescence rules; this extension is no first synchronous-release dependency |
+| Later systems boundary | [Fixed-capacity arena and hardware-facing async operation](../language/systems-profile.md#fixed-capacity-arena-trial) | Preserve state on capacity refusal, establish when backing becomes reusable, and account for the reservation under the admitted memory budget |
 | Complete release | Requirements over declared closure and endpoint | Dependency changes, callbacks, foreign interfaces and generated code invalidate affected evidence in test |
 | Maintenance | Representation change, concurrency, new failure path, replaced library | Separate executable/specification churn, proof repair, checking cost and target resources |
 
@@ -289,7 +301,7 @@ check a caller proof that needs the new guarantee. The proof must fail at the
 missing guarantee against the Safe interface and replay against the Contracted
 interface with current checked evidence. Record the established claim and its
 endpoint beside the declaration.
-[Q25br](../../PLAN.md#q25br) ·
+[Q25br](../assurance/completion-log.md#q25br-qualify-ordinary-applications-under-increasing-assurance) ·
 [Public-contract review](../assurance/workflow-contract.md#reviewing-a-public-contract-change)
 
 <a id="what-this-dossier-does-not-establish"></a>

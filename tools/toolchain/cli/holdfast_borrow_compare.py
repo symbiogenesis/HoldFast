@@ -382,7 +382,7 @@ def main(argv: list[str]) -> int:
         elif args.swiftc is not None:
             report = compare_swift(corpus.find_root(), args.swiftc)
         elif args.research_origins:
-            from toolchain import loan_research_compare  # noqa: PLC0415
+            from toolchain import loan_research_compare
 
             report = loan_research_compare.compare()
         else:

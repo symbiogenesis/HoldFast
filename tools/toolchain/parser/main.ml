@@ -1,19 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 (* Read one bounded UTF-8 source from stdin and emit a JSON syntax tree or diagnostic. *)
 
-let read_source () =
-  let bytes = Bytes.create (Ast.max_source_bytes + 1) in
-  let rec read count =
-    if count = Bytes.length bytes then count
-    else
-      let got = input stdin bytes count (Bytes.length bytes - count) in
-      if got = 0 then count else read (count + got)
-  in
-  let count = read 0 in
-  if count > Ast.max_source_bytes then
-    raise (Ast.Refusal ("limit", 0, "source exceeds 65536 bytes"));
-  Bytes.sub_string bytes 0 count
-
 let is_forbidden_codepoint cp =
   (cp < 0x20 && cp <> 0x09 && cp <> 0x0a && cp <> 0x0d)
   || cp = 0x7f
@@ -73,56 +60,12 @@ let validate_utf8 source =
   in
   walk 0
 
-let position source target =
-  let limit = min target (String.length source) in
-  let rec scan index line column =
-    if index >= limit then (line, column)
-    else match source.[index] with
-      | '\r' ->
-          let width = if index + 1 < limit && source.[index + 1] = '\n' then 2 else 1 in
-          scan (index + width) (line + 1) 1
-      | '\n' -> scan (index + 1) (line + 1) 1
-      | character when Char.code character land 0xc0 = 0x80 ->
-          scan (index + 1) line column
-      | _ -> scan (index + 1) line (column + 1)
-  in
-  scan 0 1 1
-
-let diagnostic source kind offset message =
-  let line, column = position source offset in
-  Ast.Object [("kind", Ast.String kind); ("line", Ast.Number line);
-              ("column", Ast.Number column); ("message", Ast.String message)]
-
-let classify_pure_failure state lexbuf default_offset history =
-  let next_is_equal () =
-    try Lexer.token state lexbuf = Parser.EQUAL
-    with _ -> false
-  in
-  match history with
-  | (curr_pos, Parser.CONST) :: (_, Parser.CONST) :: (_, Parser.PUBLIC) :: _ ->
-      ("syntax", curr_pos, "repeated const declaration modifier")
-  | (curr_pos, Parser.CONST) :: (_, Parser.CONST) :: _ ->
-      ("syntax", curr_pos, "repeated const parameter qualifier")
-  | (_, Parser.IDENT _) :: (type_pos, Parser.IDENT type_name) :: _ ->
-      ("unsupported", type_pos, "type '" ^ type_name ^ "' is outside Nat and bool")
-  | (type_pos, Parser.IDENT type_name) :: (_, (Parser.PUBLIC | Parser.LPAREN | Parser.COMMA)) :: _ ->
-      ("unsupported", type_pos, "type '" ^ type_name ^ "' is outside Nat and bool")
-  | (type_pos, Parser.IDENT type_name) :: (_, Parser.CONST) :: _ ->
-      if next_is_equal () then
-        ("syntax", type_pos, "const requires an explicit type before its name")
-      else
-        ("unsupported", type_pos, "type '" ^ type_name ^ "' is outside Nat and bool")
-  | _ ->
-      ("syntax", default_offset, "unexpected token or incomplete input")
-
 let parse_one ~surface ~layout source =
   let current = ref 0 in
   let history = ref [] in
   let state_ref = ref None in
   let lexbuf_ref = ref None in
-  let fail kind offset message =
-    (1, Ast.encode (diagnostic source kind offset message))
-  in
+  let fail = Ast.diagnostic source in
   try
     validate_utf8 source;
     let lexbuf = Lexing.from_string source in
@@ -148,27 +91,12 @@ let parse_one ~surface ~layout source =
   | Parser.Error ->
       (match surface, !state_ref, !lexbuf_ref with
        | false, Some state, Some lexbuf ->
-           let kind, offset, message = classify_pure_failure state lexbuf !current !history in
+           let kind, offset, message = Lexer.classify_pure_failure state lexbuf !current !history in
            fail kind offset message
        | _ ->
            fail "syntax" !current "unexpected token or incomplete input")
   | Stack_overflow -> fail "limit" !current "native parser stack limit exceeded"
   | Sys_error message -> fail "io" !current message
-
-let run_single ~surface ~layout =
-  let source = ref "" in
-  try
-    source := read_source ();
-    let code, payload = parse_one ~surface ~layout !source in
-    print_endline payload;
-    if code <> 0 then exit code
-  with
-  | Ast.Refusal (kind, offset, message) ->
-      print_endline (Ast.encode (diagnostic !source kind offset message));
-      exit 1
-  | Sys_error message ->
-      print_endline (Ast.encode (diagnostic !source "io" 0 message));
-      exit 1
 
 let run_batch () =
   try
@@ -196,18 +124,12 @@ let run_batch () =
       match mode_flags with
       | Some (surface, layout) when count >= 0 && count <= Ast.max_source_bytes ->
           let source = really_input_string stdin count in
-          let code, payload = parse_one ~surface ~layout source in
-          output_string stdout (string_of_int code ^ " " ^ payload ^ "\n");
-          flush stdout
+          Ast.write_batch (parse_one ~surface ~layout source)
       | Some _ ->
-          let payload = Ast.encode (diagnostic "" "limit" 0 "source exceeds 65536 bytes") in
-          output_string stdout ("1 " ^ payload ^ "\n");
-          flush stdout;
+          Ast.write_batch (Ast.diagnostic "" "limit" 0 Ast.source_limit);
           raise End_of_file
       | None ->
-          let payload = Ast.encode (diagnostic "" "syntax" 0 "invalid batch request header") in
-          output_string stdout ("1 " ^ payload ^ "\n");
-          flush stdout;
+          Ast.write_batch (Ast.diagnostic "" "syntax" 0 "invalid batch request header");
           raise End_of_file
     done
   with End_of_file -> ()
@@ -216,10 +138,9 @@ let () =
   set_binary_mode_in stdin true;
   set_binary_mode_out stdout true;
   match Array.to_list Sys.argv with
-  | [_] -> run_single ~surface:false ~layout:false
-  | [_; "--surface"] -> run_single ~surface:true ~layout:false
-  | [_; "--surface-layout"] -> run_single ~surface:true ~layout:true
+  | [_] -> Ast.run_single (parse_one ~surface:false ~layout:false)
+  | [_; "--surface"] -> Ast.run_single (parse_one ~surface:true ~layout:false)
+  | [_; "--surface-layout"] -> Ast.run_single (parse_one ~surface:true ~layout:true)
   | [_; "--batch"] -> run_batch ()
   | _ ->
-      print_endline (Ast.encode (diagnostic "" "syntax" 0 "expected no arguments, --surface or --surface-layout"));
-      exit 1
+      Ast.write_single (Ast.diagnostic "" "syntax" 0 "expected no arguments, --surface or --surface-layout")

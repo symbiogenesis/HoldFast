@@ -10,8 +10,9 @@ or a command for its options.
 | --- | --- | --- |
 | `python tools/run.py validate` | host / guest | Run the static gate and behavioral suite sequentially with bounded worker concurrency |
 | `python tools/run.py validate --full` | host + guest | Run the complete local development qualification profile with native prerequisites required |
-| `python tools/run.py validate --static` | host / guest | Run Python and Markdown checks |
+| `python tools/run.py validate --static` | host / guest | Run the portable static gate used in CI |
 | `python tools/run.py gate` | host / guest | Run `check`, `markdown`, and `typecheck` in one verdict |
+| `python tools/run.py gate --portable` | host / guest | Run the static gate with the checks that can run without the native HoldFast parser |
 | `python tools/run.py check` | host / guest | Check [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
 | `python tools/run.py check --fix` | host / guest | Refresh only the generated estimate table in [PLAN.md](../PLAN.md#current-summary), then run all `check` rules |
 | `python tools/run.py markdown` | host / guest | Validate `tools/rumdl.toml` and run closed-world `rumdl` Markdown linting across the corpus |
@@ -42,7 +43,7 @@ or a command for its options.
 | `python tools/run.py holdfast-parser lock-package WORKSPACE NAME REVISION --output LOCK` | guest | Resolve and bind the explicit local dependency closure for the [mathematical batch target](../docs/tooling/elaboration-prototype.md#locked-mathematical-packages) |
 | `python tools/run.py holdfast-parser build-package WORKSPACE LOCK [--output BUNDLE] [--borrow-origins]` | guest | Check the locked module graph, elaborate in dependency order and optionally publish the bound Gallina bundle or report [observed return origins](../docs/language/loan-analysis.md#borrow-research-trials) |
 | `python tools/run.py holdfast-parser diff-contract BASELINE CANDIDATE [--human]` | guest | Compare [authored public declarations and effect clauses](../docs/language/first-release.md#public-api-evolution) for one module and optionally render a plain-text PR audit summary |
-| `python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK [--preset safe\|contracted\|complete] [--replay]` | guest | Evaluate a locked package under the [assurance policy](../docs/extensions/assurance-profiles.md#claim-status-and-what-each-status-licenses), enforcing mixed-linking and policy refusals |
+| `python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK [--preset safe\|contracted\|complete] [--replay]` | guest | Evaluate a locked package under the [assurance policy](../docs/extensions/assurance-profiles.md#claim-status-and-what-each-status-licenses). Use `--replay` to establish exported proofs. |
 | `python tools/run.py holdfast-parser compare-package-evidence B_WS B_LOCK C_WS C_LOCK [--human]` | guest | Compare locked package guarantees, transitive assumptions, and opaque client Rocq replay under the [upgrade contract](../docs/assurance/workflow-contract.md#reviewing-a-public-contract-change) |
 | `python tools/run.py holdfast-parser derive-codec SOURCE TYPE_NAME --wire-format SPEC` | guest | Reify a union descriptor and hygienically derive and elaborate a bounded codec under the [metaprogramming contract](../docs/extensions/metaprogramming.md#typed-introspection-and-derivation) |
 | `python tools/run.py holdfast-parser inspect-math SOURCE [--workspace WS --lock LOCK [--module NAME]] [--output FILE] [--snapshot FILE --gallina MODULE.v --query REQ]` | guest | Export or offline-verify mathematical [compiler inspection snapshots](../docs/tooling/tooling-protocols.md#mathematical-generated-origins) and query authored locations from exact Gallina bytes |
@@ -79,6 +80,7 @@ or a command for its options.
 | `python tools/run.py holdfast-parser emit-web SOURCE FUNCTION --output MODULE.mjs` | guest | Export one [Boolean function](../docs/tooling/pure-prototype.md#boolean-web-output) after exhaustive Node execution and kernel replay |
 | `python tools/run.py holdfast-parser qualify-web` | guest | Check four independent Boolean web-client tables and two corrupted output modules |
 | `python tools/run.py holdfast-parser source-map SOURCE --output NEW_DIRECTORY` | guest | Export mathematical Gallina and its [generated-source map](../docs/tooling/tooling-protocols.md#generated-source-maps) for source and proof lookup |
+| `python tools/run.py holdfast-parser packet-protected-entry --ccomp FILE` | guest | Retain three bounded Sail runs through the [development packet entry](../docs/language/first-release.md#foreign-entry) using the selected contained compiler and model configuration |
 | `python tools/run.py holdfast-parser packet-example HEX` | guest | Execute the [packet walkthrough](../docs/tooling/packet-walkthrough.md) on up to eight input bytes using the lowered C and a local C11 compiler |
 
 Repeat `prepare --path` for multiple files. Add `--check` for a read-only verdict.
@@ -156,9 +158,13 @@ evidence remain separate.
 [Pure parser comparison](../docs/tooling/parser.md#pure-parser-comparison) ·
 [First-slice qualification](../docs/language/first-release.md#first-slice-qualification)
 
-`validate --static` runs `typecheck` and `markdown`, as on stock Ubuntu and
-Windows CI runners. `gate` also checks authored examples with the native
-checked parser, using WSL on Windows.
+`validate --static` runs `gate --portable` on Ubuntu and Windows CI runners.
+It checks Python, Markdown, and repository rules including licensing, Unicode
+and whitespace, source-comment links, playground bindings, editor asset
+consistency, the Rocq kernel profile, and plan-summary arithmetic. The full
+`gate` also validates the pure source and marked documentation examples and
+checks embedded playground example formatting with the native checked parser,
+using WSL on Windows.
 The Linux CI job also audits GitHub Actions definitions with the locked
 `zizmor` CLI in offline mode.
 [CI workflow](../.github/workflows/static.yml) · [Git workflow](../AGENTS.md#git-workflow-and-worktrees)
@@ -184,17 +190,30 @@ headers in Linux or WSL. On Ubuntu, the packages are `opam`, `build-essential`,
 From the HoldFast checkout, create and import the switches using the default repository.
 
 ```sh
-opam switch create holdfast-menhir-20260209-ocaml-5.5.2 --repos=default --empty --no-switch
-opam switch import tools/opam/menhir.lock --switch=holdfast-menhir-20260209-ocaml-5.5.2
+opam switch create holdfast-menhir-ocaml-5.5.2 --repos=default --empty --no-switch
+opam switch import tools/opam/menhir.lock --switch=holdfast-menhir-ocaml-5.5.2
 opam switch create holdfast-rocq-9.3.0-ocaml-5.4.1 --repos=default --empty --no-switch
 opam switch import tools/opam/rocq.lock --switch=holdfast-rocq-9.3.0-ocaml-5.4.1
 ```
 
-The development parser uses the Menhir switch. The checked parser also uses the
-Rocq switch for proof replay and extraction. Separate prefixes keep the proof
-runtime inventory scoped to the proof switch. Each switch pins its own OCaml
-compiler.
+The development and checked parsers build the pinned Menhir fork with the
+Menhir switch's Dune and OCaml. The checked parser uses the Rocq switch for
+proof replay and extraction. Separate prefixes keep the proof runtime
+inventory scoped to the proof switch. Each switch pins its own OCaml compiler.
 [Parser qualification](../docs/tooling/parser.md) · [Packet replay](../docs/language/first-release.md#first-slice-qualification)
+
+On a cold build, Git in the native guest needs read access to the Menhir fork.
+For an offline build, make the filtered source archive from a checkout of the
+fork and supply it to `holdfast-parser support`. The archive is checked against
+the pinned digest and cached for both parser routes.
+
+```sh
+menhir_rev=48584ba907991fedd139fe450b2ca3b15e4d132c
+git -C /path/to/Menhir -c tar.umask=0000 -c core.autocrlf=false -c core.eol=lf archive --format=tar \
+    --prefix="Menhir-$menhir_rev/" "$menhir_rev" -- . \
+    ':(exclude)releases' ':(exclude)benchmarks' ':(exclude)test' ':(exclude)www' > menhir.tar
+python3 tools/run.py holdfast-parser support --archive menhir.tar
+```
 
 Full validation also needs Node.js, `readelf` from `binutils`, and the
 VerifiedOS `sail_riscv_sim` executable with its `config/verifiedos.json` profile.
@@ -216,10 +235,19 @@ Linux. For Windows dispatch, `wsl -u root -e python3 --version` must also report
 the required minor. When installing for that WSL user, set `UV_PYTHON_BIN_DIR`
 to `/usr/local/bin` so the dispatcher can find `python3`.
 
+`check` uses [Oxlint](../THIRD-PARTY.md#javascript-linter) to enforce JavaScript
+syntax and `no-undef` on tracked JavaScript files. The
+[configuration](../.oxlintrc.json) assigns browser, Node.js, and Tree-sitter
+globals to their respective files. The gate refuses inline lint disable
+directives. The first run on Windows or Linux downloads the pinned release
+archive and verifies its digest. Later runs can use the verified executable
+cached under `out/oxlint/`.
+
 The [dependency audit workflow](../.github/workflows/dependency-audit.yml) runs
 the same dependency command used for local reviews. The audit needs network
 access to upstream registries, release and advisory APIs. It requires the pinned
-Python minor and `uv` for the locked Python advisory check.
+Python minor and `uv` for the locked Python advisory check. The native audit
+uses the installed Git credential helper to check the Menhir fork revision.
 
 ```text
 python tools/run.py dependencies --report out/dependency-audit.json
@@ -259,7 +287,7 @@ findings, and the validation performed with the release evidence.
 | [Python lock](uv.lock) and [SARIF qualification inputs](../THIRD-PARTY.md#independent-sarif-importer) | Audit the locked packages and verify the OASIS schema's published bytes against the recorded digest. Inspect release notes for changed packages. |
 | [CI actions](../.github/workflows/) and [Python and uv bootstrap](pyproject.toml) | Check advisories for selected action revisions, their upstream production npm locks, and interpreter and installer versions. |
 | [Browser bundle and its build inputs](../THIRD-PARTY.md#browser-editor-assets) | Check advisories and bundled dependency notices for the exact npm versions. Rebuild and test the published assets in the recorded browser runtime. |
-| [Menhir lock](opam/menhir.lock), [Rocq lock](opam/rocq.lock), [Sail simulator](#native-tooling), and [other qualification tools](../THIRD-PARTY.md) | Check advisories for the locked packages, the frozen Ante Cargo lock, and separately provisioned binaries, wheels, and clients. Recheck recorded hashes, including the [copy-service replay inputs](#copy-service-trial-replay), and rerun the affected qualifications. |
+| [Menhir fork](../THIRD-PARTY.md#development-parser-generator), [Menhir lock](opam/menhir.lock), [Rocq lock](opam/rocq.lock), [Sail simulator](#native-tooling), and [other qualification tools](../THIRD-PARTY.md) | Check advisories for the locked packages, the frozen Ante Cargo lock, and separately provisioned binaries, wheels, and clients. Recheck recorded hashes, including the [copy-service replay inputs](#copy-service-trial-replay), and rerun the affected qualifications. |
 
 <a id="checked-references-in-source-comments"></a>
 

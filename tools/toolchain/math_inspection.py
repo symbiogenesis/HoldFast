@@ -1001,7 +1001,7 @@ def _open_goal_obligations(
     obligations: list[dict[str, object]] = []
     diagnostics: list[dict[str, object]] = []
 
-    from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError  # noqa: PLC0415
+    from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError
 
     hole_nodes = sorted(
         (node for node in nodes(cast("parser.Json", cast("object", ast))) if node.get("kind") == "hole"),
@@ -1199,7 +1199,7 @@ def inspect_math_source(
     target: str = TARGET,
 ) -> MathSnapshot:
     """Inspect one standalone mathematical HoldFast source buffer."""
-    from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError  # noqa: PLC0415
+    from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError
 
     dependencies: dict[str, str] = {}
     with parser.cached_build(root) as compiled:

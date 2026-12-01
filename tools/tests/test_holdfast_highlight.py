@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
-from toolchain import checks, highlight, node_runtime
+from toolchain import highlight, javascript, node_runtime
 from toolchain import highlight_qualification as qualification
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -120,10 +120,28 @@ def _html_and_coordinates() -> None:
 
 def _javascript_dsl() -> None:
     grammar = highlight.tree_sitter_grammar(ROOT)
-    ensure(checks._js_module_findings("tools/editor/tree-sitter/grammar.js", grammar) == [], "real DSL globals were refused")
-    findings = checks._js_module_findings("tools/editor/tree-sitter/grammar.js", grammar + "\nunknownHook();\n")
-    ensure(any("unknownHook" in finding for finding in findings), "DSL allowance hid an undeclared identifier")
-    ensure(bool(checks._js_module_findings("other.js", "grammar();")), "DSL globals escaped their grammar owner")
+    executable = javascript.executable(ROOT)
+    with (tempfile.TemporaryDirectory(prefix="holdfast-grammar-lint-") as temporary,
+          patch.object(javascript, "executable", return_value=executable)):
+        root = Path(temporary)
+        shutil.copyfile(ROOT / ".oxlintrc.json", root / ".oxlintrc.json")
+        path = "tools/editor/tree-sitter/grammar.js"
+        source = root / path
+        source.parent.mkdir(parents=True)
+        source.write_text(grammar, encoding="utf-8")
+        clean = javascript.lint_findings(root, [path])
+        ensure(clean == [], f"real DSL globals were refused: {clean!r}")
+
+        source.write_text(grammar + "\nunknownHook();\n", encoding="utf-8")
+        findings = javascript.lint_findings(root, [path])
+        ensure(any("unknownHook" in finding for finding in findings),
+               f"DSL allowance hid an undeclared identifier: {findings!r}")
+
+        other = source.with_name("other.js")
+        other.write_text("grammar();\n", encoding="utf-8")
+        found_outside = javascript.lint_findings(root, [other.relative_to(root).as_posix()])
+        ensure(any("no-undef" in finding for finding in found_outside),
+               f"DSL globals escaped their grammar owner: {found_outside!r}")
 
 
 def cases() -> list[Case]:

@@ -12,18 +12,19 @@ from unittest.mock import patch
 
 import toolchain as holdfast
 from tests.harness import Case, ensure, raises
+from toolchain import menhir_fork
 from toolchain import parser as holdfast_parser
 from toolchain import parser_checked as checked
 
 
 def _tar(files: dict[str, bytes]) -> bytes:
     stream = io.BytesIO()
-    with tarfile.open(fileobj=stream, mode="w:gz") as bundle:
-        root = tarfile.TarInfo("release")
+    with tarfile.open(fileobj=stream, mode="w:") as bundle:
+        root = tarfile.TarInfo(menhir_fork.SOURCE_DIRECTORY)
         root.type = tarfile.DIRTYPE
         bundle.addfile(root)
         for name, contents in files.items():
-            member = tarfile.TarInfo(f"release/{name}")
+            member = tarfile.TarInfo(f"{menhir_fork.SOURCE_DIRECTORY}/{name}")
             member.size = len(contents)
             bundle.addfile(member, io.BytesIO(contents))
     return stream.getvalue()
@@ -40,14 +41,19 @@ def _archive_controls() -> None:
     files = _files()
     licenses = {name: checked._sha256(files[name]) for name in checked.LICENSES}
     version = checked._sha256(files["coq-menhirlib/src/Version.v"])
+    validator = checked._sha256(files["coq-menhirlib/src/Validator_complete.v"])
     original = _tar(files)
-    with patch.object(checked, "LICENSES", licenses), patch.object(checked, "VERSION_SHA256", version):
-        with patch.object(checked, "ARCHIVE_SHA512", hashlib.sha512(original).hexdigest()):
-            ensure(checked._release_sources(original) == files, "authenticated selected sources changed")
+    with (
+        patch.object(checked, "LICENSES", licenses),
+        patch.object(checked, "VERSION_SHA256", version),
+        patch.object(checked, "VALIDATOR_COMPLETE_SHA256", validator),
+    ):
+        with patch.object(menhir_fork, "ARCHIVE_SHA512", hashlib.sha512(original).hexdigest()):
+            ensure(checked._support_sources(original) == files, "authenticated selected sources changed")
             with raises(ValueError, msg="corrupt archive consumed") as raised:
-                checked._release_sources(original + b"corruption")
+                checked._support_sources(original + b"corruption")
             ensure("digest" in str(raised.exception), "archive corruption lost its cause")
-        for change in ("missing", "license", "version", "escape"):
+        for change in ("missing", "license", "version", "validator", "escape"):
             changed = dict(files)
             if change == "missing":
                 changed.pop("coq-menhirlib/src/Main.v")
@@ -55,73 +61,29 @@ def _archive_controls() -> None:
                 changed["coq-menhirlib/LICENSE"] += b"changed"
             elif change == "version":
                 changed["coq-menhirlib/src/Version.v"] = b"Definition require_unreleased := tt.\n"
+            elif change == "validator":
+                changed["coq-menhirlib/src/Validator_complete.v"] += b"changed"
             else:
                 changed["../escape"] = b"unsafe"
             archive = _tar(changed)
             with (
-                patch.object(checked, "ARCHIVE_SHA512", hashlib.sha512(archive).hexdigest()),
+                patch.object(menhir_fork, "ARCHIVE_SHA512", hashlib.sha512(archive).hexdigest()),
                 raises(ValueError, msg=f"unsupported {change} archive accepted"),
             ):
-                checked._release_sources(archive)
+                checked._support_sources(archive)
 
 
-def _proof_footprint() -> None:
-    # Original authored fixtures: no upstream proof text is incorporated here.
-    original = b"".join(f"Definition {name} : nat.\nrefine 0.\nProof.\nexact 0.\nDefined.\n".encode()
-                         for name in checked.TARGETS)
-    candidate = original.replace(b"refine 0.\nProof.\n", b"Proof.\nrefine 0.\n")
-    reference = original.replace(b"Proof.\n", b"")
-    with patch.object(checked, "INTERPRETER_SHA256", checked._sha256(original)), \
-            patch.object(checked, "CANDIDATE_SHA256", checked._sha256(candidate)), \
-            patch.object(checked, "REFERENCE_SHA256", checked._sha256(reference)):
-        ensure(checked._repair_interpreter_proof_openings(original) == candidate, "repair changed more than proof openings")
-        ensure(checked._repair_interpreter_proof_openings(original, reference=True) == reference, "diagnostic twin changed terms")
-        for source in (original + b"changed", candidate):
-            with raises(ValueError, msg="repair accepted different or already modified source") as raised:
-                checked._repair_interpreter_proof_openings(source)
-            ensure("unsupported" in str(raised.exception), "unsupported source repair lost its cause")
-        with patch.object(checked, "CANDIDATE_SHA256", "0" * 64):
-            with raises(ValueError, msg="unexpected repaired bytes accepted") as raised:
-                checked._repair_interpreter_proof_openings(original)
-            ensure("reviewed candidate" in str(raised.exception), "changed repair digest lost its cause")
-
-
-def _validator_items_map_footprint() -> None:
-    original = (
-        b"Proof.\n"
-        b"  intros -> Hval1 Hval2 Val st prod fut lookahead (pos & -> & Hlookahead).\n"
-        b"  rewrite /forallb_items StateProdPosMap.fold_1 in Val.\n"
-        b"  assert (match future_of_prod prod pos with\n"
-        b"          | [] => b1 st prod pos (find_items_map (items_map ()) st prod pos)\n"
-        b"          | s :: fut' => b2 st prod pos (find_items_map (items_map ()) st prod pos) s fut'\n"
-        b"          end = true).\n"
-        b"  - unfold find_items_map in *.\n"
-        b"    assert (Hfind := @StateProdPosMap.find_2 _ (items_map ()) (st, prod, pos)).\n"
-    )
-    candidate = (
-        b"Proof.\n"
-        b"  intros Him Hval1 Hval2 Val st prod fut lookahead (pos & -> & Hlookahead).\n"
-        b"  rewrite -Him in Hlookahead.\n"
-        b"  rewrite /forallb_items StateProdPosMap.fold_1 in Val.\n"
-        b"  assert (match future_of_prod prod pos with\n"
-        b"          | [] => b1 st prod pos (find_items_map im st prod pos)\n"
-        b"          | s :: fut' => b2 st prod pos (find_items_map im st prod pos) s fut'\n"
-        b"          end = true).\n"
-        b"  - unfold find_items_map in *.\n"
-        b"    assert (Hfind := @StateProdPosMap.find_2 _ im (st, prod, pos)).\n"
-    )
-    with patch.object(checked, "VALIDATOR_COMPLETE_SHA256", checked._sha256(original)), \
-            patch.object(checked, "VALIDATOR_COMPLETE_CANDIDATE_SHA256", checked._sha256(candidate)):
-        ensure(checked._repair_validator_items_map(original) == candidate, "items_map repair changed unexpected bytes")
-        ensure(checked._repair_validator_items_map(original, reference=True) == original, "reference items_map changed")
-        for source in (original + b"changed", candidate):
-            with raises(ValueError, msg="Validator_complete repair accepted unexpected source") as raised:
-                checked._repair_validator_items_map(source)
-            ensure("unsupported" in str(raised.exception), "unsupported Validator_complete source lost its cause")
-        with patch.object(checked, "VALIDATOR_COMPLETE_CANDIDATE_SHA256", "0" * 64):
-            with raises(ValueError, msg="unexpected Validator_complete repaired bytes accepted") as raised:
-                checked._repair_validator_items_map(original)
-            ensure("reviewed candidate" in str(raised.exception), "changed Validator_complete digest lost its cause")
+def _support_stage() -> None:
+    files = _files()
+    expected = {path.removeprefix("coq-menhirlib/src/"): content for path, content in files.items()
+                if path.startswith("coq-menhirlib/src/")}
+    expected["LICENSE.generator"] = files["LICENSE"]
+    expected["LICENSE.support"] = files["coq-menhirlib/LICENSE"]
+    with tempfile.TemporaryDirectory(prefix="holdfast-support-stage-") as temporary:
+        stage = Path(temporary) / "stage"
+        checked._stage(files, stage)
+        ensure({path.name: path.read_bytes() for path in stage.iterdir()} == expected,
+               "support staging changed authenticated source or omitted license notices")
 
 
 def _checked_grammar_sources_and_assumptions() -> None:
@@ -209,8 +171,10 @@ def _toolchain_controls() -> None:
         locks = directory / "tools/opam"
         locks.mkdir(parents=True)
         menhir_lock = locks / "menhir.lock"
+        dune_version = "3.24.2"
+        generator_packages = f'"dune.{dune_version}" "ocaml-base-compiler.{checked.proofenv.MENHIR_OCAML_VERSION}"'
         menhir_lock.write_text(
-            f'"menhir.{checked.RELEASE}"\n"ocaml-base-compiler.{checked.proofenv.MENHIR_OCAML_VERSION}"\n', encoding="utf-8",
+            f"roots: [{generator_packages}]\ninstalled: [{generator_packages}]\n", encoding="utf-8",
         )
         (locks / "rocq.lock").write_text(
             f'"rocq-core.{checked.proofenv.ROCQ_VERSION}"\n'
@@ -220,23 +184,26 @@ def _toolchain_controls() -> None:
             '"conf-gmp.5"\n',
             encoding="utf-8",
         )
-        for name in ("rocq", "rocqchk", "ocamlc", "ocamlopt", "ocamllex", "menhir"):
+        for name in ("rocq", "rocqchk", "ocamlc", "ocamlopt", "ocamllex", "dune"):
             (directory / name).write_bytes(b"tool identity")
         expected = [
             f"The Rocq Prover, version {checked.proofenv.ROCQ_VERSION}",
             checked.proofenv.ROCQ_OCAML_VERSION,
             str(directory),
-            f"menhir, version {checked.RELEASE}",
+            dune_version,
+            checked.proofenv.MENHIR_OCAML_VERSION,
             str(directory),
         ]
         with patch.object(checked, "_run", side_effect=expected):
             identity = checked._toolchain(directory, directory, [])
         digests = identity["binary_sha256"]
-        ensure(isinstance(digests, dict) and len(digests) == 6, "support tools lost executable identities")
+        expected_names = {"rocq", "rocqchk", "ocamlc", "ocamlopt", "ocamllex",
+                          "menhir_switch_dune", "menhir_switch_ocamlc", "menhir_switch_ocamlopt"}
+        ensure(isinstance(digests, dict) and digests.keys() == expected_names, "support tools lost executable identities")
         runtime_tcb = identity.get("runtime_tcb")
         ensure(isinstance(runtime_tcb, dict) and "zarith" in runtime_tcb,
                "support tools omitted locked runtime TCB metadata")
-        for index in (0, 1, 2, 3, 4):
+        for index in range(len(expected)):
             changed = [*expected]
             changed[index] = "different identity"
             with (
@@ -244,7 +211,7 @@ def _toolchain_controls() -> None:
                 raises(ValueError, msg="unsupported tool identity accepted"),
             ):
                 checked._toolchain(directory, directory, [])
-        menhir_lock.write_text('"menhir.different"\n', encoding="utf-8")
+        menhir_lock.write_text('roots: ["dune.different"]\n', encoding="utf-8")
         with patch.object(checked, "_run") as run:
             with raises(ValueError, msg="support source disagreed with locked generator") as raised:
                 checked._toolchain(directory, directory, [])
@@ -255,14 +222,14 @@ def _toolchain_controls() -> None:
 def _changed_observations() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-support-observations-") as temporary:
         root = Path(temporary)
-        candidate, reference = root / "candidate", root / "reference"
+        candidate, repeat = root / "candidate", root / "repeat"
         candidate.mkdir()
-        reference.mkdir()
-        guard = f"Definition guard := Version.require_{checked.RELEASE}.\n"
-        files = {candidate / "Frozen.v": checked.FROZEN_QUERY, reference / "Frozen.v": checked.FROZEN_QUERY,
+        repeat.mkdir()
+        guard = f"Definition guard := Version.{checked.VERSION_GUARD}.\n"
+        files = {candidate / "Frozen.v": checked.FROZEN_QUERY, repeat / "Frozen.v": checked.FROZEN_QUERY,
                  candidate / "Assumptions.v": checked.ASSUMPTIONS_QUERY,
                  candidate / "VersionAccepted.v": guard,
-                 candidate / "VersionRefused.v": guard.replace(f"require_{checked.RELEASE}", "require_unreleased"),
+                 candidate / "VersionRefused.v": guard.replace(checked.VERSION_GUARD, checked.RELEASE_GUARD),
                  root / "run.stdout": "Closed under the global context\n", root / "run.stderr": ""}
         steps: list[dict[str, object]] = [{"stdout": str(root / "run.stdout"), "stderr": str(root / "run.stderr"),
                                          "stdout_sha256": checked._sha256(files[root / "run.stdout"].encode()),
@@ -273,7 +240,7 @@ def _changed_observations() -> None:
             if changed is not None:
                 changed.write_bytes(b"substituted observation")
             try:
-                checked._observations(candidate, reference, guard, steps)
+                checked._observations(candidate, repeat, guard, steps)
             except ValueError as error:
                 ensure(changed is not None and "changed" in str(error), "unexpected observation refusal")
             else:
@@ -429,8 +396,7 @@ def cases() -> list[Case]:
     return [Case("independent-checked-runtime-variants", _runtime_variants),
             Case("win32-fast-native-probe-and-fallback", _win32_fast_probe_and_fallback),
             Case("immutable-source-and-version-controls", _archive_controls),
-            Case("proof-opening-byte-footprint", _proof_footprint),
-            Case("validator-items-map-byte-footprint", _validator_items_map_footprint),
+            Case("immutable-support-stage-and-license-notices", _support_stage),
             Case("pure-grammar-view-and-closed-assumptions", _checked_grammar_sources_and_assumptions),
             Case("bounded-command-and-negative-verdict-controls", _process_controls),
             Case("locked-generator-and-prover-controls", _toolchain_controls),

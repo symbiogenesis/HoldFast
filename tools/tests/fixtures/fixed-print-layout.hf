@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+module PrintLayout;
+
+// A print preview lays two equal-width panels side by side. The ink trace
+// has its own width, does not affect the preview, and uses no panel values.
+// The plate charge tallies a setup, a proof, and a production impression.
+public definition Nat PlateCharge(Nat marks) => marks + marks + marks;
+
+public definition Vec<Nat, (columns + columns)> Deliver(
+    Nat columns,
+    Nat inkColumns,
+    Vec<Nat, (columns + columns)> printable,
+    Vec<Nat, inkColumns> ink
+) => printable;

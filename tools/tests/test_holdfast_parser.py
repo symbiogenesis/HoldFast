@@ -177,19 +177,25 @@ def _located_tree_bounds() -> None:
 
 def _versions() -> None:
     root = TOOLS.parent
-    locked = parser._locked_versions(root)
-    expected = [f"menhir, version {locked['menhir']}", locked["ocaml-base-compiler"],
+    generator = root / "menhir"
+    locked = parser.menhir_fork.locked_versions(root)
+    expected = [f"menhir, version {parser.menhir_fork.GENERATOR_VERSION}", locked["ocaml-base-compiler"],
                 f"The OCaml lexer generator, version {locked['ocaml-base-compiler']}", str(root)]
-    with patch.object(parser, "_run", side_effect=expected), patch.object(parser, "_digest", return_value="a" * 64):
-        result = parser._toolchain(root)
-    ensure(result["ocamlc"] == locked["ocaml-base-compiler"], "accepted compiler differs from lock")
-    for index in range(3):
-        changed = [*expected]
-        changed[index] = "different version"
-        with patch.object(parser, "_run", side_effect=changed):
-            with raises(ValueError, msg="different parser toolchain accepted") as raised:
-                parser._toolchain(root)
-            ensure("identity differs" in str(raised.exception), "version refusal missing")
+    with patch.object(parser.menhir_fork, "ensure_generator", return_value=generator):
+        with patch.object(parser, "_run", side_effect=expected), patch.object(parser, "_digest", return_value="a" * 64):
+            result = parser._toolchain(root)
+        ensure(result["ocamlc"] == locked["ocaml-base-compiler"], "accepted compiler differs from lock")
+        ensure(result["bytecode_interpreter"] == str(root / "ocamlrun"), "compiler receipt lost the selected runtime path")
+        ensure(result["menhir_revision"] == parser.menhir_fork.SOURCE_REVISION
+               and parser._commands(result)[1] == [str(generator), *parser.GENERATION_FLAGS, "parser.mly"],
+               "parser generation lost the pinned fork executable")
+        for index in range(3):
+            changed = [*expected]
+            changed[index] = "different version"
+            with patch.object(parser, "_run", side_effect=changed):
+                with raises(ValueError, msg="different parser toolchain accepted") as raised:
+                    parser._toolchain(root)
+                ensure("identity differs" in str(raised.exception), "version refusal missing")
 
 
 def _failed_build() -> None:
@@ -203,7 +209,8 @@ def _failed_build() -> None:
         output.mkdir()
         with patch.object(parser, "_run", side_effect=RuntimeError("generator refused grammar")):
             with raises(RuntimeError, msg="failed generator acquired a build") as raised:
-                parser._compile(root, output, {})
+                parser._compile(root, output, {"bytecode_interpreter": str(root / "ocamlrun"),
+                                               "menhir_executable": str(root / "menhir")})
             ensure("refused grammar" in str(raised.exception), "generator failure hidden")
         ensure(not (output / "receipt.json").exists(), "failed build left a passing receipt")
 
@@ -338,6 +345,21 @@ def _batch_worker_parity() -> None:
         (b"module M; public definition Nat F(Nat x) => x + 1;", True, True),
     )
     with parser.cached_build(root) as compiled:
+        toolchain = compiled.receipt["toolchain"]
+        if not isinstance(toolchain, dict) or not isinstance(binaries := toolchain.get("binary_sha256"), dict):
+            raise TypeError("parser build omitted its toolchain")
+        runtime = parser.bytecode_interpreter(compiled.executable)
+        ensure(str(runtime) == toolchain["bytecode_interpreter"] and runtime.name == "ocamlrun",
+               "parser used an implicit runtime launcher outside its build receipt")
+        ensure(parser.interpreter_digest(compiled) == binaries["ocamlrun"],
+               "the parser launcher did not bind the exact runtime bytes")
+        with tempfile.TemporaryDirectory(prefix="holdfast-runtime-") as temporary:
+            output = Path(temporary)
+            launcher = output / "parser"
+            launcher.write_bytes(b"#!/usr/bin/sh\nr='ocamlrun-a104'\n")
+            variant = parser.Build(output, launcher, compiled.receipt)
+            with raises(ValueError, msg="parser accepted a shell trampoline with runtime search"):
+                parser.interpreter_digest(variant)
         for source, surface, layout in samples:
             batched = parser.parse_source(compiled, source, surface=surface, layout=layout)
             args = [str(compiled.executable)]

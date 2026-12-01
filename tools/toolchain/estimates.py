@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Derive the priced-checklist summary in [PLAN.md](../../PLAN.md#current-summary)."""
+"""Combine the [plan](../../PLAN.md#current-summary) and [completion log](../../docs/assurance/completion-log.md#completed-calibration-q25-series) estimates."""
 
 import re
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 START = "<!-- estimate-summary:start -->"
 END = "<!-- estimate-summary:end -->"
+COMPLETION_LOG = "docs/assurance/completion-log.md"
 _ID = r"Q25[a-z]*"
 _NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
 _CHECKBOX = re.compile(r"^(?P<indent> *)[-*] \[(?P<status>[ x])\] (?P<label>.*)$")
-_LABEL = re.compile(rf"^\*\*(?P<id>{_ID}) · .+?\*\*(?P<cell>.*)$")
+_LABEL = re.compile(rf"^\*\*(?P<id>{_ID}) · .+?\*\*(?P<estimate>.*)$")
+_OPEN_ESTIMATE = re.compile(r" · (?P<hours>\S+) h, range (?P<bounds>\S+) · (?P<kind>I|X(?:-authored|-read)?)")
 _RECORD_HEADER = ["Item", "Class", "Estimate (h)", "Range (h)", "Actual (h)", "Ratio"]
 
 
@@ -24,7 +26,7 @@ def _section(text: str, heading: str) -> str:
     return "\n".join(lines[start:end])
 
 
-def _leaves(text: str) -> dict[str, bool]:
+def _open_records(text: str) -> dict[str, tuple[str, str, str]]:
     checkboxes = []
     for line in _section(text, "## Checklist items (Q25 series)").splitlines():
         match = _CHECKBOX.fullmatch(line)
@@ -32,7 +34,7 @@ def _leaves(text: str) -> dict[str, bool]:
             checkboxes.append(match)
         elif re.search(r"^\s*[-*] \[.*Q25", line):
             raise ValueError(f"malformed Q25 checklist item: {line.strip()}")
-    leaves: dict[str, bool] = {}
+    records: dict[str, tuple[str, str, str]] = {}
     seen: set[str] = set()
     for index, match in enumerate(checkboxes):
         label = _LABEL.fullmatch(match["label"])
@@ -42,14 +44,17 @@ def _leaves(text: str) -> dict[str, bool]:
         if item in seen:
             raise ValueError(f"duplicate checklist item {item}")
         seen.add(item)
+        if match["status"] != " ":
+            raise ValueError(f"{item}: move completed checklist items to the completion log")
         if index + 1 < len(checkboxes) and len(checkboxes[index + 1]["indent"]) > len(match["indent"]):
-            if label["cell"].strip():
-                raise ValueError(f"parent {item} must not carry an hours cell")
+            if label["estimate"].strip():
+                raise ValueError(f"parent {item} must not carry an estimate")
             continue
-        leaves[item] = match["status"] == "x"
-    if not leaves:
-        raise ValueError("the Q25 checklist contains no priced leaves")
-    return leaves
+        estimate = _OPEN_ESTIMATE.fullmatch(label["estimate"])
+        if estimate is None:
+            raise ValueError(f"{item}: open leaf requires a priced estimate, range and class")
+        records[item] = (estimate["kind"], estimate["hours"], estimate["bounds"])
+    return records
 
 
 def _number(value: str, context: str) -> Decimal:
@@ -78,10 +83,10 @@ def _range(value: str, estimate: Decimal | None, item: str) -> tuple[Decimal, De
     return low, high
 
 
-def _records(text: str) -> dict[str, list[str]]:
+def _completed_records(text: str) -> dict[str, list[str]]:
     records: dict[str, list[str]] = {}
     header_seen = False
-    for line in _section(text, "## Calibration record (Q25 series)").splitlines():
+    for line in _section(text, "## Completed calibration (Q25 series)").splitlines():
         if not line.startswith("|"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
@@ -106,43 +111,44 @@ def _hours(value: Decimal) -> str:
     return formatted.rstrip("0").rstrip(".") if "." in formatted else formatted
 
 
-def render_summary(text: str) -> str:
+def render_summary(text: str, completion_log: str) -> str:
     """Render the hours-weighted summary, refusing inconsistent source records."""
-    leaves = _leaves(text)
-    records = _records(text)
-    if leaves.keys() != records.keys():
-        missing = ", ".join(sorted(leaves.keys() - records.keys())) or "n/a"
-        extra = ", ".join(sorted(records.keys() - leaves.keys())) or "n/a"
-        raise ValueError(f"calibration membership differs from checklist leaves; missing: {missing}; extra: {extra}")
-    completed = retained_hours = low = high = Decimal(0)
-    unmeasured = 0
+    open_records = _open_records(text)
+    completed_records = _completed_records(completion_log)
+    duplicates = open_records.keys() & completed_records.keys()
+    if duplicates:
+        raise ValueError(f"open and completed calibration overlap: {', '.join(sorted(duplicates))}")
+    entries = set(re.findall(rf"^#{{2,6}} ({_ID}) · .+$", completion_log, re.MULTILINE))
+    missing_entries = completed_records.keys() - entries
+    if missing_entries:
+        raise ValueError(f"missing completion log entries: {', '.join(sorted(missing_entries))}")
+    low = high = Decimal(0)
     opened = {"I": Decimal(0), "X": Decimal(0)}
-    for item, done in leaves.items():
-        _, cls, estimate_text, range_text, actual_text, ratio_text = records[item]
+    for item, (record_class, estimate_text, range_text) in open_records.items():
+        estimate = _number(estimate_text, item)
+        bounds = _range(range_text, estimate, item)
+        if bounds is None:
+            raise ValueError(f"{item}: open leaf requires a priced estimate, range and class")
+        opened["X" if record_class.startswith("X") else record_class] += estimate
+        low += bounds[0]
+        high += bounds[1]
+
+    completed = retained_hours = Decimal(0)
+    unmeasured = 0
+    for item, (_, record_class, estimate_text, range_text, actual_text, ratio_text) in completed_records.items():
         estimate = _optional(estimate_text, item)
         actual = _optional(actual_text, item)
         _optional(ratio_text, item)
-        bounds = _range(range_text, estimate, item)
-        if cls not in {"I", "X", "X-authored", "X-read", "n/a"}:
-            raise ValueError(f"{item}: unknown calibration class {cls!r}")
-        cls = "X" if cls.startswith("X") else cls
-        if done:
-            hours = actual if actual is not None else estimate
-            if hours is None:
-                raise ValueError(f"{item}: completed leaf requires an actual or retained estimate")
-            completed += hours
-            if actual is None:
-                retained_hours += hours
-                unmeasured += 1
-        else:
-            if actual is not None:
-                raise ValueError(f"{item}: open leaf cannot carry actual hours")
-            if estimate is None or bounds is None or cls == "n/a":
-                raise ValueError(f"{item}: open leaf requires a priced estimate, range and class")
-            hours = estimate
-            opened[cls] += hours
-            low += bounds[0]
-            high += bounds[1]
+        _range(range_text, estimate, item)
+        if record_class not in {"I", "X", "X-authored", "X-read", "n/a"}:
+            raise ValueError(f"{item}: unknown calibration class {record_class!r}")
+        hours = actual if actual is not None else estimate
+        if hours is None:
+            raise ValueError(f"{item}: completed leaf requires an actual or retained estimate")
+        completed += hours
+        if actual is None:
+            retained_hours += hours
+            unmeasured += 1
     remaining = sum(opened.values(), Decimal(0))
     total = completed + remaining
     percentage = (str((completed * 100 / total).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
@@ -162,7 +168,7 @@ def render_summary(text: str) -> str:
                       *(f"| {label} | {value} |" for label, value in rows)])
 
 
-def update_summary(text: str) -> str:
+def update_summary(text: str, completion_log: str) -> str:
     """Replace exactly one marked summary after all source records validate."""
     if text.count(START) != 1 or text.count(END) != 1:
         raise ValueError("the estimate summary requires exactly one start and end marker")
@@ -170,13 +176,13 @@ def update_summary(text: str) -> str:
     end = text.index(END)
     if start >= end:
         raise ValueError("the estimate summary markers are out of order")
-    return text[:start] + "\n" + render_summary(text) + "\n" + text[end:]
+    return text[:start] + "\n" + render_summary(text, completion_log) + "\n" + text[end:]
 
 
-def findings(text: str) -> list[str]:
+def findings(text: str, completion_log: str) -> list[str]:
     """Report source errors or a stale generated table without mutating text."""
     try:
-        updated = update_summary(text)
+        updated = update_summary(text, completion_log)
     except ValueError as error:
         return [str(error)]
     return ([] if updated == text else

@@ -211,6 +211,32 @@ For the packet and independent package trial, track per-goal discharge methods, 
 3. Exhaust automatic search on a provable goal; insert the missing lemma at the reported site and replay within the same limit.
 4. Reprove a private provider representation preserving public laws and recheck the unchanged caller; report rediscovered vs replayed proofs and per-side repair effort under [invalidation rules](../language/core-design.md#typed-holes-and-invalidation).
 
+#### SMT solver trial
+
+Freeze the packet validator and independently authored package obligations,
+their scoped premises and representations, and the [supported quantifier-free
+fragment](verification-strategy.md#certificate-producing-smt). Record obligations
+outside that fragment. Compare the existing local checks with a pinned upstream
+cvc5 fallback using Alethe and CPC on the same eligible goals. Use pinned Z3 as
+a search and counterexample comparison. Confirm reported counterexamples against
+the original obligations. Freeze revisions, options, limits and decision
+thresholds before running. [Trial item](../../PLAN.md#q25fe)
+
+Bind saved evidence to the exact source obligation, premises, semantic
+dependencies, encoding, certificate and checker identities. Replay with search
+disabled in the locked Rocq environment and audit the transitive assumptions.
+Exercise a false neighboring goal, a certificate for an encoding with an altered
+bound or word width, a changed dependency with identical goal text, an
+unsupported rule or unresolved proof hole, and a timed-out search. Each control
+must leave its obligation open at the expected site.
+
+Report Rocq-accepted discharge counts, remaining goals by reason, proof search
+and cold and warm replay times, certificate sizes, and manual proof effort.
+Use the frozen thresholds and the cost of maintaining the exact solver and
+checker closure to decide whether to offer an optional host tool. The
+[first-release endpoint](../language/first-release.md#release-boundary) remains
+independent of the trial and packaging decision.
+
 ## Accounting and decision thresholds
 
 Freeze selection thresholds pre-run; protocol changes require a new identity and fresh runs.

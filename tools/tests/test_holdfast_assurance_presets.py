@@ -7,6 +7,7 @@ import time
 import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
@@ -346,6 +347,9 @@ public u32 Ordinary(u32 x)
                "ordinary function under safe should have established baseline")
         ensure(_find_claim(safe_rep, "App", "UseCore", "ensures").status == "established",
                "proved contract under safe should be established")
+        ordinary = _find_claim(safe_rep, "App", "Ordinary", "baseline")
+        ensure(not assurance_presets.licenses_optimization(ordinary, ordinary.binding_sha256),
+               "baseline language checking licensed a proof-dependent optimization")
 
         # Contracted needs a proved App.UseCore contract. Unselected App.Ordinary keeps its baseline interface.
         contracted_ok = assurance_presets.parse_policy({
@@ -426,6 +430,44 @@ public u32 Ordinary(u32 x)
         }, f"unexpected complete claim counts: {complete_ok.coverage}")
         encoded = json.dumps(complete_ok.to_dict())
         ensure('"status": "accepted"' in encoded, "AssuranceReport.to_dict() was not clean JSON")
+
+
+def _complete_refuses_empty_public_caller_domain() -> None:
+    source = """module Domains;
+definition Nat Private(Nat n)
+    requires n < 4
+    requires n >= 4
+    => n;
+public definition Nat Identity(Nat n)
+    effects none
+    requires n >= 4
+    ensures result == n
+    ensures n < 2 ==> result == n
+    => n;
+"""
+    complete = assurance_presets.parse_policy({"preset": "complete"})
+    safe = assurance_presets.parse_policy({"preset": "safe"})
+    with TemporaryDirectory() as tmp:
+        workspace = Path(tmp)
+        lock = workspace / "lock.json"
+        _write_pkg(workspace, "domains", "v1", {}, {"Domains": source})
+        _lock_root(workspace, "domains", "v1", lock)
+        report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, complete, replay=True)
+        ensure(report.status == "accepted", f"guard vacuity or a private requirement blocked release: {report.violations}")
+
+        contradictory = source.replace("    effects none\n", "    effects none\n    requires n < 4\n")
+        _write_pkg(workspace, "domains", "v2", {}, {"Domains": contradictory})
+        _lock_root(workspace, "domains", "v2", lock)
+        report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, safe, replay=True)
+        ensure(report.status == "accepted", f"ordinary assurance refused an advisory finding: {report.violations}")
+
+        report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, complete)
+        ensure(report.status == "refused", "complete accepted a proven empty public caller domain")
+        claim = _find_claim(report, "Domains", "Identity", "ensures")
+        ensure(claim.status == "unestablished" and "empty caller domain" in claim.reason
+               and claim.reason in report.violations, f"missing located refusal for the public export: {report.violations}")
+        ensure(not assurance_presets.licenses_optimization(claim, claim.binding_sha256),
+               "an empty-domain claim cannot license optimization")
 
 
 def _all_four_statuses_and_evidence_formatting() -> None:
@@ -591,7 +633,7 @@ public definition u32 Id(u32 x)
         _lock_root(ws, "contractpkg", "v1", lock)
         complete_pol = assurance_presets.parse_policy({"preset": "complete"})
         safe_pol = assurance_presets.parse_policy({"preset": "safe"})
-        prev_complete = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol)
+        prev_complete = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol, replay=True)
         ensure(prev_complete.status == "accepted", f"expected accepted complete baseline: {prev_complete.violations}")
 
         downgraded = assurance_presets.evaluate_package_assurance(
@@ -615,7 +657,7 @@ public definition u32 Id(u32 x)
         )
         ensure(explicit_safe.status == "accepted", f"explicit source contract removal refused: {explicit_safe.violations}")
 
-        # 3. Open typed hole & unresolved assertion refusal (even with allow-scratch).
+        # 3. Open goals cannot establish public claims, even with allow-scratch.
         _write_pkg(
             ws,
             "holepkg",
@@ -645,18 +687,38 @@ public u32 WithHole(u32 x)
             {},
             {
                 "AssertMod": """module AssertMod;
-public u32 BadAssert(u32 x) effects none {
-    assert x == x + 1u32;
+public u32 BadAssert(u32 x)
+    effects none
+    ensures result != x
+{
+    assert x != x;
     return x;
 }
 """,
             },
         )
         _lock_root(ws, "assertpkg", "v1", lock)
-        rep_assert = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, safe_pol)
-        ensure(rep_assert.status == "refused", "unresolved assertion goal accepted")
-        ensure(_find_claim(rep_assert, "AssertMod", "BadAssert").status == "unestablished",
-               "unresolved assertion claim not marked unestablished")
+        scratch = assurance_presets.parse_policy({"preset": "safe", "pending_required_goals": "allow-scratch"})
+        rep_assert = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, scratch)
+        ensure(rep_assert.status == "refused"
+               and any("assertion could not be established" in reason for reason in rep_assert.violations),
+               f"proof goal escaped scratch as a contract fact: {rep_assert.violations}")
+        ensure(_find_claim(rep_assert, "AssertMod", "BadAssert", "ensures").status == "unestablished",
+               "unresolved assertion established an exported postcondition")
+
+        _write_pkg(
+            ws,
+            "safetypkg",
+            "v1",
+            {},
+            {"Safety": "module Safety;\npublic u8 Add(u8 a, u8 b) effects none => a + b;\n"},
+        )
+        _lock_root(ws, "safetypkg", "v1", lock)
+        rep_safety = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, scratch)
+        ensure(rep_safety.status == "refused" and any("overflow" in reason for reason in rep_safety.violations),
+               f"unresolved operation safety did not refuse at the overflow check: {rep_safety.violations}")
+        ensure(_find_claim(rep_safety, "Safety", "Add").status == "unestablished",
+               "unresolved overflow still established baseline safety")
 
         # 4. Unapproved transitive internal solver axiom & hidden external assumption.
         _write_pkg(
@@ -736,10 +798,44 @@ public u32 Fast(u32 x)
         claim_opt = _find_claim(rep_opt, "OptMod", "Fast", "ensures")
         ensure(assurance_presets.licenses_optimization(claim_opt, claim_opt.binding_sha256),
                "established current claim should license optimization")
+        preview = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol)
+        unchecked = _find_claim(preview, "OptMod", "Fast", "ensures")
+        ensure(preview.status == "refused" and unchecked.status == "unestablished"
+               and "requires Rocq and rocqchk replay" in unchecked.reason, f"unexpected preview: {preview.violations}")
+        ensure(not assurance_presets.licenses_optimization(claim_opt, unchecked.binding_sha256),
+               "prior proof licensed optimization in a build with replay disabled")
+
+        with patch.object(assurance_presets, "_replay_outputs_in_rocq", return_value=(["kernel rejected fixture"], {})):
+            failed = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol, replay=True)
+        failed_claim = _find_claim(failed, "OptMod", "Fast", "ensures")
+        ensure(failed.status == "refused" and failed_claim.status == "unestablished"
+               and failed_claim.reason == "kernel rejected fixture", f"unexpected failed replay: {failed.violations}")
+        ensure(not assurance_presets.licenses_optimization(claim_opt, failed_claim.binding_sha256),
+               "prior proof licensed optimization after replay failed")
+
+        full_policy = assurance_presets.parse_policy({
+            "preset": "complete", "required_properties": ["functional", "bounded-memory"],
+        })
+        missing = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, full_policy, replay=True)
+        ensure(missing.status == "refused" and missing.coverage["missing_property_evidence"] == ["bounded-memory"],
+               f"Complete accepted a bound with no evidence producer: {missing.violations}")
         fresh_ok, _ = assurance_presets.verify_evidence_freshness(
             rep_opt.to_dict(), rep_opt.lock_sha256, rep_opt.closure_sha256, complete_pol
         )
         ensure(fresh_ok, "current report should verify fresh")
+        for field in ("policy", "claims"):
+            incomplete = rep_opt.to_dict()
+            del incomplete[field]
+            fresh, reason = assurance_presets.verify_evidence_freshness(
+                incomplete, rep_opt.lock_sha256, rep_opt.closure_sha256, complete_pol,
+            )
+            ensure(not fresh, f"report missing {field} passed freshness: {reason}")
+        altered = rep_opt.to_dict()
+        altered["claims"] = []
+        fresh, reason = assurance_presets.verify_evidence_freshness(
+            altered, rep_opt.lock_sha256, rep_opt.closure_sha256, complete_pol,
+        )
+        ensure(not fresh, f"report with removed claims passed freshness: {reason}")
 
         for label, args in (
             ("lock change", ("0" * 64, rep_opt.closure_sha256, complete_pol)),
@@ -770,6 +866,41 @@ public u32 Fast(u32 x)
         claim_after = _find_claim(rep_after, "OptMod", "Fast")
         ensure(not assurance_presets.licenses_optimization(claim_opt, claim_after.binding_sha256),
                "stale optimization license survived proof removal")
+
+
+def _q25bq_invariant_and_evidence_endpoint_refusals() -> None:
+    with TemporaryDirectory() as tmp:
+        ws = Path(tmp)
+        lock = ws / "lock.json"
+        source = """module Handles;
+public record Handle(Nat Id, bool Open) invariant Open;
+
+public Handle OpenHandle(Nat id) effects none => Handle(id, true);
+"""
+        _write_pkg(ws, "handles", "v1", {}, {"Handles": source})
+        _lock_root(ws, "handles", "v1", lock)
+        safe = assurance_presets.parse_policy({"preset": "safe"})
+        report = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, safe, replay=True)
+        ensure(report.status == "accepted", f"supported invariant did not replay: {report.violations}")
+        for endpoint in ("artifact-connected", "production-qualified", "production-qualified-image"):
+            requested = assurance_presets.parse_policy({"preset": "safe", "endpoint": endpoint})
+            report = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, requested)
+            ensure(report.status == "refused" and report.violations[0].startswith(f"missing evidence for endpoint '{endpoint}'"),
+                   f"source-only evidence accepted at {endpoint}: {report.violations}")
+            claim = _find_claim(report, "Handles", "OpenHandle")
+            ensure(claim.status == "unestablished" and claim.establishing_outcome is None,
+                   f"claim was promoted to {endpoint}: {claim}")
+            ensure(not assurance_presets.licenses_optimization(claim, claim.binding_sha256),
+                   f"unsupported evidence at {endpoint} licensed optimization")
+
+        invented = source.replace("Handle(id, true)", "Handle(id, false)")
+        _write_pkg(ws, "handles", "v1", {}, {"Handles": invented})
+        _lock_root(ws, "handles", "v1", lock)
+        report = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, safe)
+        ensure(report.status == "refused" and any("record 'Handle' invariant" in reason for reason in report.violations),
+               f"invented invariant did not refuse at its proof obligation: {report.violations}")
+        claim = _find_claim(report, "Handles", "OpenHandle")
+        ensure(claim.status == "unestablished", f"unsupported invariant yielded an established claim: {claim}")
 
 
 def _q25bp_mixed_assurance_linking() -> None:
@@ -919,6 +1050,13 @@ public u32 Forward(u32 x)
         top_claim = _find_claim(rep_ffi_v1, "Top", "Entry", "ensures")
         ensure(top_claim.status == "conditional" and "top -> mid -> ffi" in top_claim.assumption_paths,
                f"expected transitive path 'top -> mid -> ffi', got {top_claim}")
+        unapproved = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol, replay=True)
+        unapproved_claim = _find_claim(unapproved, "Top", "Entry", "ensures")
+        ensure(unapproved.status == "refused" and unapproved_claim.status == "unestablished"
+               and "unapproved external assumption" in unapproved_claim.reason,
+               f"unexpected assumption verdict: {unapproved.violations}")
+        ensure(not assurance_presets.licenses_optimization(unapproved_claim, unapproved_claim.binding_sha256),
+               "a proof with an unapproved foreign assumption licensed optimization")
 
         # Update foreign boundary assumption -> invalidates prior freshness and binding.
         foreign_v2 = json.dumps({
@@ -933,7 +1071,7 @@ public u32 Forward(u32 x)
             extra_inputs={"assumptions.json": foreign_v2},
         )
         _lock_root(ws, "top", "v1", lock)
-        rep_ffi_v2 = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol_env)
+        rep_ffi_v2 = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol_env, replay=True)
         ensure(rep_ffi_v2.status == "accepted", f"expected accepted v2 foreign closure: {rep_ffi_v2.violations}")
         fresh_v1, _ = assurance_presets.verify_evidence_freshness(
             rep_ffi_v1.to_dict(), rep_ffi_v2.lock_sha256, rep_ffi_v2.closure_sha256, pol_env
@@ -946,7 +1084,9 @@ def cases() -> list[Case]:
         Case("Q25br ordinary service Safe-to-Contracted trial", _ordinary_service_trial, lane="toolchain"),
         Case("assurance-policy-parsing-and-validation", _policy_parsing_and_validation, lane="toolchain"),
         Case("presets-safe-contracted-complete-rocq-replay", _presets_safe_contracted_complete_with_replay, lane="toolchain"),
+        Case("complete-refuses-empty-public-caller-domain", _complete_refuses_empty_public_caller_domain, lane="toolchain"),
         Case("claim-statuses-and-evidence-beside-declaration", _all_four_statuses_and_evidence_formatting, lane="toolchain"),
         Case("q25bq-assurance-policy-refusals-and-freshness", _q25bq_refusals_and_downgrade_and_freshness, lane="toolchain"),
+        Case("q25bq-invariant-and-evidence-endpoint-refusals", _q25bq_invariant_and_evidence_endpoint_refusals, lane="toolchain"),
         Case("q25bp-mixed-assurance-linking-and-foreign-boundary", _q25bp_mixed_assurance_linking, lane="toolchain"),
     ]

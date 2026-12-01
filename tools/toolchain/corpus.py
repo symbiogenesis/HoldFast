@@ -26,7 +26,7 @@ _SPACE_RE = re.compile(r"\s+")
 @cache
 def _markdown() -> MarkdownIt:
     # The launcher imports corpus before entering the locked environment. Defer parser imports until read.
-    from markdown_it import MarkdownIt  # noqa: PLC0415
+    from markdown_it import MarkdownIt
 
     # Structural readers need block maps and unexpanded inline content. Keep the shared
     # grammar and normalization, and parse inline links only once.

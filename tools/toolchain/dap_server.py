@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Final, Protocol, cast
 
 from toolchain import dialect, dwarf_debug, protocol_json, simulator_debug
-from toolchain.protocol_json import FrameError, MessageError
+from toolchain.protocol_json import ByteReader, FrameError, MessageError
 
 MAX_HEADER_BYTES: Final = protocol_json.MAX_HEADER_BYTES
 MAX_BODY_BYTES: Final = protocol_json.MAX_BODY_BYTES
@@ -30,69 +30,14 @@ _CAPABILITY_FIELDS: Final[tuple[str, ...]] = (
 )
 
 
-class _ByteReader(Protocol):
-    def read(self, size: int = ..., /) -> bytes: ...
-    def readline(self, size: int = ..., /) -> bytes: ...
-
-
 class _ByteWriter(Protocol):
     def write(self, data: bytes, /) -> int: ...
     def flush(self) -> None: ...
 
 
-def _read_exact_line(stream: _ByteReader, limit: int) -> bytes:
-    """Read one CRLF-terminated header line, tolerating fragmented raw reads."""
-    buf = bytearray()
-    while len(buf) <= limit:
-        chunk = stream.readline(limit + 1 - len(buf))
-        if not chunk:
-            return bytes(buf)
-        buf += chunk
-        if buf.endswith(b"\n"):
-            return bytes(buf)
-    return bytes(buf)
-
-
-def read_dap_frame(stream: _ByteReader) -> bytes | None:
+def read_dap_frame(stream: ByteReader) -> bytes | None:
     """Read one bounded DAP `Content-Length` frame, supporting fragmented/coalesced streams."""
-    headers: dict[str, str] = {}
-    total = 0
-    while True:
-        line = _read_exact_line(stream, MAX_HEADER_BYTES - total)
-        if not line and total == 0:
-            return None
-        total += len(line)
-        if total > MAX_HEADER_BYTES or not line.endswith(b"\r\n"):
-            raise FrameError("truncated or oversized DAP frame header")
-        if line == b"\r\n":
-            break
-        try:
-            name, separator, value = line[:-2].decode("ascii").partition(":")
-        except UnicodeError as error:
-            raise FrameError("non-ASCII DAP frame header") from error
-        name, value = name.lower(), value.strip()
-        if not separator or not name or name in headers:
-            raise FrameError("malformed or duplicate DAP frame header")
-        headers[name] = value
-
-    length = headers.get("content-length", "")
-    if not length.isascii() or not length.isdecimal() or len(length) > 8:
-        raise FrameError("one decimal Content-Length is required")
-    remaining = int(length)
-    if remaining > MAX_BODY_BYTES:
-        raise FrameError("DAP frame body exceeds limit")
-    content_type = headers.get("content-type", "").lower().replace(" ", "")
-    if "charset=" in content_type and content_type.split("charset=", 1)[1] not in {"utf-8", "utf8"}:
-        raise FrameError("only UTF-8 DAP content is supported")
-
-    chunks: list[bytes] = []
-    while remaining:
-        chunk = stream.read(remaining)
-        if not chunk:
-            raise FrameError("truncated DAP frame body")
-        chunks.append(chunk)
-        remaining -= len(chunk)
-    return b"".join(chunks)
+    return protocol_json.read_frame(stream, fragmented_headers=True, protocol_prefix="DAP ")
 
 
 def encode_dap_message(message: dict[str, object]) -> bytes:
@@ -864,7 +809,7 @@ class DapServer:
 class DapClient:
     """Bounded DAP client driving framed byte streams (including fragmented/coalesced IO)."""
 
-    def __init__(self, reader: _ByteReader, writer: _ByteWriter) -> None:
+    def __init__(self, reader: ByteReader, writer: _ByteWriter) -> None:
         self._reader = reader
         self._writer = writer
         self._seq = 0
@@ -938,7 +883,7 @@ class DapClient:
         return out
 
 
-def serve_streams(stdin: _ByteReader, stdout: _ByteWriter) -> int:
+def serve_streams(stdin: ByteReader, stdout: _ByteWriter) -> int:
     """Serve DAP requests over `(stdin, stdout)` until EOF or `disconnect`."""
     server = DapServer()
     while not server.should_exit:

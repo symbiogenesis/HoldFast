@@ -21,7 +21,6 @@ from toolchain import (
     MAX_LITERAL_DIGITS,
     MAX_SOURCE_BYTES,
     HoldFastError,
-    proofenv,
 )
 from toolchain import (
     migration as holdfast_migration,
@@ -1627,11 +1626,8 @@ def evaluate_seeded_fault(
     }
 
 
-def _menhir_binary(root: Path, toolchain_receipt: dict[str, object]) -> Path:
-    bin_dir = Path(
-        holdfast_parser._run(["opam", "var", "bin", "--switch", proofenv.MENHIR_SWITCH], root)
-    )
-    menhir = bin_dir / "menhir"
+def _menhir_binary(toolchain_receipt: dict[str, object]) -> Path:
+    menhir = holdfast_parser._generator_executable(toolchain_receipt)
     expected_hashes = cast("dict[str, str]", toolchain_receipt["binary_sha256"])
     if holdfast_parser._digest(menhir) != expected_hashes["menhir"]:
         raise ValueError("Menhir binary digest changed from build toolchain receipt")
@@ -1726,7 +1722,7 @@ def qualify(
         build_dir = Path(cast("str", build_receipt["directory"]))
         compiled = holdfast_parser.Build(build_dir, build_dir / "holdfast-parser", build_receipt)
         toolchain_receipt = cast("dict[str, object]", build_receipt["toolchain"])
-        menhir = _menhir_binary(root, toolchain_receipt)
+        menhir = _menhir_binary(toolchain_receipt)
         grammar = build_dir / "parser.mly"
 
         # Qualify the renderer before feeding its source to the parser.

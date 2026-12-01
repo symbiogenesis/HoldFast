@@ -90,6 +90,9 @@ def _scalar_contracts() -> None:
         ("HOLDFAST115", "n == n"),
         ("HOLDFAST116", "n >= 4"),
     ])
+    source, parsed = fixture.response()
+    ensure(elaborate(source, parsed).empty_caller_domains == frozenset({source.index(b"n >= 4")}),
+           "the checked caller-domain fact must identify the contradiction alone")
 
 
 def _library_and_record_contracts() -> None:

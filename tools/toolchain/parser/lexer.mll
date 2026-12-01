@@ -621,3 +621,27 @@ and comment state depth start = parse
   | newline { Lexing.new_line lexbuf; comment state depth start lexbuf }
   | eof { raise (Ast.Refusal ("syntax", start, "unterminated block comment")) }
   | _ { comment state depth start lexbuf }
+
+{
+let classify_pure_failure state lexbuf default_offset history =
+  let next_is_equal () =
+    try token state lexbuf = EQUAL
+    with _ -> false
+  in
+  match history with
+  | (curr_pos, CONST) :: (_, CONST) :: (_, PUBLIC) :: _ ->
+      ("syntax", curr_pos, "repeated const declaration modifier")
+  | (curr_pos, CONST) :: (_, CONST) :: _ ->
+      ("syntax", curr_pos, "repeated const parameter qualifier")
+  | (_, IDENT _) :: (type_pos, IDENT type_name) :: _ ->
+      ("unsupported", type_pos, "type '" ^ type_name ^ "' is outside Nat and bool")
+  | (type_pos, IDENT type_name) :: (_, (PUBLIC | LPAREN | COMMA)) :: _ ->
+      ("unsupported", type_pos, "type '" ^ type_name ^ "' is outside Nat and bool")
+  | (type_pos, IDENT type_name) :: (_, CONST) :: _ ->
+      if next_is_equal () then
+        ("syntax", type_pos, "const requires an explicit type before its name")
+      else
+        ("unsupported", type_pos, "type '" ^ type_name ^ "' is outside Nat and bool")
+  | _ ->
+      ("syntax", default_offset, "unexpected token or incomplete input")
+}

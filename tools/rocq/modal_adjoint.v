@@ -425,6 +425,22 @@ Definition can_cross (sh : ShapeKind) (from_m to_m : Mode) : bool :=
   | ShapeCapability => mode_le from_m to_m
   end.
 
+Definition capture_crossing (sh : ShapeKind) (from_m to_m : Mode) (cs : CaptureSet) : bool :=
+  match cs with
+  | [] => can_cross sh from_m to_m
+  | _ :: _ => mode_le from_m to_m
+  end.
+
+Theorem capture_crossing_requires_subtyping : forall sh from_m to_m cs,
+  cs <> [] ->
+  capture_crossing sh from_m to_m cs = true ->
+  mode_le from_m to_m = true.
+Proof.
+  intros sh from_m to_m [| c cs] Hcaptures Hcross.
+  - contradiction.
+  - exact Hcross.
+Qed.
+
 Theorem mode_cross_scalar_global : forall m1 m2,
   can_cross ShapeScalar m1 m2 = true.
 Proof.
@@ -449,6 +465,14 @@ Qed.
 
 Theorem mode_cross_ref_refused : forall u l c p,
   can_cross ShapeMutableRef
+    (mkMode Local u l c p)
+    (mkMode Global u l c p) = false.
+Proof.
+  intros u l c p. reflexivity.
+Qed.
+
+Theorem mode_cross_cap_refused : forall u l c p,
+  can_cross ShapeCapability
     (mkMode Local u l c p)
     (mkMode Global u l c p) = false.
 Proof.

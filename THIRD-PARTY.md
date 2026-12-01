@@ -114,6 +114,15 @@ installation.
 <a id="independent-gallina-source-map-reader"></a>
 <a id="boolean-web-execution-engine"></a>
 
+## JavaScript linter
+
+The [repository gate](tools/toolchain/javascript.py) runs the standalone
+[Oxlint 1.95.0 release](https://github.com/oxc-project/oxc/releases/tag/oxlint_v1.95.0).
+It verifies the Windows or Linux archive and executable before use. Oxlint is
+MIT, copyright VoidZero Inc., contributors and Boshen. The binaries are cached
+for development and CI and are outside the repository and published site.
+[Upstream license](https://github.com/oxc-project/oxc/blob/oxlint_v1.95.0/LICENSE)
+
 ## Independent Node.js runtime
 
 The [Gallina source map lookup](tools/toolchain/gallina_source_map.py) uses
@@ -267,7 +276,10 @@ runtime bytes before publishing the report.
 
 ## Development parser generator
 
-The [Menhir switch](tools/opam/menhir.lock) installs Menhir 20260209.
+The [Menhir switch](tools/opam/menhir.lock) supplies Dune and OCaml to build the
+[Menhir fork at `48584ba907991fedd139fe450b2ca3b15e4d132c`](https://github.com/symbiogenesis/Menhir/tree/48584ba907991fedd139fe450b2ca3b15e4d132c).
+The [source pin](tools/toolchain/menhir_fork.py) binds its filtered Git archive
+by SHA-512. HoldFast builds the generator privately in native build directories.
 The independent [proof switch](tools/opam/rocq.lock) installs Rocq 9.3.0
 and Stdlib 9.2.0. OCaml uses LGPL-2.1-or-later with the OCaml linking exception.
 Rocq core and Stdlib use LGPL-2.1-only. The installed toolchains stay in local
@@ -282,29 +294,28 @@ to select how opam constructs OCaml. Its opam metadata is CC0-1.0+ and stays
 in the local switch. [Package definition](https://opam.ocaml.org/packages/compiler-cloning/compiler-cloning.enabled/opam)
 
 HoldFast runs Menhir's code backend in isolated native build directories.
-It links no Menhir runtime into the development parser. The
-[release archive](https://opam.ocaml.org/packages/menhir/menhir.20260209/)
-contains a root `LICENSE` with SHA-256
+It links no Menhir runtime into the development parser. The fork's root
+`LICENSE` has SHA-256
 `9c97527b92b577647880abd2a5eaf5bf0f3b3df1bd09d9f93fc4e103eb1d30d5`.
-The generator is GPL-2.0-only. `MenhirLib`, `MenhirSdk`, `MenhirCST`, and
-`MenhirGLR` are LGPL-2.0-only WITH OCaml-LGPL-linking-exception. The separate
-Rocq support library is LGPL-3.0-or-later. GPL v2 section 0 makes coverage of
-generator output depend on whether the output is based on the generator.
+The generator is GPL-2.0-only. Its bundled Fix, PPrint, and Bitsets libraries
+use LGPL-2.0-only with their OCaml linking exceptions. GPL v2 section 0 makes
+coverage of generator output depend on whether the output is based on the generator.
 Distributing generated source, binaries or the compiler bootstrap requires
 qualification of their terms. [Parser qualification](docs/tooling/parser.md#promotion-and-retirement)
 
 ### HoldFast parser support library
 
 The [checked-parser qualification](docs/tooling/parser.md#rocq-support-prerequisite)
-builds `coq-menhirlib` from the authenticated Menhir 20260209 archive above.
-The `coq-menhirlib/LICENSE` specifies LGPL-3.0-or-later and has SHA-256
-`218c42550a9b4ff6e48bf38218908755fe156b2e5c586531c2eb8893248a102d`. The bounded `Interpreter.v`
-proof-command relocation and `Validator_complete.v` abstract `IsItemsMap` proof
-adaptation, the generated `HoldFastPureGrammar.v`, the compiled Rocq library, and the
+builds the generator and `coq-menhirlib` from the same authenticated fork
+revision. The `coq-menhirlib/LICENSE` specifies
+LGPL-3.0-or-later and has SHA-256
+`218c42550a9b4ff6e48bf38218908755fe156b2e5c586531c2eb8893248a102d`.
+The fork includes the [proof-command fix](https://gitlab.inria.fr/fpottier/menhir/-/commit/6dedce5de5df8f139c42326f3bd95e7a1c878674)
+and keeps `IsItemsMap` abstract in `Validator_complete.v`.
+The generator, generated `HoldFastPureGrammar.v`, compiled Rocq library and
 extracted `holdfast-checked-parser` executable remain in isolated native build
 directories with `LICENSE.generator` and `LICENSE.support` staged alongside them.
-Only JSON receipts are exported; this use conveys no upstream source, library,
-generator, or runtime binary into the tracked tree.
+Exports are limited to JSON receipts.
 
 ### Generated development tests
 

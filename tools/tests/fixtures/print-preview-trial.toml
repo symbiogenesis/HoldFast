@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Frozen comparison inputs. The fixed-mode fixture is the baseline.
+endpoint = "locked math-2 Gallina"
+locked_prover = "9.3.0"
+domains = ["NatExact", "NatBound"]
+
+# The plate charge is 3 × marks for every natural mark count. The preview
+# returns the original double-panel vector, independent of ink contents.
+# The provider's result extent uses the panel width alone. The caller passes
+# the panel width for both indices, so a provider-only dependency edit stays
+# well typed on the fixed path and needs the frozen interface check to catch it.
+# The resource observations are mark reads and index demand in the mathematical
+# representation. Positive replay checks the same body and dependent types.
+
+[controls]
+computation_old = "marks + marks + marks"
+computation_new = "marks + marks + marks + marks"
+dependency_old = "Vec<Nat, (columns + columns)>"
+dependency_new = "Vec<Nat, (columns + inkColumns)>"
+
+[thresholds]
+# Gain: both grade domains reject both edits during locked source checking at
+# the implicated binder, saving an independent kernel replay for each edit.
+source_refusals_per_domain = 2
+# Costs: at most one grade annotation per parameter, same independent proof
+# declarations, and no extra repair edit in either branch of the comparison.
+additional_annotations = 9
+additional_contract_declarations = 0
+additional_repair_edits = 0
+# Warm local limits per measured phase. Report kernel replay and measured
+# process peak separately from lock, build, and setup overhead.
+phase_wall_seconds = 45
+peak_mib = 1024
