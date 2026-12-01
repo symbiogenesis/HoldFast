@@ -179,6 +179,65 @@ Proof.
     try reflexivity; assumption.
 Qed.
 
+Inductive run_pair : SessionType * SessionType -> SessionType * SessionType -> Prop :=
+| Run_stop : forall endpoints, run_pair endpoints endpoints
+| Run_step : forall before next final,
+    step_pair before next -> run_pair next final -> run_pair before final.
+
+Theorem run_preserves_duality : forall before final,
+  run_pair before final ->
+  fst before = dual (snd before) ->
+  fst final = dual (snd final).
+Proof.
+  intros before final Hrun.
+  induction Hrun as [endpoints | [left right] [next_left next_right] final Hstep Hrest IH].
+  - intros Hdual. exact Hdual.
+  - cbn in *. intros Hdual. apply IH.
+    eapply step_preserves_duality; eassumption.
+Qed.
+
+Theorem step_preserves_priority : forall minimum before next,
+  step_pair before next ->
+  prio_ordered minimum (fst before) ->
+  prio_ordered (S minimum) (fst next).
+Proof.
+  intros minimum before next Hstep.
+  destruct Hstep; cbn; intros [Hprio Hcontinuation].
+  all: eapply prio_ordered_mono; [apply le_n_S; exact Hprio | tauto].
+Qed.
+
+Theorem run_preserves_priority : forall minimum before final,
+  run_pair before final ->
+  prio_ordered minimum (fst before) ->
+  prio_ordered minimum (fst final).
+Proof.
+  intros minimum before final Hrun.
+  induction Hrun as [endpoints | before next final Hstep Hrest IH].
+  - intros Hprio. exact Hprio.
+  - intros Hprio. apply IH.
+    apply prio_ordered_mono with (b := S minimum).
+    + apply Nat.le_succ_diag_r.
+    + eapply step_preserves_priority; eassumption.
+Qed.
+
+Theorem run_pair_exits_together : forall left right left' right',
+  left = dual right ->
+  run_pair (left, right) (left', right') ->
+  (left' = SEnd \/ right' = SEnd) ->
+  left' = SEnd /\ right' = SEnd /\ forall next, ~ step_pair (left', right') next.
+Proof.
+  intros left right left' right' Hdual Hrun Hexit.
+  pose proof (run_preserves_duality _ _ Hrun Hdual) as Hfinal.
+  cbn in Hfinal.
+  assert (Hboth : left' = SEnd /\ right' = SEnd).
+  { destruct Hexit as [-> | ->].
+    - destruct right'; cbn in Hfinal; try discriminate; auto.
+    - cbn in Hfinal. auto. }
+  destruct Hboth as [-> ->].
+  split; [reflexivity |]. split; [reflexivity |].
+  intros next Hnext. inversion Hnext.
+Qed.
+
 Theorem prio_ordered_no_deadlock : forall min_p s,
   prio_ordered min_p s ->
   (s = SEnd /\ dual s = SEnd) \/
@@ -236,6 +295,21 @@ Proof.
   cbn. exists (SSelect 2 (SRecv PVerdict 3 SEnd) (SRecv PBool 3 SEnd)),
               (SOffer 2 (SSend PVerdict 3 SEnd) (SSend PBool 3 SEnd)).
   constructor.
+Qed.
+
+Theorem copy_ring_branch_reaches_exit : forall commit : bool,
+  let reply := if commit then PVerdict else PBool in
+  let response := (SRecv reply 3 SEnd, SSend reply 3 SEnd) in
+  (exists selected,
+    step_pair (project 0 copy_ring_proto, project 1 copy_ring_proto) selected /\
+    step_pair selected response) /\
+  step_pair response (SEnd, SEnd).
+Proof.
+  intros [|]; cbn; split.
+  - eexists. split; [apply Step_CommAB | apply Step_SelectLeft].
+  - apply Step_CommBA.
+  - eexists. split; [apply Step_CommAB | apply Step_SelectRight].
+  - apply Step_CommBA.
 Qed.
 
 (* Multi-Channel Priority Deadlock Freedom & Refinements *)
