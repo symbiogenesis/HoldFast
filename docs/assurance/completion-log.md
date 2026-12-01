@@ -2376,6 +2376,24 @@ syntax checking. The caller accepts the baseline and refuses the four changed
 implementations at the expected payload, prefix, suffix and refusal checks.
 [Replay command](../../tools/README.md#copy-service-trial-replay)
 
+On 2026-12-01, `examples/copy_service.hf`, `tools/rocq/copy_service_laws.v`
+(`CopyServiceLaws`, 12 zero-axiom theorems under Rocq 9.3.0 and `rocqchk`),
+and `tools/toolchain/copy_service_trial.py` (`holdfast-parser qualify-copy-service`)
+landed local qualification for the HoldFast copy-service core: `examples/copy_service.hf`
+elaborates with zero solver axioms and lowers via `sync_lowering.py` to
+freestanding C11 using out-pointer and `const`-pointer conventions; the untouched
+frozen [copy-service caller](../../tools/tests/fixtures/q25bb-copy-client.c)
+executes cleanly at `-O0` and `-O2` and compiles with VerifiedOS CompCert 3.17
+(`-Wp,-ffreestanding`, `17,534` assembly lines, no `-fstruct-passing`); all 4
+fault-injection controls (`wrong_payload_boundary`, `mutated_staged_prefix`,
+`corrupted_untouched_suffix`, `mutated_refusal_output`) are caught; and the
+locked package-evolution protocol verifies preserving refactor replay, stale
+lock refusal, weakened-law refusal, tightened-limit boundary exclusion, and
+transitive premise injection attribution. External VerifiedOS `Q35*`, `Q39`,
+`M7.1`, and [Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq) remain open.
+[Copy-service trial controls](../../tools/tests/test_holdfast_copy_service_trial.py) ·
+[VerifiedOS readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+
 <a id="q25ch-publish-qualified-compiler-inspection-services"></a>
 
 #### Q25ch · Publish qualified compiler inspection services
@@ -3384,6 +3402,22 @@ on its Python import path.
 The [locked mathematical package trial](#q25ex-qualify-locked-mathematical-package-effect-inference)
 qualifies source-level effects. Mandatory release export bounds and checked
 frontend correspondence remain open.
+
+On 2026-12-01, `tools/rocq/release_effects.v` (`ReleaseEffects`, 8 zero-axiom
+theorems under Rocq 9.3.0 and `rocqchk`) and `tools/toolchain/release_effects.py`
+(`holdfast-parser check-release-effects`) landed partial `Q25em`/`Q25ey` evidence:
+mandatory explicit export bounds are enforced on release builds without TOML
+opt-in, `effect_correspondence` binds cross-module calls and resolved
+identities under import aliases, opaque client replay survives helper splitting
+and rejects stale locks, write-and-restore on `reads`-only parameters and
+widened provider bounds are refused, unannotated recursive/indirect helpers and
+out-of-package `internal` calls are refused, and standalone synchronous release
+modules lower via `sync_lowering.py` with bound `lowered_c_sha256` and
+`source_map_sha256` digests. External [Q25ba](../../PLAN.md#q25ba),
+[Q25an](../../PLAN.md#q25an), [Q25ao](../../PLAN.md#q25ao), and
+[Q25aq](../../PLAN.md#q25aq) remain open.
+[Release effect controls](../../tools/tests/test_holdfast_release_effects.py) ·
+[VerifiedOS readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
 
 <a id="q25ex-qualify-locked-mathematical-package-effect-inference"></a>
 
@@ -4628,6 +4662,20 @@ whole-receiver use. Represented lowering remains open.
 [Compound receiver source](../../tools/tests/fixtures/compound-receiver-view.hf) ·
 [Replay](../../tools/tests/test_holdfast_loan_returns.py#_compound_receiver_view)
 
+On 2026-12-01, `tools/rocq/two_phase_lowering.v` (`TwoPhaseLowering`, 8
+zero-axiom theorems under Rocq 9.3.0 and `rocqchk`),
+`tools/toolchain/two_phase_lowering.py` (`holdfast-parser check-two-phase-lowering`),
+and `tools/toolchain/sync_lowering.py` landed two-phase receiver lowering:
+reservation before left-to-right argument evaluation, activation, `?` early
+cancellation without mutation, compound `field_path` view updates,
+`two_phase_calls` schema-1 receipts, 4 negative conflict controls refused
+during elaboration, `-O0`/`-O2` C11 execution across `TwoPhaseLoweringTrial` and
+`compound-receiver-view.hf`, and freestanding VerifiedOS CompCert 3.17
+compilation (`188` assembly lines without `-fstruct-passing`). External
+[Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq) remain open.
+[Two-phase lowering controls](../../tools/tests/test_holdfast_two_phase_lowering.py) ·
+[VerifiedOS readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+
 <a id="q25ce-trial-a-selected-local-borrowing-alias-extension"></a>
 
 ## Q25ce · Trial a selected local borrowing-alias extension
@@ -4980,6 +5028,17 @@ refuses changed or wrong-module output bytes and inconsistent origin snippets.
 The offline controls prohibit parser and elaborator invocation. Lowering and
 target-image views await backend producers.
 [Math inspection controls](../../tools/tests/test_holdfast_math_inspection.py)
+
+On 2026-12-01, `tools/toolchain/lowering_inspection.py`
+(`holdfast-parser inspect-lowering`) landed schema-1 `lowering` snapshots
+bound by `source_sha256`, `syntax_sha256`, `gallina_sha256`, `lowered_c_sha256`,
+`source_map_sha256`, and `snapshot_sha256`, plus 5 bounded offline queries
+(`c-line-origin`, `source-to-c`, `erased-proofs`, `operation-receipts`,
+`lowering-receipt`) with strict stale-input, unsupported-view,
+unsupported-operation, and tampered-snapshot refusals. Target-image views and
+external [Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq) remain open.
+[Sync DWARF and inspection controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py) ·
+[VerifiedOS readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
 
 <a id="q25cx-qualify-opt-in-descriptions-and-one-codec-derivation"></a>
 
@@ -5399,6 +5458,18 @@ on all `.debug_*` sections (nonresident debug data under R-13-010c),
 variables. Stock `/usr/bin/readelf` verification and adversarial corruption/stale
 refusals pass locally; general C/Clight backend DWARF emission remains open.
 [DWARF/DAP controls](../../tools/tests/test_holdfast_dwarf_dap.py)
+
+On 2026-12-01, `tools/toolchain/sync_dwarf.py` (`holdfast-parser emit-sync-dwarf`)
+landed ELF64 RISC-V DWARF v4 debug sidecars (`holdfast-sync-dwarf-sidecar-v1`)
+for general `sync_lowering` modules (`0x8048` user language code, `SHF_ALLOC == 0`
+across all `.debug_*` sections, `.note.gnu.build-id` SHA-256 binding,
+`.debug_line`, `.debug_frame` CIE/FDE unwind, locationless erased proof/assert
+DIEs, and optional VerifiedOS `ccomp` assembly metadata) verified by
+`/usr/bin/readelf` alongside stale-image, `SHF_ALLOC`, and malformed-section
+refusals. External target-image [Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq)
+remain open.
+[Sync DWARF and inspection controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py) ·
+[VerifiedOS readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
 
 <a id="q25cs-qualify-a-source-debugger-through-dap"></a>
 
