@@ -1456,6 +1456,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     first_slice.add_argument("--ccomp", type=Path, help="require compiler replay with this VerifiedOS typed ccomp")
     first_slice.add_argument("--trace", action="store_true", help="retain a bounded packet compiler timeline alongside the receipt")
+    protected = commands.add_parser(
+        "packet-protected-entry", help="run the compiled development packet entry with a bounded Sail caller",
+    )
+    protected.add_argument("--ccomp", type=Path, required=True, help="the contained VerifiedOS typed ccomp")
     packet = commands.add_parser("packet-example", help="run a packet through the validator and display the destination bytes")
     packet.add_argument("packet", type=_packet_bytes, metavar="HEX", help="up to eight hexadecimal bytes")
     packet.add_argument("--source", type=Path, default=Path(_FIRST_SLICE_EXAMPLE), help="validator source to elaborate and run")
@@ -1741,6 +1745,10 @@ def main(argv: list[str] | None = None) -> int:
             from toolchain import first_slice as holdfast_first_slice
 
             output = holdfast_first_slice.qualify(root, ccomp_path=getattr(args, "ccomp", None), trace_phases=args.trace)
+        elif args.command == "packet-protected-entry":
+            from toolchain import packet_protected
+
+            output = packet_protected.qualify(root, args.ccomp)
         elif args.command == "first-slice-bindings":
             from toolchain import first_slice as holdfast_first_slice
 

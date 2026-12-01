@@ -529,6 +529,18 @@ The installed linkage must restrict untrusted callers to the checked entry
 and keep the raw entry unreachable to them.
 [Packet span layout](../../tools/rocq/packet_span_layout.v)
 
+The [development packet entry](../../tools/toolchain/packet_protected.py)
+uses a trusted local assembly caller to initialize the two descriptors,
+derive four bounded argument capabilities, and invoke a sentry. The guard
+checks tag, sealing, bounds, cursor, alignment, role permissions and pairwise
+object separation before transferring to the compiled validator. The
+bounded Sail replay checks preceding descriptor writes and observes zero
+memory events within the guard. A 32-byte packet capability refuses before
+entry. Legal short and overlapping spans reach the validator and freshly
+write `FramingShort` without an arena access. These runs use the development
+compiler and a shared harness PCC. Deployment still requires the installed
+call-site, capability wiring and linkage evidence above.
+
 #### Qualification and receipt binding
 
 `python tools/run.py holdfast-parser first-slice` runs fresh proof and

@@ -1833,9 +1833,14 @@ def lower_to_c(
                              observations=observations)[perturb_check], _HARNESS_CHECKS
 
 
+def lower_protected_component(source: bytes, parsed: object) -> str:
+    """Lower the same packet body behind a dedicated development entry symbol."""
+    return _lower_c_variants(source, parsed, (0,), protected_component=True)[0]
+
+
 def _lower_c_variants(
     source: bytes, parsed: object, perturb_checks: tuple[int, ...], *, checked: CheckedElaboration | None = None,
-    observations: list[dict[str, object]] | None = None,
+    observations: list[dict[str, object]] | None = None, protected_component: bool = False,
 ) -> dict[int, str]:
     """Check the frozen ValidationError, ValidatedPacket, WritePacket8, CopyPacketToDst,
     ComputePacketChecksum and PrepareAndValidatePacket signatures, carrier laws and seven
@@ -1930,11 +1935,13 @@ def _lower_c_variants(
     if mark_view_control and len(_VIEW_CONTROL_SITE.findall(lowered_functions_c)) != 1:
         raise ValueError("packet view control requires a unique returned-view initialization")
     source_hash = checked.source_sha256
-    return {check: _render_c_harness(source_hash, union_c, record_c, lowered_functions_c, check)
+    return {check: _render_c_harness(source_hash, union_c, record_c, lowered_functions_c, check,
+                                     protected_component=protected_component)
             for check in perturb_checks}
 
 
-def _render_c_harness(source_hash: str, union_c: str, record_c: str, functions_c: str, perturb_check: int) -> str:
+def _render_c_harness(source_hash: str, union_c: str, record_c: str, functions_c: str, perturb_check: int,
+                      *, protected_component: bool = False) -> str:
     mutation = _VIEW_PERTURBATIONS.get(perturb_check)
     lowered_functions_c = _VIEW_CONTROL_SITE.sub(
         "" if mutation is None else lambda match: f"{match[1]}{mutation}\n", functions_c,
@@ -1943,7 +1950,7 @@ def _render_c_harness(source_hash: str, union_c: str, record_c: str, functions_c
     def exp(check_num: int, val: int) -> int:
         return val + (1 if check_num == perturb_check else 0)
 
-    return f"""/* SPDX-License-Identifier: Apache-2.0 */
+    component = f"""/* SPDX-License-Identifier: Apache-2.0 */
 /* Lowered from examples/first_slice.hf (SHA256: {source_hash}) */
 /* Source profile: verifiedos-scalar-source-v1 */
 
@@ -2075,7 +2082,19 @@ static void holdfast_span_copy_prefix(
 }}
 
 {lowered_functions_c}
-
+"""
+    if protected_component:
+        return component + """
+void __holdfast_packet_raw_entry(
+    unsigned char *arena,
+    struct holdfast_Result_ValidatedPacket_ValidationError *out,
+    struct holdfast_span_byte *dst,
+    struct holdfast_span_byte *pkt)
+{
+    PrepareAndValidatePacket(arena, out, dst, pkt);
+}
+"""
+    return component + f"""
 static int packet_view_matches(struct holdfast_span_byte *view, unsigned long base, unsigned long length)
 {{
     return view->cursor == base && view->base == base && view->length == length

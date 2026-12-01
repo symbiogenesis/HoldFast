@@ -80,6 +80,7 @@ or a command for its options.
 | `python tools/run.py holdfast-parser emit-web SOURCE FUNCTION --output MODULE.mjs` | guest | Export one [Boolean function](../docs/tooling/pure-prototype.md#boolean-web-output) after exhaustive Node execution and kernel replay |
 | `python tools/run.py holdfast-parser qualify-web` | guest | Check four independent Boolean web-client tables and two corrupted output modules |
 | `python tools/run.py holdfast-parser source-map SOURCE --output NEW_DIRECTORY` | guest | Export mathematical Gallina and its [generated-source map](../docs/tooling/tooling-protocols.md#generated-source-maps) for source and proof lookup |
+| `python tools/run.py holdfast-parser packet-protected-entry --ccomp FILE` | guest | Retain three bounded Sail runs through the [development packet entry](../docs/language/first-release.md#foreign-entry) using the selected contained compiler and model configuration |
 | `python tools/run.py holdfast-parser packet-example HEX` | guest | Execute the [packet walkthrough](../docs/tooling/packet-walkthrough.md) on up to eight input bytes using the lowered C and a local C11 compiler |
 
 Repeat `prepare --path` for multiple files. Add `--check` for a read-only verdict.
