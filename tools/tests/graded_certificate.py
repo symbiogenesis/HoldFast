@@ -40,12 +40,13 @@ def verify_source_certificate(directory: Path, kernel_hashes: dict[str, str],
 
     marker = "Example source_rows_match : source_reports = "
     prefix, found, rows = certificate.partition(marker)
-    stale = rows.replace("Ok [", "Err (ErrBranchMismatch 99) :: [", 1)
-    ensure(bool(found) and stale != rows, "certificate has no reported demand rows")
-    unit.write_text(prefix + marker + stale, encoding="utf-8")
+    expected, newline, proofs = rows.partition("\n")
+    ensure(bool(found) and bool(newline) and expected.startswith("[Ok [") and expected.endswith("]."),
+           "certificate has no reported demand rows")
+    unit.write_text(prefix + marker + "[].\n" + proofs, encoding="utf-8")
     refused = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True,
                              text=True, encoding="utf-8", check=False, timeout=30)
-    ensure(refused.returncode != 0, refused.stderr)
+    ensure(refused.returncode != 0 and "while it is expected to have type" in refused.stderr, refused.stderr)
 
     if capture_audit:
         prefix, _, rows = certificate.partition(capture_marker)
