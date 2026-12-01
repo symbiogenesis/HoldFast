@@ -17,6 +17,17 @@ def _stable_opam_version() -> None:
                "the package preview or a reverse dependency overshadowed its newest stable release")
 
 
+def _virtual_compiler_package_is_reported() -> None:
+    source = "https://opam.ocaml.org/packages/compiler-cloning/"
+    page = ('<h2>compiler-cloning <span class="package-version">disabled</span>'
+            '<span class="package-version">enabled</span></h2>')
+    with patch.object(native, "_text", return_value=page):
+        ensure(native._latest_opam(source, fixed="enabled") == "enabled",
+               "the virtual compiler dependency was treated as an unknown numeric release")
+        with raises(ValueError, msg="the audit accepted an unpublished virtual version"):
+            native._latest_opam(source, fixed="unknown")
+
+
 def _perfetto_release_hash() -> None:
     candidate = "v3.1"
     target = "linux-arm64"
@@ -41,6 +52,28 @@ def _ocaml_switch_keeps_exact_proof_roots() -> None:
            "the compiler candidate was not included in the solver inputs")
     ensure(f"rocq-core.{installed['rocq-core']}" in atoms and f"ocamlfind.{installed['ocamlfind']}" in atoms,
            "compiler planning silently loosened the proof or Findlib pin")
+
+
+def _ocaml_export_accepts_only_recognized_virtual_metadata() -> None:
+    lock = (
+        'compiler: ["ocaml.5.4.1" "ocaml-base-compiler.5.4.1"]\n'
+        'roots: ["menhir.20260209" "ocaml-base-compiler.5.4.1"]\n'
+        'installed: ["dune.3.24.2" "menhir.20260209" "ocaml.5.4.1" "ocaml-base-compiler.5.4.1"]\n'
+    )
+    selected = {"ocaml-base-compiler": "5.5.2"}
+    _, _, expected, _ = native._switch_plan("menhir", lock, selected)
+    upgraded = lock.replace("5.4.1", "5.5.2").replace('installed: [', 'installed: ["compiler-cloning.enabled" ')
+    native._check_switch_export("menhir", lock, expected, upgraded)
+    for wrong in (
+        upgraded.replace("compiler-cloning.enabled", "compiler-cloning.disabled"),
+        upgraded.replace("compiler-cloning.enabled", 'compiler-cloning.enabled" "other.1.0'),
+        upgraded.replace("dune.3.24.2", "dune.3.25.0"),
+    ):
+        with raises(ValueError, msg="an unrelated package or changed pin escaped the export closure check"):
+            native._check_switch_export("menhir", lock, expected, wrong)
+
+    _, _, _, atoms = native._switch_plan("menhir", upgraded, {"ocaml-base-compiler": "5.5.3"})
+    ensure("compiler-cloning.enabled" not in atoms, "the next compiler cannot choose its own build metadata")
 
 
 def _opam_partial_upgrade_keeps_separate_compilers() -> None:
@@ -124,8 +157,10 @@ def _copy_trial_reports_frozen_inputs() -> None:
 
 def cases() -> list[Case]:
     return [Case("opam-chooses-stable-versions-from-the-package-heading", _stable_opam_version),
+            Case("opam-reports-the-published-virtual-compiler-metadata", _virtual_compiler_package_is_reported),
             Case("perfetto-hashes-bind-the-exact-release-and-target", _perfetto_release_hash),
             Case("ocaml-candidate-retains-the-pinned-proof-closure", _ocaml_switch_keeps_exact_proof_roots),
+            Case("ocaml-export-allows-exact-virtual-metadata", _ocaml_export_accepts_only_recognized_virtual_metadata),
             Case("opam-partial-upgrade-keeps-independent-compiler-selectors", _opam_partial_upgrade_keeps_separate_compilers),
             Case("ante-audits-the-exact-frozen-Cargo-lock", _ante_audits_locked_registry_versions),
             Case("copy-service-reports-the-frozen-source-and-configuration", _copy_trial_reports_frozen_inputs)]

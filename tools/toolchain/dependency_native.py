@@ -49,6 +49,7 @@ NATIVE_TOOLS = ("opam", "cc", "make", "pkg-config", "readelf")
 _OCAML_COMPILER = "ocaml-base-compiler"
 _OPAM_UPGRADE = {_OCAML_COMPILER, "dune"}
 _OCAML_VERSIONED = {"ocaml", "ocaml-compiler"}
+_COMPILER_METADATA = {"compiler-cloning": "enabled"}
 _VERSION = r"[0-9]+(?:\.[0-9]+)*"
 _HASH = r"[a-f0-9]{40}"
 _BYTE_PIN = "The upstream bytes, distribution terms, and target qualification need review."
@@ -93,9 +94,13 @@ def _latest_release(repo: str) -> tuple[str, str]:
     return _pin(tag, rf"({_VERSION})(?:-binary)?$"), link
 
 
-def _latest_opam(url: str) -> str:
+def _latest_opam(url: str, *, fixed: str | None = None) -> str:
     headings = re.findall(r"<h2>(.*?)</h2>", _text(url), re.DOTALL)
     versions = next((heading for heading in headings if 'class="package-version"' in heading), "")
+    if fixed is not None:
+        if f'<span class="package-version">{fixed}</span>' not in versions:
+            raise ValueError(f"virtual package version {fixed} is missing from {url}")
+        return fixed
     choices = re.findall(rf'<span class="package-version">({_VERSION}|base)</span>', versions)
     if not choices:
         raise ValueError(f"no stable package version reported by {url}")
@@ -145,7 +150,8 @@ def _opam_findings(locks: dict[Path, str]) -> list[Finding]:
             detail = "Refresh the checked-parser repair or the proof kernel advisory register and replay qualification."
         elif name not in _OPAM_UPGRADE | _OCAML_VERSIONED:
             detail = "Verify the updated package's upstream terms and its effect on the qualified opam closure."
-        finding = _observe("opam", name, version, url, lambda: _latest_opam(url), detail)
+        finding = _observe("opam", name, version, url, lambda: _latest_opam(url, fixed=_COMPILER_METADATA.get(name)),
+                           detail)
         status = "manual" if detail and finding.status == "outdated" else finding.status
         installed = f"Locked in {', '.join(switches[pair])}."
         return replace(finding, status=status, detail=f"{installed} {finding.detail}".strip())
@@ -437,11 +443,17 @@ def _compare_license(package: str, old: str, new: str) -> None:
         raise ValueError(f"{package} license changed; review the selected upstream license before upgrading")
 
 
+def _compiler_packages(lock: str, installed: dict[str, str]) -> set[str]:
+    # opam exports the compiler's virtual build dependency under installed.
+    metadata = {name for name, version in _COMPILER_METADATA.items() if installed.get(name) == version}
+    return set(_section(lock, "compiler")) | metadata
+
+
 def _switch_plan(name: str, lock: str, selected: dict[str, str]) -> tuple[str, str, dict[str, str], list[str]]:
     previous = _section(lock, "installed")
     roots = _section(lock, "roots")
     compiler = selected.get("ocaml-base-compiler", previous["ocaml-base-compiler"])
-    compiler_members = set(_section(lock, "compiler")) - {"ocaml-base-compiler"}
+    compiler_members = _compiler_packages(lock, previous) - {_OCAML_COMPILER}
     expected = {package: selected.get(package, version) for package, version in previous.items()
                 if compiler == previous["ocaml-base-compiler"] or package not in compiler_members}
     switch = f"holdfast-{name}-{roots['menhir' if name == 'menhir' else 'rocq-core']}-ocaml-{compiler}"
@@ -459,6 +471,16 @@ def _preflight_switch(root: Path, opam: str, name: str, lock: str, selected: dic
                     "--require-checksums", "--yes"], environment, timeout=180)
 
 
+def _check_switch_export(name: str, lock: str, expected: dict[str, str], generated: str) -> None:
+    previous = _section(lock, "installed")
+    installed = _section(generated, "installed")
+    roots = _section(lock, "roots")
+    if (set(installed) - _compiler_packages(generated, installed) != set(previous) - _compiler_packages(lock, previous)
+            or any(installed.get(package) != version for package, version in expected.items())
+            or _section(generated, "roots") != {package: installed[package] for package in roots}):
+        raise ValueError(f"the exported {name} switch differs from the expected root or dependency closure")
+
+
 def _build_switch(root: Path, opam: str, name: str, lock: str, selected: dict[str, str],
                   directory: Path, environment: dict[str, str]) -> str:
     switch, compiler, expected, atoms = _switch_plan(name, lock, selected)
@@ -468,7 +490,7 @@ def _build_switch(root: Path, opam: str, name: str, lock: str, selected: dict[st
              environment, timeout=60)
     previous = _section(lock, "installed")
     roots = _section(lock, "roots")
-    compiler_members = set(_section(lock, "compiler")) - {"ocaml-base-compiler"}
+    compiler_members = _compiler_packages(lock, previous) - {_OCAML_COMPILER}
     transient = sorted(set(expected) - set(roots) - compiler_members)
     if transient:
         _command(root, [opam, "install", "--unset-root", *transient, "--switch", switch, "--no-depexts", "--yes"],
@@ -476,12 +498,7 @@ def _build_switch(root: Path, opam: str, name: str, lock: str, selected: dict[st
     exported = directory / f"{name}.lock"
     _command(root, [opam, "switch", "export", str(exported), "--switch", switch], environment, timeout=60)
     generated = exported.read_text(encoding="utf-8")
-    installed = _section(generated, "installed")
-    compiler_packages = _section(generated, "compiler")
-    if (set(installed) - set(compiler_packages) != set(previous) - set(_section(lock, "compiler"))
-            or any(installed.get(package) != version for package, version in expected.items())
-            or _section(generated, "roots") != {package: installed[package] for package in roots}):
-        raise ValueError(f"the exported {name} switch differs from the expected root or dependency closure")
+    _check_switch_export(name, lock, expected, generated)
     return generated
 
 
