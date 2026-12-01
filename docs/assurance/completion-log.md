@@ -85,6 +85,10 @@ carry no completed hours.
 | Q25el | I | 40 | 24–56 | n/a | n/a |
 | Q25ex | I | 24 | 14–34 | n/a | n/a |
 | Q25ev | I | 96 | 60–132 | n/a | n/a |
+| Q25bq | I | 24 | 14–34 | n/a | n/a |
+| Q25en | I | 64 | 40–88 | n/a | n/a |
+| Q25eu | I | 80 | 48–112 | n/a | n/a |
+| Q25ew | I | 112 | 64–160 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -4812,12 +4816,12 @@ invalidation). Artifact and deployed-runtime linking remain open.
 
 ## Q25bq · Qualify assurance-policy refusals
 
-`tools/toolchain/assurance_presets.py` and its refusal suite enforce policy
-rejection for unproved exported `ensures` clauses under every preset (including
-`safe`), flag-only contract downgrades against `previous_report`, open typed
-holes and assertion goals, unapproved transitive axioms, hidden assumptions,
-and stale or proof-disabled optimization licensing (`licenses_optimization`).
-Deployed target-endpoint refusals remain open.
+Eight WSL cases qualify bounded-core policy refusals. They locate unproved
+exported clauses under every preset, flag-only downgrades, scratch assertions
+used as contract facts, invented record invariants, unresolved overflow,
+hidden or transitive assumptions and stale or disabled optimization evidence.
+Rocq replays the supported invariant. Requests for artifact or production
+endpoints refuse with unestablished claims and no optimization license.
 [Assurance preset controls](../../tools/tests/test_holdfast_assurance_presets.py)
 
 <a id="q25br-qualify-ordinary-applications-under-increasing-assurance"></a>
@@ -4911,11 +4915,14 @@ modal lattice (`Locality`, `Uniqueness`, `Linearity`, `Contention`,
 Galois `lock_mode`/`unlock_mode` adjunction (`lock_unlock_galois`,
 `unlock_lock_counit`, `lock_unlock_unit`), capture-escape prevention
 (`local_capture_cannot_escape_global`), and inductive `ModalTyped` safety
-(`modal_typed_closure_valid`, `modal_subsumption_sound`) across 22 zero-axiom
+(`modal_typed_closure_valid`, `modal_subsumption_sound`) across 24 zero-axiom
 theorems under `Print Assumptions` and `rocqchk`.
 `tools/toolchain/modal_algebra.py` (`holdfast-parser check-modal`) implements
 surface loan-mode projection, capture-set escape detection, crossing verification,
-and capability separation checks. Full frontend surface lowering remains open.
+and capability separation checks. Three WSL cases cover crossings and
+refusals, including the indirect mutable reference inside a global portable
+wrapper and the attempt to cross a capture-bearing value as a scalar.
+Represented source lowering requires the extension target transport.
 [Modal algebra controls](../../tools/tests/test_holdfast_modal_algebra.py)
 
 The five-axis mode controls and the staged collection workload replay in
@@ -5072,10 +5079,11 @@ runtime extraction remains open.
 `cheri_cap_disjoint_from_header`) under `rocqchk`. `tools/toolchain/layout_algebra.py`
 (`holdfast-parser check-layout`) validates bit-range bounds, pairwise
 disjointness, and CHERI 128-bit granule alignment, provides a runtime lens
-with padding zeroization, and emits per-field `BitRange` definitions plus
-disjointness, CHERI alignment, `get_set_same`, `get_set_other`, and
-`zero_padding_preserves_field` theorems replayed against `layout_lenses.v` in
-Rocq. C backend layout emission remains open.
+with padding zeroization, and emits bounds, disjointness, alignment,
+round-trip, overwrite, frame and padding theorems for each layout. Three
+WSL cases check Rocq replay, exact packed bytes, the preserved capability
+field and refusals for overlap, out-of-bounds fields and misalignment.
+Capability tag behavior requires the machine interpretation.
 [Layout lens controls](../../tools/tests/test_holdfast_layout_algebra.py)
 
 <a id="q25ev-qualify-binder-aware-slotted-e-graph-equality-saturation"></a>
@@ -5135,8 +5143,10 @@ A closed three-unit Gallina package imports a transitive definition and
 proves a consumer equality. The Python checker, Rocq 9.3.0 and `rocqchk` check
 the same bytes, including CRLF input, with zero assumptions. The command
 records replay order and source digests and checks dependency scope and `Qed`
-opacity. Ordinary generated package bundles still require a producer within
-this Gallina profile.
+opacity. Six WSL cases also check that fuel exhaustion reports an unresolved
+conversion and that both kernels accept the same equality for a structurally
+recursive function partially applied through a `let`. Ordinary generated
+package bundles require a producer within this Gallina profile.
 [Package checker contract](../extensions/proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker) ·
 [Package replay controls](../../tools/tests/test_holdfast_minicic_checker.py)
 

@@ -508,12 +508,6 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - **Owner:** `preset-linking`. **Start:** preset-policy, packages and applicable artifact/context evidence. **Check:** Complete the reviewed mixed-linking row over reachable implementations, instances, dependencies, generated code and runtime components; downgrade and foreign-boundary changes invalidate dependent guarantees.
   - `evaluate_package_assurance` in `tools/toolchain/assurance_presets.py` qualifies mixed-preset dependency graphs, `checked-on-success` validating wrappers, transitive per-declaration assumption paths, and foreign-boundary invalidation at `source-verified` ([Assurance preset controls](tools/tests/test_holdfast_assurance_presets.py)); artifact/runtime linking remains open. [Partial evidence](docs/assurance/completion-log.md#q25bp-qualify-mixed-assurance-linking-and-closure-declarations).
 
-<a id="q25bq"></a>
-
-- [ ] **Q25bq · Qualify assurance-policy refusals**
-  - **Owner:** `preset-qualification`. **Start:** preset-policy and preset-linking. **Check:** Run the reviewed policy-semantics predicate against invented invariants, unresolved safety, hidden assumptions and retained theorem-dependent optimizations; reject at the actual policy rule.
-  - `tools/tests/test_holdfast_assurance_presets.py` verifies source-level policy refusals for unproved exported `ensures` under `safe`, flag-only downgrades, open holes, unapproved transitive axioms, hidden assumptions, and disabled-proof optimization licensing; target-endpoint refusals remain open. [Partial evidence](docs/assurance/completion-log.md#q25bq-qualify-assurance-policy-refusals).
-
 <a id="q25bs"></a>
 
 - [ ] **Q25bs · Qualify the asynchronous systems-resource boundary**
@@ -612,13 +606,6 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 #### Next-generation type-system, verification, and kernel-diversity extensions
 
-<a id="q25en"></a>
-
-- [ ] **Q25en · Unify modal and capture-reachability modes**
-  - **Owner:** `modal-algebra`. **Start:** Graded core and synchronous loan modes. **Check:** Prove the five-axis modal semilattice, capture escape refusal, and mode-crossing soundness under the [modal unification contract](docs/extensions/modal-staged-polymorphism.md#modal-and-adjoint-unification), with full source lowering remaining open for target integration.
-  - `tools/rocq/modal_adjoint.v` (`ModalAdjoint`, 22 zero-axiom theorems under `rocqchk` including `lock_unlock_galois` and `modal_typed_closure_valid`), `tools/toolchain/modal_algebra.py` (`holdfast-parser check-modal`), and [Modal algebra controls](tools/tests/test_holdfast_modal_algebra.py) pass locally; full parser/elaborator surface lowering and the core composition gap ([Q25am](#q25am)–[Q25as](#q25as)) remain open. [Partial evidence](docs/assurance/completion-log.md#q25en-unify-modal-and-capture-reachability-modes).
-  - Direct propagation, a reduced decision diagram and saturated order bounds agree on a symbolic staged collection workload. The empty-elimination control preserves a disjunctive residual. Measure total solving and reconstruction on an independently authored client before selecting a mode-inference algorithm. [Solver comparison](docs/assurance/completion-log.md#q25en-unify-modal-and-capture-reachability-modes)
-
 <a id="q25eo"></a>
 
 - [ ] **Q25eo · Qualify compile-time mode and effect-row polymorphism**
@@ -655,18 +642,6 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25et · Qualify cofixpoint-free guarded interaction trees**
   - **Owner:** `guarded-itrees`. **Start:** Minimal CIC ban on coinduction and async service loops. **Check:** Prove step-indexed ITree monad, handler, and productive loop laws strictly without coinduction under the [guarded ITree contract](docs/extensions/credits-reactive-layouts.md#guarded-interaction-trees).
   - `tools/rocq/guarded_itrees.v` (`GuardedITrees`, 11 zero-axiom theorems with zero `CoInductive`/`CoFixpoint` under `rocqchk`), `tools/toolchain/guarded_itrees.py` (`holdfast-parser check-itree`), compiled service replay, and [Guarded ITree controls](tools/tests/test_holdfast_guarded_itrees.py) pass locally; async service extraction remains open. [Partial evidence](docs/assurance/completion-log.md#q25et-qualify-cofixpoint-free-guarded-interaction-trees).
-
-<a id="q25eu"></a>
-
-- [ ] **Q25eu · Qualify declarative bit-level layouts and CHERI lens proofs**
-  - **Owner:** `layout-lenses`. **Start:** CHERI 128-bit granule alignment and packet representations. **Check:** Prove bitwise lens roundtrip, overwrite, frame, padding-zeroization, and CHERI granule alignment laws under the [layout lens contract](docs/extensions/credits-reactive-layouts.md#declarative-bit-level-layouts).
-  - `tools/rocq/layout_lenses.v` (`LayoutLenses`, 6 zero-axiom theorems under `rocqchk`), `tools/toolchain/layout_algebra.py` (`holdfast-parser check-layout`), emitted lens/disjointness replay, and [Layout lens controls](tools/tests/test_holdfast_layout_algebra.py) pass locally; C lowering synthesis remains open. [Partial evidence](docs/assurance/completion-log.md#q25eu-qualify-declarative-bit-level-layouts-and-cheri-lens-proofs).
-
-<a id="q25ew"></a>
-
-- [ ] **Q25ew · Qualify independent minimal-CIC second proof checker**
-  - **Owner:** `kernel-diversity`. **Start:** Enforced minimal-CIC profile restrictions. **Check:** Run an independent non-OCaml kernel verifying predicative universes, strict positivity, structural fixpoint guards, conversion, and dual-kernel agreement with Rocq under the [independent checker contract](docs/extensions/proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker).
-  - The independent checker and Rocq replay the same closed, scoped minimal-CIC package bytes. Missing, extra, cyclic and unscoped dependencies are refused. Ordinary generated package bundles require a compatible minimal-CIC producer. [Partial evidence](docs/assurance/completion-log.md#q25ew-qualify-independent-minimal-cic-second-proof-checker).
 
 ### Deferred numerical workload selection
 
@@ -863,14 +838,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,773.9 |
-| Total estimate range h | 13,681.9–35,865.9 |
-| Completed scope h | 1,973.9 |
-| Complete by estimate % | 8.0 |
-| Remaining h | 22,800 |
-| Open class I h | 2,596 |
+| Total estimate range h | 13,795.9–35,751.9 |
+| Completed scope h | 2,253.9 |
+| Complete by estimate % | 9.1 |
+| Remaining h | 22,520 |
+| Open class I h | 2,316 |
 | Open class X h | 20,204 |
-| Retained completion estimate h | 1,970.5 |
-| Unmeasured completed items | 63 |
+| Retained completion estimate h | 2,250.5 |
+| Unmeasured completed items | 67 |
 <!-- estimate-summary:end -->
 
 The table combines the open calibration below with the
@@ -914,7 +889,6 @@ total range. After a status or estimate changes, refresh the table with
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 | Q25bo | I | 48 | 26–70 | n/a | n/a |
 | Q25bp | I | 40 | 24–56 | n/a | n/a |
-| Q25bq | I | 24 | 14–34 | n/a | n/a |
 | Q25bs | I | 32 | 18–46 | n/a | n/a |
 | Q25bt | X | 400 | 200–600 | n/a | n/a |
 | Q25bu | X | 360 | 180–540 | n/a | n/a |
@@ -953,12 +927,9 @@ total range. After a status or estimate changes, refresh the table with
 | Q25ej | X | 480 | 240–720 | n/a | n/a |
 | Q25ek | X | 320 | 160–480 | n/a | n/a |
 | Q25ey | I | 32 | 18–46 | n/a | n/a |
-| Q25en | I | 64 | 40–88 | n/a | n/a |
 | Q25eo | I | 72 | 44–100 | n/a | n/a |
 | Q25ep | I | 88 | 56–120 | n/a | n/a |
 | Q25eq | I | 88 | 56–120 | n/a | n/a |
 | Q25er | I | 96 | 60–132 | n/a | n/a |
 | Q25es | I | 72 | 44–100 | n/a | n/a |
 | Q25et | I | 80 | 48–112 | n/a | n/a |
-| Q25eu | I | 80 | 48–112 | n/a | n/a |
-| Q25ew | I | 112 | 64–160 | n/a | n/a |

@@ -119,4 +119,4 @@ and CHERI-capable structures.
 | Guardedness/ITree prototype | [guarded_itrees.py](../../tools/toolchain/guarded_itrees.py) | Copattern guardedness checker, ITree simulator, and minimal-CIC emitter |
 | Rocq layout lens mechanization | [layout_lenses.v](../../tools/rocq/layout_lenses.v) | Zero-axiom `LayoutLenses` bitfield get/set, frame, padding, and CHERI granule proofs (`rocqchk`) |
 | Layout lens prototype | [layout_algebra.py](../../tools/toolchain/layout_algebra.py) | Bit-layout validator, runtime lens, and Gallina `.Model` lemma emitter |
-| Backlog items | [Q25es](../../PLAN.md#q25es) · [Q25et](../../PLAN.md#q25et) · [Q25eu](../../PLAN.md#q25eu) | Linear credits, guarded ITrees, and bit-level layout tracks |
+| Backlog items | [Q25es](../../PLAN.md#q25es) · [Q25et](../../PLAN.md#q25et) · [Q25eu](../assurance/completion-log.md#q25eu-qualify-declarative-bit-level-layouts-and-cheri-lens-proofs) | Linear credits, guarded ITrees, and bit-level layout tracks |
