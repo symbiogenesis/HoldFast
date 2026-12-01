@@ -554,10 +554,6 @@ operations require the representation and guard equations.
 [Proof-search contract](workflow-contract.md#proof-search-and-replay-under-change) ·
 [Arithmetic replay](../tooling/elaboration-prototype.md#commands-and-acceptance)
 
-R-05-017 requires proof reconstruction for SMT results. A failed or timed-out
-search leaves an open goal. Report obligation counts, discharge rates, latency,
-edit stability, and manual proof effort. [Release qualification](../language/first-release.md#qualification)
-
 Equality checking uses canonical indices, normalization, and checked transports.
 Derived decidable equality can prove local uniqueness. Erasure requires a
 separate preservation theorem and adds no equality principle to `Prop` or
@@ -568,6 +564,51 @@ research options. [Observational Equality Meets CIC](https://doi.org/10.1145/371
 [HoldFast cast design](../extensions/quotients-relational-sessions.md)
 
 Staging separates pure spec evaluation, compile-time generation, represented runtime code, and checked proofs under [metaprogramming rules](../extensions/metaprogramming.md#evaluation-and-phase-boundaries): explicit static inputs, kernel-compatible conversion, and checked cross-stage representation (static bounds specialize layouts/loops; discovered packet lengths stay runtime values). Failed generators produce nothing and confer no authority; independent intent review and negative cases remain required (shared evaluators give no independent oracle). Machine evidence retains pinned Sail or a qualified successor.
+
+##### Certificate-producing SMT
+
+Keep bounded arithmetic, congruence and propositional reconstruction as the
+first search within the refinement tier. A qualified SMT backend can search
+residual goals in a declared quantifier-free fragment. Ownership, capability
+authority and initialization continue to obtain their meaning from the checked
+resource interpretation. SMT can use pure facts derived from those judgments.
+[Refinement rules](../language/core-design.md#refinement-effects-and-staging)
+
+Reify the located obligation and scoped premises into a typed formula. Prove
+that a refutation of the encoded premises and negated goal establishes the
+original HoldFast proposition. Check the interpretation of natural-number
+bounds, casts, word width, signedness, overflow and operation guards where used.
+Decidable reflection or direct proof reconstruction supplies the constructive
+step in Rocq. Replay checks the statement and transitive assumptions at the
+locked kernel, including any preprocessing or certificate translation used to
+derive it. Unsupported formulas, timeouts and incomplete certificates leave an
+open goal unless another checked proof discharges it.
+[R-05-017](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-017) ·
+[Rocq replay](../tooling/elaboration-prototype.md#commands-and-acceptance)
+
+For mixed quantifier-free theories, use a proof-producing backend in the
+CDCL(T) family. Its Boolean search learns clauses from conflicts explained by
+theory procedures. For fixed-width goals, compare certified bit-blasting into
+SAT with a checked clausal certificate where the workload warrants it. The
+certificate can use LRAT with a proved checker. Both routes must establish
+the same source proposition under the same assumptions.
+[DPLL(T)](https://homepage.cs.uiowa.edu/~tinelli/papers/NieOT-JACM-06.pdf) ·
+[CoqQFBV](https://doi.org/10.1007/978-3-030-81688-9_7) ·
+[Certified LRAT checking](https://arxiv.org/abs/1612.02353)
+
+Use pinned upstream cvc5 as the first host-side search candidate and Z3 as a
+comparison. Evaluate Alethe and CPC certificates with the supported Rocq
+reconstruction path. SMTCoq and its preprocessing integrations are reuse
+candidates. Carcara and Ethos can diagnose or check intermediate traces.
+Acceptance requires a reconstructed proof of the original obligation in Rocq.
+Retain the certificate and input bindings for replay with search off. Package a
+qualified upstream binary as an optional host development tool if the trial
+justifies distribution and maintenance. Deployed admission consumes the checked
+evidence. The first release uses the existing proof route.
+[cvc5 proofs](https://cvc5.github.io/docs/latest/proofs/proofs.html) ·
+[SMTCoq](https://github.com/smtcoq/smtcoq) ·
+[Trial](workflow-contract.md#smt-solver-trial) ·
+[Packaging decision](../../PLAN.md#q25ff)
 
 #### Compositional Leakage Obligations
 

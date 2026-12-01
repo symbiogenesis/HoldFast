@@ -103,7 +103,9 @@ Reuse library laws, generators and compiler facts. Profile slow checks before
 optimizing. Trial tools on the actual case, such as a solver emitting a kernel
 proof. Compare feedback time, repeated work and defect coverage at the same
 acceptance boundary. Account for setup, review and upkeep, then pin and qualify
-new dependencies. [Tool reuse criteria](docs/assurance/verification-strategy.md#where-time-might-be-saved) ·
+new dependencies. The [SMT trial](#q25fe) can run as source obligations become
+available. First-release delivery uses the existing proof route.
+[Tool reuse criteria](docs/assurance/verification-strategy.md#where-time-might-be-saved) ·
 [Dependency policy](tools/README.md#dependency-and-version-policy)
 
 Check skips against the guarantee at issue. Run its native or independent-client
@@ -741,6 +743,22 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - **Owner:** `kernel-diversity`. **Start:** Enforced minimal-CIC profile restrictions. **Check:** Run an independent non-OCaml kernel verifying predicative universes, strict positivity, structural fixpoint guards, conversion, and dual-kernel agreement with Rocq under the [independent checker contract](docs/extensions/proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker).
   - The independent checker and Rocq replay the same closed, scoped minimal-CIC package bytes. Missing, extra, cyclic and unscoped dependencies are refused. Ordinary generated package bundles require a compatible minimal-CIC producer. [Partial evidence](docs/assurance/completion-log.md#q25ew-qualify-independent-minimal-cic-second-proof-checker).
 
+### Certificate-producing SMT
+
+<a id="q25fe"></a>
+
+- [ ] **Q25fe · Trial certificate-producing SMT on release obligations**
+  - **Owner** `smt-trial`
+  - **Start** Freeze the available packet and independent package source obligations, existing local proof search and [trial settings](docs/assurance/workflow-contract.md#smt-solver-trial). Scope a typed encoding and checked correspondence for the selected refinement fragment.
+  - **Check** Trial pinned upstream cvc5 Alethe and CPC output against the local baseline, with Z3 as a comparison. Qualify the exact reconstruction path in locked Rocq and replay with search disabled. For representative fixed-width residuals, compare certified bit-blasting and checked SAT certificates. Record qualified coverage, costs, failed controls and the supported fragment. Decide whether the results justify host packaging under the frozen thresholds. [SMT architecture](docs/assurance/verification-strategy.md#certificate-producing-smt)
+
+<a id="q25ff"></a>
+
+- [ ] **Q25ff · Qualify optional host SMT distribution**
+  - **Owner** `smt-distribution`
+  - **Start** Require a favorable [SMT trial](#q25fe) and review the selected upstream revision and distribution closure under the [licensing](COPYRIGHT.md) and [dependency](tools/README.md#dependency-and-version-policy) rules.
+  - **Check** Package the qualified upstream executable and adapter as an opt-in host tool. Pin and record the solver, format, reconstruction, checker and supported theory rules. Qualify fresh installs and upgrades on supported hosts, bound discovery and replay, and reproduce acceptance from retained evidence with search disabled. Record the exact use and redistribution terms in [THIRD-PARTY.md](THIRD-PARTY.md).
+
 ### Deferred numerical workload selection
 
 The e-means candidate is outside the priced portfolio. Revisit it when an independent
@@ -977,6 +995,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 
 - [ ] **Q25dk · Qualify verified self-hosting and resident rebuilding**
   - **Owner:** `holdfast-bootstrap`. **Start:** Qualified native compiler definition and sufficient HoldFast proof authorship. **Check:** Meet the [bootstrap contract](docs/extensions/unified-source-contract.md#bootstrap-and-qualification): connect proved definition, reviewed seed and successive exact binaries, self-compile the declared closure, and qualify reproducibility, runtime/helper/licence closure and resident rebuilding. Reproducibility alone is not the compiler theorem.
+  - If resident rebuilding needs new proof automation, compare a bounded HoldFast certificate checker or arithmetic procedure against retained-evidence replay before selecting a helper.
 
 <a id="q25dl"></a>
 
@@ -1081,13 +1100,13 @@ completed work. See the [release milestones](#current-execution) for readiness.
 <!-- estimate-summary:start -->
 | Measure | Value |
 | --- | --- |
-| Total estimate midpoint h | 24,849.9 |
-| Total estimate range h | 13,721.9–35,977.9 |
+| Total estimate midpoint h | 24,993.9 |
+| Total estimate range h | 13,793.9–36,193.9 |
 | Completed scope h | 1,973.9 |
 | Complete by estimate % | 7.9 |
-| Remaining h | 22,876 |
-| Open class I h | 2,672 |
-| Open class X h | 20,204 |
+| Remaining h | 23,020 |
+| Open class I h | 2,720 |
+| Open class X h | 20,300 |
 | Retained completion estimate h | 1,970.5 |
 | Unmeasured completed items | 63 |
 <!-- estimate-summary:end -->
@@ -1159,6 +1178,8 @@ changes, refresh the table with `python tools/run.py check --fix`.
 | Q25bd | I | 64 | 32–96 | n/a | n/a |
 | Q25be | X | 296 | 168–424 | n/a | n/a |
 | Q25fd | X | 200 | 120–280 | n/a | n/a |
+| Q25fe | X | 96 | 48–144 | n/a | n/a |
+| Q25ff | I | 48 | 24–72 | n/a | n/a |
 | Q25bf | X | 176 | 96–256 | n/a | n/a |
 | Q25bg | X | 40 | 22–58 | n/a | n/a |
 | Q25bh | X | 200 | 110–290 | n/a | n/a |

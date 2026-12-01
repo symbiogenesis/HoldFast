@@ -221,6 +221,7 @@ Compare capacities 4 and 1,000,000,000 to check that sparse ranges stay symbolic
 The checker tries conversion, resource and capture rules, reconstructed
 arithmetic, domain lemmas, then explicit proof. A timeout, unsupported formula,
 or failed reconstruction leaves an open goal.
+[Certificate-producing SMT](../assurance/verification-strategy.md#certificate-producing-smt) ·
 [R-05-017](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-017)
 
 Effects bound reads, writes and calls and exclude allocation. Sequencing unions

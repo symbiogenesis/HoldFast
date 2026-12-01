@@ -186,6 +186,14 @@ compiler correspondence; reproducible stages are an additional check. Resident
 compiler/helpers meet storage, runtime and admission rules. Declare initial
 checker/bootstrap trust boundaries; self-compilation alone proves no soundness.
 
+Replay retained proofs with search off wherever they cover the declared
+bootstrap closure. If resident rebuilding needs additional proof automation,
+compare a bounded certificate checker or targeted arithmetic procedure written
+in HoldFast with replay of retained proofs and host-side proof discovery.
+Qualify any selected resident helper against its semantics and exact executable
+under the same closure rules. General-purpose SMT search is an independent
+tooling choice. [Certificate-producing SMT](../assurance/verification-strategy.md#certificate-producing-smt)
+
 Qualify competitive optimization separately on representative systems/compute
 clients, including held-out ones, at identical semantics, security, target and
 resources. Measure final code size, stack, allocation, traffic, target cost,
