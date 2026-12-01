@@ -5,7 +5,7 @@ from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Literal, cast
+from typing import Literal
 
 type OriginKind = Literal["param", "local", "hrtb"]
 
@@ -116,8 +116,8 @@ def variance_outlives(
             )
 
 
-_EMPTY_STR_SET: frozenset[str] = cast("frozenset[str]", frozenset())
-_EMPTY_EDGE_SET: frozenset[tuple[str, str]] = cast("frozenset[tuple[str, str]]", frozenset())
+_EMPTY_STR_SET = frozenset[str]()
+_EMPTY_EDGE_SET = frozenset[tuple[str, str]]()
 
 
 class RegionSolution:

@@ -12,12 +12,14 @@ from toolchain import compiler_trace, sarif
 from toolchain.hashing import file_sha256, read_bounded, sha256_bytes
 
 WHEEL_PINS = {
-    "sarif_tools-3.0.5-py3-none-any.whl": "682d22559095ca4a210a401e21f0585fdb8015e826c0d160ab3cbadee326952f",
-    "jsonpath_ng-1.7.0-py3-none-any.whl": "f3d7f9e848cba1b6da28c55b1c26ff915dc9e0b1ba7e752a53d6da8d5cbd00b6",
-    "ply-3.11-py2.py3-none-any.whl": "096f9b8350b65ebd2fd1346b12452efe5b9607f7482813ffca50c22722a807ce",
-    "pyyaml-6.0.3-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl":
-        "501a031947e3a9025ed4405a168e6ef5ae3126c59f90ce0cd6f2bfc477be31b7",
+    "sarif_tools-3.0.5-py3-none-any.whl":
+        "682d22559095ca4a210a401e21f0585fdb8015e826c0d160ab3cbadee326952f",
+    "jsonpath_ng-1.16.0-py3-none-any.whl":
+        "c5e28ddd70ebcaeba9af3c2b880933fbfeb108b5e68c9edb84e1b57803091218",
+    "pyyaml-6.0.4-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl":
+        "872d2a592289061c1b987e335b3568a2616b474be02bd0608d8f551a385441cd",
 }
+BUNDLED_PYTHON = {"ply": "3.11"}
 MAX_WHEEL_BYTES = 2_000_000
 MAX_READER_OUTPUT = 65_536
 READER_SECONDS = 15
@@ -42,6 +44,7 @@ def reader_identity(directory: Path) -> sarif.Object:
             raise ValueError(f"SARIF reader wheel does not match its reviewed pin: {name}")
         hashes[name] = expected
     return {"name": "sarif-tools", "version": "3.0.5", "wheels": hashes,
+            "bundled": BUNDLED_PYTHON,
             "python_executable_sha256": file_sha256(Path(sys.executable)),
             "python": sys.version, "mode": "isolated-wheel-zip-import-pure-python"}
 
