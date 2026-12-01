@@ -498,12 +498,6 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25bn · Qualify diagnostics for the added extension rules**
   - **Owner:** `extension-diagnostics`. **Start:** Selected extension derivations and core-diagnostics. **Check:** Complete the reviewed additional-diagnostics row with exact source goals, authority/effect traces and freshness after changes. Wider editor projection remains separately budgeted.
 
-<a id="q25bo"></a>
-
-- [ ] **Q25bo · Implement assurance-preset selection and evidence status**
-  - **Owner:** `preset-policy`. **Start:** Checked frontend and the [assurance policy](docs/extensions/assurance-profiles.md). **Check:** Complete the reviewed selection/status-engine row with unchanged shared construct meaning, truthful missing-evidence/assumption status and no proof-dependent optimization after its proof is disabled.
-  - `tools/toolchain/assurance_presets.py` (`holdfast-parser check-assurance`) implements `safe`/`contracted`/`complete` policy evaluation with Rocq 9.3.0 + `rocqchk` replay, all four claim statuses, freshness checking, and `licenses_optimization` gating ([Assurance preset controls](tools/tests/test_holdfast_assurance_presets.py)); deployed target evidence remains open. [Partial evidence](docs/assurance/completion-log.md#q25bo-implement-assurance-preset-selection-and-evidence-status).
-
 <a id="q25bp"></a>
 
 - [ ] **Q25bp · Qualify mixed-assurance linking and closure declarations**
@@ -832,14 +826,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,917.9 |
-| Total estimate range h | 13,991.9–35,843.9 |
-| Completed scope h | 2,573.9 |
-| Complete by estimate % | 10.3 |
-| Remaining h | 22,344 |
-| Open class I h | 2,044 |
+| Total estimate range h | 14,013.9–35,821.9 |
+| Completed scope h | 2,621.9 |
+| Complete by estimate % | 10.5 |
+| Remaining h | 22,296 |
+| Open class I h | 1,996 |
 | Open class X h | 20,300 |
-| Retained completion estimate h | 2,570.5 |
-| Unmeasured completed items | 71 |
+| Retained completion estimate h | 2,618.5 |
+| Unmeasured completed items | 72 |
 <!-- estimate-summary:end -->
 
 The table combines the open calibration below with the
@@ -883,7 +877,6 @@ total range. After a status or estimate changes, refresh the table with
 | Q25bl | X | 40 | 22–58 | n/a | n/a |
 | Q25bm | X | 48 | 26–70 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
-| Q25bo | I | 48 | 26–70 | n/a | n/a |
 | Q25bp | I | 40 | 24–56 | n/a | n/a |
 | Q25bs | I | 32 | 18–46 | n/a | n/a |
 | Q25bt | X | 400 | 200–600 | n/a | n/a |

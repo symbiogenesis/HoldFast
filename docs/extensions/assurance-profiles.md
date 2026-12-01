@@ -8,7 +8,7 @@
 All three presets require operation safety and evidence for authored exports.
 **Contracted** and **Complete** add obligations and coverage, which library
 proofs and automation can discharge.
-[Preset implementation](../../PLAN.md#q25bo)
+[Preset implementation](../assurance/completion-log.md#q25bo-implement-assurance-preset-selection-and-evidence-status)
 
 > **Optional specifications may be omitted. An exported promise must be discharged before its interface is accepted.**
 
@@ -31,6 +31,11 @@ govern binary admission. [Assurance tiers](https://github.com/symbiogenesis/Veri
 
 A build reports properties, scope, assumptions and endpoint. Source-level Complete supplies no machine-code theorem; a safety-certified executable need not prove every aspect of application intent.
 The locked mathematical `check-assurance` command reports at `source-verified`.
+Its default Complete scope covers the locked mathematical closure. The required
+properties are type safety, ownership, effects and functional contracts. An
+explicit request for a property without a source producer, such as bounded
+memory, refuses. Use `--replay` to establish exported proofs with Rocq and
+`rocqchk`. Skipped or failed replay cannot license proof-based optimization.
 Requests for an artifact-connected or production endpoint refuse with missing
 evidence, leaving the requested claims unestablished.
 

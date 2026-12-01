@@ -7,6 +7,7 @@ import time
 import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
@@ -346,6 +347,9 @@ public u32 Ordinary(u32 x)
                "ordinary function under safe should have established baseline")
         ensure(_find_claim(safe_rep, "App", "UseCore", "ensures").status == "established",
                "proved contract under safe should be established")
+        ordinary = _find_claim(safe_rep, "App", "Ordinary", "baseline")
+        ensure(not assurance_presets.licenses_optimization(ordinary, ordinary.binding_sha256),
+               "baseline language checking licensed a proof-dependent optimization")
 
         # Contracted needs a proved App.UseCore contract. Unselected App.Ordinary keeps its baseline interface.
         contracted_ok = assurance_presets.parse_policy({
@@ -448,13 +452,13 @@ public definition Nat Identity(Nat n)
         lock = workspace / "lock.json"
         _write_pkg(workspace, "domains", "v1", {}, {"Domains": source})
         _lock_root(workspace, "domains", "v1", lock)
-        report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, complete)
+        report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, complete, replay=True)
         ensure(report.status == "accepted", f"guard vacuity or a private requirement blocked release: {report.violations}")
 
         contradictory = source.replace("    effects none\n", "    effects none\n    requires n < 4\n")
         _write_pkg(workspace, "domains", "v2", {}, {"Domains": contradictory})
         _lock_root(workspace, "domains", "v2", lock)
-        report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, safe)
+        report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, safe, replay=True)
         ensure(report.status == "accepted", f"ordinary assurance refused an advisory finding: {report.violations}")
 
         report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, complete)
@@ -629,7 +633,7 @@ public definition u32 Id(u32 x)
         _lock_root(ws, "contractpkg", "v1", lock)
         complete_pol = assurance_presets.parse_policy({"preset": "complete"})
         safe_pol = assurance_presets.parse_policy({"preset": "safe"})
-        prev_complete = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol)
+        prev_complete = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol, replay=True)
         ensure(prev_complete.status == "accepted", f"expected accepted complete baseline: {prev_complete.violations}")
 
         downgraded = assurance_presets.evaluate_package_assurance(
@@ -794,10 +798,44 @@ public u32 Fast(u32 x)
         claim_opt = _find_claim(rep_opt, "OptMod", "Fast", "ensures")
         ensure(assurance_presets.licenses_optimization(claim_opt, claim_opt.binding_sha256),
                "established current claim should license optimization")
+        preview = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol)
+        unchecked = _find_claim(preview, "OptMod", "Fast", "ensures")
+        ensure(preview.status == "refused" and unchecked.status == "unestablished"
+               and "requires Rocq and rocqchk replay" in unchecked.reason, preview.violations)
+        ensure(not assurance_presets.licenses_optimization(claim_opt, unchecked.binding_sha256),
+               "prior proof licensed optimization in a build with replay disabled")
+
+        with patch.object(assurance_presets, "_replay_outputs_in_rocq", return_value=(["kernel rejected fixture"], {})):
+            failed = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol, replay=True)
+        failed_claim = _find_claim(failed, "OptMod", "Fast", "ensures")
+        ensure(failed.status == "refused" and failed_claim.status == "unestablished"
+               and failed_claim.reason == "kernel rejected fixture", failed.violations)
+        ensure(not assurance_presets.licenses_optimization(claim_opt, failed_claim.binding_sha256),
+               "prior proof licensed optimization after replay failed")
+
+        full_policy = assurance_presets.parse_policy({
+            "preset": "complete", "required_properties": ["functional", "bounded-memory"],
+        })
+        missing = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, full_policy, replay=True)
+        ensure(missing.status == "refused" and missing.coverage["missing_property_evidence"] == ["bounded-memory"],
+               f"Complete accepted a bound with no evidence producer: {missing.violations}")
         fresh_ok, _ = assurance_presets.verify_evidence_freshness(
             rep_opt.to_dict(), rep_opt.lock_sha256, rep_opt.closure_sha256, complete_pol
         )
         ensure(fresh_ok, "current report should verify fresh")
+        for field in ("policy", "claims"):
+            incomplete = rep_opt.to_dict()
+            del incomplete[field]
+            fresh, reason = assurance_presets.verify_evidence_freshness(
+                incomplete, rep_opt.lock_sha256, rep_opt.closure_sha256, complete_pol,
+            )
+            ensure(not fresh, f"report missing {field} passed freshness: {reason}")
+        altered = rep_opt.to_dict()
+        altered["claims"] = []
+        fresh, reason = assurance_presets.verify_evidence_freshness(
+            altered, rep_opt.lock_sha256, rep_opt.closure_sha256, complete_pol,
+        )
+        ensure(not fresh, f"report with removed claims passed freshness: {reason}")
 
         for label, args in (
             ("lock change", ("0" * 64, rep_opt.closure_sha256, complete_pol)),
@@ -1012,6 +1050,12 @@ public u32 Forward(u32 x)
         top_claim = _find_claim(rep_ffi_v1, "Top", "Entry", "ensures")
         ensure(top_claim.status == "conditional" and "top -> mid -> ffi" in top_claim.assumption_paths,
                f"expected transitive path 'top -> mid -> ffi', got {top_claim}")
+        unapproved = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol, replay=True)
+        unapproved_claim = _find_claim(unapproved, "Top", "Entry", "ensures")
+        ensure(unapproved.status == "refused" and unapproved_claim.status == "unestablished"
+               and "unapproved external assumption" in unapproved_claim.reason, unapproved.violations)
+        ensure(not assurance_presets.licenses_optimization(unapproved_claim, unapproved_claim.binding_sha256),
+               "a proof with an unapproved foreign assumption licensed optimization")
 
         # Update foreign boundary assumption -> invalidates prior freshness and binding.
         foreign_v2 = json.dumps({
@@ -1026,7 +1070,7 @@ public u32 Forward(u32 x)
             extra_inputs={"assumptions.json": foreign_v2},
         )
         _lock_root(ws, "top", "v1", lock)
-        rep_ffi_v2 = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol_env)
+        rep_ffi_v2 = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol_env, replay=True)
         ensure(rep_ffi_v2.status == "accepted", f"expected accepted v2 foreign closure: {rep_ffi_v2.violations}")
         fresh_v1, _ = assurance_presets.verify_evidence_freshness(
             rep_ffi_v1.to_dict(), rep_ffi_v2.lock_sha256, rep_ffi_v2.closure_sha256, pol_env

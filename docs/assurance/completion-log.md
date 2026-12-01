@@ -93,6 +93,7 @@ carry no completed hours.
 | Q25es | I | 72 | 44–100 | n/a | n/a |
 | Q25et | I | 80 | 48–112 | n/a | n/a |
 | Q25er | I | 96 | 60–132 | n/a | n/a |
+| Q25bo | I | 48 | 26–70 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -4800,20 +4801,15 @@ compatibility.
 
 ## Q25bo · Implement assurance-preset selection and evidence status
 
-`tools/toolchain/assurance_presets.py` (`holdfast-parser check-assurance`)
-implements `parse_policy`, `evaluate_package_assurance`, `verify_evidence_freshness`,
-`licenses_optimization`, and `format_declaration_evidence` for `safe`,
-`contracted`, and `complete` over locked packages with Rocq 9.3.0 + `rocqchk`
-replay, reporting all four claim statuses (`established`, `checked-on-success`,
-`conditional`, `unestablished`). Target-binary and deployed-endpoint evidence
-remain open.
-[Assurance preset controls](../../tools/tests/test_holdfast_assurance_presets.py)
-
-Package replay collects per-export assumptions during compilation and checks the
-compiled units separately with scrubbed `rocqchk`. Across four locked fixtures,
-compiler invocations fell from 16 to 8 and the four kernel invocations ran in both
-versions. The median warm replay across five alternating WSL samples fell from
-1.538 s to 1.376 s.
+`holdfast-parser check-assurance` selects Safe, Contracted or Complete over the
+same checked mathematical package semantics. It reports all four claim statuses
+at the source endpoint and binds them to the lock, compiler output, policy and
+assurance engine. Rocq 9.3.0 and `rocqchk` replay must succeed for exported proof
+claims. The controls replay an unchanged package with the proof check enabled,
+skipped or failed. An earlier proof licenses optimization only with the current
+checked binding. Explicitly requested properties without evidence producers
+refuse, and the controls reject unapproved transitive assumptions and removed
+claim records. [Assurance preset controls](../../tools/tests/test_holdfast_assurance_presets.py)
 
 <a id="q25bp-qualify-mixed-assurance-linking-and-closure-declarations"></a>
 
