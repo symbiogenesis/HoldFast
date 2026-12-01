@@ -40,7 +40,9 @@ PROOFENV = Path("tools/toolchain/proofenv.py")
 ANTE_COMPARE = Path("tools/toolchain/ante_borrow_compare.py")
 COPY_TRIAL = Path("tools/toolchain/cli/holdfast_copy_trial.py")
 NODE_RUNTIME = Path("tools/toolchain/node_runtime.py")
+JAVASCRIPT = Path("tools/toolchain/javascript.py")
 TRACE_VIEWER = Path("tools/toolchain/trace_viewer.py")
+OXC = "oxc-project/oxc"
 PERFETTO = "google/perfetto"
 PERFETTO_FILES = "https://commondatastorage.googleapis.com/perfetto-luci-artifacts"
 ANTE = "jfecher/ante"
@@ -92,6 +94,21 @@ def _list_response(url: str) -> list[dict[str, object]]:
 def _latest_release(repo: str) -> tuple[str, str]:
     tag, link = github_release(repo)
     return _pin(tag, rf"({_VERSION})(?:-binary)?$"), link
+
+
+def _oxlint_release() -> tuple[str, str]:
+    releases = _list_response(f"https://api.github.com/repos/{OXC}/releases?per_page=30")
+    versions = [tag.removeprefix("oxlint_v") for release in releases
+                if release.get("draft") is False and release.get("prerelease") is False
+                and isinstance(tag := release.get("tag_name"), str)
+                and re.fullmatch(r"oxlint_v[0-9]+\.[0-9]+\.[0-9]+", tag)]
+    version = max(versions, key=_version_key, default="")
+    return version, f"https://github.com/{OXC}/releases/tag/oxlint_v{version}"
+
+
+def _oxlint_finding(root: Path) -> Finding:
+    return _observe("qualification", "Oxlint", _constant(root, JAVASCRIPT, "VERSION"),
+                    f"https://github.com/{OXC}/releases", _oxlint_release, _BYTE_PIN, snapshot=True)
 
 
 def _latest_opam(url: str, *, fixed: str | None = None) -> str:
@@ -334,6 +351,7 @@ def _external_findings(root: Path) -> list[Finding]:
     rust = "https://static.rust-lang.org/dist/channel-rust-nightly.toml"
     swift = "https://www.swift.org/install/"
     checks: list[Callable[[], Finding]] = [
+        lambda: _oxlint_finding(root),
         lambda: _observe("qualification", "Node.js", node, f"{NODE}/index.json",
                          lambda: _node_version(node.split(".")[0])),
         lambda: _observe("qualification", "Node.js newer LTS line", node, f"{NODE}/index.json",

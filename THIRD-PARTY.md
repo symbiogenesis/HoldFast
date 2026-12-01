@@ -114,6 +114,15 @@ installation.
 <a id="independent-gallina-source-map-reader"></a>
 <a id="boolean-web-execution-engine"></a>
 
+## JavaScript linter
+
+The [repository gate](tools/toolchain/javascript.py) runs the standalone
+[Oxlint 1.95.0 release](https://github.com/oxc-project/oxc/releases/tag/oxlint_v1.95.0).
+It verifies the Windows or Linux archive and executable before use. Oxlint is
+MIT, copyright VoidZero Inc., contributors and Boshen. The binaries are cached
+for development and CI and are outside the repository and published site.
+[Upstream license](https://github.com/oxc-project/oxc/blob/oxlint_v1.95.0/LICENSE)
+
 ## Independent Node.js runtime
 
 The [Gallina source map lookup](tools/toolchain/gallina_source_map.py) uses

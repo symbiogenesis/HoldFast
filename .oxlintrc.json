@@ -1,0 +1,32 @@
+{
+  "categories": {
+    "correctness": "off"
+  },
+  "rules": {
+    "no-undef": "error"
+  },
+  "overrides": [
+    {
+      "files": ["docs/app.mjs"],
+      "env": {"browser": true}
+    },
+    {
+      "files": ["tools/editor/textmate/qualify.mjs"],
+      "env": {"node": true}
+    },
+    {
+      "files": ["tools/editor/tree-sitter/grammar.js"],
+      "globals": {
+        "alias": "readonly",
+        "choice": "readonly",
+        "grammar": "readonly",
+        "module": "readonly",
+        "optional": "readonly",
+        "repeat": "readonly",
+        "repeat1": "readonly",
+        "seq": "readonly",
+        "token": "readonly"
+      }
+    }
+  ]
+}

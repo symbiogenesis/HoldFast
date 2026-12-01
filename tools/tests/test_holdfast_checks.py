@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Behavioral controls for Markdown, licensing, EditorConfig, glyph, and source-reference gates."""
 
+import shutil
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.harness import Case, ensure
-from toolchain import checks, corpus, licensing, markdown
+from toolchain import checks, corpus, javascript, licensing, markdown
 from toolchain.cli import prepare
 
 INDEPENDENT_CASES = True
@@ -251,17 +253,20 @@ def _prepare_selection_controls() -> None:
 def _javascript_and_playground_controls() -> None:
     repo_root = corpus.find_root()
     repo_corpus = corpus.load(repo_root)
+    committed = checks.javascript_findings(repo_root, repo_corpus, native_examples=False)
     ensure(
-        checks.javascript_findings(repo_root, repo_corpus) == [],
-        "committed JavaScript modules and playground assets must pass javascript_findings",
+        committed == [],
+        f"committed JavaScript modules and playground assets must pass: {committed!r}",
     )
+    executable = javascript.executable(repo_root)
 
     with tempfile.TemporaryDirectory(prefix="holdfast-js-check-") as td:
         root = Path(td)
-        app_dir = root / "tools" / "toolchain" / "playground"
-        docs_dir = root / "docs"
-        app_dir.mkdir(parents=True)
-        docs_dir.mkdir(parents=True)
+        shutil.copyfile(repo_root / ".oxlintrc.json", root / ".oxlintrc.json")
+        app = "docs/app.mjs"
+        node = "tools/editor/textmate/qualify.mjs"
+        (root / app).parent.mkdir(parents=True)
+        (root / node).parent.mkdir(parents=True)
 
         clean_js = (
             'export const EXAMPLES = {\n'
@@ -287,50 +292,51 @@ def _javascript_and_playground_controls() -> None:
             '<button data-load-example="squares"></button>\n'
             '<select id="examples"><option value="squares">Squares</option></select>\n'
         )
-        tracked = [
-            "docs/app.mjs",
-            "docs/index.html",
-        ]
+        tracked = [app, "docs/index.html"]
         for rel, content in (
-            ("docs/app.mjs", clean_js),
+            (app, clean_js),
+            (node, "process.stdout.write('ready');\n"),
             ("docs/index.html", clean_html),
         ):
             (root / rel).write_text(content, encoding="utf-8", newline="\n")
 
+        undeclared_js = clean_js.replace("const HOLDFAST_GRAMMAR_TYPE_KEYWORD_SET", "const HOLDFAST_GRAMMAR_TYPE_SET")
+        template_js = clean_js + "export const message = `${MISSING_TPL_VAR}`;\n"
+        block_js = "if (true) { const LOCAL_SCOPE = 1; }\nexport const value = LOCAL_SCOPE;\n"
+        with patch.object(javascript, "executable", return_value=executable):
+            findings = javascript.lint_findings(root, [app, node])
+            ensure(findings == [], f"browser and Node globals must work in their owners: {findings!r}")
+            for path, source, expected in (
+                (app, undeclared_js, "HOLDFAST_GRAMMAR_TYPE_KEYWORD_SET"),
+                (app, template_js, "MISSING_TPL_VAR"),
+                (app, block_js, "LOCAL_SCOPE"),
+                (app, "export const value = process.version;\n", "process"),
+                (node, "export const value = document.title;\n", "document"),
+            ):
+                (root / path).write_text(source, encoding="utf-8", newline="\n")
+                findings = javascript.lint_findings(root, [path])
+                ensure(any("no-undef" in item for item in findings) and any(expected in item for item in findings),
+                       f"Oxlint must refuse the undeclared {expected} in {path}: {findings!r}")
+
+            (root / app).write_text("export const broken = ;\n", encoding="utf-8", newline="\n")
+            syntax = javascript.lint_findings(root, [app])
+            ensure(any("Unexpected token" in item for item in syntax),
+                   f"Oxlint must refuse invalid JavaScript syntax: {syntax!r}")
+
+        (root / app).write_text(clean_js, encoding="utf-8", newline="\n")
         clean_corpus = corpus.Corpus(root, [], {}, tracked, set(tracked))
+        clean_assets = checks._playground_asset_findings(root, clean_corpus, native_examples=False)
         ensure(
-            checks.javascript_findings(root, clean_corpus) == [],
-            "clean JavaScript module and synchronized playground DOM bindings must pass",
+            clean_assets == [],
+            f"synchronized playground DOM bindings must pass: {clean_assets!r}",
         )
 
-        undeclared_js = clean_js.replace(
-            'const HOLDFAST_GRAMMAR_TYPE_KEYWORD_SET = new Set(["byte"]);\n',
-            'const HOLDFAST_GRAMMAR_TYPE_SET = new Set(["byte"]);\n',
-        )
-        (root / "docs/app.mjs").write_text(undeclared_js, encoding="utf-8", newline="\n")
-        undeclared_found = checks.javascript_findings(root, clean_corpus)
-        ensure(
-            any("HOLDFAST_GRAMMAR_TYPE_KEYWORD_SET" in item for item in undeclared_found),
-            f"undeclared HOLDFAST_GRAMMAR_TYPE_KEYWORD_SET must be refused: {undeclared_found!r}",
-        )
-
-        tpl_undeclared_js = clean_js.replace(
-            '$("editor");', '$("editor");\n  const msg = `${MISSING_TPL_VAR}`;'
-        )
-        (root / "docs/app.mjs").write_text(tpl_undeclared_js, encoding="utf-8", newline="\n")
-        tpl_found = checks.javascript_findings(root, clean_corpus)
-        ensure(
-            any("MISSING_TPL_VAR" in item for item in tpl_found),
-            f"undeclared identifier inside template expression must be refused: {tpl_found!r}",
-        )
-
-        (root / "docs/app.mjs").write_text(clean_js, encoding="utf-8", newline="\n")
-        (root / "tools/toolchain/playground/app.mjs").write_text(
-            clean_js, encoding="utf-8", newline="\n"
-        )
-        dup_tracked = [*tracked, "tools/toolchain/playground/app.mjs"]
+        duplicate = "tools/toolchain/playground/app.mjs"
+        (root / duplicate).parent.mkdir(parents=True)
+        (root / duplicate).write_text(clean_js, encoding="utf-8", newline="\n")
+        dup_tracked = [*tracked, duplicate]
         dup_corpus = corpus.Corpus(root, [], {}, dup_tracked, set(dup_tracked))
-        drift_found = checks.javascript_findings(root, dup_corpus)
+        drift_found = checks._playground_asset_findings(root, dup_corpus, native_examples=False)
         ensure(
             any("duplicate playground asset" in item for item in drift_found),
             f"reintroduced tools/toolchain/playground/app.mjs mirror must be refused: {drift_found!r}",
@@ -344,7 +350,7 @@ def _javascript_and_playground_controls() -> None:
             '<select id="examples"><option value="unknown_option">Bad</option></select>\n'
         )
         (root / "docs/index.html").write_text(bad_html, encoding="utf-8", newline="\n")
-        dom_found = checks.javascript_findings(root, clean_corpus)
+        dom_found = checks._playground_asset_findings(root, clean_corpus, native_examples=False)
         for expected in (
             "$('editor')",
             "id='problems-panel'",

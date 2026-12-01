@@ -43,6 +43,24 @@ def _perfetto_release_hash() -> None:
             native._perfetto_hashes(candidate, ["linux-amd64"])
 
 
+def _oxlint_observes_stable_standalone_release() -> None:
+    root = Path(__file__).resolve().parents[2]
+    releases = [
+        {"tag_name": "oxfmt_v100.0.0", "draft": False, "prerelease": False},
+        {"tag_name": "oxlint_v100.0.0", "draft": False, "prerelease": True},
+        {"tag_name": "oxlint_v99.9.0", "draft": True, "prerelease": False},
+        {"tag_name": "oxlint_v99.2.0", "draft": False, "prerelease": False},
+        {"tag_name": "oxlint_v99.10.0", "draft": False, "prerelease": False},
+    ]
+    with patch.object(native, "_list_response", return_value=releases):
+        finding = native._oxlint_finding(root)
+    ensure(finding.current == native._constant(root, native.JAVASCRIPT, "VERSION"),
+           "the audit did not observe the gate's exact Oxlint pin")
+    ensure(finding.status == "manual" and finding.latest == "99.10.0"
+           and finding.source.endswith("/releases/tag/oxlint_v99.10.0"),
+           "the audit did not select the newest stable standalone release for manual qualification")
+
+
 def _ocaml_switch_keeps_exact_proof_roots() -> None:
     source = Path(__file__).resolve().parents[1] / "opam" / "rocq.lock"
     lock = source.read_text(encoding="utf-8")
@@ -159,6 +177,7 @@ def cases() -> list[Case]:
     return [Case("opam-chooses-stable-versions-from-the-package-heading", _stable_opam_version),
             Case("opam-reports-the-published-virtual-compiler-metadata", _virtual_compiler_package_is_reported),
             Case("perfetto-hashes-bind-the-exact-release-and-target", _perfetto_release_hash),
+            Case("Oxlint-observes-stable-standalone-releases", _oxlint_observes_stable_standalone_release),
             Case("ocaml-candidate-retains-the-pinned-proof-closure", _ocaml_switch_keeps_exact_proof_roots),
             Case("ocaml-export-allows-exact-virtual-metadata", _ocaml_export_accepts_only_recognized_virtual_metadata),
             Case("opam-partial-upgrade-keeps-independent-compiler-selectors", _opam_partial_upgrade_keeps_separate_compilers),

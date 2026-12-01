@@ -221,6 +221,13 @@ Linux. For Windows dispatch, `wsl -u root -e python3 --version` must also report
 the required minor. When installing for that WSL user, set `UV_PYTHON_BIN_DIR`
 to `/usr/local/bin` so the dispatcher can find `python3`.
 
+`check` uses [Oxlint](../THIRD-PARTY.md#javascript-linter) to enforce JavaScript
+syntax and `no-undef` on tracked JavaScript files. The
+[configuration](../.oxlintrc.json) assigns browser, Node.js, and Tree-sitter
+globals to their respective files. The first run on Windows or Linux downloads
+the pinned release archive and verifies its digest. Later runs can use the
+verified executable cached under `out/oxlint/`.
+
 The [dependency audit workflow](../.github/workflows/dependency-audit.yml) runs
 the same dependency command used for local reviews. The audit needs network
 access to upstream registries, release and advisory APIs. It requires the pinned
