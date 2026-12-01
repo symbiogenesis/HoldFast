@@ -1,0 +1,684 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for Q25az general synchronous lowering to freestanding C11/Clight."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+from pathlib import Path
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import (
+    elaborate,
+    first_slice,
+    parser,
+    sync_lowering,
+)
+from toolchain.elaborate_types import CheckedElaboration
+
+INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
+
+
+def _parse_and_elaborate(source: bytes) -> tuple[object, CheckedElaboration]:
+    with parser.cached_build(ROOT) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    checked = elaborate.elaborate(source, parsed)
+    return parsed, checked
+
+
+def _multi_feature_client_case() -> None:
+    source = b"""module SyncMultiFeature;
+
+public union Shape
+{
+    Empty;
+    Rect(u32 Width, u32 Height);
+    Circle(u32 Radius);
+}
+
+public record Point(i32 X, i32 Y);
+
+public record Box(Point Origin, u32 Size)
+    invariant PosSize: Size >= 1u32;
+
+public interface IDispose
+{
+    Unit Dispose(ref This value);
+}
+
+public record LogHandle(byte Id, Span<byte> Log, usize Slot)
+    invariant Log.CanRead && Log.CanWrite && Slot < Log.Length;
+
+public impl LogHandle : IDispose
+{
+    public Unit Dispose(ref LogHandle value)
+    {
+        var logBuf = value.Log;
+        logBuf[value.Slot] = value.Id;
+        return ();
+    }
+}
+
+public Result<u32, ArithmeticError> CheckedStep(u32 a, u32 b)
+{
+    let sum = u32.CheckedAdd(a, b)?;
+    let diff = u32.CheckedSub(sum, 1u32)?;
+    let sh = diff.CheckedShiftLeft(1usize)?;
+    let q = HoldFast.Numerics.CheckedDiv(sh, 2u32)?;
+    return Ok(q);
+}
+
+public u32 ArithmeticAndRecords(u32 x, u8 small)
+    requires x <= 1000u32
+{
+    let w = x.WrappingAdd(u32.Max);
+    let neg_w = 1u32.WrappingNeg();
+    let sat = 250u8.SaturatingAdd(20u8);
+    let ssub = 5u8.SaturatingSub(10u8);
+    let widened = u32.From(small);
+    let sh = x.ShiftLeft(1usize);
+    let shr = sh.ShiftRight(1usize);
+
+    let p0 = Point(3i32, -4i32);
+    let p1 = p0 with { Y = 7i32 };
+    var box = Box(p1, 4u32);
+    open (ref box) lifts PosSize
+    {
+        box.Size = 0u32;
+        box.Size = 5u32;
+    }
+
+    let sh_val = Circle(3u32);
+    let area = match (sh_val)
+    {
+        Empty => 0u32,
+        Rect(rw, rh) => rw.WrappingMul(rh),
+        Circle(r) => r.WrappingMul(r)
+    };
+
+    var u32 total = w.WrappingAdd(neg_w).WrappingAdd(u32.From(sat)).WrappingAdd(u32.From(ssub));
+    total = total.WrappingAdd(widened).WrappingAdd(shr).WrappingAdd(box.Size).WrappingAdd(area);
+    if (p1.X == 3i32 && p1.Y == 7i32) {
+        total = total.WrappingAdd(10u32);
+    }
+    return total;
+}
+
+public Result<u8, ConversionError> ConvertSmall(u32 v) => u8.TryFrom(v);
+
+public Result<char, ConversionError> ConvertChar(u32 cp) => char.TryFrom(cp);
+
+public u32 LoopsAndExits()
+{
+    var u32 acc = 0u32;
+    foreach (let i in 0usize..5usize)
+    {
+        if (i == 1usize) { continue; }
+        else if (i == 4usize) { break; }
+        else { acc = acc.WrappingAdd(10u32); }
+    }
+    var u32 k = 0u32;
+    while (k < 4u32)
+        invariant k <= 4u32
+        decreases 4u32 - k
+    {
+        k += 1u32;
+        if (k == 3u32) { break; }
+        else { acc = acc.WrappingAdd(1u32); }
+    }
+    return acc;
+}
+
+public Result<u32, ArithmeticError> UsingExits(Span<byte> log, u32 mode, u32 a, u32 b)
+    requires log.CanRead && log.CanWrite && log.Length >= 4usize
+{
+    var logMut = log;
+    logMut.Fill(0usize, 4usize, 0x00u8);
+    {
+        using let h1 = LogHandle(0xA1u8, log, 0usize);
+        {
+            using let h2 = LogHandle(0xB2u8, log, 1usize);
+            if (mode == 1u32) {
+                return Ok(77u32);
+            }
+            if (mode == 2u32) {
+                return Ok(CheckedStep(a, b)?);
+            }
+            let _fall = 0u32;
+        }
+        var logTail = log;
+        logTail[2usize] = 0xCCu8;
+    }
+    return Ok(99u32);
+}
+"""
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+
+    driver_c = """\
+#include <stdio.h>
+int main(void) {
+    unsigned char backing[16] = {0};
+    struct holdfast_span_byte log_span = {0UL, 0UL, 8UL, 1, 1, 1};
+    struct holdfast_result_u32_arith cs_ok = {0};
+    struct holdfast_result_u32_arith cs_err = {0};
+    struct holdfast_result_u8_conv conv_ok = {0};
+    struct holdfast_result_u8_conv conv_err = {0};
+    struct holdfast_result_char_conv ch_ok = {0};
+    struct holdfast_result_char_conv ch_err = {0};
+    struct holdfast_result_u32_arith u_norm = {0};
+    struct holdfast_result_u32_arith u_ret = {0};
+    struct holdfast_result_u32_arith u_err = {0};
+
+    CheckedStep(&cs_ok, 10u, 5u);
+    CheckedStep(&cs_err, 0xFFFFFFFFu, 1u);
+    unsigned int ar = ArithmeticAndRecords(12u, 3u);
+    ConvertSmall(&conv_ok, 200u);
+    ConvertSmall(&conv_err, 300u);
+    ConvertChar(&ch_ok, 0x1F600u);
+    ConvertChar(&ch_err, 0xD800u);
+    unsigned int lp = LoopsAndExits();
+
+    UsingExits(backing, &u_norm, &log_span, 0u, 1u, 2u);
+    unsigned char n0 = backing[0], n1 = backing[1], n2 = backing[2];
+
+    UsingExits(backing, &u_ret, &log_span, 1u, 1u, 2u);
+    unsigned char r0 = backing[0], r1 = backing[1], r2 = backing[2];
+
+    UsingExits(backing, &u_err, &log_span, 2u, 0xFFFFFFFFu, 1u);
+    unsigned char e0 = backing[0], e1 = backing[1], e2 = backing[2];
+
+    printf("cs=%d:%u,%d:%d ar=%u conv=%d:%u,%d ch=%d:%u,%d lp=%u\\n",
+           cs_ok.is_ok, cs_ok.ok, cs_err.is_ok, cs_err.err, ar,
+           conv_ok.is_ok, (unsigned int)conv_ok.ok, conv_err.is_ok,
+           ch_ok.is_ok, ch_ok.ok, ch_err.is_ok, lp);
+    printf("using_norm=%d:%u:%02x,%02x,%02x using_ret=%d:%u:%02x,%02x,%02x using_err=%d:%d:%02x,%02x,%02x\\n",
+           u_norm.is_ok, u_norm.ok, n0, n1, n2,
+           u_ret.is_ok, u_ret.ok, r0, r1, r2,
+           u_err.is_ok, u_err.err, e0, e1, e2);
+    return 0;
+}
+"""
+    exec_report = sync_lowering.verify_lowered_c(lowered, driver_c)
+    stdout = str(exec_report["stdout"])
+    # ArithmeticAndRecords(12, 3):
+    # w = 12 + 0xFFFFFFFF = 11; neg_w = 0xFFFFFFFF (-1); sat = 255; ssub = 0;
+    # widened = 3; shr = 12; box.Size = 5; area = 9; + 10 = 11 - 1 + 255 + 0 + 3 + 12 + 5 + 9 + 10 = 304
+    # LoopsAndExits(10): i in 0,2,3 -> 30; k=1 (+1), k=2 (+1), k=3 (break) -> 32
+    expected = (
+        "cs=1:14,0:1 ar=304 conv=1:200,0 ch=1:128512,0 lp=32\n"
+        "using_norm=1:99:a1,b2,cc using_ret=1:77:a1,b2,00 using_err=0:1:a1,b2,00\n"
+    )
+    ensure(stdout == expected, f"multi-feature output mismatch:\nexpected: {expected!r}\ngot:      {stdout!r}")
+
+    # Verify reverse-order Dispose emission in C source for UsingExits: h2 must appear before h1 on exits
+    idx_norm_h2 = lowered.c_source.find("hf_dispose_LogHandle(backing, &h2);")
+    idx_norm_h1 = lowered.c_source.find("hf_dispose_LogHandle(backing, &h1);")
+    ensure(0 < idx_norm_h2 < idx_norm_h1, "Dispose must be emitted in reverse declaration order (h2 before h1)")
+
+
+def _proof_erasure_byte_identity_case() -> None:
+    base = b"""module ProofErasureTest;
+
+public u32 Compute(u32 a, u32 b)
+    requires a <= 100u32 && b <= 100u32
+    ensures result >= a
+{
+    let s = a + b;
+    /*PROOF_SLOT*/
+    return s;
+}
+"""
+    clean_src = base.replace(b"/*PROOF_SLOT*/", b"")
+    proof_src = base.replace(
+        b"/*PROOF_SLOT*/",
+        b"assert s == a + b;\n    proof {\n        assert s == a + b;\n    }",
+    )
+
+    clean_parsed, clean_checked = _parse_and_elaborate(clean_src)
+    proof_parsed, proof_checked = _parse_and_elaborate(proof_src)
+
+    clean_low = sync_lowering.lower_module(clean_src, clean_parsed, checked=clean_checked)
+    proof_low = sync_lowering.lower_module(proof_src, proof_parsed, checked=proof_checked)
+
+    ensure(
+        clean_low.c_source == proof_low.c_source,
+        "adding assert and proof { ... } blocks must produce byte-identical lowered C",
+    )
+    proof_sites = proof_low.receipt["erased_proof_sites"]
+    clean_sites = clean_low.receipt["erased_proof_sites"]
+    ensure(
+        isinstance(proof_sites, list) and isinstance(clean_sites, list) and len(proof_sites) > len(clean_sites),
+        "expected erased_proof_sites to record assert and proof blocks",
+    )
+    erased_maps = [e for e in proof_low.source_map if e["rule_family"] == "erased_proof"]
+    ensure(len(erased_maps) >= 2, f"expected erased_proof entries in source_map, got {erased_maps!r}")
+
+    driver_c = """\
+#include <stdio.h>
+int main(void) {
+    printf("%u\\n", Compute(17u, 25u));
+    return 0;
+}
+"""
+    res_clean = sync_lowering.verify_lowered_c(clean_low, driver_c)
+    res_proof = sync_lowering.verify_lowered_c(proof_low, driver_c)
+    ensure(res_clean["stdout"] == "42\n" and res_proof["stdout"] == "42\n", "proof erasure execution mismatch")
+
+
+def _wordcount_client_case() -> None:
+    source = b"""module WordCountClient;
+
+public record WordSlot(usize Off, usize Len, usize Count);
+public record WordTable(TextBuilder<3> Keys, WordSlot First, WordSlot Second);
+
+public WordTable MakeTable()
+{
+    let TextBuilder<3> tb = TextBuilder.Empty();
+    return WordTable(tb, WordSlot(0usize, 0usize, 0usize), WordSlot(0usize, 0usize, 0usize));
+}
+
+public u8 CountOneByte(ref WordTable tbl, byte ch)
+    requires ch <= 0x7Fu8
+{
+    let c = char.From(ch);
+    if (tbl.First.Count > 0usize && tbl.First.Len == 1usize && tbl.Keys.Fits) {
+        if (tbl.First.Off == 0usize && ch == 0x61u8) {
+            tbl.First = tbl.First with { Count = tbl.First.Count.WrappingAdd(1usize) };
+            return 0u8;
+        }
+    }
+    if (tbl.Second.Count > 0usize && tbl.Second.Len == 1usize) {
+        if (ch == 0x62u8) {
+            tbl.Second = tbl.Second with { Count = tbl.Second.Count.WrappingAdd(1usize) };
+            return 0u8;
+        }
+    }
+    if (tbl.First.Count != 0usize && tbl.Second.Count != 0usize) {
+        return 2u8;
+    }
+    let before = usize.TryFrom(tbl.Keys.Written);
+    match (before)
+    {
+        Err(_) => { return 1u8; },
+        Ok(off) => {
+            tbl.Keys.Write($"{c}");
+            if (!tbl.Keys.Fits) {
+                return 1u8;
+            }
+            if (tbl.First.Count == 0usize) {
+                tbl.First = WordSlot(off, 1usize, 1usize);
+            } else {
+                tbl.Second = WordSlot(off, 1usize, 1usize);
+            }
+            return 0u8;
+        }
+    }
+}
+
+public u8 InsertThreeBytes(ref WordTable tbl, byte c0, byte c1, byte c2)
+    requires c0 <= 0x7Fu8 && c1 <= 0x7Fu8 && c2 <= 0x7Fu8
+{
+    let before = usize.TryFrom(tbl.Keys.Written);
+    match (before)
+    {
+        Err(_) => { return 1u8; },
+        Ok(off) => {
+            tbl.Keys.Write($"{char.From(c0)}{char.From(c1)}{char.From(c2)}");
+            if (!tbl.Keys.Fits) {
+                return 1u8;
+            }
+            if (tbl.First.Count == 0usize) {
+                tbl.First = WordSlot(off, 3usize, 1usize);
+            } else {
+                tbl.Second = WordSlot(off, 3usize, 1usize);
+            }
+            return 0u8;
+        }
+    }
+}
+"""
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+
+    driver_c = """\
+#include <stdio.h>
+int main(void) {
+    struct holdfast_WordTable wt;
+    MakeTable(&wt);
+    unsigned char scratch = 'a';
+    unsigned char s1 = CountOneByte(&wt, scratch);
+    scratch = 'b';
+    unsigned char s2 = CountOneByte(&wt, scratch);
+    scratch = 'a';
+    unsigned char s3 = CountOneByte(&wt, scratch);
+    scratch = 'c';
+    unsigned char s4 = CountOneByte(&wt, scratch);
+
+    struct holdfast_WordTable wt2;
+    MakeTable(&wt2);
+    unsigned char f1 = InsertThreeBytes(&wt2, 'r', 'e', 'd');
+    unsigned char f2 = CountOneByte(&wt2, 'x');
+    printf("scratch=%u,%u,%u,%u w=%lu bytes=%c%c cnt=%lu,%lu\\n",
+           s1, s2, s3, s4, wt.Keys.written, wt.Keys.bytes[0], wt.Keys.bytes[1],
+           wt.First.Count, wt.Second.Count);
+    printf("full=%u,%u fits=%d w=%lu bytes=%c%c%c cnt=%lu,%lu\\n",
+           f1, f2, wt2.Keys.fits, wt2.Keys.written,
+           wt2.Keys.bytes[0], wt2.Keys.bytes[1], wt2.Keys.bytes[2],
+           wt2.First.Count, wt2.Second.Count);
+    return 0;
+}
+"""
+    exec_report = sync_lowering.verify_lowered_c(lowered, driver_c)
+    expected = (
+        "scratch=0,0,0,2 w=2 bytes=ab cnt=2,1\n"
+        "full=0,1 fits=0 w=3 bytes=red cnt=1,0\n"
+    )
+    ensure(exec_report["stdout"] == expected, f"WordCount mismatch: {exec_report['stdout']!r}")
+
+
+def _slots_relocation_client_case() -> None:
+    source = b"""module SlotsRelocationClient;
+
+public u32 RelocateAndRead(ref Slots<u32, 4> src, ref Slots<u32, 4> dst)
+    requires src.CanWrite && src.CanRead && dst.CanRead && dst.CanWrite
+    requires src.LivePrefix(2usize)
+    requires src.VacantRange(2usize, 4usize)
+    requires dst.VacantRange(0usize, 2usize)
+    requires Slots.Disjoint(src, dst)
+    ensures dst.CanRead && dst.LivePrefix(2usize)
+    ensures src.VacantRange(0usize, 4usize)
+{
+    let saved = src[0usize];
+    CopyRepresentation(src, ref dst, 2usize);
+    TransferType<u32>(ref src, ref dst, 2usize);
+    return saved;
+}
+
+public u32 LocalSlotsClient()
+{
+    var s = Slots.AllocVacant<u32, 4>(0x1000usize);
+    var d = Slots.AllocVacant<u32, 4>(0x2000usize);
+    s.Push(42u32);
+    s.Push(99u32);
+    let first = s[0usize];
+    CopyRepresentation(s, ref d, 2usize);
+    TransferType<u32>(ref s, ref d, 2usize);
+    return first.WrappingAdd(d.Read(1usize));
+}
+"""
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+
+    driver_c = """\
+#include <stdio.h>
+int main(void) {
+    unsigned int total = LocalSlotsClient();
+    unsigned int src_buf[4] = {0};
+    unsigned int dst_buf[4] = {0};
+    unsigned int dst_rep[4] = {0};
+    struct holdfast_slots_u32 src = holdfast_slots_u32_init(0x1000UL, 4UL, src_buf, src_buf);
+    struct holdfast_slots_u32 dst = holdfast_slots_u32_init(0x2000UL, 4UL, dst_buf, dst_rep);
+    holdfast_slots_u32_push(&src, 11U);
+    holdfast_slots_u32_push(&src, 22U);
+    unsigned int r = RelocateAndRead(&src, &dst);
+    printf("total=%u r=%u src_live=%lu dst_live=%lu d=%u,%u\\n",
+           total, r, src.live_count, dst.live_count,
+           holdfast_slots_u32_read(&dst, 0UL), holdfast_slots_u32_read(&dst, 1UL));
+    return 0;
+}
+"""
+    exec_report = sync_lowering.verify_lowered_c(lowered, driver_c)
+    expected = "total=141 r=11 src_live=0 dst_live=2 d=11,22\n"
+    ensure(exec_report["stdout"] == expected, f"Slots relocation mismatch: {exec_report['stdout']!r}")
+
+
+def _first_slice_parity_case() -> None:
+    source = (ROOT / first_slice.EXAMPLE).read_bytes()
+    parsed, checked = _parse_and_elaborate(source)
+
+    # 1. Verify first_slice.lower_to_c is unchanged and produces expected baseline
+    fs_c_before, checks_count = first_slice.lower_to_c(source, parsed, checked=checked)
+    ensure(checks_count == 20, f"expected 20 first_slice checks, got {checks_count}")
+
+    # 2. Lower through sync_lowering.lower_module
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+
+    # Verify first_slice.lower_to_c is still byte-identical
+    fs_c_after, _ = first_slice.lower_to_c(source, parsed, checked=checked)
+    ensure(fs_c_before == fs_c_after, "first_slice.lower_to_c output must remain unchanged")
+
+    # 3. Run all 5 packet exits through lowered PrepareAndValidatePacket
+    driver_c = """\
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    unsigned char backing[64];
+    struct holdfast_span_byte dst;
+    struct holdfast_span_byte pkt;
+    struct holdfast_result_ValidatedPacket__ValidationError res;
+
+    /* 1. FramingShort (pkt length < 4) */
+    memset(backing, 0xEE, sizeof(backing));
+    dst = (struct holdfast_span_byte){0UL, 0UL, 16UL, 1, 1, 1};
+    pkt = (struct holdfast_span_byte){32UL, 32UL, 3UL, 1, 1, 0};
+    PrepareAndValidatePacket(backing, &res, &dst, &pkt);
+    printf("short=%d:%d:b0=%02x\\n", res.is_ok, res.err, backing[0]);
+
+    /* 2. BadMagicOrFlags */
+    memset(backing, 0xEE, sizeof(backing));
+    backing[32] = 0x55U; backing[33] = 0x00U; backing[34] = 0x5AU; backing[35] = 0x01U;
+    pkt = (struct holdfast_span_byte){32UL, 32UL, 4UL, 1, 1, 0};
+    PrepareAndValidatePacket(backing, &res, &dst, &pkt);
+    printf("magic=%d:%d:b0=%02x\\n", res.is_ok, res.err, backing[0]);
+
+    /* 3. LengthOutOfBounds */
+    memset(backing, 0xEE, sizeof(backing));
+    backing[32] = 0x56U; backing[33] = 0x05U; backing[34] = 0x5FU; backing[35] = 0x01U;
+    pkt = (struct holdfast_span_byte){32UL, 32UL, 8UL, 1, 1, 0};
+    PrepareAndValidatePacket(backing, &res, &dst, &pkt);
+    printf("len=%d:%d:b0=%02x\\n", res.is_ok, res.err, backing[0]);
+
+    /* 4. ChecksumRejected (scrubs dst[0..8]) */
+    memset(backing, 0xEE, sizeof(backing));
+    backing[32] = 0x56U; backing[33] = 0x02U; backing[34] = 0x00U; backing[35] = 0x01U;
+    backing[36] = 0x11U; backing[37] = 0x22U;
+    pkt = (struct holdfast_span_byte){32UL, 32UL, 6UL, 1, 1, 0};
+    PrepareAndValidatePacket(backing, &res, &dst, &pkt);
+    printf("cksum=%d:%d:b4=%02x:b7=%02x:b8=%02x\\n", res.is_ok, res.err, backing[4], backing[7], backing[8]);
+
+    /* 5. Ok (partial packet 2 bytes, scrubs trailing bytes 6..8, read-only view) */
+    memset(backing, 0xEE, sizeof(backing));
+    backing[32] = 0x56U; backing[33] = 0x02U; backing[34] = (0x5AU ^ 0x02U ^ 0xAAU ^ 0xBBU);
+    backing[35] = 0x01U; backing[36] = 0xAAU; backing[37] = 0xBBU;
+    pkt = (struct holdfast_span_byte){32UL, 32UL, 6UL, 1, 1, 0};
+    PrepareAndValidatePacket(backing, &res, &dst, &pkt);
+    printf("ok=%d:copied=%lu:vlen=%lu:vw=%d:b=%02x,%02x,%02x,%02x:b8=%02x\\n",
+           res.is_ok, res.ok.CopiedBytes, res.ok.PayloadView.length, res.ok.PayloadView.perm_write,
+           backing[4], backing[5], backing[6], backing[7], backing[8]);
+    return 0;
+}
+"""
+    exec_report = sync_lowering.verify_lowered_c(lowered, driver_c)
+    expected = (
+        "short=0:1:b0=ee\n"
+        "magic=0:2:b0=00\n"
+        "len=0:3:b0=00\n"
+        "cksum=0:4:b4=00:b7=00:b8=ee\n"
+        "ok=1:copied=2:vlen=2:vw=0:b=aa,bb,00,00:b8=ee\n"
+    )
+    ensure(exec_report["stdout"] == expected, f"first_slice parity mismatch:\n{exec_report['stdout']!r}")
+    compcert_sail = exec_report["compcert_sail"]
+    ensure(
+        isinstance(compcert_sail, dict) and compcert_sail["available"] is False,
+        "expected compcert_sail.available=False without ccomp",
+    )
+
+
+def _source_map_receipt_and_lower_file_case() -> None:
+    source = b"""module MapAndReceipt;
+
+public Result<u32, ArithmeticError> AddAndDouble(u32 a, u32 b)
+{
+    let sum = u32.CheckedAdd(a, b)?;
+    return Ok(sum.WrappingAdd(sum));
+}
+
+public u32 CallAdd(u32 x)
+{
+    let r = AddAndDouble(x, 1u32);
+    match (r)
+    {
+        Ok(v) => { return v; },
+        Err(_) => { return 0u32; }
+    }
+}
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-sync-file-") as tmp:
+        tmp_dir = Path(tmp)
+        hf_path = tmp_dir / "map_test.hf"
+        c_path = tmp_dir / "out.c"
+        rc_path = tmp_dir / "out.receipt.json"
+        hf_path.write_bytes(source)
+
+        receipt = sync_lowering.lower_file(ROOT, hf_path, output_c=c_path, output_receipt=rc_path)
+        ensure(c_path.is_file() and rc_path.is_file(), "lower_file must write C and receipt atomically")
+        loaded_receipt = json.loads(rc_path.read_text(encoding="utf-8"))
+        ensure(loaded_receipt == receipt, "written receipt differs from returned receipt")
+
+    ensure(receipt["schema"] == 1, f"expected schema 1, got {receipt['schema']!r}")
+    for key in (
+        "source_sha256",
+        "syntax_sha256",
+        "gallina_sha256",
+        "lowered_c_sha256",
+        "source_map_sha256",
+        "executable_signatures",
+        "resolved_calls",
+        "erased_proof_sites",
+        "operation_receipts",
+        "pending_external_producers",
+    ):
+        ensure(key in receipt, f"receipt missing key {key!r}")
+
+    pending = receipt["pending_external_producers"]
+    ensure(
+        isinstance(pending, dict) and {"Q25am", "Q25an", "Q25ao", "Q25aq"} <= set(pending),
+        f"pending_external_producers missing required items: {pending!r}",
+    )
+
+    ops = receipt["operation_receipts"]
+    ensure(
+        isinstance(ops, list)
+        and any(op["rocq_theorem"] == "RuntimePrimitives.checked_add_sound" for op in ops)
+        and any(op["rocq_theorem"] == "RuntimePrimitives.wrapping_in_range" for op in ops),
+        f"operation_receipts missing primitive laws: {ops!r}",
+    )
+
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    c_lines = lowered.c_source.splitlines()
+    fn_start = next(i for i, ln in enumerate(c_lines, 1) if "AddAndDouble(" in ln and ln.rstrip().endswith("{"))
+    checked_add_line = next(i for i, ln in enumerate(c_lines[fn_start:], fn_start + 1) if "holdfast_checkedadd_u32(a, b)" in ln)
+    hit = sync_lowering.lookup_source_for_c_line(lowered.source_map, checked_add_line)
+    ensure(
+        hit is not None and hit["declaration"] == "AddAndDouble",
+        f"bad source_map lookup at line {checked_add_line} ({c_lines[checked_add_line - 1]!r}): {hit!r}, maps={[m for m in lowered.source_map if m['declaration'] == 'AddAndDouble']!r}",
+    )
+    ensure(sync_lowering.lookup_source_for_c_line(lowered.source_map, 999999) is None, "expected None out of range")
+
+
+def _refusal_cases() -> None:
+    # 1. Mismatched source_sha256 / syntax
+    src1 = b"module M1;\npublic u32 F(u32 x) => x;\n"
+    src2 = b"module M1;\npublic u32 F(u32 y) => y;\n"
+    p1, c1 = _parse_and_elaborate(src1)
+    p2, _ = _parse_and_elaborate(src2)
+    with raises(ValueError, msg="mismatched source must be refused"):
+        sync_lowering.lower_module(src2, p1, checked=c1)
+    with raises(ValueError, msg="mismatched syntax must be refused"):
+        sync_lowering.lower_module(src1, p2, checked=c1)
+
+    # 2. Recursive function
+    rec_src = b"""module RecMod;
+public u32 CountDown(Nat n, u32 acc)
+    decreases n
+{
+    match (n)
+    {
+        0 => { return acc; },
+        Succ(k) => { return CountDown(k, acc.WrappingAdd(1u32)); }
+    }
+}
+"""
+    rec_p, rec_c = _parse_and_elaborate(rec_src)
+    with raises(ValueError, msg="recursive function must be refused") as r_exc:
+        sync_lowering.lower_module(rec_src, rec_p, checked=rec_c)
+    ensure("recursive" in str(r_exc.exception), f"unexpected recursive error: {r_exc.exception}")
+
+    # 3. Unconstrained Nat parameter/local/result
+    nat_src = b"module NatMod;\npublic Nat Id(Nat x) => x;\n"
+    nat_p, nat_c = _parse_and_elaborate(nat_src)
+    with raises(ValueError, msg="unconstrained Nat must be refused") as n_exc:
+        sync_lowering.lower_module(nat_src, nat_p, checked=nat_c)
+    ensure("Nat" in str(n_exc.exception), f"unexpected Nat error: {n_exc.exception}")
+
+    # 4. Duplicate sibling local binding name
+    dup_src = b"""module DupMod;
+public u32 SiblingDup(bool flag)
+{
+    if (flag) {
+        let tmp = 1u32;
+        return tmp;
+    } else {
+        let tmp = 2u32;
+        return tmp;
+    }
+}
+"""
+    dup_p, dup_c = _parse_and_elaborate(dup_src)
+    with raises(ValueError, msg="duplicate sibling local name must be refused") as d_exc:
+        sync_lowering.lower_module(dup_src, dup_p, checked=dup_c)
+    ensure("reuses runtime local binding" in str(d_exc.exception), f"unexpected duplicate error: {d_exc.exception}")
+
+    # 5. Missing checked.integer_operations
+    op_src = b"module OpMod;\npublic u32 Add(u32 a, u32 b) requires a <= 10u32 && b <= 10u32 => a + b;\n"
+    op_p, op_c = _parse_and_elaborate(op_src)
+    tampered = CheckedElaboration(
+        module=op_c.module,
+        gallina=op_c.gallina,
+        source_sha256=op_c.source_sha256,
+        syntax=op_c.syntax,
+        contextual_literal_types=op_c.contextual_literal_types,
+        call_declarations=op_c.call_declarations,
+        recursive_declarations=op_c.recursive_declarations,
+        constructor_suggestions=op_c.constructor_suggestions,
+        semantic_lints=op_c.semantic_lints,
+        empty_caller_domains=op_c.empty_caller_domains,
+        integer_operations={},
+        runtime=op_c.runtime,
+        borrow_origins=op_c.borrow_origins,
+        proof_unit=op_c.proof_unit,
+    )
+    with raises(ValueError, msg="missing integer_operations must be refused") as o_exc:
+        sync_lowering.lower_module(op_src, op_p, checked=tampered)
+    ensure("integer_operations" in str(o_exc.exception), f"unexpected integer_operations error: {o_exc.exception}")
+
+    # 6. Unsupported construct (higher-order lambda)
+    lam_src = b"module LamMod;\npublic Fn(u32) -> u32 Make() => (u32 x) => x;\n"
+    lam_p, lam_c = _parse_and_elaborate(lam_src)
+    with raises(ValueError, msg="lambda must be refused"):
+        sync_lowering.lower_module(lam_src, lam_p, checked=lam_c)
+
+
+def cases() -> list[Case]:
+    return [
+        Case("Q25az multi-feature synchronous C11 client (-O0 and -O2)", _multi_feature_client_case, lane="toolchain"),
+        Case("Q25az proof erasure byte-identity and erased_proof source_map", _proof_erasure_byte_identity_case, lane="toolchain"),
+        Case("Q25az represented WordCount TextBuilder<3> client", _wordcount_client_case, lane="toolchain"),
+        Case("Q25az represented Slots<u32, 4> relocation client", _slots_relocation_client_case, lane="toolchain"),
+        Case("Q25az examples/first_slice.hf parity and lower_to_c preservation", _first_slice_parity_case, lane="toolchain"),
+        Case("Q25az source_map lookup, schema-1 receipt, and lower_file", _source_map_receipt_and_lower_file_case, lane="toolchain"),
+        Case("Q25az explicit located refusals", _refusal_cases, lane="toolchain"),
+    ]

@@ -956,12 +956,18 @@ class _Elaborator(
         name = cast("str", head.value)
         if spec := _INT_SPECS.get(name):
             return spec.name
-        if head in (_BOOL, _UNIT, _NAT):
+        if head in (_BOOL, _CHAR, _UNIT, _NAT):
             return name
         if name == "Span" and arguments == [_U8]:
             return name
+        if name in {"TextBuilder", "Slots"}:
+            return name
         if name == "holdfast_Result":
             return "Result"
+        if name == "holdfast_ArithmeticError":
+            return "ArithmeticError"
+        if name == "holdfast_ConversionError":
+            return "ConversionError"
         if record := self.records_by_type.get(name):
             return record.name
         if union := self.unions_by_type.get(name):
