@@ -2209,12 +2209,17 @@ function checkPureBlock(
 
 let cachedPureSyntax = null;
 
+function syntaxReference(syntax) {
+  return typeof globalThis.WeakRef === "function" ? new globalThis.WeakRef(syntax) : null;
+}
+
 function parsePureModule(sourceText) {
-  if (cachedPureSyntax?.sourceText === sourceText) return cachedPureSyntax;
+  const cached = cachedPureSyntax?.deref();
+  if (cached?.sourceText === sourceText) return cached;
   const parser = new PureParser(tokenizePureSource(sourceText));
-  const parsed = parser.parseModule();
-  cachedPureSyntax = { sourceText, parsed, declarationSites: parser.declarationSites };
-  return cachedPureSyntax;
+  const syntax = { sourceText, parsed: parser.parseModule(), declarationSites: parser.declarationSites };
+  cachedPureSyntax = syntaxReference(syntax);
+  return syntax;
 }
 
 function translatePureSource(sourceText, collectFacts = false, { sourceHash = "" } = {}) {
@@ -4560,7 +4565,8 @@ const MATH_BUILTINS = new Set([
 let cachedMathSyntax = null;
 
 function parseMathSyntax(sourceText, allowFragment = false) {
-  if (cachedMathSyntax?.sourceText === sourceText) return cachedMathSyntax;
+  const cached = cachedMathSyntax?.deref();
+  if (cached?.sourceText === sourceText) return cached;
   const parser = new MathParser(tokenizeMathSource(sourceText));
   const hasModuleHeader = parser.current.kind === "word" && parser.current.text === "module";
   let module = null;
@@ -4572,7 +4578,7 @@ function parseMathSyntax(sourceText, allowFragment = false) {
     error = failure;
   }
   const syntax = { sourceText, module, declarations: parser.declarations, error };
-  if (hasModuleHeader) cachedMathSyntax = syntax;
+  if (hasModuleHeader) cachedMathSyntax = syntaxReference(syntax);
   return syntax;
 }
 

@@ -731,6 +731,18 @@ for (const [version, name] of [[1, "Same"], [2, "Next"]]) {
 }
 await mod.browserApi("/api/close", { session: reuseSession });
 
+const weakRef = globalThis.WeakRef;
+globalThis.WeakRef = undefined;
+try {
+  const fallback = await import(`${appUrl}?without-weak-ref`);
+  const compiled = await fallback.browserApi("/api/compile", { source: ordinarySource });
+  if (!compiled.ok || !compiled.editorServices || !fallback.projectGrammarSemanticTokens(ordinarySource).tokens.length) {
+    throw new Error("Browser compilation and semantic tokens must work without weak references");
+  }
+} finally {
+  globalThis.WeakRef = weakRef;
+}
+
 for (const [template, expected] of [
   [String.raw`{{{"}".ByteLength:d}}}\n`, "4"],
   ["{match (true) { true => 42, false => 8, }:x4}", "4"],
