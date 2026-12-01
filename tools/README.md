@@ -236,9 +236,9 @@ for targeted diagnosis and `--browser` to select Chromium or Edge for bundle
 qualification when automatic detection is unsuitable. Run from Linux or WSL
 to apply native toolchain upgrades.
 
-The report records pins, candidates, advisories, unavailable checks, and why a
-candidate needs further qualification. The command exits nonzero on a reported
-advisory or failed check. A successful version comparison describes the release
+The report records pins, upstream versions, selected upgrades, advisories,
+unavailable checks, and why a candidate needs further qualification. The command
+exits nonzero on a reported advisory or failed check. A version comparison describes the release
 available upstream. OS-managed dependencies and tools selected by paths are
 reported against the current environment or the producer that owns their pins.
 Review the qualified upgrades with `git diff` before committing them.

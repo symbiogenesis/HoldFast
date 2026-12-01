@@ -163,7 +163,8 @@ def _validate(root: Path, log: Path) -> bool:
 
 
 def _rejected(findings: list[Finding], log: Path) -> list[Finding]:
-    return [replace(item, status="manual", detail=f"{item.detail} Candidate validation failed. See {log}.".strip())
+    return [replace(item, status="manual", selected="",
+                    detail=f"{item.detail} Candidate validation failed. See {log}.".strip())
             if item.status == "applied" else item for item in findings]
 
 
@@ -267,11 +268,14 @@ def main(argv: list[str] | None = None) -> int:
         available = _reviewers(root, browser)
         selected = {name: review for name, review in available.items() if not args.only or name in args.only}
         findings = _upgrade(root, selected) if args.apply else _audit(root, selected)
+        findings = [replace(item, selected=item.selected or item.latest or item.current)
+                    if item.status == "applied" else item for item in findings]
         findings.sort(key=lambda item: (item.category, item.name, item.current, item.status, item.source, item.detail))
         for item in findings:
             versions = f" {item.current}" if item.current else ""
-            if item.latest and item.latest != item.current:
-                versions += f" -> {item.latest}"
+            target = item.selected or item.latest
+            if target and target != item.current:
+                versions += f" -> {target}"
             print(f"{item.status:8} {item.category}/{item.name}{versions}")
             for value in (item.detail, item.source):
                 if value:

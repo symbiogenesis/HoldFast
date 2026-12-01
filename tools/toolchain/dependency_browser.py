@@ -6,6 +6,7 @@ import concurrent.futures
 import hashlib
 import json
 import operator
+import os
 import platform
 import re
 import shutil
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from toolchain import site_monaco
+from toolchain import dependency_python, site_monaco
 from toolchain.dependency_audit import (
     OSV,
     Finding,
@@ -402,13 +403,15 @@ def _sanitizer_prelude(path: Path) -> bytes:
 
 
 def _browser_smoke(root: Path, browser: Path) -> None:
-    code = ("import sys; from pathlib import Path; from toolchain.playground_browser import smoke; "
-            "print(smoke(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]))")
+    environment = os.environ.copy()
+    if (uv := dependency_python.validation_uv(root)) is not None:
+        environment["PATH"] = os.pathsep.join((str(uv.parent), environment.get("PATH", "")))
     result = subprocess.run(
-        [sys.executable, "-B", "-c", code, str(root), str(browser), file_sha256(browser)],
-        cwd=root / "tools", capture_output=True, text=True, timeout=120, check=False)
+        [sys.executable, "tools/run.py", "holdfast-site", "--smoke-browser", str(browser),
+         "--browser-sha256", file_sha256(browser)],
+        cwd=root, env=environment, capture_output=True, text=True, timeout=180, check=False)
     if result.returncode:
-        raise ValueError(f"Chromium playground smoke failed: {result.stderr.strip()[-1500:]}")
+        raise ValueError(f"Chromium playground smoke failed: {(result.stderr or result.stdout).strip()[-1500:]}")
 
 
 def _monaco_revision(version: str) -> str:

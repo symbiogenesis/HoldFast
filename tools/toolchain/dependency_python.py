@@ -847,15 +847,19 @@ def review(root: Path, *, apply: bool, keep: frozenset[str] = frozenset()) -> li
         source = f"{PYPI}/project/{name}/"
         detail = "Frozen qualification wheel requires hash, license and replay review." if name in optional else ""
         status = "error" if error else _status(version, latest, manual=name in optional)
+        selected = ""
         if name in changes:
-            status, detail = "applied", f"Selected {changes[name][1]} under the lock and wheel policy."
+            selected = changes[name][1]
+            status, detail = "applied", f"Selected {selected} under the lock and wheel policy."
         elif name in sarif_applied:
+            selected = sarif_applied[name].split()[0]
             status, detail = "applied", f"Selected {sarif_applied[name]} and passed the independent SARIF replay."
         elif name in generator_applied:
-            status, detail = "applied", f"Selected {generator_applied[name]} and passed the full isolated campaign."
+            selected = generator_applied[name]
+            status, detail = "applied", f"Selected {selected} and passed the full isolated campaign."
         elif apply and name in keep and status == "outdated":
             status, detail = "manual", "Kept the exact pin after candidate validation failed with the newer version."
         elif apply and status == "outdated":
             detail = "The current cooldown, solver, or qualification checks held this pin."
-        findings.append(Finding("python", name, version, latest, status, source, error or detail))
+        findings.append(Finding("python", name, version, latest, status, source, error or detail, selected))
     return findings

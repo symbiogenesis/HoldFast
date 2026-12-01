@@ -22,6 +22,7 @@ class Finding:
     status: str
     source: str
     detail: str = ""
+    selected: str = ""
 
 
 def _https(url: str) -> None:

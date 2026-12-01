@@ -114,10 +114,22 @@ def _rendered_advisory_fallback() -> None:
            "the rate-limited audit failed to use official rendered advisory ranges")
 
 
+def _cold_browser_smoke() -> None:
+    root, browser = Path("candidate"), Path("edge")
+    with patch.object(dependency_browser, "file_sha256", return_value="a" * 64), \
+            patch.object(dependency_browser.dependency_python, "validation_uv", return_value=None), \
+            patch.object(dependency_browser.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+        dependency_browser._browser_smoke(root, browser)
+    ensure(run.call_args.args[0][1:] == ["tools/run.py", "holdfast-site", "--smoke-browser", str(browser),
+                                        "--browser-sha256", "a" * 64] and run.call_args.kwargs["cwd"] == root,
+           "browser smoke did not bootstrap the candidate's locked tool environment")
+
+
 def cases() -> list[Case]:
     return [
         Case("npm archives require registry SRI and preserve recorded bytes", _checked_archive),
         Case("the verified browser build swaps the embedded sanitizer", _browser_sanitizer),
         Case("the npm audit independently checks maintainer advisories", _maintainer_advisory_fills_database_gap),
         Case("the npm audit falls back to rendered maintainer advisories", _rendered_advisory_fallback),
+        Case("the browser smoke bootstraps the candidate's locked environment", _cold_browser_smoke),
     ]
