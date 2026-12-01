@@ -5,8 +5,97 @@ From Stdlib Require Import Bool.Bool NArith.NArith Lia.
 Open Scope N_scope.
 
 (* The byte extent relation from [Foreign entry](../../docs/language/first-release.md#foreign-entry).
-   The caller supplies the arena and the decoded descriptor fields. *)
+   The caller supplies the arena, descriptor authority, and decoded fields. *)
 Module PacketSpanLayout.
+
+Inductive DescriptorField :=
+  | CursorField | LogicalBaseField | LengthField
+  | TagField | ReadPermissionField | WritePermissionField.
+
+Definition descriptor_field_offset (field : DescriptorField) : N :=
+  match field with
+  | CursorField => 0
+  | LogicalBaseField => 8
+  | LengthField => 16
+  | TagField => 24
+  | ReadPermissionField => 28
+  | WritePermissionField => 32
+  end.
+
+Definition descriptor_field_width (field : DescriptorField) : N :=
+  match field with
+  | CursorField | LogicalBaseField | LengthField => 8
+  | TagField | ReadPermissionField | WritePermissionField => 4
+  end.
+
+Record DescriptorCapability := descriptor_capability {
+  descriptor_cap_base : N;
+  descriptor_address : N;
+  descriptor_cap_end : N;
+  descriptor_live : Prop;
+  descriptor_can_read : Prop;
+}.
+
+Definition aligned (address width : N) : Prop :=
+  exists slot, address = width * slot.
+
+Definition descriptor_covers (cap : DescriptorCapability) (offset width : N) : Prop :=
+  descriptor_cap_base cap <= descriptor_address cap + offset /\
+  descriptor_address cap + offset + width <= descriptor_cap_end cap /\
+  descriptor_cap_end cap <= 2 ^ 36.
+
+Definition descriptor_entry_valid (cap : DescriptorCapability) (initialized : N -> Prop) : Prop :=
+  descriptor_live cap /\ descriptor_can_read cap /\
+  aligned (descriptor_address cap) 8 /\ descriptor_covers cap 0 40 /\
+  forall index, index < 36 -> initialized (descriptor_address cap + index).
+
+Definition descriptor_field_readable (cap : DescriptorCapability) (initialized : N -> Prop)
+    (field : DescriptorField) : Prop :=
+  let offset := descriptor_field_offset field in
+  let width := descriptor_field_width field in
+  descriptor_live cap /\ descriptor_can_read cap /\
+  aligned (descriptor_address cap + offset) width /\ descriptor_covers cap offset width /\
+  forall index, index < width -> initialized (descriptor_address cap + offset + index).
+
+Theorem pre_metadata_descriptor_fields_readable : forall cap initialized field,
+  descriptor_entry_valid cap initialized -> descriptor_field_readable cap initialized field.
+Proof.
+  intros cap initialized field
+    [Hlive [Hread [[slot Haligned] [[Hbase [Hend Hlimit]] Hinitialized]]]].
+  assert (Hfield : descriptor_field_offset field + descriptor_field_width field <= 36).
+  { destruct field; vm_compute; discriminate. }
+  unfold descriptor_field_readable, descriptor_covers.
+  split; [exact Hlive |].
+  split; [exact Hread |].
+  split.
+  - unfold aligned. destruct field; cbn [descriptor_field_offset descriptor_field_width];
+      [exists slot | exists (slot + 1) | exists (slot + 2) |
+       exists (2 * slot + 6) | exists (2 * slot + 7) | exists (2 * slot + 8)]; lia.
+  - split.
+    + repeat split; lia.
+    + intros index Hindex.
+      replace (descriptor_address cap + descriptor_field_offset field + index)
+        with (descriptor_address cap + (descriptor_field_offset field + index)) by lia.
+      apply Hinitialized. lia.
+Qed.
+
+Example truncated_descriptor_bounds_refuse :
+  let initialized := fun address => 64 <= address < 100 in
+  descriptor_entry_valid (descriptor_capability 64 64 104 True True) initialized /\
+  ~ descriptor_entry_valid (descriptor_capability 64 64 100 True True) initialized /\
+  ~ descriptor_entry_valid (descriptor_capability 64 64 96 True True) initialized /\
+  ~ descriptor_field_readable (descriptor_capability 64 64 96 True True) initialized WritePermissionField.
+Proof.
+  unfold descriptor_entry_valid, descriptor_field_readable, descriptor_covers, aligned.
+  cbn [descriptor_cap_base descriptor_address descriptor_cap_end descriptor_live descriptor_can_read
+       descriptor_field_offset descriptor_field_width].
+  split.
+  - split; [exact I |]. split; [exact I |].
+    split; [exists 8; reflexivity |].
+    split; [repeat split; lia |].
+    intros index Hindex. lia.
+  - split; [| split]; intros [_ [_ [_ [[_ [Hsize _]] _]]]]; lia.
+Qed.
 
 Record Span := span {
   cursor : N;

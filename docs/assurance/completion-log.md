@@ -1541,6 +1541,16 @@ calling mechanism still owes capability validity and initialized metadata.
 [Kernel audit](../../tools/tests/test_holdfast_packet_outcome.py) ·
 [Entry controls](../../tools/tests/test_holdfast_packet_entry.py)
 
+The descriptor model derives aligned, in-bounds reads of all six scalar
+fields from live read authority, 40-byte bounds and 36 initialized bytes.
+The exact 40-byte object passes with uninitialized tail padding. Bounds of
+36 bytes fail the object premise, and bounds of 32 bytes also exclude the
+write-permission field. Rocq and `rocqchk` check all eight layout exports
+with zero assumptions. The deployed caller still owes a checked relation
+from the actual capability and compiled layout to the model premises.
+[Layout proof](../../tools/rocq/packet_span_layout.v) ·
+[Kernel audit](../../tools/tests/test_holdfast_packet_outcome.py)
+
 <a id="q25ar-integrate-and-recheck-prerequisite-producer-receipts"></a>
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
@@ -1776,6 +1786,13 @@ for a protected entry or an adapter.
 [Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py) ·
 [Entry controls](../../tools/tests/test_holdfast_packet_entry.py) ·
 [Foreign entry contract](../language/first-release.md#foreign-entry)
+
+The first-slice receipt carries the abstract packet layout proof, compiled
+objects, eight theorem names and audited statement digest. The local binder
+checks the proof source against the checkout and requires the corresponding
+compile, assumption and kernel records. Controls refuse a substituted theorem
+with a recomputed digest, an injected axiom, changed proof source and missing
+compiled or kernel coverage. [Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py)
 
 Q25ar remains open for external independently checked producer receipts and its
 complete declared coverage. Canonical-machine interpretation, compiler,

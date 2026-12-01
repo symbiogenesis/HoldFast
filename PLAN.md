@@ -155,6 +155,7 @@ conditions pass.
   - **Check** Prove authority, confidentiality and contextual preservation at the selected endpoint, including linking, callbacks, leakage and resource assumptions.
   - For the packet entry point, identify who establishes descriptor validity before the first metadata read. Prove the calling mechanism excludes invalid descriptors from untrusted linked callers, or qualify an adapter that checks them and charge its runtime costs. In the adapter case, supply an invalid descriptor and check the specified refusal or isolation outcome. [Validator entry contract](docs/language/first-release.md#foreign-entry)
   - The packet layout proof relates framing to backing-byte disjointness for descriptors whose cursor and logical base agree within the arena. Development replay checks the full scalar argument extents, including tail padding. The deployed caller still owes the live capability and initialization premises before metadata loads. [Layout and entry evidence](docs/assurance/completion-log.md#q25ap-establish-contextual-security-preservation-for-the-release-closure)
+  - The abstract descriptor law establishes readable fields from the stated entry premises. A truncated bound excludes the required write-permission field. The protected caller or adapter still needs to establish the premises on the exact image. [Descriptor proof](tools/rocq/packet_span_layout.v) · [Foreign entry](docs/language/first-release.md#foreign-entry)
 
 <a id="q25aq"></a>
 
@@ -179,6 +180,7 @@ conditions pass.
   - The VerifiedOS packet replay and Q35 handoff at HoldFast `6e26b92` match their manifests, pinned inputs and retained binding and kernel records. The replay confirms the nine development call observations. Q35 production qualification remains open. [Producer replay checks](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - The VerifiedOS packet replay and Q35 handoff at its current HoldFast pilot pin `5c8482e` match their manifests, pinned inputs and retained binding and kernel records. The replay covers nine baseline and 25 perturbed calls after the lowering change. All three deployed claims remain pending. [Producer replay checks](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - Local receipts name the outstanding validator obligations and producer roles alongside the shared prerequisites. Entry observations check descriptor and result alignment before reading fixture metadata. Production entry and admission evidence remain open. [Receipt controls](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
+  - First-slice receipts now include the abstract layout proof and its statement and kernel audits. The binding check requires the proof source and retained process records. [Qualification and receipt binding](docs/language/first-release.md#qualification-and-receipt-binding)
 
 <a id="language-core-proposals"></a>
 

@@ -94,6 +94,7 @@ def _framing_backing_layout() -> None:
     source = (TOOLS / "rocq" / unit).read_bytes()
     solver_ledger.check_kernel_profile(source.decode("utf-8"))
     names = (
+        "pre_metadata_descriptor_fields_readable", "truncated_descriptor_bounds_refuse",
         "represented_backing_byte", "logical_disjoint_matches_backing", "framing_accepts_disjoint_backing",
         "valid_short_reaches_framing_refusal", "valid_overlap_reaches_framing_refusal",
         "mismatched_cursor_breaks_the_representation",
@@ -108,5 +109,5 @@ def _framing_backing_layout() -> None:
 def cases() -> list[Case]:
     return [Case("packet caller derives exact competing error from opaque validator",
                  _opaque_error_precedence, lane="toolchain"),
-            Case("packet framing agrees with represented backing byte extents",
+            Case("packet descriptor field safety and framing agree with the foreign entry layout",
                  _framing_backing_layout, lane="toolchain")]

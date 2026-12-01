@@ -60,6 +60,17 @@ from toolchain.jsonutil import canonical_bytes, unique_object
 
 TIMEOUT: Final = 120
 EXAMPLE: Final = "examples/first_slice.hf"
+PACKET_LAYOUT: Final = "tools/rocq/packet_span_layout.v"
+PACKET_LAYOUT_THEOREMS: Final = (
+    "represented_backing_byte",
+    "logical_disjoint_matches_backing",
+    "framing_accepts_disjoint_backing",
+    "valid_short_reaches_framing_refusal",
+    "valid_overlap_reaches_framing_refusal",
+    "mismatched_cursor_breaks_the_representation",
+    "pre_metadata_descriptor_fields_readable",
+    "truncated_descriptor_bounds_refuse",
+)
 RECEIPT_BYTES: Final = 16 * 1024 * 1024
 ARTIFACT_ENTRIES: Final = 4_096
 ARTIFACT_BYTES: Final = 256 * 1024 * 1024
@@ -405,7 +416,7 @@ def _require(condition: bool, message: str) -> None:
 
 def _inputs(root: Path) -> dict[str, str]:
     """Bind the local producer implementation, syntax, locks and encoding data."""
-    paths = {EXAMPLE, "tools/run.py", "tools/pyproject.toml", "tools/uv.lock",
+    paths = {EXAMPLE, PACKET_LAYOUT, "tools/run.py", "tools/pyproject.toml", "tools/uv.lock",
              "tools/opam/rocq.lock", "tools/opam/menhir.lock",
              "tools/generated/dialect-table.json"}
     paths.update(f"tools/toolchain/parser/{name}" for name in holdfast_parser.SOURCES)
@@ -565,7 +576,35 @@ def _check_corruption_refusal(gallina: str, code: int, transcript: str) -> None:
         raise ValueError("first-slice proof-corruption control did not reach its intended type refusal")
 
 
-def _verify_retained_proof_steps(report: dict[str, object], directory: Path, artifacts: dict[str, object]) -> str:
+def _packet_layout_audit() -> str:
+    return solver_ledger.build_audit_script(
+        "From HoldFastFirstSlice Require Import packet_span_layout.",
+        [f"packet_span_layout.PacketSpanLayout.{name}" for name in PACKET_LAYOUT_THEOREMS],
+    )
+
+
+def _packet_layout_commands(directory: Path) -> dict[str, list[str]]:
+    logical_root = ["-R", str(directory), "HoldFastFirstSlice"]
+    return {
+        "PacketSpanLayout.compile.log": _opam(["rocq", "c", "-q", *logical_root, "packet_span_layout.v"]),
+        "PacketSpanLayout.assumptions.log": _opam(["rocq", "c", "-q", *logical_root, "PacketSpanLayoutAssumptions.v"]),
+        "PacketSpanLayout.kernel.log": _opam(["rocqchk", "-o", *logical_root, "HoldFastFirstSlice.packet_span_layout"]),
+    }
+
+
+def _packet_layout_evidence(assumption_output: str, kernel_output: str) -> dict[str, object]:
+    _, statements_sha256 = solver_ledger.parse_full_audit(
+        assumption_output, len(PACKET_LAYOUT_THEOREMS), "PacketSpanLayout", (),
+    )
+    checked = re.findall(r"(?m)^@?(?:[A-Za-z0-9_']+\.)*([A-Za-z_][A-Za-z0-9_']*)\r?\n\s+:\s", assumption_output)
+    if checked != [solver_ledger.STATEMENT_AUDIT_MARKER, *PACKET_LAYOUT_THEOREMS]:
+        raise ValueError("packet span layout audit checks different statements")
+    solver_ledger.audit_rocqchk_context(kernel_output, allowed_axioms=())
+    return {"theorems": list(PACKET_LAYOUT_THEOREMS), "statements_sha256": statements_sha256}
+
+
+def _verify_retained_proof_steps(report: dict[str, object], directory: Path,
+                                 artifacts: dict[str, object]) -> dict[str, bytes]:
     """Bind every declared process observation and the required local proof steps."""
     steps = report.get("steps")
     if not isinstance(steps, list) or not steps or len(steps) > ARTIFACT_ENTRIES:
@@ -583,6 +622,7 @@ def _verify_retained_proof_steps(report: dict[str, object], directory: Path, art
                                         "HoldFastFirstSlice", "CapLarge.v"]),
         "CapGate.kernel.log": _opam(["rocqchk", "-o", "-R", str(directory), "HoldFastFirstSlice",
                                       "HoldFastFirstSlice.CapSmall", "HoldFastFirstSlice.CapLarge"]),
+        **_packet_layout_commands(directory),
         "FirstSliceCorrupted.compile.log": _opam(["rocq", "c", "-q", "-R", str(directory),
                                                    "HoldFastFirstSlice", "FirstSliceCorrupted.v"]),
     }
@@ -622,7 +662,7 @@ def _verify_retained_proof_steps(report: dict[str, object], directory: Path, art
                                           code, Path(log).read_text(encoding="utf-8"))
     if covered.keys() != required.keys() or report.get("proof_corruption_refused") is not True:
         raise ValueError("first-slice receipt omits required local proof or corruption coverage")
-    return covered["FirstSlice.assumptions.log"].decode("utf-8")
+    return covered
 
 
 def _verify_retained_negative_controls(report: dict[str, object], directory: Path,
@@ -907,7 +947,8 @@ def _verify_retained_proof(root: Path, report: dict[str, object], directory: Pat
            for name in ("FirstSlice.v", "first_slice.c")):
         raise ValueError("first-slice receipt generated identities differ from its output inventory")
     for name in ("FirstSlice.vo", "FirstSliceCorrupted.v", "FirstSliceAssumptions.v", "FirstSliceAssumptions.vo",
-                 "FirstSlice.assumptions.log"):
+                 "FirstSlice.assumptions.log", "packet_span_layout.vo", "PacketSpanLayoutAssumptions.v",
+                 "PacketSpanLayoutAssumptions.vo"):
         if str(directory / name) not in artifacts:
             raise ValueError("first-slice receipt omits a required retained proof artifact")
     gallina = (directory / "FirstSlice.v").read_text(encoding="utf-8")
@@ -926,10 +967,20 @@ def _verify_retained_proof(root: Path, report: dict[str, object], directory: Pat
     )
     if (directory / "FirstSliceAssumptions.v").read_text(encoding="utf-8") != expected_query:
         raise ValueError("first-slice receipt assumption query omits or changes an audited export")
-    assumption_output = _verify_retained_proof_steps(report, directory, artifacts)
+    if artifacts.get(str(directory / "packet_span_layout.v")) != file_sha256(root / PACKET_LAYOUT):
+        raise ValueError("first-slice receipt packet span layout proof differs from the checkout")
+    if (directory / "PacketSpanLayoutAssumptions.v").read_bytes() != _packet_layout_audit().encode("utf-8"):
+        raise ValueError("first-slice receipt packet span layout assumption query changed")
+    covered = _verify_retained_proof_steps(report, directory, artifacts)
+    layout = _packet_layout_evidence(
+        covered["PacketSpanLayout.assumptions.log"].decode("utf-8"),
+        (directory / "PacketSpanLayout.kernel.log").read_text(encoding="utf-8"),
+    )
+    if report.get("packet_span_layout") != layout:
+        raise ValueError("first-slice receipt packet span layout evidence differs from its audit")
     trusted = solver_ledger.ledger(gallina)
     reported, statements_sha256 = solver_ledger.parse_full_audit(
-        assumption_output, len(exports), modules[0], trusted,
+        covered["FirstSlice.assumptions.log"].decode("utf-8"), len(exports), modules[0], trusted,
     )
     solver_ledger.audit_rocqchk_context(
         (directory / "FirstSlice.kernel.log").read_text(encoding="utf-8"),
@@ -1015,6 +1066,20 @@ def _run(command: list[str], cwd: Path, log_path: Path,
     if completed.returncode != 0:
         raise ValueError(f"command failed ({completed.returncode}): {' '.join(command)}\n{combined[-600:]}")
     return completed.stdout
+
+
+def _replay_packet_layout(root: Path, directory: Path, steps: list[dict[str, object]]) -> dict[str, object]:
+    source = (root / PACKET_LAYOUT).read_bytes()
+    if solver_ledger.ledger(source.decode("utf-8")):
+        raise ValueError("packet span layout proof introduces solver-trusted obligations")
+    (directory / "packet_span_layout.v").write_bytes(source)
+    (directory / "PacketSpanLayoutAssumptions.v").write_bytes(_packet_layout_audit().encode("utf-8"))
+    outputs = {name: _run(command, directory, directory / name, steps)
+               for name, command in _packet_layout_commands(directory).items()}
+    return _packet_layout_evidence(
+        outputs["PacketSpanLayout.assumptions.log"],
+        (directory / "PacketSpanLayout.kernel.log").read_text(encoding="utf-8"),
+    )
 
 
 def _work_root(root: Path) -> Path:
@@ -2578,6 +2643,8 @@ def _qualify_attempt(
     _check_corruption_refusal(translated.gallina, corrupt_proc.returncode,
                               corrupt_proc.stdout + corrupt_proc.stderr)
 
+    packet_layout = _replay_packet_layout(root, directory, steps)
+
     # Check that a much larger capacity leaves the proof skeleton unchanged.
     cap_gate = _run_capacity_invariance_gate(compiled, directory, steps)
 
@@ -2658,6 +2725,7 @@ def _qualify_attempt(
         "solver_trusted_axioms": reported_trust,
         "assumption_exports_count": len(exports),
         "statements_sha256": statements_sha256,
+        "packet_span_layout": packet_layout,
         "proof_corruption_refused": True,
         "capacity_invariance": cap_gate,
         "negative_controls_count": len(neg_controls),
@@ -2726,6 +2794,8 @@ def qualify(root: Path, *, ccomp_path: Path | None = None, trace_phases: bool = 
                 attempt["compiler_trace"] = str(directory / packet_trace.FILENAME)
             reported_outputs = _reported_outputs(attempt)
             produced_outputs = _artifacts(directory)
+            _require(produced_outputs.get(str(directory / "packet_span_layout.v")) == inputs[PACKET_LAYOUT],
+                     "packet span layout changed before its proof replay")
             _require(_inputs(root) == inputs and _revision(root) == revision
                      and replay._toolchain(root, directory, steps) == tools
                      and replay._runtime(directory, steps) == runtime

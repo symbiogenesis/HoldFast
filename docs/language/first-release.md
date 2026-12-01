@@ -513,9 +513,12 @@ Short extents with otherwise valid descriptors also reach that refusal.
 
 For the layout where each descriptor's cursor equals its logical base, the
 Rocq model relates logical disjointness to disjoint backing bytes at a common
-arena origin. It also checks the distinct outcomes of short, overlapping and
-misbound extents. The deployed caller supplies the representation premises and
-the capability and initialization evidence for entry.
+arena origin. The model derives aligned, in-bounds access to all six scalar
+fields from abstract live read authority, 40-byte object bounds and 36
+initialized bytes. Its controls exercise valid short and overlapping spans,
+misbound extents, and a descriptor bound that excludes a required field. The
+deployed caller supplies concrete capability, representation and initialization
+evidence for entry.
 [Packet span layout](../../tools/rocq/packet_span_layout.v)
 
 #### Qualification and receipt binding
@@ -526,6 +529,7 @@ execution checks. [Qualification implementation](../../tools/toolchain/first_sli
 | Check | Evidence |
 | --- | --- |
 | Source proof | Menhir parse -> Gallina -> `rocq c` -> assumption audit (empty `solver_trust` for `accepted`) -> `rocqchk`; appended false equality must fail at target def. |
+| Entry layout proof | `rocq c` and `rocqchk` check the abstract descriptor and backing span laws. The `packet_span_layout` receipt records the audited theorem names and statement digest. |
 | Capacity and refusals | Equal proof structure and inference/reduction work at capacities 8 and 10⁹; negative fixtures parse without `/*error*/` and fail at expected line/col/category/message. |
 | Capability execution | Handwritten purecap checks 4-byte view has data-load permission only; Sail rejects writable-view variant, traps store through narrowed view, and reproduces bounds/tag traps. |
 | Optional CompCert execution | Lower validator/drivers to Clight/C, run CompCert `-interp` and Sail purecap images across passing paths and mutated view origin/write-perm/payload/padding/checksum/clearing controls (`--ccomp /abs/path/to/ccomp` requires it; otherwise `compcert_sail.available: false`). [Compiler build contract](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/contracts/contained-compiler-reuse.md) |
@@ -538,9 +542,10 @@ Gallina and C, reassembles controls, derives verdicts and error locations from
 transcripts, checks proof exports, replay records, and CompCert inputs, and
 compares regenerated C against the retained inventory. It checks the entire
 foundation inventory against the checkout and the retained assumption ledger,
-including the blocking producers and pending checks. The local artifact
-inventory limit is 4,096 entries and 256 MiB. Missing or substituted artifacts,
-contradictions, and changes during the run cause refusal.
+including the blocking producers and pending checks. It also checks the exact
+layout proof source, compiled objects and assumption and kernel audit records.
+The local artifact inventory limit is 4,096 entries and 256 MiB. Missing or
+substituted artifacts, contradictions, and changes during the run cause refusal.
 
 Compiler-enabled receipts also check the entry and return observations for nine
 frozen inputs. The observer checks tagged argument registers, alignment of the
