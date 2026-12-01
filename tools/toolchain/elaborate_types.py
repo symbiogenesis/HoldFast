@@ -4119,7 +4119,7 @@ Qed.
 
 _AFFINE_PRELUDE = """
 Module HoldFastAffine.
-From Stdlib Require Import Lists.List ZArith.ZArith Lia.
+From Stdlib Require Import Lists.List ZArith.BinInt ZArith.Znat.
 Local Open Scope Z_scope.
 
 Definition form := (Z * list Z)%type.
@@ -4174,31 +4174,32 @@ Definition value (env : holdfast_Seq nat) (a : form) : Z := fst a + dot env O (s
 Lemma dot_unit env j i : dot env j (unit i) = Z.of_nat (holdfast_Seq_At nat 0%nat env (j + i)%nat).
 Proof.
   revert j. induction i as [|i IH]; intro j; cbn [dot unit].
-  - rewrite Nat.add_0_r. ring.
-  - rewrite IH, Nat.add_succ_r. cbn [Nat.add]. ring.
+  - now rewrite Nat.add_0_r, Z.mul_1_l, Z.add_0_r.
+  - now rewrite Z.mul_0_l, Z.add_0_l, IH, Nat.add_succ_r.
 Qed.
 
 Lemma dot_add env j xs ys : dot env j (add_coefficients xs ys) = dot env j xs + dot env j ys.
 Proof.
   induction xs as [|x xs IH] in j, ys |- *; destruct ys as [|y ys];
-    cbn [dot add_coefficients]; try ring.
-  rewrite IH. ring.
+    cbn [dot add_coefficients]; try now rewrite ?Z.add_0_l, ?Z.add_0_r.
+  rewrite IH, Z.mul_add_distr_r. apply Z.add_shuffle1.
 Qed.
 
 Lemma dot_scale env j k xs : dot env j (List.map (Z.mul k) xs) = k * dot env j xs.
 Proof.
-  induction xs as [|x xs IH] in j |- *; cbn [List.map dot]; [ring |].
-  rewrite IH. ring.
+  induction xs as [|x xs IH] in j |- *; cbn [List.map dot].
+  - now rewrite Z.mul_0_r.
+  - now rewrite IH, Z.mul_add_distr_l, Z.mul_assoc.
 Qed.
 
 Lemma value_add env a b : value env (add a b) = value env a + value env b.
-Proof. unfold value, add. cbn [fst snd]. rewrite dot_add. ring. Qed.
+Proof. unfold value, add. cbn [fst snd]. rewrite dot_add. apply Z.add_shuffle1. Qed.
 
 Lemma value_scale env k a : value env (scale k a) = k * value env a.
 Proof.
   unfold value, scale. cbn [fst snd]. destruct (Z.eqb k 0) eqn:Hk.
-  - apply Z.eqb_eq in Hk. subst k. cbn [dot]. ring.
-  - rewrite dot_scale. ring.
+  - apply Z.eqb_eq in Hk. subst k. cbn [dot]. now rewrite !Z.mul_0_l.
+  - now rewrite dot_scale, Z.mul_add_distr_l.
 Qed.
 
 Lemma value_multiply env a b result : multiply a b = Some result ->
@@ -4206,16 +4207,18 @@ Lemma value_multiply env a b result : multiply a b = Some result ->
 Proof.
   destruct a as [a [|x xs]], b as [b [|y ys]]; cbn [multiply fst snd];
     intro H; try discriminate; inversion H; subst result;
-    rewrite value_scale; unfold value; cbn [fst snd dot]; ring.
+    rewrite value_scale; unfold value; cbn [fst snd dot];
+    rewrite ?Z.add_0_r; first [reflexivity | apply Z.mul_comm].
 Qed.
 
 Lemma normalize_sound env e result : normalize e = Some result ->
   Z.of_nat (holdfast_npoly_eval env e) = value env result.
 Proof.
   revert result. induction e as [n|i|a IHa b IHb|a IHa b IHb]; intros result H.
-  - inversion H; subst result. unfold value. cbn [holdfast_npoly_eval fst snd dot]. ring.
+  - inversion H; subst result. unfold value. cbn [holdfast_npoly_eval fst snd dot].
+    now rewrite Z.add_0_r.
   - inversion H; subst result. unfold value. cbn [holdfast_npoly_eval fst snd].
-    rewrite dot_unit. cbn [Nat.add]. ring.
+    rewrite dot_unit. cbn [Nat.add]. now rewrite Z.add_0_l.
   - cbn [normalize] in H.
     destruct (normalize a) as [x|], (normalize b) as [y|]; try discriminate.
     inversion H; subst result. cbn [holdfast_npoly_eval].
@@ -4257,7 +4260,9 @@ Proof.
   apply coefficients_eqb_eq in Hcoeff. subst rx. apply Z.ltb_lt in Hlt.
   apply HoldFastNat.leb_to_le in Hle. apply Nat2Z.inj_le in Hle.
   rewrite (normalize_sound env lhs _ Hl), (normalize_sound env rhs _ Hr) in Hle.
-  unfold value in Hle. cbn [fst snd] in Hle. lia.
+  unfold value in Hle. cbn [fst snd] in Hle.
+  apply (Z.lt_irrefl rc). eapply Z.lt_le_trans; [exact Hlt |].
+  exact (proj2 (Z.add_le_mono_r lc rc _) Hle).
 Qed.
 
 Lemma add_le (a b c d : nat) : Nat.leb a b = true -> Nat.leb c d = true ->
