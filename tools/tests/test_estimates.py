@@ -20,13 +20,6 @@ stale
   - [ ] **Q25n · Implementation** · 12 h, range 8–16 · I
   - [ ] **Q25o · Investigation** · 5 h, range 2–8 · X
 
-## Calibration record (Q25 series)
-
-| Item | Class | Estimate (h) | Range (h) | Actual (h) | Ratio |
-| --- | --- | --- | --- | --- | --- |
-| Q25n | I | 12 | 8–16 | n/a | n/a |
-| Q25o | X | 5 | 2–8 | n/a | n/a |
-
 ## Unpriced proposals
 
 | Proposed owner | Estimate |
@@ -95,30 +88,27 @@ def _drift_and_repair() -> None:
 
 
 def _source_membership() -> None:
-    _reject(_PLAN.replace("| Q25n | I | 12 | 8–16 | n/a | n/a |\n", ""), "missing: Q25n")
-    _reject(_PLAN.replace("| Q25n | I", "| Q25 | I"), "extra: Q25")
-    row = "| Q25n | I | 12 | 8–16 | n/a | n/a |"
-    _reject(_PLAN.replace(row, row + "\n" + row), "duplicate calibration")
+    _reject(_PLAN.replace(" · 12 h, range 8–16 · I", ""), "Q25n: open leaf requires a priced")
     leaf = "  - [ ] **Q25n · Implementation** · 12 h, range 8–16 · I"
     _reject(_PLAN.replace(leaf, leaf + "\n" + leaf), "duplicate checklist")
-    _reject(_PLAN.replace("**Q25 · Parent**", "**Q25 · Parent** · 99 h actual"),
+    _reject(_PLAN.replace("**Q25 · Parent**", "**Q25 · Parent** · 99 h, range 90–110 · I"),
             "parent Q25")
     _reject(_PLAN.replace(leaf, leaf.replace("[ ]", "[x]")), "move completed")
     _reject(_PLAN.replace("Q25n", "Q25a"), "overlap: Q25a")
+    completed_row = "| Q25a | I | 20 | n/a | 2.5 | 0.125 |"
+    _reject(_PLAN, "duplicate calibration", _COMPLETED.replace(completed_row, f"{completed_row}\n{completed_row}"))
     _reject(_PLAN, "missing completion log entries: Q25b",
             _COMPLETED.replace("#### Q25b · Retained leaf", "#### Unrelated"))
 
 
 def _invalid_numbers_and_status() -> None:
-    row = "| Q25n | I | 12 | 8–16 | n/a | n/a |"
-    for bad in ("NaN", "Infinity", "-1", "1,2", ""):
-        _reject(_PLAN.replace(row, row.replace("| 12 |", f"| {bad} |")), "Q25n")
-    _reject(_PLAN.replace(row, row.replace("| 8–16 |", "| 13–16 |")), "range must contain")
-    _reject(_PLAN.replace(row, row.replace("| 8–16 |", "| 16–8 |")), "range must contain")
-    _reject(_PLAN.replace(row, row.replace("| 8–16 |", "| n/a |")), "requires a priced")
-    _reject(_PLAN.replace(row, row.replace("| n/a | n/a |", "| 1 | n/a |")),
-            "open leaf cannot carry actual")
-    _reject(_PLAN.replace(row, row.replace("| I |", "| n/a |")), "requires a priced")
+    for bad in ("NaN", "Infinity", "-1", "1,2", "", "n/a"):
+        _reject(_PLAN.replace("12 h", f"{bad} h"), "Q25n")
+    _reject(_PLAN.replace("8–16", "13–16"), "range must contain")
+    _reject(_PLAN.replace("8–16", "16–8"), "range must contain")
+    _reject(_PLAN.replace("8–16", "n/a"), "requires a priced")
+    _reject(_PLAN.replace("8–16 · I", "8–16 · I · 1 h actual"), "requires a priced")
+    _reject(_PLAN.replace("8–16 · I", "8–16 · n/a"), "requires a priced")
     _reject(_PLAN, "requires an actual or retained",
             _COMPLETED.replace("| 0.5 | n/a |", "| n/a | n/a |"))
 

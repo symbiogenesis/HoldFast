@@ -2,7 +2,7 @@
 """Bounded length-framed UTF-8 JSON; message semantics belong to each protocol."""
 
 import json
-from typing import BinaryIO, cast
+from typing import Protocol, cast
 
 from toolchain.jsonutil import exceeds_nesting, finite_float, unique_object
 
@@ -19,7 +19,28 @@ class MessageError(ValueError):
     """Valid JSON that cannot represent one message object."""
 
 
-def read_frame(stream: BinaryIO) -> bytes | None:
+class ByteReader(Protocol):
+    def read(self, size: int = ..., /) -> bytes: ...
+    def readline(self, size: int = ..., /) -> bytes: ...
+
+
+def _complete_header_line(stream: ByteReader, first: bytes, limit: int) -> bytes:
+    """Complete a bounded header line when the reader can return fragments."""
+    fragments = bytearray(first)
+    readline = stream.readline
+    remaining = limit - len(first)
+    while remaining > 0:
+        chunk = readline(remaining)
+        if not chunk:
+            break
+        fragments += chunk
+        if chunk.endswith(b"\n"):
+            break
+        remaining -= len(chunk)
+    return bytes(fragments)
+
+
+def read_frame(stream: ByteReader, *, fragmented_headers: bool = False, protocol_prefix: str = "") -> bytes | None:
     headers: dict[str, str] = {}
     total = 0
     while True:
@@ -28,34 +49,44 @@ def read_frame(stream: BinaryIO) -> bytes | None:
             return None
         total += len(line)
         if total > MAX_HEADER_BYTES or not line.endswith(b"\r\n"):
-            raise FrameError("truncated or oversized frame header")
+            if fragmented_headers and line and not line.endswith(b"\n"):
+                previous = total - len(line)
+                line = _complete_header_line(stream, line, MAX_HEADER_BYTES + 1 - previous)
+                total = previous + len(line)
+            if total > MAX_HEADER_BYTES or not line.endswith(b"\r\n"):
+                raise FrameError(f"truncated or oversized {protocol_prefix}frame header")
         if line == b"\r\n":
             break
         try:
             name, separator, value = line[:-2].decode("ascii").partition(":")
         except UnicodeError as error:
-            raise FrameError("non-ASCII frame header") from error
+            raise FrameError(f"non-ASCII {protocol_prefix}frame header") from error
         name, value = name.lower(), value.strip()
         if not separator or not name or name in headers:
-            raise FrameError("malformed or duplicate frame header")
+            raise FrameError(f"malformed or duplicate {protocol_prefix}frame header")
         headers[name] = value
     length = headers.get("content-length", "")
     if not length.isascii() or not length.isdecimal() or len(length) > 8:
         raise FrameError("one decimal Content-Length is required")
     remaining = int(length)
     if remaining > MAX_BODY_BYTES:
-        raise FrameError("frame body exceeds limit")
+        raise FrameError(f"{protocol_prefix}frame body exceeds limit")
     content_type = headers.get("content-type", "").lower().replace(" ", "")
     if "charset=" in content_type and content_type.split("charset=", 1)[1] not in {"utf-8", "utf8"}:
-        raise FrameError("only UTF-8 content is supported")
+        raise FrameError(f"only UTF-8 {protocol_prefix}content is supported")
+    if not remaining:
+        return b""
+    chunk = stream.read(remaining)
+    if len(chunk) == remaining:
+        return chunk
     chunks: list[bytes] = []
-    while remaining:
-        chunk = stream.read(remaining)
-        if not chunk:
-            raise FrameError("truncated frame body")
+    while chunk:
         chunks.append(chunk)
         remaining -= len(chunk)
-    return b"".join(chunks)
+        if not remaining:
+            return b"".join(chunks)
+        chunk = stream.read(remaining)
+    raise FrameError(f"truncated {protocol_prefix}frame body")
 
 
 def _reject_constant(value: str) -> object:

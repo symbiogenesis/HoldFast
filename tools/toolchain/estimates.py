@@ -10,7 +10,8 @@ COMPLETION_LOG = "docs/assurance/completion-log.md"
 _ID = r"Q25[a-z]*"
 _NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
 _CHECKBOX = re.compile(r"^(?P<indent> *)[-*] \[(?P<status>[ x])\] (?P<label>.*)$")
-_LABEL = re.compile(rf"^\*\*(?P<id>{_ID}) · .+?\*\*(?P<cell>.*)$")
+_LABEL = re.compile(rf"^\*\*(?P<id>{_ID}) · .+?\*\*(?P<estimate>.*)$")
+_OPEN_ESTIMATE = re.compile(r" · (?P<hours>\S+) h, range (?P<bounds>\S+) · (?P<kind>I|X(?:-authored|-read)?)")
 _RECORD_HEADER = ["Item", "Class", "Estimate (h)", "Range (h)", "Actual (h)", "Ratio"]
 
 
@@ -25,7 +26,7 @@ def _section(text: str, heading: str) -> str:
     return "\n".join(lines[start:end])
 
 
-def _leaves(text: str) -> set[str]:
+def _open_records(text: str) -> dict[str, tuple[str, str, str]]:
     checkboxes = []
     for line in _section(text, "## Checklist items (Q25 series)").splitlines():
         match = _CHECKBOX.fullmatch(line)
@@ -33,7 +34,7 @@ def _leaves(text: str) -> set[str]:
             checkboxes.append(match)
         elif re.search(r"^\s*[-*] \[.*Q25", line):
             raise ValueError(f"malformed Q25 checklist item: {line.strip()}")
-    leaves: set[str] = set()
+    records: dict[str, tuple[str, str, str]] = {}
     seen: set[str] = set()
     for index, match in enumerate(checkboxes):
         label = _LABEL.fullmatch(match["label"])
@@ -46,11 +47,14 @@ def _leaves(text: str) -> set[str]:
         if match["status"] != " ":
             raise ValueError(f"{item}: move completed checklist items to the completion log")
         if index + 1 < len(checkboxes) and len(checkboxes[index + 1]["indent"]) > len(match["indent"]):
-            if label["cell"].strip():
-                raise ValueError(f"parent {item} must not carry an hours cell")
+            if label["estimate"].strip():
+                raise ValueError(f"parent {item} must not carry an estimate")
             continue
-        leaves.add(item)
-    return leaves
+        estimate = _OPEN_ESTIMATE.fullmatch(label["estimate"])
+        if estimate is None:
+            raise ValueError(f"{item}: open leaf requires a priced estimate, range and class")
+        records[item] = (estimate["kind"], estimate["hours"], estimate["bounds"])
+    return records
 
 
 def _number(value: str, context: str) -> Decimal:
@@ -79,10 +83,10 @@ def _range(value: str, estimate: Decimal | None, item: str) -> tuple[Decimal, De
     return low, high
 
 
-def _records(text: str, heading: str) -> dict[str, list[str]]:
+def _completed_records(text: str) -> dict[str, list[str]]:
     records: dict[str, list[str]] = {}
     header_seen = False
-    for line in _section(text, heading).splitlines():
+    for line in _section(text, "## Completed calibration (Q25 series)").splitlines():
         if not line.startswith("|"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
@@ -109,13 +113,8 @@ def _hours(value: Decimal) -> str:
 
 def render_summary(text: str, completion_log: str) -> str:
     """Render the hours-weighted summary, refusing inconsistent source records."""
-    leaves = _leaves(text)
-    open_records = _records(text, "## Calibration record (Q25 series)")
-    if leaves != open_records.keys():
-        missing = ", ".join(sorted(leaves - open_records.keys())) or "n/a"
-        extra = ", ".join(sorted(open_records.keys() - leaves)) or "n/a"
-        raise ValueError(f"calibration membership differs from checklist leaves; missing: {missing}; extra: {extra}")
-    completed_records = _records(completion_log, "## Completed calibration (Q25 series)")
+    open_records = _open_records(text)
+    completed_records = _completed_records(completion_log)
     duplicates = open_records.keys() & completed_records.keys()
     if duplicates:
         raise ValueError(f"open and completed calibration overlap: {', '.join(sorted(duplicates))}")
@@ -123,36 +122,33 @@ def render_summary(text: str, completion_log: str) -> str:
     missing_entries = completed_records.keys() - entries
     if missing_entries:
         raise ValueError(f"missing completion log entries: {', '.join(sorted(missing_entries))}")
-    completed = retained_hours = low = high = Decimal(0)
-    unmeasured = 0
+    low = high = Decimal(0)
     opened = {"I": Decimal(0), "X": Decimal(0)}
-    for item, (_, record_class, estimate_text, range_text, actual_text, ratio_text) in (
-        open_records | completed_records
-    ).items():
+    for item, (record_class, estimate_text, range_text) in open_records.items():
+        estimate = _number(estimate_text, item)
+        bounds = _range(range_text, estimate, item)
+        if bounds is None:
+            raise ValueError(f"{item}: open leaf requires a priced estimate, range and class")
+        opened["X" if record_class.startswith("X") else record_class] += estimate
+        low += bounds[0]
+        high += bounds[1]
+
+    completed = retained_hours = Decimal(0)
+    unmeasured = 0
+    for item, (_, record_class, estimate_text, range_text, actual_text, ratio_text) in completed_records.items():
         estimate = _optional(estimate_text, item)
         actual = _optional(actual_text, item)
         _optional(ratio_text, item)
-        bounds = _range(range_text, estimate, item)
+        _range(range_text, estimate, item)
         if record_class not in {"I", "X", "X-authored", "X-read", "n/a"}:
             raise ValueError(f"{item}: unknown calibration class {record_class!r}")
-        cls = "X" if record_class.startswith("X") else record_class
-        if item in completed_records:
-            hours = actual if actual is not None else estimate
-            if hours is None:
-                raise ValueError(f"{item}: completed leaf requires an actual or retained estimate")
-            completed += hours
-            if actual is None:
-                retained_hours += hours
-                unmeasured += 1
-        else:
-            if actual is not None:
-                raise ValueError(f"{item}: open leaf cannot carry actual hours")
-            if estimate is None or bounds is None or cls == "n/a":
-                raise ValueError(f"{item}: open leaf requires a priced estimate, range and class")
-            hours = estimate
-            opened[cls] += hours
-            low += bounds[0]
-            high += bounds[1]
+        hours = actual if actual is not None else estimate
+        if hours is None:
+            raise ValueError(f"{item}: completed leaf requires an actual or retained estimate")
+        completed += hours
+        if actual is None:
+            retained_hours += hours
+            unmeasured += 1
     remaining = sum(opened.values(), Decimal(0))
     total = completed + remaining
     percentage = (str((completed * 100 / total).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))

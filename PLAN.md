@@ -114,46 +114,48 @@ client. [Validation profiles](tools/README.md#validation-profiles) ·
 [Local handoff](AGENTS.md#tool-execution-and-validation)
 
 <a id="checklist-conventions"></a>
+<a id="calibration-record-q25-series"></a>
 
 ## Checklist items (Q25 series)
 
-Keep outstanding items here. Each leaf has one [calibration row](#calibration-record-q25-series)
-with estimate, range and class (`I` implementation, `X` investigation).
+Keep outstanding items here. Put each leaf's estimate, range and class after
+its title, as in `· 12 h, range 8–16 · I`. Use `I` for implementation and `X`
+for investigation.
 Keep a parent open until its acceptance conditions pass.
 
 When an item lands or is struck, remove it from the checklist and record one
 [completion-log](docs/assurance/completion-log.md) entry headed with its exact
-`Q25* · Title`. Move a landed leaf's calibration row to the
+`Q25* · Title`. Enter a landed leaf's estimate and range in the
 [completed calibration](docs/assurance/completion-log.md#completed-calibration-q25-series).
-Enter `n/a` for unattributable hours. Delete a struck leaf's row and record the
+Retain its class and enter `n/a` for unattributable hours. Record a struck leaf's
 reason for withdrawal in its entry.
 
 ### Shared foundation and retained route
 
 <a id="q25am"></a>
 
-- [ ] **Q25am · Establish the selected machine-logic interpretation and adequacy**
+- [ ] **Q25am · Establish the selected machine-logic interpretation and adequacy** · 800 h, range 400–1,200 · X
   - **Owner** `machine-logic`
   - **Start** Use the canonical Sail term and Q35 compatibility evidence supplied by the external producers.
   - **Check** Provide a checked operational and resource interpretation, adequacy and observation interfaces for the selected synchronous subset over that exact term. Replay inhabited byte and invalid-operation cases. The budget covers residual work beyond the booked Q35 slices.
 
 <a id="q25an"></a>
 
-- [ ] **Q25an · Establish concrete byte and scoped-resource laws**
+- [ ] **Q25an · Establish concrete byte and scoped-resource laws** · 400 h, range 200–600 · X
   - **Owner** `concrete-resources`
   - **Start** Use the [machine interpretation](#q25am) and the existing byte-instance and scoped-resource producers.
   - **Check** Prove CHERI read, write, frame, initialization, split/join, nested loan, restoration and returned-view laws over the admitted machine carrier. Reuse the source-level `Span` and `Slots` laws from Q25af, Q25ag, Q25ak and Q25al.
 
 <a id="q25ao"></a>
 
-- [ ] **Q25ao · Close the retained source-to-target compiler refinement**
+- [ ] **Q25ao · Close the retained source-to-target compiler refinement** · 800 h, range 400–1,200 · X
   - **Owner** `retained-compiler`
   - **Start** Use the [machine interpretation](#q25am), [concrete resource laws](#q25an) and retained Q35d, M1.2g and Q35j compiler producers.
   - **Check** Prove refinement from the selected Clight representation and purecap ABI through the retained compiler to canonical Sail execution. Cover calls, loops, failure exits and composition. The budget covers residual proof and compatibility work beyond the booked compiler slices.
 
 <a id="q25ap"></a>
 
-- [ ] **Q25ap · Establish contextual security preservation for the release closure**
+- [ ] **Q25ap · Establish contextual security preservation for the release closure** · 1,200 h, range 600–1,800 · X
   - **Owner** `context-preservation`
   - **Start** Use the [machine interpretation](#q25am), [retained compiler theorem](#q25ao) and an independently reviewed contract for observations and adversarial contexts.
   - **Check** Prove authority, confidentiality and contextual preservation at the selected endpoint, including linking, callbacks, leakage and resource assumptions.
@@ -164,7 +166,7 @@ reason for withdrawal in its entry.
 
 <a id="q25aq"></a>
 
-- [ ] **Q25aq · Close TAL and exact-artifact admission for the release closure**
+- [ ] **Q25aq · Close TAL and exact-artifact admission for the release closure** · 800 h, range 400–1,200 · X
   - **Owner** `artifact-admission`
   - **Start** Use the [compiler](#q25ao) and [contextual preservation](#q25ap) theorem interfaces and the existing TAL and image-validation producers.
   - **Check** For each client, compose the TAL/checker soundness proofs with assembly, link and image validation and applicable binary constant-time and resource evidence. Reject stale, changed and malformed artifacts. Publish the validator's independently checked admission receipt as soon as it passes. Close after both clients have exact-source-to-final-byte admission.
@@ -173,7 +175,7 @@ reason for withdrawal in its entry.
 
 <a id="q25ar"></a>
 
-- [ ] **Q25ar · Integrate and recheck prerequisite producer receipts**
+- [ ] **Q25ar · Integrate and recheck prerequisite producer receipts** · 40 h, range 24–56 · X
   - **Owner** `producer-receipts`
   - **Start** Identify the revisions of the local and externally supplied producers.
   - **Check** Bind each independently checked receipt to its source closure, canonical model, assumptions, tool versions and target. Replay locally and review applicable user-supplied Host CI and Guest CI verdicts. Missing receipts and skipped or canceled runs leave their guarantees pending. Publish the validator's receipts before the second-client trial. Close when every declared producer and client is covered.
@@ -193,7 +195,7 @@ reason for withdrawal in its entry.
 
 <a id="q25as"></a>
 
-- [ ] **Q25as · Prove the synchronous core interpretation and composition laws**
+- [ ] **Q25as · Prove the synchronous core interpretation and composition laws** · 160 h, range 80–240 · X
   - **Owner** `core-soundness`
   - **Start** Use the [concrete resource laws](#q25an) and the admitted interpretation of the elaborated image.
   - **Check** Prove substitution, preservation, phase separation, authority and effect composition, and loan restoration on every exit. Show which facts survive a write. [Core obligation matrix](docs/language/core-design.md#proof-obligations-and-proposed-work-packages) and [borrow-analysis rules](docs/language/core-design.md#borrow-analysis-promotion).
@@ -202,7 +204,7 @@ reason for withdrawal in its entry.
 
 <a id="q25at"></a>
 
-- [ ] **Q25at · Qualify checked synchronous frontend correspondence**
+- [ ] **Q25at · Qualify checked synchronous frontend correspondence** · 140 h, range 80–200 · I
   - **Owner** `core-frontend`
   - **Start** Use the [core-law interfaces](#q25as) and existing checked parser and elaborator, including mathematical elaboration, owned loans and effects.
   - **Check** Implement and independently qualify correspondence between the exact `SourcePackage`, its interpreted core and frontend erasure. Check resolution, reconstruction and arithmetic, loan, capture and effect derivations. For every partial word operation in the qualified subset, bind the guard proof to its source span, checked operand representation and emitted primitive. Report unknown facts and exhausted analysis budgets. Publish the checked validator subset as soon as it passes. For release qualification, compare inferred and explicit clients at the same interpretation and artifact endpoint, covering literal boundaries, ambiguous instances and unstable indices. [Contextual inference](docs/language/first-release.md#contextual-inference).
@@ -221,7 +223,7 @@ reason for withdrawal in its entry.
 
 <a id="q25cd"></a>
 
-- [ ] **Q25cd · Qualify two-phase receiver borrowing for the first release**
+- [ ] **Q25cd · Qualify two-phase receiver borrowing for the first release** · 96 h, range 48–144 · X
   - **Owner** `two-phase-borrow`
   - **Start** Use the [core loan laws](#q25as), [checked frontend](#q25at) and [retained lowering interfaces](#q25az) as their relevant results become available.
   - **Check** Interpret and lower the [receiver phases](docs/language/core-design.md#two-phase-receiver-borrows). Run the [receiver qualification cases](docs/language/loan-analysis.md#two-phase-receiver-trial) through checked source correspondence and lowering. Replay argument order, activation, cancellation and restoration, including the first conflicting access in nearby invalid cases.
@@ -230,7 +232,7 @@ reason for withdrawal in its entry.
 
 <a id="q25au"></a>
 
-- [ ] **Q25au · Qualify contextual diagnostics and invalidation**
+- [ ] **Q25au · Qualify contextual diagnostics and invalidation** · 64 h, range 40–88 · I
   - **Owner** `core-diagnostics`
   - **Start** Use [checked frontend derivations](#q25at) as they become available.
   - **Check** In the existing interaction path, show each typed hole's location, exact outstanding proposition and status. A dependency change or invalid edit withdraws stale evidence, including late results from the previous generation. [Typed holes and invalidation](docs/language/core-design.md#typed-holes-and-invalidation).
@@ -244,7 +246,7 @@ reason for withdrawal in its entry.
 
 <a id="q25av"></a>
 
-- [ ] **Q25av · Qualify the composed synchronous fixture and repair protocol**
+- [ ] **Q25av · Qualify the composed synchronous fixture and repair protocol** · 48 h, range 32–64 · X
   - **Owner** `core-repair-trial`
   - **Start** Use the [core laws](#q25as), [checked frontend](#q25at) and [concrete resources](#q25an).
   - **Check** Use the supplied primitive laws to construct an inhabited `PreparationOpen` fixture and its total `finish` transition. Run the independently reviewed invalid neighbors. Measure replay, review and repair after a semantic change, a preserving refactor and a representation change. [Composed fixture](docs/language/core-design.md#composed-qualification-fixture).
@@ -252,7 +254,7 @@ reason for withdrawal in its entry.
 
 <a id="q25aw"></a>
 
-- [ ] **Q25aw · Qualify represented scalar and text library behavior**
+- [ ] **Q25aw · Qualify represented scalar and text library behavior** · 96 h, range 64–128 · I
   - **Owner** `runtime-primitives`
   - **Start** Use the [accepted validator](#q25ba), [checked frontend](#q25at), [concrete resource interfaces](#q25an) and fixed target and ABI.
   - **Check** Publish representations and laws for the existing integer, UTF-8, raw-string, `TextBuilder` and `Format` definitions for [general lowering](#q25az). Join its per-operation receipts for runtime acceptance. Verify alias identity, arithmetic and conversions, malformed text, exact fit and exhaustion, instance selection, receiver-loan conflicts and static/runtime agreement. [Primitive semantics](docs/language/first-release.md#primitive-semantics) and [bytes and text](docs/language/first-release.md#bytes-and-text).
@@ -265,12 +267,12 @@ reason for withdrawal in its entry.
   - **Start** Reuse the existing [closed footprint elaboration](docs/assurance/completion-log.md#q25al-elaborate-consuming-ownership-owned-parameters-and-move-transfers-general-in-ref-runtime-value-loans-and-closed-effects-footprints-reads-writes-calls) and [locked package closure](docs/assurance/completion-log.md#q25ax-implement-locked-package-and-build-closure). Bind the inferred summaries through [checked frontend correspondence](#q25at).
   - **Check** Exercise [package effect contracts](docs/language/first-release.md#package-effect-contracts) through a locked package and an independent importing client. Infer read, write and named call bounds for eligible direct helpers across sibling modules. Verify effect identity under import aliases and distinguish same-spelled callables from different modules. Reject omitted export bounds, out-of-package access to an `internal` helper, and recursive and indirect calls without explicit bounds.
   - Replay a provider that reads one `ref` input and writes another. Move the work into unannotated sibling helpers, keep the exported bound fixed and replay the unchanged client with the provider implementation opaque. Require the old lock and receipts to fail freshness against the revised closure. In the neighboring revision, write and restore the input covered only by `reads`. Reject that body under the old bound. Widen the provider's bound and refuse the unchanged client's call at its effect check. Replay a client whose bound covers the new write.
-  - [ ] **Q25ey · Bind mandatory release effects to checked frontend evidence**
+  - [ ] **Q25ey · Bind mandatory release effects to checked frontend evidence** · 32 h, range 18–46 · I
     - Require explicit export bounds in the release build and bind the inferred and explicit footprints to checked frontend correspondence for the independent release client. [Frontend qualification](#q25at).
 
 <a id="q25ay"></a>
 
-- [ ] **Q25ay · Qualify represented sequence and ownership libraries**
+- [ ] **Q25ay · Qualify represented sequence and ownership libraries** · 120 h, range 80–160 · I
   - **Owner** `runtime-ownership`
   - **Start** Use the [accepted validator](#q25ba) and published [primitive](#q25aw), [concrete resource](#q25an) and [core-law](#q25as) interfaces.
   - **Check** Reuse `Seq`, `Slots`, iterators and selective invariant lifting. Publish represented laws and generic clients covering initialized and vacant ranges, restoration on every exit, bounded iteration and tag-preserving copy into vacant slots followed by ownership transfer. At capacities 4 and 10⁹, require equal obligation counts and the same proof and certificate structure after substituting the capacity literal. Reject per-element unfolding or certificates. Replay both within the declared time and output budgets. Join [general lowering](#q25az) receipts per operation for runtime acceptance. [Ownership libraries](docs/language/first-release.md#ownership-libraries) and [capacity qualification](docs/language/first-release.md#qualification).
@@ -278,14 +280,14 @@ reason for withdrawal in its entry.
 
 <a id="q25az"></a>
 
-- [ ] **Q25az · Qualify general synchronous lowering through the retained route**
+- [ ] **Q25az · Qualify general synchronous lowering through the retained route** · 112 h, range 64–160 · I
   - **Owner** `runtime-lowering`
   - **Start** Use the [accepted validator](#q25ba), [frontend correspondence](#q25at), published [primitive](#q25aw) and [ownership](#q25ay) representation laws and the [retained compiler theorem interface](#q25ao).
   - **Check** Extend validator-specific lowering to the declared synchronous release subset. Check the represented-core-to-Clight mapping and source maps for calls, branches, loops, errors and resource exits against independent outputs. Reuse frontend and backend theorems, refuse unsupported constructs explicitly and publish a runtime receipt for each library operation.
 
 <a id="q25ba"></a>
 
-- [ ] **Q25ba · Accept the synchronous component at the exact-artifact endpoint**
+- [ ] **Q25ba · Accept the synchronous component at the exact-artifact endpoint** · 96 h, range 48–144 · X
   - **Owner** `holdfast-first-slice`
   - **Start** Use the [authored validator](examples/first_slice.hf), its existing narrow lowering and independently checked first-client core, machine, compiler, security and admission receipts.
   - **Check** Bind the exact source, source correspondence, existing proof and deployed image bytes to those receipts. Require deployed evidence for the packet result and bytes on each exit, descriptor validity before the first metadata read, and returned-view authority. Check independent expected outputs, aliasing and restoration, wrong operations, stale inputs and corruption. [First-slice qualification](docs/language/first-release.md#first-slice-qualification) · [Deployed claims](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
@@ -302,7 +304,7 @@ reason for withdrawal in its entry.
 
 <a id="q25bb"></a>
 
-- [ ] **Q25bb · Run the independent package and developer-value trial**
+- [ ] **Q25bb · Run the independent package and developer-value trial** · 80 h, range 48–112 · X
   - **Owner** `holdfast-package-trial`
   - **Start** Use the independently selected copy-service client and its frozen public observations. Freeze the qualified baseline image, target envelope and benefit thresholds before adapting the client. Run the trial once the [validator](#q25ba), [packages](docs/assurance/completion-log.md#q25ax-implement-locked-package-and-build-closure), represented-library runtime receipts and [general lowering](#q25az) are ready.
   - **Frozen source baseline** Use the existing serialized VerifiedOS copy-service client at [`498127d6`](https://github.com/symbiogenesis/VerifiedOS/tree/498127d6be3d1a70581ba4a9cc025c2d923e66f7). Its [public C interface](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/include/vos_copy_service.h) supplies quiescent generation initialization, submit and take. Use the [Gallina reference](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/proofs/CopyRingService.v), [ring declaration](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/interfaces/ring-reference.json) and [fixed controls](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/test/fixed_controls.h) to freeze FIFO order, the staged source snapshot, initialized output prefix and untouched suffix, and unchanged caller outputs for empty, full, stale-generation, duplicate and too-small refusals. Keep the 64-slot capacity, 256-position wire index and declared operation payload bounds. Preserve the caller's two disjoint views across submit and take. The overlapping sibling must fail the caller check because the existing C contract requires disjoint extents.
@@ -322,7 +324,7 @@ reason for withdrawal in its entry.
 
 <a id="q25bc"></a>
 
-- [ ] **Q25bc · Publish a supported and reproducible release closure**
+- [ ] **Q25bc · Publish a supported and reproducible release closure** · 72 h, range 48–96 · I
   - **Owner** `holdfast-release`
   - **Start** Use the [accepted validator](#q25ba), [independent package trial](#q25bb), qualified [receiver borrowing](#q25cd) and [package effect inference](#q25em), and all required [producer receipts](#q25ar). Use the selected default grading evidence from [Q25be](#q25be), [Q25bj](#q25bj) and [Q25by](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment), and default borrowing evidence from [Q25cc](#q25cc) and [Q25cf](#q25cf).
   - **Check** Publish the versioned language and libraries, conformance and refusal corpus, compatibility policy, installation guide, tutorial, reference, dependency notices and reproducible Windows and Linux artifacts. Verify cold installation, build and proof replay, and obtain independent release review. Name each published guarantee's endpoint. Assess feasibility, recurring developer value and adoption separately, including setup, maintenance and per-case target tradeoffs within hard limits. [Adoption protocol](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption).
@@ -330,7 +332,7 @@ reason for withdrawal in its entry.
 
 <a id="q25bd"></a>
 
-- [ ] **Q25bd · Rehearse one supported-release maintenance cycle**
+- [ ] **Q25bd · Rehearse one supported-release maintenance cycle** · 64 h, range 32–96 · I
   - **Owner** `release-maintenance`
   - **Start** Use the [supported release](#q25bc) and its pinned compiler, kernel and dependencies.
   - **Check** Rehearse one coordinated tool and dependency upgrade, including semantic cache invalidation, compatibility and migration, security response, prover critical-bug applicability register triage against upstream Rocq advisories, rollback, and full proof and conformance replay across the upgraded prover snapshot. Record actual human effort, agent time and machine time separately.
@@ -351,7 +353,7 @@ applicable and refuse stale edits. [Diagnostics](#q25au) · [Inspection](#q25ch)
 
 <a id="q25eg"></a>
 
-- [ ] **Q25eg · Compare locked package guarantees and transitive assumptions**
+- [ ] **Q25eg · Compare locked package guarantees and transitive assumptions** · 96 h, range 56–136 · I
   - **Owner** `package-evidence`
   - **Start** Use the locked interfaces and checked evidence of the two release clients and the [authored contract comparison](docs/assurance/completion-log.md#q25ec-compare-authored-public-contracts-and-effect-clauses).
   - **Check** Review public types, caller domains, outcomes, permissions, resource limits, progress and leakage to the extent each interface promises them. Show old and new assumption owners and dependency paths, including an unchanged signature with changed trust. Replay a frozen client against both releases and report the strongest compatibility verdict justified at the claimed endpoint. [Workflow contract](docs/assurance/workflow-contract.md#reviewing-a-public-contract-change)
@@ -369,35 +371,35 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25eh"></a>
 
-- [ ] **Q25eh · Qualify a hosted application runtime and foreign bindings**
+- [ ] **Q25eh · Qualify a hosted application runtime and foreign bindings** · 960 h, range 480–1,440 · X
   - **Owner** `hosted-runtime`
   - **Start** Select one independent application, pinned host and ABI, capability policy and executable semantics. Use checked shared language and resource rules as the relevant producers qualify.
   - **Check** Qualify the shared operations on both profiles and the hosted collection, allocation and cleanup behavior. Exercise validation, retained or moving foreign state, reentry, expired handles, exhaustion and exception translation. State the runtime and binding trust base under the selected assurance policy. [Hosted allocation](docs/language/application-profile.md#shared-language-and-hosted-libraries) · [Foreign calls and callbacks](docs/language/application-profile.md#foreign-calls-and-callbacks)
 
 <a id="q25ei"></a>
 
-- [ ] **Q25ei · Trial hosted application usability and recovery**
+- [ ] **Q25ei · Trial hosted application usability and recovery** · 240 h, range 120–360 · X
   - **Owner** `hosted-client`
   - **Start** Use the [qualified hosted runtime](#q25eh), the independently chosen app, and the frozen workload, C# or TypeScript baseline and thresholds.
   - **Check** Run and debug the real application across the host boundary. Replay helper extraction and a library upgrade, exercise late cancellation and durable commit with a lost acknowledgement, and retry after restart. Evaluate the specified progress assumptions and measure application repair, edit-to-run, binding and runtime costs. [Application acceptance](docs/language/application-profile.md#application-acceptance) · [Progress claims](docs/assurance/verification-strategy.md#progress-at-a-component-boundary)
 
 <a id="q25ej"></a>
 
-- [ ] **Q25ej · Qualify device ownership and portable low-level operations**
+- [ ] **Q25ej · Qualify device ownership and portable low-level operations** · 480 h, range 240–720 · X
   - **Owner** `system-device-client`
   - **Start** Use the admitted first target and select one independent third-party driver, a second target, a frozen public interface and actual device, ordering, representation and compiler producers.
   - **Check** Qualify buffer grants through completion, cancellation and reuse. Replay stale completion and stale backing, confirm publication ordering, and exercise device, atomic and vector operations used by the client. Report missing target laws or qualify the selected fallback; retain exact-image cost and rebuild evidence. [Systems profile](docs/language/systems-profile.md)
 
 <a id="q25ek"></a>
 
-- [ ] **Q25ek · Qualify functional and target leakage claims for tag verification**
+- [ ] **Q25ek · Qualify functional and target leakage claims for tag verification** · 320 h, range 160–480 · X
   - **Owner** `system-secret-client`
   - **Start** Freeze the client, target, declassification and attacker observations. Use the relevant machine, compiler and exact-image producers.
   - **Check** Replay independent equal and unequal tag cases and reject an early-exit implementation through its differing trace. Report every claimed observation at the target endpoint. If the interface promises erasure, qualify the covered storage and copies on every exit. [Secret-processing client](docs/language/systems-profile.md#secret-processing-client)
 
 <a id="q25be"></a>
 
-- [ ] **Q25be · Qualify the six graded-foundation law packages**
+- [ ] **Q25be · Qualify the six graded-foundation law packages** · 296 h, range 168–424 · X
   - **Owner:** `graded-laws`. **Start:** Exercise the pure GF-domain and GF-substitution rules with exact natural grades and a dependent function fixture. Use the qualified synchronous resources and independent graded client as they become available. **Check:** Discharge GF-domain, GF-substitution, GF-elimination, GF-cbv, GF-control-mutation and GF-erasure-source under the [reviewed extension predicates](docs/extensions/full-language-review.md#reviewed-implementation-pricing). Publish the separate law qualification for the [selected first-release fragment](docs/language/first-release.md#default-graded-checking), including source and representation erasure. The combined handler and cell laws retain their wider scope.
   - In the pure investigation, reconstruct separate computation and type demand through binding and elimination. Substitute a stable witness and check the result and every retained dependent declaration row. Replay a binder with zero computation demand and nonzero type demand. Reject an incorrect computation allowance and a stale type-demand certificate. Connect the executable checks to declarative rules in Rocq. [Substitution rules](docs/extensions/graded-foundation.md#substitution-and-structural-rules) · [Pure dependent identity](docs/extensions/graded-foundation.md#pure-dependent-identity)
   - Pure Rocq replay covers exact natural demand, dependent value and type telescopes, universe levels, structural laws, symbolic semirings and call-by-value erasure. Target lowering correspondence remains open. [Checked laws](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
@@ -417,31 +419,31 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25fd"></a>
 
-- [ ] **Q25fd · Close the mechanized graded core review limits**
+- [ ] **Q25fd · Close the mechanized graded core review limits** · 200 h, range 120–280 · X
   - **Owner** `graded-core-metatheory`
   - **Start** Use the zero-axiom unified graded core and its [review](docs/extensions/graded-foundation.md#mechanized-core-review).
   - **Check** Close every review row. Add index conversion and reprove substitution, irrelevance and erasure over it, then extend conversion to term computation or record the indexed boundary. Prove type safety with stuck states distinct from fuel exhaustion. State erasure's termination relationship in both directions. Replay every Rocq development from a clean tree with closed assumptions. Refuse a stuck typed term under a seeded evaluator fault, a conversion that changes either demand row, and a missing or altered generated carrier. Publish the theorem-level comparison with prior graded mechanizations.
 
 <a id="q25bf"></a>
 
-- [ ] **Q25bf · Qualify capture, resumption, suspension and cancellation laws**
+- [ ] **Q25bf · Qualify capture, resumption, suspension and cancellation laws** · 176 h, range 96–256 · X
   - **Owner:** `handler-laws`. **Start:** Concrete scoped resources and a named control/service client. **Check:** Discharge HA-capture-substitution, HA-resume-dispose, HA-suspend-scope and HA-cancel-progress under the [control contract](docs/extensions/handlers-async.md), including fresh clone frames, typed incarnation exhaustion, terminal resources, cancellation at an immediately ready helper's entry and finite masked distance. This aggregates four existing review rows.
   - `tools/rocq/handler_async_laws.v` (`HandlerAsyncLaws`, 13 zero-axiom theorems under `rocqchk`), `tools/toolchain/handler_laws.py` (`holdfast-parser check-handlers`) with compiled trace/bound Rocq replay, and [Handler law controls](tools/tests/test_holdfast_handler_laws.py) pass locally; concrete CHERI lowering/service integration remains open. [Partial evidence](docs/assurance/completion-log.md#q25bf-qualify-capture-resumption-suspension-and-cancellation-laws).
 
 <a id="q25bg"></a>
 
-- [ ] **Q25bg · Qualify the combined handler embedding**
+- [ ] **Q25bg · Qualify the combined handler embedding** · 40 h, range 22–58 · X
   - **Owner:** `handler-embedding`. **Start:** handler-laws and its selected frontend/lowering. **Check:** Discharge HA-combined-embedding over the actual carrier and returned resources; reject adapter-only capture checks and unsupported-feature substitutes. Preserve the existing reviewed range.
 
 <a id="q25bh"></a>
 
-- [ ] **Q25bh · Qualify the five cell and interference law packages**
+- [ ] **Q25bh · Qualify the five cell and interference law packages** · 200 h, range 110–290 · X
   - **Owner:** `mutation-laws`. **Start:** Concrete resources, supplied atomic/publication laws, interference/observation contract and a named mutation client. **Check:** Discharge MUT-CELL, MUT-BORROW, MUT-SNAPSHOT, MUT-SHARE and MUT-EXIT under the [mutation contract](docs/extensions/interior-mutability.md), using the supplied atomic commit laws for snapshot validity, scoped invariant opening and safe backing reuse. Aggregate the five existing review rows once; machine atomicity/publication construction has a separate extension-machine-laws allocation.
   - `tools/rocq/mutation_cell_laws.v` (`MutationCellLaws`, 16 zero-axiom theorems under `rocqchk`), `tools/toolchain/mutation_laws.py` (`holdfast-parser check-cells`) with compiled `MutationProtocol_*` Rocq replay, and [Mutation law controls](tools/tests/test_holdfast_mutation_laws.py) pass locally; Ztso/Sail machine atomicity and publication transport ([Q25bt](#q25bt)) remain open. [Partial evidence](docs/assurance/completion-log.md#q25bh-qualify-the-five-cell-and-interference-law-packages).
 
 <a id="q25bi"></a>
 
-- [ ] **Q25bi · Qualify the combined mutation client**
+- [ ] **Q25bi · Qualify the combined mutation client** · 32 h, range 18–46 · I
   - **Owner:** `mutation-client`. **Start:** mutation-laws and its actual frontend/runtime support. **Check:** Run the existing MUT-CLIENT predicate with independent scalar-counter behavior, interference, commit/reuse and negative neighbors; source syntax alone earns no verdict.
 
 <a id="q25bj"></a>
@@ -455,7 +457,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Carry checked allowances and type dependencies across local bindings and resolved callable interfaces. Replay a call with a zero-use index that specializes a later parameter and the result. Check both an allowance violation and a provider edit that changes a type-use row while preserving computation demand. Exercise imported declarations through the ordinary locked build. [Grade evidence criteria](docs/extensions/graded-foundation.md#extension-selection-and-qualification)
   - Start with `PreserveLength` in the [dependent example](examples/dependent.hf). Check a zero-use length binder, a once-used vector and partial application at `n + n` for an open index `n`. Bind the result function's domain, codomain and reconstructed dependency rows to the source. Exercise altered allowances and a changed argument or dependency.
   - Current replay covers exact and bounded domains, checked local and imported callable interfaces, dependent records, box constructors and projections, contextual lambdas and labeled arguments. Dependency edits can invalidate independent type-use rows and declared grade domains, with bundle preservation on refusal. Extend correspondence and domain reconstruction beyond these fragments. [Default support](docs/tooling/elaboration-prototype.md#default-grade-checking) · [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - [ ] **Q25fc · Complete checked graded frontend correspondence**
+  - [ ] **Q25fc · Complete checked graded frontend correspondence** · 64 h, range 36–92 · X
     - Bind the remaining projections and evidence to the checked source interpretation and release erasure. Qualify the exported dependent record interfaces, unresolved obligations and broader domain reconstruction under the parent checks.
     - Replace sampled grade-indexed type comparisons in the standalone replay with symbolic conversion and relevant subtyping evidence. Refuse a result returned at an unrelated box grade and replay valid weakening and dependent substitution. [Current standalone scope](docs/tooling/elaboration-prototype.md#general-modal-domains-sums-and-type-grade-replay)
     - Substitute grade arguments into generic record field allowances before checking their pattern demands. Extend nonzero sum-matching evidence to selected domains beyond the natural grades. [Graded elimination rules](docs/extensions/graded-foundation.md#dependent-data-and-elimination)
@@ -481,58 +483,58 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25bk"></a>
 
-- [ ] **Q25bk · Check and lower the selected handler and async constructs**
+- [ ] **Q25bk · Check and lower the selected handler and async constructs** · 64 h, range 36–92 · X
   - **Owner:** `handler-lowering`. **Start:** handler-laws, core-frontend and a supplied runtime graph interpretation. **Check:** Complete the existing reviewed handler/async frontend row and selected HA-lowering-erasure join with checked capture boundaries, frame/state/reaction graphs and indexed exits. Retained/native backend producers supply their target theorem once.
 
 <a id="q25bl"></a>
 
-- [ ] **Q25bl · Check selected cell protocols and snapshot invalidation**
+- [ ] **Q25bl · Check selected cell protocols and snapshot invalidation** · 40 h, range 22–58 · X
   - **Owner:** `cell-frontend`. **Start:** mutation-laws and core-frontend. **Check:** Complete the existing reviewed cell frontend row, preserving ownership/interference identities, fresh snapshots and invalidation at writes; source-bound positives and well-formed negatives reach the intended rules.
 
 <a id="q25bm"></a>
 
-- [ ] **Q25bm · Prove correspondence for the selected extension combination**
+- [ ] **Q25bm · Prove correspondence for the selected extension combination** · 48 h, range 26–70 · X
   - **Owner:** `extension-correspondence`. **Start:** Selected graded/handler/cell frontend rows and their interpretation laws. **Check:** Complete the reviewed extension SourcePackage row across source binding, insertion, erasure and combined terms; no generated term is accepted solely because it kernel-checks.
 
 <a id="q25bn"></a>
 
-- [ ] **Q25bn · Qualify diagnostics for the added extension rules**
+- [ ] **Q25bn · Qualify diagnostics for the added extension rules** · 40 h, range 22–58 · X
   - **Owner:** `extension-diagnostics`. **Start:** Selected extension derivations and core-diagnostics. **Check:** Complete the reviewed additional-diagnostics row with exact source goals, authority/effect traces and freshness after changes. Wider editor projection remains separately budgeted.
 
 <a id="q25bp"></a>
 
-- [ ] **Q25bp · Qualify mixed-assurance linking and closure declarations**
+- [ ] **Q25bp · Qualify mixed-assurance linking and closure declarations** · 40 h, range 24–56 · I
   - **Owner:** `preset-linking`. **Start:** preset-policy, packages and applicable artifact/context evidence. **Check:** Complete the reviewed mixed-linking row over reachable implementations, instances, dependencies, generated code and runtime components; downgrade and foreign-boundary changes invalidate dependent guarantees.
   - `evaluate_package_assurance` in `tools/toolchain/assurance_presets.py` qualifies mixed-preset dependency graphs, `checked-on-success` validating wrappers, transitive per-declaration assumption paths, and foreign-boundary invalidation at `source-verified` ([Assurance preset controls](tools/tests/test_holdfast_assurance_presets.py)); artifact/runtime linking remains open. [Partial evidence](docs/assurance/completion-log.md#q25bp-qualify-mixed-assurance-linking-and-closure-declarations).
 
 <a id="q25bs"></a>
 
-- [ ] **Q25bs · Qualify the asynchronous systems-resource boundary**
+- [ ] **Q25bs · Qualify the asynchronous systems-resource boundary** · 32 h, range 18–46 · I
   - **Owner:** `systems-extension-trial`. **Start:** handler-laws, mutation-laws, selected runtime and concrete resources. **Check:** Run the [fixed-capacity arena trial](docs/language/systems-profile.md#fixed-capacity-arena-trial) with an asynchronous operation. Exercise alignment-induced exhaustion with state preserved, cancellation with a live grant, reset refusal, quiescence, release-gate backing reuse and a late completion. Record peak live payload and peak backing consumed, and account for the reservation in the admitted memory budget.
 
 <a id="q25bt"></a>
 
-- [ ] **Q25bt · Establish concrete resource laws required by selected extensions**
+- [ ] **Q25bt · Establish concrete resource laws required by selected extensions** · 400 h, range 200–600 · X
   - **Owner:** `extension-machine-laws`. **Start:** Shared machine/resource interfaces and frozen selected grade/control/mutation clients. **Check:** Supply additional GF-resource, MUT-ATOMIC and MUT-PUBLISH machine-connected laws, including atomic counter linearization, publication ordering, frame/address stability, capability invariants and service backing reuse. These are beyond the synchronous concrete-resources baseline and outside the 27 parameterized review ranges.
 
 <a id="q25bu"></a>
 
-- [ ] **Q25bu · Prove target transport for the selected language extensions**
+- [ ] **Q25bu · Prove target transport for the selected language extensions** · 360 h, range 180–540 · X
   - **Owner:** `extension-target-transport`. **Start:** Selected extension interpretations/frontend and extension-machine-laws. **Check:** Close GF-target, HA-lowering-erasure and added source/IR representation-to-target simulation for the chosen graded/handler/cell/service constructs. Reuse shared retained-compiler and native interfaces; this is incremental extension transport, separate from source graph reconstruction and original synchronous compilation.
 
 <a id="q25bv"></a>
 
-- [ ] **Q25bv · Qualify extension security, cost and admission joins**
+- [ ] **Q25bv · Qualify extension security, cost and admission joins** · 240 h, range 120–360 · X
   - **Owner:** `extension-security-admission`. **Start:** extension-target-transport and shared contextual-security/admission laws. **Check:** Close MUT-OBSERVE and selected extension leakage, cost/schedule, attribute/TAL and exact-artifact admission joins over real clients. Prove added premises and counterexamples without rebuilding the shared base theorems or inventing new attribute authority.
 
 <a id="q25bw"></a>
 
-- [ ] **Q25bw · Implement and qualify one bounded asynchronous service runtime**
+- [ ] **Q25bw · Implement and qualify one bounded asynchronous service runtime** · 160 h, range 80–240 · I
   - **Owner:** `holdfast-service`. **Start:** Accepted synchronous release, handler-laws/lowering and service-specific storage/control laws. **Check:** Implement one named service with direct helper await and one explicit child, capacity failure, ready/pending outcomes, commit/cancel races and cleanup failure. Supply required lifecycle/manifest/register acts and cost/schedule joins before acceptance; this adds runtime implementation, not a second budget for general HA proofs.
 
 <a id="q25bx"></a>
 
-- [ ] **Q25bx · Qualify an explicit bounded-pool library**
+- [ ] **Q25bx · Qualify an explicit bounded-pool library** · 128 h, range 64–192 · I
   - **Owner:** `bounded-pool`. **Start:** Concrete ownership laws and the release or service client needing allocation. **Check:** Supply allocator/free-list representation, manifests, capacity/exhaustion, initialization, cancellation/quiescence and reuse proofs under the [bounded-pool boundary](docs/language/first-release.md#release-boundary). Reuse shared backing laws; no implicit allocation, retry or new OS allocator is assumed.
   - Reject reclamation while a surviving list points to backing acquired after the checkpoint. Accept the [owned-copy case](docs/language/first-release.md#ownership-libraries) and verify its retained bytes after the reclaimed storage is reused.
   - For the named client, record peak live payload and peak pool backing occupied or awaiting reclamation. Account for the pool reservation and metadata in its [admitted memory budget](docs/extensions/assurance-profiles.md#what-complete-coverage-must-mean).
@@ -540,14 +542,14 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25ea"></a>
 
-- [ ] **Q25ea · Trial a private linked queue behind a safe package interface**
+- [ ] **Q25ea · Trial a private linked queue behind a safe package interface** · 96 h, range 48–144 · X
   - **Owner** `linked-queue-trial`
   - **Start** After the [supported release](#q25bc), select an independent consumer that needs a bounded FIFO with a borrowed front element. Use the [bounded pool](#q25bx) and checked private capability load/store and layout laws. Freeze the public behavior, manual baseline, target, evidence endpoint and acceptable caller and target costs before implementation.
   - **Check** Run the [linked-queue trial](docs/assurance/workflow-contract.md#private-linked-queue-trial). Verify the private link and reclamation invariant, replay the importing client's FIFO proof, and obtain the queue client's own final-image receipt. Record every representation detail the caller had to supply and the measured cost per operation. If the released rules cannot express the queue, record the smallest missing law and price its implementation separately. The estimate covers the sequential trial using existing producers.
 
 <a id="q25cc"></a>
 
-- [ ] **Q25cc · Compare borrow-checking alternatives on held-out clients**
+- [ ] **Q25cc · Compare borrow-checking alternatives on held-out clients** · 32 h, range 16–48 · X
   - **Owner:** `borrow-comparison`. **Start:** Compare proof-backed disjoint symbolic indices against pinned Rust modes on a paired source fixture. Select held-out clients with independent intended behavior and freeze their baseline before adaptation. **Check:** Run the [borrow comparison boundary](docs/language/loan-analysis.md#conditional-borrowing-comparison) on the default HoldFast build with fixed behavior and evidence endpoints. Include conditional returned borrows, lending iteration and higher-ranked or associated-item composition, comparing pinned default and experimental Rust modes and the implemented Ante subset on matched positives and invalid neighbors. Report unsupported cases and budget exhaustion.
   - Freeze a held-out shared-view client with an owner update after the view's last use on one path and a symbolically disjoint update while the view is live on another. Require the returned value, owner writeback, untouched frame and restoration on every exit. Move a use after a conflicting write and substitute an overlapping footprint in separate invalid edits. Replay both failures at the responsible access. Compare direct acceptance against each pinned Rust mode, and record the annotations, proof terms and dynamic checks required by passing rewrites.
   - Use the branch-view trial's access orders, writeback, frame and passing Rust rewrite in the independent trial. [Branch-view replay](docs/language/loan-analysis.md#branch-local-view-use)
@@ -561,7 +563,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25ce"></a>
 
-- [ ] **Q25ce · Trial a selected local borrowing-alias extension**
+- [ ] **Q25ce · Trial a selected local borrowing-alias extension** · 96 h, range 48–144 · X
   - **Owner:** `borrow-alias`. **Start:** Measured alias need and borrow-comparison selection. **Check:** Qualify one selected local-alias rule with explicit identity/lifetime, restoration, interference and escape controls under the [borrowing promotion contract](docs/language/core-design.md#borrow-analysis-promotion). No general alias facility follows from this envelope.
   - The abstract movable-handle trial checks a unique release duty and fixed backing while a child loan stays live. A source client still needs checked capture, cleanup and represented lowering. [Resource replay](docs/assurance/completion-log.md#q25ce-trial-a-selected-local-borrowing-alias-extension)
 
@@ -571,7 +573,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - **Owner:** `loop-borrow`. **Start:** Use the symbolic view and lending clients and the borrow comparison. **Check:** Qualify the default lending checker and one selected loop-carried loan shape with loop/exit invariants, termination, initialization and borrow restoration. Replay held-out valid and invalid neighbors using general flow and concrete laws.
   - Check that a loan ending before the back edge allows the next element to be lent. Retain the old loan past the next overlapping grant in a neighbor and require a located refusal. Check restoration at normal completion and early exit, including the empty range.
   - Symbolic `Span<byte>` lending checks paired `break` and `continue` branches. The bounded source graph replay checks both break exits and both back edges, with a refusal when any restoration is removed. [Mixed-exit evidence](docs/assurance/completion-log.md#q25cf-trial-selected-loop-carried-borrowing)
-  - [ ] **Q25fa · Qualify carried loans and represented lending exits**
+  - [ ] **Q25fa · Qualify carried loans and represented lending exits** · 72 h, range 36–108 · X
     - Select a held-out carried-loan shape. Bind the source loop invariants and exit derivations to concrete resources and represented lowering, including the existing early borrowed-view return. [Current lending replay](docs/language/loan-analysis.md#lending-filtering-loops-with-borrowed-returns).
     - Returning ranges check exhaustive Boolean matches with `continue` and `break` in either arm order. Replay checks subsequent writeback and returned-view, descriptor and frame observations on all four exits. An opposite surviving-branch assertion refuses. [Match exit replay](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits).
     - A symbolic `while` carries an exclusive loan of a fixed nested field. Rocq checks writeback, frame and caller reuse on empty, early and ordinary exits. Rebinding to a different place is refused at the assignment. [Partial evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits).
@@ -588,20 +590,20 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25cg"></a>
 
-- [ ] **Q25cg · Trial representation-proof transfer automation**
+- [ ] **Q25cg · Trial representation-proof transfer automation** · 32 h, range 16–48 · X
   - **Owner:** `proof-transfer`. **Start:** Package-trial explicit-relation baseline exposes repeated work. **Check:** Run a bounded [CoqEAL/Trocq comparison](docs/assurance/workflow-contract.md#representation-transfer-comparison), including exact version/licence/assumption closure and maintenance measurement. Preserve the same client laws, preconditions and locked prover; the native baseline remains in the package trial.
 
 #### Next-generation type-system, verification, and kernel-diversity extensions
 
 <a id="q25ep"></a>
 
-- [ ] **Q25ep · Qualify surface PER quotients, AdapTT casts, and Trocq transfer**
+- [ ] **Q25ep · Qualify surface PER quotients, AdapTT casts, and Trocq transfer** · 88 h, range 56–120 · I
   - **Owner:** `quotient-transfer`. **Start:** Minimal CIC profile and `Q25cg`. **Check:** Prove axiom-free PER quotients, functorial casts, and `R0`–`R4` Trocq parametricity transfer under the [quotient and transfer contract](docs/extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer).
   - `tools/rocq/quotient_transfer.v` (`QuotientTransfer`, 9 zero-axiom theorems under `rocqchk`), `tools/toolchain/quotient_transfer.py` (`holdfast-parser check-quotient`), emitted Gallina replay, and [Quotient transfer controls](tools/tests/test_holdfast_quotient_transfer.py) pass locally; surface syntax lowering remains open. [Partial evidence](docs/assurance/completion-log.md#q25ep-qualify-surface-per-quotients-adaptt-casts-and-trocq-transfer).
 
 <a id="q25eq"></a>
 
-- [ ] **Q25eq · Qualify relational and constant-time information-flow contracts**
+- [ ] **Q25eq · Qualify relational and constant-time information-flow contracts** · 88 h, range 56–120 · I
   - **Owner:** `relational-ifc`. **Start:** Closed effects and TAL constant-time requirements. **Check:** Prove low-equivalence noninterference, constant-time leakage-trace equivalence, and self-composed product-program soundness under the [relational IFC contract](docs/extensions/quotients-relational-sessions.md#relational-and-information-flow-contracts).
   - `tools/rocq/relational_ifc.v` (`RelationalIFC`, 9 zero-axiom theorems bridged to `GradedDomains.SecurityBase` under `rocqchk`), `tools/toolchain/relational_ifc.py` (`holdfast-parser check-ifc`), compiled product replay, and [Relational IFC controls](tools/tests/test_holdfast_relational_ifc.py) pass locally; TAL lowering joins remain open. [Partial evidence](docs/assurance/completion-log.md#q25eq-qualify-relational-and-constant-time-information-flow-contracts).
 
@@ -609,14 +611,14 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25fe"></a>
 
-- [ ] **Q25fe · Trial certificate-producing SMT on release obligations**
+- [ ] **Q25fe · Trial certificate-producing SMT on release obligations** · 96 h, range 48–144 · X
   - **Owner** `smt-trial`
   - **Start** Freeze the available packet and independent package source obligations, existing local proof search and [trial settings](docs/assurance/workflow-contract.md#smt-solver-trial). Scope a typed encoding and checked correspondence for the selected refinement fragment.
   - **Check** Trial pinned upstream cvc5 Alethe and CPC output against the local baseline, with Z3 as a comparison. Qualify the exact reconstruction path in locked Rocq and replay with search disabled. For representative fixed-width residuals, compare certified bit-blasting and checked SAT certificates. Record qualified coverage, costs, failed controls and the supported fragment. Decide whether the results justify host packaging under the frozen thresholds. [SMT architecture](docs/assurance/verification-strategy.md#certificate-producing-smt)
 
 <a id="q25ff"></a>
 
-- [ ] **Q25ff · Qualify optional host SMT distribution**
+- [ ] **Q25ff · Qualify optional host SMT distribution** · 48 h, range 24–72 · I
   - **Owner** `smt-distribution`
   - **Start** Require a favorable [SMT trial](#q25fe) and review the selected upstream revision and distribution closure under the [licensing](COPYRIGHT.md) and [dependency](tools/README.md#dependency-and-version-policy) rules.
   - **Check** Package the qualified upstream executable and adapter as an opt-in host tool. Pin and record the solver, format, reconstruction, checker and supported theory rules. Qualify fresh installs and upgrades on supported hosts, bound discovery and replay, and reproduce acceptance from retained evidence with search disabled. Record the exact use and redistribution terms in [THIRD-PARTY.md](THIRD-PARTY.md).
@@ -667,7 +669,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - **Owner:** `holdfast-compiler-services`. **Start:** Qualified frontend/diagnostic producers; backend for lowering views. **Check:** Meet the [inspection contract](docs/tooling/tooling-protocols.md#compiler-inspection-api) with versioned schemas, bounded snapshots/queries, origins, source reconstruction and stale-handle/input refusal in an independent consumer. Shared identities and producer semantics are charged once here and at their existing producers.
   - The pure producer supplies schema-7 source, token, trivia and syntax-tree snapshots bound to the interpreter identity. It records lexical scopes, memberships and structured identifier and expression types for bounded queries. [Partial evidence](docs/assurance/completion-log.md#q25ch-publish-qualified-compiler-inspection-services) retains wider views and their producer prerequisites.
   - The standalone reader consumes the existing pure producer. Wider views require their own qualified producers.
-  - [ ] **Q25dt · Complete the remaining compiler inspection qualification**
+  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 88 h, range 52–124 · I
     - Retain qualified wider-language/import/generated/proof/lowering producers and all Q25ch acceptance duties beyond the independently consumed pure snapshots.
     - `holdfast-parser inspect-math` exports bounded mathematical snapshots with locked multi-module resolution and `open-goals` obligation views. Its offline reader finds a generated proof's source operation and declaration from the exact standalone or locked-module Gallina output. Lowering views remain open. [Partial evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification).
 
@@ -678,99 +680,99 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - Compiler-backed callable/value/literal discovery, signatures, token deltas and bounded single-expression recovery invalidate stale producer generations. Pinned Neovim and Vim qualify discovery, recovery and deltas. Neovim and Emacs/Eglot both apply checked local renames and reject stale versions. [Editor evidence](docs/assurance/completion-log.md#q25ci-extend-semantic-editor-services-beyond-the-pure-prototype).
   - [ ] **Q25dp · Complete the remaining semantic editor qualification**
     - Retain Q25ci's wider-producer, workspace, proof/action, incomplete-source and client acceptance duties. Reuse the qualified pure discovery, deltas and two-client local rename.
-    - [ ] **Q25dv · Complete the wider semantic editor and client qualification**
+    - [ ] **Q25dv · Complete the wider semantic editor and client qualification** · 88 h, range 52–124 · I
       - Two independent editors qualify versioned local rename and the checked Boolean comparison edit against an unsaved overlay. Wider producers, workspace and proof services, general incomplete-source support and wider actions remain open. [Semantic-edit evidence](docs/assurance/completion-log.md#q25dv-complete-the-wider-semantic-editor-and-client-qualification).
 
 <a id="q25cq"></a>
 
-- [ ] **Q25cq · Emit and qualify exact-image native debug information**
+- [ ] **Q25cq · Emit and qualify exact-image native debug information** · 144 h, range 80–208 · I
   - **Owner:** `holdfast-dwarf`. **Start:** Executable backend, fixed purecap ABI and compiler-owned maps. **Check:** Meet the [DWARF contract](docs/tooling/tooling-protocols.md#dwarf-native-debug-information) for scopes/types/locations/inlining/unwind and capability metadata in independent readers, including optimized-away values, malformed sections and stale-image refusal.
   - `tools/toolchain/dwarf_debug.py` (`holdfast-parser emit-dwarf` / `verify-dwarf`) emits ELF64 RISC-V DWARF v4 sidecars (`0x8048` user language code, `SHF_ALLOC == 0`, `.note.gnu.build-id` SHA-256 binding, CIE/FDE unwind, locationless erased ghost terms) verified by `/usr/bin/readelf` and [DWARF/DAP controls](tools/tests/test_holdfast_dwarf_dap.py) across the packet assembly controls; general C/Clight backend DWARF emission remains open. [Partial evidence](docs/assurance/completion-log.md#q25cq-emit-and-qualify-exact-image-native-debug-information).
 
 <a id="q25cx"></a>
 
-- [ ] **Q25cx · Qualify opt-in descriptions and one codec derivation**
+- [ ] **Q25cx · Qualify opt-in descriptions and one codec derivation** · 112 h, range 64–160 · I
   - **Owner:** `meta-descriptors`. **Start:** meta-evaluation interfaces, nominal declarations and an independently fixed wire-format intent. **Check:** First freeze the description protocol and prove its incremental privacy/coherence/interpretation laws under the [description contract](docs/extensions/metaprogramming.md#typed-introspection-and-derivation). That milestone unblocks meta-construction before this cell closes. Final codec acceptance consumes its checked construction interface, length checks and independently expected bytes; two mutually agreeing incorrect codecs fail.
   - `tools/rocq/meta_hygiene.v`, `tools/toolchain/meta_descriptors.py`, and `tools/toolchain/meta_construction.py` (`holdfast-parser derive-codec`) prove zero-axiom privacy/coherence/codec laws in Rocq 9.3.0 (`rocqchk`), derive and elaborate an indexed tagged-union codec with zero solver axioms, and verify wire bytes against an independent oracle ([Metaprogramming controls](tools/tests/test_holdfast_metaprogramming.py)); target lowering remains open. [Partial evidence](docs/assurance/completion-log.md#q25cx-qualify-opt-in-descriptions-and-one-codec-derivation).
 
 <a id="q25cy"></a>
 
-- [ ] **Q25cy · Qualify hygienic typed construction and generated evidence**
+- [ ] **Q25cy · Qualify hygienic typed construction and generated evidence** · 152 h, range 80–224 · I
   - **Owner:** `meta-construction`. **Start:** Compiler services and the independently reviewed descriptor-protocol/law milestone from meta-descriptors, without waiting for its final codec. **Check:** Prove the incremental hygienic-substitution/construction preservation laws and meet the [construction contract](docs/extensions/metaprogramming.md#hygienic-construction-and-composition) for dependent binders, freshness, capture/effects/resources and exact source/output evidence. Publish its checked interface for codec acceptance; reject binder escape and duplicated authority without adding a proof-admission path or widening core-soundness's budget.
   - `tools/rocq/meta_hygiene.v` proves capture-avoiding renaming/substitution, single-eval CBV cursor binding, and zero-authority descriptor copying (`rocqchk`); `tools/toolchain/meta_construction.py` (`HygieneScope`, `bind_cbv_argument`, `DerivationReceipt`) enforces binder-escape, cross-stage, linear-duplication, and budget refusals ([Metaprogramming controls](tools/tests/test_holdfast_metaprogramming.py)). [Partial evidence](docs/assurance/completion-log.md#q25cy-qualify-hygienic-typed-construction-and-generated-evidence).
 
 <a id="q25cz"></a>
 
-- [ ] **Q25cz · Qualify selected cross-feature metaprogramming clients**
+- [ ] **Q25cz · Qualify selected cross-feature metaprogramming clients** · 116 h, range 56–176 · X
   - **Owner:** `meta-composition`. **Start:** Selected meta and graded/resource/control laws plus the actual backend endpoint. **Check:** Run the [meta qualification](docs/extensions/metaprogramming.md#qualification) on independently specified clients, well-formed negatives, stale dependency edits and runtime/code-growth controls. This funds client composition, not the other extensions' underlying proofs.
 
 #### Whole-system delivery
 
 <a id="q25db"></a>
 
-- [ ] **Q25db · Qualify complete proof authorship for the frozen proof inventory**
+- [ ] **Q25db · Qualify complete proof authorship for the frozen proof inventory** · 640 h, range 320–960 · X
   - **Owner:** `holdfast-proofs`. **Start:** Checked frontend and independently reviewed proof subjects. **Check:** Meet the [proof-authorship boundary](docs/extensions/unified-source-contract.md#software-and-proof-boundary) for the frozen package inventory, including universes, inductive/coinductive reasoning and logical relations; reconstruct/audit kernel terms with no mandatory handwritten fallback. The underlying machine/security theorems retain their shared owners.
   - When an inventory theorem exceeds the [mathematical fragment](docs/tooling/elaboration-prototype.md), retain the first missing rule and an importing client that needs it. Qualify the rule by replaying the original statement and its client and auditing both for added assumptions. Reject a case that violates the new rule, such as an inconsistent universe constraint for a polymorphic theorem or an invalid decrease for well-founded recursion.
 
 <a id="q25dc"></a>
 
-- [ ] **Q25dc · Migrate the frozen operational software inventory**
+- [ ] **Q25dc · Migrate the frozen operational software inventory** · 1,280 h, range 640–1,920 · X
   - **Owner:** `holdfast-software`. **Start:** Accepted release, its retained target route and supplied component contracts. **Check:** Meet the software-authoring boundary beyond the two release clients: every frozen first-party component, exit, resource/security contract and exact final-byte join uses the same HoldFast-authored implementation, without a separate optimized rewrite. Existing OS functionality/algorithm construction is not repriced as migration.
 
 <a id="q25dd"></a>
 
-- [ ] **Q25dd · Define and admit the native compiler interpretations**
+- [ ] **Q25dd · Define and admit the native compiler interpretations** · 320 h, range 160–480 · X
   - **Owner:** `native-ir`. **Start:** Accepted source interpretation, target contract and reviewed replacement duties. **Check:** Define the selected native IRs, source/IR meanings, pass interfaces and admission subjects under the [native compiler contract](docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting); independently review the complete pipeline scope before implementation.
 
 <a id="q25de"></a>
 
-- [ ] **Q25de · Author the selected native parser and compiler in HoldFast**
+- [ ] **Q25de · Author the selected native parser and compiler in HoldFast** · 480 h, range 240–720 · X
   - **Owner:** `native-implementation`. **Start:** native-ir and sufficient supported HoldFast implementation/proof facilities. **Check:** Implement the declared compiler/parser closure in HoldFast, preserving grammar/source identities and explicit unsupported diagnostics. Reuse the qualified frontend specification and corpus; seed/development dependency retirement waits for bootstrap.
 
 <a id="q25df"></a>
 
-- [ ] **Q25df · Prove native representation and erasure preservation**
+- [ ] **Q25df · Prove native representation and erasure preservation** · 800 h, range 400–1,200 · X
   - **Owner:** `native-representation`. **Start:** native-ir, native-implementation and concrete target resource laws. **Check:** Prove each selected source/IR representation and erasure pass, including ownership, dependent/static information and authority; compose checked pass theorems over actual emitted terms.
 
 <a id="q25dg"></a>
 
-- [ ] **Q25dg · Qualify the selected native optimization families**
+- [ ] **Q25dg · Qualify the selected native optimization families** · 960 h, range 480–1,440 · X
   - **Owner:** `native-optimization`. **Start:** native-ir, native-representation and frozen held-out workloads, retained-route baselines, thresholds and hard envelopes. **Check:** Meet the [optimization evidence contract](docs/extensions/unified-source-contract.md#optimization-stages-and-evidence) for selected specialization, inlining, redundant-check elimination and scoped loop/layout/vector families where the target supports them; freeze the chosen list before dispatch. Qualify independent behavior, relational/resource preservation and measured applied/missed cases. No LLVM parity or blanket performance saving is assumed.
 
 <a id="q25dh"></a>
 
-- [ ] **Q25dh · Prove native selection, allocation and final image construction**
+- [ ] **Q25dh · Prove native selection, allocation and final image construction** · 960 h, range 480–1,440 · X
   - **Owner:** `native-target`. **Start:** Admitted IRs, exact purecap ABI, canonical machine semantics and qualified passes. **Check:** Construct/prove selection, register/stack allocation, calling convention, assembly, relocations, linkage and image formation to exact target bytes; preserve calls, failures, resources and tag-bearing authority. Interim compiler evidence remains required until replacement acceptance.
 
 <a id="q25di"></a>
 
-- [ ] **Q25di · Compose native security, resource and artifact preservation**
+- [ ] **Q25di · Compose native security, resource and artifact preservation** · 800 h, range 400–1,200 · X
   - **Owner:** `native-preservation`. **Start:** native-representation/optimization/target and the shared semantic/security/admission interfaces. **Check:** Transport the shared contextual-security, leakage and hard-resource theorems through this replacement pipeline and compose its final-byte/source correspondence. This funds native transport only, not a second construction of the shared machine logic or security property.
 
 <a id="q25dj"></a>
 
-- [ ] **Q25dj · Qualify the native compiler closure on held-out consumers**
+- [ ] **Q25dj · Qualify the native compiler closure on held-out consumers** · 320 h, range 160–480 · X
   - **Owner:** `native-qualification`. **Start:** Complete native pipeline and separately frozen systems/compute consumers. **Check:** Run independent positive/negative/change trials at the required source/artifact endpoint, measure target envelopes, and audit commercial redistribution/rebuild rights for the exact helper/runtime dependency closure; missing rights/evidence blocks adoption.
 
 <a id="q25dk"></a>
 
-- [ ] **Q25dk · Qualify verified self-hosting and resident rebuilding**
+- [ ] **Q25dk · Qualify verified self-hosting and resident rebuilding** · 640 h, range 320–960 · X
   - **Owner:** `holdfast-bootstrap`. **Start:** Qualified native compiler definition and sufficient HoldFast proof authorship. **Check:** Under the [bootstrap contract](docs/extensions/unified-source-contract.md#bootstrap-and-qualification), connect the proved definition, reviewed seed and successive exact binaries. Qualify self-compilation of the declared closure, reproducibility, runtime/helper/licence closure and resident rebuilding with Menhir unavailable after the seed stage. Reproducibility alone is not the compiler theorem.
   - If resident rebuilding needs new proof automation, compare a bounded HoldFast certificate checker or arithmetic procedure against retained-evidence replay before selecting a helper.
 
 <a id="q25dl"></a>
 
-- [ ] **Q25dl · Qualify the frozen HoldFast machine-model replacement**
+- [ ] **Q25dl · Qualify the frozen HoldFast machine-model replacement** · 1,280 h, range 640–1,920 · X
   - **Owner:** `holdfast-machine`. **Start:** Admitted interpretation and the pinned canonical Sail/profile contract. **Check:** Meet the [machine-model contract](docs/extensions/unified-source-contract.md#machine-model) for every frozen operation/configuration with behavior/progress and relational leakage/cost agreement, independent executable cases and malformed/stale refusals. Original machine-logic construction remains in the shared prerequisite cells.
 
 <a id="q25dm"></a>
 
-- [ ] **Q25dm · Qualify hardware interpretation and migrate the frozen blocks**
+- [ ] **Q25dm · Qualify hardware interpretation and migrate the frozen blocks** · 1,920 h, range 960–2,880 · X
   - **Owner:** `holdfast-hardware`. **Start:** Reviewed cycle/register meaning, block contracts and canonical machine interface. **Check:** Meet the [hardware contract](docs/extensions/unified-source-contract.md#hardware) for every frozen authored block with checked generation to exact synthesis inputs, cycle/commit/progress/refinement evidence and its existing artifact tier. Reuse supplied original block theorems; physical fabrication/lab work is outside language migration.
 
 <a id="q25dn"></a>
 
-- [ ] **Q25dn · Adopt the shared model and retire legacy authoring dependencies**
+- [ ] **Q25dn · Adopt the shared model and retire legacy authoring dependencies** · 640 h, range 320–960 · X
   - **Owner:** `holdfast-retirement`. **Start:** Accepted machine agreement and complete affected-consumer inventory. **Check:** Meet the [migration gate](docs/extensions/unified-source-contract.md#migration-and-retirement) by rebinding every frozen compiler, logic, TAL, constant-time, timing and hardware consumer in one admitted generation, with explicit amendments and historical evidence retention. No private model or missing consumer is permitted.
 
 ## Planning basis and scope
@@ -827,84 +829,9 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Unmeasured completed items | 73 |
 <!-- estimate-summary:end -->
 
-The table combines the open calibration below with the
+The table combines the [open checklist estimates](#calibration-record-q25-series) with the
 [completed calibration](docs/assurance/completion-log.md#completed-calibration-q25-series).
 Completed work contributes actual hours where known and its retained estimate
 otherwise. Open estimates and their bounds determine the remaining hours and
 total range. After a status or estimate changes, refresh the table with
 `python tools/run.py check --fix`.
-
-## Calibration record (Q25 series)
-
-| Item | Class | Estimate (h) | Range (h) | Actual (h) | Ratio |
-| --- | --- | --- | --- | --- | --- |
-| Q25am | X | 800 | 400–1,200 | n/a | n/a |
-| Q25an | X | 400 | 200–600 | n/a | n/a |
-| Q25ao | X | 800 | 400–1,200 | n/a | n/a |
-| Q25ap | X | 1,200 | 600–1,800 | n/a | n/a |
-| Q25aq | X | 800 | 400–1,200 | n/a | n/a |
-| Q25ar | X | 40 | 24–56 | n/a | n/a |
-| Q25as | X | 160 | 80–240 | n/a | n/a |
-| Q25at | I | 140 | 80–200 | n/a | n/a |
-| Q25au | I | 64 | 40–88 | n/a | n/a |
-| Q25av | X | 48 | 32–64 | n/a | n/a |
-| Q25aw | I | 96 | 64–128 | n/a | n/a |
-| Q25ay | I | 120 | 80–160 | n/a | n/a |
-| Q25az | I | 112 | 64–160 | n/a | n/a |
-| Q25ba | X | 96 | 48–144 | n/a | n/a |
-| Q25bb | X | 80 | 48–112 | n/a | n/a |
-| Q25bc | I | 72 | 48–96 | n/a | n/a |
-| Q25bd | I | 64 | 32–96 | n/a | n/a |
-| Q25be | X | 296 | 168–424 | n/a | n/a |
-| Q25fd | X | 200 | 120–280 | n/a | n/a |
-| Q25fe | X | 96 | 48–144 | n/a | n/a |
-| Q25ff | I | 48 | 24–72 | n/a | n/a |
-| Q25bf | X | 176 | 96–256 | n/a | n/a |
-| Q25bg | X | 40 | 22–58 | n/a | n/a |
-| Q25bh | X | 200 | 110–290 | n/a | n/a |
-| Q25bi | I | 32 | 18–46 | n/a | n/a |
-| Q25fc | X | 64 | 36–92 | n/a | n/a |
-| Q25bk | X | 64 | 36–92 | n/a | n/a |
-| Q25bl | X | 40 | 22–58 | n/a | n/a |
-| Q25bm | X | 48 | 26–70 | n/a | n/a |
-| Q25bn | X | 40 | 22–58 | n/a | n/a |
-| Q25bp | I | 40 | 24–56 | n/a | n/a |
-| Q25bs | I | 32 | 18–46 | n/a | n/a |
-| Q25bt | X | 400 | 200–600 | n/a | n/a |
-| Q25bu | X | 360 | 180–540 | n/a | n/a |
-| Q25bv | X | 240 | 120–360 | n/a | n/a |
-| Q25bw | I | 160 | 80–240 | n/a | n/a |
-| Q25bx | I | 128 | 64–192 | n/a | n/a |
-| Q25cc | X | 32 | 16–48 | n/a | n/a |
-| Q25cd | X | 96 | 48–144 | n/a | n/a |
-| Q25ce | X | 96 | 48–144 | n/a | n/a |
-| Q25fa | X | 72 | 36–108 | n/a | n/a |
-| Q25cg | X | 32 | 16–48 | n/a | n/a |
-| Q25ea | X | 96 | 48–144 | n/a | n/a |
-| Q25dt | I | 88 | 52–124 | n/a | n/a |
-| Q25dv | I | 88 | 52–124 | n/a | n/a |
-| Q25cq | I | 144 | 80–208 | n/a | n/a |
-| Q25cx | I | 112 | 64–160 | n/a | n/a |
-| Q25cy | I | 152 | 80–224 | n/a | n/a |
-| Q25cz | X | 116 | 56–176 | n/a | n/a |
-| Q25db | X | 640 | 320–960 | n/a | n/a |
-| Q25dc | X | 1,280 | 640–1,920 | n/a | n/a |
-| Q25dd | X | 320 | 160–480 | n/a | n/a |
-| Q25de | X | 480 | 240–720 | n/a | n/a |
-| Q25df | X | 800 | 400–1,200 | n/a | n/a |
-| Q25dg | X | 960 | 480–1,440 | n/a | n/a |
-| Q25dh | X | 960 | 480–1,440 | n/a | n/a |
-| Q25di | X | 800 | 400–1,200 | n/a | n/a |
-| Q25dj | X | 320 | 160–480 | n/a | n/a |
-| Q25dk | X | 640 | 320–960 | n/a | n/a |
-| Q25dl | X | 1,280 | 640–1,920 | n/a | n/a |
-| Q25dm | X | 1,920 | 960–2,880 | n/a | n/a |
-| Q25dn | X | 640 | 320–960 | n/a | n/a |
-| Q25eg | I | 96 | 56–136 | n/a | n/a |
-| Q25eh | X | 960 | 480–1,440 | n/a | n/a |
-| Q25ei | X | 240 | 120–360 | n/a | n/a |
-| Q25ej | X | 480 | 240–720 | n/a | n/a |
-| Q25ek | X | 320 | 160–480 | n/a | n/a |
-| Q25ey | I | 32 | 18–46 | n/a | n/a |
-| Q25ep | I | 88 | 56–120 | n/a | n/a |
-| Q25eq | I | 88 | 56–120 | n/a | n/a |
