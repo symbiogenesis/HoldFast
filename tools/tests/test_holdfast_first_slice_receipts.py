@@ -38,6 +38,8 @@ PACKET_LAYOUT_THEOREMS = (
     "valid_short_reaches_framing_refusal", "valid_overlap_reaches_framing_refusal",
     "mismatched_cursor_breaks_the_representation", "pre_metadata_descriptor_fields_readable",
     "truncated_descriptor_bounds_refuse",
+    "development_guard_establishes_entry",
+    "wrapped_guard_order_allows_overlap_without_address_limit",
     "protected_entry_metadata_and_backing",
     "protected_entry_short_and_overlap_reach_framing",
     "protected_entry_objects_refuse",

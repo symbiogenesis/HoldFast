@@ -93,15 +93,10 @@ def _framing_backing_layout() -> None:
     unit = "packet_span_layout.v"
     source = (TOOLS / "rocq" / unit).read_bytes()
     solver_ledger.check_kernel_profile(source.decode("utf-8"))
-    names = (
-        "pre_metadata_descriptor_fields_readable", "truncated_descriptor_bounds_refuse",
-        "represented_backing_byte", "logical_disjoint_matches_backing", "framing_accepts_disjoint_backing",
-        "valid_short_reaches_framing_refusal", "valid_overlap_reaches_framing_refusal",
-        "mismatched_cursor_breaks_the_representation",
-    )
     assumptions, _, _ = rocq_cache.verify_gallina_units(
         [(unit, source)], audit_imports=("packet_span_layout",),
-        theorem_refs=[f"PacketSpanLayout.{name}" for name in names], module_name="PacketSpanLayout",
+        theorem_refs=[f"PacketSpanLayout.{name}" for name in first_slice.PACKET_LAYOUT_THEOREMS],
+        module_name="PacketSpanLayout",
     )
     ensure(not assumptions, f"packet span layout has unexpected kernel assumptions: {assumptions}")
 

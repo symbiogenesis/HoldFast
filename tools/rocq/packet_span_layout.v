@@ -234,6 +234,92 @@ Record protected_entry_inputs (call : PacketCall) (initialized : N -> Prop) (dst
   packet_representation : represents (arena_length call) pkt;
 }.
 
+Definition guard_precedes (left : CallArgument) (size : N) (right : CallArgument) : Prop :=
+  (argument_address left + size) mod (2 ^ 64) <= argument_address right.
+
+(* Abstract facts for the [development guard](../toolchain/packet_protected.py).
+   The target interpretation must supply live authority and address-space bounds
+   when relating the recorded capability checks to these facts. *)
+Record guarded_object (arg : CallArgument) (size : N) : Prop := {
+  guard_live : descriptor_live (argument_capability arg);
+  guard_read : descriptor_can_read (argument_capability arg);
+  guard_aligned : aligned (argument_address arg) 8;
+  guard_base : descriptor_cap_base (argument_capability arg) = argument_address arg;
+  guard_extent : descriptor_cap_end (argument_capability arg) = argument_address arg + size;
+  guard_address_limit : descriptor_cap_end (argument_capability arg) <= 2 ^ 36;
+}.
+
+Lemma guard_extent_covers : forall arg size,
+  guarded_object arg size -> descriptor_covers (argument_capability arg) 0 size.
+Proof.
+  intros arg size [_ _ _ Hbase Hend Hlimit].
+  unfold descriptor_covers, argument_address in *. repeat split; lia.
+Qed.
+
+Lemma guard_precedes_without_wrap : forall left size right,
+  guarded_object left size -> guard_precedes left size right ->
+  argument_address left + size <= argument_address right.
+Proof.
+  intros left size right [_ _ _ _ Hend Hlimit] Horder.
+  unfold guard_precedes in Horder.
+  assert (Hwidth : (2 ^ 36 < 2 ^ 64)) by (vm_compute; reflexivity).
+  rewrite N.mod_small in Horder by lia.
+  exact Horder.
+Qed.
+
+Lemma guarded_descriptor_valid : forall arg initialized,
+  guarded_object arg 40 ->
+  (forall index, index < 36 -> initialized (argument_address arg + index)) ->
+  descriptor_entry_valid (argument_capability arg) initialized.
+Proof.
+  intros arg initialized Hguard Hinitialized.
+  pose proof (guard_extent_covers _ _ Hguard) as Hcovers.
+  destruct Hguard as [Hlive Hread Haligned _ _ _].
+  exact (conj Hlive (conj Hread (conj Haligned (conj Hcovers Hinitialized)))).
+Qed.
+
+Theorem development_guard_establishes_entry : forall call initialized dst pkt,
+  guarded_object (arena_argument call) (arena_length call) ->
+  guarded_object (result_argument call) 56 ->
+  guarded_object (destination_argument call) 40 ->
+  guarded_object (packet_argument call) 40 ->
+  guard_precedes (arena_argument call) (arena_length call) (result_argument call) ->
+  guard_precedes (result_argument call) 56 (destination_argument call) ->
+  guard_precedes (destination_argument call) 40 (packet_argument call) ->
+  argument_can_write (arena_argument call) ->
+  argument_can_write (result_argument call) ->
+  argument_can_write (destination_argument call) ->
+  ~ argument_can_write (packet_argument call) ->
+  (forall index, index < 36 -> initialized (argument_address (destination_argument call) + index)) ->
+  (forall index, index < 36 -> initialized (argument_address (packet_argument call) + index)) ->
+  represents (arena_length call) dst -> represents (arena_length call) pkt ->
+  protected_entry_inputs call initialized dst pkt.
+Proof.
+  intros call initialized dst pkt Harena Hresult Hdst Hpkt Har Hrd Hdp
+    Haw Hrw Hdw Hpw Hdi Hpi Hdr Hpr.
+  constructor; try assumption.
+  - exact (guard_live _ _ Harena).
+  - exact (guard_read _ _ Harena).
+  - exact (guard_extent_covers _ _ Harena).
+  - exact (guard_live _ _ Hresult).
+  - exact (guard_aligned _ _ Hresult).
+  - exact (guard_extent_covers _ _ Hresult).
+  - exact (guarded_descriptor_valid _ _ Hdst Hdi).
+  - exact (guarded_descriptor_valid _ _ Hpkt Hpi).
+  - apply (guard_precedes_without_wrap _ _ _ Harena) in Har.
+    apply (guard_precedes_without_wrap _ _ _ Hresult) in Hrd.
+    apply (guard_precedes_without_wrap _ _ _ Hdst) in Hdp.
+    unfold separate_call_objects, separate_objects. repeat split; left; lia.
+Qed.
+
+Example wrapped_guard_order_allows_overlap_without_address_limit :
+  let address := 2 ^ 64 - 32 in
+  let arg := call_argument (descriptor_capability address address (address + 40) True True) True in
+  guard_precedes arg 40 arg /\ ~ separate_objects arg 40 arg 40.
+Proof.
+  vm_compute. split; [discriminate | intros [H | H]; exact (H eq_refl)].
+Qed.
+
 Definition backing_access_in_bounds (call : PacketCall) (s : Span) : Prop :=
   forall index, index < length s ->
   descriptor_covers (argument_capability (arena_argument call)) (cursor s + index) 1.
@@ -265,6 +351,16 @@ Qed.
 Definition example_call_argument (address cap_end : N) (writable : Prop) : CallArgument :=
   call_argument (descriptor_capability address address cap_end True True) writable.
 
+Lemma example_guarded_argument : forall address size writable,
+  aligned address 8 -> address + size <= 2 ^ 36 ->
+  guarded_object (example_call_argument address (address + size) writable) size.
+Proof.
+  intros address size writable Haligned Hend.
+  constructor; cbn [example_call_argument argument_address argument_capability
+    descriptor_live descriptor_can_read descriptor_cap_base descriptor_address descriptor_cap_end];
+    try reflexivity; assumption || exact I.
+Qed.
+
 Definition example_call (dst_address pkt_cap_end : N) (result_write : Prop) : PacketCall :=
   packet_call (example_call_argument 0 136 True) (example_call_argument 160 216 result_write)
     (example_call_argument dst_address (dst_address + 40) True)
@@ -286,16 +382,26 @@ Proof.
     protected_entry_inputs (example_call 216 296 True) (example_metadata_initialized 216) (span 64 64 8) pkt).
   {
     intros pkt Hpkt.
-    constructor; cbv [example_call example_call_argument argument_address arena_argument result_argument
-      destination_argument packet_argument arena_length argument_capability argument_can_write descriptor_entry_valid
-      descriptor_cap_base descriptor_address descriptor_cap_end descriptor_live descriptor_can_read descriptor_covers
-      separate_call_objects separate_objects example_metadata_initialized represents cursor logical_base length aligned].
-    all: try exact I; try exact Hpkt; try exact (fun impossible : False => impossible).
-    all: repeat split; try lia; try (first [left | right]; lia).
-    all: try (intros; [left | right]; lia).
-    - exists 20. reflexivity.
-    - exists 27. reflexivity.
-    - exists 32. reflexivity.
+    apply development_guard_establishes_entry.
+    - apply (example_guarded_argument 0 136 True); [exists 0; reflexivity | vm_compute; discriminate].
+    - apply (example_guarded_argument 160 56 True); [exists 20; reflexivity | vm_compute; discriminate].
+    - apply (example_guarded_argument 216 40 True); [exists 27; reflexivity | vm_compute; discriminate].
+    - apply (example_guarded_argument 256 40 False); [exists 32; reflexivity | vm_compute; discriminate].
+    - vm_compute. discriminate.
+    - vm_compute. discriminate.
+    - vm_compute. discriminate.
+    - exact I.
+    - exact I.
+    - exact I.
+    - exact (fun impossible : False => impossible).
+    - intros index Hindex. left.
+      cbv [argument_address example_call_argument example_call destination_argument
+        argument_capability descriptor_address]. lia.
+    - intros index Hindex. right.
+      cbv [argument_address example_call_argument example_call packet_argument
+        argument_capability descriptor_address]. lia.
+    - vm_compute. split; discriminate || reflexivity.
+    - exact Hpkt.
   }
   split; split; try reflexivity; apply Hentry; vm_compute; split; discriminate || reflexivity.
 Qed.
