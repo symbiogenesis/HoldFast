@@ -94,6 +94,7 @@ carry no completed hours.
 | Q25et | I | 80 | 48–112 | n/a | n/a |
 | Q25er | I | 96 | 60–132 | n/a | n/a |
 | Q25bo | I | 48 | 26–70 | n/a | n/a |
+| Q25by | X | 32 | 16–48 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -4039,52 +4040,25 @@ still contributes its positive initializer allowance to the capture demand.
 
 ## Q25by · Compare fixed modes with a bounded grading increment
 
-The audio-routing candidate specializes a function at separate frame and
-label extents. Exact replay checks zero computation uses of both indices,
-four type uses of the period, one of the label count and one value use of
-the sample vector. The default mathematical build proves the same routing
-equation in Rocq for the graded source and the baseline with its 12 grade
-annotations removed. Both builds refuse the stale frame extent. The graded
-build additionally refuses an altered allowance.
-[Paired replay](../../tools/tests/test_holdfast_graded_client.py)
+The print-preview trial froze a fixed-mode baseline before adding `NatExact`
+and `NatBound` under the same locked mathematical endpoint. Rocq 9.3.0 and
+`rocqchk` checked the shared behavior, read trace and exported result extent.
+The fixed proof rejects a one-read charge that preserves the result. Both
+grade domains refuse an extra read and a computation-preserving change to the
+provider's type dependency at the affected binders. The fixed-mode builds reach
+the independent kernel checks for those edits. The trial verifies the grade
+certificates, checks stale-lock refusal, and replays each repaired build.
+[Frozen inputs](../../tools/tests/fixtures/print-preview-trial.toml) ·
+[Locked trial](../../tools/tests/test_holdfast_print_preview_grading.py)
 
-The [protocol client replay](../../tools/tests/test_holdfast_graded_client.py) and
-[protocol erasure suite](../../tools/tests/test_holdfast_graded_cbv.py) additionally
-check a paired telemetry client and CBV erasure preservation. Its fixed-mode
-build accepts a header with one fewer use and a frame interface that introduces
-an audit-length dependency while keeping the body identical. The frozen Rocq
-equation and callable type refuse the corresponding edits. On the graded path,
-the exact computation demand and type-use allowance refuse the edits during
-elaboration. Rocq replays both restored builds and audits the proof assumptions.
-The comparison tracks 21 grade annotations and times elaboration and replay.
-Independent client selection, predeclared benefit thresholds and release
-qualification remain open.
-[Telemetry source](../../tools/tests/fixtures/graded-protocol-client.hf)
-
-The fallback comparison adds an exact box and a two-branch supply type to
-the ordinary conditional's operation. The graded selector consumes the
-fallback once on the empty branch. The present alternative carries its own
-value. Rocq checks agreement with the baseline for all inputs. Removing
-or repeating the fallback read fails during elaboration. The trial
-establishes the library encoding for this case.
-[Fallback source](../../tools/tests/fixtures/graded-fallback.hf) ·
-[Paired replay](../../tools/tests/test_holdfast_graded_fallback.py)
-
-The two-batch traversal trial uses a sum of single-sample and paired-sample
-records. Each branch stores its callback in a box with its exact use allowance.
-The fixed-mode baseline and erased graded traversal replay the same result
-equation for all branch choices, callbacks and samples. Removing one callback
-use takes one source edit in each branch of the comparison. The graded source
-checker refuses the edit during elaboration. The fixed-mode source elaborates
-and the independent Rocq proof refuses it. The trial also refuses an extra
-callback use on the graded path. The fixture has six explicit grade sites
-and the baseline has zero. In one local sample, elaboration took 0.51 seconds
-for fixed modes and 5.39 seconds for graded checking. Replay of the emitted
-Gallina and result obligation took 1.30 and 0.90 seconds respectively. These
-wall-clock samples include process overhead and support cache effects.
-[Graded source](../../tools/tests/fixtures/graded-batch-traversal.hf) ·
-[Fixed source](../../tools/tests/fixtures/fixed-batch-traversal.hf) ·
-[Paired replay](../../tools/tests/test_holdfast_graded_batch_traversal.py)
+Each graded path adds nine grade sites. All paths use the same five contract
+declarations and three repair edits. A warm WSL sample took 39.83 seconds and
+peaked at 521,256 KiB. The initial locked build took 0.50 seconds in fixed modes,
+3.37 in `NatExact` and 1.73 in `NatBound`. The measured benefit was a located
+refusal during source checking for each edit. The earlier two-batch traversal
+replayed all four branch combinations and measured one repair edit on either
+path. Its graded library encoding adds four supporting types and six grade sites.
+[Batch comparison](../../tools/tests/test_holdfast_graded_batch_traversal.py)
 
 <a id="q25bz-trial-derived-modality-combinators"></a>
 

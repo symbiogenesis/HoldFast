@@ -71,7 +71,7 @@ the evidence needed to resume.
 | Accepted validator | Publish the scalar and text representations ([Q25aw](#q25aw)). Use the required primitive laws to build the ownership libraries ([Q25ay](#q25ay)). General lowering consumes published representation laws and returns a checked receipt for each operation, so each library can finish qualification ([Q25az](#q25az)). |
 | Checked frontend results | Feed checked derivations to diagnostics ([Q25au](#q25au)). Combine the frontend and core laws with concrete resources for the repair trial ([Q25av](#q25av)). Reuse the landed [locked mathematical package build](docs/assurance/completion-log.md#q25ax-implement-locked-package-and-build-closure) for release qualification. |
 | Core loan and effect derivations, locked package graph | Qualify implicit `ref` receiver reservations ([Q25cd](#q25cd)) and inference for package-internal effects ([Q25em](#q25em)) before the supported release. |
-| Natural grade derivations, checked source and resource interpretations | Qualify [default graded checking](docs/language/first-release.md#default-graded-checking) through [Q25be](#q25be), [Q25bj](#q25bj) and the [graded client replay](#q25by). |
+| Natural grade derivations, checked source and resource interpretations | Qualify [default graded checking](docs/language/first-release.md#default-graded-checking) through [Q25be](#q25be), [Q25bj](#q25bj) and the [graded client replay](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment). |
 | Checked loan derivations, concrete resource laws and frozen comparison inputs | Qualify [default borrow checking](docs/language/first-release.md#default-borrow-checking) through the [held-out comparison](#q25cc) and [loop borrowing](#q25cf). |
 | Both clients admitted and required language checks qualified | Close shared evidence coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
 | Independent hosted application and pinned host | Freeze the application, ABI and baseline ([Q25eh](#q25eh)). Use the common language rules and qualify the hosted runtime and bindings through their own evidence endpoint. Exercise the actual application workflow and recovery once those interfaces qualify ([Q25ei](#q25ei)). |
@@ -323,7 +323,7 @@ reason for withdrawal in its entry.
 
 - [ ] **Q25bc · Publish a supported and reproducible release closure**
   - **Owner** `holdfast-release`
-  - **Start** Use the [accepted validator](#q25ba), [independent package trial](#q25bb), qualified [receiver borrowing](#q25cd) and [package effect inference](#q25em), and all required [producer receipts](#q25ar). Use the selected default grading evidence from [Q25be](#q25be), [Q25bj](#q25bj) and [Q25by](#q25by), and default borrowing evidence from [Q25cc](#q25cc) and [Q25cf](#q25cf).
+  - **Start** Use the [accepted validator](#q25ba), [independent package trial](#q25bb), qualified [receiver borrowing](#q25cd) and [package effect inference](#q25em), and all required [producer receipts](#q25ar). Use the selected default grading evidence from [Q25be](#q25be), [Q25bj](#q25bj) and [Q25by](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment), and default borrowing evidence from [Q25cc](#q25cc) and [Q25cf](#q25cf).
   - **Check** Publish the versioned language and libraries, conformance and refusal corpus, compatibility policy, installation guide, tutorial, reference, dependency notices and reproducible Windows and Linux artifacts. Verify cold installation, build and proof replay, and obtain independent release review. Name each published guarantee's endpoint. Assess feasibility, recurring developer value and adoption separately, including setup, maintenance and per-case target tradeoffs within hard limits. [Adoption protocol](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption).
   - Run the [packet walkthrough](docs/tooling/packet-walkthrough.md) from the release installation. Check the three published byte traces and the diagnostic for each edited program.
 
@@ -364,7 +364,7 @@ synchronous release, the first bounded async service needs its R-08-046 inventor
 prose and manifests before runtime implementation. Teach the fixed modes first and
 compare them and checked trace libraries with a grading increment on the selected
 client. [Async service qualification](docs/extensions/handlers-async.md#first-async-service-qualification) ·
-[Grading trial](#q25by)
+[Grading trial](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment)
 
 <a id="q25eh"></a>
 
@@ -543,16 +543,6 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - **Owner** `linked-queue-trial`
   - **Start** After the [supported release](#q25bc), select an independent consumer that needs a bounded FIFO with a borrowed front element. Use the [bounded pool](#q25bx) and checked private capability load/store and layout laws. Freeze the public behavior, manual baseline, target, evidence endpoint and acceptable caller and target costs before implementation.
   - **Check** Run the [linked-queue trial](docs/assurance/workflow-contract.md#private-linked-queue-trial). Verify the private link and reclamation invariant, replay the importing client's FIFO proof, and obtain the queue client's own final-image receipt. Record every representation detail the caller had to supply and the measured cost per operation. If the released rules cannot express the queue, record the smallest missing law and price its implementation separately. The estimate covers the sequential trial using existing producers.
-
-<a id="q25by"></a>
-
-- [ ] **Q25by · Compare fixed modes with a bounded grading increment**
-  - **Owner:** `grading-trial`. **Start:** Prepare an independent client candidate, its baseline and benefit thresholds alongside the pure investigation. **Check:** Run the [graded qualification protocol](docs/extensions/graded-foundation.md#extension-selection-and-qualification) for the first-release natural grades and type-use accounting. Record the exact evidence endpoint and measured benefit. Use separate selection evidence for general domains.
-  - The audio-routing candidate checks two independent type dependencies and an exact value-use allowance. Use the ordinary replay to establish the baseline behavior and select a common endpoint for measuring benefit. [Partial evidence](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment)
-  - Freeze a client contract that requires a computation allowance and independence of an exported result type from a designated input. Check the same obligations with fixed modes and explicit proofs, then with reconstructed grades. Compare the annotations, repair work and checking cost of one computation edit and one dependency edit at the shared endpoint.
-  - The telemetry prototype exercises a header computation edit and a type-only change to an exported frame. Graded replay refuses both during elaboration. The fixed-mode build accepts both source edits, and its frozen Rocq checks refuse them. Both paths replay after restoring the original contract. [Paired edit replay](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment)
-  - The fallback comparison uses one exact box payload on the empty branch and checks agreement with an ordinary conditional. Use a client with recurring branch-dependent obligations to measure any benefit from surface grade expressions. [Fallback evidence](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment)
-  - A two-batch visitor checks one or two callback uses per branch with ordinary sum and box syntax. The exact-use checker and the fixed-mode behavioral proof detect a removed visit at different stages. Use an independent client to measure the remaining authoring cost of the library encoding. [Traversal comparison](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment)
 
 <a id="q25cc"></a>
 
@@ -826,14 +816,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,917.9 |
-| Total estimate range h | 14,013.9–35,821.9 |
-| Completed scope h | 2,621.9 |
-| Complete by estimate % | 10.5 |
-| Remaining h | 22,296 |
+| Total estimate range h | 14,029.9–35,805.9 |
+| Completed scope h | 2,653.9 |
+| Complete by estimate % | 10.7 |
+| Remaining h | 22,264 |
 | Open class I h | 1,996 |
-| Open class X h | 20,300 |
-| Retained completion estimate h | 2,618.5 |
-| Unmeasured completed items | 72 |
+| Open class X h | 20,268 |
+| Retained completion estimate h | 2,650.5 |
+| Unmeasured completed items | 73 |
 <!-- estimate-summary:end -->
 
 The table combines the open calibration below with the
@@ -884,7 +874,6 @@ total range. After a status or estimate changes, refresh the table with
 | Q25bv | X | 240 | 120–360 | n/a | n/a |
 | Q25bw | I | 160 | 80–240 | n/a | n/a |
 | Q25bx | I | 128 | 64–192 | n/a | n/a |
-| Q25by | X | 32 | 16–48 | n/a | n/a |
 | Q25cc | X | 32 | 16–48 | n/a | n/a |
 | Q25cd | X | 96 | 48–144 | n/a | n/a |
 | Q25ce | X | 96 | 48–144 | n/a | n/a |
