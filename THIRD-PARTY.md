@@ -192,11 +192,11 @@ the SVG and license notice inline. Use of the mark follows
 ## Independent trace importer
 
 The optional [pure trace qualification](docs/tooling/pure-prototype.md#bounded-compiler-traces)
-uses an externally provisioned Perfetto `v58.2` `trace_processor_shell`, revision
-`add693d8b338ba9599dbcbc3e300b1ab8c000897`. Its revision's
-[LICENSE](https://github.com/google/perfetto/blob/v58.2/LICENSE)
+uses an externally provisioned Perfetto `v59.1` `trace_processor_shell`, revision
+`1e9c61e9844affd7dccd3d42d9ea9f3a3d10cf6d`. Its revision's
+[LICENSE](https://github.com/google/perfetto/blob/v59.1/LICENSE)
 has SHA-256
-`9a682a56cffc9524dfa9b0b1c0dca9cb81a19e96d5bd0793aaf02c08a95ee7ca` and specifies
+`9b569417be9f195f8ffa709a23836c4e0f880b2752b09653baa8a98d3b02db3a` and specifies
 Apache-2.0 for the principal work, copyright 2017 The Android Open Source
 Project, with the file-specific Chromium BSD notice, syntaqlite Apache-2.0
 notice, public-domain parser-grammar declaration and Niels Provos BSD notice
@@ -210,9 +210,9 @@ before and after qualification and checking their reported source revision:
 
 | Target | Official executable | SHA-256 |
 | --- | --- | --- |
-| Windows AMD64 | [trace_processor_shell.exe](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v58.2/windows-amd64/trace_processor_shell.exe) | `adfa6bad3d72be3ba9b83fa2b17b69fa13b3ab1cad0f42e52b86188bd5f0f997` |
-| Linux AMD64 | [trace_processor_shell](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v58.2/linux-amd64/trace_processor_shell) | `58042408e6cc861fb1a731c26bb082dc222285561eaa4e12a48a8b2b90dca7b9` |
-| Linux ARM64 | [trace_processor_shell](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v58.2/linux-arm64/trace_processor_shell) | `0e6e0c5452c505c8d46fe472fd196a0d17d963460727e2ce2013b02aa1309555` |
+| Windows AMD64 | [trace_processor_shell.exe](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v59.1/windows-amd64/trace_processor_shell.exe) | `3acc5aca1c764541033a82ba3bb0a47524b5c3c0aa194eea8d9a7b0cdb346bdc` |
+| Linux AMD64 | [trace_processor_shell](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v59.1/linux-amd64/trace_processor_shell) | `2434129a3af4dc9e2034a476f7b76447b490975213e301769310d3bd0d5d6458` |
+| Linux ARM64 | [trace_processor_shell](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v59.1/linux-arm64/trace_processor_shell) | `a08e4836171c87be3ba5834eef3489aa8803476d35f292ed7feaccae252747d0` |
 
 The command requires the reader path explicitly and performs no downloads or
 dependency installation. The executable remains in an ignored external-tool
