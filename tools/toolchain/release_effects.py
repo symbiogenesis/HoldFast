@@ -1,0 +1,1067 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Mandatory release effect checking, correspondence binding, and Q25em/Q25ey qualification.
+
+Contract owners:
+- [Package effect contracts](../../docs/language/first-release.md#package-effect-contracts)
+- [Public API evolution](../../docs/language/first-release.md#public-api-evolution)
+- [Q25em](../../PLAN.md#q25em)
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tempfile
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Final, cast
+
+from toolchain import (
+    packages,
+    parser,
+    rocq_cache,
+    solver_ledger,
+    sync_lowering,
+)
+from toolchain.ast import HoldFastError
+from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import canonical_bytes
+from toolchain.surface_syntax import nodes
+
+if TYPE_CHECKING:
+    from toolchain.elaborate import _Elaborator
+    from toolchain.elaborate_types import CheckedElaboration
+
+type JsonObject = dict[str, object]
+
+TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
+RELEASE_EFFECTS_V: Final = TOOLS_DIR / "rocq" / "release_effects.v"
+
+RELEASE_EFFECTS_THEOREMS: Final[tuple[str, ...]] = (
+    "footprint_compose_sound",
+    "footprint_subset_trans",
+    "export_bound_discharged_by_helpers",
+    "opaque_client_preserved_under_helper_refactor",
+    "write_and_restore_violates_reads_only",
+    "widened_bound_refuses_unchanged_client",
+    "release_policy_covers_all_exports",
+    "aliased_call_identity_distinct",
+)
+
+PENDING_EXTERNAL_PRODUCERS: Final[dict[str, str]] = {
+    **sync_lowering.PENDING_EXTERNAL_PRODUCERS,
+    "Q25ba": "accepted packet validator receipt for production release",
+}
+
+_MODULE_HEADER_RE = re.compile(r"^Module ([^\s.]+)\.$", re.MULTILINE)
+
+
+def _line_col(source: bytes, offset: int) -> tuple[int, int]:
+    clamped = max(0, min(offset, len(source)))
+    prefix = source[:clamped]
+    line = prefix.count(b"\n") + 1
+    last_nl = prefix.rfind(b"\n")
+    col = len(prefix[last_nl + 1 :].decode("utf-8", errors="replace")) + 1
+    return line, col
+
+
+def _module_owners(closure: packages.Closure) -> dict[str, str]:
+    owners: dict[str, str] = {}
+    pkg_table = cast("dict[str, JsonObject]", closure.lock["packages"])
+    for pkg_name, entry in pkg_table.items():
+        mods = entry.get("modules")
+        if isinstance(mods, dict):
+            for mod_name in cast("dict[str, object]", mods):
+                owners[mod_name] = pkg_name
+    return owners
+
+
+def _visibility(modifiers: object) -> str:
+    if isinstance(modifiers, Sequence):
+        mods = {m for m in modifiers if isinstance(m, str)}
+        if "public" in mods:
+            return "public"
+        if "internal" in mods:
+            return "internal"
+    return "private"
+
+
+def _has_explicit_effects_clause(decl: Mapping[str, object]) -> bool:
+    contracts = decl.get("contracts")
+    if not isinstance(contracts, Sequence):
+        return False
+    return any(isinstance(item, dict) and item.get("kind") == "effects" for item in contracts)
+
+
+def _param_names(decl: Mapping[str, object]) -> list[str]:
+    params = decl.get("parameters")
+    if not isinstance(params, Sequence):
+        return []
+    names: list[str] = []
+    for idx, param in enumerate(params):
+        if isinstance(param, dict):
+            name_node = param.get("name")
+            if isinstance(name_node, dict) and isinstance(name_text := name_node.get("text"), str):
+                names.append(name_text)
+                continue
+        names.append(f"arg{idx}")
+    return names
+
+
+def _resolve_emitted_identities(
+    closure: packages.Closure,
+    owners: Mapping[str, str],
+    contexts: Mapping[str, _Elaborator],
+) -> dict[str, JsonObject]:
+    identities: dict[str, JsonObject] = {}
+    for mod_name in closure.sources:
+        elab = contexts[mod_name]
+        pkg_name = owners.get(mod_name, "<unknown>")
+        pkg_instance = closure.scopes[mod_name].instance
+        prefix = f"{elab.emission_prefix}_"
+        for emitted, source_name in elab.callable_source_names.items():
+            if emitted.startswith(prefix):
+                identities[emitted] = {
+                    "package": pkg_name,
+                    "package_instance": pkg_instance,
+                    "module": mod_name,
+                    "declaration": source_name,
+                    "emitted": emitted,
+                }
+    return identities
+
+
+def _callee_visible_name(callee_node: object) -> str | None:
+    if not isinstance(callee_node, dict):
+        return None
+    node = cast("dict[str, object]", callee_node)
+    while node.get("kind") == "group" and isinstance(node.get("value"), dict):
+        node = cast("dict[str, object]", node["value"])
+    if node.get("kind") == "generic_application" and isinstance(node.get("value"), dict):
+        node = cast("dict[str, object]", node["value"])
+        while node.get("kind") == "group" and isinstance(node.get("value"), dict):
+            node = cast("dict[str, object]", node["value"])
+    kind = node.get("kind")
+    if kind == "name":
+        name_node = node.get("name")
+        if isinstance(name_node, dict) and isinstance(text := name_node.get("text"), str):
+            return text
+    if kind == "member":
+        recv = node.get("value")
+        while isinstance(recv, dict) and recv.get("kind") == "group":
+            recv = recv.get("value")
+        if isinstance(recv, dict) and recv.get("kind") == "name":
+            recv_name = recv.get("name")
+            mem_name = node.get("name")
+            if (
+                isinstance(recv_name, dict)
+                and isinstance(rtext := recv_name.get("text"), str)
+                and isinstance(mem_name, dict)
+                and isinstance(mtext := mem_name.get("text"), str)
+            ):
+                return f"{rtext}.{mtext}"
+    return None
+
+
+def _resolve_body_call_targets(
+    decl: Mapping[str, object],
+    elab: _Elaborator,
+    mod_name: str,
+    pkg_name: str,
+    emitted_identities: Mapping[str, JsonObject],
+) -> list[JsonObject]:
+    targets: list[JsonObject] = []
+    seen: set[tuple[str, str]] = set()
+    for node in nodes(cast("parser.Json", cast("object", decl))):
+        if node.get("kind") != "call":
+            continue
+        visible = _callee_visible_name(node.get("callee"))
+        if visible is None:
+            continue
+        binding = elab.globals.get(visible)
+        if binding is None or binding.term.kind != "const":
+            continue
+        emitted = str(binding.term.value)
+        ident = emitted_identities.get(emitted)
+        if ident is None:
+            continue
+        key = (visible, emitted)
+        if key in seen:
+            continue
+        seen.add(key)
+        targets.append({
+            "authored_callee": visible,
+            "package": ident["package"],
+            "package_instance": ident["package_instance"],
+            "module": ident["module"],
+            "declaration": ident["declaration"],
+            "emitted": emitted,
+            "cross_module": ident["module"] != mod_name,
+            "cross_package": ident["package"] != pkg_name,
+        })
+    targets.sort(key=lambda item: (str(item["authored_callee"]), str(item["emitted"])))
+    return targets
+
+
+def _resolve_effect_calls(
+    emitted: str,
+    elab: _Elaborator,
+    mod_name: str,
+    pkg_name: str,
+    emitted_identities: Mapping[str, JsonObject],
+) -> list[JsonObject]:
+    entries: list[JsonObject] = []
+    for term in sorted(
+        elab.callable_effect_calls.get(emitted, set()),
+        key=lambda t: (elab._effect_call_name(t), str(t.value)),
+    ):
+        target, _ = elab.spine(term)
+        if target.kind == "const":
+            target_emitted = str(target.value)
+            if (ident := emitted_identities.get(target_emitted)) is not None:
+                entries.append({
+                    "kind": "declaration",
+                    "name": elab._effect_call_name(term),
+                    "package": ident["package"],
+                    "package_instance": ident["package_instance"],
+                    "module": ident["module"],
+                    "declaration": ident["declaration"],
+                    "emitted": target_emitted,
+                    "cross_module": ident["module"] != mod_name,
+                    "cross_package": ident["package"] != pkg_name,
+                })
+            else:
+                entries.append({
+                    "kind": "projection_or_builtin",
+                    "name": elab._effect_call_name(term),
+                    "emitted": target_emitted,
+                })
+        else:
+            entries.append({
+                "kind": "parameter",
+                "name": elab._effect_call_name(term),
+            })
+    return entries
+
+
+def _callable_entry(
+    *,
+    decl: Mapping[str, object],
+    decl_name: str,
+    decl_kind: str,
+    visibility: str,
+    emitted: str,
+    elab: _Elaborator,
+    mod_name: str,
+    pkg_name: str,
+    pkg_instance: str,
+    source_sha256: str,
+    lock_sha256: str,
+    gallina_sha256: str,
+    emitted_identities: Mapping[str, JsonObject],
+    extra_params: Sequence[str] = (),
+) -> tuple[JsonObject, list[JsonObject]]:
+    has_explicit = _has_explicit_effects_clause(decl)
+    pnames = [*extra_params, *_param_names(decl)]
+    reads = sorted({
+        pnames[idx] for idx in elab.callable_effect_reads.get(emitted, set()) if idx < len(pnames)
+    })
+    writes = sorted({
+        pnames[idx] for idx in elab.callable_effect_writes.get(emitted, set()) if idx < len(pnames)
+    })
+    callback_effects = sorted({
+        pnames[idx] for idx in elab.callable_callback_effects.get(emitted, set()) if idx < len(pnames)
+    })
+    effect_calls = _resolve_effect_calls(emitted, elab, mod_name, pkg_name, emitted_identities)
+    body_calls = _resolve_body_call_targets(decl, elab, mod_name, pkg_name, emitted_identities)
+
+    cross_edges: list[JsonObject] = []
+    seen_targets: set[tuple[str, str]] = set()
+    for call_item in (*effect_calls, *body_calls):
+        if call_item.get("cross_module") is not True:
+            continue
+        target_emitted = str(call_item["emitted"])
+        via = "effect_bound" if "kind" in call_item else "body_call"
+        key = (target_emitted, via)
+        if key in seen_targets:
+            continue
+        seen_targets.add(key)
+        cross_edges.append({
+            "caller_package": pkg_name,
+            "caller_package_instance": pkg_instance,
+            "caller_module": mod_name,
+            "caller_declaration": decl_name,
+            "caller_emitted": emitted,
+            "target_package": call_item["package"],
+            "target_package_instance": call_item["package_instance"],
+            "target_module": call_item["module"],
+            "target_declaration": call_item["declaration"],
+            "target_emitted": target_emitted,
+            "via": via,
+            "source_sha256": source_sha256,
+            "lock_sha256": lock_sha256,
+            "gallina_sha256": gallina_sha256,
+        })
+
+    entry: JsonObject = {
+        "name": decl_name,
+        "kind": decl_kind,
+        "visibility": visibility,
+        "emitted": emitted,
+        "source_span": list(cast("Sequence[int]", decl["span"])),
+        "effect_mode": "explicit" if has_explicit else "inferred",
+        "explicit_effects": has_explicit,
+        "inferred_effects": not has_explicit,
+        "tracked": emitted in elab.callable_has_effects,
+        "reads": reads,
+        "writes": writes,
+        "calls": effect_calls,
+        "callback_effects": callback_effects,
+        "body_call_targets": body_calls,
+        "canonical_identity": {
+            "package": pkg_name,
+            "package_instance": pkg_instance,
+            "module": mod_name,
+            "declaration": decl_name,
+            "emitted": emitted,
+        },
+        "source_sha256": source_sha256,
+        "lock_sha256": lock_sha256,
+        "gallina_sha256": gallina_sha256,
+    }
+    return entry, cross_edges
+
+
+def _replay_closure_in_rocq(outputs: Mapping[str, CheckedElaboration]) -> list[str]:
+    batch = rocq_cache.BatchChecker(prefix="holdfast-release-effects-")
+    try:
+        for mod_name, checked in outputs.items():
+            gallina = checked.gallina
+            solver_ledger.check_kernel_profile(gallina)
+            if ledger := solver_ledger.ledger(gallina):
+                raise HoldFastError(
+                    "type",
+                    1,
+                    1,
+                    f"module '{mod_name}': release closure relies on solver axioms: {[e.axiom for e in ledger]}",
+                )
+            mod_match = _MODULE_HEADER_RE.search(gallina)
+            if mod_match is None:
+                raise HoldFastError("type", 1, 1, f"module '{mod_name}': missing generated Rocq module header")
+            rocq_mod = mod_match.group(1)
+            exports = solver_ledger.math_exports(gallina)
+            audit_body = "\n".join(f"Print Assumptions {rocq_mod}.{exp}." for exp in exports)
+            if audit_body:
+                audit_body += "\n"
+            rocq_cache.replay_gallina(
+                mod_name.replace(".", "_"),
+                gallina,
+                audit_body,
+                expected_reports=len(exports),
+                entries=(),
+                batch=batch,
+            )
+        batch.verify_all()
+    finally:
+        batch.close()
+    return []
+
+
+def check_locked_release_effects(
+    root: Path,
+    workspace: Path,
+    lock_path: Path,
+    *,
+    lower_modules: bool = True,
+    replay_rocq: bool = True,
+) -> dict[str, object]:
+    """Verify mandatory release effect bounds and build a schema-1 correspondence receipt."""
+    inspection = packages.Inspection(module=None)
+    raw_lock, closure, outputs = packages.checked_modules(
+        root,
+        workspace,
+        lock_path,
+        inspection=inspection,
+    )
+    lock_sha256 = sha256_bytes(raw_lock)
+    owners = _module_owners(closure)
+    emitted_identities = _resolve_emitted_identities(closure, owners, inspection.contexts)
+
+    modules_table: dict[str, JsonObject] = {}
+    cross_module_call_targets: list[JsonObject] = []
+
+    for mod_name, checked in outputs.items():
+        elab = inspection.contexts[mod_name]
+        ast = inspection.asts[mod_name]
+        pkg_name = owners.get(mod_name, "<unknown>")
+        pkg_instance = closure.scopes[mod_name].instance
+        source_bytes = closure.sources[mod_name]
+        gallina_sha256 = sha256_bytes(checked.gallina.encode("utf-8"))
+
+        solver_ledger.check_kernel_profile(checked.gallina)
+        if ledger := solver_ledger.ledger(checked.gallina):
+            raise HoldFastError(
+                "type",
+                1,
+                1,
+                f"module '{mod_name}': release closure relies on solver axioms: {[e.axiom for e in ledger]}",
+            )
+
+        decls = cast("Sequence[dict[str, object]]", ast.get("declarations", ()))
+        has_imports = any(d.get("kind") == "import" for d in decls)
+        decl_entries: list[JsonObject] = []
+
+        for decl in decls:
+            dkind = str(decl.get("kind", ""))
+            if dkind == "function":
+                name_node = cast("dict[str, object]", decl["name"])
+                decl_name = cast("str", name_node["text"])
+                span = [int(x) for x in cast("Sequence[int]", decl["span"])]
+                line, col = _line_col(source_bytes, span[0])
+                visibility = _visibility(decl.get("modifiers"))
+                has_explicit = _has_explicit_effects_clause(decl)
+                binding = elab.globals.get(decl_name)
+                if binding is None or binding.term.kind != "const":
+                    raise HoldFastError("name", line, col, f"module '{mod_name}': missing elaborated callable '{decl_name}'")
+                emitted = str(binding.term.value)
+                if visibility == "public" and (
+                    not has_explicit
+                    or emitted in elab.untracked_effect_functions
+                    or emitted not in elab.callable_has_effects
+                ):
+                    raise HoldFastError(
+                        "type",
+                        line,
+                        col,
+                        f"module '{mod_name}': release policy requires an explicit effects clause on public callable '{decl_name}'",
+                    )
+                if visibility != "public" and (
+                    emitted in elab.untracked_effect_functions
+                    or emitted not in elab.callable_has_effects
+                ):
+                    raise HoldFastError(
+                        "type",
+                        line,
+                        col,
+                        f"module '{mod_name}': helper '{decl_name}' requires a closed effect footprint",
+                    )
+                entry, cross_edges = _callable_entry(
+                    decl=decl,
+                    decl_name=decl_name,
+                    decl_kind="function",
+                    visibility=visibility,
+                    emitted=emitted,
+                    elab=elab,
+                    mod_name=mod_name,
+                    pkg_name=pkg_name,
+                    pkg_instance=pkg_instance,
+                    source_sha256=checked.source_sha256,
+                    lock_sha256=lock_sha256,
+                    gallina_sha256=gallina_sha256,
+                    emitted_identities=emitted_identities,
+                )
+                decl_entries.append(entry)
+                cross_module_call_targets.extend(cross_edges)
+            elif dkind == "record":
+                rec_name = cast("str", cast("dict[str, object]", decl["name"])["text"])
+                rec_info = elab.records.get(rec_name)
+                if rec_info is None:
+                    continue
+                for member in cast("Sequence[dict[str, object]]", decl.get("declarations", ())):
+                    if member.get("kind") != "function":
+                        continue
+                    mname = cast("str", cast("dict[str, object]", member["name"])["text"])
+                    method_obj = rec_info.methods.get(mname)
+                    if method_obj is None:
+                        continue
+                    m_span = [int(x) for x in cast("Sequence[int]", member["span"])]
+                    line, col = _line_col(source_bytes, m_span[0])
+                    m_vis = _visibility(member.get("modifiers"))
+                    m_has_explicit = _has_explicit_effects_clause(member)
+                    m_emitted = method_obj.method_const
+                    if m_vis == "public" and (
+                        not m_has_explicit
+                        or m_emitted in elab.untracked_effect_functions
+                        or m_emitted not in elab.callable_has_effects
+                    ):
+                        raise HoldFastError(
+                            "type",
+                            line,
+                            col,
+                            f"module '{mod_name}': release policy requires an explicit effects clause on public callable '{rec_name}.{mname}'",
+                        )
+                    entry, cross_edges = _callable_entry(
+                        decl=member,
+                        decl_name=f"{rec_name}.{mname}",
+                        decl_kind="method",
+                        visibility=m_vis,
+                        emitted=m_emitted,
+                        elab=elab,
+                        mod_name=mod_name,
+                        pkg_name=pkg_name,
+                        pkg_instance=pkg_instance,
+                        source_sha256=checked.source_sha256,
+                        lock_sha256=lock_sha256,
+                        gallina_sha256=gallina_sha256,
+                        emitted_identities=emitted_identities,
+                        extra_params=("this",),
+                    )
+                    decl_entries.append(entry)
+                    cross_module_call_targets.extend(cross_edges)
+
+        module_entry: JsonObject = {
+            "package": pkg_name,
+            "package_instance": pkg_instance,
+            "source_sha256": checked.source_sha256,
+            "syntax_sha256": sha256_bytes(checked.syntax),
+            "gallina_sha256": gallina_sha256,
+            "opaque_sealed_bodies": sorted(elab.sealed_bodies),
+            "declarations": decl_entries,
+        }
+        if lower_modules:
+            parsed = json.loads(checked.syntax)
+            try:
+                lowered = sync_lowering.lower_module(source_bytes, parsed, checked=checked)
+            except ValueError as err:
+                module_entry["lowering_scope"] = (
+                    "cross-module-refused" if has_imports else "sync-lowering-refused"
+                )
+                module_entry["lowering_reason"] = str(err)
+            else:
+                module_entry["lowering_scope"] = "standalone-sync-c11"
+                module_entry["lowered_c_sha256"] = lowered.receipt["lowered_c_sha256"]
+                module_entry["source_map_sha256"] = lowered.receipt["source_map_sha256"]
+                module_entry["resolved_calls"] = lowered.receipt["resolved_calls"]
+                module_entry["lowering_receipt"] = lowered.receipt
+        else:
+            module_entry["lowering_scope"] = "disabled"
+
+        modules_table[mod_name] = module_entry
+
+    rocq_axioms = _replay_closure_in_rocq(outputs) if replay_rocq else []
+
+    correspondence: JsonObject = {
+        "schema": 1,
+        "lock_sha256": lock_sha256,
+        "modules": modules_table,
+        "cross_module_call_targets": cross_module_call_targets,
+    }
+    return {
+        "schema": 1,
+        "root": list(cast("Sequence[object]", closure.lock["root"])),
+        "lock_sha256": lock_sha256,
+        "build_order": list(outputs),
+        "rocq_replayed": replay_rocq,
+        "rocq_axioms": rocq_axioms,
+        "effect_correspondence": correspondence,
+        "correspondence_sha256": sha256_bytes(canonical_bytes(correspondence)),
+        "pending_external_producers": dict(PENDING_EXTERNAL_PRODUCERS),
+    }
+
+
+def verify_release_effects_rocq() -> dict[str, object]:
+    """Compile and kernel-audit `tools/rocq/release_effects.v` under Rocq 9.3.0 + `rocqchk`."""
+    rocq_text = RELEASE_EFFECTS_V.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_text)
+    if ledger := solver_ledger.ledger(rocq_text):
+        raise ValueError(f"release_effects.v must declare zero axioms, found {ledger}")
+    axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
+        [("release_effects.v", rocq_text.encode("utf-8"))],
+        audit_imports=("release_effects",),
+        theorem_refs=[f"ReleaseEffects.{name}" for name in RELEASE_EFFECTS_THEOREMS],
+        module_name="ReleaseEffects",
+        audit_filename="AuditReleaseEffects.v",
+        prefix="holdfast-release-effects-rocq-",
+    )
+    if axioms:
+        raise ValueError(f"rocqchk reported unexpected axioms in ReleaseEffects: {axioms}")
+    return {
+        "module": "ReleaseEffects",
+        "theorems": list(RELEASE_EFFECTS_THEOREMS),
+        "theorem_count": len(RELEASE_EFFECTS_THEOREMS),
+        "axioms": axioms,
+        "compile_ns": compile_ns,
+        "rocqchk_ns": chk_ns,
+        "source_sha256": sha256_bytes(rocq_text.encode("utf-8")),
+    }
+
+
+def _write_package(
+    workspace: Path,
+    name: str,
+    revision: str,
+    deps: Mapping[str, str],
+    modules: Mapping[str, tuple[str, str]],
+) -> Path:
+    directory = workspace / name / revision
+    directory.mkdir(parents=True, exist_ok=True)
+    for rel, source in modules.values():
+        (directory / rel).write_text(source, encoding="utf-8")
+    (directory / "target.cfg").write_bytes(b"release-effects-target")
+    manifest_lines = [
+        f'name = "{name}"',
+        f'revision = "{revision}"',
+        'edition = "math-2"',
+        'target = "rocq-gallina"',
+        'inputs = ["target.cfg"]',
+        "[modules]",
+        *(f'"{mod}" = "{rel}"' for mod, (rel, _) in modules.items()),
+        "[dependencies]",
+        *(f'{dep} = "{rev}"' for dep, rev in deps.items()),
+    ]
+    (directory / packages.MANIFEST).write_text("\n".join(manifest_lines) + "\n", encoding="utf-8")
+    return directory
+
+
+def _replay_opaque_client(
+    root: Path,
+    workspace: Path,
+    lock_path: Path,
+    *,
+    client_module: str,
+    provider_def_suffix: str,
+    client_def_suffix: str,
+    post_suffix: str,
+    span_post_suffix: str,
+) -> None:
+    _, _, outputs = packages.checked_modules(root, workspace, lock_path)
+    gallina = outputs[client_module].gallina
+    provider_matches = re.findall(rf"^Definition (\w+_{re.escape(provider_def_suffix)}) :", gallina, re.MULTILINE)
+    client_matches = re.findall(rf"^Definition (\w+_{re.escape(client_def_suffix)}) :", gallina, re.MULTILINE)
+    post_matches = re.findall(rf"^Definition (\w+_{re.escape(post_suffix)})\b", gallina, re.MULTILINE)
+    span_matches = re.findall(rf"^Definition (\w+_{re.escape(span_post_suffix)}) :", gallina, re.MULTILINE)
+    mod_matches = re.findall(r"^Module (HoldFastPackage_\w+)\.$", gallina, re.MULTILINE)
+    if not (provider_matches and client_matches and post_matches and span_matches and mod_matches):
+        raise AssertionError("missing expected Gallina symbols for opaque client replay")
+    provider_sym = provider_matches[0]
+    if f"Opaque {provider_sym}." not in gallina:
+        raise AssertionError(f"provider body '{provider_sym}' was not opaque to importing client")
+    rocq_cache.replay_gallina(
+        "OpaqueReleaseClient",
+        gallina,
+        f"""
+Example release_copied input output : {mod_matches[0]}.{client_matches[0]} input output = true :=
+  {mod_matches[0]}.{post_matches[0]} input output.
+Print Assumptions release_copied.
+Example release_span_preserved input : {mod_matches[0]}.{span_matches[0]} input = input := eq_refl.
+""",
+        expected_reports=1,
+        separator="",
+        prefix="holdfast-release-opaque-",
+    )
+
+
+def qualify_release_effects(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
+    """Run the complete Q25em/Q25ey release effects qualification suite."""
+    rocq_report: dict[str, object]
+    if replay_rocq:
+        rocq_report = verify_release_effects_rocq()
+    else:
+        rocq_text = RELEASE_EFFECTS_V.read_text(encoding="utf-8")
+        solver_ledger.check_kernel_profile(rocq_text)
+        if ledger := solver_ledger.ledger(rocq_text):
+            raise ValueError(f"release_effects.v must declare zero axioms, found {ledger}")
+        rocq_report = {
+            "module": "ReleaseEffects",
+            "theorems": list(RELEASE_EFFECTS_THEOREMS),
+            "theorem_count": len(RELEASE_EFFECTS_THEOREMS),
+            "axioms": [],
+            "rocq_verified": False,
+        }
+
+    direct_api = """module Transfer.API;
+public bool Copy(ref u32 input, ref u32 destination)
+    effects reads(input), writes(destination)
+    ensures result == true
+{
+    destination = input;
+    return true;
+}
+public bool ReadSpan(ref Span<byte> input) effects reads(input) => input.CanRead;
+"""
+    helpers_src = """module Transfer.Helpers;
+internal u32 Inspect(ref u32 value) => value;
+internal Unit Store(ref u32 destination, u32 value) {
+    destination = value;
+    return;
+}
+internal bool InspectSpan(ref Span<byte> input) => input.CanRead;
+"""
+    refactored_api = """module Transfer.API;
+import Transfer.Helpers as Local;
+public bool Copy(ref u32 input, ref u32 destination)
+    effects reads(input), writes(destination)
+    ensures result == true
+{
+    let observed = Local.Inspect(ref input);
+    Local.Store(ref destination, observed);
+    return true;
+}
+public bool ReadSpan(ref Span<byte> input) effects reads(input) => Local.InspectSpan(ref input);
+"""
+    client_src = """module Client;
+import Transfer.API as API;
+public bool Observe(ref u32 input, ref u32 output)
+    effects reads(input), writes(output)
+    => API.Copy(ref input, ref output);
+public bool ObserveSpan(ref Span<byte> input) effects reads(input) => API.ReadSpan(ref input);
+"""
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-release-effects-qual-") as tmp:
+        workspace = Path(tmp)
+        provider_dir = _write_package(
+            workspace,
+            "transfer",
+            "v1",
+            {},
+            {"Transfer.API": ("module.hf", direct_api), "Transfer.Helpers": ("Helpers.hf", helpers_src)},
+        )
+        consumer_dir = _write_package(
+            workspace,
+            "client",
+            "v1",
+            {"transfer": "v1"},
+            {"Client": ("module.hf", client_src)},
+        )
+        api_path = provider_dir / "module.hf"
+        helpers_path = provider_dir / "Helpers.hf"
+        client_path = consumer_dir / "module.hf"
+        lock_path = workspace / "lock.json"
+
+        # 1. Direct provider + opaque client
+        packages.lock_package(root, workspace, "client", "v1", lock_path)
+        initial_report = check_locked_release_effects(
+            root, workspace, lock_path, lower_modules=False, replay_rocq=replay_rocq,
+        )
+        if replay_rocq:
+            _replay_opaque_client(
+                root,
+                workspace,
+                lock_path,
+                client_module="Client",
+                provider_def_suffix="Copy",
+                client_def_suffix="Observe",
+                post_suffix="Copy_ensures_0",
+                span_post_suffix="ObserveSpan_post_input",
+            )
+
+        # 2. Helper refactor preserves export bound, invalidates stale lock, replays after relock
+        api_path.write_text(refactored_api, encoding="utf-8")
+        try:
+            check_locked_release_effects(
+                root, workspace, lock_path, lower_modules=False, replay_rocq=False,
+            )
+        except ValueError as err:
+            if "stale package lock" not in str(err):
+                raise AssertionError(f"expected stale package lock refusal, got: {err}") from err
+            stale_refusal = str(err)
+        else:
+            raise AssertionError("stale lock unexpectedly succeeded after helper refactor")
+
+        packages.lock_package(root, workspace, "client", "v1", lock_path)
+        refactored_report = check_locked_release_effects(
+            root, workspace, lock_path, lower_modules=False, replay_rocq=replay_rocq,
+        )
+        if refactored_report["lock_sha256"] == initial_report["lock_sha256"]:
+            raise AssertionError("refactored package lock digest did not change")
+        if replay_rocq:
+            _replay_opaque_client(
+                root,
+                workspace,
+                lock_path,
+                client_module="Client",
+                provider_def_suffix="Copy",
+                client_def_suffix="Observe",
+                post_suffix="Copy_ensures_0",
+                span_post_suffix="ObserveSpan_post_input",
+            )
+
+        # 3. Write-and-restore on reads-only parameter refuses under old bound
+        helpers_path.write_text(
+            helpers_src.replace(
+                "=> value;",
+                "{\n    let saved = value;\n    value = 0u32;\n    value = saved;\n    return saved;\n}",
+            ),
+            encoding="utf-8",
+        )
+        packages.lock_package(root, workspace, "client", "v1", lock_path)
+        try:
+            check_locked_release_effects(
+                root, workspace, lock_path, lower_modules=False, replay_rocq=False,
+            )
+        except HoldFastError as err:
+            if "mutates parameter 'input'" not in err.message:
+                raise AssertionError(f"unexpected write-and-restore error: {err}") from err
+            write_restore_refusal = err.message
+        else:
+            raise AssertionError("write-and-restore on reads-only parameter unexpectedly passed")
+        helpers_path.write_text(helpers_src, encoding="utf-8")
+
+        # 4. Widening export bound refuses unchanged client; updated client passes and replays
+        api_path.write_text(
+            refactored_api.replace("reads(input), writes(destination)", "writes(input, destination)"),
+            encoding="utf-8",
+        )
+        packages.lock_package(root, workspace, "client", "v1", lock_path)
+        try:
+            check_locked_release_effects(
+                root, workspace, lock_path, lower_modules=False, replay_rocq=False,
+            )
+        except HoldFastError as err:
+            if "mutates parameter 'input'" not in err.message:
+                raise AssertionError(f"unexpected widened bound error: {err}") from err
+            widened_refusal = err.message
+        else:
+            raise AssertionError("widened provider bound unexpectedly passed unchanged client")
+
+        client_path.write_text(
+            client_src.replace("reads(input), writes(output)", "writes(input, output)"),
+            encoding="utf-8",
+        )
+        packages.lock_package(root, workspace, "client", "v1", lock_path)
+        widened_updated_report = check_locked_release_effects(
+            root, workspace, lock_path, lower_modules=False, replay_rocq=replay_rocq,
+        )
+        if replay_rocq:
+            _replay_opaque_client(
+                root,
+                workspace,
+                lock_path,
+                client_module="Client",
+                provider_def_suffix="Copy",
+                client_def_suffix="Observe",
+                post_suffix="Copy_ensures_0",
+                span_post_suffix="ObserveSpan_post_input",
+            )
+
+        # 5a. Omitted export bound refuses under mandatory release policy (even without policy table)
+        api_path.write_text(refactored_api, encoding="utf-8")
+        client_path.write_text(
+            """module Client;
+import Transfer.API as API;
+public bool Observe(ref u32 input, ref u32 output)
+    => API.Copy(ref input, ref output);
+""",
+            encoding="utf-8",
+        )
+        packages.lock_package(root, workspace, "client", "v1", lock_path)
+        try:
+            check_locked_release_effects(
+                root, workspace, lock_path, lower_modules=False, replay_rocq=False,
+            )
+        except HoldFastError as err:
+            if "explicit effects clause on public callable 'Observe'" not in err.message:
+                raise AssertionError(f"unexpected omitted bound error: {err}") from err
+            omitted_bound_refusal = err.message
+        else:
+            raise AssertionError("omitted export bound unexpectedly passed mandatory release policy")
+
+        # 5b. Out-of-package access to internal helper refuses
+        client_path.write_text(
+            """module Client;
+import Transfer.Helpers as Local;
+public u32 Observe(ref u32 input) effects reads(input) => Local.Inspect(ref input);
+""",
+            encoding="utf-8",
+        )
+        packages.lock_package(root, workspace, "client", "v1", lock_path)
+        try:
+            check_locked_release_effects(
+                root, workspace, lock_path, lower_modules=False, replay_rocq=False,
+            )
+        except HoldFastError as err:
+            if "cannot access private declaration 'Local.Inspect'" not in err.message:
+                raise AssertionError(f"unexpected internal access error: {err}") from err
+            internal_access_refusal = err.message
+        else:
+            raise AssertionError("out-of-package access to internal helper unexpectedly passed")
+
+        # 5c. Recursive and indirect calls without explicit effects refuse; alias disambiguation holds
+        alias_ws = workspace / "alias_ws"
+        alias_provider = _write_package(
+            alias_ws,
+            "transfer",
+            "v1",
+            {},
+            {
+                "Transfer.Left": ("Left.hf", "module Transfer.Left;\npublic u32 Step() effects none => 1u32;\n"),
+                "Transfer.Right": ("Right.hf", "module Transfer.Right;\npublic u32 Step() effects none => 2u32;\n"),
+                "Transfer.Helpers": (
+                    "Helpers.hf",
+                    "module Transfer.Helpers;\n"
+                    "import Transfer.Left as Source;\n"
+                    "internal u32 Leaf() effects calls(Source.Step) => Source.Step();\n"
+                    "internal u32 Forward() => Leaf();\n",
+                ),
+                "Transfer.API": (
+                    "API.hf",
+                    "module Transfer.API;\n"
+                    "import Transfer.Left { Step as Allowed };\n"
+                    "import Transfer.Helpers as Helpers;\n"
+                    "public u32 Run() effects calls(Allowed) => Helpers.Forward();\n",
+                ),
+            },
+        )
+        alias_client_dir = _write_package(
+            alias_ws,
+            "client",
+            "v1",
+            {"transfer": "v1"},
+            {
+                "Client": (
+                    "module.hf",
+                    "module Client;\n"
+                    "import Transfer.Left as Chosen;\n"
+                    "import Transfer.API as API;\n"
+                    "public u32 Run() effects calls(Chosen.Step) => API.Run();\n",
+                ),
+            },
+        )
+        alias_lock = alias_ws / "lock.json"
+        packages.lock_package(root, alias_ws, "client", "v1", alias_lock)
+        alias_report = check_locked_release_effects(
+            root, alias_ws, alias_lock, lower_modules=False, replay_rocq=replay_rocq,
+        )
+        alias_corr = cast("JsonObject", alias_report["effect_correspondence"])
+        cross_edges = cast("list[JsonObject]", alias_corr["cross_module_call_targets"])
+        if not any(
+            e["caller_module"] == "Client"
+            and e["target_module"] == "Transfer.Left"
+            and e["target_declaration"] == "Step"
+            and e["target_package"] == "transfer"
+            for e in cross_edges
+        ):
+            raise AssertionError(f"alias resolution did not bind canonical Transfer.Left.Step target: {cross_edges}")
+
+        # Swap Left -> Right in Client's bound: must refuse
+        alias_client_path = alias_client_dir / "module.hf"
+        alias_client_src = alias_client_path.read_text(encoding="utf-8")
+        alias_client_path.write_text(alias_client_src.replace("Transfer.Left", "Transfer.Right"), encoding="utf-8")
+        packages.lock_package(root, alias_ws, "client", "v1", alias_lock)
+        try:
+            check_locked_release_effects(root, alias_ws, alias_lock, lower_modules=False, replay_rocq=False)
+        except HoldFastError as err:
+            if "transitively invokes 'Step'" not in err.message:
+                raise AssertionError(f"unexpected alias mismatch error: {err}") from err
+            alias_mismatch_refusal = err.message
+        else:
+            raise AssertionError("same-spelled callable from Transfer.Right unexpectedly satisfied Transfer.Left bound")
+        alias_client_path.write_text(alias_client_src, encoding="utf-8")
+
+        # Unannotated recursive/indirect helper refuses
+        alias_helpers_path = alias_provider / "Helpers.hf"
+        alias_helpers_src = alias_helpers_path.read_text(encoding="utf-8")
+        recursive_or_indirect_refusals: dict[str, str] = {}
+        for label, extra_fn in (
+            ("indirect", "internal u32 Indirect(Fn(u32 value) -> u32 callback) => callback(3u32);\n"),
+            ("recursive", "internal Nat Recur(Nat n) decreases n => match (n) { 0 => 0, Succ(k) => Recur(k), };\n"),
+        ):
+            alias_helpers_path.write_text(alias_helpers_src + extra_fn, encoding="utf-8")
+            packages.lock_package(root, alias_ws, "client", "v1", alias_lock)
+            try:
+                check_locked_release_effects(root, alias_ws, alias_lock, lower_modules=False, replay_rocq=False)
+            except HoldFastError as err:
+                if "recursive or indirect call needs explicit effects" not in err.message:
+                    raise AssertionError(f"unexpected {label} refusal: {err}") from err
+                recursive_or_indirect_refusals[label] = err.message
+            else:
+                raise AssertionError(f"unannotated {label} helper unexpectedly passed")
+
+        # 6. Lower standalone synchronous release module and bind digests to effect correspondence
+        sync_ws = workspace / "sync_ws"
+        standalone_src = """module StandaloneRelease;
+private u32 Inspect(ref u32 value) => value;
+private Unit Store(ref u32 destination, u32 value) {
+    destination = value;
+    return;
+}
+public bool CopyValue(ref u32 input, ref u32 destination)
+    effects reads(input), writes(destination)
+    ensures result == true
+{
+    let observed = Inspect(ref input);
+    Store(ref destination, observed);
+    return true;
+}
+"""
+        _write_package(
+            sync_ws,
+            "standalone",
+            "v1",
+            {},
+            {"StandaloneRelease": ("module.hf", standalone_src)},
+        )
+        sync_lock = sync_ws / "lock.json"
+        packages.lock_package(root, sync_ws, "standalone", "v1", sync_lock)
+        sync_report = check_locked_release_effects(
+            root, sync_ws, sync_lock, lower_modules=True, replay_rocq=replay_rocq,
+        )
+        sync_corr = cast("JsonObject", sync_report["effect_correspondence"])
+        sync_mod = cast("JsonObject", cast("JsonObject", sync_corr["modules"])["StandaloneRelease"])
+        if sync_mod.get("lowering_scope") != "standalone-sync-c11":
+            raise AssertionError(f"expected standalone-sync-c11 lowering scope, got: {sync_mod}")
+        for key in ("lowered_c_sha256", "source_map_sha256", "resolved_calls"):
+            if key not in sync_mod:
+                raise AssertionError(f"missing {key!r} on lowered release correspondence entry")
+
+        # Execute the lowered C module under -O0/-O2
+        sync_parsed = json.loads(
+            packages.checked_modules(root, sync_ws, sync_lock)[2]["StandaloneRelease"].syntax
+        )
+        lowered_mod = sync_lowering.lower_module(standalone_src.encode("utf-8"), sync_parsed)
+        c_exec = sync_lowering.verify_lowered_c(
+            lowered_mod,
+            """#include <stdio.h>
+int main(void) {
+    unsigned int inp = 42U;
+    unsigned int dst = 0U;
+    int ok = CopyValue(&inp, &dst);
+    printf("ok=%d inp=%u dst=%u\\n", ok, inp, dst);
+    return 0;
+}
+""",
+        )
+        if c_exec["stdout"] != "ok=1 inp=42 dst=42\n":
+            raise AssertionError(f"unexpected standalone lowered C output: {c_exec['stdout']!r}")
+
+    return {
+        "schema": 1,
+        "item": "Q25ey",
+        "accepted": True,
+        "rocq_verified": replay_rocq,
+        "rocq": rocq_report,
+        "direct_correspondence_sha256": initial_report["correspondence_sha256"],
+        "refactored_correspondence_sha256": refactored_report["correspondence_sha256"],
+        "widened_updated_correspondence_sha256": widened_updated_report["correspondence_sha256"],
+        "alias_correspondence_sha256": alias_report["correspondence_sha256"],
+        "standalone_sync_correspondence": {
+            "correspondence_sha256": sync_report["correspondence_sha256"],
+            "lowering_scope": sync_mod["lowering_scope"],
+            "lowered_c_sha256": sync_mod["lowered_c_sha256"],
+            "source_map_sha256": sync_mod["source_map_sha256"],
+            "resolved_calls": sync_mod["resolved_calls"],
+            "c_stdout": c_exec["stdout"],
+        },
+        "refusals": {
+            "stale_lock": stale_refusal,
+            "write_and_restore": write_restore_refusal,
+            "widened_bound": widened_refusal,
+            "omitted_export_bound": omitted_bound_refusal,
+            "internal_access": internal_access_refusal,
+            "alias_mismatch": alias_mismatch_refusal,
+            **recursive_or_indirect_refusals,
+        },
+        "pending_external_producers": dict(PENDING_EXTERNAL_PRODUCERS),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    _ = argv
+    root = Path(__file__).resolve().parents[2]
+    report = qualify_release_effects(root, replay_rocq=True)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
