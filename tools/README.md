@@ -192,7 +192,8 @@ opam switch import tools/opam/rocq.lock --switch=holdfast-rocq-9.3.0-ocaml-5.4.1
 
 The development parser uses the Menhir switch. The checked parser also uses the
 Rocq switch for proof replay and extraction. Separate prefixes keep the proof
-runtime inventory scoped to the proof switch.
+runtime inventory scoped to the proof switch. Each switch pins its own OCaml
+compiler.
 [Parser qualification](../docs/tooling/parser.md) · [Packet replay](../docs/language/first-release.md#first-slice-qualification)
 
 Full validation also needs Node.js, `readelf` from `binutils`, and the
@@ -230,7 +231,10 @@ disposable checkout, attempts the applicable upgrade paths, validates the
 candidate with `validate`, and applies the resulting diff to the original
 worktree. If combined validation fails, it retries the changed classes
 independently. A Python retry keeps a checker pin when its candidate fails
-validation and resolves the remaining packages again. Validation logs are under
+validation and resolves the remaining packages again. The native upgrade can
+retain a compiler in either opam switch while replaying both switches with the
+candidate pins. Import the updated locks to use the qualified switches outside
+the audit. Validation logs are under
 `out/dependency-audit/`. Use `--only`
 for targeted diagnosis and `--browser` to select Chromium or Edge for bundle
 qualification when automatic detection is unsuitable. Run from Linux or WSL

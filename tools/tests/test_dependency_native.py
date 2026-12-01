@@ -43,6 +43,38 @@ def _ocaml_switch_keeps_exact_proof_roots() -> None:
            "compiler planning silently loosened the proof or Findlib pin")
 
 
+def _opam_partial_upgrade_keeps_separate_compilers() -> None:
+    root = Path(__file__).resolve().parents[2]
+    menhir, rocq = (Path(f"tools/opam/{kind}.lock") for kind in ("menhir", "rocq"))
+    locks = {path: (root / path).read_text(encoding="utf-8") for path in (menhir, rocq)}
+    compiler = "ocaml-base-compiler"
+    candidate = "99.0.0"
+    selected = {path: {compiler: candidate, "dune": "99.1.0"} for path in locks}
+    combined, menhir_only, rocq_only, dune_only = native._opam_attempts(selected)
+    ensure(combined == selected and compiler not in menhir_only[rocq] and compiler not in rocq_only[menhir]
+           and all(pins == {"dune": "99.1.0"} for pins in dune_only.values()),
+           "compiler fallback changes the wrong switch or loses the Dune candidate")
+
+    changed = native._opam_compiler_changes(root, locks, menhir_only)
+    rocq_version = native._constant(root, native.PROOFENV, "ROCQ_OCAML_VERSION")
+    ensure(f'MENHIR_OCAML_VERSION = "{candidate}"' in changed[native.PROOFENV]
+           and f'ROCQ_OCAML_VERSION = "{rocq_version}"' in changed[native.PROOFENV],
+           "Menhir qualification changed the proof compiler selector")
+    ensure(f"Menhir OCaml {candidate}" in changed[native.NOTICE]
+           and f"Rocq OCaml {rocq_version}" in changed[native.NOTICE],
+           "the notice lost the distinct compiler identities")
+
+    menhir_version = native._constant(root, native.PROOFENV, "MENHIR_OCAML_VERSION")
+    source = f"{native.OPAM}/packages/{compiler}/"
+    versions = sorted({menhir_version, rocq_version})
+    rows = [native.Finding("opam", "ocaml", version, candidate, "outdated", source) for version in versions]
+    reported = native._applied_opam_findings(locks, rows, menhir_only)
+    ensure(len(reported) == (2 if menhir_version == rocq_version else 1)
+           and reported[0].status == "applied" and "Upgraded menhir" in reported[0].detail
+           and all(row.status == "manual" and "Retained in rocq" in row.detail for row in reported[1:]),
+           "the finding did not distinguish the upgraded and retained compiler")
+
+
 def _ante_audits_locked_registry_versions() -> None:
     root = Path(__file__).resolve().parents[2]
     revision = native._constant(root, native.ANTE_COMPARE, "ANTEREV")
@@ -94,5 +126,6 @@ def cases() -> list[Case]:
     return [Case("opam-chooses-stable-versions-from-the-package-heading", _stable_opam_version),
             Case("perfetto-hashes-bind-the-exact-release-and-target", _perfetto_release_hash),
             Case("ocaml-candidate-retains-the-pinned-proof-closure", _ocaml_switch_keeps_exact_proof_roots),
+            Case("opam-partial-upgrade-keeps-independent-compiler-selectors", _opam_partial_upgrade_keeps_separate_compilers),
             Case("ante-audits-the-exact-frozen-Cargo-lock", _ante_audits_locked_registry_versions),
             Case("copy-service-reports-the-frozen-source-and-configuration", _copy_trial_reports_frozen_inputs)]

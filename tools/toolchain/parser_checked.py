@@ -1324,7 +1324,7 @@ def _toolchain(root: Path, directory: Path, steps: list[dict[str, object]]) -> d
     solver_ledger.check_prover_version(version)
     compiler = _run(_opam(["ocamlc", "-version"]), root,
                     directory / "ocaml.stdout", steps).strip()
-    if compiler != proofenv.OCAML_VERSION:
+    if compiler != proofenv.ROCQ_OCAML_VERSION:
         raise ValueError("Menhir support OCaml compiler differs from the project switch")
     binary_dir = Path(_run(["opam", "var", "bin", "--switch", proofenv.ROCQ_SWITCH], root,
                            directory / "tool-path.stdout", steps).strip())

@@ -45,7 +45,8 @@ PERFETTO_FILES = "https://commondatastorage.googleapis.com/perfetto-luci-artifac
 ANTE = "jfecher/ante"
 VERIFIEDOS = "symbiogenesis/VerifiedOS"
 NATIVE_TOOLS = ("opam", "cc", "make", "pkg-config", "readelf")
-_OPAM_UPGRADE = {"ocaml-base-compiler", "dune"}
+_OCAML_COMPILER = "ocaml-base-compiler"
+_OPAM_UPGRADE = {_OCAML_COMPILER, "dune"}
 _OCAML_VERSIONED = {"ocaml", "ocaml-compiler"}
 _VERSION = r"[0-9]+(?:\.[0-9]+)*"
 _HASH = r"[a-f0-9]{40}"
@@ -127,13 +128,16 @@ def _observe(category: str, name: str, current: str, source: str,
 
 
 def _opam_findings(locks: dict[Path, str]) -> list[Finding]:
-    pairs = sorted({(name, version) for lock in locks.values() for name, version in _section(lock, "installed").items()})
+    switches: dict[tuple[str, str], list[str]] = {}
+    for path, lock in locks.items():
+        for package in _section(lock, "installed").items():
+            switches.setdefault(package, []).append(path.stem)
+    pairs = sorted(switches)
 
     def observe(pair: tuple[str, str]) -> Finding:
         name, version = pair
-        # The virtual packages also carry development aliases. The actual
-        # base-compiler release is the shared version of all three in these locks.
-        registry_name = "ocaml-base-compiler" if name in _OCAML_VERSIONED else name
+        # The virtual packages follow the base compiler in their own switch.
+        registry_name = _OCAML_COMPILER if name in _OCAML_VERSIONED else name
         url = f"{OPAM}/packages/{registry_name}/"
         detail = ""
         if name.startswith(("menhir", "rocq-")):
@@ -141,7 +145,9 @@ def _opam_findings(locks: dict[Path, str]) -> list[Finding]:
         elif name not in _OPAM_UPGRADE | _OCAML_VERSIONED:
             detail = "Verify the updated package's upstream terms and its effect on the qualified opam closure."
         finding = _observe("opam", name, version, url, lambda: _latest_opam(url), detail)
-        return replace(finding, status="manual") if detail and finding.status == "outdated" else finding
+        status = "manual" if detail and finding.status == "outdated" else finding.status
+        installed = f"Locked in {', '.join(switches[pair])}."
+        return replace(finding, status=status, detail=f"{installed} {finding.detail}".strip())
 
     with ThreadPoolExecutor(max_workers=6) as executor:
         findings = list(executor.map(observe, pairs))
@@ -152,7 +158,8 @@ def _opam_findings(locks: dict[Path, str]) -> list[Finding]:
     else:
         for (name, version), identifiers in matches.items():
             findings.extend(Finding("opam", name, version, "", "security", f"https://osv.dev/vulnerability/{identifier}",
-                                    identifier) for identifier in identifiers)
+                                    f"{identifier} affects {', '.join(switches[name, version])}.")
+                            for identifier in identifiers)
         findings.append(Finding("opam", "OSV advisories", str(len(matches)), "", "current", OSV,
                                 f"Checked {len(matches)} exact package versions."))
     return findings
@@ -444,7 +451,9 @@ def _switch_plan(name: str, lock: str, selected: dict[str, str]) -> tuple[str, s
 def _preflight_switch(root: Path, opam: str, name: str, lock: str, selected: dict[str, str],
                       environment: dict[str, str]) -> None:
     switch, _, _, atoms = _switch_plan(name, lock, selected)
-    _command(root, [opam, "switch", "create", switch, "--empty", "--no-switch", "--yes"], environment, timeout=60)
+    if not (Path(environment["OPAMROOT"]) / switch).is_dir():
+        _command(root, [opam, "switch", "create", switch, "--empty", "--no-switch", "--yes"],
+                 environment, timeout=60)
     _command(root, [opam, "install", *atoms, "--switch", switch, "--dry-run", "--no-depexts",
                     "--require-checksums", "--yes"], environment, timeout=180)
 
@@ -475,30 +484,85 @@ def _build_switch(root: Path, opam: str, name: str, lock: str, selected: dict[st
     return generated
 
 
+def _opam_attempts(selected: dict[Path, dict[str, str]]) -> list[dict[Path, dict[str, str]]]:
+    attempts = []
+    for compiler_switches in ({"menhir", "rocq"}, {"menhir"}, {"rocq"}, set()):
+        attempt = {
+            path: {package: version for package, version in pins.items()
+                   if package != _OCAML_COMPILER or path.stem in compiler_switches}
+            for path, pins in selected.items()
+        }
+        if any(attempt.values()) and attempt not in attempts:
+            attempts.append(attempt)
+    return attempts
+
+
+def _opam_compiler_changes(root: Path, locks: dict[Path, str],
+                           attempt: dict[Path, dict[str, str]]) -> dict[Path, str]:
+    changes: dict[Path, str] = {}
+    guide = Path("tools/README.md")
+    for path, pins in attempt.items():
+        if (compiler := pins.get(_OCAML_COMPILER)) is None:
+            continue
+        kind = path.stem
+        old_switch, previous, _, _ = _switch_plan(kind, locks[path], {})
+        new_switch, _, _, _ = _switch_plan(kind, locks[path], pins)
+        constant = f"{kind.upper()}_OCAML_VERSION"
+        license_text = f"[{kind.capitalize()} OCaml {previous} license](https://github.com/ocaml/ocaml/blob/{previous}/LICENSE)"
+        for owner, old in ((PROOFENV, f'{constant} = "{previous}"'), (NOTICE, license_text), (guide, old_switch)):
+            text = changes[owner] if owner in changes else _read(root, owner)
+            if old not in text:
+                raise ValueError(f"{owner} does not record the old {kind} compiler")
+            replacement = new_switch if owner == guide else old.replace(previous, compiler)
+            changes[owner] = text.replace(old, replacement)
+    return changes
+
+
+def _applied_opam_findings(locks: dict[Path, str], findings: list[Finding],
+                           attempt: dict[Path, dict[str, str]]) -> list[Finding]:
+    installed = {path: _section(lock, "installed") for path, lock in locks.items()}
+    result = []
+    for row in findings:
+        if row.category != "opam" or row.status != "outdated":
+            continue
+        package = _OCAML_COMPILER if row.name in _OCAML_VERSIONED else row.name
+        scope = [path for path, pins in installed.items() if pins.get(row.name) == row.current]
+        updated = [path for path in scope if attempt[path].get(package) == row.latest]
+        if not updated:
+            continue
+        selected = ", ".join(path.stem for path in updated)
+        result.append(replace(row, status="applied", detail=f"Upgraded {selected}. Both isolated switches replayed."))
+        if kept := ", ".join(path.stem for path in scope if path not in updated):
+            result.append(replace(row, status="manual", detail=f"Retained in {kept}. See candidate replay findings."))
+    return result
+
+
 def _opam_upgrade(root: Path, locks: dict[Path, str], findings: list[Finding]) -> list[Finding]:
-    candidates = {row.name: row for row in findings if row.category == "opam" and row.status == "outdated"
-                  and row.name in _OPAM_UPGRADE}
+    candidates = [row for row in findings if row.category == "opam" and row.status == "outdated"
+                  and row.name in _OPAM_UPGRADE]
     if not candidates:
         return []
     opam = shutil.which("opam")
     if sys.platform != "linux" or opam is None or any(shutil.which(tool) is None for tool in NATIVE_TOOLS):
         return [Finding("opam", "upgrade", "", "", "manual", f"{OPAM}/doc/Install.html",
                         "Run the applying audit in Linux or WSL with opam, make, cc, pkg-config, and readelf.")]
-    selected: dict[str, str] = {}
+    licensed: dict[tuple[str, str], str] = {}
     result: list[Finding] = []
-    for package, candidate in candidates.items():
+    for candidate in candidates:
         try:
-            _compare_license(package, candidate.current, candidate.latest)
+            _compare_license(candidate.name, candidate.current, candidate.latest)
         except ValueError as error:
             result.append(replace(candidate, status="manual", detail=str(error)))
         else:
-            selected[package] = candidate.latest
-    if not selected:
+            licensed[candidate.name, candidate.current] = candidate.latest
+    if not licensed:
         return result
     opam_locks = [Path("tools/opam") / name for name in ("menhir.lock", "rocq.lock")]
     if set(locks) != set(opam_locks):
         return [*result, Finding("opam", "upgrade", "", "", "manual", OPAM,
                                  "The tracked opam switch set changed. Map its runtime selectors and replay commands first.")]
+    selected = {path: {name: licensed[name, version] for name, version in _section(locks[path], "installed").items()
+                       if (name, version) in licensed} for path in opam_locks}
     with tempfile.TemporaryDirectory(prefix="holdfast-opam-audit-", dir=Path.home()) as tmp:
         directory = Path(tmp)
         environment = {key: value for key, value in os.environ.items()
@@ -509,34 +573,23 @@ def _opam_upgrade(root: Path, locks: dict[Path, str], findings: list[Finding]) -
             _command(root, [opam, "init", "--bare", "--no-setup", "--yes", "default", OPAM], environment, timeout=180)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             return [*result, Finding("opam", "isolated solver", "", "", "error", OPAM, str(error))]
-        attempts = [selected]
-        if len(selected) > 1:
-            attempts.append({"dune": selected["dune"]})
-        for attempt in attempts:
+        for attempt in _opam_attempts(selected):
+            candidate = ", ".join(f"{path.stem} {name}.{version}" for path, pins in attempt.items()
+                                  for name, version in pins.items())
             try:
                 for path in opam_locks:
-                    _preflight_switch(root, opam, path.stem, locks[path], attempt, environment)
-                changes = {path: _build_switch(root, opam, path.stem, locks[path], attempt, directory, environment)
+                    _preflight_switch(root, opam, path.stem, locks[path], attempt[path], environment)
+                changes = {path: _build_switch(root, opam, path.stem, locks[path], attempt[path], directory, environment)
                            for path in opam_locks}
-                if (compiler := attempt.get("ocaml-base-compiler")) is not None:
-                    previous = _constant(root, PROOFENV, "OCAML_VERSION")
-                    for path in (PROOFENV, NOTICE, Path("tools/README.md")):
-                        changes[path] = _read(root, path).replace(previous, compiler)
+                changes.update(_opam_compiler_changes(root, locks, attempt))
                 _validate_changes(root, changes, lambda: _replay(root, [
                     ["holdfast-parser", "support"], ["holdfast-parser", "syntax-campaigns"],
                     ["holdfast-parser", "elaborate-qualify"], ["test", "--require-toolchain"],
                 ], environment))
             except (OSError, ValueError, subprocess.SubprocessError) as error:
-                result.append(Finding("opam", "candidate replay", "", ", ".join(attempt.values()),
-                                      "manual", OPAM, str(error)))
+                result.append(Finding("opam", "candidate replay", "", candidate, "manual", OPAM, str(error)))
             else:
-                result.extend(replace(candidates[name], status="applied",
-                                      detail="Both isolated switches replayed. Provision the exported locks for ordinary use.")
-                              for name in attempt)
-                if "ocaml-base-compiler" in attempt:
-                    result.extend(replace(row, status="applied", detail="Updated with the shared OCaml compiler.")
-                                  for row in findings if row.category == "opam" and row.name in _OCAML_VERSIONED
-                                  and row.latest == attempt["ocaml-base-compiler"] and row.status == "outdated")
+                result.extend(_applied_opam_findings(locks, findings, attempt))
                 break
     return result
 
@@ -696,5 +749,6 @@ def review(root: Path, *, apply: bool, origin: Path | None = None) -> list[Findi
         upgrades.append(_node_upgrade(root, origin or root, node))
     if perfetto := next((row for row in findings if row.name == "Perfetto" and row.status == "outdated"), None):
         upgrades.append(_perfetto_upgrade(root, perfetto))
-    superseded = {(row.category, row.name) for row in upgrades if row.current}
-    return [row for row in findings if row.status != "outdated" or (row.category, row.name) not in superseded] + upgrades
+    superseded = {(row.category, row.name, row.current) for row in upgrades if row.current}
+    return [row for row in findings if row.status != "outdated"
+            or (row.category, row.name, row.current) not in superseded] + upgrades
