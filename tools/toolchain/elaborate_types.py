@@ -89,6 +89,7 @@ class CheckedElaboration(Elaboration):
     recursive_declarations: frozenset[int]
     constructor_suggestions: Mapping[int, str]
     semantic_lints: Mapping[tuple[str, int], str]
+    empty_caller_domains: frozenset[int]
     integer_operations: Mapping[int, tuple[str, str]]
     runtime: RuntimeTyping
     borrow_origins: tuple[ReturnOrigins, ...] = ()

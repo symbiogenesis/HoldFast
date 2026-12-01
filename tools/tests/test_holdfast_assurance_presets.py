@@ -428,6 +428,44 @@ public u32 Ordinary(u32 x)
         ensure('"status": "accepted"' in encoded, "AssuranceReport.to_dict() was not clean JSON")
 
 
+def _complete_refuses_empty_public_caller_domain() -> None:
+    source = """module Domains;
+definition Nat Private(Nat n)
+    requires n < 4
+    requires n >= 4
+    => n;
+public definition Nat Identity(Nat n)
+    effects none
+    requires n >= 4
+    ensures result == n
+    ensures n < 2 ==> result == n
+    => n;
+"""
+    complete = assurance_presets.parse_policy({"preset": "complete"})
+    safe = assurance_presets.parse_policy({"preset": "safe"})
+    with TemporaryDirectory() as tmp:
+        workspace = Path(tmp)
+        lock = workspace / "lock.json"
+        _write_pkg(workspace, "domains", "v1", {}, {"Domains": source})
+        _lock_root(workspace, "domains", "v1", lock)
+        report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, complete)
+        ensure(report.status == "accepted", f"guard vacuity or a private requirement blocked release: {report.violations}")
+
+        contradictory = source.replace("    effects none\n", "    effects none\n    requires n < 4\n")
+        _write_pkg(workspace, "domains", "v2", {}, {"Domains": contradictory})
+        _lock_root(workspace, "domains", "v2", lock)
+        report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, safe)
+        ensure(report.status == "accepted", f"ordinary assurance refused an advisory finding: {report.violations}")
+
+        report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, complete)
+        ensure(report.status == "refused", "complete accepted a proven empty public caller domain")
+        claim = _find_claim(report, "Domains", "Identity", "ensures")
+        ensure(claim.status == "unestablished" and "empty caller domain" in claim.reason
+               and claim.reason in report.violations, f"missing located refusal for the public export: {report.violations}")
+        ensure(not assurance_presets.licenses_optimization(claim, claim.binding_sha256),
+               "an empty-domain claim cannot license optimization")
+
+
 def _all_four_statuses_and_evidence_formatting() -> None:
     with TemporaryDirectory() as tmp:
         ws = Path(tmp)
@@ -946,6 +984,7 @@ def cases() -> list[Case]:
         Case("Q25br ordinary service Safe-to-Contracted trial", _ordinary_service_trial, lane="toolchain"),
         Case("assurance-policy-parsing-and-validation", _policy_parsing_and_validation, lane="toolchain"),
         Case("presets-safe-contracted-complete-rocq-replay", _presets_safe_contracted_complete_with_replay, lane="toolchain"),
+        Case("complete-refuses-empty-public-caller-domain", _complete_refuses_empty_public_caller_domain, lane="toolchain"),
         Case("claim-statuses-and-evidence-beside-declaration", _all_four_statuses_and_evidence_formatting, lane="toolchain"),
         Case("q25bq-assurance-policy-refusals-and-freshness", _q25bq_refusals_and_downgrade_and_freshness, lane="toolchain"),
         Case("q25bp-mixed-assurance-linking-and-foreign-boundary", _q25bp_mixed_assurance_linking, lane="toolchain"),

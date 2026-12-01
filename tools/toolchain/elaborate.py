@@ -194,6 +194,7 @@ class _Elaborator(
         self.parameter_names: dict[int, str] = {} if builtins is None else builtins.parameter_names.copy()
         self.constructor_suggestions: dict[int, str] = {}
         self.semantic_lints: dict[tuple[str, int], str] = {}
+        self.empty_caller_domains: set[int] = set()
         self.flow_lint_observations: dict[tuple[str, int], str | None] = {}
         self.out_lint_candidates: dict[tuple[int, int], int] = {}
         self.nullary_parameters: set[int] = set() if builtins is None else builtins.nullary_parameters.copy()
@@ -3485,6 +3486,7 @@ def _elaborate_module(
                                       site: message for site, message in elaborator.flow_lint_observations.items()
                                       if message is not None
                                   }),
+                                  empty_caller_domains=frozenset(elaborator.empty_caller_domains),
                                   integer_operations=MappingProxyType(elaborator.integer_operations.copy()),
                                   runtime=RuntimeTyping(MappingProxyType(elaborator.runtime_signatures.copy()),
                                                         MappingProxyType(elaborator.runtime_value_types.copy())),

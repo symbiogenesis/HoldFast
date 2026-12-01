@@ -221,7 +221,7 @@ class _ExportedDecl:
     declaration: str
     kind: str
     result_type: str | None
-    has_requires: bool
+    requires_nodes: tuple[dict[str, object], ...]
     has_effects: bool
     ensures_nodes: tuple[dict[str, object], ...]
     restores_nodes: tuple[dict[str, object], ...]
@@ -470,10 +470,10 @@ def _collect_module_exports(
             return
         raw_contracts = decl.get("contracts")
         contracts = raw_contracts if isinstance(raw_contracts, list) else []
+        requires_nodes: list[dict[str, object]] = []
         ensures_nodes: list[dict[str, object]] = []
         restores_nodes: list[dict[str, object]] = []
         invariant_nodes: list[dict[str, object]] = []
-        has_requires = False
         has_effects = False
         for item in contracts:
             if not isinstance(item, dict):
@@ -484,7 +484,7 @@ def _collect_module_exports(
             elif ckind == "contract":
                 role = item.get("role")
                 if role == "requires":
-                    has_requires = True
+                    requires_nodes.append(item)
                 elif role == "ensures":
                     ensures_nodes.append(item)
                 elif role == "restores":
@@ -505,7 +505,7 @@ def _collect_module_exports(
                 declaration=full_name,
                 kind=kind,
                 result_type=_return_type_name(decl.get("result")),
-                has_requires=has_requires,
+                requires_nodes=tuple(requires_nodes),
                 has_effects=has_effects,
                 ensures_nodes=tuple(ensures_nodes),
                 restores_nodes=tuple(restores_nodes),
@@ -521,6 +521,17 @@ def _collect_module_exports(
         if isinstance(decl, dict):
             visit_decl(decl)
     return tuple(exports)
+
+
+def _empty_caller_domain(exp: _ExportedDecl, sites: frozenset[int]) -> int | None:
+    if exp.kind not in {"function", "definition", "property"}:
+        return None
+    for requirement in exp.requires_nodes:
+        start, end = _span_tuple(requirement)
+        offset = min((site for site in sites if start <= site < end), default=None)
+        if offset is not None:
+            return offset
+    return None
 
 
 def _collect_module_imports(ast: dict[str, object]) -> tuple[str, ...]:
@@ -1145,12 +1156,19 @@ def evaluate_package_assurance(
     missing_coverage: list[str] = []
 
     for mod_name in closure.sources:
+        output = outputs.get(mod_name)
+        empty_domains = output.empty_caller_domains if output is not None and policy.preset == "complete" else frozenset()
         for exp in exports_by_module.get(mod_name, ()):
             binding = claim_binding(exp, "ensures")
             has_contract = bool(exp.ensures_nodes or exp.restores_nodes or exp.invariant_nodes or exp.kind in {"theorem", "lemma"})
             assumptions, assumption_paths = propagated_assumptions(exp)
 
-            if exp.module in open_hole_modules and elaboration_error is not None:
+            claim_error = elaboration_error if exp.module in open_hole_modules else None
+            if empty_domains and (offset := _empty_caller_domain(exp, empty_domains)) is not None:
+                line = _line_of_offset(closure.sources[mod_name], offset)
+                claim_error = f"{mod_name}:{line}: public callable '{exp.declaration}' has an empty caller domain"
+                violations.append(claim_error)
+            if claim_error is not None:
                 claims.append(
                     ClaimRecord(
                         package=exp.package,
@@ -1163,7 +1181,7 @@ def evaluate_package_assurance(
                         assumption_paths=assumption_paths,
                         establishing_outcome=None,
                         binding_sha256=binding,
-                        reason=elaboration_error,
+                        reason=claim_error,
                     )
                 )
                 continue

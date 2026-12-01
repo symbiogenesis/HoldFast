@@ -84,8 +84,12 @@ assumptions. [Assumption policy](https://github.com/symbiogenesis/VerifiedOS/blo
 
 Every preset enforces public `requires` and `ensures`. Callers establish entry
 conditions. For those inputs, implementations establish postconditions, safety
-and resource duties. Independent review detects vacuity using valid entry
-witnesses and distinguishing negative cases.
+and resource duties. For locked mathematical packages, `check-assurance` under
+Complete refuses a public callable when its checked requirements prove its
+caller domain empty. Guard and range vacuity produce advisory findings.
+[Authoring lint policy](../tooling/authoring-tools.md#lint-policy)
+Independent review uses valid entry witnesses and distinguishing negative cases
+to assess contract adequacy.
 
 A checked boundary establishes a premise or result on explicit success.
 Its interface includes failure, effects and cost. External interfaces name

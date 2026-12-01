@@ -4,7 +4,7 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-from toolchain.elaborate_lints import lint_probe, report_lint
+from toolchain.elaborate_lints import lint_probe, node_offset, report_lint
 from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
@@ -440,6 +440,7 @@ class _ContractLintsMixin:
                 self._contract_key(component) for other in others for component in self._contract_components(other)
             }
             if role == "requires" and self._contract_false_by(term, terms[:index]):
+                self.empty_caller_domains.add(node_offset(atom.node))
                 self._contract_lint_at("HOLDFAST116", atom.node, "this requirement makes the caller domain empty")
             elif key in seen:
                 self._contract_lint_at("HOLDFAST113", atom.node, f"this {role} conjunct repeats an earlier conjunct")
