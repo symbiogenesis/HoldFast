@@ -23,7 +23,7 @@ from filelock import Timeout
 from toolchain import HoldFastError
 from toolchain import parser as holdfast_parser
 from toolchain.ast import MAX_SOURCE_BYTES
-from toolchain.atomic import atomic_path
+from toolchain.atomic import atomic_path, publish_report
 from toolchain.authoring import MATHEMATICAL_LINT_CODES, OPT_IN_MATHEMATICAL_LINTS, Finding
 from toolchain.cli import report_findings
 from toolchain.hashing import file_sha256, sha256_bytes
@@ -1199,6 +1199,44 @@ def _run_verify_dwarf(_root: Path, args: argparse.Namespace) -> dict[str, object
     }
 
 
+def _publish_json_report(destination: Path, report: dict[str, object]) -> None:
+    if not destination.parent.is_dir():
+        raise OSError("output parent directory does not exist")
+    if destination.is_symlink() or (destination.exists() and not destination.is_file()):
+        raise OSError("output must be a regular file, not a symbolic link or special file")
+    publish_report(destination, report)
+
+
+def _run_check_primitives(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import runtime_primitives
+
+    report = runtime_primitives.qualify_primitives(root, verify_rocq=not args.no_rocq)
+    if args.output is not None:
+        _publish_json_report(args.output, report)
+    return report
+
+
+def _run_check_ownership(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import runtime_ownership
+
+    report = runtime_ownership.qualify_ownership(root, verify_rocq=not args.no_rocq)
+    if args.output is not None:
+        _publish_json_report(args.output, report)
+    return report
+
+
+def _run_lower_sync(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    sync_lowering = importlib.import_module("toolchain.sync_lowering")
+    lower_file = cast("Callable[..., dict[str, object]]", sync_lowering.lower_file)
+    return lower_file(
+        root,
+        args.source,
+        output_c=args.output,
+        output_receipt=args.receipt,
+        ccomp_path=args.ccomp,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(suggest_on_error=True, description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1405,6 +1443,29 @@ def main(argv: list[str] | None = None) -> int:
     c_pool.set_defaults(report=_run_check_pool)
     c_pool.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_pool.add_argument("--rocq", action="store_true", help="compile and audit trace proofs in Rocq")
+    c_primitives = commands.add_parser(
+        "check-primitives",
+        help="qualify represented scalar, UTF-8, TextBuilder, IFormat, and WordCount laws",
+    )
+    c_primitives.set_defaults(report=_run_check_primitives)
+    c_primitives.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_primitives.add_argument("--output", type=Path, help="atomically publish JSON report to a regular file")
+    c_ownership = commands.add_parser(
+        "check-ownership",
+        help="qualify represented sequence, Slots, bounded iteration, and relocation laws",
+    )
+    c_ownership.set_defaults(report=_run_check_ownership)
+    c_ownership.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_ownership.add_argument("--output", type=Path, help="atomically publish JSON report to a regular file")
+    c_lower_sync = commands.add_parser(
+        "lower-sync",
+        help="lower a checked synchronous module to freestanding C11/Clight with receipts",
+    )
+    c_lower_sync.set_defaults(report=_run_lower_sync)
+    c_lower_sync.add_argument("source", type=Path, help="HoldFast synchronous source file")
+    c_lower_sync.add_argument("--output", type=Path, help="atomically write lowered C11 output")
+    c_lower_sync.add_argument("--receipt", type=Path, help="atomically write schema-1 lowering receipt JSON")
+    c_lower_sync.add_argument("--ccomp", type=Path, help="optional CHERI-CompCert ccomp executable")
     c_emit_dwarf = commands.add_parser(
         "emit-dwarf", help="emit and verify an exact-image DWARF v4 debug sidecar for a packet control",
     )

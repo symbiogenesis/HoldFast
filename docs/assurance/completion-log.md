@@ -5433,3 +5433,65 @@ selected engine requires those interfaces. The withdrawn 76-hour estimate
 contributes no completed hours.
 [Qualified packet debugger](../tooling/tooling-protocols.md#packet-debugger-editor-qualification) ·
 [Debugger backend protocols](../tooling/tooling-protocols.md#debugger-backend-protocols)
+
+<a id="q25aw-qualify-represented-scalar-and-text-library-behavior"></a>
+
+## Q25aw · Qualify represented scalar and text library behavior
+
+`tools/rocq/runtime_primitives.v` (`RuntimePrimitives`) proves 16 zero-axiom
+theorems under Rocq 9.3.0 and `rocqchk` (`trunc_div_rem_identity`,
+`checked_add_sound`, `checked_sub_sound`, `checked_mul_sound`,
+`checked_div_zero_before_overflow`, `wrapping_in_range`,
+`saturating_in_range_and_exact`, `checked_shift_sound`, `widening_from_exact`,
+`try_from_range_sound`, `char_scalar_boundaries`, `utf8_boundary_controls`,
+`tb_write_exact_fit`, `tb_write_exhaustion_preserves_state`,
+`format_u8_dec_valid_utf8_and_bounded`, and
+`word_count_full_buffer_hit_and_failed_insert_frame`).
+`tools/toolchain/runtime_primitives.py` (`holdfast-parser check-primitives`)
+runs the freestanding C11 boundary oracle at `-O0` and `-O2`
+(`-Wall -Wextra -Werror`) across 7,226 cases covering all 9 integer widths
+(`u8`/`byte`..`i64`, `usize`), `char`, strict UTF-8 validation,
+`TextBuilder<cap>`, `IFormat<T>`, and the bounded `WordCount` scenarios, and
+catches 3 fault-injection negative controls (`min_div_minus_one`,
+`shift_bound_guard`, `tb_no_rollback`). External [Q25ba](../../PLAN.md#q25ba),
+[Q25an](../../PLAN.md#q25an), and [Q25ao](../../PLAN.md#q25ao) remain open.
+[Primitive runtime controls](../../tools/tests/test_holdfast_runtime_primitives.py) ·
+[Sync CLI controls](../../tools/tests/test_holdfast_sync_cli.py)
+
+<a id="q25ay-qualify-represented-sequence-and-ownership-libraries"></a>
+
+## Q25ay · Qualify represented sequence and ownership libraries
+
+`tools/rocq/runtime_ownership.v` (`RuntimeOwnership`) proves 13 zero-axiom
+theorems under Rocq 9.3.0 and `rocqchk` (`seq_take_skip_reconstruct`,
+`seq_take_succ_at`, `slots_alloc_vacant_wf`, `slots_read_live_prefix`,
+`slots_write_vacant_extends_live`,
+`copy_representation_preserves_vacant_and_establishes_rep_eq`,
+`transfer_type_moves_ownership_and_vacates_source`,
+`transfer_without_copy_refused`, `bounded_iter_step_laws`,
+`selective_invariant_lift_restoration`, `slots_capacity_invariant_relocation`,
+`capacity_invariance_4`, and `capacity_invariance_billion`).
+`tools/toolchain/runtime_ownership.py` (`holdfast-parser check-ownership`)
+passes the `4usize` vs `1_000_000_000usize` capacity-invariance gate with 17
+obligations, 231 work steps, 0 reduction steps, 263,346 Gallina bytes, and
+1.605 s Rocq 9.3.0 + `rocqchk` replay with 0 axioms, refuses live element loans
+at `competing-loans` in the element-loan/relocation pair and passes with 0
+axioms after copying, passes the `-O0`/`-O2` C11 oracle, and catches 3
+fault-injection negative controls (`transfer_without_copy`, `oob_slot_write`,
+`unvacated_source`). External [Q25ba](../../PLAN.md#q25ba),
+[Q25an](../../PLAN.md#q25an), and [Q25ao](../../PLAN.md#q25ao) remain open.
+[Ownership runtime controls](../../tools/tests/test_holdfast_runtime_ownership.py) ·
+[Sync CLI controls](../../tools/tests/test_holdfast_sync_cli.py)
+
+<a id="q25az-qualify-general-synchronous-lowering-through-the-retained-route"></a>
+
+## Q25az · Qualify general synchronous lowering through the retained route
+
+`tools/toolchain/sync_lowering.py` (`holdfast-parser lower-sync`) provides
+general synchronous C11/Clight lowering over checked `CheckedElaboration`
+representations, emitting freestanding C11, `source_map` entries, and schema-1
+per-operation receipts while performing `using` reverse-order cleanup,
+`assert`/`proof` erasure, and explicit refusals for unsupported constructs.
+External [Q25ba](../../PLAN.md#q25ba), [Q25an](../../PLAN.md#q25an), and
+[Q25ao](../../PLAN.md#q25ao) remain open.
+[Sync CLI controls](../../tools/tests/test_holdfast_sync_cli.py)
