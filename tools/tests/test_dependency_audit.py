@@ -88,8 +88,37 @@ def _upgrade_transaction() -> None:
                "temporary dependency upgrade worktree was left registered")
 
 
+def _checker_fallback() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-checker-test-") as temp:
+        root = Path(temp)
+        log = root / "validation.log"
+        log.write_bytes(b"FAIL ruff: from an earlier attempt\n")
+        validations = iter((False, True))
+
+        def validate(_candidate_root: Path, candidate_log: Path) -> bool:
+            passed = next(validations)
+            with candidate_log.open("ab") as stream:
+                stream.write(b"ok gate\n" if passed else b"FAIL ty: changed diagnostics\n")
+            return passed
+
+        row = Finding("python", "filelock", "1", "2", "applied", "test")
+
+        def reviewer(_root: Path, _apply: bool) -> list[Finding]:
+            return [row]
+
+        with patch.object(dependencies, "_patch", return_value=b"prior"), \
+                patch.object(dependencies, "_restore") as restore, \
+                patch.object(dependencies, "_stage", return_value=([row], True)) as stage, \
+                patch.object(dependencies, "_validate", side_effect=validate):
+            findings = dependencies._retry(root, "python", reviewer, log)
+        ensure(findings == [row] and stage.call_args_list[1].kwargs["keep"] == frozenset({"ty"}),
+               "a failing checker prevented an independent Python upgrade or held an unrelated checker")
+        restore.assert_called_once_with(root, b"prior")
+
+
 def cases() -> list[Case]:
     return [Case("dependency advisory batches require complete coverage", _osv_coverage),
             Case("dependency action tags resolve to their selected commit", _action_references),
             Case("public GitHub references preserve annotated tag commits", _github_public_refs),
-            Case("dependency upgrades keep independent validated changes", _upgrade_transaction)]
+            Case("dependency upgrades keep independent validated changes", _upgrade_transaction),
+            Case("a failed Python checker pin does not block independent updates", _checker_fallback)]

@@ -229,7 +229,9 @@ Run the upgrade from a clean dedicated worktree. The command works in a
 disposable checkout, attempts the applicable upgrade paths, validates the
 candidate with `validate`, and applies the resulting diff to the original
 worktree. If combined validation fails, it retries the changed classes
-independently. Validation logs are under `out/dependency-audit/`. Use `--only`
+independently. A Python retry keeps a checker pin when its candidate fails
+validation and resolves the remaining packages again. Validation logs are under
+`out/dependency-audit/`. Use `--only`
 for targeted diagnosis and `--browser` to select Chromium or Edge for bundle
 qualification when automatic detection is unsuitable. Run from Linux or WSL
 to apply native toolchain upgrades.

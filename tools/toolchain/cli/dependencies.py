@@ -35,6 +35,7 @@ _MANIFEST = re.compile(
     r"pnpm-lock\.yaml|go\.(?:mod|sum)|Gemfile|Dockerfile(?:\.[^/]+)?|pom\.xml|"
     r"build\.gradle(?:\.kts)?|CMakeLists\.txt|vcpkg\.json|conanfile\.(?:txt|py)|\.gitmodules)\Z")
 _OWNED_MANIFESTS = frozenset({"tools/pyproject.toml", "tools/uv.lock", "tools/editor/textmate/package.json"})
+_CHECKER_FAILURE = re.compile(rb"^FAIL (ty|ruff|rumdl|zizmor)(?:-config)?:", re.MULTILINE)
 
 
 def _git(root: Path, *args: str, data: bytes | None = None) -> bytes:
@@ -113,10 +114,11 @@ def _restore(root: Path, patch: bytes) -> None:
         _git(root, "apply", "--binary", "-", data=patch)
 
 
-def _stage(root: Path, section: str, review: Reviewer) -> tuple[list[Finding], bool]:
+def _stage(root: Path, section: str, review: Reviewer, *,
+           keep: frozenset[str] = frozenset()) -> tuple[list[Finding], bool]:
     before = _patch(root)
     try:
-        findings = review(root, True)
+        findings = dependency_python.review(root, apply=True, keep=keep) if keep else review(root, True)
     except _FAILURES as error:
         _restore(root, before)
         return [_failure(section, error)], False
@@ -133,7 +135,9 @@ def _validate(root: Path, log: Path) -> bool:
         env["PATH"] = os.pathsep.join((str(uv.parent), env.get("PATH", "")))
     env.pop("VIRTUAL_ENV", None)
     env.pop("UV_PROJECT_ENVIRONMENT", None)
-    workflows = _git(root, "diff", "--name-only", "-z", "HEAD", "--", ".github")
+    workflows = bool(_git(root, "diff", "--name-only", "-z", "HEAD", "--", ".github"))
+    manifest = _git(root, "diff", "--no-ext-diff", "--unified=0", "HEAD", "--", "tools/pyproject.toml")
+    workflows |= bool(re.search(rb'^[-+].*"zizmor==', manifest, re.MULTILINE))
     with log.open("ab") as stream:
         stream.write(b"\n== HoldFast candidate validation\n")
         stream.flush()
@@ -145,10 +149,12 @@ def _validate(root: Path, log: Path) -> bool:
                 return False
             if workflows:
                 tool = ["wsl", "-u", "root", "-e", "uv"] if sys.platform == "win32" else [str(uv) if uv else "uv"]
-                result = subprocess.run([*tool, "run", "--project", "tools", "--locked", "--only-group",
+                result = subprocess.run([*tool, "run", "--isolated", "--project", "tools", "--locked", "--only-group",
                                          "workflows", "zizmor", "--offline", "--strict-collection", ".github"],
                                         cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=stream,
                                         stderr=subprocess.STDOUT, timeout=300, check=False)
+                if result.returncode:
+                    stream.write(b"\nFAIL zizmor: workflow validation did not pass\n")
                 return result.returncode == 0
         except (OSError, subprocess.TimeoutExpired) as error:
             stream.write(f"{error}\n".encode())
@@ -159,6 +165,26 @@ def _validate(root: Path, log: Path) -> bool:
 def _rejected(findings: list[Finding], log: Path) -> list[Finding]:
     return [replace(item, status="manual", detail=f"{item.detail} Candidate validation failed. See {log}.".strip())
             if item.status == "applied" else item for item in findings]
+
+
+def _retry(root: Path, section: str, review: Reviewer, log: Path) -> list[Finding]:
+    before = _patch(root)
+    keep = frozenset[str]()
+    while True:
+        results, modified = _stage(root, section, review, keep=keep)
+        start = log.stat().st_size
+        if not modified or _validate(root, log):
+            return results
+        _restore(root, before)
+        with log.open("rb") as stream:
+            stream.seek(start)
+            markers = _CHECKER_FAILURE.findall(stream.read())
+        failed = frozenset(name for name in ("ty", "ruff", "rumdl", "zizmor") if name.encode("ascii") in markers)
+        if section != "python" or failed <= keep:
+            return [*_rejected(results, log), Finding(section, "candidate validation", "", "", "error",
+                                                       str(log), "The candidate was rolled back.")]
+        keep |= failed
+        print(f"Retrying Python with held checker pins: {', '.join(sorted(keep))}", file=sys.stderr, flush=True)
 
 
 def _candidates(root: Path, reviewers: dict[str, Reviewer], log: Path) -> list[Finding]:
@@ -172,13 +198,7 @@ def _candidates(root: Path, reviewers: dict[str, Reviewer], log: Path) -> list[F
     if changed and not _validate(root, log):
         _restore(root, b"")
         for section in changed:
-            before = _patch(root)
-            results[section], modified = _stage(root, section, reviewers[section])
-            if modified and not _validate(root, log):
-                _restore(root, before)
-                results[section] = _rejected(results[section], log)
-                results[section].append(Finding(section, "candidate validation", "", "", "error",
-                                                str(log), "The candidate was rolled back."))
+            results[section] = _retry(root, section, reviewers[section], log)
     return [item for group in results.values() for item in group]
 
 
@@ -192,20 +212,20 @@ def _upgrade(root: Path, reviewers: dict[str, Reviewer]) -> list[Finding]:
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=output, prefix="validate-", suffix=".log", delete=False) as stream:
         log = Path(stream.name)
-    with tempfile.TemporaryDirectory(dir=output, prefix="candidate-") as target:
+    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-candidate-") as target:
         stage = Path(target).resolve() / "checkout"
         _git(root, "worktree", "add", "--detach", "--quiet", str(stage), baseline)
         try:
             findings = _candidates(stage, reviewers, log)
             patch = _patch(stage)
-            if patch:
-                if (_git(root, "rev-parse", "HEAD").decode().strip() != baseline
-                        or _git(root, "status", "--porcelain", "-z")):
-                    raise ValueError("the destination worktree changed during dependency validation")
-                _git(root, "apply", "--check", "--binary", "-", data=patch)
-                _git(root, "apply", "--binary", "-", data=patch)
         finally:
             _git(root, "worktree", "remove", "--force", str(stage))
+    if patch:
+        if (_git(root, "rev-parse", "HEAD").decode().strip() != baseline
+                or _git(root, "status", "--porcelain", "-z")):
+            raise ValueError("the destination worktree changed during dependency validation")
+        _git(root, "apply", "--check", "--binary", "-", data=patch)
+        _git(root, "apply", "--binary", "-", data=patch)
     return findings
 
 

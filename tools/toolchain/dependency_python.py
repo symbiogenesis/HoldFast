@@ -361,7 +361,7 @@ def _stage_uv(root: Path, uv: str, version: str, wheel: dict[str, object]) -> Pa
 
 def _change_lock(root: Path, scratch: Path, uv: str | Path, original: str,
                  old_lock: dict[str, str], latest_uv: str, base_audit: list[Finding],
-                 *, change_uv: bool) -> dict[str, tuple[str, str]]:
+                 *, change_uv: bool, keep: frozenset[str]) -> dict[str, tuple[str, str]]:
     project, lock = scratch / PROJECT, scratch / LOCK
     project.parent.mkdir()
     shutil.copyfile(root / LOCK, lock)
@@ -375,7 +375,7 @@ def _change_lock(root: Path, scratch: Path, uv: str | Path, original: str,
         original = original.replace(f'required-version = "=={previous_uv}"',
                                     f'required-version = "=={selected_uv}"')
 
-    direct = _declared(original)
+    direct = {name: version for name, version in _declared(original).items() if name not in keep}
     candidate = original
     for name, version in direct.items():
         candidate = _rewrite_pin(candidate, name, version, f">={version}")
@@ -427,14 +427,14 @@ def _change_lock(root: Path, scratch: Path, uv: str | Path, original: str,
 
 
 def _upgrade(root: Path, uv: str, project: str, locked: dict[str, str], latest_uv: str,
-             base_audit: list[Finding]) -> tuple[dict[str, tuple[str, str]], list[Finding]]:
+             base_audit: list[Finding], *, keep: frozenset[str]) -> tuple[dict[str, tuple[str, str]], list[Finding]]:
     findings: list[Finding] = []
-    modes = (True, False) if _status(_uv_pin(project), latest_uv) == "outdated" else (False,)
+    modes = (True, False) if "uv" not in keep and _status(_uv_pin(project), latest_uv) == "outdated" else (False,)
     for change_uv in modes:
         try:
             with tempfile.TemporaryDirectory(prefix="holdfast-python-lock-") as directory:
                 changes = _change_lock(root, Path(directory), uv, project, locked, latest_uv,
-                                       base_audit, change_uv=change_uv)
+                                       base_audit, change_uv=change_uv, keep=keep)
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             if change_uv:
                 findings.append(Finding("python", "uv bootstrap upgrade", _uv_pin(project), latest_uv,
@@ -792,11 +792,13 @@ def _upgrade_generator(root: Path, old: dict[str, str]) -> dict[str, str]:
     return changed
 
 
-def review(root: Path, *, apply: bool) -> list[Finding]:
+def review(root: Path, *, apply: bool, keep: frozenset[str] = frozenset()) -> list[Finding]:
     """Audit the locked and isolated Python dependencies and resolve upgrades when selected."""
     locked = _locked(root)
     optional = _qualification_pins(root)
     project = (root / PROJECT).read_text(encoding="utf-8")
+    if unsupported := keep - _declared(project).keys() - {"uv"}:
+        raise ValueError(f"only direct Python and uv pins can be held: {', '.join(sorted(unsupported))}")
     uv_pin = _uv_pin(project)
     versions = {**optional, **locked, "uv": uv_pin}
     with ThreadPoolExecutor(max_workers=6) as requests:
@@ -820,8 +822,8 @@ def review(root: Path, *, apply: bool) -> list[Finding]:
         try:
             audited = _check_lock(uv, root)
             if apply and any(not error and _status(versions[name], latest) == "outdated"
-                             for name, (latest, error) in compare.items() if name not in optional):
-                changes, extra = _upgrade(root, uv, project, locked, compare["uv"][0], audited)
+                             for name, (latest, error) in compare.items() if name not in optional and name not in keep):
+                changes, extra = _upgrade(root, uv, project, locked, compare["uv"][0], audited, keep=keep)
                 findings.extend(extra)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             findings.append(Finding("python", "locked Python advisory scan", "", "", "error", OSV, str(error)))
@@ -851,6 +853,8 @@ def review(root: Path, *, apply: bool) -> list[Finding]:
             status, detail = "applied", f"Selected {sarif_applied[name]} and passed the independent SARIF replay."
         elif name in generator_applied:
             status, detail = "applied", f"Selected {generator_applied[name]} and passed the full isolated campaign."
+        elif apply and name in keep and status == "outdated":
+            status, detail = "manual", "Kept the exact pin after candidate validation failed with the newer version."
         elif apply and status == "outdated":
             detail = "The current cooldown, solver, or qualification checks held this pin."
         findings.append(Finding("python", name, version, latest, status, source, error or detail))
