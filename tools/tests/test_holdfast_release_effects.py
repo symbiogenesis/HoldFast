@@ -1,0 +1,475 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Independent tests for Q25em/Q25ey mandatory release effects and Rocq/C correspondence."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import cast
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import packages, release_effects, solver_ledger, sync_lowering
+from toolchain.ast import HoldFastError
+
+INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
+
+
+def _host_rocq_profile_check() -> None:
+    rocq_text = release_effects.RELEASE_EFFECTS_V.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_text)
+    ensure(not solver_ledger.ledger(rocq_text), "release_effects.v must declare zero axioms")
+    for theorem in release_effects.RELEASE_EFFECTS_THEOREMS:
+        ensure(f"Theorem {theorem}" in rocq_text, f"missing theorem {theorem!r} in release_effects.v")
+
+
+def _rocq_release_effects_proofs() -> None:
+    report = release_effects.verify_release_effects_rocq()
+    ensure(report["module"] == "ReleaseEffects", f"unexpected module: {report}")
+    ensure(report["theorem_count"] == 8, f"expected 8 theorems, got {report['theorem_count']}")
+    ensure(report["axioms"] == [], f"rocqchk reported axioms: {report['axioms']}")
+
+
+def _omitted_export_bound_refused() -> None:
+    with TemporaryDirectory(prefix="holdfast-re-omit-") as tmp:
+        workspace = Path(tmp)
+        release_effects._write_package(
+            workspace,
+            "pkg",
+            "v1",
+            {},
+            {
+                "Pkg.MissingFn": (
+                    "module.hf",
+                    "module Pkg.MissingFn;\n"
+                    "private u32 Helper(ref u32 x) => x;\n"
+                    "public u32 Exported(ref u32 x) => Helper(ref x);\n",
+                ),
+            },
+        )
+        lock = workspace / "lock.json"
+        packages.lock_package(ROOT, workspace, "pkg", "v1", lock)
+        with raises(HoldFastError) as raised:
+            release_effects.check_locked_release_effects(
+                ROOT, workspace, lock, lower_modules=False, replay_rocq=False,
+            )
+        ensure(
+            "release policy requires an explicit effects clause on public callable 'Exported'"
+            in raised.exception.message,
+            f"unexpected omitted function bound error: {raised.exception}",
+        )
+
+        # Also verify public record methods cannot omit effects in release mode
+        release_effects._write_package(
+            workspace,
+            "pkg-method",
+            "v1",
+            {},
+            {
+                "Pkg.MissingMethod": (
+                    "module.hf",
+                    "module Pkg.MissingMethod;\n"
+                    "public record Counter(u32 Value) {\n"
+                    "    public u32 Peek() => Value;\n"
+                    "}\n",
+                ),
+            },
+        )
+        lock_m = workspace / "lock_method.json"
+        packages.lock_package(ROOT, workspace, "pkg-method", "v1", lock_m)
+        with raises(HoldFastError) as raised_m:
+            release_effects.check_locked_release_effects(
+                ROOT, workspace, lock_m, lower_modules=False, replay_rocq=False,
+            )
+        ensure(
+            "release policy requires an explicit effects clause on public callable 'Counter.Peek'"
+            in raised_m.exception.message,
+            f"unexpected omitted method bound error: {raised_m.exception}",
+        )
+
+
+def _helper_refactor_and_stale_lock() -> None:
+    direct = """module Transfer.API;
+public bool Copy(ref u32 input, ref u32 destination)
+    effects reads(input), writes(destination)
+    ensures result == true
+{
+    destination = input;
+    return true;
+}
+public bool ReadSpan(ref Span<byte> input) effects reads(input) => input.CanRead;
+"""
+    helpers = """module Transfer.Helpers;
+internal u32 Inspect(ref u32 value) => value;
+internal Unit Store(ref u32 destination, u32 value) {
+    destination = value;
+    return;
+}
+internal bool InspectSpan(ref Span<byte> input) => input.CanRead;
+"""
+    refactored = """module Transfer.API;
+import Transfer.Helpers as Local;
+public bool Copy(ref u32 input, ref u32 destination)
+    effects reads(input), writes(destination)
+    ensures result == true
+{
+    let observed = Local.Inspect(ref input);
+    Local.Store(ref destination, observed);
+    return true;
+}
+public bool ReadSpan(ref Span<byte> input) effects reads(input) => Local.InspectSpan(ref input);
+"""
+    client = """module Client;
+import Transfer.API as API;
+public bool Observe(ref u32 input, ref u32 output)
+    effects reads(input), writes(output)
+    => API.Copy(ref input, ref output);
+public bool ObserveSpan(ref Span<byte> input) effects reads(input) => API.ReadSpan(ref input);
+"""
+    with TemporaryDirectory(prefix="holdfast-re-refactor-") as tmp:
+        workspace = Path(tmp)
+        provider = release_effects._write_package(
+            workspace,
+            "transfer",
+            "v1",
+            {},
+            {"Transfer.API": ("module.hf", direct), "Transfer.Helpers": ("Helpers.hf", helpers)},
+        )
+        release_effects._write_package(
+            workspace,
+            "client",
+            "v1",
+            {"transfer": "v1"},
+            {"Client": ("module.hf", client)},
+        )
+        lock = workspace / "lock.json"
+        packages.lock_package(ROOT, workspace, "client", "v1", lock)
+        first = release_effects.check_locked_release_effects(
+            ROOT, workspace, lock, lower_modules=False, replay_rocq=True,
+        )
+        release_effects._replay_opaque_client(
+            ROOT,
+            workspace,
+            lock,
+            client_module="Client",
+            provider_def_suffix="Copy",
+            client_def_suffix="Observe",
+            post_suffix="Copy_ensures_0",
+            span_post_suffix="ObserveSpan_post_input",
+        )
+
+        # Refactor Transfer.API body into unannotated sibling helpers without relocking
+        (provider / "module.hf").write_text(refactored, encoding="utf-8")
+        with raises(ValueError) as stale:
+            release_effects.check_locked_release_effects(
+                ROOT, workspace, lock, lower_modules=False, replay_rocq=False,
+            )
+        ensure("stale package lock" in str(stale.exception), f"expected stale lock refusal: {stale.exception}")
+
+        # Relock and verify correspondence binds fresh digests and inferred helper footprints
+        packages.lock_package(ROOT, workspace, "client", "v1", lock)
+        second = release_effects.check_locked_release_effects(
+            ROOT, workspace, lock, lower_modules=True, replay_rocq=True,
+        )
+        ensure(second["lock_sha256"] != first["lock_sha256"], "relocked digest did not change")
+        ensure(
+            second["correspondence_sha256"] != first["correspondence_sha256"],
+            "correspondence digest did not change",
+        )
+        corr = cast("dict[str, object]", second["effect_correspondence"])
+        mods = cast("dict[str, dict[str, object]]", corr["modules"])
+        helpers_decls = {
+            cast("str", d["name"]): d for d in cast("list[dict[str, object]]", mods["Transfer.Helpers"]["declarations"])
+        }
+        ensure(helpers_decls["Inspect"]["effect_mode"] == "inferred", "Inspect should use inferred effects")
+        ensure(helpers_decls["Inspect"]["reads"] == ["value"], f"Inspect reads mismatch: {helpers_decls['Inspect']}")
+        ensure(helpers_decls["Store"]["writes"] == ["destination"], f"Store writes mismatch: {helpers_decls['Store']}")
+        ensure(
+            mods["Client"]["lowering_scope"] == "cross-module-refused",
+            f"expected cross-module-refused lowering scope for Client: {mods['Client']}",
+        )
+        release_effects._replay_opaque_client(
+            ROOT,
+            workspace,
+            lock,
+            client_module="Client",
+            provider_def_suffix="Copy",
+            client_def_suffix="Observe",
+            post_suffix="Copy_ensures_0",
+            span_post_suffix="ObserveSpan_post_input",
+        )
+
+
+def _write_restore_and_widened_bound() -> None:
+    helpers = """module Transfer.Helpers;
+internal u32 Inspect(ref u32 value) => value;
+internal Unit Store(ref u32 destination, u32 value) {
+    destination = value;
+    return;
+}
+"""
+    api = """module Transfer.API;
+import Transfer.Helpers as Local;
+public bool Copy(ref u32 input, ref u32 destination)
+    effects reads(input), writes(destination)
+    ensures result == true
+{
+    let observed = Local.Inspect(ref input);
+    Local.Store(ref destination, observed);
+    return true;
+}
+"""
+    client = """module Client;
+import Transfer.API as API;
+public bool Observe(ref u32 input, ref u32 output)
+    effects reads(input), writes(output)
+    => API.Copy(ref input, ref output);
+"""
+    with TemporaryDirectory(prefix="holdfast-re-evolve-") as tmp:
+        workspace = Path(tmp)
+        provider = release_effects._write_package(
+            workspace,
+            "transfer",
+            "v1",
+            {},
+            {"Transfer.API": ("module.hf", api), "Transfer.Helpers": ("Helpers.hf", helpers)},
+        )
+        consumer = release_effects._write_package(
+            workspace,
+            "client",
+            "v1",
+            {"transfer": "v1"},
+            {"Client": ("module.hf", client)},
+        )
+        lock = workspace / "lock.json"
+
+        # Write-and-restore on reads-only parameter refuses
+        (provider / "Helpers.hf").write_text(
+            helpers.replace(
+                "=> value;",
+                "{\n    let saved = value;\n    value = 0u32;\n    value = saved;\n    return saved;\n}",
+            ),
+            encoding="utf-8",
+        )
+        packages.lock_package(ROOT, workspace, "client", "v1", lock)
+        with raises(HoldFastError) as write_restore:
+            release_effects.check_locked_release_effects(
+                ROOT, workspace, lock, lower_modules=False, replay_rocq=False,
+            )
+        ensure("mutates parameter 'input'" in write_restore.exception.message, f"unexpected: {write_restore.exception}")
+        (provider / "Helpers.hf").write_text(helpers, encoding="utf-8")
+
+        # Widening export bound refuses unchanged client, then updated client passes
+        (provider / "module.hf").write_text(
+            api.replace("reads(input), writes(destination)", "writes(input, destination)"),
+            encoding="utf-8",
+        )
+        packages.lock_package(ROOT, workspace, "client", "v1", lock)
+        with raises(HoldFastError) as widened:
+            release_effects.check_locked_release_effects(
+                ROOT, workspace, lock, lower_modules=False, replay_rocq=False,
+            )
+        ensure("mutates parameter 'input'" in widened.exception.message, f"unexpected: {widened.exception}")
+
+        (consumer / "module.hf").write_text(
+            client.replace("reads(input), writes(output)", "writes(input, output)"),
+            encoding="utf-8",
+        )
+        packages.lock_package(ROOT, workspace, "client", "v1", lock)
+        ok = release_effects.check_locked_release_effects(
+            ROOT, workspace, lock, lower_modules=False, replay_rocq=True,
+        )
+        ensure(ok["rocq_axioms"] == [], f"unexpected axioms: {ok['rocq_axioms']}")
+
+
+def _alias_disambiguation_and_closed_boundaries() -> None:
+    with TemporaryDirectory(prefix="holdfast-re-alias-") as tmp:
+        workspace = Path(tmp)
+        helpers_src = (
+            "module Transfer.Helpers;\n"
+            "import Transfer.Left as Source;\n"
+            "internal u32 Leaf() effects calls(Source.Step) => Source.Step();\n"
+            "internal u32 Forward() => Leaf();\n"
+        )
+        provider = release_effects._write_package(
+            workspace,
+            "transfer",
+            "v1",
+            {},
+            {
+                "Transfer.Left": ("Left.hf", "module Transfer.Left;\npublic u32 Step() effects none => 1u32;\n"),
+                "Transfer.Right": ("Right.hf", "module Transfer.Right;\npublic u32 Step() effects none => 2u32;\n"),
+                "Transfer.Helpers": ("Helpers.hf", helpers_src),
+                "Transfer.API": (
+                    "API.hf",
+                    "module Transfer.API;\n"
+                    "import Transfer.Left { Step as Allowed };\n"
+                    "import Transfer.Helpers as Helpers;\n"
+                    "public u32 Run() effects calls(Allowed) => Helpers.Forward();\n",
+                ),
+            },
+        )
+        client_src = (
+            "module Client;\n"
+            "import Transfer.Left as Chosen;\n"
+            "import Transfer.API as API;\n"
+            "public u32 Run() effects calls(Chosen.Step) => API.Run();\n"
+        )
+        consumer = release_effects._write_package(
+            workspace,
+            "client",
+            "v1",
+            {"transfer": "v1"},
+            {"Client": ("module.hf", client_src)},
+        )
+        lock = workspace / "lock.json"
+        packages.lock_package(ROOT, workspace, "client", "v1", lock)
+        report = release_effects.check_locked_release_effects(
+            ROOT, workspace, lock, lower_modules=False, replay_rocq=True,
+        )
+        corr = cast("dict[str, object]", report["effect_correspondence"])
+        edges = cast("list[dict[str, object]]", corr["cross_module_call_targets"])
+        ensure(
+            any(
+                e["caller_module"] == "Client"
+                and e["target_module"] == "Transfer.Left"
+                and e["target_declaration"] == "Step"
+                for e in edges
+            ),
+            f"canonical Transfer.Left.Step target missing from {edges}",
+        )
+
+        # Same-spelled Step from Transfer.Right under alias Chosen must fail
+        (consumer / "module.hf").write_text(
+            client_src.replace("Transfer.Left", "Transfer.Right"),
+            encoding="utf-8",
+        )
+        packages.lock_package(ROOT, workspace, "client", "v1", lock)
+        with raises(HoldFastError) as wrong_target:
+            release_effects.check_locked_release_effects(
+                ROOT, workspace, lock, lower_modules=False, replay_rocq=False,
+            )
+        ensure("transitively invokes 'Step'" in wrong_target.exception.message, f"unexpected: {wrong_target.exception}")
+
+        # Out-of-package access to internal helper must fail
+        (consumer / "module.hf").write_text(
+            "module Client;\nimport Transfer.Helpers as Local;\n"
+            "public u32 Run() effects none => Local.Forward();\n",
+            encoding="utf-8",
+        )
+        packages.lock_package(ROOT, workspace, "client", "v1", lock)
+        with raises(HoldFastError) as priv_err:
+            release_effects.check_locked_release_effects(
+                ROOT, workspace, lock, lower_modules=False, replay_rocq=False,
+            )
+        ensure("cannot access private declaration 'Local.Forward'" in priv_err.exception.message, f"unexpected: {priv_err.exception}")
+
+        # Restore valid client and verify unannotated recursive/indirect helper fails
+        (consumer / "module.hf").write_text(client_src, encoding="utf-8")
+        for extra in (
+            "internal u32 Indirect(Fn(u32 value) -> u32 callback) => callback(3u32);\n",
+            "internal Nat Recur(Nat n) decreases n => match (n) { 0 => 0, Succ(k) => Recur(k), };\n",
+        ):
+            (provider / "Helpers.hf").write_text(helpers_src + extra, encoding="utf-8")
+            packages.lock_package(ROOT, workspace, "client", "v1", lock)
+            with raises(HoldFastError) as unclosed:
+                release_effects.check_locked_release_effects(
+                    ROOT, workspace, lock, lower_modules=False, replay_rocq=False,
+                )
+            ensure(
+                "recursive or indirect call needs explicit effects" in unclosed.exception.message,
+                f"unexpected: {unclosed.exception}",
+            )
+
+
+def _standalone_sync_lowering_correspondence() -> None:
+    standalone = """module StandaloneSync;
+private u32 Inspect(ref u32 value) => value;
+private Unit Store(ref u32 destination, u32 value) {
+    destination = value;
+    return;
+}
+public bool CopyValue(ref u32 input, ref u32 destination)
+    effects reads(input), writes(destination)
+    ensures result == true
+{
+    let observed = Inspect(ref input);
+    Store(ref destination, observed);
+    return true;
+}
+"""
+    with TemporaryDirectory(prefix="holdfast-re-sync-") as tmp:
+        workspace = Path(tmp)
+        release_effects._write_package(
+            workspace,
+            "standalone",
+            "v1",
+            {},
+            {"StandaloneSync": ("module.hf", standalone)},
+        )
+        lock = workspace / "lock.json"
+        packages.lock_package(ROOT, workspace, "standalone", "v1", lock)
+        report = release_effects.check_locked_release_effects(
+            ROOT, workspace, lock, lower_modules=True, replay_rocq=True,
+        )
+        corr = cast("dict[str, object]", report["effect_correspondence"])
+        mod = cast("dict[str, dict[str, object]]", corr["modules"])["StandaloneSync"]
+        ensure(mod["lowering_scope"] == "standalone-sync-c11", f"unexpected scope: {mod}")
+        ensure(isinstance(mod["lowered_c_sha256"], str) and len(mod["lowered_c_sha256"]) == 64, "missing C digest")
+        ensure(isinstance(mod["source_map_sha256"], str) and len(mod["source_map_sha256"]) == 64, "missing map digest")
+        resolved = cast("list[dict[str, object]]", mod["resolved_calls"])
+        ensure(
+            {(c["caller"], c["callee"]) for c in resolved} == {("CopyValue", "Store")},
+            f"unexpected resolved calls: {resolved}",
+        )
+        copy_decl = next(
+            d for d in cast("list[dict[str, object]]", mod["declarations"]) if d["name"] == "CopyValue"
+        )
+        body_targets = {
+            cast("str", t["declaration"]) for t in cast("list[dict[str, object]]", copy_decl["body_call_targets"])
+        }
+        ensure(body_targets == {"Inspect", "Store"}, f"unexpected body call targets: {body_targets}")
+
+        # Verify lowered C executes cleanly and agrees with direct sync_lowering output
+        _, _, outputs = packages.checked_modules(ROOT, workspace, lock)
+        checked = outputs["StandaloneSync"]
+        lowered = sync_lowering.lower_module(standalone.encode("utf-8"), json.loads(checked.syntax), checked=checked)
+        ensure(
+            lowered.receipt["lowered_c_sha256"] == mod["lowered_c_sha256"],
+            "lowered C digest mismatch between lower_module and effect_correspondence",
+        )
+        c_res = sync_lowering.verify_lowered_c(
+            lowered,
+            """#include <stdio.h>
+int main(void) {
+    unsigned int a = 77U, b = 0U;
+    int r = CopyValue(&a, &b);
+    printf("%d,%u,%u\\n", r, a, b);
+    return 0;
+}
+""",
+        )
+        ensure(c_res["stdout"] == "1,77,77\n", f"unexpected lowered C output: {c_res['stdout']!r}")
+
+
+def _qualify_release_effects_end_to_end() -> None:
+    report = release_effects.qualify_release_effects(ROOT, replay_rocq=True)
+    ensure(report["schema"] == 1 and report["item"] == "Q25ey", f"unexpected header: {report}")
+    ensure(report["accepted"] is True and report["rocq_verified"] is True, f"qualification failed: {report}")
+    rocq = cast("dict[str, object]", report["rocq"])
+    ensure(rocq["theorem_count"] == 8 and rocq["axioms"] == [], f"unexpected rocq report: {rocq}")
+    ensure("pending_external_producers" in report, "missing pending_external_producers")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("release_effects.v satisfies minimal CIC profile and theorem inventory", _host_rocq_profile_check),
+        Case("Rocq ReleaseEffects proofs under minimal CIC and rocqchk", _rocq_release_effects_proofs, lane="toolchain"),
+        Case("mandatory release policy refuses omitted export bounds without TOML flag", _omitted_export_bound_refused, lane="toolchain"),
+        Case("locked helper refactor preserves opaque client and invalidates stale lock", _helper_refactor_and_stale_lock, lane="toolchain"),
+        Case("write-and-restore on reads-only and widened export bound refuse", _write_restore_and_widened_bound, lane="toolchain"),
+        Case("alias disambiguation, internal boundary, and unclosed helper refusals", _alias_disambiguation_and_closed_boundaries, lane="toolchain"),
+        Case("standalone synchronous release module lowers to C11 and binds digests", _standalone_sync_lowering_correspondence, lane="toolchain"),
+        Case("Q25em/Q25ey end-to-end release effects qualification suite", _qualify_release_effects_end_to_end, lane="toolchain"),
+    ]
