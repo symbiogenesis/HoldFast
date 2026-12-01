@@ -78,9 +78,15 @@ def bytecode_interpreter(executable: Path) -> Path:
 
 
 def interpreter_digest(compiled: Build) -> str:
-    runtime_digest = _digest(bytecode_interpreter(compiled.executable))
+    runtime = bytecode_interpreter(compiled.executable)
     toolchain = compiled.receipt.get("toolchain")
-    binaries = toolchain.get("binary_sha256") if isinstance(toolchain, dict) else None
+    if not isinstance(toolchain, dict):
+        raise ValueError("parser interpreter differs from its build")
+    expected = toolchain.get("bytecode_interpreter")
+    if expected is not None and expected != str(runtime):
+        raise ValueError("parser interpreter differs from its build")
+    runtime_digest = _digest(runtime)
+    binaries = toolchain.get("binary_sha256")
     if not isinstance(binaries, dict) or binaries.get("ocamlrun") != runtime_digest:
         raise ValueError("parser interpreter differs from its build")
     return runtime_digest
@@ -137,7 +143,7 @@ def _toolchain(root: Path) -> dict[str, object]:
     if not binary_dir.is_absolute():
         raise ValueError("opam returned a relative tool directory")
     return {"switch": proofenv.MENHIR_SWITCH, "menhir": menhir, "ocamlc": ocaml,
-            "ocamllex": lexer,
+            "ocamllex": lexer, "bytecode_interpreter": str(binary_dir / "ocamlrun"),
             "binary_sha256": {name: _digest(binary_dir / name)
                               for name in ("menhir", "ocamlc", "ocamllex", "ocamlrun")}}
 
@@ -159,12 +165,12 @@ _TOOLCHAIN_CACHE_LOCK = threading.Lock()
 _TOOLCHAIN_CACHE: tuple[tuple[object, ...], dict[str, object]] | None = None
 
 
-def _tool_file_metadata(path: Path) -> tuple[int, int, int, int] | None:
+def _tool_file_metadata(path: Path) -> tuple[int, int, int, int, int] | None:
     try:
         st = path.stat()
     except OSError:
         return None
-    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
 def _cached_toolchain(root: Path) -> dict[str, object]:
@@ -192,7 +198,10 @@ def _inputs(root: Path) -> dict[str, str]:
     return {name: _digest(root / name) for name in INPUT_PATHS}
 
 
-def _commands() -> tuple[list[str], ...]:
+def _commands(tools: dict[str, object]) -> tuple[list[str], ...]:
+    runtime = tools.get("bytecode_interpreter")
+    if not isinstance(runtime, str) or not Path(runtime).is_absolute():
+        raise ValueError("parser toolchain did not select an absolute bytecode interpreter")
     return (["ocamlc", "-c", "ast.ml"],
             ["menhir", *GENERATION_FLAGS, "parser.mly"],
             ["ocamllex", "lexer.mll"],
@@ -200,14 +209,15 @@ def _commands() -> tuple[list[str], ...]:
             ["ocamlc", "-c", "parser.ml"],
             ["ocamlc", "-c", "lexer.ml"],
             ["ocamlc", "-c", "main.ml"],
-            ["ocamlc", "-o", "holdfast-parser", "ast.cmo", "parser.cmo", "lexer.cmo", "main.cmo"])
+            ["ocamlc", "-use-runtime", runtime, "-o", "holdfast-parser",
+             "ast.cmo", "parser.cmo", "lexer.cmo", "main.cmo"])
 
 
 def _compile(root: Path, directory: Path, tools: dict[str, object]) -> Build:
     inputs = _inputs(root)
     for name in SOURCES:
         shutil.copyfile(root / "tools/toolchain/parser" / name, directory / name)
-    commands = _commands()
+    commands = _commands(tools)
     for arguments in commands:
         _run(_opam(arguments), directory)
     if _inputs(root) != inputs:
@@ -221,8 +231,10 @@ def _compile(root: Path, directory: Path, tools: dict[str, object]) -> Build:
         "inputs": inputs, "toolchain": tools, "commands": commands,
         "generated_sha256": outputs, "directory": str(directory),
     }
+    compiled = Build(directory, executable, receipt)
+    interpreter_digest(compiled)
     publish_report(directory / "receipt.json", receipt)
-    return Build(directory, executable, receipt)
+    return compiled
 
 
 def _work_root(root: Path) -> Path:
@@ -302,7 +314,7 @@ def _cache_hit(directory: Path, inputs: dict[str, str], tools: dict[str, object]
                 or receipt.get("scope") != "holdfast-syntax-only-development-parser"
                 or receipt.get("status") != "built" or receipt.get("inputs") != inputs
                 or receipt.get("toolchain") != tools or receipt.get("directory") != str(directory)
-                or receipt.get("commands") != list(_commands())):
+                or receipt.get("commands") != list(_commands(tools))):
             return None
         outputs = receipt.get("generated_sha256")
         if not isinstance(outputs, dict) or set(outputs) != {*GENERATED, "holdfast-parser"}:
@@ -311,9 +323,11 @@ def _cache_hit(directory: Path, inputs: dict[str, str], tools: dict[str, object]
             path = directory / name
             if path.is_symlink() or _digest(path) != outputs[name]:
                 return None
+        compiled = Build(directory, directory / "holdfast-parser", receipt)
+        interpreter_digest(compiled)
     except (OSError, ValueError, TypeError, RecursionError):
         return None
-    return Build(directory, directory / "holdfast-parser", receipt)
+    return compiled
 
 
 def _cache_leased(cache: Path, entry: Path) -> bool:
@@ -361,7 +375,7 @@ def cached_build(root: Path) -> Generator[Build]:
         with _file_lock(cache / "cache.lock", timeout=BUILD_TIMEOUT):
             inputs, tools = _inputs(root), _cached_toolchain(root)
             identity = json.dumps({"inputs": inputs,
-                                   "toolchain": tools, "commands": _commands()}, sort_keys=True)
+                                   "toolchain": tools, "commands": _commands(tools)}, sort_keys=True)
             key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
             entry = _current_cache_entry(cache)
             pointer_damaged = (cache / "current").exists() and entry is None
