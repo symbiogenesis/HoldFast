@@ -700,6 +700,9 @@ def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
                 cur = _rebuild_app(env.defs[head.name].body, args)
                 continue
             head_nf = whnf(env, head, fuel - 1)
+            if isinstance(head_nf, App):
+                head_nf, partial_args = _decompose_app(head_nf)
+                args = partial_args + args
             if isinstance(head_nf, Lam) and args:
                 cur = _rebuild_app(subst(0, args[0], head_nf.body), args[1:])
                 continue

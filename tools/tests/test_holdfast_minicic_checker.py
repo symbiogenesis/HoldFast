@@ -111,6 +111,12 @@ Fixpoint myadd (a : mynat) (b : mynat) : mynat :=
   | myS k => myS (myadd k b)
   end.
 
+Fixpoint add_right (a : mynat) (b : mynat) {struct b} : mynat :=
+  match b return mynat with
+  | myO => a
+  | myS k => myS (add_right a k)
+  end.
+
 Lemma id_poly_twice_eq : forall (x : mybool),
   myeq mybool (id_poly mybool (id_poly mybool x)) x.
 Proof.
@@ -143,6 +149,14 @@ Qed.
 
 Lemma add_one_two_eq :
   myeq mynat (myadd (myS myO) (myS (myS myO))) (myS (myS (myS myO))).
+Proof.
+  exact (myrefl mynat (myS (myS (myS myO)))).
+Qed.
+
+Lemma partial_add_right_eq :
+  myeq mynat
+    ((let add_one : mynat -> mynat := add_right (myS myO) in add_one) (myS (myS myO)))
+    (myS (myS (myS myO))).
 Proof.
   exact (myrefl mynat (myS (myS (myS myO)))).
 Qed.
@@ -234,7 +248,8 @@ def _dual_kernel_rocq_and_minicic_agreement() -> None:
             "Print Assumptions DualKernelCorpus.neg_swapped_true_is_false.\n"
             "Print Assumptions DualKernelCorpus.pair_fst_eq.\n"
             "Print Assumptions DualKernelCorpus.pair_snd_eq.\n"
-            "Print Assumptions DualKernelCorpus.add_one_two_eq.\n",
+            "Print Assumptions DualKernelCorpus.add_one_two_eq.\n"
+            "Print Assumptions DualKernelCorpus.partial_add_right_eq.\n",
             encoding="utf-8",
         )
         report = subprocess.run(
@@ -246,7 +261,7 @@ def _dual_kernel_rocq_and_minicic_agreement() -> None:
             check=True,
             timeout=180,
         )
-        solver_ledger.audit(report.stdout, 6, "DualKernelCorpus", ())
+        solver_ledger.audit(report.stdout, 7, "DualKernelCorpus", ())
         reported_axioms = rocq_cache.check_kernel(directory, ["dual_corpus"])
         ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
