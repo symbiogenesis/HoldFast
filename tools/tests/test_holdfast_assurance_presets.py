@@ -653,7 +653,7 @@ public definition u32 Id(u32 x)
         )
         ensure(explicit_safe.status == "accepted", f"explicit source contract removal refused: {explicit_safe.violations}")
 
-        # 3. Open typed hole & unresolved assertion refusal (even with allow-scratch).
+        # 3. Open goals cannot establish public claims, even with allow-scratch.
         _write_pkg(
             ws,
             "holepkg",
@@ -683,18 +683,38 @@ public u32 WithHole(u32 x)
             {},
             {
                 "AssertMod": """module AssertMod;
-public u32 BadAssert(u32 x) effects none {
-    assert x == x + 1u32;
+public u32 BadAssert(u32 x)
+    effects none
+    ensures result != x
+{
+    assert x != x;
     return x;
 }
 """,
             },
         )
         _lock_root(ws, "assertpkg", "v1", lock)
-        rep_assert = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, safe_pol)
-        ensure(rep_assert.status == "refused", "unresolved assertion goal accepted")
-        ensure(_find_claim(rep_assert, "AssertMod", "BadAssert").status == "unestablished",
-               "unresolved assertion claim not marked unestablished")
+        scratch = assurance_presets.parse_policy({"preset": "safe", "pending_required_goals": "allow-scratch"})
+        rep_assert = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, scratch)
+        ensure(rep_assert.status == "refused"
+               and any("assertion could not be established" in reason for reason in rep_assert.violations),
+               f"proof goal escaped scratch as a contract fact: {rep_assert.violations}")
+        ensure(_find_claim(rep_assert, "AssertMod", "BadAssert", "ensures").status == "unestablished",
+               "unresolved assertion established an exported postcondition")
+
+        _write_pkg(
+            ws,
+            "safetypkg",
+            "v1",
+            {},
+            {"Safety": "module Safety;\npublic u8 Add(u8 a, u8 b) effects none => a + b;\n"},
+        )
+        _lock_root(ws, "safetypkg", "v1", lock)
+        rep_safety = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, scratch)
+        ensure(rep_safety.status == "refused" and any("overflow" in reason for reason in rep_safety.violations),
+               f"unresolved operation safety did not refuse at the overflow check: {rep_safety.violations}")
+        ensure(_find_claim(rep_safety, "Safety", "Add").status == "unestablished",
+               "unresolved overflow still established baseline safety")
 
         # 4. Unapproved transitive internal solver axiom & hidden external assumption.
         _write_pkg(
@@ -808,6 +828,41 @@ public u32 Fast(u32 x)
         claim_after = _find_claim(rep_after, "OptMod", "Fast")
         ensure(not assurance_presets.licenses_optimization(claim_opt, claim_after.binding_sha256),
                "stale optimization license survived proof removal")
+
+
+def _q25bq_invariant_and_evidence_endpoint_refusals() -> None:
+    with TemporaryDirectory() as tmp:
+        ws = Path(tmp)
+        lock = ws / "lock.json"
+        source = """module Handles;
+public record Handle(Nat Id, bool Open) invariant Open;
+
+public Handle OpenHandle(Nat id) effects none => Handle(id, true);
+"""
+        _write_pkg(ws, "handles", "v1", {}, {"Handles": source})
+        _lock_root(ws, "handles", "v1", lock)
+        safe = assurance_presets.parse_policy({"preset": "safe"})
+        report = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, safe, replay=True)
+        ensure(report.status == "accepted", f"supported invariant did not replay: {report.violations}")
+        for endpoint in ("artifact-connected", "production-qualified", "production-qualified-image"):
+            requested = assurance_presets.parse_policy({"preset": "safe", "endpoint": endpoint})
+            report = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, requested)
+            ensure(report.status == "refused" and report.violations[0].startswith(f"missing evidence for endpoint '{endpoint}'"),
+                   f"source-only evidence accepted at {endpoint}: {report.violations}")
+            claim = _find_claim(report, "Handles", "OpenHandle")
+            ensure(claim.status == "unestablished" and claim.establishing_outcome is None,
+                   f"claim was promoted to {endpoint}: {claim}")
+            ensure(not assurance_presets.licenses_optimization(claim, claim.binding_sha256),
+                   f"unsupported evidence at {endpoint} licensed optimization")
+
+        invented = source.replace("Handle(id, true)", "Handle(id, false)")
+        _write_pkg(ws, "handles", "v1", {}, {"Handles": invented})
+        _lock_root(ws, "handles", "v1", lock)
+        report = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, safe)
+        ensure(report.status == "refused" and any("record 'Handle' invariant" in reason for reason in report.violations),
+               f"invented invariant did not refuse at its proof obligation: {report.violations}")
+        claim = _find_claim(report, "Handles", "OpenHandle")
+        ensure(claim.status == "unestablished", f"unsupported invariant yielded an established claim: {claim}")
 
 
 def _q25bp_mixed_assurance_linking() -> None:
@@ -987,5 +1042,6 @@ def cases() -> list[Case]:
         Case("complete-refuses-empty-public-caller-domain", _complete_refuses_empty_public_caller_domain, lane="toolchain"),
         Case("claim-statuses-and-evidence-beside-declaration", _all_four_statuses_and_evidence_formatting, lane="toolchain"),
         Case("q25bq-assurance-policy-refusals-and-freshness", _q25bq_refusals_and_downgrade_and_freshness, lane="toolchain"),
+        Case("q25bq-invariant-and-evidence-endpoint-refusals", _q25bq_invariant_and_evidence_endpoint_refusals, lane="toolchain"),
         Case("q25bp-mixed-assurance-linking-and-foreign-boundary", _q25bp_mixed_assurance_linking, lane="toolchain"),
     ]
