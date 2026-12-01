@@ -33,8 +33,8 @@ LOCK = Path("tools/uv.lock")
 NOTICES = Path("THIRD-PARTY.md")
 UV_BIN_DIR = Path("out/dependency-audit/uv/bin")
 SARIF_READER = Path("tools/toolchain/sarif_reader.py")
+SARIF_OWNER = Path("tools/toolchain/sarif.py")
 GENERATOR = Path("tools/toolchain/generated_tests.py")
-SARIF_SCHEMA = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json"
 TARGETS = {
     "aarch64-pc-windows-msvc": "win_arm64",
     "x86_64-pc-windows-msvc": "win_amd64",
@@ -139,6 +139,30 @@ def _qualification_pins(root: Path) -> dict[str, str]:
 def _generator_pins(root: Path) -> dict[str, str]:
     generator = _object(_literal(root / GENERATOR, "CANDIDATE_VERSIONS"))
     return {name: _string(version) for name, version in generator.items()}
+
+
+def _sarif_schema(root: Path) -> tuple[str, str, bytes]:
+    owner = root / SARIF_OWNER
+    source = _string(_literal(owner, "SCHEMA_URI"))
+    pin = _string(_literal(owner, "SCHEMA_SHA256"))
+    limit = _literal(owner, "MAX_SCHEMA_BYTES")
+    if not isinstance(limit, int) or not 0 < limit <= 4_000_000:
+        raise ValueError("SARIF schema owner does not declare a bounded schema size")
+    return source, pin, get_bytes(source, limit=limit)
+
+
+def _sarif_schema_review(root: Path) -> Finding:
+    name = "OASIS SARIF schema"
+    try:
+        source, pin, data = _sarif_schema(root)
+    except (OSError, ValueError) as error:
+        return Finding("protocol", name, "", "", "error", SARIF_OWNER.as_posix(), str(error))
+    observed = hashlib.sha256(data).hexdigest()
+    if pin != observed:
+        return Finding("protocol", name, pin, observed, "error", source,
+                       "The official schema bytes changed. Review the standard and replay the independent reader.")
+    return Finding("protocol", name, pin, observed, "current", source,
+                   "The official schema bytes match the pinned SHA-256.")
 
 
 def _locked(root: Path) -> dict[str, str]:
@@ -603,7 +627,8 @@ def _replay_sarif(root: Path, scratch: Path, bodies: dict[str, bytes], wheels: d
     for name, wheel in wheels.items():
         (scratch / wheel.filename).write_bytes(bodies[name])
     schema = scratch / "sarif-schema.json"
-    schema.write_bytes(get_bytes(SARIF_SCHEMA))
+    _, _, schema_bytes = _sarif_schema(root)
+    schema.write_bytes(schema_bytes)
     receipt = scratch / "reader.json"
     path = root / SARIF_READER
     original = path.read_bytes()
@@ -805,7 +830,7 @@ def review(root: Path, *, apply: bool, keep: frozenset[str] = frozenset()) -> li
         compare = dict(zip(versions, requests.map(_latest, versions), strict=True))
 
     pip = _pip()
-    findings = [*_runtime(root), pip]
+    findings = [*_runtime(root), pip, _sarif_schema_review(root)]
     external = {**optional, "uv": uv_pin}
     if pip.current:
         external["pip"] = pip.current

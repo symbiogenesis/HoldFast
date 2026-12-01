@@ -242,6 +242,8 @@ exits nonzero on a reported advisory or failed check. A version comparison descr
 available upstream. OS-managed dependencies and tools selected by paths are
 reported against the current environment or the producer that owns their pins.
 Review the qualified upgrades with `git diff` before committing them.
+For GitHub Actions, trace advisories in upstream production npm source locks to
+the bundles executed by the workflows when assessing applicability.
 
 Review each changed pin and the active dependency closure before a release.
 Record the reviewed versions, applicable advisories, the disposition of any
@@ -250,10 +252,10 @@ findings, and the validation performed with the release evidence.
 
 | Inputs | Review |
 | --- | --- |
-| [Python lock](uv.lock) | Run the locked audit and inspect upstream release notes for the changed packages. |
-| [CI actions](../.github/workflows/) and [Python and uv bootstrap](pyproject.toml) | Check advisories for the selected action revisions and interpreter and installer versions. |
-| [Browser bundle and its build inputs](../THIRD-PARTY.md#browser-editor-assets) | Check advisories and bundled dependency notices for the exact npm versions. Rebuild and test the published assets. |
-| [Menhir lock](opam/menhir.lock), [Rocq lock](opam/rocq.lock), [Sail simulator](#native-tooling), and [other qualification tools](../THIRD-PARTY.md) | Check upstream advisories for the locked packages and separately provisioned binaries, wheels, editor clients, and test tools. Recheck recorded hashes and replay the qualification that uses each changed tool. |
+| [Python lock](uv.lock) and [SARIF qualification inputs](../THIRD-PARTY.md#independent-sarif-importer) | Audit the locked packages and verify the OASIS schema's published bytes against the recorded digest. Inspect release notes for changed packages. |
+| [CI actions](../.github/workflows/) and [Python and uv bootstrap](pyproject.toml) | Check advisories for selected action revisions, their upstream production npm locks, and interpreter and installer versions. |
+| [Browser bundle and its build inputs](../THIRD-PARTY.md#browser-editor-assets) | Check advisories and bundled dependency notices for the exact npm versions. Rebuild and test the published assets in the recorded browser runtime. |
+| [Menhir lock](opam/menhir.lock), [Rocq lock](opam/rocq.lock), [Sail simulator](#native-tooling), and [other qualification tools](../THIRD-PARTY.md) | Check advisories for the locked packages, the frozen Ante Cargo lock, and separately provisioned binaries, wheels, and clients. Recheck recorded hashes, including the [copy-service replay inputs](#copy-service-trial-replay), and rerun the affected qualifications. |
 
 <a id="checked-references-in-source-comments"></a>
 

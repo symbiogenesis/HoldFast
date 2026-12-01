@@ -1,20 +1,36 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Audit immutable GitHub Actions references, composite children, and runner labels."""
+"""Audit immutable action references, their runtime inputs, and hosted runners."""
 
 import re
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import quote
 
-from toolchain.dependency_audit import OSV, Finding, get_bytes, github_refs, github_release, osv
+from toolchain.dependency_audit import (
+    OSV,
+    Finding,
+    get_bytes,
+    get_json,
+    github_refs,
+    github_release,
+    osv,
+)
 
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
 _VERSION = re.compile(r"v?\d+\.\d+\.\d+\Z")
 _USES = re.compile(r"^\s*(?:-\s*)?uses:\s*['\"]?([^\s'\"#]+)['\"]?([^\n]*)$", re.MULTILINE)
 _LABEL = re.compile(r"\b(?:ubuntu|windows|macos)-(?:latest|[0-9]+(?:\.[0-9]+)?)(?:-arm)?\b")
 _RUNTIME = re.compile(r"^\s+using:\s*['\"]?([\w-]+)", re.MULTILINE)
+_SHELL = re.compile(r"^[ \t]+shell:[ \t]*['\"]?([\w.-]+)", re.MULTILINE)
+_PAGES_TAR = re.compile(r"^[ \t]+tar[ \t]+\\[ \t]*$", re.MULTILINE)
+_NODE = re.compile(r"node\d+\Z")
+_NPM_NAME = re.compile(r"(?:@[\w.-]+/)?[\w.-]+\Z", re.ASCII)
+_NPM_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?\Z", re.ASCII)
 _API = "https://api.github.com/repos"
 _IMAGES = "https://github.com/actions/runner-images#available-images"
+_RAW = "https://raw.githubusercontent.com"
+_NPM_CATEGORY = "ci/npm"
 
 
 @dataclass(frozen=True)
@@ -56,9 +72,9 @@ def _commit(action: str, tag: str) -> str:
 def _definition(action: Action, pin: str) -> str:
     if action.directory == ".github/workflows" or action.directory.startswith(".github/workflows/"):
         path = quote(action.directory, safe="/")
-        return get_bytes(f"https://raw.githubusercontent.com/{action.name}/{pin}/{path}").decode("utf-8")
+        return get_bytes(f"{_RAW}/{action.name}/{pin}/{path}").decode("utf-8")
     directory = quote(action.directory.strip("/"), safe="/")
-    prefix = f"https://raw.githubusercontent.com/{action.name}/{pin}/"
+    prefix = f"{_RAW}/{action.name}/{pin}/"
     if directory:
         prefix += directory + "/"
     try:
@@ -67,6 +83,88 @@ def _definition(action: Action, pin: str) -> str:
         if not str(error).endswith("HTTP 404"):
             raise
     return get_bytes(prefix + "action.yaml").decode("utf-8")
+
+
+def _npm_lock(source: str) -> set[tuple[str, str]]:
+    lock = get_json(source)
+    packages = lock.get("packages")
+    if lock.get("lockfileVersion") not in (2, 3) or not isinstance(packages, dict) \
+            or not isinstance(packages.get(""), dict):
+        raise ValueError(f"{source} does not contain a supported npm package lock")
+    versions: set[tuple[str, str]] = set()
+    for path, entry in packages.items():
+        if path == "":
+            continue
+        if not isinstance(path, str) or not isinstance(entry, dict):
+            raise ValueError(f"{source} has an invalid package entry")  # noqa: TRY004
+        if entry.get("dev") is True:
+            continue
+        _, marker, installed_name = ("/" + path).rpartition("/node_modules/")
+        name, version = entry.get("name", installed_name), entry.get("version")
+        resolved = entry.get("resolved")
+        registry = isinstance(resolved, str) and resolved.startswith("https://registry.npmjs.org/")
+        if (not marker or not isinstance(name, str) or not _NPM_NAME.fullmatch(name)
+                or not isinstance(version, str) or not _NPM_VERSION.fullmatch(version)
+                or not (registry or (entry.get("inBundle") is True and resolved is None))):
+            raise ValueError(f"{source} has an unsupported production package entry at {path}")
+        versions.add((name, version))
+    return versions
+
+
+def _npm_source(action: Action, pin: str) -> str:
+    prefix = f"{_RAW}/{action.name}/{pin}"
+    directory = quote(action.directory.strip("/"), safe="/")
+    return f"{prefix}/{directory}/package-lock.json" if directory else f"{prefix}/package-lock.json"
+
+
+def _npm_security(source: str) -> set[tuple[str, str]]:
+    matches = osv("npm", sorted(_npm_lock(source)))
+    return {(name, identifier) for (name, _), identifiers in matches.items() for identifier in identifiers}
+
+
+def _runtime_findings(actions: list[Action], shells: set[str]) -> list[Finding]:
+    findings: list[Finding] = []
+    owners: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for action in actions:
+        if not _SHA.fullmatch(action.pin):
+            continue
+        source = _npm_source(action, action.pin)
+        try:
+            definition = _definition(action, action.pin)
+            shells.update(_SHELL.findall(definition))
+            attribution = f"{action.name}@{action.pin}"
+            if action.name == "actions/upload-pages-artifact" and _PAGES_TAR.search(definition):
+                findings.append(Finding("ci", "GitHub runner tar", "tar", "", "ambient", _IMAGES,
+                                        f"The runner supplies tar for {attribution}."))
+            runtimes = sorted({runtime for runtime in _RUNTIME.findall(definition) if _NODE.fullmatch(runtime)})
+            if not runtimes:
+                continue
+            findings.append(Finding("ci", "GitHub Actions Node.js runtime", ", ".join(runtimes), "", "ambient",
+                                    _IMAGES, f"GitHub provides the Node runtime for {attribution}."))
+            versions = _npm_lock(source)
+            for version in versions:
+                owners[version].add(attribution)
+            findings.append(Finding(_NPM_CATEGORY, action.name, action.version, "", "current", source,
+                                    f"Read {len(versions)} exact production versions from the action's source lock."))
+        except (OSError, ValueError) as error:
+            findings.append(Finding(_NPM_CATEGORY, action.name, action.version, "", "error", source, str(error)))
+    findings.extend(Finding("ci", "GitHub runner shell", shell, "", "ambient", _IMAGES,
+                            "The workflow or action selects the shell supplied by the runner.")
+                    for shell in sorted(shells))
+    if owners:
+        try:
+            matches = osv("npm", sorted(owners))
+        except ValueError as error:
+            findings.append(Finding(_NPM_CATEGORY, "OSV advisories", "", "", "error", OSV, str(error)))
+        else:
+            findings.append(Finding(_NPM_CATEGORY, "OSV advisories", str(len(matches)), "", "current", OSV,
+                                    "Checked the production dependency versions in the actions' pinned source locks."))
+            for (name, version), identifiers in matches.items():
+                detail = "Production source lock for " + ", ".join(sorted(owners[(name, version)])) + "."
+                findings.extend(Finding(_NPM_CATEGORY, name, version, "", "security",
+                                        f"https://osv.dev/vulnerability/{identifier}", detail)
+                                for identifier in identifiers)
+    return findings
 
 
 def _license(action: str, pin: str) -> bytes:
@@ -113,6 +211,15 @@ def _new_action(root: Path, action: Action, tag: str, selected: str, definition:
         return "The upstream license bytes changed and require a notice review."
     if osv("GitHub Actions", [(action.name, tag)])[(action.name, tag)]:
         return "OSV reports advisories against the candidate."
+    if any(_NODE.fullmatch(runtime) for runtime in _RUNTIME.findall(candidate)):
+        try:
+            existing = _npm_security(_npm_source(action, action.pin))
+            introduced = _npm_security(_npm_source(action, selected)) - existing
+        except ValueError as error:
+            return f"Could not check the candidate's production npm lock: {error}"
+        if introduced:
+            identifiers = ", ".join(f"{name} ({identifier})" for name, identifier in sorted(introduced))
+            return f"The candidate production npm lock adds OSV advisories: {identifiers}."
     _update(root, action, tag, selected)
     return ""
 
@@ -169,10 +276,12 @@ def review(root: Path, *, apply: bool) -> list[Finding]:
     findings: list[Finding] = []
     pending: list[Action] = []
     labels: set[str] = set()
+    shells: set[str] = set()
     for path in paths:
         text = path.read_text(encoding="utf-8")
         pending.extend(_scan(text, path.relative_to(root).as_posix()))
         labels.update(_LABEL.findall(text))
+        shells.update(_SHELL.findall(text))
     if labels:
         try:
             images = get_bytes("https://raw.githubusercontent.com/actions/runner-images/main/README.md").decode("utf-8")
@@ -186,6 +295,7 @@ def review(root: Path, *, apply: bool) -> list[Finding]:
                                     _IMAGES, str(error)))
     seen: set[Action] = set()
     visited: set[tuple[str, str, str]] = set()
+    effective: dict[tuple[str, str, str], Action] = {}
     while pending:
         action = pending.pop(0)
         if action in seen:
@@ -205,8 +315,11 @@ def review(root: Path, *, apply: bool) -> list[Finding]:
         if key not in visited:
             visited.add(key)
             pending.extend(children)
+        if finding.status == "applied":
+            action = replace(action, pin=_commit(action.name, finding.latest), version=finding.latest)
+        effective[action.name, action.directory, action.pin] = action
     try:
-        _advisories(list(seen), findings)
+        _advisories(list(effective.values()), findings)
     except ValueError as error:
         findings.append(Finding("ci", "OSV", "", "", "error", OSV, str(error)))
-    return findings
+    return [*findings, *_runtime_findings(list(effective.values()), shells)]

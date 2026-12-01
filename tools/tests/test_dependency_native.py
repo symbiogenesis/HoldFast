@@ -43,7 +43,56 @@ def _ocaml_switch_keeps_exact_proof_roots() -> None:
            "compiler planning silently loosened the proof or Findlib pin")
 
 
+def _ante_audits_locked_registry_versions() -> None:
+    root = Path(__file__).resolve().parents[2]
+    revision = native._constant(root, native.ANTE_COMPARE, "ANTEREV")
+    lock = """
+        [[package]]
+        name = "ante"
+        version = "0.1.0"
+
+        [[package]]
+        name = "dep"
+        version = "1.0.0"
+        source = "registry+https://github.com/rust-lang/crates.io-index"
+
+        [[package]]
+        name = "dep"
+        version = "2.0.0"
+        source = "registry+https://github.com/rust-lang/crates.io-index"
+    """
+    with (patch.object(native, "_text", return_value=lock) as fetch,
+          patch.object(native, "osv", return_value={("dep", "1.0.0"): ("RUSTSEC-TEST",),
+                                                     ("dep", "2.0.0"): ()}) as advisory):
+        findings = native._ante_cargo_findings(root)
+    fetch.assert_called_once_with(f"https://raw.githubusercontent.com/{native.ANTE}/{revision}/Cargo.lock")
+    advisory.assert_called_once_with("crates.io", [("dep", "1.0.0"), ("dep", "2.0.0")])
+    ensure([(row.name, row.current, row.status) for row in findings] ==
+           [("Ante Cargo.lock", revision, "current"), ("Ante crate dep", "1.0.0", "security")],
+           "the lock summary or exact affected dependency was lost")
+
+    unrecognized = lock.replace("registry+https://github.com/rust-lang/crates.io-index", "git+https://example.org/dep")
+    with patch.object(native, "_text", return_value=unrecognized), patch.object(native, "osv") as advisory:
+        [finding] = native._ante_cargo_findings(root)
+    ensure(finding.status == "error", "an unsupported Cargo source went unaudited")
+    advisory.assert_not_called()
+
+
+def _copy_trial_reports_frozen_inputs() -> None:
+    root = Path(__file__).resolve().parents[2]
+    revision = native._constant(root, native.COPY_TRIAL, "BASELINE")
+    digest = native._constant(root, native.COPY_TRIAL, "CONFIG_SHA256")
+    upstream = "a" * 40
+    with patch.object(native, "_git_revision", return_value=upstream):
+        row = native._copy_service_finding(root)
+    ensure(row.current == revision and row.latest == upstream and row.status == "manual",
+           "the upstream revision displaced the frozen copy-service source")
+    ensure(digest in row.detail and revision in row.source, "the copy-service input identities are incomplete")
+
+
 def cases() -> list[Case]:
     return [Case("opam-chooses-stable-versions-from-the-package-heading", _stable_opam_version),
             Case("perfetto-hashes-bind-the-exact-release-and-target", _perfetto_release_hash),
-            Case("ocaml-candidate-retains-the-pinned-proof-closure", _ocaml_switch_keeps_exact_proof_roots)]
+            Case("ocaml-candidate-retains-the-pinned-proof-closure", _ocaml_switch_keeps_exact_proof_roots),
+            Case("ante-audits-the-exact-frozen-Cargo-lock", _ante_audits_locked_registry_versions),
+            Case("copy-service-reports-the-frozen-source-and-configuration", _copy_trial_reports_frozen_inputs)]

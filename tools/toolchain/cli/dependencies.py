@@ -3,6 +3,7 @@
 
 import argparse
 import concurrent.futures
+import json
 import os
 import re
 import shutil
@@ -34,7 +35,10 @@ _MANIFEST = re.compile(
     r"(?:pyproject|Cargo|holdfast-package|Pipfile)\.toml|Pipfile|package(?:-lock)?\.json|"
     r"pnpm-lock\.yaml|go\.(?:mod|sum)|Gemfile|Dockerfile(?:\.[^/]+)?|pom\.xml|"
     r"build\.gradle(?:\.kts)?|CMakeLists\.txt|vcpkg\.json|conanfile\.(?:txt|py)|\.gitmodules)\Z")
-_OWNED_MANIFESTS = frozenset({"tools/pyproject.toml", "tools/uv.lock", "tools/editor/textmate/package.json"})
+_OWNED_MANIFESTS = frozenset({"tools/pyproject.toml", "tools/uv.lock"})
+_TEXTMATE_MANIFEST = "tools/editor/textmate/package.json"
+_NPM_DEPENDENCIES = ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
+                     "bundledDependencies", "bundleDependencies")
 _CHECKER_FAILURE = re.compile(rb"^FAIL (ty|ruff|rumdl|zizmor)(?:-config)?:", re.MULTILINE)
 
 
@@ -72,6 +76,14 @@ def _inventory(root: Path, _apply: bool) -> list[Finding]:
     holdfast = [path for path in manifests if path.endswith("/holdfast-package.toml")]
     results = _workspace_packages(root, holdfast)
     for path in manifests:
+        if path == _TEXTMATE_MANIFEST:
+            manifest: object = json.loads((root / path).read_text(encoding="utf-8"))
+            if not isinstance(manifest, dict):
+                raise ValueError(f"{path} does not contain a package manifest")
+            if any(manifest.get(field) for field in _NPM_DEPENDENCIES):
+                results.append(Finding("inventory", "TextMate extension npm dependencies", "", "", "error", path,
+                                       "Add these package dependencies to the browser audit before using them."))
+            continue
         if path not in _OWNED_MANIFESTS and path not in holdfast and not re.fullmatch(r"tools/opam/[^/]+\.lock", path):
             results.append(Finding("inventory", "dependency manifest", "", "", "error", path,
                                    "This tracked manifest needs a dependency audit provider."))
@@ -79,11 +91,14 @@ def _inventory(root: Path, _apply: bool) -> list[Finding]:
 
 
 def _reviewers(origin: Path, browser: Path | None) -> dict[str, Reviewer]:
+    common = Path(os.fsdecode(_git(origin, "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip(b"\r\n"))).parent
+    syntax_inputs = tuple(checkout / "out/highlight-consumers" for checkout in dict.fromkeys((origin, common)))
+    native_origin = origin if (origin / "out/highlight-consumers").is_dir() else common
     return {
         "python": lambda root, apply: dependency_python.review(root, apply=apply),
         "ci": lambda root, apply: dependency_ci.review(root, apply=apply),
-        "browser": lambda root, apply: dependency_browser.review(root, apply=apply, browser=browser),
-        "native": lambda root, apply: dependency_native.review(root, apply=apply, origin=origin),
+        "browser": lambda root, apply: dependency_browser.review(root, apply=apply, browser=browser, inputs=syntax_inputs),
+        "native": lambda root, apply: dependency_native.review(root, apply=apply, origin=native_origin),
         "inventory": _inventory,
     }
 
@@ -264,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
         root = corpus.find_root()
         destination = _report_path(root, args.report) if args.report is not None else None
         revision = _git(root, "rev-parse", "HEAD").decode().strip()
-        browser = args.browser.resolve() if args.browser is not None else (_browser() if args.apply else None)
+        browser = args.browser.resolve() if args.browser is not None else _browser()
         available = _reviewers(root, browser)
         selected = {name: review for name, review in available.items() if not args.only or name in args.only}
         findings = _upgrade(root, selected) if args.apply else _audit(root, selected)

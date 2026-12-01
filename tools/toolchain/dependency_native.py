@@ -36,10 +36,14 @@ NODE = "https://nodejs.org/dist"
 LAUNCHPAD = "https://api.launchpad.net/1.0/ubuntu"
 NOTICE = Path("THIRD-PARTY.md")
 PROOFENV = Path("tools/toolchain/proofenv.py")
+ANTE_COMPARE = Path("tools/toolchain/ante_borrow_compare.py")
+COPY_TRIAL = Path("tools/toolchain/cli/holdfast_copy_trial.py")
 NODE_RUNTIME = Path("tools/toolchain/node_runtime.py")
 TRACE_VIEWER = Path("tools/toolchain/trace_viewer.py")
 PERFETTO = "google/perfetto"
 PERFETTO_FILES = "https://commondatastorage.googleapis.com/perfetto-luci-artifacts"
+ANTE = "jfecher/ante"
+VERIFIEDOS = "symbiogenesis/VerifiedOS"
 NATIVE_TOOLS = ("opam", "cc", "make", "pkg-config", "readelf")
 _OPAM_UPGRADE = {"ocaml-base-compiler", "dune"}
 _OCAML_VERSIONED = {"ocaml", "ocaml-compiler"}
@@ -232,6 +236,57 @@ def _jsonrpc(current_emacs: str) -> Finding:
                     lambda: _emacs_library(_emacs_version(), "jsonrpc"), _BYTE_PIN)
 
 
+def _cargo_registry_pairs(lock: str) -> list[tuple[str, str]]:
+    packages = tomllib.loads(lock).get("package")
+    if not isinstance(packages, list):
+        raise TypeError("Ante Cargo.lock has no package entries")
+    pairs: set[tuple[str, str]] = set()
+    for package in packages:
+        if not isinstance(package, dict):
+            raise TypeError("Ante Cargo.lock has a malformed package entry")
+        registry = package.get("source")
+        name = package.get("name")
+        version = package.get("version")
+        if not isinstance(name, str) or not isinstance(version, str):
+            raise TypeError("Ante Cargo.lock package has no exact identity")
+        if registry is None:
+            continue
+        if registry != "registry+https://github.com/rust-lang/crates.io-index":
+            raise ValueError(f"Ante Cargo.lock package {name} has an unsupported source: {registry}")
+        pairs.add((name, version))
+    if not pairs:
+        raise ValueError("Ante Cargo.lock has no registry dependencies")
+    return sorted(pairs)
+
+
+def _ante_cargo_findings(root: Path) -> list[Finding]:
+    revision = _constant(root, ANTE_COMPARE, "ANTEREV")
+    source = f"https://raw.githubusercontent.com/{ANTE}/{revision}/Cargo.lock"
+    try:
+        matches = osv("crates.io", _cargo_registry_pairs(_text(source)))
+    except (OSError, TypeError, ValueError) as error:
+        return [Finding("comparison", "Ante Cargo.lock", revision, "", "error", source, str(error))]
+    findings = [Finding("comparison", "Ante Cargo.lock", revision, "", "current", source,
+                        f"Checked {len(matches)} exact crates.io package versions across the lock.")]
+    findings.extend(
+        Finding("comparison", f"Ante crate {name}", version, "", "security",
+                f"https://osv.dev/vulnerability/{identifier}",
+                f"{identifier} affects the frozen Ante lock. Review a replacement with the comparison.")
+        for (name, version), identifiers in matches.items() for identifier in identifiers
+    )
+    return findings
+
+
+def _copy_service_finding(root: Path) -> Finding:
+    revision = _constant(root, COPY_TRIAL, "BASELINE")
+    digest = _constant(root, COPY_TRIAL, "CONFIG_SHA256")
+    source = f"https://github.com/{VERIFIEDOS}/blob/{revision}/copy-service/README.md#standalone-source-preparation"
+    detail = f"{_SNAPSHOT} Prepared configuration SHA-256: {digest}."
+    finding = _observe("snapshot", "VerifiedOS copy-service", revision, source,
+                       lambda: _git_revision(VERIFIEDOS), detail, snapshot=True)
+    return replace(finding, detail=detail) if finding.status == "current" else finding
+
+
 def _external_findings(root: Path) -> list[Finding]:
     notice = _read(root, NOTICE)
     release_pins = (
@@ -244,8 +299,8 @@ def _external_findings(root: Path) -> list[Finding]:
         ("nvim-dap", _pin(notice, r"with nvim-dap ([.\d]+)"), "mfussenegger/nvim-dap"),
     )
     snapshots = (
-        ("Ante", _pin(notice, r"builds Ante as an external development tool at revision\s+`(" + _HASH + ")`"), "jfecher/ante"),
-        ("Ante aminicoro", _pin(notice, r"`aminicoro` submodule at\s+`(" + _HASH + ")`"), "jfecher/minicoro"),
+        ("Ante", _constant(root, ANTE_COMPARE, "ANTEREV"), ANTE),
+        ("Ante aminicoro", _constant(root, ANTE_COMPARE, "MINICORO"), "jfecher/minicoro"),
         ("bsp.nvim", _pin(notice, r"with bsp.nvim revision\s+`(" + _HASH + ")`"), "616b2f/bsp.nvim"),
         ("yegappan/lsp", _constant(root, "tools/toolchain/lsp_clients.py", "YEGAPPAN_LSP_COMMIT"), "yegappan/lsp"),
         ("DAP schema", _constant(root, "tools/toolchain/dap_clients.py", "SPEC_REVISION"), "microsoft/debug-adapter-protocol"),
@@ -283,6 +338,7 @@ def _external_findings(root: Path) -> list[Finding]:
                          rust, lambda: f"nightly-{tomllib.loads(_text(rust))['date']}", _SNAPSHOT, snapshot=True),
         lambda: _observe("comparison", "Swift", _constant(root, "tools/toolchain/swift_lending_trial.py", "VERSION"),
                          swift, _swift_version, _SNAPSHOT, snapshot=True),
+        lambda: _copy_service_finding(root),
     ]
     for name, current, repo in release_pins:
         def release(name: str = name, current: str = current, repo: str = repo) -> Finding:
@@ -303,8 +359,9 @@ def _external_findings(root: Path) -> list[Finding]:
         return [*executor.map(lambda check: check(), checks), *_node_security(node)]
 
 
-def _command(root: Path, args: list[str], environment: dict[str, str], *, timeout: int) -> str:
-    result = subprocess.run(args, cwd=root, env=environment, text=True, encoding="utf-8", errors="replace",
+def _command(root: Path, args: list[str], environment: dict[str, str], *, timeout: int,
+             encoding: str = "utf-8") -> str:
+    result = subprocess.run(args, cwd=root, env=environment, text=True, encoding=encoding, errors="replace",
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             check=False, timeout=timeout)
     if result.returncode:
@@ -314,12 +371,17 @@ def _command(root: Path, args: list[str], environment: dict[str, str], *, timeou
 
 def _ambient_findings(root: Path) -> list[Finding]:
     findings: list[Finding] = []
-    for tool in (*NATIVE_TOOLS, "cargo", "git", "node", "rustc", "swiftc"):
+    tools = (*NATIVE_TOOLS, "cargo", "clang", "git", "node", "rustc", "rustup", "swiftc")
+    if sys.platform == "win32":
+        tools = (*tools, "wsl")
+    for tool in tools:
         executable = shutil.which(tool)
         current = "unavailable in this environment"
         if executable is not None:
             try:
-                current = _command(root, [executable, "--version"], os.environ.copy(), timeout=10).strip().split("\n")[0]
+                encoding = "utf-16-le" if tool == "wsl" else "utf-8"
+                output = _command(root, [executable, "--version"], os.environ.copy(), timeout=10, encoding=encoding)
+                current = output.strip().partition("\n")[0]
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 current = str(error)
         findings.append(Finding("host", tool, current, "", "ambient", "tools/README.md",
@@ -626,7 +688,7 @@ def review(root: Path, *, apply: bool, origin: Path | None = None) -> list[Findi
              for path in sorted((root / "tools" / "opam").glob("*.lock"))}
     if not locks:
         raise ValueError("no opam switch locks were found")
-    findings = _opam_findings(locks) + _external_findings(root) + _ambient_findings(root)
+    findings = _opam_findings(locks) + _external_findings(root) + _ante_cargo_findings(root) + _ambient_findings(root)
     if not apply:
         return findings
     upgrades = _opam_upgrade(root, locks, findings)

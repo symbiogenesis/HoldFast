@@ -125,6 +125,45 @@ def _cold_browser_smoke() -> None:
            "browser smoke did not bootstrap the candidate's locked tool environment")
 
 
+def _bundled_babel_version() -> None:
+    package = "node_modules/@babel/helpers"
+    lock = {"name": "dompurify", "version": "3.5.0", "packages": {package: {"version": "7.29.15"}}}
+    with patch.object(dependency_browser, "get_json", return_value=lock):
+        ensure(dependency_browser._babel_version("3.5.0") == "7.29.15",
+               "bundled Babel helper did not use the selected DOMPurify release lock")
+        with raises(ValueError):
+            dependency_browser._babel_version("3.4.17")
+    lock["packages"] = {package: {"version": "^7.29.15"}}
+    with patch.object(dependency_browser, "get_json", return_value=lock), raises(ValueError):
+        dependency_browser._babel_version("3.5.0")
+
+
+def _ambient_browser_version() -> None:
+    browser = Path("browser.exe")
+    result = subprocess.CompletedProcess([], 0, "150.0.8100.1\n", "")
+    with patch.object(dependency_browser.sys, "platform", "win32"), \
+            patch.object(dependency_browser.subprocess, "run", return_value=result) as run:
+        finding = dependency_browser._browser_engine(browser)
+    ensure(finding.current == "150.0.8100.1" and finding.status == "ambient"
+           and run.call_args.args[0][0] == "powershell.exe"
+           and run.call_args.kwargs["env"]["HOLDFAST_AUDIT_BROWSER"] == str(browser),
+           "the browser audit did not read the selected Windows executable's installed version")
+
+
+def _pinned_syntax_tool() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        cached, path_tool = root / "node", root / "different-node"
+        cached.write_bytes(b"pinned tool")
+        path_tool.write_bytes(b"different tool")
+        expected = hashlib.sha256(cached.read_bytes()).hexdigest()
+        with patch.object(dependency_browser.shutil, "which", return_value=str(path_tool)):
+            ensure(dependency_browser._syntax_tool("node", expected, (root,)) == cached.resolve(),
+                   "syntax upgrade ignored the pinned executable supplied by the originating worktree")
+            with raises(ValueError):
+                dependency_browser._syntax_tool("node", expected, ())
+
+
 def cases() -> list[Case]:
     return [
         Case("npm archives require registry SRI and preserve recorded bytes", _checked_archive),
@@ -132,4 +171,7 @@ def cases() -> list[Case]:
         Case("the npm audit independently checks maintainer advisories", _maintainer_advisory_fills_database_gap),
         Case("the npm audit falls back to rendered maintainer advisories", _rendered_advisory_fallback),
         Case("the browser smoke bootstraps the candidate's locked environment", _cold_browser_smoke),
+        Case("the audit reads the bundled Babel helper version from DOMPurify's lock", _bundled_babel_version),
+        Case("the audit observes the browser version without opening an editor window", _ambient_browser_version),
+        Case("syntax upgrades prefer the provisioned executable with the pinned bytes", _pinned_syntax_tool),
     ]
