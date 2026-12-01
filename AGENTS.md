@@ -34,6 +34,15 @@ Follow the local [Git workflow](#git-workflow-and-worktrees) and [validation han
 At the incorporation milestone, read the selected revision's license files. A pin or project lineage alone gives no permission to copy source.
 Record use and distribution in [THIRD-PARTY.md](THIRD-PARTY.md) under the [licensing rules](COPYRIGHT.md#terms-this-tree-does-not-carry).
 
+## Dependency audits
+
+Run `python tools/run.py dependencies` for every dependency audit. On Linux and
+WSL, use `python3`. Use the [full audit and upgrade workflow](tools/README.md#dependency-and-version-policy)
+for release reviews and dependency maintenance. For authorized upgrades, run
+the same command with `--apply` in a clean dedicated worktree. Review its
+report and diff, and resolve any remaining findings with the qualification
+and licensing evidence they require.
+
 ## Before writing source comments
 
 Link local files, sections and declarations with

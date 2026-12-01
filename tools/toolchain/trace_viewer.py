@@ -229,8 +229,11 @@ def check_queries(queries: object, expected: Queries) -> None:
 
 
 def check_version(version: object) -> None:
-    output = _transcript(version)["stdout"]
-    if f"Perfetto {RELEASE}-add693d8b ({REVISION})" not in cast("str", output):
+    banner = cast("str", _transcript(version)["stdout"]).partition("\n")[0]
+    prefix = f"Perfetto {RELEASE}-"
+    suffix = f" ({REVISION})"
+    short = banner.removeprefix(prefix).removesuffix(suffix)
+    if banner != f"{prefix}{short}{suffix}" or len(short) < 7 or not REVISION.startswith(short):
         raise ValueError("independent reader version disagrees with its pinned release")
 
 

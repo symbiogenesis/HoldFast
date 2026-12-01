@@ -1,0 +1,267 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Audit all repository dependency classes and apply validated upgrades on request."""
+
+import argparse
+import concurrent.futures
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+from collections.abc import Callable
+from dataclasses import asdict, replace
+from datetime import UTC, datetime
+from pathlib import Path
+
+from toolchain import (
+    corpus,
+    dependency_browser,
+    dependency_ci,
+    dependency_native,
+    dependency_python,
+)
+from toolchain.atomic import publish_report
+from toolchain.dependency_audit import Finding
+
+type Reviewer = Callable[[Path, bool], list[Finding]]
+
+_FAILURES = (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError)
+_SECTIONS = ("python", "ci", "browser", "native", "inventory")
+_MANIFEST = re.compile(
+    r"(?:[^/]+\.opam|[^/]+\.lock|[^/]+\.lockb|(?:requirements|constraints)[^/]*\.txt|"
+    r"(?:pyproject|Cargo|holdfast-package|Pipfile)\.toml|Pipfile|package(?:-lock)?\.json|"
+    r"pnpm-lock\.yaml|go\.(?:mod|sum)|Gemfile|Dockerfile(?:\.[^/]+)?|pom\.xml|"
+    r"build\.gradle(?:\.kts)?|CMakeLists\.txt|vcpkg\.json|conanfile\.(?:txt|py)|\.gitmodules)\Z")
+_OWNED_MANIFESTS = frozenset({"tools/pyproject.toml", "tools/uv.lock", "tools/editor/textmate/package.json"})
+
+
+def _git(root: Path, *args: str, data: bytes | None = None) -> bytes:
+    result = subprocess.run(["git", *args], cwd=root, input=data, capture_output=True,
+                            stdin=subprocess.DEVNULL if data is None else None,
+                            env=corpus.git_environment(root), timeout=120, check=False)
+    if result.returncode:
+        message = result.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"git {args[0]} failed: {message}")
+    return result.stdout
+
+
+def _names(data: bytes) -> list[str]:
+    return [part.decode("utf-8") for part in data.split(b"\0") if part]
+
+
+def _workspace_packages(root: Path, paths: list[str]) -> list[Finding]:
+    manifests = [(path, tomllib.loads((root / path).read_text(encoding="utf-8"))) for path in paths]
+    revisions = {(doc["name"], doc["revision"]) for _, doc in manifests}
+    if len(revisions) != len(manifests):
+        raise ValueError("More than one tracked manifest declares the same local package revision.")
+    findings = []
+    for path, doc in manifests:
+        for name, pin in doc.get("dependencies", {}).items():
+            known = (name, pin) in revisions
+            findings.append(Finding("inventory", name, pin, "", "current" if known else "error", path,
+                                    "Repository-local package revision." if known else "Local revision is missing."))
+    return findings
+
+
+def _inventory(root: Path, _apply: bool) -> list[Finding]:
+    paths = _names(_git(root, "ls-files", "-z"))
+    manifests = [path for path in paths if _MANIFEST.fullmatch(Path(path).name)]
+    holdfast = [path for path in manifests if path.endswith("/holdfast-package.toml")]
+    results = _workspace_packages(root, holdfast)
+    for path in manifests:
+        if path not in _OWNED_MANIFESTS and path not in holdfast and not re.fullmatch(r"tools/opam/[^/]+\.lock", path):
+            results.append(Finding("inventory", "dependency manifest", "", "", "error", path,
+                                   "This tracked manifest needs a dependency audit provider."))
+    return results
+
+
+def _reviewers(origin: Path, browser: Path | None) -> dict[str, Reviewer]:
+    return {
+        "python": lambda root, apply: dependency_python.review(root, apply=apply),
+        "ci": lambda root, apply: dependency_ci.review(root, apply=apply),
+        "browser": lambda root, apply: dependency_browser.review(root, apply=apply, browser=browser),
+        "native": lambda root, apply: dependency_native.review(root, apply=apply, origin=origin),
+        "inventory": _inventory,
+    }
+
+
+def _failure(section: str, error: BaseException) -> Finding:
+    return Finding(section, "audit coverage", "", "", "error", "", str(error))
+
+
+def _audit(root: Path, reviewers: dict[str, Reviewer]) -> list[Finding]:
+    findings = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(reviewers)) as pool:
+        tasks = {pool.submit(review, root, False): section for section, review in reviewers.items()}
+        for task in concurrent.futures.as_completed(tasks):
+            try:
+                findings.extend(task.result())
+            except _FAILURES as error:
+                findings.append(_failure(tasks[task], error))
+    return findings
+
+
+def _patch(root: Path) -> bytes:
+    return _git(root, "diff", "--binary", "--no-ext-diff", "HEAD", "--")
+
+
+def _restore(root: Path, patch: bytes) -> None:
+    _git(root, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
+    if patch:
+        _git(root, "apply", "--binary", "-", data=patch)
+
+
+def _stage(root: Path, section: str, review: Reviewer) -> tuple[list[Finding], bool]:
+    before = _patch(root)
+    try:
+        findings = review(root, True)
+    except _FAILURES as error:
+        _restore(root, before)
+        return [_failure(section, error)], False
+    if _git(root, "ls-files", "--others", "--exclude-standard", "-z"):
+        raise ValueError(f"{section} left an untracked candidate file")
+    return findings, before != _patch(root)
+
+
+def _validate(root: Path, log: Path) -> bool:
+    python = Path(sys.executable)
+    uv = dependency_python.validation_uv(root)
+    env = os.environ.copy()
+    if uv is not None:
+        env["PATH"] = os.pathsep.join((str(uv.parent), env.get("PATH", "")))
+    env.pop("VIRTUAL_ENV", None)
+    env.pop("UV_PROJECT_ENVIRONMENT", None)
+    workflows = _git(root, "diff", "--name-only", "-z", "HEAD", "--", ".github")
+    with log.open("ab") as stream:
+        stream.write(b"\n== HoldFast candidate validation\n")
+        stream.flush()
+        try:
+            result = subprocess.run([str(python), "tools/run.py", "validate"], cwd=root, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
+                                    timeout=3_000, check=False)
+            if result.returncode != 0:
+                return False
+            if workflows:
+                tool = ["wsl", "-u", "root", "-e", "uv"] if sys.platform == "win32" else [str(uv) if uv else "uv"]
+                result = subprocess.run([*tool, "run", "--project", "tools", "--locked", "--only-group",
+                                         "workflows", "zizmor", "--offline", "--strict-collection", ".github"],
+                                        cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=stream,
+                                        stderr=subprocess.STDOUT, timeout=300, check=False)
+                return result.returncode == 0
+        except (OSError, subprocess.TimeoutExpired) as error:
+            stream.write(f"{error}\n".encode())
+            return False
+    return True
+
+
+def _rejected(findings: list[Finding], log: Path) -> list[Finding]:
+    return [replace(item, status="manual", detail=f"{item.detail} Candidate validation failed. See {log}.".strip())
+            if item.status == "applied" else item for item in findings]
+
+
+def _candidates(root: Path, reviewers: dict[str, Reviewer], log: Path) -> list[Finding]:
+    results: dict[str, list[Finding]] = {}
+    changed = []
+    for section, review in reviewers.items():
+        print(f"Checking {section} dependencies", file=sys.stderr, flush=True)
+        results[section], modified = _stage(root, section, review)
+        if modified:
+            changed.append(section)
+    if changed and not _validate(root, log):
+        _restore(root, b"")
+        for section in changed:
+            before = _patch(root)
+            results[section], modified = _stage(root, section, reviewers[section])
+            if modified and not _validate(root, log):
+                _restore(root, before)
+                results[section] = _rejected(results[section], log)
+                results[section].append(Finding(section, "candidate validation", "", "", "error",
+                                                str(log), "The candidate was rolled back."))
+    return [item for group in results.values() for item in group]
+
+
+def _upgrade(root: Path, reviewers: dict[str, Reviewer]) -> list[Finding]:
+    baseline = _git(root, "rev-parse", "HEAD").decode().strip()
+    if _git(root, "status", "--porcelain", "-z"):
+        raise ValueError("dependency upgrades require a clean repository worktree")
+    output = (root / "out" / "dependency-audit").resolve()
+    if not output.is_relative_to(root):
+        raise ValueError("the dependency audit workspace resolves outside the checkout")
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=output, prefix="validate-", suffix=".log", delete=False) as stream:
+        log = Path(stream.name)
+    with tempfile.TemporaryDirectory(dir=output, prefix="candidate-") as target:
+        stage = Path(target).resolve() / "checkout"
+        _git(root, "worktree", "add", "--detach", "--quiet", str(stage), baseline)
+        try:
+            findings = _candidates(stage, reviewers, log)
+            patch = _patch(stage)
+            if patch:
+                if (_git(root, "rev-parse", "HEAD").decode().strip() != baseline
+                        or _git(root, "status", "--porcelain", "-z")):
+                    raise ValueError("the destination worktree changed during dependency validation")
+                _git(root, "apply", "--check", "--binary", "-", data=patch)
+                _git(root, "apply", "--binary", "-", data=patch)
+        finally:
+            _git(root, "worktree", "remove", "--force", str(stage))
+    return findings
+
+
+def _report_path(root: Path, destination: Path) -> Path:
+    resolved = destination.resolve()
+    if resolved.is_relative_to(root):
+        relative = resolved.relative_to(root)
+        if ".git" in relative.parts or relative.as_posix() in _names(_git(root, "ls-files", "-z")):
+            raise ValueError("dependency report must be outside tracked files and Git metadata")
+    return resolved
+
+
+def _browser() -> Path | None:
+    for name in ("chromium", "chromium-browser", "google-chrome", "microsoft-edge", "msedge"):
+        if (binary := shutil.which(name)) is not None:
+            return Path(binary).resolve()
+    if sys.platform == "win32":
+        for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+            directory = os.environ.get(variable, "")
+            if directory:
+                binary = Path(directory) / "Microsoft/Edge/Application/msedge.exe"
+                if binary.is_file():
+                    return binary.resolve()
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="run.py dependencies", description=__doc__, suggest_on_error=True)
+    parser.add_argument("--apply", action="store_true", help="apply upgrades that pass staged validation")
+    parser.add_argument("--only", choices=_SECTIONS, action="append", help="select a class for targeted work")
+    parser.add_argument("--report", type=Path, help="write a structured JSON report")
+    parser.add_argument("--browser", type=Path, help="select Chromium or Edge for browser upgrade qualification")
+    args = parser.parse_args(argv)
+    try:
+        root = corpus.find_root()
+        destination = _report_path(root, args.report) if args.report is not None else None
+        revision = _git(root, "rev-parse", "HEAD").decode().strip()
+        browser = args.browser.resolve() if args.browser is not None else (_browser() if args.apply else None)
+        available = _reviewers(root, browser)
+        selected = {name: review for name, review in available.items() if not args.only or name in args.only}
+        findings = _upgrade(root, selected) if args.apply else _audit(root, selected)
+        findings.sort(key=lambda item: (item.category, item.name, item.current, item.status, item.source, item.detail))
+        for item in findings:
+            versions = f" {item.current}" if item.current else ""
+            if item.latest and item.latest != item.current:
+                versions += f" -> {item.latest}"
+            print(f"{item.status:8} {item.category}/{item.name}{versions}")
+            for value in (item.detail, item.source):
+                if value:
+                    print(f"         {value}")
+        if destination is not None:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            publish_report(destination, {"schema": 1, "revision": revision, "created_at": datetime.now(UTC).isoformat(),
+                                         "apply": args.apply, "sections": list(selected),
+                                         "findings": [asdict(item) for item in findings]})
+        return int(any(item.status in {"error", "security"} for item in findings))
+    except _FAILURES as error:
+        print(f"Dependency audit failed: {error}", file=sys.stderr)
+        return 1

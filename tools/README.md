@@ -16,6 +16,7 @@ or a command for its options.
 | `python tools/run.py check --fix` | host / guest | Refresh only the generated estimate table in [PLAN.md](../PLAN.md#current-summary), then run all `check` rules |
 | `python tools/run.py markdown` | host / guest | Validate `tools/rumdl.toml` and run closed-world `rumdl` Markdown linting across the corpus |
 | `python tools/run.py typecheck` | host / guest | Typecheck and lint `tools/` under pinned `ty` (`linux` + `win32`) and `ruff` |
+| `python tools/run.py dependencies` | host / guest | Audit the dependency inventory and optionally apply validated upgrades |
 | `python tools/run.py prepare python --path FILE` | host / guest | Order imports in the selected Python files under `tools/` with locked `ruff` |
 | `python tools/run.py prepare markdown --path FILE` | host / guest | Format the selected `.md` files with locked `rumdl` |
 | `python tools/run.py test` | host / guest | Run the `test_*.py` behavioral test suite |
@@ -214,10 +215,31 @@ Linux. For Windows dispatch, `wsl -u root -e python3 --version` must also report
 the required minor. When installing for that WSL user, set `UV_PYTHON_BIN_DIR`
 to `/usr/local/bin` so the dispatcher can find `python3`.
 
-The [dependency audit workflow](../.github/workflows/dependency-audit.yml) checks
-the locked Python dependency groups against public advisories each week. Run
-`uv audit --project tools --locked --preview-features audit-command` from the
-repository root to repeat that check with network access.
+The [dependency audit workflow](../.github/workflows/dependency-audit.yml) runs
+the same dependency command used for local reviews. The audit needs network
+access to upstream registries, release and advisory APIs. It requires the pinned
+Python minor and `uv` for the locked Python advisory check.
+
+```text
+python tools/run.py dependencies --report out/dependency-audit.json
+python tools/run.py dependencies --apply --report out/dependency-upgrades.json
+```
+
+Run the upgrade from a clean dedicated worktree. The command works in a
+disposable checkout, attempts the applicable upgrade paths, validates the
+candidate with `validate`, and applies the resulting diff to the original
+worktree. If combined validation fails, it retries the changed classes
+independently. Validation logs are under `out/dependency-audit/`. Use `--only`
+for targeted diagnosis and `--browser` to select Chromium or Edge for bundle
+qualification when automatic detection is unsuitable. Run from Linux or WSL
+to apply native toolchain upgrades.
+
+The report records pins, candidates, advisories, unavailable checks, and why a
+candidate needs further qualification. The command exits nonzero on a reported
+advisory or failed check. A successful version comparison describes the release
+available upstream. OS-managed dependencies and tools selected by paths are
+reported against the current environment or the producer that owns their pins.
+Review the qualified upgrades with `git diff` before committing them.
 
 Review each changed pin and the active dependency closure before a release.
 Record the reviewed versions, applicable advisories, the disposition of any

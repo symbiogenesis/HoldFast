@@ -11,9 +11,9 @@ on:
 permissions: {}
 
 jobs:
-  python-dependencies:
+  dependencies:
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     permissions:
       contents: read
     steps:
@@ -25,5 +25,5 @@ jobs:
       - name: Set up HoldFast Python tools
         uses: $/.github/actions/setup-toolchain
 
-      - name: Audit locked Python dependencies
-        run: uv audit --project tools --locked --preview-features audit-command
+      - name: Audit repository dependencies
+        run: python tools/run.py dependencies --report out/dependency-audit.json

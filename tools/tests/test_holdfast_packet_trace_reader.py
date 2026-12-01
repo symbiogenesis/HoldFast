@@ -24,7 +24,7 @@ def _observations() -> None:
         def run(path: Path, args: list[str]) -> trace_viewer.Object:
             ensure(path == executable, "another reader was invoked")
             if args == ["--version"]:
-                stdout = "Perfetto v58.2-add693d8b (add693d8b338ba9599dbcbc3e300b1ab8c000897)"
+                stdout = f"Perfetto {trace_viewer.RELEASE}-{trace_viewer.REVISION[:9]} ({trace_viewer.REVISION})"
             else:
                 rows = next(rows for sql, rows in reader.QUERIES.values() if sql == args[2])
                 csv_output = StringIO()

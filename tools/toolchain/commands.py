@@ -13,6 +13,7 @@ class Command:
     description: str
     lane: str = "host"
     host_first_args: frozenset[str] = field(default_factory=frozenset)
+    bootstrap: bool = True
 
     def guest_only(self, argv: list[str]) -> bool:
         """Return whether this invocation needs WSL when launched on Windows."""
@@ -34,6 +35,8 @@ COMMANDS: tuple[Command, ...] = (
             "the tools' own Python, under two pinned checkers"),
     Command("prepare", "toolchain.cli.prepare",
             "format selected Python or Markdown files with locked tools, without builds"),
+    Command("dependencies", "toolchain.cli.dependencies",
+            "audit repository dependencies and optionally apply validated upgrades", bootstrap=False),
     Command("test", "toolchain.cli.test",
             "the HoldFast toolchain's behavioral tests"),
     Command("holdfast", "toolchain.cli.holdfast",

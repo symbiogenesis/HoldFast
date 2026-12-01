@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Verified npm archives and the browser build share the exact replacement path."""
+
+import base64
+import hashlib
+import io
+import json
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.harness import Case, ensure, raises
+from toolchain import dependency_browser, site_monaco
+
+INDEPENDENT_CASES = True
+
+
+def _archive(path: Path, entries: dict[str, bytes]) -> None:
+    with tarfile.open(path, "w:gz") as archive:
+        for name, body in entries.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(body)
+            archive.addfile(member, io.BytesIO(body))
+
+
+def _checked_archive() -> None:
+    body = b"npm package archive"
+    digest = hashlib.sha256(body).hexdigest()
+    integrity = "sha512-" + base64.b64encode(hashlib.sha512(body).digest()).decode("ascii")
+    url = "https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz"
+    release = dependency_browser._Release("dompurify", "3.5.0", {"dist": {"tarball": url, "integrity": integrity}})
+    with tempfile.TemporaryDirectory() as temporary:
+        target = Path(temporary) / "archive.tgz"
+        with patch.object(dependency_browser, "get_bytes", return_value=body) as get:
+            ensure(release.archive(target, expected_sha256=digest) == digest and target.read_bytes() == body,
+                   "archive was not written with its verified SHA-256")
+            get.assert_called_once_with(url, limit=site_monaco._ARCHIVE_LIMIT)
+            with raises(ValueError):
+                release.archive(target, expected_sha256="1" * 64)
+        with patch.object(dependency_browser, "get_bytes", return_value=b"tampered"), raises(ValueError):
+            release.archive(target)
+        ensure(target.read_bytes() == body, "failed verification replaced the existing archive")
+
+
+def _browser_sanitizer() -> None:
+    renderer = b"authoritative editor sanitizer"
+    source_map = b"\n//# sourceMappingURL=ignored.map"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        monaco, esbuild, replacement = (root / name for name in ("monaco.tgz", "esbuild.tgz", "dompurify.tgz"))
+        _archive(monaco, {
+            site_monaco._EDITOR_ENTRY: site_monaco._EDITOR_CONTRIBUTIONS.encode(),
+            site_monaco._DOMPURIFY_ENTRY: b"embedded old sanitizer",
+            **dict.fromkeys(site_monaco._NOTICES.values(), b"reviewed notice"),
+        })
+        _archive(esbuild, {"package/bin/esbuild": b"test build tool"})
+        _archive(replacement, {"package/dist/purify.es.mjs": renderer + source_map})
+
+        def build(command: list[str], *, cwd: Path, **_options: object) -> subprocess.CompletedProcess[bytes]:
+            (cwd / "bundle").mkdir()
+            (cwd / "bundle/editor.js").write_bytes((cwd / site_monaco._DOMPURIFY_ENTRY).read_bytes())
+            return subprocess.CompletedProcess(command, 0)
+
+        work = root / "bundle-work"
+        work.mkdir()
+        with patch.object(site_monaco.subprocess, "run", side_effect=build):
+            files = site_monaco._build(work, monaco, esbuild, "package/bin/esbuild", replacement)
+        ensure(files["editor.js"] == renderer and files["LICENSE.txt"] == b"reviewed notice",
+               "candidate replaced a notice or propagated the obsolete editor sanitizer")
+
+
+def _maintainer_advisory_fills_database_gap() -> None:
+    advisory = "GHSA-hrxw-jjj6-2g2j"
+    published = [{
+        "ghsa_id": advisory,
+        "html_url": f"https://github.com/cure53/DOMPurify/security/advisories/{advisory}",
+        "vulnerabilities": [{
+            "package": {"name": "dompurify", "ecosystem": "npm"},
+            "vulnerable_version_range": "< 3.5.0",
+            "patched_versions": "3.5.0",
+        }],
+    }]
+    with patch.object(dependency_browser, "get_bytes", return_value=json.dumps(published).encode()), \
+            patch.object(dependency_browser, "osv", return_value={}):
+        affected = dependency_browser._advisories({"dompurify": "3.4.17"})
+        clean = dependency_browser._advisories({"dompurify": "3.5.0"})
+    ensure(any(item.status == "security" and advisory in item.source for item in affected),
+           "the first-party advisory was lost when the wider feed had no findings")
+    ensure(all(item.status != "security" for item in clean), "the patched version was reported as affected")
+
+
+def _rendered_advisory_fallback() -> None:
+    repository = "maintainer/fixture"
+    guid = "GHSA-1234-5678-9abc"
+    index = f"https://github.com/{repository}/security/advisories"
+    detail = f"{index}/{guid}"
+    pages = {
+        index: f'<a href="/{repository}/security/advisories/{guid}">Published advisory</a>'.encode(),
+        detail: (b'<h2>Package</h2><span class="f4 color-fg-default text-bold">fixture</span>'
+                 b'<h2>Affected versions</h2><div>&lt; 2.0.0</div>'
+                 b'<h2>Patched versions</h2><div>2.0.0</div>'),
+    }
+
+    def fetch(url: str) -> bytes:
+        if url.startswith("https://api.github.com/"):
+            raise ValueError("anonymous REST quota exhausted")
+        return pages[url]
+
+    with patch.object(dependency_browser, "get_bytes", side_effect=fetch):
+        records = dependency_browser._published_advisories(repository)
+    ensure(records == ((guid, detail, "fixture", "< 2.0.0", "2.0.0"),),
+           "the rate-limited audit failed to use official rendered advisory ranges")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("npm archives require registry SRI and preserve recorded bytes", _checked_archive),
+        Case("the verified browser build swaps the embedded sanitizer", _browser_sanitizer),
+        Case("the npm audit independently checks maintainer advisories", _maintainer_advisory_fills_database_gap),
+        Case("the npm audit falls back to rendered maintainer advisories", _rendered_advisory_fallback),
+    ]

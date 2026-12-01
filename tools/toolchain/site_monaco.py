@@ -4,7 +4,6 @@
 import hashlib
 import json
 import platform
-import shutil
 import subprocess
 import sys
 import tarfile
@@ -31,13 +30,16 @@ _ESBUILD_SHA256 = {
 _BUNDLE_SHA256 = "093105c0b7ff4851b3d0cfc8862e484783af1950146632e60ad8c19eb23719d3"
 _NOTICES = {"LICENSE.txt": "package/LICENSE", "ThirdPartyNotices.txt": "package/ThirdPartyNotices.txt"}
 _REGISTRY = "https://registry.npmjs.org"
+_DOMPURIFY_VERSION = "3.4.17"
+_DOMPURIFY_REPLACEMENT = False
+_DIFF_VERSION = "0.0.2-145"
 _LICENSE_ARCHIVES = {
     "DOMPurify-LICENSE.txt": (
-        f"{_REGISTRY}/dompurify/-/dompurify-3.4.17.tgz",
+        f"{_REGISTRY}/dompurify/-/dompurify-{_DOMPURIFY_VERSION}.tgz",
         "056cbdae276897208b88c21d1d779adfa09ad7be488a2f510a28e900d3bbffe7",
     ),
     "VSCode-Diff-LICENSE.txt": (
-        f"{_REGISTRY}/@vscode/diff/-/diff-0.0.2-145.tgz",
+        f"{_REGISTRY}/@vscode/diff/-/diff-{_DIFF_VERSION}.tgz",
         "a981687d484aa1b9503d4300d365ddd3c4e5a70b4cbf3097c4cd59484eb3ad67",
     ),
 }
@@ -46,6 +48,7 @@ _BABEL_LICENSE_URL = ("https://raw.githubusercontent.com/babel/babel/"
 _BABEL_LICENSE_SHA256 = "4be9d87b56a306293223b490c0d0b245e9e94f39884147bf051a6c7b825aeb30"
 _EDITOR_ENTRY = "package/esm/vs/editor/editor.main.js"
 _EDITOR_CONTRIBUTIONS = "import './contrib/anchorSelect/browser/anchorSelect.js';"
+_DOMPURIFY_ENTRY = "package/esm/vs/base/browser/dompurify/dompurify.js"
 _ARCHIVE_LIMIT = 64 * 1024 * 1024
 _BUNDLE_LIMIT = 16 * 1024 * 1024
 _SUFFIXES = {".css", ".js", ".svg", ".ttf", ".txt", ".wasm"}
@@ -98,20 +101,18 @@ def _download(url: str, destination: Path, expected: str) -> None:
 
 
 def _read_member(archive: tarfile.TarFile, member: str) -> bytes:
-    stream = archive.extractfile(member)
-    if stream is None:
+    entry = archive.getmember(member)
+    if not entry.isfile() or entry.size > _BUNDLE_LIMIT or (stream := archive.extractfile(entry)) is None:
         raise ValueError(f"missing regular archive member {member}")
     with stream:
         return stream.read()
 
 
-def _additional_notices(root: Path, work: Path) -> dict[str, bytes]:
+def _notice_archives(root: Path, work: Path, archives: dict[str, Path]) -> dict[str, bytes]:
     babel = work / "babel-LICENSE.txt"
     _download(_BABEL_LICENSE_URL, babel, _BABEL_LICENSE_SHA256)
     notices = {babel.name: babel.read_bytes()}
-    for name, (url, expected) in _LICENSE_ARCHIVES.items():
-        archive_path = work / f"{name}.tgz"
-        _download(url, archive_path, expected)
+    for name, archive_path in archives.items():
         with tarfile.open(archive_path, "r:gz") as archive:
             notices[name] = _read_member(archive, "package/LICENSE")
     attribution = ("VS Code Codicons by Microsoft and contributors, distributed with Monaco Editor.\n"
@@ -122,11 +123,20 @@ def _additional_notices(root: Path, work: Path) -> dict[str, bytes]:
     return notices
 
 
-def _build(directory: Path, monaco: Path, esbuild: Path, executable_name: str) -> dict[str, bytes]:
+def _build(directory: Path, monaco: Path, esbuild: Path, executable_name: str,
+           replacement: Path | None = None) -> dict[str, bytes]:
     with tarfile.open(monaco, "r:gz") as archive:
-        archive.extractall(directory, members=(entry for entry in archive if entry.name.startswith("package/esm/")),
+        archive.extractall(directory, members=(entry for entry in archive if entry.name.startswith("package/esm/")
+                                               and (entry.isfile() or entry.isdir())),
                            filter="data")
         notices = {name: _read_member(archive, member) for name, member in _NOTICES.items()}
+    if replacement is not None:
+        target = directory / _DOMPURIFY_ENTRY
+        if not target.is_file() or target.is_symlink():
+            raise ValueError("Monaco DOMPurify module moved or changed type")
+        with tarfile.open(replacement, "r:gz") as archive:
+            body = _read_member(archive, "package/dist/purify.es.mjs")
+        target.write_bytes(body.split(b"\n//# sourceMappingURL=", maxsplit=1)[0])
     entry = directory / _EDITOR_ENTRY
     _, anchor, contributions = entry.read_text(encoding="utf-8").partition(_EDITOR_CONTRIBUTIONS)
     if not anchor:
@@ -136,11 +146,7 @@ def _build(directory: Path, monaco: Path, esbuild: Path, executable_name: str) -
                      encoding="utf-8", newline="\n")
     executable = directory / Path(executable_name).name
     with tarfile.open(esbuild, "r:gz") as archive:
-        stream = archive.extractfile(executable_name)
-        if stream is None:
-            raise ValueError("missing esbuild executable")
-        with stream, executable.open("wb") as output:
-            shutil.copyfileobj(stream, output)
+        executable.write_bytes(_read_member(archive, executable_name))
     executable.chmod(0o755)
     command = [str(executable), f"editor=./{_EDITOR_ENTRY}",
                "worker=./package/esm/vs/editor/common/services/editorWebWorkerMain.js",
@@ -151,16 +157,31 @@ def _build(directory: Path, monaco: Path, esbuild: Path, executable_name: str) -
     return {**notices, **{path.name: path.read_bytes() for path in (directory / "bundle").iterdir()}}
 
 
-def prepare(root: Path) -> Path:
-    """Download the exact inputs, build in isolation and atomically publish the reviewed bundle."""
-    target = _bundle_path(root)
-    if assets(root):
-        return target
+def _esbuild_platform() -> tuple[str, str]:
     architecture = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}
     package = f"{sys.platform}-{architecture.get(platform.machine().lower(), '')}"
     if package not in _ESBUILD_SHA256:
         raise ValueError("Monaco preparation requires a Linux or Windows x64 or ARM64 host")
     executable = "package/esbuild.exe" if sys.platform == "win32" else "package/bin/esbuild"
+    return package, executable
+
+
+def _write_bundle(path: Path, files: dict[str, bytes]) -> None:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, body in sorted(files.items()):
+            archive.writestr(name, body)
+
+
+def _replacement(archives: dict[str, Path], enabled: bool) -> Path | None:
+    return archives["DOMPurify-LICENSE.txt"] if enabled else None
+
+
+def prepare(root: Path) -> Path:
+    """Download the exact inputs, build in isolation and atomically publish the reviewed bundle."""
+    target = _bundle_path(root)
+    if assets(root):
+        return target
+    package, executable = _esbuild_platform()
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="prepare-", dir=target.parent) as temporary:
         work = Path(temporary)
@@ -168,11 +189,13 @@ def prepare(root: Path) -> Path:
         esbuild = work / "esbuild.tgz"
         _download(f"{_REGISTRY}/monaco-editor/-/monaco-editor-{MONACO_VERSION}.tgz", monaco, _MONACO_SHA256)
         _download(f"{_REGISTRY}/@esbuild/{package}/-/{package}-{ESBUILD_VERSION}.tgz", esbuild, _ESBUILD_SHA256[package])
-        files = _build(work, monaco, esbuild, executable)
-        files.update(_additional_notices(root, work))
+        archives = {name: work / f"{name}.tgz" for name in _LICENSE_ARCHIVES}
+        for name, (url, expected) in _LICENSE_ARCHIVES.items():
+            _download(url, archives[name], expected)
+        replacement = _replacement(archives, _DOMPURIFY_REPLACEMENT)
+        files = _build(work, monaco, esbuild, executable, replacement)
+        files.update(_notice_archives(root, work, archives))
         with atomic_path(target) as pending:
-            with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED) as archive:
-                for name, body in sorted(files.items()):
-                    archive.writestr(name, body)
+            _write_bundle(pending, files)
             _read_bundle(pending)
     return target

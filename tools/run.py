@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     if command.guest_only(rest) and sys.platform == "win32":
         return _in_guest(root, command, rest)
 
-    if (code := toolenv.bootstrap(root, args)) is not None:
+    if command.bootstrap and (code := toolenv.bootstrap(root, args)) is not None:
         return code
 
     module = import_module(command.module)

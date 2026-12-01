@@ -24,7 +24,7 @@ DIGEST = hashlib.sha256(READER_BYTES).hexdigest()
 def _reader(path: Path, arguments: list[str]) -> viewer.Object:
     ensure(path.read_bytes() == READER_BYTES, "qualification launched another reader")
     if arguments == ["--version"]:
-        output = f"Perfetto v58.2-add693d8b ({viewer.REVISION})\nTrace Processor RPC API version: 14\n"
+        output = f"Perfetto {viewer.RELEASE}-{viewer.REVISION[:8]} ({viewer.REVISION})\nTrace Processor RPC API version: 14\n"
     else:
         ensure(arguments[0] == "query" and len(arguments) == 3, "unexpected reader arguments")
         document = json.loads(Path(arguments[1]).read_text(encoding="utf-8"))
@@ -75,7 +75,7 @@ def _wrong_results_and_late_changes() -> None:
                     output = cast("str", result["stdout"])
                     replacements = {"duration": ("13000", "13001"), "worker": ("0,1,1", "0,2,1"),
                                     "nesting": ("5000,1,1,1", "5000,0,1,1"),
-                                    "counter": ("12000,48", "12000,49"), "version": ("v58.2", "v58.1")}
+                                    "counter": ("12000,48", "12000,49"), "version": (viewer.RELEASE, "v0.0")}
                     before, after = replacements[chosen]
                     result["stdout"] = output.replace(before, after)
                     return result
