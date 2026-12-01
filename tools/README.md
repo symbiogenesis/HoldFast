@@ -184,8 +184,8 @@ headers in Linux or WSL. On Ubuntu, the packages are `opam`, `build-essential`,
 From the HoldFast checkout, create and import the switches using the default repository.
 
 ```sh
-opam switch create holdfast-menhir-20260209-ocaml-5.4.1 --repos=default --empty --no-switch
-opam switch import tools/opam/menhir.lock --switch=holdfast-menhir-20260209-ocaml-5.4.1
+opam switch create holdfast-menhir-20260209-ocaml-5.5.2 --repos=default --empty --no-switch
+opam switch import tools/opam/menhir.lock --switch=holdfast-menhir-20260209-ocaml-5.5.2
 opam switch create holdfast-rocq-9.3.0-ocaml-5.4.1 --repos=default --empty --no-switch
 opam switch import tools/opam/rocq.lock --switch=holdfast-rocq-9.3.0-ocaml-5.4.1
 ```

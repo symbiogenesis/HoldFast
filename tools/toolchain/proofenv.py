@@ -24,7 +24,7 @@ VOLATILE_FILESYSTEMS: frozenset[str] = frozenset({"tmpfs", "ramfs"})
 MOUNTINFO = Path("/proc/self/mountinfo")
 
 MENHIR_VERSION = "20260209"
-MENHIR_OCAML_VERSION = "5.4.1"
+MENHIR_OCAML_VERSION = "5.5.2"
 ROCQ_OCAML_VERSION = "5.4.1"
 OPAM_LOCKS = Path(__file__).resolve().parents[1] / "opam"
 

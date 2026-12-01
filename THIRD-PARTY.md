@@ -272,7 +272,7 @@ The independent [proof switch](tools/opam/rocq.lock) installs Rocq 9.3.0
 and Stdlib 9.2.0. OCaml uses LGPL-2.1-or-later with the OCaml linking exception.
 Rocq core and Stdlib use LGPL-2.1-only. The installed toolchains stay in local
 opam prefixes.
-[Menhir OCaml 5.4.1 license](https://github.com/ocaml/ocaml/blob/5.4.1/LICENSE)
+[Menhir OCaml 5.5.2 license](https://github.com/ocaml/ocaml/blob/5.5.2/LICENSE)
 · [Rocq OCaml 5.4.1 license](https://github.com/ocaml/ocaml/blob/5.4.1/LICENSE)
 · [Rocq license](https://github.com/rocq-prover/rocq/blob/V9.3.0/LICENSE)
 · [Stdlib license](https://github.com/rocq-prover/stdlib/blob/V9.2.0/LICENSE)
