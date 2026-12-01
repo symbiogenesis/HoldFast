@@ -580,7 +580,7 @@ public u32 CallAdd(u32 x)
     lowered = sync_lowering.lower_module(source, parsed, checked=checked)
     c_lines = lowered.c_source.splitlines()
     fn_start = next(i for i, ln in enumerate(c_lines, 1) if "AddAndDouble(" in ln and ln.rstrip().endswith("{"))
-    checked_add_line = next(i for i, ln in enumerate(c_lines[fn_start:], fn_start + 1) if "holdfast_checkedadd_u32(a, b)" in ln)
+    checked_add_line = next(i for i, ln in enumerate(c_lines[fn_start:], fn_start + 1) if "holdfast_sync_checkedadd_u32(" in ln and "a, b)" in ln)
     hit = sync_lowering.lookup_source_for_c_line(lowered.source_map, checked_add_line)
     ensure(
         hit is not None and hit["declaration"] == "AddAndDouble",

@@ -210,6 +210,41 @@ _EXPECTED_STDOUT: Final[str] = (
     "sr=6,105 eff=6,117:17,50 ltr=14,16:13,14 ok=1:6,111 err=0:1:5,100 fv=5,105 comp=52:1,12\n"
 )
 
+_CCOMP_QUALIFICATION_DRIVER_C: Final[str] = """\
+int main(void) {
+    struct holdfast_ByteBox b1 = {5U, 100U}, r1 = {0};
+    TwoPhaseSelfRead(&r1, &b1);
+    if (r1.Count != 6U || r1.Accum != 105U) return 1;
+
+    struct holdfast_ByteBox b2 = {5U, 100U}, o2 = {7U, 50U}, r2 = {0};
+    TwoPhaseEffectfulArg(&r2, &b2, &o2);
+    if (r2.Count != 6U || r2.Accum != 117U || o2.Count != 17U || o2.Accum != 50U) return 2;
+
+    struct holdfast_ByteBox b_ltr = {1U, 2U}, o_l = {3U, 0U}, o_r = {4U, 0U}, r_ltr = {0};
+    TwoPhaseLeftToRightPair(&r_ltr, &b_ltr, &o_l, &o_r);
+    if (r_ltr.Count != 14U || r_ltr.Accum != 16U || o_l.Count != 13U || o_r.Count != 14U) return 3;
+
+    struct holdfast_ByteBox b3_ok = {5U, 100U};
+    struct holdfast_result_ByteBox__ArithmeticError res_ok = {0};
+    TwoPhaseCancelOnError(&res_ok, &b3_ok, 10U);
+    if (!res_ok.is_ok || b3_ok.Count != 6U || b3_ok.Accum != 111U) return 4;
+
+    struct holdfast_ByteBox b3_err = {5U, 100U};
+    struct holdfast_result_ByteBox__ArithmeticError res_err = {0};
+    TwoPhaseCancelOnError(&res_err, &b3_err, 255U);
+    if (res_err.is_ok || res_err.err != 1 || b3_err.Count != 5U || b3_err.Accum != 100U) return 5;
+
+    struct holdfast_ByteBox b4 = {5U, 100U}, r4 = {0};
+    TwoPhaseDisjointFieldView(&r4, &b4);
+    if (r4.Count != 5U || r4.Accum != 105U) return 6;
+
+    struct holdfast_ByteBox trk = {0U, 0U}, oth = {2U, 0U};
+    unsigned char r5 = TwoPhaseComputedReceiver(&trk, &oth);
+    if (r5 != 52U || trk.Count != 1U || oth.Count != 12U) return 7;
+    return 0;
+}
+"""
+
 
 def _check_negative_neighbors(compiled: parser.Build) -> list[dict[str, object]]:
     results: list[dict[str, object]] = []
@@ -309,7 +344,12 @@ def qualify_two_phase_lowering(
     lowered = sync_lowering.lower_module(QUALIFICATION_SOURCE, parsed, checked=checked)
     two_phase_calls = _verify_two_phase_receipts(lowered)
 
-    exec_report = sync_lowering.verify_lowered_c(lowered, _QUALIFICATION_DRIVER_C, ccomp_path=resolved_ccomp)
+    exec_report = sync_lowering.verify_lowered_c(
+        lowered,
+        _QUALIFICATION_DRIVER_C,
+        ccomp_path=resolved_ccomp,
+        ccomp_driver_c=_CCOMP_QUALIFICATION_DRIVER_C,
+    )
     if exec_report["stdout"] != _EXPECTED_STDOUT:
         raise ValueError(
             f"two-phase qualification C11 output mismatch:\n"

@@ -493,39 +493,121 @@ static inline void holdfast_span_copy_prefix(
     }
 }
 
-static inline struct holdfast_result_usize_cap holdfast_tb_write_char(
+static inline void holdfast_slots_u32_init_out(
+    struct holdfast_slots_u32 *out, unsigned long base, unsigned long capacity,
+    unsigned int *data, unsigned int *rep_staging) {
+    out->base = base;
+    out->capacity = capacity;
+    out->live_count = 0UL;
+    out->tag = 1;
+    out->perm_read = 1;
+    out->perm_write = 1;
+    out->data = data;
+    out->rep_staging = rep_staging;
+    out->has_rep_copy = 0;
+    out->rep_copied_from_base = 0UL;
+    out->rep_copied_count = 0UL;
+}
+
+static inline void holdfast_sync_tb_init(struct holdfast_text_builder *tb, unsigned long cap) {
+    unsigned long i;
+    tb->capacity = (cap <= HOLDFAST_TB_INLINE_MAX) ? cap : HOLDFAST_TB_INLINE_MAX;
+    tb->written = 0UL;
+    tb->fits = 1;
+    for (i = 0UL; i < HOLDFAST_TB_INLINE_MAX; i += 1UL) tb->bytes[i] = 0U;
+}
+
+static inline int holdfast_sync_tb_write_bytes(
+    struct holdfast_text_builder *tb, const unsigned char *src, unsigned long len) {
+    unsigned long i;
+    if (len > tb->capacity - tb->written || !holdfast_utf8_valid(src, len)) {
+        return 0;
+    }
+    for (i = 0UL; i < len; i += 1UL) {
+        tb->bytes[tb->written + i] = src[i];
+    }
+    tb->written += len;
+    tb->fits = 1;
+    return 1;
+}
+
+static inline int holdfast_sync_tb_write_usize(
+    struct holdfast_text_builder *tb, unsigned long val) {
+    unsigned char buf[24];
+    unsigned long n = 0UL;
+    unsigned long i;
+    unsigned char rev[24];
+    if (val == 0UL) { buf[0] = (unsigned char)'0'; return holdfast_sync_tb_write_bytes(tb, buf, 1UL); }
+    while (val > 0UL) { rev[n++] = (unsigned char)('0' + (val % 10UL)); val /= 10UL; }
+    for (i = 0UL; i < n; i += 1UL) buf[i] = rev[n - 1UL - i];
+    return holdfast_sync_tb_write_bytes(tb, buf, n);
+}
+
+static inline int holdfast_sync_tb_write_u8(
+    struct holdfast_text_builder *tb, unsigned char val) {
+    return holdfast_sync_tb_write_usize(tb, (unsigned long)val);
+}
+
+static inline int holdfast_sync_tb_write_i32(
+    struct holdfast_text_builder *tb, int val) {
+    unsigned char buf[24];
+    unsigned long n = 0UL;
+    unsigned long mag;
+    unsigned long i;
+    unsigned char rev[24];
+    if (val >= 0) return holdfast_sync_tb_write_usize(tb, (unsigned long)val);
+    buf[0] = (unsigned char)'-';
+    mag = (0UL - (unsigned long)(unsigned int)val) & 0xFFFFFFFFUL;
+    while (mag > 0UL) { rev[n++] = (unsigned char)('0' + (mag % 10UL)); mag /= 10UL; }
+    for (i = 0UL; i < n; i += 1UL) buf[1UL + i] = rev[n - 1UL - i];
+    return holdfast_sync_tb_write_bytes(tb, buf, 1UL + n);
+}
+
+static inline int holdfast_sync_tb_write_bool(
+    struct holdfast_text_builder *tb, int val) {
+    if (val) {
+        const unsigned char t[4] = {'t', 'r', 'u', 'e'};
+        return holdfast_sync_tb_write_bytes(tb, t, 4UL);
+    }
+    {
+        const unsigned char f[5] = {'f', 'a', 'l', 's', 'e'};
+        return holdfast_sync_tb_write_bytes(tb, f, 5UL);
+    }
+}
+
+static inline int holdfast_sync_tb_write_char(
     struct holdfast_text_builder *tb, unsigned int cp) {
     unsigned char buf[4];
     if (cp <= 0x7FU) {
         buf[0] = (unsigned char)cp;
-        return holdfast_tb_write_bytes(tb, buf, 1UL);
+        return holdfast_sync_tb_write_bytes(tb, buf, 1UL);
     }
     if (cp <= 0x7FFU) {
         buf[0] = (unsigned char)(0xC0U | (cp >> 6U));
         buf[1] = (unsigned char)(0x80U | (cp & 0x3FU));
-        return holdfast_tb_write_bytes(tb, buf, 2UL);
+        return holdfast_sync_tb_write_bytes(tb, buf, 2UL);
     }
     if (cp <= 0xFFFFU) {
         buf[0] = (unsigned char)(0xE0U | (cp >> 12U));
         buf[1] = (unsigned char)(0x80U | ((cp >> 6U) & 0x3FU));
         buf[2] = (unsigned char)(0x80U | (cp & 0x3FU));
-        return holdfast_tb_write_bytes(tb, buf, 3UL);
+        return holdfast_sync_tb_write_bytes(tb, buf, 3UL);
     }
     buf[0] = (unsigned char)(0xF0U | (cp >> 18U));
     buf[1] = (unsigned char)(0x80U | ((cp >> 12U) & 0x3FU));
     buf[2] = (unsigned char)(0x80U | ((cp >> 6U) & 0x3FU));
     buf[3] = (unsigned char)(0x80U | (cp & 0x3FU));
-    return holdfast_tb_write_bytes(tb, buf, 4UL);
+    return holdfast_sync_tb_write_bytes(tb, buf, 4UL);
 }
 
-static inline struct holdfast_result_usize_cap holdfast_tb_write_i64(
+static inline int holdfast_sync_tb_write_i64(
     struct holdfast_text_builder *tb, long val) {
     unsigned char buf[24];
     unsigned char rev[24];
     unsigned long n = 0UL;
     unsigned long mag;
     unsigned long i;
-    if (val >= 0L) return holdfast_tb_write_usize(tb, (unsigned long)val);
+    if (val >= 0L) return holdfast_sync_tb_write_usize(tb, (unsigned long)val);
     buf[0] = (unsigned char)'-';
     mag = 0UL - (unsigned long)val;
     while (mag > 0UL) {
@@ -533,10 +615,10 @@ static inline struct holdfast_result_usize_cap holdfast_tb_write_i64(
         mag /= 10UL;
     }
     for (i = 0UL; i < n; i += 1UL) buf[1UL + i] = rev[n - 1UL - i];
-    return holdfast_tb_write_bytes(tb, buf, 1UL + n);
+    return holdfast_sync_tb_write_bytes(tb, buf, 1UL + n);
 }
 
-static inline struct holdfast_result_usize_cap holdfast_tb_write_hex(
+static inline int holdfast_sync_tb_write_hex(
     struct holdfast_text_builder *tb, unsigned long val, unsigned long min_w, int upper) {
     unsigned char buf[24];
     unsigned char rev[24];
@@ -551,10 +633,10 @@ static inline struct holdfast_result_usize_cap holdfast_tb_write_hex(
         rev[n++] = (unsigned char)'0';
     }
     for (i = 0UL; i < n; i += 1UL) buf[i] = rev[n - 1UL - i];
-    return holdfast_tb_write_bytes(tb, buf, n);
+    return holdfast_sync_tb_write_bytes(tb, buf, n);
 }
 
-static inline struct holdfast_result_usize_cap holdfast_tb_write_bin(
+static inline int holdfast_sync_tb_write_bin(
     struct holdfast_text_builder *tb, unsigned long val) {
     unsigned char buf[64];
     unsigned char rev[64];
@@ -565,11 +647,228 @@ static inline struct holdfast_result_usize_cap holdfast_tb_write_bin(
         val >>= 1U;
     } while (val > 0UL);
     for (i = 0UL; i < n; i += 1UL) buf[i] = rev[n - 1UL - i];
-    return holdfast_tb_write_bytes(tb, buf, n);
+    return holdfast_sync_tb_write_bytes(tb, buf, n);
 }
 
+static inline void holdfast_sync_char_try_from_u32(
+    struct holdfast_result_char_conv *out, unsigned int c) {
+    out->is_ok = 0;
+    out->err = 0;
+    out->ok = 0U;
+    if (c > 0x10FFFFU || (c >= 0xD800U && c <= 0xDFFFU)) {
+        out->err = HF_CONV_OUT_OF_RANGE;
+        return;
+    }
+    out->is_ok = 1;
+    out->ok = c;
+}
+""" + _emit_out_ptr_primitive_helpers() + """
 #endif /* HOLDFAST_SYNC_EXTRA_HELPERS_H */
 """
+
+
+def _emit_out_ptr_primitive_helpers() -> str:
+    """Emit out-pointer and scalar arithmetic/conversion helpers free of struct-by-value returns."""
+    lines: list[str] = []
+    for spec in runtime_primitives.INT_WIDTHS:
+        w = spec.name
+        c_ty = spec.c_type
+        u_ty = spec.unsigned_c_type
+        bits = spec.bits
+        lo = spec.min_val
+        hi = spec.max_val
+        if spec.signed:
+            lo_lit = f"(-{abs(lo) - 1}L - 1L)" if bits == 64 else f"({lo})"
+            hi_lit = f"{hi}L" if bits == 64 else f"{hi}"
+        else:
+            lo_lit = "0UL" if bits == 64 else "0U"
+            hi_lit = f"{hi}UL" if bits == 64 else f"{hi}U"
+        mask_expr = "(~0UL)" if bits == 64 else f"((1UL << {bits}) - 1UL)"
+
+        lines.extend([
+            f"static inline void holdfast_sync_checkedadd_{w}(struct holdfast_result_{w}_arith *out, {c_ty} a, {c_ty} b) {{",
+            f"    {c_ty} sum = holdfast_wrappingadd_{w}(a, b);",
+            f"    out->is_ok = 0; out->err = 0; out->ok = ({c_ty})0;",
+        ])
+        if spec.signed:
+            lines.append("    if ((b > 0 && a > " + hi_lit + " - b) || (b < 0 && a < " + lo_lit + " - b)) {")
+        else:
+            lines.append("    if (sum < a) {")
+        lines.extend([
+            "        out->err = HF_ARITH_OVERFLOW; return;",
+            "    }",
+            "    out->is_ok = 1; out->ok = sum;",
+            "}",
+            f"static inline void holdfast_sync_checkedsub_{w}(struct holdfast_result_{w}_arith *out, {c_ty} a, {c_ty} b) {{",
+            f"    {c_ty} diff = holdfast_wrappingsub_{w}(a, b);",
+            f"    out->is_ok = 0; out->err = 0; out->ok = ({c_ty})0;",
+        ])
+        if spec.signed:
+            lines.append("    if ((b > 0 && a < " + lo_lit + " + b) || (b < 0 && a > " + hi_lit + " + b)) {")
+        else:
+            lines.append("    if (a < b) {")
+        lines.extend([
+            "        out->err = HF_ARITH_OVERFLOW; return;",
+            "    }",
+            "    out->is_ok = 1; out->ok = diff;",
+            "}",
+            f"static inline void holdfast_sync_checkedmul_{w}(struct holdfast_result_{w}_arith *out, {c_ty} a, {c_ty} b) {{",
+            f"    {c_ty} prod = holdfast_wrappingmul_{w}(a, b);",
+            f"    out->is_ok = 0; out->err = 0; out->ok = ({c_ty})0;",
+        ])
+        if spec.signed:
+            lines.extend([
+                "    if (a == 0 || b == 0) { out->is_ok = 1; out->ok = 0; return; }",
+                f"    if ((a == ({c_ty})-1 && b == ({c_ty}){lo_lit}) || (b == ({c_ty})-1 && a == ({c_ty}){lo_lit})) {{",
+                "        out->err = HF_ARITH_OVERFLOW; return;",
+                "    }",
+                "    if ((a > 0 && b > 0 && a > " + hi_lit + " / b) ||",
+                "        (a > 0 && b < 0 && b < " + lo_lit + " / a) ||",
+                "        (a < 0 && b > 0 && a < " + lo_lit + " / b) ||",
+                "        (a < 0 && b < 0 && a < " + hi_lit + " / b)) {",
+                "        out->err = HF_ARITH_OVERFLOW; return;",
+                "    }",
+            ])
+        else:
+            lines.append(f"    if (b != 0 && a > ({c_ty})({hi_lit}) / b) {{ out->err = HF_ARITH_OVERFLOW; return; }}")
+        lines.extend([
+            "    out->is_ok = 1; out->ok = prod;",
+            "}",
+            f"static inline void holdfast_sync_checkedneg_{w}(struct holdfast_result_{w}_arith *out, {c_ty} a) {{",
+            f"    out->is_ok = 0; out->err = 0; out->ok = ({c_ty})0;",
+        ])
+        if spec.signed:
+            lines.append(f"    if (a == ({c_ty}){lo_lit}) {{ out->err = HF_ARITH_OVERFLOW; return; }}")
+            lines.append(f"    out->is_ok = 1; out->ok = ({c_ty})(-a);")
+        else:
+            lines.append("    if (a != 0) { out->err = HF_ARITH_OVERFLOW; return; }")
+            lines.append(f"    out->is_ok = 1; out->ok = ({c_ty})0;")
+        lines.extend([
+            "}",
+            f"static inline void holdfast_sync_checkeddiv_{w}(struct holdfast_result_{w}_arith *out, {c_ty} a, {c_ty} b) {{",
+            f"    out->is_ok = 0; out->err = 0; out->ok = ({c_ty})0;",
+            "    if (b == 0) { out->err = HF_ARITH_ZERO_DIVISOR; return; }",
+        ])
+        if spec.signed:
+            lines.append(f"    if (a == ({c_ty}){lo_lit} && b == ({c_ty})-1) {{ out->err = HF_ARITH_OVERFLOW; return; }}")
+        lines.extend([
+            f"    out->is_ok = 1; out->ok = ({c_ty})(a / b);",
+            "}",
+            f"static inline void holdfast_sync_checkedrem_{w}(struct holdfast_result_{w}_arith *out, {c_ty} a, {c_ty} b) {{",
+            f"    out->is_ok = 0; out->err = 0; out->ok = ({c_ty})0;",
+            "    if (b == 0) { out->err = HF_ARITH_ZERO_DIVISOR; return; }",
+        ])
+        if spec.signed:
+            lines.append(f"    if (a == ({c_ty}){lo_lit} && b == ({c_ty})-1) {{ out->is_ok = 1; out->ok = ({c_ty})0; return; }}")
+        lines.extend([
+            f"    out->is_ok = 1; out->ok = ({c_ty})(a % b);",
+            "}",
+            f"static inline {c_ty} holdfast_sync_saturatingadd_{w}({c_ty} a, {c_ty} b) {{",
+            f"    struct holdfast_result_{w}_arith r;",
+            f"    holdfast_sync_checkedadd_{w}(&r, a, b);",
+            "    if (r.is_ok) return r.ok;",
+            f"    return (b < 0) ? ({c_ty}){lo_lit} : ({c_ty}){hi_lit};" if spec.signed else f"    return ({c_ty}){hi_lit};",
+            "}",
+            f"static inline {c_ty} holdfast_sync_saturatingsub_{w}({c_ty} a, {c_ty} b) {{",
+            f"    struct holdfast_result_{w}_arith r;",
+            f"    holdfast_sync_checkedsub_{w}(&r, a, b);",
+            "    if (r.is_ok) return r.ok;",
+            f"    return (b > 0) ? ({c_ty}){lo_lit} : ({c_ty}){hi_lit};" if spec.signed else f"    return ({c_ty})0;",
+            "}",
+            f"static inline {c_ty} holdfast_sync_saturatingmul_{w}({c_ty} a, {c_ty} b) {{",
+            f"    struct holdfast_result_{w}_arith r;",
+            f"    holdfast_sync_checkedmul_{w}(&r, a, b);",
+            "    if (r.is_ok) return r.ok;",
+            f"    return ((a < 0) != (b < 0)) ? ({c_ty}){lo_lit} : ({c_ty}){hi_lit};" if spec.signed else f"    return ({c_ty}){hi_lit};",
+            "}",
+            f"static inline {c_ty} holdfast_sync_saturatingneg_{w}({c_ty} a) {{",
+            f"    struct holdfast_result_{w}_arith r;",
+            f"    holdfast_sync_checkedneg_{w}(&r, a);",
+            "    if (r.is_ok) return r.ok;",
+            f"    return ({c_ty}){hi_lit};" if spec.signed else f"    return ({c_ty})0;",
+            "}",
+            f"static inline void holdfast_sync_checkedshiftleft_{w}(struct holdfast_result_{w}_arith *out, {c_ty} a, unsigned long count) {{",
+            f"    out->is_ok = 0; out->err = 0; out->ok = ({c_ty})0;",
+            f"    if (count >= {bits}UL) {{ out->err = HF_ARITH_INVALID_SHIFT; return; }}",
+            "    if (count == 0UL) { out->is_ok = 1; out->ok = a; return; }",
+        ])
+        if spec.signed:
+            lines.extend([
+                f"    unsigned long limit = 1UL << (unsigned int)({bits - 1}UL - count);",
+                "    long max_a = (long)(limit - 1UL);",
+                "    long min_a = -(long)limit;",
+                "    if ((long)a > max_a || (long)a < min_a) { out->err = HF_ARITH_OVERFLOW; return; }",
+                f"    out->is_ok = 1; out->ok = holdfast_wrap_{w}(holdfast_bits_{w}(a) << (unsigned int)count);",
+            ])
+        else:
+            lines.extend([
+                f"    if (({u_ty})a > ({u_ty})({hi_lit}) >> (unsigned int)count) {{ out->err = HF_ARITH_OVERFLOW; return; }}",
+                f"    out->is_ok = 1; out->ok = ({c_ty})(({u_ty})a << (unsigned int)count);",
+            ])
+        lines.extend([
+            "}",
+            f"static inline void holdfast_sync_checkedshiftright_{w}(struct holdfast_result_{w}_arith *out, {c_ty} a, unsigned long count) {{",
+            f"    out->is_ok = 0; out->err = 0; out->ok = ({c_ty})0;",
+            f"    if (count >= {bits}UL) {{ out->err = HF_ARITH_INVALID_SHIFT; return; }}",
+        ])
+        if spec.signed:
+            lines.extend([
+                "    if (count == 0UL) { out->is_ok = 1; out->ok = a; return; }",
+                "    if (a >= 0) {",
+                f"        out->is_ok = 1; out->ok = ({c_ty})(({u_ty})a >> (unsigned int)count); return;",
+                "    } else {",
+                f"        unsigned long mag = (0UL - holdfast_bits_{w}(a)) & {mask_expr};",
+                "        unsigned long shifted = mag >> (unsigned int)count;",
+                "        unsigned long rem_mask = (1UL << (unsigned int)count) - 1UL;",
+                "        if ((mag & rem_mask) != 0UL) shifted += 1UL;",
+                f"        out->is_ok = 1; out->ok = holdfast_wrap_{w}(0UL - shifted); return;",
+                "    }",
+            ])
+        else:
+            lines.append(f"    out->is_ok = 1; out->ok = ({c_ty})(({u_ty})a >> (unsigned int)count);")
+        lines.extend([
+            "}",
+            f"static inline {c_ty} holdfast_sync_shiftright_{w}({c_ty} a, unsigned long count) {{",
+            f"    struct holdfast_result_{w}_arith r;",
+            f"    holdfast_sync_checkedshiftright_{w}(&r, a, count);",
+            "    return r.ok;",
+            "}",
+        ])
+
+    for src in runtime_primitives.INT_WIDTHS:
+        for dst in runtime_primitives.INT_WIDTHS:
+            sname, dname = src.name, dst.name
+            s_ty, d_ty = src.c_type, dst.c_type
+            d_lo = f"(-{abs(dst.min_val) - 1}L - 1L)" if (dst.signed and dst.bits == 64) else (
+                f"({dst.min_val})" if dst.signed else "0UL"
+            )
+            d_hi = f"{dst.max_val}L" if (dst.signed and dst.bits == 64) else (
+                f"{dst.max_val}" if dst.signed else f"{dst.max_val}UL"
+            )
+            lines.extend([
+                f"static inline void holdfast_sync_try_from_{sname}_to_{dname}(struct holdfast_result_{dname}_conv *out, {s_ty} x) {{",
+                f"    out->is_ok = 0; out->err = 0; out->ok = ({d_ty})0;",
+            ])
+            if src.signed and not dst.signed:
+                lines.append("    if (x < 0) { out->err = HF_CONV_OUT_OF_RANGE; return; }")
+                if src.max_val > dst.max_val:
+                    lines.append(f"    if ((unsigned long)x > {d_hi}) {{ out->err = HF_CONV_OUT_OF_RANGE; return; }}")
+                lines.append(f"    out->is_ok = 1; out->ok = ({d_ty})x;")
+            elif not src.signed and dst.signed:
+                if src.max_val > dst.max_val:
+                    lines.append(f"    if ((unsigned long)x > (unsigned long){d_hi}) {{ out->err = HF_CONV_OUT_OF_RANGE; return; }}")
+                lines.append(f"    out->is_ok = 1; out->ok = ({d_ty})x;")
+            elif src.signed and dst.signed:
+                if src.min_val < dst.min_val or src.max_val > dst.max_val:
+                    lines.append(f"    if ((long)x < (long){d_lo} || (long)x > (long){d_hi}) {{ out->err = HF_CONV_OUT_OF_RANGE; return; }}")
+                lines.append(f"    out->is_ok = 1; out->ok = ({d_ty})x;")
+            else:
+                if src.max_val > dst.max_val:
+                    lines.append(f"    if ((unsigned long)x > {d_hi}) {{ out->err = HF_CONV_OUT_OF_RANGE; return; }}")
+                lines.append(f"    out->is_ok = 1; out->ok = ({d_ty})x;")
+            lines.append("}")
+
+    return "\n".join(lines) + "\n"
 
 
 def _emit_generic_slots_c(mangle: str, c_elem: str) -> str:
@@ -588,20 +887,26 @@ struct holdfast_slots_{mangle} {{
     unsigned long rep_copied_count;
 }};
 
+static inline void holdfast_slots_{mangle}_init_out(
+    struct holdfast_slots_{mangle} *out,
+    unsigned long base, unsigned long capacity, {c_elem} *data, {c_elem} *rep_staging) {{
+    out->base = base;
+    out->capacity = capacity;
+    out->live_count = 0UL;
+    out->tag = 1;
+    out->perm_read = 1;
+    out->perm_write = 1;
+    out->data = data;
+    out->rep_staging = rep_staging;
+    out->has_rep_copy = 0;
+    out->rep_copied_from_base = 0UL;
+    out->rep_copied_count = 0UL;
+}}
+
 static inline struct holdfast_slots_{mangle} holdfast_slots_{mangle}_init(
     unsigned long base, unsigned long capacity, {c_elem} *data, {c_elem} *rep_staging) {{
     struct holdfast_slots_{mangle} s;
-    s.base = base;
-    s.capacity = capacity;
-    s.live_count = 0UL;
-    s.tag = 1;
-    s.perm_read = 1;
-    s.perm_write = 1;
-    s.data = data;
-    s.rep_staging = rep_staging;
-    s.has_rep_copy = 0;
-    s.rep_copied_from_base = 0UL;
-    s.rep_copied_count = 0UL;
+    holdfast_slots_{mangle}_init_out(&s, base, capacity, data, rep_staging);
     return s;
 }}
 
@@ -610,11 +915,21 @@ static inline int holdfast_slots_{mangle}_disjoint(
     return (a->base + a->capacity <= b->base) || (b->base + b->capacity <= a->base);
 }}
 
+static inline void holdfast_slots_{mangle}_read_out(
+    const struct holdfast_slots_{mangle} *s, unsigned long idx, {c_elem} *out) {{
+    {c_elem} zero = {{0}};
+    if (!s->tag || !s->perm_read || idx >= s->live_count) {{
+        *out = zero;
+        return;
+    }}
+    *out = s->data[idx];
+}}
+
 static inline {c_elem} holdfast_slots_{mangle}_read(
     const struct holdfast_slots_{mangle} *s, unsigned long idx) {{
-    {c_elem} zero = {{0}};
-    if (!s->tag || !s->perm_read || idx >= s->live_count) return zero;
-    return s->data[idx];
+    {c_elem} res;
+    holdfast_slots_{mangle}_read_out(s, idx, &res);
+    return res;
 }}
 
 static inline int holdfast_slots_{mangle}_push(
@@ -1587,6 +1902,9 @@ class _FunctionLowerer:
                     self.const_ptr_params.add(pname)
             elif pmod in {"ref", "out"} or pt.canonical in {"Span", "Slots", "TextBuilder"}:
                 self.ptr_params.add(pname)
+            elif pt.is_composite_return(owner.unions):
+                self.ptr_params.add(pname)
+                self.const_ptr_params.add(pname)
 
         if self.needs_backing:
             while self.backing_name in self.used_c_names:
@@ -1701,7 +2019,9 @@ class _FunctionLowerer:
         return None
 
     def _is_addressable_place(self, node: dict[str, object]) -> bool:
-        n = _unwrap_group(node)
+        n = _unwrap_group(_unwrap_arg(node))
+        if n.get("kind") == "unary" and _node_text(n.get("operator")) in _PURE_UNARY_MODES:
+            n = _unwrap_group(_unwrap_arg(n["value"]))
         kind = str(n.get("kind", ""))
         if kind == "name":
             vname = _node_text(n)
@@ -2552,6 +2872,10 @@ class _FunctionLowerer:
                 self.owner._c_type(recv_t)
                 if pending_ops is not None:
                     pending_ops.append((node, "Slots.Read", None))
+                if elem.is_composite_return(self.owner.unions):
+                    tmp = self._new_temp(elem)
+                    prefix.append(f"holdfast_slots_{elem.mangle}_read_out({s_ptr}, {idx_c}, &{tmp});")
+                    return tmp
                 return f"holdfast_slots_{elem.mangle}_read({s_ptr}, {idx_c})"
             raise self._refuse(f"unsupported indexing on {recv_t.canonical}", node)
 
@@ -2739,16 +3063,18 @@ class _FunctionLowerer:
             # TextBuilder<cap>.Empty() or TextBuilder.Empty()
             if rpath == "TextBuilder" or (recv.get("kind") == "generic_application" and _node_text(recv["value"]) == "TextBuilder"):
                 cap = None
+                rt_t = self._expr_type(node)
                 if recv.get("kind") == "generic_application":
                     cap = self.owner._extract_capacity_arg(cast("list[object]", recv["arguments"])[0])
                 if cap is None:
-                    rt_t = self._expr_type(node)
                     cap = rt_t.capacity
                 if cap is None:
                     cap = runtime_primitives.WIDTH_BY_NAME["usize"].max_val
                 if pending_ops is not None:
                     pending_ops.append((node, "TextBuilder.Empty", None))
-                return f"holdfast_tb_init({cap}UL)"
+                tmp = self._new_temp(rt_t)
+                prefix.append(f"holdfast_sync_tb_init(&{tmp}, {cap}UL);")
+                return tmp
 
             # Slots.AllocVacant<T, cap>([base])
             if rpath == "Slots" and mname == "AllocVacant":
@@ -2764,7 +3090,7 @@ class _FunctionLowerer:
                 self.slots_buffers.append((c_elem, tmp, max(cap, 1)))
                 if pending_ops is not None:
                     pending_ops.append((node, "Slots.AllocVacant", None))
-                prefix.append(f"{tmp} = holdfast_slots_{elem.mangle}_init({base_c}, {cap}UL, {tmp}_data, {tmp}_rep);")
+                prefix.append(f"holdfast_slots_{elem.mangle}_init_out(&{tmp}, {base_c}, {cap}UL, {tmp}_data, {tmp}_rep);")
                 return tmp
 
             if rpath == "Slots" and mname == "Disjoint":
@@ -2785,6 +3111,10 @@ class _FunctionLowerer:
                 self.owner._c_type(st)
                 if pending_ops is not None:
                     pending_ops.append((node, "Slots.Read", None))
+                if elem.is_composite_return(self.owner.unions):
+                    tmp = self._new_temp(elem)
+                    prefix.append(f"holdfast_slots_{elem.mangle}_read_out({s_ptr}, {idx_c}, &{tmp});")
+                    return tmp
                 return f"holdfast_slots_{elem.mangle}_read({s_ptr}, {idx_c})"
 
             # char.From / char.TryFrom
@@ -2795,7 +3125,9 @@ class _FunctionLowerer:
                 if mname == "TryFrom":
                     if pending_ops is not None:
                         pending_ops.append((node, "char.TryFrom(u32)", None))
-                    return f"holdfast_char_try_from_u32({src_c})"
+                    tmp = self._new_temp(_TypeRef("Result", (_TypeRef("char"), _TypeRef("ConversionError"))))
+                    prefix.append(f"holdfast_sync_char_try_from_u32(&{tmp}, {src_c});")
+                    return tmp
 
             # <width>.From / <width>.TryFrom / <width>.<Intrinsic>
             if rpath is not None:
@@ -2843,6 +3175,10 @@ class _FunctionLowerer:
                     idx_c = self._lower_expr(args[0], prefix)
                     if pending_ops is not None:
                         pending_ops.append((node, "Slots.Read", None))
+                    if elem.is_composite_return(self.owner.unions):
+                        tmp = self._new_temp(elem)
+                        prefix.append(f"holdfast_slots_{elem.mangle}_read_out({s_ptr}, {idx_c}, &{tmp});")
+                        return tmp
                     return f"holdfast_slots_{elem.mangle}_read({s_ptr}, {idx_c})"
                 if mname == "Disjoint":
                     if pending_ops is not None:
@@ -2901,11 +3237,19 @@ class _FunctionLowerer:
             c_args.append(f"&{ret_tmp}")
 
         for arg_node, (pname, pt, pmod) in zip(ordered, callee_fl.param_order, strict=True):
-            _ = pname
             if arg_node.get("kind") == "out_variable":
                 c_args.append(f"&{_node_text(arg_node['name'])}")
-            elif pmod in {"ref", "out"} or pt.canonical in {"Span", "Slots", "TextBuilder"}:
-                c_args.append(self._ptr_expr(arg_node))
+            elif (
+                pmod in {"ref", "out"}
+                or pt.canonical in {"Span", "Slots", "TextBuilder"}
+                or pname in callee_fl.ptr_params
+            ):
+                if self._is_addressable_place(arg_node):
+                    c_args.append(self._ptr_expr(arg_node))
+                else:
+                    val_c = self._lower_expr(arg_node, prefix, pending_ops=pending_ops)
+                    tmp = self._hoist_eval(val_c, pt, prefix)
+                    c_args.append(f"&{tmp}")
             else:
                 val_c = self._lower_expr(arg_node, prefix, pending_ops=pending_ops)
                 if len(ordered) > 1 and arg_node.get("kind") not in {"nat", "bool", "character", "name"}:
@@ -2955,7 +3299,11 @@ class _FunctionLowerer:
         if ret_t.is_composite_return(self.owner.unions):
             ret_tmp = self._new_temp(ret_t)
             c_args.append(f"&{ret_tmp}")
-        c_args.append(recv_ptr if im.self_mode in {"in", "ref", "out"} else f"(*{recv_ptr})")
+        c_args.append(
+            recv_ptr
+            if im.self_mode in {"in", "ref", "out"} or im.target_type.is_composite_return(self.owner.unions)
+            else f"(*{recv_ptr})"
+        )
 
         for arg_node, (_pname, pt, pmod) in zip(ordered, rem_params, strict=True):
             if arg_node.get("kind") == "out_variable":
@@ -2963,8 +3311,17 @@ class _FunctionLowerer:
             elif pmod in {"ref", "out"} or pt.canonical in {"Span", "Slots", "TextBuilder"}:
                 arg_c_ty = self.owner._c_type(pt)
                 arg_ptr = self._new_raw_temp(f"{arg_c_ty} *")
-                prefix.append(f"{arg_ptr} = {self._ptr_expr(arg_node)};")
+                if self._is_addressable_place(arg_node):
+                    prefix.append(f"{arg_ptr} = {self._ptr_expr(arg_node)};")
+                else:
+                    val_c = self._lower_expr(arg_node, prefix, pending_ops=pending_ops)
+                    arg_tmp = self._hoist_eval(val_c, pt, prefix)
+                    prefix.append(f"{arg_ptr} = &{arg_tmp};")
                 c_args.append(arg_ptr)
+            elif pt.is_composite_return(self.owner.unions):
+                val_c = self._lower_expr(arg_node, prefix, pending_ops=pending_ops)
+                arg_tmp = self._hoist_eval(val_c, pt, prefix)
+                c_args.append(f"&{arg_tmp}")
             else:
                 val_c = self._lower_expr(arg_node, prefix, pending_ops=pending_ops)
                 arg_tmp = self._hoist_eval(val_c, pt, prefix)
@@ -3035,7 +3392,9 @@ class _FunctionLowerer:
                 src_c = self._lower_expr(arg0, prefix, pending_ops=pending_ops)
             if pending_ops is not None:
                 pending_ops.append((node, f"{width}.TryFrom({src_w})", None))
-            return f"holdfast_try_from_{src_w}_to_{width}({src_c})"
+            tmp = self._new_temp(_TypeRef("Result", (_TypeRef(width), _TypeRef("ConversionError"))))
+            prefix.append(f"holdfast_sync_try_from_{src_w}_to_{width}(&{tmp}, {src_c});")
+            return tmp
         if method in {"ShiftLeft", "ShiftRight"}:
             lhs = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
             rhs = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
@@ -3045,11 +3404,17 @@ class _FunctionLowerer:
                 return f"holdfast_wrappingshiftleft_{width}({lhs}, {rhs})"
             if pending_ops is not None:
                 pending_ops.append((node, f"{width}.CheckedShiftRight", None))
-            return f"holdfast_checkedshiftright_{width}({lhs}, {rhs}).ok"
+            return f"holdfast_sync_shiftright_{width}({lhs}, {rhs})"
         if method in {"WrappingNeg", "SaturatingNeg", "CheckedNeg"}:
             val = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
             if pending_ops is not None:
                 pending_ops.append((node, f"{width}.{method}", None))
+            if method == "CheckedNeg":
+                tmp = self._new_temp(_TypeRef("Result", (_TypeRef(width), _TypeRef("ArithmeticError"))))
+                prefix.append(f"holdfast_sync_checkedneg_{width}(&{tmp}, {val});")
+                return tmp
+            if method == "SaturatingNeg":
+                return f"holdfast_sync_saturatingneg_{width}({val})"
             return f"holdfast_{method.lower()}_{width}({val})"
         # Binary Checked*/Wrapping*/Saturating*
         lhs = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
@@ -3058,6 +3423,12 @@ class _FunctionLowerer:
         rhs = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
         if pending_ops is not None:
             pending_ops.append((node, f"{width}.{method}", None))
+        if method.startswith("Checked"):
+            tmp = self._new_temp(_TypeRef("Result", (_TypeRef(width), _TypeRef("ArithmeticError"))))
+            prefix.append(f"holdfast_sync_{method.lower()}_{width}(&{tmp}, {lhs}, {rhs});")
+            return tmp
+        if method.startswith("Saturating"):
+            return f"holdfast_sync_{method.lower()}_{width}({lhs}, {rhs})"
         return f"holdfast_{method.lower()}_{width}({lhs}, {rhs})"
 
     def _lower_record_ctor(
@@ -3197,7 +3568,7 @@ class _FunctionLowerer:
             self.used_c_names.discard(arr)
             hex_list = ", ".join(f"0x{b:02x}U" for b in data)
             prefix.append(f"if ({fit_flag}) {{ const unsigned char _hf_lit[{len(data)}] = {{{hex_list}}}; "
-                          f"{fit_flag} = holdfast_tb_write_bytes({tb_ptr}, _hf_lit, {len(data)}UL).is_ok; }}")
+                          f"{fit_flag} = holdfast_sync_tb_write_bytes({tb_ptr}, _hf_lit, {len(data)}UL); }}")
 
         lit_chars: list[str] = []
         index = 0
@@ -3255,14 +3626,14 @@ class _FunctionLowerer:
             if raw:
                 hex_list = ", ".join(f"0x{b:02x}U" for b in raw)
                 prefix.append(f"if ({fit_flag}) {{ const unsigned char _hf_s[{len(raw)}] = {{{hex_list}}}; "
-                              f"{fit_flag} = holdfast_tb_write_bytes({tb_ptr}, _hf_s, {len(raw)}UL).is_ok; }}")
+                              f"{fit_flag} = holdfast_sync_tb_write_bytes({tb_ptr}, _hf_s, {len(raw)}UL); }}")
             return
         if h.get("kind") == "name" and _node_text(h) in self.owner.string_constants:
             raw = self.owner.string_constants[_node_text(h)]
             if raw:
                 hex_list = ", ".join(f"0x{b:02x}U" for b in raw)
                 prefix.append(f"if ({fit_flag}) {{ const unsigned char _hf_s[{len(raw)}] = {{{hex_list}}}; "
-                              f"{fit_flag} = holdfast_tb_write_bytes({tb_ptr}, _hf_s, {len(raw)}UL).is_ok; }}")
+                              f"{fit_flag} = holdfast_sync_tb_write_bytes({tb_ptr}, _hf_s, {len(raw)}UL); }}")
             return
         if self._is_nat_like(h):
             val_c = self._lower_nat_expr(h, prefix)
@@ -3274,32 +3645,32 @@ class _FunctionLowerer:
         if hc == "bool":
             if pending_ops is not None:
                 pending_ops.append((hole, "IFormat<bool>", None))
-            prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_tb_write_bool({tb_ptr}, {val_c}).is_ok; }}")
+            prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_bool({tb_ptr}, {val_c}); }}")
         elif hc == "char":
-            prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_tb_write_char({tb_ptr}, {val_c}).is_ok; }}")
+            prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_char({tb_ptr}, {val_c}); }}")
         elif hc in _INT_WIDTH_NAMES:
             if spec.lower() in {"x", "x2", "x4", "x8"}:
                 min_w = int(spec[1:] or "1")
                 upper = 1 if spec.startswith("X") else 0
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_tb_write_hex({tb_ptr}, (unsigned long)({val_c}), {min_w}UL, {upper}).is_ok; }}")
+                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_hex({tb_ptr}, (unsigned long)({val_c}), {min_w}UL, {upper}); }}")
             elif spec == "b":
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_tb_write_bin({tb_ptr}, (unsigned long)({val_c})).is_ok; }}")
+                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_bin({tb_ptr}, (unsigned long)({val_c})); }}")
             elif hc == "u8":
                 if pending_ops is not None:
                     pending_ops.append((hole, "IFormat<u8>", None))
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_tb_write_u8({tb_ptr}, {val_c}).is_ok; }}")
+                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_u8({tb_ptr}, {val_c}); }}")
             elif hc == "i32":
                 if pending_ops is not None:
                     pending_ops.append((hole, "IFormat<i32>", None))
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_tb_write_i32({tb_ptr}, {val_c}).is_ok; }}")
+                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_i32({tb_ptr}, {val_c}); }}")
             elif hc == "usize":
                 if pending_ops is not None:
                     pending_ops.append((hole, "IFormat<usize>", None))
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_tb_write_usize({tb_ptr}, {val_c}).is_ok; }}")
+                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_usize({tb_ptr}, {val_c}); }}")
             elif runtime_primitives.WIDTH_BY_NAME[hc].signed:
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_tb_write_i64({tb_ptr}, (long)({val_c})).is_ok; }}")
+                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_i64({tb_ptr}, (long)({val_c})); }}")
             else:
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_tb_write_usize({tb_ptr}, (unsigned long)({val_c})).is_ok; }}")
+                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_usize({tb_ptr}, (unsigned long)({val_c})); }}")
         else:
             raise self._refuse(f"unsupported TextBuilder interpolation hole type {hc}", hole)
 
@@ -3504,7 +3875,7 @@ class _FunctionLowerer:
                             and _dotted_path(cast("dict[str, object]", val["callee"])) == "TextBuilder.Empty"
                         ):
                             pending_ops.append((val, "TextBuilder.Empty", None))
-                            out.append(f"{indent}{vname} = holdfast_tb_init({vtype.capacity}UL);")
+                            out.append(f"{indent}holdfast_sync_tb_init(&{vname}, {vtype.capacity}UL);")
                         else:
                             vc = self._lower_expr(val, prefix, pending_ops=pending_ops)
                             out.append(f"{indent}{vname} = {vc};")
@@ -3518,7 +3889,7 @@ class _FunctionLowerer:
                             cap = vtype.capacity if vtype.capacity is not None else 1
                             elem = vtype.args[0] if vtype.args else _TypeRef("u32")
                             pending_ops.append((val, "Slots.AllocVacant", None))
-                            out.append(f"{indent}{vname} = holdfast_slots_{elem.mangle}_init({base_c}, {cap}UL, {vname}_data, {vname}_rep);")
+                            out.append(f"{indent}holdfast_slots_{elem.mangle}_init_out(&{vname}, {base_c}, {cap}UL, {vname}_data, {vname}_rep);")
                         else:
                             vc = self._lower_expr(val, prefix, pending_ops=pending_ops)
                             if vc != vname:
@@ -4090,6 +4461,7 @@ def verify_lowered_c(
     driver_c: str,
     *,
     ccomp_path: Path | None = None,
+    ccomp_driver_c: str | None = None,
 ) -> dict[str, object]:
     """Compile and execute ``lowered.c_source + driver_c`` under C11 -O0/-O2 and optional CompCert."""
     combined_c = f"{lowered.c_source}\n{driver_c}\n"
@@ -4126,7 +4498,10 @@ def verify_lowered_c(
 
         resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
         if resolved_ccomp is not None:
-            comp_res = compiler_diff.compile_c([str(resolved_ccomp)], c_path, tmp_dir / "ccomp")
+            ccomp_c = f"{lowered.c_source}\n{ccomp_driver_c}\n" if ccomp_driver_c is not None else f"{lowered.c_source}\n"
+            ccomp_c_path = tmp_dir / f"{lowered.module_name}_ccomp.c"
+            ccomp_c_path.write_text(ccomp_c, encoding="utf-8", newline="")
+            comp_res = compiler_diff.compile_c([str(resolved_ccomp)], ccomp_c_path, tmp_dir / "ccomp")
             compcert_sail: dict[str, object] = {
                 "available": True,
                 "ccomp": str(resolved_ccomp),

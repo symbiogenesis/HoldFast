@@ -314,7 +314,9 @@ def run_frozen_c_client(
         if mutate_fault is None:
             resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
             if resolved_ccomp is not None:
-                comp_res = compiler_diff.compile_c([str(resolved_ccomp)], c_path, tmp_dir / "ccomp")
+                comp_res = compiler_diff.compile_c(
+                    [str(resolved_ccomp), "-Wp,-ffreestanding"], c_path, tmp_dir / "ccomp",
+                )
                 if comp_res.exit_code != 0:
                     raise RuntimeError(f"VerifiedOS ccomp compilation failed: {comp_res.output}")
                 compcert_report: dict[str, object] = {

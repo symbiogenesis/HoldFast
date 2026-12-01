@@ -209,12 +209,12 @@ int main(void) {
     struct holdfast_Buffer b5_err = {10U, 20U, 7U};
     struct holdfast_result_u8__bool r_err = {0};
     struct holdfast_result_u8__bool sel_err = {0, 1, 0U};
-    CancelOrActivate(&r_err, &b5_err, sel_err);
+    CancelOrActivate(&r_err, &b5_err, &sel_err);
 
     struct holdfast_Buffer b5_ok = {10U, 20U, 7U};
     struct holdfast_result_u8__bool r_ok = {0};
     struct holdfast_result_u8__bool sel_ok = {1, 0, 42U};
-    CancelOrActivate(&r_ok, &b5_ok, sel_ok);
+    CancelOrActivate(&r_ok, &b5_ok, &sel_ok);
 
     printf("u=%u:%u,%u,%u r=%u:%u,%u,%u act=%u,%u,%u wr=%u,%u,%u cerr=%d:%u,%u,%u cok=%d:%u:%u,%u,%u\\n",
            a1, b1.Left, b1.Right, b1.Audit,
