@@ -227,14 +227,19 @@ def _lower_sync_cli_end_to_end() -> None:
         ])
         ensure(code == 0 and not err, f"lower-sync failed ({code}): {err}")
         payload = json.loads(out)
-        ensure(isinstance(payload, dict) and payload.get("accepted") is True,
-               f"lower-sync did not accept module: {payload!r}")
+        ensure(
+            isinstance(payload, dict)
+            and payload.get("schema") == 1
+            and payload.get("module") == "SyncCliSmoke"
+            and bool(payload.get("lowered_c_sha256"))
+            and bool(payload.get("source_map_sha256")),
+            f"lower-sync returned unexpected schema-1 receipt: {payload!r}",
+        )
         ensure(out_c.is_file() and bool(out_c.read_text(encoding="utf-8").strip()),
                "lower-sync did not emit non-empty C11 output")
         ensure(out_receipt.is_file(), "lower-sync did not emit receipt JSON")
         receipt = json.loads(out_receipt.read_text(encoding="utf-8"))
-        ensure(isinstance(receipt, dict) and receipt.get("schema") == 1,
-               f"unexpected lower-sync receipt schema: {receipt!r}")
+        ensure(receipt == payload, f"lower-sync --receipt differs from stdout: {receipt!r}")
 
 
 def cases() -> list[Case]:
