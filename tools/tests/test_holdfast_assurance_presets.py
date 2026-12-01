@@ -801,7 +801,7 @@ public u32 Fast(u32 x)
         preview = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol)
         unchecked = _find_claim(preview, "OptMod", "Fast", "ensures")
         ensure(preview.status == "refused" and unchecked.status == "unestablished"
-               and "requires Rocq and rocqchk replay" in unchecked.reason, preview.violations)
+               and "requires Rocq and rocqchk replay" in unchecked.reason, f"unexpected preview: {preview.violations}")
         ensure(not assurance_presets.licenses_optimization(claim_opt, unchecked.binding_sha256),
                "prior proof licensed optimization in a build with replay disabled")
 
@@ -809,7 +809,7 @@ public u32 Fast(u32 x)
             failed = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol, replay=True)
         failed_claim = _find_claim(failed, "OptMod", "Fast", "ensures")
         ensure(failed.status == "refused" and failed_claim.status == "unestablished"
-               and failed_claim.reason == "kernel rejected fixture", failed.violations)
+               and failed_claim.reason == "kernel rejected fixture", f"unexpected failed replay: {failed.violations}")
         ensure(not assurance_presets.licenses_optimization(claim_opt, failed_claim.binding_sha256),
                "prior proof licensed optimization after replay failed")
 
@@ -1053,7 +1053,8 @@ public u32 Forward(u32 x)
         unapproved = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, complete_pol, replay=True)
         unapproved_claim = _find_claim(unapproved, "Top", "Entry", "ensures")
         ensure(unapproved.status == "refused" and unapproved_claim.status == "unestablished"
-               and "unapproved external assumption" in unapproved_claim.reason, unapproved.violations)
+               and "unapproved external assumption" in unapproved_claim.reason,
+               f"unexpected assumption verdict: {unapproved.violations}")
         ensure(not assurance_presets.licenses_optimization(unapproved_claim, unapproved_claim.binding_sha256),
                "a proof with an unapproved foreign assumption licensed optimization")
 
