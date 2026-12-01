@@ -736,11 +736,6 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - **Owner:** `holdfast-dwarf`. **Start:** Executable backend, fixed purecap ABI and compiler-owned maps. **Check:** Meet the [DWARF contract](docs/tooling/tooling-protocols.md#dwarf-native-debug-information) for scopes/types/locations/inlining/unwind and capability metadata in independent readers, including optimized-away values, malformed sections and stale-image refusal.
   - `tools/toolchain/dwarf_debug.py` (`holdfast-parser emit-dwarf` / `verify-dwarf`) emits ELF64 RISC-V DWARF v4 sidecars (`0x8048` user language code, `SHF_ALLOC == 0`, `.note.gnu.build-id` SHA-256 binding, CIE/FDE unwind, locationless erased ghost terms) verified by `/usr/bin/readelf` and [DWARF/DAP controls](tools/tests/test_holdfast_dwarf_dap.py) across the packet assembly controls; general C/Clight backend DWARF emission remains open. [Partial evidence](docs/assurance/completion-log.md#q25cq-emit-and-qualify-exact-image-native-debug-information).
 
-<a id="q25ct"></a>
-
-- [ ] **Q25ct · Qualify conditional RSP and GDB-MI integration**
-  - **Owner:** `holdfast-debug-backend`. **Start:** A separately selected debugger engine and its required packet/command subset. **Check:** Meet the [debugger backend contract](docs/tooling/tooling-protocols.md#debugger-backend-protocols) for registers/capabilities, malformed packets, reconnect and stale state in an independent engine. Direct DAP backends need not select this option.
-
 <a id="q25cx"></a>
 
 - [ ] **Q25cx · Qualify opt-in descriptions and one codec derivation**
@@ -870,12 +865,12 @@ completed work. See the [release milestones](#current-execution) for readiness.
 <!-- estimate-summary:start -->
 | Measure | Value |
 | --- | --- |
-| Total estimate midpoint h | 24,849.9 |
-| Total estimate range h | 13,721.9–35,977.9 |
+| Total estimate midpoint h | 24,773.9 |
+| Total estimate range h | 13,681.9–35,865.9 |
 | Completed scope h | 1,973.9 |
-| Complete by estimate % | 7.9 |
-| Remaining h | 22,876 |
-| Open class I h | 2,672 |
+| Complete by estimate % | 8.0 |
+| Remaining h | 22,800 |
+| Open class I h | 2,596 |
 | Open class X h | 20,204 |
 | Retained completion estimate h | 1,970.5 |
 | Unmeasured completed items | 63 |
@@ -939,7 +934,6 @@ total range. After a status or estimate changes, refresh the table with
 | Q25dt | I | 88 | 52–124 | n/a | n/a |
 | Q25dv | I | 88 | 52–124 | n/a | n/a |
 | Q25cq | I | 144 | 80–208 | n/a | n/a |
-| Q25ct | I | 76 | 40–112 | n/a | n/a |
 | Q25cx | I | 112 | 64–160 | n/a | n/a |
 | Q25cy | I | 152 | 80–224 | n/a | n/a |
 | Q25cz | X | 116 | 56–176 | n/a | n/a |

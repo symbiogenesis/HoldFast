@@ -5285,3 +5285,15 @@ simulator. The general debug-information producer remains under
 [Q25cq](../../PLAN.md#q25cq).
 [Two-client qualification](../tooling/tooling-protocols.md#packet-debugger-editor-qualification) ·
 [DWARF/DAP controls](../../tools/tests/test_holdfast_dwarf_dap.py)
+
+<a id="q25ct-qualify-conditional-rsp-and-gdb-mi-integration"></a>
+
+## Q25ct · Qualify conditional RSP and GDB-MI integration
+
+Withdrawn. The selected Sail backend supplies execution and inspection directly
+through DAP, and the packet adapter passed its independent Neovim and Emacs
+client qualification. RSP and GDB/MI become applicable when a separately
+selected engine requires those interfaces. The withdrawn 76-hour estimate
+contributes no completed hours.
+[Qualified packet debugger](../tooling/tooling-protocols.md#packet-debugger-editor-qualification) ·
+[Debugger backend protocols](../tooling/tooling-protocols.md#debugger-backend-protocols)
