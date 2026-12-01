@@ -32,16 +32,31 @@ def _rumdl_settings_policy() -> None:
 
 def _markdown_suppression_and_batch_controls() -> None:
     root = corpus.find_root()
-    fenced_ok = corpus.from_text(
-        "# Title\n\n```markdown\n<!-- markdownlint-disable MD001 -->\n```\n",
-        "docs/ok.md",
+    list_overrides = (
+        "<!-- prettier-ignore -->",
+        '<!-- rumdl-configure-file {"MD004": {"style": "asterisk"}} -->',
+        '<!--\nmarkdownlint-configure-file {"MD004": {"style": "asterisk"}} -->',
     )
-    ensure(markdown.suppression_findings([fenced_ok]) == [],
-           "suppression comments inside fenced code blocks must not be refused")
-    for comment in ("<!-- markdownlint-disable MD001 -->", "<!-- rumdl-disable MD001 -->"):
+    for comment in ("<!-- markdownlint-disable MD001 -->", "<!-- rumdl-disable MD001 -->", *list_overrides):
+        fenced_ok = corpus.from_text(f"# Title\n\n```markdown\n{comment}\n```\n", "docs/ok.md")
+        ensure(markdown.suppression_findings([fenced_ok]) == [],
+               f"a suppression example inside a fenced code block was refused: {comment}")
         bad_doc = corpus.from_text(f"# Title\n\n{comment}\n", "docs/bad.md")
-        ensure(len(markdown.suppression_findings([bad_doc])) == 1,
-               f"unfenced suppression comment was not refused: {comment}")
+        found = markdown.suppression_findings([bad_doc])
+        ensure(len(found) == 1 and found[0].startswith("docs/bad.md:3:"),
+               f"an unfenced suppression comment must be refused at its opener: {comment}\n{found!r}")
+
+    bad_list = corpus.from_text("# Heading\n\n* Item\n", "README.md")
+    list_findings = markdown.batch_findings(root, [bad_list], [bad_list.name])
+    ensure(any("MD004" in item for item in list_findings),
+           f"the pinned linter must detect the noncanonical list marker: {list_findings!r}")
+
+    override_docs = [corpus.from_text(f"# Heading\n\n{comment}\n* Item\n", f"docs/override-{index}.md")
+                     for index, comment in enumerate(list_overrides)]
+    loaded = corpus.Corpus(root, override_docs, {}, [document.name for document in override_docs])
+    rep = markdown.run(root, loaded=loaded)
+    ensure(rep.findings == len(override_docs) and any(line.startswith("ok rumdl:") for line in rep.out),
+           f"the gate must catch each override that the pinned linter honors: {rep.out!r}")
 
     clean_doc = corpus.from_text(
         "# Heading\n\nSee [tool](tools/run.py) and [self](#heading).\n",

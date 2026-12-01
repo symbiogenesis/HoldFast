@@ -18,7 +18,8 @@ TIMEOUT = 120
 _SCHEMA_PATH = Path(__file__).resolve().parents[1] / "rumdl-config.schema.json"
 _DIAGNOSTIC_RE = re.compile(r"^(.+:\d+:\d+): \[(MD\d{3})\] (.+?)(?: \[\*\])?$")
 _SUPPRESSION_RE = re.compile(
-    r"<!--\s*(?:markdownlint|rumdl)-(?:disable|ignore|capture)\b", re.IGNORECASE
+    r"<!--\s*(?:(?:markdownlint|rumdl)-(?:disable|ignore|capture|configure-file)|prettier-ignore)\b",
+    re.IGNORECASE,
 )
 
 
@@ -43,14 +44,15 @@ def settings_findings(config: Path) -> list[str]:
 
 
 def suppression_findings(documents: Iterable[corpus.Document]) -> list[str]:
-    """Refuse inline Markdown linter suppression comments outside fenced code blocks."""
+    """Refuse Markdown linter suppression and override comments outside code blocks."""
     findings: list[str] = []
     for doc in documents:
-        for index, line in enumerate(doc.lines):
-            if not doc.fenced[index] and _SUPPRESSION_RE.search(line):
-                findings.append(
-                    f"{doc.name}:{index + 1}: inline Markdown linter suppression comment is refused"
-                )
+        lines = {doc.line_of(match.start()) for match in _SUPPRESSION_RE.finditer(doc.raw)}
+        findings.extend(
+            f"{doc.name}:{index + 1}: inline Markdown linter suppression comment is refused"
+            for index in sorted(lines)
+            if not doc.fenced[index]
+        )
     return findings
 
 
