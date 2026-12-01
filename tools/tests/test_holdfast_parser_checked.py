@@ -43,9 +43,9 @@ def _archive_controls() -> None:
     original = _tar(files)
     with patch.object(checked, "LICENSES", licenses), patch.object(checked, "VERSION_SHA256", version):
         with patch.object(checked, "ARCHIVE_SHA512", hashlib.sha512(original).hexdigest()):
-            ensure(checked._release_sources(original) == files, "authenticated selected sources changed")
+            ensure(checked._support_sources(original) == files, "authenticated selected sources changed")
             with raises(ValueError, msg="corrupt archive consumed") as raised:
-                checked._release_sources(original + b"corruption")
+                checked._support_sources(original + b"corruption")
             ensure("digest" in str(raised.exception), "archive corruption lost its cause")
         for change in ("missing", "license", "version", "escape"):
             changed = dict(files)
@@ -62,28 +62,7 @@ def _archive_controls() -> None:
                 patch.object(checked, "ARCHIVE_SHA512", hashlib.sha512(archive).hexdigest()),
                 raises(ValueError, msg=f"unsupported {change} archive accepted"),
             ):
-                checked._release_sources(archive)
-
-
-def _proof_footprint() -> None:
-    # Original authored fixtures: no upstream proof text is incorporated here.
-    original = b"".join(f"Definition {name} : nat.\nrefine 0.\nProof.\nexact 0.\nDefined.\n".encode()
-                         for name in checked.TARGETS)
-    candidate = original.replace(b"refine 0.\nProof.\n", b"Proof.\nrefine 0.\n")
-    reference = original.replace(b"Proof.\n", b"")
-    with patch.object(checked, "INTERPRETER_SHA256", checked._sha256(original)), \
-            patch.object(checked, "CANDIDATE_SHA256", checked._sha256(candidate)), \
-            patch.object(checked, "REFERENCE_SHA256", checked._sha256(reference)):
-        ensure(checked._repair_interpreter_proof_openings(original) == candidate, "repair changed more than proof openings")
-        ensure(checked._repair_interpreter_proof_openings(original, reference=True) == reference, "diagnostic twin changed terms")
-        for source in (original + b"changed", candidate):
-            with raises(ValueError, msg="repair accepted different or already modified source") as raised:
-                checked._repair_interpreter_proof_openings(source)
-            ensure("unsupported" in str(raised.exception), "unsupported source repair lost its cause")
-        with patch.object(checked, "CANDIDATE_SHA256", "0" * 64):
-            with raises(ValueError, msg="unexpected repaired bytes accepted") as raised:
-                checked._repair_interpreter_proof_openings(original)
-            ensure("reviewed candidate" in str(raised.exception), "changed repair digest lost its cause")
+                checked._support_sources(archive)
 
 
 def _validator_items_map_footprint() -> None:
@@ -210,7 +189,8 @@ def _toolchain_controls() -> None:
         locks.mkdir(parents=True)
         menhir_lock = locks / "menhir.lock"
         menhir_lock.write_text(
-            f'"menhir.{checked.RELEASE}"\n"ocaml-base-compiler.{checked.proofenv.MENHIR_OCAML_VERSION}"\n', encoding="utf-8",
+            f'"menhir.{checked.proofenv.MENHIR_VERSION}"\n'
+            f'"ocaml-base-compiler.{checked.proofenv.MENHIR_OCAML_VERSION}"\n', encoding="utf-8",
         )
         (locks / "rocq.lock").write_text(
             f'"rocq-core.{checked.proofenv.ROCQ_VERSION}"\n'
@@ -220,19 +200,21 @@ def _toolchain_controls() -> None:
             '"conf-gmp.5"\n',
             encoding="utf-8",
         )
-        for name in ("rocq", "rocqchk", "ocamlc", "ocamlopt", "ocamllex", "menhir"):
+        for name in ("rocq", "rocqchk", "ocamlc", "ocamlopt", "ocamllex", "menhir", "dune"):
             (directory / name).write_bytes(b"tool identity")
         expected = [
             f"The Rocq Prover, version {checked.proofenv.ROCQ_VERSION}",
             checked.proofenv.ROCQ_OCAML_VERSION,
             str(directory),
-            f"menhir, version {checked.RELEASE}",
+            f"menhir, version {checked.proofenv.MENHIR_VERSION}",
             str(directory),
         ]
         with patch.object(checked, "_run", side_effect=expected):
             identity = checked._toolchain(directory, directory, [])
         digests = identity["binary_sha256"]
-        ensure(isinstance(digests, dict) and len(digests) == 6, "support tools lost executable identities")
+        expected_names = {"rocq", "rocqchk", "ocamlc", "ocamlopt", "ocamllex", "menhir",
+                          "menhir_switch_dune", "menhir_switch_ocamlc", "menhir_switch_ocamlopt"}
+        ensure(isinstance(digests, dict) and digests.keys() == expected_names, "support tools lost executable identities")
         runtime_tcb = identity.get("runtime_tcb")
         ensure(isinstance(runtime_tcb, dict) and "zarith" in runtime_tcb,
                "support tools omitted locked runtime TCB metadata")
@@ -258,11 +240,11 @@ def _changed_observations() -> None:
         candidate, reference = root / "candidate", root / "reference"
         candidate.mkdir()
         reference.mkdir()
-        guard = f"Definition guard := Version.require_{checked.RELEASE}.\n"
+        guard = f"Definition guard := Version.{checked.VERSION_GUARD}.\n"
         files = {candidate / "Frozen.v": checked.FROZEN_QUERY, reference / "Frozen.v": checked.FROZEN_QUERY,
                  candidate / "Assumptions.v": checked.ASSUMPTIONS_QUERY,
                  candidate / "VersionAccepted.v": guard,
-                 candidate / "VersionRefused.v": guard.replace(f"require_{checked.RELEASE}", "require_unreleased"),
+                 candidate / "VersionRefused.v": guard.replace(checked.VERSION_GUARD, checked.RELEASE_GUARD),
                  root / "run.stdout": "Closed under the global context\n", root / "run.stderr": ""}
         steps: list[dict[str, object]] = [{"stdout": str(root / "run.stdout"), "stderr": str(root / "run.stderr"),
                                          "stdout_sha256": checked._sha256(files[root / "run.stdout"].encode()),
@@ -429,7 +411,6 @@ def cases() -> list[Case]:
     return [Case("independent-checked-runtime-variants", _runtime_variants),
             Case("win32-fast-native-probe-and-fallback", _win32_fast_probe_and_fallback),
             Case("immutable-source-and-version-controls", _archive_controls),
-            Case("proof-opening-byte-footprint", _proof_footprint),
             Case("validator-items-map-byte-footprint", _validator_items_map_footprint),
             Case("pure-grammar-view-and-closed-assumptions", _checked_grammar_sources_and_assumptions),
             Case("bounded-command-and-negative-verdict-controls", _process_controls),

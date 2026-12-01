@@ -117,14 +117,16 @@ command. The receipt binds source, tools and generated parser bytes.
 ### Rocq support prerequisite
 
 `python tools/run.py holdfast-parser support` authenticates the pinned Menhir
-archive, builds its Rocq support library under the
-[locked proof switch](../../tools/opam/rocq.lock), and generates the concrete
-pure grammar with `menhir --coq --strict`. Supply `--archive FILE` to reuse an
-authenticated archive. The support build applies exact-digest-guarded source
-adaptations to relocate three `Proof` commands and keep an item-map parameter
+snapshot. It builds the generator with the [locked Menhir switch](../../tools/opam/menhir.lock),
+builds Rocq support from the same snapshot under the [locked proof switch](../../tools/opam/rocq.lock),
+and generates the concrete pure grammar with `menhir --rocq --strict`.
+Supply `--archive FILE` to reuse an authenticated archive. The snapshot includes
+the upstream `Interpreter.v` proof-command fix. The support build applies one
+digest-guarded adaptation in `Validator_complete.v` to keep the item map
 abstract during kernel checking. It checks public types, universes, executable
-bodies and assumptions against the reference and exercises the generator-version
-guard with passing and failing clients. [Support build](../../tools/toolchain/parser_checked.py) · [Support library terms](../../THIRD-PARTY.md#holdfast-parser-support-library)
+bodies and assumptions against the upstream reference. The version control
+accepts `require_unreleased` and refuses the released generator's guard.
+[Support build](../../tools/toolchain/parser_checked.py) · [Support library terms](../../THIRD-PARTY.md#holdfast-parser-support-library)
 
 The build checks deterministic grammar generation and replays
 `holdfast_file_safe`, `holdfast_file_complete_validator`, `holdfast_file_correct`,

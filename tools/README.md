@@ -195,10 +195,11 @@ opam switch create holdfast-rocq-9.3.0-ocaml-5.4.1 --repos=default --empty --no-
 opam switch import tools/opam/rocq.lock --switch=holdfast-rocq-9.3.0-ocaml-5.4.1
 ```
 
-The development parser uses the Menhir switch. The checked parser also uses the
-Rocq switch for proof replay and extraction. Separate prefixes keep the proof
-runtime inventory scoped to the proof switch. Each switch pins its own OCaml
-compiler.
+The development parser uses the released generator from the Menhir switch.
+The checked parser builds its pinned generator with that switch's Dune and OCaml
+and uses the Rocq switch for proof replay and extraction. Separate prefixes keep
+the proof runtime inventory scoped to the proof switch. Each switch pins its own
+OCaml compiler.
 [Parser qualification](../docs/tooling/parser.md) · [Packet replay](../docs/language/first-release.md#first-slice-qualification)
 
 Full validation also needs Node.js, `readelf` from `binutils`, and the
