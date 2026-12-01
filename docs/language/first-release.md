@@ -529,6 +529,14 @@ The installed linkage must restrict untrusted callers to the checked entry
 and keep the raw entry unreachable to them.
 [Packet span layout](../../tools/rocq/packet_span_layout.v)
 
+The layout proof derives all six pairwise object separations from the three
+ordered guard comparisons when each object end stays within the modeled
+36-bit address limit. The bound makes the guard's 64-bit end calculation
+exact. The proof combines those structural checks with role permissions,
+caller-initialized descriptor fields and represented spans to establish the
+abstract entry premises. The concrete caller and machine proofs must connect
+those facts to the checked instructions and decoded descriptor bytes.
+
 The [development packet entry](../../tools/toolchain/packet_protected.py)
 uses a trusted local assembly caller to initialize the two descriptors,
 derive four bounded argument capabilities, and invoke a sentry. The guard
@@ -536,10 +544,12 @@ checks tag, sealing, bounds, cursor, alignment, role permissions and pairwise
 object separation before transferring to the compiled validator. The
 bounded Sail replay checks preceding descriptor writes and observes zero
 memory events within the guard. A 32-byte packet capability refuses before
-entry. Legal short and overlapping spans reach the validator and freshly
-write `FramingShort` without an arena access. These runs use the development
-compiler and a shared harness PCC. Deployment still requires the installed
-call-site, capability wiring and linkage evidence above.
+entry. The observer requires the complete retired path through the bound
+comparison and refusal return. Legal short and overlapping spans retire the
+full guard, reach the validator and freshly write `FramingShort` without an
+arena access. These runs use the development compiler and a shared harness
+PCC. Deployment still requires the installed call-site, capability wiring
+and linkage evidence above.
 
 #### Qualification and receipt binding
 
@@ -549,7 +559,7 @@ execution checks. [Qualification implementation](../../tools/toolchain/first_sli
 | Check | Evidence |
 | --- | --- |
 | Source proof | Menhir parse -> Gallina -> `rocq c` -> assumption audit (empty `solver_trust` for `accepted`) -> `rocqchk`; appended false equality must fail at target def. |
-| Entry layout proof | `rocq c` and `rocqchk` check the abstract descriptor and backing span laws. The `packet_span_layout` receipt records the audited theorem names and statement digest. |
+| Entry layout proof | `rocq c` and `rocqchk` check the abstract guard, descriptor and backing span laws. The `packet_span_layout` receipt records the audited theorem names and statement digest. |
 | Capacity and refusals | Equal proof structure and inference/reduction work at capacities 8 and 10⁹; negative fixtures parse without `/*error*/` and fail at expected line/col/category/message. |
 | Capability execution | Handwritten purecap checks 4-byte view has data-load permission only; Sail rejects writable-view variant, traps store through narrowed view, and reproduces bounds/tag traps. |
 | Optional CompCert execution | Lower validator/drivers to Clight/C, run CompCert `-interp` and Sail purecap images across passing paths and mutated view origin/write-perm/payload/padding/checksum/clearing controls (`--ccomp /abs/path/to/ccomp` requires it; otherwise `compcert_sail.available: false`). [Compiler build contract](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/contracts/contained-compiler-reuse.md) |

@@ -1654,6 +1654,22 @@ from the actual capability and compiled layout to the model premises.
 [Layout proof](../../tools/rocq/packet_span_layout.v) ·
 [Kernel audit](../../tools/tests/test_holdfast_packet_outcome.py)
 
+The development guard proof derives the packet entry premises from the
+guard's abstract accepted checks, role permissions, the modeled 36-bit
+object-end limit, caller-initialized descriptor bytes and represented spans.
+It derives all six disjoint object pairs from three ordered comparisons. A
+wrapping case shows that the modular comparison alone can accept overlapping
+objects. Rocq and `rocqchk` audit the bridge and its controls. The compiled
+Sail observer checks complete guard retirement on the two legal inputs, and
+the exact bound comparison and refusal return on the truncated input. The
+transcript controls omit individual guard or refusal instructions and require
+rejection despite the retained outcomes. The installed caller and machine
+proof must connect those abstract facts to the actual capabilities, bytes
+and entry path.
+[Layout proof](../../tools/rocq/packet_span_layout.v) ·
+[Kernel audit](../../tools/tests/test_holdfast_packet_outcome.py) ·
+[Guard replay controls](../../tools/tests/test_holdfast_packet_protected.py)
+
 <a id="q25ar-integrate-and-recheck-prerequisite-producer-receipts"></a>
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
@@ -1877,6 +1893,35 @@ and agreement across 133 frozen emitter inputs and both emulator toolchain
 populations. The hosted qualification, production bindings, qualified
 whole-term replay and axiom disposition remain pending.
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/c71be70e376e0a1998d24c82c3e35f58d5defda4/docs/implementation/retained-evidence/holdfast-q35-5c8482e-20261130/manifest.json)
+
+At the VerifiedOS pilot pin `74753bf`, the Git-object check matches 29
+manifest files, 201 HoldFast source-input digests and 11 parser inputs. The
+`b02f426` comparison matches Gallina, lowered C, Clight, assembly, 14 ELF
+digests, normalized Sail records, and nine baseline and 25 perturbed calls.
+The producer records 78 proof exports with zero solver-trusted obligations,
+eight audited layout theorems, 19 source refusals and eleven binding
+controls. The binding record names all three pending deployed claims.
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/461e3a64528154bd8cdf65f7045fa723c0419f74/docs/implementation/retained-evidence/holdfast-q25ba-74753bf-20261130/manifest.json)
+
+The Q35 handoff at the same pin matches 15 manifest files, four HoldFast
+consumer blobs, two changed development-lock blobs and nine dependency
+clauses across both compared revisions. Five private output digests match.
+The producer records agreement across 133 frozen emitter inputs and both
+emulator toolchain populations, 1,079 closed declarations and 31 classified
+floating-point axioms in both retained recursive kernel logs. Q35o emitter
+qualification, Q35n and Q35q support qualification, Q35p binding acceptance,
+Q35b qualified whole-term replay and F-480 axiom disposition remain pending.
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/461e3a64528154bd8cdf65f7045fa723c0419f74/docs/implementation/retained-evidence/holdfast-q35-74753bf-20261130/manifest.json)
+
+The separate development entry at HoldFast `9f3beb8` matches all five retained
+manifest files and the pinned validator source. The VerifiedOS reader checks
+the original compiled images and reproduces all three recorded outcomes.
+A 32-byte packet descriptor refuses before any guard or refusal-path memory
+effect. Valid short and overlapping spans with 40-byte descriptors reach the
+validator and freshly write `FramingShort`. The trusted harness caller runs
+with a shared PCC. Installed sentry and IDL wiring, the caller derivation,
+raw-entry exclusion and exact-image admission remain open.
+[Protected-entry manifest](https://github.com/symbiogenesis/VerifiedOS/blob/461e3a64528154bd8cdf65f7045fa723c0419f74/docs/implementation/retained-evidence/q25ba-protected-entry-20261130/manifest.json)
 
 The schema-2 foundation inventory names the validator-specific obligations
 for Q25am, Q25an, Q25as, Q25at, Q25ao, Q25ap and Q25aq alongside the
@@ -2259,6 +2304,19 @@ fresh fixed-layout replay and 6,753 for each archived activation. The resource
 record leaves authenticated installed wiring, qualified per-case cycles,
 installed per-class storage peaks and exact-image admission pending.
 [Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/c71be70e376e0a1998d24c82c3e35f58d5defda4/docs/implementation/retained-evidence/holdfast-q25bb-pin-5c8482e-20261130/manifest.json)
+
+At HoldFast `74753bf`, the Git-object check matches 16 replay files, the
+HoldFast toolchain tree, five HoldFast inputs and 75 VerifiedOS source and
+preparation inputs. Nine prepared outputs match the prior pin. Both retained
+placements record 5,436 service RX bytes and eight ABI offsets. The five
+native-to-target comparisons, 15 compiled controls and archived activation
+footprints match. Two additional records bind static RX reservations and
+composed static storage by memory class to the exact images and model
+configuration. The trial still needs an authenticated installed entry,
+qualified target cycles, installed per-class peaks and admission.
+[Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/461e3a64528154bd8cdf65f7045fa723c0419f74/docs/implementation/retained-evidence/holdfast-q25bb-pin-74753bf-20261130/manifest.json) ·
+[Configured placements](https://github.com/symbiogenesis/VerifiedOS/blob/93ba4d284b2af7e4543a91d997d41b0bcc5ce12e/docs/implementation/retained-evidence/q25bb-configured-fixed-placements-20261130/manifest.json) ·
+[Composed static storage](https://github.com/symbiogenesis/VerifiedOS/blob/93ba4d284b2af7e4543a91d997d41b0bcc5ce12e/docs/implementation/retained-evidence/q25bb-composed-static-storage-20261130/manifest.json)
 
 The frozen native baseline at `498127d6` also replays locally with the bound
 prepared header and GCC 15.2. The target ABI declarations pass strict C17
