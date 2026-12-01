@@ -3,32 +3,15 @@
 resource use still parse.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from toolchain import MAX_SOURCE_BYTES, HoldFastError
 from toolchain.ast import trivia_end
-from toolchain.loans import (
-    LoweredFunction,
-    analyze_function,
-    analyze_module,
-    lower_function,
-    lower_module,
-)
+from toolchain.surface_syntax import nodes
 
-__all__ = (
-    "NEGATIVE",
-    "POSITIVE",
-    "Fixture",
-    "LoweredFunction",
-    "analyze_function",
-    "analyze_module",
-    "lower_function",
-    "lower_module",
-    "nodes",
-    "qualify",
-)
+__all__ = ("NEGATIVE", "POSITIVE", "Fixture", "qualify")
 
 if TYPE_CHECKING:
     from toolchain.parser import Json
@@ -1991,18 +1974,6 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("syntax-depth-limit", b"module M; public Nat F() { return " + b" + ".join([b"1"] * 2000) + b"; }", "limit"),
     ("source-limit", b" " * (MAX_SOURCE_BYTES + 1), "limit"),
 )
-
-
-def nodes(value: Json) -> Iterator[dict[str, Json]]:
-    """Visit AST roles without inferring their source syntax."""
-    if isinstance(value, dict):
-        if isinstance(value.get("kind"), str):
-            yield value
-        for child in value.values():
-            yield from nodes(child)
-    elif isinstance(value, list):
-        for child in value:
-            yield from nodes(child)
 
 
 def _object(value: Json, description: str) -> dict[str, Json]:

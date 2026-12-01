@@ -9,8 +9,7 @@ from toolchain import mathematical, parser
 from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, position
 from toolchain.authoring import Finding, is_camel_case, is_pascal_case
 from toolchain.elaborate import elaborate
-from toolchain.surface import nodes
-from toolchain.syntax_campaigns import strip_spans
+from toolchain.surface_syntax import nodes, strip_spans
 
 type Node = dict[str, parser.Json]
 

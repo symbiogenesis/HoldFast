@@ -31,6 +31,7 @@ from toolchain import (
 )
 from toolchain.ast import MAX_BLOCK_DEPTH, MAX_SYNTAX_DEPTH
 from toolchain.atomic import publish_report
+from toolchain.surface_syntax import strip_spans
 
 type Json = holdfast_parser.Json
 
@@ -1081,19 +1082,6 @@ def expected_parse_observation(source: bytes) -> dict[str, Json]:
         "status": "accepted",
         "envelope": envelope,
     }
-
-
-def strip_spans(node: Json) -> Json:
-    """Erase `span` and `source_sha256` fields to compare structural AST equivalence across trivia."""
-    if isinstance(node, list):
-        return [strip_spans(item) for item in node]
-    if isinstance(node, dict):
-        return {
-            k: strip_spans(v)
-            for k, v in node.items()
-            if k not in {"span", "source_sha256"}
-        }
-    return node
 
 
 def parse_interpreter_cst(raw_output: str) -> list[CstNode | None]:

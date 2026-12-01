@@ -11,7 +11,7 @@ from toolchain import HoldFastError, mathematical, parser, rocq_cache
 from toolchain.ast import position
 from toolchain.hashing import file_sha256
 from toolchain.inspection import compiler_dependency_hashes
-from toolchain.surface import nodes
+from toolchain.surface_syntax import nodes
 
 
 def _producer(compiled: parser.Build) -> dict[str, str]:

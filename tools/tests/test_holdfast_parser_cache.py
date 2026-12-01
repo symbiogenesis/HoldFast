@@ -69,7 +69,7 @@ def _hit_and_fresh_builds() -> None:
         with parser.cached_build(fixture.root) as third:
             ensure(third.directory == first.directory and fixture.builds == 1,
                    "an unchanged, verified cache hit recompiled the parser")
-        for name in (parser.SURFACE_ORACLE, *parser.QUALIFICATION_EXAMPLES):
+        for name in (*parser.SURFACE_ORACLE_INPUTS, *parser.QUALIFICATION_EXAMPLES):
             path = fixture.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"changed qualification input")

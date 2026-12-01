@@ -33,7 +33,11 @@ def _qualification_input_closure() -> None:
         ensure(relative in bound, f"replay does not bind its imported checker input {relative}")
         ensure(bound[relative] == replay._sha256(path.read_bytes()),
                f"replay checker hash does not describe {relative}")
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if module == "parser":
+            # [Parser qualification](../toolchain/parser.py#qualify) binds its fixture inputs separately.
+            tree.body = [node for node in tree.body if not (isinstance(node, ast.FunctionDef) and node.name == "qualify")]
+        for node in ast.walk(tree):
             imports: list[str] = []
             if isinstance(node, ast.Import):
                 imports = [name.name for name in node.names if name.name == "toolchain"
@@ -53,6 +57,8 @@ def _qualification_input_closure() -> None:
            "replay omitted its natural-grade checking rules")
     ensure("solver_ledger" in visited and "jsonutil" in visited,
            "input audit failed to reach the assumption and syntax-protocol checkers")
+    ensure("surface_syntax" in visited and not {"surface", "syntax_campaigns"} & visited,
+           "elaboration imported qualification code or omitted the syntax helper")
 
 
 def _process_controls() -> None:

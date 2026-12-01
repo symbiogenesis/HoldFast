@@ -13,6 +13,7 @@ from unittest.mock import patch
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import MAX_SOURCE_BYTES, HoldFastError, parser, surface
 from toolchain.cli import holdfast_parser as cli
+from toolchain.surface_syntax import nodes
 
 
 def _build(directory: Path) -> parser.Build:
@@ -229,17 +230,18 @@ def _qualification_freshness() -> None:
         inputs, toolchain = {"source": "original"}, {"compiler": "original"}
         surface_fixture = root / parser.SURFACE_FIXTURE
         surface_fixture.parent.mkdir(parents=True)
-        surface_oracle = root / parser.SURFACE_ORACLE
+        surface_oracle, syntax_helper = (root / name for name in parser.SURFACE_ORACLE_INPUTS)
         surface_oracle.parent.mkdir(parents=True)
         constant_example = example.with_name("constants.hf")
         expression_example = example.with_name("expressions.hf")
         constant_source = source + b"// const"
         expression_source = source + b"// expressions"
         for change in ("source", "toolchain", "generated", "executable", "example", "surface", "oracle",
-                       "constant", "expression", "none"):
+                       "syntax-helper", "constant", "expression", "none"):
             example.write_bytes(source)
             surface_fixture.write_bytes(source)
             surface_oracle.write_bytes(b"fixture oracle")
+            syntax_helper.write_bytes(b"syntax helper")
             constant_example.write_bytes(constant_source)
             expression_example.write_bytes(expression_source)
             for name in (*parser.GENERATED, "holdfast-parser"):
@@ -262,6 +264,8 @@ def _qualification_freshness() -> None:
                     surface_fixture.write_bytes(source + b"// changed")
                 elif mode == "oracle":
                     surface_oracle.write_bytes(b"changed fixture oracle")
+                elif mode == "syntax-helper":
+                    syntax_helper.write_bytes(b"changed syntax helper")
                 elif mode == "constant" and _source == constant_source:
                     constant_example.write_bytes(constant_source + b"// changed")
                 elif mode == "expression" and _source == expression_source:
@@ -285,7 +289,7 @@ def _qualification_freshness() -> None:
                     ensure(change == "none", f"changed {change} accepted after qualification fixtures")
                     ensure(report["qualification_inputs"] == {
                         path: hashlib.sha256((root / path).read_bytes()).hexdigest()
-                        for path in (parser.SURFACE_ORACLE, *parser.QUALIFICATION_EXAMPLES)
+                        for path in (*parser.SURFACE_ORACLE_INPUTS, *parser.QUALIFICATION_EXAMPLES)
                     }, "qualification omitted fixture input identities")
                     ensure(report["example"] == {"path": "examples/pure.hf",
                                                   "source_sha256": hashlib.sha256(source).hexdigest()},
@@ -374,7 +378,7 @@ def _qualified_local_constructor_spans() -> None:
         for source in sources:
             for layout in (False, True):
                 tree = parser.parse_source(compiled, source, surface=True, layout=layout)["ast"]
-                [node] = [node for node in surface.nodes(tree) if node["kind"] == "constructor_pattern"]
+                [node] = [node for node in nodes(tree) if node["kind"] == "constructor_pattern"]
                 name = node["name"]
                 if not isinstance(name, dict):
                     raise TypeError("constructor pattern has no located name")

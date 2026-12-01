@@ -24,7 +24,7 @@ from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import CheckedElaboration, PackageScope
 from toolchain.hashing import sha256_bytes
 from toolchain.parser import Json
-from toolchain.syntax_campaigns import strip_spans
+from toolchain.surface_syntax import strip_spans
 
 type Object = dict[str, object]
 

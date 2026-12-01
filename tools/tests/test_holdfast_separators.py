@@ -11,12 +11,10 @@ from tests.test_holdfast_elaborate import _NAT, Form, Node, _call, _Fixture, _ty
 from toolchain import (
     ast as holdfast_ast,
 )
-from toolchain import (
-    surface as holdfast_surface,
-)
 from toolchain.ast import MAX_LITERAL_DIGITS, HoldFastError
 from toolchain.elaborate import elaborate
 from toolchain.parser import Json
+from toolchain.surface_syntax import nodes
 
 
 def _body(gallina: str) -> str:
@@ -118,7 +116,7 @@ def _mathematical_values_and_indices() -> None:
     ensure(_body(actual) == _body(elaborate(*normalized.response()).gallina),
            "separator normalization changed mathematical terms or dependent indices")
     changed = copy.deepcopy(response)
-    for node in holdfast_surface.nodes(cast("Json", changed["ast"])):
+    for node in nodes(cast("Json", changed["ast"])):
         if node.get("kind") == "nat" and node.get("value") == "1_024":
             node["value"] = "1024"
             break

@@ -17,6 +17,7 @@ from toolchain import MAX_LITERAL_DIGITS, MAX_SOURCE_BYTES, HoldFastError
 from toolchain import parser as holdfast_parser
 from toolchain import syntax_campaigns as campaigns
 from toolchain.cli import holdfast_parser as cli
+from toolchain.surface_syntax import strip_spans
 
 INDEPENDENT_CASES = True
 
@@ -44,9 +45,9 @@ def _renderer_and_token_payload_controls() -> None:
         "trivia variants did not vary raw source bytes",
     )
     ensure(
-        campaigns.strip_spans(campaigns.IndependentPureAstOracle.parse(canonical.source)["ast"])
-        == campaigns.strip_spans(campaigns.IndependentPureAstOracle.parse(crlf.source)["ast"])
-        == campaigns.strip_spans(campaigns.IndependentPureAstOracle.parse(bare_cr.source)["ast"]),
+        strip_spans(campaigns.IndependentPureAstOracle.parse(canonical.source)["ast"])
+        == strip_spans(campaigns.IndependentPureAstOracle.parse(crlf.source)["ast"])
+        == strip_spans(campaigns.IndependentPureAstOracle.parse(bare_cr.source)["ast"]),
         "trivia variants changed span-erased AST",
     )
 
