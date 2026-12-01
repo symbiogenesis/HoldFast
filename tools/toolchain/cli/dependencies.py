@@ -255,16 +255,17 @@ def _report_path(root: Path, destination: Path) -> Path:
 
 
 def _browser() -> Path | None:
-    for name in ("chromium", "chromium-browser", "google-chrome", "microsoft-edge", "msedge"):
+    for name in ("chromium", "chromium-browser", "google-chrome", "microsoft-edge", "msedge", "chrome"):
         if (binary := shutil.which(name)) is not None:
             return Path(binary).resolve()
     if sys.platform == "win32":
-        for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+        for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
             directory = os.environ.get(variable, "")
             if directory:
-                binary = Path(directory) / "Microsoft/Edge/Application/msedge.exe"
-                if binary.is_file():
-                    return binary.resolve()
+                for relative in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
+                    binary = Path(directory) / relative
+                    if binary.is_file():
+                        return binary.resolve()
     return None
 
 
