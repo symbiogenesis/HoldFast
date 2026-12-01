@@ -264,6 +264,14 @@ their common demand. Rocq accepts equal polynomials such as `q + r` and
 `r + q` and reports an obligation at the affected binder when equality fails.
 [Exact branch controls](../../tools/tests/test_holdfast_graded.py#_symbolic_exact_branches)
 
+For natural grades, Rocq checks that a symbolic sum match has positive demand
+under every assignment. Addition, multiplication and bounded branch maxima
+are monotone, so a positive demand at the all-zero assignment establishes the
+premise. A demand such as `q + 1` passes, and `q` leaves a located obligation
+at the match. Symbolic demands in other domains require domain-specific
+nonzero evidence and currently receive a located refusal.
+[Sum demand replay](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_sum_demand)
+
 The standalone command replays symbolic demand comparisons and checks the
 projected term's dependent types at a sample grade assignment. For example,
 it can report checked demand for a term returning `Box<Nat, q>` where its

@@ -3905,6 +3905,13 @@ refine to the same length. A changed result index and a reduced search budget
 both refuse at the branch expression.
 [Composed transport replay](../../tools/tests/test_holdfast_indexed_union.py)
 
+Natural sum matches replay symbolic scrutinee demand in Rocq. The certificate
+proves positivity at every valuation from positivity at zero. `NatExact` and
+`NatBound` both accept `q + 1` and refuse `q` at the match, including through
+ordinary mathematical elaboration. A bounded join replays `max(q, 1)`.
+Symbolic `Presence` discrimination produces a located unsupported obligation.
+[Symbolic sum replay](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_sum_demand)
+
 Sparse propagation sums the natural weight of both paths to a captured
 binding. In the locked diamond fixture the graph gives computation demands
 `(2, 0)` for the outer binders. A provider edit redirects one edge and the

@@ -844,6 +844,39 @@ Fixpoint eval_bound_expr (rho : nat -> nat) (expr : BoundExpr) : nat :=
   | BoundMax l r => Nat.max (eval_bound_expr rho l) (eval_bound_expr rho r)
   end.
 
+Lemma eval_nat_gexpr_monotone : forall (rho sigma : nat -> nat),
+  (forall n, rho n <= sigma n) -> forall expr : GradeExpr NatBound,
+  eval_gexpr (D := NatBound) rho expr <= eval_gexpr (D := NatBound) sigma expr.
+Proof.
+  intros rho sigma H expr. induction expr; cbn.
+  - apply Nat.le_refl.
+  - apply H.
+  - apply Nat.add_le_mono; assumption.
+  - apply Nat.mul_le_mono; assumption.
+Qed.
+
+Lemma eval_bound_expr_monotone : forall rho sigma,
+  (forall n, rho n <= sigma n) -> forall expr,
+  eval_bound_expr rho expr <= eval_bound_expr sigma expr.
+Proof.
+  intros rho sigma H expr. induction expr; cbn.
+  - now apply eval_nat_gexpr_monotone.
+  - apply Nat.add_le_mono; assumption.
+  - apply Nat.mul_le_mono; assumption.
+  - apply Nat.max_le_compat; assumption.
+Qed.
+
+Definition bound_expr_positiveb (expr : BoundExpr) : bool :=
+  Nat.ltb 0 (eval_bound_expr (fun _ => 0) expr).
+
+Theorem bound_expr_positive_sound : forall expr,
+  bound_expr_positiveb expr = true -> forall rho, 0 < eval_bound_expr rho expr.
+Proof.
+  intros expr H rho. unfold bound_expr_positiveb in H. apply Nat.ltb_lt in H.
+  eapply Nat.lt_le_trans; [exact H |].
+  apply eval_bound_expr_monotone. intro n. apply Nat.le_0_l.
+Qed.
+
 Fixpoint bound_alternatives (expr : BoundExpr) : list (GradeExpr NatBound) :=
   match expr with
   | BoundPoly p => [p]

@@ -402,6 +402,56 @@ definition Nat DropSum(Either<Nat, bool> e @ NatBound(1)) =>
             ensure(status == 1 and not output and failure in error, error)
 
 
+def _symbolic_sum_demand() -> None:
+    source = """module SymbolicSum;
+
+union Choice { Left(Nat value); Right(Nat value); }
+
+public definition Nat Choose<grade q : DemandDomain>(
+    Choice item @ DemandDomain(q),
+    Fn(Nat value @ q) -> Nat apply @ DemandDomain(1)
+) =>
+    match (item) {
+        Left(x) => apply(x),
+        Right(y) => apply(y),
+    };
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-symbolic-sum-") as temporary:
+        directory = Path(temporary)
+        candidate = directory / "SymbolicSum.hf"
+        for domain, theorem in (("NatExact", "source_check_core_sound"),
+                                ("NatBound", "source_check_core_sub_sound")):
+            candidate.write_text(source.replace("DemandDomain", domain), encoding="utf-8")
+            for status, output, error in (_source_command(candidate, "Choose", "--domain", domain),
+                                          _elaborate_command(candidate)):
+                ensure(status == 1 and not output and
+                       ":9:5: grade: sum match demand must be nonzero for every grade assignment" in error, error)
+
+            positive = source.replace("DemandDomain(q)", "DemandDomain(q + 1)").replace("@ q)", "@ (q + 1))")
+            positive = positive.replace("DemandDomain", domain)
+            candidate.write_text(positive, encoding="utf-8")
+            status, output, error = _source_command(candidate, "Choose", "--domain", domain)
+            ensure(status == 0, error)
+            report = json.loads(output)
+            ensure("Theorem source_sum_demands_positive" in report["gallina"],
+                   "graded certificate lost the universal sum demand premise")
+            verify_source_certificate(directory, report["kernel_sha256"], report["gallina"], theorem)
+            status, output, error = _elaborate_command(candidate)
+            ensure(status == 0 and bool(output), error)
+
+        joined = source.replace("DemandDomain(q)", "NatBound(q + 1)").replace("DemandDomain", "NatBound")
+        joined = joined.replace("Right(y) => apply(y)", "Right(y) => y")
+        candidate.write_text(joined, encoding="utf-8")
+        status, output, error = _source_command(candidate, "Choose", "--domain", "NatBound")
+        ensure(status == 0 and "Definition source_sum_demands : list BoundExpr := [(BoundMax" in
+               json.loads(output)["gallina"], error)
+
+        candidate.write_text(source.replace("DemandDomain", "Presence"), encoding="utf-8")
+        status, output, error = _source_command(candidate, "Choose", "--domain", "Presence")
+        ensure(status == 1 and not output and
+               ":9:5: unsupported: symbolic sum matching in Presence requires nonzero demand evidence" in error, error)
+
+
 def cases() -> list[Case]:
     return [Case("natural box promotion and dependent elimination replay", _replay, lane="toolchain"),
             Case("graded box declaration, motive and telescope source replay", _source_replay, lane="toolchain"),
@@ -410,4 +460,6 @@ def cases() -> list[Case]:
             Case("generalized modal boxes, dependent calls and modal let replay", _general_modal_source_replay,
                  lane="toolchain"),
             Case("graded booleans, finite sums and Presence domain modal replay", _sums_and_presence_modal_replay,
+                 lane="toolchain"),
+            Case("symbolic sum matches require a positive demand under every grade assignment", _symbolic_sum_demand,
                  lane="toolchain")]
