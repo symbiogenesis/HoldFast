@@ -18,7 +18,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
-from toolchain import graded_source, proofenv, solver_ledger
+from toolchain import graded_source, proofenv, rocq_cache, solver_ledger
 
 _ROCQ_SUPPORT = ("graded_pure.v", "graded_domains.v", "graded_semiring.v")
 _DEFAULT_SPAN: tuple[int, ...] = ()
@@ -1098,7 +1098,7 @@ def replay_semiring_proof(
     compiler = [*proofenv.rocq_command(), "-q"]
     with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
         directory = Path(tmp)
-        graded_source._support(root, compiler, directory, _ROCQ_SUPPORT)
+        rocq_cache.materialize_repo_units(root, directory, _ROCQ_SUPPORT, compiler=compiler)
         unit = directory / unit_name
         audit_lines = [f"Print Assumptions {module_name}.{name}." for name in theorem_names]
         unit.write_text(

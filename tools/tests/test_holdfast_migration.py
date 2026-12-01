@@ -69,7 +69,7 @@ def _diagnostics() -> None:
 def _fixture_baseline() -> None:
     root = TOOLS.parent
     inputs = migration._inputs(root)
-    for path in (holdfast_parser.SURFACE_ORACLE, *holdfast_parser.QUALIFICATION_EXAMPLES):
+    for path in (*holdfast_parser.SURFACE_ORACLE_INPUTS, *holdfast_parser.QUALIFICATION_EXAMPLES):
         ensure(inputs.get(path) == hashlib.sha256((root / path).read_bytes()).hexdigest(),
                f"migration omitted fixture input {path}")
     example = (root / "examples/pure.hf").read_bytes()

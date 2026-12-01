@@ -303,7 +303,7 @@ def authored_cases(root: Path) -> tuple[Fixture, ...]:
 
 def _inputs(root: Path) -> dict[str, str]:
     paths = ("tools/toolchain/__init__.py", "tools/toolchain/ast.py", "tools/toolchain/migration.py",
-             holdfast_parser.SURFACE_ORACLE, *holdfast_parser.QUALIFICATION_EXAMPLES)
+             *holdfast_parser.SURFACE_ORACLE_INPUTS, *holdfast_parser.QUALIFICATION_EXAMPLES)
     return {**holdfast_parser._inputs(root),
             **{path: file_sha256(root / path) for path in paths}}
 

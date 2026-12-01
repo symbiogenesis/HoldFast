@@ -9,13 +9,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from toolchain import elaborate, packages, parser, solver_ledger, surface, trace_runtime
+from toolchain import elaborate, packages, parser, solver_ledger, trace_runtime
 from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, position
 from toolchain.elaborate_types import GallinaOrigin, Node
 from toolchain.hashing import file_sha256, sha256_bytes, toolchain_source_hashes
 from toolchain.jsonutil import unique_object
 from toolchain.package_navigation import Navigation, Site
 from toolchain.schema import validate
+from toolchain.surface_syntax import nodes
 
 SCHEMA_VERSION = 1
 CONFIGURATION = "math-default-v1"
@@ -847,7 +848,7 @@ def _extract_checked_analysis_and_elaboration(
         mod_ast = asts_by_module.get(mod_name)
         if mod_ast is not None:
             d_span = cast("list[int]", decl["span"])
-            for node in surface.nodes(cast("parser.Json", cast("object", mod_ast))):
+            for node in nodes(cast("parser.Json", cast("object", mod_ast))):
                 if node.get("kind") == "effects":
                     e_span = cast("Sequence[int]", node["span"])
                     if d_span[0] <= int(e_span[0]) and int(e_span[1]) <= d_span[1]:
@@ -1003,7 +1004,7 @@ def _open_goal_obligations(
     from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError  # noqa: PLC0415
 
     hole_nodes = sorted(
-        (node for node in surface.nodes(cast("parser.Json", cast("object", ast))) if node.get("kind") == "hole"),
+        (node for node in nodes(cast("parser.Json", cast("object", ast))) if node.get("kind") == "hole"),
         key=lambda node: int(cast("Sequence[int]", node["span"])[0]),
     )
     if isinstance(error, OpenGoalsError):
@@ -1062,7 +1063,7 @@ def _open_goal_obligations(
 
     if isinstance(error, AssertionGoalError):
         assert_nodes = [
-            node for node in surface.nodes(cast("parser.Json", cast("object", ast))) if node.get("kind") == "assert"
+            node for node in nodes(cast("parser.Json", cast("object", ast))) if node.get("kind") == "assert"
         ]
         matched_span = [0, 0]
         for anode in assert_nodes:

@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, cast
 
 from toolchain.elaborate_lints import lint_probe, node_offset, report_lint
 from toolchain.elaborate_types import Node, _apps, _Binding, _constant, _IntSpec, _Term
-from toolchain.surface import nodes
+from toolchain.surface_syntax import nodes
 
 if TYPE_CHECKING:
     from toolchain.elaborate import _Elaborator

@@ -50,7 +50,7 @@ PRODUCER_INPUTS = (
     "run.py", "pyproject.toml", "uv.lock", "opam/rocq.lock", "opam/menhir.lock", "toolchain/atomic.py",
     "toolchain/cli/__init__.py", "toolchain/cli/holdfast_parser.py", "toolchain/packages.py", "toolchain/commands.py", "toolchain/pyversion.py",
     "toolchain/toolenv.py", "toolchain/corpus.py", "toolchain/env.py", "toolchain/proofenv.py",
-    "toolchain/mathematical.py", "toolchain/mathematical_authoring.py", "toolchain/syntax_campaigns.py",
+    "toolchain/mathematical.py", "toolchain/mathematical_authoring.py",
 )
 
 

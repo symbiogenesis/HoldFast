@@ -4512,42 +4512,6 @@ def _verdict(lowerer: _CoreLowerer, replay: subprocess.CompletedProcess[str]) ->
     return parsed_rows
 
 
-_REAL_RUN_ROCQ = _run_rocq
-
-
-def _compile_support(compiler: list[str], directory: Path, sources: dict[str, bytes]) -> None:
-    rocq_cache._compile_all(compiler, directory, sources, _run_rocq)
-
-
-def _support_cache_root() -> Path | None:
-    return rocq_cache.support_cache_root()
-
-
-def _compiler_sha256(compiler: list[str]) -> str | None:
-    return rocq_cache.compiler_sha256(compiler)
-
-
-def _support(root: Path, compiler: list[str], directory: Path, files: tuple[str, ...]) -> dict[str, str]:
-    if not files:
-        return {}
-    units = [(name, (root / "tools" / "rocq" / name).read_bytes()) for name in files]
-    cache_root = _support_cache_root()
-    compiler_digest = _compiler_sha256(compiler) if cache_root is not None else None
-    active_compile = None if globals().get("_run_rocq") is _REAL_RUN_ROCQ else _run_rocq
-    return rocq_cache.materialize_units(
-        directory,
-        units,
-        compiler=compiler,
-        cache_dir=cache_root,
-        compiler_digest=compiler_digest,
-        compile_fn=active_compile,
-        use_default_cache=False,
-    )
-
-
-_REAL_SUPPORT = _support
-
-
 def _rocq_top_command(compiler: list[str]) -> list[str] | None:
     if len(compiler) >= 2 and Path(compiler[-2]).name == "rocq" and compiler[-1] == "c":
         return [*compiler[:-1], "top", "-q"]
@@ -4816,129 +4780,93 @@ class _PersistentRocqSession:
 
 
 class SharedReplayContext:
-    """Reusable support directory and persistent ``rocq top`` session shared across graded modules."""
+    """Reusable Rocq support and replay session for one source, package, or command process."""
 
-    def __init__(self, stack: ExitStack) -> None:
-        self.stack = stack
-        self.compiler: list[str] = []
-        self.directory: Path | None = None
-        self.hashes: dict[str, str] = {}
+    def __init__(self, stack: ExitStack, *, prefix: str = "holdfast-graded-pkg-",
+                 compiler: list[str] | None = None) -> None:
+        self._stack = stack
+        self._prefix = prefix
+        self._compiler = compiler
+        self._directory: Path | None = None
+        self._hashes: dict[str, str] = {}
         self.session: _PersistentRocqSession | None = None
 
-    def ensure_support(self, root: Path, protocol: _SurfaceSyntaxDecoder, source_node: Node) -> None:
-        if self.directory is None:
-            try:
-                self.compiler = proofenv.rocq_command()
-            except SystemExit as error:
-                raise protocol.error(
-                    "unsupported",
-                    "graded checking requires an available Rocq prover",
-                    source_node,
-                ) from error
-            self.directory = Path(
-                self.stack.enter_context(tempfile.TemporaryDirectory(prefix="holdfast-graded-pkg-"))
-            )
-        if any(name not in self.hashes for name in SUPPORT_FILES):
-            self.hashes.update(_support(root, self.compiler, self.directory, SUPPORT_FILES))
+    def _close_session(self) -> None:
+        if self.session is not None:
+            self.session.close()
+            self.session = None
 
-    def get_session(self) -> _PersistentRocqSession | None:
-        if self.directory is None:
-            return None
-        top_cmd = _rocq_top_command(self.compiler)
-        if top_cmd is None:
-            return None
+    def _prepare(self, root: Path) -> tuple[list[str], Path, dict[str, str]]:
+        compiler = self._compiler if self._compiler is not None else proofenv.rocq_command()
+        self._compiler = compiler
+        if self._directory is None:
+            with ExitStack() as preparing:
+                directory = Path(preparing.enter_context(tempfile.TemporaryDirectory(prefix=self._prefix)))
+                self._hashes = rocq_cache.materialize_repo_units(root, directory, SUPPORT_FILES, compiler=compiler)
+                self._stack.enter_context(preparing.pop_all())
+                self._stack.callback(self._close_session)
+                self._directory = directory
+        return compiler, self._directory, dict(self._hashes)
+
+    def _session_for(self, top_cmd: list[str], directory: Path) -> _PersistentRocqSession:
         if self.session is None or not self.session.is_alive:
-            session = _PersistentRocqSession(top_cmd, self.directory)
-            self.stack.callback(session.close)
-            self.session = session
+            self._close_session()
+            self.session = _PersistentRocqSession(top_cmd, directory)
         return self.session
 
-
-@dataclass
-class _CheckSessionState:
-    root: Path
-    compiler: tuple[str, ...]
-    top_cmd: list[str]
-    temp_dir: tempfile.TemporaryDirectory[str]
-    kernel_hashes: dict[str, str]
-    session: _PersistentRocqSession | None = None
+    def replay(
+        self, root: Path, lowerer: _CoreLowerer, certificate: str, *, batch_only: bool = False,
+    ) -> tuple[dict[str, str], list[list[object]], str]:
+        compiler, directory, hashes = self._prepare(root)
+        top_cmd = (None if batch_only or not certificate.startswith(_CERT_HEADER)
+                   else _rocq_top_command(compiler))
+        if top_cmd is None:
+            demand, checked = _replay(compiler, directory, lowerer, certificate)
+        else:
+            demand, checked = self._session_for(top_cmd, directory).replay(lowerer, certificate)
+        return hashes, demand, checked
 
 
 _CHECK_SESSION_LOCK = threading.RLock()
-_CHECK_SESSION_STATE: _CheckSessionState | None = None
+_CHECK_SESSION_STACK = ExitStack()
+_CHECK_SESSION: tuple[tuple[Path, tuple[str, ...]], SharedReplayContext] | None = None
 
 
 def _close_check_session() -> None:
-    global _CHECK_SESSION_STATE  # noqa: PLW0603
-    with _CHECK_SESSION_LOCK:
-        state = _CHECK_SESSION_STATE
-        _CHECK_SESSION_STATE = None
-    if state is not None:
-        if state.session is not None:
-            with suppress(Exception):
-                state.session.close()
-        with suppress(OSError):
-            state.temp_dir.cleanup()
+    with _CHECK_SESSION_LOCK, suppress(Exception):
+        _CHECK_SESSION_STACK.close()
 
 
 atexit.register(_close_check_session)
 
 
-def _get_default_session(
-    root: Path, compiler: list[str],
-) -> tuple[_PersistentRocqSession, dict[str, str]] | None:
-    global _CHECK_SESSION_STATE  # noqa: PLW0603
-    if (
-        globals().get("_run_rocq") is not _REAL_RUN_ROCQ
-        or globals().get("_support") is not _REAL_SUPPORT
-    ):
-        return None
-    top_cmd = _rocq_top_command(compiler)
-    if top_cmd is None:
-        return None
-    resolved_root = root.resolve()
-    compiler_key = tuple(compiler)
-    with _CHECK_SESSION_LOCK:
-        state = _CHECK_SESSION_STATE
-        if state is None or state.root != resolved_root or state.compiler != compiler_key:
-            _close_check_session()
-            temp_dir = tempfile.TemporaryDirectory(prefix="holdfast-graded-source-")
+def _replay_check(
+    root: Path, compiler: list[str], lowerer: _CoreLowerer, certificate: str,
+) -> tuple[dict[str, str], list[list[object]], str]:
+    global _CHECK_SESSION  # noqa: PLW0603
+    prefix = "holdfast-graded-source-"
+    top_cmd = _rocq_top_command(compiler) if certificate.startswith(_CERT_HEADER) else None
+    if top_cmd is not None:
+        key = root.resolve(), tuple(compiler)
+        with _CHECK_SESSION_LOCK:
+            if _CHECK_SESSION is None or _CHECK_SESSION[0] != key:
+                _close_check_session()
+                _CHECK_SESSION = key, SharedReplayContext(_CHECK_SESSION_STACK, prefix=prefix, compiler=compiler)
+            context = _CHECK_SESSION[1]
+            _, directory, hashes = context._prepare(root)
+            session = context._session_for(top_cmd, directory)
             try:
-                kernel_hashes = _support(root, compiler, Path(temp_dir.name), SUPPORT_FILES)
-            except BaseException:
-                with suppress(OSError):
-                    temp_dir.cleanup()
-                raise
-            state = _CheckSessionState(resolved_root, compiler_key, top_cmd, temp_dir, kernel_hashes)
-            _CHECK_SESSION_STATE = state
-        if state.session is None or not state.session.is_alive:
-            state.session = _PersistentRocqSession(state.top_cmd, Path(state.temp_dir.name))
-        return state.session, dict(state.kernel_hashes)
+                demand, checked = session.replay(lowerer, certificate)
+            except Exception as error:
+                context._close_session()
+                if isinstance(error, (HoldFastError, subprocess.TimeoutExpired)):
+                    raise
+            else:
+                return hashes, demand, checked
 
-
-def _replay_with_default_session(
-    root: Path,
-    compiler: list[str],
-    lowerer: _CoreLowerer,
-    certificate: str,
-) -> tuple[dict[str, str], list[list[object]], str] | None:
-    if not certificate.startswith(_CERT_HEADER):
-        return None
-    with _CHECK_SESSION_LOCK:
-        resolved = _get_default_session(root, compiler)
-        if resolved is None:
-            return None
-        session, kernel_hashes = resolved
-        try:
-            demand, checked_certificate = session.replay(lowerer, certificate)
-        except Exception as exc:
-            if _CHECK_SESSION_STATE is not None and _CHECK_SESSION_STATE.session is session:
-                _CHECK_SESSION_STATE.session = None
-            session.close()
-            if isinstance(exc, (HoldFastError, subprocess.TimeoutExpired)):
-                raise
-            return None
-        return kernel_hashes, demand, checked_certificate
+    with ExitStack() as stack:
+        context = SharedReplayContext(stack, prefix=prefix, compiler=compiler)
+        return context.replay(root, lowerer, certificate, batch_only=True)
 
 
 def _replay(compiler: list[str], directory: Path, lowerer: _CoreLowerer,
@@ -5022,12 +4950,12 @@ class ModuleReplay:
         self.root = root
         self.protocol = protocol
         self.syntax = syntax
-        self.stack = stack
         self.resolve_box = resolve_box
         self.resolve_record = resolve_record
         self.infer_grades = infer_grades
         self._uid_counter = uid_counter
-        self.shared_context = shared_context
+        self.context = (shared_context if shared_context is not None else
+                        SharedReplayContext(stack, prefix="holdfast-graded-module-"))
         self.custom_domains: dict[str, CustomDomainSpec] = dict(custom_domains or {})
         declarations = cast("list[Node]", syntax["declarations"])
         self.modal_type_names = {"bool", *(
@@ -5041,10 +4969,6 @@ class ModuleReplay:
         box_info = _local_box(protocol, declarations)
         self.box = None if box_info is None else box_info[0]
         self.box_domain = None if box_info is None else box_info[1]
-        self.compiler: list[str] = []
-        self.directory: Path | None = None
-        self.hashes: dict[str, str] = {}
-        self.session: _PersistentRocqSession | None = None
         self.receipts: list[str] = []
         self.exports: dict[str, GradeExport] = {}
         self.modal_definitions: set[str] = set()
@@ -5169,57 +5093,17 @@ class ModuleReplay:
         return lowerer.annotations, caller_requirement
 
     def _check_lowerer(self, lowerer: _CoreLowerer, definition: _Definition) -> None:
-        dependencies = SUPPORT_FILES
-        use_persistent = (
-            globals().get("_run_rocq") is _REAL_RUN_ROCQ
-            and globals().get("_support") is _REAL_SUPPORT
-        )
-        if self.shared_context is not None and use_persistent:
-            self.shared_context.ensure_support(self.root, self.protocol, definition.source)
-            self.compiler = self.shared_context.compiler
-            self.directory = self.shared_context.directory
-            self.hashes = self.shared_context.hashes
-        else:
-            if self.directory is None:
-                try:
-                    self.compiler = proofenv.rocq_command()
-                except SystemExit as error:
-                    raise self.protocol.error(
-                        "unsupported",
-                        "graded checking requires an available Rocq prover",
-                        definition.source,
-                    ) from error
-                self.directory = Path(
-                    self.stack.enter_context(tempfile.TemporaryDirectory(prefix="holdfast-graded-module-"))
-                )
-            if any(name not in self.hashes for name in dependencies):
-                self.hashes.update(_support(self.root, self.compiler, self.directory, dependencies))
         source_hash = hashlib.sha256(self.protocol.source).hexdigest()
         certificate = _certificate(self.protocol, lowerer.definitions, source_hash, lowerer.domain,
                                    lowerer.provider_receipts)
-        checked: str | None = None
-        if use_persistent and certificate.startswith(_CERT_HEADER):
-            if self.shared_context is not None:
-                session = self.shared_context.get_session()
-            else:
-                top_cmd = _rocq_top_command(self.compiler)
-                if top_cmd is not None and self.directory is not None:
-                    if self.session is None or not self.session.is_alive:
-                        new_session = _PersistentRocqSession(top_cmd, self.directory)
-                        self.stack.callback(new_session.close)
-                        self.session = new_session
-                    session = self.session
-                else:
-                    session = None
-            if session is not None:
-                _, checked = session.replay(lowerer, certificate)
-        if checked is None:
-            if self.directory is None:
-                raise RuntimeError("missing graded replay directory")
-            _, checked = _replay(self.compiler, self.directory, lowerer, certificate)
+        try:
+            hashes, _, checked = self.context.replay(self.root, lowerer, certificate)
+        except SystemExit as error:
+            raise self.protocol.error(
+                "unsupported", "graded checking requires an available Rocq prover", definition.source,
+            ) from error
         self.definition_certificates[definition.name] = checked
-        evidence = json.dumps({"certificate": checked, "support": {name: self.hashes[name] for name in dependencies}},
-                              sort_keys=True, separators=(",", ":"))
+        evidence = json.dumps({"certificate": checked, "support": hashes}, sort_keys=True, separators=(",", ":"))
         receipt = hashlib.sha256(evidence.encode()).hexdigest()
         dom_label = lowerer.domain.name if isinstance(lowerer.domain, CustomDomainSpec) else lowerer.domain.value
         self.receipts.append(f"(* Graded replay {definition.name} {dom_label}: SHA256 {receipt} *)\n")
@@ -5275,14 +5159,7 @@ def check(
     source_hash = hashlib.sha256(snapshot.data).hexdigest()
     certificate = _certificate(protocol, definitions, source_hash, effective_domain)
     compiler = proofenv.rocq_command()
-    replayed = _replay_with_default_session(root, compiler, lowerer, certificate)
-    if replayed is not None:
-        kernel_hashes, demand, certificate = replayed
-    else:
-        with tempfile.TemporaryDirectory(prefix="holdfast-graded-source-") as temporary:
-            directory = Path(temporary)
-            kernel_hashes = _support(root, compiler, directory, SUPPORT_FILES)
-            demand, certificate = _replay(compiler, directory, lowerer, certificate)
+    kernel_hashes, demand, certificate = _replay_check(root, compiler, lowerer, certificate)
     ensure_unchanged(snapshot)
 
     params_decl = list(selected.top_params)

@@ -712,6 +712,25 @@ const afterFormat = await mod.browserApi("/api/evaluate", { source: candidate, e
 if (!afterFormat.ok || afterFormat.value !== "9") throw new Error("Browser formatter changed evaluation");
 await mod.browserApi("/api/close", { session: fmtSession });
 
+const reuseSession = (await mod.browserApi("/api/session", {})).session;
+const reuseLsp = async (method, params, id) => (await mod.browserApi("/api/lsp", {
+  session: reuseSession, message: { jsonrpc: "2.0", method, params, ...(id === undefined ? {} : { id }) },
+})).messages[0];
+for (const [version, name] of [[1, "Same"], [2, "Next"]]) {
+  const source = `module Reuse;\r\npublic Nat ${name}() => 42;\r\n`;
+  const compiled = await mod.browserApi("/api/compile", { source });
+  const textDocument = { uri: doc.uri, version };
+  const diagnostic = version === 1
+    ? await reuseLsp("textDocument/didOpen", { textDocument: { ...textDocument, text: source } })
+    : await reuseLsp("textDocument/didChange", { textDocument, contentChanges: [{ text: source }] });
+  const symbols = await reuseLsp("textDocument/documentSymbol", { textDocument }, version);
+  if (!compiled.ok || !compiled.gallina.includes(`f_${name}`) || diagnostic.params.version !== version ||
+      diagnostic.params.diagnostics.length || symbols.result.length !== 1 || symbols.result[0].name !== name) {
+    throw new Error(`Browser syntax reuse read stale source or editor facts for version ${version}`);
+  }
+}
+await mod.browserApi("/api/close", { session: reuseSession });
+
 for (const [template, expected] of [
   [String.raw`{{{"}".ByteLength:d}}}\n`, "4"],
   ["{match (true) { true => 42, false => 8, }:x4}", "4"],
@@ -911,6 +930,18 @@ for (const [line, sourceLine] of guardedSource.split("\n").entries()) {
     if (!guardTokens.some(token => token.line === line && token.character === occurrence.index && token.type === "variable")) {
       throw new Error(`Missing guarded pattern variable at ${line}:${occurrence.index}`);
     }
+  }
+}
+for (const header of ["", "module Partial;\n"]) {
+  const source = `${header}public Nat Kept() => 42;\npublic Nat`;
+  const before = mod.projectGrammarSemanticTokens(source);
+  const compiled = await mod.browserApi("/api/compile", { source });
+  const after = mod.projectGrammarSemanticTokens(source);
+  const expectedLine = header ? 1 : 0;
+  if (!before.tokens.some(token => token.type === "function" && token.line === expectedLine && token.character === 11) ||
+      compiled.ok || compiled.error.kind !== "syntax" || (header ? compiled.error.line !== 3 : compiled.error.line !== 1) ||
+      JSON.stringify(before) !== JSON.stringify(after)) {
+    throw new Error(`Shared mathematical syntax changed recovery or compilation for ${JSON.stringify(source)}`);
   }
 }
 for (const [expression, valueType, expected] of [

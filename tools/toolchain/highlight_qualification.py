@@ -194,7 +194,8 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
               and p.name not in {"parser.c", "grammar.json", "node-types.json"} and "tree_sitter" not in p.parts]
     inputs += [root / "tools/toolchain/parser" / name for name in ("parser.mly", "lexer.mll")]
     inputs += [root / "tools/toolchain" / name for name in (
-        "hashing.py", "highlight.py", "highlight_qualification.py", "node_runtime.py", "surface.py", "parser_checked.py")]
+        "hashing.py", "highlight.py", "highlight_qualification.py", "node_runtime.py", "parser_checked.py")]
+    inputs += [root / path for path in canonical.SURFACE_ORACLE_INPUTS]
     inputs += sorted((root / "examples").glob("*.hf"))
     bindings = {p.relative_to(root).as_posix(): digest(p) for p in inputs}
     fixtures = _fixtures(root)

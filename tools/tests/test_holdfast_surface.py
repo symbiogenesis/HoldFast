@@ -72,7 +72,7 @@ def _entry_cli() -> None:
 def _failed_surface_qualification() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-surface-") as temporary:
         root = Path(temporary)
-        for path in (parser.SURFACE_ORACLE, *parser.QUALIFICATION_EXAMPLES):
+        for path in (*parser.SURFACE_ORACLE_INPUTS, *parser.QUALIFICATION_EXAMPLES):
             fixture = root / path
             fixture.parent.mkdir(parents=True, exist_ok=True)
             fixture.write_bytes(b"fixture")

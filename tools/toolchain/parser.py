@@ -44,7 +44,7 @@ type Json = bool | int | float | str | list[Json] | dict[str, Json] | None
 SOURCES = ("ast.ml", "parser.mly", "lexer.mll", "main.ml")
 SURFACE_FIXTURE = "tools/tests/fixtures/surface.hf"
 QUALIFICATION_EXAMPLES = ("examples/pure.hf", "examples/constants.hf", "examples/expressions.hf", SURFACE_FIXTURE)
-SURFACE_ORACLE = "tools/toolchain/surface.py"
+SURFACE_ORACLE_INPUTS = ("tools/toolchain/surface.py", "tools/toolchain/surface_syntax.py")
 INPUT_PATHS = (
     *(f"tools/toolchain/parser/{name}" for name in SOURCES),
     "tools/opam/menhir.lock", "tools/toolchain/parser.py", "tools/toolchain/proofenv.py",
@@ -1085,7 +1085,7 @@ def qualify(root: Path) -> dict[str, object]:
     latest.unlink(missing_ok=True)
     examples = {path: read_source(root / path) for path in QUALIFICATION_EXAMPLES}
     qualification_inputs = {
-        SURFACE_ORACLE: _digest(root / SURFACE_ORACLE),
+        **{path: _digest(root / path) for path in SURFACE_ORACLE_INPUTS},
         **{path: hashlib.sha256(source).hexdigest() for path, source in examples.items()},
     }
     if cast("object", build) is not _UNPATCHED_BUILD:

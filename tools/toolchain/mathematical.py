@@ -20,7 +20,7 @@ from toolchain.authoring import Finding, generic_type_findings
 from toolchain.elaborate import CheckedElaboration, Elaboration
 from toolchain.elaborate_holes import CheckedAssertion
 from toolchain.hashing import file_sha256
-from toolchain.surface import nodes
+from toolchain.surface_syntax import nodes
 
 _BUILD_CACHE: tuple[tuple[Path, int, int, int], holdfast_parser.Build] | None = None
 _COMPARISON = frozenset({"==", "!=", "<", "<=", ">", ">="})

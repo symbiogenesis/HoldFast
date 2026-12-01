@@ -123,6 +123,14 @@ def _bound_producer() -> None:
         original = packages._producer(root, compiled)
         (tools / "toolchain" / "scratch.py").write_bytes(b"undeclared editor scratch file")
         ensure(packages._producer(root, compiled) == original, "unrelated helper invalidated the package lock")
+        for name in ("surface.py", "syntax_campaigns.py"):
+            (tools / "toolchain" / name).write_bytes(b"changed qualification input")
+        ensure(packages._producer(root, compiled) == original, "syntax qualification edit invalidated the package lock")
+        helper = tools / "toolchain" / "surface_syntax.py"
+        helper_source = helper.read_bytes()
+        helper.write_bytes(b"changed production syntax helper")
+        ensure(packages._producer(root, compiled) != original, "changed syntax helper retained the package lock")
+        helper.write_bytes(helper_source)
         (tools / "toolchain" / "elaborate_solver.py").write_bytes(b"new arithmetic")
         ensure(packages._producer(root, compiled) != original, "changed semantic implementation retained the lock")
         compiled.receipt["generated_sha256"] = {"holdfast-parser": original["parser_sha256"]}
