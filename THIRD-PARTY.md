@@ -303,7 +303,7 @@ generator, or runtime binary into the tracked tree.
 ### Generated development tests
 
 The [generated-test runner](tools/toolchain/generated_tests.py) pins Hypothesis
-6.170.14 (MPL-2.0) and its dependency `sortedcontainers` 2.4.0 (Apache-2.0,
+6.170.23 (MPL-2.0) and its dependency `sortedcontainers` 2.4.0 (Apache-2.0,
 copyright 2014–2019 Grant Jenks). The Hypothesis source archive includes
 `vendor/pretty.py` with Armin Ronacher's BSD notice, a public-domain leap-second
 table, and the IANA root-zone table. The wheels contain a native extension
