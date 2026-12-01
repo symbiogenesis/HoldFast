@@ -1953,6 +1953,24 @@ compile, assumption and kernel records. Controls refuse a substituted theorem
 with a recomputed digest, an injected axiom, changed proof source and missing
 compiled or kernel coverage. [Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py)
 
+The local check of VerifiedOS commit `6cda0dd9` at HoldFast pilot pin `b08f920`
+matches all three retained `b08f920` manifests (`44889a71...`, 27 files for
+`Q25ba`; `2c51ff1d...`, 11 files for `Q35`; and `ddf70124...`, 11 files for
+`Q25bb`), every listed file digest and decompressed gzip payload, and the
+pinned HoldFast `b08f9202` Git blobs. The `Q25ba` replay verifies 78 first-slice
+proof exports with zero solver-trusted obligations, 13 zero-axiom layout and
+guard theorems, matching Gallina/C/Clight/assembly/14-ELF digests, nine baseline
+and 25 perturbed calls, Menhir fork archive/generator/OCaml 5.5.2 runtime
+bindings, four receipt refusal controls, and three ELF-bound protected-entry
+outcomes matching the `9f3beb8` normalized traces. The `Q35` handoff records
+agreement across 133 frozen emitter inputs, both emulator populations, 1,079
+closed declarations, and 31 classified floating-point axioms. All three deployed
+claims (`packet_functional_result`, `returned_view_authority`, and
+`entry_descriptor_validity`) and Q35/Q39/M7.1 producer qualification remain
+open.
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/6cda0dd923c8d1790f3fac9f840765d5b84c089a/docs/implementation/retained-evidence/holdfast-q25ba-b08f920-20261201/manifest.json) ·
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/6cda0dd923c8d1790f3fac9f840765d5b84c089a/docs/implementation/retained-evidence/holdfast-q35-b08f920-20261201/manifest.json)
+
 Q25ar remains open for external independently checked producer receipts and its
 complete declared coverage. Canonical-machine interpretation, compiler,
 contextual-security and exact-artifact evidence retain their named owners. No
@@ -2328,6 +2346,16 @@ qualified target cycles, installed per-class peaks and admission.
 [Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/461e3a64528154bd8cdf65f7045fa723c0419f74/docs/implementation/retained-evidence/holdfast-q25bb-pin-74753bf-20261130/manifest.json) ·
 [Configured placements](https://github.com/symbiogenesis/VerifiedOS/blob/93ba4d284b2af7e4543a91d997d41b0bcc5ce12e/docs/implementation/retained-evidence/q25bb-configured-fixed-placements-20261130/manifest.json) ·
 [Composed static storage](https://github.com/symbiogenesis/VerifiedOS/blob/93ba4d284b2af7e4543a91d997d41b0bcc5ce12e/docs/implementation/retained-evidence/q25bb-composed-static-storage-20261130/manifest.json)
+
+At HoldFast `b08f920`, the local check of VerifiedOS commit `6cda0dd9` matches all
+11 manifest files (`ddf70124...`), both committed HoldFast client source blobs,
+nine frozen `498127d6` preparation outputs, strict C17 syntax, 16 matching
+baseline/control ELFs and normalized traces, five matching native-to-target
+exit comparisons, and 5,436 service RX bytes and eight ABI offsets matching the
+prior fixed placements and archived activation footprints. Authenticated
+installed wiring, qualified target cycles, installed per-class storage peaks,
+and exact-image admission remain pending.
+[Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/6cda0dd923c8d1790f3fac9f840765d5b84c089a/docs/implementation/retained-evidence/holdfast-q25bb-pin-b08f920-20261201/manifest.json)
 
 The frozen native baseline at `498127d6` also replays locally with the bound
 prepared header and GCC 15.2. The target ABI declarations pass strict C17
