@@ -185,4 +185,140 @@ Example mismatched_cursor_breaks_the_representation :
   backing_byte 0 (span 64 64 8) 68 /\ backing_byte 0 (span 68 128 8) 68.
 Proof. vm_compute. repeat split; try (intros [H _]; discriminate); discriminate || reflexivity. Qed.
 
+(* The four call objects in [Foreign entry](../../docs/language/first-release.md#foreign-entry).
+   Installation supplies these premises for each admitted caller before control reaches the validator. *)
+Record CallArgument := call_argument {
+  argument_capability : DescriptorCapability;
+  argument_can_write : Prop; (* Store authority available through the caller loan. *)
+}.
+
+Record PacketCall := packet_call {
+  arena_argument : CallArgument;
+  result_argument : CallArgument;
+  destination_argument : CallArgument;
+  packet_argument : CallArgument;
+  arena_length : N;
+}.
+
+Definition argument_address (arg : CallArgument) : N :=
+  descriptor_address (argument_capability arg).
+
+Definition separate_objects (left : CallArgument) (left_size : N)
+    (right : CallArgument) (right_size : N) : Prop :=
+  argument_address left + left_size <= argument_address right \/
+  argument_address right + right_size <= argument_address left.
+
+Definition separate_call_objects (call : PacketCall) : Prop :=
+  separate_objects (arena_argument call) (arena_length call) (result_argument call) 56 /\
+  separate_objects (arena_argument call) (arena_length call) (destination_argument call) 40 /\
+  separate_objects (arena_argument call) (arena_length call) (packet_argument call) 40 /\
+  separate_objects (result_argument call) 56 (destination_argument call) 40 /\
+  separate_objects (result_argument call) 56 (packet_argument call) 40 /\
+  separate_objects (destination_argument call) 40 (packet_argument call) 40.
+
+Record protected_entry_inputs (call : PacketCall) (initialized : N -> Prop) (dst pkt : Span) : Prop := {
+  arena_live : descriptor_live (argument_capability (arena_argument call));
+  arena_readable : descriptor_can_read (argument_capability (arena_argument call));
+  arena_writable : argument_can_write (arena_argument call);
+  arena_object_bounds : descriptor_covers (argument_capability (arena_argument call)) 0 (arena_length call);
+  result_live : descriptor_live (argument_capability (result_argument call));
+  result_writable : argument_can_write (result_argument call);
+  result_aligned : aligned (argument_address (result_argument call)) 8;
+  result_object_bounds : descriptor_covers (argument_capability (result_argument call)) 0 56;
+  destination_descriptor_valid : descriptor_entry_valid (argument_capability (destination_argument call)) initialized;
+  destination_descriptor_writable : argument_can_write (destination_argument call);
+  packet_descriptor_valid : descriptor_entry_valid (argument_capability (packet_argument call)) initialized;
+  packet_descriptor_read_only : ~ argument_can_write (packet_argument call);
+  call_objects_separate : separate_call_objects call;
+  destination_representation : represents (arena_length call) dst;
+  packet_representation : represents (arena_length call) pkt;
+}.
+
+Definition backing_access_in_bounds (call : PacketCall) (s : Span) : Prop :=
+  forall index, index < length s ->
+  descriptor_covers (argument_capability (arena_argument call)) (cursor s + index) 1.
+
+Theorem protected_entry_metadata_and_backing : forall call initialized dst pkt,
+  protected_entry_inputs call initialized dst pkt ->
+  (forall field,
+    descriptor_field_readable (argument_capability (destination_argument call)) initialized field /\
+    descriptor_field_readable (argument_capability (packet_argument call)) initialized field) /\
+  backing_access_in_bounds call dst /\ backing_access_in_bounds call pkt.
+Proof.
+  intros call initialized dst pkt Hentry.
+  assert (Hfits : forall s, represents (arena_length call) s -> backing_access_in_bounds call s).
+  {
+    intros s [_ Hextent] index Hindex.
+    pose proof (arena_object_bounds _ _ _ _ Hentry) as [Hbase [Hbound Hlimit]].
+    unfold descriptor_covers.
+    repeat split; lia.
+  }
+  split.
+  - intro field. split; apply pre_metadata_descriptor_fields_readable.
+    + exact (destination_descriptor_valid _ _ _ _ Hentry).
+    + exact (packet_descriptor_valid _ _ _ _ Hentry).
+  - split; apply Hfits.
+    + exact (destination_representation _ _ _ _ Hentry).
+    + exact (packet_representation _ _ _ _ Hentry).
+Qed.
+
+Definition example_call_argument (address cap_end : N) (writable : Prop) : CallArgument :=
+  call_argument (descriptor_capability address address cap_end True True) writable.
+
+Definition example_call (dst_address pkt_cap_end : N) (result_write : Prop) : PacketCall :=
+  packet_call (example_call_argument 0 136 True) (example_call_argument 160 216 result_write)
+    (example_call_argument dst_address (dst_address + 40) True)
+    (example_call_argument 256 pkt_cap_end False) 136.
+
+Definition example_metadata_initialized (dst_address address : N) : Prop :=
+  dst_address <= address < dst_address + 36 \/ 256 <= address < 292.
+
+Example protected_entry_short_and_overlap_reach_framing :
+  let call := example_call 216 296 True in
+  let dst := span 64 64 8 in
+  let short := span 128 128 3 in
+  let overlap := span 68 68 8 in
+  (protected_entry_inputs call (example_metadata_initialized 216) dst short /\ framing_test dst short = false) /\
+  (protected_entry_inputs call (example_metadata_initialized 216) dst overlap /\ framing_test dst overlap = false).
+Proof.
+  cbn.
+  assert (Hentry : forall pkt, represents 136 pkt ->
+    protected_entry_inputs (example_call 216 296 True) (example_metadata_initialized 216) (span 64 64 8) pkt).
+  {
+    intros pkt Hpkt.
+    constructor; cbv [example_call example_call_argument argument_address arena_argument result_argument
+      destination_argument packet_argument arena_length argument_capability argument_can_write descriptor_entry_valid
+      descriptor_cap_base descriptor_address descriptor_cap_end descriptor_live descriptor_can_read descriptor_covers
+      separate_call_objects separate_objects example_metadata_initialized represents cursor logical_base length aligned].
+    all: try exact I; try exact Hpkt; try exact (fun impossible : False => impossible).
+    all: repeat split; try lia; try (first [left | right]; lia).
+    all: try (intros; [left | right]; lia).
+    - exists 20. reflexivity.
+    - exists 27. reflexivity.
+    - exists 32. reflexivity.
+  }
+  split; split; try reflexivity; apply Hentry; vm_compute; split; discriminate || reflexivity.
+Qed.
+
+Example protected_entry_objects_refuse :
+  let dst := span 64 64 8 in
+  let pkt := span 128 128 3 in
+  ~ protected_entry_inputs (example_call 216 288 True) (example_metadata_initialized 216) dst pkt /\
+  ~ protected_entry_inputs (example_call 208 296 True) (example_metadata_initialized 208) dst pkt /\
+  ~ protected_entry_inputs (example_call 216 296 False) (example_metadata_initialized 216) dst pkt /\
+  ~ protected_entry_inputs (example_call 216 296 True)
+      (fun address => example_metadata_initialized 216 address /\ address <> 291) dst pkt.
+Proof.
+  cbn. split; [| split; [| split]]; intro Hentry.
+  - pose proof (packet_descriptor_valid _ _ _ _ Hentry) as [_ [_ [_ [[_ [Hend _]] _]]]].
+    cbn in Hend. lia.
+  - pose proof (call_objects_separate _ _ _ _ Hentry) as [_ [_ [_ [Haligned _]]]].
+    cbn in Haligned. unfold separate_objects, argument_address in Haligned. cbn in Haligned. lia.
+  - exact (result_writable _ _ _ _ Hentry).
+  - pose proof (packet_descriptor_valid _ _ _ _ Hentry) as [_ [_ [_ [_ Hinitialized]]]].
+    specialize (Hinitialized 35 ltac:(lia)).
+    destruct Hinitialized as [_ Hmissing]. apply Hmissing. reflexivity.
+Qed.
+
+
 End PacketSpanLayout.

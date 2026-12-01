@@ -70,6 +70,9 @@ PACKET_LAYOUT_THEOREMS: Final = (
     "mismatched_cursor_breaks_the_representation",
     "pre_metadata_descriptor_fields_readable",
     "truncated_descriptor_bounds_refuse",
+    "protected_entry_metadata_and_backing",
+    "protected_entry_short_and_overlap_reach_framing",
+    "protected_entry_objects_refuse",
 )
 RECEIPT_BYTES: Final = 16 * 1024 * 1024
 ARTIFACT_ENTRIES: Final = 4_096
