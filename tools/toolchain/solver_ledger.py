@@ -468,9 +468,9 @@ def locked_runtime_tcb(lock_text: str) -> dict[str, str]:
         tcb[package] = versions.pop()
     if tcb["rocq-core"] != proofenv.ROCQ_VERSION:
         raise ValueError(f"rocq.lock pins rocq-core {tcb['rocq-core']}, expected {proofenv.ROCQ_VERSION}")
-    if tcb["ocaml-base-compiler"] != proofenv.OCAML_VERSION:
+    if tcb["ocaml-base-compiler"] != proofenv.ROCQ_OCAML_VERSION:
         raise ValueError(
-            f"rocq.lock pins ocaml-base-compiler {tcb['ocaml-base-compiler']}, expected {proofenv.OCAML_VERSION}"
+            f"rocq.lock pins ocaml-base-compiler {tcb['ocaml-base-compiler']}, expected {proofenv.ROCQ_OCAML_VERSION}"
         )
     return tcb
 

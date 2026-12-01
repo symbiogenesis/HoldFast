@@ -210,12 +210,12 @@ def _toolchain_controls() -> None:
         locks.mkdir(parents=True)
         menhir_lock = locks / "menhir.lock"
         menhir_lock.write_text(
-            f'"menhir.{checked.RELEASE}"\n"ocaml-base-compiler.{checked.proofenv.OCAML_VERSION}"\n', encoding="utf-8",
+            f'"menhir.{checked.RELEASE}"\n"ocaml-base-compiler.{checked.proofenv.MENHIR_OCAML_VERSION}"\n', encoding="utf-8",
         )
         (locks / "rocq.lock").write_text(
             f'"rocq-core.{checked.proofenv.ROCQ_VERSION}"\n'
             f'"rocq-runtime.{checked.proofenv.ROCQ_VERSION}"\n'
-            f'"ocaml-base-compiler.{checked.proofenv.OCAML_VERSION}"\n'
+            f'"ocaml-base-compiler.{checked.proofenv.ROCQ_OCAML_VERSION}"\n'
             '"zarith.1.14"\n'
             '"conf-gmp.5"\n',
             encoding="utf-8",
@@ -224,7 +224,7 @@ def _toolchain_controls() -> None:
             (directory / name).write_bytes(b"tool identity")
         expected = [
             f"The Rocq Prover, version {checked.proofenv.ROCQ_VERSION}",
-            checked.proofenv.OCAML_VERSION,
+            checked.proofenv.ROCQ_OCAML_VERSION,
             str(directory),
             f"menhir, version {checked.RELEASE}",
             str(directory),

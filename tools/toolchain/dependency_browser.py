@@ -39,6 +39,7 @@ _VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
 _STABLE = re.compile(r"\d+\.\d+\.\d+")
 _MONACO = "monaco-editor"
 _SANITIZER = "dompurify"
+_BABEL = "@babel/helpers"
 _DIFF = "@vscode/diff"
 _CODICONS = "@vscode/codicons"
 _OCTICONS = "@primer/octicons"
@@ -111,6 +112,22 @@ def _monaco_dependencies(release: _Release) -> dict[str, str]:
     return dict(items)
 
 
+def _babel_lock(sanitizer: str) -> str:
+    return f"https://raw.githubusercontent.com/cure53/DOMPurify/{sanitizer}/package-lock.json"
+
+
+def _babel_version(sanitizer: str) -> str:
+    lock = get_json(_babel_lock(sanitizer))
+    packages = lock.get("packages")
+    if lock.get("name") != _SANITIZER or lock.get("version") != sanitizer or not isinstance(packages, dict):
+        raise ValueError("DOMPurify lock does not identify the selected release")
+    helper = packages.get(f"node_modules/{_BABEL}")
+    version = helper.get("version") if isinstance(helper, dict) else None
+    if not isinstance(version, str) or not _VERSION.fullmatch(version):
+        raise ValueError("DOMPurify lock does not identify an exact Babel helper version")
+    return version
+
+
 def _source_pin(source: str, expression: str) -> str:
     matches = list(re.finditer(expression, source))
     if len(matches) != 1:
@@ -153,6 +170,8 @@ def _version_review(package: str, current: str) -> tuple[Finding, _Release | Non
     detail = ""
     if package in {_DIFF, _CODICONS}:
         detail = "Monaco selects the bundled revision. The upstream npm next tag is shown."
+    elif package == _BABEL:
+        detail = "DOMPurify's release lock selects the helper. Only its regenerator helper is bundled."
     elif package in {"marked", "vscode-oniguruma", "vscode-textmate"}:
         detail = ("Monaco selects the embedded Marked version." if package == "marked"
                   else "Upgrade requires exact archive and runtime hashes and native syntax qualification.")
@@ -338,6 +357,29 @@ def _extension_engine(root: Path) -> Finding:
         return Finding(_CATEGORY, "VS Code extension host", "", "", "error", source, str(error))
 
 
+def _browser_engine(browser: Path | None) -> Finding:
+    name = "Chromium smoke client"
+    source = "docs/tooling/playground.md#scope-and-launch"
+    if browser is None:
+        return Finding("host", name, "unavailable in this environment", "", "ambient", source,
+                       "The browser supplier or operating system manages this optional qualification tool.")
+    if sys.platform == "win32":
+        command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                   "(Get-Item -LiteralPath $env:HOLDFAST_AUDIT_BROWSER).VersionInfo.ProductVersion"]
+        environment = {**os.environ, "HOLDFAST_AUDIT_BROWSER": str(browser)}
+    else:
+        command = [str(browser), "--version"]
+        environment = None
+    try:
+        result = subprocess.run(command, env=environment, capture_output=True, text=True, check=True, timeout=15,
+                                stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+        version = _source_pin(result.stdout, r"(\d+\.\d+\.\d+\.\d+)")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return Finding("host", name, "", "", "error", source, str(error))
+    return Finding("host", name, version, "", "ambient", source,
+                   f"Observed {browser.name}. The browser supplier or operating system manages updates.")
+
+
 def _octicon_path(archive_path: Path, repo_license: str) -> str:
     with tarfile.open(archive_path, "r:gz") as archive:
         license_text = site_monaco._read_member(archive, "package/LICENSE").decode("utf-8")
@@ -481,7 +523,11 @@ def _upgrade_bundle(root: Path, source: str, old: dict[str, str],
         raise ValueError("Monaco dependency closure changed; review new runtime components and notices")
     replace_dom = sanitizer.version != dependencies[_SANITIZER]
     installed = {**dependencies, _MONACO: monaco.version, "esbuild": esbuild.version, _SANITIZER: sanitizer.version}
-    changed = {name: version for name, version in installed.items() if version != old[name]}
+    installed[_CODICONS] = _codicons(monaco.version)
+    installed.update({f"@esbuild/{target}": esbuild.version for target in site_monaco._ESBUILD_SHA256})
+    changed = {name: version for name, version in installed.items() if version != old.get(name)}
+    if _SANITIZER in changed:
+        changed[_BABEL] = _babel_version(sanitizer.version)
     for item in _advisories(changed):
         if item.status in {"error", "security"}:
             raise ValueError(f"candidate browser security check for {item.name}: {item.detail}")
@@ -596,12 +642,20 @@ def _syntax_consumer(work: Path, release: _Release, notice: str, source: str,
     return directory, notice, source
 
 
-def _upgrade_syntax(root: Path, old: dict[str, str], releases: dict[str, _Release]) -> None:
-    node = shutil.which("node")
-    engine = shutil.which("tree-sitter")
-    if (sys.platform != "linux" or platform.machine().lower() not in {"arm64", "aarch64"}
-            or node is None or engine is None):
-        raise ValueError("Syntax consumer upgrades need Linux ARM64 with the pinned Node.js and Tree-sitter on PATH.")
+def _syntax_tool(name: str, expected: str, inputs: tuple[Path, ...]) -> Path:
+    candidates = [directory / name for directory in inputs]
+    if (executable := shutil.which(name)) is not None:
+        candidates.append(Path(executable))
+    for candidate in candidates:
+        if candidate.is_file() and file_sha256(candidate) == expected:
+            return candidate.resolve()
+    raise ValueError(f"Provision the pinned Linux ARM64 {name} executable in out/highlight-consumers or on PATH.")
+
+
+def _upgrade_syntax(root: Path, old: dict[str, str], releases: dict[str, _Release],
+                    inputs: tuple[Path, ...]) -> None:
+    if sys.platform != "linux" or platform.machine().lower() not in {"arm64", "aarch64"}:
+        raise ValueError("Syntax consumer upgrades need the Linux ARM64 qualification lane.")
     findings = _advisories({name: releases[name].version for name in _SYNTAX if name in releases})
     for item in findings:
         if item.status in {"error", "security"}:
@@ -611,6 +665,9 @@ def _upgrade_syntax(root: Path, old: dict[str, str], releases: dict[str, _Releas
     runner_path = root / "tools/editor/textmate/qualify.mjs"
     original = {path: path.read_text(encoding="utf-8") for path in (source_path, notice_path, runner_path)}
     source, notice, runner = (original[path] for path in (source_path, notice_path, runner_path))
+    engine = _syntax_tool("tree-sitter", _version_pin(source, "TREE_SITTER_SHA256"), inputs)
+    runtime = (root / "tools/toolchain/node_runtime.py").read_text(encoding="utf-8")
+    node = _syntax_tool("node", _version_pin(runtime, "LINUX_ARM64_SHA256"), inputs)
     with tempfile.TemporaryDirectory(prefix="holdfast-syntax-deps-") as temporary:
         work = Path(temporary)
         consumers = {}
@@ -623,14 +680,17 @@ def _upgrade_syntax(root: Path, old: dict[str, str], releases: dict[str, _Releas
                 runner = _literal_change(runner, f"version: '{old[name]}'", f"version: '{release.version}'")
         report = root / "out/dependency-syntax.json"
         report.parent.mkdir(parents=True, exist_ok=True)
+        environment = os.environ.copy()
+        if (uv := dependency_python.validation_uv(root)) is not None:
+            environment["PATH"] = os.pathsep.join((str(uv.parent), environment.get("PATH", "")))
         try:
             for path, content in ((source_path, source), (notice_path, notice), (runner_path, runner)):
                 path.write_text(content, encoding="utf-8", newline="\n")
             result = subprocess.run([
-                sys.executable, "tools/run.py", "holdfast-highlight", "qualify", "--tree-sitter", engine, "--node", node,
+                sys.executable, "tools/run.py", "holdfast-highlight", "qualify", "--tree-sitter", str(engine), "--node", str(node),
                 "--textmate-package", str(consumers["vscode-textmate"]),
                 "--oniguruma-package", str(consumers["vscode-oniguruma"]), "--output", str(report),
-            ], cwd=root, capture_output=True, text=True, check=False, timeout=300, stdin=subprocess.DEVNULL)
+            ], cwd=root, env=environment, capture_output=True, text=True, check=False, timeout=300, stdin=subprocess.DEVNULL)
             if result.returncode or json.loads(report.read_bytes()).get("accepted_syntax_assets") is not True:
                 _syntax_failure(result)
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -643,7 +703,7 @@ def _syntax_failure(result: subprocess.CompletedProcess[str]) -> None:
     raise ValueError(f"Native syntax qualification failed: {(result.stderr or result.stdout).strip()[-1500:]}")
 
 
-def review(root: Path, *, apply: bool, browser: Path | None = None) -> list[Finding]:
+def review(root: Path, *, apply: bool, browser: Path | None = None, inputs: tuple[Path, ...] = ()) -> list[Finding]:
     """Compare npm releases and apply coherent, qualified browser changes when requested."""
     try:
         source = (root / _OWNED).read_text(encoding="utf-8")
@@ -668,7 +728,7 @@ def review(root: Path, *, apply: bool, browser: Path | None = None) -> list[Find
         rows[name], candidate = _version_review(name, version)
         if candidate is not None:
             releases[name] = candidate
-    findings.extend((_extension_engine(root), _oniguruma(current["vscode-oniguruma"])))
+    findings.extend((_extension_engine(root), _oniguruma(current["vscode-oniguruma"]), _browser_engine(browser)))
     if apply and rows[_OCTICONS].status == "outdated":
         try:
             _upgrade_octicon(root, rows[_OCTICONS], releases[_OCTICONS])
@@ -686,7 +746,6 @@ def review(root: Path, *, apply: bool, browser: Path | None = None) -> list[Find
         try:
             selected = {name: (releases[name] if name in update else _release(name, current[name])) for name in targets}
             installed = _upgrade_bundle(root, source, current, selected, browser.resolve(strict=True))
-            installed.update({f"@esbuild/{platform}": installed["esbuild"] for platform in site_monaco._ESBUILD_SHA256})
             for name, version in installed.items():
                 if name in rows and version != current[name]:
                     rows[name] = replace(rows[name], status="applied", latest=version,
@@ -698,11 +757,17 @@ def review(root: Path, *, apply: bool, browser: Path | None = None) -> list[Find
     syntax = {name: releases[name] for name in _SYNTAX if rows[name].status == "outdated"}
     if apply and syntax:
         try:
-            _upgrade_syntax(root, current, syntax)
+            _upgrade_syntax(root, current, syntax, inputs)
             for name, release in syntax.items():
                 rows[name] = replace(rows[name], status="applied", detail="Verified refreshed native syntax consumers.")
                 current[name] = release.version
         except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError) as error:
             for name in syntax:
                 rows[name] = replace(rows[name], status="manual", detail=str(error))
+    sanitizer = current[_SANITIZER]
+    try:
+        current[_BABEL] = _babel_version(sanitizer)
+        rows[_BABEL], _ = _version_review(_BABEL, current[_BABEL])
+    except (OSError, ValueError) as error:
+        findings.append(Finding(_CATEGORY, _BABEL, "", "", "error", _babel_lock(sanitizer), str(error)))
     return [*rows.values(), *findings, *_advisories(current)]

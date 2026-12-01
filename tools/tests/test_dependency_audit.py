@@ -39,6 +39,60 @@ def _action_references() -> None:
     ensure(verdict.status == "security" and not children, "a moved release tag was accepted")
 
 
+def _action_npm_locks() -> None:
+    action = dependency_ci.Action("owner/action", "subdir", "a" * 40, "v1.0.0", ".github/workflows/check.yml")
+    source = dependency_ci._npm_source(action, action.pin)
+    packages = {
+        "": {"name": "action"},
+        "node_modules/@scope/pkg": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/pkg/1"},
+        "node_modules/parent/node_modules/alias": {
+            "name": "@scope/pkg", "version": "2.0.0-rc.1", "inBundle": True,
+        },
+        "node_modules/dev-only": {"dev": True, "version": "3.0.0"},
+    }
+    pins = [("@scope/pkg", "1.0.0"), ("@scope/pkg", "2.0.0-rc.1")]
+    with patch.object(dependency_ci, "_definition", return_value="runs:\n  using: 'node24'\n"), \
+            patch.object(dependency_ci, "get_json", return_value={"lockfileVersion": 3, "packages": packages}) as lock, \
+            patch.object(dependency_ci, "osv", return_value={pins[0]: ("GHSA-fixture",), pins[1]: ()}) as advisory:
+        rows = dependency_ci._runtime_findings([action], {"bash"})
+        lock.assert_called_once_with(source)
+        advisory.assert_called_once_with("npm", pins)
+    ensure(any(row.status == "ambient" and row.current == "node24" for row in rows)
+           and any(row.status == "ambient" and row.current == "bash" for row in rows)
+           and [(row.name, row.current) for row in rows if row.status == "security"] == [pins[0]],
+           "the audit missed the runner runtime or associated an advisory with the wrong version")
+    packages["node_modules/unsupported"] = {"version": "3.0.0", "resolved": "git+https://example.invalid/repo.git"}
+    with patch.object(dependency_ci, "get_json", return_value={"lockfileVersion": 3, "packages": packages}), \
+            raises(ValueError):
+        dependency_ci._npm_lock(source)
+
+
+def _action_npm_candidate() -> None:
+    action = dependency_ci.Action("owner/action", "", "a" * 40, "v1.0.0", ".github/workflows/check.yml")
+    definition = "runs:\n  using: 'node24'\n"
+    with patch.object(dependency_ci, "_definition", return_value=definition), \
+            patch.object(dependency_ci, "_license", return_value=b"unchanged"), \
+            patch.object(dependency_ci, "osv", return_value={(action.name, "v1.0.1"): ()}), \
+            patch.object(dependency_ci, "_npm_security", side_effect=[set(), {("pkg", "GHSA-fixture")}]), \
+            patch.object(dependency_ci, "_update") as update:
+        verdict = dependency_ci._new_action(Path.cwd(), action, "v1.0.1", "b" * 40, definition)
+        update.assert_not_called()
+    ensure("GHSA-fixture" in verdict, "the action candidate introduced an unchecked advisory")
+
+
+def _textmate_inventory() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-inventory-test-") as temp:
+        root = Path(temp)
+        path = root / dependencies._TEXTMATE_MANIFEST
+        path.parent.mkdir(parents=True)
+        with patch.object(dependencies, "_git", return_value=dependencies._TEXTMATE_MANIFEST.encode() + b"\0"):
+            path.write_text('{"engines": {"vscode": "^1.90.0"}}', encoding="utf-8")
+            ensure(not dependencies._inventory(root, False), "the existing editor engine was counted twice")
+            path.write_text('{"optionalDependencies": {"example": "1.0.0"}}', encoding="utf-8")
+            rows = dependencies._inventory(root, False)
+            ensure(len(rows) == 1 and rows[0].status == "error", "a new npm dependency escaped inventory")
+
+
 def _github_public_refs() -> None:
     commit, tag = "a" * 40, "b" * 40
     records = (b"# service=git-upload-pack\n", f"{commit} HEAD\0caps\n".encode(),
@@ -116,9 +170,41 @@ def _checker_fallback() -> None:
         restore.assert_called_once_with(root, b"prior")
 
 
+def _native_candidate_uses_replayed_switches() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-opam-test-") as temp:
+        workspace = Path(temp)
+        stage = workspace / "checkout"
+        stage.mkdir()
+        opam_workspace = workspace / dependencies._OPAM_WORKSPACE
+        opam_workspace.mkdir()
+        log = workspace / "validation.log"
+        with (patch.object(dependencies, "_git", side_effect=[b"tools/opam/menhir.lock\0", b"", b""]),
+              patch.object(dependencies.dependency_python, "validation_uv", return_value=None),
+              patch.object(dependencies.subprocess, "run") as run):
+            run.return_value.returncode = 0
+            ensure(dependencies._validate(stage, log), "the native candidate did not reach ordinary validation")
+            environment = run.call_args.kwargs["env"]
+        ensure(environment["OPAMROOT"] == str(opam_workspace / "opam")
+               and environment["VOS_BUILD_ROOT"] == str(opam_workspace / "build"),
+               "ordinary validation lost the replayed switches or proof cache")
+
+        with (patch.object(dependencies, "_git", return_value=b""),
+              patch.object(dependencies.dependency_python, "validation_uv", return_value=None),
+              patch.object(dependencies.subprocess, "run") as run):
+            run.return_value.returncode = 0
+            ensure(dependencies._validate(stage, log), "the recovered candidate did not validate")
+            environment = run.call_args.kwargs["env"]
+        ensure(environment.get("OPAMROOT") != str(opam_workspace / "opam"),
+               "validation reused candidate tools after rolling back the native lock changes")
+
+
 def cases() -> list[Case]:
     return [Case("dependency advisory batches require complete coverage", _osv_coverage),
             Case("dependency action tags resolve to their selected commit", _action_references),
+            Case("JavaScript actions audit exact production npm lock versions", _action_npm_locks),
+            Case("action upgrades reject newly reported production npm advisories", _action_npm_candidate),
+            Case("dependency inventory detects new editor package dependencies", _textmate_inventory),
             Case("public GitHub references preserve annotated tag commits", _github_public_refs),
             Case("dependency upgrades keep independent validated changes", _upgrade_transaction),
+            Case("candidate validation uses isolated switches for staged opam locks", _native_candidate_uses_replayed_switches),
             Case("a failed Python checker pin does not block independent updates", _checker_fallback)]

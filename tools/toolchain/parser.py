@@ -88,7 +88,7 @@ def interpreter_digest(compiled: Build) -> str:
 
 def _locked_versions(root: Path) -> dict[str, str]:
     text = (root / "tools/opam/menhir.lock").read_text(encoding="utf-8")
-    result = {"menhir": proofenv.MENHIR_VERSION, "ocaml-base-compiler": proofenv.OCAML_VERSION}
+    result = {"menhir": proofenv.MENHIR_VERSION, "ocaml-base-compiler": proofenv.MENHIR_OCAML_VERSION}
     for package, wanted in result.items():
         versions = set(re.findall(r'"' + re.escape(package) + r'\.([^"\s]+)"', text))
         if versions != {wanted}:

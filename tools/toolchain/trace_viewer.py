@@ -15,12 +15,12 @@ from toolchain import compiler_trace as trace
 from toolchain.hashing import file_sha256, read_bounded
 from toolchain.jsonutil import json_digest
 
-RELEASE = "v58.2"
-REVISION = "add693d8b338ba9599dbcbc3e300b1ab8c000897"
+RELEASE = "v59.1"
+REVISION = "1e9c61e9844affd7dccd3d42d9ea9f3a3d10cf6d"
 PINS = {
-    "windows-amd64": "adfa6bad3d72be3ba9b83fa2b17b69fa13b3ab1cad0f42e52b86188bd5f0f997",
-    "linux-amd64": "58042408e6cc861fb1a731c26bb082dc222285561eaa4e12a48a8b2b90dca7b9",
-    "linux-arm64": "0e6e0c5452c505c8d46fe472fd196a0d17d963460727e2ce2013b02aa1309555",
+    "windows-amd64": "3acc5aca1c764541033a82ba3bb0a47524b5c3c0aa194eea8d9a7b0cdb346bdc",
+    "linux-amd64": "2434129a3af4dc9e2034a476f7b76447b490975213e301769310d3bd0d5d6458",
+    "linux-arm64": "a08e4836171c87be3ba5834eef3489aa8803476d35f292ed7feaccae252747d0",
 }
 MAX_READER_BYTES = 20_000_000
 MAX_OUTPUT_BYTES = 65_536

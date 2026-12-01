@@ -21,6 +21,7 @@ substitution, symbolic normalization and call-by-value erasure for its modeled
 fragments. The frontend also trials domain and inductive declarations, grade
 polymorphism, proof-producing inference, derived combinators and bounded synthesis.
 [GrTT, GraD and Agda comparison](../assurance/verification-strategy.md#reading-the-graded-type-claims) ·
+[Mechanized core limits](#mechanized-core-review) ·
 [Source replay](../tooling/elaboration-prototype.md#pure-graded-source-replay) ·
 [Source and target qualification](../../PLAN.md#q25be)
 [GrTT metatheory](../../tools/rocq/graded_metatheory.v) ·
@@ -370,6 +371,27 @@ constraints and keep runtime indices represented.
 **Derived mode crossing:** following OxCaml's [Data Race Freedom à la Mode](https://doi.org/10.1145/3704859) (POPL 2025) and [Mode Crossing](https://doi.org/10.1145/3828681) (ICFP 2026) (see [the research survey](../assurance/verification-strategy.md#dependent-types-effects-and-ergonomics)), types with checked deeply immutable, authority-free representations (scalars, closed non-dependent pure records, unions, tuples, and immutable snapshots) cross locality, duplication (`Dup`), bulk relocation, and read-sharing modes automatically via structural fixed-point derivation. Authority-bearing handles, exclusive loans, mutable cells, unconstrained generics, and linear tokens never cross modes silently, and every crossing rule remains backed by a checked representation and resource theorem.
 
 Specialization fixes phase, ABI, layout, and erasure pre-emission (mixed represented/erased instantiations need separate ABIs or uniform-erasure theorems; devices carry no runtime grade dictionaries or open-term normalization; source specialization never authorizes composition-time singleton cloning). `SourcePackage` binds source/generated inputs, domain impls/laws, constraints, proofs, implicits/transports, representation, and exact core term (stale core proofs must fail on changed source; erasure preserves results, control, effects, resources, and observations across proof-differing instances). Project applicable source duties into admitted [R-05-132 TAL attributes](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-132) and carry remaining general-domain/dependent-normalization obligations as CIC terms via [the compiler route](../assurance/compiler-route-contract.md).
+
+## Mechanized core review
+
+The [unified graded core](../../tools/rocq/graded_core.v) replays without
+admits or axioms. It proves [checker soundness](../../tools/rocq/graded_core.v#core_infer_sound),
+structural rules, index and type substitution, subgrade admissibility,
+[transport along zero-reflecting domain morphisms](../../tools/rocq/graded_core_metatheory.v#core_grade_substitution),
+[zero type-use irrelevance](../../tools/rocq/graded_core_metatheory.v#core_zero_type_use_irrelevance)
+and [erasure simulation](../../tools/rocq/graded_core_erasure.v#core_erasure_simulation)
+over any domain that satisfies the erasure laws. A review against GrTT, QTT
+and the Agda erasure results found the limits below. Cite the core only within
+them. [Prior work](../assurance/verification-strategy.md#reading-the-graded-type-claims) ·
+[Closure item](../../PLAN.md#q25fd)
+
+| Limit | Current mechanization | Required closure |
+| --- | --- | --- |
+| Dependency and conversion | Types depend only on natural index expressions and type variables. [Type equality](../../tools/rocq/graded_core.v#cty_alpha_eq) compares types after hint erasure, and [index equality](../../tools/rocq/graded_core.v#cidx_eqb) is syntactic. `Vec T (1 + 1)` and `Vec T 2` differ, and terms never compute inside types. The core is an indexed graded calculus rather than full GrTT. | Add a definitional equality and conversion rule that at least normalize index arithmetic. Reprove substitution, irrelevance and erasure over it, and show conversion preserves both demand rows. Either extend conversion to term computation in types with a decision procedure, or record the indexed scope as the core's boundary and route general dependency through kernel replay of elaborated terms. |
+| Type safety | The [evaluator](../../tools/rocq/graded_core_erasure.v#eval_cterm) returns `None` both for a stuck term and for exhausted fuel. No progress, preservation or semantic soundness theorem relates the typing judgment to evaluation. Erasure proves agreement between two runs, not that typed terms avoid stuck states. | Distinguish stuck results from fuel exhaustion. Prove that closed typed terms never get stuck at any fuel and that their results inhabit their types, by syntactic progress and preservation or by a semantic logical relation. |
+| Fuel and termination | Erasure simulation assumes the source run returns within the given fuel and concludes that the erased run returns related results. The theorems say nothing about divergent or stuck source runs. | State the termination relationship in both directions. Prove that the erased program diverges or fails whenever the source does, or identify each zero-demand computation that erasure may drop and prove the release observations unchanged. |
+| Self-contained replay | Four call-by-value files import `graded_cbv_span_carrier`, which the [test harness](../../tools/tests/test_holdfast_graded_cbv.py) generates from a HoldFast prelude. Those files do not compile from a clean tree, and the generator joins the trust base. | Track the carrier source, or bind the generated file by digest to its checked generator. Compile every [Rocq development](../../tools/rocq/) from a clean tree and audit each with `Print Assumptions` and `rocqchk`. |
+| Prior-work positioning | GrTT's metatheory is on paper, GraD mechanizes selected syntax, and Abel, Danielsson and Eriksson mechanize a different system in Agda. No theorem-level comparison identifies which core results are new. | Compare each headline theorem with its closest published statement, including hypotheses and fragment. Before external citation, separate new results from re-mechanized ones. |
 
 <a id="q25d-debts-and-acceptance-boundary"></a>
 

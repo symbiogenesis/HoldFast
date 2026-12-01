@@ -17,6 +17,17 @@ def _stable_opam_version() -> None:
                "the package preview or a reverse dependency overshadowed its newest stable release")
 
 
+def _virtual_compiler_package_is_reported() -> None:
+    source = "https://opam.ocaml.org/packages/compiler-cloning/"
+    page = ('<h2>compiler-cloning <span class="package-version">disabled</span>'
+            '<span class="package-version">enabled</span></h2>')
+    with patch.object(native, "_text", return_value=page):
+        ensure(native._latest_opam(source, fixed="enabled") == "enabled",
+               "the virtual compiler dependency was treated as an unknown numeric release")
+        with raises(ValueError, msg="the audit accepted an unpublished virtual version"):
+            native._latest_opam(source, fixed="unknown")
+
+
 def _perfetto_release_hash() -> None:
     candidate = "v3.1"
     target = "linux-arm64"
@@ -43,7 +54,113 @@ def _ocaml_switch_keeps_exact_proof_roots() -> None:
            "compiler planning silently loosened the proof or Findlib pin")
 
 
+def _ocaml_export_accepts_only_recognized_virtual_metadata() -> None:
+    lock = (
+        'compiler: ["ocaml.5.4.1" "ocaml-base-compiler.5.4.1"]\n'
+        'roots: ["menhir.20260209" "ocaml-base-compiler.5.4.1"]\n'
+        'installed: ["dune.3.24.2" "menhir.20260209" "ocaml.5.4.1" "ocaml-base-compiler.5.4.1"]\n'
+    )
+    selected = {"ocaml-base-compiler": "5.5.2"}
+    _, _, expected, _ = native._switch_plan("menhir", lock, selected)
+    upgraded = lock.replace("5.4.1", "5.5.2").replace("installed: [", 'installed: ["compiler-cloning.enabled" ')
+    native._check_switch_export("menhir", lock, expected, upgraded)
+    for wrong in (
+        upgraded.replace("compiler-cloning.enabled", "compiler-cloning.disabled"),
+        upgraded.replace("compiler-cloning.enabled", 'compiler-cloning.enabled" "other.1.0'),
+        upgraded.replace("dune.3.24.2", "dune.3.25.0"),
+    ):
+        with raises(ValueError, msg="an unrelated package or changed pin escaped the export closure check"):
+            native._check_switch_export("menhir", lock, expected, wrong)
+
+    _, _, _, atoms = native._switch_plan("menhir", upgraded, {"ocaml-base-compiler": "5.5.3"})
+    ensure("compiler-cloning.enabled" not in atoms, "the next compiler cannot choose its own build metadata")
+
+
+def _opam_partial_upgrade_keeps_separate_compilers() -> None:
+    root = Path(__file__).resolve().parents[2]
+    menhir, rocq = (Path(f"tools/opam/{kind}.lock") for kind in ("menhir", "rocq"))
+    locks = {path: (root / path).read_text(encoding="utf-8") for path in (menhir, rocq)}
+    compiler = "ocaml-base-compiler"
+    candidate = "99.0.0"
+    selected = {path: {compiler: candidate, "dune": "99.1.0"} for path in locks}
+    combined, menhir_only, rocq_only, dune_only = native._opam_attempts(selected)
+    ensure(combined == selected and compiler not in menhir_only[rocq] and compiler not in rocq_only[menhir]
+           and all(pins == {"dune": "99.1.0"} for pins in dune_only.values()),
+           "compiler fallback changes the wrong switch or loses the Dune candidate")
+
+    changed = native._opam_compiler_changes(root, locks, menhir_only)
+    rocq_version = native._constant(root, native.PROOFENV, "ROCQ_OCAML_VERSION")
+    ensure(f'MENHIR_OCAML_VERSION = "{candidate}"' in changed[native.PROOFENV]
+           and f'ROCQ_OCAML_VERSION = "{rocq_version}"' in changed[native.PROOFENV],
+           "Menhir qualification changed the proof compiler selector")
+    ensure(f"Menhir OCaml {candidate}" in changed[native.NOTICE]
+           and f"Rocq OCaml {rocq_version}" in changed[native.NOTICE],
+           "the notice lost the distinct compiler identities")
+
+    menhir_version = native._constant(root, native.PROOFENV, "MENHIR_OCAML_VERSION")
+    source = f"{native.OPAM}/packages/{compiler}/"
+    versions = sorted({menhir_version, rocq_version})
+    rows = [native.Finding("opam", "ocaml", version, candidate, "outdated", source) for version in versions]
+    reported = native._applied_opam_findings(locks, rows, menhir_only)
+    ensure(len(reported) == (2 if menhir_version == rocq_version else 1)
+           and reported[0].status == "applied" and "Upgraded menhir" in reported[0].detail
+           and all(row.status == "manual" and "Retained in rocq" in row.detail for row in reported[1:]),
+           "the finding did not distinguish the upgraded and retained compiler")
+
+
+def _ante_audits_locked_registry_versions() -> None:
+    root = Path(__file__).resolve().parents[2]
+    revision = native._constant(root, native.ANTE_COMPARE, "ANTEREV")
+    lock = """
+        [[package]]
+        name = "ante"
+        version = "0.1.0"
+
+        [[package]]
+        name = "dep"
+        version = "1.0.0"
+        source = "registry+https://github.com/rust-lang/crates.io-index"
+
+        [[package]]
+        name = "dep"
+        version = "2.0.0"
+        source = "registry+https://github.com/rust-lang/crates.io-index"
+    """
+    with (patch.object(native, "_text", return_value=lock) as fetch,
+          patch.object(native, "osv", return_value={("dep", "1.0.0"): ("RUSTSEC-TEST",),
+                                                     ("dep", "2.0.0"): ()}) as advisory):
+        findings = native._ante_cargo_findings(root)
+    fetch.assert_called_once_with(f"https://raw.githubusercontent.com/{native.ANTE}/{revision}/Cargo.lock")
+    advisory.assert_called_once_with("crates.io", [("dep", "1.0.0"), ("dep", "2.0.0")])
+    ensure([(row.name, row.current, row.status) for row in findings] ==
+           [("Ante Cargo.lock", revision, "current"), ("Ante crate dep", "1.0.0", "security")],
+           "the lock summary or exact affected dependency was lost")
+
+    unrecognized = lock.replace("registry+https://github.com/rust-lang/crates.io-index", "git+https://example.org/dep")
+    with patch.object(native, "_text", return_value=unrecognized), patch.object(native, "osv") as advisory:
+        [finding] = native._ante_cargo_findings(root)
+    ensure(finding.status == "error", "an unsupported Cargo source went unaudited")
+    advisory.assert_not_called()
+
+
+def _copy_trial_reports_frozen_inputs() -> None:
+    root = Path(__file__).resolve().parents[2]
+    revision = native._constant(root, native.COPY_TRIAL, "BASELINE")
+    digest = native._constant(root, native.COPY_TRIAL, "CONFIG_SHA256")
+    upstream = "a" * 40
+    with patch.object(native, "_git_revision", return_value=upstream):
+        row = native._copy_service_finding(root)
+    ensure(row.current == revision and row.latest == upstream and row.status == "manual",
+           "the upstream revision displaced the frozen copy-service source")
+    ensure(digest in row.detail and revision in row.source, "the copy-service input identities are incomplete")
+
+
 def cases() -> list[Case]:
     return [Case("opam-chooses-stable-versions-from-the-package-heading", _stable_opam_version),
+            Case("opam-reports-the-published-virtual-compiler-metadata", _virtual_compiler_package_is_reported),
             Case("perfetto-hashes-bind-the-exact-release-and-target", _perfetto_release_hash),
-            Case("ocaml-candidate-retains-the-pinned-proof-closure", _ocaml_switch_keeps_exact_proof_roots)]
+            Case("ocaml-candidate-retains-the-pinned-proof-closure", _ocaml_switch_keeps_exact_proof_roots),
+            Case("ocaml-export-allows-exact-virtual-metadata", _ocaml_export_accepts_only_recognized_virtual_metadata),
+            Case("opam-partial-upgrade-keeps-independent-compiler-selectors", _opam_partial_upgrade_keeps_separate_compilers),
+            Case("ante-audits-the-exact-frozen-Cargo-lock", _ante_audits_locked_registry_versions),
+            Case("copy-service-reports-the-frozen-source-and-configuration", _copy_trial_reports_frozen_inputs)]

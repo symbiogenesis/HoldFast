@@ -1890,7 +1890,7 @@ def _toolchain(root: Path, directory: Path, steps: list[dict[str, object]]) -> d
     solver_ledger.check_prover_version(version)
     compiler = _run(_opam(["ocamlc", "-version"]), directory,
                     directory / "ocaml.log", steps).strip()
-    if compiler != proofenv.OCAML_VERSION:
+    if compiler != proofenv.ROCQ_OCAML_VERSION:
         raise ValueError("HoldFast replay OCaml differs from the proof snapshot")
     bin_dir = _rocq_bin()
     binary_dir = (bin_dir if bin_dir is not None

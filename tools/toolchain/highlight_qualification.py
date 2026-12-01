@@ -23,7 +23,7 @@ TREE_SITTER_VERSION = "tree-sitter 0.25.10 (da6fe9beb4f7f67beb75914ca8e0d48ae48d
 TREE_SITTER_SHA256 = "6329ea4be486c26ef87fdc45ead60c1b1fb9ffab62fe9bd295932ec8e0645751"
 TEXTMATE_PINS = {
     "package.json": None,
-    "release/main.js": "67136e26f9fbb5c4f60345935170239253cd4ace03ddd9171f3f6ff17fe5ea13",
+    "release/main.js": "9d6368b32205de5dc833f337f9c173e2c66b1c5629e088e15aea019ad12f367a",
     "LICENSE.md": "b5cb7ff7859e7d282d98fc43ab081b0dda5dc659dc3385cf65740c759a7e6a6c",
 }
 ONIGURUMA_PINS = {
@@ -96,7 +96,7 @@ def recheck_input_bindings(root: Path, report: dict[str, object], engine: Path,
     if (report["node"] != {"version": node_runtime.VERSION, "sha256": node_runtime.LINUX_ARM64_SHA256}
             or digest(node) != node_runtime.LINUX_ARM64_SHA256):
         raise ValueError("Node.js changed before publication")
-    if report["packages"] != {"textmate": _verify_package(textmate, TEXTMATE_PINS, "9.2.0"),
+    if report["packages"] != {"textmate": _verify_package(textmate, TEXTMATE_PINS, "9.4.0"),
                               "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")}:
         raise ValueError("syntax package changed before publication")
 
@@ -187,7 +187,7 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
     node = node_runtime.require(node)
     if _run_consumer([str(node), "--version"], root).stdout.strip() != node_runtime.VERSION:
         raise ValueError("the pinned Node.js executable reports a different version")
-    packages = {"textmate": _verify_package(textmate, TEXTMATE_PINS, "9.2.0"),
+    packages = {"textmate": _verify_package(textmate, TEXTMATE_PINS, "9.4.0"),
                 "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")}
     assets = root / highlight.ASSETS
     inputs = [p for p in assets.rglob("*") if p.is_file() and p.suffix in {".js", ".json", ".mjs", ".c", ".scm"}
@@ -315,7 +315,7 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
     if {p.relative_to(root).as_posix(): digest(p) for p in inputs} != bindings:
         raise ValueError("source, grammar, queries or qualification inputs changed during the run")
     if digest(node) != node_runtime.LINUX_ARM64_SHA256 or digest(engine) != TREE_SITTER_SHA256 or packages != {
-        "textmate": _verify_package(textmate, TEXTMATE_PINS, "9.2.0"), "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")
+        "textmate": _verify_package(textmate, TEXTMATE_PINS, "9.4.0"), "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")
     }:
         raise ValueError("syntax consumer changed during qualification")
     return {"schema": 1, "accepted_syntax_assets": True, "semantic_acceptance": False,

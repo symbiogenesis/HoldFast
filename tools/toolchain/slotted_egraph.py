@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Literal, cast, override
+from typing import Literal, override
 
 MAX_SLOTTED_NODES = 1024
 MAX_SLOTTED_MERGES = 512
@@ -94,8 +94,8 @@ def alpha_normalize(expr: SlottedExpr, env: dict[str, int] | None = None, depth:
     )
 
 
-_EMPTY_STR_SET: frozenset[str] = cast("frozenset[str]", frozenset())
-_EMPTY_INT_SET: frozenset[int] = cast("frozenset[int]", frozenset())
+_EMPTY_STR_SET = frozenset[str]()
+_EMPTY_INT_SET = frozenset[int]()
 
 
 def free_vars(expr: SlottedExpr, bound: frozenset[str] = _EMPTY_STR_SET) -> frozenset[str]:

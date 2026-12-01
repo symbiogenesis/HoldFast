@@ -453,6 +453,13 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Exact and bounded lending replay restores two nested loans before reborrowing the written byte through a read-only view. Rocq checks erasure and the frame across both phases, including prefix failure and step failure. [Lending reborrow evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Extend the checked ordered domains and modal semirings with target cost and handler/cell interpretations. Extend indexed record and box rules to broader indexed data and connect demand, evaluation and erasure. Carry the scoped-span and box results, including frame restoration and failure effects, through source correspondence to admitted resource exits. [Domain laws](docs/extensions/graded-foundation.md#dimensions-and-lawful-domains) · [Source and model replay](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
 
+<a id="q25fd"></a>
+
+- [ ] **Q25fd · Close the mechanized graded core review limits**
+  - **Owner** `graded-core-metatheory`
+  - **Start** Use the zero-axiom unified graded core and its [review](docs/extensions/graded-foundation.md#mechanized-core-review).
+  - **Check** Close every review row. Add index conversion and reprove substitution, irrelevance and erasure over it, then extend conversion to term computation or record the indexed boundary. Prove type safety with stuck states distinct from fuel exhaustion. State erasure's termination relationship in both directions. Replay every Rocq development from a clean tree with closed assumptions. Refuse a stuck typed term under a seeded evaluator fault, a conversion that changes either demand row, and a missing or altered generated carrier. Publish the theorem-level comparison with prior graded mechanizations.
+
 <a id="q25bf"></a>
 
 - [ ] **Q25bf · Qualify capture, resumption, suspension and cancellation laws**
@@ -1073,13 +1080,13 @@ completed work. See the [release milestones](#current-execution) for readiness.
 <!-- estimate-summary:start -->
 | Measure | Value |
 | --- | --- |
-| Total estimate midpoint h | 24,649.9 |
-| Total estimate range h | 13,601.9–35,697.9 |
+| Total estimate midpoint h | 24,849.9 |
+| Total estimate range h | 13,721.9–35,977.9 |
 | Completed scope h | 1,973.9 |
-| Complete by estimate % | 8.0 |
-| Remaining h | 22,676 |
+| Complete by estimate % | 7.9 |
+| Remaining h | 22,876 |
 | Open class I h | 2,672 |
-| Open class X h | 20,004 |
+| Open class X h | 20,204 |
 | Retained completion estimate h | 1,970.5 |
 | Unmeasured completed items | 63 |
 <!-- estimate-summary:end -->
@@ -1150,6 +1157,7 @@ changes, refresh the table with `python tools/run.py check --fix`.
 | Q25bc | I | 72 | 48–96 | n/a | n/a |
 | Q25bd | I | 64 | 32–96 | n/a | n/a |
 | Q25be | X | 296 | 168–424 | n/a | n/a |
+| Q25fd | X | 200 | 120–280 | n/a | n/a |
 | Q25bf | X | 176 | 96–256 | n/a | n/a |
 | Q25bg | X | 40 | 22–58 | n/a | n/a |
 | Q25bh | X | 200 | 110–290 | n/a | n/a |

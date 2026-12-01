@@ -3,6 +3,7 @@
 
 import argparse
 import concurrent.futures
+import json
 import os
 import re
 import shutil
@@ -34,8 +35,12 @@ _MANIFEST = re.compile(
     r"(?:pyproject|Cargo|holdfast-package|Pipfile)\.toml|Pipfile|package(?:-lock)?\.json|"
     r"pnpm-lock\.yaml|go\.(?:mod|sum)|Gemfile|Dockerfile(?:\.[^/]+)?|pom\.xml|"
     r"build\.gradle(?:\.kts)?|CMakeLists\.txt|vcpkg\.json|conanfile\.(?:txt|py)|\.gitmodules)\Z")
-_OWNED_MANIFESTS = frozenset({"tools/pyproject.toml", "tools/uv.lock", "tools/editor/textmate/package.json"})
+_OWNED_MANIFESTS = frozenset({"tools/pyproject.toml", "tools/uv.lock"})
+_TEXTMATE_MANIFEST = "tools/editor/textmate/package.json"
+_NPM_DEPENDENCIES = ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
+                     "bundledDependencies", "bundleDependencies")
 _CHECKER_FAILURE = re.compile(rb"^FAIL (ty|ruff|rumdl|zizmor)(?:-config)?:", re.MULTILINE)
+_OPAM_WORKSPACE = "opam-qualification"
 
 
 def _git(root: Path, *args: str, data: bytes | None = None) -> bytes:
@@ -72,6 +77,14 @@ def _inventory(root: Path, _apply: bool) -> list[Finding]:
     holdfast = [path for path in manifests if path.endswith("/holdfast-package.toml")]
     results = _workspace_packages(root, holdfast)
     for path in manifests:
+        if path == _TEXTMATE_MANIFEST:
+            manifest: object = json.loads((root / path).read_text(encoding="utf-8"))
+            if not isinstance(manifest, dict):
+                raise ValueError(f"{path} does not contain a package manifest")
+            if any(manifest.get(field) for field in _NPM_DEPENDENCIES):
+                results.append(Finding("inventory", "TextMate extension npm dependencies", "", "", "error", path,
+                                       "Add these package dependencies to the browser audit before using them."))
+            continue
         if path not in _OWNED_MANIFESTS and path not in holdfast and not re.fullmatch(r"tools/opam/[^/]+\.lock", path):
             results.append(Finding("inventory", "dependency manifest", "", "", "error", path,
                                    "This tracked manifest needs a dependency audit provider."))
@@ -79,11 +92,15 @@ def _inventory(root: Path, _apply: bool) -> list[Finding]:
 
 
 def _reviewers(origin: Path, browser: Path | None) -> dict[str, Reviewer]:
+    common = Path(os.fsdecode(_git(origin, "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip(b"\r\n"))).parent
+    syntax_inputs = tuple(checkout / "out/highlight-consumers" for checkout in dict.fromkeys((origin, common)))
+    native_origin = origin if (origin / "out/highlight-consumers").is_dir() else common
     return {
         "python": lambda root, apply: dependency_python.review(root, apply=apply),
         "ci": lambda root, apply: dependency_ci.review(root, apply=apply),
-        "browser": lambda root, apply: dependency_browser.review(root, apply=apply, browser=browser),
-        "native": lambda root, apply: dependency_native.review(root, apply=apply, origin=origin),
+        "browser": lambda root, apply: dependency_browser.review(root, apply=apply, browser=browser, inputs=syntax_inputs),
+        "native": lambda root, apply: dependency_native.review(
+            root, apply=apply, origin=native_origin, opam_workspace=root.parent / _OPAM_WORKSPACE),
         "inventory": _inventory,
     }
 
@@ -130,7 +147,12 @@ def _stage(root: Path, section: str, review: Reviewer, *,
 def _validate(root: Path, log: Path) -> bool:
     python = Path(sys.executable)
     uv = dependency_python.validation_uv(root)
-    env = os.environ.copy()
+    opam_workspace = root.parent / _OPAM_WORKSPACE
+    env = (
+        dependency_native.opam_environment(opam_workspace)
+        if opam_workspace.is_dir() and _git(root, "diff", "--name-only", "-z", "HEAD", "--", "tools/opam")
+        else os.environ.copy()
+    )
     if uv is not None:
         env["PATH"] = os.pathsep.join((str(uv.parent), env.get("PATH", "")))
     env.pop("VIRTUAL_ENV", None)
@@ -213,7 +235,8 @@ def _upgrade(root: Path, reviewers: dict[str, Reviewer]) -> list[Finding]:
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=output, prefix="validate-", suffix=".log", delete=False) as stream:
         log = Path(stream.name)
-    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-candidate-") as target:
+    persistent = Path.home() if sys.platform == "linux" and "native" in reviewers else None
+    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-candidate-", dir=persistent) as target:
         stage = Path(target).resolve() / "checkout"
         _git(root, "worktree", "add", "--detach", "--quiet", str(stage), baseline)
         try:
@@ -240,16 +263,17 @@ def _report_path(root: Path, destination: Path) -> Path:
 
 
 def _browser() -> Path | None:
-    for name in ("chromium", "chromium-browser", "google-chrome", "microsoft-edge", "msedge"):
+    for name in ("chromium", "chromium-browser", "google-chrome", "microsoft-edge", "msedge", "chrome"):
         if (binary := shutil.which(name)) is not None:
             return Path(binary).resolve()
     if sys.platform == "win32":
-        for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+        for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
             directory = os.environ.get(variable, "")
             if directory:
-                binary = Path(directory) / "Microsoft/Edge/Application/msedge.exe"
-                if binary.is_file():
-                    return binary.resolve()
+                for relative in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
+                    binary = Path(directory) / relative
+                    if binary.is_file():
+                        return binary.resolve()
     return None
 
 
@@ -264,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
         root = corpus.find_root()
         destination = _report_path(root, args.report) if args.report is not None else None
         revision = _git(root, "rev-parse", "HEAD").decode().strip()
-        browser = args.browser.resolve() if args.browser is not None else (_browser() if args.apply else None)
+        browser = args.browser.resolve() if args.browser is not None else _browser()
         available = _reviewers(root, browser)
         selected = {name: review for name, review in available.items() if not args.only or name in args.only}
         findings = _upgrade(root, selected) if args.apply else _audit(root, selected)
