@@ -12,11 +12,7 @@ compiler: [
   "ocaml-config.3"
   "ocaml-options-vanilla.1"
 ]
-roots: [
-  "ocaml-base-compiler.5.4.1"
-  "rocq-core.9.3.0"
-  "rocq-stdlib.9.2.0"
-]
+roots: ["ocaml-base-compiler.5.4.1" "rocq-core.9.3.0" "rocq-stdlib.9.2.0"]
 installed: [
   "base-bigarray.base"
   "base-domains.base"
@@ -27,7 +23,7 @@ installed: [
   "conf-gmp.5"
   "conf-linux-libc-dev.0"
   "conf-pkg-config.5"
-  "dune.3.24.2"
+  "dune.3.25.0"
   "ocaml.5.4.1"
   "ocaml-base-compiler.5.4.1"
   "ocaml-compiler.5.4.1"
