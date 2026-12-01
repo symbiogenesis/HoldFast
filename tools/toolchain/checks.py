@@ -808,7 +808,7 @@ def _extract_js_object_keys(
     return None
 
 
-def _playground_asset_findings(root: Path, loaded: corpus.Corpus) -> list[str]:
+def _playground_asset_findings(root: Path, loaded: corpus.Corpus, *, native_examples: bool) -> list[str]:
     indexed = loaded.indexed
     findings: list[str] = [
         f"{rel}: duplicate playground asset; docs/ is the single canonical asset directory"
@@ -870,7 +870,7 @@ def _playground_asset_findings(root: Path, loaded: corpus.Corpus) -> list[str]:
             for key in sorted(option_keys - example_keys)
         )
 
-    if "export const EXAMPLES = {" in app_text and "\nconst UTF8_ENCODER" in app_text:
+    if native_examples and "export const EXAMPLES = {" in app_text and "\nconst UTF8_ENCODER" in app_text:
         examples_block = app_text.split("export const EXAMPLES = {", 1)[1].split("\nconst UTF8_ENCODER", 1)[0]
         for key, raw_source in re.findall(
             r"^\s{2}([A-Za-z_][A-Za-z0-9_]*):\s*\{.*?source:\s*`([^`]*)`",
@@ -921,6 +921,7 @@ def javascript_findings(
     loaded: corpus.Corpus,
     *,
     text_cache: Mapping[str, str] | None = None,
+    native_examples: bool = True,
 ) -> list[str]:
     """Check tracked JavaScript modules for lexical/identifier integrity and playground DOM bindings."""
     findings: list[str] = []
@@ -933,7 +934,7 @@ def javascript_findings(
             findings.append(f"{rel}: cannot read JavaScript file: {err}")
             continue
         findings.extend(_js_module_findings(rel, text))
-    findings.extend(_playground_asset_findings(root, loaded))
+    findings.extend(_playground_asset_findings(root, loaded, native_examples=native_examples))
     return findings
 
 
@@ -1000,10 +1001,10 @@ def _load_tracked_caches(root: Path, loaded: corpus.Corpus) -> tuple[dict[str, b
     return raw_cache, text_cache
 
 
-def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None) -> Reporter:
+def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, native_examples: bool = True) -> Reporter:
     """Run all repository hygiene, licensing, source-reference, and plan-summary checks."""
     rep = Reporter()
-    rep.line("=== check ===")
+    rep.line("=== check ===" if native_examples else "=== check (portable) ===")
     try:
         if isinstance(loaded, RuntimeError):
             raise loaded
@@ -1050,22 +1051,23 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None) -> Re
         source_ref_findings(root, loaded, text_cache=text_cache),
         "every relative link and #fragment in source comments and docstrings resolves",
     )
-    rep.report(
-        "holdfast-examples",
-        "HoldFast example finding(s):",
-        holdfast_example_findings(root, loaded.tracked, raw_cache=raw_cache),
-        "all tracked pure HoldFast example files translate and hold to their canonical layout",
-    )
-    rep.report(
-        "holdfast-documentation",
-        "HoldFast documentation example finding(s):",
-        holdfast_documentation_findings(loaded.docs),
-        "all marked HoldFast examples check or reach the documented refusal",
-    )
+    if native_examples:
+        rep.report(
+            "holdfast-examples",
+            "HoldFast example finding(s):",
+            holdfast_example_findings(root, loaded.tracked, raw_cache=raw_cache),
+            "all tracked pure HoldFast example files translate and hold to their canonical layout",
+        )
+        rep.report(
+            "holdfast-documentation",
+            "HoldFast documentation example finding(s):",
+            holdfast_documentation_findings(loaded.docs),
+            "all marked HoldFast examples check or reach the documented refusal",
+        )
     rep.report(
         "javascript",
         "JavaScript and playground asset finding(s):",
-        javascript_findings(root, loaded, text_cache=text_cache),
+        javascript_findings(root, loaded, text_cache=text_cache, native_examples=native_examples),
         "all tracked JavaScript modules and playground DOM/asset bindings resolve cleanly",
     )
     if "tools/editor/tree-sitter/grammar.js" in loaded.tracked:
@@ -1081,7 +1083,7 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None) -> Re
     return rep
 
 
-def run_gate(root: Path) -> Reporter:
+def run_gate(root: Path, *, native_examples: bool = True) -> Reporter:
     """Run check, markdown, and typecheck in one unified static gate."""
     with ThreadPoolExecutor(max_workers=3) as pool:
         type_future = pool.submit(typecheck.run, root)
@@ -1089,7 +1091,7 @@ def run_gate(root: Path) -> Reporter:
             loaded: corpus.Corpus | RuntimeError = corpus.load(root)
         except (OSError, ValueError, RuntimeError) as error:
             loaded = RuntimeError(str(error))
-        check_future = pool.submit(run, root, loaded=loaded)
+        check_future = pool.submit(run, root, loaded=loaded, native_examples=native_examples)
         markdown_future = pool.submit(markdown.run, root, loaded=loaded)
         rep = check_future.result()
         rep.extend(markdown_future.result())

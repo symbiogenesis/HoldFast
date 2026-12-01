@@ -2,6 +2,7 @@
 """Validation profiles require every selected step and retain failure evidence."""
 
 import subprocess
+import sys
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -20,8 +21,8 @@ def _profiles() -> None:
         ensure([step.name for step in ordinary] == ["gate", "tests"], "default profile omitted required checks")
         ensure(ordinary[1].command[-2:] == ("--jobs", "3"), "worker override was dropped")
         static = validate.plan(platform, 4, static=True)
-        ensure([step.command[-1] for step in static] == ["typecheck", "markdown"],
-               "static profile either requires a native parser or omits a checker")
+        ensure(len(static) == 1 and static[0].command == (sys.executable, "tools/run.py", "gate", "--portable"),
+               "static validation must run the portable static gate on both platforms")
         full = validate.plan(platform, 4, full=True)
         ensure(full[0].name == "native-prerequisites", "full profile does work before checking toolchains")
         tests = [step for step in full if "test" in step.name and "generated" not in step.name]

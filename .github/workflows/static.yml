@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Use the [static validation profile](../../tools/README.md#validation-profiles) for Python and Markdown.
+# Use the [portable static gate](../../tools/README.md#validation-profiles).
 
 name: static
 
@@ -39,7 +39,7 @@ jobs:
         if: runner.os == 'Linux'
         run: uv run --project tools --locked --only-group workflows zizmor --offline --strict-collection .github
 
-      - name: Check Python and Markdown
+      - name: Run the portable static gate
         run: python tools/run.py validate --static
 
       - name: Check the generated documentation site

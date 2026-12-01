@@ -45,8 +45,7 @@ def plan(platform: str, jobs: int, *, full: bool = False, static: bool = False) 
     local = (sys.executable, "tools/run.py")
     guest = ("wsl", "-u", "root", "-e", "python3", "tools/run.py") if platform == "win32" else local
     if static:
-        return (Step("typecheck", (*local, "typecheck"), 600),
-                Step("markdown", (*local, "markdown"), 600))
+        return (Step("gate", (*local, "gate", "--portable"), 900),)
     if not full:
         return (Step("gate", (*local, "gate"), 900),
                 Step("tests", (*local, "test", "--jobs", str(jobs)), 1800))
@@ -114,7 +113,7 @@ def run(root: Path, steps: tuple[Step, ...], profile: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(suggest_on_error=True, description=__doc__)
     profile = parser.add_mutually_exclusive_group()
-    profile.add_argument("--static", action="store_true", help="only Python and Markdown checks; no native parser")
+    profile.add_argument("--static", action="store_true", help="run the portable repository, Markdown, and Python checks")
     profile.add_argument("--full", action="store_true", help="also run slow/native cases and fresh parser/kernel qualification")
     parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS,
                         help=f"behavioral-test worker processes (default: {DEFAULT_JOBS}); steps run sequentially")

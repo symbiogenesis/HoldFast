@@ -10,8 +10,9 @@ or a command for its options.
 | --- | --- | --- |
 | `python tools/run.py validate` | host / guest | Run the static gate and behavioral suite sequentially with bounded worker concurrency |
 | `python tools/run.py validate --full` | host + guest | Run the complete local development qualification profile with native prerequisites required |
-| `python tools/run.py validate --static` | host / guest | Run Python and Markdown checks |
+| `python tools/run.py validate --static` | host / guest | Run the portable static gate used in CI |
 | `python tools/run.py gate` | host / guest | Run `check`, `markdown`, and `typecheck` in one verdict |
+| `python tools/run.py gate --portable` | host / guest | Run the static gate with the checks that can run without the native HoldFast parser |
 | `python tools/run.py check` | host / guest | Check [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
 | `python tools/run.py check --fix` | host / guest | Refresh only the generated estimate table in [PLAN.md](../PLAN.md#current-summary), then run all `check` rules |
 | `python tools/run.py markdown` | host / guest | Validate `tools/rumdl.toml` and run closed-world `rumdl` Markdown linting across the corpus |
@@ -156,9 +157,13 @@ evidence remain separate.
 [Pure parser comparison](../docs/tooling/parser.md#pure-parser-comparison) ·
 [First-slice qualification](../docs/language/first-release.md#first-slice-qualification)
 
-`validate --static` runs `typecheck` and `markdown`, as on stock Ubuntu and
-Windows CI runners. `gate` also checks authored examples with the native
-checked parser, using WSL on Windows.
+`validate --static` runs `gate --portable` on Ubuntu and Windows CI runners.
+It checks Python, Markdown, and repository rules including licensing, Unicode
+and whitespace, source-comment links, playground bindings, editor asset
+consistency, the Rocq kernel profile, and plan-summary arithmetic. The full
+`gate` also validates the pure source and marked documentation examples and
+checks embedded playground example formatting with the native checked parser,
+using WSL on Windows.
 The Linux CI job also audits GitHub Actions definitions with the locked
 `zizmor` CLI in offline mode.
 [CI workflow](../.github/workflows/static.yml) · [Git workflow](../AGENTS.md#git-workflow-and-worktrees)
