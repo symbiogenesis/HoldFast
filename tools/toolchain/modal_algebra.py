@@ -121,6 +121,11 @@ class ModalType:
     mode: Mode
     captures: CaptureSet = CaptureSet()
 
+    def can_cross(self, target: Mode) -> bool:
+        if self.captures.caps:
+            return self.mode.leq(target)
+        return self.mode.can_cross(self.shape, target)
+
 
 @dataclass(frozen=True)
 class ModalDiagnostic:
@@ -180,8 +185,17 @@ class ModalChecker:
         captures: CaptureSet,
         env: dict[str, ModalType],
     ) -> ModalCheckVerdict:
+        reachable = set(captures.caps)
+        pending = list(reachable)
+        while pending:
+            item = env.get(pending.pop())
+            if item is not None:
+                discovered = item.captures.caps - reachable
+                reachable.update(discovered)
+                pending.extend(discovered)
+
         diags: list[ModalDiagnostic] = []
-        for cap in sorted(captures.caps):
+        for cap in sorted(reachable):
             if cap not in env:
                 diags.append(
                     ModalDiagnostic(
@@ -195,7 +209,7 @@ class ModalChecker:
             if (
                 declared_mode.locality == Locality.GLOBAL
                 and item.mode.locality == Locality.LOCAL
-                and not item.mode.can_cross(item.shape, declared_mode)
+                and not item.can_cross(declared_mode)
             ):
                 diags.append(
                     ModalDiagnostic(
@@ -209,7 +223,7 @@ class ModalChecker:
             if (
                 declared_mode.portability == Portability.PORTABLE
                 and item.mode.portability == Portability.NONPORTABLE
-                and not item.mode.can_cross(item.shape, declared_mode)
+                and not item.can_cross(declared_mode)
             ):
                 diags.append(
                     ModalDiagnostic(
@@ -221,12 +235,12 @@ class ModalChecker:
         return ModalCheckVerdict(
             accepted=not diags,
             mode=declared_mode,
-            captures=captures,
+            captures=CaptureSet(frozenset(reachable)),
             diagnostics=tuple(diags),
         )
 
     def check_crossing(self, value: ModalType, target: Mode) -> ModalCheckVerdict:
-        if value.mode.can_cross(value.shape, target):
+        if value.can_cross(target):
             return ModalCheckVerdict(True, target, value.captures, ())
         return ModalCheckVerdict(
             accepted=False,

@@ -30,6 +30,9 @@ govern binary admission. [Assurance tiers](https://github.com/symbiogenesis/Veri
 | Evidence endpoint | Which representation does the claim concern? | [Source-verified, artifact-connected or production-qualified](../assurance/verification-strategy.md#expected-developer-experience), with explicit assumptions |
 
 A build reports properties, scope, assumptions and endpoint. Source-level Complete supplies no machine-code theorem; a safety-certified executable need not prove every aspect of application intent.
+The locked mathematical `check-assurance` command reports at `source-verified`.
+Requests for an artifact-connected or production endpoint refuse with missing
+evidence, leaving the requested claims unestablished.
 
 Shared constructs retain their semantics across presets: overflow, evaluation order, ownership, exits and cancellation belong to the [language rules](../assurance/verification-strategy.md#feature-decisions). A checked operation retains its failure behavior; eliminating its check requires preservation on every admitted input.
 
