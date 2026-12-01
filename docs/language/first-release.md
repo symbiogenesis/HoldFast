@@ -534,15 +534,21 @@ ordered guard comparisons when each object end stays within the modeled
 36-bit address limit. The bound makes the guard's 64-bit end calculation
 exact. The proof combines those structural checks with role permissions,
 caller-initialized descriptor fields and represented spans to establish the
-abstract entry premises. The concrete caller and machine proofs must connect
-those facts to the checked instructions and decoded descriptor bytes.
+abstract entry premises. It also establishes writable, disjoint result-object
+fields, returned-view bounds narrowing with read-only non-packet authority, and
+the packet `usize` addition non-overflow bound, with controls refusing truncated
+result bounds, writable or packet-origin returned views, writable packet
+descriptors, misaligned or shifted cursors, and misordered objects. The concrete
+caller and machine proofs must connect those facts to the checked instructions
+and decoded descriptor bytes.
 
 The [development packet entry](../../tools/toolchain/packet_protected.py)
 uses a trusted local assembly caller to initialize the two descriptors,
 derive four bounded argument capabilities, and invoke a sentry. The guard
 checks tag, sealing, bounds, cursor, alignment, role permissions and pairwise
-object separation before transferring to the compiled validator. The
-bounded Sail replay checks preceding descriptor writes and observes zero
+object separation before transferring to the compiled validator, and
+`verify_guard_elf` checks the assembled guard and refusal words directly in the
+linked ELF. The bounded Sail replay checks preceding descriptor writes and observes zero
 memory events within the guard. A 32-byte packet capability refuses before
 entry. The observer requires the complete retired path through the bound
 comparison and refusal return. Legal short and overlapping spans retire the
@@ -559,7 +565,7 @@ execution checks. [Qualification implementation](../../tools/toolchain/first_sli
 | Check | Evidence |
 | --- | --- |
 | Source proof | Menhir parse -> Gallina -> `rocq c` -> assumption audit (empty `solver_trust` for `accepted`) -> `rocqchk`; appended false equality must fail at target def. |
-| Entry layout proof | `rocq c` and `rocqchk` check the abstract guard, descriptor and backing span laws. The `packet_span_layout` receipt records the audited theorem names and statement digest. |
+| Entry layout proof | `rocq c` and `rocqchk` check 19 abstract guard, descriptor, backing span, result-object, returned-view and `usize` non-overflow laws. The `packet_span_layout` receipt records the audited theorem names and statement digest. |
 | Capacity and refusals | Equal proof structure and inference/reduction work at capacities 8 and 10⁹; negative fixtures parse without `/*error*/` and fail at expected line/col/category/message. |
 | Capability execution | Handwritten purecap checks 4-byte view has data-load permission only; Sail rejects writable-view variant, traps store through narrowed view, and reproduces bounds/tag traps. |
 | Optional CompCert execution | Lower validator/drivers to Clight/C, run CompCert `-interp` and Sail purecap images across passing paths and mutated view origin/write-perm/payload/padding/checksum/clearing controls (`--ccomp /abs/path/to/ccomp` requires it; otherwise `compcert_sail.available: false`). [Compiler build contract](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/contracts/contained-compiler-reuse.md) |
@@ -572,8 +578,10 @@ Gallina and C, reassembles controls, derives verdicts and error locations from
 transcripts, checks proof exports, replay records, and CompCert inputs, and
 compares regenerated C against the retained inventory. It checks the entire
 foundation inventory against the checkout and the retained assumption ledger,
-including the blocking producers and pending checks. It also checks the exact
-layout proof source, compiled objects and assumption and kernel audit records.
+including the blocking producers and pending checks. It also checks the exact layout proof source, compiled objects and assumption
+and kernel audit records, and binds `lowering_provenance` (checked executable
+signatures, resolved helper calls and partial `usize` addition guards) to the
+generated Gallina and C.
 The local artifact inventory limit is 4,096 entries and 256 MiB. Missing or
 substituted artifacts, contradictions, and changes during the run cause refusal.
 

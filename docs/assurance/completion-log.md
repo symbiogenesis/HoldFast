@@ -1681,6 +1681,19 @@ and entry path.
 [Kernel audit](../../tools/tests/test_holdfast_packet_outcome.py) ·
 [Guard replay controls](../../tools/tests/test_holdfast_packet_protected.py)
 
+Extended `tools/rocq/packet_span_layout.v` to 19 zero-axiom theorems under
+`rocqchk`, adding result-object writable field and disjointness laws
+(`result_fields_writable_and_disjoint`, `truncated_result_bounds_refuse`),
+returned-view authority narrowing (`returned_view_narrowing_sound`,
+`returned_view_refuses_write_or_packet_origin`), additional guard refusal
+controls (`guard_refuses_writable_packet_and_misaligned_or_shifted_cursor`),
+and the packet `usize` addition non-overflow bound
+(`packet_usize_add_no_overflow`). `verify_guard_elf` in `packet_protected.py`
+checks every assembled guard and refusal instruction word in the linked ELF
+and refuses single-word mutations; deployed installation, raw-entry exclusion
+and exact-image admission remain open.
+[Guard ELF controls](../../tools/tests/test_holdfast_packet_protected.py)
+
 <a id="q25ar-integrate-and-recheck-prerequisite-producer-receipts"></a>
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
@@ -2916,6 +2929,16 @@ replay two contract postconditions and six independent Boolean outcomes
 through the native parser and Rocq with zero solver-trusted assumptions.
 A pattern binding introduced under disjunction and a reference beyond the
 implication each refuse at the unresolved name.
+
+Packet lowering provenance (`lowering_provenance` in `first_slice.py`) binds
+checked `executable_signatures` (4 validator functions), `resolved_calls`
+(`ComputePacketChecksum` and `CopyPacketToDst` inside
+`PrepareAndValidatePacket`), and `partial_word_guards` (all 3 `usize` `+`
+sites bound to `PacketSpanLayout.packet_usize_add_no_overflow`) while keeping
+emitted `FirstSlice.v` and `first_slice.c` byte-identical; whole-frontend
+correspondence and deployed admission remain open.
+[Lowering controls](../../tools/tests/test_holdfast_first_slice.py) ·
+[Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py)
 
 <a id="q25dv-complete-the-wider-semantic-editor-and-client-qualification"></a>
 
@@ -5264,6 +5287,10 @@ package bundles require a producer within this Gallina profile.
 isolation, kinded authority separation, closed effect footprints, all-exit loan
 restoration, and write-frame/snapshot invalidation, and compiles checked programs
 into distinct Gallina replay modules verified in Rocq 9.3.0 + `rocqchk`.
+`packet_validator_core_programs` and `packet_validator_core_negatives` model
+and replay the packet validator's framing, protocol-error, and returned-view
+exits (plus inline proof erasure and shared-packet write, leaked-loan, and
+proof-only result-initialization negatives) against `SyncCore` under `rocqchk`.
 Concrete Sail/CHERI machine integration remains open.
 [Core soundness controls](../../tools/tests/test_holdfast_core_soundness.py)
 
