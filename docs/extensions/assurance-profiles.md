@@ -30,6 +30,9 @@ govern binary admission. [Assurance tiers](https://github.com/symbiogenesis/Veri
 | Evidence endpoint | Which representation does the claim concern? | [Source-verified, artifact-connected or production-qualified](../assurance/verification-strategy.md#expected-developer-experience), with explicit assumptions |
 
 A build reports properties, scope, assumptions and endpoint. Source-level Complete supplies no machine-code theorem; a safety-certified executable need not prove every aspect of application intent.
+The locked mathematical `check-assurance` command reports at `source-verified`.
+Requests for an artifact-connected or production endpoint refuse with missing
+evidence, leaving the requested claims unestablished.
 
 Shared constructs retain their semantics across presets: overflow, evaluation order, ownership, exits and cancellation belong to the [language rules](../assurance/verification-strategy.md#feature-decisions). A checked operation retains its failure behavior; eliminating its check requires preservation on every admitted input.
 
@@ -293,7 +296,7 @@ check a caller proof that needs the new guarantee. The proof must fail at the
 missing guarantee against the Safe interface and replay against the Contracted
 interface with current checked evidence. Record the established claim and its
 endpoint beside the declaration.
-[Q25br](../../PLAN.md#q25br) ·
+[Q25br](../assurance/completion-log.md#q25br-qualify-ordinary-applications-under-increasing-assurance) ·
 [Public-contract review](../assurance/workflow-contract.md#reviewing-a-public-contract-change)
 
 <a id="what-this-dossier-does-not-establish"></a>

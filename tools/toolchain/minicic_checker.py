@@ -676,8 +676,6 @@ def check_fix_guard(
 
 
 def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
-    if fuel <= 0:
-        raise MiniCicError("normalization fuel exhausted")
     cur = term
     for _ in range(fuel):
         if isinstance(cur, Const) and cur.name in env.defs and not env.defs[cur.name].opaque:
@@ -695,14 +693,16 @@ def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
                 if len(binders) == branch.arity:
                     cur = subst_many(binders, branch.body)
                     continue
-            cur = Match(cur.ind, scrut_nf, cur.motive, cur.branches, cur.motive_is_return_type)
-            break
+            return Match(cur.ind, scrut_nf, cur.motive, cur.branches, cur.motive_is_return_type)
         if isinstance(cur, App):
             head, args = _decompose_app(cur)
             if isinstance(head, Const) and head.name in env.defs and not env.defs[head.name].opaque:
                 cur = _rebuild_app(env.defs[head.name].body, args)
                 continue
             head_nf = whnf(env, head, fuel - 1)
+            if isinstance(head_nf, App):
+                head_nf, partial_args = _decompose_app(head_nf)
+                args = partial_args + args
             if isinstance(head_nf, Lam) and args:
                 cur = _rebuild_app(subst(0, args[0], head_nf.body), args[1:])
                 continue
@@ -716,15 +716,14 @@ def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
                     cur = _rebuild_app(unfolded, args_copy)
                     continue
             if head_nf is not head:
-                cur = _rebuild_app(head_nf, args)
-            break
-        break
-    return cur
+                return _rebuild_app(head_nf, args)
+        return cur
+    raise MiniCicError("normalization fuel exhausted")
 
 
 def convertible(env: MiniCicEnv, a: Term, b: Term, fuel: int = MAX_CONV_FUEL) -> bool:
     if fuel <= 0:
-        return False
+        raise MiniCicError("conversion fuel exhausted")
     if a == b:
         return True
     na = whnf(env, a, fuel)

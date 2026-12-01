@@ -37,6 +37,8 @@ _MODAL_ADJOINT_PROOFS = (
     "mode_cross_immutable_flat_local_to_global",
     "mode_cross_immutable_flat_aliased_to_unique_refused",
     "mode_cross_ref_refused",
+    "mode_cross_cap_refused",
+    "capture_crossing_requires_subtyping",
     "lock_unlock_galois",
     "unlock_lock_counit",
     "lock_unlock_unit",
@@ -139,6 +141,21 @@ def _mode_crossing_and_capture_escape() -> None:
         not bad_closure.accepted and bad_closure.diagnostics[0].code == "modal-local-capture-escape",
         "local mutable ref capture must not escape into Global closure",
     )
+
+    wrapped = CaptureSet(frozenset({"buf_ref"}))
+    local_wrapper = ModalType("wrapped", "scalar", local_scalar.mode, wrapped)
+    ensure(not checker.check_crossing(local_wrapper, global_portable).accepted, "scalar crossing hid a loan")
+    env["wrapped"] = ModalType("wrapped", "scalar", global_portable, wrapped)
+    indirect = checker.check_closure(
+        declared_mode=global_portable,
+        captures=CaptureSet(frozenset({"wrapped"})),
+        env=env,
+    )
+    ensure(
+        not indirect.accepted and indirect.captures.caps == frozenset({"wrapped", "buf_ref"}),
+        "nested mutable capture must be retained and refused",
+    )
+    ensure(indirect.diagnostics[0].offending == "buf_ref", "refusal must locate the nested capture")
 
     disjoint = checker.check_disjoint_call(
         left_captures=CaptureSet(frozenset({"rx_buf"})),
