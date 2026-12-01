@@ -346,6 +346,7 @@ def _calibration_synthesis_trial() -> None:
         ensure(authored_provider.count(original_adapter) == 1, "the authored calibration adapter changed")
         bundle = directory / "bundle.json"
         compiler = [*proofenv.rocq_command(), "-q"]
+        batch = rocq_cache.BatchChecker(prefix="holdfast-calibration-replay-")
 
         def build_and_replay(name: str, offset: int) -> tuple[float, float]:
             started = time.perf_counter()
@@ -361,11 +362,10 @@ Theorem calibrated_reading : forall units : nat, {subject}.{read_scale} units = 
 Proof. intro units. cbv [{subject}.{read_scale}]. cbn. lia. Qed.
 Print Assumptions calibrated_reading.
 """
-            unit, used_prelude = rocq_cache.use_cached_prelude(gallina + proof, directory, compiler=compiler)
-            (directory / f"{name}.v").write_text(unit, encoding="utf-8")
-            report = _kernel(directory, [*compiler, f"{name}.v"])
-            solver_ledger.audit(report, 1, name, ())
-            rocq_cache.check_kernel(directory, ["HoldFastPrelude", name] if used_prelude else [name])
+            unit, compiled, _ = batch.compile_gallina(name, gallina + proof, compiler=compiler)
+            ensure(compiled.returncode == 0, compiled.stderr)
+            solver_ledger.audit(compiled.stdout, 1, unit, ())
+            batch.register(unit)
             return checked_at - started, time.perf_counter() - checked_at
 
         for offset, at_seven in revisions:
@@ -399,8 +399,12 @@ Print Assumptions calibrated_reading.
             generated_build, generated_replay = build_and_replay(f"Generated{offset}", offset)
             print(f"calibration {offset}: nodes={candidate.explored_nodes}, search={search:.6f}s, "
                   f"format={format_time:.3f}s, certificate={synthesis_replay:.3f}s, "
-                  f"manual build/replay={baseline_build:.3f}/{baseline_replay:.3f}s, "
-                  f"generated build/replay={generated_build:.3f}/{generated_replay:.3f}s")
+                  f"manual build/compile and audit={baseline_build:.3f}/{baseline_replay:.3f}s, "
+                  f"generated build/compile and audit={generated_build:.3f}/{generated_replay:.3f}s")
+
+        started = time.perf_counter()
+        batch.verify_all(timeout=600)
+        print(f"calibration kernel batch: {time.perf_counter() - started:.3f}s")
 
         accepted = bundle.read_bytes()
         lock = _lock(workspace)
@@ -459,6 +463,7 @@ DerivedCombinators = "Counter.hf"
         lock = directory / "lock.json"
         bundle = directory / "bundle.json"
         compiler = [*proofenv.rocq_command(), "-q"]
+        batch = rocq_cache.BatchChecker(prefix="holdfast-telemetry-replay-")
 
         def prepare(provider_source: str, client_source: str) -> float:
             started = time.perf_counter()
@@ -482,18 +487,14 @@ Theorem counter_payload : forall sample : nat,
 Proof. intro sample. reflexivity. Qed.
 Print Assumptions counter_payload.
 """
-            unit, used_prelude = rocq_cache.use_cached_prelude(gallina + proof, directory, compiler=compiler)
-            path = directory / f"{name}.v"
-            path.write_text(unit, encoding="utf-8")
+            unit, compiled, _ = batch.compile_gallina(name, gallina + proof, compiler=compiler)
             if wrong_value:
-                result = subprocess.run([*compiler, path.name], cwd=directory, check=False,
-                                        capture_output=True, timeout=180)
-                ensure(result.returncode != 0 and b"Unable to unify" in result.stderr,
-                       f"the payload oracle did not reject the well-typed wrong counter: {result.stderr!r}")
+                ensure(compiled.returncode != 0 and "Unable to unify" in compiled.stderr,
+                       f"the payload oracle did not reject the well-typed wrong counter: {compiled.stderr!r}")
             else:
-                report = _kernel(directory, [*compiler, path.name])
-                solver_ledger.audit(report, 1, name, ())
-                rocq_cache.check_kernel(directory, ["HoldFastPrelude", name] if used_prelude else [name])
+                ensure(compiled.returncode == 0, compiled.stderr)
+                solver_ledger.audit(compiled.stdout, 1, unit, ())
+                batch.register(unit)
             return checked_at - started, time.perf_counter() - checked_at
 
         def revised(text: str, grade: int) -> str:
@@ -528,13 +529,17 @@ Print Assumptions counter_payload.
             generated_format = prepare(derived.holdfast_source, consumer)
             generated_build, generated_replay = replay(f"Generated{grade}", grade)
             print(f"telemetry inner grade {grade}: derive={derivation_time:.6f}s, certificate={certificate_time:.3f}s, "
-                  f"manual format/build/replay={manual_format:.3f}/{manual_build:.3f}/{manual_replay:.3f}s, "
-                  f"generated format/build/replay={generated_format:.3f}/{generated_build:.3f}/{generated_replay:.3f}s")
+                  f"manual format/build/compile and audit={manual_format:.3f}/{manual_build:.3f}/{manual_replay:.3f}s, "
+                  f"generated format/build/compile and audit={generated_format:.3f}/{generated_build:.3f}/{generated_replay:.3f}s")
             if grade == revisions[-1]:
                 wrong = derived.holdfast_source.replace(">(x),", ">(x + 1),")
                 ensure(wrong != derived.holdfast_source, "the payload negative did not exercise the derived conversion")
                 prepare(wrong, consumer)
                 replay("WrongCounter", grade, wrong_value=True)
+
+        started = time.perf_counter()
+        batch.verify_all(timeout=600)
+        print(f"telemetry kernel batch: {time.perf_counter() - started:.3f}s")
 
         ensure(saved_declarations >= minimum_saved_declarations, "the generated conversion did not save a repair")
         forbidden = graded_combinators.try_derive_combinator(

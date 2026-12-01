@@ -687,6 +687,7 @@ public definition Nat DoublePair(Nat first @ NatExact(2), Nat second @ NatExact(
             status, _, error = _parser_command(lock_command)
             ensure(status == 0, error)
 
+        kernel_units: list[str] = []
         for domain in ("NatExact", "NatBound"):
             if domain == "NatExact":
                 provider_source, consumer_source = provider, consumer
@@ -733,7 +734,7 @@ Print Assumptions pair_callback_uses_both_fields.
             replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
                                     capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
             solver_ledger.audit(replay.stdout, 2, unit, ())
-            rocq_cache.check_kernel(workspace, [unit])
+            kernel_units.append(unit)
 
             advertised = 1 if domain == "NatExact" else 2
             for original, replacement, diagnostic in (
@@ -761,6 +762,8 @@ Print Assumptions pair_callback_uses_both_fields.
             status, output, error = _parser_command(build_command)
             ensure(status == 1 and not output and "computation demand" in error, error)
             ensure(bundle.read_bytes() == checked, "invalid frame dependency replaced the checked bundle")
+
+        rocq_cache.check_kernel(workspace, kernel_units)
 
 
 def _locked_exported_indexed_record() -> None:
@@ -791,6 +794,7 @@ public definition (Nat, Vec<Nat, (frame.Extent + frame.Extent)>) Read(Provider.F
             status, _, error = _parser_command(lock_command)
             ensure(status == 0, error)
 
+        kernel_units: list[str] = []
         for domain in ("NatExact", "NatBound"):
             provider_source = provider.replace("NatExact", domain)
             consumer_source = consumer.replace("NatExact", domain)
@@ -822,7 +826,7 @@ Print Assumptions frame_round_trip.
             replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
                                     capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
             solver_ledger.audit(replay.stdout, 1, unit, ())
-            rocq_cache.check_kernel(workspace, [unit])
+            kernel_units.append(unit)
 
             for original, replacement, diagnostic in (
                 ("Provider.Frame(extent, payload)", "Frame(extent, payload)", "declared dependent type"),
@@ -848,6 +852,8 @@ Print Assumptions frame_round_trip.
             status, output, error = _parser_command(build_command)
             ensure(status == 1 and not output and "declared dependent type" in error, error)
             ensure(bundle.read_bytes() == checked, "invalid frame dependency replaced the checked bundle")
+
+        rocq_cache.check_kernel(workspace, kernel_units)
 
 
 def _locked_polymorphic_indexed_record() -> None:
@@ -899,6 +905,7 @@ public Provider.Frame<Nat> CopyLet(Provider.Frame<Nat> frame @ NatExact(1))
             status, _, error = _parser_command(lock_command)
             ensure(status == 0, error)
 
+        kernel_units: list[str] = []
         for domain, allowance in (("NatExact", 1), ("NatBound", 2)):
             provider_source = provider.replace("NatExact(1)", f"{domain}({allowance})").replace("NatExact", domain)
             composed_allowance = allowance * allowance
@@ -950,7 +957,7 @@ Print Assumptions frame_copy_round_trip.
             replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
                                     capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
             solver_ledger.audit(replay.stdout, 2, unit, ())
-            rocq_cache.check_kernel(workspace, [unit])
+            kernel_units.append(unit)
 
             for original, replacement, diagnostic in (
                 ("Provider.Frame<A>(n, Samples: samples)", "Provider.Frame<Nat>(n, Samples: samples)", "declared dependent type"),
@@ -996,6 +1003,8 @@ Print Assumptions frame_copy_round_trip.
                    and "expected argument label 'Payload', got 'Samples'" in error, error)
             ensure(bundle.read_bytes() == checked, "incompatible provider field rename replaced the checked bundle")
 
+        rocq_cache.check_kernel(workspace, kernel_units)
+
 
 def _locked_indexed_record_projection() -> None:
     provider = """module SampleProvider;
@@ -1033,6 +1042,7 @@ public definition Fn(Vec<Nat, (frame.Extent + frame.Extent)> values @ NatExact(1
             status, _, error = _parser_command(lock_command)
             ensure(status == 0, error)
 
+        kernel_units: list[str] = []
         for domain in ("NatExact", "NatBound"):
             provider_source = provider.replace("NatExact", domain)
             consumer_source = consumer.replace("NatExact", domain)
@@ -1068,7 +1078,7 @@ Print Assumptions read_record_extent.
             replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
                                     capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
             solver_ledger.audit(replay.stdout, 1, unit, ())
-            rocq_cache.check_kernel(workspace, [unit])
+            kernel_units.append(unit)
 
             for original, replacement, diagnostic in (
                 (f"samples @ {domain}(1)) =>\n    Provider.Frame(n, Samples: samples).Extent",
@@ -1093,6 +1103,8 @@ Print Assumptions read_record_extent.
             status, output, error = _parser_command(build_command)
             ensure(status == 1 and not output and "unknown field 'Extent'" in error, error)
             ensure(bundle.read_bytes() == checked, "renamed field replaced the checked bundle")
+
+        rocq_cache.check_kernel(workspace, kernel_units)
 
 
 def _locked_graded_box_import() -> None:
@@ -1332,6 +1344,7 @@ public definition (Nat, bool) ReadComputedLet(Nat n @ NatExact(1), bool flag @ N
             status, _, error = _parser_command(lock_command)
             ensure(status == 0, error)
 
+        kernel_units: list[str] = []
         for domain, allowance in (("NatExact", 1), ("NatBound", 2)):
             annotation = f"{domain}({allowance})"
             box_type = f"Box<Nat, {allowance}>"
@@ -1392,7 +1405,7 @@ Print Assumptions open_box_offset.
             replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
                                     capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
             solver_ledger.audit(replay.stdout, 3, unit, ())
-            rocq_cache.check_kernel(workspace, [unit])
+            kernel_units.append(unit)
 
             client.write_text(consumer_source.replace(
                 f"ReadPacked(Nat n @ {annotation})", f"ReadPacked(Nat n @ {domain}(0))",
@@ -1433,6 +1446,8 @@ Print Assumptions open_box_offset.
             ensure(status == 1 and not output and "binder 'Value' fails" in error
                    and "computation demand (expected 0, got 1)" in error, error)
             ensure(bundle.read_bytes() == checked, "changed box allowance replaced the checked bundle")
+
+        rocq_cache.check_kernel(workspace, kernel_units)
 
 
 def _locked_sum_callback_elimination() -> None:
@@ -1491,6 +1506,7 @@ public definition (Nat, Fn(Vec<Nat, (match (reading) { Bumped(x) => x + 1, AsIs(
             status, _, error = _parser_command(lock_command)
             ensure(status == 0, error)
 
+        kernel_units: list[str] = []
         for domain in ("NatExact", "NatBound"):
             provider_source = provider.replace("NatExact", domain)
             consumer_source = consumer.replace("NatExact", domain)
@@ -1530,7 +1546,7 @@ Print Assumptions sum_motive_specializes_callbacks.
             replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
                                     capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
             solver_ledger.audit(replay.stdout, 2, unit, ())
-            rocq_cache.check_kernel(workspace, [unit])
+            kernel_units.append(unit)
 
             for original, replacement, diagnostic in (
                 (f"Nat n @ {domain}(0)", f"Nat n @ {domain}(0, 1)", "type-use demand"),
@@ -1546,6 +1562,8 @@ Print Assumptions sum_motive_specializes_callbacks.
                 status, output, error = _parser_command(build_command)
                 ensure(status == 1 and not output and diagnostic in error, error)
                 ensure(bundle.read_bytes() == checked, "invalid sum callback replaced the checked bundle")
+
+        rocq_cache.check_kernel(workspace, kernel_units)
 
 
 def _check_protocol_client_behavior(
@@ -1854,6 +1872,7 @@ public definition (Nat, Vec<Nat, n>, Nat) RouteMatch(
     (first, kept, last) => (first + 1, Provider.Keep(n, kept), last + 2),
 };
 """
+    batch = rocq_cache.BatchChecker(prefix="holdfast-triplet-replay-")
     for domain in ("NatExact", "NatBound"):
         with tempfile.TemporaryDirectory(prefix="holdfast-graded-triplet-") as temporary:
             workspace = Path(temporary)
@@ -1892,6 +1911,7 @@ Print Assumptions triplet_route_preserves_order.
 """,
                 expected_reports=1,
                 audit_module="Triplet",
+                batch=batch,
             )
 
             client.write_text(source.replace(f"high @ {domain}(1)", f"high @ {domain}(0)"), encoding="utf-8")
@@ -1901,6 +1921,7 @@ Print Assumptions triplet_route_preserves_order.
             status, stdout, error = _parser_command(build_command)
             ensure(status == 1 and not stdout and "binder 'high'" in error and "computation demand" in error, error)
             ensure(bundle.read_bytes() == checked, "refused triplet allowance replaced the checked bundle")
+    batch.verify_all(timeout=600)
 
 
 def cases() -> list[Case]:
