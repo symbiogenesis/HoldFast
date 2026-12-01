@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+module PrintPreview;
+import PrintLayout as Layout;
+
+// The press pairs an ink trace of one panel's width with the two-panel preview.
+public definition Vec<Nat, (columns + columns)> Preview(
+    Nat columns,
+    Vec<Nat, (columns + columns)> printable,
+    Vec<Nat, columns> ink
+) => Layout.Deliver(columns, columns, printable, ink);
+
+public definition Nat Charge(Nat marks) => Layout.PlateCharge(marks);
