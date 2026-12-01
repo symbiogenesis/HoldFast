@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -314,7 +314,7 @@ def _parse_cli_type(raw: str) -> graded_combinators.CombinatorType:
     return parse(raw)
 
 
-def _run_derive_combinator(args: argparse.Namespace) -> dict[str, object]:
+def _run_derive_combinator(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import graded_combinators
 
     payload_t = _parse_cli_type(args.payload_type)
@@ -354,7 +354,7 @@ def _parse_cli_atom(raw: str) -> object:
     return text
 
 
-def _run_synthesize_graded(args: argparse.Namespace) -> dict[str, object]:
+def _run_synthesize_graded(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import graded_combinators, graded_inference, graded_synthesis
 
     goal = _parse_cli_type(args.goal)
@@ -416,7 +416,7 @@ def _run_synthesize_graded(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _debug_simulator(args: argparse.Namespace) -> dict[str, object]:
+def _debug_simulator(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import env, simulator_debug, simulator_debug_check
 
     loaded = env.load()
@@ -628,7 +628,7 @@ def _load_json_spec(spec_path: Path | None) -> dict[str, object] | None:
     return cast("dict[str, object]", loaded)
 
 
-def _run_check_modal(args: argparse.Namespace) -> dict[str, object]:
+def _run_check_modal(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import modal_algebra
 
     spec = _load_json_spec(getattr(args, "spec", None))
@@ -656,7 +656,7 @@ def _run_check_modal(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _run_specialize_staged(args: argparse.Namespace) -> dict[str, object]:
+def _run_specialize_staged(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import staged_poly
 
     spec = _load_json_spec(getattr(args, "spec", None))
@@ -687,7 +687,7 @@ def _run_specialize_staged(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _run_check_quotient(args: argparse.Namespace) -> dict[str, object]:
+def _run_check_quotient(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import quotient_transfer
 
     spec = _load_json_spec(getattr(args, "spec", None))
@@ -714,7 +714,7 @@ def _run_check_quotient(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _run_check_ifc(args: argparse.Namespace) -> dict[str, object]:
+def _run_check_ifc(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import relational_ifc
 
     spec = _load_json_spec(getattr(args, "spec", None))
@@ -755,7 +755,7 @@ def _run_check_ifc(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _run_check_session(args: argparse.Namespace) -> dict[str, object]:
+def _run_check_session(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import session_types
 
     spec = _load_json_spec(getattr(args, "spec", None))
@@ -872,7 +872,7 @@ def _run_check_credits(root: Path, args: argparse.Namespace) -> dict[str, object
     }
 
 
-def _run_check_itree(args: argparse.Namespace) -> dict[str, object]:
+def _run_check_itree(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import guarded_itrees
 
     spec = _load_json_spec(getattr(args, "spec", None))
@@ -900,7 +900,7 @@ def _run_check_itree(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _run_check_layout(args: argparse.Namespace) -> dict[str, object]:
+def _run_check_layout(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import layout_algebra
 
     spec = _load_json_spec(getattr(args, "spec", None))
@@ -940,7 +940,7 @@ def _run_check_layout(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _run_saturate_slotted(args: argparse.Namespace) -> dict[str, object]:
+def _run_saturate_slotted(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import slotted_egraph
 
     spec = _load_json_spec(getattr(args, "spec", None))
@@ -975,7 +975,7 @@ def _run_saturate_slotted(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _run_check_minicic(args: argparse.Namespace) -> dict[str, object]:
+def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import minicic_checker
 
     source = Path(args.source)
@@ -1036,14 +1036,14 @@ def _replay_minicic_package(units: list[tuple[str, bytes]]) -> None:
         rocq_cache.check_kernel(directory, [name for name, _ in units])
 
 
-def _run_check_core_soundness(args: argparse.Namespace) -> dict[str, object]:
+def _run_check_core_soundness(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import core_soundness
 
     spec = core_soundness.load_spec(args.spec) if args.spec is not None else None
     return core_soundness.run_spec(spec)
 
 
-def _run_repair_trial(args: argparse.Namespace) -> dict[str, object]:
+def _run_repair_trial(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import core_repair_trial
 
     spec: dict[str, object] = core_repair_trial.load_spec(args.spec) if args.spec is not None else {}
@@ -1052,7 +1052,7 @@ def _run_repair_trial(args: argparse.Namespace) -> dict[str, object]:
     return core_repair_trial.run_spec(spec)
 
 
-def _run_check_handlers(args: argparse.Namespace) -> dict[str, object]:
+def _run_check_handlers(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import handler_laws
 
     checker = handler_laws.HandlerAsyncChecker()
@@ -1065,7 +1065,7 @@ def _run_check_handlers(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _run_check_cells(args: argparse.Namespace) -> dict[str, object]:
+def _run_check_cells(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import mutation_laws
 
     checker = mutation_laws.MutationCellChecker()
@@ -1096,7 +1096,7 @@ def _run_check_cells(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _run_check_pool(args: argparse.Namespace) -> dict[str, object]:
+def _run_check_pool(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import bounded_pool
 
     checker = bounded_pool.BoundedPoolChecker()
@@ -1143,7 +1143,7 @@ def _json_safe(value: object) -> object:
     return value
 
 
-def _run_emit_dwarf(args: argparse.Namespace) -> dict[str, object]:
+def _run_emit_dwarf(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import dwarf_debug
 
     bundle = dwarf_debug.emit_packet_debug_bundle(args.control, args.output)
@@ -1182,7 +1182,7 @@ def _run_emit_dwarf(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _run_verify_dwarf(args: argparse.Namespace) -> dict[str, object]:
+def _run_verify_dwarf(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import dwarf_debug
 
     readelf_bin = shutil.which("readelf")
@@ -1208,6 +1208,7 @@ def main(argv: list[str] | None = None) -> int:
     web.add_argument("--output", required=True, type=Path, help="destination .mjs file")
     commands.add_parser("qualify-web", help="check independent Boolean client tables and corrupted outputs")
     debugger = commands.add_parser("debug-simulator", help="inspect a packet assembly control on Sail")
+    debugger.set_defaults(report=_debug_simulator)
     debugger.add_argument("--control", choices=_SIMULATOR_CONTROLS, default="pass")
     debugger.add_argument("--simulator", type=Path, help="local Sail executable (defaults to the current lane)")
     debugger.add_argument("--profile", type=Path, help="matching Sail JSON profile")
@@ -1226,6 +1227,7 @@ def main(argv: list[str] | None = None) -> int:
     grading.add_argument("--infer-grades", action="store_true",
                          help="infer omitted or '@ _' local grades before Rocq Core replay")
     derive_cmd = commands.add_parser("derive-combinator", help="derive a distributive Box/Pair/Sum/Mode combinator with Rocq replay")
+    derive_cmd.set_defaults(report=_run_derive_combinator)
     derive_cmd.add_argument("combinator", choices=(
         "dist_pair", "pull_pair", "push_sum", "flatten_box", "duplicate_box", "extract_box", "weaken_box", "cross_mode",
     ))
@@ -1239,6 +1241,7 @@ def main(argv: list[str] | None = None) -> int:
     derive_cmd.add_argument("--target-grade", default="1")
     derive_cmd.add_argument("--verify-rocq", action="store_true")
     synth_cmd = commands.add_parser("synthesize-graded", help="run bounded grade-directed program synthesis")
+    synth_cmd.set_defaults(report=_run_synthesize_graded)
     synth_cmd.add_argument("--goal", default="Nat")
     synth_cmd.add_argument("--domain", default="NatExact",
                            choices=_INFERENCE_DOMAINS)
@@ -1274,6 +1277,7 @@ def main(argv: list[str] | None = None) -> int:
     assurance = commands.add_parser(
         "check-assurance", help="evaluate a locked package closure under Safe, Contracted, or Complete policy",
     )
+    assurance.set_defaults(report=_run_check_assurance)
     assurance.add_argument("workspace", type=Path)
     assurance.add_argument("lock", type=Path)
     assurance.add_argument("--preset", choices=("safe", "contracted", "complete"), default="complete")
@@ -1284,6 +1288,7 @@ def main(argv: list[str] | None = None) -> int:
         "compare-package-evidence",
         help="compare locked package guarantees, transitive assumptions, and opaque client replay",
     )
+    pkg_evidence.set_defaults(report=_run_compare_package_evidence)
     pkg_evidence.add_argument("baseline_workspace", type=Path)
     pkg_evidence.add_argument("baseline_lock", type=Path)
     pkg_evidence.add_argument("candidate_workspace", type=Path)
@@ -1297,6 +1302,7 @@ def main(argv: list[str] | None = None) -> int:
     codec = commands.add_parser(
         "derive-codec", help="reify a union descriptor and derive a bounded HoldFast codec hygienically",
     )
+    codec.set_defaults(report=_run_derive_codec)
     codec.add_argument("source", type=Path)
     codec.add_argument("type_name", help="union name or qualified Module.Type name")
     codec.add_argument("--wire-format", required=True, type=Path, help="JSON or TOML wire-format specification")
@@ -1306,6 +1312,7 @@ def main(argv: list[str] | None = None) -> int:
     math_insp = commands.add_parser(
         "inspect-math", help="export or offline-verify versioned mathematical compiler inspection snapshots",
     )
+    math_insp.set_defaults(report=_run_inspect_math)
     math_insp.add_argument("source", type=Path)
     math_insp.add_argument("--workspace", type=Path, help="locked package workspace (requires --lock)")
     math_insp.add_argument("--lock", type=Path, help="locked package lockfile")
@@ -1317,74 +1324,91 @@ def main(argv: list[str] | None = None) -> int:
     diag_sess = commands.add_parser(
         "diagnose-session", help="run contextual hole, budget-residual, loan-conflict, and Rocq replay diagnostics",
     )
+    diag_sess.set_defaults(report=_run_diagnose_session)
     diag_sess.add_argument("source", type=Path)
     diag_sess.add_argument("--dependency", action="append", type=Path, default=[], help="imported module path (repeatable)")
     diag_sess.add_argument("--max-work", type=int, default=_DEFAULT_DIAGNOSTIC_MAX_WORK)
     diag_sess.add_argument("--no-replay", action="store_true", help="skip Rocq kernel audit of discharged obligations")
     c_modal = commands.add_parser("check-modal", help="check five-axis modal crossing and capture escape rules")
+    c_modal.set_defaults(report=_run_check_modal)
     c_modal.add_argument("--name", default="val")
     c_modal.add_argument("--shape", choices=("scalar", "immutable_flat", "mutable_ref", "capability"), default="scalar")
     c_modal.add_argument("--loan", choices=("in", "ref", "out", "owned"), default="in")
     c_modal.add_argument("--local", action="store_true")
     c_modal.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_staged = commands.add_parser("specialize-staged", help="check and specialize a 2LTT mode/effect-row template")
+    c_staged.set_defaults(report=_run_specialize_staged)
     c_staged.add_argument("--template", choices=("Get", "MapSlice"), default="Get")
     c_staged.add_argument("--mode", choices=("in", "ref", "owned"), default="in")
     c_staged.add_argument("--effect", action="append", default=["reads"])
     c_staged.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_quot = commands.add_parser("check-quotient", help="check PER quotient respectfulness and Trocq transfer class")
+    c_quot.set_defaults(report=_run_check_quotient)
     c_quot.add_argument("--name", default="Mod2")
     c_quot.add_argument("--witness-class", choices=("R0", "R1", "R2a", "R2b", "R3", "R4"), default="R4")
     c_quot.add_argument("--bad-respectful", action="store_true")
     c_quot.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_ifc = commands.add_parser("check-ifc", help="check noninterference and constant-time leakage contracts")
+    c_ifc.set_defaults(report=_run_check_ifc)
     c_ifc.add_argument("--secret-branch", action="store_true")
     c_ifc.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_sess = commands.add_parser("check-session", help="check CopyRingService choreography projection and linear exit")
+    c_sess.set_defaults(report=_run_check_session)
     c_sess.add_argument("--incomplete", action="store_true")
     c_sess.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_cred = commands.add_parser("check-credits", help="check linear and amortized credit conservation")
+    c_cred.set_defaults(report=_run_check_credits)
     c_cred.add_argument("--budget", type=int, default=4)
     c_cred.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_cred.add_argument("--infer-potential", action="store_true", help="infer and kernel-check an affine potential from --spec")
     c_itree = commands.add_parser("check-itree", help="check cofixpoint-free copattern guardedness and simulate horizon")
+    c_itree.set_defaults(report=_run_check_itree)
     c_itree.add_argument("--fuel", type=int, default=4)
     c_itree.add_argument("--unguarded", action="store_true")
     c_itree.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_layout = commands.add_parser("check-layout", help="check declarative bitfield disjointness and CHERI granule alignment")
+    c_layout.set_defaults(report=_run_check_layout)
     c_layout.add_argument("--misaligned-cap", action="store_true")
     c_layout.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_slot = commands.add_parser("saturate-slotted", help="run binder-aware slotted e-graph alpha/beta saturation")
+    c_slot.set_defaults(report=_run_saturate_slotted)
     c_slot.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_minicic = commands.add_parser("check-minicic", help="independently verify a minimal-CIC Gallina file")
+    c_minicic.set_defaults(report=_run_check_minicic)
     c_minicic.add_argument("source", type=Path)
     c_minicic.add_argument("--dependency", type=Path, action="append", default=[], help="local Gallina dependency unit")
     c_minicic.add_argument("--dual", action="store_true", help="also compile and audit the exact closure in Rocq")
     c_core_sound = commands.add_parser(
         "check-core-soundness", help="check synchronous core judgments and inline proof isolation",
     )
+    c_core_sound.set_defaults(report=_run_check_core_soundness)
     c_core_sound.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_repair = commands.add_parser(
         "run-repair-trial", help="run PrepareAndInspect positive oracle, negative neighbors, and 3-scenario repair trial",
     )
+    c_repair.set_defaults(report=_run_repair_trial)
     c_repair.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_repair.add_argument("--replay-rocq", action="store_true", help="compile and audit scenario proofs in Rocq")
     c_handlers = commands.add_parser(
         "check-handlers", help="check handler capture, one-shot disposal, incarnation, and async cancellation laws",
     )
+    c_handlers.set_defaults(report=_run_check_handlers)
     c_handlers.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_cells = commands.add_parser(
         "check-cells", help="check interior-mutability cell, borrow, snapshot, share, and CountCell laws",
     )
+    c_cells.set_defaults(report=_run_check_cells)
     c_cells.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_pool = commands.add_parser(
         "check-pool", help="check explicit bounded-pool allocation, quiescence, and checkpoint reclamation",
     )
+    c_pool.set_defaults(report=_run_check_pool)
     c_pool.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_pool.add_argument("--rocq", action="store_true", help="compile and audit trace proofs in Rocq")
     c_emit_dwarf = commands.add_parser(
         "emit-dwarf", help="emit and verify an exact-image DWARF v4 debug sidecar for a packet control",
     )
+    c_emit_dwarf.set_defaults(report=_run_emit_dwarf)
     c_emit_dwarf.add_argument("--control", choices=_SIMULATOR_CONTROLS, default="pass")
     c_emit_dwarf.add_argument("--output", required=True, type=Path, help="destination bundle directory")
     c_emit_dwarf.add_argument("--simulator", type=Path, help="optional Sail executable to verify control execution")
@@ -1392,6 +1416,7 @@ def main(argv: list[str] | None = None) -> int:
     c_verify_dwarf = commands.add_parser(
         "verify-dwarf", help="verify an exact-image DWARF v4 sidecar and manifest against an executable ELF",
     )
+    c_verify_dwarf.set_defaults(report=_run_verify_dwarf)
     c_verify_dwarf.add_argument("sidecar", type=Path)
     c_verify_dwarf.add_argument("manifest", type=Path)
     c_verify_dwarf.add_argument("executable", type=Path)
@@ -1570,7 +1595,10 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _publish(args.source, args.output, gallina)
             return 0
-        if args.command == "trace-elaboration":
+        report = cast("Callable[[Path, argparse.Namespace], dict[str, object]] | None", getattr(args, "report", None))
+        if report is not None:
+            output = report(root, args)
+        elif args.command == "trace-elaboration":
             from toolchain import elaboration_trace
 
             snapshot = read_source(args.source)
@@ -1592,8 +1620,6 @@ def main(argv: list[str] | None = None) -> int:
             from toolchain import web_output_check
 
             output = web_output_check.qualify(root)
-        elif args.command == "debug-simulator":
-            output = _debug_simulator(args)
         elif args.command == "qualify-compile-commands":
             output = _qualify_compilation_database(root, args.scanner)
         elif args.command == "lint-preview":
@@ -1616,10 +1642,6 @@ def main(argv: list[str] | None = None) -> int:
                 root, args.source, args.definition,
                 domain=graded_source.GradeDomain(args.domain), infer_grades=args.infer_grades,
             )
-        elif args.command == "derive-combinator":
-            output = _run_derive_combinator(args)
-        elif args.command == "synthesize-graded":
-            output = _run_synthesize_graded(args)
         elif args.command == "source-map":
             from toolchain import gallina_source_map
 
@@ -1659,50 +1681,6 @@ def main(argv: list[str] | None = None) -> int:
             output = contract_diff.compare(baseline.data, old_tree, candidate.data, new_tree)
             ensure_unchanged(baseline)
             ensure_unchanged(candidate)
-        elif args.command == "check-assurance":
-            output = _run_check_assurance(root, args)
-        elif args.command == "compare-package-evidence":
-            output = _run_compare_package_evidence(root, args)
-        elif args.command == "derive-codec":
-            output = _run_derive_codec(root, args)
-        elif args.command == "inspect-math":
-            output = _run_inspect_math(root, args)
-        elif args.command == "diagnose-session":
-            output = _run_diagnose_session(root, args)
-        elif args.command == "check-modal":
-            output = _run_check_modal(args)
-        elif args.command == "specialize-staged":
-            output = _run_specialize_staged(args)
-        elif args.command == "check-quotient":
-            output = _run_check_quotient(args)
-        elif args.command == "check-ifc":
-            output = _run_check_ifc(args)
-        elif args.command == "check-session":
-            output = _run_check_session(args)
-        elif args.command == "check-credits":
-            output = _run_check_credits(root, args)
-        elif args.command == "check-itree":
-            output = _run_check_itree(args)
-        elif args.command == "check-layout":
-            output = _run_check_layout(args)
-        elif args.command == "saturate-slotted":
-            output = _run_saturate_slotted(args)
-        elif args.command == "check-minicic":
-            output = _run_check_minicic(args)
-        elif args.command == "check-core-soundness":
-            output = _run_check_core_soundness(args)
-        elif args.command == "run-repair-trial":
-            output = _run_repair_trial(args)
-        elif args.command == "check-handlers":
-            output = _run_check_handlers(args)
-        elif args.command == "check-cells":
-            output = _run_check_cells(args)
-        elif args.command == "check-pool":
-            output = _run_check_pool(args)
-        elif args.command == "emit-dwarf":
-            output = _run_emit_dwarf(args)
-        elif args.command == "verify-dwarf":
-            output = _run_verify_dwarf(args)
         elif args.command == "qualify-dap-clients":
             from toolchain import dap_clients
 
@@ -1774,10 +1752,12 @@ def main(argv: list[str] | None = None) -> int:
             output = holdfast_parser.qualify(root)
         elif args.command == "build":
             output = holdfast_parser.build(root).receipt
-        else:
+        elif args.command == "parse":
             source = holdfast_parser.read_source(args.source)
             with holdfast_parser.cached_build(root) as compiled:
                 output = holdfast_parser.parse_source(compiled, source, surface=args.surface)
+        else:
+            parser.error(f"unhandled parser command: {args.command}")
     except HoldFastError as error:
         site = str(args.source) if hasattr(args, "source") else args.command
         print(f"{site}:{error.line}:{error.column}: {error.kind}: {error.message}", file=sys.stderr)
