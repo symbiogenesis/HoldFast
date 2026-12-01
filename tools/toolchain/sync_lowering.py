@@ -5,7 +5,9 @@ Contract owners:
 - [Primitive semantics](../../docs/language/first-release.md#primitive-semantics)
 - [Ownership libraries](../../docs/language/first-release.md#ownership-libraries)
 - [Qualification](../../docs/language/first-release.md#qualification)
+- [Two-phase receiver borrows](../../docs/language/core-design.md#two-phase-receiver-borrows)
 - [Q25az](../../PLAN.md#q25az)
+- [Q25cd](../../PLAN.md#q25cd)
 """
 
 from __future__ import annotations
@@ -207,6 +209,37 @@ class _UsingEntry:
     type_ref: _TypeRef
     dispose_impl: _DisposeImpl
     span: list[int]
+
+
+@dataclass(frozen=True, slots=True)
+class _ImplMethod:
+    target_type: _TypeRef
+    interface_name: str
+    method_name: str
+    fn_name: str
+    self_param_name: str
+    self_mode: str | None
+    view_fields: tuple[str, ...]
+    param_order: tuple[tuple[str, _TypeRef, str | None], ...]
+    result_type: _TypeRef
+    decl_node: dict[str, object]
+    sig: RuntimeSignature
+
+
+@dataclass(slots=True)
+class _PendingTwoPhase:
+    buf_id: int
+    start_idx: int
+    end_idx: int
+    caller: str
+    span: list[int]
+    line: int
+    column: int
+    receiver_expr: str
+    callee: str
+    method: str
+    mode: str
+    field_path: list[str]
 
 
 class _LineLocator:
@@ -641,6 +674,11 @@ class _ModuleLowerer:
         self.union_ctors: dict[str, tuple[str, _UnionCtorDecl]] = {}
         self.aliases: dict[str, _AliasDecl] = {}
         self.dispose_impls: dict[str, _DisposeImpl] = {}
+        self.impl_methods: dict[tuple[str, str], list[_ImplMethod]] = {}
+        self.impl_methods_by_name: dict[str, _ImplMethod] = {}
+        self.impl_method_names: set[str] = set()
+        self.all_impl_list: list[_ImplMethod] = []
+        self.record_views: dict[str, dict[str, tuple[str, ...]]] = {}
         self.constants: dict[str, tuple[_TypeRef, dict[str, object]]] = {}
         self.string_constants: dict[str, bytes] = {}
         self.functions: list[tuple[dict[str, object], RuntimeSignature]] = []
@@ -1009,7 +1047,7 @@ class _ModuleLowerer:
                 rt_gens = [_node_text(g["name"]) for g in raw_gens if g.get("mode") == "type"]
                 self.unions[uname] = _UnionDecl(uname, tuple(all_gens), tuple(rt_gens), (), False, decl)
 
-        # Pass 2: resolve fields & constructors
+        # Pass 2: resolve fields, record views/methods, & constructors
         for rname, rec in list(self.records.items()):
             fields: list[_RecordFieldDecl] = []
             for p in cast("list[dict[str, object]]", rec.node.get("parameters", [])):
@@ -1020,6 +1058,14 @@ class _ModuleLowerer:
                 ftype = self._parse_type_node(p["type"])
                 fields.append(_RecordFieldDecl(fname, ftype, mod))
             self.records[rname] = _RecordDecl(rec.name, rec.generic_names, rec.runtime_generics, tuple(fields), rec.node)
+            views: dict[str, tuple[str, ...]] = {}
+            for mnode in cast("list[dict[str, object]]", rec.node.get("declarations", [])):
+                if mnode.get("kind") == "view":
+                    vname = _node_text(mnode["name"])
+                    parts = tuple(_node_text(vp["value"]) for vp in cast("list[dict[str, object]]", mnode.get("parts", [])))
+                    views[vname] = parts
+            if views:
+                self.record_views[rname] = views
 
         for uname, un in list(self.unions.items()):
             ctors: list[_UnionCtorDecl] = []
@@ -1080,21 +1126,117 @@ class _ModuleLowerer:
                 self.functions_by_site[site] = (decl, sig)
                 self.functions_by_name[fname] = (decl, sig)
             elif dkind == "impl":
+                if decl.get("generics"):
+                    raise self._refuse("generic impl declarations are outside synchronous C11 lowering", decl)
                 iface_name = _node_text(decl["interface"])
-                if iface_name == "IDispose":
-                    target_ref = self._parse_type_node(decl["target"])
-                    for mnode in cast("list[dict[str, object]]", decl.get("declarations", [])):
-                        if mnode.get("kind") == "function" and _node_text(mnode["name"]) == "Dispose":
-                            params = cast("list[dict[str, object]]", mnode.get("parameters", []))
-                            if len(params) != 1:
-                                raise self._refuse("IDispose.Dispose must take 1 parameter", mnode)
-                            p0 = params[0]
-                            pname = _node_text(p0["name"])
-                            pmod = self._param_modifier(p0.get("type"))
-                            fn_name = f"hf_dispose_{target_ref.mangle}"
-                            self.dispose_impls[target_ref.mangle] = _DisposeImpl(
-                                target_ref.canonical, pname, pmod, fn_name, mnode,
-                            )
+                target_ref = self._parse_type_node(decl["target"])
+                type_subst = {"This": target_ref}
+                for mnode in cast("list[dict[str, object]]", decl.get("declarations", [])):
+                    if mnode.get("kind") != "function" or mnode.get("body") is None:
+                        continue
+                    mname = _node_text(mnode["name"])
+                    msite = cast("list[int]", mnode["span"])[0]
+                    if msite in self.checked.recursive_declarations:
+                        raise self._refuse(f"recursive impl method '{mname}' has no admitted stack bound", mnode)
+                    params = cast("list[dict[str, object]]", mnode.get("parameters", []))
+                    if iface_name == "IDispose" and mname == "Dispose":
+                        if len(params) != 1:
+                            raise self._refuse("IDispose.Dispose must take 1 parameter", mnode)
+                        p0 = params[0]
+                        pname = _node_text(p0["name"])
+                        pmod = self._param_modifier(p0.get("type"))
+                        fn_name = f"hf_dispose_{target_ref.mangle}"
+                        self.dispose_impls[target_ref.mangle] = _DisposeImpl(
+                            target_ref.canonical, pname, pmod, fn_name, mnode,
+                        )
+                        continue
+                    param_order: list[tuple[str, _TypeRef, str | None]] = []
+                    for p in params:
+                        pmod = self._param_modifier(p.get("type"))
+                        if pmod == "ghost" or p.get("name") is None:
+                            continue
+                        pname = _node_text(p["name"])
+                        pt = self._parse_type_node(p["type"], type_subst)
+                        if pt.canonical == "Nat":
+                            raise self._refuse(f"parameter '{pname}' of impl method '{mname}' has unconstrained Nat type", mnode)
+                        param_order.append((pname, pt, pmod))
+                    if not param_order:
+                        continue
+                    res_t = self._parse_type_node(mnode["result"], type_subst)
+                    if res_t.canonical == "Nat":
+                        raise self._refuse(f"impl method '{mname}' has unconstrained Nat return type", mnode)
+                    self_name, _, self_mode = param_order[0]
+                    iface_mangle = re.sub(r"[^A-Za-z0-9_]", "_", iface_name)
+                    fn_name = f"hf_impl_{target_ref.mangle}__{iface_mangle}__{mname}"
+                    suffix_idx = 1
+                    while fn_name in self.impl_methods_by_name or fn_name in self.functions_by_name:
+                        fn_name = f"hf_impl_{target_ref.mangle}__{iface_mangle}__{mname}_{suffix_idx}"
+                        suffix_idx += 1
+                    sig = RuntimeSignature(fn_name, tuple((pn, pt.canonical) for pn, pt, _ in param_order), res_t.canonical)
+                    im = _ImplMethod(
+                        target_ref, iface_name, mname, fn_name, self_name, self_mode, (),
+                        tuple(param_order), res_t, mnode, sig,
+                    )
+                    self.impl_methods.setdefault((target_ref.mangle, mname), []).append(im)
+                    self.impl_methods_by_name[fn_name] = im
+                    self.impl_method_names.add(mname)
+                    self.all_impl_list.append(im)
+
+        # Register record methods (e.g., `record Buffer(...) { public Unit Update(ref this.Payload, ...) }`)
+        for rname, rec in self.records.items():
+            if rec.runtime_generics:
+                continue
+            target_ref = _TypeRef(rname)
+            type_subst = {"This": target_ref}
+            for mnode in cast("list[dict[str, object]]", rec.node.get("declarations", [])):
+                if mnode.get("kind") != "function" or mnode.get("body") is None:
+                    continue
+                mname = _node_text(mnode["name"])
+                msite = cast("list[int]", mnode["span"])[0]
+                if msite in self.checked.recursive_declarations:
+                    raise self._refuse(f"recursive record method '{rname}.{mname}' has no admitted stack bound", mnode)
+                params = cast("list[dict[str, object]]", mnode.get("parameters", []))
+                param_order = []
+                view_fields: tuple[str, ...] = ()
+                for p_idx, p in enumerate(params):
+                    pmod = self._param_modifier(p.get("type"))
+                    if pmod == "ghost":
+                        continue
+                    if p.get("name") is None and p_idx == 0:
+                        t_inner = p.get("type")
+                        while isinstance(t_inner, dict) and t_inner.get("kind") in {"modified_type", "group_type", "type_argument"}:
+                            t_inner = t_inner.get("type")
+                        tname = _node_text(t_inner) if isinstance(t_inner, dict) else "this"
+                        if tname.startswith("this."):
+                            vname = tname.split(".", 1)[1]
+                            view_fields = self.record_views.get(rname, {}).get(vname, ())
+                        param_order.append(("this", target_ref, pmod))
+                    elif p.get("name") is not None:
+                        pname = _node_text(p["name"])
+                        pt = self._parse_type_node(p["type"], type_subst)
+                        if pt.canonical == "Nat":
+                            raise self._refuse(f"parameter '{pname}' of method '{rname}.{mname}' has unconstrained Nat type", mnode)
+                        param_order.append((pname, pt, pmod))
+                if not param_order:
+                    continue
+                res_t = self._parse_type_node(mnode["result"], type_subst)
+                if res_t.canonical == "Nat":
+                    raise self._refuse(f"record method '{rname}.{mname}' has unconstrained Nat return type", mnode)
+                self_name, _, self_mode = param_order[0]
+                fn_name = f"hf_method_{target_ref.mangle}__{mname}"
+                suffix_idx = 1
+                while fn_name in self.impl_methods_by_name or fn_name in self.functions_by_name:
+                    fn_name = f"hf_method_{target_ref.mangle}__{mname}_{suffix_idx}"
+                    suffix_idx += 1
+                sig = RuntimeSignature(fn_name, tuple((pn, pt.canonical) for pn, pt, _ in param_order), res_t.canonical)
+                im = _ImplMethod(
+                    target_ref, rname, mname, fn_name, self_name, self_mode, view_fields,
+                    tuple(param_order), res_t, mnode, sig,
+                )
+                self.impl_methods.setdefault((target_ref.mangle, mname), []).append(im)
+                self.impl_methods_by_name[fn_name] = im
+                self.impl_method_names.add(mname)
+                self.all_impl_list.append(im)
 
     def _type_contains_span(self, tref: _TypeRef, seen: set[str] | None = None) -> bool:
         c = tref.canonical
@@ -1125,7 +1267,7 @@ class _ModuleLowerer:
             self._scan_span_and_calls(decl.get("body"), uses_span_flag := [uses_span], callees)
             direct[sig.name] = uses_span_flag[0]
             edges[sig.name] = callees
-        # Also include IDispose bodies
+        # Also include IDispose bodies and user impl/record methods
         for dimpl in self.dispose_impls.values():
             callees = set()
             p0 = cast("list[dict[str, object]]", dimpl.decl_node["parameters"])[0]
@@ -1134,6 +1276,15 @@ class _ModuleLowerer:
             self._scan_span_and_calls(dimpl.decl_node.get("body"), flag, callees)
             direct[dimpl.fn_name] = flag[0]
             edges[dimpl.fn_name] = callees
+        for im in self.all_impl_list:
+            callees = set()
+            flag = [
+                self._type_contains_span(im.result_type)
+                or any(self._type_contains_span(pt) for _, pt, _ in im.param_order)
+            ]
+            self._scan_span_and_calls(im.decl_node.get("body"), flag, callees)
+            direct[im.fn_name] = flag[0]
+            edges[im.fn_name] = callees
 
         changed = True
         while changed:
@@ -1167,6 +1318,12 @@ class _ModuleLowerer:
                 cname = _node_text(callee)
                 if cname in self.records and self._type_contains_span(_TypeRef(cname)):
                     flag[0] = True
+            elif callee.get("kind") == "member":
+                mname = _node_text(callee["name"])
+                if mname in self.impl_method_names:
+                    for im in self.all_impl_list:
+                        if im.method_name == mname:
+                            callees.add(im.fn_name)
         if kind == "using" and isinstance(node.get("binding"), dict):
             bnode = cast("dict[str, object]", node["binding"])
             if isinstance(bnode.get("type"), dict):
@@ -1199,6 +1356,20 @@ class _ModuleLowerer:
             fl.lower()
             dispose_blocks.append((dimpl.fn_name, fl))
 
+        impl_blocks: list[tuple[str, _FunctionLowerer]] = []
+        for im in self.all_impl_list:
+            fl = _FunctionLowerer(
+                self,
+                im.decl_node,
+                im.sig,
+                override_param_types={pn: pt for pn, pt, _ in im.param_order},
+                override_result=im.result_type,
+                impl_self_param=im.self_param_name,
+                type_subst={"This": im.target_type},
+            )
+            fl.lower()
+            impl_blocks.append((im.fn_name, fl))
+
         for decl, sig in self.functions:
             fl = _FunctionLowerer(self, decl, sig)
             fl.lower()
@@ -1223,15 +1394,17 @@ class _ModuleLowerer:
 
         # Prototypes for forward calls
         lines.extend(f"{fl.prototype};" for _, fl in dispose_blocks)
+        lines.extend(f"{fl.prototype};" for _, fl in impl_blocks)
         lines.extend(f"{fl.prototype};" for fl in fn_emitters)
-        if dispose_blocks or fn_emitters:
+        if dispose_blocks or impl_blocks or fn_emitters:
             lines.append("")
 
         source_map: list[dict[str, object]] = []
         resolved_calls: list[dict[str, object]] = []
+        two_phase_calls: list[dict[str, object]] = []
         operation_receipts: list[dict[str, object]] = []
 
-        for _, fl in (*dispose_blocks, *((fl.fn_name, fl) for fl in fn_emitters)):
+        for _, fl in (*dispose_blocks, *impl_blocks, *((fl.fn_name, fl) for fl in fn_emitters)):
             fn_base_line = len(lines) + 1 + fl.body_start_offset
             lines.extend(fl.rendered_lines)
             lines.append("")
@@ -1256,6 +1429,29 @@ class _ModuleLowerer:
                         "declaration": pm.declaration,
                         "rule_family": pm.rule_family,
                     })
+            for tp in fl.pending_two_phase:
+                c_start = fn_base_line + tp.start_idx
+                c_end = fn_base_line + tp.end_idx
+                source_map.append({
+                    "c_start_line": c_start,
+                    "c_end_line": c_end,
+                    "source_span": tp.span,
+                    "source_line": tp.line,
+                    "source_column": tp.column,
+                    "declaration": fl.fn_name,
+                    "rule_family": "two_phase_receiver",
+                })
+                two_phase_calls.append({
+                    "caller": tp.caller,
+                    "span": tp.span,
+                    "receiver_expr": tp.receiver_expr,
+                    "callee": tp.callee,
+                    "method": tp.method,
+                    "mode": tp.mode,
+                    "field_path": tp.field_path,
+                    "c_start_line": c_start,
+                    "c_end_line": c_end,
+                })
             resolved_calls.extend(
                 {
                     "caller": pc.caller,
@@ -1306,6 +1502,7 @@ class _ModuleLowerer:
             "source_map_sha256": sha256_bytes(canonical_bytes(source_map)),
             "executable_signatures": exec_sigs,
             "resolved_calls": resolved_calls,
+            "two_phase_calls": two_phase_calls,
             "erased_proof_sites": self.erased_proof_sites,
             "operation_receipts": operation_receipts,
             "pending_external_producers": dict(PENDING_EXTERNAL_PRODUCERS),
@@ -1329,12 +1526,17 @@ class _FunctionLowerer:
         *,
         override_param_types: Mapping[str, _TypeRef] | None = None,
         override_result: _TypeRef | None = None,
+        impl_self_param: str | None = None,
+        type_subst: Mapping[str, _TypeRef] | None = None,
     ) -> None:
         self.owner = owner
         self.decl = decl
         self.sig = sig
         self.fn_name = sig.name
         self.ptr_params: set[str] = set()
+        self.const_ptr_params: set[str] = set()
+        self.ref_locals: set[str] = set()
+        self.type_subst: dict[str, _TypeRef] = dict(type_subst or {})
         self.param_types: dict[str, _TypeRef] = {}
         self.local_types: dict[str, _TypeRef] = {}
         self.local_decls: list[tuple[str, str]] = []
@@ -1342,10 +1544,12 @@ class _FunctionLowerer:
         self.binding_names: set[str] = set()
         self.used_c_names: set[str] = {self.fn_name, "out"}
         self.temp_counter = 0
+        self.recv_temp_counter = 0
         self.body_lines: list[str] = []
         self.pending_maps: list[_PendingMap] = []
         self.pending_ops: list[_PendingOpReceipt] = []
         self.pending_calls: list[_PendingCall] = []
+        self.pending_two_phase: list[_PendingTwoPhase] = []
         self.erased_proof_sites: list[dict[str, object]] = []
         self.active_usings: list[_UsingEntry] = []
         self.loop_using_depths: list[int] = []
@@ -1355,22 +1559,33 @@ class _FunctionLowerer:
         self.needs_backing = owner.fn_needs_backing.get(self.fn_name, False)
         self.backing_name = "backing"
 
-        self.result_type = override_result or owner._parse_type_node(decl["result"])
+        self.result_type = override_result or owner._parse_type_node(decl["result"], self.type_subst)
         self.param_order: list[tuple[str, _TypeRef, str | None]] = []
-        for p in cast("list[dict[str, object]]", decl.get("parameters", [])):
+        for p_idx, p in enumerate(cast("list[dict[str, object]]", decl.get("parameters", []))):
             pmod = owner._param_modifier(p.get("type"))
-            if pmod == "ghost" or p.get("name") is None:
+            if pmod == "ghost":
                 continue
-            pname = _node_text(p["name"])
-            if override_param_types is not None and pname in override_param_types:
-                pt = override_param_types[pname]
+            if p.get("name") is None:
+                if impl_self_param is not None and p_idx == 0 and override_param_types is not None and impl_self_param in override_param_types:
+                    pname = impl_self_param
+                    pt = override_param_types[impl_self_param]
+                else:
+                    continue
             else:
-                pt = owner._parse_type_node(p["type"])
+                pname = _node_text(p["name"])
+                if override_param_types is not None and pname in override_param_types:
+                    pt = override_param_types[pname]
+                else:
+                    pt = owner._parse_type_node(p["type"], self.type_subst)
             self.param_order.append((pname, pt, pmod))
             self.param_types[pname] = pt
             self.binding_names.add(pname)
             self.used_c_names.add(pname)
-            if pmod in {"ref", "out"} or pt.canonical in {"Span", "Slots", "TextBuilder"}:
+            if impl_self_param is not None and pname == impl_self_param and pmod in {"in", "ref", "out"}:
+                self.ptr_params.add(pname)
+                if pmod == "in":
+                    self.const_ptr_params.add(pname)
+            elif pmod in {"ref", "out"} or pt.canonical in {"Span", "Slots", "TextBuilder"}:
                 self.ptr_params.add(pname)
 
         if self.needs_backing:
@@ -1379,6 +1594,8 @@ class _FunctionLowerer:
             self.used_c_names.add(self.backing_name)
 
         self.used_c_names.update(owner.functions_by_name.keys())
+        self.used_c_names.update(owner.impl_methods_by_name.keys())
+        self.used_c_names.update(d.fn_name for d in owner.dispose_impls.values())
 
     def _refuse(self, message: str, node: dict[str, object] | None = None) -> ValueError:
         return self.owner._refuse(f"in '{self.fn_name}': {message}", node)
@@ -1399,6 +1616,19 @@ class _FunctionLowerer:
             c_elem = self.owner._c_field_type(elem_ref)
             self.slots_buffers.append((c_elem, name, cap))
 
+    def _claim_ref_local(self, name: str, tref: _TypeRef, node: dict[str, object]) -> None:
+        if tref.canonical == "Nat":
+            raise self._refuse(f"local '{name}' has unconstrained Nat type", node)
+        if name in self.binding_names:
+            raise self._refuse(f"reuses runtime local binding name '{name}'", node)
+        self.binding_names.add(name)
+        self.used_c_names.add(name)
+        self.ptr_params.add(name)
+        self.ref_locals.add(name)
+        self.local_types[name] = tref
+        c_ty = self.owner._c_type(tref)
+        self.local_decls.append((f"{c_ty} *", name))
+
     def _new_temp(self, tref: _TypeRef) -> str:
         c_ty = self.owner._c_field_type(tref)
         while True:
@@ -1417,6 +1647,79 @@ class _FunctionLowerer:
                 self.used_c_names.add(name)
                 self.local_decls.append((c_ty, name))
                 return name
+
+    def _new_recv_temp(self, c_ptr_ty: str) -> str:
+        while True:
+            name = f"_hf_recv_{self.recv_temp_counter}"
+            self.recv_temp_counter += 1
+            if name not in self.used_c_names:
+                self.used_c_names.add(name)
+                self.local_decls.append((c_ptr_ty, name))
+                return name
+
+    def _rebase_two_phase_buf(
+        self,
+        from_buf: list[str],
+        to_buf: list[str],
+        offset: int,
+        *,
+        min_start: int = 0,
+    ) -> None:
+        from_id = id(from_buf)
+        to_id = id(to_buf)
+        for tp in self.pending_two_phase:
+            if tp.buf_id == from_id and tp.start_idx >= min_start:
+                tp.buf_id = to_id
+                tp.start_idx += offset
+                tp.end_idx += offset
+
+    def _shift_two_phase_buf(
+        self,
+        buf: list[str],
+        delta: int,
+        *,
+        min_start: int = 0,
+    ) -> None:
+        if delta == 0:
+            return
+        buf_id = id(buf)
+        for tp in self.pending_two_phase:
+            if tp.buf_id == buf_id and tp.start_idx >= min_start:
+                tp.start_idx += delta
+                tp.end_idx += delta
+
+    def _resolve_impl_method_for_call(
+        self,
+        recv_t: _TypeRef,
+        mname: str,
+        arg_count: int,
+    ) -> _ImplMethod | None:
+        candidates = self.owner.impl_methods.get((recv_t.mangle, mname), [])
+        matches = [im for im in candidates if len(im.param_order) - 1 == arg_count]
+        if len(matches) == 1:
+            return matches[0]
+        return None
+
+    def _is_addressable_place(self, node: dict[str, object]) -> bool:
+        n = _unwrap_group(node)
+        kind = str(n.get("kind", ""))
+        if kind == "name":
+            vname = _node_text(n)
+            return vname in self.local_types or vname in self.param_types
+        if kind == "member":
+            return self._is_addressable_place(_unwrap_arg(n["value"]))
+        return False
+
+    def _receiver_field_path(self, recv_node: dict[str, object], im: _ImplMethod) -> list[str]:
+        fields: list[str] = []
+        cur = _unwrap_group(recv_node)
+        while cur.get("kind") == "member":
+            fields.append(_node_text(cur["name"]))
+            cur = _unwrap_group(_unwrap_arg(cur["value"]))
+        fields.reverse()
+        if im.view_fields:
+            fields.extend(im.view_fields)
+        return fields
 
     def _lookup_type(self, name: str, node: dict[str, object]) -> _TypeRef:
         if name in self.local_types:
@@ -1630,9 +1933,14 @@ class _FunctionLowerer:
                 if mname.startswith("Checked"):
                     return _TypeRef("Result", (recv_t, _TypeRef("ArithmeticError")))
                 return recv_t
+            im = self._resolve_impl_method_for_call(recv_t, mname, len(args))
+            if im is not None:
+                return im.result_type
 
         if callee.get("kind") == "name":
             cname = _node_text(callee)
+            if cname in self.type_subst:
+                cname = self.type_subst[cname].canonical
             if cname in self.owner.records:
                 rec = self.owner.records[cname]
                 parsed_gens: list[_TypeRef] = []
@@ -1684,7 +1992,7 @@ class _FunctionLowerer:
 
     def _binding_type(self, stmt: dict[str, object]) -> _TypeRef:
         if stmt.get("type") is not None:
-            tref = self.owner._parse_type_node(stmt["type"])
+            tref = self.owner._parse_type_node(stmt["type"], self.type_subst)
             if tref.canonical == "TextBuilder" and tref.capacity is None:
                 rhs = _unwrap_arg(stmt["value"])
                 rhs_t = self._expr_type(rhs)
@@ -1701,7 +2009,15 @@ class _FunctionLowerer:
             if skind in {"let", "var", "typed_local"}:
                 vname = _node_text(st["name"])
                 tref = self._binding_type(st)
-                self._claim_local(vname, tref, st)
+                lmod = self.owner._param_modifier(st.get("type"))
+                if lmod is None and st.get("value") is not None:
+                    val_n = _unwrap_group(_unwrap_arg(st["value"]))
+                    if val_n.get("kind") == "unary" and _node_text(val_n.get("operator")) == "ref":
+                        lmod = "ref"
+                if lmod == "ref":
+                    self._claim_ref_local(vname, tref, st)
+                else:
+                    self._claim_local(vname, tref, st)
                 self._scan_expr_locals(st.get("value"))
             elif skind == "using":
                 bnode = cast("dict[str, object]", st["binding"])
@@ -2024,7 +2340,7 @@ class _FunctionLowerer:
                 _, c_val = self.owner.constants[vname]
                 return self._lower_expr(c_val, prefix)
             if self._is_pointer_var(vname):
-                pt = self.param_types[vname]
+                pt = self._lookup_type(vname, node)
                 if pt.canonical in {"Span", "Slots", "TextBuilder"}:
                     return vname
                 return f"(*{vname})"
@@ -2274,12 +2590,16 @@ class _FunctionLowerer:
             prefix.extend(f"    {bline}" for bline in pat_binds)
             then_p: list[str] = []
             then_c = self._lower_expr(node["then"], then_p, pending_ops=pending_ops)
+            then_base = len(prefix)
             prefix.extend(f"    {ln}" for ln in then_p)
+            self._rebase_two_phase_buf(then_p, prefix, then_base)
             prefix.append(f"    {tmp} = {then_c};")
             prefix.append("} else {")
             else_p: list[str] = []
             else_c = self._lower_expr(node["else"], else_p, pending_ops=pending_ops)
+            else_base = len(prefix)
             prefix.extend(f"    {ln}" for ln in else_p)
+            self._rebase_two_phase_buf(else_p, prefix, else_base)
             prefix.append(f"    {tmp} = {else_c};")
             prefix.append("}")
             return tmp
@@ -2528,9 +2848,16 @@ class _FunctionLowerer:
                     if pending_ops is not None:
                         pending_ops.append((node, "Slots.Disjoint", None))
                     return f"holdfast_slots_{elem.mangle}_disjoint({s_ptr}, {self._ptr_expr(args[0])})"
+            im = self._resolve_impl_method_for_call(recv_t, mname, len(args))
+            if im is not None:
+                return self._lower_two_phase_receiver_call(
+                    node, im, recv, raw_args, prefix, pending_ops, discard_result=False,
+                )
 
         if callee.get("kind") == "name":
             cname = _node_text(callee)
+            if cname in self.type_subst:
+                cname = self.type_subst[cname].canonical
             if cname in self.owner.records:
                 rec_t = self._expr_type(node)
                 return self._lower_record_ctor(rec_t, raw_args, prefix, pending_ops=pending_ops)
@@ -2590,6 +2917,99 @@ class _FunctionLowerer:
             prefix.append(f"{call_str};")
             return ret_tmp
         return call_str
+
+    def _lower_two_phase_receiver_call(
+        self,
+        node: dict[str, object],
+        im: _ImplMethod,
+        recv_node: dict[str, object],
+        raw_args: list[dict[str, object]],
+        prefix: list[str],
+        pending_ops: list[tuple[dict[str, object], str, str | None]] | None,
+        *,
+        discard_result: bool,
+    ) -> str:
+        """Lower a receiver call using exact two-phase reservation -> arg eval -> activation."""
+        start_idx = len(prefix)
+
+        # Step A (Reserve): compute and bind receiver pointer once before evaluating arguments.
+        recv_c_ty = self.owner._c_type(im.target_type)
+        ptr_c_ty = f"const {recv_c_ty} *" if im.self_mode == "in" else f"{recv_c_ty} *"
+        recv_ptr = self._new_recv_temp(ptr_c_ty)
+        if self._is_addressable_place(recv_node):
+            addr_c = self._ptr_expr(recv_node)
+            prefix.append(f"{recv_ptr} = {addr_c};")
+        else:
+            recv_val_c = self._lower_expr(recv_node, prefix, pending_ops=pending_ops)
+            recv_tmp = self._hoist_eval(recv_val_c, im.target_type, prefix)
+            prefix.append(f"{recv_ptr} = &{recv_tmp};")
+
+        # Step B (Arguments): evaluate arguments left-to-right into hoisted temporaries.
+        rem_params = im.param_order[1:]
+        ordered = self._ordered_call_args(raw_args, [p[0] for p in rem_params])
+        c_args: list[str] = []
+        if self.owner.fn_needs_backing.get(im.fn_name, False):
+            c_args.append(self.backing_name)
+        ret_t = im.result_type
+        ret_tmp: str | None = None
+        if ret_t.is_composite_return(self.owner.unions):
+            ret_tmp = self._new_temp(ret_t)
+            c_args.append(f"&{ret_tmp}")
+        c_args.append(recv_ptr if im.self_mode in {"in", "ref", "out"} else f"(*{recv_ptr})")
+
+        for arg_node, (_pname, pt, pmod) in zip(ordered, rem_params, strict=True):
+            if arg_node.get("kind") == "out_variable":
+                c_args.append(f"&{_node_text(arg_node['name'])}")
+            elif pmod in {"ref", "out"} or pt.canonical in {"Span", "Slots", "TextBuilder"}:
+                arg_c_ty = self.owner._c_type(pt)
+                arg_ptr = self._new_raw_temp(f"{arg_c_ty} *")
+                prefix.append(f"{arg_ptr} = {self._ptr_expr(arg_node)};")
+                c_args.append(arg_ptr)
+            else:
+                val_c = self._lower_expr(arg_node, prefix, pending_ops=pending_ops)
+                arg_tmp = self._hoist_eval(val_c, pt, prefix)
+                c_args.append(arg_tmp)
+
+        # Step C (Activate): invoke the resolved impl method with the reserved receiver pointer.
+        call_str = f"{im.fn_name}({', '.join(c_args)})"
+        if ret_tmp is not None:
+            prefix.append(f"{call_str};")
+            if discard_result:
+                prefix.append(f"(void){ret_tmp};")
+            res_expr = ret_tmp
+        elif ret_t.canonical == "Unit":
+            prefix.append(f"{call_str};")
+            res_expr = "0"
+        elif discard_result:
+            prefix.append(f"(void){call_str};")
+            res_expr = "0"
+        else:
+            res_tmp = self._new_temp(ret_t)
+            prefix.append(f"{res_tmp} = {call_str};")
+            res_expr = res_tmp
+
+        end_idx = len(prefix) - 1
+        span = cast("list[int]", node["span"])
+        line, col = self.owner.locator.line_col(span[0])
+        rspan = cast("list[int]", recv_node.get("span", span))
+        recv_expr_text = self.owner.source[rspan[0]:rspan[1]].decode("utf-8", errors="replace").strip()
+        self.pending_two_phase.append(
+            _PendingTwoPhase(
+                buf_id=id(prefix),
+                start_idx=start_idx,
+                end_idx=end_idx,
+                caller=self.fn_name,
+                span=span,
+                line=line,
+                column=col,
+                receiver_expr=recv_expr_text,
+                callee=im.fn_name,
+                method=im.method_name,
+                mode=im.self_mode or "value",
+                field_path=self._receiver_field_path(recv_node, im),
+            )
+        )
+        return res_expr
 
     def _lower_width_intrinsic(
         self,
@@ -3073,7 +3493,9 @@ class _FunctionLowerer:
                     vname = _node_text(st["name"])
                     vtype = self.local_types[vname]
                     val = _unwrap_arg(st["value"])
-                    if vtype.canonical == "Span":
+                    if vname in self.ref_locals:
+                        out.append(f"{indent}{vname} = {self._ptr_expr(val)};")
+                    elif vtype.canonical == "Span":
                         self._emit_span_init(f"&{vname}", val, prefix, pending_ops=pending_ops)
                     elif vtype.canonical == "TextBuilder":
                         if (
@@ -3277,7 +3699,9 @@ class _FunctionLowerer:
                             out.append(f"{indent}}}")
                         else:
                             out.append(f"{indent}while (1) {{")
+                            cond_base = len(out)
                             out.extend(f"{indent}    {ln}" for ln in cond_p)
+                            self._rebase_two_phase_buf(cond_p, out, cond_base)
                             out.append(f"{indent}    if (!({cond_c})) break;")
                             self._lower_block_stmts(cast("list[dict[str, object]]", cast("dict[str, object]", st["body"]).get("statements", [])), out, indent + "    ")
                             out.append(f"{indent}}}")
@@ -3312,7 +3736,9 @@ class _FunctionLowerer:
                         if raw_val is not None and _unwrap_group(_unwrap_arg(raw_val)).get("kind") != "unit":
                             vc = self._lower_expr(raw_val, prefix, pending_ops=pending_ops)
                             prefix.append(f"(void)({vc});")
+                        ret_base = len(out)
                         out.extend(f"{indent}{ln}" for ln in prefix)
+                        self._rebase_two_phase_buf(prefix, out, ret_base)
                         prefix.clear()
                         self._emit_all_using_cleanups(out, indent=indent, node=st)
                         out.append(f"{indent}return;")
@@ -3322,7 +3748,9 @@ class _FunctionLowerer:
                             # Evaluate return value before running Dispose cleanups!
                             ret_c = self._lower_expr(val_n, prefix, pending_ops=pending_ops)
                             ret_tmp = self._hoist_eval(ret_c, self.result_type, prefix)
+                            ret_base = len(out)
                             out.extend(f"{indent}{ln}" for ln in prefix)
+                            self._rebase_two_phase_buf(prefix, out, ret_base)
                             prefix.clear()
                             self._emit_all_using_cleanups(out, indent=indent, node=st)
                             out.append(f"{indent}*out = {ret_tmp};")
@@ -3333,7 +3761,9 @@ class _FunctionLowerer:
                         ret_c = self._lower_expr(raw_val, prefix, pending_ops=pending_ops)
                         if self.active_usings:
                             ret_c = self._hoist_eval(ret_c, self.result_type, prefix)
+                            ret_base = len(out)
                             out.extend(f"{indent}{ln}" for ln in prefix)
+                            self._rebase_two_phase_buf(prefix, out, ret_base)
                             prefix.clear()
                             self._emit_all_using_cleanups(out, indent=indent, node=st)
                         out.append(f"{indent}return {ret_c};")
@@ -3514,6 +3944,13 @@ class _FunctionLowerer:
                 if mname == "Clear":
                     out.append(f"{indent}{s_ptr}->live_count = 0UL; {s_ptr}->has_rep_copy = 0;")
                     return True
+            im = self._resolve_impl_method_for_call(recv_t, mname, len(args))
+            if im is not None and im.self_mode in {"ref", "out"}:
+                self._lower_two_phase_receiver_call(
+                    val, im, recv, cast("list[dict[str, object]]", val.get("arguments", [])),
+                    prefix, pending_ops, discard_result=True,
+                )
+                return True
         if callee.get("kind") == "name":
             cname = _node_text(callee)
             if cname == "CopyRepresentation":
@@ -3549,6 +3986,8 @@ class _FunctionLowerer:
         pending_ops: list[tuple[dict[str, object], str, str | None]],
     ) -> None:
         if prefix:
+            self._shift_two_phase_buf(out, len(prefix), min_start=first_line)
+            self._rebase_two_phase_buf(prefix, out, first_line)
             out[first_line:first_line] = [f"{indent}{ln}" for ln in prefix]
         end_line = max(first_line, len(out) - 1)
         if len(out) > first_line:
@@ -3585,10 +4024,11 @@ class _FunctionLowerer:
         else:
             c_ret = self.owner._c_type(self.result_type)
 
-        for pname, pt, pmod in self.param_order:
+        for pname, pt, _pmod in self.param_order:
             c_ty = self.owner._c_type(pt)
-            if pmod in {"ref", "out"} or pt.canonical in {"Span", "Slots", "TextBuilder"}:
-                c_params.append(f"{c_ty} *{pname}")
+            if pname in self.ptr_params:
+                const_prefix = "const " if pname in self.const_ptr_params else ""
+                c_params.append(f"{const_prefix}{c_ty} *{pname}")
             else:
                 c_params.append(f"{c_ty} {pname}")
 
