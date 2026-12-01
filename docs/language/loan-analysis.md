@@ -62,6 +62,14 @@ invalidate that positivity fact. Dynamic offset guards involving shadowed
 names leave separation to a separate proof.
 [Control-flow cases](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
 
+The diagnostic records strict index separation where a non-strict comparison
+is false, for example on the continuation after `if (i >= j) { return ...; }`.
+Each short-circuit failure edge carries only the facts established along that
+edge. For `i <= j && i >= j`, either failure proves the indices distinct.
+If an unrelated conjunct can fail with equal indices, the diagnostic retains
+an overlap obligation on that path.
+[Control-flow cases](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
+
 Access needs a grant unsuspended by overlapping descendants. Disjoint fields
 stay accessible, and unknown projections or aliases leave overlap obligations.
 Nested member and index accesses retain the route of the originating handle

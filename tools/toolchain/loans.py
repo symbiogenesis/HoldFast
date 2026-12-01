@@ -3846,12 +3846,11 @@ class _FunctionLowerer:
                     if strict or (lit is not None and lit >= 1):
                         return AssumeDistinctIndices(f"@{base}", f"@{other_name}"), True
 
-        if op in {"!=", "<", ">"}:
-            if negated and op in {"<", ">"}:
-                return None
-            on_true = not negated
-        elif op == "==":
+        if op in {"==", "<=", ">="}:
+            op = {"==": "!=", "<=": ">", ">=": "<"}[op]
             on_true = negated
+        elif op in {"!=", "<", ">"}:
+            on_true = not negated
         else:
             return None
 
@@ -3865,7 +3864,7 @@ class _FunctionLowerer:
                 iname = _id_text(ident_side["name"])
                 if not _NAME.fullmatch(iname) or iname in self.handles:
                     continue
-                nonzero_is_positive = op in {"==", "!="} and self.owner_types.get(iname) in _NONNEGATIVE_INDEX_TYPES
+                nonzero_is_positive = op == "!=" and self.owner_types.get(iname) in _NONNEGATIVE_INDEX_TYPES
                 if is_gt or nonzero_is_positive:
                     return AssumePositiveIndex(f"@{iname}"), on_true
         return None
@@ -3938,8 +3937,6 @@ class _FunctionLowerer:
         pending = [condition]
         failure = self._fresh_node("if_else")
         outer_handles: dict[str, str] | None = None
-        conjunct_count = 0
-        else_fact: AssumeDistinctIndices | AssumePositiveIndex | None = None
         while pending:
             operand = pending.pop()
             if operand.get("kind") == "group":
@@ -3948,7 +3945,6 @@ class _FunctionLowerer:
             if operand.get("kind") == "binary" and _op_text(operand["operator"]) == "&&":
                 pending.extend((_ast_node(operand["right"]), _ast_node(operand["left"])))
                 continue
-            conjunct_count += 1
             if operand.get("kind") == "binary" and _op_text(operand["operator"]) == "||":
                 left_then, left_else, saved_or = self._lower_condition(current, _ast_node(operand["left"]))
                 if outer_handles is None:
@@ -3968,7 +3964,7 @@ class _FunctionLowerer:
             split = self._emit(current, Nop(), "if_split")
             current = self._fresh_node("if_then")
             self._connect(split, current)
-            self._connect(split, failure)
+            false_edge = split
             if operand.get("kind") == "comparison_chain":
                 for pair_node in self._comparison_chain_pairs(operand):
                     pair_guard = self._extract_index_guard(pair_node)
@@ -3984,16 +3980,15 @@ class _FunctionLowerer:
                     if on_true:
                         current = self._emit(current, fact, "assume_index")
                     else:
-                        else_fact = fact
+                        false_edge = self._emit(split, fact, "assume_else_index")
                 norealloc = self._extract_no_realloc_guard(operand)
                 if norealloc is not None:
                     current = self._emit(current, AssumeNoRealloc(norealloc), "assume_norealloc")
+            self._connect(false_edge, failure)
             if operand.get("kind") in {"is", "is_expression"}:
                 current = self._bind_pattern_from_captures(
                     current, _ast_node(operand["pattern"]), captures, self._try_place(_ast_node(operand["value"])),
                 )
-        if conjunct_count == 1 and else_fact is not None:
-            failure = self._emit(failure, else_fact, "assume_else_index")
         return current, failure, outer_handles if outer_handles is not None else {}
 
     def _lower_expr(
