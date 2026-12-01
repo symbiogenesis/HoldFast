@@ -728,8 +728,6 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
     - [ ] **Q25dv · Complete the wider semantic editor and client qualification**
       - Two independent editors qualify versioned local rename and the checked Boolean comparison edit against an unsaved overlay. Wider producers, workspace and proof services, general incomplete-source support and wider actions remain open. [Semantic-edit evidence](docs/assurance/completion-log.md#q25dv-complete-the-wider-semantic-editor-and-client-qualification).
 
-
-
 <a id="q25cq"></a>
 
 - [ ] **Q25cq · Emit and qualify exact-image native debug information**
@@ -820,7 +818,6 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 
 - [ ] **Q25dn · Adopt the shared model and retire legacy authoring dependencies**
   - **Owner:** `holdfast-retirement`. **Start:** Accepted machine agreement and complete affected-consumer inventory. **Check:** Meet the [migration gate](docs/extensions/unified-source-contract.md#migration-and-retirement) by rebinding every frozen compiler, logic, TAL, constant-time, timing and hardware consumer in one admitted generation, with explicit amendments and historical evidence retention. No private model or missing consumer is permitted.
-
 
 ## Planning basis and scope
 

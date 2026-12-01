@@ -126,16 +126,16 @@ def render_summary(text: str, completion_log: str) -> str:
     completed = retained_hours = low = high = Decimal(0)
     unmeasured = 0
     opened = {"I": Decimal(0), "X": Decimal(0)}
-    for item, (_, cls, estimate_text, range_text, actual_text, ratio_text) in (
+    for item, (_, record_class, estimate_text, range_text, actual_text, ratio_text) in (
         open_records | completed_records
     ).items():
         estimate = _optional(estimate_text, item)
         actual = _optional(actual_text, item)
         _optional(ratio_text, item)
         bounds = _range(range_text, estimate, item)
-        if cls not in {"I", "X", "X-authored", "X-read", "n/a"}:
-            raise ValueError(f"{item}: unknown calibration class {cls!r}")
-        cls = "X" if cls.startswith("X") else cls
+        if record_class not in {"I", "X", "X-authored", "X-read", "n/a"}:
+            raise ValueError(f"{item}: unknown calibration class {record_class!r}")
+        cls = "X" if record_class.startswith("X") else record_class
         if item in completed_records:
             hours = actual if actual is not None else estimate
             if hours is None:
