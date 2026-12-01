@@ -1237,6 +1237,80 @@ def _run_lower_sync(root: Path, args: argparse.Namespace) -> dict[str, object]:
     )
 
 
+def _run_qualify_copy_service(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import copy_service_trial
+
+    return copy_service_trial.qualify_copy_service(
+        root,
+        ccomp_path=args.ccomp,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_check_two_phase_lowering(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import two_phase_lowering
+
+    return two_phase_lowering.qualify_two_phase_lowering(
+        root,
+        ccomp_path=args.ccomp,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_check_release_effects(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import release_effects
+
+    return release_effects.qualify_release_effects(
+        root,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_emit_sync_dwarf(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import sync_dwarf
+
+    return sync_dwarf.emit_sync_debug_bundle(
+        root,
+        args.source,
+        args.output,
+        ccomp_path=args.ccomp,
+    )
+
+
+def _run_inspect_lowering(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import elaborate as hf_elaborate
+    from toolchain import lowering_inspection, sync_lowering
+
+    snapshot = lowering_inspection.export_lowering_snapshot(
+        root,
+        args.source,
+        output_path=args.output,
+    )
+    if args.query_json is None:
+        return snapshot
+
+    raw_query = cast("str", args.query_json)
+    if raw_query.lstrip().startswith("{"):
+        parsed_req = json.loads(raw_query)
+        if not isinstance(parsed_req, dict):
+            raise TypeError("expected JSON object for --query-json")
+        request = cast("dict[str, object]", parsed_req)
+    else:
+        request = _load_structured_file(Path(raw_query))
+
+    source = holdfast_parser.read_source(args.source)
+    with holdfast_parser.cached_build(root) as compiled:
+        parsed = holdfast_parser.parse_source(compiled, source, surface=True)
+    checked = hf_elaborate.elaborate(source, parsed)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    return lowering_inspection.query_lowering_snapshot(
+        snapshot,
+        source,
+        lowered.c_source.encode("utf-8"),
+        request,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(suggest_on_error=True, description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1466,6 +1540,42 @@ def main(argv: list[str] | None = None) -> int:
     c_lower_sync.add_argument("--output", type=Path, help="atomically write lowered C11 output")
     c_lower_sync.add_argument("--receipt", type=Path, help="atomically write schema-1 lowering receipt JSON")
     c_lower_sync.add_argument("--ccomp", type=Path, help="optional CHERI-CompCert ccomp executable")
+    c_copy_svc = commands.add_parser(
+        "qualify-copy-service",
+        help="qualify Q25bb copy-service Rocq laws, C11/CompCert ABI replay, fault controls, and evolution",
+    )
+    c_copy_svc.set_defaults(report=_run_qualify_copy_service)
+    c_copy_svc.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_copy_svc.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_two_phase = commands.add_parser(
+        "check-two-phase-lowering",
+        help="qualify Q25cd two-phase receiver lowering with Rocq proofs and C11/CompCert execution",
+    )
+    c_two_phase.set_defaults(report=_run_check_two_phase_lowering)
+    c_two_phase.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_two_phase.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_rel_eff = commands.add_parser(
+        "check-release-effects",
+        help="qualify Q25em/Q25ey mandatory release effects and checked correspondence",
+    )
+    c_rel_eff.set_defaults(report=_run_check_release_effects)
+    c_rel_eff.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_emit_sync_dwarf = commands.add_parser(
+        "emit-sync-dwarf",
+        help="emit and verify an ELF64 RISC-V DWARF v4 sidecar for general synchronous lowering",
+    )
+    c_emit_sync_dwarf.set_defaults(report=_run_emit_sync_dwarf)
+    c_emit_sync_dwarf.add_argument("source", type=Path, help="HoldFast synchronous source file")
+    c_emit_sync_dwarf.add_argument("--output", required=True, type=Path, help="destination bundle directory")
+    c_emit_sync_dwarf.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_insp_low = commands.add_parser(
+        "inspect-lowering",
+        help="export or query a schema-1 lowering inspection snapshot for a synchronous module",
+    )
+    c_insp_low.set_defaults(report=_run_inspect_lowering)
+    c_insp_low.add_argument("source", type=Path, help="HoldFast synchronous source file")
+    c_insp_low.add_argument("--output", type=Path, help="atomically export schema-1 lowering snapshot JSON")
+    c_insp_low.add_argument("--query-json", help="bounded JSON query object string or path to JSON file")
     c_emit_dwarf = commands.add_parser(
         "emit-dwarf", help="emit and verify an exact-image DWARF v4 debug sidecar for a packet control",
     )
