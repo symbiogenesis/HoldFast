@@ -3931,6 +3931,45 @@ class _FunctionLowerer:
                     current = self._emit(current, AssumeNoRealloc(norealloc), "assume_norealloc")
         return current
 
+    def _split_condition(
+        self, current: str | None, operand: dict[str, object],
+    ) -> tuple[str, str]:
+        split = self._emit(current, Nop(), "if_split")
+        success = self._fresh_node("if_then")
+        self._connect(split, success)
+        failure = split
+        index_guard = self._extract_index_guard(operand)
+        if index_guard is not None:
+            fact, on_true = index_guard
+            if on_true:
+                success = self._emit(success, fact, "assume_index")
+            else:
+                failure = self._emit(split, fact, "assume_else_index")
+        norealloc = self._extract_no_realloc_guard(operand)
+        if norealloc is not None:
+            success = self._emit(success, AssumeNoRealloc(norealloc), "assume_norealloc")
+        return success, failure
+
+    def _lower_comparison_chain(
+        self, current: str | None, chain: dict[str, object],
+    ) -> tuple[str, str]:
+        pairs = self._comparison_chain_pairs(chain)
+        if not pairs:
+            raise AnalysisRefusalError("comparison chain has no comparisons")
+        first = pairs[0]
+        current, _ = self._lower_expr(current, _ast_node(first["left"]))
+        current, _ = self._lower_expr(current, _ast_node(first["right"]))
+        saved_handles = dict(self.handles)
+        success, false_edge = self._split_condition(current, first)
+        failure = self._fresh_node("cmp_chain_false")
+        self._connect(false_edge, failure)
+        for pair in pairs[1:]:
+            current, _ = self._lower_expr(success, _ast_node(pair["right"]))
+            success, false_edge = self._split_condition(current, pair)
+            self._connect(false_edge, failure)
+        self.handles = saved_handles
+        return success, failure
+
     def _lower_condition(
         self, current: str | None, condition: dict[str, object],
     ) -> tuple[str | None, str, dict[str, str]]:
@@ -3958,32 +3997,16 @@ class _FunctionLowerer:
                 self._connect(right_else, failure)
                 current = or_then
                 continue
+            if operand.get("kind") == "comparison_chain":
+                current, false_edge = self._lower_comparison_chain(current, operand)
+                self._connect(false_edge, failure)
+                if outer_handles is None:
+                    outer_handles = dict(self.handles)
+                continue
             current, captures = self._lower_expr(current, operand)
             if outer_handles is None:
                 outer_handles = dict(self.handles)
-            split = self._emit(current, Nop(), "if_split")
-            current = self._fresh_node("if_then")
-            self._connect(split, current)
-            false_edge = split
-            if operand.get("kind") == "comparison_chain":
-                for pair_node in self._comparison_chain_pairs(operand):
-                    pair_guard = self._extract_index_guard(pair_node)
-                    if pair_guard is not None and pair_guard[1]:
-                        current = self._emit(current, pair_guard[0], "assume_index")
-                    pair_norealloc = self._extract_no_realloc_guard(pair_node)
-                    if pair_norealloc is not None:
-                        current = self._emit(current, AssumeNoRealloc(pair_norealloc), "assume_norealloc")
-            else:
-                index_guard = self._extract_index_guard(operand)
-                if index_guard is not None:
-                    fact, on_true = index_guard
-                    if on_true:
-                        current = self._emit(current, fact, "assume_index")
-                    else:
-                        false_edge = self._emit(split, fact, "assume_else_index")
-                norealloc = self._extract_no_realloc_guard(operand)
-                if norealloc is not None:
-                    current = self._emit(current, AssumeNoRealloc(norealloc), "assume_norealloc")
+            current, false_edge = self._split_condition(current, operand)
             self._connect(false_edge, failure)
             if operand.get("kind") in {"is", "is_expression"}:
                 current = self._bind_pattern_from_captures(
@@ -4146,26 +4169,10 @@ class _FunctionLowerer:
                 return current, ()
 
             if kind == "comparison_chain":
-                operands = _ast_nodes(expr.get("operands", []))
-                if not operands:
-                    return current, ()
-                current, _ = self._lower_expr(current, operands[0])
-                if len(operands) == 1:
-                    return current, ()
-                current, _ = self._lower_expr(current, operands[1])
-                if len(operands) == 2:
-                    return current, ()
+                success, failure = self._lower_comparison_chain(current, expr)
                 join = self._fresh_node("join_cmp_chain")
-                saved_handles = dict(self.handles)
-                cur = current
-                for rhs in operands[2:]:
-                    split = self._emit(cur, Nop(), "cmp_chain_split")
-                    rhs_entry = self._fresh_node("cmp_chain_rhs")
-                    self._connect(split, join)
-                    self._connect(split, rhs_entry)
-                    cur, _ = self._lower_expr(rhs_entry, rhs)
-                self._connect(cur, join)
-                self.handles = saved_handles
+                self._connect(success, join)
+                self._connect(failure, join)
                 return join, ()
 
             if kind == "pipe":

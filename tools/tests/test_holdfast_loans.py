@@ -3212,13 +3212,17 @@ def _lowered_proved_facts_and_richer_guards() -> None:
         for handle, index in (("first", "a"), ("second", "b"))
     ]
     borrows.extend({"kind": "expression", "expression": name_expr(handle)} for handle in ("first", "second"))
+
+    def reset(place: dict[str, object]) -> dict[str, object]:
+        return {
+            "kind": "call", "callee": name_expr("Reset"),
+            "arguments": [{"kind": "call_argument", "mode": "ref", "value": place}],
+        }
+
     positive = bin_expr(">", name_expr("m"), nat_lit("0"))
     bound = branch(bin_expr("<=", bin_expr("+", name_expr("a"), name_expr("m")), name_expr("b")), borrows)
     assignment: dict[str, object] = {"kind": "assignment", "target": name_expr("m"), "value": nat_lit("0")}
-    ref_call: dict[str, object] = {"kind": "expression", "expression": {
-        "kind": "call", "callee": name_expr("Reset"),
-        "arguments": [{"kind": "call_argument", "mode": "ref", "value": name_expr("m")}],
-    }}
+    ref_call: dict[str, object] = {"kind": "expression", "expression": reset(name_expr("m"))}
     shadow: dict[str, object] = {
         "kind": "let", "name": id_node("m"), "type": name_expr("usize"), "value": nat_lit("0"),
     }
@@ -3247,6 +3251,30 @@ def _lowered_proved_facts_and_richer_guards() -> None:
     nonpositive = bin_expr("<=", name_expr("m"), nat_lit("0"))
     ensure(not overlap_after([branch(nonpositive, [], [bound])]), "false guard lost positive offset proof")
     ensure(overlap_after([branch(nonpositive, [], [assignment, bound])]), "offset write retained false guard proof")
+
+    def chain(operators: tuple[str, str], *operands: dict[str, object]) -> dict[str, object]:
+        return {
+            "kind": "comparison_chain",
+            "operators": [{"kind": "operator", "text": op} for op in operators],
+            "operands": list(operands),
+        }
+
+    equality_chain = chain(("==", "=="), name_expr("a"), name_expr("b"), name_expr("a"))
+    ensure(not overlap_after([branch(equality_chain, [], borrows)]),
+           "failure of either equality must separate the same indices")
+    ensure(overlap_after([branch(equality_chain, borrows)]), "successful equality separated the indices")
+    mixed_failure_chain = chain(("==", "=="), name_expr("a"), name_expr("b"), name_expr("m"))
+    ensure(overlap_after([branch(mixed_failure_chain, [], borrows)]),
+           "failure of an unrelated comparison separated the indices")
+
+    for mutated in ("a", "m"):
+        effectful_chain = chain(("<", "<="), name_expr("a"), name_expr("b"), reset(name_expr(mutated)))
+        ensure(overlap_after([branch(effectful_chain, borrows)]) == (mutated == "a"),
+               f"comparison-chain separation mishandled a later ref write to {mutated}")
+    disjoint_call = reset(index_expr(name_expr("vec"), name_expr("b")))
+    disjoint_chain = chain(("<", "<="), name_expr("a"), name_expr("b"), disjoint_call)
+    ensure(not overlap_after([borrows[0], branch(disjoint_chain, []), borrows[2]]),
+           "later operand did not use index separation from the successful first comparison")
 
 
 def cases() -> list[Case]:
