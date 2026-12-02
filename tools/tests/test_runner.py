@@ -166,6 +166,34 @@ def _lpt_and_fanout_merging() -> None:
                f"fanned-out module did not merge cleanly in deterministic order: {units}")
 
 
+def _fanout_batch_and_final_check_controls() -> None:
+    loaded: list[str] = []
+
+    def fake_cases(name: str, *_args: object) -> list[Case]:
+        loaded.append(name)
+        return [Case(f"{name}-{idx}", lambda: None) for idx in range(6)]
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-runner-batch-fanout-") as directory:
+        fixtures = Path(directory)
+        (fixtures / "test_local_batch.py").write_text(
+            "INDEPENDENT_CASES = True\n# rocqchk BatchChecker\n" + "# Case(\n" * 6,
+            encoding="utf-8",
+        )
+        (fixtures / "test_shared_final.py").write_text(
+            "INDEPENDENT_CASES = True\n# rocqchk BatchChecker final_check=batch.verify_all\n" + "# Case(\n" * 6,
+            encoding="utf-8",
+        )
+        with (patch.object(runner, "TESTS", fixtures),
+              patch.object(runner, "_lanes", return_value=_LANES),
+              patch.object(runner, "_load", side_effect=lambda name, *_a: fake_cases(name)),
+              patch.object(runner, "ProcessPoolExecutor") as pool):
+            pool.return_value.__enter__.return_value.map.side_effect = map
+            report = runner.run(jobs=6)
+        ensure(report.findings == 0, f"fanout batch control failed: {report.out}")
+        ensure(loaded.count("test_local_batch") == 2 and loaded.count("test_shared_final") == 1,
+               f"expected local BatchChecker to fan out and shared final_check= to stay serial: {loaded}")
+
+
 def cases() -> list[Case]:
     return [Case("runner reports slow and unavailable-lane skips", _filter_coverage),
             Case("runner counts only its shard's skipped cases", _shard_coverage),
@@ -173,5 +201,7 @@ def cases() -> list[Case]:
             Case("runner checks shared proofs once for the selected cases", _final_checks),
             Case("runner aggregates coverage in reports and timings", _aggregate_coverage),
             Case("runner schedules LPT slices and merges independent fan-out", _lpt_and_fanout_merging),
+            Case("runner fans out local BatchChecker modules while preserving shared final_check",
+                 _fanout_batch_and_final_check_controls),
             Case("runner can require the native toolchain lane", _required_toolchain_lane),
             Case("runner selects parser and simulator lanes independently", _native_lanes)]

@@ -1440,6 +1440,28 @@ def _rocqchk_and_compile_cache_controls() -> None:
             )
             ensure(chk_calls >= 3, "use_cache=False did not force a fresh rocqchk run")
 
+            scoped_dir = base / "scoped"
+            scoped_dir.mkdir()
+            (scoped_dir / "RootDep.v").write_bytes(b"Definition d := 1.\n")
+            (scoped_dir / "RootDep.vo").write_bytes(b"dep-v1")
+            (scoped_dir / "LeafUnit.v").write_bytes(b"Require Import RootDep.\nDefinition u := d.\n")
+            (scoped_dir / "LeafUnit.vo").write_bytes(b"leaf-v1")
+            (scoped_dir / "Unrelated.vo").write_bytes(b"unrelated-v1")
+            calls_before_scoped = chk_calls
+            ensure(rocq_cache.check_kernel(scoped_dir, ["LeafUnit"], cache_dir=chk_cache) == [],
+                   "scoped initial check failed")
+            ensure(chk_calls == calls_before_scoped + 1, "scoped initial check did not invoke rocqchk")
+            (scoped_dir / "Unrelated.vo").write_bytes(b"unrelated-v2")
+            ensure(rocq_cache.check_kernel(scoped_dir, ["LeafUnit"], cache_dir=chk_cache) == [],
+                   "scoped check failed after unrelated edit")
+            ensure(chk_calls == calls_before_scoped + 1,
+                   "unrelated .vo edit invalidated scoped rocqchk cache")
+            (scoped_dir / "RootDep.vo").write_bytes(b"dep-v2")
+            ensure(rocq_cache.check_kernel(scoped_dir, ["LeafUnit"], cache_dir=chk_cache) == [],
+                   "scoped check failed after dependency edit")
+            ensure(chk_calls == calls_before_scoped + 2,
+                   "transitive dependency .vo edit did not invalidate scoped rocqchk cache")
+
         compile_calls: list[str] = []
 
         def fake_compile_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:

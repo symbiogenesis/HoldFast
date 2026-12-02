@@ -38,7 +38,10 @@ from toolchain._isolated_worker import (
 from toolchain.ast import MAX_SOURCE_BYTES, MAX_SYNTAX_DEPTH, HoldFastError, trivia_end
 from toolchain.atomic import atomic_path, publish_report
 from toolchain.hashing import file_sha256 as _digest
+from toolchain.hashing import file_sha256_many as _digest_many
 from toolchain.jsonutil import exceeds_nesting, finite_float, unique_object
+
+_ORIG_DIGEST_ID = id(_digest)
 
 type Json = bool | int | float | str | list[Json] | dict[str, Json] | None
 
@@ -197,6 +200,10 @@ def _cached_toolchain(root: Path) -> dict[str, object]:
 
 
 def _inputs(root: Path) -> dict[str, str]:
+    if id(_digest) == _ORIG_DIGEST_ID:
+        paths = [root / name for name in INPUT_PATHS]
+        digests = _digest_many(paths)
+        return {name: digests[path] for name, path in zip(INPUT_PATHS, paths, strict=True)}
     return {name: _digest(root / name) for name in INPUT_PATHS}
 
 

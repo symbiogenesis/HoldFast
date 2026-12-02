@@ -26,7 +26,7 @@ from toolchain.elaborate_types import (
     PackageScope,
 )
 from toolchain.graded_source import SUPPORT_FILES
-from toolchain.hashing import file_sha256
+from toolchain.hashing import file_sha256, file_sha256_many
 from toolchain.hashing import sha256_bytes as _sha
 from toolchain.jsonutil import unique_object
 from toolchain.package_navigation import Navigation
@@ -91,10 +91,13 @@ def _path(base: Path, name: object) -> Path:
 
 def _producer(root: Path, compiled: parser.Build) -> Object:
     tools = root / "tools"
-    sources = {name: file_sha256(tools / name) for name in PRODUCER_INPUTS}
-    return {"python": sys.version, "python_sha256": file_sha256(Path(sys.executable)),
+    paths = [tools / name for name in PRODUCER_INPUTS]
+    python_exe = Path(sys.executable)
+    digests = file_sha256_many([*paths, python_exe, compiled.executable])
+    sources = {name: digests[path] for name, path in zip(PRODUCER_INPUTS, paths, strict=True)}
+    return {"python": sys.version, "python_sha256": digests[python_exe],
             "frontend_sha256": _sha(_encode(sources)), "parser_inputs": compiled.receipt["inputs"],
-            "parser_toolchain": compiled.receipt["toolchain"], "parser_sha256": file_sha256(compiled.executable),
+            "parser_toolchain": compiled.receipt["toolchain"], "parser_sha256": digests[compiled.executable],
             "ocamlrun_sha256": parser.interpreter_digest(compiled)}
 
 

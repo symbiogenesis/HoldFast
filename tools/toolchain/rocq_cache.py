@@ -453,9 +453,82 @@ def scrubbed_checker_env(
     return env
 
 
-def _stage_readonly_vo(source_dir: Path, stage_dir: Path) -> None:
+def _kernel_dependency_vos(directory: Path, units: Sequence[str]) -> list[tuple[str, Path]] | None:
+    """Return sorted transitive local ``(rel_posix, path)`` `.vo` entries for ``units``, or ``None`` if opaque."""
+    needed: dict[str, Path] = {}
+    pending: list[Path] = []
+    visited: set[str] = set()
+    for unit in units:
+        rel_stem = unit.replace(".", "/")
+        vo_path = directory / f"{rel_stem}.vo"
+        v_path = directory / f"{rel_stem}.v"
+        if not vo_path.is_file() or not v_path.is_file():
+            return None
+        if vo_path.is_symlink() or v_path.is_symlink():
+            raise ValueError(f"refusing symlinked compiled unit during kernel check: {vo_path}")
+        rel_vo = f"{rel_stem}.vo"
+        needed[rel_vo] = vo_path
+        stem = Path(rel_stem).stem
+        if stem not in visited:
+            visited.add(stem)
+            pending.append(v_path)
+    while pending:
+        v_file = pending.pop()
+        text = solver_ledger.strip_rocq_comments(
+            v_file.read_text(encoding="utf-8", errors="replace"), strip_strings=True,
+        )
+        for match in _REQUIRE_RE.finditer(text):
+            for tok in match.group(1).split():
+                stem = tok.rsplit(".", 1)[-1]
+                if stem in visited:
+                    continue
+                visited.add(stem)
+                dep_vo = directory / f"{stem}.vo"
+                if dep_vo.is_file():
+                    if dep_vo.is_symlink():
+                        raise ValueError(f"refusing symlinked compiled unit during kernel check: {dep_vo}")
+                    dep_v = directory / f"{stem}.v"
+                    if not dep_v.is_file():
+                        return None
+                    if dep_v.is_symlink():
+                        raise ValueError(f"refusing symlinked source unit during kernel check: {dep_v}")
+                    needed[f"{stem}.vo"] = dep_vo
+                    pending.append(dep_v)
+    return sorted(needed.items(), key=lambda item: item[0])
+
+
+def _stage_readonly_vo(
+    source_dir: Path,
+    stage_dir: Path,
+    *,
+    needed_vos: Sequence[tuple[str, Path]] | None = None,
+) -> None:
     """Copy compiled ``.vo`` artifacts into an isolated read-only staging directory."""
     created_dirs: list[Path] = []
+    if needed_vos is not None:
+        seen_dirs: set[Path] = set()
+        for rel_posix, src in needed_vos:
+            if src.is_symlink():
+                raise ValueError(f"refusing symlinked compiled unit during kernel check: {src}")
+            dst = stage_dir / rel_posix
+            parent = dst.parent
+            if parent != stage_dir and parent not in seen_dirs:
+                parent.mkdir(parents=True, exist_ok=True)
+                cur = parent
+                while cur != stage_dir:
+                    if cur not in seen_dirs:
+                        seen_dirs.add(cur)
+                        created_dirs.append(cur)
+                    cur = cur.parent
+            shutil.copyfile(src, dst)
+            if os.name == "posix":
+                dst.chmod(0o444)
+        if os.name == "posix":
+            created_dirs.sort(key=lambda p: len(p.parts), reverse=True)
+            for d in created_dirs:
+                d.chmod(0o555)
+            stage_dir.chmod(0o555)
+        return
     for root, dirs, files in os.walk(source_dir, followlinks=False):
         rel = Path(root).relative_to(source_dir)
         dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
@@ -569,12 +642,13 @@ def _run_rocqchk_live(
     timeout: int,
     allowed_axioms: Sequence[str],
     isolate: bool,
+    needed_vos: Sequence[tuple[str, Path]] | None = None,
 ) -> list[str]:
     env = scrubbed_checker_env()
     if isolate:
         stage_dir = Path(tempfile.mkdtemp(prefix="holdfast-rocqchk-iso-"))
         try:
-            _stage_readonly_vo(directory, stage_dir)
+            _stage_readonly_vo(directory, stage_dir, needed_vos=needed_vos)
             result = subprocess.run(
                 cmd,
                 cwd=stage_dir,
@@ -623,6 +697,7 @@ def check_kernel(
         raise ValueError("rocqchk requires at least one unit")
     cmd = [*proofenv.rocqchk_command(), "-silent", "-o", *units]
     solver_ledger.check_prover_flags(cmd)
+    needed_vos = _kernel_dependency_vos(directory, units)
     active_cache = (
         (
             cache_dir
@@ -644,8 +719,13 @@ def check_kernel(
             timeout=timeout,
             allowed_axioms=allowed_axioms,
             isolate=isolate,
+            needed_vos=needed_vos,
         )
-    vo_digests = _collect_vo_digests(directory)
+    if needed_vos is not None:
+        digests = file_sha256_many([src for _, src in needed_vos])
+        vo_digests = [[rel_posix, digests[src]] for rel_posix, src in needed_vos]
+    else:
+        vo_digests = _collect_vo_digests(directory)
     identity = json.dumps(
         {
             "schema": 1,
@@ -674,6 +754,7 @@ def check_kernel(
             timeout=timeout,
             allowed_axioms=allowed_axioms,
             isolate=isolate,
+            needed_vos=needed_vos,
         )
         shutil.rmtree(entry, ignore_errors=True)
         stage = Path(tempfile.mkdtemp(prefix=f"stage-{chk_key}-", dir=active_cache))

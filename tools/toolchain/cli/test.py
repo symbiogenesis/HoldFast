@@ -109,6 +109,7 @@ _HEAVY_RE = re.compile(
     r"|\bparser\.cached_build\b|\bverify_in_rocq\b|\brun_repair_scenario\b"
 )
 _CASE_RE = re.compile(r"\bCase\(")
+_SHARED_FINAL_CHECK_RE = re.compile(r"\bfinal_check\s*=")
 
 
 def _module_source(name: str) -> str:
@@ -119,11 +120,16 @@ def _module_source(name: str) -> str:
 
 
 def _fanout_count(raw: str, total_modules: int, worker_budget: int, *, heavy: bool) -> int:
-    if worker_budget <= 1 or _DECLARED.search(raw) is None or "BatchChecker" in raw:
+    if worker_budget <= 1 or _DECLARED.search(raw) is None or _SHARED_FINAL_CHECK_RE.search(raw) is not None:
         return 1
     case_count = len(_CASE_RE.findall(raw))
     if total_modules == 1:
         return min(worker_budget, max(1, case_count))
+    if total_modules <= 20 and worker_budget >= 8:
+        if len(raw) > 40_000:
+            return min(8, worker_budget, max(1, case_count))
+        if heavy and len(raw) > 20_000 and case_count >= 4:
+            return min(6, worker_budget, max(1, case_count))
     if len(raw) > 80_000 and worker_budget >= 6:
         return min(6, worker_budget, max(1, case_count))
     if len(raw) > 40_000 and worker_budget >= 4:
