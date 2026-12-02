@@ -23,7 +23,7 @@ from io import StringIO
 from pathlib import Path
 
 from tests.harness import Case, Lane
-from toolchain import env, proofenv, sharding, timings
+from toolchain import corpus, env, proofenv, sharding, test_selection, timings
 from toolchain.report import Reporter
 from toolchain.sharding import Shard
 
@@ -254,12 +254,17 @@ def _merge_reports(name: str, parts: list[ModuleReport]) -> ModuleReport:
 
 def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         shard: Shard | None = None, record: Path | None = None,
-        require_toolchain: bool = False) -> Reporter:
+        require_toolchain: bool = False, *, baseline_root: Path | None = None,
+        affected: bool = False, preview: bool = False) -> Reporter:
     """Run the suite and aggregate its verdicts. Optional record gets module counts and durations."""
     if jobs is not None and jobs < 1:
         raise ValueError("jobs must be positive")
     if only is not None and shard is not None:
         raise ValueError("--only cannot be combined with --shard")
+    if affected and (baseline_root is None or only is not None or shard is not None):
+        raise ValueError("affected selection requires an unfiltered checkout")
+    if preview and not affected:
+        raise ValueError("preview requires affected selection")
     rep = Reporter()
     rep.line("=== tests ===")
 
@@ -283,6 +288,10 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         names = [name for name in names if name in splits or name in whole]
     timing_entries: list[timings.TimingEntry] = []
     executed = skipped_slow = skipped_lane = 0
+    snapshot: test_selection.Snapshot | None = None
+    baseline: Path | None = None
+    passed: set[str] = set()
+    lanes: frozenset[Lane] = frozenset()
     if not names:
         rep.report("tests", "empty suite:",
                    ["nothing under tools/tests/ matches test_*.py"
@@ -295,6 +304,27 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             rep.report("tests", "required lane unavailable:",
                        [f"native toolchain requires {', '.join(missing)}"])
             return rep
+        if baseline_root is not None and only is None and shard is None:
+            baseline = test_selection.baseline_path(baseline_root, slow=slow, require_toolchain=require_toolchain)
+            previous = test_selection.load(baseline) if affected else None
+            if not affected or previous is not None:
+                snapshot = test_selection.capture(baseline_root, names, lanes, baseline.name)
+            if affected:
+                decisions = test_selection.select(names, snapshot, previous)
+                if preview:
+                    for decision in decisions:
+                        action = "run" if decision.run else "skip"
+                        rep.line(f"{action} {decision.name}: {decision.reason}")
+                    return rep
+                names = [decision.name for decision in decisions if decision.run]
+                rep.line(f"affected: {len(names)} of {len(decisions)} modules selected")
+                if len(names) == len(decisions) and (previous is None or snapshot is None
+                                                     or previous.context != snapshot.context):
+                    rep.line(f"       full suite: {decisions[0].reason}")
+                for decision in decisions:
+                    if not decision.run:
+                        rep.line(f"       skip {decision.name}: {decision.reason}")
+    if names:
         default_jobs = (
             min(8, os.process_cpu_count() or 1)
             if sys.platform == "win32"
@@ -336,6 +366,8 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             grouped[entry[2]].append(maybe_part)
         for name in names:
             part = _merge_reports(name, grouped[name])
+            if part.cases and not part.findings and not part.skipped_lane:
+                passed.add(name)
             rep.out.extend(part.out)
             rep.findings += part.findings
             executed += part.cases
@@ -347,6 +379,14 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                           "share": str(shard) if name in splits else None,
                           "seconds": round(part.seconds, 3)})
     timings.write(record, timing_entries)
+    if not affected and not rep.findings and baseline_root is not None and baseline is not None:
+        if snapshot is None or test_selection.capture(baseline_root, names, lanes, baseline.name) != snapshot:
+            rep.line("       affected-test baseline not saved: tracked inputs changed or could not be bound")
+        else:
+            try:
+                test_selection.save(baseline, snapshot, passed)
+            except OSError as error:
+                rep.line(f"       affected-test baseline not saved: {error}")
     rep.line(f"{executed} case(s) run; {skipped_slow} slow case(s) skipped; "
              f"{skipped_lane} case(s) skipped for unavailable lanes.")
 
@@ -366,6 +406,10 @@ def main(argv: list[str] | None = None) -> int:
                            help="run a disjoint partition of the discovered modules, and "
                                 "this shard's share of the cases of each module declaring "
                                 "INDEPENDENT_CASES = True")
+    selection.add_argument("--affected", action="store_true",
+                           help="run modules affected since the last complete passing local run")
+    parser.add_argument("--list", dest="preview", action="store_true",
+                        help="show --affected decisions without running tests")
     parser.add_argument("--slow", action="store_true",
                         help="include the cases marked slow")
     parser.add_argument("--require-toolchain", action="store_true",
@@ -377,8 +421,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--jobs must be positive")
     if args.only is not None and not args.only.strip():
         parser.error("--only requires a nonempty module-name substring")
+    if args.preview and not args.affected:
+        parser.error("--list requires --affected")
 
     report = run(only=args.only, slow=args.slow, jobs=args.jobs, shard=args.shard,
-                 record=timings.take_output_path(), require_toolchain=args.require_toolchain)
+                 record=None if args.preview else timings.take_output_path(), require_toolchain=args.require_toolchain,
+                 baseline_root=corpus.find_root() if args.only is None and args.shard is None else None,
+                 affected=args.affected, preview=args.preview)
     print("\n".join(report.out))
     return 1 if report.findings else 0

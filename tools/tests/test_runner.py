@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, Lane, ensure
+from toolchain import corpus, test_selection
 from toolchain.cli import test as runner
 from toolchain.sharding import Shard
 
@@ -194,6 +195,110 @@ def _fanout_batch_and_final_check_controls() -> None:
                f"expected local BatchChecker to fan out and shared final_check= to stay serial: {loaded}")
 
 
+def _affected_input_capture() -> None:
+    names = ["test_estimates", "test_holdfast_elaboration_protocol", "test_host"]
+    module = "tools/tests/test_holdfast_elaboration_protocol.py"
+    fixture = "tools/tests/test_holdfast_elaborate.py"
+    compiler = "tools/toolchain/example.py"
+    files = (*test_selection._SHARED, module, fixture, "tools/tests/test_estimates.py", compiler)
+    with tempfile.TemporaryDirectory(prefix="holdfast-test-inputs-") as directory:
+        root = Path(directory)
+        for name in files:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"original {name}\n", encoding="utf-8")
+        with (patch.object(corpus, "read_index", return_value=corpus.Index(files, {}, frozenset(files))),
+              patch.object(test_selection, "_runtime_identity", return_value="runtime") as runtime):
+            original = test_selection.capture(root, names, _LANES, "default")
+            if original is None:
+                raise AssertionError("declared tracked inputs could not be captured")
+
+            def selected(current: test_selection.Snapshot | None) -> list[str]:
+                return [decision.name for decision in test_selection.select(names, current, original) if decision.run]
+
+            ensure(selected(original) == ["test_host"], "undeclared host module was skipped")
+            (root / fixture).write_text("updated fixture\n", encoding="utf-8")
+            ensure(selected(test_selection.capture(root, names, _LANES, "default")) == names[1:],
+                   "a change in an imported fixture did not reselect just its consumers")
+            ensure(selected(test_selection.capture(root, names, _LANES, "slow")) == names,
+                   "a baseline carried into a different profile was eligible")
+            ensure(selected(test_selection.capture(root, names, frozenset({"any", "guest"}), "default")) == names,
+                   "a baseline carried into a different lane was eligible")
+            (root / "tools/tests/untracked.py").write_text("# new import\n", encoding="utf-8")
+            ensure(test_selection.capture(root, names, _LANES, "default") is None,
+                   "an untracked import was admitted into the shared closure")
+            (root / "tools/tests/untracked.py").unlink()
+            runtime.return_value = "other runtime"
+            ensure(selected(test_selection.capture(root, names, _LANES, "default")) == names,
+                   "a changed runtime reused the baseline")
+            runtime.return_value = "runtime"
+            (root / compiler).write_text("updated compiler\n", encoding="utf-8")
+            ensure(selected(test_selection.capture(root, names, _LANES, "default")) == names,
+                   "a changed shared compiler input reused the baseline")
+
+
+def _affected_baseline_lifecycle() -> None:
+    names = ["test_estimates", "test_host", "test_validate"]
+    calls: list[str] = []
+    original = test_selection.Snapshot("a" * 64, {"test_estimates": "b" * 64, "test_validate": "c" * 64})
+    changed = test_selection.Snapshot(original.context, {**original.modules, "test_estimates": "d" * 64})
+
+    def loaded(name: str, *_args: object) -> list[Case]:
+        if name == "test_validate":
+            return [Case("guest case", lambda: calls.append(name), lane="guest")]
+        return [Case(name, lambda: calls.append(name))]
+
+    with (tempfile.TemporaryDirectory(prefix="holdfast-affected-runner-") as directory,
+          patch.object(runner, "_module_names", return_value=names),
+          patch.object(runner, "_lanes", return_value=_LANES),
+          patch.object(runner, "_load", side_effect=loaded) as load,
+          patch.object(runner, "ProcessPoolExecutor") as pool,
+          patch.object(test_selection, "capture", return_value=original) as capture):
+        root = Path(directory)
+        baseline = test_selection.baseline_path(root, slow=False, require_toolchain=False)
+        pool.return_value.__enter__.return_value.map.side_effect = map
+        preview = runner.run(baseline_root=root, affected=True, preview=True)
+        ensure(preview.findings == 0 and not pool.called and not baseline.exists()
+               and all(f"run {name}: no usable complete passing baseline" in preview.out for name in names),
+               "preview ran tests, wrote a baseline, or missed the complete fallback")
+        ensure(runner.run(baseline_root=root, affected=True).findings == 0 and not baseline.exists(),
+               "affected fallback replaced the baseline")
+        ensure(runner.run(baseline_root=root).findings == 0 and baseline.is_file(),
+               "complete passing run did not write a baseline")
+        accepted = baseline.read_bytes()
+        ensure(test_selection.load(baseline) == test_selection.Snapshot(original.context, {"test_estimates": "b" * 64}),
+               "baseline credited a lane-skipped or untracked module")
+        pool.reset_mock()
+        preview = runner.run(baseline_root=root, affected=True, preview=True)
+        ensure(not pool.called and "skip test_estimates: tracked inputs match the passing baseline" in preview.out,
+               "preview started workers or failed to show the unchanged module")
+        calls.clear()
+        report = runner.run(baseline_root=root, affected=True)
+        ensure(report.findings == 0 and calls == ["test_host"] and baseline.read_bytes() == accepted,
+               "affected run selected the wrong cases or rewrote its baseline")
+
+        capture.return_value = changed
+        calls.clear()
+        ensure(runner.run(baseline_root=root, affected=True).findings == 0
+               and sorted(calls) == ["test_estimates", "test_host"] and baseline.read_bytes() == accepted,
+               "changed test did not keep running against the last complete passing baseline")
+        ensure(runner.run(only="host", baseline_root=root).findings == 0 and baseline.read_bytes() == accepted,
+               "partial run replaced the baseline")
+        capture.side_effect = (original, changed)
+        ensure(runner.run(baseline_root=root).findings == 0 and baseline.read_bytes() == accepted,
+               "source change during a complete run replaced the baseline")
+        capture.side_effect = None
+        load.side_effect = None
+        load.return_value = "failed to load"
+        ensure(runner.run(baseline_root=root).findings > 0 and baseline.read_bytes() == accepted,
+               "failed complete run replaced the baseline")
+
+        baseline.write_text('{"format": "holdfast-test-baseline-v1", "format": "broken"}', encoding="utf-8")
+        preview = runner.run(baseline_root=root, affected=True, preview=True)
+        ensure(all(f"run {name}: no usable complete passing baseline" in preview.out for name in names),
+               "invalid baseline selected a subset of modules")
+
+
 def cases() -> list[Case]:
     return [Case("runner reports slow and unavailable-lane skips", _filter_coverage),
             Case("runner counts only its shard's skipped cases", _shard_coverage),
@@ -203,5 +308,7 @@ def cases() -> list[Case]:
             Case("runner schedules LPT slices and merges independent fan-out", _lpt_and_fanout_merging),
             Case("runner fans out local BatchChecker modules while preserving shared final_check",
                  _fanout_batch_and_final_check_controls),
+            Case("affected-test capture binds working-tree inputs, runtime, lane, and profile", _affected_input_capture),
+            Case("only complete passing unselected runs replace an affected-test baseline", _affected_baseline_lifecycle),
             Case("runner can require the native toolchain lane", _required_toolchain_lane),
             Case("runner selects parser and simulator lanes independently", _native_lanes)]
