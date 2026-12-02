@@ -34,6 +34,14 @@ HTML with shared styles and source links. It preserves explicit anchors,
 rewrites relative links to published routes and renders without JavaScript.
 [Workflow](../../.github/workflows/pages.yml) · [Plan](../../PLAN.md) · [Documentation index](../README.md)
 
+The site builds an `index.md` copy alongside each generated HTML article.
+Both formats resolve links to the same published routes, and the HTML advertises
+its Markdown copy with `rel="alternate"`. Every HTML page points to the curated
+`llms.txt` index with `rel="describedby"`. The index groups entry points by
+language rules, guides, tooling, and project status.
+[Agent index](https://symbiogenesis.github.io/HoldFast/llms.txt) ·
+[llms.txt proposal](https://llmstxt.org/)
+
 Use relative links, keep explicit anchors when renaming headings, and set title
 and search description with `seo-title` and `description` comments before the
 first heading. Label HoldFast fences `hf` for custom highlighting. Pinned
@@ -212,8 +220,8 @@ operation runs.
 ## Acceptance
 
 The [published page controls](../../tools/tests/test_holdfast_playground_search.py)
-check routes, canonical URLs, the sitemap, internal links and fragments, and
-code rendering.
+check routes, canonical URLs, the sitemap, internal links and fragments,
+code rendering, and Markdown discovery and link resolution.
 The [HTTP controls](../../tools/tests/test_holdfast_playground.py) exercise
 authentication, session isolation, real editor requests, bounded failures
 and stale-result handling. The
