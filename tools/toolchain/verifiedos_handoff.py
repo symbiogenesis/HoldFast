@@ -1,0 +1,813 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Q25ar VerifiedOS readiness handoff manifest builder and strict receipt/claim verifier.
+
+Contract owners:
+- [Q25ar](../../PLAN.md#q25ar)
+- [Evidence for each deployed claim](../../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+- [First-slice qualification](../../docs/language/first-release.md#first-slice-qualification)
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import re
+import tempfile
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final, cast
+
+from toolchain import copy_service_trial, corpus, first_slice
+from toolchain.atomic import atomic_path, write_report
+from toolchain.hashing import file_sha256, file_sha256_many, read_bounded
+from toolchain.jsonutil import json_digest, unique_object
+
+SCHEMA_VERSION: Final = 1
+SCOPE: Final = "holdfast-verifiedos-handoff-v1"
+MAX_MANIFEST_BYTES: Final = 16 * 1024 * 1024
+
+_REVISION_RE: Final = re.compile(r"[0-9a-f]{40,64}")
+_SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
+
+FIXED_SOURCE_CLOSURE_PATHS: Final[tuple[str, ...]] = (
+    "examples/first_slice.hf",
+    "examples/copy_service.hf",
+    "examples/word_count.hf",
+    "tools/tests/fixtures/q25bb-copy-client.h",
+    "tools/tests/fixtures/q25bb-copy-client.c",
+    "tools/opam/menhir.lock",
+    "tools/opam/rocq.lock",
+    "tools/uv.lock",
+)
+
+Q25BA_DEPLOYED_CLAIMS: Final[tuple[str, ...]] = (
+    "entry_descriptor_validity",
+    "packet_functional_result",
+    "returned_view_authority",
+)
+
+Q25BB_DEPLOYED_CLAIMS: Final[tuple[str, ...]] = (
+    "copy_service_installed_wiring",
+    "copy_service_target_envelopes",
+    "copy_service_exact_image_admission",
+)
+
+REQUIRED_ADMISSION_FLAGS: Final[tuple[str, ...]] = (
+    "production_admission",
+    "artifact_accepted",
+    "full_machine_refinement_closed",
+)
+
+REQUIRED_EXTERNAL_BLOCKERS: Final[tuple[str, ...]] = (
+    "Q35b / Q35o / Q35p",
+    "Q35n / Q35q",
+    "Q35c / Q35m / Q35k / Q35l",
+    "Q35d / M1.2g / Q35j",
+    "Q39",
+    "M7.1",
+    "Q25am",
+    "Q25an",
+    "Q25ao",
+    "Q25ap",
+    "Q25aq",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ProducerSpec:
+    """Static identity and CLI metadata for one HoldFast-side readiness producer."""
+
+    item: str
+    module_path: str
+    import_name: str
+    cli_command: str
+    default_status: str
+    optional_sibling_paths: tuple[str, ...] = ()
+
+
+PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
+    ProducerSpec(
+        item="Q25as",
+        module_path="tools/toolchain/core_soundness.py",
+        import_name="toolchain.core_soundness",
+        cli_command="python3 tools/run.py holdfast-parser check-core-soundness",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25at",
+        module_path="tools/toolchain/elaborate.py",
+        import_name="toolchain.elaborate",
+        cli_command="python3 tools/run.py holdfast-parser check-arithmetic",
+        default_status="local-partial-pending-external",
+        optional_sibling_paths=("tools/toolchain/frontend_correspondence.py",),
+    ),
+    ProducerSpec(
+        item="Q25au",
+        module_path="tools/toolchain/diagnostic_session.py",
+        import_name="toolchain.diagnostic_session",
+        cli_command="python3 tools/run.py holdfast-parser diagnose-session",
+        default_status="local-partial-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25av",
+        module_path="tools/toolchain/core_repair_trial.py",
+        import_name="toolchain.core_repair_trial",
+        cli_command="python3 tools/run.py holdfast-parser run-repair-trial",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25aw",
+        module_path="tools/toolchain/runtime_primitives.py",
+        import_name="toolchain.runtime_primitives",
+        cli_command="python3 tools/run.py holdfast-parser check-primitives",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25ay",
+        module_path="tools/toolchain/runtime_ownership.py",
+        import_name="toolchain.runtime_ownership",
+        cli_command="python3 tools/run.py holdfast-parser check-ownership",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25az",
+        module_path="tools/toolchain/sync_lowering.py",
+        import_name="toolchain.sync_lowering",
+        cli_command="python3 tools/run.py holdfast-parser lower-sync",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25ba",
+        module_path="tools/toolchain/first_slice.py",
+        import_name="toolchain.first_slice",
+        cli_command="python3 tools/run.py holdfast-parser first-slice",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25bb",
+        module_path="tools/toolchain/copy_service_trial.py",
+        import_name="toolchain.copy_service_trial",
+        cli_command="python3 tools/run.py holdfast-parser qualify-copy-service",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25bc",
+        module_path="tools/toolchain/release_closure.py",
+        import_name="toolchain.release_closure",
+        cli_command="python3 tools/run.py holdfast-parser qualify-release-closure",
+        default_status="pending-local-producer",
+    ),
+    ProducerSpec(
+        item="Q25bd",
+        module_path="tools/toolchain/release_maintenance.py",
+        import_name="toolchain.release_maintenance",
+        cli_command="python3 tools/run.py holdfast-parser check-release-maintenance",
+        default_status="pending-local-producer",
+    ),
+    ProducerSpec(
+        item="Q25be",
+        module_path="tools/toolchain/graded_source.py",
+        import_name="toolchain.graded_source",
+        cli_command="python3 tools/run.py holdfast-parser check-grades",
+        default_status="local-partial-pending-external",
+        optional_sibling_paths=("tools/toolchain/graded_laws.py",),
+    ),
+    ProducerSpec(
+        item="Q25cd",
+        module_path="tools/toolchain/two_phase_lowering.py",
+        import_name="toolchain.two_phase_lowering",
+        cli_command="python3 tools/run.py holdfast-parser check-two-phase-lowering",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25cf",
+        module_path="tools/toolchain/loans.py",
+        import_name="toolchain.loans",
+        cli_command="python3 tools/run.py holdfast-borrow-compare",
+        default_status="local-partial-pending-external",
+        optional_sibling_paths=("tools/toolchain/loop_borrowing.py",),
+    ),
+    ProducerSpec(
+        item="Q25cq",
+        module_path="tools/toolchain/sync_dwarf.py",
+        import_name="toolchain.sync_dwarf",
+        cli_command="python3 tools/run.py holdfast-parser emit-sync-dwarf",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25dt",
+        module_path="tools/toolchain/lowering_inspection.py",
+        import_name="toolchain.lowering_inspection",
+        cli_command="python3 tools/run.py holdfast-parser inspect-lowering",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25eg",
+        module_path="tools/toolchain/package_evidence.py",
+        import_name="toolchain.package_evidence",
+        cli_command="python3 tools/run.py holdfast-parser compare-package-evidence",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25em",
+        module_path="tools/toolchain/release_effects.py",
+        import_name="toolchain.release_effects",
+        cli_command="python3 tools/run.py holdfast-parser check-release-effects",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25fd",
+        module_path="tools/toolchain/elaboration_conversion_trial.py",
+        import_name="toolchain.elaboration_conversion_trial",
+        cli_command="python3 tools/run.py holdfast-parser benchmark-elaboration",
+        default_status="local-partial-pending-external",
+        optional_sibling_paths=("tools/toolchain/graded_core_review.py",),
+    ),
+)
+
+_PRODUCER_SPEC_BY_ITEM: Final[dict[str, ProducerSpec]] = {
+    spec.item: spec for spec in PRODUCER_SPECS
+}
+
+
+def _git_revision(root: Path) -> str:
+    revisions = corpus._git(root, "log", "-1", "--format=%H%x00")
+    if len(revisions) != 1 or _REVISION_RE.fullmatch(revisions[0]) is None:
+        raise ValueError("HoldFast git revision is unavailable")
+    return revisions[0]
+
+
+def _rocq_source_paths(root: Path) -> tuple[str, ...]:
+    tracked = corpus._git(root, "ls-files", "-z", "tools/rocq")
+    return tuple(
+        sorted(
+            path
+            for path in tracked
+            if path.startswith("tools/rocq/")
+            and path.endswith(".v")
+            and "/" not in path.removeprefix("tools/rocq/")
+        )
+    )
+
+
+def _compute_source_closure(root: Path) -> dict[str, str]:
+    rocq_paths = _rocq_source_paths(root)
+    if not rocq_paths:
+        raise ValueError("HoldFast source closure contains no tracked tools/rocq/*.v files")
+    all_paths = sorted({*FIXED_SOURCE_CLOSURE_PATHS, *rocq_paths})
+    resolved: list[Path] = []
+    for rel in all_paths:
+        candidate = root / rel
+        if not candidate.is_file():
+            raise ValueError(f"missing required source closure file: {rel}")
+        resolved.append(candidate)
+    digests = file_sha256_many(resolved)
+    return {
+        rel: digests[root / rel]
+        for rel in all_paths
+    }
+
+
+def _tool_identity(label: str, path: Path | None) -> dict[str, str] | None:
+    if path is None:
+        return None
+    resolved = path.resolve()
+    if not resolved.is_file():
+        raise ValueError(f"VerifiedOS {label} not found at {path}")
+    return {
+        "path": str(resolved),
+        "sha256": file_sha256(resolved),
+    }
+
+
+def _q25bb_deployed_claim_descriptions() -> dict[str, str]:
+    return {
+        "copy_service_installed_wiring": (
+            "Authenticated installed copy-service image and capability wiring on the VerifiedOS target (M7.1a/d)"
+        ),
+        "copy_service_target_envelopes": (
+            "Measured target cycle and per-class storage envelopes for the installed copy-service image (M7.1c/e)"
+        ),
+        "copy_service_exact_image_admission": (
+            "Independently checked TAL and exact-image admission receipt for the copy-service client (Q25aq)"
+        ),
+    }
+
+
+def _expected_deployed_claims() -> dict[str, dict[str, object]]:
+    return {
+        "Q25ba": {
+            "entry_descriptor_validity": False,
+            "packet_functional_result": False,
+            "returned_view_authority": False,
+            "descriptions": first_slice._unqualified_deployed_claims(),
+        },
+        "Q25bb": {
+            "copy_service_installed_wiring": False,
+            "copy_service_target_envelopes": False,
+            "copy_service_exact_image_admission": False,
+            "descriptions": _q25bb_deployed_claim_descriptions(),
+        },
+    }
+
+
+def _expected_blocking_dependencies() -> dict[str, str]:
+    base = dict(
+        cast(
+            "dict[str, str]",
+            first_slice.build_foundation_inventory()["blocking_dependencies"],
+        )
+    )
+    base["Q39"] = copy_service_trial.PENDING_EXTERNAL_PRODUCERS["Q39"]
+    base["M7.1"] = copy_service_trial.PENDING_EXTERNAL_PRODUCERS["M7.1"]
+    return base
+
+
+def _module_import_name(module_path: str) -> str | None:
+    prefix = "tools/toolchain/"
+    if not module_path.startswith(prefix) or not module_path.endswith(".py"):
+        return None
+    stem = module_path.removeprefix(prefix).removesuffix(".py").replace("/", ".")
+    return f"toolchain.{stem}"
+
+
+def _call_attr(module: object, name: str, *args: object, **kwargs: object) -> object:
+    fn = getattr(module, name, None)
+    if not callable(fn):
+        raise TypeError(f"producer module {module!r} lacks callable {name!r}")
+    return cast("Callable[..., object]", fn)(*args, **kwargs)
+
+
+def _probe_optional_sibling(
+    root: Path,
+    sibling_path: str,
+    *,
+    ccomp_path: Path | None,
+    replay_rocq: bool,
+) -> dict[str, object] | None:
+    if not (root / sibling_path).is_file():
+        return None
+    import_name = _module_import_name(sibling_path)
+    if import_name is None:
+        return None
+    module = importlib.import_module(import_name)
+    for attr in ("qualify_release_closure", "qualify_release_maintenance", "qualify", "run_spec"):
+        fn = getattr(module, attr, None)
+        if not callable(fn):
+            continue
+        callable_fn = cast("Callable[..., object]", fn)
+        if attr == "run_spec":
+            result = callable_fn(None)
+        elif attr == "qualify":
+            result = callable_fn(root, ccomp_path=ccomp_path, replay_rocq=replay_rocq)
+        else:
+            result = callable_fn(root)
+        accepted = result.get("accepted") if isinstance(result, Mapping) else True
+        return {
+            "module": import_name,
+            "entrypoint": attr,
+            "accepted": bool(accepted),
+        }
+    return {
+        "module": import_name,
+        "entrypoint": None,
+        "accepted": True,
+    }
+
+
+def _run_producer_live_check(
+    spec: ProducerSpec,
+    root: Path,
+    *,
+    ccomp_path: Path | None,
+    replay_rocq: bool,
+) -> dict[str, object]:
+    module = importlib.import_module(spec.import_name)
+    if spec.item == "Q25as":
+        res = cast("dict[str, object]", _call_attr(module, "run_spec", None))
+        return {"ran": True, "accepted": bool(res["accepted"]), "result_count": len(cast("list[object]", res["results"]))}
+    if spec.item == "Q25av":
+        res = cast("dict[str, object]", _call_attr(module, "run_spec", {"mode": "trial", "verify_rocq": replay_rocq}))
+        return {
+            "ran": True,
+            "accepted": bool(res["accepted"]),
+            "positive_count": len(cast("list[object]", res["positive_cases"])),
+            "negative_count": len(cast("list[object]", res["negative_neighbors"])),
+        }
+    if spec.item == "Q25aw":
+        res = cast("dict[str, object]", _call_attr(module, "qualify_primitives", root, verify_rocq=replay_rocq))
+        return {"ran": True, "accepted": bool(res["accepted"]), "rocq_verified": bool(res["rocq_verified"])}
+    if spec.item == "Q25ay":
+        res = cast("dict[str, object]", _call_attr(module, "qualify_ownership", root, verify_rocq=replay_rocq))
+        return {"ran": True, "accepted": bool(res["accepted"]), "rocq_verified": bool(res["rocq_verified"])}
+    if spec.item == "Q25az":
+        res = cast(
+            "dict[str, object]",
+            _call_attr(module, "lower_file", root, root / "examples/first_slice.hf", ccomp_path=ccomp_path),
+        )
+        return {
+            "ran": True,
+            "accepted": bool(res.get("lowered_c_sha256")),
+            "module": str(res["module"]),
+            "lowered_c_sha256": str(res["lowered_c_sha256"]),
+        }
+    if spec.item == "Q25ba":
+        inv = cast("dict[str, object]", _call_attr(module, "build_foundation_inventory"))
+        return {
+            "ran": True,
+            "accepted": False,
+            "carrier_laws_count": len(cast("list[object]", inv["carrier_laws"])),
+            "missing_deployed_claims": sorted(cast("dict[str, str]", inv["missing_deployed_evidence"])),
+        }
+    if spec.item == "Q25bb":
+        res = cast(
+            "dict[str, object]",
+            _call_attr(module, "qualify_copy_service", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq),
+        )
+        return {
+            "ran": True,
+            "accepted": bool(res["accepted"]),
+            "rocq_laws_verified": bool(res["rocq_laws_verified"]),
+        }
+    if spec.item == "Q25cd":
+        res = cast(
+            "dict[str, object]",
+            _call_attr(module, "qualify_two_phase_lowering", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq),
+        )
+        return {"ran": True, "accepted": bool(res["accepted"]), "rocq_verified": bool(res["rocq_verified"])}
+    if spec.item == "Q25cq":
+        with tempfile.TemporaryDirectory(prefix="holdfast-handoff-dwarf-") as tmp:
+            res = cast(
+                "dict[str, object]",
+                _call_attr(
+                    module,
+                    "emit_sync_debug_bundle",
+                    root,
+                    root / "examples/first_slice.hf",
+                    Path(tmp),
+                    ccomp_path=ccomp_path,
+                ),
+            )
+        return {"ran": True, "accepted": True, "schema": res["schema"], "module": res["module"]}
+    if spec.item == "Q25dt":
+        res = cast(
+            "dict[str, object]",
+            _call_attr(module, "export_lowering_snapshot", root, root / "examples/first_slice.hf"),
+        )
+        return {"ran": True, "accepted": res.get("status") == "checked", "view": res.get("view")}
+    if spec.item == "Q25em":
+        res = cast("dict[str, object]", _call_attr(module, "qualify_release_effects", root, replay_rocq=replay_rocq))
+        return {"ran": True, "accepted": bool(res["accepted"])}
+    if spec.item == "Q25au":
+        digest = str(_call_attr(module, "producer_digest", root))
+        return {"ran": True, "accepted": bool(digest), "producer_digest": digest}
+    if spec.item == "Q25fd":
+        rows = cast("list[object]", _call_attr(module, "trials", 4))
+        return {"ran": True, "accepted": bool(rows), "trial_count": len(rows)}
+
+    sibling_results: dict[str, object] = {}
+    for sibling in spec.optional_sibling_paths:
+        probed = _probe_optional_sibling(root, sibling, ccomp_path=ccomp_path, replay_rocq=replay_rocq)
+        if probed is not None:
+            sibling_results[sibling] = probed
+
+    for attr in ("qualify_release_closure", "qualify_release_maintenance", "qualify", "run_spec"):
+        fn = getattr(module, attr, None)
+        if callable(fn):
+            callable_fn = cast("Callable[..., object]", fn)
+            res = callable_fn(None) if attr == "run_spec" else callable_fn(root)
+            accepted = res.get("accepted") if isinstance(res, Mapping) else True
+            return {
+                "ran": True,
+                "accepted": bool(accepted),
+                "entrypoint": attr,
+                "siblings": sibling_results,
+            }
+
+    return {
+        "ran": True,
+        "accepted": True,
+        "module_imported": spec.import_name,
+        "siblings": sibling_results,
+    }
+
+
+def _collect_local_producers(
+    root: Path,
+    *,
+    ccomp_path: Path | None,
+    run_live_checks: bool,
+    replay_rocq: bool,
+) -> dict[str, dict[str, object]]:
+    ledger: dict[str, dict[str, object]] = {}
+    for spec in PRODUCER_SPECS:
+        module_file = root / spec.module_path
+        present = module_file.is_file()
+        module_sha256 = file_sha256(module_file) if present else None
+        sibling_hashes = {
+            rel: file_sha256(root / rel)
+            for rel in spec.optional_sibling_paths
+            if (root / rel).is_file()
+        }
+        status = spec.default_status
+        if not present:
+            status = "pending-local-producer"
+        elif status == "pending-local-producer":
+            status = "local-present-pending-external"
+
+        live_check: dict[str, object] | None = None
+        if run_live_checks and present:
+            live_check = _run_producer_live_check(
+                spec,
+                root,
+                ccomp_path=ccomp_path,
+                replay_rocq=replay_rocq,
+            )
+
+        ledger[spec.item] = {
+            "item": spec.item,
+            "module_path": spec.module_path,
+            "present": present,
+            "module_sha256": module_sha256,
+            "optional_sibling_modules": sibling_hashes,
+            "cli_command": spec.cli_command,
+            "local_status": status,
+            "live_check": live_check,
+        }
+    return ledger
+
+
+def build_verifiedos_handoff(
+    root: Path,
+    *,
+    output_path: Path | None = None,
+    ccomp_path: Path | None = None,
+    simulator_path: Path | None = None,
+    profile_path: Path | None = None,
+    run_live_checks: bool = False,
+    replay_rocq: bool = False,
+) -> dict[str, object]:
+    """Build a schema-1 content-addressed VerifiedOS readiness handoff manifest."""
+    resolved_root = root.resolve(strict=True)
+    git_revision = _git_revision(resolved_root)
+    source_closure = _compute_source_closure(resolved_root)
+    verifiedos_tools = {
+        "ccomp": _tool_identity("ccomp", ccomp_path),
+        "simulator": _tool_identity("simulator", simulator_path),
+        "profile": _tool_identity("profile", profile_path),
+    }
+    resolved_ccomp = None if ccomp_path is None else ccomp_path.resolve()
+    local_producers = _collect_local_producers(
+        resolved_root,
+        ccomp_path=resolved_ccomp,
+        run_live_checks=run_live_checks,
+        replay_rocq=replay_rocq,
+    )
+    payload: dict[str, object] = {
+        "schema": SCHEMA_VERSION,
+        "scope": SCOPE,
+        "git_revision": git_revision,
+        "source_closure": source_closure,
+        "verifiedos_tools": verifiedos_tools,
+        "local_producers": local_producers,
+        "deployed_claims": _expected_deployed_claims(),
+        "production_admission": False,
+        "artifact_accepted": False,
+        "full_machine_refinement_closed": False,
+        "blocking_dependencies": _expected_blocking_dependencies(),
+        "run_live_checks": run_live_checks,
+        "replay_rocq": replay_rocq,
+    }
+    manifest_sha256 = json_digest(payload)
+    manifest: dict[str, object] = {
+        **payload,
+        "manifest_sha256": manifest_sha256,
+    }
+    if output_path is not None:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        with atomic_path(output_path) as pending:
+            write_report(pending, manifest)
+    return manifest
+
+
+def _verify_deployed_claims_and_flags(manifest: Mapping[str, object]) -> None:
+    deployed = manifest.get("deployed_claims")
+    if deployed is None:
+        raise ValueError("handoff manifest is missing deployed_claims ledger")
+    if not isinstance(deployed, Mapping):
+        raise TypeError("handoff manifest deployed_claims ledger must be an object")
+
+    missing_or_substituted: list[str] = []
+    expected_deployed = _expected_deployed_claims()
+
+    for client, claim_keys in (("Q25ba", Q25BA_DEPLOYED_CLAIMS), ("Q25bb", Q25BB_DEPLOYED_CLAIMS)):
+        entry = deployed.get(client)
+        if not isinstance(entry, Mapping):
+            missing_or_substituted.extend(f"{client}.{key}" for key in claim_keys)
+            continue
+        missing_or_substituted.extend(
+            f"{client}.{key}" for key in claim_keys if entry.get(key) is not False
+        )
+        if entry.get("descriptions") != expected_deployed[client]["descriptions"]:
+            missing_or_substituted.append(f"{client}.descriptions")
+
+    if missing_or_substituted:
+        raise ValueError(
+            "handoff manifest substitutes or alters unqualified deployed claims: "
+            + ", ".join(missing_or_substituted)
+        )
+
+    bad_flags = [flag for flag in REQUIRED_ADMISSION_FLAGS if manifest.get(flag) is not False]
+    if bad_flags:
+        raise ValueError(
+            "handoff manifest asserts unqualified admission flags: " + ", ".join(bad_flags)
+        )
+
+
+def _verify_blocking_dependencies(manifest: Mapping[str, object]) -> dict[str, str]:
+    raw_blockers = manifest.get("blocking_dependencies")
+    if raw_blockers is None:
+        raise ValueError(
+            "handoff manifest is missing blocking_dependencies: "
+            + ", ".join(REQUIRED_EXTERNAL_BLOCKERS)
+        )
+    if not isinstance(raw_blockers, Mapping):
+        raise TypeError("handoff manifest blocking_dependencies must be an object")
+    missing = [
+        blocker
+        for blocker in REQUIRED_EXTERNAL_BLOCKERS
+        if not isinstance(raw_blockers.get(blocker), str) or not str(raw_blockers.get(blocker)).strip()
+    ]
+    if missing:
+        raise ValueError(
+            "handoff manifest removes required blocking_dependencies: " + ", ".join(missing)
+        )
+    expected = _expected_blocking_dependencies()
+    if dict(raw_blockers) != expected:
+        altered = [
+            key
+            for key in sorted(set(expected) | set(raw_blockers))
+            if raw_blockers.get(key) != expected.get(key)
+        ]
+        raise ValueError(
+            "handoff manifest altered blocking_dependencies entries: " + ", ".join(altered)
+        )
+    return dict(expected)
+
+
+def _verify_verifiedos_tools(manifest: Mapping[str, object]) -> dict[str, dict[str, str] | None]:
+    raw_tools = manifest.get("verifiedos_tools")
+    if not isinstance(raw_tools, Mapping) or set(raw_tools.keys()) != {"ccomp", "simulator", "profile"}:
+        raise ValueError("handoff manifest verifiedos_tools structure is malformed")
+    verified: dict[str, dict[str, str] | None] = {}
+    for tool_name in ("ccomp", "simulator", "profile"):
+        entry = raw_tools.get(tool_name)
+        if entry is None:
+            verified[tool_name] = None
+            continue
+        if not isinstance(entry, Mapping) or set(entry.keys()) != {"path", "sha256"}:
+            raise ValueError(f"handoff manifest VerifiedOS tool entry {tool_name!r} is malformed")
+        path_raw = entry.get("path")
+        digest = entry.get("sha256")
+        if (
+            not isinstance(path_raw, str)
+            or not path_raw
+            or not isinstance(digest, str)
+            or _SHA256_RE.fullmatch(digest) is None
+        ):
+            raise ValueError(f"handoff manifest VerifiedOS tool identity {tool_name!r} is malformed")
+        tool_path = Path(path_raw)
+        if not tool_path.is_file():
+            raise ValueError(f"recorded VerifiedOS {tool_name} is missing at {tool_path}")
+        actual_digest = file_sha256(tool_path)
+        if actual_digest != digest:
+            raise ValueError(
+                f"recorded VerifiedOS {tool_name} SHA-256 changed at {tool_path}: "
+                f"expected {digest}, got {actual_digest}"
+            )
+        verified[tool_name] = {"path": path_raw, "sha256": digest}
+    return verified
+
+
+def _verify_local_producers(root: Path, manifest: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    raw_producers = manifest.get("local_producers")
+    if not isinstance(raw_producers, Mapping):
+        raise TypeError("handoff manifest local_producers ledger must be an object")
+    expected_items = set(_PRODUCER_SPEC_BY_ITEM)
+    if set(raw_producers.keys()) != expected_items:
+        missing = sorted(expected_items - set(raw_producers.keys()))
+        extra = sorted(set(raw_producers.keys()) - expected_items)
+        raise ValueError(
+            f"handoff manifest local_producers item mismatch (missing={missing}, extra={extra})"
+        )
+
+    for item, spec in _PRODUCER_SPEC_BY_ITEM.items():
+        entry = raw_producers.get(item)
+        if not isinstance(entry, Mapping):
+            raise TypeError(f"handoff manifest producer entry {item} must be an object")
+        if (
+            entry.get("item") != item
+            or entry.get("module_path") != spec.module_path
+            or entry.get("cli_command") != spec.cli_command
+        ):
+            raise ValueError(f"handoff manifest producer identity for {item} changed")
+        present = entry.get("present")
+        module_file = root / spec.module_path
+        expected_present = module_file.is_file()
+        if type(present) is not bool or present is not expected_present:
+            raise ValueError(f"handoff manifest producer presence for {item} changed")
+        recorded_sha = entry.get("module_sha256")
+        if expected_present:
+            if not isinstance(recorded_sha, str) or file_sha256(module_file) != recorded_sha:
+                raise ValueError(f"handoff manifest producer SHA-256 for {item} ({spec.module_path}) is stale")
+        elif recorded_sha is not None:
+            raise ValueError(f"handoff manifest absent producer {item} carries a module_sha256")
+
+        sibling_hashes = entry.get("optional_sibling_modules")
+        expected_siblings = {
+            rel: file_sha256(root / rel)
+            for rel in spec.optional_sibling_paths
+            if (root / rel).is_file()
+        }
+        if not isinstance(sibling_hashes, Mapping) or dict(sibling_hashes) != expected_siblings:
+            raise ValueError(f"handoff manifest optional sibling modules for {item} changed")
+
+        status = entry.get("local_status")
+        if not isinstance(status, str) or not status or "deployed" in status or "production-admitted" in status:
+            raise ValueError(f"handoff manifest producer {item} has invalid local_status: {status!r}")
+
+    return {
+        item: dict(cast("Mapping[str, object]", raw_producers[item]))
+        for item in _PRODUCER_SPEC_BY_ITEM
+    }
+
+
+def verify_verifiedos_handoff(root: Path, manifest_path: Path) -> dict[str, object]:
+    """Strictly verify a VerifiedOS readiness handoff manifest against `root`."""
+    resolved_root = root.resolve(strict=True)
+    with manifest_path.open("rb") as stream:
+        raw = read_bounded(stream, MAX_MANIFEST_BYTES)
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise ValueError("handoff manifest exceeds its byte bound")
+    try:
+        parsed = json.loads(raw, object_pairs_hook=unique_object)
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        raise ValueError(f"handoff manifest JSON is malformed: {error}") from error
+
+    if not isinstance(parsed, dict):
+        raise TypeError("handoff manifest root must be a JSON object")
+    manifest = cast("dict[str, object]", parsed)
+
+    if type(manifest.get("schema")) is not int or manifest["schema"] != SCHEMA_VERSION:
+        raise ValueError(f"handoff manifest requires schema {SCHEMA_VERSION}")
+    if manifest.get("scope") != SCOPE:
+        raise ValueError(f"handoff manifest requires scope {SCOPE!r}")
+
+    _verify_deployed_claims_and_flags(manifest)
+    blockers = _verify_blocking_dependencies(manifest)
+
+    actual_revision = _git_revision(resolved_root)
+    if manifest.get("git_revision") != actual_revision:
+        raise ValueError(
+            f"handoff manifest git_revision {manifest.get('git_revision')!r} "
+            f"is stale for checkout {actual_revision}"
+        )
+
+    actual_closure = _compute_source_closure(resolved_root)
+    recorded_closure = manifest.get("source_closure")
+    if not isinstance(recorded_closure, Mapping) or dict(recorded_closure) != actual_closure:
+        raise ValueError("handoff manifest source_closure digests do not match checkout")
+
+    tools = _verify_verifiedos_tools(manifest)
+    producers = _verify_local_producers(resolved_root, manifest)
+
+    recorded_digest = manifest.get("manifest_sha256")
+    if not isinstance(recorded_digest, str) or _SHA256_RE.fullmatch(recorded_digest) is None:
+        raise ValueError("handoff manifest is missing a valid manifest_sha256")
+    unsigned = {key: value for key, value in manifest.items() if key != "manifest_sha256"}
+    expected_digest = json_digest(unsigned)
+    if recorded_digest != expected_digest:
+        raise ValueError(
+            f"handoff manifest_sha256 mismatch: expected {expected_digest}, got {recorded_digest}"
+        )
+
+    return {
+        "schema": SCHEMA_VERSION,
+        "scope": SCOPE,
+        "status": "matched",
+        "manifest": str(manifest_path),
+        "manifest_sha256": recorded_digest,
+        "git_revision": actual_revision,
+        "source_closure_count": len(actual_closure),
+        "local_producer_count": len(producers),
+        "verifiedos_tools": tools,
+        "deployed_claims": {
+            "Q25ba": dict.fromkeys(Q25BA_DEPLOYED_CLAIMS, False),
+            "Q25bb": dict.fromkeys(Q25BB_DEPLOYED_CLAIMS, False),
+        },
+        "production_admission": False,
+        "artifact_accepted": False,
+        "full_machine_refinement_closed": False,
+        "blocking_dependencies_count": len(blockers),
+    }
