@@ -475,15 +475,31 @@ def _is_gzero(expr: GExpr, domain: GradeDomain | CustomDomainSpec) -> bool:
     return False
 
 
-def _gexpr_subst(expr: GExpr, mapping: Mapping[str, GExpr]) -> GExpr:
+def _gexpr_subst(
+    expr: GExpr,
+    mapping: Mapping[str, GExpr],
+    *,
+    var_mapping: Mapping[str, GExpr] | None = None,
+) -> GExpr:
     if isinstance(expr, GHole) and expr.hole_id in mapping:
         return mapping[expr.hole_id]
+    if isinstance(expr, GVar) and var_mapping is not None and expr.name in var_mapping:
+        return var_mapping[expr.name]
     if isinstance(expr, GAdd):
-        return GAdd(_gexpr_subst(expr.lhs, mapping), _gexpr_subst(expr.rhs, mapping))
+        return GAdd(
+            _gexpr_subst(expr.lhs, mapping, var_mapping=var_mapping),
+            _gexpr_subst(expr.rhs, mapping, var_mapping=var_mapping),
+        )
     if isinstance(expr, GMul):
-        return GMul(_gexpr_subst(expr.lhs, mapping), _gexpr_subst(expr.rhs, mapping))
+        return GMul(
+            _gexpr_subst(expr.lhs, mapping, var_mapping=var_mapping),
+            _gexpr_subst(expr.rhs, mapping, var_mapping=var_mapping),
+        )
     if isinstance(expr, GJoin):
-        return GJoin(_gexpr_subst(expr.lhs, mapping), _gexpr_subst(expr.rhs, mapping))
+        return GJoin(
+            _gexpr_subst(expr.lhs, mapping, var_mapping=var_mapping),
+            _gexpr_subst(expr.rhs, mapping, var_mapping=var_mapping),
+        )
     return expr
 
 
@@ -571,12 +587,15 @@ def _gexpr_join(lhs: GExpr, rhs: GExpr, domain: GradeDomain | CustomDomainSpec) 
     if isinstance(lhs, GLit) and isinstance(rhs, GLit):
         return GLit(_join_grades(domain, _rocq_grade_sort_value(domain, lhs.value),
                                  _rocq_grade_sort_value(domain, rhs.value)))
-    if domain == GradeDomain.BOUND:
+    if domain in (GradeDomain.BOUND, GradeDomain.PRESENCE, GradeDomain.AFFINE, GradeDomain.SECURITY):
         if _is_gzero(lhs, domain):
             return rhs
         if _is_gzero(rhs, domain):
             return lhs
-        return GJoin(lhs, rhs)
+        if domain == GradeDomain.BOUND:
+            return GJoin(lhs, rhs)
+        if domain in (GradeDomain.PRESENCE, GradeDomain.SECURITY):
+            return GAdd(lhs, rhs)
     return lhs
 
 
@@ -917,47 +936,99 @@ def _db_idx(env_uids: list[int], uid: int) -> int:
         raise ValueError(f"internal IR scoping error: binder uid {uid} not in scope {env_uids}") from err
 
 
-def _subst_gexpr_idx(idx: IRIdx, mapping: Mapping[str, GExpr]) -> IRIdx:
+def _subst_gexpr_idx(
+    idx: IRIdx,
+    mapping: Mapping[str, GExpr],
+    *,
+    var_mapping: Mapping[str, GExpr] | None = None,
+) -> IRIdx:
     if isinstance(idx, (IRIdxVar, IRIdxLit, IRIdxUnbox, IRIdxFst, IRIdxSnd)):
         return idx
     if isinstance(idx, IRIdxAdd):
-        return IRIdxAdd(_subst_gexpr_idx(idx.lhs, mapping), _subst_gexpr_idx(idx.rhs, mapping))
+        return IRIdxAdd(
+            _subst_gexpr_idx(idx.lhs, mapping, var_mapping=var_mapping),
+            _subst_gexpr_idx(idx.rhs, mapping, var_mapping=var_mapping),
+        )
     if isinstance(idx, IRIdxProm):
-        return IRIdxProm(_gexpr_subst(idx.grade, mapping), _subst_gexpr_idx(idx.inner, mapping))
+        return IRIdxProm(
+            _gexpr_subst(idx.grade, mapping, var_mapping=var_mapping),
+            _subst_gexpr_idx(idx.inner, mapping, var_mapping=var_mapping),
+        )
     if isinstance(idx, IRIdxCase):
-        return IRIdxCase(idx.uid, idx.left_uid, idx.right_uid,
-                         _subst_gexpr_idx(idx.left, mapping), _subst_gexpr_idx(idx.right, mapping))
+        return IRIdxCase(
+            idx.uid,
+            idx.left_uid,
+            idx.right_uid,
+            _subst_gexpr_idx(idx.left, mapping, var_mapping=var_mapping),
+            _subst_gexpr_idx(idx.right, mapping, var_mapping=var_mapping),
+        )
     return idx
 
 
-def _subst_gexpr_ty(ty: IRTy, mapping: Mapping[str, GExpr]) -> IRTy:
+def _subst_gexpr_ty(
+    ty: IRTy,
+    mapping: Mapping[str, GExpr],
+    *,
+    var_mapping: Mapping[str, GExpr] | None = None,
+) -> IRTy:
     if isinstance(ty, (IRNat, IRBool, IRUniv, IRTVar, IRTUnbox)):
         return ty
     if isinstance(ty, IRVec):
-        return IRVec(_subst_gexpr_ty(ty.elem, mapping), _subst_gexpr_idx(ty.length, mapping))
+        return IRVec(
+            _subst_gexpr_ty(ty.elem, mapping, var_mapping=var_mapping),
+            _subst_gexpr_idx(ty.length, mapping, var_mapping=var_mapping),
+        )
     if isinstance(ty, IRTProm):
-        return IRTProm(_gexpr_subst(ty.grade, mapping), _subst_gexpr_ty(ty.inner, mapping))
+        return IRTProm(
+            _gexpr_subst(ty.grade, mapping, var_mapping=var_mapping),
+            _subst_gexpr_ty(ty.inner, mapping, var_mapping=var_mapping),
+        )
     if isinstance(ty, IRPi):
         return replace(
             ty,
-            s=_gexpr_subst(ty.s, mapping),
-            r=None if ty.r is None else _gexpr_subst(ty.r, mapping),
-            dom=_subst_gexpr_ty(ty.dom, mapping),
-            cod=_subst_gexpr_ty(ty.cod, mapping),
+            s=_gexpr_subst(ty.s, mapping, var_mapping=var_mapping),
+            r=None if ty.r is None else _gexpr_subst(ty.r, mapping, var_mapping=var_mapping),
+            dom=_subst_gexpr_ty(ty.dom, mapping, var_mapping=var_mapping),
+            cod=_subst_gexpr_ty(ty.cod, mapping, var_mapping=var_mapping),
         )
     if isinstance(ty, IRSigma):
-        return IRSigma(ty.uid, _gexpr_subst(ty.r, mapping),
-                       _subst_gexpr_ty(ty.fst_ty, mapping), _subst_gexpr_ty(ty.snd_ty, mapping),
-                       ty.nominal_name)
+        return IRSigma(
+            ty.uid,
+            _gexpr_subst(ty.r, mapping, var_mapping=var_mapping),
+            _subst_gexpr_ty(ty.fst_ty, mapping, var_mapping=var_mapping),
+            _subst_gexpr_ty(ty.snd_ty, mapping, var_mapping=var_mapping),
+            ty.nominal_name,
+        )
     if isinstance(ty, IRBox):
-        return IRBox(_gexpr_subst(ty.grade, mapping), _subst_gexpr_ty(ty.inner, mapping))
+        return IRBox(
+            _gexpr_subst(ty.grade, mapping, var_mapping=var_mapping),
+            _subst_gexpr_ty(ty.inner, mapping, var_mapping=var_mapping),
+        )
     if isinstance(ty, IRSum):
-        return IRSum(_subst_gexpr_ty(ty.lhs, mapping), _subst_gexpr_ty(ty.rhs, mapping), ty.nominal_name)
+        return IRSum(
+            _subst_gexpr_ty(ty.lhs, mapping, var_mapping=var_mapping),
+            _subst_gexpr_ty(ty.rhs, mapping, var_mapping=var_mapping),
+            ty.nominal_name,
+        )
     if isinstance(ty, IRRecord):
-        return IRRecord(ty.rec_id, tuple((fn, _gexpr_subst(fg, mapping), _subst_gexpr_ty(ft, mapping))
-                                         for fn, fg, ft in ty.fields), ty.nominal_name)
+        return IRRecord(
+            ty.rec_id,
+            tuple(
+                (
+                    fn,
+                    _gexpr_subst(fg, mapping, var_mapping=var_mapping),
+                    _subst_gexpr_ty(ft, mapping, var_mapping=var_mapping),
+                )
+                for fn, fg, ft in ty.fields
+            ),
+            ty.nominal_name,
+        )
     if isinstance(ty, IRInd):
-        return IRInd(ty.ind_id, tuple(_subst_gexpr_idx(i, mapping) for i in ty.indices), ty.nominal_name)
+        return IRInd(
+            ty.ind_id,
+            tuple(_subst_gexpr_idx(i, mapping, var_mapping=var_mapping) for i in ty.indices),
+            ty.nominal_name,
+        )
     return ty
 
 
@@ -1113,6 +1184,79 @@ def _subst_uid_ty(ty: IRTy, target_uid: int, rep_ty: IRTy | None = None, rep_idx
     return ty
 
 
+def _collect_symbolic_type_obligations(
+    actual_ty: IRTy,
+    expected_ty: IRTy,
+    *,
+    subgraded: bool,
+    uid: int = 0,
+    name: str = "",
+    demand_kind: str = "type",
+) -> list[tuple[GExpr, GExpr, str, int, str, bool]]:
+    """Collect symbolic grade equality or subtyping obligations between two IR types."""
+    out: list[tuple[GExpr, GExpr, str, int, str, bool]] = []
+
+    def emit(lhs: GExpr, rhs: GExpr, *, exact_only: bool) -> None:
+        if lhs != rhs and (lhs.has_var() or rhs.has_var()):
+            out.append((lhs, rhs, name, uid, demand_kind, exact_only))
+
+    def walk_idx(i1: IRIdx, i2: IRIdx) -> None:
+        if isinstance(i1, IRIdxAdd) and isinstance(i2, IRIdxAdd):
+            walk_idx(i1.lhs, i2.lhs)
+            walk_idx(i1.rhs, i2.rhs)
+        elif isinstance(i1, IRIdxProm) and isinstance(i2, IRIdxProm):
+            emit(i1.grade, i2.grade, exact_only=True)
+            walk_idx(i1.inner, i2.inner)
+        elif isinstance(i1, IRIdxCase) and isinstance(i2, IRIdxCase):
+            walk_idx(i1.left, i2.left)
+            walk_idx(i1.right, i2.right)
+
+    def walk_ty(t1: IRTy, t2: IRTy, *, sub: bool) -> None:
+        if isinstance(t1, IRBox) and isinstance(t2, IRBox):
+            if sub:
+                # SubBox: CBox q A <: CBox q' B requires allows q' q (expected <= inferred).
+                emit(t2.grade, t1.grade, exact_only=False)
+            else:
+                emit(t1.grade, t2.grade, exact_only=True)
+            walk_ty(t1.inner, t2.inner, sub=sub)
+        elif isinstance(t1, IRTProm) and isinstance(t2, IRTProm):
+            emit(t1.grade, t2.grade, exact_only=True)
+            walk_ty(t1.inner, t2.inner, sub=False)
+        elif isinstance(t1, IRPi) and isinstance(t2, IRPi):
+            emit(t1.s, t2.s, exact_only=not sub)
+            if t1.r is not None and t2.r is not None:
+                emit(t1.r, t2.r, exact_only=not sub)
+            if sub:
+                walk_ty(t2.dom, t1.dom, sub=True)
+            else:
+                walk_ty(t1.dom, t2.dom, sub=False)
+            c2 = _subst_uid_ty(t2.cod, t2.uid, rep_idx=IRIdxVar(t1.uid), rep_ty=IRTVar(t1.uid)) if t1.uid != t2.uid else t2.cod
+            walk_ty(t1.cod, c2, sub=sub)
+        elif isinstance(t1, IRSigma) and isinstance(t2, IRSigma):
+            emit(t1.r, t2.r, exact_only=not sub)
+            walk_ty(t1.fst_ty, t2.fst_ty, sub=sub)
+            s2 = _subst_uid_ty(t2.snd_ty, t2.uid, rep_idx=IRIdxVar(t1.uid), rep_ty=IRTVar(t1.uid)) if t1.uid != t2.uid else t2.snd_ty
+            walk_ty(t1.snd_ty, s2, sub=sub)
+        elif isinstance(t1, IRSum) and isinstance(t2, IRSum):
+            walk_ty(t1.lhs, t2.lhs, sub=sub)
+            walk_ty(t1.rhs, t2.rhs, sub=sub)
+        elif isinstance(t1, IRVec) and isinstance(t2, IRVec):
+            walk_ty(t1.elem, t2.elem, sub=sub)
+            walk_idx(t1.length, t2.length)
+        elif isinstance(t1, IRRecord) and isinstance(t2, IRRecord):
+            if t1.rec_id == t2.rec_id and len(t1.fields) == len(t2.fields):
+                for (fn1, fg1, ft1), (fn2, fg2, ft2) in zip(t1.fields, t2.fields, strict=True):
+                    if fn1 == fn2:
+                        emit(fg1, fg2, exact_only=True)
+                        walk_ty(ft1, ft2, sub=False)
+        elif isinstance(t1, IRInd) and isinstance(t2, IRInd) and t1.ind_id == t2.ind_id and len(t1.indices) == len(t2.indices):
+            for i1, i2 in zip(t1.indices, t2.indices, strict=True):
+                walk_idx(i1, i2)
+
+    walk_ty(actual_ty, expected_ty, sub=subgraded)
+    return out
+
+
 @dataclass
 class _IRAnalyzer:
     """Computes computation and type-use demands mirroring `GradedCore.core_infer`."""
@@ -1124,6 +1268,7 @@ class _IRAnalyzer:
     constraints: list[gi.GradeConstraint] = field(default_factory=list)
     exact_branch_checks: dict[tuple[int, GExpr, GExpr, str], None] | None = None
     observe_grade: Callable[[int, GExpr, GExpr, str], None] | None = None
+    observe_type: Callable[[IRTy, IRTy, bool, int, str], None] | None = None
     symbolic_sum_demands: dict[tuple[GExpr, tuple[int, ...]], None] | None = None
 
     def zero(self) -> GExpr:
@@ -1288,6 +1433,8 @@ class _IRAnalyzer:
             fn_ty, u_fn, v_fn = self.infer(term.fn)
             arg_ty, u_arg, v_arg = self.infer(term.arg)
             if isinstance(fn_ty, IRPi):
+                if self.observe_type is not None:
+                    self.observe_type(arg_ty, fn_ty.dom, False, 0, "type")
                 b_dem = self.ty_demand(fn_ty.cod)
                 b_dem.pop(fn_ty.uid, None)
                 res_ty = self._app_ty(fn_ty.dom, fn_ty.cod, term.arg, fn_ty.uid)
@@ -1300,7 +1447,9 @@ class _IRAnalyzer:
                 )
             return arg_ty, self.add_maps(u_fn, u_arg), self.add_maps(v_fn, v_arg)
         if isinstance(term, IRLet):
-            _, u_rhs, v_rhs = self.infer(term.rhs)
+            rhs_ty, u_rhs, v_rhs = self.infer(term.rhs)
+            if self.observe_type is not None:
+                self.observe_type(rhs_ty, term.ann, False, term.uid, "type")
             old = self.env_types.get(term.uid)
             self.env_types[term.uid] = term.ann
             bod_ty, u_bod, v_bod = self.infer(term.body)
@@ -1323,8 +1472,12 @@ class _IRAnalyzer:
                 self.add_maps(v_bod, self.scale_map(r_eff, z_ty)),
             )
         if isinstance(term, IRPair):
-            _, u_l, _ = self.infer(term.fst_val)
-            _, u_r, _ = self.infer(term.snd_val)
+            fst_act, u_l, _ = self.infer(term.fst_val)
+            snd_act, u_r, _ = self.infer(term.snd_val)
+            if self.observe_type is not None:
+                self.observe_type(fst_act, term.fst_ty, False, 0, "type")
+                exp_snd = self._app_ty(term.fst_ty, term.snd_ty, term.fst_val, term.uid)
+                self.observe_type(snd_act, exp_snd, False, 0, "type")
             da = self.ty_demand(term.fst_ty)
             old = self.env_types.get(term.uid)
             self.env_types[term.uid] = term.fst_ty
@@ -1350,7 +1503,7 @@ class _IRAnalyzer:
             old_x, old_y = self.env_types.get(term.x_uid), self.env_types.get(term.y_uid)
             self.env_types[term.x_uid] = fst_ty
             self.env_types[term.y_uid] = snd_ty
-            _, u_b, _ = self.infer(term.body)
+            bod_ty, u_b, _ = self.infer(term.body)
             for uid, prev in ((term.x_uid, old_x), (term.y_uid, old_y)):
                 if prev is None:
                     self.env_types.pop(uid, None)
@@ -1358,9 +1511,12 @@ class _IRAnalyzer:
                     self.env_types[uid] = prev
             actual_x = u_b.pop(term.x_uid, self.zero())
             actual_y = u_b.pop(term.y_uid, self.zero())
-            if self.observe_grade is not None and self.domain in (GradeDomain.EXACT, GradeDomain.BOUND):
+            if self.observe_grade is not None:
                 self.observe_grade(term.x_uid, actual_x, term.s, "computation")
                 self.observe_grade(term.y_uid, actual_y, term.s, "computation")
+            if self.observe_type is not None:
+                exp_mot = self._subst_pair_ty(term.motive, term.motive_uid, IRIdxVar(term.x_uid), IRIdxVar(term.y_uid))
+                self.observe_type(bod_ty, exp_mot, False, term.x_uid, "type")
             res_ty = self._spec_pair_subj(term.pair, term.motive, term.motive_uid)
             return (
                 res_ty,
@@ -1378,15 +1534,21 @@ class _IRAnalyzer:
             q = bx_ty.grade if isinstance(bx_ty, IRBox) else self.one()
             old = self.env_types.get(term.x_uid)
             self.env_types[term.x_uid] = inner_ty
-            _, u_b, v_b = self.infer(term.body)
+            bod_ty, u_b, v_b = self.infer(term.body)
             if old is None:
                 self.env_types.pop(term.x_uid, None)
             else:
                 self.env_types[term.x_uid] = old
             actual_s = u_b.pop(term.x_uid, self.zero())
-            if self.observe_grade is not None and self.domain in (GradeDomain.EXACT, GradeDomain.BOUND):
+            if self.observe_grade is not None:
                 self.observe_grade(term.x_uid, actual_s, q, "computation")
                 self.observe_grade(term.x_uid, v_b.get(term.x_uid, self.zero()), self.mul(q, term.kappa), "type")
+            if self.observe_type is not None:
+                exp_mot = self._subst_box_nat_ty(
+                    self._subst_box_ty_ty(term.motive, term.motive_uid, q, IRTVar(term.x_uid)),
+                    term.motive_uid, q, IRIdxVar(term.x_uid),
+                )
+                self.observe_type(bod_ty, exp_mot, False, term.x_uid, "type")
             res_ty = self._spec_box_subj(term.box_term, term.motive, term.motive_uid)
             z_ty = self.scale_map(q, v_bx) if isinstance(term.box_term, IRPromote) and isinstance(term.box_term.val, IRTypeVal) else u_bx
             return (
@@ -1410,9 +1572,9 @@ class _IRAnalyzer:
             b_ty = s_ty.rhs if isinstance(s_ty, IRSum) else IRNat()
             old_x, old_y = self.env_types.get(term.x_uid), self.env_types.get(term.y_uid)
             self.env_types[term.x_uid] = a_ty
-            _, u_l, _ = self.infer(term.lbranch)
+            l_ty, u_l, _ = self.infer(term.lbranch)
             self.env_types[term.y_uid] = b_ty
-            _, u_r, _ = self.infer(term.rbranch)
+            r_ty, u_r, _ = self.infer(term.rbranch)
             for uid, prev in ((term.x_uid, old_x), (term.y_uid, old_y)):
                 if prev is None:
                     self.env_types.pop(uid, None)
@@ -1420,6 +1582,11 @@ class _IRAnalyzer:
                     self.env_types[uid] = prev
             self.require_exact_branch_agreement(term.x_uid, u_l.pop(term.x_uid, self.zero()), term.s, "computation")
             self.require_exact_branch_agreement(term.y_uid, u_r.pop(term.y_uid, self.zero()), term.s, "computation")
+            if self.observe_type is not None:
+                l_exp = self._spec_sum_subj(IRInl(b_ty, IRVar(term.x_uid)), term.motive, term.motive_uid)
+                r_exp = self._spec_sum_subj(IRInr(a_ty, IRVar(term.y_uid)), term.motive, term.motive_uid)
+                self.observe_type(l_ty, l_exp, False, term.x_uid, "type")
+                self.observe_type(r_ty, r_exp, False, term.y_uid, "type")
             return (
                 self._spec_sum_subj(term.scrut, term.motive, term.motive_uid),
                 self.add_maps(self.scale_map(term.s, u_s), self.branch_map(u_l, u_r, "computation")),
@@ -1428,14 +1595,18 @@ class _IRAnalyzer:
         if isinstance(term, IRIf):
             _, u_c, _ = self.infer(term.cond)
             t_t, u_t, v_t = self.infer(term.then_br)
-            _, u_e, v_e = self.infer(term.else_br)
+            t_e, u_e, v_e = self.infer(term.else_br)
+            if self.observe_type is not None:
+                self.observe_type(t_t, t_e, False, 0, "type")
             return t_t, self.add_maps(u_c, self.branch_map(u_t, u_e, "computation")), self.branch_map(v_t, v_e, "type")
         if isinstance(term, IRRecordMk):
             u_all: dict[int, GExpr] = {}
             v_all: dict[int, GExpr] = {}
             fields_ty: list[tuple[int, GExpr, IRTy]] = []
             for fn, fg, ft, fv in term.fields:
-                _, u_v, _ = self.infer(fv)
+                fv_ty, u_v, _ = self.infer(fv)
+                if self.observe_type is not None:
+                    self.observe_type(fv_ty, ft, False, 0, "type")
                 u_all = self.add_maps(u_all, self.scale_map(fg, u_v))
                 v_all = self.add_maps(v_all, self.ty_demand(ft))
                 fields_ty.append((fn, fg, ft))
@@ -1448,18 +1619,23 @@ class _IRAnalyzer:
             for (b_uid, _, _), (_, fg, ft) in zip(term.binders, fields, strict=False):
                 saved[b_uid] = self.env_types.get(b_uid), fg
                 self.env_types[b_uid] = ft
-            _, u_b, _ = self.infer(term.body)
+            bod_ty, u_b, _ = self.infer(term.body)
             for b_uid, (prev, fg) in saved.items():
                 if prev is None:
                     self.env_types.pop(b_uid, None)
                 else:
                     self.env_types[b_uid] = prev
                 actual = u_b.pop(b_uid, self.zero())
-                if self.observe_grade is not None and self.domain in (GradeDomain.EXACT, GradeDomain.BOUND):
+                if self.observe_grade is not None:
                     self.observe_grade(b_uid, actual, self.mul(term.s, fg), "computation")
+            if self.observe_type is not None:
+                self.observe_type(bod_ty, term.motive, False, 0, "type")
             return term.motive, self.add_maps(self.scale_map(term.s, u_s), u_b), v_mot
         if isinstance(term, IRSubgrade):
-            _, u_b, _ = self.infer(term.body)
+            bod_ty, u_b, _ = self.infer(term.body)
+            if self.observe_type is not None:
+                is_sub = isinstance(self.domain, CustomDomainSpec) or _domain_spec(self.domain).subgraded
+                self.observe_type(bod_ty, term.target, is_sub, 0, "type")
             return term.target, u_b, self.ty_demand(term.target)
         if isinstance(term, IRFix):
             _, u_s, _ = self.infer(term.scrut)
@@ -2229,6 +2405,7 @@ class _RecordSpec:
     is_box: bool = False
     box_domain: GradeDomain | CustomDomainSpec | None = None
     element_uid: int | None = None
+    generics: tuple[tuple[str, str, int | None], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -2264,7 +2441,7 @@ class _Definition:
     zero_type_use_binders: tuple[tuple[int, str, list[int]], ...]
     records: tuple[str, ...] = ()
     symbolic_gvars: tuple[tuple[str, int], ...] = ()
-    symbolic_obligations: tuple[tuple[GExpr, GExpr, str, int, str], ...] = ()
+    symbolic_obligations: tuple[tuple[GExpr, GExpr, str, int, str, bool], ...] = ()
     symbolic_sum_demands: tuple[tuple[GExpr, tuple[int, ...]], ...] = ()
     inferred_grades: dict[str, object] = field(default_factory=dict)
     context: str | None = None
@@ -2711,13 +2888,17 @@ class _CoreLowerer:
         fields: list[tuple[str, str, str | None, GExpr, IRTy]] = []
         param_env: dict[str, tuple[int, str, IRTy]] = {}
         rec_gvars: dict[str, int] = {}
+        rec_generics: list[tuple[str, str, int | None]] = []
         generics = cast("list[Node]", decl["generics"])
         for gnode in generics:
             gname = _name(gnode["name"])
             if gnode["mode"] == "grade":
                 rec_gvars[gname] = len(rec_gvars)
+                rec_generics.append(("grade", gname, None))
             elif gnode["mode"] == "type":
-                param_env[gname] = (self._fresh_uid(), "val", IRUniv(0))
+                tuid = self._fresh_uid()
+                param_env[gname] = (tuid, "val", IRUniv(0))
+                rec_generics.append(("type", gname, tuid))
         element = _indexed_record_element(decl) if generics else None
         element_uid = param_env[element][0] if element is not None else None
         is_dep = False
@@ -2757,9 +2938,43 @@ class _CoreLowerer:
             is_dependent_pair=(len(fields) == 2 and is_dep),
             is_box=(rname == "Box" and self.box_domain is not None),
             element_uid=element_uid,
+            generics=tuple(rec_generics),
         )
         self.record_specs[identity] = spec
         return spec
+
+    def _instantiate_record_fields(
+        self,
+        spec: _RecordSpec,
+        arguments: list[Node],
+        site: Node,
+        env: Mapping[str, tuple[int, str, IRTy]],
+        gvars: Mapping[str, int],
+    ) -> tuple[tuple[int, GExpr, IRTy], ...]:
+        if not spec.generics:
+            if arguments:
+                raise self.protocol.error("grade", f"record '{spec.name}' takes no generic arguments", site)
+            return tuple((idx, fg, ft) for idx, (_, _, _, fg, ft) in enumerate(spec.fields))
+        if len(arguments) != len(spec.generics):
+            raise self.protocol.error(
+                "grade", f"record '{spec.name}' expects {len(spec.generics)} generic arguments", site,
+            )
+        grade_map: dict[str, GExpr] = {}
+        type_map: list[tuple[int, IRTy]] = []
+        for (gmode, gname, t_uid), arg in zip(spec.generics, arguments, strict=True):
+            arg_node = _type_arg(arg)
+            if gmode == "grade":
+                grade_map[gname] = self._parse_gexpr(arg_node, gvars)
+            elif gmode == "type" and t_uid is not None:
+                type_map.append((t_uid, self._lower_type(arg_node, env, gvars)))
+        inst: list[tuple[int, GExpr, IRTy]] = []
+        for idx, (_, _, _, fg, ft) in enumerate(spec.fields):
+            fg_sub = _gexpr_subst(fg, {}, var_mapping=grade_map) if grade_map else fg
+            ft_sub = _subst_gexpr_ty(ft, {}, var_mapping=grade_map) if grade_map else ft
+            for t_uid, rep_ty in type_map:
+                ft_sub = _subst_uid_ty(ft_sub, t_uid, rep_ty=rep_ty)
+            inst.append((idx, fg_sub, ft_sub))
+        return tuple(inst)
 
     def _dependent_record_type(
         self,
@@ -2772,13 +2987,17 @@ class _CoreLowerer:
         if spec.first_uid is None:
             raise RuntimeError("dependent record has no index field")
         uid = self._fresh_uid()
-        fst_ty = spec.fields[0][4]
-        snd_ty = _subst_uid_ty(spec.fields[1][4], spec.first_uid, rep_idx=IRIdxVar(uid), rep_ty=IRTVar(uid))
-        if spec.element_uid is not None:
+        if spec.element_uid is not None and len(spec.generics) == 1 and spec.generics[0][0] == "type":
             if len(arguments) != 1:
                 raise self.protocol.error("grade", f"record '{spec.name}' requires one explicit element type", site)
+            fst_ty = spec.fields[0][4]
+            snd_ty = _subst_uid_ty(spec.fields[1][4], spec.first_uid, rep_idx=IRIdxVar(uid), rep_ty=IRTVar(uid))
             element_ty = self._lower_type(_type_arg(arguments[0]), env, gvars)
             snd_ty = _subst_uid_ty(snd_ty, spec.element_uid, rep_ty=element_ty)
+        else:
+            inst_fields = self._instantiate_record_fields(spec, arguments, site, env, gvars)
+            fst_ty = inst_fields[0][2]
+            snd_ty = _subst_uid_ty(inst_fields[1][2], spec.first_uid, rep_idx=IRIdxVar(uid), rep_ty=IRTVar(uid))
         demand = _IRAnalyzer(self.domain).ty_demand(snd_ty).get(uid, _gzero(self.domain))
         return IRSigma(uid, demand, fst_ty, snd_ty, nominal_name=spec.identity)
 
@@ -3019,7 +3238,7 @@ class _CoreLowerer:
                 return self._dependent_record_type(spec, args, node, env, gvars)
             return IRRecord(
                 spec.rec_id,
-                tuple((idx, fg, ft) for idx, (_, _, _, fg, ft) in enumerate(spec.fields)),
+                self._instantiate_record_fields(spec, args, node, env, gvars),
                 nominal_name=spec.identity,
             )
         if tname in self.unions:
@@ -3149,6 +3368,11 @@ class _CoreLowerer:
                     or (pat["kind"] == "constructor_pattern" and rhs_ty.nominal_name is not None)
                 ):
                     return self._lower_pair_elimination(
+                        pat, rhs_term, rhs_ty, body_node, env, gvars,
+                        motive_uid=self._fresh_uid(), expected_ty=expected_ty,
+                    )
+                if pat["kind"] == "constructor_pattern" and isinstance(rhs_ty, IRRecord):
+                    return self._lower_record_elimination(
                         pat, rhs_term, rhs_ty, body_node, env, gvars,
                         motive_uid=self._fresh_uid(), expected_ty=expected_ty,
                     )
@@ -3399,11 +3623,17 @@ class _CoreLowerer:
                 q_g = self._parse_gexpr(_type_arg(targs[1]), gvars)
                 inner_t = self._lower_type(_type_arg(targs[0]), env, gvars)
                 return IRPromote(q_g, self._lower_expr(args[0], env, gvars, expected_ty=inner_t)), None
-            if (bname is not None and (spec := self._resolve_record_spec(bname, base)) is not None
-                    and spec.is_dependent_pair and spec.element_uid is not None):
+            if bname is not None and (spec := self._resolve_record_spec(bname, base)) is not None:
                 targs = cast("list[Node]", callee["arguments"])
                 args = self._record_constructor_values(spec, arguments, node)
-                return self._lower_dependent_record_constructor(spec, targs, args, node, env, gvars), None
+                if spec.is_dependent_pair:
+                    return self._lower_dependent_record_constructor(spec, targs, args, node, env, gvars), None
+                inst_fields = self._instantiate_record_fields(spec, targs, node, env, gvars)
+                rec_fields = tuple(
+                    (idx, fg, ft, self._lower_expr(arg, env, gvars, expected_ty=ft))
+                    for (idx, fg, ft), arg in zip(inst_fields, args, strict=True)
+                )
+                return IRRecordMk(spec.rec_id, rec_fields, nominal_name=spec.identity), None
             if bname is not None and (bname in self.ctor_to_union or bname.rsplit(".", 1)[-1] in self.ctor_to_union):
                 args = self._positional_constructor_values(arguments)
                 targs = cast("list[Node]", callee["arguments"])
@@ -3439,9 +3669,13 @@ class _CoreLowerer:
                 args = self._record_constructor_values(spec, arguments, node)
                 if spec.is_dependent_pair:
                     return self._lower_dependent_record_constructor(spec, [], args, node, env, gvars), None
+                if spec.generics and isinstance(expected_ty, IRRecord) and expected_ty.nominal_name == spec.identity:
+                    inst_fields = expected_ty.fields
+                else:
+                    inst_fields = self._instantiate_record_fields(spec, [], node, env, gvars)
                 rec_fields = tuple(
                     (idx, fg, ft, self._lower_expr(arg, env, gvars, expected_ty=ft))
-                    for idx, ((_, _, _, fg, ft), arg) in enumerate(zip(spec.fields, args, strict=True))
+                    for (idx, fg, ft), arg in zip(inst_fields, args, strict=True)
                 )
                 return IRRecordMk(spec.rec_id, rec_fields, nominal_name=spec.identity), None
             if cname in self.ctor_to_union or short_c in self.ctor_to_union:
@@ -3632,6 +3866,61 @@ class _CoreLowerer:
         return IRLetPair(xuid, yuid, xname, yname, tuple(_span(xpat)), tuple(_span(ypat)),
                          s_g, kappa, motive_uid, motive_ty, scrut_term, bod_term)
 
+    def _lower_record_elimination(
+        self,
+        pat: Node,
+        scrut_term: IRTerm,
+        scrut_ty: IRRecord,
+        body_node: Node,
+        env: Mapping[str, tuple[int, str, IRTy]],
+        gvars: Mapping[str, int],
+        *,
+        motive_uid: int,
+        expected_ty: IRTy | None,
+        motive_node: Node | None = None,
+    ) -> IRMatchRecord:
+        if pat["kind"] != "constructor_pattern":
+            raise self.protocol.error("grade", "expected constructor pattern for record", pat)
+        pat_cname = _name(pat["name"])
+        pat_record = self._resolve_record_spec(pat_cname, pat)
+        if (scrut_ty.nominal_name is not None
+                and (pat_record is None or pat_record.identity != scrut_ty.nominal_name)):
+            record_name = self.record_specs[scrut_ty.nominal_name].name
+            raise self.protocol.error(
+                "grade",
+                f"inferred graded type differs from the declared dependent type ('{pat_cname}' vs '{record_name}')",
+                pat,
+            )
+        pargs = (self._record_pattern_arguments(pat_record, pat) if pat_record is not None
+                 else cast("list[Node]", pat["arguments"]))
+        if len(pargs) != len(scrut_ty.fields):
+            raise self.protocol.error(
+                "grade", f"record '{pat_cname}' expects {len(scrut_ty.fields)} pattern arguments", pat,
+            )
+        binders: list[tuple[int, str, tuple[int, ...]]] = []
+        bod_env = dict(env)
+        for parg, (_, fg, ft) in zip(pargs, scrut_ty.fields, strict=True):
+            if parg["kind"] not in {"binding_pattern", "wildcard_pattern"}:
+                raise self.protocol.error("unsupported", "graded record patterns require binding or wildcard patterns", parg)
+            bname = _name(parg["name"]) if parg["kind"] == "binding_pattern" else "_"
+            buid = self._register_binder(bname, _span(parg), fg, None, False, role="pattern")
+            binders.append((buid, bname, tuple(_span(parg))))
+            if bname != "_":
+                bod_env[bname] = (buid, "val", ft)
+        mot_ty = (
+            self._lower_type(cast("Node", motive_node["type"]), env, gvars)
+            if motive_node is not None else expected_ty
+        )
+        bod = self._lower_expr(body_node, bod_env, gvars, expected_ty=mot_ty)
+        if mot_ty is None:
+            analyzer = _IRAnalyzer(self.domain)
+            analyzer.env_types.update((uid, ty) for uid, _, ty in bod_env.values())
+            bod_ty, _, _ = analyzer.infer(bod)
+            if {buid for buid, _, _ in binders}.intersection(analyzer.ty_demand(bod_ty)):
+                raise self.protocol.error("grade", "dependent record elimination requires an expected result type", body_node)
+            mot_ty = bod_ty
+        return IRMatchRecord(scrut_ty.rec_id, _gone(self.domain), motive_uid, mot_ty, scrut_term, tuple(binders), bod)
+
     def _lower_match_expr(
         self,
         node: Node,
@@ -3734,21 +4023,11 @@ class _CoreLowerer:
         if isinstance(scrut_ty, IRRecord):
             if len(cases) != 1:
                 raise self.protocol.error("grade", "record match requires 1 branch", node)
-            pat = cast("Node", cases[0]["pattern"])
-            pargs = cast("list[Node]", pat["arguments"])
-            binders: list[tuple[int, str, tuple[int, ...]]] = []
-            bod_env = dict(env)
-            for parg, (_, fg, ft) in zip(pargs, scrut_ty.fields, strict=True):
-                bname = _name(parg["name"])
-                buid = self._register_binder(bname, _span(parg), fg, None, False, role="pattern")
-                binders.append((buid, bname, tuple(_span(parg))))
-                bod_env[bname] = (buid, "val", ft)
-            mot_ty = (
-                self._lower_type(cast("Node", motive_node["type"]), env, gvars)
-                if motive_node is not None else (expected_ty if expected_ty is not None else IRNat())
+            arm = cases[0]
+            return self._lower_record_elimination(
+                cast("Node", arm["pattern"]), scrut_term, scrut_ty, cast("Node", arm["value"]), env, gvars,
+                motive_uid=muid, expected_ty=expected_ty, motive_node=motive_node,
             )
-            bod = self._lower_expr(cast("Node", cases[0]["value"]), bod_env, gvars, expected_ty=mot_ty)
-            return IRMatchRecord(scrut_ty.rec_id, _gone(self.domain), muid, mot_ty, scrut_term, tuple(binders), bod)
 
         # Lower bool match `match (flag) { true => ..., false => ... }` to IRIf
         if isinstance(scrut_ty, IRBool) and len(cases) == 2:
@@ -3922,8 +4201,9 @@ class _CoreLowerer:
                 probe_e = probe_e.cod
 
         # Compute symbolic sample valuation (for <grade q : D> polymorphism) + symbolic gexpr obligations
+        is_sub = isinstance(self.domain, CustomDomainSpec) or _domain_spec(self.domain).subgraded
         gvar_env: dict[int, str] | None = None
-        symbolic_obs: list[tuple[GExpr, GExpr, str, int, str]] = []
+        symbolic_obs: list[tuple[GExpr, GExpr, str, int, str, bool]] = []
         symbolic_sum_demands: dict[tuple[GExpr, tuple[int, ...]], None] = {}
         if gvars:
             default_sample = (
@@ -3933,21 +4213,47 @@ class _CoreLowerer:
             )
             gvar_env = dict.fromkeys(gvars.values(), default_sample)
             exact_branch_checks: dict[tuple[int, GExpr, GExpr, str], None] | None = (
-                {} if self.domain == GradeDomain.EXACT else None
+                {} if not is_sub else None
             )
             def observe_grade(uid: int, actual: GExpr, allowance: GExpr, demand_kind: str) -> None:
                 binder = self.binders.get(uid)
                 if binder is not None and (actual.has_var() or allowance.has_var()):
-                    symbolic_obs.append((actual, allowance, binder.name, uid, demand_kind))
+                    symbolic_obs.append((actual, allowance, binder.name, uid, demand_kind, False))
 
-            an = _IRAnalyzer(self.domain, exact_branch_checks=exact_branch_checks, observe_grade=observe_grade,
-                             symbolic_sum_demands=symbolic_sum_demands)
-            an.infer(filled_term)
+            def observe_type(
+                actual_ty: IRTy,
+                expected_ty: IRTy,
+                sub: bool,
+                uid: int,
+                demand_kind: str,
+            ) -> None:
+                binder = self.binders.get(uid)
+                bname = "" if binder is None else binder.name
+                symbolic_obs.extend(
+                    _collect_symbolic_type_obligations(
+                        actual_ty,
+                        expected_ty,
+                        subgraded=sub,
+                        uid=uid,
+                        name=bname,
+                        demand_kind=demand_kind,
+                    )
+                )
+
+            an = _IRAnalyzer(
+                self.domain,
+                exact_branch_checks=exact_branch_checks,
+                observe_grade=observe_grade,
+                observe_type=observe_type,
+                symbolic_sum_demands=symbolic_sum_demands,
+            )
+            inferred_ty, _, _ = an.infer(filled_term)
+            observe_type(inferred_ty, filled_exp, is_sub, 0, "type")
             if exact_branch_checks is not None:
                 an.ty_demand(filled_exp)
             for uid, lhs, rhs, demand_kind in exact_branch_checks or ():
                 binder = self.binders.get(uid)
-                symbolic_obs.append((lhs, rhs, "" if binder is None else binder.name, uid, f"{demand_kind} branch"))
+                symbolic_obs.append((lhs, rhs, "" if binder is None else binder.name, uid, f"{demand_kind} branch", True))
 
         # Build parameter list for JSON report (peeled params + trailing Pi params in declaration order!)
         report_binders = [*peeled_binders, *trailing_pi_params]
@@ -3982,7 +4288,6 @@ class _CoreLowerer:
                 zero_binders.append((uid, pname, pspan))
 
         # Detect if closed check has omitted-r elimination divergence (`r_body != r_cod` in exact domain).
-        is_sub = isinstance(self.domain, CustomDomainSpec) or _domain_spec(self.domain).subgraded
         closed_compatible = True
         if not is_sub and open_env_entries:
             an_compat = _IRAnalyzer(self.domain)
@@ -4106,6 +4411,14 @@ _CERT_HEADER = (
 )
 
 
+_MODAL_NONZERO_SPECS: dict[GradeDomain, tuple[str, str, str, str]] = {
+    GradeDomain.PRESENCE: ("Presence", "gexpr_nonzero_presenceb", "gexpr_nonzero_presence_sound", "false"),
+    GradeDomain.LINEAR: ("LinearBase", "gexpr_nonzero_linearb", "gexpr_nonzero_linear_sound", "LZero"),
+    GradeDomain.AFFINE: ("AffineBase", "gexpr_nonzero_affineb", "gexpr_nonzero_affine_sound", "AZero"),
+    GradeDomain.SECURITY: ("SecurityBase", "gexpr_nonzero_securityb", "gexpr_nonzero_security_sound", "Lo"),
+}
+
+
 def _certificate(
     protocol: _SurfaceSyntaxDecoder,
     definitions: list[_Definition],
@@ -4216,16 +4529,20 @@ def _certificate(
                 f"(_check_open_with_top {uids_str} {es_str} {er_str} {open_call})"
             )
         for demand, span in defn.symbolic_sum_demands:
-            if domain not in (GradeDomain.EXACT, GradeDomain.BOUND):
+            if domain in (GradeDomain.EXACT, GradeDomain.BOUND):
+                symbolic_sum_demands.append(_to_rocq_bound_expr(demand))
+            elif isinstance(domain, GradeDomain) and domain in _MODAL_NONZERO_SPECS:
+                modal_dom, _, _, _ = _MODAL_NONZERO_SPECS[domain]
+                symbolic_sum_demands.append(_to_rocq_gexpr(demand, domain, modal_dom))
+            else:
                 label = domain.name if isinstance(domain, CustomDomainSpec) else domain.value
                 raise protocol.error(
                     "unsupported", f"symbolic sum matching in {label} requires nonzero demand evidence",
                     {"span": list(span)},
                 )
-            symbolic_sum_demands.append(_to_rocq_bound_expr(demand))
         if isinstance(domain, CustomDomainSpec):
             continue
-        for act_g, exp_g, _, uid, demand_kind in defn.symbolic_obligations:
+        for act_g, exp_g, _, uid, demand_kind, exact_only in defn.symbolic_obligations:
             if domain == GradeDomain.BOUND:
                 comparisons = _bound_alternative_count(act_g) * _bound_alternative_count(exp_g)
                 if comparisons > _MAX_BOUND_COMPARISONS:
@@ -4240,12 +4557,18 @@ def _certificate(
                 if comparisons > 1:
                     demand = _to_rocq_bound_expr(act_g)
                     allowance = _to_rocq_bound_expr(exp_g)
-                    symbolic_checks.append(f"(bound_expr_allowsb {demand} {allowance})")
+                    if exact_only:
+                        symbolic_checks.append(
+                            f"(bound_expr_allowsb {demand} {allowance} && bound_expr_allowsb {allowance} {demand})"
+                        )
+                    else:
+                        symbolic_checks.append(f"(bound_expr_allowsb {demand} {allowance})")
                     continue
-            g_dom = base_dom if subgraded else d_name
+            use_sub = subgraded and not exact_only
+            g_dom = base_dom if use_sub else d_name
             g_act = _to_rocq_gexpr(act_g, domain, g_dom)
             g_exp = _to_rocq_gexpr(exp_g, domain, g_dom)
-            if subgraded:
+            if use_sub:
                 symbolic_checks.append(f"(@gexpr_allowsb {base_dom} {g_act} {g_exp})")
             else:
                 symbolic_checks.append(f"(@gexpr_eqb {d_name} {g_act} {g_exp})")
@@ -4264,26 +4587,47 @@ def _certificate(
         "Eval vm_compute in source_symbolic.",
     ])
     if symbolic_sum_demands:
-        lines.extend([
-            f"Definition source_sum_demands : list BoundExpr := [{'; '.join(symbolic_sum_demands)}].",
-            "Eval vm_compute in map bound_expr_positiveb source_sum_demands.",
-        ])
+        if isinstance(domain, GradeDomain) and domain in _MODAL_NONZERO_SPECS:
+            modal_dom, nonzero_b, _, _ = _MODAL_NONZERO_SPECS[domain]
+            lines.extend([
+                f"Definition source_sum_demands : list (GradeExpr {modal_dom}) := [{'; '.join(symbolic_sum_demands)}].",
+                f"Eval vm_compute in map {nonzero_b} source_sum_demands.",
+            ])
+        else:
+            lines.extend([
+                f"Definition source_sum_demands : list BoundExpr := [{'; '.join(symbolic_sum_demands)}].",
+                "Eval vm_compute in map bound_expr_positiveb source_sum_demands.",
+            ])
     lines.extend([
         "Example source_symbolic_ok : forallb (fun b => b) source_symbolic = true.",
         "Proof. vm_compute. reflexivity. Qed.",
     ])
     if symbolic_sum_demands:
-        lines.extend([
-            "Example source_sum_demands_ok : forallb bound_expr_positiveb source_sum_demands = true.",
-            "Proof. vm_compute. reflexivity. Qed.",
-            "Theorem source_sum_demands_positive : forall demand,",
-            "  In demand source_sum_demands -> forall rho, 0 < eval_bound_expr rho demand.",
-            "Proof.",
-            "  intros demand H. apply bound_expr_positive_sound.",
-            "  pose proof source_sum_demands_ok as Hchecked.",
-            "  apply forallb_forall with (x := demand) in Hchecked; assumption.",
-            "Qed.",
-        ])
+        if isinstance(domain, GradeDomain) and domain in _MODAL_NONZERO_SPECS:
+            modal_dom, nonzero_b, nonzero_thm, zero_lit = _MODAL_NONZERO_SPECS[domain]
+            lines.extend([
+                f"Example source_sum_demands_ok : forallb {nonzero_b} source_sum_demands = true.",
+                "Proof. vm_compute. reflexivity. Qed.",
+                "Theorem source_sum_demands_positive : forall demand,",
+                f"  In demand source_sum_demands -> forall rho, eval_gexpr (D := {modal_dom}) rho demand <> {zero_lit}.",
+                "Proof.",
+                f"  intros demand H. apply {nonzero_thm}.",
+                "  pose proof source_sum_demands_ok as Hchecked.",
+                "  apply forallb_forall with (x := demand) in Hchecked; assumption.",
+                "Qed.",
+            ])
+        else:
+            lines.extend([
+                "Example source_sum_demands_ok : forallb bound_expr_positiveb source_sum_demands = true.",
+                "Proof. vm_compute. reflexivity. Qed.",
+                "Theorem source_sum_demands_positive : forall demand,",
+                "  In demand source_sum_demands -> forall rho, 0 < eval_bound_expr rho demand.",
+                "Proof.",
+                "  intros demand H. apply bound_expr_positive_sound.",
+                "  pose proof source_sum_demands_ok as Hchecked.",
+                "  apply forallb_forall with (x := demand) in Hchecked; assumption.",
+                "Qed.",
+            ])
     return "\n".join(lines) + "\n"
 
 
@@ -4534,7 +4878,7 @@ def _verdict(lowerer: _CoreLowerer, replay: subprocess.CompletedProcess[str]) ->
         (defn, name, uid, demand_kind)
         for defn in lowerer.definitions
         if not isinstance(defn.domain, CustomDomainSpec)
-        for _, _, name, uid, demand_kind in defn.symbolic_obligations
+        for _, _, name, uid, demand_kind, _ in defn.symbolic_obligations
     )
     for (defn, name, uid, demand_kind), sym_ok in zip(symbolic_binders, symbolic_eval, strict=True):
         if sym_ok is False:

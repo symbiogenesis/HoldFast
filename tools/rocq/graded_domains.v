@@ -1033,4 +1033,101 @@ Lemma gexpr_allows_mul_compat : forall (D : Domain) (a1 a2 b1 b2 : GradeExpr D),
   gexpr_allows a1 a2 -> gexpr_allows b1 b2 -> gexpr_allows (GMul a1 b1) (GMul a2 b2).
 Proof. intros D a1 a2 b1 b2 Ha Hb rho. cbn. apply mul_monotone; [apply Ha | apply Hb]. Qed.
 
+(* Finite-carrier modal nonzero checkers and soundness theorems *)
+
+Definition gexpr_nonzero_presenceb (e : GradeExpr Presence) : bool :=
+  eval_gexpr (D := Presence) (fun _ => false) e.
+
+Lemma presence_eval_monotone : forall rho (e : GradeExpr Presence),
+  presence_le (eval_gexpr (D := Presence) (fun _ => false) e) (eval_gexpr (D := Presence) rho e).
+Proof.
+  intros rho e. induction e; cbn.
+  - apply (allows_refl Presence).
+  - intro H. discriminate.
+  - apply (add_monotone Presence); assumption.
+  - apply (mul_monotone Presence); assumption.
+Qed.
+
+Theorem gexpr_nonzero_presence_sound : forall e,
+  gexpr_nonzero_presenceb e = true ->
+  forall rho, eval_gexpr (D := Presence) rho e <> false.
+Proof.
+  intros e H rho Hz. unfold gexpr_nonzero_presenceb in H.
+  pose proof (presence_eval_monotone rho e H) as Htrue.
+  rewrite Hz in Htrue. discriminate.
+Qed.
+
+Definition gexpr_nonzero_affineb (e : GradeExpr AffineBase) : bool :=
+  negb (lin_eqb (eval_gexpr (D := AffineBase) (fun _ => AZero) e) AZero).
+
+Lemma affine_eval_monotone : forall rho (e : GradeExpr AffineBase),
+  aff_le (eval_gexpr (D := AffineBase) (fun _ => AZero) e) (eval_gexpr (D := AffineBase) rho e).
+Proof.
+  intros rho e. induction e; cbn.
+  - apply (allows_refl AffineBase).
+  - exact I.
+  - apply (add_monotone AffineBase); assumption.
+  - apply (mul_monotone AffineBase); assumption.
+Qed.
+
+Theorem gexpr_nonzero_affine_sound : forall e,
+  gexpr_nonzero_affineb e = true ->
+  forall rho, eval_gexpr (D := AffineBase) rho e <> AZero.
+Proof.
+  intros e H rho Hz. unfold gexpr_nonzero_affineb in H.
+  apply negb_true_iff in H.
+  pose proof (affine_eval_monotone rho e) as Hle.
+  rewrite Hz in Hle.
+  destruct (eval_gexpr (D := AffineBase) (fun _ => AZero) e); cbn in *; try discriminate; contradiction.
+Qed.
+
+Definition gexpr_nonzero_linearb (e : GradeExpr LinearBase) : bool :=
+  negb (lin_eqb (eval_gexpr (D := LinearBase) (fun _ => LZero) e) LZero).
+
+Lemma linear_eval_monotone : forall rho (e : GradeExpr LinearBase),
+  aff_le (eval_gexpr (D := LinearBase) (fun _ => LZero) e) (eval_gexpr (D := LinearBase) rho e).
+Proof.
+  intros rho e. induction e; cbn.
+  - destruct q; exact I.
+  - exact I.
+  - apply (add_monotone AffineBase); assumption.
+  - apply (mul_monotone AffineBase); assumption.
+Qed.
+
+Theorem gexpr_nonzero_linear_sound : forall e,
+  gexpr_nonzero_linearb e = true ->
+  forall rho, eval_gexpr (D := LinearBase) rho e <> LZero.
+Proof.
+  intros e H rho Hz. unfold gexpr_nonzero_linearb in H.
+  apply negb_true_iff in H.
+  pose proof (linear_eval_monotone rho e) as Hle.
+  rewrite Hz in Hle.
+  destruct (eval_gexpr (D := LinearBase) (fun _ => LZero) e); cbn in *; try discriminate; contradiction.
+Qed.
+
+Definition gexpr_nonzero_securityb (e : GradeExpr SecurityBase) : bool :=
+  negb (sec_leb (eval_gexpr (D := SecurityBase) (fun _ => Lo) e) Lo).
+
+Lemma security_eval_monotone : forall rho (e : GradeExpr SecurityBase),
+  sec_le (eval_gexpr (D := SecurityBase) (fun _ => Lo) e) (eval_gexpr (D := SecurityBase) rho e).
+Proof.
+  intros rho e. induction e; cbn.
+  - apply (allows_refl SecurityBase).
+  - intro H. discriminate.
+  - apply (add_monotone SecurityBase); assumption.
+  - apply (mul_monotone SecurityBase); assumption.
+Qed.
+
+Theorem gexpr_nonzero_security_sound : forall e,
+  gexpr_nonzero_securityb e = true ->
+  forall rho, eval_gexpr (D := SecurityBase) rho e <> Lo.
+Proof.
+  intros e H rho Hz. unfold gexpr_nonzero_securityb in H.
+  apply negb_true_iff in H.
+  pose proof (security_eval_monotone rho e) as Hle.
+  rewrite Hz in Hle.
+  destruct (eval_gexpr (D := SecurityBase) (fun _ => Lo) e); cbn in *; try discriminate.
+  discriminate (Hle eq_refl).
+Qed.
+
 End GradedDomains.
