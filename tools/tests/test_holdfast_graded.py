@@ -71,6 +71,23 @@ def _closed_assumption_script(theorems: Iterable[str], *, report: str | None = N
     )
 
 
+def _compile_rocq(
+    directory: Path,
+    name: str,
+    *,
+    compiler: list[str] | None = None,
+    timeout: int = 60,
+) -> subprocess.CompletedProcess[str]:
+    result = rocq_cache.compile_cached_unit(
+        directory,
+        name,
+        compiler=[*proofenv.rocq_command(), "-q"] if compiler is None else compiler,
+        timeout=timeout,
+    )
+    ensure(result.returncode == 0, result.stderr)
+    return result
+
+
 def _replay(unit: str, module: str, proofs: tuple[str, ...], dependencies: tuple[str, ...] = (),
             generated: tuple[tuple[str, str], ...] = (), *,
             batch: rocq_cache.BatchChecker | None = None) -> None:
@@ -91,8 +108,7 @@ def _replay(unit: str, module: str, proofs: tuple[str, ...], dependencies: tuple
             f"Require Import {unit}.\n" + _closed_assumption_script(f"{module}.{name}" for name in proofs),
             encoding="utf-8",
         )
-        report = subprocess.run([*compile_unit, audit.name], cwd=directory, capture_output=True,
-                                text=True, encoding="utf-8", check=True, timeout=180)
+        report = _compile_rocq(directory, audit.name, compiler=compile_unit, timeout=180)
         solver_ledger.audit(report.stdout, 1, module, ())
         if batch is not None:
             batch.register(unit)
@@ -143,9 +159,7 @@ definition Nat ReadTwice(Nat n @ NatExact(4)) =>
             ensure(status == 0 and all(f"Graded replay {label}: SHA256" in output for label in labels), error)
             unit_text, _ = rocq_cache.use_cached_prelude(output, directory)
             proof.write_text(unit_text, encoding="utf-8")
-            kernel = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
-                                    capture_output=True, text=True, encoding="utf-8", check=False, timeout=30)
-            ensure(kernel.returncode == 0, kernel.stderr)
+            _compile_rocq(directory, proof.name, timeout=30)
         callback_header = "module Callback;\ndefinition Nat Call(Fn(Nat n @ NatExact(1)) -> Nat f @ NatExact(1)) => f(0);\n"
         callback_positive = directory / "CallbackPositive.hf"
         callback_positive.write_text(callback_header, encoding="utf-8")
@@ -153,9 +167,7 @@ definition Nat ReadTwice(Nat n @ NatExact(4)) =>
         ensure(status == 0 and "Graded replay Call NatExact: SHA256" in output, error)
         unit_text, _ = rocq_cache.use_cached_prelude(output, directory)
         proof.write_text(unit_text, encoding="utf-8")
-        kernel = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
-                                capture_output=True, text=True, encoding="utf-8", check=False, timeout=30)
-        ensure(kernel.returncode == 0, kernel.stderr)
+        _compile_rocq(directory, proof.name, timeout=30)
         box_interface = (
             closed_box
             + "definition Box<Nat, 2> Escape(Nat n @ NatExact(2)) => Box<Nat, 2>(n);\n"
@@ -168,9 +180,7 @@ definition Nat ReadTwice(Nat n @ NatExact(4)) =>
                                    for name in ("ReadTwice", "Escape", "UseEscape")), error)
         unit_text, _ = rocq_cache.use_cached_prelude(output, directory)
         proof.write_text(unit_text, encoding="utf-8")
-        kernel = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
-                                capture_output=True, text=True, encoding="utf-8", check=False, timeout=30)
-        ensure(kernel.returncode == 0, kernel.stderr)
+        _compile_rocq(directory, proof.name, timeout=30)
         for candidate, message in (
             ((fixtures / "graded-dependent.hf").read_text(encoding="utf-8")
              .replace("NatExact(4)", "NatExact(3)"), "fails exact computation demand"),
@@ -218,9 +228,7 @@ Example run_doubles_seed : forall n, holdfast_d2_Run n = n + n.
 Proof. reflexivity. Qed.
 """, directory)
             proof.write_text(unit_text, encoding="utf-8")
-            kernel = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
-                                    capture_output=True, text=True, check=False, timeout=30)
-            ensure(kernel.returncode == 0, kernel.stderr)
+            _compile_rocq(directory, proof.name, timeout=30)
 
             status, output, error = _source_command(candidate, "Route", "--domain", domain)
             ensure(status == 0, error)
@@ -272,9 +280,7 @@ Example keep_shape : forall n (values : holdfast_Vec nat (n + n)),
 Proof. reflexivity. Qed.
 """, directory)
             proof.write_text(unit_text, encoding="utf-8")
-            replay = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
-                                    capture_output=True, text=True, check=False, timeout=30)
-            ensure(replay.returncode == 0, replay.stderr)
+            _compile_rocq(directory, proof.name, timeout=30)
 
             for name, expected_n in (("Repeat", ("n", repeat_n, 0)), ("Unused", ("n", 0, 0))):
                 status, output, error = _source_command(candidate, name, "--domain", domain)
@@ -337,9 +343,7 @@ Example local_callback_keeps_index : forall n (values : holdfast_Vec nat (n + n)
 Proof. reflexivity. Qed.
 """, directory)
             proof.write_text(unit_text, encoding="utf-8")
-            replay = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
-                                    capture_output=True, text=True, encoding="utf-8", check=False, timeout=30)
-            ensure(replay.returncode == 0, replay.stderr)
+            _compile_rocq(directory, proof.name, timeout=30)
 
             for name, expected_demand, index_uses in (
                 ("CopyAndOpen", [("packed", 1, 2), ("values", 1, 0)], 1),
@@ -519,9 +523,7 @@ Proof. reflexivity. Qed.
 Print Assumptions keep_double_returns_values.
 """, directory)
             proof.write_text(unit_text, encoding="utf-8")
-            kernel = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
-                                    capture_output=True, text=True, encoding="utf-8", check=False, timeout=30)
-            ensure(kernel.returncode == 0, kernel.stderr)
+            kernel = _compile_rocq(directory, proof.name, timeout=30)
             solver_ledger.audit(kernel.stdout, 1, f"GradedTypeIdentity_{domain}", ())
 
         for declaration, original, replacement, failure in (
@@ -625,9 +627,7 @@ Proof. reflexivity. Qed.
 Print Assumptions keep_double_id.
 """, directory)
         proof.write_text(unit_text, encoding="utf-8")
-        kernel = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
-                                capture_output=True, text=True, encoding="utf-8", check=False, timeout=30)
-        ensure(kernel.returncode == 0, kernel.stderr)
+        kernel = _compile_rocq(directory, proof.name, timeout=30)
         solver_ledger.audit(kernel.stdout, 1, "GradedTypeGrades", ())
 
         for original, replacement, failure in (
@@ -957,8 +957,7 @@ public definition Box<T, (q * r)> NestedMul<T, grade q : NatExact, grade r : Nat
             if line.startswith("Theorem ") and "_erased_" in line and "_correspondence" in line
         )
         ensure(erased_count >= 5, f"expected >= 5 CBV erasure correspondence theorems, got {erased_count}")
-        rc = subprocess.run([*proofenv.rocq_command(), "-q", poly_v.name], cwd=directory,
-                            capture_output=True, text=True, encoding="utf-8", check=True, timeout=60)
+        rc = _compile_rocq(directory, poly_v.name, timeout=60)
         solver_ledger.audit(rc.stdout, erased_count, "GradedDomainsPoly CBV erasure", ())
 
         # Elaborate graded-inductive-families.hf (GFin & MyVec) and compile in Rocq
@@ -967,8 +966,7 @@ public definition Box<T, (q * r)> NestedMul<T, grade q : NatExact, grade r : Nat
         ind_text, _ = rocq_cache.use_cached_prelude(out_i, directory)
         ind_v = directory / "IndCheck.v"
         ind_v.write_text(ind_text, encoding="utf-8")
-        subprocess.run([*proofenv.rocq_command(), "-q", ind_v.name], cwd=directory,
-                       capture_output=True, text=True, encoding="utf-8", check=True, timeout=60)
+        _compile_rocq(directory, ind_v.name, timeout=60)
 
         # CLI derive-combinator & synthesize-graded with --verify-rocq
         for cli_args in (
@@ -1024,8 +1022,7 @@ def _q25cb_zero_type_use_skip_and_benchmark() -> None:
         )
         v = directory / "Q25cbVerify.v"
         v.write_text(v_text, encoding="utf-8")
-        rc = subprocess.run([*proofenv.rocq_command(), "-q", v.name], cwd=directory,
-                            capture_output=True, text=True, encoding="utf-8", check=True, timeout=60)
+        rc = _compile_rocq(directory, v.name, timeout=60)
         solver_ledger.audit(rc.stdout, len(corresp), "Q25cb CBV erasure", ())
 
 
@@ -1169,15 +1166,7 @@ def _q25cb_package_scale_study() -> None:
             + "".join(f"Print Assumptions {thm}.\n" for thm in corresp),
             encoding="utf-8",
         )
-        rc = subprocess.run(
-            [*compiler, audit_file.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=60,
-        )
+        rc = _compile_rocq(directory, audit_file.name, compiler=compiler, timeout=60)
         solver_ledger.audit(rc.stdout, len(corresp), "Q25cb package CBV erasure", ())
         axioms = rocq_cache.check_kernel(directory, ["q25cbprovider", "q25cbrelay", "q25cbclient"])
         ensure(not axioms, f"rocqchk reported unexpected axioms: {axioms}")

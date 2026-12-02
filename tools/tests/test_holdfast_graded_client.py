@@ -21,6 +21,25 @@ from toolchain.cli.holdfast_parser import main as parser_main
 INDEPENDENT_CASES = True
 
 
+def _compile_rocq(
+    directory: Path,
+    name: str,
+    *,
+    compiler: list[str] | None = None,
+    timeout: int = 60,
+    redirect_outputs: tuple[str, ...] = (),
+) -> subprocess.CompletedProcess[str]:
+    result = rocq_cache.compile_cached_unit(
+        directory,
+        name,
+        compiler=[*proofenv.rocq_command(), "-q"] if compiler is None else compiler,
+        timeout=timeout,
+        redirect_outputs=redirect_outputs,
+    )
+    ensure(result.returncode == 0, result.stderr)
+    return result
+
+
 def _type_irrelevance() -> None:
     audited = (
         "zero_type_use",
@@ -41,8 +60,7 @@ def _type_irrelevance() -> None:
         audit = directory / "TypeUseAudit.v"
         audit.write_text("Require Import graded_type_irrelevance.\n" + "".join(
             f"Print Assumptions GradedTypeIrrelevance.{name}.\n" for name in audited), encoding="utf-8")
-        result = subprocess.run([*compiler, audit.name], cwd=directory, capture_output=True,
-                                text=True, encoding="utf-8", check=True, timeout=30)
+        result = _compile_rocq(directory, audit.name, compiler=compiler, timeout=30)
         solver_ledger.audit(result.stdout, len(audited), "GradedTypeIrrelevance", ())
         rocq_cache.check_kernel(directory, ["graded_type_irrelevance"])
 
@@ -77,8 +95,7 @@ Print Assumptions stereo_route_returns_samples.
 """ + "".join(f"Print Assumptions {thm}.\n" for thm in erased_theorems), directory)
     proof.write_text(unit_text, encoding="utf-8")
     started = time.perf_counter()
-    checked = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
-                             capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+    checked = _compile_rocq(directory, proof.name, timeout=30)
     elapsed = time.perf_counter() - started
     solver_ledger.audit(checked.stdout, 1 + len(erased_theorems), f"{name} behavior", ())
     return elapsed
@@ -488,8 +505,7 @@ Print Assumptions route_preserves_values.
             workspace,
         )
         (workspace / "DependentCallback.v").write_text(proof, encoding="utf-8")
-        replay = subprocess.run([*proofenv.rocq_command(), "-q", "DependentCallback.v"], cwd=workspace,
-                                capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+        replay = _compile_rocq(workspace, "DependentCallback.v", timeout=30)
         solver_ledger.audit(replay.stdout, 1, "DependentClient", ())
         rocq_cache.check_kernel(workspace, ["DependentCallback"])
 
@@ -636,9 +652,8 @@ Proof. vm_compute. repeat split. Qed.
 Redirect "LockedSubstitutionAssumptions" Print Assumptions locked_substitution_agrees.
 """
     unit.write_text(proof, encoding="utf-8")
-    replay = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True,
-                            text=True, encoding="utf-8", check=False, timeout=30)
-    ensure(replay.returncode == 0, replay.stderr)
+    _compile_rocq(directory, unit.name, compiler=compiler, timeout=30,
+                  redirect_outputs=("LockedSubstitutionAssumptions.out",))
     solver_ledger.audit((directory / "LockedSubstitutionAssumptions.out").read_text(encoding="utf-8"),
                         1, "locked substitution", ())
     rocq_cache.check_kernel(directory, ["LockedSubstitution"])
@@ -731,8 +746,7 @@ Print Assumptions pair_callback_uses_both_fields.
 """, workspace)
             unit = f"Frame{domain}"
             (workspace / f"{unit}.v").write_text(proof, encoding="utf-8")
-            replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
-                                    capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+            replay = _compile_rocq(workspace, f"{unit}.v", timeout=30)
             solver_ledger.audit(replay.stdout, 2, unit, ())
             kernel_units.append(unit)
 
@@ -823,8 +837,7 @@ Print Assumptions frame_round_trip.
 """, workspace)
             unit = f"Frame{domain}"
             (workspace / f"{unit}.v").write_text(proof, encoding="utf-8")
-            replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
-                                    capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+            replay = _compile_rocq(workspace, f"{unit}.v", timeout=30)
             solver_ledger.audit(replay.stdout, 1, unit, ())
             kernel_units.append(unit)
 
@@ -954,8 +967,7 @@ Print Assumptions frame_copy_round_trip.
 """, workspace)
             unit = f"PolymorphicFrame{domain}"
             (workspace / f"{unit}.v").write_text(proof, encoding="utf-8")
-            replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
-                                    capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+            replay = _compile_rocq(workspace, f"{unit}.v", timeout=30)
             solver_ledger.audit(replay.stdout, 2, unit, ())
             kernel_units.append(unit)
 
@@ -1075,8 +1087,7 @@ Print Assumptions read_record_extent.
 """, workspace)
             unit = f"SampleProjection{domain}"
             (workspace / f"{unit}.v").write_text(verified, encoding="utf-8")
-            replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
-                                    capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+            replay = _compile_rocq(workspace, f"{unit}.v", timeout=30)
             solver_ledger.audit(replay.stdout, 1, unit, ())
             kernel_units.append(unit)
 
@@ -1157,8 +1168,7 @@ Print Assumptions round_trip_doubles.
             proof_dir,
         )
         (proof_dir / "BoxVerify.v").write_text(box_verify, encoding="utf-8")
-        replay = subprocess.run([*proofenv.rocq_command(), "-q", "BoxVerify.v"], cwd=proof_dir,
-                                capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+        replay = _compile_rocq(proof_dir, "BoxVerify.v", timeout=30)
         solver_ledger.audit(replay.stdout, 1, "BoxClient", ())
 
         client.write_text("module BoxClient;\nimport BoxProvider { Box, Pack, Unpack };\n"
@@ -1268,8 +1278,7 @@ Print Assumptions qualified_box_value.
 Print Assumptions qualified_box_index.
 """, workspace)
         (workspace / "BoxProjection.v").write_text(verification, encoding="utf-8")
-        replay = subprocess.run([*proofenv.rocq_command(), "-q", "BoxProjection.v"], cwd=workspace,
-                                capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+        replay = _compile_rocq(workspace, "BoxProjection.v", timeout=30)
         solver_ledger.audit(replay.stdout, 2, "qualified Box projection", ())
 
         source = client.read_text(encoding="utf-8")
@@ -1402,8 +1411,7 @@ Print Assumptions open_box_offset.
 """, workspace)
             unit = f"BoxProjection{domain}"
             (workspace / f"{unit}.v").write_text(verified, encoding="utf-8")
-            replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
-                                    capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+            replay = _compile_rocq(workspace, f"{unit}.v", timeout=30)
             solver_ledger.audit(replay.stdout, 3, unit, ())
             kernel_units.append(unit)
 
@@ -1543,8 +1551,7 @@ Print Assumptions sum_motive_specializes_callbacks.
 """, workspace)
             unit = f"SumCallback{domain}"
             (workspace / f"{unit}.v").write_text(proof, encoding="utf-8")
-            replay = subprocess.run([*proofenv.rocq_command(), "-q", f"{unit}.v"], cwd=workspace,
-                                    capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+            replay = _compile_rocq(workspace, f"{unit}.v", timeout=30)
             solver_ledger.audit(replay.stdout, 2, unit, ())
             kernel_units.append(unit)
 
@@ -1613,8 +1620,7 @@ Proof. split; reflexivity. Qed.
     )
     proof.write_text(unit_text, encoding="utf-8")
     started = time.perf_counter()
-    checked = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
-                             capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+    checked = _compile_rocq(directory, proof.name, timeout=30)
     elapsed = time.perf_counter() - started
     solver_ledger.audit(checked.stdout, len(audits) + len(erased_theorems), f"{name} behavior", ())
     return elapsed
@@ -1796,8 +1802,7 @@ Print Assumptions client_route_independent_of_audit_len.
             pkg_rocq,
         )
         (pkg_rocq / "ClientVerify.v").write_text(client_verify, encoding="utf-8")
-        replay = subprocess.run([*proofenv.rocq_command(), "-q", "ClientVerify.v"], cwd=pkg_rocq,
-                                capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+        replay = _compile_rocq(pkg_rocq, "ClientVerify.v", timeout=30)
         solver_ledger.audit(replay.stdout, 1, "TelemetryClient", ())
 
         # 1. Provider computation edit: stale lock refusal, then computation demand failure.

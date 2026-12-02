@@ -2,10 +2,11 @@
 """Audit mechanized GrTT metatheory, symbolic semiring polymorphism, and erasure proofs."""
 
 import json
-import subprocess
+import os
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from functools import cache, partial
 from pathlib import Path
@@ -136,13 +137,40 @@ def _replay_grtt_core(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     )
 
 
-def _audit_erasure_proof(proof: Path, compiler: list[str], batch: rocq_cache.BatchChecker, *reports: str) -> None:
-    replay = subprocess.run([*compiler, proof.name], cwd=proof.parent, capture_output=True,
-                            text=True, encoding="utf-8", check=False, timeout=30)
+def _compile_and_audit_one(proof: Path, compiler: list[str], reports: Sequence[str]) -> str:
+    replay = rocq_cache.compile_cached_unit(
+        proof.parent,
+        proof.name,
+        compiler=compiler,
+        timeout=60,
+        redirect_outputs=reports,
+    )
     ensure(replay.returncode == 0, replay.stderr)
     for report in reports:
         solver_ledger.audit(proof.with_name(report).read_text(encoding="utf-8"), 1, proof.stem, ())
-    batch.register(proof.stem)
+    return proof.stem
+
+
+def _audit_erasure_proof(proof: Path, compiler: list[str], batch: rocq_cache.BatchChecker, *reports: str) -> None:
+    batch.register(_compile_and_audit_one(proof, compiler, reports))
+
+
+def _audit_erasure_proofs_parallel(
+    jobs: Sequence[tuple[Path, tuple[str, ...]]],
+    compiler: list[str],
+    batch: rocq_cache.BatchChecker,
+) -> None:
+    if not jobs:
+        return
+    if len(jobs) == 1:
+        proof, reports = jobs[0]
+        _audit_erasure_proof(proof, compiler, batch, *reports)
+        return
+    workers = min(os.process_cpu_count() or 1, len(jobs))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        stems = list(pool.map(lambda job: _compile_and_audit_one(job[0], compiler, job[1]), jobs))
+    for stem in stems:
+        batch.register(stem)
 
 
 def _source_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
@@ -158,6 +186,7 @@ definition Nat Run(Nat ignored @ NatExact(0), Nat seed @ NatExact(2)) =>
 """
     compiler = [*proofenv.rocq_command(), "-q"]
     directory = batch.work_dir
+    audit_jobs: list[tuple[Path, tuple[str, ...]]] = []
     for domain, check, bridge, law in (
         ("NatExact", "source_check_closed", "core_source_erasure_sound", "nat_exact_erasure"),
         ("NatBound", "source_check_core_sub []", "core_source_sub_erasure_sound", "nat_bound_erasure"),
@@ -201,7 +230,8 @@ Qed.
 
 Redirect "Assumptions{domain}" Print Assumptions call_erased.
 """, encoding="utf-8")
-        _audit_erasure_proof(proof, compiler, batch, f"Assumptions{domain}.out")
+        audit_jobs.append((proof, (f"Assumptions{domain}.out",)))
+    _audit_erasure_proofs_parallel(audit_jobs, compiler, batch)
 
 
 def _open_source_erasure_composition(*, batch: rocq_cache.BatchChecker) -> None:
@@ -222,6 +252,7 @@ definition Nat Call(Fn(Nat x @ NatExact(1)) -> Nat callback @ NatExact(1)) => ca
 """
     compiler = [*proofenv.rocq_command(), "-q"]
     directory = batch.work_dir
+    audit_jobs: list[tuple[Path, tuple[str, ...]]] = []
     for domain, check, bridge, law in (
         ("NatExact", "source_check_core", "core_source_open_erasure_sound", "nat_exact_erasure"),
         ("NatBound", "source_check_core_sub", "core_source_open_sub_erasure_sound", "nat_bound_erasure"),
@@ -316,7 +347,8 @@ Qed.
 
 Redirect "{domain}OpenAssumptions" Print Assumptions open_callback_replay.
 """, encoding="utf-8")
-        _audit_erasure_proof(proof, compiler, batch, f"{domain}OpenAssumptions.out")
+        audit_jobs.append((proof, (f"{domain}OpenAssumptions.out",)))
+    _audit_erasure_proofs_parallel(audit_jobs, compiler, batch)
 
 
 def _asymmetric_record_erasure_replay(*, batch: rocq_cache.BatchChecker) -> None:
@@ -394,6 +426,7 @@ definition Nat Observe(
 """
     compiler = [*proofenv.rocq_command(), "-q"]
     directory = batch.work_dir
+    audit_jobs: list[tuple[Path, tuple[str, ...]]] = []
     for domain, allowance, check, bridge, law in (
         ("NatExact", 2, "source_check_core", "core_source_cbv_erasure_sound", "nat_exact_erasure"),
         ("NatBound", 3, "source_check_core_sub", "core_source_sub_cbv_erasure_sound", "nat_bound_erasure"),
@@ -430,7 +463,7 @@ Definition body : cidx _D := CIdxAdd (CIdxAdd (CIdxVar 2) (CIdxVar 2)) (CIdxVar 
 
 Example retains_only_used_values :
   map (fun arg => erased_retain (erase_core_cbv_arg arg)) (arguments 0 0 None) = [true; false; true].
-Proof. reflexivity. Qed.
+Proof. vm_compute. reflexivity. Qed.
 
 Lemma checked_source : {check} [] source_closed_term_1 source_closed_type_1 = Ok [[]; []; []].
 Proof. exact (f_equal (fun checks => hd (Ok []) checks) source_checks_match). Qed.
@@ -453,14 +486,14 @@ Theorem return_keeps_ordered_evaluations :
      core_trace := [CoreArgEvent 1; CoreArgReturned 3; CoreArgEvent 3; CoreArgReturned 8;
                     CoreArgEvent 8; CoreArgReturned 15];
      core_result := CoreReturned 21 |}}.
-Proof. rewrite evaluations_agree. reflexivity. Qed.
+Proof. rewrite evaluations_agree. vm_compute. reflexivity. Qed.
 
 Theorem zero_use_failure_keeps_prefix_and_skips_suffix :
   erased_core_cbv_eval (arguments 0 0 (Some 11)) [] body 1 =
   {{| core_final_state := 8;
      core_trace := [CoreArgEvent 1; CoreArgReturned 3; CoreArgEvent 3];
      core_result := CoreFailed 11 |}}.
-Proof. rewrite evaluations_agree. reflexivity. Qed.
+Proof. rewrite evaluations_agree. vm_compute. reflexivity. Qed.
 
 Lemma ignored_results_agree : forall left right failure,
   Forall2 core_cbv_arguments_agree (arguments 0 left failure) (arguments 0 right failure).
@@ -514,7 +547,7 @@ Definition scoped_execution failure := erased_core_cbv_eval (scoped_arguments fa
 
 Example scoped_erasure_keeps_only_used_values :
   map (fun arg => erased_retain (erase_core_cbv_arg arg)) (scoped_arguments None) = [true; false; true].
-Proof. reflexivity. Qed.
+Proof. vm_compute. reflexivity. Qed.
 
 Lemma scoped_evaluations_agree : forall failure,
   scoped_execution failure = evaluate_core_cbv (scoped_arguments failure) [] body initial_owner.
@@ -566,11 +599,15 @@ Redirect "{domain}ScopedFrameAssumptions" Print Assumptions scoped_restores_owne
 Redirect "{domain}ScopedReturnAssumptions" Print Assumptions scoped_return_preserves_order_and_writeback.
 Redirect "{domain}ScopedFailureAssumptions" Print Assumptions scoped_zero_use_failure_restores_before_skipping_suffix.
 """, encoding="utf-8")
-        _audit_erasure_proof(
-            proof, compiler, batch, f"{domain}ReturnAssumptions.out", f"{domain}FailureAssumptions.out",
-            f"{domain}ObservationAssumptions.out", f"{domain}ScopedFrameAssumptions.out",
-            f"{domain}ScopedReturnAssumptions.out", f"{domain}ScopedFailureAssumptions.out",
-        )
+        audit_jobs.append((
+            proof,
+            (
+                f"{domain}ReturnAssumptions.out", f"{domain}FailureAssumptions.out",
+                f"{domain}ObservationAssumptions.out", f"{domain}ScopedFrameAssumptions.out",
+                f"{domain}ScopedReturnAssumptions.out", f"{domain}ScopedFailureAssumptions.out",
+            ),
+        ))
+    _audit_erasure_proofs_parallel(audit_jobs, compiler, batch)
 
 
 def _source_scoped_box_replay(*, batch: rocq_cache.BatchChecker) -> None:
@@ -588,6 +625,7 @@ definition Nat Observe(Box<Nat, ALLOWANCE> packed @ DOMAIN(1)) =>
     };
 """
     compiler = [*proofenv.rocq_command(), "-q"]
+    audit_jobs: list[tuple[Path, tuple[str, ...]]] = []
     for domain, repeated, law in (("NatExact", 2, "nat_exact_erasure"), ("NatBound", 3, "nat_bound_erasure")):
         for allowance, body, source_value, returned, erased_payload in (
             (0, "9", "9", 9, "EVErased"), (repeated, "n + n", "payload + payload", 12, "EVNat 6"),
@@ -614,7 +652,7 @@ Definition opened failure :=
   evaluate_erased_slice_box (D := _D) 16 1 {allowance} source_open_term_1 (argument failure) initial_owner.
 
 Example payload_representation : erased_slice_box (D := _D) {allowance} 6 = EVBox ({erased_payload}).
-Proof. reflexivity. Qed.
+Proof. vm_compute. reflexivity. Qed.
 
 Example local_type_demand_retains_both_extent_occurrences :
   match source_open_term_1 with
@@ -649,14 +687,14 @@ Theorem scoped_box_returns_after_writeback_and_restoration :
   opened None = {{| final_state := expected_final; trace := expected_trace; result := Returned {returned} |}}.
 Proof.
   rewrite (proj1 (scoped_box_preserves_execution_and_frame None)).
-  reflexivity.
+  vm_compute. reflexivity.
 Qed.
 
 Theorem scoped_box_failure_preserves_writeback_and_restoration :
   opened (Some 11) = {{| final_state := expected_final; trace := expected_trace; result := Failed 11 |}}.
 Proof.
   rewrite (proj1 (scoped_box_preserves_execution_and_frame (Some 11))).
-  reflexivity.
+  vm_compute. reflexivity.
 Qed.
 
 Redirect "{name}Return" Print Assumptions scoped_box_returns_after_writeback_and_restoration.
@@ -682,7 +720,7 @@ Theorem nested_box_preserves_execution_and_frame : forall owner offset failure,
 Proof.
   intros owner offset failure. cbn zeta. unfold nested_opened.
   assert (checked : source_check_core_sub source_open_env_1 source_open_term_1 CNat = Ok [[1]; [0]; [0]; []])
-    by reflexivity.
+    by (vm_compute; reflexivity).
   assert (well_formed : erasure_wf_cterm source_open_env_1 source_open_term_1) by (cbn; tauto).
   assert (returns : forall payload, exists value,
     eval_cterm 16 (nested_box_input payload) source_open_term_1 = Some (RNat value)).
@@ -703,28 +741,32 @@ Definition nested_trace := [SliceBorrowed (at_index 1) (at_index 3); SliceBorrow
 Theorem nested_box_reuses_one_evaluation_and_restores_both_loans :
   nested_opened (run_nested_slice_argument (nested_argument 1 None) initial_owner) =
     {{| final_state := nested_final; trace := nested_trace; result := Returned {nested_returned} |}}.
-Proof. rewrite (proj1 (nested_box_preserves_execution_and_frame initial_owner 1 None)). reflexivity. Qed.
+Proof. rewrite (proj1 (nested_box_preserves_execution_and_frame initial_owner 1 None)). vm_compute. reflexivity. Qed.
 
 Theorem nested_argument_failure_keeps_writeback_and_both_restorations :
   nested_opened (run_nested_slice_argument (nested_argument 1 (Some 11)) initial_owner) =
     {{| final_state := nested_final; trace := nested_trace; result := Failed 11 |}}.
-Proof. rewrite (proj1 (nested_box_preserves_execution_and_frame initial_owner 1 (Some 11))). reflexivity. Qed.
+Proof. rewrite (proj1 (nested_box_preserves_execution_and_frame initial_owner 1 (Some 11))). vm_compute. reflexivity. Qed.
 
 Theorem invalid_inner_range_restores_only_the_outer_loan :
   nested_opened (run_nested_slice_argument (nested_argument 2 None) initial_owner) =
     {{| final_state := initial_owner; trace := [SliceBorrowed (at_index 1) (at_index 3); OwnerRestored];
        result := Failed 0 |}}.
-Proof. rewrite (proj1 (nested_box_preserves_execution_and_frame initial_owner 2 None)). reflexivity. Qed.
+Proof. rewrite (proj1 (nested_box_preserves_execution_and_frame initial_owner 2 None)). vm_compute. reflexivity. Qed.
 
 Redirect "{name}NestedFrame" Print Assumptions nested_box_preserves_execution_and_frame.
 Redirect "{name}NestedReturn" Print Assumptions nested_box_reuses_one_evaluation_and_restores_both_loans.
 Redirect "{name}NestedFailure" Print Assumptions nested_argument_failure_keeps_writeback_and_both_restorations.
 Redirect "{name}InnerRefusal" Print Assumptions invalid_inner_range_restores_only_the_outer_loan.
 """, encoding="utf-8")
-            _audit_erasure_proof(
-                proof, compiler, batch, f"{name}Return.out", f"{name}Failure.out", f"{name}NestedFrame.out",
-                f"{name}NestedReturn.out", f"{name}NestedFailure.out", f"{name}InnerRefusal.out",
-            )
+            audit_jobs.append((
+                proof,
+                (
+                    f"{name}Return.out", f"{name}Failure.out", f"{name}NestedFrame.out",
+                    f"{name}NestedReturn.out", f"{name}NestedFailure.out", f"{name}InnerRefusal.out",
+                ),
+            ))
+    _audit_erasure_proofs_parallel(audit_jobs, compiler, batch)
 
 
 def _source_scoped_record_replay(*, batch: rocq_cache.BatchChecker) -> None:
@@ -742,6 +784,7 @@ definition Nat Observe(Nat extent @ DOMAIN(ALLOWANCE)) =>
     };
 """
     compiler = [*proofenv.rocq_command(), "-q"]
+    audit_jobs: list[tuple[Path, tuple[str, ...]]] = []
     for domain, repeated, law in (("NatExact", 2, "nat_exact_erasure"), ("NatBound", 3, "nat_bound_erasure")):
         for allowance, counter, value, returned, alternate_returned in (
             (0, "4", "8", 8, 8), (repeated, "extent", "payload + payload", 12, 20),
@@ -817,23 +860,24 @@ Definition expected_trace := [SliceBorrowed (at_index 1) (at_index 2);
 
 Theorem scoped_record_returns_after_writeback_and_restoration :
   opened initial_owner None = {{| final_state := expected_final; trace := expected_trace; result := Returned {returned} |}}.
-Proof. rewrite (proj1 (scoped_record_preserves_execution_and_frame initial_owner None)). reflexivity. Qed.
+Proof. rewrite (proj1 (scoped_record_preserves_execution_and_frame initial_owner None)). vm_compute. reflexivity. Qed.
 
 Theorem scoped_record_failure_preserves_writeback_and_restoration :
   opened initial_owner (Some 11) = {{| final_state := expected_final; trace := expected_trace; result := Failed 11 |}}.
-Proof. rewrite (proj1 (scoped_record_preserves_execution_and_frame initial_owner (Some 11))). reflexivity. Qed.
+Proof. rewrite (proj1 (scoped_record_preserves_execution_and_frame initial_owner (Some 11))). vm_compute. reflexivity. Qed.
 
 Theorem changed_payload_observation :
   let actual := opened (span_write initial_owner (at_index 2) (byte 10)) None in
   (trace actual, result actual) = (expected_trace, Returned {alternate_returned}).
-Proof. reflexivity. Qed.
+Proof. vm_compute. reflexivity. Qed.
 
 """ + _closed_assumption_script((
                 "changed_payload_observation",
                 "scoped_record_returns_after_writeback_and_restoration",
                 "scoped_record_failure_preserves_writeback_and_restoration",
             ), report=f"{name}Assumptions"), encoding="utf-8")
-            _audit_erasure_proof(proof, compiler, batch, f"{name}Assumptions.out")
+            audit_jobs.append((proof, (f"{name}Assumptions.out",)))
+    _audit_erasure_proofs_parallel(audit_jobs, compiler, batch)
 
 
 def _source_scoped_sum_replay(*, batch: rocq_cache.BatchChecker) -> None:
@@ -860,6 +904,7 @@ definition Nat Decode(Reading<Box<Nat, 0>, Box<Nat, ALLOWANCE>> reading @ DOMAIN
     };
 """
     compiler = [*proofenv.rocq_command(), "-q"]
+    audit_jobs: list[tuple[Path, tuple[str, ...]]] = []
     for domain, allowance, law in (("NatExact", 2, "nat_exact_erasure"), ("NatBound", 3, "nat_bound_erasure")):
         name = f"{domain}ScopedSum"
         candidate = batch.work_dir / f"{name}.hf"
@@ -904,7 +949,7 @@ Proof. vm_compute. reflexivity. Qed.
 Example sum_erasure_preserves_tags_and_retains_only_the_sampled_payload :
   erased_input false 6 = [EVInl (EVBox EVErased)] /\\
   erased_input true 6 = [EVInr (EVBox (EVNat 6))].
-Proof. split; reflexivity. Qed.
+Proof. split; vm_compute; reflexivity. Qed.
 
 Definition sum_shape := DSum (DBox (D := _D) 0 DNat) (DBox (D := _D) {allowance} DNat).
 
@@ -933,7 +978,7 @@ Proof.
   eapply checked_slice_consumer_erasure_preserves_owner with
     (theta := [sum_shape]) (rows := [[1]; [0]; [0]; []]).
   - exact {law}.
-  - reflexivity.
+  - vm_compute. reflexivity.
   - cbn; tauto.
   - apply sum_inputs_related.
   - intros payload _. destruct sampled; [exists (payload + payload) | exists 4]; reflexivity.
@@ -949,7 +994,7 @@ Theorem both_sum_alternatives_return_after_restoration : forall sampled,
        result := Returned (if sampled then 12 else 4) |}}.
 Proof.
   intro sampled. rewrite (proj1 (scoped_sum_preserves_execution_and_frame sampled initial_owner None)).
-  destruct sampled; reflexivity.
+  destruct sampled; vm_compute; reflexivity.
 Qed.
 
 Theorem failing_sum_argument_keeps_writeback_and_restoration : forall sampled,
@@ -957,7 +1002,7 @@ Theorem failing_sum_argument_keeps_writeback_and_restoration : forall sampled,
     {{| final_state := expected_final; trace := expected_trace; result := Failed 11 |}}.
 Proof.
   intro sampled. rewrite (proj1 (scoped_sum_preserves_execution_and_frame sampled initial_owner (Some 11))).
-  destruct sampled; reflexivity.
+  destruct sampled; vm_compute; reflexivity.
 Qed.
 
 Definition changed_owner := span_write initial_owner (at_index 2) (byte 10).
@@ -975,7 +1020,7 @@ Proof.
   apply (checked_scoped_consumer_observations_agree _D 16 [sum_shape] source_open_env_1
     source_open_term_1 [[1]; [0]; [0]; []]).
   - exact {law}.
-  - reflexivity.
+  - vm_compute. reflexivity.
   - cbn; tauto.
   - split; [reflexivity |]. intro index.
     change (span_read expected_final index =
@@ -995,7 +1040,7 @@ Qed.
 Theorem changing_the_sampled_byte_changes_the_result :
   (trace (decoded true changed_owner None), result (decoded true changed_owner None)) =
   (expected_trace, Returned 20).
-Proof. reflexivity. Qed.
+Proof. vm_compute. reflexivity. Qed.
 
 Redirect "{name}Frame" Print Assumptions scoped_sum_preserves_execution_and_frame.
 Redirect "{name}Return" Print Assumptions both_sum_alternatives_return_after_restoration.
@@ -1003,10 +1048,14 @@ Redirect "{name}Failure" Print Assumptions failing_sum_argument_keeps_writeback_
 Redirect "{name}Erased" Print Assumptions changing_the_erased_byte_preserves_source_observations.
 Redirect "{name}Changed" Print Assumptions changing_the_sampled_byte_changes_the_result.
 """, encoding="utf-8")
-        _audit_erasure_proof(
-            proof, compiler, batch, f"{name}Frame.out", f"{name}Return.out", f"{name}Failure.out",
-            f"{name}Erased.out", f"{name}Changed.out",
-        )
+        audit_jobs.append((
+            proof,
+            (
+                f"{name}Frame.out", f"{name}Return.out", f"{name}Failure.out",
+                f"{name}Erased.out", f"{name}Changed.out",
+            ),
+        ))
+    _audit_erasure_proofs_parallel(audit_jobs, compiler, batch)
 
 
 def _source_scoped_record_reborrow_replay(*, batch: rocq_cache.BatchChecker) -> None:
@@ -1024,6 +1073,7 @@ definition Nat Observe(Nat extent @ DOMAIN(0), Nat sample @ DOMAIN(ALLOWANCE)) =
     };
 """
     compiler = [*proofenv.rocq_command(), "-q"]
+    audit_jobs: list[tuple[Path, tuple[str, ...]]] = []
     for domain, allowance, law in (("NatExact", 2, "nat_exact_erasure"), ("NatBound", 3, "nat_bound_erasure")):
         name = f"{domain}ScopedRecordReborrow"
         candidate = batch.work_dir / f"{name}.hf"
@@ -1115,7 +1165,7 @@ Definition counter_trace := [SliceBorrowed (at_index 2) (at_index 2);
 Theorem reborrow_reads_the_restored_write :
   evaluated initial_owner None None =
     {{| final_state := after_counter initial_owner; trace := extent_trace ++ counter_trace; result := Returned 30 |}}.
-Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_owner None None)). reflexivity. Qed.
+Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_owner None None)). vm_compute. reflexivity. Qed.
 
 Definition changed_extent_owner := span_write initial_owner (at_index 3) (byte 10).
 
@@ -1166,12 +1216,12 @@ Qed.
 Theorem zero_use_argument_failure_skips_reborrow :
   evaluated initial_owner (Some 11) None =
     {{| final_state := after_extent initial_owner; trace := extent_trace; result := Failed 11 |}}.
-Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_owner (Some 11) None)). reflexivity. Qed.
+Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_owner (Some 11) None)). vm_compute. reflexivity. Qed.
 
 Theorem later_argument_failure_keeps_both_writebacks :
   evaluated initial_owner None (Some 19) =
     {{| final_state := after_counter initial_owner; trace := extent_trace ++ counter_trace; result := Failed 19 |}}.
-Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_owner None (Some 19))). reflexivity. Qed.
+Proof. rewrite (proj1 (record_reborrow_preserves_execution_and_frame initial_owner None (Some 19))). vm_compute. reflexivity. Qed.
 
 Definition run_source_loop extent steps accept owner :=
   run_lending_loop steps (select_span_sample 16 source_open_term_1 (source_input extent)) accept owner.
@@ -1227,7 +1277,7 @@ Theorem lending_loop_hit_returns_a_read_only_owner_view :
   lending_owner hit = marked 1 initial_owner /\\ lending_trace hit = mark_trace 0 1.
 Proof.
   cbn zeta. rewrite (proj1 (lending_loop_uses_the_same_view_and_frame_after_erasure 21 lending_steps true initial_owner)).
-  repeat split; reflexivity.
+  vm_compute. repeat split; reflexivity.
 Qed.
 
 Theorem changed_retained_lending_sample_changes_the_returned_view :
@@ -1254,7 +1304,7 @@ Theorem lending_loop_exits_keep_only_the_executed_writebacks :
   run_erased_loop 21 [lending_step 0 None; lending_step 3 None] true initial_owner =
     {{| lending_owner := marked 1 initial_owner; lending_trace := mark_trace 0 1;
        lending_result := LendingFailed 0 |}}.
-Proof. repeat split; reflexivity. Qed.
+Proof. vm_compute. repeat split; reflexivity. Qed.
 
 Definition source_nested_lending owner failure steps accept :=
   continue_lending_execution (run_nested_slice_argument (save_extent failure) owner)
@@ -1305,7 +1355,7 @@ Theorem nested_lending_reborrow_returns_the_restored_byte :
   lending_owner hit = marked 1 (after_extent initial_owner) /\\
   lending_trace hit = extent_trace ++ mark_trace 0 1 /\\
   span_read (lending_owner hit) (at_index 2) = byte 6.
-Proof. repeat split; reflexivity. Qed.
+Proof. vm_compute. repeat split; reflexivity. Qed.
 
 Theorem nested_lending_failures_leave_only_executed_writes :
   erased_nested_lending initial_owner (Some 11) overlapping_steps true =
@@ -1314,7 +1364,7 @@ Theorem nested_lending_failures_leave_only_executed_writes :
   erased_nested_lending initial_owner None [lending_step 0 (Some 19); lending_step 2 None] true =
     {{| lending_owner := marked 1 (after_extent initial_owner); lending_trace := extent_trace ++ mark_trace 0 1;
        lending_result := LendingFailed 19 |}}.
-Proof. split; reflexivity. Qed.
+Proof. vm_compute. split; reflexivity. Qed.
 
 """ + _closed_assumption_script((
             "record_reborrow_preserves_execution_and_frame",
@@ -1333,7 +1383,8 @@ Proof. split; reflexivity. Qed.
             "nested_lending_reborrow_returns_the_restored_byte",
             "nested_lending_failures_leave_only_executed_writes",
         ), report=f"{name}Assumptions"), encoding="utf-8")
-        _audit_erasure_proof(proof, compiler, batch, f"{name}Assumptions.out")
+        audit_jobs.append((proof, (f"{name}Assumptions.out",)))
+    _audit_erasure_proofs_parallel(audit_jobs, compiler, batch)
 
 
 def _q25cb_substitution_skipping_benchmark() -> None:
@@ -1387,8 +1438,12 @@ Qed.
         bench_file = directory / "Q25cbBench.v"
         bench_file.write_text(bench, encoding="utf-8")
         t0 = time.perf_counter_ns()
-        res = subprocess.run([*compiler, bench_file.name], cwd=directory, capture_output=True,
-                             text=True, encoding="utf-8", check=False, timeout=60)
+        res = rocq_cache.compile_cached_unit(
+            directory,
+            bench_file.name,
+            compiler=compiler,
+            timeout=60,
+        )
         elapsed_ns = time.perf_counter_ns() - t0
         ensure(res.returncode == 0 and elapsed_ns > 0,
                f"Q25cb deep-telescope benchmark failed: {res.stderr}")
