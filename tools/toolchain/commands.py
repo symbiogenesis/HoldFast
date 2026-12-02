@@ -14,9 +14,12 @@ class Command:
     lane: str = "host"
     host_first_args: frozenset[str] = field(default_factory=frozenset)
     bootstrap: bool = True
+    guest_flags: frozenset[str] = field(default_factory=frozenset)
 
     def guest_only(self, argv: list[str]) -> bool:
         """Return whether this invocation needs WSL when launched on Windows."""
+        if self.guest_flags.intersection(argv):
+            return True
         if self.lane != "guest":
             return False
         return not argv or argv[0] not in self.host_first_args
@@ -46,7 +49,8 @@ COMMANDS: tuple[Command, ...] = (
     Command("holdfast-copy-trial", "toolchain.cli.holdfast_copy_trial",
             "replay the frozen copy-service trial observations with a native C compiler"),
     Command("holdfast-lsp", "toolchain.cli.holdfast_lsp",
-            "serve pure HoldFast over stdio or run pinned LSP client qualification"),
+            "serve HoldFast over stdio or run pinned LSP client qualification",
+            guest_flags=frozenset({"--proof-hover"})),
     Command("holdfast-highlight", "toolchain.cli.holdfast_highlight",
             "generate and qualify syntax-only Tree-sitter and TextMate editor assets",
             lane="guest", host_first_args=frozenset({"check", "generate", "--help", "-h"})),

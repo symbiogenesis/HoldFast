@@ -64,8 +64,9 @@ generation unchanged.
 Remember a newer received version even when its replacement text is refused;
 an older later update cannot restore synchronization.
 Close clears diagnostics. Save rechecks the overlay. Configuration and watched-file
-changes invalidate and recheck all open snapshots conservatively. There are no
-import or interactive-proof providers. The [local rename preview](#local-rename-previews)
+changes invalidate and recheck all open snapshots conservatively. The optional
+[proof hover profile](#mathematical-proof-hover) adds display of standalone goals.
+The [local rename preview](#local-rename-previews)
 and [Boolean comparison action](authoring-tools.md#checked-boolean-comparison-previews)
 return edits for a specific document version. Navigation consumes the pure
 compiler's resolution facts.
@@ -225,6 +226,23 @@ declaration lookup after renaming, stale-version refusal and preservation of
 parameter bindings and on-disk source. Vim checks refusal when the client
 cannot apply versioned document changes. Workspace-wide rename remains open.
 [Pinned clients](../../THIRD-PARTY.md#independent-editor-clients)
+
+## Mathematical proof hover
+
+Add `--proof-hover` to the server command to prepare the locked native parser
+and enable standard hover on named holes and `assert` keywords in standalone
+mathematical modules. The server sends the current open buffer to the bounded
+mathematical compiler worker. Hover reports the expected proposition and local
+context for an open goal, or the proposition and branch facts for a reconstructed
+assertion. Its range selects the hole or keyword in UTF-16 coordinates.
+[Mathematical diagnostic rules](../language/core-design.md#typed-holes-and-invalidation)
+
+These observations describe elaboration of the current buffer. Batch proof
+acceptance requires separately replayed evidence. Worker timeouts or unavailable
+producers return `RequestFailed`. The profile uses the pure server's diagnostics
+and other editor features. Its stdio regression checks a changed unsaved goal,
+reconstruction after repair, Unicode coordinates, and null hover outside a goal.
+[Proof hover controls](../../tools/tests/test_holdfast_lsp_proofs.py)
 
 ## Acceptance and remaining qualification
 
