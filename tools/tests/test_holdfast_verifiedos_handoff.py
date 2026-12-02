@@ -15,7 +15,13 @@ from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_packet_protected import _trace
-from toolchain import commit_trace, first_slice, packet_protected, verifiedos_handoff
+from toolchain import (
+    commit_trace,
+    first_slice,
+    frontend_correspondence,
+    packet_protected,
+    verifiedos_handoff,
+)
 from toolchain import compiler_diff as cd
 from toolchain.hashing import file_sha256
 from toolchain.jsonutil import json_digest
@@ -740,6 +746,7 @@ def _live_checks_handoff() -> None:
         producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
         for item in (
             "Q25as",
+            "Q25at",
             "Q25au",
             "Q25av",
             "Q25aw",
@@ -765,6 +772,12 @@ def _live_checks_handoff() -> None:
                 live is not None and live.get("ran") is True and live.get("accepted") is True,
                 f"expected live_check accepted=True for {item}, got {live!r}",
             )
+        core_live = cast("dict[str, object]", producers["Q25as"]["live_check"])
+        frontend_live = cast("dict[str, object]", producers["Q25at"]["live_check"])
+        ensure(core_live["check"] == "packet-core-model" and core_live["rocq_verified"] is False, str(core_live))
+        ensure(bool(core_live["positive_cases"]) and bool(core_live["negative_controls"]), str(core_live))
+        ensure(frontend_live["check"] == "frontend-qualification" and frontend_live["rocq_verified"] is False,
+               str(frontend_live))
         q25ba_live = cast("dict[str, object] | None", producers["Q25ba"]["live_check"])
         ensure(
             q25ba_live is not None and q25ba_live.get("ran") is True and q25ba_live.get("accepted") is False,
@@ -777,12 +790,31 @@ def _live_checks_handoff() -> None:
         verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path)
         ensure(verified["status"] == "matched", f"live-check manifest verification failed: {verified!r}")
 
+        for item, live in (("Q25as", core_live), ("Q25at", frontend_live)):
+            live["rocq_verified"] = True
+            _write_manifest(out_path, _resign(manifest))
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path),
+                f"{item} has inconsistent Rocq replay status",
+            )
+            live["rocq_verified"] = False
+
         cast("dict[str, object]", q25ba_live)["accepted"] = True
         _write_manifest(out_path, _resign(manifest))
         _expect_refusal(
             lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path),
             "Q25ba live_check asserts pending packet acceptance",
         )
+
+
+def _live_frontend_refusal() -> None:
+    spec = next(spec for spec in verifiedos_handoff.PRODUCER_SPECS if spec.item == "Q25at")
+    ccomp = Path("ccomp")
+    report = {"accepted": False, "rocq_verified": False}
+    with patch.object(frontend_correspondence, "qualify_frontend_correspondence", return_value=report) as qualify:
+        live = verifiedos_handoff._run_producer_live_check(spec, ROOT, ccomp_path=ccomp, replay_rocq=True)
+    qualify.assert_called_once_with(ROOT, ccomp_path=ccomp, replay_rocq=True)
+    ensure(live["accepted"] is False and live["rocq_verified"] is False, str(live))
 
 
 def cases() -> list[Case]:
@@ -806,6 +838,10 @@ def cases() -> list[Case]:
         Case(
             "Q25ar VerifiedOS handoff adversarial claim, blocker, and digest refusals",
             _adversarial_refusals,
+        ),
+        Case(
+            "Q25ar VerifiedOS handoff propagates the live frontend qualification verdict",
+            _live_frontend_refusal,
         ),
         Case(
             "Q25ar VerifiedOS handoff live producer checks without Rocq replay",

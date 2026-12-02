@@ -1812,6 +1812,25 @@ packet receipt, a changed producer revision and a changed ELF.
 [Protected entry handoff](../../tools/README.md#verifiedos-packet-pilot-replay) ·
 [Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py#_packet_receipt_bindings)
 
+At HoldFast `db9179c`, the local compiler-backed handoff binds 693 committed
+files and a first-slice receipt with 84 checked exports and 19 abstract layout
+theorems, all without additional assumptions. The 14 development ELFs and 34
+call observations match the `0a63268` VerifiedOS record. The independent
+VerifiedOS reader at `b29cf404` reproduces the short, overlapping and truncated
+protected-entry outcomes. The handoff digest is
+`324f0b809fd33b6db02c8e73578eca12aaa99aacc74440b72e7101805985d627`, the packet
+receipt digest is `7ca0763bc38ecd7dba2f1eab576fe9238b2c05a2b55585217c7dd0dc8ee73308`,
+and the protected-entry report digest is
+`5a4d0fa9c9cefdb70c86b3008d82712b3032843932836c7ecb2d4e5b3503a533`.
+
+Live handoff generation checks the Q25as packet core model's four exit and
+proof-isolation cases and three refusal controls. It records the Q25at
+frontend qualifier's own verdict. Each reports whether Rocq replay ran.
+Handoff verification refuses a replay claim in a run that skipped Rocq.
+The Q25ba inventory continues to record the three pending deployed claims.
+[Pilot replay](../../tools/README.md#verifiedos-packet-pilot-replay) ·
+[Live handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py#_live_checks_handoff)
+
 The packet development receipt and matching result record missing exact-image
 evidence for the functional result and returned-view authority. In the local
 replay, Rocq checked the source with zero solver-trusted obligations and all four

@@ -93,16 +93,16 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         item="Q25as",
         module_path="tools/toolchain/core_soundness.py",
         import_name="toolchain.core_soundness",
-        cli_command="python3 tools/run.py holdfast-parser check-core-soundness",
+        cli_command="python3 tools/run.py holdfast-parser check-core-soundness --packet-validator",
         default_status="local-qualified-pending-external",
     ),
     ProducerSpec(
         item="Q25at",
-        module_path="tools/toolchain/elaborate.py",
-        import_name="toolchain.elaborate",
+        module_path="tools/toolchain/frontend_correspondence.py",
+        import_name="toolchain.frontend_correspondence",
         cli_command="python3 tools/run.py holdfast-parser check-frontend-correspondence",
         default_status="local-partial-pending-external",
-        optional_sibling_paths=("tools/toolchain/frontend_correspondence.py",),
+        optional_sibling_paths=("tools/toolchain/elaborate.py",),
     ),
     ProducerSpec(
         item="Q25au",
@@ -466,7 +466,6 @@ def _probe_optional_sibling(
         return None
     module = importlib.import_module(import_name)
     for attr in (
-        "qualify_frontend_correspondence",
         "qualify_graded_lowering_erasure",
         "qualify_lending_loop_lowering",
         "qualify_graded_core_closure",
@@ -482,7 +481,6 @@ def _probe_optional_sibling(
         if attr == "run_spec":
             result = callable_fn(None)
         elif attr in (
-            "qualify_frontend_correspondence",
             "qualify_graded_lowering_erasure",
             "qualify_lending_loop_lowering",
             "qualify",
@@ -522,8 +520,18 @@ def _run_producer_live_check(
 ) -> dict[str, object]:
     module = importlib.import_module(spec.import_name)
     if spec.item == "Q25as":
-        res = cast("dict[str, object]", _call_attr(module, "run_spec", None))
-        return {"ran": True, "accepted": bool(res["accepted"]), "result_count": len(cast("list[object]", res["results"]))}
+        res = cast("dict[str, object]", _call_attr(module, "qualify_packet_core", replay_rocq=replay_rocq))
+        return {"ran": True, "check": "packet-core-model", **res}
+    if spec.item == "Q25at":
+        res = cast("dict[str, object]", _call_attr(
+            module, "qualify_frontend_correspondence", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq,
+        ))
+        return {
+            "ran": True,
+            "check": "frontend-qualification",
+            "accepted": res["accepted"],
+            "rocq_verified": res["rocq_verified"],
+        }
     if spec.item == "Q25av":
         res = cast("dict[str, object]", _call_attr(module, "run_spec", {"mode": "trial", "verify_rocq": replay_rocq}))
         return {
@@ -996,7 +1004,8 @@ def _verify_protected_entry(
 
 def _verify_local_producers(root: Path, manifest: Mapping[str, object]) -> dict[str, dict[str, object]]:
     run_live_checks = manifest.get("run_live_checks")
-    if type(run_live_checks) is not bool or type(manifest.get("replay_rocq")) is not bool:
+    replay_rocq = manifest.get("replay_rocq")
+    if type(run_live_checks) is not bool or type(replay_rocq) is not bool:
         raise TypeError("handoff manifest producer check flags must be Boolean")
     raw_producers = manifest.get("local_producers")
     if not isinstance(raw_producers, Mapping):
@@ -1050,6 +1059,14 @@ def _verify_local_producers(root: Path, manifest: Mapping[str, object]) -> dict[
             if (not isinstance(live_check, Mapping) or live_check.get("ran") is not True
                     or type(live_check.get("accepted")) is not bool):
                 raise ValueError(f"handoff manifest producer {item} has malformed live_check")
+            if item in ("Q25as", "Q25at"):
+                expected_check = "packet-core-model" if item == "Q25as" else "frontend-qualification"
+                if live_check.get("check") != expected_check:
+                    raise ValueError(f"handoff manifest producer {item} live_check must identify {expected_check}")
+                verified = live_check.get("rocq_verified")
+                if (type(verified) is not bool or (verified is True and replay_rocq is False)
+                        or (live_check["accepted"] is True and verified is not replay_rocq)):
+                    raise ValueError(f"handoff manifest producer {item} has inconsistent Rocq replay status")
             if item == "Q25ba":
                 if live_check["accepted"] is not False:
                     raise ValueError("handoff manifest Q25ba live_check asserts pending packet acceptance")

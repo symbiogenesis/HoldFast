@@ -73,7 +73,7 @@ or a command for its options.
 | `python tools/run.py holdfast-parser check-layout` | guest | Check declarative bitfield disjointness and CHERI 128-bit granule alignment ([bit-level layouts](../docs/extensions/credits-reactive-layouts.md#declarative-bit-level-layouts)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser saturate-slotted` | guest | Run binder-aware slotted e-graph alpha/beta equality saturation ([slotted e-graphs](../docs/extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser check-minicic SOURCE [--dependency UNIT ...] [--dual]` | guest | Check a [minimal-CIC Gallina unit or package](../docs/extensions/proof-automation-kernel-diversity.md#local-gallina-packages) independently, with optional exact-byte Rocq replay |
-| `python tools/run.py holdfast-parser check-core-soundness [--spec FILE]` | guest | Check synchronous core judgments, inline proof isolation, kinded authority, and all-exit loan restoration ([core obligations](../docs/language/core-design.md#proof-obligations-and-proposed-work-packages)) |
+| `python tools/run.py holdfast-parser check-core-soundness [--spec FILE \| --packet-validator]` | guest | Check synchronous core judgments, inline proof isolation, kinded authority, and all-exit loan restoration. `--packet-validator` replays the packet exit models in Rocq. [Core obligations](../docs/language/core-design.md#proof-obligations-and-proposed-work-packages) |
 | `python tools/run.py holdfast-parser run-repair-trial [--spec FILE] [--replay-rocq]` | guest | Run the `PrepareAndInspect` positive oracle, intended negative neighbors, and 3-scenario repair trial ([composed fixture](../docs/language/core-design.md#composed-qualification-fixture)) |
 | `python tools/run.py holdfast-parser check-handlers [--spec FILE]` | guest | Check lexical handler capture, one-shot disposal, incarnation bounds, and async cancellation laws ([handler contract](../docs/extensions/handlers-async.md#proof-and-admission-obligations)) |
 | `python tools/run.py holdfast-parser check-cells [--spec FILE]` | guest | Check `LocalCell`, `BorrowCell`, `Snapshot`, `Share`, and `CountCell` interference laws ([mutation contract](../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)) |
@@ -219,9 +219,12 @@ guest lane when the local paths differ. The manifest reports the packet's
 pending deployed claims and external blockers.
 
 Run without `--packet-receipt` for the inventory of sources, producers and
-blockers. `--live` exercises local producers, and its Q25ba entry still reports
-the packet inventory. The separate `first-slice --ccomp` run supplies the
-compiler-backed receipt.
+blockers. `--live` records the Q25as packet core model checks and the Q25at
+frontend qualification verdict. Both entries report whether Rocq replay ran.
+With `--live --no-rocq`, run the local cases and record Rocq as skipped.
+Handoff verification checks these records for consistency with the selected
+mode. Q25ba reports the packet inventory. The separate `first-slice --ccomp`
+run supplies the compiler-backed receipt.
 
 The optional `packet-protected-entry` run writes `report.json` and its
 component, ELFs and Sail logs under the `directory` it reports.
