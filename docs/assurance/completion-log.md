@@ -2045,6 +2045,13 @@ check round-trip verification, live sibling execution, and refusal of tampered
 manifests or premature admission claims. External VerifiedOS producer receipts
 and deployed claims remain open.
 
+`verifiedos-handoff` binds every tracked file named by the recorded revision to
+its checkout bytes, including the parser grammar and proof replay support used
+by other producers. The four WSL handoff cases pass. They recheck a fresh
+manifest, refuse changed parser and Rocq cache digests, and identify an omitted
+lexer input even when the manifest digest matches its contents.
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
 #### Q25ba · Accept the synchronous component at the exact-artifact endpoint
@@ -3064,6 +3071,14 @@ qualification. Each edits only the selected comparison on the unsaved
 overlay, preserves the Unicode comment and disk source, and refuses replay
 of the edit at its old version. The qualifier joins the requested range,
 returned edit and post-application action requests to the wire transcript.
+
+The opt-in mathematical LSP profile exposes named term-hole goals and scoped
+inline assertion evidence through standard read-only hover. Its native stdio
+case checks supplementary Unicode positions, a repaired assertion and a changed
+guard in the unsaved buffer. Eight pure projection cases also pass. Workspace
+proof services and wider client qualification remain open.
+[Proof-hover contract](../tooling/lsp-prototype.md#mathematical-proof-hover) ·
+[Stdio control](../../tools/tests/test_holdfast_lsp_proofs.py)
 [Two-client qualification](../tooling/authoring-tools.md#checked-boolean-comparison-previews)
 
 <a id="q25dr-complete-the-remaining-compiler-trace-qualification"></a>
@@ -5189,6 +5204,13 @@ JSON keys. The focused WSL suite passes all four cases. Re-export schema-1
 snapshots to use this reader. Target-image and wider producer qualification
 remain pending.
 [Offline reader contract](../tooling/tooling-protocols.md#retained-lowering-snapshots)
+
+Offline `inspect-math` queries with `--workspace` and `--lock` recheck the
+current locked import closure and the requested source URI. Five focused WSL
+cases pass with parser and elaborator disabled during offline queries. The
+controls refuse changed dependencies, a new lock against an older snapshot,
+unrelated source paths and stale handles.
+[Mathematical inspection controls](../../tools/tests/test_holdfast_math_inspection.py)
 
 <a id="q25cx-qualify-opt-in-descriptions-and-one-codec-derivation"></a>
 
