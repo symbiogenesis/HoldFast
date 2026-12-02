@@ -799,8 +799,9 @@ manifest directory. `native` elaborates and lowers `source`, compiles its C11
 `replay` checks `source` or `workspace` and `lock` with cold Rocq and
 `rocqchk`, reporting the emitted Gallina or locked source endpoint. `reject` checks
 `source` or `workspace` and `lock` and requires the expected diagnostic
-`kind`, `line`, and `column`. Setup errors and failures at other locations
-fail the case. Each result records its own evidence endpoint.
+`kind`, `line`, and `column`. Use `message_contains` to specify the required
+diagnostic text. Setup errors and unexpected diagnostics fail the case. Each
+result records its own evidence endpoint.
 [Copy-service manifest](../../examples/copy_service.cases.toml) ·
 [Independent package trial](../../PLAN.md#q25bb)
 

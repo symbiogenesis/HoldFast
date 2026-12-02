@@ -8,7 +8,7 @@ import subprocess
 import tomllib
 from collections.abc import Sequence
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from toolchain import (
@@ -30,6 +30,7 @@ class Diagnostic:
     kind: str
     line: int
     column: int
+    message_contains: str | None = field(default=None, repr=False)
 
     def report(self) -> dict[str, object]:
         return {"kind": self.kind, "line": self.line, "column": self.column}
@@ -66,11 +67,13 @@ def _path(directory: Path, value: object, label: str) -> Path:
 
 
 def _diagnostic(value: object, name: str) -> Diagnostic:
-    if isinstance(value, dict) and set(value) == {"kind", "line", "column"}:
+    if isinstance(value, dict) and set(value).difference({"message_contains"}) == {"kind", "line", "column"}:
         kind, line, column = value["kind"], value["line"], value["column"]
+        message = value.get("message_contains")
         if (isinstance(kind, str) and re.fullmatch(r"[a-z][a-z0-9_.-]*", kind)
-                and type(line) is int and line > 0 and type(column) is int and column > 0):
-            return Diagnostic(kind, line, column)
+                and type(line) is int and line > 0 and type(column) is int and column > 0
+                and (message is None or (isinstance(message, str) and message.strip()))):
+            return Diagnostic(kind, line, column, message)
     raise ValueError(f"case {name!r} requires a diagnostic kind and positive line and column")
 
 
@@ -84,7 +87,7 @@ def _load_cases(manifest: SourceFile) -> tuple[Case, ...]:
     cases: dict[str, Case] = {}
     for row in rows:
         if not isinstance(row, dict):
-            raise ValueError("package case must be a TOML table")
+            raise TypeError("package case must be a TOML table")
         name, kind = row.get("name"), row.get("kind")
         if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", name) or name in cases:
             raise ValueError(f"invalid or duplicate package case name {name!r}")
@@ -146,6 +149,7 @@ def _replay(
 def _run_case(root: Path, compiled: parser.Build, case: Case) -> dict[str, object]:
     source = _read_input(case.source) if case.source is not None else None
     locked: bytes | None = None
+    report: dict[str, object]
     try:
         if source is not None:
             parsed = parser.parse_source(compiled, source.data, surface=True)
@@ -163,7 +167,8 @@ def _run_case(root: Path, compiled: parser.Build, case: Case) -> dict[str, objec
             ensure_unchanged(source)
             report["source_sha256"] = sha256_bytes(source.data)
         else:
-            assert case.workspace is not None and case.lock is not None
+            if case.workspace is None or case.lock is None:
+                raise ValueError("locked package case requires a workspace and lock")
             locked, _, _, _ = packages.read_lock(case.lock)
             lock, _, outputs = packages.checked_modules(root, case.workspace, case.lock, linked_proofs=True,
                                                         compiled=compiled)
@@ -174,7 +179,8 @@ def _run_case(root: Path, compiled: parser.Build, case: Case) -> dict[str, objec
                 imports, claims = [], []
                 for output in outputs.values():
                     unit = output.proof_unit
-                    assert unit is not None
+                    if unit is None:
+                        raise ValueError("locked replay requires linked proof units")
                     imports.append(unit.name)
                     claims.extend(_exports(output.gallina, unit.module))
                 report.update(_replay(packages.proof_sources(outputs), imports, claims, endpoint="source-verified"))
@@ -183,7 +189,10 @@ def _run_case(root: Path, compiled: parser.Build, case: Case) -> dict[str, objec
         observed = Diagnostic(error.kind, error.line, error.column)
         if case.diagnostic is None:
             raise ValueError(f"{error.line}:{error.column}: {error.kind}: {error.message}") from error
-        if observed == case.diagnostic:
+        expected = case.diagnostic
+        if observed.report() == expected.report() and (
+            expected.message_contains is None or expected.message_contains in error.message
+        ):
             result: dict[str, object] = {
                 "endpoint": "source-diagnostic",
                 "diagnostic": {**observed.report(), "message": error.message},
@@ -192,11 +201,13 @@ def _run_case(root: Path, compiled: parser.Build, case: Case) -> dict[str, objec
                 ensure_unchanged(source)
                 result["source_sha256"] = sha256_bytes(source.data)
             else:
-                assert case.workspace is not None and case.lock is not None and locked is not None
+                if case.workspace is None or case.lock is None or locked is None:
+                    raise ValueError("locked case failed before reading its inputs") from error
                 packages.recheck_locked_inputs(root, case.workspace, case.lock, locked, compiled=compiled)
                 result["lock_sha256"] = sha256_bytes(locked)
             return result
-        raise ValueError(f"expected diagnostic {case.diagnostic}, observed {observed}: {error.message}") from error
+        text = f" containing {expected.message_contains!r}" if expected.message_contains is not None else ""
+        raise ValueError(f"expected diagnostic {expected}{text}, observed {observed}: {error.message}") from error
     if case.diagnostic is not None:
         raise ValueError(f"expected diagnostic {case.diagnostic}, but checking succeeded")
     return report

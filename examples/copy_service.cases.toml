@@ -16,4 +16,4 @@ source = "copy_service.hf"
 name = "overlapping-spans"
 kind = "reject"
 source = "copy_service_cases/overlapping.hf"
-diagnostic = { kind = "type", line = 15, column = 26 }
+diagnostic = { kind = "type", line = 15, column = 26, message_contains = "disjoint" }

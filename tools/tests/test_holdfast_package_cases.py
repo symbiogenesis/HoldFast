@@ -51,6 +51,10 @@ def _copy_service() -> None:
         with raises(ValueError) as error:
             package_cases.run_manifest(ROOT, path)
         ensure("observed Diagnostic(kind='type', line=15, column=26)" in str(error.exception), str(error.exception))
+        path.write_text("schema = 1\n[[case]]\n" + negative.replace('"disjoint"', '"uninitialized"'), encoding="utf-8")
+        with raises(ValueError) as error:
+            package_cases.run_manifest(ROOT, path)
+        ensure("containing 'uninitialized'" in str(error.exception), str(error.exception))
 
 
 def _locked_proofs() -> None:

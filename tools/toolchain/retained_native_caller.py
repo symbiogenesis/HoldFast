@@ -116,7 +116,7 @@ def qualify(root: Path) -> dict[str, object]:
     """Cold-replay each variant and exercise the unchanged caller against both native links."""
     cc = shutil.which("cc")
     objdump = shutil.which("objdump")
-    if not cc or not objdump:
+    if cc is None or objdump is None:
         raise RuntimeError("the retained native caller trial requires cc and objdump")
     source = (root / copy_service_trial.COPY_SERVICE_EXAMPLE).read_text(encoding="utf-8")
     original = "u32 Generation,\n    u32 Produced,\n    u32 Consumed);"
