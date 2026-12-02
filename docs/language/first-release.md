@@ -608,6 +608,7 @@ execution checks. [Qualification implementation](../../tools/toolchain/first_sli
 | Check | Evidence |
 | --- | --- |
 | Source proof | Menhir parse -> Gallina -> `rocq c` -> assumption audit (empty `solver_trust` for `accepted`) -> `rocqchk`; appended false equality must fail at target def. |
+| Packet outcome | An [independent classifier](../../tools/rocq/packet_source_correspondence.v) checks the opaque validator's result for every source span satisfying the entry permissions. The three `packet_source_correspondence` theorems cover error precedence and copied count, the entire destination on framing refusal, and the length and read-only permissions of the accepted view. |
 | Entry layout proof | `rocq c` and `rocqchk` check 19 abstract guard, descriptor, backing span, result-object, returned-view and `usize` non-overflow laws. The `packet_span_layout` receipt records the audited theorem names and statement digest. |
 | Capacity and refusals | Equal proof structure and inference/reduction work at capacities 8 and 10⁹; negative fixtures parse without `/*error*/` and fail at expected line/col/category/message. |
 | Capability execution | Handwritten purecap checks 4-byte view has data-load permission only; Sail rejects writable-view variant, traps store through narrowed view, and reproduces bounds/tag traps. |
@@ -621,8 +622,9 @@ Gallina and C, reassembles controls, derives verdicts and error locations from
 transcripts, checks proof exports, replay records, and CompCert inputs, and
 compares regenerated C against the retained inventory. It checks the entire
 foundation inventory against the checkout and the retained assumption ledger,
-including the blocking producers and pending checks. It also checks the exact
-layout proof source, compiled objects and assumption and kernel audit records.
+including the blocking producers and pending checks. For both the layout
+proof and the packet classifier, it checks the proof sources, compiled objects,
+audited theorem names, statement digests and kernel records.
 Schema-2 `lowering_provenance` binds checked executable signatures, resolved
 helper calls, source and operand spans, operand representations and C
 expressions to the generated Gallina and C. `packet_return_paths` checks the

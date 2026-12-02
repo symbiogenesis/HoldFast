@@ -50,6 +50,14 @@ PACKET_LAYOUT_THEOREMS = (
     "guard_refuses_writable_packet_and_misaligned_or_shifted_cursor",
     "packet_usize_add_no_overflow",
 )
+PACKET_PROOFS = (
+    ("packet_span_layout", "PacketSpanLayout", PACKET_LAYOUT_THEOREMS),
+    ("packet_source_correspondence", "PacketSourceCorrespondence", (
+        "validator_exit_matches_classifier",
+        "framing_refusal_preserves_destination",
+        "accepted_view_has_read_only_extent",
+    )),
+)
 
 
 def _compiler_source(code: int) -> bytes:
@@ -301,26 +309,6 @@ def _proof_fixture(root: Path, outputs: Path, *, trusted: bool = False,
     )
     (outputs / "FirstSlice.kernel.log").write_bytes(first_slice_summary)
     (outputs / "CapGate.kernel.log").write_bytes(cap_summary)
-    layout = root / "tools/rocq/packet_span_layout.v"
-    layout.parent.mkdir(parents=True, exist_ok=True)
-    layout_source = ("Module PacketSpanLayout.\n" + "".join(
-        f"Definition {name} : True := I.\n" for name in PACKET_LAYOUT_THEOREMS
-    ) + "End PacketSpanLayout.\n").encode()
-    layout.write_bytes(layout_source)
-    (outputs / "packet_span_layout.v").write_bytes(layout_source)
-    (outputs / "PacketSpanLayoutAssumptions.v").write_bytes(solver_ledger.build_audit_script(
-        "From HoldFastFirstSlice Require Import packet_span_layout.",
-        [f"packet_span_layout.PacketSpanLayout.{name}" for name in PACKET_LAYOUT_THEOREMS],
-    ).encode())
-    layout_statements = "".join(f"PacketSpanLayout.{name}\n     : True\n" for name in PACKET_LAYOUT_THEOREMS)
-    (outputs / "PacketSpanLayout.assumptions.log").write_bytes((
-        "Closed under the global context\n" * len(PACKET_LAYOUT_THEOREMS)
-        + f"{solver_ledger.STATEMENT_AUDIT_MARKER}\n     : {solver_ledger.STATEMENT_AUDIT_TYPE}\n"
-        + layout_statements
-    ).encode())
-    (outputs / "PacketSpanLayout.kernel.log").write_bytes(cap_summary)
-    for name in ("packet_span_layout.vo", "PacketSpanLayoutAssumptions.vo"):
-        (outputs / name).write_bytes(f"retained {name}".encode())
     commands = {
         "FirstSlice.compile.log": ["rocq", "c", "-q", "-R", str(outputs), "HoldFastFirstSlice", "FirstSlice.v"],
         "FirstSlice.assumptions.log": ["rocq", "c", "-q", "-R", str(outputs), "HoldFastFirstSlice", "FirstSliceAssumptions.v"],
@@ -329,14 +317,39 @@ def _proof_fixture(root: Path, outputs: Path, *, trusted: bool = False,
         "CapLarge.compile.log": ["rocq", "c", "-q", "-R", str(outputs), "HoldFastFirstSlice", "CapLarge.v"],
         "CapGate.kernel.log": ["rocqchk", "-o", "-R", str(outputs), "HoldFastFirstSlice",
                                "HoldFastFirstSlice.CapSmall", "HoldFastFirstSlice.CapLarge"],
-        "PacketSpanLayout.compile.log": ["rocq", "c", "-q", "-R", str(outputs), "HoldFastFirstSlice",
-                                         "packet_span_layout.v"],
-        "PacketSpanLayout.assumptions.log": ["rocq", "c", "-q", "-R", str(outputs), "HoldFastFirstSlice",
-                                             "PacketSpanLayoutAssumptions.v"],
-        "PacketSpanLayout.kernel.log": ["rocqchk", "-o", "-R", str(outputs), "HoldFastFirstSlice",
-                                        "HoldFastFirstSlice.packet_span_layout"],
         "FirstSliceCorrupted.compile.log": ["rocq", "c", "-q", "-R", str(outputs), "HoldFastFirstSlice", "FirstSliceCorrupted.v"],
     }
+    proof_records = {}
+    for unit, proof_module, theorems in PACKET_PROOFS:
+        proof_path = root / "tools/rocq" / f"{unit}.v"
+        proof_path.parent.mkdir(parents=True, exist_ok=True)
+        proof_source = (f"Module {proof_module}.\n" + "".join(
+            f"Definition {name} : True := I.\n" for name in theorems
+        ) + f"End {proof_module}.\n").encode()
+        proof_path.write_bytes(proof_source)
+        (outputs / proof_path.name).write_bytes(proof_source)
+        query = f"{proof_module}Assumptions.v"
+        (outputs / query).write_bytes(solver_ledger.build_audit_script(
+            f"From HoldFastFirstSlice Require Import {unit}.",
+            [f"{unit}.{proof_module}.{name}" for name in theorems],
+        ).encode())
+        statements = "".join(f"{proof_module}.{name}\n     : True\n" for name in theorems)
+        (outputs / f"{proof_module}.assumptions.log").write_bytes((
+            "Closed under the global context\n" * len(theorems)
+            + f"{solver_ledger.STATEMENT_AUDIT_MARKER}\n     : {solver_ledger.STATEMENT_AUDIT_TYPE}\n"
+            + statements
+        ).encode())
+        (outputs / f"{proof_module}.kernel.log").write_bytes(
+            first_slice_summary if unit == "packet_source_correspondence" else cap_summary)
+        for name in (f"{unit}.vo", f"{query}o"):
+            (outputs / name).write_bytes(f"retained {name}".encode())
+        logical_root = ["-R", str(outputs), "HoldFastFirstSlice"]
+        commands.update({
+            f"{proof_module}.compile.log": ["rocq", "c", "-q", *logical_root, proof_path.name],
+            f"{proof_module}.assumptions.log": ["rocq", "c", "-q", *logical_root, query],
+            f"{proof_module}.kernel.log": ["rocqchk", "-o", *logical_root, f"HoldFastFirstSlice.{unit}"],
+        })
+        proof_records[unit] = {"theorems": list(theorems), "statements_sha256": hashlib.sha256(statements.encode()).hexdigest()}
     steps: list[dict[str, object]] = []
     for name, command in commands.items():
         log = outputs / name
@@ -368,8 +381,7 @@ def _proof_fixture(root: Path, outputs: Path, *, trusted: bool = False,
             for control in slice_harness.NEGATIVE_CONTROLS],
         "proof_corruption_refused": True, "assumption_exports_count": len(names),
         "statements_sha256": statements_sha256,
-        "packet_span_layout": {"theorems": list(PACKET_LAYOUT_THEOREMS),
-                               "statements_sha256": hashlib.sha256(layout_statements.encode()).hexdigest()},
+        **proof_records,
         "solver_trusted_count": int(trusted),
         "solver_trusted_axioms": [f"{module}.{axiom}"] if trusted else [],
         "inventory": {**slice_harness.build_foundation_inventory(), "solver_trusted_obligations": [
@@ -392,6 +404,7 @@ def _source_inventory() -> None:
                 "tools/toolchain/elaborate.py", "tools/toolchain/solver_ledger.py",
                 "tools/toolchain/first_slice.py", "tools/toolchain/jsonutil.py",
                 "tools/rocq/graded_core.v", "tools/rocq/graded_core_source.v", "tools/rocq/packet_span_layout.v",
+                "tools/rocq/packet_source_correspondence.v",
                 "tools/toolchain/source.py", "tools/opam/rocq.lock", "tools/uv.lock"}
     ensure(expected <= inputs.keys(), "receipt omitted a source, data or dependency input")
     with tempfile.TemporaryDirectory(prefix="holdfast-slice-inputs-") as temporary:
@@ -415,7 +428,8 @@ def _source_inventory() -> None:
 def _publication_freshness() -> None:
     for mutation in ("none", "source", "revision", "execution", "prover", "runtime", "parser", "failure",
                      "source_output", "gallina_output", "lowered_c_output", "object_output",
-                     "layout_snapshot", "layout_output", "deleted_object", "metadata", "new_probe_log"):
+                     "layout_snapshot", "layout_output", "classifier_snapshot", "classifier_output",
+                     "deleted_object", "metadata", "new_probe_log"):
         with tempfile.TemporaryDirectory(prefix="holdfast-slice-publication-") as temporary, ExitStack() as stack:
             root = Path(temporary)
             latest = root / "qualification.json"
@@ -424,7 +438,8 @@ def _publication_freshness() -> None:
             compiled = slice_harness.holdfast_parser.Build(root, root / "parser", parser_receipt)
             produced: dict[str, Path] = {}
             stack.enter_context(patch.object(slice_harness, "_work_root", return_value=root))
-            source_inputs = {"source": "old", "tools/rocq/packet_span_layout.v": slice_harness._sha256(b"checked layout")}
+            source_inputs = {"source": "old", "tools/rocq/packet_span_layout.v": slice_harness._sha256(b"checked layout"),
+                             "tools/rocq/packet_source_correspondence.v": slice_harness._sha256(b"checked classifier")}
             for name, original in (("_inputs", source_inputs), ("_revision", "a" * 40),
                                    ("_execution_inputs", {"simulator": "old"})):
                 changed = {**source_inputs, "source": "new"} if name == "_inputs" else (
@@ -456,11 +471,11 @@ def _publication_freshness() -> None:
                     paths: dict[str, Path] = produced) -> dict[str, object]:
                 paths.update(source=directory / "source.hf", gallina=directory / "FirstSlice.v",
                              lowered_c=directory / "first_slice.c", object=directory / "FirstSlice.vo",
-                             layout=directory / "packet_span_layout.v")
+                             layout=directory / "packet_span_layout.v", classifier=directory / "packet_source_correspondence.v")
                 for name, path in paths.items():
                     path.write_bytes(f"checked {name}".encode())
-                if case == "layout_snapshot":
-                    paths["layout"].write_bytes(b"proof from another source")
+                if case.endswith("_snapshot"):
+                    paths[case.removesuffix("_snapshot")].write_bytes(b"proof from another source")
                 if case == "parser":
                     receipt["toolchain"] = {"menhir": "changed"}
                 if case == "failure":
@@ -723,7 +738,7 @@ def _binding_checks() -> None:
                                ("log", str(root / "outside.log"))):
             damaged = copy.deepcopy(report)
             steps = cast("list[dict[str, object]]", damaged["steps"])
-            steps[-1][field] = changed
+            next(step for step in steps if step["log"] == str(outputs / "FirstSliceCorrupted.compile.log"))[field] = changed
             write(damaged)
             with raises((ValueError, TypeError, OSError), msg=f"changed process {field} was accepted"):
                 slice_harness.verify_bindings(root, receipt)
@@ -809,36 +824,41 @@ def _retained_coverage() -> None:
                 slice_harness._verify_retained_proof(root, report, outputs, artifacts)
 
 
-def _packet_layout_coverage() -> None:
+def _packet_proof_coverage() -> None:
+    for unit, module, theorems in PACKET_PROOFS:
+        _check_packet_proof_controls(unit, module, theorems)
+
+
+def _check_packet_proof_controls(unit: str, module: str, theorems: tuple[str, ...]) -> None:
     mutations = ("source", "object", "query", "theorem-coverage", "statement-digest", "audit-axiom",
-                 "audit-statement", "kernel-axiom", "kernel-command", "missing-pass")
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-packet-layout-") as temporary:
+                 "audit-statement", "audit-module", "kernel-axiom", "kernel-command", "missing-pass")
+    with tempfile.TemporaryDirectory(prefix="holdfast-slice-packet-proof-") as temporary:
         root = Path(temporary)
         outputs = root / "slice-fixture"
         outputs.mkdir()
         for mutation in mutations:
             report = _proof_fixture(root, outputs)
-            proof = cast("dict[str, object]", report["packet_span_layout"])
+            proof = cast("dict[str, object]", report[unit])
             steps = cast("list[dict[str, object]]", report["steps"])
-            audit_log = outputs / "PacketSpanLayout.assumptions.log"
-            kernel_log = outputs / "PacketSpanLayout.kernel.log"
+            audit_log = outputs / f"{module}.assumptions.log"
+            kernel_log = outputs / f"{module}.kernel.log"
             if mutation == "source":
-                (outputs / "packet_span_layout.v").write_bytes(b"Definition other := 0.\n")
+                (outputs / f"{unit}.v").write_bytes(b"Definition other := 0.\n")
             elif mutation == "object":
-                (outputs / "packet_span_layout.vo").unlink()
+                (outputs / f"{unit}.vo").unlink()
             elif mutation == "query":
-                query = outputs / "PacketSpanLayoutAssumptions.v"
-                query.write_bytes(query.read_bytes().replace(b"truncated_descriptor_bounds_refuse",
-                                                             b"valid_short_reaches_framing_refusal"))
+                query = outputs / f"{module}Assumptions.v"
+                query.write_bytes(query.read_bytes().replace(theorems[0].encode(), theorems[1].encode()))
             elif mutation == "theorem-coverage":
-                proof["theorems"] = list(PACKET_LAYOUT_THEOREMS[:-1])
+                proof["theorems"] = list(theorems[:-1])
             elif mutation == "statement-digest":
                 proof["statements_sha256"] = "0" * 64
-            elif mutation in {"audit-axiom", "audit-statement", "kernel-axiom"}:
+            elif mutation in {"audit-axiom", "audit-statement", "audit-module", "kernel-axiom"}:
                 log = kernel_log if mutation == "kernel-axiom" else audit_log
                 before, after = {
                     "audit-axiom": ("Closed under the global context", "Axioms:\nBad.unchecked : True"),
-                    "audit-statement": ("truncated_descriptor_bounds_refuse", "valid_short_reaches_framing_refusal"),
+                    "audit-statement": (theorems[0], theorems[1]),
+                    "audit-module": (f"{module}.{theorems[0]}", f"Other.{theorems[0]}"),
                     "kernel-axiom": ("Axioms: <none>", "Axioms:\n    Bad.unchecked"),
                 }[mutation]
                 changed = log.read_text(encoding="utf-8").replace(before, after, 1)
@@ -846,16 +866,15 @@ def _packet_layout_coverage() -> None:
                 step = next(row for row in steps if row["log"] == str(log))
                 step.update(log_sha256=hashlib.sha256(log.read_bytes()).hexdigest(),
                             **slice_harness._stream_identity(changed, ""))
-                if mutation == "audit-statement":
-                    _, digest = solver_ledger.parse_full_audit(changed, len(PACKET_LAYOUT_THEOREMS),
-                                                               "PacketSpanLayout", ())
+                if mutation in {"audit-statement", "audit-module"}:
+                    _, digest = solver_ledger.parse_full_audit(changed, len(theorems), module, ())
                     proof["statements_sha256"] = digest
             elif mutation == "kernel-command":
                 step = next(row for row in steps if row["log"] == str(kernel_log))
                 cast("list[str]", step["command"])[-1] = "HoldFastFirstSlice.FirstSlice"
             else:
                 report["steps"] = [step for step in steps if step["log"] != str(kernel_log)]
-            with raises(ValueError, msg=f"rehashed packet layout {mutation} changed checked coverage"):
+            with raises(ValueError, msg=f"rehashed {unit} {mutation} changed checked coverage"):
                 slice_harness._verify_retained_proof(root, report, outputs, dict(slice_harness._artifacts(outputs)))
 
 
@@ -940,8 +959,8 @@ def _corruption_control_subjects() -> None:
                          "syntax-error", "duplicate-error", "extra-unrelated-error"):
             report = _proof_fixture(root, outputs)
             steps = cast("list[dict[str, object]]", report["steps"])
-            observation = steps[-1]
             source, log = outputs / "FirstSliceCorrupted.v", outputs / "FirstSliceCorrupted.compile.log"
+            observation = next(step for step in steps if step["log"] == str(log))
             if mutation == "missing-source":
                 source.unlink()
             elif mutation == "unrelated-source":
@@ -1581,7 +1600,7 @@ def cases() -> list[Case]:
             Case("changed inputs withdraw first-slice publication", _publication_freshness),
             Case("retained first-slice identities and malformed refusals", _binding_checks),
             Case("retained proof coverage and assumption consistency", _retained_coverage),
-            Case("retained packet span layout proof and assumptions", _packet_layout_coverage),
+            Case("retained packet layout and source proofs and assumptions", _packet_proof_coverage),
             Case("stdout audit provenance preserves stderr diagnostics", _process_streams),
             Case("proof corruption binds the intended source and type refusal", _corruption_control_subjects),
             Case("retained capacity and semantic refusal coverage", _control_coverage),

@@ -3039,6 +3039,18 @@ is the default qualification profile, with no broader `--full` verdict.
 
 #### Q25at · Qualify checked synchronous frontend correspondence
 
+An independent Rocq consumer classifies the header, length and checksum
+over the generated span and word primitives. Its verdict agrees with the
+opaque elaborated validator on every input satisfying the source permission
+contract. Two further theorems preserve the entire destination on framing
+refusal and recover an accepted view with the exact copied length, at most
+four bytes, and read-only permissions. All three exports have zero assumptions.
+Swapping the header and length checks fails the verdict theorem. The packet
+receipt binds the consumer source, compiled unit, theorem statements and
+kernel records. Source-to-core translation and deployed authority remain open.
+[Packet consumer](../../tools/rocq/packet_source_correspondence.v) ·
+[Precedence control](../../tools/tests/test_holdfast_packet_outcome.py)
+
 The packet C lowerer checks matching scalar representations before emitting
 equality and requires checked unsigned word operations for ordering and
 arithmetic. Independently elaborated controls accept equality across byte

@@ -7,8 +7,9 @@
 **First VerifiedOS pilot: accept the packet validator's exact executable
 ([Q25ba](#q25ba)).** Advance it alongside VerifiedOS scalar bring-up through the
 existing C/Clight lowering, contained CHERI-CompCert and validated Sail simulator.
-The validator's source proofs cover byte values and the returned view with zero
-solver-trusted obligations. Acceptance still requires checked source
+An independent Rocq classifier checks all five outcomes of the elaborated
+validator, including error precedence and the returned view's read-only extent.
+The source proofs use zero solver-trusted obligations. Acceptance still requires checked source
 correspondence and deployed proofs of the packet result, descriptor validity
 before the first metadata read, and returned-view authority.
 [VerifiedOS sequencing](https://github.com/symbiogenesis/VerifiedOS/blob/main/PLAN.md#sequencing) ·
@@ -225,6 +226,7 @@ reason for withdrawal in its entry.
   - **Check** Implement and independently qualify correspondence between the exact `SourcePackage`, its interpreted core and frontend erasure. Check resolution, reconstruction and arithmetic, loan, capture and effect derivations. For every partial word operation in the qualified subset, bind the guard proof to its source span, checked operand representation and emitted primitive. Report unknown facts and exhausted analysis budgets. Publish the checked validator subset as soon as it passes. For release qualification, compare inferred and explicit clients at the same interpretation and artifact endpoint, covering literal boundaries, ambiguous instances and unstable indices. [Contextual inference](docs/language/first-release.md#contextual-inference).
   - The packet C lowerer checks the public borrowed entry and result ABI and fixed error discriminants. Kernel-checked source correspondence remains open. [Packet ABI controls](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The packet receipt checks the five emitted result returns against checked control-flow paths. The successful path projects a read-only slice of the destination, and the four error paths export no borrowed view. [Return evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - The packet receipt binds an independent classifier of the elaborated validator, framing preservation and the accepted view's extent and permissions. The parser-to-core and erased implementation correspondence remains due. [Source proof evidence](docs/language/first-release.md#qualification-and-receipt-binding)
   - The packet C lowerer checks scalar operator representations and refuses unsupported operators and structural equality. The validator and all seven control C sources are byte-identical to the prior emission. [Scalar operator controls](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Packet lowering refuses repeated runtime binding names before incompatible scalar widths can share a C local. The sibling-branch control and its renamed neighbor check the refusal and passing behavior. [Binding control](tools/tests/test_holdfast_first_slice.py#_packet_sibling_bindings_keep_representations)
   - The [word-equation replay](docs/tooling/elaboration-prototype.md#commands-and-acceptance) covers guarded operations on wider symbolic operands. Fifteen independent consumer equations replay against their source-span theorems, including signed addition and subtraction with symbolic bounds. Whole-frontend correspondence remains open. [Arithmetic evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence).

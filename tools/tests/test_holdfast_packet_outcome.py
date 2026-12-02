@@ -101,8 +101,40 @@ def _framing_backing_layout() -> None:
     ensure(not assumptions, f"packet span layout has unexpected kernel assumptions: {assumptions}")
 
 
+def _classifier_precedence() -> None:
+    root = TOOLS.parent
+    source = (root / first_slice.EXAMPLE).read_bytes()
+    with parser.cached_build(root) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    gallina = first_slice._elaborate_packet(source, parsed).gallina.encode("utf-8")
+    unit = "packet_source_correspondence.v"
+    consumer = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
+    header = "if bad_header pkt then BadMagicOrFlags else"
+    length = "if bad_length dst pkt then LengthOutOfBounds else"
+    order = f"{header}\n  {length}"
+    ensure(consumer.count(order) == 1, "independent classifier error priorities moved")
+    swapped = consumer.replace(order, f"{length}\n  {header}")
+    theorem = swapped.index("Theorem validator_exit_matches_classifier")
+    start = swapped.count("\n", 0, theorem) + 1
+    end = swapped.count("\n", 0, swapped.index("Qed.", theorem)) + 1
+    compiler = [*proofenv.rocq_command(), "-q", "-R", ".", "HoldFastFirstSlice"]
+    with tempfile.TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        for name, body in (("FirstSlice.v", gallina), (unit, consumer.encode("utf-8"))):
+            result = rocq_cache.compile_cached_unit(directory, name, body, compiler=compiler)
+            ensure(result.returncode == 0, f"Rocq refused {name}: {result.stderr[-1800:]}")
+        result = rocq_cache.compile_cached_unit(directory, "Swapped.v", swapped.encode("utf-8"), compiler=compiler)
+        location = re.search(r'File "(?:\./)?Swapped\.v", line (\d+)', result.stderr)
+        ensure(result.returncode > 0 and location is not None and start <= int(location[1]) <= end
+               and "Unable to unify" in result.stderr and "LengthOutOfBounds" in result.stderr
+               and "BadMagicOrFlags" in result.stderr,
+               f"swapped error precedence missed the classifier correspondence theorem: {result.stderr[-1800:]}")
+
+
 def cases() -> list[Case]:
     return [Case("packet caller derives exact competing error from opaque validator",
                  _opaque_error_precedence, lane="toolchain"),
             Case("packet descriptor field safety and framing agree with the foreign entry layout",
-                 _framing_backing_layout, lane="toolchain")]
+                 _framing_backing_layout, lane="toolchain"),
+            Case("packet validator correspondence refuses swapped classifier error precedence",
+                 _classifier_precedence, lane="toolchain")]
