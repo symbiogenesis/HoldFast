@@ -1520,6 +1520,10 @@ def main(argv: list[str] | None = None) -> int:
     debugger.add_argument("--qualify", action="store_true", help="replay independently expected live stops and refusals")
     commands.add_parser("build", help="make a fresh native parser and receipt")
     commands.add_parser("qualify", help="check independent AST/refusal fixtures and regeneration")
+    model = commands.add_parser("model-check", help="explore reachable states of a finite HoldFast machine")
+    model.add_argument("source", type=Path)
+    model.add_argument("machine", help="machine declaration to check")
+    model.add_argument("--max-states", type=int, help="maximum number of distinct states to discover")
     arithmetic = commands.add_parser("check-arithmetic", help="kernel-check partial word operations against their checked variants")
     arithmetic.add_argument("source", type=Path)
     grading = commands.add_parser("check-grades", help="replay a graded definition and report its binder demand")
@@ -2039,6 +2043,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "packet-example":
             print(_packet_example(root, args.source, args.packet, bridge_dir=args.compile_commands), end="")
             return 0
+        if args.command == "model-check":
+            from toolchain import model_check
+
+            source = holdfast_parser.read_source(args.source)
+            with holdfast_parser.cached_build(root) as compiled:
+                parsed = holdfast_parser.parse_source(compiled, source, surface=True)
+            limit = model_check.DEFAULT_MAX_STATES if args.max_states is None else args.max_states
+            result = model_check.check(source, parsed, args.machine, max_states=limit)
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return {"safe": 0, "counterexample": 1, "incomplete": 2}[str(result["status"])]
         if args.command in ("fmt", "lint") or (args.command == "elaborate" and args.format != "off"):
             return _authoring(root, args, allowed, denied, annotations)
         if args.command == "elaborate":

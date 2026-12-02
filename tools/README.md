@@ -44,6 +44,7 @@ or a command for its options.
 | `python tools/run.py holdfast-site --output out/site` | host / guest | Build the [GitHub Pages site](../docs/tooling/playground.md#language-guides-and-discovery) into a new directory |
 | `python tools/run.py holdfast-parser` | guest (`[wsl]`) | Menhir parser build/qualification, syntax campaigns, dependent elaboration, first-slice harness, and Rocq kernel replay |
 | `python tools/run.py holdfast-parser parse SOURCE [--surface]` | guest | Emit the development parser's [located JSON syntax](../docs/tooling/parser.md#acceptance-and-commands) using the pure grammar by default or the wider grammar with `--surface` |
+| `python tools/run.py holdfast-parser model-check SOURCE MACHINE [--max-states N]` | guest | Explore an authored [finite-state machine](../docs/language/reference.md#finite-state-model-checking) and report a shortest invariant counterexample or coverage of the reachable states |
 | `python tools/run.py holdfast-parser fmt FILE --check` | guest | Check [canonical mathematical layout](../docs/tooling/authoring-tools.md#formatting-and-linting-mathematical-source). Omit `--check` to apply the checked formatting. |
 | `python tools/run.py holdfast-parser fmt FILE --syntax-only` | guest | Apply canonical mathematical layout during semantic or proof repair. Add `--check` to leave the source untouched. |
 | `python tools/run.py holdfast-parser fmt - --syntax-only` | guest | Read a UTF-8 editor buffer from standard input and return its canonical layout on standard output. |
@@ -128,6 +129,31 @@ configuration in sequential fresh processes with uncontrolled OS caches. It
 records the first invocation, discards a warm-up and records five more samples.
 Each reports monotonic elapsed nanoseconds, raw pass seconds and resident bytes
 at pass boundaries. Accepted cases link and run observations outside sampling.
+
+### Finite-state model checking
+
+```text
+python tools/run.py holdfast-parser model-check examples/arena_lifecycle.hf ArenaLifecycle
+```
+
+The command reads a named `machine` declaration through the surface parser and
+explores it on the CPU. It returns a JSON verdict of `safe` (exit 0) after
+complete exploration or `counterexample` (exit 1) with the invariant and a
+shortest trace. The trace starts at the initial state and records the transition
+name and resulting state at each step. The report binds the source digest
+and counts distinct states discovered and enabled transitions evaluated,
+including transitions to states already seen. Use `--max-states N` to limit the
+number of distinct states (default 100,000, maximum 1,000,000). Exhausting the
+state, evaluation work, or trace size budget reports `incomplete` (exit 2)
+with its reason. The checker accepts up to 256 packed state bits. Source and
+evaluation errors exit 1 with located diagnostics.
+
+The example starts with a live device grant and explores cancellation,
+completion, release, reissue and a late completion. It models the safety of
+those protocol steps within two generations. The actual device binding, arena
+alignment, and resource accounting belong to the asynchronous systems-resource
+trial. [Model semantics](../docs/language/reference.md#finite-state-model-checking) ·
+[Arena trial](../docs/language/systems-profile.md#fixed-capacity-arena-trial)
 
 ### Affected test selection
 

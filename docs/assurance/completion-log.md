@@ -6160,3 +6160,15 @@ The [focused audit](../../tools/tests/test_holdfast_loan_interfaces.py) checks
 the theorems and distinguishing examples with Rocq and `rocqchk`.
 [Model and research comparison](../language/loan-analysis.md#opaque-loan-interfaces) ·
 [Pending package qualification](../../PLAN.md#q25fg)
+
+## Bounded HoldFast machine model checking
+
+`holdfast-parser model-check` explores HoldFast `machine` declarations with
+exact packed states and replays shortest invariant violations. The authored
+arena model closes at 15 states and 14 transitions. A changed late completion
+clears the new grant and produces a four-transition counterexample. The
+focused suite checks simultaneous writes, initial invariant failure, search
+limits, and unsupported or ill-typed input.
+[Checker contract](../language/reference.md#finite-state-model-checking) ·
+[Arena source](../../examples/arena_lifecycle.hf) ·
+[Model checking controls](../../tools/tests/test_holdfast_model_check.py)

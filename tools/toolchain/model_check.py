@@ -1,0 +1,403 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Explore the finite machine subset of the HoldFast development surface.
+
+The explorer is development tooling. Its verdict concerns the source model
+described by the [reachability contract](../../docs/language/reference.md#finite-state-model-checking).
+"""
+
+import hashlib
+import operator
+from collections import deque
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from toolchain.ast import DECIMAL, IDENTIFIER, HoldFastError, position, source_text
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from toolchain.parser import Json
+
+type Node = dict[str, Json]
+
+DEFAULT_MAX_STATES = 100_000
+MAX_STATES = 1_000_000
+MAX_STATE_BITS = 256
+MAX_WORK = 20_000_000
+MAX_TRACE_BYTES = 4 * 1024 * 1024
+_WIDTHS = {"bool": 1, "u8": 8}
+_ARITHMETIC = {"+": operator.add, "-": operator.sub, "*": operator.mul}
+_ORDER = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
+_EQUALITY = {"==": operator.eq, "!=": operator.ne, "<==>": operator.eq}
+
+
+@dataclass(frozen=True)
+class _Expression:
+    type_name: str
+    evaluate: Callable[[int], int]
+    work: int = 1
+
+
+@dataclass(frozen=True)
+class _Field:
+    name: str
+    type_name: str
+    offset: int
+    mask: int
+
+    def read(self, state: int) -> int:
+        return (state >> self.offset) & self.mask
+
+    def write(self, state: int, value: int) -> int:
+        return (state & ~(self.mask << self.offset)) | (value << self.offset)
+
+
+@dataclass(frozen=True)
+class _Action:
+    name: str
+    guard: _Expression
+    writes: tuple[tuple[_Field, _Expression], ...]
+
+    def successor(self, state: int) -> int | None:
+        if not self.guard.evaluate(state):
+            return None
+        successor = state
+        for field, value in self.writes:
+            successor = field.write(successor, value.evaluate(state))
+        return successor
+
+
+@dataclass(frozen=True)
+class _Model:
+    initial: int
+    fields: dict[str, _Field]
+    invariants: tuple[tuple[str, _Expression], ...]
+    actions: tuple[_Action, ...]
+
+    def unpack(self, state: int) -> dict[str, Json]:
+        result: dict[str, Json] = {}
+        for field in self.fields.values():
+            value = field.read(state)
+            result[field.name] = bool(value) if field.type_name == "bool" else value
+        return result
+
+
+def _constant(type_name: str, value: int) -> _Expression:
+    return _Expression(type_name, lambda _: value)
+
+
+class _Compiler:
+    def __init__(self, source: bytes) -> None:
+        source_text(source)
+        self.source = source
+
+    def error(self, message: str, node: Node | None = None, *, kind: str = "model") -> HoldFastError:
+        span = None if node is None else node.get("span")
+        start = span[0] if isinstance(span, list) and span else 0
+        offset = start if isinstance(start, int) and 0 <= start <= len(self.source) else 0
+        site = position(self.source[:offset].decode("utf-8", errors="ignore"))
+        return HoldFastError(kind, site.line, site.column, message)
+
+    def node(self, value: Json, owner: Node | None = None) -> Node:
+        if not isinstance(value, dict):
+            raise self.error("expected a located syntax node", owner, kind="protocol")
+        return value
+
+    def nodes(self, owner: Node, key: str) -> list[Node]:
+        values = owner.get(key)
+        if not isinstance(values, list):
+            raise self.error(f"expected a syntax list for {key}", owner, kind="protocol")
+        return [self.node(value, owner) for value in values]
+
+    def text(self, value: Json, owner: Node) -> str:
+        text = self.node(value, owner).get("text")
+        if not isinstance(text, str):
+            raise self.error("expected located text", owner, kind="protocol")
+        return text
+
+    def name(self, owner: Node) -> str:
+        name = self.text(owner.get("name"), owner)
+        if not IDENTIFIER.fullmatch(name):
+            raise self.error("expected a simple name", owner)
+        return name
+
+    def declaration(self, tree: Json, digest: str, machine: str) -> Node:
+        envelope = self.node(tree)
+        if envelope.get("schema") != 2 or envelope.get("source_sha256") != digest:
+            raise self.error("expected a surface syntax tree bound to this source", kind="protocol")
+        root = self.node(envelope.get("ast"))
+        if root.get("kind") != "surface_file":
+            raise self.error("expected a surface syntax file", root, kind="protocol")
+        matches = [candidate for candidate in self.nodes(root, "declarations")
+                   if candidate.get("kind") == "machine" and self.name(candidate) == machine]
+        if not matches:
+            raise self.error(f"unknown machine '{machine}'", root, kind="name")
+        if len(matches) > 1:
+            raise self.error(f"duplicate machine '{machine}'", matches[1], kind="name")
+        return matches[0]
+
+    def type_name(self, node: Node) -> str:
+        if node.get("kind") != "type" or node.get("arguments") != []:
+            raise self.error("expected a bool or u8 type", node, kind="type")
+        name = self.name(node)
+        if name not in _WIDTHS:
+            raise self.error(f"expected a bool or u8 type, found '{name}'", node, kind="type")
+        return name
+
+    def require(self, expression: _Expression, type_name: str, node: Node) -> _Expression:
+        if expression.type_name != type_name:
+            raise self.error(f"expected {type_name}, found {expression.type_name}", node, kind="type")
+        return expression
+
+    def word(self, value: int, node: Node) -> int:
+        if not 0 <= value < 256:
+            raise self.error("u8 arithmetic result is out of range", node, kind="type")
+        return value
+
+    def expression(self, node: Node, fields: dict[str, _Field]) -> _Expression:
+        kind = node.get("kind")
+        if kind == "nat":
+            spelling, suffix = node.get("value"), node.get("suffix")
+            if not isinstance(spelling, str) or not DECIMAL.fullmatch(spelling):
+                raise self.error("expected a decimal literal", node, kind="protocol")
+            if suffix not in ("", "u8"):
+                raise self.error("expected an unsuffixed or u8 literal", node, kind="type")
+            digits = spelling.replace("_", "").lstrip("0") or "0"
+            if len(digits) > 3 or int(digits) >= 256:
+                raise self.error("u8 literal is out of range", node, kind="type")
+            return _constant("u8", int(digits))
+        if kind == "bool":
+            value = node.get("value")
+            if not isinstance(value, bool):
+                raise self.error("expected a Boolean literal", node, kind="protocol")
+            return _constant("bool", int(value))
+        if kind == "name":
+            name = self.name(node)
+            field = fields.get(name)
+            if field is None:
+                raise self.error(f"unknown state field '{name}'", node, kind="name")
+            return _Expression(field.type_name, field.read)
+        if kind == "group":
+            return self.expression(self.node(node.get("value"), node), fields)
+        if kind == "unary" and self.text(node.get("operator"), node) == "!":
+            operand = self.node(node.get("value"), node)
+            value = self.require(self.expression(operand, fields), "bool", operand)
+            return _Expression("bool", lambda state: int(not value.evaluate(state)), value.work + 1)
+        if kind == "binary":
+            return self.binary(node, fields)
+        if kind == "if_expression":
+            condition_node = self.node(node.get("condition"), node)
+            condition = self.require(self.expression(condition_node, fields), "bool", condition_node)
+            yes = self.expression(self.node(node.get("then"), node), fields)
+            no_node = self.node(node.get("else"), node)
+            no = self.require(self.expression(no_node, fields), yes.type_name, no_node)
+            return _Expression(yes.type_name,
+                               lambda state: (yes if condition.evaluate(state) else no).evaluate(state),
+                               condition.work + yes.work + no.work + 1)
+        raise self.error(f"unsupported machine expression '{kind}'", node)
+
+    def binary(self, node: Node, fields: dict[str, _Field]) -> _Expression:
+        op = self.text(node.get("operator"), node)
+        left_node = self.node(node.get("left"), node)
+        right_node = self.node(node.get("right"), node)
+        left = self.expression(left_node, fields)
+        right = self.expression(right_node, fields)
+        work = left.work + right.work + 1
+        if op in _ARITHMETIC or op in _ORDER:
+            operand_type = "u8"
+        elif op in {"&&", "||", "==>", "<==>"}:
+            operand_type = "bool"
+        elif op in _EQUALITY:
+            operand_type = left.type_name
+        else:
+            raise self.error(f"unsupported machine operator '{op}'", node)
+        self.require(left, operand_type, left_node)
+        self.require(right, operand_type, right_node)
+        if arithmetic := _ARITHMETIC.get(op):
+            return _Expression("u8",
+                               lambda state: self.word(arithmetic(left.evaluate(state), right.evaluate(state)), node),
+                               work)
+        if op == "&&":
+            return _Expression("bool", lambda state: left.evaluate(state) and right.evaluate(state), work)
+        if op == "||":
+            return _Expression("bool", lambda state: left.evaluate(state) or right.evaluate(state), work)
+        if op == "==>":
+            return _Expression("bool", lambda state: right.evaluate(state) if left.evaluate(state) else 1, work)
+        compare = _ORDER[op] if op in _ORDER else _EQUALITY[op]
+        return _Expression("bool", lambda state: int(compare(left.evaluate(state), right.evaluate(state))), work)
+
+    def modifiers(self, node: Node, *, visible: bool = False) -> None:
+        modifiers = node.get("modifiers")
+        allowed = ([], ["public"], ["private"], ["internal"]) if visible else ([],)
+        if modifiers not in allowed:
+            raise self.error("unsupported machine declaration modifiers", node)
+
+    def action(self, node: Node, fields: dict[str, _Field]) -> _Action:
+        if node.get("parameters") != []:
+            raise self.error("machine transitions must be parameterless", node)
+        guard_node = node.get("guard")
+        guard = _constant("bool", 1) if guard_node is None else self.invariant(self.node(guard_node, node), fields)
+        block = self.node(node.get("body"), node)
+        if block.get("kind") != "block":
+            raise self.error("expected a transition block", block)
+        writes: dict[str, tuple[_Field, _Expression]] = {}
+        for statement in self.nodes(block, "statements"):
+            if statement.get("kind") != "next":
+                raise self.error("transition bodies contain only next assignments", statement)
+            target = self.node(statement.get("target"), statement)
+            if target.get("kind") != "name":
+                raise self.error("next targets must be simple state fields", target)
+            name = self.name(target)
+            field = fields.get(name)
+            if field is None:
+                raise self.error(f"unknown state field '{name}'", target, kind="name")
+            if name in writes:
+                raise self.error(f"duplicate next assignment to '{name}'", target, kind="name")
+            value = self.node(statement.get("value"), statement)
+            writes[name] = (field, self.require(self.expression(value, fields), field.type_name, value))
+        return _Action(self.name(node), guard, tuple(writes.values()))
+
+    def invariant(self, node: Node, fields: dict[str, _Field]) -> _Expression:
+        return self.require(self.expression(node, fields), "bool", node)
+
+    def compile(self, node: Node) -> _Model:
+        self.modifiers(node, visible=True)
+        if node.get("generics") != []:
+            raise self.error("finite machines cannot have generic parameters", node)
+        fields: dict[str, _Field] = {}
+        actions: list[Node] = []
+        names: set[str] = set()
+        offset, initial = 0, 0
+        for member in self.nodes(node, "declarations"):
+            self.modifiers(member)
+            name = self.name(member)
+            if name in names:
+                raise self.error(f"duplicate machine member '{name}'", member, kind="name")
+            names.add(name)
+            if member.get("kind") == "transition":
+                actions.append(member)
+                continue
+            if member.get("kind") != "state":
+                raise self.error("machine members must be state fields or transitions", member)
+            type_name = self.type_name(self.node(member.get("type"), member))
+            width = _WIDTHS[type_name]
+            if offset + width > MAX_STATE_BITS:
+                raise self.error(f"machine state exceeds {MAX_STATE_BITS} packed bits", member, kind="limit")
+            field = _Field(name, type_name, offset, (1 << width) - 1)
+            fields[name] = field
+            value = self.node(member.get("value"), member)
+            initializer = self.require(self.expression(value, {}), type_name, value)
+            initial = field.write(initial, initializer.evaluate(0))
+            offset += width
+
+        invariants: dict[str, _Expression] = {}
+        for contract in self.nodes(node, "contracts"):
+            if contract.get("kind") != "contract" or contract.get("role") != "invariant" or contract.get("name") is None:
+                raise self.error("finite machines accept only named invariant clauses", contract)
+            name = self.name(contract)
+            if name in invariants:
+                raise self.error(f"duplicate invariant '{name}'", contract, kind="name")
+            invariants[name] = self.invariant(self.node(contract.get("value"), contract), fields)
+        if not invariants:
+            raise self.error("finite machines require at least one named invariant", node)
+        return _Model(initial, fields, tuple(invariants.items()), tuple(self.action(action, fields) for action in actions))
+
+
+def _counterexample(
+    model: _Model,
+    state: int,
+    name: str,
+    history: dict[int, tuple[int, _Action] | None],
+) -> dict[str, Json] | None:
+    steps: list[tuple[int, _Action]] = []
+    # Bound the decoded trace before allocating it, including JSON whitespace.
+    step_size = 64 + sum(len(field) + 32 for field in model.fields)
+    size = step_size
+    if size > MAX_TRACE_BYTES:
+        return None
+    while (parent := history[state]) is not None:
+        previous, action = parent
+        size += step_size + len(action.name)
+        if size > MAX_TRACE_BYTES:
+            return None
+        steps.append((state, action))
+        state = previous
+    state = model.initial
+    trace: list[Json] = [{"action": None, "state": model.unpack(state)}]
+    for expected, action in reversed(steps):
+        successor = action.successor(state)
+        if successor != expected:
+            raise RuntimeError("could not replay a counterexample transition")
+        state = expected
+        trace.append({"action": action.name, "state": model.unpack(state)})
+    witness = next(invariant for invariant_name, invariant in model.invariants if name == invariant_name)
+    if witness.evaluate(state):
+        raise RuntimeError("could not replay the counterexample")
+    return {"invariant": name, "trace": trace}
+
+
+def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_MAX_STATES) -> dict[str, Json]:
+    """Check the selected source machine by exact breadth-first search."""
+    if type(max_states) is not int or not 1 <= max_states <= MAX_STATES:
+        raise ValueError(f"max_states must be between 1 and {MAX_STATES}")
+    digest = hashlib.sha256(source).hexdigest()
+    compiler = _Compiler(source)
+    model = compiler.compile(compiler.declaration(tree, digest, machine))
+    history: dict[int, tuple[int, _Action] | None] = {model.initial: None}
+    queue = deque([model.initial])
+    transitions = 0
+    work = 0
+
+    def report(status: str, *, reason: str | None = None, counterexample: Json = None) -> dict[str, Json]:
+        result: dict[str, Json] = {
+            "scope": "finite-source-model",
+            "source_sha256": digest,
+            "machine": machine,
+            "status": status,
+            "states": len(history),
+            "transitions": transitions,
+            "max_states": max_states,
+            "counterexample": counterexample,
+        }
+        if reason is not None:
+            result["reason"] = reason
+        return result
+
+    invariant_work = sum(invariant.work for _, invariant in model.invariants)
+
+    def inspect(state: int) -> dict[str, Json] | None:
+        nonlocal work
+        work += invariant_work
+        if work > MAX_WORK:
+            return report("incomplete", reason="work-limit")
+        for name, invariant in model.invariants:
+            if not invariant.evaluate(state):
+                witness = _counterexample(model, state, name, history)
+                if witness is None:
+                    return report("incomplete", reason="trace-limit")
+                return report("counterexample", counterexample=witness)
+        return None
+
+    if (result := inspect(model.initial)) is not None:
+        return result
+    action_work = [(action, action.guard.work + sum(value.work for _, value in action.writes))
+                   for action in model.actions]
+    while queue:
+        state = queue.popleft()
+        for action, cost in action_work:
+            work += cost
+            if work > MAX_WORK:
+                return report("incomplete", reason="work-limit")
+            successor = action.successor(state)
+            if successor is None:
+                continue
+            transitions += 1
+            if successor in history:
+                continue
+            if len(history) == max_states:
+                return report("incomplete", reason="state-limit")
+            history[successor] = (state, action)
+            if (result := inspect(successor)) is not None:
+                return result
+            queue.append(successor)
+    return report("safe")

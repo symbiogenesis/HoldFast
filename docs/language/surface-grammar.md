@@ -106,6 +106,16 @@ data, contracts, loans and task cleanup. Independent fixtures cover every row.
 
 ## Syntax and fixtures
 
+### Finite-state machines
+
+Use `machine` with named `invariant` clauses before its body for a finite model.
+Declare each `state` with a type and initializer. A `transition` has a name, an
+empty parameter list, an optional parenthesized `when` guard, and a block of
+`next` assignments. The arena example models cancellation with a live grant,
+quiescence, release before reissue, and a late completion across two generations.
+[Arena lifecycle source](../../examples/arena_lifecycle.hf) ·
+[State and transition semantics](reference.md#finite-state-model-checking)
+
 ### Composable type and resource syntax
 
 These forms serve both the [graded foundation](../extensions/graded-foundation.md#functions-and-application)
