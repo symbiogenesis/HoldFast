@@ -656,4 +656,566 @@ Proof.
   reflexivity.
 Qed.
 
+(* ================================================================= *)
+(* Part 4: Dependent Binder Telescopes & Universe Preservation       *)
+(* ================================================================= *)
+
+Inductive DepBinderKind : Type :=
+| DBPi
+| DBSigma.
+
+Inductive DExpr : Type :=
+| DVar (idx : nat)
+| DSort (u : nat)
+| DBase (tag : nat)
+| DPi (s : Stage) (u1 u2 : nat) (dom cod : DExpr)
+| DSigma (s : Stage) (u1 u2 : nat) (dom cod : DExpr)
+| DLam (s : Stage) (u : nat) (dom body : DExpr)
+| DApp (fn arg : DExpr)
+| DPair (fst snd : DExpr).
+
+Fixpoint drename (r : nat -> nat) (e : DExpr) : DExpr :=
+  match e with
+  | DVar i => DVar (r i)
+  | DSort u => DSort u
+  | DBase k => DBase k
+  | DPi s u1 u2 dom cod => DPi s u1 u2 (drename r dom) (drename (lift_ren r) cod)
+  | DSigma s u1 u2 dom cod => DSigma s u1 u2 (drename r dom) (drename (lift_ren r) cod)
+  | DLam s u dom body => DLam s u (drename r dom) (drename (lift_ren r) body)
+  | DApp fn arg => DApp (drename r fn) (drename r arg)
+  | DPair a b => DPair (drename r a) (drename r b)
+  end.
+
+Definition dlift_subst (sigma : nat -> DExpr) (i : nat) : DExpr :=
+  match i with
+  | 0 => DVar 0
+  | S k => drename S (sigma k)
+  end.
+
+Fixpoint dsubst (sigma : nat -> DExpr) (e : DExpr) : DExpr :=
+  match e with
+  | DVar i => sigma i
+  | DSort u => DSort u
+  | DBase k => DBase k
+  | DPi s u1 u2 dom cod => DPi s u1 u2 (dsubst sigma dom) (dsubst (dlift_subst sigma) cod)
+  | DSigma s u1 u2 dom cod => DSigma s u1 u2 (dsubst sigma dom) (dsubst (dlift_subst sigma) cod)
+  | DLam s u dom body => DLam s u (dsubst sigma dom) (dsubst (dlift_subst sigma) body)
+  | DApp fn arg => DApp (dsubst sigma fn) (dsubst sigma arg)
+  | DPair a b => DPair (dsubst sigma a) (dsubst sigma b)
+  end.
+
+Definition dsingle (arg : DExpr) (i : nat) : DExpr :=
+  match i with
+  | 0 => arg
+  | S k => DVar k
+  end.
+
+Lemma drename_ext : forall r1 r2 e,
+  (forall i, r1 i = r2 i) ->
+  drename r1 e = drename r2 e.
+Proof.
+  intros r1 r2 e Hext.
+  revert r1 r2 Hext.
+  induction e; intros r1 r2 Hext; cbn; f_equal; auto.
+  - apply IHe2. intros [| k]; cbn; [reflexivity | f_equal; apply Hext].
+  - apply IHe2. intros [| k]; cbn; [reflexivity | f_equal; apply Hext].
+  - apply IHe2. intros [| k]; cbn; [reflexivity | f_equal; apply Hext].
+Qed.
+
+Lemma dsubst_ext : forall s1 s2 e,
+  (forall i, s1 i = s2 i) ->
+  dsubst s1 e = dsubst s2 e.
+Proof.
+  intros s1 s2 e Hext.
+  revert s1 s2 Hext.
+  induction e; intros s1 s2 Hext; cbn; f_equal; auto.
+  - apply IHe2. intros [| k]; cbn; [reflexivity | f_equal; apply Hext].
+  - apply IHe2. intros [| k]; cbn; [reflexivity | f_equal; apply Hext].
+  - apply IHe2. intros [| k]; cbn; [reflexivity | f_equal; apply Hext].
+Qed.
+
+Lemma drename_drename : forall r1 r2 e,
+  drename r1 (drename r2 e) = drename (fun i => r1 (r2 i)) e.
+Proof.
+  intros r1 r2 e. revert r1 r2.
+  induction e; intros r1 r2; cbn; f_equal; auto.
+  - rewrite IHe2. apply drename_ext. intros [| k]; reflexivity.
+  - rewrite IHe2. apply drename_ext. intros [| k]; reflexivity.
+  - rewrite IHe2. apply drename_ext. intros [| k]; reflexivity.
+Qed.
+
+Lemma drename_dsubst : forall r sigma e,
+  drename r (dsubst sigma e) = dsubst (fun i => drename r (sigma i)) e.
+Proof.
+  intros r sigma e. revert r sigma.
+  induction e; intros r sigma; cbn; f_equal; auto.
+  - rewrite IHe2. apply dsubst_ext. intros [| k]; cbn; [reflexivity |].
+    rewrite !drename_drename. apply drename_ext. intro i. reflexivity.
+  - rewrite IHe2. apply dsubst_ext. intros [| k]; cbn; [reflexivity |].
+    rewrite !drename_drename. apply drename_ext. intro i. reflexivity.
+  - rewrite IHe2. apply dsubst_ext. intros [| k]; cbn; [reflexivity |].
+    rewrite !drename_drename. apply drename_ext. intro i. reflexivity.
+Qed.
+
+Lemma dsubst_drename : forall sigma r e,
+  dsubst sigma (drename r e) = dsubst (fun i => sigma (r i)) e.
+Proof.
+  intros sigma r e. revert sigma r.
+  induction e; intros sigma r; cbn; f_equal; auto.
+  - rewrite IHe2. apply dsubst_ext. intros [| k]; reflexivity.
+  - rewrite IHe2. apply dsubst_ext. intros [| k]; reflexivity.
+  - rewrite IHe2. apply dsubst_ext. intros [| k]; reflexivity.
+Qed.
+
+Lemma dsubst_dsubst : forall s1 s2 e,
+  dsubst s1 (dsubst s2 e) = dsubst (fun i => dsubst s1 (s2 i)) e.
+Proof.
+  intros s1 s2 e. revert s1 s2.
+  induction e; intros s1 s2; cbn; f_equal; auto.
+  - rewrite IHe2. apply dsubst_ext. intros [| k]; cbn; [reflexivity |].
+    rewrite dsubst_drename, drename_dsubst. apply dsubst_ext. intro i. reflexivity.
+  - rewrite IHe2. apply dsubst_ext. intros [| k]; cbn; [reflexivity |].
+    rewrite dsubst_drename, drename_dsubst. apply dsubst_ext. intro i. reflexivity.
+  - rewrite IHe2. apply dsubst_ext. intros [| k]; cbn; [reflexivity |].
+    rewrite dsubst_drename, drename_dsubst. apply dsubst_ext. intro i. reflexivity.
+Qed.
+
+Lemma dsubst_id : forall e,
+  dsubst DVar e = e.
+Proof.
+  intro e. induction e; cbn; f_equal; auto.
+  - transitivity (dsubst DVar e2); [| exact IHe2].
+    apply dsubst_ext. intros [| k]; reflexivity.
+  - transitivity (dsubst DVar e2); [| exact IHe2].
+    apply dsubst_ext. intros [| k]; reflexivity.
+  - transitivity (dsubst DVar e2); [| exact IHe2].
+    apply dsubst_ext. intros [| k]; reflexivity.
+Qed.
+
+Lemma dsubst_single_comm : forall sigma arg cod,
+  dsubst sigma (dsubst (dsingle arg) cod) =
+  dsubst (dsingle (dsubst sigma arg)) (dsubst (dlift_subst sigma) cod).
+Proof.
+  intros sigma arg cod.
+  rewrite !dsubst_dsubst.
+  apply dsubst_ext. intros [| k]; cbn; [reflexivity |].
+  rewrite dsubst_drename. cbn.
+  symmetry. apply dsubst_id.
+Qed.
+
+Definition DCtx : Type := list (Stage * nat * DExpr).
+
+Inductive DHasType (G : DCtx) (s : Stage) : DExpr -> DExpr -> Prop :=
+| DHTVar : forall i sb u T,
+    nth_error G i = Some (sb, u, T) ->
+    stage_allows sb s = true ->
+    DHasType G s (DVar i) (drename (fun k => k + S i) T)
+| DHTSort : forall u,
+    DHasType G s (DSort u) (DSort (S u))
+| DHTBase : forall k,
+    DHasType G s (DBase k) (DSort 0)
+| DHTPi : forall sb u1 u2 dom cod,
+    DHasType G sb dom (DSort u1) ->
+    DHasType ((sb, u1, dom) :: G) s cod (DSort u2) ->
+    DHasType G s (DPi sb u1 u2 dom cod) (DSort (Nat.max u1 u2))
+| DHTSigma : forall sb u1 u2 dom cod,
+    DHasType G sb dom (DSort u1) ->
+    DHasType ((sb, u1, dom) :: G) s cod (DSort u2) ->
+    DHasType G s (DSigma sb u1 u2 dom cod) (DSort (Nat.max u1 u2))
+| DHTLam : forall sb u1 u2 dom body cod,
+    DHasType G sb dom (DSort u1) ->
+    DHasType ((sb, u1, dom) :: G) sb body cod ->
+    DHasType ((sb, u1, dom) :: G) sb cod (DSort u2) ->
+    DHasType G s (DLam sb u1 dom body) (DPi sb u1 u2 dom cod)
+| DHTApp : forall u1 u2 fn arg dom cod,
+    DHasType G s fn (DPi s u1 u2 dom cod) ->
+    DHasType G s arg dom ->
+    DHasType G s (DApp fn arg) (dsubst (dsingle arg) cod)
+| DHTPair : forall sb u1 u2 a b dom cod,
+    DHasType G sb a dom ->
+    DHasType G s b (dsubst (dsingle a) cod) ->
+    DHasType G sb dom (DSort u1) ->
+    DHasType ((sb, u1, dom) :: G) s cod (DSort u2) ->
+    DHasType G s (DPair a b) (DSigma sb u1 u2 dom cod).
+
+Definition DRenaming (r : nat -> nat) (G G' : DCtx) : Prop :=
+  forall i sb u T,
+    nth_error G i = Some (sb, u, T) ->
+    exists T',
+      nth_error G' (r i) = Some (sb, u, T') /\
+      drename (fun k => k + S (r i)) T' = drename r (drename (fun k => k + S i) T).
+
+Lemma dlift_ren_preserves : forall r G G' sb u dom,
+  DRenaming r G G' ->
+  DRenaming (lift_ren r) ((sb, u, dom) :: G) ((sb, u, drename r dom) :: G').
+Proof.
+  intros r G G' sb u dom Hr [| k] sb' u' T Hnth; cbn in *.
+  - inversion Hnth; subst.
+    exists (drename r T). split; [reflexivity |].
+    rewrite !drename_drename. apply drename_ext. intro j.
+    rewrite !Nat.add_1_r. reflexivity.
+  - destruct (Hr k sb' u' T Hnth) as [T' [Hnth' Heq]].
+    exists T'. split; [exact Hnth' |].
+    transitivity (drename S (drename (fun m => m + S (r k)) T')).
+    + rewrite drename_drename. apply drename_ext. intro m.
+      rewrite Nat.add_succ_r. reflexivity.
+    + rewrite Heq, !drename_drename.
+      apply drename_ext. intro j.
+      symmetry. rewrite Nat.add_succ_r. reflexivity.
+Qed.
+
+Theorem drename_preserves_typing : forall G s e T,
+  DHasType G s e T ->
+  forall G' r, DRenaming r G G' -> DHasType G' s (drename r e) (drename r T).
+Proof.
+  intros G s e T HT.
+  induction HT; intros G' r Hr; cbn.
+  - destruct (Hr i sb u T H) as [T' [Hnth' Heq]].
+    rewrite <- Heq.
+    eapply DHTVar; [exact Hnth' | exact H0].
+  - apply DHTSort.
+  - apply DHTBase.
+  - apply DHTPi; [apply IHHT1; exact Hr |].
+    apply IHHT2. apply dlift_ren_preserves. exact Hr.
+  - apply DHTSigma; [apply IHHT1; exact Hr |].
+    apply IHHT2. apply dlift_ren_preserves. exact Hr.
+  - apply DHTLam.
+    + apply IHHT1; exact Hr.
+    + apply IHHT2. apply dlift_ren_preserves. exact Hr.
+    + apply IHHT3. apply dlift_ren_preserves. exact Hr.
+  - rewrite drename_dsubst.
+    assert (Hdsub : dsubst (fun i => drename r (dsingle arg i)) cod =
+                    dsubst (dsingle (drename r arg)) (drename (lift_ren r) cod)).
+    { rewrite dsubst_drename. apply dsubst_ext. intros [| k]; reflexivity. }
+    rewrite Hdsub.
+    eapply DHTApp; [apply IHHT1 | apply IHHT2]; exact Hr.
+  - apply DHTPair with (dom := drename r dom) (cod := drename (lift_ren r) cod).
+    + apply IHHT1; exact Hr.
+    + pose proof (IHHT2 G' r Hr) as H2.
+      rewrite drename_dsubst in H2.
+      assert (Hpair : dsubst (fun i => drename r (dsingle a i)) cod =
+                      dsubst (dsingle (drename r a)) (drename (lift_ren r) cod)).
+      { rewrite dsubst_drename. apply dsubst_ext. intros [| k]; reflexivity. }
+      rewrite <- Hpair. exact H2.
+    + apply IHHT3; exact Hr.
+    + apply IHHT4. apply dlift_ren_preserves. exact Hr.
+Qed.
+
+Lemma drename_shift_preserves : forall G b s e T,
+  DHasType G s e T -> DHasType (b :: G) s (drename S e) (drename S T).
+Proof.
+  intros G b s e T HT.
+  eapply drename_preserves_typing; [exact HT |].
+  intros i sb u Ti Hnth.
+  exists Ti. split; [exact Hnth |].
+  rewrite drename_drename. apply drename_ext. intro k.
+  rewrite Nat.add_succ_r. reflexivity.
+Qed.
+
+Definition DSubst (sigma : nat -> DExpr) (G G' : DCtx) : Prop :=
+  forall i sb u T s_ctx,
+    nth_error G i = Some (sb, u, T) ->
+    stage_allows sb s_ctx = true ->
+    DHasType G' s_ctx (sigma i) (dsubst sigma (drename (fun k => k + S i) T)).
+
+Lemma dlift_subst_preserves : forall sigma G G' sb u dom,
+  DSubst sigma G G' ->
+  DSubst (dlift_subst sigma) ((sb, u, dom) :: G) ((sb, u, dsubst sigma dom) :: G').
+Proof.
+  intros sigma G G' sb0 u0 dom Hs [| k] sb u T s_ctx Hnth Hallow; cbn in *.
+  - inversion Hnth; subst.
+    assert (Heq : dsubst (dlift_subst sigma) (drename (fun j => j + 1) T) =
+                  drename (fun j => j + 1) (dsubst sigma T)).
+    { rewrite dsubst_drename, drename_dsubst.
+      apply dsubst_ext. intro j.
+      rewrite Nat.add_1_r. cbn.
+      apply drename_ext. intro m.
+      symmetry. apply Nat.add_1_r. }
+    rewrite Heq.
+    eapply DHTVar; [reflexivity | exact Hallow].
+  - pose proof (Hs k sb u T s_ctx Hnth Hallow) as Hsub.
+    pose proof (drename_shift_preserves G' (sb0, u0, dsubst sigma dom) s_ctx (sigma k)
+                  (dsubst sigma (drename (fun j => j + S k) T)) Hsub) as Hshift.
+    assert (Heq : drename S (dsubst sigma (drename (fun j => j + S k) T)) =
+                  dsubst (dlift_subst sigma) (drename (fun j => j + S (S k)) T)).
+    { rewrite drename_dsubst, !dsubst_drename.
+      apply dsubst_ext. intro j.
+      symmetry. rewrite Nat.add_succ_r. reflexivity. }
+    rewrite <- Heq. exact Hshift.
+Qed.
+
+Theorem dsubst_preserves_typing : forall G s e T,
+  DHasType G s e T ->
+  forall G' sigma, DSubst sigma G G' -> DHasType G' s (dsubst sigma e) (dsubst sigma T).
+Proof.
+  intros G s e T HT.
+  induction HT; intros G' sigma Hs; cbn.
+  - eapply Hs; [exact H | exact H0].
+  - apply DHTSort.
+  - apply DHTBase.
+  - apply DHTPi; [apply IHHT1; exact Hs |].
+    apply IHHT2. apply dlift_subst_preserves. exact Hs.
+  - apply DHTSigma; [apply IHHT1; exact Hs |].
+    apply IHHT2. apply dlift_subst_preserves. exact Hs.
+  - apply DHTLam.
+    + apply IHHT1; exact Hs.
+    + apply IHHT2. apply dlift_subst_preserves. exact Hs.
+    + apply IHHT3. apply dlift_subst_preserves. exact Hs.
+  - rewrite dsubst_single_comm.
+    eapply DHTApp; [apply IHHT1 | apply IHHT2]; exact Hs.
+  - apply DHTPair with (dom := dsubst sigma dom) (cod := dsubst (dlift_subst sigma) cod).
+    + apply IHHT1; exact Hs.
+    + pose proof (IHHT2 G' sigma Hs) as H2.
+      rewrite dsubst_single_comm in H2. exact H2.
+    + apply IHHT3; exact Hs.
+    + apply IHHT4. apply dlift_subst_preserves. exact Hs.
+Qed.
+
+Record DepBinderRow : Type := mkDepBinderRow {
+  dbr_kind : DepBinderKind;
+  dbr_stage : Stage;
+  dbr_univ : nat;
+  dbr_ty : DExpr;
+}.
+
+Fixpoint extend_dctx (G : DCtx) (tel : list DepBinderRow) : DCtx :=
+  match tel with
+  | [] => G
+  | row :: rest => extend_dctx ((dbr_stage row, dbr_univ row, dbr_ty row) :: G) rest
+  end.
+
+Fixpoint DepTelescopeWF (G : DCtx) (tel : list DepBinderRow) : Prop :=
+  match tel with
+  | [] => True
+  | row :: rest =>
+      DHasType G (dbr_stage row) (dbr_ty row) (DSort (dbr_univ row)) /\
+      DepTelescopeWF ((dbr_stage row, dbr_univ row, dbr_ty row) :: G) rest
+  end.
+
+Fixpoint rename_telescope (r : nat -> nat) (tel : list DepBinderRow) : list DepBinderRow :=
+  match tel with
+  | [] => []
+  | row :: rest =>
+      mkDepBinderRow (dbr_kind row) (dbr_stage row) (dbr_univ row) (drename r (dbr_ty row))
+      :: rename_telescope (lift_ren r) rest
+  end.
+
+Fixpoint subst_telescope (sigma : nat -> DExpr) (tel : list DepBinderRow) : list DepBinderRow :=
+  match tel with
+  | [] => []
+  | row :: rest =>
+      mkDepBinderRow (dbr_kind row) (dbr_stage row) (dbr_univ row) (dsubst sigma (dbr_ty row))
+      :: subst_telescope (dlift_subst sigma) rest
+  end.
+
+Fixpoint lift_ren_n (n : nat) (r : nat -> nat) : nat -> nat :=
+  match n with
+  | 0 => r
+  | S k => lift_ren_n k (lift_ren r)
+  end.
+
+Fixpoint lift_subst_n (n : nat) (sigma : nat -> DExpr) : nat -> DExpr :=
+  match n with
+  | 0 => sigma
+  | S k => lift_subst_n k (dlift_subst sigma)
+  end.
+
+Lemma rename_telescope_preserves_meta : forall r tel,
+  map dbr_univ (rename_telescope r tel) = map dbr_univ tel /\
+  map dbr_kind (rename_telescope r tel) = map dbr_kind tel.
+Proof.
+  intros r tel. revert r.
+  induction tel as [| row rest IH]; intro r; cbn.
+  - split; reflexivity.
+  - destruct (IH (lift_ren r)) as [Hu Hk].
+    rewrite Hu, Hk. split; reflexivity.
+Qed.
+
+Lemma subst_telescope_preserves_meta : forall sigma tel,
+  map dbr_univ (subst_telescope sigma tel) = map dbr_univ tel /\
+  map dbr_kind (subst_telescope sigma tel) = map dbr_kind tel.
+Proof.
+  intros sigma tel. revert sigma.
+  induction tel as [| row rest IH]; intro sigma; cbn.
+  - split; reflexivity.
+  - destruct (IH (dlift_subst sigma)) as [Hu Hk].
+    rewrite Hu, Hk. split; reflexivity.
+Qed.
+
+Theorem dep_telescope_wf_preserved_by_rename : forall tel G G' r,
+  DepTelescopeWF G tel ->
+  DRenaming r G G' ->
+  DepTelescopeWF G' (rename_telescope r tel) /\
+  DRenaming (lift_ren_n (length tel) r) (extend_dctx G tel) (extend_dctx G' (rename_telescope r tel)) /\
+  map dbr_univ (rename_telescope r tel) = map dbr_univ tel /\
+  map dbr_kind (rename_telescope r tel) = map dbr_kind tel.
+Proof.
+  intro tel.
+  induction tel as [| row rest IH]; intros G G' r Hwf Hr; cbn in *.
+  - repeat split; try assumption; reflexivity.
+  - destruct Hwf as [Hrow Hrest].
+    assert (Hrow' : DHasType G' (dbr_stage row) (drename r (dbr_ty row)) (DSort (dbr_univ row))).
+    { change (DSort (dbr_univ row)) with (drename r (DSort (dbr_univ row))).
+      eapply drename_preserves_typing; [exact Hrow | exact Hr]. }
+    pose proof (dlift_ren_preserves r G G' (dbr_stage row) (dbr_univ row) (dbr_ty row) Hr) as Hr1.
+    destruct (IH ((dbr_stage row, dbr_univ row, dbr_ty row) :: G)
+                 ((dbr_stage row, dbr_univ row, drename r (dbr_ty row)) :: G')
+                 (lift_ren r) Hrest Hr1) as [Hrest' [Hren' [Hu Hk]]].
+    repeat split; try assumption.
+    + rewrite Hu. reflexivity.
+    + rewrite Hk. reflexivity.
+Qed.
+
+Theorem dep_telescope_subst_preserves_typing : forall tel G G' sigma s e T,
+  DepTelescopeWF G tel ->
+  DSubst sigma G G' ->
+  DHasType (extend_dctx G tel) s e T ->
+  DepTelescopeWF G' (subst_telescope sigma tel) /\
+  DSubst (lift_subst_n (length tel) sigma) (extend_dctx G tel) (extend_dctx G' (subst_telescope sigma tel)) /\
+  DHasType (extend_dctx G' (subst_telescope sigma tel)) s
+    (dsubst (lift_subst_n (length tel) sigma) e)
+    (dsubst (lift_subst_n (length tel) sigma) T) /\
+  map dbr_univ (subst_telescope sigma tel) = map dbr_univ tel /\
+  map dbr_kind (subst_telescope sigma tel) = map dbr_kind tel.
+Proof.
+  intro tel.
+  induction tel as [| row rest IH]; intros G G' sigma s e T Hwf Hs HT; cbn in *.
+  - repeat split; try assumption; try reflexivity.
+    eapply dsubst_preserves_typing; [exact HT | exact Hs].
+  - destruct Hwf as [Hrow Hrest].
+    assert (Hrow' : DHasType G' (dbr_stage row) (dsubst sigma (dbr_ty row)) (DSort (dbr_univ row))).
+    { change (DSort (dbr_univ row)) with (dsubst sigma (DSort (dbr_univ row))).
+      eapply dsubst_preserves_typing; [exact Hrow | exact Hs]. }
+    pose proof (dlift_subst_preserves sigma G G' (dbr_stage row) (dbr_univ row) (dbr_ty row) Hs) as Hs1.
+    destruct (IH ((dbr_stage row, dbr_univ row, dbr_ty row) :: G)
+                 ((dbr_stage row, dbr_univ row, dsubst sigma (dbr_ty row)) :: G')
+                 (dlift_subst sigma) s e T Hrest Hs1 HT)
+      as [Hrest' [Hsub' [HT' [Hu Hk]]]].
+    repeat split; try assumption.
+    + rewrite Hu. reflexivity.
+    + rewrite Hk. reflexivity.
+Qed.
+
+(* ================================================================= *)
+(* Part 5: Capture, Effect & Exit-Obligation Preservation            *)
+(* ================================================================= *)
+
+Record FragMeta : Type := mkFragMeta {
+  fm_captures : list nat;
+  fm_eff : Eff;
+  fm_exits : list nat;
+}.
+
+Definition compose_frag (f1 f2 : FragMeta) : FragMeta :=
+  mkFragMeta
+    (fm_captures f1 ++ fm_captures f2)
+    (eff_join (fm_eff f1) (fm_eff f2))
+    (fm_exits f1 ++ fm_exits f2).
+
+Definition preserves_exits (required actual : list nat) : Prop :=
+  forall ob, In ob required -> In ob actual.
+
+Lemma eff_le_join_l : forall e1 e2, eff_le e1 (eff_join e1 e2) = true.
+Proof.
+  intros [] []; reflexivity.
+Qed.
+
+Lemma eff_le_join_r : forall e1 e2, eff_le e2 (eff_join e1 e2) = true.
+Proof.
+  intros [] []; reflexivity.
+Qed.
+
+Theorem hygienic_compose_preserves_effects_and_exits :
+  forall f1 f2 G s rhs body t1 t2,
+    HasType G s (fm_eff f1) rhs t1 ->
+    HasType ((s, t1) :: G) s (fm_eff f2) body t2 ->
+    eff_le (fm_eff f1) (fm_eff (compose_frag f1 f2)) = true /\
+    eff_le (fm_eff f2) (fm_eff (compose_frag f1 f2)) = true /\
+    (forall c, In c (fm_captures f1) \/ In c (fm_captures f2) <->
+               In c (fm_captures (compose_frag f1 f2))) /\
+    preserves_exits (fm_exits f1) (fm_exits (compose_frag f1 f2)) /\
+    preserves_exits (fm_exits f2) (fm_exits (compose_frag f1 f2)) /\
+    (forall dropped ob,
+      In ob (fm_exits f1 ++ fm_exits f2) ->
+      ~ In ob dropped ->
+      ~ preserves_exits (fm_exits (compose_frag f1 f2)) dropped) /\
+    HasType G s (fm_eff (compose_frag f1 f2)) (ELet s t1 rhs body) t2.
+Proof.
+  intros f1 f2 G s rhs body t1 t2 Hrhs Hbody.
+  unfold compose_frag, preserves_exits. cbn.
+  repeat split.
+  - apply eff_le_join_l.
+  - apply eff_le_join_r.
+  - intro H. apply in_or_app. exact H.
+  - intro H. apply in_app_or. exact H.
+  - intros ob Hin. apply in_or_app. left. exact Hin.
+  - intros ob Hin. apply in_or_app. right. exact Hin.
+  - intros dropped ob Hin Hnot Hpres. apply Hnot. apply Hpres. exact Hin.
+  - eapply HTLet; [destruct s; reflexivity | exact Hrhs | exact Hbody].
+Qed.
+
+(* ================================================================= *)
+(* Part 6: Stage-Sound Closed Constant Lifting                       *)
+(* ================================================================= *)
+
+Inductive ClosedConst : MExpr -> MTy -> Prop :=
+| CCNat : forall n, ClosedConst (ENat n) MTyNat
+| CCBool : forall b, ClosedConst (EBool b) MTyBool
+| CCDesc : forall tid, ClosedConst (EDesc tid) MTyStaticDesc
+| CCPair : forall e1 e2 t1 t2,
+    ClosedConst e1 t1 ->
+    ClosedConst e2 t2 ->
+    ClosedConst (EPair e1 e2) (MTyPair t1 t2).
+
+Fixpoint mexpr_depth (e : MExpr) : nat :=
+  match e with
+  | EPair e1 e2 => S (Nat.max (mexpr_depth e1) (mexpr_depth e2))
+  | _ => 1
+  end.
+
+Theorem closed_const_lift_sound : forall e t,
+  ClosedConst e t ->
+  HasType [] StStatic EffPure e t /\
+  (forall G s, HasType G s EffPure e t) /\
+  (forall fuel input env pos,
+    mexpr_depth e <= fuel ->
+    exists v, eval_cursor fuel input env pos e = EvOk v pos /\ runtime_authority v = 0) /\
+  ~ ClosedConst (EVar 0) MTyOwned /\
+  ~ ClosedConst EReadAndAdvance MTyNat.
+Proof.
+  intros e t HCC.
+  assert (Hev : forall fuel input env pos,
+    mexpr_depth e <= fuel ->
+    exists v, eval_cursor fuel input env pos e = EvOk v pos /\ runtime_authority v = 0).
+  { induction HCC; intros fuel input env pos Hfuel; cbn in Hfuel.
+    - destruct fuel as [| fuel']; [inversion Hfuel |].
+      cbn. exists (VNat n). split; reflexivity.
+    - destruct fuel as [| fuel']; [inversion Hfuel |].
+      cbn. exists (VBool b). split; reflexivity.
+    - destruct fuel as [| fuel']; [inversion Hfuel |].
+      cbn. exists (VDesc tid). split; reflexivity.
+    - destruct fuel as [| fuel']; [inversion Hfuel |].
+      assert (Hd1 : mexpr_depth e1 <= fuel').
+      { apply le_S_n in Hfuel. eapply Nat.le_trans; [apply Nat.le_max_l | exact Hfuel]. }
+      assert (Hd2 : mexpr_depth e2 <= fuel').
+      { apply le_S_n in Hfuel. eapply Nat.le_trans; [apply Nat.le_max_r | exact Hfuel]. }
+      destruct (IHHCC1 fuel' input env pos Hd1) as [v1 [Hv1 Ha1]].
+      destruct (IHHCC2 fuel' input env pos Hd2) as [v2 [Hv2 Ha2]].
+      cbn [eval_cursor]. rewrite Hv1, Hv2.
+      exists (VPair v1 v2). cbn. rewrite Ha1, Ha2. split; reflexivity. }
+  assert (Hty : forall G s, HasType G s EffPure e t).
+  { clear Hev. induction HCC; intros G s.
+    - apply HTNat.
+    - apply HTBool.
+    - apply HTDesc.
+    - change EffPure with (eff_join EffPure EffPure).
+      apply HTPair; [apply IHHCC1 | apply IHHCC2]. }
+  repeat split.
+  - apply Hty.
+  - exact Hty.
+  - exact Hev.
+  - intro Hbad. inversion Hbad.
+  - intro Hbad. inversion Hbad.
+Qed.
+
 End MetaHygiene.

@@ -6,6 +6,7 @@ from __future__ import annotations
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
@@ -17,18 +18,25 @@ from toolchain import (
 )
 from toolchain.meta_construction import (
     CodecDerivation,
+    DerivationReceipt,
     HygieneScope,
     HygienicError,
     Stage,
     TypedFragment,
     bind_cbv_argument,
     derive_indexed_codec,
+    qualify_codec_derivation,
+    qualify_hygienic_construction,
+    verify_derivation_receipt,
 )
 from toolchain.meta_descriptors import (
+    DESCRIPTION_PROTOCOL_SCHEMA,
     DescriptorRegistry,
+    TypeDescriptor,
     WireField,
     WireFormat,
     WireVariant,
+    freeze_description_protocol,
     reify_module_descriptors,
 )
 
@@ -36,28 +44,7 @@ INDEPENDENT_CASES = True
 
 ROOT = TOOLS.parent
 
-_META_HYGIENE_PROOFS = (
-    "type_id_eqb_refl",
-    "type_id_eqb_eq",
-    "type_id_eqb_neq",
-    "public_view_hides_private",
-    "client_view_hides_private",
-    "nominal_distinct_not_equal",
-    "coherent_lookup_prepend",
-    "coherent_lookup_append_some",
-    "coherent_lookup_append_absent",
-    "coherent_lookup_unrelated_import",
-    "renaming_preserves_typing",
-    "subst_preserves_typing",
-    "cross_stage_leak_refused",
-    "cbv_let_bind_single_eval",
-    "descriptor_copy_zero_authority",
-    "codec_roundtrip",
-    "codec_canonical",
-    "codec_rejects_oversized",
-    "codec_rejects_truncated",
-    "codec_rejects_bad_tag",
-)
+_META_HYGIENE_PROOFS = meta_construction.META_HYGIENE_THEOREMS
 
 
 def _rocq_meta_hygiene_proofs() -> None:
@@ -177,6 +164,68 @@ private union SecretMsg
            "private layout edit did not update source_sha256")
     ensure(edited_a["Envelope"].descriptor_sha256 != internal_a["Envelope"].descriptor_sha256,
            "private layout edit did not invalidate descriptor_sha256")
+
+    # Frozen schema-1 description protocol checks (Q25cx).
+    ensure(DESCRIPTION_PROTOCOL_SCHEMA == 1, "unexpected description protocol schema version")
+    unrelated_descs = tuple(reify_module_descriptors(ROOT, unrelated).values())
+    frozen_internal = freeze_description_protocol(
+        internal_a,
+        requester_module="Alpha.Net",
+        unrelated_descriptors=unrelated_descs,
+    )
+    frozen_external = freeze_description_protocol(
+        external_a,
+        requester_module="Client.App",
+        unrelated_descriptors=unrelated_descs,
+    )
+    ensure(frozen_internal.schema_version == 1 and frozen_internal.coherence_verified and frozen_internal.privacy_verified,
+           "freeze_description_protocol failed internal validation")
+    ensure(frozen_external.descriptors["Alpha.Net.SecretKey"].opaque,
+           "frozen external protocol failed to preserve opacity")
+    ensure(
+        frozen_internal.protocol_sha256
+        == freeze_description_protocol(internal_a, requester_module="Alpha.Net").protocol_sha256,
+        "protocol_sha256 was not deterministic across unrelated imports",
+    )
+
+    bad_schema_desc = TypeDescriptor(
+        schema_version=99,
+        type_id=pkt_a.type_id,
+        module=pkt_a.module,
+        name=pkt_a.name,
+        kind=pkt_a.kind,
+        visibility=pkt_a.visibility,
+        opaque=pkt_a.opaque,
+        generics=pkt_a.generics,
+        fields=pkt_a.fields,
+        variants=pkt_a.variants,
+        public_contracts=pkt_a.public_contracts,
+        source_sha256=pkt_a.source_sha256,
+        descriptor_sha256=pkt_a.descriptor_sha256,
+    )
+    with raises(ValueError):
+        freeze_description_protocol((bad_schema_desc,))
+
+    tampered_sha_desc = TypeDescriptor(
+        schema_version=pkt_a.schema_version,
+        type_id=pkt_a.type_id,
+        module=pkt_a.module,
+        name=pkt_a.name,
+        kind=pkt_a.kind,
+        visibility=pkt_a.visibility,
+        opaque=pkt_a.opaque,
+        generics=pkt_a.generics,
+        fields=pkt_a.fields,
+        variants=pkt_a.variants,
+        public_contracts=pkt_a.public_contracts,
+        source_sha256=pkt_a.source_sha256,
+        descriptor_sha256="0" * 64,
+    )
+    with raises(ValueError):
+        freeze_description_protocol((tampered_sha_desc,))
+
+    with raises(ValueError):
+        freeze_description_protocol(internal_a, requester_module="Client.App")
 
 
 def _hygienic_construction_and_cbv() -> None:
@@ -505,6 +554,174 @@ private union HiddenPacket
     _ = meta_construction.MAX_NODES + meta_descriptors.SCHEMA_VERSION
 
 
+def _dependent_telescope_composition_and_q25cy_case() -> None:
+    """Verify dependent Pi/Sigma binders, exit-obligation composition, receipt checks, and Q25cy qualification."""
+    scope = HygieneScope(stage=Stage.RUNTIME)
+    dep = scope.dependent_bind(
+        "u8",
+        lambda inner, len_ref: inner.dependent_bind(
+            f"Bytes<{len_ref.expr}>",
+            lambda inner2, pay_ref: inner2.effectful_call(
+                "PackSlice",
+                [len_ref, pay_ref],
+                "SlicePacket",
+                effects=frozenset({"read"}),
+                exit_obligations=frozenset({"release_slice"}),
+            ),
+            binder_kind="sigma",
+            universe_level=2,
+            ownership="loan",
+            exit_obligations=frozenset({"restore_loan"}),
+        ),
+        binder_kind="pi",
+        universe_level=0,
+    )
+    ensure(
+        len(dep.dependent_telescope) == 2
+        and dep.dependent_telescope[0][1] == "pi:u0:u8"
+        and dep.dependent_telescope[1][1].startswith("sigma:u2:Bytes<"),
+        f"unexpected dependent telescope: {dep.dependent_telescope!r}",
+    )
+    ensure(dep.exit_obligations == frozenset({"restore_loan", "release_slice"}),
+           f"dependent_bind dropped exit obligations: {dep.exit_obligations!r}")
+    ensure(dep.free_binders == frozenset(), f"dependent_bind leaked bound vars: {dep.free_binders!r}")
+
+    with raises(HygienicError) as neg_univ:
+        scope.dependent_bind("u8", lambda s, _x: s.literal("0", "Nat"), universe_level=-1)
+    ensure(neg_univ.exception.kind == "elaboration_failed", "negative universe level accepted")
+
+    cap_b = scope.bind("u8", stage=Stage.RUNTIME, ownership="copyable")
+    s1 = scope.effectful_call(
+        "BeginAudit",
+        [scope.var(cap_b)],
+        "Unit",
+        effects=frozenset({"read"}),
+        exit_obligations=frozenset({"ob_a"}),
+    )
+    s2 = scope.effectful_call(
+        "WriteFrame",
+        [scope.var(cap_b)],
+        "Unit",
+        effects=frozenset({"write"}),
+        exit_obligations=frozenset({"ob_b"}),
+    )
+    seq = scope.compose_sequence((s1, s2))
+    ensure(seq.effects == frozenset({"read", "write"}), f"lost effects: {seq.effects!r}")
+    ensure(seq.exit_obligations == frozenset({"ob_a", "ob_b"}), f"lost exits: {seq.exit_obligations!r}")
+    ensure(seq.captures == (cap_b.binder_id,), f"lost captures: {seq.captures!r}")
+
+    evidenced_seq = scope.compose_sequence(
+        (s1, s2),
+        discharged_obligations=frozenset({"ob_a"}),
+        discharge_evidence={"ob_a": "AuditClosedProof"},
+    )
+    ensure(evidenced_seq.exit_obligations == frozenset({"ob_b"}), "evidenced discharge failed")
+
+    with raises(HygienicError) as drop_err:
+        scope.compose_sequence((s1, s2), discharged_obligations=frozenset({"ob_a"}))
+    ensure(drop_err.exception.kind == "dropped_obligation", "dropped linear obligation without evidence")
+
+    with raises(HygienicError) as expected_drop_err:
+        scope.compose_sequence((s1, s2), expected_exit_obligations=frozenset({"ob_a"}))
+    ensure(expected_drop_err.exception.kind == "dropped_obligation", "dropped exit obligation under expected set")
+
+    # Tampered receipt check including wire_format mismatch and receipt_sha256 mismatch.
+    sample_src = b"module Net.Rcpt;\npublic union Packet { TagPing; TagData(u8 Length, Span<byte> Payload); }\n"
+    sample_wf = WireFormat(
+        name="RcptV1",
+        variants=(
+            WireVariant("TagPing", tag_byte=0x01, fields=()),
+            WireVariant(
+                "TagData",
+                tag_byte=0x02,
+                fields=(
+                    WireField("Length", "u8", max_length=4),
+                    WireField("Payload", "length_prefixed_bytes", length_field="Length", max_length=4),
+                ),
+            ),
+        ),
+    )
+    deriv = derive_indexed_codec(ROOT, sample_src, "Packet", sample_wf, capacity=4)
+    digests = verify_derivation_receipt(
+        deriv.receipt,
+        source_bytes=sample_src,
+        generated_source=deriv.generated_source,
+        elaborated_gallina=deriv.elaboration.gallina,
+        descriptor=deriv.descriptor,
+        wire_format=sample_wf,
+    )
+    ensure(digests["generated_sha256"] == deriv.receipt.generated_sha256, "digest mismatch")
+
+    alt_wf = WireFormat(name="RcptV2", variants=sample_wf.variants)
+    with raises(HygienicError) as wf_tamper:
+        verify_derivation_receipt(
+            deriv.receipt,
+            source_bytes=sample_src,
+            generated_source=deriv.generated_source,
+            elaborated_gallina=deriv.elaboration.gallina,
+            wire_format=alt_wf,
+        )
+    ensure(wf_tamper.exception.kind == "receipt_tampered", "wrong WireFormat accepted by receipt verifier")
+
+    bad_receipt = DerivationReceipt(
+        schema_version=deriv.receipt.schema_version,
+        source_sha256=deriv.receipt.source_sha256,
+        descriptor_sha256=deriv.receipt.descriptor_sha256,
+        wire_format_sha256=deriv.receipt.wire_format_sha256,
+        expansion_path=deriv.receipt.expansion_path,
+        generated_sha256=deriv.receipt.generated_sha256,
+        gallina_sha256=deriv.receipt.gallina_sha256,
+        receipt_sha256="f" * 64,
+    )
+    with raises(HygienicError) as rcpt_tamper:
+        verify_derivation_receipt(
+            bad_receipt,
+            source_bytes=sample_src,
+            generated_source=deriv.generated_source,
+            elaborated_gallina=deriv.elaboration.gallina,
+        )
+    ensure(rcpt_tamper.exception.kind == "receipt_tampered", "tampered receipt_sha256 accepted")
+
+    q25cy = qualify_hygienic_construction(ROOT, replay_rocq=True)
+    ensure(q25cy.get("item") == "Q25cy" and q25cy.get("accepted") is True, f"Q25cy failed: {q25cy!r}")
+    ensure(q25cy.get("rocq_verified") is True and q25cy.get("axioms") == [], "Q25cy Rocq replay failed")
+
+
+def _qualify_codec_derivation_c11_and_ccomp_case() -> None:
+    """Run Q25cx end-to-end qualification: Rocq replay, freestanding C11 (-O0/-O2), and CompCert."""
+    report = qualify_codec_derivation(ROOT, replay_rocq=True)
+    ensure(report.get("item") == "Q25cx" and report.get("accepted") is True, f"Q25cx failed: {report!r}")
+    ensure(report.get("description_protocol_schema") == 1, "unexpected protocol schema")
+    ensure(report.get("rocq_verified") is True and report.get("axioms") == [], f"Q25cx axioms: {report.get('axioms')!r}")
+    neg_controls = cast("dict[str, str]", report["negative_controls"])
+    ensure(
+        neg_controls == {
+            "opaque_external_union": "opaque_type",
+            "swapped_field_order": "wire_mismatch",
+            "missing_length_bound": "wire_mismatch",
+        },
+        f"unexpected Q25cx negative_controls: {neg_controls!r}",
+    )
+
+    c11 = cast("dict[str, object]", report["c11_execution"])
+    opts = cast("dict[str, dict[str, object]]", c11["optimizations"])
+    ensure("-O0" in opts and "-O2" in opts, f"missing optimization levels: {opts!r}")
+    ensure(opts["-O0"]["stdout_sha256"] == opts["-O2"]["stdout_sha256"],
+           "C11 codec output differed between -O0 and -O2")
+
+    compcert = cast("dict[str, object]", c11["compcert_sail"])
+    if meta_construction.VERIFIEDOS_CCOMP_PATH.is_file():
+        ensure(compcert.get("available") is True and compcert.get("exit_code") == 0,
+               f"VerifiedOS ccomp failed on derived codec C11: {compcert!r}")
+
+    with raises(ValueError, msg="missing explicit ccomp_path must be refused"):
+        qualify_codec_derivation(
+            ROOT,
+            ccomp_path=ROOT / "nonexistent-ccomp-binary",
+            replay_rocq=False,
+        )
+
+
 def cases() -> list[Case]:
     return [
         Case("Rocq meta_hygiene proofs under minimal CIC and rocqchk", _rocq_meta_hygiene_proofs, lane="toolchain"),
@@ -514,4 +731,8 @@ def cases() -> list[Case]:
              _hygienic_construction_and_cbv, lane="toolchain"),
         Case("indexed tagged-union codec derivation, elaboration, and independent byte oracle",
              _codec_derivation_and_independent_oracle, lane="toolchain"),
+        Case("Q25cy dependent telescope, exit-obligation composition, and receipt verification",
+             _dependent_telescope_composition_and_q25cy_case, lane="toolchain"),
+        Case("Q25cx qualify_codec_derivation freestanding C11 (-O0/-O2) and CompCert oracle",
+             _qualify_codec_derivation_c11_and_ccomp_case, lane="toolchain"),
     ]

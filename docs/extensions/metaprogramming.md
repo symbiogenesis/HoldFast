@@ -130,6 +130,31 @@ preservation obligations. Production parsers follow the
 [required Narcissus lowering](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-043)
 and [independent descriptor review](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-046).
 
+### Frozen schema-1 description protocol
+
+[meta_descriptors.py](../../tools/toolchain/meta_descriptors.py) freezes the
+schema-1 typed introspection protocol (`DESCRIPTION_PROTOCOL_SCHEMA = 1`) over
+`TypeDescriptor`, `FieldDescriptor`, `VariantDescriptor`, and
+`DescriptorRegistry`:
+
+- **Reification and privacy**: `reify_module_descriptors` parses HoldFast
+  declarations and constructs nominal descriptors (`type_id = "<module>.<name>"`)
+  bound to `source_sha256` and canonical `descriptor_sha256`. Cross-module
+  requesters receive `opaque = True` with private fields, private-union
+  constructors, and private contracts withheld.
+- **Protocol freezing**: `freeze_description_protocol` validates schema version,
+  nominal `type_id`, privacy opacity, deterministic `descriptor_sha256`
+  recomputation, and `DescriptorRegistry.lookup` invariance when unrelated
+  imports are registered before or after the target descriptors, sealing the
+  snapshot with `protocol_sha256`.
+- **Codec derivation**: `derive_indexed_codec` and `qualify_codec_derivation` in
+  [meta_construction.py](../../tools/toolchain/meta_construction.py) validate
+  `WireFormat` against the frozen `Packet` descriptor, derive and elaborate the
+  codec through `HygieneScope` and `elaborate.elaborate` with zero solver
+  axioms, emit freestanding C11 via `emit_codec_c11`, and verify `-O0`/`-O2`
+  execution (and optional VerifiedOS `ccomp`) against an independent wire-byte
+  oracle and mutually-agreeing wrong-codec controls.
+
 ## Hygienic construction and composition
 
 Provide scoped typed construction of expressions, declarations and proof terms.
@@ -172,6 +197,32 @@ admitted interpretation. Establish correspondence with the exact source and
 supply the concrete resource laws required by the generated operations.
 [Frontend admission](full-language-review.md#frontend-admission) ·
 [Concrete resource obligations](full-language-review.md#the-representation-the-composed-duties-are-stated-over)
+
+### Published construction and evidence interface
+
+[meta_construction.py](../../tools/toolchain/meta_construction.py) publishes the
+checked hygienic builder and receipt interface consumed by codec derivation:
+
+- `TypedFragment`: records `expr`, `type_repr`, `stage`, `ownership`, `effects`,
+  `free_binders`, `binder_uses`, `captures`, `exit_obligations`,
+  `dependent_telescope`, `node_count`, and `depth`.
+- `HygieneScope`: enforces deterministic fresh naming (`_hf_gen_0`, ...),
+  lexical containment (`bind`, `child_scope`, `var`, `validate_fragment`),
+  dependent `Pi`/`Sigma` telescope construction (`dependent_bind` with universe
+  levels), sequential composition (`compose_sequence` propagating captures,
+  effects, and `exit_obligations` while refusing dropped linear obligations or
+  discarded intermediate linear values), stage separation (`lift_to_static`),
+  zero-authority descriptor copying (`duplicate_descriptor`), and bounded
+  generation (`MAX_NODES`, `MAX_DEPTH`).
+- `bind_cbv_argument`: binds effectful arguments once at their evaluation point
+  before 0-use or N-use bodies, preserving single evaluation and refusing linear
+  duplication without evidence.
+- `DerivationReceipt` and `verify_derivation_receipt`: seal and verify
+  `source_sha256`, `descriptor_sha256`, `wire_format_sha256`,
+  `generated_sha256`, `gallina_sha256`, `receipt_sha256`, and zero-axiom
+  minimal-CIC compliance without a proof-admission bypass.
+  `qualify_hygienic_construction` exercises all builder laws, refusals, and
+  tamper checks end-to-end.
 
 ## Reproducibility, evidence and diagnostics
 
@@ -291,3 +342,17 @@ subjects and verdicts; documentation examples alone supply no executed evidence.
 
 The [metaprogramming plan](../../PLAN.md#tooling-and-metaprogramming) defines
 selection, owners and implementation prerequisites.
+
+### MetaHygiene theorem boundary
+
+[meta_hygiene.v](../../tools/rocq/meta_hygiene.v) (`Module MetaHygiene`)
+proves 24 zero-axiom theorems inside the minimal CIC profile (without importing
+`graded_cbv_span_carrier`), audited by `Print Assumptions` and `rocqchk` in
+[test_holdfast_metaprogramming.py](../../tools/tests/test_holdfast_metaprogramming.py):
+
+| Theorem group | Kernel-checked theorems | Boundary |
+| --- | --- | --- |
+| Nominal descriptors and coherence | `type_id_eqb_refl`, `type_id_eqb_eq`, `type_id_eqb_neq`, `public_view_hides_private`, `client_view_hides_private`, `nominal_distinct_not_equal`, `coherent_lookup_prepend`, `coherent_lookup_append_some`, `coherent_lookup_append_absent`, `coherent_lookup_unrelated_import` | Captures nominal `TypeId` distinction, cross-module privacy hiding, and qualified lookup invariance under unrelated imports; does not model reflection over arbitrary CIC `Type`. |
+| Hygienic substitution and staging | `renaming_preserves_typing`, `subst_preserves_typing`, `cross_stage_leak_refused`, `cbv_let_bind_single_eval`, `descriptor_copy_zero_authority`, `closed_const_lift_sound` | Proves capture-avoiding renaming/substitution, refusal of runtime owned binders in static contexts, single-evaluation CBV cursor advance, zero-authority descriptor duplication, and stage-sound closed constant lifting. |
+| Dependent telescopes and composition | `dep_telescope_wf_preserved_by_rename`, `dep_telescope_subst_preserves_typing`, `hygienic_compose_preserves_effects_and_exits` | Proves renaming/substitution preservation for dependent `Pi`/`Sigma` binder rows with exact universe levels, and monotonic capture/effect/exit-obligation preservation under composition (refusing dropped obligations). |
+| Indexed tagged-union codec | `codec_roundtrip`, `codec_canonical`, `codec_rejects_oversized`, `codec_rejects_truncated`, `codec_rejects_bad_tag` | Proves roundtrip, canonicality, and malformed/oversized/truncated/bad-tag refusals over the abstract `Packet` wire model; concrete machine-level C/CompCert refinement beyond C11 `-O0`/`-O2` and `ccomp` assembly compilation follows the target-lowering stages. |
