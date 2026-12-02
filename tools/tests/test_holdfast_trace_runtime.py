@@ -99,9 +99,14 @@ def _directory_aliases() -> None:
                    "runtime inventory omitted a linked file")
         outside = Path(temporary) / "outside"
         outside.mkdir()
-        (root / "site-packages").symlink_to(outside, target_is_directory=True)
-        _refuses(lambda: list(runtime._tree_files(root, skip_packages=True)))
-        _refuses(lambda: list(runtime._tree_files(root, skip_packages=False)))
+        alias = root / "site-packages"
+        alias.touch()
+        listing = list(root.iterdir())
+        alias.unlink()
+        alias.symlink_to(outside, target_is_directory=True)
+        with patch.object(Path, "iterdir", return_value=listing):
+            _refuses(lambda: list(runtime._tree_files(root, skip_packages=True)))
+            _refuses(lambda: list(runtime._tree_files(root, skip_packages=False)))
 
 
 def _windows_inventory() -> None:

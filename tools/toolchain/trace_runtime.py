@@ -27,7 +27,8 @@ def _tree_files(root: Path, *, skip_packages: bool) -> Iterator[Path]:
                 if not skip_packages or path.name not in {"site-packages", "dist-packages"}:
                     children.append(path)
             else:
-                if path.info.is_symlink() and path.is_dir():
+                # An ordinary file in the listing may have been replaced by a directory alias.
+                if path.is_symlink() and path.is_dir():
                     message = ("Python runtime inventory cannot traverse directory aliases" if skip_packages
                                else "package tree contains a directory alias")
                     raise ValueError(message)
@@ -72,14 +73,16 @@ def installation_files() -> dict[str, Path]:
     for label, root in roots.items():
         if not root.is_dir():
             raise ValueError("Python extension directory is unavailable")
+        root_parts = len(root.parts)
         for path in _tree_files(root, skip_packages=True):
             if path.suffix in _SUFFIXES:
-                retain(f"{label}/{path.relative_to(root).as_posix()}", path)
+                relative = "/".join(path.parts[root_parts:])
+                retain(f"{label}/{relative}", path)
     base = Path(sys.base_prefix)
     for directory in (base, base / "lib"):
         if directory.is_dir():
             for path in sorted(directory.iterdir()):
-                if path.is_file() and path.suffix in {".dll", ".so", ".zip"}:
+                if path.suffix in {".dll", ".so", ".zip"} and path.is_file():
                     retain(f"installation/{path.relative_to(base).as_posix()}", path)
     if library := configured_shared_library():
         retain("python-shared-library", library)
