@@ -3033,6 +3033,16 @@ correspondence and deployed admission remain open.
 [Lowering controls](../../tools/tests/test_holdfast_first_slice.py) ·
 [Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py)
 
+First-slice lowering now records six audited word equations across the three
+emitted `usize` additions. Four equations cover the represented checksum
+iterations. Two cover the length comparisons for every byte widened to
+`usize`. The lowering record binds each equation to the source operand spans,
+representation and C expression. Missing equation coverage, a substituted
+witness and an overflowing length edit refuse. The baseline C digest matches
+the prior emission. All 36 focused native first-slice and binding cases pass.
+Regenerate current receipts for the new Gallina subject and schema-2 lowering
+record. [Receipt contract](../language/first-release.md#qualification-and-receipt-binding)
+
 Partial delivery on 2026-12-01 (`holdfast-parser check-frontend-correspondence`):
 [frontend_correspondence.v](../../tools/rocq/frontend_correspondence.v)
 (`FrontendCorrespondence`, 11 audited theorems across 18 total theorem/lemma
