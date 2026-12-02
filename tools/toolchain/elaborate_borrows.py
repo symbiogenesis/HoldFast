@@ -182,12 +182,16 @@ class _BorrowMixin:
         bind_fn("BorrowCell", self.wrap("pi", [a], _SORT), 1)
         lc_a = _app(_constant("LocalCell"), a)
         bc_a = _app(_constant("BorrowCell"), a)
-        bind_fn("holdfast_LocalCell_New", self.wrap("pi", [a], self.pi(a, lc_a)), 1)
-        bind_fn("holdfast_LocalCell_Get", self.wrap("pi", [a], self.pi(lc_a, a)), 1)
-        bind_fn("holdfast_LocalCell_Set", self.wrap("pi", [a], self.pi(lc_a, self.pi(a, lc_a))), 1)
-        bind_fn("holdfast_BorrowCell_New", self.wrap("pi", [a], self.pi(a, bc_a)), 1)
-        bind_fn("holdfast_BorrowCell_Read", self.wrap("pi", [a], self.pi(bc_a, a)), 1)
-        bind_fn("holdfast_BorrowCell_Write", self.wrap("pi", [a], self.pi(bc_a, self.pi(a, bc_a))), 1)
+        primitives = (
+            ("holdfast_LocalCell_New", self.pi(a, lc_a)),
+            ("holdfast_LocalCell_Get", self.pi(lc_a, a)),
+            ("holdfast_LocalCell_Set", self.pi(lc_a, self.pi(a, lc_a))),
+            ("holdfast_BorrowCell_New", self.pi(a, bc_a)),
+            ("holdfast_BorrowCell_Read", self.pi(bc_a, a)),
+            ("holdfast_BorrowCell_Write", self.pi(bc_a, self.pi(a, bc_a))),
+        )
+        for name, signature in primitives:
+            self.constants[name] = _Binding(_constant(name), self.wrap("pi", [a], signature), 1)
 
     def _ensure_cell_prelude(self: _Elaborator, name: str) -> None:
         """Lazily emit pure Gallina definitions for LocalCell / BorrowCell on first use."""

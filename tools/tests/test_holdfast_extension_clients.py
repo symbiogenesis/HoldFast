@@ -209,6 +209,7 @@ def _q25bl_source_bound_case() -> None:
             "cell_new_copies_wrapped_span",
             "cell_set_discards_wrapped_span",
             "borrow_cell_read_copies_nested_cell",
+            "cell_raw_primitive_bypasses_copy_check",
         ],
         f"unexpected Q25bl source negatives: {negatives!r}",
     )

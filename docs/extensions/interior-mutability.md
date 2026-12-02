@@ -286,6 +286,8 @@ check follows instantiated record and union fields. The source replay proves
 the observed values of cells with nested immutable wrappers. The neighboring
 cases refuse copying or overwriting wrapped authority, writing through an
 `in` parameter or field, and writing while a shared `in` loan is live.
+The Gallina cell primitives are internal to emission. A source call naming a
+raw getter fails resolution.
 [Mode crossing](modal-staged-polymorphism.md#mode-crossing-and-adjoint-boundaries)
 
 CHERI/Ztso target transport and machine-connected atomic/publication laws ([`Q25bt`](../../PLAN.md#q25bt), [`Q25bu`](../../PLAN.md#q25bu), and [`Q25bv`](../../PLAN.md#q25bv)) remain external and open.
