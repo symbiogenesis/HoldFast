@@ -177,6 +177,18 @@ def _q25bl_source_bound_case() -> None:
     report = extension_clients.qualify_q25bl_cell_protocols(ROOT, replay_rocq=True)
     ensure(report.get("accepted") is True, f"Q25bl failed: {report!r}")
     ensure(report.get("source_positive_module") == "CellFrontendPositive", f"unexpected module: {report!r}")
+    ensure(
+        report["source_observations"]
+        == ["q25bl_snapshot_observations", "q25bl_window_restored", "q25bl_alias_observations"],
+        f"missing cell observation replays: {report!r}",
+    )
+    control = cast("dict[str, object]", report["source_observation_control"])
+    ensure(
+        control["source_sha256"] != report["source_positive_sha256"]
+        and control["refused_theorem"] == "q25bl_snapshot_observations"
+        and control["checked_theorem"] == "q25bl_changed_snapshot_observations",
+        f"missing changed-source observation refusal: {control!r}",
+    )
     negatives = cast("list[dict[str, object]]", report["source_negatives"])
     ensure(
         [str(n["name"]) for n in negatives]
