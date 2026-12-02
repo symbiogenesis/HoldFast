@@ -181,45 +181,49 @@ def _manifest_generation_and_roundtrip() -> None:
         )
 
 
+def _check_source_closure_format(object_format: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-pinned-closure-") as temporary:
+        root = Path(temporary)
+        source = root / "source file.txt"
+        output = root / "handoff.json"
+        original = b"committed source\n"
+        modified = b"modified source\n"
+        source.write_bytes(original)
+        for args in (
+            ("init", "--quiet", f"--object-format={object_format}"),
+            ("-c", "core.autocrlf=false", "add", "--", source.name),
+            ("-c", "user.name=HoldFast Test", "-c", "user.email=test@example.invalid",
+             "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Pin source"),
+            ("update-index", "--assume-unchanged", "--", source.name),
+        ):
+            subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+        manifest = verifiedos_handoff.build_verifiedos_handoff(root, output_path=output)
+        verified = verifiedos_handoff.verify_verifiedos_handoff(root, output)
+        ensure(verified["status"] == "matched", "committed source failed verification")
+
+        source.write_bytes(modified)
+        refusal = f"differs from Git revision {manifest['git_revision']}: {source.name}"
+        _expect_refusal(lambda: verifiedos_handoff.build_verifiedos_handoff(root), refusal)
+        closure = cast("dict[str, str]", manifest["source_closure"])
+        closure[source.name] = hashlib.sha256(modified).hexdigest()
+        _write_manifest(output, _resign(manifest))
+        _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(root, output), refusal)
+
+        source.write_bytes(original)
+        with patch.object(
+            verifiedos_handoff, "_collect_local_producers",
+            side_effect=lambda *_args, **_kwargs: source.write_bytes(modified),
+        ):
+            _expect_refusal(
+                lambda: verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True),
+                refusal,
+            )
+
+
 def _source_closure_requires_committed_bytes() -> None:
     for object_format in ("sha1", "sha256"):
-        with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-pinned-closure-") as temporary:
-            root = Path(temporary)
-            source = root / "source file.txt"
-            output = root / "handoff.json"
-            original = b"committed source\n"
-            modified = b"modified source\n"
-            source.write_bytes(original)
-            for args in (
-                ("init", "--quiet", f"--object-format={object_format}"),
-                ("-c", "core.autocrlf=false", "add", "--", source.name),
-                ("-c", "user.name=HoldFast Test", "-c", "user.email=test@example.invalid",
-                 "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Pin source"),
-                ("update-index", "--assume-unchanged", "--", source.name),
-            ):
-                subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
-
-            manifest = verifiedos_handoff.build_verifiedos_handoff(root, output_path=output)
-            verified = verifiedos_handoff.verify_verifiedos_handoff(root, output)
-            ensure(verified["status"] == "matched", "committed source failed verification")
-
-            source.write_bytes(modified)
-            refusal = f"differs from Git revision {manifest['git_revision']}: {source.name}"
-            _expect_refusal(lambda: verifiedos_handoff.build_verifiedos_handoff(root), refusal)
-            closure = cast("dict[str, str]", manifest["source_closure"])
-            closure[source.name] = hashlib.sha256(modified).hexdigest()
-            _write_manifest(output, _resign(manifest))
-            _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(root, output), refusal)
-
-            source.write_bytes(original)
-            with patch.object(
-                verifiedos_handoff, "_collect_local_producers",
-                side_effect=lambda *_args, **_kwargs: source.write_bytes(modified),
-            ):
-                _expect_refusal(
-                    lambda: verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True),
-                    refusal,
-                )
+        _check_source_closure_format(object_format)
 
 
 def _optional_verifiedos_tool_bindings() -> None:
