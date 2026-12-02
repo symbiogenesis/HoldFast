@@ -299,6 +299,20 @@ def read_lock(lock_path: Path) -> tuple[bytes, Object, str, str]:
     return raw, lock, name, revision
 
 
+def recheck_locked_inputs(
+    root: Path, workspace: Path, lock_path: Path, expected_lock: bytes, *, compiled: parser.Build | None = None,
+) -> set[Path]:
+    raw, lock, name, revision = read_lock(lock_path)
+    if raw != expected_lock:
+        raise ValueError("package lock changed during the build")
+    with (parser.cached_build(root) if compiled is None else nullcontext(compiled)) as active_parser:
+        _recheck_parser(root, active_parser)
+        closure = resolve(workspace, name, revision, _producer(root, active_parser), locked=lock)
+    if raw != _read(lock_path, MAX_INPUT_BYTES):
+        raise ValueError("package lock changed during the build")
+    return closure.files
+
+
 def _authoring_paths(workspace: Path, lock: Object, name: str, revision: str) -> dict[str, Path]:
     row = _object(_object(lock["packages"], "packages")[name], "root package")
     base = workspace.resolve(strict=True) / name / revision
@@ -378,10 +392,7 @@ def checked_modules(
             path: _check_authoring(active_parser, path, closure.sources[module], documents[module], outputs[module])
             for module, path in authoring_paths.items()
         }
-        _recheck_parser(root, active_parser)
-        resolve(workspace, name, revision, _producer(root, active_parser), locked=lock)
-        if raw != _read(lock_path, MAX_INPUT_BYTES):
-            raise ValueError("package lock changed during the build")
+        closure.files.update(recheck_locked_inputs(root, workspace, lock_path, raw, compiled=active_parser))
         if build_findings is not None:
             build_findings.update(findings)
     return raw, closure, outputs

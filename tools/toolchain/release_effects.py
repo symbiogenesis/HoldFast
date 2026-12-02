@@ -552,7 +552,8 @@ def check_locked_release_effects(
         if canonical_bytes(retained) != canonical_bytes(receipt):
             raise ValueError("release effect receipt does not match the checked correspondence")
     if bundle_path is not None:
-        protected = closure.files | {lock_path.resolve()}
+        current_inputs = packages.recheck_locked_inputs(root, workspace, lock_path, raw_lock)
+        protected = closure.files | current_inputs | {lock_path.resolve()}
         if receipt_path is not None:
             protected.add(receipt_path.resolve())
         packages.publish_gallina_bundle(bundle_path, lock_sha256, outputs, protected, release_receipt=receipt)
