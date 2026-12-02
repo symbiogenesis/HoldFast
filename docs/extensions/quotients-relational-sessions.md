@@ -16,23 +16,35 @@ for both endpoints and support static checks for deadlock freedom.
 
 ## Surface quotients, AdapTT casts, and Trocq transfer
 
-- **Axiom-free Setoid/PER quotients:** A surface `quotient Q = Rep by eq_rel`
-  elaborates into a partial equivalence relation (`PER`) on `Rep` paired with
-  respectfulness obligations (`Respectful f`) for every lifted operation.
-  Non-respectful operations (`non_respectful_mod_refused`, e.g., exposing raw
-  integer identity across a `mod 2` quotient) fail the respectfulness obligation.
-- **AdapTT functorial representation casts:** Representation changes between an
-  erased mathematical view and a packed runtime representation use explicit
-  `RepCast A B` records. Each cast preserves its declared representation
-  invariant, and the proofs check identity and composition. Any erasure or
-  change to a runtime representation requires its own lowering evidence.
-- **Trocq witness hierarchy without axioms:** Following Trocq's modular
+- **Axiom-free Setoid/PER quotients (`QT-per`):** A surface `record Quotient<Name>(<Rep> ...)`
+  declaration containing an equivalence relation `definition` and proved `Sym`/`Trans`
+  `lemma`s elaborates into a partial equivalence relation (`PER`) on `Rep` paired with
+  respectfulness obligations (`Respectful f`) discharged by `<Op>Respectful` proofs for
+  every lifted operation `definition`. Non-respectful operations (`non_respectful_mod_refused`
+  or unproved `<Op>Respectful`) and unproved symmetry/transitivity obligations are refused.
+- **AdapTT functorial representation casts (`QT-cast`):** Representation changes between an
+  erased mathematical view and a packed runtime representation use `record RepCast<Name>(Src, Dst)`
+  declarations lowering to explicit `RepCast A B` records. Each cast preserves its declared
+  representation invariant (`invariant true` / `<Cast>Preserves`), sequential casts compose
+  associatively via `cast_comp` (`cast_id_left`, `cast_comp_assoc`), and mismatched
+  `target_type != source_type` compositions are refused. Any erasure or change to a runtime
+  representation requires its own lowering evidence.
+- **Trocq witness hierarchy without axioms (`QT-trocq`):** Following Trocq's modular
   parametricity hierarchy, parametric relations carry a class index
   `R0 <= R1 <= R2a <= R2b <= R3 <= R4` (`R0`: bare relation, `R1`: left map,
   `R2a`/`R2b`: split/full relation bounds, `R3`: retraction, `R4`: full
-  equivalence/split surjection). Polarity analysis walks covariant and
-  contravariant goal positions (`flip_class` across arrows) to request the
-  weakest sufficient witness class and emits closed-context CIC transfer terms.
+  equivalence/split surjection). `record TrocqTransfer<Name>(Src, Dst, <Class>, <Polarity>, <Eq>)`
+  declarations drive polarity analysis (`PolarityAnalyzer`, `flip_class` across arrows)
+  to request the weakest sufficient witness class, refuse insufficient witnesses (e.g., `R1`
+  for `R2a`/`R2b`/`R4`), and emit closed-context CIC transfer terms (`transfer_prop_r2a`,
+  `transfer_prop_r2b`, `transfer_equiv_r4`) checked under Rocq 9.3.0 and `rocqchk` with zero axioms.
+- **Surface `.hf` lowering contract:** `lower_surface_quotient_module` and
+  `check_quotient_surface` in [quotient_transfer.py](../../tools/toolchain/quotient_transfer.py)
+  parse real `.hf` modules via the Menhir `--surface` parser without modifying the core
+  grammar, lower `Quotient*`, lifted `definition`, `RepCast*`, and `TrocqTransfer*` items into
+  checked `QuotientElaborator` obligations, and replay the emitted Gallina against
+  [quotient_transfer.v](../../tools/rocq/quotient_transfer.v) in Rocq 9.3.0 + `rocqchk`,
+  closing `QT-per`, `QT-trocq`, and `QT-cast`. [Quotient transfer tests](../../tools/tests/test_holdfast_quotient_transfer.py)
 
 <a id="relational-and-information-flow-contracts"></a>
 
@@ -101,7 +113,8 @@ commit/cancel protocol under `R-12-097`.
 | Component | Artifact | Role |
 | --- | --- | --- |
 | Rocq quotient/Trocq mechanization | [quotient_transfer.v](../../tools/rocq/quotient_transfer.v) | Zero-axiom `QuotientTransfer` PER, `RepCast`, and `R0`–`R4` Trocq transfer proofs (`rocqchk`) |
-| Quotient/Trocq prototype | [quotient_transfer.py](../../tools/toolchain/quotient_transfer.py) | Polarity analyzer, witness checker, and axiom-free Gallina emitter |
+| Quotient/Trocq surface lowering | [quotient_transfer.py](../../tools/toolchain/quotient_transfer.py) | Surface `.hf` AST lowering (`lower_surface_quotient_module`), polarity analyzer, cast composer, and axiom-free Gallina emitter |
+| Representation-transfer trial | [proof_transfer_trial.v](../../tools/rocq/proof_transfer_trial.v) · [proof_transfer_trial.py](../../tools/toolchain/proof_transfer_trial.py) | Bounded CoqEAL/Trocq comparison over copy-service FIFO rings under minimal CIC (`rocqchk`) |
 | Rocq relational/IFC mechanization | [relational_ifc.v](../../tools/rocq/relational_ifc.v) | Zero-axiom `RelationalIFC` noninterference, product-program, and CT `LeakTrace` proofs (`rocqchk`) |
 | Relational/IFC prototype | [relational_ifc.py](../../tools/toolchain/relational_ifc.py) | Secret/public & CT verifier and product-program Gallina builder |
 | Rocq session mechanization | [session_choreography.v](../../tools/rocq/session_choreography.v) | Zero-axiom `SessionChoreography` EPP duality, priority deadlock-freedom, and `CopyRingService` proofs (`rocqchk`) |
