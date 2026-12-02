@@ -229,6 +229,37 @@ uses published origins without a parser, compiler or kernel.
 [Schema](../../tools/toolchain/math_inspection.schema.json) ·
 [Controls](../../tools/tests/test_holdfast_math_inspection.py)
 
+### Retained lowering snapshots
+
+Run `python tools/run.py holdfast-parser lower-sync SOURCE --output MODULE.c`
+to retain the C and `python tools/run.py holdfast-parser inspect-lowering SOURCE --output EXPORT.json`
+to retain its inspection snapshot. To verify a snapshot or query it without
+invoking the parser, elaborator or lowerer, use
+`python tools/run.py holdfast-parser inspect-lowering SOURCE --snapshot EXPORT.json --c-source MODULE.c`.
+Add `--query-json REQUEST.json` to query a view. A request accepts `schema` 1 or 2
+and can include `binding.snapshot_sha256` as `snapshot` to require that exact
+publication. Re-export schema-1 snapshots to bind the complete projection and
+receipt payload in schema 2.
+
+| Operation | Selector and result |
+| --- | --- |
+| `c-line-origin` | Select a one-based `c_line` and return the authored span, generated line and associated operation receipts. |
+| `source-to-c` | Filter by one-based `line`, `declaration`, or both to find C ranges and erased source sites. |
+| `erased-proofs` | List erased sites, optionally filtering by `declaration` and `kind`. |
+| `operation-receipts` | List operation receipts, optionally filtering by `declaration`, `c_symbol` or `rocq_theorem`. |
+| `lowering-receipt` | Summarize the lowering stage, input digests, view counts and pending external producers. |
+
+Authored spans use half-open UTF-8 byte offsets. C ranges use inclusive
+one-based lines, with zero marking erased sites. The default query cap is 256
+results. Use `limit` from 1 to 256 to reduce it. Truncation reports `partial`
+and `complete: false`. The reader checks the schema, snapshot digest, exact
+source and C bytes, source-map digest, receipt projections and coordinate bounds.
+Snapshot and C inputs each have a 4 MiB cap. Refused queries exit nonzero.
+The exported facts describe the C11/Clight lowering stage and carry the pending
+external producer identities for deployed evidence.
+[Schema](../../tools/toolchain/lowering_inspection.schema.json) ·
+[Controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+
 ## Syntax grammars and highlighting
 
 The distributed [editor syntax assets](highlighting.md) implement this boundary

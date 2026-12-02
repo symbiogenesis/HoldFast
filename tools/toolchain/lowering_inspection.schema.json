@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HoldFast C11/Clight lowering inspection snapshot schema 2",
+  "type": "object",
+  "required": [
+    "schema", "view", "status", "complete", "binding", "module", "source_sha256", "syntax_sha256",
+    "gallina_sha256", "lowered_c_sha256", "source_map_sha256", "source_line_count", "c_line_count",
+    "source_map", "lowering", "receipt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": 2},
+    "view": {"const": "lowering"},
+    "status": {"const": "checked"},
+    "complete": {"const": true},
+    "binding": {"$ref": "#/$defs/binding"},
+    "module": {"type": "string"},
+    "source_sha256": {"$ref": "#/$defs/digest"},
+    "syntax_sha256": {"$ref": "#/$defs/digest"},
+    "gallina_sha256": {"$ref": "#/$defs/digest"},
+    "lowered_c_sha256": {"$ref": "#/$defs/digest"},
+    "source_map_sha256": {"$ref": "#/$defs/digest"},
+    "source_line_count": {"type": "integer", "minimum": 0},
+    "c_line_count": {"type": "integer", "minimum": 0},
+    "source_map": {"type": "array", "items": {"$ref": "#/$defs/mapEntry"}},
+    "lowering": {
+      "$ref": "#/$defs/projections",
+      "required": ["pending_external_producers_sha256"],
+      "properties": {"pending_external_producers_sha256": {"$ref": "#/$defs/digest"}},
+      "unevaluatedProperties": false
+    },
+    "receipt": {
+      "$ref": "#/$defs/projections",
+      "required": [
+        "schema", "module", "source_sha256", "syntax_sha256", "gallina_sha256", "lowered_c_sha256",
+        "source_map_sha256", "two_phase_calls"
+      ],
+      "properties": {
+        "schema": {"const": 1},
+        "module": {"type": "string"},
+        "source_sha256": {"$ref": "#/$defs/digest"},
+        "syntax_sha256": {"$ref": "#/$defs/digest"},
+        "gallina_sha256": {"$ref": "#/$defs/digest"},
+        "lowered_c_sha256": {"$ref": "#/$defs/digest"},
+        "source_map_sha256": {"$ref": "#/$defs/digest"},
+        "two_phase_calls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cRange",
+            "required": ["span"],
+            "properties": {"span": {"$ref": "#/$defs/span"}}
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^[a-f0-9]{64}$", "minLength": 64, "maxLength": 64},
+    "span": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 0}},
+    "binding": {
+      "type": "object",
+      "required": [
+        "uri", "view", "module", "source_sha256", "syntax_sha256", "gallina_sha256", "lowered_c_sha256",
+        "source_map_sha256", "producer", "configuration", "target", "coordinate_unit", "snapshot_sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "uri": {"type": "string"},
+        "view": {"const": "lowering"},
+        "module": {"type": "string"},
+        "source_sha256": {"$ref": "#/$defs/digest"},
+        "syntax_sha256": {"$ref": "#/$defs/digest"},
+        "gallina_sha256": {"$ref": "#/$defs/digest"},
+        "lowered_c_sha256": {"$ref": "#/$defs/digest"},
+        "source_map_sha256": {"$ref": "#/$defs/digest"},
+        "producer": {
+          "type": "object",
+          "required": ["name", "stage", "version", "dependencies", "python", "implementation", "interpreter_sha256"],
+          "properties": {
+            "name": {"type": "string"},
+            "stage": {"type": "string"},
+            "version": {"$ref": "#/$defs/digest"},
+            "dependencies": {"type": "object", "additionalProperties": {"$ref": "#/$defs/digest"}},
+            "python": {"type": "string"},
+            "implementation": {"type": "string"},
+            "interpreter_sha256": {"$ref": "#/$defs/digest"}
+          },
+          "additionalProperties": false
+        },
+        "configuration": {"const": "sync-lowering-v1"},
+        "target": {"const": "c11-clight"},
+        "coordinate_unit": {"const": "utf8-byte"},
+        "snapshot_sha256": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "cRange": {
+      "type": "object",
+      "required": ["c_start_line", "c_end_line"],
+      "properties": {
+        "c_start_line": {"type": "integer", "minimum": 0},
+        "c_end_line": {"type": "integer", "minimum": 0}
+      }
+    },
+    "sourcePosition": {
+      "type": "object",
+      "required": ["source_line", "source_column"],
+      "properties": {
+        "source_line": {"type": "integer", "minimum": 1},
+        "source_column": {"type": "integer", "minimum": 1}
+      }
+    },
+    "mapEntry": {
+      "allOf": [{"$ref": "#/$defs/cRange"}, {"$ref": "#/$defs/sourcePosition"}],
+      "required": ["source_span", "declaration", "rule_family"],
+      "properties": {
+        "source_span": {"$ref": "#/$defs/span"},
+        "declaration": {"type": "string"},
+        "rule_family": {"type": "string"}
+      },
+      "unevaluatedProperties": false
+    },
+    "projections": {
+      "type": "object",
+      "required": [
+        "executable_signatures", "resolved_calls", "erased_proof_sites", "operation_receipts", "pending_external_producers"
+      ],
+      "properties": {
+        "executable_signatures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "span"],
+            "properties": {"name": {"type": "string"}, "span": {"$ref": "#/$defs/span"}}
+          }
+        },
+        "resolved_calls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cRange",
+            "required": ["caller", "callee", "span", "callee_span"],
+            "properties": {
+              "caller": {"type": "string"},
+              "callee": {"type": "string"},
+              "span": {"$ref": "#/$defs/span"},
+              "callee_span": {"$ref": "#/$defs/span"}
+            }
+          }
+        },
+        "erased_proof_sites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sourcePosition",
+            "required": ["declaration", "kind", "span"],
+            "properties": {
+              "declaration": {"type": "string"},
+              "kind": {"type": "string"},
+              "span": {"$ref": "#/$defs/span"}
+            }
+          }
+        },
+        "operation_receipts": {
+          "type": "array",
+          "items": {
+            "allOf": [{"$ref": "#/$defs/cRange"}, {"$ref": "#/$defs/sourcePosition"}],
+            "required": ["declaration", "span", "holdfast_op", "c_symbol", "rocq_theorem"],
+            "properties": {
+              "declaration": {"type": "string"},
+              "span": {"$ref": "#/$defs/span"},
+              "holdfast_op": {"type": "string"},
+              "c_symbol": {"type": "string"},
+              "rocq_theorem": {"type": "string"}
+            }
+          }
+        },
+        "pending_external_producers": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    }
+  }
+}

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Bounded schema-1 lowering inspection snapshots and offline query verification.
+"""Bounded lowering inspection snapshots and offline query verification.
 
 Contract owners:
 - [Compiler inspection API](../../docs/tooling/tooling-protocols.md#compiler-inspection-api)
@@ -20,16 +20,21 @@ from toolchain import math_inspection, solver_ledger, sync_lowering
 from toolchain import (
     parser as holdfast_parser,
 )
-from toolchain.atomic import atomic_path, write_report
+from toolchain.ast import MAX_SOURCE_BYTES
+from toolchain.atomic import atomic_path
 from toolchain.hashing import sha256_bytes
-from toolchain.jsonutil import canonical_bytes
+from toolchain.jsonutil import canonical_bytes, exceeds_nesting, json_digest, unique_object
+from toolchain.schema import validate
+from toolchain.source_file import check_destination
 
-SCHEMA_VERSION: Final = 1
+SCHEMA_VERSION: Final = 2
 VIEW: Final = "lowering"
 CONFIGURATION: Final = "sync-lowering-v1"
 TARGET: Final = "c11-clight"
 MAX_EXPORT_BYTES: Final = 4_194_304
+MAX_C_SOURCE_BYTES: Final = 4_194_304
 MAX_QUERY_RESULTS: Final = 256
+SCHEMA_PATH: Final = Path(__file__).with_name("lowering_inspection.schema.json")
 
 SUPPORTED_VIEWS: Final[frozenset[str]] = frozenset({VIEW})
 SUPPORTED_OPERATIONS: Final[frozenset[str]] = frozenset({
@@ -41,8 +46,11 @@ SUPPORTED_OPERATIONS: Final[frozenset[str]] = frozenset({
 })
 
 
-def _encoded(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+def _snapshot_digest(snapshot: Mapping[str, object], binding: Mapping[str, object]) -> str:
+    return json_digest({
+        **snapshot,
+        "binding": {key: value for key, value in binding.items() if key != "snapshot_sha256"},
+    })
 
 
 def _line_starts(source: bytes) -> list[int]:
@@ -112,8 +120,9 @@ def export_lowering_snapshot(
     source_path: Path,
     *,
     output_path: Path | None = None,
+    request: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    """Export a bounded schema-1 lowering inspection snapshot for `source_path`."""
+    """Export a bounded lowering inspection snapshot and optionally query the same build."""
     source = holdfast_parser.read_source(source_path)
     with holdfast_parser.cached_build(root) as compiled:
         parsed = holdfast_parser.parse_source(compiled, source, surface=True)
@@ -126,8 +135,11 @@ def export_lowering_snapshot(
 
     lowered = sync_lowering.lower_module(source, parsed, checked=checked)
     receipt = dict(lowered.receipt)
+    c_source = lowered.c_source.encode("utf-8")
+    if len(c_source) > MAX_C_SOURCE_BYTES:
+        raise ValueError(f"lowered C exceeds {MAX_C_SOURCE_BYTES} bytes")
 
-    core_binding: dict[str, object] = {
+    binding: dict[str, object] = {
         "uri": source_path.resolve().as_uri(),
         "view": VIEW,
         "module": lowered.module_name,
@@ -141,9 +153,6 @@ def export_lowering_snapshot(
         "target": TARGET,
         "coordinate_unit": "utf8-byte",
     }
-    snapshot_sha256 = sha256_bytes(_encoded(core_binding))
-    binding = {**core_binding, "snapshot_sha256": snapshot_sha256}
-
     pending_producers = cast("dict[str, str]", receipt["pending_external_producers"])
     snapshot: dict[str, object] = {
         "schema": SCHEMA_VERSION,
@@ -157,7 +166,7 @@ def export_lowering_snapshot(
         "gallina_sha256": receipt["gallina_sha256"],
         "lowered_c_sha256": receipt["lowered_c_sha256"],
         "source_map_sha256": receipt["source_map_sha256"],
-        "source_line_count": len(source.decode("utf-8").splitlines()),
+        "source_line_count": len(source.splitlines()),
         "c_line_count": len(lowered.c_source.splitlines()),
         "source_map": list(lowered.source_map),
         "lowering": {
@@ -171,15 +180,19 @@ def export_lowering_snapshot(
         "receipt": receipt,
     }
 
-    encoded = _encoded(snapshot)
+    binding["snapshot_sha256"] = _snapshot_digest(snapshot, binding)
+    encoded = canonical_bytes(snapshot) + b"\n"
     if len(encoded) > MAX_EXPORT_BYTES:
         raise ValueError(f"lowering inspection snapshot exceeds {MAX_EXPORT_BYTES} bytes")
 
     if output_path is not None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
+        check_destination(source_path, output_path)
         with atomic_path(output_path) as pending:
-            write_report(pending, snapshot)
+            pending.write_bytes(encoded)
 
+    if request is not None:
+        return query_lowering_snapshot(snapshot, source, c_source, request)
     return snapshot
 
 
@@ -189,6 +202,8 @@ def _verify_snapshot_binding(
     c_source: bytes,
     operation: str | None,
 ) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    if len(source) > MAX_SOURCE_BYTES or len(c_source) > MAX_C_SOURCE_BYTES:
+        return None, _refuse("input-limit", "source or lowered C exceeds its byte limit", operation=operation)
     if type(snapshot.get("schema")) is not int or snapshot.get("schema") != SCHEMA_VERSION:
         return None, _refuse(
             "schema-version",
@@ -202,32 +217,40 @@ def _verify_snapshot_binding(
             operation=operation,
         )
 
-    binding_raw = snapshot.get("binding")
-    if not isinstance(binding_raw, Mapping):
-        return None, _refuse("malformed-snapshot", "snapshot missing binding metadata", operation=operation)
-    binding: dict[str, object] = {
-        str(k): v for k, v in cast("Mapping[object, object]", binding_raw).items()
-    }
-    core_binding = {k: v for k, v in binding.items() if k != "snapshot_sha256"}
-    if binding.get("snapshot_sha256") != sha256_bytes(_encoded(core_binding)):
+    try:
+        validate(SCHEMA_PATH, snapshot)
+        binding = cast("dict[str, object]", snapshot["binding"])
+        digest = _snapshot_digest(snapshot, binding)
+    except (TypeError, ValueError, RecursionError):
+        return None, _refuse("malformed-snapshot", "snapshot does not match lowering schema", operation=operation)
+    if binding["snapshot_sha256"] != digest:
         return None, _refuse(
             "tampered-snapshot",
-            "snapshot_sha256 does not match binding payload",
+            "snapshot_sha256 does not match snapshot payload",
             operation=operation,
             binding=binding,
         )
 
-    for digest_key in ("source_sha256", "syntax_sha256", "gallina_sha256", "lowered_c_sha256", "source_map_sha256"):
-        if snapshot.get(digest_key) != binding.get(digest_key):
+    receipt = cast("dict[str, object]", snapshot["receipt"])
+    lowering = cast("dict[str, object]", snapshot["lowering"])
+    for key in ("module", "source_sha256", "syntax_sha256", "gallina_sha256", "lowered_c_sha256", "source_map_sha256"):
+        if snapshot[key] != binding[key] or receipt[key] != binding[key]:
             return None, _refuse(
                 "tampered-snapshot",
-                f"snapshot {digest_key} disagrees with binding",
+                f"snapshot or receipt {key} disagrees with binding",
                 operation=operation,
                 binding=binding,
             )
 
-    source_map = snapshot.get("source_map")
-    if not isinstance(source_map, list) or sha256_bytes(canonical_bytes(source_map)) != binding.get("source_map_sha256"):
+    for key, value in lowering.items():
+        expected = json_digest(receipt["pending_external_producers"]) if key == "pending_external_producers_sha256" else receipt[key]
+        if value != expected:
+            return None, _refuse(
+                "tampered-snapshot", f"lowering {key} disagrees with receipt", operation=operation, binding=binding,
+            )
+
+    source_map = cast("list[dict[str, object]]", snapshot["source_map"])
+    if json_digest(source_map) != binding["source_map_sha256"]:
         return None, _refuse(
             "tampered-source-map",
             "source_map does not match bound source_map_sha256",
@@ -252,7 +275,70 @@ def _verify_snapshot_binding(
             detail={"input": "c_source"},
         )
 
+    try:
+        source.decode("utf-8")
+        c_text = c_source.decode("utf-8")
+    except UnicodeError:
+        return None, _refuse("malformed-input", "source and lowered C must be UTF-8", operation=operation, binding=binding)
+    source_count = len(source.splitlines())
+    c_count = len(c_text.splitlines())
+    if snapshot["source_line_count"] != source_count or snapshot["c_line_count"] != c_count:
+        return None, _refuse("malformed-snapshot", "line counts disagree with input bytes", operation=operation, binding=binding)
+    if not _valid_locations(source_map, receipt, source, c_count):
+        return None, _refuse("malformed-snapshot", "lowering location outside bound inputs", operation=operation, binding=binding)
     return binding, None
+
+
+def _valid_locations(
+    source_map: Sequence[Mapping[str, object]], receipt: Mapping[str, object], source: bytes, c_count: int,
+) -> bool:
+    def valid_span(span: object) -> bool:
+        start, end = cast("list[int]", span)
+        return 0 <= start <= end <= len(source) and all(
+            offset == len(source) or source[offset] & 0xC0 != 0x80 for offset in (start, end)
+        )
+
+    def valid_c_range(site: Mapping[str, object]) -> bool:
+        start = cast("int", site["c_start_line"])
+        end = cast("int", site["c_end_line"])
+        return 1 <= start <= end <= c_count
+
+    for entry in source_map:
+        if not valid_span(entry["source_span"]):
+            return False
+        if entry["rule_family"] == "erased_proof":
+            if (entry["c_start_line"], entry["c_end_line"]) != (0, 0):
+                return False
+        elif not valid_c_range(entry):
+            return False
+    for key in ("executable_signatures", "erased_proof_sites", "operation_receipts", "resolved_calls", "two_phase_calls"):
+        for site in cast("list[dict[str, object]]", receipt[key]):
+            if not valid_span(site["span"]) or ("callee_span" in site and not valid_span(site["callee_span"])):
+                return False
+            if "c_start_line" in site and not valid_c_range(site):
+                return False
+    return True
+
+
+def read_snapshot_query(
+    publication: bytes, source: bytes, c_source: bytes, request: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    """Verify retained snapshot bytes and optionally query them without compiler replay."""
+    if len(publication) > MAX_EXPORT_BYTES:
+        return _refuse("export-limit", f"snapshot exceeds {MAX_EXPORT_BYTES} bytes")
+    if exceeds_nesting(publication, 32):
+        return _refuse("malformed-json", "snapshot exceeds the JSON nesting limit")
+    try:
+        snapshot = json.loads(publication.decode("utf-8"), object_pairs_hook=unique_object)
+    except (UnicodeError, ValueError):
+        return _refuse("malformed-json", "snapshot must be unique-key UTF-8 JSON")
+    if not isinstance(snapshot, dict):
+        return _refuse("malformed-json", "snapshot must be a JSON object")
+    data = cast("dict[str, object]", snapshot)
+    if request is not None:
+        return query_lowering_snapshot(data, source, c_source, request)
+    _, refusal = _verify_snapshot_binding(data, source, c_source, None)
+    return refusal if refusal is not None else data
 
 
 def query_lowering_snapshot(
@@ -273,7 +359,7 @@ def query_lowering_snapshot(
     def refuse(code: str, message: str, *, operation: str | None = op_hint) -> dict[str, object]:
         return _refuse(code, message, operation=operation, binding=binding)
 
-    if "schema" in request and (type(request["schema"]) is not int or request["schema"] != SCHEMA_VERSION):
+    if "schema" in request and (type(request["schema"]) is not int or request["schema"] not in (1, SCHEMA_VERSION)):
         return refuse("schema-version", f"unsupported query schema version: {request.get('schema')!r}")
     if "snapshot" in request and request["snapshot"] != binding["snapshot_sha256"]:
         return refuse("stale-snapshot", "query snapshot digest does not match snapshot binding")
@@ -313,7 +399,7 @@ def query_lowering_snapshot(
     exec_sigs = cast("list[dict[str, object]]", lowering["executable_signatures"])
     exec_names = {str(sig["name"]) for sig in exec_sigs}
 
-    source_lines = source.decode("utf-8").splitlines()
+    source_line_count = cast("int", snapshot["source_line_count"])
     c_lines = c_source.decode("utf-8").splitlines()
     line_starts = _line_starts(source)
 
@@ -347,7 +433,7 @@ def query_lowering_snapshot(
                 "source_column": entry["source_column"],
                 "declaration": decl,
                 "rule_family": entry["rule_family"],
-                "source_text": source[span[0] : span[1]].decode("utf-8", errors="replace"),
+                "source_text": source[span[0] : span[1]].decode("utf-8"),
                 "c_text": c_lines[c_line - 1],
                 "operation_receipts": matched_ops,
                 "rocq_theorems": theorems,
@@ -363,10 +449,10 @@ def query_lowering_snapshot(
         decl_filter: str | None = None
         if has_line:
             raw_line = request["line"]
-            if type(raw_line) is not int or not 1 <= raw_line <= len(source_lines):
+            if type(raw_line) is not int or not 1 <= raw_line <= source_line_count:
                 return refuse(
                     "invalid-source-line",
-                    f"line must be an integer in 1..{len(source_lines)}",
+                    f"line must be an integer in 1..{source_line_count}",
                     operation=operation,
                 )
             line_filter = raw_line
