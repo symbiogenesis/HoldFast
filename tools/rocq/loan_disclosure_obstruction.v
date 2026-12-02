@@ -72,11 +72,9 @@ Qed.
 
 Section Peeling.
 
-Variable worlds : list route.
-Variable public : list nat.
-Hypothesis unique_inventory : NoDup public.
-Hypothesis public_prerequisites : forall w, In w worlds -> forall p, In p public ->
-  incl (close_prerequisites w p) public.
+Context (worlds : list route) (public : list nat) (unique_inventory : NoDup public)
+  (public_prerequisites : forall w, In w worlds -> forall p, In p public ->
+    incl (close_prerequisites w p) public).
 
 Lemma peel_or_obstruction fuel remaining closed : length remaining <= fuel ->
   incl remaining public -> (forall c, In c public -> In c closed \/ In c remaining) ->

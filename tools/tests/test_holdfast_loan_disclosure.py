@@ -7,7 +7,14 @@ from itertools import combinations, permutations, product
 
 from tests.harness import Case, ensure, raises
 from tests.test_holdfast_graded import _replay
-from toolchain.loan_disclosure import MAX_ROUTES, Disclosure, replay, ring_batch_tag, ring_close_order, synthesize
+from toolchain.loan_disclosure import (
+    MAX_ROUTES,
+    Disclosure,
+    replay,
+    ring_batch_tag,
+    ring_close_order,
+    synthesize,
+)
 
 type Edges = tuple[tuple[str, str], ...]
 type Routes = dict[str, Edges]

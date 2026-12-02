@@ -11,7 +11,7 @@ Module LoanDisclosureBatch.
    all public handles. Comparing ranks only within a ring allows arbitrary
    interleaving and ties between unrelated handles. *)
 Section Rings.
-Variable extra : nat.
+Context (extra : nat).
 Definition ring (_ : unit) := extra.
 Definition label_at (_ : unit) (i : nat) := i.
 Definition ring_size := width ring tt.

@@ -184,10 +184,7 @@ Proof.
 Qed.
 
 Section Disclosure.
-Context {I Tag : Type}.
-Variable feasible : I -> Prop.
-Variable world : I -> route.
-Variable tag : I -> Tag.
+Context {I Tag : Type} (feasible : I -> Prop) (world : I -> route) (tag : I -> Tag).
 
 Definition tag_edge (label : Tag) (child parent : nat) : Prop :=
   exists i, feasible i /\ tag i = label /\ In child (close_prerequisites (world i) parent).

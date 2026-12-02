@@ -9,9 +9,7 @@ Module LoanDisclosureCycles.
    private route named at a position contributes just the outgoing arc of
    that position. An arc orders the child close before the parent close. *)
 Section Cycles.
-Context {Edge Route : Type}.
-Variable extra : Edge -> nat.
-Variable label : Edge -> nat -> Route.
+Context {Edge Route : Type} (extra : Edge -> nat) (label : Edge -> nat -> Route).
 
 Definition width edge := 2 + extra edge.
 Definition handle := (Edge * nat)%type.
@@ -25,7 +23,7 @@ Inductive requires (route : Route) : handle -> handle -> Prop :=
     label edge position = route ->
     requires route (edge, position) (edge, successor edge position).
 
-Variable selected : Route -> bool.
+Context (selected : Route -> bool).
 
 Definition common_rank (rank : handle -> nat) : Prop :=
   forall route child parent, selected route = true ->

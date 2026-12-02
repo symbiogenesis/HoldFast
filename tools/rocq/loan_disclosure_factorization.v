@@ -7,11 +7,8 @@ Import ListNotations LoanRestorationInterface LoanDisclosure.
 Module LoanDisclosureFactorization.
 
 Section MinimalLabels.
-Context {Choice Tag : Type}.
-Variable equal_tag : forall a b : Tag, {a = b} + {a <> b}.
-Variable live : Choice -> Prop.
-Variable world : Choice -> route.
-Variable public : list nat.
+Context {Choice Tag : Type} (equal_tag : forall a b : Tag, {a = b} + {a <> b})
+  (live : Choice -> Prop) (world : Choice -> route) (public : list nat).
 
 Definition sound_labels (emit : Choice -> Tag) (script : Tag -> list nat) : Prop :=
   forall c, live c -> complete_cleanup (world c) public (script (emit c)).
@@ -55,16 +52,13 @@ Proof.
 Qed.
 
 Section IndependentProduct.
-Context {Site Choice Tag Tuple Code : Type}.
-Variable equal_site : forall a b : Site, {a = b} + {a <> b}.
-Variable equal_tag : forall a b : Tag, {a = b} + {a <> b}.
-Variable sites : list Site.
-Variable local_public : Site -> list nat.
-Variable local_live : Site -> Choice -> Prop.
-Variable local_world : Site -> Choice -> route.
-Variable local_tag : Site -> Choice -> Tag.
-Variable component : Tuple -> Site -> Tag.
-Variable encode : Tuple -> Code.
+Context {Site Choice Tag Tuple Code : Type}
+  (equal_site : forall a b : Site, {a = b} + {a <> b})
+  (equal_tag : forall a b : Tag, {a = b} + {a <> b})
+  (sites : list Site) (local_public : Site -> list nat)
+  (local_live : Site -> Choice -> Prop) (local_world : Site -> Choice -> route)
+  (local_tag : Site -> Choice -> Tag) (component : Tuple -> Site -> Tag)
+  (encode : Tuple -> Code).
 
 Definition public := flat_map local_public sites.
 
@@ -78,10 +72,10 @@ Definition joint_world (choices : Site -> Choice) : route :=
 Definition realizes (tuple : Tuple) (choices : Site -> Choice) : Prop :=
   forall s, In s sites -> local_live s (choices s) /\ local_tag s (choices s) = component tuple s.
 
-Hypothesis global_unique : NoDup public.
-Hypothesis local_unique : forall s, In s sites -> NoDup (local_public s).
-Hypothesis local_closed : forall s c, In s sites -> local_live s c -> forall p, In p (local_public s) ->
-  incl (close_prerequisites (local_world s c) p) (local_public s).
+Context (global_unique : NoDup public)
+  (local_unique : forall s, In s sites -> NoDup (local_public s))
+  (local_closed : forall s c, In s sites -> local_live s c -> forall p, In p (local_public s) ->
+    incl (close_prerequisites (local_world s c) p) (local_public s)).
 
 Definition project (s : Site) (order : list nat) := filter (contains (local_public s)) order.
 

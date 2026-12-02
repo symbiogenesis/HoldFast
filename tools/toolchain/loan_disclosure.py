@@ -5,7 +5,7 @@
 """
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -56,7 +56,7 @@ def _members(mask: int) -> Iterator[int]:
         mask ^= bit
 
 
-def _validate(handles: tuple[str, ...], routes: dict[str, Route]) -> None:
+def _validate(handles: tuple[str, ...], routes: Mapping[str, Route]) -> None:
     if not 1 <= len(routes) <= MAX_ROUTES:
         raise ValueError(f"the trial requires 1 to {MAX_ROUTES} private routes")
     inventory = set(handles)
@@ -80,7 +80,7 @@ def _order(handles: tuple[str, ...], routes: tuple[Route, ...], mask: int) -> tu
         return None
 
 
-def synthesize(handles: tuple[str, ...], routes: dict[str, Route]) -> Disclosure:
+def synthesize(handles: tuple[str, ...], routes: Mapping[str, Route]) -> Disclosure:
     _validate(handles, routes)
     names, graphs = tuple(routes), tuple(routes.values())
     limit = 1 << len(names)
@@ -167,7 +167,7 @@ def _colorable(route_count: int, tag_count: int, forbidden: set[int]) -> bool:
     return assign(0)
 
 
-def replay(handles: tuple[str, ...], routes: dict[str, Route], disclosure: Disclosure) -> None:
+def replay(handles: tuple[str, ...], routes: Mapping[str, Route], disclosure: Disclosure) -> None:
     """Check the caller, the reported minimal obstructions and the lower bound."""
     _validate(handles, routes)
     names, graphs = tuple(routes), tuple(routes.values())
@@ -215,8 +215,8 @@ def report(path: Path) -> dict[str, object]:
     inventory, definitions = spec["handles"], spec["routes"]
     if not isinstance(inventory, list) or not all(isinstance(h, str) for h in inventory):
         raise ValueError("handles must be a list of names")
-    if not isinstance(definitions, dict):
-        raise ValueError("routes must map names to lists of [child, parent] pairs")
+    if not isinstance(definitions, dict) or not definitions:
+        raise ValueError("routes must be a nonempty mapping from names to lists of [child, parent] pairs")
     routes: dict[str, Route] = {}
     for name, edges in definitions.items():
         if not isinstance(edges, list) or not all(
