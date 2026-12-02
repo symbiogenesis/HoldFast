@@ -54,7 +54,7 @@ from toolchain.elaborate_types import (
     _int_term,
     _parse_numeric_magnitude,
 )
-from toolchain.hashing import file_sha256, read_bounded
+from toolchain.hashing import file_sha256, file_sha256_many, read_bounded
 from toolchain.hashing import sha256_bytes as _sha256
 from toolchain.jsonutil import canonical_bytes, unique_object
 
@@ -435,7 +435,13 @@ def _inputs(root: Path) -> dict[str, str]:
     paths.update(f"tools/rocq/{name}" for name in graded_source.SUPPORT_FILES)
     paths.update(path.relative_to(root).as_posix()
                  for path in (root / "tools/toolchain").rglob("*.py"))
-    return {name: file_sha256(root / name) for name in sorted(paths)}
+    authored = {name: root / name for name in sorted(paths)}
+    files = list(authored.values())
+    # Preserve distinct names on Windows directories that opt into case sensitivity.
+    if len(set(files)) != len(files):
+        return {name: file_sha256(path) for name, path in authored.items()}
+    digests = file_sha256_many(files)
+    return {name: digests[path] for name, path in authored.items()}
 
 
 def _revision(root: Path) -> str:
