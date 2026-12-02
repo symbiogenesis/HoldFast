@@ -210,6 +210,7 @@ class _Elaborator(
         self.callable_source_names: dict[str, str] = {}
         self.declaration_sites: dict[str, int] = {}
         self.call_declarations: dict[int, int] = {}
+        self.runtime_call_targets: dict[RuntimeSite, set[str | None]] | None = None
         self.recursive_declarations: set[int] = set()
         self.callable_has_effects: set[str] = set()
         self.callable_effect_calls: dict[str, set[_Term]] = {}
@@ -1978,7 +1979,8 @@ class _Elaborator(
                          or self._deferred_static_callback(self.resolve(terms[index])))
                         for index in self.callable_callback_effects.get(callee, ())))
 
-    def apply(self, binding: _Binding, arguments: list[Node], environment: dict[str, _Binding]) -> _Binding:
+    def apply(self, binding: _Binding, arguments: list[Node], environment: dict[str, _Binding], *,
+              source_call: Node | None = None) -> _Binding:
         call_site = self.site
         term, value_type = binding.term, binding.type
         callee_head, callee_gen_args = self.spine(self.resolve(term))
@@ -2494,6 +2496,16 @@ class _Elaborator(
                 hr_tag = f"__hr_{self.hr_region_serial}"
                 self.scoped_hr_regions.add(hr_tag)
                 self.scoped_term_regions[id(term)] = hr_tag
+        if (self.runtime_call_targets is not None and source_call is not None
+                and self.in_executable_function and not self.in_inline_proof):
+            site = runtime_site(source_call)
+            if is_rec_call:
+                # The recursive binder is checked before its declaration receives an emitted name.
+                self.runtime_call_targets.setdefault(site, set()).add(None)
+            elif (callee_head.kind == "const" and isinstance(callee_head.value, str)
+                    and callee_head.value in self.callable_source_names
+                    and self._call_arity_matches(callee_head.value, len(callee_gen_args), len(val_args))):
+                self.runtime_call_targets.setdefault(site, set()).add(callee_head.value)
         return _Binding(term, value_type)
 
     def _scalar_callback_contract(self, node: Node, domain: _Term) -> _FnContract:
@@ -3592,6 +3604,8 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
             prepared, _ = decoded.pop(mname)
             if observe_borrow_origins:
                 prepared.elaborator.borrow_origin_observations = []
+            if inspection_contexts is not None:
+                prepared.elaborator.runtime_call_targets = {}
             elab, elaborator = _elaborate_module(
                 prepared, available_modules=available, require_word_proofs=require_word_proofs,
                 linked_proofs=linked_proofs,

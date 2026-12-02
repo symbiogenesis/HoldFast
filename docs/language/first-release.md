@@ -288,7 +288,9 @@ caller places.
 Run `holdfast-parser check-release-effects WORKSPACE LOCK` to check mandatory
 export bounds and emit the source, lock, and Gallina-bound effect receipt for
 the locked closure. The check replays the generated Gallina in Rocq and reports
-available standalone C11 lowering. Pass the saved JSON with `--receipt FILE`
+available standalone C11 lowering. Runtime call edges use checked callee
+identities, so calls confined to contracts and inline proofs stay out of the
+runtime graph. Pass the saved JSON with `--receipt FILE`
 to recheck it against the current closure. A stale lock, a receipt from a
 different lock, or a changed correspondence refuses. Use `--no-rocq` to generate
 or recheck a development receipt that records the skipped replay.
