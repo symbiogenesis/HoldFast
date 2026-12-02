@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import BinaryIO, Never, cast
 
-from toolchain import lsp_actions, lsp_discovery
+from toolchain import lsp_actions, lsp_discovery, lsp_proofs
 from toolchain.lsp_format import Formatter, format_document, formatting_edits
 from toolchain.lsp_recovery import Completer, inspect_recovery, project_recovery
 from toolchain.lsp_rename import prepare, rename, valid_name
@@ -147,11 +147,13 @@ def _error(request_id: object, code: int, message: str) -> dict[str, object]:
 
 class Server:
     def __init__(self, checker: Checker | None = None, inspector: Inspector | None = None,
-                 formatter: Formatter | None = None, completer: Completer | None = None) -> None:
+                 formatter: Formatter | None = None, completer: Completer | None = None,
+                 *, proof_compiler: lsp_proofs.Compiler | None = None) -> None:
         self.checker = diagnose if checker is None else checker
         self.inspector = inspect_completions if inspector is None else inspector
         self.completer = inspect_recovery if completer is None and inspector is None else completer
         self.formatter = format_document if formatter is None else formatter
+        self.proof_compiler = proof_compiler
         self.documents: dict[str, SourceSnapshot] = {}
         self.desynchronized: set[str] = set()
         self.received_versions: dict[str, int] = {}
@@ -275,6 +277,7 @@ class Server:
         snapshot = self.documents[uri]
         inspector, generation = self.inspector, self._inspection_generation
         completer = self.completer
+        proof_compiler = self.proof_compiler
         position: Position | None = None
         requested_range: QueryRange | None = None
         include_declaration = False
@@ -338,8 +341,12 @@ class Server:
             else:
                 result = project_inspection(snapshot, self._inspect_snapshot(snapshot), method,
                                             position, include_declaration, requested_range)
+                if (method == "textDocument/hover" and result is None and position is not None
+                        and proof_compiler is not None):
+                    result = lsp_proofs.hover(snapshot, position, proof_compiler)
             if (self.documents.get(uri) is not snapshot or uri in self.desynchronized
                     or self.inspector is not inspector or self.completer is not completer
+                    or self.proof_compiler is not proof_compiler
                     or self._inspection_generation != generation):
                 _modified()
             reply: dict[str, object] = {"jsonrpc": "2.0", "id": request_id, "result": result}
@@ -516,8 +523,9 @@ class Server:
 
 
 def serve(input_stream: BinaryIO, output_stream: BinaryIO,
-          *, transcript: list[dict[str, object]] | None = None) -> int:
-    server = Server()
+          *, transcript: list[dict[str, object]] | None = None,
+          proof_compiler: lsp_proofs.Compiler | None = None) -> int:
+    server = Server(proof_compiler=proof_compiler)
     try:
         while server.exit_code is None:
             raw = read_frame(input_stream)

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Serve editor requests for pure HoldFast over stdio or run a pinned client qualification."""
+"""Serve HoldFast editor requests over stdio or run a pinned client qualification."""
 
 import argparse
 import json
@@ -7,9 +7,26 @@ import subprocess
 import sys
 from pathlib import Path
 
+from filelock import Timeout
+
 from toolchain import lsp_action_clients, lsp_clients, lsp_rename_clients
 from toolchain.atomic import atomic_path
 from toolchain.lsp import serve
+
+
+def _serve_proof_hover(frames: list[dict[str, object]] | None) -> int:
+    from toolchain import parser as holdfast_parser
+    from toolchain.hashing import file_sha256
+    from toolchain.playground import run_compiler_request
+
+    with holdfast_parser.cached_build(Path(__file__).resolve().parents[3]) as compiled:
+        parser_sha256 = file_sha256(compiled.executable)
+
+        def compile_source(request: dict[str, object]) -> dict[str, object]:
+            return run_compiler_request(request, mathematical_parser=compiled.executable,
+                                        parser_sha256=parser_sha256)
+
+        return serve(sys.stdin.buffer, sys.stdout.buffer, transcript=frames, proof_compiler=compile_source)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -21,6 +38,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Write a JSON bidirectional wire transcript on session termination",
     )
     qualifiers = parser.add_mutually_exclusive_group()
+    qualifiers.add_argument("--proof-hover", action="store_true",
+                            help="Inspect mathematical holes and assertions through standard hover in the native lane")
     qualifiers.add_argument(
         "--qualify-clients",
         action="store_const",
@@ -68,7 +87,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.output is not None:
         parser.error("--output requires a client qualification")
     frames: list[dict[str, object]] | None = [] if args.transcript is not None else None
-    exit_code = serve(sys.stdin.buffer, sys.stdout.buffer, transcript=frames)
+    if args.proof_hover:
+        try:
+            exit_code = _serve_proof_hover(frames)
+        except (OSError, RuntimeError, ValueError, Timeout) as error:
+            print(f"holdfast-lsp: proof hover unavailable: {str(error)[:256]}", file=sys.stderr)
+            return 1
+    else:
+        exit_code = serve(sys.stdin.buffer, sys.stdout.buffer, transcript=frames)
     if args.transcript is not None and frames is not None:
         try:
             payload = {"exit_code": exit_code, "frames": frames}
