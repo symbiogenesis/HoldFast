@@ -4045,6 +4045,15 @@ samples after one warm-up. Both implementations solved every inequality in
 these samples, which exclude Rocq compilation and kernel replay.
 [Grade solver replay](../../tools/tests/test_holdfast_graded_inference.py)
 
+Bounded inference also propagates inequalities of the form `a + k <= b + m`.
+Controls check least assignments, a positive-offset cycle, an incompatible
+upper bound and budget exhaustion at a located propagation edge. The checked
+source routes replay inferred allowances for top-level and local binders. The
+certificate verifier regenerates the Gallina from the declared constraints and
+assignments and refuses changes to the claims or theorem inventory before replay.
+[Solver replay](../../tools/tests/test_holdfast_graded_inference.py) ·
+[Source replay](../../tools/tests/test_holdfast_graded.py)
+
 For a conditional with symbolic callback grades, bounded demand uses the
 maximum of the branch demands. Rocq checks the sufficient allowance for
 all natural valuations. Both branch orders refuse an allowance that covers
@@ -4994,6 +5003,14 @@ restoration. Fourteen theorems and examples passed the assumption audit and
 <a id="q25cf-trial-selected-loop-carried-borrowing"></a>
 
 ## Q25cf · Trial selected loop-carried borrowing
+
+The source loan graph evaluates a `while` guard before entering the body or
+taking the normal exit. The parsed-source control checks separation after a
+failed comparison chain. Graph controls distinguish the facts at `break` and
+normal exit and check that a guard write invalidates prior separation on the
+false path.
+[Parsed controls](../../tools/tests/test_holdfast_chained_comparisons.py) ·
+[Loan graph controls](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
 
 Ordinary symbolic `Span<byte>` lending elaborates paired `break` and `continue`
 branches. Rocq checks writeback, the visited count and the untouched frame for
