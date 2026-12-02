@@ -2079,12 +2079,12 @@ class _CoreLowerer:
         open_expected_s: list[str] = []
         open_expected_r: list[str | None] = []
         open_uids_db: list[int] = [uid for uid, _, _ in reversed(open_env_entries)]
-        meta_by_uid = {uid: (s_g, r_g, exp_r) for uid, _, _, s_g, r_g, exp_r, _ in peeled_binders}
+        explicit_type_grades = {uid for uid, _, _, _, _, explicit_r, _ in peeled_binders if explicit_r}
         for uid in open_uids_db:
-            s_g, r_g, exp_r = meta_by_uid[uid]
+            s_g, r_g, _ = param_meta_by_uid[uid]
             open_expected_s.append(_serialize_gexpr_rocq(s_g, self.domain, gvar_env))
             open_expected_r.append(
-                _serialize_gexpr_rocq(r_g, self.domain, gvar_env) if exp_r and r_g is not None else None
+                _serialize_gexpr_rocq(r_g, self.domain, gvar_env) if uid in explicit_type_grades else None
             )
 
         # Build trailing Pi param metadata when IRLet precedes inner lambdas (e.g. Shape)

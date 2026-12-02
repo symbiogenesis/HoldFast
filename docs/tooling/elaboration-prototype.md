@@ -295,16 +295,18 @@ checking.
 [Symbolic type correspondence](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_type_correspondence) · [Generic record grade substitution](../../tools/tests/test_holdfast_graded.py#_generic_record_grade_substitution) · [Graded frontend record](../assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
 
 Use `--infer-grades` to infer omitted local grades and `@ _`
-placeholders before replay. The `derive-combinator` and
+placeholders, including parameter allowances, before replay. The `derive-combinator` and
 `synthesize-graded` commands exercise bounded derivation and search.
 [Grade inference replay](../../tools/tests/test_holdfast_graded_inference.py) · [Derived combinators](../../tools/tests/test_holdfast_graded_combinators.py) · [Grade-directed synthesis](../../tools/tests/test_holdfast_graded_synthesis.py)
 
-Bounded natural inference propagates concrete lower bounds through
-metavariable-to-metavariable inequalities. An anchored chain such as
-`3 <= a`, `a <= b` gives the least assignment `a = b = 3`. Residual conflicts
-retain the constraints that contributed to the bound. Ambiguous arithmetic
-remains an explicit obligation. A solved assignment carries a Rocq certificate
-for the original constraints.
+Bounded natural inference propagates lower bounds through inequalities between
+metavariables, including constant offsets on either side. For `3 <= a` and
+`a + 2 <= b`, the least assignment is `a = 3`, `b = 5`. A positive offset cycle
+has no finite assignment. Conflicts retain the source constraints that
+contributed to the bound, and propagation counts against the solver budget.
+Ambiguous arithmetic remains an explicit obligation. Replay checks that the
+Rocq certificate binds the original constraints, domain, assignments and
+theorem inventory before checking the proofs.
 [Bound propagation and replay](../../tools/tests/test_holdfast_graded_inference.py)
 
 Separate Rocq trials cover metatheory, call-by-value erasure and skipping
