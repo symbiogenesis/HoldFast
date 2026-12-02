@@ -470,10 +470,11 @@ def _validate_tree(value: Json, source: bytes, *, check_surrogates: bool = True)
         raise ValueError("native parser accepted invalid UTF-8 source") from error
     source_len = len(source)
     pending = [(value, (0, source_len), 0)]
+    traversed = (dict, list, str) if check_surrogates else (dict, list)
     while pending:
         current, parent, depth = pending.pop()
         if isinstance(current, list):
-            pending.extend((child, parent, depth) for child in current)
+            children = current
         elif isinstance(current, dict):
             if check_surrogates:
                 for key in current:
@@ -481,11 +482,12 @@ def _validate_tree(value: Json, source: bytes, *, check_surrogates: bool = True)
                         key.encode("utf-8")
                     except UnicodeEncodeError as error:
                         raise ValueError("native parser returned a non-Unicode syntax key") from error
-            if "kind" in current:
+            is_node = "kind" in current
+            if is_node:
                 depth += 1
                 if depth > MAX_SYNTAX_DEPTH:
                     raise ValueError("native parser returned excessive syntax depth")
-            if "kind" in current or "text" in current:
+            if is_node or "text" in current:
                 span = current.get("span")
                 if not isinstance(span, list) or len(span) != 2:
                     raise ValueError("native parser returned an invalid source span")
@@ -500,12 +502,18 @@ def _validate_tree(value: Json, source: bytes, *, check_surrogates: bool = True)
                         or (end != source_len and (source[end] & 0xC0) == 0x80)):
                     raise ValueError("native parser returned a span splitting a UTF-8 character")
                 parent = (start, end)
-            pending.extend((child, parent, depth) for child in current.values())
-        elif check_surrogates and isinstance(current, str):
-            try:
-                current.encode("utf-8")
-            except UnicodeEncodeError as error:
-                raise ValueError("native parser returned a non-Unicode syntax string") from error
+            children = current.values()
+        else:
+            if check_surrogates and isinstance(current, str):
+                try:
+                    current.encode("utf-8")
+                except UnicodeEncodeError as error:
+                    raise ValueError("native parser returned a non-Unicode syntax string") from error
+            continue
+        # Append directly to keep wide arrays from allocating a second list of entries.
+        for child in children:
+            if isinstance(child, traversed):
+                pending.append((child, parent, depth))  # noqa: PERF401
 
 
 def _layout_ranges(source: bytes, tokens: Json) -> list[Json]:
