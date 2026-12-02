@@ -1781,6 +1781,10 @@ class _Elaborator(
         arity = self.callable_effect_arities.get(callee)
         return arity is None or (supplied == self.constants[callee].generics and arguments == arity)
 
+    def _record_runtime_call_target(self, site: Node, callee: str | None) -> None:
+        if self.runtime_call_targets is not None and self.in_executable_function and not self.in_inline_proof:
+            self.runtime_call_targets.setdefault(runtime_site(site), set()).add(callee)
+
     def _effect_call_name(self, effect: _Term) -> str:
         target, _ = self.spine(effect)
         if target.kind == "var":
@@ -2496,16 +2500,14 @@ class _Elaborator(
                 hr_tag = f"__hr_{self.hr_region_serial}"
                 self.scoped_hr_regions.add(hr_tag)
                 self.scoped_term_regions[id(term)] = hr_tag
-        if (self.runtime_call_targets is not None and source_call is not None
-                and self.in_executable_function and not self.in_inline_proof):
-            site = runtime_site(source_call)
+        if self.runtime_call_targets is not None and source_call is not None:
             if is_rec_call:
                 # The recursive binder is checked before its declaration receives an emitted name.
-                self.runtime_call_targets.setdefault(site, set()).add(None)
+                self._record_runtime_call_target(source_call, None)
             elif (callee_head.kind == "const" and isinstance(callee_head.value, str)
-                    and callee_head.value in self.callable_source_names
+                    and callee_head.value in self.callable_effect_arities
                     and self._call_arity_matches(callee_head.value, len(callee_gen_args), len(val_args))):
-                self.runtime_call_targets.setdefault(site, set()).add(callee_head.value)
+                self._record_runtime_call_target(source_call, callee_head.value)
         return _Binding(term, value_type)
 
     def _scalar_callback_contract(self, node: Node, domain: _Term) -> _FnContract:

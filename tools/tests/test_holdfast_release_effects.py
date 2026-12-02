@@ -410,6 +410,7 @@ public u32 Step(u32 value) effects none => value;
 public bool Guard() effects none => true;
 public record Counter(u32 Value) {
     public u32 Read() effects reads(this) => Value;
+    public Fn(u32 value) -> u32 Identity() effects none => value => value;
 }
 """
     client_src = """module Client;
@@ -427,6 +428,7 @@ public u32 Direct(u32 value) effects none
 }
 
 public u32 Method(Counter counter) effects none => counter.Read();
+public u32 Returned(Counter counter, u32 value) effects none => (counter.Identity())(value);
 private Nat Recur(Nat n) effects none decreases n => match (n) { 0 => 0, Succ(k) => Recur(k), };
 """
     with TemporaryDirectory(prefix="holdfast-re-call-targets-") as tmp:
@@ -461,6 +463,12 @@ private Nat Recur(Nat n) effects none decreases n => match (n) { 0 => 0, Succ(k)
             == [("counter.Read", "Transfer.Left", "Counter.Read")],
             f"unexpected resolved method target: {method_targets}",
         )
+        returned_targets = cast("list[dict[str, object]]", declarations["Returned"]["body_call_targets"])
+        ensure(
+            [(call["authored_callee"], call["declaration"]) for call in returned_targets]
+            == [("counter.Identity", "Counter.Identity")],
+            f"invocation of a returned function reported as direct method dispatch: {returned_targets}",
+        )
         recursive_targets = cast("list[dict[str, object]]", declarations["Recur"]["body_call_targets"])
         ensure(
             [(call["authored_callee"], call["module"], call["declaration"]) for call in recursive_targets]
@@ -470,7 +478,8 @@ private Nat Recur(Nat n) effects none decreases n => match (n) { 0 => 0, Succ(k)
         edges = cast("list[dict[str, object]]", corr["cross_module_call_targets"])
         ensure(
             [(e["caller_declaration"], e["target_declaration"], e["via"]) for e in edges]
-            == [("Direct", "Step", "body_call"), ("Method", "Counter.Read", "body_call")],
+            == [("Direct", "Step", "body_call"), ("Method", "Counter.Read", "body_call"),
+                ("Returned", "Counter.Identity", "body_call")],
             f"unexpected cross-module call evidence: {edges}",
         )
 
