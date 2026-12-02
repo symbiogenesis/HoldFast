@@ -581,6 +581,13 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 #### Next-generation type-system, verification, and kernel-diversity extensions
 
+<a id="q25fg"></a>
+
+- [ ] **Q25fg · Evaluate opaque loan interfaces in separate checked packages** · 64 h, range 40–88 · X
+  - **Owner** `loan-interfaces`
+  - **Start** Use the [opaque loan interface laws](docs/language/loan-analysis.md#opaque-loan-interfaces). Freeze a library of view-returning calls and an independent client with a fixed descriptor ABI, public outcomes, and named per-backing source events. Include a caller that forwards views through a second opaque call, and one whose permitted shared inputs can coincide.
+  - **Check** Derive and replay the summary against each callee's checked source. Verify the caller from the public contract alone. Compare an independent-origin summary and a joint verification baseline at the same endpoint. Check safe and unsafe close orders, swapped and coincident routes, hidden versus represented outcomes, aliased actuals, and a change to a private branch that preserves the individual origin facts while violating the joint bound. Measure summary size, checking effort and runtime descriptors across the same workloads. State where exact inference or the fixed ABI becomes insufficient.
+
 <a id="q25eq"></a>
 
 - [ ] **Q25eq · Qualify relational and constant-time information-flow contracts** · 88 h, range 56–120 · I
@@ -793,13 +800,13 @@ completed work. See the [release milestones](#current-execution) for readiness.
 <!-- estimate-summary:start -->
 | Measure | Value |
 | --- | --- |
-| Total estimate midpoint h | 24,917.9 |
-| Total estimate range h | 14,329.9–35,505.9 |
+| Total estimate midpoint h | 24,981.9 |
+| Total estimate range h | 14,369.9–35,593.9 |
 | Completed scope h | 3,365.9 |
 | Complete by estimate % | 13.5 |
-| Remaining h | 21,552 |
+| Remaining h | 21,616 |
 | Open class I h | 1,580 |
-| Open class X h | 19,972 |
+| Open class X h | 20,036 |
 | Retained completion estimate h | 3,362.5 |
 | Unmeasured completed items | 80 |
 <!-- estimate-summary:end -->

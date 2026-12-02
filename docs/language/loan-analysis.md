@@ -499,6 +499,103 @@ source rules for transferring a release duty through a closure require
 their own capture and lowering derivations.
 [Borrowability calculus](https://arxiv.org/html/2611.31798v1)
 
+### Opaque loan interfaces
+
+The model treats a callee and a caller that exchange view descriptors with a
+fixed public layout while keeping the route choice private. For one public
+outcome, the callee has a fixed inventory of returned handles and its contract
+accounts for every feasible route. The caller may branch on an already
+represented outcome. Each branch checks all routes with that outcome. If the
+caller can observe a route distinction and branch on it, the model needs that
+observation in the public outcome.
+
+**Restoration.** A closed handle stays closed. Closing a handle requires its
+dependent handles to be closed first. Direct owner access requires the handles
+blocking that access to be closed. Each command has a fixed public target and
+the script accumulates the same closed handles on every feasible route where
+it can run. Access leaves the inventory and routes fixed. Consequently, the
+pointwise union of prerequisite sets accepts a script exactly when every
+route accepts it. If two private routes disagree
+about which of two handles must close first, the combined interface permits
+neither initial close. A represented outcome can identify a route and recover
+its valid order. When every prerequisite is a public handle, each deduplicated
+requirement list has at most as many entries as the public inventory.
+[Restoration theorem](../../tools/rocq/loan_restoration_interface.v#summary_script_exact) ·
+[Size bound](../../tools/rocq/loan_restoration_interface.v#summary_requirements_bounded)
+
+**Source-event budgets.** For one backing owner, associate each feasible
+route with the subset of returned handles that refer to that backing. Each
+handle has a fixed nonnegative count of a named event, such as a source read
+through the handle. The owner receives the sum over that route's subset. A
+finite, nonempty route summary admits exactly the same upper-bound queries as
+another summary if and only if their downward closures under subset inclusion
+are equal. Equivalently, retaining the inclusion-maximal subsets is sufficient.
+To distinguish different closures, ask for one event per handle in a subset
+that only one closure covers. Its bound is the subset's cardinality in that
+closure and strictly smaller in the other. Feasibility is tracked separately.
+[Budget characterization](../../tools/rocq/loan_trace_interface.v#budgets_characterize_downward_closure)
+
+For example, two shared views can select one buffer each, swapping which view
+points to which buffer. A second implementation can select the same buffer
+for both views. The per-handle possible and necessary origins agree. Reading
+once through each view has a tight bound of one event per backing for the
+first contract and two for the second.
+[Marginal comparison](../../tools/rocq/loan_trace_interface.v#swaps_and_aliases_agree_on_marginals) ·
+[Budget comparison](../../tools/rocq/loan_trace_interface.v#swaps_and_aliases_differ_on_joint_budget)
+
+**Composition.** A caller may bind two shared formal inputs to the same
+actual backing. A query asks whether a single feasible forwarding map sends
+every selected handle into a given set of origins. Two forwarding contracts
+compose by passing an intermediate subset between their queries, provided
+every pair of feasible maps for the two calls is jointly feasible.
+Contracts with identical weighted bounds for every singleton formal origin can
+give bounds of one and two when two formals share a backing. If the two calls
+instead share a private choice, their joint feasibility relation determines
+the composition. [Composition theorem](../../tools/rocq/loan_route_composition.v#composed_support_exact) ·
+[Aliased actuals example](../../tools/rocq/loan_route_composition.v#merged_backing_distinguishes) ·
+[Shared choice example](../../tools/rocq/loan_route_composition.v#independence_matters)
+
+**Exact balance.** For each of `n` independent pairs of lanes, a callee
+chooses a route and charges one event to the selected lane. A continuation
+charges an event to the other lane of each pair. Exactly one event per lane
+is guaranteed precisely when the callee's charge and route agree at every
+pair. Each sound summary case formed as an independent product of a route
+set and a charge set can cover at most one of the `2^n` feasible pairs. A
+disjunction needs `2^n` such cases. The joint relation has a linear-size
+description using one shared bit and two fixed charge alternatives per pair.
+[Exact balance and lower bound](../../tools/rocq/loan_route_rectangles.v#complementary_lane_rectangle_lower_bound)
+
+The Rocq trials model public handles, fixed close and access scripts, and
+route-independent event demands within each public outcome. The exact balance
+trial models the arithmetic of a complementary continuation. Its execution
+would need a represented descriptor that supports the complementary operation
+and a checked proof of disjointness. These event counts belong to HoldFast's
+trace dimension. Relating them to a binder's `NatExact` or `NatBound` demand,
+or to a machine observation, requires its own correspondence proof.
+[Resource dimensions](../extensions/graded-foundation.md#dimensions-and-lawful-domains) ·
+[Package trial](../../PLAN.md#q25fg)
+
+The comparison targets the precision and size of independently published
+loan summaries. Place Capability Graphs already encode path choices and
+modular borrow flows. Viper handles quantified permissions, Outcome Separation
+Logic can express joint outcomes, and RaRust uses prophecy potentials for
+amortized costs through borrows. Granule integrates ownership with graded
+typing, and dependent multiplicities already express value-indexed demand.
+The downward-closed summary is a finite instance of the lower powerdomain
+for possible outcomes.
+[Place Capability Graphs](https://arxiv.org/abs/2503.21691v5) ·
+[Viper quantified permissions](https://arxiv.org/abs/1603.00649) ·
+[Outcome Separation Logic](https://arxiv.org/abs/2305.04842) ·
+[RaRust](https://arxiv.org/abs/2502.19810) ·
+[Granule ownership](https://arxiv.org/abs/2310.18166) ·
+[Dependent multiplicities](https://arxiv.org/abs/2507.08759v4) ·
+[Powerdomains and modality](https://doi.org/10.1016/0304-3975(85)90037-4)
+
+Replay with `python tools/run.py test --only test_holdfast_loan_interfaces --require-toolchain`
+on Windows, or use `python3` on Linux and WSL. The suite audits the named
+theorems and their kernel dependencies.
+[Replay suite](../../tools/tests/test_holdfast_loan_interfaces.py)
+
 <a id="two-phase-receiver-trial"></a>
 
 ### Two-phase receiver qualification
