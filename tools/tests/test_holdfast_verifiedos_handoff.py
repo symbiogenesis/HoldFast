@@ -1,0 +1,372 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Behavioral and adversarial refusal tests for Q25ar VerifiedOS readiness handoff."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import cast
+from unittest.mock import patch
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import verifiedos_handoff
+from toolchain.jsonutil import json_digest
+
+INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
+
+EXPECTED_HOLDFAST_ITEMS: tuple[str, ...] = (
+    "Q25as",
+    "Q25at",
+    "Q25au",
+    "Q25av",
+    "Q25aw",
+    "Q25ay",
+    "Q25az",
+    "Q25ba",
+    "Q25bb",
+    "Q25bc",
+    "Q25bd",
+    "Q25be",
+    "Q25cd",
+    "Q25cf",
+    "Q25cq",
+    "Q25dt",
+    "Q25eg",
+    "Q25em",
+    "Q25fd",
+)
+
+EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
+    "examples/first_slice.hf",
+    "examples/copy_service.hf",
+    "examples/word_count.hf",
+    "tools/tests/fixtures/q25bb-copy-client.h",
+    "tools/tests/fixtures/q25bb-copy-client.c",
+    "tools/opam/menhir.lock",
+    "tools/opam/rocq.lock",
+    "tools/uv.lock",
+    "tools/rocq/packet_span_layout.v",
+    "tools/rocq/copy_service_laws.v",
+    "tools/rocq/runtime_primitives.v",
+    "tools/rocq/runtime_ownership.v",
+    "tools/rocq/two_phase_lowering.v",
+    "tools/rocq/release_effects.v",
+    "tools/rocq/sync_core.v",
+    "tools/rocq/prepare_and_inspect.v",
+    "tools/rocq/graded_core_metatheory.v",
+)
+
+
+def _resign(manifest: dict[str, object]) -> dict[str, object]:
+    unsigned = {key: value for key, value in manifest.items() if key != "manifest_sha256"}
+    return {**unsigned, "manifest_sha256": json_digest(unsigned)}
+
+
+def _write_manifest(path: Path, manifest: dict[str, object]) -> None:
+    path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _expect_refusal(action: Callable[[], object], expected_fragment: str) -> None:
+    with raises(ValueError) as caught:
+        action()
+    ensure(
+        expected_fragment in str(caught.exception),
+        f"expected ValueError containing {expected_fragment!r}, got {caught.exception!r}",
+    )
+
+
+def _manifest_generation_and_roundtrip() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-roundtrip-") as temporary:
+        out_path = Path(temporary) / "nested" / "verifiedos-handoff.json"
+        manifest = verifiedos_handoff.build_verifiedos_handoff(ROOT, output_path=out_path)
+        ensure(out_path.is_file(), "atomic export did not publish handoff manifest")
+        disk_manifest = json.loads(out_path.read_text(encoding="utf-8"))
+        ensure(disk_manifest == manifest, "written manifest differs from returned manifest")
+
+        ensure(manifest.get("schema") == 1, f"unexpected schema: {manifest.get('schema')!r}")
+        ensure(
+            manifest.get("scope") == "holdfast-verifiedos-handoff-v1",
+            f"unexpected scope: {manifest.get('scope')!r}",
+        )
+        git_rev = cast("str", manifest.get("git_revision", ""))
+        ensure(40 <= len(git_rev) <= 64, f"unexpected git revision: {git_rev!r}")
+
+        closure = cast("dict[str, str]", manifest["source_closure"])
+        for rel in EXPECTED_SOURCE_CLOSURE_PATHS:
+            digest = closure.get(rel)
+            ensure(
+                isinstance(digest, str) and len(digest) == 64,
+                f"missing or invalid source closure digest for {rel}: {digest!r}",
+            )
+            actual = hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()
+            ensure(digest == actual, f"source closure digest mismatch for {rel}")
+
+        producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
+        ensure(
+            set(producers) == set(EXPECTED_HOLDFAST_ITEMS),
+            f"local_producers missing/extra items: {set(producers) ^ set(EXPECTED_HOLDFAST_ITEMS)}",
+        )
+        for item in EXPECTED_HOLDFAST_ITEMS:
+            entry = producers[item]
+            mod_path = cast("str", entry["module_path"])
+            present = entry["present"]
+            ensure(isinstance(present, bool), f"{item} present must be bool")
+            if present:
+                mod_sha = cast("str", entry["module_sha256"])
+                ensure(
+                    isinstance(mod_sha, str) and len(mod_sha) == 64,
+                    f"{item} present producer missing sha256",
+                )
+                ensure(
+                    mod_sha == hashlib.sha256((ROOT / mod_path).read_bytes()).hexdigest(),
+                    f"{item} module_sha256 mismatch",
+                )
+            else:
+                ensure(entry["module_sha256"] is None, f"absent {item} should have None module_sha256")
+            ensure(bool(entry.get("cli_command")), f"{item} missing cli_command")
+            ensure(bool(entry.get("local_status")), f"{item} missing local_status")
+            ensure(entry.get("live_check") is None, f"{item} live_check should be None by default")
+
+        deployed = cast("dict[str, dict[str, object]]", manifest["deployed_claims"])
+        for claim in verifiedos_handoff.Q25BA_DEPLOYED_CLAIMS:
+            ensure(deployed["Q25ba"][claim] is False, f"Q25ba.{claim} must be False")
+        for claim in verifiedos_handoff.Q25BB_DEPLOYED_CLAIMS:
+            ensure(deployed["Q25bb"][claim] is False, f"Q25bb.{claim} must be False")
+        ensure(manifest["production_admission"] is False, "production_admission must be False")
+        ensure(manifest["artifact_accepted"] is False, "artifact_accepted must be False")
+        ensure(
+            manifest["full_machine_refinement_closed"] is False,
+            "full_machine_refinement_closed must be False",
+        )
+
+        blockers = cast("dict[str, str]", manifest["blocking_dependencies"])
+        for blocker in verifiedos_handoff.REQUIRED_EXTERNAL_BLOCKERS:
+            ensure(
+                isinstance(blockers.get(blocker), str) and bool(blockers[blocker].strip()),
+                f"missing required external blocker {blocker!r}",
+            )
+
+        verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path)
+        ensure(verified["status"] == "matched", f"expected matched status, got {verified!r}")
+        ensure(verified["manifest_sha256"] == manifest["manifest_sha256"], "verified digest mismatch")
+        ensure(verified["production_admission"] is False, "verified production_admission must be False")
+        ensure(verified["artifact_accepted"] is False, "verified artifact_accepted must be False")
+        ensure(
+            verified["full_machine_refinement_closed"] is False,
+            "verified full_machine_refinement_closed must be False",
+        )
+
+
+def _optional_verifiedos_tool_bindings() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-tools-") as temporary:
+        tmp = Path(temporary)
+        fake_ccomp = tmp / "ccomp"
+        fake_sim = tmp / "sail_riscv_sim"
+        fake_profile = tmp / "verifiedos.json"
+        fake_ccomp.write_bytes(b"fake-ccomp-binary-v1")
+        fake_sim.write_bytes(b"fake-sail-sim-v1")
+        fake_profile.write_text('{"profile":"verifiedos-rv64d-purecap"}\n', encoding="utf-8")
+
+        manifest_path = tmp / "handoff-tools.json"
+        manifest = verifiedos_handoff.build_verifiedos_handoff(
+            ROOT,
+            output_path=manifest_path,
+            ccomp_path=fake_ccomp,
+            simulator_path=fake_sim,
+            profile_path=fake_profile,
+        )
+        tools = cast("dict[str, dict[str, str]]", manifest["verifiedos_tools"])
+        ensure(
+            tools["ccomp"]["sha256"] == hashlib.sha256(b"fake-ccomp-binary-v1").hexdigest(),
+            "ccomp sha256 mismatch",
+        )
+        ensure(
+            tools["simulator"]["sha256"] == hashlib.sha256(b"fake-sail-sim-v1").hexdigest(),
+            "simulator sha256 mismatch",
+        )
+        ensure(
+            tools["profile"]["sha256"] == hashlib.sha256(fake_profile.read_bytes()).hexdigest(),
+            "profile sha256 mismatch",
+        )
+        verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path)
+        ensure(verified["status"] == "matched", f"expected matched with tools, got {verified!r}")
+
+        # Modifying a recorded tool invalidates verification.
+        fake_sim.write_bytes(b"fake-sail-sim-v2-tampered")
+        _expect_refusal(
+            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            "simulator",
+        )
+        fake_sim.write_bytes(b"fake-sail-sim-v1")
+
+        # Deleting a recorded tool invalidates verification.
+        fake_ccomp.unlink()
+        _expect_refusal(
+            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            "ccomp",
+        )
+        fake_ccomp.write_bytes(b"fake-ccomp-binary-v1")
+
+        # Modifying the profile invalidates verification.
+        fake_profile.write_text('{"profile":"tampered"}\n', encoding="utf-8")
+        _expect_refusal(
+            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            "profile",
+        )
+
+
+def _adversarial_refusals() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-refusals-") as temporary:
+        tmp = Path(temporary)
+        manifest_path = tmp / "handoff.json"
+        base = verifiedos_handoff.build_verifiedos_handoff(ROOT, output_path=manifest_path)
+
+        # 1. Tampered manifest_sha256.
+        tampered_digest = copy.deepcopy(base)
+        orig_sha = cast("str", tampered_digest["manifest_sha256"])
+        tampered_digest["manifest_sha256"] = ("0" if orig_sha[0] != "0" else "1") + orig_sha[1:]
+        _write_manifest(manifest_path, tampered_digest)
+        _expect_refusal(
+            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            "manifest_sha256 mismatch",
+        )
+
+        # 2. Duplicate JSON key rejected by unique_object.
+        _write_manifest(manifest_path, base)
+        raw_text = manifest_path.read_text(encoding="utf-8")
+        dup_text = raw_text.replace('"schema": 1,', '"schema": 1,\n  "schema": 1,', 1)
+        ensure(dup_text != raw_text, "failed to inject duplicate JSON key")
+        manifest_path.write_text(dup_text, encoding="utf-8")
+        _expect_refusal(
+            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            "duplicate JSON key",
+        )
+
+        # 3. Stale source digest (resigned manifest with stale digest in source_closure).
+        for rel in ("examples/first_slice.hf", "tools/uv.lock", "tools/rocq/copy_service_laws.v"):
+            stale_src = copy.deepcopy(base)
+            cast("dict[str, str]", stale_src["source_closure"])[rel] = "a" * 64
+            _write_manifest(manifest_path, _resign(stale_src))
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                "source_closure",
+            )
+
+        # 4. Stale git revision.
+        _write_manifest(manifest_path, base)
+        with patch.object(verifiedos_handoff, "_git_revision", return_value="b" * 40):
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                "git_revision",
+            )
+
+        # 5. Stale producer module SHA-256.
+        stale_prod = copy.deepcopy(base)
+        cast("dict[str, dict[str, object]]", stale_prod["local_producers"])["Q25bb"]["module_sha256"] = "c" * 64
+        _write_manifest(manifest_path, _resign(stale_prod))
+        _expect_refusal(
+            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            "Q25bb",
+        )
+
+        # 6. Host-for-deployed claim substitution for both Q25ba and Q25bb (all 6 claims).
+        for claim in verifiedos_handoff.Q25BA_DEPLOYED_CLAIMS:
+            sub = copy.deepcopy(base)
+            cast("dict[str, dict[str, object]]", sub["deployed_claims"])["Q25ba"][claim] = True
+            _write_manifest(manifest_path, _resign(sub))
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                claim,
+            )
+
+        for claim in verifiedos_handoff.Q25BB_DEPLOYED_CLAIMS:
+            sub = copy.deepcopy(base)
+            cast("dict[str, dict[str, object]]", sub["deployed_claims"])["Q25bb"][claim] = True
+            _write_manifest(manifest_path, _resign(sub))
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                claim,
+            )
+
+        # Replacing Q25ba descriptions with host output must also fail.
+        sub_desc = copy.deepcopy(base)
+        cast("dict[str, dict[str, dict[str, str]]]", sub_desc["deployed_claims"])["Q25ba"]["descriptions"][
+            "returned_view_authority"
+        ] = "host packet example printed Ok"
+        _write_manifest(manifest_path, _resign(sub_desc))
+        _expect_refusal(
+            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            "Q25ba.descriptions",
+        )
+
+        # 7. Unqualified top-level admission flags set to True.
+        for flag in verifiedos_handoff.REQUIRED_ADMISSION_FLAGS:
+            bad_flag = copy.deepcopy(base)
+            bad_flag[flag] = True
+            _write_manifest(manifest_path, _resign(bad_flag))
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                flag,
+            )
+
+        # 8. Stripped blocking_dependencies (removing any required external blocker).
+        for blocker in verifiedos_handoff.REQUIRED_EXTERNAL_BLOCKERS:
+            stripped = copy.deepcopy(base)
+            del cast("dict[str, str]", stripped["blocking_dependencies"])[blocker]
+            _write_manifest(manifest_path, _resign(stripped))
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                blocker,
+            )
+
+
+def _live_checks_handoff() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-live-") as temporary:
+        out_path = Path(temporary) / "verifiedos-handoff-live.json"
+        manifest = verifiedos_handoff.build_verifiedos_handoff(
+            ROOT,
+            output_path=out_path,
+            run_live_checks=True,
+            replay_rocq=False,
+        )
+        producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
+        for item in ("Q25as", "Q25av", "Q25aw", "Q25ay", "Q25az", "Q25bb", "Q25cd", "Q25cq", "Q25dt", "Q25em", "Q25fd"):
+            live = cast("dict[str, object] | None", producers[item]["live_check"])
+            ensure(
+                live is not None and live.get("ran") is True and live.get("accepted") is True,
+                f"expected live_check accepted=True for {item}, got {live!r}",
+            )
+        q25ba_live = cast("dict[str, object] | None", producers["Q25ba"]["live_check"])
+        ensure(
+            q25ba_live is not None and q25ba_live.get("ran") is True and q25ba_live.get("accepted") is False,
+            f"Q25ba live_check must remain accepted=False, got {q25ba_live!r}",
+        )
+        verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path)
+        ensure(verified["status"] == "matched", f"live-check manifest verification failed: {verified!r}")
+
+
+def cases() -> list[Case]:
+    return [
+        Case(
+            "Q25ar VerifiedOS handoff manifest generation and clean round-trip",
+            _manifest_generation_and_roundtrip,
+        ),
+        Case(
+            "Q25ar VerifiedOS optional tool identity bindings and tampering refusals",
+            _optional_verifiedos_tool_bindings,
+        ),
+        Case(
+            "Q25ar VerifiedOS handoff adversarial claim, blocker, and digest refusals",
+            _adversarial_refusals,
+        ),
+        Case(
+            "Q25ar VerifiedOS handoff live producer checks without Rocq replay",
+            _live_checks_handoff,
+            lane="toolchain",
+        ),
+    ]

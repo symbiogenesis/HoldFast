@@ -1,0 +1,660 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Build, verify, and qualify the deterministic HoldFast release closure (Q25bc).
+
+Contract owners:
+- [First release](../../docs/language/first-release.md#release-boundary)
+- [Packet walkthrough](../../docs/tooling/packet-walkthrough.md)
+- [Compiler route contract](../../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+- [Workflow contract](../../docs/assurance/workflow-contract.md#first-release-qualification-and-adoption)
+- [Q25bc](../../PLAN.md#q25bc)
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Final, cast
+
+from toolchain import (
+    elaborate,
+    first_slice,
+    gallina_module_name,
+    parser,
+    proofenv,
+    release_effects,
+    rocq_cache,
+    solver_ledger,
+    sync_lowering,
+)
+from toolchain.ast import HoldFastError
+from toolchain.atomic import atomic_path
+from toolchain.cli import holdfast_parser as cli_parser
+from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.jsonutil import canonical_bytes, unique_object
+
+type JsonObject = dict[str, object]
+
+CLOSURE_FORMAT: Final = "holdfast-release-closure-v1"
+CLOSURE_SCHEMA: Final = 1
+PENDING_ENDPOINT: Final = "pending-external-verifiedos"
+
+REQUIRED_NOTICES: Final[tuple[str, ...]] = (
+    "COPYRIGHT.md",
+    "THIRD-PARTY.md",
+    "docs/language/first-release.md",
+    "docs/tooling/packet-walkthrough.md",
+)
+ADDITIONAL_DOCS: Final[tuple[str, ...]] = (
+    "docs/assurance/compiler-route-contract.md",
+    "docs/assurance/workflow-contract.md",
+)
+TOOLCHAIN_LOCK_PATHS: Final[tuple[str, ...]] = (
+    "tools/pyproject.toml",
+    "tools/uv.lock",
+    "tools/opam/menhir.lock",
+    "tools/opam/rocq.lock",
+)
+CONFORMANCE_FIXTURES: Final[tuple[str, ...]] = (
+    "tools/toolchain/packet_example.c",
+)
+
+EXTERNAL_VERIFIEDOS_BLOCKERS: Final[dict[str, str]] = {
+    **sync_lowering.PENDING_EXTERNAL_PRODUCERS,
+    "Q25ap": "contextual preservation and protected foreign entry linkage on target hardware",
+    "Q35*": "VerifiedOS target ISA/capability admission and binary verification obligations",
+    "Q39": "VerifiedOS exact-image TAL and admission sign-off",
+    "M7.1": "VerifiedOS held-out staging client S target realization",
+}
+
+GUARANTEE_ENDPOINTS: Final[dict[str, dict[str, object]]] = {
+    "source-language-and-proofs": {
+        "endpoint": "source-verified",
+        "admitted_locally": True,
+        "claim": (
+            "HoldFast parsing, dependent elaboration, empty solver-trust ledger, "
+            "minimal CIC profile, and Rocq 9.3.0 / rocqchk replay"
+        ),
+    },
+    "first-slice-c11-compcert-lowered": {
+        "endpoint": "c11-compcert-lowered",
+        "admitted_locally": True,
+        "claim": (
+            "First-slice packet validator C11/Clight lowering, host C11 walkthrough "
+            "traces, and negative-control refusals"
+        ),
+    },
+    "exact-image-admitted": {
+        "endpoint": PENDING_ENDPOINT,
+        "admitted_locally": False,
+        "claim": (
+            "Deployed CHERI-RISC-V exact-image admission, TAL certificate, "
+            "and external VerifiedOS Q35*/Q39/M7.1/Q25am-Q25aq target acceptance"
+        ),
+        "blocking_external_items": sorted(EXTERNAL_VERIFIEDOS_BLOCKERS),
+    },
+}
+
+_WALKTHROUGH_TRACES: Final[tuple[tuple[str, str], ...]] = (
+    (
+        "56 02 6B",
+        "before CC CC CC CC CC CC CC CC A5\n"
+        "Err(FramingShort)\n"
+        "after  CC CC CC CC CC CC CC CC A5",
+    ),
+    (
+        "56 02 FF 01 11 22",
+        "Err(ChecksumRejected)\n"
+        "after  00 00 00 00 00 00 00 00 A5",
+    ),
+    (
+        "56 02 6B 01 11 22",
+        "Ok copied=2 offset=4 length=2 read=1 write=0\n"
+        "payload 11 22\n"
+        "after  56 02 6B 01 11 22 00 00 A5",
+    ),
+)
+
+_FRAMING_BEFORE: Final = "    if (dst.Length < 8 || pkt.Length < 4 || !dst.Disjoint(pkt))\n    {"
+_CLEAR_BEFORE: Final = "\n    dst.Fill(0, 8, 0x00);\n    let magic"
+_VIEW_BEFORE: Final = "return Ok(ValidatedPacket(payloadLen, in dst.Slice(4, payloadLen).ReadOnly()));"
+_VIEW_AFTER: Final = (
+    "var payloadView = dst.Slice(4, payloadLen).ReadOnly();\n"
+    "    if (payloadLen > 0) { payloadView[0] = 0x00; }\n"
+    "    return Ok(ValidatedPacket(payloadLen, in payloadView));"
+)
+
+_WALKTHROUGH_EDITS: Final[tuple[tuple[str, str, str, str], ...]] = (
+    (
+        "framing-short-guard-pkt-length-lt-3",
+        _FRAMING_BEFORE,
+        _FRAMING_BEFORE.replace("pkt.Length < 4", "pkt.Length < 3"),
+        "Span index is within Span.Length bounds",
+    ),
+    (
+        "dst-fill-overrun-9-bytes",
+        _CLEAR_BEFORE,
+        _CLEAR_BEFORE.replace("0, 8,", "0, 9,"),
+        "Span.Fill subrange",
+    ),
+    (
+        "write-readonly-payload-view",
+        _VIEW_BEFORE,
+        _VIEW_AFTER,
+        "write permission (Span.CanWrite)",
+    ),
+)
+
+
+def _as_object(value: object, what: str) -> JsonObject:
+    if not isinstance(value, dict):
+        raise TypeError(f"expected JSON object for {what}")
+    return cast("JsonObject", value)
+
+
+def _as_string_list(value: object, what: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ValueError(f"expected list of strings for {what}")
+    return cast("list[str]", value)
+
+
+def _collect_closure_paths(root: Path) -> dict[str, list[str]]:
+    language_files = {
+        path.relative_to(root).as_posix()
+        for path in (root / "examples").rglob("*")
+        if path.is_file()
+    }
+    library_proofs = {
+        path.relative_to(root).as_posix()
+        for path in (root / "tools" / "rocq").glob("*.v")
+        if path.is_file()
+    }
+    categories = {
+        "language_sources": sorted(language_files),
+        "library_proofs": sorted(library_proofs),
+        "conformance_fixtures": sorted(CONFORMANCE_FIXTURES),
+        "notices": sorted({*REQUIRED_NOTICES, *ADDITIONAL_DOCS}),
+        "toolchain_locks": sorted(TOOLCHAIN_LOCK_PATHS),
+    }
+    for category, rel_paths in categories.items():
+        if not rel_paths:
+            raise ValueError(f"release closure category {category!r} is empty")
+        for rel in rel_paths:
+            candidate = (root / rel).resolve()
+            if not candidate.is_relative_to(root) or not candidate.is_file():
+                raise ValueError(f"missing release closure artifact: {rel}")
+    return categories
+
+
+def _run_walkthrough_qualification(root: Path) -> JsonObject:
+    guide = (root / "docs/tooling/packet-walkthrough.md").read_text(encoding="utf-8")
+    validator_path = root / first_slice.EXAMPLE
+    validator_text = validator_path.read_text(encoding="utf-8")
+
+    trace_records: list[JsonObject] = []
+    for hex_input, expected_excerpt in _WALKTHROUGH_TRACES:
+        if hex_input not in guide or expected_excerpt not in guide:
+            raise ValueError(f"packet-walkthrough.md missing published case {hex_input!r}")
+        raw_bytes = cli_parser._packet_bytes(hex_input)
+        output = cli_parser._packet_example(root, validator_path, raw_bytes)
+        if expected_excerpt not in output:
+            raise ValueError(
+                f"packet walkthrough trace mismatch for {hex_input!r}:\n{output}"
+            )
+        trace_records.append({
+            "hex_input": hex_input,
+            "expected_excerpt": expected_excerpt,
+            "output_sha256": sha256_bytes(output.encode("utf-8")),
+            "passed": True,
+        })
+
+    edit_records: list[JsonObject] = []
+    with tempfile.TemporaryDirectory(prefix="holdfast-release-wt-") as tmp_dir:
+        edited_path = Path(tmp_dir) / "packet.hf"
+        for name, before, after, expected_diag in _WALKTHROUGH_EDITS:
+            if validator_text.count(before) != 1:
+                raise ValueError(f"walkthrough edit target is missing or ambiguous: {name}")
+            edited_path.write_text(validator_text.replace(before, after), encoding="utf-8", newline="\n")
+            try:
+                cli_parser._packet_example(root, edited_path, b"")
+            except HoldFastError as err:
+                if err.kind != "type" or expected_diag not in err.message:
+                    raise ValueError(
+                        f"walkthrough edit {name!r} produced unexpected diagnostic: {err}"
+                    ) from err
+                edit_records.append({
+                    "name": name,
+                    "expected_kind": "type",
+                    "expected_diagnostic": expected_diag,
+                    "observed_kind": err.kind,
+                    "observed_line": err.line,
+                    "observed_column": err.column,
+                    "refused": True,
+                })
+            else:
+                raise ValueError(f"walkthrough edit {name!r} unexpectedly succeeded")
+
+    return {
+        "guide_path": "docs/tooling/packet-walkthrough.md",
+        "example_path": first_slice.EXAMPLE,
+        "traces": trace_records,
+        "edited_refusals": edit_records,
+        "all_passed": True,
+    }
+
+
+def _verify_rocq_and_tcb(root: Path, library_proofs: Sequence[str], *, replay_rocq: bool) -> JsonObject:
+    lock_text = (root / "tools/opam/rocq.lock").read_text(encoding="utf-8")
+    tcb = solver_ledger.locked_runtime_tcb(lock_text)
+    if findings := solver_ledger.verify_critical_bug_register(lock_text):
+        raise ValueError("critical-bug register check failed: " + "; ".join(findings))
+
+    for rel in library_proofs:
+        text = (root / rel).read_text(encoding="utf-8")
+        if entries := solver_ledger.ledger(text):
+            raise ValueError(f"release Rocq proof {rel} declares solver-trust axioms: {entries}")
+
+    source_path = root / first_slice.EXAMPLE
+    source_bytes = source_path.read_bytes()
+    with parser.cached_build(root) as compiled:
+        parsed = parser.parse_source(compiled, source_bytes, surface=True)
+    checked = elaborate.elaborate(source_bytes, parsed)
+    if trusted := solver_ledger.ledger(checked.gallina):
+        raise ValueError(f"{first_slice.EXAMPLE} has unresolved solver-trust axioms: {trusted}")
+
+    prover_version_tuple: list[int] | None = None
+    replayed_units: list[str] = []
+    if replay_rocq:
+        version_proc = subprocess.run(
+            [*proofenv.rocq_command()[:-1], "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout=30,
+        )
+        prover_version_tuple = list(solver_ledger.check_prover_version(version_proc.stdout))
+
+        exports = solver_ledger.math_exports(checked.gallina)
+        rocq_mod = gallina_module_name(checked.module)
+        audit_body = "\n".join(f"Print Assumptions {rocq_mod}.{exp}." for exp in exports)
+        rocq_cache.replay_gallina(
+            "ReleaseFirstSlice",
+            checked.gallina,
+            audit_body,
+            expected_reports=len(exports),
+            audit_module=rocq_mod,
+            entries=(),
+        )
+        replayed_units.append("ReleaseFirstSlice")
+
+        layout_bytes = (root / first_slice.PACKET_LAYOUT).read_bytes()
+        layout_axioms, _, _ = rocq_cache.verify_gallina_units(
+            [("packet_span_layout.v", layout_bytes)],
+            audit_imports=("packet_span_layout",),
+            theorem_refs=[f"PacketSpanLayout.{name}" for name in first_slice.PACKET_LAYOUT_THEOREMS],
+            module_name="PacketSpanLayout",
+            audit_filename="AuditPacketSpanLayout.v",
+            prefix="holdfast-release-layout-",
+        )
+        if layout_axioms:
+            raise ValueError(f"packet_span_layout.v reported axioms: {layout_axioms}")
+        replayed_units.append("packet_span_layout")
+
+        effects_report = release_effects.verify_release_effects_rocq()
+        if effects_report.get("axioms") != []:
+            raise ValueError(f"release_effects.v reported axioms: {effects_report}")
+        replayed_units.append("release_effects")
+
+    return {
+        "locked_tcb": dict(sorted(tcb.items())),
+        "critical_bug_register_findings": [],
+        "library_proof_count": len(library_proofs),
+        "first_slice_gallina_sha256": sha256_bytes(checked.gallina.encode("utf-8")),
+        "solver_trusted_count": 0,
+        "replay_rocq": replay_rocq,
+        "prover_version": prover_version_tuple,
+        "replayed_units": replayed_units,
+    }
+
+
+def _negative_control_inventory() -> list[JsonObject]:
+    records: list[JsonObject] = [
+        {
+            "name": ctrl.name,
+            "expected_kind": ctrl.expected_kind,
+            "expected_location": list(ctrl.expected_location),
+            "expected_substring": ctrl.expected_substring,
+            "source_sha256": sha256_bytes(ctrl.source.encode("utf-8")),
+        }
+        for ctrl in first_slice.NEGATIVE_CONTROLS
+    ]
+    return sorted(records, key=lambda item: str(item["name"]))
+
+
+def build_release_closure(
+    root: Path,
+    output_dir: Path,
+    *,
+    replay_rocq: bool = True,
+) -> JsonObject:
+    """Assemble a deterministic, content-addressed HoldFast release closure in ``output_dir``."""
+    resolved_root = root.resolve(strict=True)
+    resolved_out = output_dir.resolve()
+    if resolved_out == resolved_root:
+        raise ValueError("release closure output_dir cannot be the repository root")
+
+    categories = _collect_closure_paths(resolved_root)
+    all_paths = sorted({path for paths in categories.values() for path in paths})
+
+    artifacts_root = output_dir / "artifacts"
+    artifacts_root.mkdir(parents=True, exist_ok=True)
+    artifact_sha256: dict[str, str] = {}
+    for rel in all_paths:
+        src = resolved_root / rel
+        dst = artifacts_root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        data = src.read_bytes()
+        with atomic_path(dst) as pending:
+            pending.write_bytes(data)
+        artifact_sha256[rel] = sha256_bytes(data)
+
+    rocq_and_tcb = _verify_rocq_and_tcb(
+        resolved_root, categories["library_proofs"], replay_rocq=replay_rocq,
+    )
+    walkthrough = _run_walkthrough_qualification(resolved_root)
+
+    manifest_body: JsonObject = {
+        "format": CLOSURE_FORMAT,
+        "schema": CLOSURE_SCHEMA,
+        "exact_image_admitted": PENDING_ENDPOINT,
+        "pending_external_blockers": dict(sorted(EXTERNAL_VERIFIEDOS_BLOCKERS.items())),
+        "guarantee_endpoints": GUARANTEE_ENDPOINTS,
+        "notices": list(REQUIRED_NOTICES),
+        "categories": categories,
+        "artifact_sha256": dict(sorted(artifact_sha256.items())),
+        "negative_control_fixtures": _negative_control_inventory(),
+        "walkthrough": walkthrough,
+        "rocq_and_tcb": rocq_and_tcb,
+    }
+    closure_sha256 = sha256_bytes(canonical_bytes(manifest_body))
+    manifest: JsonObject = {
+        **manifest_body,
+        "closure_sha256": closure_sha256,
+    }
+
+    manifest_path = output_dir / "manifest.json"
+    encoded = json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=True, allow_nan=False) + "\n"
+    with atomic_path(manifest_path) as pending:
+        pending.write_bytes(encoded.encode("utf-8"))
+
+    return {
+        "status": "built",
+        "format": CLOSURE_FORMAT,
+        "bundle_dir": str(output_dir),
+        "manifest_path": str(manifest_path),
+        "closure_sha256": closure_sha256,
+        "artifact_count": len(artifact_sha256),
+        "exact_image_admitted": PENDING_ENDPOINT,
+        "manifest": manifest,
+    }
+
+
+def _check_claim_boundary(manifest: Mapping[str, object]) -> dict[str, str]:
+    exact_flag = manifest.get("exact_image_admitted")
+    if exact_flag != PENDING_ENDPOINT:
+        raise ValueError(
+            f"refusing over-claimed release closure: exact_image_admitted={exact_flag!r}, "
+            f"expected {PENDING_ENDPOINT!r} while external VerifiedOS blockers remain open"
+        )
+
+    raw_blockers = manifest.get("pending_external_blockers")
+    if not isinstance(raw_blockers, dict) or not raw_blockers:
+        raise ValueError("refusing release closure without pending_external_blockers")
+    blockers: dict[str, str] = {}
+    for key, val in cast("dict[object, object]", raw_blockers).items():
+        if not isinstance(key, str) or not isinstance(val, str) or not val:
+            raise ValueError(f"invalid pending_external_blockers entry: {key!r}: {val!r}")
+        blockers[key] = val
+    missing_blockers = set(EXTERNAL_VERIFIEDOS_BLOCKERS) - set(blockers)
+    if missing_blockers:
+        raise ValueError(
+            f"release closure omitted open external VerifiedOS blockers: {sorted(missing_blockers)}"
+        )
+
+    endpoints = _as_object(manifest.get("guarantee_endpoints"), "guarantee_endpoints")
+    exact_entry = _as_object(endpoints.get("exact-image-admitted"), "guarantee_endpoints.exact-image-admitted")
+    if exact_entry.get("endpoint") != PENDING_ENDPOINT or exact_entry.get("admitted_locally") is not False:
+        raise ValueError(
+            "refusing release closure: guarantee_endpoints['exact-image-admitted'] must remain "
+            f"{PENDING_ENDPOINT!r} with admitted_locally=False"
+        )
+    for key, entry_obj in endpoints.items():
+        entry = _as_object(entry_obj, f"guarantee_endpoints.{key}")
+        endpoint = entry.get("endpoint")
+        if not isinstance(endpoint, str) or not endpoint:
+            raise ValueError(f"guarantee_endpoints.{key} missing endpoint string")
+        if key != "exact-image-admitted" and endpoint == "exact-image-admitted":
+            raise ValueError(f"refusing over-claimed endpoint on {key!r}: {endpoint!r}")
+
+    return blockers
+
+
+def verify_release_closure(root: Path, bundle_dir: Path) -> JsonObject:
+    """Verify integrity, notices, duplicate-key rejection, and claim boundaries of ``bundle_dir``."""
+    resolved_root = root.resolve(strict=True)
+    manifest_path = bundle_dir / "manifest.json"
+    if not manifest_path.is_file():
+        raise ValueError(f"missing release closure manifest: {manifest_path}")
+
+    raw_manifest = manifest_path.read_text(encoding="utf-8")
+    manifest = _as_object(json.loads(raw_manifest, object_pairs_hook=unique_object), "manifest.json")
+
+    if manifest.get("format") != CLOSURE_FORMAT or manifest.get("schema") != CLOSURE_SCHEMA:
+        raise ValueError(
+            f"unsupported release closure format/schema: "
+            f"{manifest.get('format')!r} / {manifest.get('schema')!r}"
+        )
+
+    pending_blockers = _check_claim_boundary(manifest)
+
+    recorded_sha = manifest.get("closure_sha256")
+    if not isinstance(recorded_sha, str) or len(recorded_sha) != 64:
+        raise ValueError("manifest missing valid closure_sha256")
+    manifest_body = {k: v for k, v in manifest.items() if k != "closure_sha256"}
+    recomputed_sha = sha256_bytes(canonical_bytes(manifest_body))
+    if recomputed_sha != recorded_sha:
+        raise ValueError(
+            f"manifest closure_sha256 mismatch: expected {recorded_sha}, got {recomputed_sha}"
+        )
+
+    notices = _as_string_list(manifest.get("notices"), "notices")
+    artifact_sha256_raw = _as_object(manifest.get("artifact_sha256"), "artifact_sha256")
+    artifact_sha256: dict[str, str] = {}
+    for rel, digest in artifact_sha256_raw.items():
+        if not isinstance(digest, str) or len(digest) != 64:
+            raise ValueError(f"invalid artifact digest for {rel!r}")
+        artifact_sha256[rel] = digest
+
+    artifacts_root = (bundle_dir / "artifacts").resolve()
+    if not artifacts_root.is_dir():
+        raise ValueError(f"missing release closure artifacts directory: {artifacts_root}")
+
+    for notice in REQUIRED_NOTICES:
+        if notice not in notices or notice not in artifact_sha256:
+            raise ValueError(f"missing required release notice in manifest: {notice}")
+        notice_path = artifacts_root / notice
+        if not notice_path.is_file():
+            raise ValueError(f"missing required release notice file: {notice}")
+
+    for rel, expected_digest in artifact_sha256.items():
+        candidate = (artifacts_root / rel).resolve()
+        if not candidate.is_relative_to(artifacts_root) or not candidate.is_file():
+            raise ValueError(f"missing or escaped release artifact: {rel}")
+        actual_digest = file_sha256(candidate)
+        if actual_digest != expected_digest:
+            raise ValueError(
+                f"tampered release artifact {rel}: manifest has {expected_digest}, disk has {actual_digest}"
+            )
+        root_file = resolved_root / rel
+        if root_file.is_file() and file_sha256(root_file) != actual_digest:
+            raise ValueError(f"release artifact {rel} differs from repository checkout")
+
+    rocq_lock_path = artifacts_root / "tools/opam/rocq.lock"
+    if not rocq_lock_path.is_file():
+        raise ValueError("missing bundled tools/opam/rocq.lock")
+    lock_text = rocq_lock_path.read_text(encoding="utf-8")
+    solver_ledger.locked_runtime_tcb(lock_text)
+    if findings := solver_ledger.verify_critical_bug_register(lock_text):
+        raise ValueError("bundled rocq.lock failed critical-bug register: " + "; ".join(findings))
+
+    categories = _as_object(manifest.get("categories"), "categories")
+    for proof_rel in _as_string_list(categories.get("library_proofs"), "categories.library_proofs"):
+        if proof_rel not in artifact_sha256:
+            raise ValueError(f"library proof {proof_rel} missing from artifact_sha256")
+        proof_text = (artifacts_root / proof_rel).read_text(encoding="utf-8")
+        if entries := solver_ledger.ledger(proof_text):
+            raise ValueError(f"bundled proof {proof_rel} contains solver-trust axioms: {entries}")
+
+    walkthrough = _as_object(manifest.get("walkthrough"), "walkthrough")
+    traces = walkthrough.get("traces")
+    edits = walkthrough.get("edited_refusals")
+    if (
+        walkthrough.get("all_passed") is not True
+        or not isinstance(traces, list)
+        or len(traces) != len(_WALKTHROUGH_TRACES)
+        or not isinstance(edits, list)
+        or len(edits) != len(_WALKTHROUGH_EDITS)
+    ):
+        raise ValueError("release closure walkthrough evidence is incomplete")
+
+    return {
+        "status": "verified",
+        "format": CLOSURE_FORMAT,
+        "closure_sha256": recorded_sha,
+        "verified_artifacts": len(artifact_sha256),
+        "exact_image_admitted": PENDING_ENDPOINT,
+        "pending_external_blockers": pending_blockers,
+    }
+
+
+def _run_negative_verifier_controls(root: Path, clean_bundle: Path) -> list[str]:
+    cases: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="holdfast-release-neg-") as tmp_dir:
+        tmp = Path(tmp_dir)
+
+        # 1. Tampered artifact
+        tampered = tmp / "tampered-artifact"
+        shutil.copytree(clean_bundle, tampered)
+        target_art = tampered / "artifacts" / "examples/first_slice.hf"
+        target_art.write_bytes(target_art.read_bytes() + b"\n// tampered\n")
+        try:
+            verify_release_closure(root, tampered)
+        except ValueError as err:
+            cases.append(f"tampered-artifact:{err}")
+        else:
+            raise ValueError("verify_release_closure accepted a tampered artifact")
+
+        # 2. Missing notice
+        missing_notice = tmp / "missing-notice"
+        shutil.copytree(clean_bundle, missing_notice)
+        (missing_notice / "artifacts" / "THIRD-PARTY.md").unlink()
+        try:
+            verify_release_closure(root, missing_notice)
+        except ValueError as err:
+            cases.append(f"missing-notice:{err}")
+        else:
+            raise ValueError("verify_release_closure accepted a missing notice")
+
+        # 3. Duplicate JSON key in manifest.json
+        dup_json = tmp / "duplicate-json-key"
+        shutil.copytree(clean_bundle, dup_json)
+        manifest_file = dup_json / "manifest.json"
+        raw = manifest_file.read_text(encoding="utf-8")
+        dup_raw = raw.replace('"schema": 1,', '"schema": 1,\n  "schema": 1,', 1)
+        manifest_file.write_text(dup_raw, encoding="utf-8", newline="\n")
+        try:
+            verify_release_closure(root, dup_json)
+        except ValueError as err:
+            cases.append(f"duplicate-json-key:{err}")
+        else:
+            raise ValueError("verify_release_closure accepted duplicate JSON keys")
+
+        # 4. Over-claimed exact-image-admitted flag while blockers remain open
+        overclaim = tmp / "overclaimed-exact-image"
+        shutil.copytree(clean_bundle, overclaim)
+        over_manifest_path = overclaim / "manifest.json"
+        over_manifest = json.loads(over_manifest_path.read_text(encoding="utf-8"))
+        over_manifest["exact_image_admitted"] = "exact-image-admitted"
+        over_manifest_path.write_text(
+            json.dumps(over_manifest, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        try:
+            verify_release_closure(root, overclaim)
+        except ValueError as err:
+            cases.append(f"overclaimed-exact-image:{err}")
+        else:
+            raise ValueError("verify_release_closure accepted an over-claimed exact-image-admitted flag")
+
+    return [label.split(":", 1)[0] for label in cases]
+
+
+def qualify_release_closure(
+    root: Path,
+    *,
+    output_dir: Path | None = None,
+    replay_rocq: bool = True,
+) -> JsonObject:
+    """Qualify cold reproducibility, walkthrough checks, claim boundaries, and negative controls."""
+    resolved_root = root.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="holdfast-release-cold-") as tmp_dir:
+        tmp = Path(tmp_dir)
+        cold_a = tmp / "cold-a"
+        cold_b = tmp / "cold-b"
+
+        built_a = build_release_closure(resolved_root, cold_a, replay_rocq=replay_rocq)
+        built_b = build_release_closure(resolved_root, cold_b, replay_rocq=replay_rocq)
+
+        manifest_bytes_a = (cold_a / "manifest.json").read_bytes()
+        manifest_bytes_b = (cold_b / "manifest.json").read_bytes()
+        if manifest_bytes_a != manifest_bytes_b:
+            raise ValueError("cold release closure builds produced non-identical manifest.json")
+
+        manifest_a = _as_object(built_a["manifest"], "built_a.manifest")
+        manifest_b = _as_object(built_b["manifest"], "built_b.manifest")
+        if manifest_a["artifact_sha256"] != manifest_b["artifact_sha256"]:
+            raise ValueError("cold release closure builds produced different artifact_sha256 maps")
+
+        verified_a = verify_release_closure(resolved_root, cold_a)
+        verified_b = verify_release_closure(resolved_root, cold_b)
+        negative_refusals = _run_negative_verifier_controls(resolved_root, cold_a)
+
+        if output_dir is not None:
+            build_release_closure(resolved_root, output_dir, replay_rocq=replay_rocq)
+            verify_release_closure(resolved_root, output_dir)
+
+    return {
+        "schema": CLOSURE_SCHEMA,
+        "item": "Q25bc",
+        "format": CLOSURE_FORMAT,
+        "accepted_locally": True,
+        "cold_reproducible": True,
+        "manifest_sha256": sha256_bytes(manifest_bytes_a),
+        "closure_sha256": built_a["closure_sha256"],
+        "artifact_count": built_a["artifact_count"],
+        "replay_rocq": replay_rocq,
+        "exact_image_admitted": PENDING_ENDPOINT,
+        "pending_external_blockers": dict(sorted(EXTERNAL_VERIFIEDOS_BLOCKERS.items())),
+        "guarantee_endpoints": GUARANTEE_ENDPOINTS,
+        "walkthrough": manifest_a["walkthrough"],
+        "verified": {
+            "cold_a": verified_a["status"],
+            "cold_b": verified_b["status"],
+        },
+        "negative_verifier_controls": negative_refusals,
+    }

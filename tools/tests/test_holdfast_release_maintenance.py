@@ -1,0 +1,233 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Behavioral tests for Q25bc release closure qualification and Q25bd maintenance rehearsal.
+
+Modules under test:
+- [Release closure](../toolchain/release_closure.py)
+- [Maintenance rehearsal](../toolchain/maintenance_rehearsal.py)
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import cast
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import maintenance_rehearsal, release_closure
+
+INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
+
+
+def _as_dict(value: object, what: str) -> dict[str, object]:
+    ensure(isinstance(value, dict), f"expected dict for {what}, got {value!r}")
+    return cast("dict[str, object]", value)
+
+
+def _as_list(value: object, what: str) -> list[object]:
+    ensure(isinstance(value, list), f"expected list for {what}, got {value!r}")
+    return cast("list[object]", value)
+
+
+def _claim_boundary_and_triage_host_controls() -> None:
+    triage = maintenance_rehearsal._triage_prover_advisories(ROOT)
+    ensure(triage["baseline_register_findings"] == [], f"unexpected baseline register findings: {triage}")
+    advisories = _as_list(triage["advisories"], "advisories")
+    ensure(len(advisories) == 2, f"expected 2 triage advisories, got {advisories}")
+    by_id = {str(_as_dict(item, "advisory")["advisory_id"]): _as_dict(item, "advisory") for item in advisories}
+
+    sprop_case = by_id["rocq-rehearsal-sprop-vm-cast"]
+    ensure(
+        sprop_case["applicability"] == "not-applicable"
+        and sprop_case["excluded_by_minimal_cic_profile"] is True
+        and sprop_case["blocks_upgrade_gate"] is False,
+        f"unexpected SProp/VM triage outcome: {sprop_case}",
+    )
+
+    guard_case = by_id["rocq-rehearsal-cic-guard-9.2.0"]
+    ensure(
+        guard_case["applicability"] == "applicable-blocking"
+        and guard_case["blocks_upgrade_gate"] is True
+        and guard_case["upgrade_gate_passed"] is False
+        and bool(_as_list(guard_case["gate_findings"], "gate_findings")),
+        f"unexpected core CIC guard triage outcome: {guard_case}",
+    )
+
+    cache_rep = maintenance_rehearsal._rehearse_cache_invalidation(replay_rocq=False)
+    ensure(
+        cache_rep["cold_compile_count"] == 1
+        and cache_rep["warm_hit_compile_count"] == 0
+        and cache_rep["source_mutation_compile_count"] == 1
+        and cache_rep["fingerprint_mutation_compile_count"] == 1
+        and cache_rep["stale_keys_rejected"] is True,
+        f"unexpected semantic cache invalidation report: {cache_rep}",
+    )
+
+    valid_boundary = {
+        "exact_image_admitted": release_closure.PENDING_ENDPOINT,
+        "pending_external_blockers": dict(release_closure.EXTERNAL_VERIFIEDOS_BLOCKERS),
+        "guarantee_endpoints": copy.deepcopy(release_closure.GUARANTEE_ENDPOINTS),
+    }
+    blockers = release_closure._check_claim_boundary(valid_boundary)
+    ensure("Q35*" in blockers and "Q39" in blockers and "M7.1" in blockers, f"missing blockers: {blockers}")
+
+
+def _release_closure_qualification() -> None:
+    with TemporaryDirectory(prefix="holdfast-q25bc-out-") as tmp_dir:
+        out_dir = Path(tmp_dir) / "bundle"
+        report = release_closure.qualify_release_closure(ROOT, output_dir=out_dir, replay_rocq=True)
+
+        ensure(report["item"] == "Q25bc", f"unexpected item: {report}")
+        ensure(report["format"] == release_closure.CLOSURE_FORMAT, f"unexpected format: {report}")
+        ensure(report["accepted_locally"] is True, f"release closure not locally accepted: {report}")
+        ensure(report["cold_reproducible"] is True, f"release closure not cold reproducible: {report}")
+        ensure(
+            report["exact_image_admitted"] == "pending-external-verifiedos",
+            f"exact_image_admitted boundary violated: {report}",
+        )
+
+        endpoints = _as_dict(report["guarantee_endpoints"], "guarantee_endpoints")
+        exact_ep = _as_dict(endpoints["exact-image-admitted"], "exact-image-admitted")
+        ensure(
+            exact_ep["endpoint"] == "pending-external-verifiedos" and exact_ep["admitted_locally"] is False,
+            f"invalid exact-image-admitted endpoint: {exact_ep}",
+        )
+        source_ep = _as_dict(endpoints["source-language-and-proofs"], "source-language-and-proofs")
+        c11_ep = _as_dict(endpoints["first-slice-c11-compcert-lowered"], "first-slice-c11-compcert-lowered")
+        ensure(source_ep["endpoint"] == "source-verified", f"unexpected source endpoint: {source_ep}")
+        ensure(c11_ep["endpoint"] == "c11-compcert-lowered", f"unexpected C11 endpoint: {c11_ep}")
+
+        walkthrough = _as_dict(report["walkthrough"], "walkthrough")
+        ensure(walkthrough["all_passed"] is True, f"walkthrough did not pass: {walkthrough}")
+        traces = _as_list(walkthrough["traces"], "walkthrough.traces")
+        edits = _as_list(walkthrough["edited_refusals"], "walkthrough.edited_refusals")
+        ensure(len(traces) == 3 and len(edits) == 3, f"expected 3 traces and 3 edits: {walkthrough}")
+
+        neg_controls = _as_list(report["negative_verifier_controls"], "negative_verifier_controls")
+        ensure(
+            set(neg_controls) == {"tampered-artifact", "missing-notice", "duplicate-json-key", "overclaimed-exact-image"},
+            f"unexpected negative verifier controls: {neg_controls}",
+        )
+        ensure((out_dir / "manifest.json").is_file(), "output bundle missing manifest.json")
+
+
+def _release_closure_verifier_refusals() -> None:
+    with TemporaryDirectory(prefix="holdfast-q25bc-neg-") as tmp_dir:
+        tmp = Path(tmp_dir)
+        clean = tmp / "clean"
+        release_closure.build_release_closure(ROOT, clean, replay_rocq=False)
+        verified = release_closure.verify_release_closure(ROOT, clean)
+        ensure(verified["status"] == "verified", f"clean bundle failed verification: {verified}")
+
+        # Tampered artifact
+        tampered = tmp / "tampered"
+        tampered.mkdir()
+        for item in clean.iterdir():
+            if item.name == "manifest.json":
+                (tampered / "manifest.json").write_bytes(item.read_bytes())
+
+        shutil.copytree(clean / "artifacts", tampered / "artifacts")
+        target = tampered / "artifacts" / "examples/first_slice.hf"
+        target.write_bytes(target.read_bytes() + b"\n// mutated\n")
+        with raises(ValueError, msg="verifier accepted tampered artifact"):
+            release_closure.verify_release_closure(ROOT, tampered)
+
+        # Missing notice file and missing notice entry
+        missing_notice = tmp / "missing-notice"
+        shutil.copytree(clean, missing_notice)
+        (missing_notice / "artifacts" / "COPYRIGHT.md").unlink()
+        with raises(ValueError, msg="verifier accepted missing notice file"):
+            release_closure.verify_release_closure(ROOT, missing_notice)
+
+        # Duplicate JSON key
+        dup_json = tmp / "dup-json"
+        shutil.copytree(clean, dup_json)
+        manifest_path = dup_json / "manifest.json"
+        raw = manifest_path.read_text(encoding="utf-8")
+        manifest_path.write_text(
+            raw.replace('"format":', '"format": "holdfast-release-closure-v1",\n  "format":', 1),
+            encoding="utf-8",
+            newline="\n",
+        )
+        with raises(ValueError, msg="verifier accepted duplicate JSON key"):
+            release_closure.verify_release_closure(ROOT, dup_json)
+
+        # Over-claimed exact-image-admitted flag
+        overclaim = tmp / "overclaim"
+        shutil.copytree(clean, overclaim)
+        over_path = overclaim / "manifest.json"
+        over_obj = json.loads(over_path.read_text(encoding="utf-8"))
+        over_obj["exact_image_admitted"] = True
+        over_path.write_text(json.dumps(over_obj, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+        with raises(ValueError, msg="verifier accepted over-claimed exact_image_admitted=True"):
+            release_closure.verify_release_closure(ROOT, overclaim)
+
+
+def _maintenance_cycle_rehearsal() -> None:
+    report = maintenance_rehearsal.rehearse_maintenance_cycle(ROOT, replay_rocq=True)
+    ensure(report["item"] == "Q25bd" and report["accepted"] is True, f"unexpected rehearsal report: {report}")
+
+    cache_rep = _as_dict(report["semantic_cache_invalidation"], "semantic_cache_invalidation")
+    ensure(
+        cache_rep["cold_compile_count"] == 1
+        and cache_rep["warm_hit_compile_count"] == 0
+        and cache_rep["source_mutation_compile_count"] == 1
+        and cache_rep["fingerprint_mutation_compile_count"] == 1
+        and cache_rep["stale_keys_rejected"] is True,
+        f"unexpected Rocq cache invalidation result: {cache_rep}",
+    )
+
+    pkg = _as_dict(report["package_evidence_comparison"], "package_evidence_comparison")
+    compat = _as_dict(pkg["compatible_upgrade"], "compatible_upgrade")
+    ensure(
+        compat["verdict"] == "compatible-source-verified"
+        and compat["client_replayed"] is True
+        and compat["added_assumptions"] == [],
+        f"unexpected compatible upgrade result: {compat}",
+    )
+
+    brk = _as_dict(pkg["breaking_upgrade"], "breaking_upgrade")
+    ensure(
+        brk["verdict"] == "breaking-contract-change"
+        and brk["failed_search_detected"] is True
+        and bool(brk["first_useful_diagnostic"]),
+        f"unexpected breaking upgrade result: {brk}",
+    )
+
+    trust = _as_dict(pkg["trust_expanding_upgrade"], "trust_expanding_upgrade")
+    ensure(
+        trust["verdict"] == "trust-policy-violation"
+        and trust["unchanged_signature_trust_expanded"] is True
+        and bool(trust["first_useful_diagnostic"]),
+        f"unexpected trust-expanding upgrade result: {trust}",
+    )
+
+    rb = _as_dict(report["rollback_verification"], "rollback_verification")
+    ensure(
+        rb["exact_digest_restored"] is True
+        and rb["rolled_back_snapshot_sha256"] == rb["baseline_snapshot_sha256"]
+        and rb["upgraded_snapshot_sha256"] != rb["baseline_snapshot_sha256"]
+        and rb["rollback_verdict"] == "compatible-source-verified",
+        f"unexpected rollback result: {rb}",
+    )
+
+    effort = _as_dict(report["effort"], "effort")
+    ensure(
+        isinstance(effort["machine_seconds"], float)
+        and effort["machine_seconds"] >= 0.0
+        and effort["human_hours"] == "n/a"
+        and effort["agent_hours"] == "n/a",
+        f"unexpected effort accounting: {effort}",
+    )
+
+
+def cases() -> list[Case]:
+    return [
+        Case("claim-boundary-and-triage-host-controls", _claim_boundary_and_triage_host_controls),
+        Case("release-closure-qualification", _release_closure_qualification, lane="toolchain"),
+        Case("release-closure-verifier-refusals", _release_closure_verifier_refusals, lane="toolchain"),
+        Case("maintenance-cycle-rehearsal", _maintenance_cycle_rehearsal, lane="toolchain"),
+    ]
