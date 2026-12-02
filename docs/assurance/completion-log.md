@@ -3079,6 +3079,10 @@ guard in the unsaved buffer. Eight pure projection cases also pass. Workspace
 proof services and wider client qualification remain open.
 [Proof-hover contract](../tooling/lsp-prototype.md#mathematical-proof-hover) ·
 [Stdio control](../../tools/tests/test_holdfast_lsp_proofs.py)
+
+Local smoke runs in pinned Neovim 0.11.0 and Emacs 30.2 with Eglot returned
+the expected UTF-16 range and updated named-hole goal after sequential unsaved
+edits. Both preserved the disk file.
 [Two-client qualification](../tooling/authoring-tools.md#checked-boolean-comparison-previews)
 
 <a id="q25dr-complete-the-remaining-compiler-trace-qualification"></a>
