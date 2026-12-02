@@ -1557,6 +1557,18 @@ public Wrapped<LocalCell<byte>> Copy(in BorrowCell<Wrapped<LocalCell<byte>>> cel
         "type",
         "cell value operation requires a deeply immutable, authority-free payload",
     ),
+    (
+        "cell_raw_primitive_bypasses_copy_check",
+        b"""// SPDX-License-Identifier: Apache-2.0
+module CellRawCopy;
+
+public Span<byte> Copy(in LocalCell<Span<byte>> cell) {
+    return holdfast_LocalCell_Get(cell);
+}
+""",
+        "name",
+        "unknown or forward name 'holdfast_LocalCell_Get'",
+    ),
 )
 
 
