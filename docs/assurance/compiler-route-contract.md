@@ -74,10 +74,12 @@ untrusted tools and premise-to-claim paths for [changed assumptions](workflow-co
 
 The local `verifiedos-handoff` readiness manifest hashes the checkout bytes for
 every tracked file named by the recorded HoldFast revision. This includes
-parser and proof-tool support, locked dependencies and replay inputs. Offline
-verification checks the same revision, file set and digests, the declared
-producer statuses, and any recorded target tool identities. Run `--live` at
-manifest creation to exercise local producers.
+parser and proof-tool support, locked dependencies and replay inputs. Creation
+and offline verification require those bytes to match the Git blobs at that
+revision. Offline verification also checks the file set and digests, declared
+producer statuses and any recorded target tool identities. Run `--live` at
+manifest creation to exercise local producers and recheck the source closure
+before publishing the manifest.
 [Local handoff command](../../tools/README.md#commands)
 
 For the packet, trace results, view authority and pre-metadata descriptor checks to proofs. Include foreign adapters in the evidence and cost ledger.

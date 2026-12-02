@@ -9,8 +9,10 @@ Contract owners:
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
+import os
 import re
 import tempfile
 from collections.abc import Callable, Mapping
@@ -20,14 +22,14 @@ from typing import Final, cast
 
 from toolchain import copy_service_trial, corpus, first_slice
 from toolchain.atomic import atomic_path, write_report
-from toolchain.hashing import file_sha256, file_sha256_many, read_bounded
+from toolchain.hashing import file_sha256, read_bounded
 from toolchain.jsonutil import json_digest, unique_object
 
 SCHEMA_VERSION: Final = 1
 SCOPE: Final = "holdfast-verifiedos-handoff-v1"
 MAX_MANIFEST_BYTES: Final = 16 * 1024 * 1024
 
-_REVISION_RE: Final = re.compile(r"[0-9a-f]{40,64}")
+_REVISION_RE: Final = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
 
 Q25BA_DEPLOYED_CLAIMS: Final[tuple[str, ...]] = (
@@ -289,20 +291,30 @@ def _git_revision(root: Path) -> str:
 
 def _compute_source_closure(root: Path, revision: str) -> dict[str, str]:
     subjects = corpus._git(root, "ls-tree", "-rz", "--full-tree", revision)
-    paths: dict[str, Path] = {}
+    git_hash_algorithm = "sha1" if len(revision) == 40 else "sha256"
+    closure: dict[str, str] = {}
     for subject in subjects:
         entry, _, relative = subject.partition("\t")
-        mode, kind, _ = entry.split()
+        mode, kind, object_id = entry.split()
         path = root / relative
         if kind != "blob" or mode not in {"100644", "100755"}:
             raise ValueError(f"unsupported Git entry in handoff source closure: {relative}")
         if not path.is_file() or path.resolve() != path:
             raise ValueError(f"missing or redirected handoff source closure file: {relative}")
-        paths[relative] = path
-    if not paths:
+        git_hash = hashlib.new(git_hash_algorithm, usedforsecurity=False)
+        source_hash = hashlib.sha256()
+        with path.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            git_hash.update(f"blob {size}\0".encode("ascii"))
+            while chunk := stream.read(1024 * 1024):
+                git_hash.update(chunk)
+                source_hash.update(chunk)
+        if git_hash.hexdigest() != object_id:
+            raise ValueError(f"handoff source closure file differs from Git revision {revision}: {relative}")
+        closure[relative] = source_hash.hexdigest()
+    if not closure:
         raise ValueError("HoldFast handoff source closure is empty")
-    digests = file_sha256_many(list(paths.values()))
-    return {relative: digests[path] for relative, path in paths.items()}
+    return closure
 
 
 def _tool_identity(label: str, path: Path | None) -> dict[str, str] | None:
@@ -750,6 +762,11 @@ def build_verifiedos_handoff(
         run_live_checks=run_live_checks,
         replay_rocq=replay_rocq,
     )
+    if run_live_checks and (
+        _git_revision(resolved_root) != git_revision
+        or _compute_source_closure(resolved_root, git_revision) != source_closure
+    ):
+        raise ValueError("HoldFast source closure changed during live handoff checks")
     payload: dict[str, object] = {
         "schema": SCHEMA_VERSION,
         "scope": SCOPE,
