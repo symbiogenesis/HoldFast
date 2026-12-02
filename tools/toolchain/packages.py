@@ -299,6 +299,20 @@ def read_lock(lock_path: Path) -> tuple[bytes, Object, str, str]:
     return raw, lock, name, revision
 
 
+def recheck_locked_inputs(
+    root: Path, workspace: Path, lock_path: Path, expected_lock: bytes, *, compiled: parser.Build | None = None,
+) -> set[Path]:
+    raw, lock, name, revision = read_lock(lock_path)
+    if raw != expected_lock:
+        raise ValueError("package lock changed during the build")
+    with (parser.cached_build(root) if compiled is None else nullcontext(compiled)) as active_parser:
+        _recheck_parser(root, active_parser)
+        closure = resolve(workspace, name, revision, _producer(root, active_parser), locked=lock)
+    if raw != _read(lock_path, MAX_INPUT_BYTES):
+        raise ValueError("package lock changed during the build")
+    return closure.files
+
+
 def _authoring_paths(workspace: Path, lock: Object, name: str, revision: str) -> dict[str, Path]:
     row = _object(_object(lock["packages"], "packages")[name], "root package")
     base = workspace.resolve(strict=True) / name / revision
@@ -378,10 +392,7 @@ def checked_modules(
             path: _check_authoring(active_parser, path, closure.sources[module], documents[module], outputs[module])
             for module, path in authoring_paths.items()
         }
-        _recheck_parser(root, active_parser)
-        resolve(workspace, name, revision, _producer(root, active_parser), locked=lock)
-        if raw != _read(lock_path, MAX_INPUT_BYTES):
-            raise ValueError("package lock changed during the build")
+        closure.files.update(recheck_locked_inputs(root, workspace, lock_path, raw, compiled=active_parser))
         if build_findings is not None:
             build_findings.update(findings)
     return raw, closure, outputs
@@ -399,6 +410,19 @@ def proof_sources(outputs: Mapping[str, CheckedElaboration]) -> dict[str, str]:
             raise ValueError(f"module '{output.module}' has a conflicting proof unit")
         sources[path] = output.gallina
     return sources
+
+
+def publish_gallina_bundle(
+    destination: Path, binding: str, outputs: Mapping[str, CheckedElaboration],
+    protected: set[Path], *, release_receipt: Object | None = None,
+) -> None:
+    bundle: Object = {
+        "schema": 1, "lock_sha256": binding,
+        "modules": {module: result.gallina for module, result in outputs.items()},
+    }
+    if release_receipt is not None:
+        bundle["release_effects"] = release_receipt
+    _publish(destination, bundle, protected)
 
 
 def build_package(root: Path, workspace: Path, lock_path: Path, destination: Path | None, *,
@@ -424,17 +448,15 @@ def build_package(root: Path, workspace: Path, lock_path: Path, destination: Pat
             info["borrow_origins"] = borrow_origins.report(output.borrow_origins)
         modules[module] = info
     if destination is not None:
-        bundle: Object
+        protected = closure.files | {lock_path.resolve()}
         if linked_proofs:
             files = proof_sources(outputs)
-            bundle = {
+            _publish(destination, {
                 "schema": 2, "lock_sha256": binding, "file_order": list(files), "files": files, "modules": modules,
                 "prelude_sha256": _sha(files[f"{PROOF_PRELUDE}.v"].encode("utf-8")),
-            }
+            }, protected)
         else:
-            bundle = {"schema": 1, "lock_sha256": binding,
-                      "modules": {module: result.gallina for module, result in outputs.items()}}
-        _publish(destination, bundle, closure.files | {lock_path.resolve()})
+            publish_gallina_bundle(destination, binding, outputs, protected)
     if report_lints is not None:
         for path, warnings in findings.items():
             report_lints(path, warnings)

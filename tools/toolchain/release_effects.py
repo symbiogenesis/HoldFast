@@ -353,8 +353,11 @@ def check_locked_release_effects(
     lower_modules: bool = True,
     replay_rocq: bool = True,
     receipt_path: Path | None = None,
+    bundle_path: Path | None = None,
 ) -> dict[str, object]:
-    """Check release effect bounds and generate or recheck a correspondence receipt."""
+    """Check release effect bounds, replay correspondence, and optionally publish the checked Gallina."""
+    if bundle_path is not None and not replay_rocq:
+        raise ValueError("publishing a release effect bundle requires Rocq replay")
     inspection = packages.Inspection(module=None)
     raw_lock, closure, outputs = packages.checked_modules(
         root,
@@ -548,6 +551,12 @@ def check_locked_release_effects(
             raise ValueError("stale release effect receipt: package lock digest changed")
         if canonical_bytes(retained) != canonical_bytes(receipt):
             raise ValueError("release effect receipt does not match the checked correspondence")
+    if bundle_path is not None:
+        current_inputs = packages.recheck_locked_inputs(root, workspace, lock_path, raw_lock)
+        protected = closure.files | current_inputs | {lock_path.resolve()}
+        if receipt_path is not None:
+            protected.add(receipt_path.resolve())
+        packages.publish_gallina_bundle(bundle_path, lock_sha256, outputs, protected, release_receipt=receipt)
     return receipt
 
 

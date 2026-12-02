@@ -121,6 +121,28 @@ def _package_evolution_and_developer_value() -> None:
     ensure(ref["verdict"] == "compatible-source-verified", f"refactor failed: {ref}")
     ensure(ref["baseline_lock_sha256"] != ref["candidate_lock_sha256"], "expected fresh candidate lock digest")
     ensure(ref["candidate_client_replayed"] is True and ref["kernel_assumptions"] == [], f"bad replay: {ref}")
+    effects = cast("dict[str, object]", evolution["release_effects"])
+    ensure(effects["lock_sha256"] == ref["candidate_lock_sha256"], "effect receipt used a different lock")
+    ensure(effects["rocq_replayed"] is True and effects["rocq_axioms"] == [], "effect evidence did not replay")
+    correspondence = cast("dict[str, object]", effects["effect_correspondence"])
+    modules = cast("dict[str, dict[str, object]]", correspondence["modules"])
+    declarations = {
+        decl["name"]: decl
+        for module in modules.values()
+        for decl in cast("list[dict[str, object]]", module["declarations"])
+    }
+    ensure(declarations["StageSlotWord"]["effect_mode"] == "inferred", "sibling helper did not infer effects")
+    provider = declarations["StageCopyByte"]
+    ensure(
+        provider["effect_mode"] == "explicit" and provider["reads"] == ["src"] and provider["writes"] == ["dst"],
+        f"wrong staged byte footprint: {provider}",
+    )
+    edges = cast("list[dict[str, object]]", correspondence["cross_module_call_targets"])
+    call_edges = {(edge["caller_declaration"], edge["target_declaration"]) for edge in edges if edge["via"] == "body_call"}
+    ensure(
+        {("ObserveStageWord", "StagePrefixWord"), ("StagePrefixWord", "StageSlotWord")} <= call_edges,
+        f"wrong cross-package staged word call path: {call_edges}",
+    )
 
     stale = cast("dict[str, object]", evolution["stale_lock_refusal"])
     ensure(stale["verdict"] == "refused-stale-or-invalid", f"stale lock not refused: {stale}")

@@ -53,7 +53,7 @@ def _help_and_dispatch_controls() -> None:
     for subcommand, expected_tokens in (
         ("qualify-copy-service", ("--ccomp", "--no-rocq")),
         ("check-two-phase-lowering", ("--ccomp", "--no-rocq")),
-        ("check-release-effects", ("WORKSPACE", "LOCK", "--receipt", "--no-rocq")),
+        ("check-release-effects", ("WORKSPACE", "LOCK", "--receipt", "--bundle", "--no-rocq")),
         ("emit-sync-dwarf", ("source", "--output", "--ccomp")),
         ("inspect-lowering", ("source", "--output", "--snapshot", "--c-source", "--query-json")),
         ("check-frontend-correspondence", ("--ccomp", "--no-rocq")),
@@ -118,12 +118,15 @@ def _help_and_dispatch_controls() -> None:
 
         lock = temp_dir / "release.lock"
         receipt = temp_dir / "effects.json"
+        bundle = temp_dir / "release-bundle.json"
         with patch.object(release_effects, "check_locked_release_effects", return_value=rel_rep) as mock_locked:
-            code, out, err = _invoke(["check-release-effects", str(temp_dir), str(lock), "--receipt", str(receipt)])
+            code, out, err = _invoke([
+                "check-release-effects", str(temp_dir), str(lock), "--receipt", str(receipt), "--bundle", str(bundle),
+            ])
             ensure(code == 1 and not err, f"rejected locked effect check should exit 1, got {code}: {err}")
             ensure(
                 mock_locked.call_args.args == (ROOT, temp_dir, lock)
-                and mock_locked.call_args.kwargs == {"replay_rocq": True, "receipt_path": receipt},
+                and mock_locked.call_args.kwargs == {"replay_rocq": True, "receipt_path": receipt, "bundle_path": bundle},
                 f"unexpected locked effect check call: {mock_locked.call_args}",
             )
             ensure(json.loads(out) == rel_rep, "locked effect check stdout mismatch")

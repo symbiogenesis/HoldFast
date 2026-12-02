@@ -1303,8 +1303,9 @@ def _run_check_release_effects(root: Path, args: argparse.Namespace) -> dict[str
     if args.workspace is not None and args.lock is not None:
         return release_effects.check_locked_release_effects(
             root, args.workspace, args.lock, replay_rocq=not args.no_rocq, receipt_path=args.receipt,
+            bundle_path=args.bundle,
         )
-    if args.workspace is not None or args.receipt is not None:
+    if args.workspace is not None or args.receipt is not None or args.bundle is not None:
         raise ValueError("check-release-effects requires WORKSPACE and LOCK when checking a locked package")
     return release_effects.qualify_release_effects(
         root,
@@ -1728,6 +1729,7 @@ def main(argv: list[str] | None = None) -> int:
     c_rel_eff.add_argument("workspace", nargs="?", type=Path, metavar="WORKSPACE", help="locked package workspace")
     c_rel_eff.add_argument("lock", nargs="?", type=Path, metavar="LOCK", help="package lock file")
     c_rel_eff.add_argument("--receipt", type=Path, help="recheck a retained receipt against WORKSPACE and LOCK")
+    c_rel_eff.add_argument("--bundle", type=Path, help="publish the replayed Gallina bundle and effect receipt")
     c_rel_eff.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_emit_sync_dwarf = commands.add_parser(
         "emit-sync-dwarf",
