@@ -2389,6 +2389,12 @@ The deployed functional result and view authority remain pending.
 
 #### Q25bb · Run the independent package and developer-value trial
 
+The [copy-service acceptance manifest](../../examples/copy_service.cases.toml)
+runs native C11 observations, cold Rocq replay, and an overlapping-span
+control that must fail at the declared source diagnostic. The runner supports
+named selection and lists the evidence scope of each completed case.
+[Package case controls](../../tools/tests/test_holdfast_package_cases.py)
+
 The local VerifiedOS commit `28bfe21d11f88a7a08176bcaceffe4fdd9905c23`
 retains the copy-service preparation record in
 `docs/implementation/retained-evidence/holdfast-q25bb-source-20261124`.
@@ -5289,6 +5295,14 @@ replay audit the joined proofs with zero assumptions. Stale provider pins,
 changed caller sources or proof bytes, changed contracts and a wrong provider
 claim each refuse. [Package evidence controls](../../tools/tests/test_holdfast_package_evidence.py)
 
+The [retained native caller trial](../../tools/README.md#retained-native-caller-trial)
+keeps one copy-service caller object across two source-checked `RingHeader`
+layouts. Both sources cold-replay with zero kernel assumptions. Both host
+links preserve the caller observations, and `objdump` confirms 24 direct
+ABI calls in each image. The trial rejects an incompatible ABI, a redirected
+call and the other image's receipt. The purecap composition and installed
+images remain due under [Q25eg](../../PLAN.md#q25eg).
+
 <a id="q25bo-implement-assurance-preset-selection-and-evidence-status"></a>
 
 ## Q25bo · Implement assurance-preset selection and evidence status
@@ -5944,6 +5958,12 @@ Changing the inline proof preserves the emitted C bytes. C11 at `-O0` and
 `-O2` matches the independent checksum oracle on 65,536 partitions per build,
 including empty chunks. [Streaming checks](../../tools/tests/test_holdfast_streaming_checksum.py)
 
+The [bounded paired sort](../language/first-release.md#bounded-paired-sort)
+replays the source's swap and refusal clauses and the model's order and
+pair-permutation laws with zero kernel assumptions. C11 at `-O0` and `-O2`
+matches 18,225 bounded cases per build. A key-only mutant passes ordering and
+fails pair preservation. [Paired sort controls](../../tools/tests/test_holdfast_paired_sort.py)
+
 `tools/rocq/runtime_ownership.v` (`RuntimeOwnership`) proves 13 zero-axiom
 theorems under Rocq 9.3.0 and `rocqchk` (`seq_take_skip_reconstruct`,
 `seq_take_succ_at`, `slots_alloc_vacant_wf`, `slots_read_live_prefix`,
@@ -5998,6 +6018,11 @@ The behavioral runner can preview or rerun [affected local modules](../../tools/
 Five deterministic modules have reviewed input closures. The runner controls
 exercise source, fixture, shared input and runtime invalidation, full fallback,
 and promotion of a complete passing baseline. [Runner controls](../../tools/tests/test_runner.py)
+
+The [locked package proof inventory](../extensions/assurance-profiles.md#evidence-beside-the-declaration)
+cold-replays the claims and compares them with the published report. Deleting
+an unused dependency export from the report and recomputing its claim digest
+and coverage counts still fails. [Assurance controls](../../tools/tests/test_holdfast_assurance_presets.py)
 
 <a id="q25bd-rehearse-one-supported-release-maintenance-cycle"></a>
 
