@@ -57,7 +57,12 @@ EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
     "tools/tests/fixtures/q25bb-copy-client.c",
     "tools/opam/menhir.lock",
     "tools/opam/rocq.lock",
+    "tools/pyproject.toml",
+    "tools/run.py",
+    "tools/toolchain/parser/parser.mly",
+    "tools/toolchain/rocq_cache.py",
     "tools/uv.lock",
+    "docs/assurance/compiler-route-contract.md",
     "tools/rocq/packet_span_layout.v",
     "tools/rocq/copy_service_laws.v",
     "tools/rocq/runtime_primitives.v",
@@ -261,14 +266,28 @@ def _adversarial_refusals() -> None:
         )
 
         # 3. Stale source digest (resigned manifest with stale digest in source_closure).
-        for rel in ("examples/first_slice.hf", "tools/uv.lock", "tools/rocq/copy_service_laws.v"):
+        for rel in (
+            "examples/first_slice.hf",
+            "tools/uv.lock",
+            "tools/rocq/copy_service_laws.v",
+            "tools/toolchain/parser/parser.mly",
+            "tools/toolchain/rocq_cache.py",
+        ):
             stale_src = copy.deepcopy(base)
             cast("dict[str, str]", stale_src["source_closure"])[rel] = "a" * 64
             _write_manifest(manifest_path, _resign(stale_src))
             _expect_refusal(
                 lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
-                "source_closure",
+                f"source_closure digests do not match checkout: {rel}",
             )
+
+        missing_transitive_input = copy.deepcopy(base)
+        del cast("dict[str, str]", missing_transitive_input["source_closure"])["tools/toolchain/parser/lexer.mll"]
+        _write_manifest(manifest_path, _resign(missing_transitive_input))
+        _expect_refusal(
+            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            "source_closure digests do not match checkout: tools/toolchain/parser/lexer.mll",
+        )
 
         # 4. Stale git revision.
         _write_manifest(manifest_path, base)

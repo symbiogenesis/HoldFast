@@ -30,17 +30,6 @@ MAX_MANIFEST_BYTES: Final = 16 * 1024 * 1024
 _REVISION_RE: Final = re.compile(r"[0-9a-f]{40,64}")
 _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
 
-FIXED_SOURCE_CLOSURE_PATHS: Final[tuple[str, ...]] = (
-    "examples/first_slice.hf",
-    "examples/copy_service.hf",
-    "examples/word_count.hf",
-    "tools/tests/fixtures/q25bb-copy-client.h",
-    "tools/tests/fixtures/q25bb-copy-client.c",
-    "tools/opam/menhir.lock",
-    "tools/opam/rocq.lock",
-    "tools/uv.lock",
-)
-
 Q25BA_DEPLOYED_CLAIMS: Final[tuple[str, ...]] = (
     "entry_descriptor_validity",
     "packet_functional_result",
@@ -298,35 +287,22 @@ def _git_revision(root: Path) -> str:
     return revisions[0]
 
 
-def _rocq_source_paths(root: Path) -> tuple[str, ...]:
-    tracked = corpus._git(root, "ls-files", "-z", "tools/rocq")
-    return tuple(
-        sorted(
-            path
-            for path in tracked
-            if path.startswith("tools/rocq/")
-            and path.endswith(".v")
-            and "/" not in path.removeprefix("tools/rocq/")
-        )
-    )
-
-
-def _compute_source_closure(root: Path) -> dict[str, str]:
-    rocq_paths = _rocq_source_paths(root)
-    if not rocq_paths:
-        raise ValueError("HoldFast source closure contains no tracked tools/rocq/*.v files")
-    all_paths = sorted({*FIXED_SOURCE_CLOSURE_PATHS, *rocq_paths})
-    resolved: list[Path] = []
-    for rel in all_paths:
-        candidate = root / rel
-        if not candidate.is_file():
-            raise ValueError(f"missing required source closure file: {rel}")
-        resolved.append(candidate)
-    digests = file_sha256_many(resolved)
-    return {
-        rel: digests[root / rel]
-        for rel in all_paths
-    }
+def _compute_source_closure(root: Path, revision: str) -> dict[str, str]:
+    subjects = corpus._git(root, "ls-tree", "-rz", "--full-tree", revision)
+    paths: dict[str, Path] = {}
+    for subject in subjects:
+        entry, _, relative = subject.partition("\t")
+        mode, kind, _ = entry.split()
+        path = root / relative
+        if kind != "blob" or mode not in {"100644", "100755"}:
+            raise ValueError(f"unsupported Git entry in handoff source closure: {relative}")
+        if not path.is_file() or path.resolve() != path:
+            raise ValueError(f"missing or redirected handoff source closure file: {relative}")
+        paths[relative] = path
+    if not paths:
+        raise ValueError("HoldFast handoff source closure is empty")
+    digests = file_sha256_many(list(paths.values()))
+    return {relative: digests[path] for relative, path in paths.items()}
 
 
 def _tool_identity(label: str, path: Path | None) -> dict[str, str] | None:
@@ -759,7 +735,7 @@ def build_verifiedos_handoff(
     """Build a schema-1 content-addressed VerifiedOS readiness handoff manifest."""
     resolved_root = root.resolve(strict=True)
     git_revision = _git_revision(resolved_root)
-    source_closure = _compute_source_closure(resolved_root)
+    source_closure = _compute_source_closure(resolved_root, git_revision)
     verifiedos_tools = {
         "ccomp": _tool_identity("ccomp", ccomp_path),
         "simulator": _tool_identity("simulator", simulator_path),
@@ -982,10 +958,17 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path) -> dict[str, obje
             f"is stale for checkout {actual_revision}"
         )
 
-    actual_closure = _compute_source_closure(resolved_root)
+    actual_closure = _compute_source_closure(resolved_root, actual_revision)
     recorded_closure = manifest.get("source_closure")
-    if not isinstance(recorded_closure, Mapping) or dict(recorded_closure) != actual_closure:
-        raise ValueError("handoff manifest source_closure digests do not match checkout")
+    if not isinstance(recorded_closure, Mapping):
+        raise ValueError("handoff manifest source_closure must be an object")
+    closure_mismatches = sorted(
+        path for path in actual_closure.keys() | recorded_closure.keys()
+        if path not in actual_closure or actual_closure[path] != recorded_closure.get(path)
+    )
+    if closure_mismatches:
+        raise ValueError("handoff manifest source_closure digests do not match checkout: "
+                         + ", ".join(closure_mismatches[:10]))
 
     tools = _verify_verifiedos_tools(manifest)
     producers = _verify_local_producers(resolved_root, manifest)
