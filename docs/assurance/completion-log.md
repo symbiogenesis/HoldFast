@@ -6123,3 +6123,15 @@ The extension client, loan return and graded combinator tests pass in WSL.
 Dynamic guards and wider crossing remain pending.
 [Cell contract](../extensions/interior-mutability.md#local-qualification-evidence-q25bi-and-q25bl) ·
 [Extension client controls](../../tools/tests/test_holdfast_extension_clients.py)
+
+## Q25fg · Evaluate opaque loan interfaces in separate checked packages
+
+The finite Rocq model proves exact checking of close and owner-access scripts
+after merging hidden routes. Its event-budget characterization distinguishes
+correlated routes that agree on individual origin facts. It also proves a
+composition law for independently feasible forwarding routes and an exponential
+lower bound for independent route and charge cases in an exact-balance family.
+The [focused audit](../../tools/tests/test_holdfast_loan_interfaces.py) checks
+the theorems and distinguishing examples with Rocq and `rocqchk`.
+[Model and research comparison](../language/loan-analysis.md#opaque-loan-interfaces) ·
+[Pending package qualification](../../PLAN.md#q25fg)
