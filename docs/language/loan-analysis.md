@@ -67,6 +67,14 @@ Each short-circuit failure edge carries only the facts established along that
 edge. For `i <= j && i >= j`, either failure proves the indices distinct.
 If an unrelated conjunct can fail with equal indices, the diagnostic retains
 an overlap obligation on that path.
+Each link of a [comparison chain](reference.md#expressions-and-operators)
+adds facts to its own success or failure edge. The next operand is evaluated
+once and only after the preceding comparison succeeds. A later operand can
+use separation established by an earlier link, and writes to either index
+invalidate the fact before the next comparison or the branch body.
+Every `while` guard runs before either successor. The true edge contributes
+facts to the loop body, and the false edge contributes facts to normal exit.
+An explicit `break` carries the facts at the break site to the exit join.
 [Control-flow cases](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
 
 Access needs a grant unsuspended by overlapping descendants. Disjoint fields

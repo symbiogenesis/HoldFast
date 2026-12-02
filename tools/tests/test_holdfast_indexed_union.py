@@ -26,6 +26,10 @@ def _indexed_union() -> None:
     [combine] = re.findall(r"^Definition (\S+_Combine) :", gallina, re.MULTILINE)
     [combine_equal] = re.findall(r"^Definition (\S+_CombineEqual) :", gallina, re.MULTILINE)
     [read_or_empty] = re.findall(r"^Definition (\S+_ReadOrEmpty) :", gallina, re.MULTILINE)
+    [read_at_stored] = re.findall(r"^Definition (\S+_ReadAtStored) :", gallina, re.MULTILINE)
+    [read_from_sibling] = re.findall(r"^Definition (\S+_ReadFromSibling) :", gallina, re.MULTILINE)
+    [read_at_empty] = re.findall(r"^Definition (\S+_ReadAtEmpty) :", gallina, re.MULTILINE)
+    [empty_transport_reduces] = re.findall(r"^Definition (\S+_EmptyTransportReduces) :", gallina, re.MULTILINE)
     [tag] = re.findall(r"^Definition (\S+_Tag) :", gallina, re.MULTILINE)
     [element] = re.findall(r"^Definition (\S+_Single_Element) :", gallina, re.MULTILINE)
     [get] = re.findall(r"^Definition (\S+_Get) :", gallina, re.MULTILINE)
@@ -66,6 +70,23 @@ Theorem empty_branch_refines_the_index : forall (fallback : holdfast_Vec nat O),
   @{read_or_empty} O (@{empty} tt) fallback false = @holdfast_VNil nat tt.
 Proof. reflexivity. Qed.
 
+Theorem payload_branch_transports_an_outer_value_into_the_constructor_index : forall n
+  (values fallback : holdfast_Vec nat n) priority
+  (select : forall x, holdfast_Vec nat x -> holdfast_Vec nat x -> holdfast_Vec nat x),
+  @{read_at_stored} n (@{payload} n values priority) fallback select = select n fallback values.
+Proof. reflexivity. Qed.
+
+Theorem nested_match_transports_between_constructor_indices : forall n
+  (left right : holdfast_Vec nat n)
+  (select : forall x, holdfast_Vec nat x -> holdfast_Vec nat x -> holdfast_Vec nat x),
+  @{read_from_sibling} n (@{payload} n left true) (@{payload} n right false) select = select n left right.
+Proof. reflexivity. Qed.
+
+Theorem empty_branch_transports_an_outer_value_to_zero : forall
+  (fallback : holdfast_Vec nat O) (on_empty : holdfast_Vec nat O -> holdfast_Vec nat O),
+  @{read_at_empty} O (@{empty} tt) fallback on_empty = on_empty fallback.
+Proof. reflexivity. Qed.
+
 Theorem tag_respects_arm_order : forall n (values : holdfast_Vec nat n),
   @{tag} O (@{empty} tt) = 0%nat /\\
   @{tag} (S n) (@{payload} n values true) = 1%nat /\\
@@ -83,12 +104,16 @@ Print Assumptions nested_match_preserves_both_payloads.
 Print Assumptions nested_match_composes_index_transports.
 Print Assumptions nested_match_transports_both_indices_to_the_same_index.
 Print Assumptions empty_branch_refines_the_index.
+Print Assumptions payload_branch_transports_an_outer_value_into_the_constructor_index.
+Print Assumptions nested_match_transports_between_constructor_indices.
+Print Assumptions empty_branch_transports_an_outer_value_to_zero.
+Print Assumptions {empty_transport_reduces}.
 Print Assumptions tag_respects_arm_order.
 Print Assumptions single_preserves_element.
 Print Assumptions {absent}.
 """
     rocq_cache.replay_gallina(
-        "IndexedUnionReplay", gallina, proof, expected_reports=10, audit_module="IndexedUnionReplay",
+        "IndexedUnionReplay", gallina, proof, expected_reports=14, audit_module="IndexedUnionReplay",
     )
 
     original = source.read_text(encoding="utf-8")
@@ -114,6 +139,9 @@ Print Assumptions {absent}.
             ("definition Vec<Nat, (n + m)> Combine", "definition Vec<Nat, (n + n)> Combine", "dependent indices"),
             ("Payload(stored, values, _) => fallback,",
              "Payload(stored, values, _) => VNil<Nat>(),", "dependent indices"),
+            ("=> select(stored, fallback, values),", "=> select(Succ(stored), fallback, values),", "dependent indices"),
+            ("=> fallback,\n    };\n\nlemma EmptyTransportReduces",
+             "=> onEmpty(fallback),\n    };\n\nlemma EmptyTransportReduces", "dependent indices"),
             ("(Keep(values), 7)", "(Keep(values), 256)", "out of range for 'u8'"),
             ("Single<T, 0> input", "Single<T, 1> input", "non-exhaustive indexed match: missing 'Element'"),
         ):

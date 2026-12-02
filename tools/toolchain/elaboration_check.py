@@ -1610,6 +1610,66 @@ Nat SampleAndMark(ref Span<byte> bytes, Fin<2> selected)
                 composed_span.replace(b"bytes[1usize] = 9u8;", b"bytes[0usize] = 9u8;"),
                 "type", refusal_contains="cannot prove Span view read is disjoint from an update to 'bytes'"),
     )
+    indexed_loans = b"""module ComposedIndexedLoans;
+
+union Selection<ghost Nat extent> {
+    Only : Selection<1>;
+    Last : Selection<2>;
+}
+
+definition Vec<Nat, extent> Keep(
+    Nat extent @ NatExact(0), Vec<Nat, extent> samples @ NatExact(1)
+) => samples;
+
+definition Nat Choose<ghost Nat extent>(Selection<extent> choice, Vec<Nat, extent> samples) =>
+    match (choice) {
+        Only => At(Keep(1, samples), FZero<0>()),
+        Last => At(Keep(2, samples), FSucc(FZero<0>())),
+    };
+
+definition Nat ChooseOnly(Vec<Nat, 1> samples) => Choose(Only, samples);
+definition Nat ChooseLast(Vec<Nat, 2> samples) => Choose(Last, samples);
+
+Nat SampleAndMark(ref Span<byte> bytes, bool first)
+    effects writes(bytes)
+    requires bytes.CanRead && bytes.CanWrite
+    requires 3usize <= bytes.Length
+{
+    if (first) {
+        let slice = bytes.Slice(0usize, 1usize).ReadOnly();
+        bytes[1usize] = 9u8;
+        let samples = VCons(Nat(slice[0usize]), VNil<Nat>());
+        return ChooseOnly(samples);
+    } else {
+        let slice = bytes.Slice(1usize, 2usize).ReadOnly();
+        bytes[0usize] = 8u8;
+        let samples = VCons(Nat(slice[0usize]), VCons(Nat(slice[1usize]), VNil<Nat>()));
+        return ChooseLast(samples);
+    }
+}
+
+(Nat, Nat, Nat, Nat) Exercise(bool first)
+{
+    var bytes = Span.AllocZeroed(3usize).Write(0usize, 4u8).Write(1usize, 5u8).Write(2usize, 7u8);
+    let sample = SampleAndMark(ref bytes, first);
+    return (sample, Nat(bytes[0usize]), Nat(bytes[1usize]), Nat(bytes[2usize]));
+}
+"""
+    indexed_loan_checks = (
+        Fixture("graded-indexed-branch-loans", indexed_loans, observations=(
+            ("holdfast_d14_Exercise true", "(4, (4, (9, 7)))"),
+            ("holdfast_d14_Exercise false", "(7, (8, (5, 7)))"),
+        )),
+        Fixture("graded-indexed-branch-demand",
+                indexed_loans.replace(b"samples @ NatExact(1)", b"samples @ NatExact(0)"),
+                "grade", refusal_contains="fails exact computation demand"),
+        Fixture("graded-indexed-branch-index",
+                indexed_loans.replace(b"Last => At(Keep(2,", b"Last => At(Keep(1,"),
+                "type", refusal_contains="dependent indices are not definitionally equal"),
+        Fixture("graded-indexed-branch-overlap",
+                indexed_loans.replace(b"bytes[0usize] = 8u8;", b"bytes[2usize] = 8u8;"),
+                "type", refusal_contains="cannot prove Span view read is disjoint from an update to 'bytes'"),
+    )
     intervals = Fixture("span-interval-boundaries", b"""module Extents;
 definition bool Apart(usize a, usize n, usize b, usize m) =>
     Span.AllocZeroed(a, n).Disjoint(Span.AllocZeroed(b, m));
@@ -1786,7 +1846,7 @@ lemma First() ensures At(Table, FZero<0>()) == 5 proof { assert At(Table, FZero<
                       refusal_contains=f"integer {operation} may overflow") for name, source, operation in signed_refusals),
             Fixture("authored-example", example), Fixture("borrowed-word-count", word_count),
             pure, division, natural_arithmetic, dependent_playground, intervals, span_model, *composed_checks,
-            slots, capacity, widths,
+            *indexed_loan_checks, slots, capacity, widths,
             *(Fixture(name, ("module NatNegativeReplay; " + source).encode(), "type", refusal_contains=message)
               for name, source, message in natural_negatives),
             *(Fixture(name, ("module PureNegativeReplay; " + source).encode(), expected, pure=True)

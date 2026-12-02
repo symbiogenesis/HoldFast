@@ -399,8 +399,13 @@ class _PatternsMixin:
         else:
             return value.term
 
+        forward = list(reversed(equations))
+        reverse = [(right, left, _apps(_constant("Symm"), _NAT, left, right, proof))
+                   for left, right, proof in forward]
+        transports = forward + reverse
+
         # Abstract the expected index first to preserve the other occurrences of the source index.
-        for left, right, proof in reversed(equations):
+        for left, right, proof in transports:
             family = self._index_transport_family(expected, right)
             if family is None:
                 continue
@@ -413,7 +418,7 @@ class _PatternsMixin:
         seen = {value.type}
         while pending:
             current_type, current = pending.popleft()
-            for left, right, proof in reversed(equations):
+            for left, right, proof in transports:
                 self.tick()
                 family = self._index_transport_family(current_type, left)
                 if family is None:

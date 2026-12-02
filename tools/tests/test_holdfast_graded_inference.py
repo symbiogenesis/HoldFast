@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for symbolic grade constraint inference and Rocq certificate replay."""
 
+from dataclasses import replace
+
 from tests.harness import Case, ensure, raises
 from toolchain import graded_inference as gi
 
@@ -236,6 +238,59 @@ def _test_natural_bound_worklist() -> None:
            f"unanchored bounds must stay unresolved: {unanchored}")
 
 
+def _test_natural_bound_offsets() -> None:
+    a, b, c = (gi.GradeVar(name) for name in ("a", "b", "c"))
+    advance = gi.GradeConstraint(gi.GradeAdd(a, gi.GradeLit(3)), "le", b, (1, 2))
+    discount = gi.GradeConstraint(b, "le", gi.GradeAdd(c, gi.GradeLit(1)), (2, 2))
+    return_edge = gi.GradeConstraint(c, "le", a, (3, 2))
+    ceiling = gi.GradeConstraint(c, "le", gi.GradeLit(1), (4, 2))
+    domain = gi.InferenceDomain.NAT_BOUND
+
+    result = gi.solve_constraints((discount, advance), domain)
+    ensure(result.ok and result.assignments == {"a": 0, "b": 3, "c": 2},
+           f"offsets must propagate the least natural bounds: {result}")
+
+    over = gi.solve_constraints((discount, ceiling, advance), domain)
+    ensure(over.status == "inconsistent" and over.certificate is None,
+           f"offsets must respect the ceiling: {over}")
+    ensure(over.residuals[0].origin_span == ceiling.origin_span
+           and over.residuals[0].related_constraints == (advance, discount),
+           f"offset conflict must retain its source path: {over}")
+
+    cycle = gi.solve_constraints((discount, return_edge, advance), domain)
+    ensure(cycle.status == "inconsistent" and cycle.certificate is None,
+           f"a positive offset cycle has no solution: {cycle}")
+    ensure(cycle.residuals[0].origin_span == return_edge.origin_span
+           and cycle.residuals[0].related_constraints == (advance, discount),
+           f"positive cycle must show the opposing demands: {cycle}")
+    neutral = replace(return_edge, rhs=gi.GradeAdd(a, gi.GradeLit(2)))
+    result = gi.solve_constraints((discount, neutral, advance), domain)
+    ensure(result.ok and result.assignments == {"a": 0, "b": 3, "c": 2},
+           f"a zero-offset cycle must converge: {result}")
+
+    exhausted = gi.solve_constraints((discount, advance), domain, max_steps=3)
+    ensure(exhausted.status == "budget_exhausted" and exhausted.steps_used == 3
+           and exhausted.certificate is None and exhausted.residuals[0].origin_span == discount.origin_span,
+           f"offset propagation must obey the solver budget: {exhausted}")
+
+
+def _test_certificate_claim_binding() -> None:
+    constraint = gi.GradeConstraint(gi.GradeLit(1), "le", gi.GradeVar("a"), (5, 0), "call demand")
+    certificate = gi.solve_constraints((constraint,), gi.InferenceDomain.NAT_BOUND).certificate
+    if certificate is None:
+        raise AssertionError("expected bounded grade certificate")
+    changed_constraint = replace(constraint, rhs=gi.GradeVar("b"))
+    for stale in (
+        replace(certificate, theorem_names=()),
+        replace(certificate, assignments={"a": 0}),
+        replace(certificate, assignments={"b": 1}, constraints=(changed_constraint,)),
+        replace(certificate, domain=gi.InferenceDomain.NAT_EXACT),
+        replace(certificate, source_sha256="0" * 64),
+    ):
+        with raises(ValueError):
+            gi.verify_certificate(stale)
+
+
 def _test_residuals_and_negative_controls() -> None:
     # Ambiguous multi-variable sum: x + y = 3 in NatExact
     x = gi.GradeMeta("x", gi.InferenceDomain.NAT_EXACT, (1, 0))
@@ -320,7 +375,7 @@ def _test_rocq_certificate_replay_and_tamper_refusal() -> None:
     bounded_res = gi.solve_constraints(
         [
             gi.GradeConstraint(gi.GradeLit(2), "le", gi.GradeVar(b)),
-            gi.GradeConstraint(gi.GradeVar(b), "le", gi.GradeVar(forwarded)),
+            gi.GradeConstraint(gi.GradeAdd(gi.GradeVar(b), gi.GradeLit(1)), "le", gi.GradeVar(forwarded)),
             gi.GradeConstraint(gi.GradeVar(forwarded), "le", gi.GradeLit(4)),
             gi.GradeConstraint(gi.GradeVar("q"), "le", gi.GradeAdd(gi.GradeVar("q"), gi.GradeVar("r"))),
         ],
@@ -328,7 +383,7 @@ def _test_rocq_certificate_replay_and_tamper_refusal() -> None:
         metas=(b, forwarded),
         verify_rocq=True,
     )
-    ensure(bounded_res.ok and bounded_res.assignments == {"b": 2, "forwarded": 2}, "NatBound Rocq replay failed")
+    ensure(bounded_res.ok and bounded_res.assignments == {"b": 2, "forwarded": 3}, "NatBound Rocq replay failed")
 
     p = gi.GradeMeta("p", gi.InferenceDomain.PRESENCE)
     pres_res = gi.solve_constraints(
@@ -357,42 +412,36 @@ def _test_rocq_certificate_replay_and_tamper_refusal() -> None:
     )
     ensure(lin_res.ok, "Linear Rocq replay failed")
 
-    # Tampered certificate witness MUST be rejected by Rocq!
     cert = exact_res.certificate
     if cert is None:
         raise AssertionError("expected exact certificate")
     tampered_gallina = cert.gallina.replace("=> 2", "=> 99", 1)
     ensure(tampered_gallina != cert.gallina, "tamper did not alter certificate")
-    tampered = gi.GradeCertificate(
-        domain=cert.domain,
-        assignments=cert.assignments,
-        constraints=cert.constraints,
-        gallina=tampered_gallina,
-        module_name=cert.module_name,
-        theorem_names=cert.theorem_names,
-        source_sha256=cert.source_sha256,
-    )
     with raises(ValueError):
-        gi.verify_certificate(tampered)
+        gi.verify_certificate(replace(cert, gallina=tampered_gallina))
 
-    # Tampered axiom in certificate MUST be rejected by solver_ledger.audit!
+    bad_witness = gi._emit_certificate(cert.domain, cert.constraints, {**cert.assignments, "x": 99})
+    with raises(ValueError) as rejection:
+        gi.verify_certificate(bad_witness)
+    ensure("Rocq rejected grade inference certificate" in str(rejection.exception),
+           f"false witness did not reach Rocq: {rejection.exception}")
+
     axiom_gallina = cert.gallina.replace(
-        "Proof.\n  cbn. vm_compute. reflexivity.\nQed.",
-        "Axiom holdfast_solver_fake : False.\nProof.\n  exact (False_rect _ holdfast_solver_fake).\nQed.",
+        "Theorem constraint_0 :",
+        "Axiom holdfast_solver_fake : False.\nTheorem constraint_0 :",
+        1,
+    ).replace(
+        "cbn. vm_compute. reflexivity.",
+        "exact (False_rect _ holdfast_solver_fake).",
         1,
     )
-    ensure("Axiom holdfast_solver_fake" in axiom_gallina, "failed to inject axiom")
-    axiom_cert = gi.GradeCertificate(
-        domain=cert.domain,
-        assignments=cert.assignments,
-        constraints=cert.constraints,
-        gallina=axiom_gallina,
-        module_name=cert.module_name,
-        theorem_names=cert.theorem_names,
-        source_sha256=cert.source_sha256,
-    )
-    with raises(ValueError):
-        gi.verify_certificate(axiom_cert)
+    with raises(ValueError) as rejection:
+        gi.replay_semiring_proof(
+            axiom_gallina, "InferenceCertificate.v", len(cert.theorem_names), cert.module_name,
+            "Rocq rejected axiom test", theorem_names=cert.theorem_names,
+        )
+    ensure("unledgered assumption" in str(rejection.exception),
+           f"axiom did not reach the replay audit: {rejection.exception}")
 
 
 def cases() -> list[Case]:
@@ -401,6 +450,8 @@ def cases() -> list[Case]:
         Case("bounded, presence, and affine minimal constraint solving", _test_bounded_presence_and_affine),
         Case("symbolic polynomial normal forms and branch joins", _test_symbolic_polynomials_and_joins),
         Case("natural bound worklist, source reasons, and ambiguous sum refusal", _test_natural_bound_worklist),
+        Case("natural grade offsets, positive cycles, and solver budget", _test_natural_bound_offsets),
+        Case("grade certificate claims and theorem inventory binding", _test_certificate_claim_binding),
         Case("explicit residual goals for ambiguous, non-linear, underconstrained, and budgeted cases",
              _test_residuals_and_negative_controls),
         Case("Rocq certificate kernel replay and tampered certificate refusal",

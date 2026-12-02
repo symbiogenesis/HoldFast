@@ -3041,6 +3041,19 @@ refuse an incompatible callback index, a mismatched branch and a use of an
 equality from a sibling arm.
 [Indexed-union replay](../../tools/tests/test_holdfast_indexed_union.py)
 
+The indexed-union replay also checks transport from an enclosing index to the
+constructor's index. Independent Rocq consumers exercise a symbolic predecessor,
+a fixed index and nested matches with two equations. Source-level reflexivity
+checks reduction, and wrong-index and sibling-arm controls refuse.
+[Indexed-union replay](../../tools/tests/test_holdfast_indexed_union.py)
+
+The composed indexed replay checks both branches of a caller that reads a live
+slice after changing a disjoint byte. The vector of sampled bytes is transported
+to the constructor's extent for an exact-grade call. Kernel replay checks the
+selected byte and all three post-state bytes. Isolated edits refuse an insufficient
+grade, an incompatible extent and a write overlapping the live slice.
+[Composed replay](../../tools/toolchain/elaboration_check.py#fixtures)
+
 The composed Span replay holds a read-only slice live across a disjoint
 update. The emitted function passes two bytes through a length-indexed vector
 with checked exact computation grades. Both bounded indices replay in Rocq
@@ -4039,6 +4052,15 @@ samples after one warm-up. Both implementations solved every inequality in
 these samples, which exclude Rocq compilation and kernel replay.
 [Grade solver replay](../../tools/tests/test_holdfast_graded_inference.py)
 
+Bounded inference also propagates inequalities of the form `a + k <= b + m`.
+Controls check least assignments, a positive-offset cycle, an incompatible
+upper bound and budget exhaustion at a located propagation edge. The checked
+source routes replay inferred allowances for top-level and local binders. The
+certificate verifier regenerates the Gallina from the declared constraints and
+assignments and refuses changes to the claims or theorem inventory before replay.
+[Solver replay](../../tools/tests/test_holdfast_graded_inference.py) ·
+[Source replay](../../tools/tests/test_holdfast_graded.py)
+
 For a conditional with symbolic callback grades, bounded demand uses the
 maximum of the branch demands. Rocq checks the sufficient allowance for
 all natural valuations. Both branch orders refuse an allowance that covers
@@ -4685,6 +4707,14 @@ overlap remains possible. A reassignment invalidates a positive offset proved
 on a false edge.
 [Failure-edge controls](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
 
+The comparison-chain source CFG makes established separation available to a
+later operand and records each failed comparison on its own edge. The controls
+accept disjoint exclusive arguments evaluated after an establishing comparison
+and separate indices after either failure of `i == j == i`. An intervening
+exclusive call that writes an index withdraws the earlier separation, and the
+subsequent potentially overlapping arguments trigger a conflict.
+[Comparison-chain controls](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
+
 The paired Rust fixture uses edition 2024 and `nightly-2026-11-20` on Windows
 ARM64 (`6905905bb7727fd0f9223f5fdc9ad4e62236d5a2`). With each of
 `-Zpolonius=off`, `-Zpolonius=legacy` and `-Zpolonius=next`, both `--cfg direct`
@@ -4980,6 +5010,14 @@ restoration. Fourteen theorems and examples passed the assumption audit and
 <a id="q25cf-trial-selected-loop-carried-borrowing"></a>
 
 ## Q25cf · Trial selected loop-carried borrowing
+
+The source loan graph evaluates a `while` guard before entering the body or
+taking the normal exit. The parsed-source control checks separation after a
+failed comparison chain. Graph controls distinguish the facts at `break` and
+normal exit and check that a guard write invalidates prior separation on the
+false path.
+[Parsed controls](../../tools/tests/test_holdfast_chained_comparisons.py) ·
+[Loan graph controls](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
 
 Ordinary symbolic `Span<byte>` lending elaborates paired `break` and `continue`
 branches. Rocq checks writeback, the visited count and the untouched frame for

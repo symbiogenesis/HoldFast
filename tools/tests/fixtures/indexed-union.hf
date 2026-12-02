@@ -54,6 +54,36 @@ definition Vec<Nat, n> ReadOrEmpty<ghost Nat n>(Indexed<n> input, Vec<Nat, n> fa
         Payload(stored, values, _) => fallback,
     };
 
+definition Vec<Nat, n> ReadAtStored<ghost Nat n>(
+    Indexed<(Succ(n))> input, Vec<Nat, n> fallback,
+    Fn(Nat length, Vec<Nat, length> first, Vec<Nat, length> second) -> Vec<Nat, length> select) =>
+    match (input) {
+        Payload(stored, values, _) => select(stored, fallback, values),
+    };
+
+definition Vec<Nat, n> ReadFromSibling<ghost Nat n>(
+    Indexed<(Succ(n))> left, Indexed<(Succ(n))> right,
+    Fn(Nat length, Vec<Nat, length> first, Vec<Nat, length> second) -> Vec<Nat, length> select) =>
+    match (left) {
+        Payload(leftLength, leftValues, _) => match (right) {
+            Payload(rightLength, rightValues, _) => select(leftLength, leftValues, rightValues),
+        },
+    };
+
+definition Vec<Nat, n> ReadAtEmpty<ghost Nat n>(Indexed<n> input, Vec<Nat, n> fallback,
+    Fn(Vec<Nat, 0> values) -> Vec<Nat, 0> onEmpty) =>
+    match (input) {
+        Empty => onEmpty(fallback),
+        Payload(stored, values, _) => fallback,
+    };
+
+lemma EmptyTransportReduces(Vec<Nat, 0> values)
+    ensures ReadAtEmpty(Empty, values, item => item) == values
+    proof
+    {
+        assert ReadAtEmpty(Empty, values, item => item) == values;
+    }
+
 definition Nat Tag<ghost Nat n>(Indexed<n> input) =>
     match (input) {
         Empty => 0,

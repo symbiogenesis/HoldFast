@@ -295,16 +295,18 @@ checking.
 [Symbolic type correspondence](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_type_correspondence) · [Generic record grade substitution](../../tools/tests/test_holdfast_graded.py#_generic_record_grade_substitution) · [Graded frontend record](../assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
 
 Use `--infer-grades` to infer omitted local grades and `@ _`
-placeholders before replay. The `derive-combinator` and
+placeholders, including parameter allowances, before replay. The `derive-combinator` and
 `synthesize-graded` commands exercise bounded derivation and search.
 [Grade inference replay](../../tools/tests/test_holdfast_graded_inference.py) · [Derived combinators](../../tools/tests/test_holdfast_graded_combinators.py) · [Grade-directed synthesis](../../tools/tests/test_holdfast_graded_synthesis.py)
 
-Bounded natural inference propagates concrete lower bounds through
-metavariable-to-metavariable inequalities. An anchored chain such as
-`3 <= a`, `a <= b` gives the least assignment `a = b = 3`. Residual conflicts
-retain the constraints that contributed to the bound. Ambiguous arithmetic
-remains an explicit obligation. A solved assignment carries a Rocq certificate
-for the original constraints.
+Bounded natural inference propagates lower bounds through inequalities between
+metavariables, including constant offsets on either side. For `3 <= a` and
+`a + 2 <= b`, the least assignment is `a = 3`, `b = 5`. A positive offset cycle
+has no finite assignment. Conflicts retain the source constraints that
+contributed to the bound, and propagation counts against the solver budget.
+Ambiguous arithmetic remains an explicit obligation. Replay checks that the
+Rocq certificate binds the original constraints, domain, assignments and
+theorem inventory before checking the proofs.
 [Bound propagation and replay](../../tools/tests/test_holdfast_graded_inference.py)
 
 Separate Rocq trials cover metatheory, call-by-value erasure and skipping
@@ -426,9 +428,11 @@ yield located refusals.
   expected type in `Type<0>` or `Prop` independent of the scrutinee. The
   expected type can mention its surrounding index. The case tree rejects a
   missing possible constructor and emits a contradiction proof for each
-  impossible branch. A named or computed branch value can be transported
-  across a checked index equality, including one obtained by projecting
-  equal successors. Contextual checks of tuple components, conditional results,
+  impossible branch. A named or computed value can be transported in either
+  direction across a checked branch index equality, including one obtained by
+  projecting equal successors. For example, a callback can take an enclosing
+  vector at the constructor's index and return a vector at the enclosing index.
+  Contextual checks of tuple components, conditional results,
   callback bodies and nested matches retain that equality. Nested matches can
   compose constructor equalities when a computed result depends on more than
   one refined index, such as the sum of two vector lengths. Each equality is
@@ -560,6 +564,14 @@ length indexes its input and output vectors with zero computation demand,
 then selects an element with a bounded index. Rocq checks both selections
 and the caller's post-state. Three source edits exercise an insufficient
 grade, a mismatched index and a write overlapping the live slice.
+[Replay fixtures](../../tools/toolchain/elaboration_check.py#fixtures)
+
+The indexed variant selects a different read-only slice on each branch and
+updates a disjoint owner byte before reading the slice. Each indexed-union
+arm transports the sampled vector to its constructor's extent before calling
+the exact-grade function. Rocq checks the selected byte and all three owner
+bytes for both branches. The nearby refusals change the computation allowance,
+the constructor-specific extent or the write's byte offset.
 [Replay fixtures](../../tools/toolchain/elaboration_check.py#fixtures)
 
 Each `assert`, including its `by` steps, emits a span-indexed
