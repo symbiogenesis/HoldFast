@@ -225,6 +225,11 @@ frontend qualification verdict. Both entries report whether Rocq replay ran.
 With `--live --no-rocq`, run the local cases and record Rocq as skipped.
 Handoff verification recomputes the core model's expected cases, outcomes and
 refusals and checks the recorded Rocq unit names for the selected mode.
+For accepted frontend qualification, verification requires the committed
+example digests, contextual literal comparisons, guarded operators, proof
+erasure verdict and refusal cases. It also checks the exact Rocq theorem list
+for replay and an empty list when Rocq was skipped. Replay a retained handoff
+with the verifier at its producer revision.
 Q25ba reports the packet inventory. The separate `first-slice --ccomp`
 run supplies the compiler-backed receipt.
 

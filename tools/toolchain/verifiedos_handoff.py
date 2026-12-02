@@ -21,7 +21,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
 
-from toolchain import copy_service_trial, core_soundness, corpus, first_slice, packet_protected
+from toolchain import (
+    copy_service_trial,
+    core_soundness,
+    corpus,
+    first_slice,
+    frontend_correspondence,
+    packet_protected,
+)
 from toolchain.atomic import atomic_path, write_report
 from toolchain.hashing import file_sha256, read_bounded
 from toolchain.jsonutil import json_digest, unique_object
@@ -33,6 +40,21 @@ MAX_MANIFEST_BYTES: Final = 16 * 1024 * 1024
 _REVISION_RE: Final = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
 _TARGET_TOOLS: Final = ("ccomp", "simulator", "profile")
+_FRONTEND_EXAMPLES: Final = (first_slice.EXAMPLE, "examples/copy_service.hf", "examples/word_count.hf")
+_FRONTEND_EQUIVALENCE_PAIRS: Final = ("width_boundaries_and_range", "first_slice_contextual_literals")
+_FRONTEND_PARTIAL_WORD_OPERATORS: Final = ("%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-")
+_FRONTEND_NEGATIVE_CONTROLS: Final = (
+    "ambiguous_runtime_literal",
+    "conflicting_width_suffix",
+    "conflicting_range_suffix",
+    "out_of_range_literal",
+    "unstable_index_expression",
+    "unguarded_partial_overflow",
+    "exhausted_analysis_budget",
+    "stale_source_digest",
+    "stale_syntax_snapshot",
+    "tampered_partial_guard",
+)
 
 type ToolIdentities = dict[str, dict[str, str] | None]
 
@@ -511,6 +533,31 @@ def _probe_optional_sibling(
     }
 
 
+def _frontend_live_coverage(root: Path, report: Mapping[str, object]) -> dict[str, object]:
+    sources: dict[str, object] = {}
+    for example in cast("list[dict[str, object]]", report["examples"]):
+        source = cast("dict[str, str]", example["source_package"])
+        relative = Path(source["source_path"]).relative_to(root).as_posix()
+        if relative in sources:
+            raise ValueError(f"Q25at frontend qualification repeated example source {relative}")
+        sources[relative] = source["source_sha256"]
+    pairs = cast("list[dict[str, object]]", report["equivalence_pairs"])
+    partial_word = cast("dict[str, object]", report["partial_word_fixture"])
+    controls = cast("list[dict[str, object]]", report["negative_controls"])
+    return {
+        "example_sources": sources,
+        "equivalence_pairs": [
+            pair["name"] for pair in pairs
+            if pair["gallina_equivalent"] is True and pair["c11_byte_identical"] is True
+        ],
+        "partial_word_operators": partial_word["covered_operators"],
+        "proof_erasure_verified": partial_word["proof_erasure_byte_identical"],
+        "negative_controls": [control["name"] for control in controls],
+        "rocq_theorems": report["theorems"] if report["rocq_verified"] is True else [],
+        "axioms": report["axioms"],
+    }
+
+
 def _run_producer_live_check(
     spec: ProducerSpec,
     root: Path,
@@ -531,6 +578,7 @@ def _run_producer_live_check(
             "check": "frontend-qualification",
             "accepted": res["accepted"],
             "rocq_verified": res["rocq_verified"],
+            **(_frontend_live_coverage(root, res) if res["accepted"] is True else {}),
         }
     if spec.item == "Q25av":
         res = cast("dict[str, object]", _call_attr(module, "run_spec", {"mode": "trial", "verify_rocq": replay_rocq}))
@@ -1012,7 +1060,29 @@ def _verify_packet_core_coverage(live_check: Mapping[str, object], *, replay_roc
             raise ValueError(f"handoff manifest Q25as live_check {field} differs from packet core coverage")
 
 
-def _verify_local_producers(root: Path, manifest: Mapping[str, object]) -> dict[str, dict[str, object]]:
+def _verify_frontend_coverage(
+    live_check: Mapping[str, object], source_closure: Mapping[str, str], *, replay_rocq: bool,
+) -> None:
+    missing_examples = set(_FRONTEND_EXAMPLES) - source_closure.keys()
+    if missing_examples:
+        raise ValueError(f"handoff manifest Q25at example sources are unpinned: {sorted(missing_examples)}")
+    expected: dict[str, object] = {
+        "example_sources": {path: source_closure[path] for path in _FRONTEND_EXAMPLES},
+        "equivalence_pairs": list(_FRONTEND_EQUIVALENCE_PAIRS),
+        "partial_word_operators": list(_FRONTEND_PARTIAL_WORD_OPERATORS),
+        "proof_erasure_verified": True,
+        "negative_controls": list(_FRONTEND_NEGATIVE_CONTROLS),
+        "rocq_theorems": list(frontend_correspondence.FRONTEND_CORRESPONDENCE_THEOREMS) if replay_rocq else [],
+        "axioms": [],
+    }
+    for field, value in expected.items():
+        if type(live_check.get(field)) is not type(value) or live_check[field] != value:
+            raise ValueError(f"handoff manifest Q25at live_check {field} differs from frontend coverage")
+
+
+def _verify_local_producers(
+    root: Path, manifest: Mapping[str, object], source_closure: Mapping[str, str],
+) -> dict[str, dict[str, object]]:
     run_live_checks = manifest.get("run_live_checks")
     replay_rocq = manifest.get("replay_rocq")
     if type(run_live_checks) is not bool or type(replay_rocq) is not bool:
@@ -1079,6 +1149,8 @@ def _verify_local_producers(root: Path, manifest: Mapping[str, object]) -> dict[
                     raise ValueError(f"handoff manifest producer {item} has inconsistent Rocq replay status")
             if item == "Q25as" and live_check["accepted"] is True:
                 _verify_packet_core_coverage(live_check, replay_rocq=replay_rocq)
+            if item == "Q25at" and live_check["accepted"] is True:
+                _verify_frontend_coverage(live_check, source_closure, replay_rocq=replay_rocq)
             if item == "Q25ba":
                 if live_check["accepted"] is not False:
                     raise ValueError("handoff manifest Q25ba live_check asserts pending packet acceptance")
@@ -1137,7 +1209,7 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path) -> dict[str, obje
                          + ", ".join(closure_mismatches[:10]))
 
     tools = _verify_verifiedos_tools(manifest)
-    producers = _verify_local_producers(resolved_root, manifest)
+    producers = _verify_local_producers(resolved_root, manifest, actual_closure)
 
     recorded_digest = manifest.get("manifest_sha256")
     if not isinstance(recorded_digest, str) or _SHA256_RE.fullmatch(recorded_digest) is None:

@@ -785,6 +785,82 @@ def _packet_core_coverage_binding() -> None:
             ensure(verify(failed)["status"] == "matched", "a declined packet core qualification was refused")
 
 
+def _frontend_coverage_binding() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-frontend-") as temporary:
+        root = Path(temporary).resolve()
+        output = root / "handoff.json"
+        frontend = "tools/toolchain/frontend_correspondence.py"
+        examples = ("examples/first_slice.hf", "examples/copy_service.hf", "examples/word_count.hf")
+        for relative in (frontend, *examples):
+            source = root / relative
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes((ROOT / relative).read_bytes())
+        _pin_sources(root, "sha1", frontend, *examples)
+        example_sources = {path: file_sha256(root / path) for path in examples}
+        pairs = ["width_boundaries_and_range", "first_slice_contextual_literals"]
+        operators = ["%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-"]
+        controls = [
+            "ambiguous_runtime_literal", "conflicting_width_suffix", "conflicting_range_suffix",
+            "out_of_range_literal", "unstable_index_expression", "unguarded_partial_overflow",
+            "exhausted_analysis_budget", "stale_source_digest", "stale_syntax_snapshot", "tampered_partial_guard",
+        ]
+        theorems = list(frontend_correspondence.FRONTEND_CORRESPONDENCE_THEOREMS)
+        report: dict[str, object] = {
+            "accepted": True,
+            "rocq_verified": False,
+            "axioms": [],
+            "theorems": theorems,
+            "examples": [
+                {"source_package": {"source_path": str(root / path), "source_sha256": digest}}
+                for path, digest in example_sources.items()
+            ],
+            "equivalence_pairs": [
+                {"name": name, "gallina_equivalent": True, "c11_byte_identical": True} for name in pairs
+            ],
+            "partial_word_fixture": {"covered_operators": operators, "proof_erasure_byte_identical": True},
+            "negative_controls": [{"name": name} for name in controls],
+        }
+        with patch.object(frontend_correspondence, "qualify_frontend_correspondence", return_value=report):
+            manifest = verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True, replay_rocq=False)
+            report["rocq_verified"] = True
+            replay_manifest = verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True, replay_rocq=True)
+        producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
+        replay_producers = cast("dict[str, dict[str, object]]", replay_manifest["local_producers"])
+        baseline = cast("dict[str, object]", producers["Q25at"]["live_check"])
+        replayed = cast("dict[str, object]", replay_producers["Q25at"]["live_check"])
+
+        def verify(candidate: dict[str, object], live: dict[str, object]) -> dict[str, object]:
+            candidate_producers = cast("dict[str, dict[str, object]]", candidate["local_producers"])
+            candidate_producers["Q25at"]["live_check"] = live
+            _write_manifest(output, _resign(candidate))
+            return verifiedos_handoff.verify_verifiedos_handoff(root, output)
+
+        with patch.object(frontend_correspondence, "qualify_frontend_correspondence", side_effect=AssertionError):
+            ensure(verify(manifest, baseline)["status"] == "matched", "frontend coverage was refused")
+            ensure(verify(replay_manifest, replayed)["status"] == "matched", "replayed frontend coverage was refused")
+            for field, changed in (
+                ("example_sources", {**example_sources, examples[0]: "0" * 64}),
+                ("equivalence_pairs", pairs[1:]),
+                ("partial_word_operators", operators[:-1]),
+                ("proof_erasure_verified", 1),
+                ("negative_controls", controls[:-1]),
+                ("rocq_theorems", theorems),
+                ("axioms", ["unexpected_axiom"]),
+            ):
+                refusal = f"Q25at live_check {field}"
+                _expect_refusal(partial(verify, manifest, {**baseline, field: changed}), refusal)
+                omitted = {key: value for key, value in baseline.items() if key != field}
+                _expect_refusal(partial(verify, manifest, omitted), refusal)
+            _expect_refusal(
+                partial(verify, replay_manifest, {**replayed, "rocq_theorems": theorems[:-1]}),
+                "Q25at live_check rocq_theorems",
+            )
+            failed: dict[str, object] = {
+                "ran": True, "check": "frontend-qualification", "accepted": False, "rocq_verified": False,
+            }
+            ensure(verify(replay_manifest, failed)["status"] == "matched", "declined frontend qualification was refused")
+
+
 def _live_checks_handoff() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-live-") as temporary:
         out_path = Path(temporary) / "verifiedos-handoff-live.json"
@@ -871,6 +947,7 @@ def _live_frontend_refusal() -> None:
 def cases() -> list[Case]:
     return [
         Case("Q25ar packet core live coverage binding", _packet_core_coverage_binding),
+        Case("Q25ar frontend live coverage binding", _frontend_coverage_binding),
         Case(
             "Q25ar VerifiedOS handoff manifest generation and clean round-trip",
             _manifest_generation_and_roundtrip,

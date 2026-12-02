@@ -1875,6 +1875,16 @@ The Q25ba inventory continues to record the three pending deployed claims.
 [Pilot replay](../../tools/README.md#verifiedos-packet-pilot-replay) ·
 [Live handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py#_live_checks_handoff)
 
+An accepted Q25at live handoff binds three frontend example digests to the
+committed checkout. It records two inferred and explicit literal comparisons,
+eight guarded operators, byte-identical C after proof erasure and ten refusal
+cases. Rocq replay records the exact set of 11 theorems with zero axioms.
+Skipping Rocq leaves the theorem list empty. Offline verification checks this
+coverage and refuses changed or omitted fields even after the manifest digest
+is recomputed. Checked correspondence from the authored validator to its
+interpreted core remains due.
+[Frontend coverage controls](../../tools/tests/test_holdfast_verifiedos_handoff.py#_frontend_coverage_binding)
+
 The packet development receipt and matching result record missing exact-image
 evidence for the functional result and returned-view authority. In the local
 replay, Rocq checked the source with zero solver-trusted obligations and all four
