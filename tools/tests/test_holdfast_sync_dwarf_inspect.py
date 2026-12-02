@@ -10,8 +10,11 @@ import shutil
 import struct
 import tempfile
 from collections.abc import Callable
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
@@ -24,7 +27,9 @@ from toolchain import (
     sync_dwarf,
     sync_lowering,
 )
+from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import canonical_bytes, json_digest
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -337,7 +342,7 @@ def _lowering_inspection_queries_and_refusals() -> None:
         fs_snap_file = tmp_dir / "first_slice.lowering.json"
         fs_snap = lowering_inspection.export_lowering_snapshot(ROOT, fs_path, output_path=fs_snap_file)
         ensure(fs_snap_file.is_file(), "export_lowering_snapshot did not write output_path")
-        ensure(fs_snap["schema"] == 1 and fs_snap["view"] == "lowering", "wrong snapshot schema/view")
+        ensure(fs_snap["schema"] == 2 and fs_snap["view"] == "lowering", "wrong snapshot schema/view")
         ensure(
             fs_snap["source_sha256"] == fs_low.receipt["source_sha256"]
             and fs_snap["syntax_sha256"] == fs_low.receipt["syntax_sha256"]
@@ -358,7 +363,7 @@ def _lowering_inspection_queries_and_refusals() -> None:
             fs_snap,
             fs_source,
             fs_c_bytes,
-            {"schema": 1, "view": "lowering", "operation": "c-line-origin", "c_line": c_line_target},
+            {"schema": 2, "view": "lowering", "operation": "c-line-origin", "c_line": c_line_target},
         )
         ensure(c_origin_resp["status"] == "checked" and c_origin_resp["complete"] is True,
                f"c-line-origin failed: {c_origin_resp}")
@@ -522,6 +527,78 @@ def _lowering_inspection_queries_and_refusals() -> None:
         )
 
 
+def _retained_lowering_inspection_cli() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        source = directory / "keep.hf"
+        source.write_bytes(MULTI_FEATURE_PROOF_SOURCE)
+        c_source = directory / "keep.c"
+        snapshot = directory / "keep.json"
+
+        def invoke(*arguments: str) -> tuple[int, dict[str, object]]:
+            with redirect_stdout(StringIO()) as stdout:
+                status = holdfast_parser.main([*arguments])
+            return status, cast("dict[str, object]", json.loads(stdout.getvalue()))
+
+        status, _ = invoke("lower-sync", str(source), "--output", str(c_source))
+        ensure(status == 0 and c_source.is_file(), "lower-sync did not publish exact C bytes")
+        status, exported = invoke("inspect-lowering", str(source), "--output", str(snapshot))
+        ensure(status == 0 and snapshot.is_file(), "inspect-lowering did not publish snapshot bytes")
+        exported_binding = cast("dict[str, object]", exported["binding"])
+        arguments = ("inspect-lowering", str(source), "--snapshot", str(snapshot), "--c-source", str(c_source))
+        query = {
+            "schema": 2,
+            "snapshot": exported_binding["snapshot_sha256"],
+            "operation": "erased-proofs",
+            "declaration": "LawZeroRight",
+        }
+        refused_compiler = AssertionError("retained inspection invoked a compiler stage")
+        with (
+            patch.object(parser, "cached_build", side_effect=refused_compiler),
+            patch.object(elaborate, "elaborate", side_effect=refused_compiler),
+            patch.object(sync_lowering, "lower_module", side_effect=refused_compiler),
+        ):
+            status, checked = invoke(*arguments)
+            ensure(status == 0 and checked == exported, f"offline validation failed: {checked}")
+            status, result = invoke(*arguments, "--query-json", json.dumps(query))
+            items = cast("list[dict[str, object]]", result["items"])
+            ensure(status == 0 and len(items) == 1, f"offline query failed: {result}")
+            start, end = cast("list[int]", items[0]["source_span"])
+            ensure(
+                items[0]["c_start_line"] == 0
+                and MULTI_FEATURE_PROOF_SOURCE[start:end].startswith(b"public theorem LawZeroRight(Nat x)"),
+                f"incorrect source origin for erased theorem: {items[0]}",
+            )
+
+            stale_query = {**query, "snapshot": "0" * 64}
+            status, result = invoke(*arguments, "--query-json", json.dumps(stale_query))
+            ensure(status == 1 and result["code"] == "stale-snapshot", f"stale query accepted: {result}")
+
+            c_bytes = c_source.read_bytes()
+            c_source.write_bytes(c_bytes + b"\n")
+            status, result = invoke(*arguments)
+            ensure(status == 1 and result["code"] == "stale-input", f"stale C accepted: {result}")
+            c_source.write_bytes(c_bytes)
+
+            tampered = copy.deepcopy(exported)
+            receipt = cast("dict[str, object]", tampered["receipt"])
+            receipt["pending_external_producers"] = {}
+            snapshot.write_bytes(canonical_bytes(tampered))
+            status, result = invoke(*arguments)
+            ensure(status == 1 and result["code"] == "tampered-snapshot", f"changed receipt accepted: {result}")
+
+            binding = cast("dict[str, object]", tampered["binding"])
+            del binding["snapshot_sha256"]
+            binding["snapshot_sha256"] = json_digest(tampered)
+            snapshot.write_bytes(canonical_bytes(tampered))
+            status, result = invoke(*arguments)
+            ensure(status == 1 and result["code"] == "tampered-snapshot", f"mismatched projection accepted: {result}")
+
+            snapshot.write_bytes(b'{"schema": 2, "schema": 2}')
+            status, result = invoke(*arguments)
+            ensure(status == 1 and result["code"] == "malformed-json", f"duplicate keys accepted: {result}")
+
+
 def cases() -> list[Case]:
     return [
         Case(
@@ -539,4 +616,5 @@ def cases() -> list[Case]:
             _lowering_inspection_queries_and_refusals,
             lane="toolchain",
         ),
+        Case("lowering-inspection-retained-cli", _retained_lowering_inspection_cli, lane="toolchain"),
     ]

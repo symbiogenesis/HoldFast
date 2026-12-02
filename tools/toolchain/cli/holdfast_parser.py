@@ -1303,36 +1303,32 @@ def _run_emit_sync_dwarf(root: Path, args: argparse.Namespace) -> dict[str, obje
 
 
 def _run_inspect_lowering(root: Path, args: argparse.Namespace) -> dict[str, object]:
-    from toolchain import elaborate as hf_elaborate
-    from toolchain import lowering_inspection, sync_lowering
+    from toolchain import lowering_inspection
 
-    snapshot = lowering_inspection.export_lowering_snapshot(
-        root,
-        args.source,
-        output_path=args.output,
-    )
-    if args.query_json is None:
-        return snapshot
+    if (args.snapshot is None) != (args.c_source is None):
+        raise ValueError("--snapshot and --c-source must be supplied together")
+    if args.snapshot is not None and args.output is not None:
+        raise ValueError("--output requires live lowering without --snapshot")
+    request = None
+    if args.query_json is not None:
+        raw_query = cast("str", args.query_json)
+        if raw_query.lstrip().startswith("{"):
+            parsed_req = json.loads(raw_query)
+            if not isinstance(parsed_req, dict):
+                raise TypeError("expected JSON object for --query-json")
+            request = cast("dict[str, object]", parsed_req)
+        else:
+            request = _load_structured_file(Path(raw_query))
 
-    raw_query = cast("str", args.query_json)
-    if raw_query.lstrip().startswith("{"):
-        parsed_req = json.loads(raw_query)
-        if not isinstance(parsed_req, dict):
-            raise TypeError("expected JSON object for --query-json")
-        request = cast("dict[str, object]", parsed_req)
-    else:
-        request = _load_structured_file(Path(raw_query))
-
-    source = holdfast_parser.read_source(args.source)
-    with holdfast_parser.cached_build(root) as compiled:
-        parsed = holdfast_parser.parse_source(compiled, source, surface=True)
-    checked = hf_elaborate.elaborate(source, parsed)
-    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
-    return lowering_inspection.query_lowering_snapshot(
-        snapshot,
-        source,
-        lowered.c_source.encode("utf-8"),
-        request,
+    if args.snapshot is not None:
+        source = holdfast_parser.read_source(args.source)
+        with args.snapshot.open("rb") as stream:
+            publication = stream.read(lowering_inspection.MAX_EXPORT_BYTES + 1)
+        with args.c_source.open("rb") as stream:
+            c_source = stream.read(lowering_inspection.MAX_C_SOURCE_BYTES + 1)
+        return lowering_inspection.read_snapshot_query(publication, source, c_source, request)
+    return lowering_inspection.export_lowering_snapshot(
+        root, args.source, output_path=args.output, request=request,
     )
 
 
@@ -1719,11 +1715,13 @@ def main(argv: list[str] | None = None) -> int:
     c_emit_sync_dwarf.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
     c_insp_low = commands.add_parser(
         "inspect-lowering",
-        help="export or query a schema-1 lowering inspection snapshot for a synchronous module",
+        help="export or offline-verify a lowering inspection snapshot for a synchronous module",
     )
     c_insp_low.set_defaults(report=_run_inspect_lowering)
     c_insp_low.add_argument("source", type=Path, help="HoldFast synchronous source file")
-    c_insp_low.add_argument("--output", type=Path, help="atomically export schema-1 lowering snapshot JSON")
+    c_insp_low.add_argument("--output", type=Path, help="atomically export lowering snapshot JSON")
+    c_insp_low.add_argument("--snapshot", type=Path, help="verify a retained snapshot JSON offline with --c-source")
+    c_insp_low.add_argument("--c-source", type=Path, help="exact lowered C file for offline verification with --snapshot")
     c_insp_low.add_argument("--query-json", help="bounded JSON query object string or path to JSON file")
     c_frontend_corr = commands.add_parser(
         "check-frontend-correspondence",
@@ -2169,6 +2167,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     print(json.dumps(output, indent=2, sort_keys=True))
     if args.command == "migration" and output["status"] != "agreed":
+        return 1
+    if args.command == "inspect-lowering" and output["status"] == "refused":
         return 1
     if isinstance(output, dict) and output.get("accepted") is False:
         return 1
