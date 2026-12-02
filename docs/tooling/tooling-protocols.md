@@ -257,11 +257,13 @@ receipt payload in schema 2.
 | `operation-receipts` | List operation receipts, optionally filtering by `declaration`, `c_symbol` or `rocq_theorem`. |
 | `lowering-receipt` | Summarize the lowering stage, input digests, view counts and pending external producers. |
 
-Authored spans use half-open UTF-8 byte offsets. C ranges use inclusive
-one-based lines, with zero marking erased sites. The default query cap is 256
-results. Use `limit` from 1 to 256 to reduce it. Truncation reports `partial`
-and `complete: false`. The reader checks the schema, snapshot digest, exact
-source and C bytes, source-map digest, receipt projections and coordinate bounds.
+Authored spans use half-open UTF-8 byte offsets. Authored positions use
+one-based lines and Unicode code-point columns. C ranges use inclusive one-based
+lines, with zero marking erased sites. The default query cap is 256 results.
+Use `limit` from 1 to 256 to reduce it. Truncation reports `partial` and
+`complete: false`. The reader checks the schema, snapshot digest, exact source
+and C bytes, source-map digest and receipt projections. It checks that authored
+positions agree with span starts and that coordinates stay within the inputs.
 Snapshot and C inputs each have a 4 MiB cap. Refused queries exit nonzero.
 The exported facts describe the C11/Clight lowering stage and carry the pending
 external producer identities for deployed evidence.

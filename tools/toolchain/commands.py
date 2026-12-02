@@ -50,7 +50,7 @@ COMMANDS: tuple[Command, ...] = (
             "replay the frozen copy-service trial observations with a native C compiler"),
     Command("holdfast-lsp", "toolchain.cli.holdfast_lsp",
             "serve HoldFast over stdio or run pinned LSP client qualification",
-            guest_flags=frozenset({"--proof-hover"})),
+            guest_flags=frozenset({"--proof-hover", "--qualify-proof-hover"})),
     Command("holdfast-highlight", "toolchain.cli.holdfast_highlight",
             "generate and qualify syntax-only Tree-sitter and TextMate editor assets",
             lane="guest", host_first_args=frozenset({"check", "generate", "--help", "-h"})),

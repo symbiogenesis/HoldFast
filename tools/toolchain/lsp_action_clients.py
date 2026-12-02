@@ -8,7 +8,7 @@ from toolchain.lsp_rename_clients import (
     NEOVIM_SETUP,
     NEOVIM_SHUTDOWN,
     _range,
-    qualify_versioned_edits,
+    qualify_editor_pair,
     verify_edit_session,
 )
 
@@ -141,5 +141,5 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
 
 
 def qualify() -> dict[str, object]:
-    return qualify_versioned_edits("--qualify-actions", "pure-comparison-action-application",
-                                   DISK, NEOVIM, ELISP, verify_session)
+    return qualify_editor_pair("--qualify-actions", "pure-comparison-action-application",
+                               DISK, NEOVIM, ELISP, verify_session)

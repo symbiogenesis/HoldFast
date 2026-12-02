@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Qualify versioned local rename application in Neovim and Emacs Eglot."""
 
+import json
 import os
 import subprocess
 import sys
@@ -42,7 +43,7 @@ vim.bo[buf].filetype = "holdfast"
 local diagnostics = false
 vim.api.nvim_create_autocmd("DiagnosticChanged", {buffer = buf, callback = function() diagnostics = true end})
 local id = assert(vim.lsp.start({
-  name = "holdfast", cmd = {vim.env.HOLDFAST_PY, vim.env.HOLDFAST_RUN, "holdfast-lsp", "--transcript", vim.env.HOLDFAST_WIRE},
+  name = "holdfast", cmd = vim.json.decode(vim.env.HOLDFAST_SERVER),
   root_dir = vim.fn.getcwd(),
   capabilities = vim.tbl_deep_extend("force", vim.lsp.protocol.make_client_capabilities(), {
     workspace = {workspaceEdit = {documentChanges = true}},
@@ -95,8 +96,7 @@ ELISP_SETUP = r"""
 (define-derived-mode holdfast-mode prog-mode "HoldFast")
 (add-to-list 'auto-mode-alist '("\\.hf\\'" . holdfast-mode))
 (add-to-list 'eglot-server-programs
-             (cons 'holdfast-mode (list (getenv "HOLDFAST_PY") (getenv "HOLDFAST_RUN")
-                                    "holdfast-lsp" "--transcript" (getenv "HOLDFAST_WIRE"))))
+             (cons 'holdfast-mode (json-parse-string (getenv "HOLDFAST_SERVER") :array-type 'list)))
 (setq eglot-sync-connect 15 eglot-confirm-server-edits nil
       make-backup-files nil auto-save-default nil)
 (let ((coding-system-for-read 'utf-8-unix)) (find-file (getenv "HOLDFAST_FILE")))
@@ -281,15 +281,17 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
 
 
 def _session(folder: Path, command: list[str], script: str, filename: str, disk: str,
-             verify: Callable[[dict[str, object], dict[str, object], str], None]) -> dict[str, object]:
+             verify: Callable[[dict[str, object], dict[str, object], str], None],
+             server_args: tuple[str, ...]) -> dict[str, object]:
     folder.mkdir()
     target, wire, observation = (folder / name for name in ("editor.hf", "wire.json", "observation.json"))
     target.write_bytes(disk.encode())
     harness = folder / filename
     harness.write_bytes(script.encode())
-    env = {**os.environ, "HOLDFAST_FILE": str(target), "HOLDFAST_WIRE": str(wire),
-           "HOLDFAST_OBSERVATION": str(observation), "HOLDFAST_PY": sys.executable,
-           "HOLDFAST_RUN": str(Path(__file__).resolve().parents[1] / "run.py")}
+    server = [sys.executable, str(Path(__file__).resolve().parents[1] / "run.py"), "holdfast-lsp",
+              "--transcript", str(wire), *server_args]
+    env = {**os.environ, "HOLDFAST_FILE": str(target), "HOLDFAST_OBSERVATION": str(observation),
+           "HOLDFAST_SERVER": json.dumps(server)}
     done = subprocess.run([*command, str(harness)], cwd=folder, env=env, capture_output=True,
                           encoding="utf-8", errors="replace", timeout=90, check=False)
     clients._require(done.returncode == 0,
@@ -302,12 +304,13 @@ def _session(folder: Path, command: list[str], script: str, filename: str, disk:
 
 def qualify() -> dict[str, object]:
     """Run both independently pinned editors against the same source through stdio."""
-    return qualify_versioned_edits("--qualify-rename", "pure-local-rename-application", DISK, NEOVIM, ELISP,
-                                   verify_session)
+    return qualify_editor_pair("--qualify-rename", "pure-local-rename-application", DISK, NEOVIM, ELISP,
+                               verify_session)
 
 
-def qualify_versioned_edits(command: str, scope: str, disk: str, neovim: str, elisp: str,
-                            verify: Callable[[dict[str, object], dict[str, object], str], None]) -> dict[str, object]:
+def qualify_editor_pair(command: str, scope: str, disk: str, neovim: str, elisp: str,
+                        verify: Callable[[dict[str, object], dict[str, object], str], None], *,
+                        server_args: tuple[str, ...] = ()) -> dict[str, object]:
     if sys.platform == "win32":
         result = subprocess.run(["wsl", "-u", "root", "-e", "python3", "tools/run.py", "holdfast-lsp", command],
                                 cwd=Path(__file__).resolve().parents[2], capture_output=True,
@@ -316,19 +319,19 @@ def qualify_versioned_edits(command: str, scope: str, disk: str, neovim: str, el
             raise ValueError(result.stderr.decode("utf-8", errors="replace")[-3000:])
         return decode_message(result.stdout)
     if sys.platform != "linux" or clients._platform_key()[1] != "aarch64":
-        raise ValueError("the Emacs versioned-edit client requires Ubuntu 26.04 ARM64")
+        raise ValueError("the pinned Emacs qualification client requires Ubuntu 26.04 ARM64")
     for path, expected in EMACS_PINS.items():
         clients._require(file_sha256(path) == expected, f"unexpected Emacs qualification file: {path}")
     cache = clients._default_cache_root()
     cache.mkdir(parents=True, exist_ok=True)
     with (FileLock(cache / "clients.lock", timeout=clients.TIMEOUT_SECONDS),
-          tempfile.TemporaryDirectory(prefix="holdfast-versioned-edit-") as temp):
+          tempfile.TemporaryDirectory(prefix="holdfast-editor-") as temp):
         root = Path(temp)
         executable, nvim_pin = clients._stage_neovim(cache / "downloads", root)
         emacs = _session(root / "eglot", [str(EMACS), "--batch", "-Q", "-l", str(EGLOT), "-l"],
-                         elisp, "probe.el", disk, verify)
+                         elisp, "probe.el", disk, verify, server_args)
         nvim = _session(root / "vim-lsp", [str(executable), "--headless", "-u", "NONE", "-i", "NONE", "-n", "-l"],
-                        neovim, "probe.lua", disk, verify)
+                        neovim, "probe.lua", disk, verify, server_args)
         return {"schema": 1, "scope": scope, "status": "passed",
                 "clients": {"neovim": nvim_pin, "emacs_eglot": {str(p): sha for p, sha in EMACS_PINS.items()}},
                 "sessions": {"neovim": nvim, "emacs_eglot": emacs}}
