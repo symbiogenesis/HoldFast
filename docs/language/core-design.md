@@ -407,6 +407,8 @@ Every result carries its source/dependency generation and judgment scope. Open r
 
 Record semantic inputs, not filenames alone; conservatively invalidate the component closure until precise dependency analysis is qualified. Repair tools propose/replay; independent review approves contract changes. Measure semantic edits, preserving refactors and representation changes separately. Cache hits and generated proofs do not demonstrate review savings.
 
+The generation-tracked [diagnostic session](../../tools/toolchain/diagnostic_session.py) (`qualify_diagnostic_session`) qualifies this contract across the checked [release fixture](../../examples/first_slice.hf) baseline and its mutated copy-guard/live-slice, early-exit `PreparationOpen`/`out`-parameter cleanup, and post-match `Ready` view parent-mutation refusals, typed holes (`unresolved` to `discharged`), budget-exhausted residuals (`pending-budget-exhausted`, never cached, repaired by budget or explicit lemma), immediate `stale-withdrawn` invalidation with dropped late worker replies, search-off Rocq 9.3.0 + `rocqchk` certificate replay, and opaque-provider witness reuse and invalidation ([diagnostic session controls](../../tools/tests/test_holdfast_diagnostic_session.py)). The [playground worker](../../tools/toolchain/playground_worker.py) and [playground server](../../tools/toolchain/playground.py) expose bounded `loanConflict` spans and exit obligations alongside strict `sourceHash` and compiler-generation checks on compile refusals.
+
 <a id="proof-obligations-and-proposed-work-packages"></a>
 
 ## Proof obligations

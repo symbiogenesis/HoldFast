@@ -28,6 +28,11 @@ from toolchain.authoring import (
     OPT_IN_MATHEMATICAL_LINTS,
     is_pascal_case,
 )
+from toolchain.diagnostic_session import (
+    MAX_LOAN_CONFLICT_SPANS,
+    MAX_LOAN_OBLIGATION_BYTES,
+    MAX_LOAN_OBLIGATIONS,
+)
 from toolchain.elaborate import FRONTEND_SOURCES
 from toolchain.elaborate_holes import (
     MAX_ASSERTION_COMPARISON_BYTES,
@@ -96,6 +101,8 @@ def _validate_result(response: dict[str, object], request: dict[str, object], di
             fields.add("goals")
         if "assertionGoal" in response and compilation and response["editorServices"] is False:
             fields.add("assertionGoal")
+        if "loanConflict" in response and compilation and response["editorServices"] is False:
+            fields.add("loanConflict")
         if (set(response) != fields or not isinstance(error, dict)
                 or set(error) != {"kind", "message", "line", "column"}
                 or not isinstance(error["kind"], str)
@@ -106,6 +113,35 @@ def _validate_result(response: dict[str, object], request: dict[str, object], di
             raise ValueError("compiler worker returned an invalid refusal")
         if "assertionGoal" in fields:
             _validate_assertion_goal(response["assertionGoal"], error, cast("str", request["source"]))
+        if "loanConflict" in fields:
+            _validate_loan_conflict(response["loanConflict"], error, cast("str", request["source"]))
+
+
+def _validate_loan_conflict(conflict: object, error: dict[str, object], source: str) -> None:
+    if (not isinstance(conflict, dict)
+            or set(conflict) != {"conflictSpans", "exitObligations"}
+            or error["kind"] not in {"type", "unsupported"}):
+        raise ValueError("invalid loan-conflict diagnostic")
+    spans = conflict["conflictSpans"]
+    obligations = conflict["exitObligations"]
+    if (not isinstance(spans, list) or len(spans) > MAX_LOAN_CONFLICT_SPANS
+            or not isinstance(obligations, list) or len(obligations) > MAX_LOAN_OBLIGATIONS):
+        raise ValueError("loan-conflict diagnostic exceeds its budget")
+    source_bytes = len(source.encode("utf-8"))
+    for span in spans:
+        if (not isinstance(span, list) or len(span) != 2
+                or type(span[0]) is not int or type(span[1]) is not int
+                or not 0 <= span[0] <= span[1] <= source_bytes):
+            raise ValueError("invalid loan-conflict byte span")
+    obligation_bytes = 0
+    for item in obligations:
+        if not isinstance(item, str) or not item:
+            raise ValueError("invalid loan-conflict exit obligation")
+        obligation_bytes += len(item.encode("utf-8"))
+    if obligation_bytes > MAX_LOAN_OBLIGATION_BYTES:
+        raise ValueError("loan-conflict obligations exceed their byte budget")
+    if not spans and not obligations:
+        raise ValueError("loan-conflict diagnostic must include spans or exit obligations")
 
 
 def _validate_assertion_goal(goal: object, error: dict[str, object], source: str) -> None:
@@ -308,6 +344,7 @@ class PlaygroundServer(HTTPServer):
         tools = Path(__file__).resolve().parent
         self.compiler_inputs = [tools / name for name in (*FRONTEND_SOURCES, "parser.py",
                                                           "_isolated_worker.py", "mathematical.py",
+                                                          "diagnostic_session.py", "solver_ledger.py",
                                                           "playground_worker.py", "proofenv.py")]
         self.compiler_inputs.extend(tools.parent / "rocq" / name for name in SUPPORT_FILES)
         self.compiler_inputs.append(tools.parent / "opam" / "rocq.lock")

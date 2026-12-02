@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, cast
@@ -66,6 +67,7 @@ _SITE_CREATED_RE = re.compile(r"created at line (\d+), column (\d+)")
 _SITE_LIVE_USE_RE = re.compile(r"next live use at line (\d+), column (\d+)")
 _SITE_PROPOSED_END_RE = re.compile(r"proposed loan end at line (\d+), column (\d+)")
 _OUT_PARAM_RE = re.compile(r"'out' parameters? ([^;.\n]+?)(?: is| are) initialized")
+_OWNER_TARGET_RE = re.compile(r"(?:update to|loan of) '([A-Za-z_][A-Za-z_0-9]*)(?:\.[^']*)?'")
 _ENSURES_DEF_RE = re.compile(
     r"^Definition ((?:holdfast(?:_m[0-9a-f]+(?:_[0-9a-f]+)?)?_d\d+_[A-Za-z_][A-Za-z0-9_]*)"
     r"_ensures_\d+)\s*(?:\(|:)",
@@ -82,6 +84,10 @@ _DEFINITION_HEADER_RE = re.compile(r"^Definition ([A-Za-z0-9_']+)\s*:", flags=re
 _MODULE_HEADER_RE = re.compile(r"^Module ([A-Za-z0-9_'.]+)\.", flags=re.MULTILINE)
 _OPAQUE_RE = re.compile(r"^Opaque ([A-Za-z0-9_']+)\.", flags=re.MULTILINE)
 
+MAX_LOAN_CONFLICT_SPANS = 32
+MAX_LOAN_OBLIGATIONS = 32
+MAX_LOAN_OBLIGATION_BYTES = 65_536
+
 _LOAN_CONFLICT_KEYWORDS: tuple[str, ...] = (
     "loan",
     "borrow",
@@ -89,7 +95,10 @@ _LOAN_CONFLICT_KEYWORDS: tuple[str, ...] = (
     "restored",
     "restores",
     "disjoint",
-    "view",
+    "span view",
+    "borrowed view",
+    "returned view",
+    "already restored",
     "slice",
     "copyprefix",
     "span.length",
@@ -101,7 +110,8 @@ _LOAN_CONFLICT_KEYWORDS: tuple[str, ...] = (
     "'?'",
     "'out' parameter",
     "unexamined result",
-    "invariant",
+    "lifted invariant",
+    "unclosed invariant",
     "escaped",
     "moved",
     "cleanup",
@@ -277,6 +287,23 @@ def _find_smallest_span(parsed: object, offset: int) -> tuple[int, int]:
     return best if best is not None else (offset, offset)
 
 
+def _find_operation_span(parsed: object, offset: int, message: str = "") -> tuple[int, int]:
+    """Prefer the enclosing operation node (call, propagate, assignment, index, return) at ``offset``."""
+    preferred = (
+        {"propagate"}
+        if "'?'" in message
+        else {"call", "propagate", "assignment", "index", "return"}
+    )
+    best: tuple[int, int] | None = None
+    for node in _walk_nodes(parsed):
+        if node.get("kind") not in preferred:
+            continue
+        start, end = _span_tuple(node)
+        if start <= offset <= end and end > start and (best is None or (end - start) < (best[1] - best[0])):
+            best = (start, end)
+    return best if best is not None else _find_smallest_span(parsed, offset)
+
+
 def _unwrap_ast_root(parsed: object) -> Node | None:
     if not isinstance(parsed, dict):
         return None
@@ -428,9 +455,14 @@ def _stable_goal_id(kind: GoalKind, module_name: str, label: str, line: int, col
     return f"{module_name}:{kind}:{label}:{line}:{column}"
 
 
-def _is_loan_or_resource_error(error: HoldFastError) -> bool:
+def is_loan_or_resource_error(error: HoldFastError) -> bool:
+    """Return whether ``error`` reports a loan, copy-guard, cleanup, or exit-obligation refusal."""
     lowered = error.message.lower()
     return any(keyword in lowered for keyword in _LOAN_CONFLICT_KEYWORDS)
+
+
+def _is_loan_or_resource_error(error: HoldFastError) -> bool:
+    return is_loan_or_resource_error(error)
 
 
 def _collect_view_and_guard_spans(
@@ -470,7 +502,9 @@ def _collect_view_and_guard_spans(
         obligations.append(
             "copy-guard obligation: prove index/count bounds within dst.Length and src.Length and disjointness"
         )
-    # Find earlier view/slice bindings or guard clauses inside the enclosing callable.
+    owner_match = _OWNER_TARGET_RE.search(message)
+    owner_name = owner_match.group(1) if owner_match is not None else None
+    # Find earlier view/slice bindings, guard clauses, or conflicting owner mutations inside the callable.
     for node in _walk_nodes(callable_node):
         nkind = node.get("kind")
         nspan = _span_tuple(node)
@@ -481,9 +515,23 @@ def _collect_view_and_guard_spans(
             if (
                 ".Slice(" in ntext
                 or ".ReadOnly(" in ntext
-                or "in " in ntext
+                or "= in " in ntext
                 or "Ok(" in ntext
                 or "Ready(" in ntext
+            ):
+                spans.append(nspan)
+        elif (
+            owner_name is not None
+            and nkind in {"call", "assignment", "expression_statement"}
+            and not (primary_span[0] <= nspan[0] and nspan[1] <= primary_span[1])
+        ):
+            ntext = _node_text(source, nspan)
+            if (
+                f"{owner_name}.CopyPrefix(" in ntext
+                or f"{owner_name}.Fill(" in ntext
+                or f"{owner_name}.Write(" in ntext
+                or f"ref {owner_name}" in ntext
+                or re.search(rf"\b{re.escape(owner_name)}(?:\.[A-Za-z0-9_]+|\[[^\]]+\])\s*=", ntext) is not None
             ):
                 spans.append(nspan)
         elif nkind == "if" and ("copyprefix" in lowered_msg or "span index" in lowered_msg or "span indexed" in lowered_msg):
@@ -502,7 +550,7 @@ def _analyze_loan_diagnostic(
     callable_node: Node | None,
 ) -> tuple[tuple[tuple[int, int], ...], tuple[str, ...]]:
     offset = _line_col_to_offset(source, error.line, error.column)
-    primary_span = _find_smallest_span(parsed, offset)
+    primary_span = _find_operation_span(parsed, offset, error.message)
     conflict_spans: list[tuple[int, int]] = []
     if primary_span != (0, 0):
         conflict_spans.append(primary_span)
@@ -564,6 +612,50 @@ def _analyze_loan_diagnostic(
     # Deduplicate obligations while preserving order.
     dedup_obs = tuple(dict.fromkeys(obligations))
     return tuple(conflict_spans), dedup_obs
+
+
+def extract_loan_conflict(
+    source: bytes,
+    error: HoldFastError,
+    *,
+    mathematical_parser: Path | None = None,
+) -> dict[str, object] | None:
+    """Return bounded ``conflictSpans`` and ``exitObligations`` for a loan/cleanup refusal."""
+    if not is_loan_or_resource_error(error):
+        return None
+    parsed: object = {}
+    if mathematical_parser is not None and mathematical_parser.is_file():
+        with contextlib.suppress(OSError, HoldFastError, ValueError):
+            built = parser.Build(
+                mathematical_parser.parent,
+                mathematical_parser,
+                {"generated_sha256": {"holdfast-parser": file_sha256(mathematical_parser)}},
+            )
+            parsed = parser.parse_source(built, source, surface=True)
+    offset = _line_col_to_offset(source, error.line, error.column)
+    callable_node = _find_enclosing_callable(parsed, offset)
+    spans, obligations = _analyze_loan_diagnostic(parsed, source, error, callable_node)
+    if callable_node is None and not obligations:
+        _, fallback_obs = _collect_view_and_guard_spans({}, source, (0, 0), error.message)
+        obligations = tuple(dict.fromkeys(fallback_obs))
+    bounded_spans = [
+        [start, end]
+        for start, end in spans[:MAX_LOAN_CONFLICT_SPANS]
+        if 0 <= start <= end <= len(source)
+    ]
+    bounded_obs: list[str] = []
+    used_bytes = 0
+    for item in obligations[:MAX_LOAN_OBLIGATIONS]:
+        if not item:
+            continue
+        item_bytes = len(item.encode("utf-8"))
+        if used_bytes + item_bytes > MAX_LOAN_OBLIGATION_BYTES:
+            break
+        bounded_obs.append(item)
+        used_bytes += item_bytes
+    if not bounded_spans and not bounded_obs:
+        return None
+    return {"conflictSpans": bounded_spans, "exitObligations": bounded_obs}
 
 
 def _extract_check_blocks(statements_part: str) -> dict[str, str]:
@@ -1004,18 +1096,19 @@ class DiagnosticSession:
             return self._snapshot()
 
         if _is_loan_or_resource_error(error):
+            op_span = _find_operation_span(parsed_main, offset, error.message)
             conflict_spans, obligations = _analyze_loan_diagnostic(
                 parsed_main, self.source, error, callable_node
             )
             ctx_facts = _extract_callable_context(callable_node, offset, self.source)
-            src_op = _node_text(self.source, span)
+            src_op = _node_text(self.source, op_span)
             prop = f"{src_op}: {error.message}" if src_op else error.message
             goal = GoalRecord(
                 goal_id=_stable_goal_id("loan-conflict", module_label, "loan", error.line, error.column),
                 kind="loan-conflict",
                 line=error.line,
                 column=error.column,
-                span=span,
+                span=op_span,
                 proposition=prop,
                 local_facts=(*ctx_facts, *obligations),
                 status="refused",
@@ -1587,3 +1680,473 @@ class DiagnosticSession:
             "refused_count": len(refused_goals),
             "rocqchk_verified": rocqchk_ok,
         }
+
+
+def _require_diag(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(message)
+
+
+def _qualify_release_fixture(root: Path, *, replay_rocq: bool) -> dict[str, object]:
+    fixture_path = root / "examples" / "first_slice.hf"
+    baseline_src = fixture_path.read_bytes()
+
+    baseline_session = DiagnosticSession()
+    baseline_session.update_document(baseline_src)
+    baseline_res = baseline_session.check_current(root, replay_rocq=replay_rocq)
+    _require_diag(
+        baseline_res.status == "discharged" and len(baseline_res.certificates) >= 1
+        and all(goal.status == "discharged" for goal in baseline_res.goals),
+        f"release fixture baseline did not discharge cleanly: {baseline_res.status}",
+    )
+    baseline_replayed = False
+    if replay_rocq:
+        with patch.object(elaborate, "elaborate", side_effect=AssertionError("proof search ran during replay")):
+            ok_rep, rep_msg = baseline_session.replay_saved_certificate(
+                baseline_res.certificates[0], baseline_src
+            )
+        _require_diag(ok_rep, f"release fixture certificate replay failed: {rep_msg}")
+        baseline_replayed = True
+
+    # (a) Inclusive copy-guard & live-slice conflict on mutated release fixture.
+    copy_count_mutant = baseline_src.replace(
+        b"payloadView.CopyPrefix(pktPayload, payloadLen);",
+        b"payloadView.CopyPrefix(pktPayload, payloadLen + 1);",
+    )
+    _require_diag(copy_count_mutant != baseline_src, "release fixture CopyPrefix target changed")
+    diag_session = DiagnosticSession()
+    diag_session.update_document(copy_count_mutant)
+    copy_guard_res = diag_session.check_current(root, replay_rocq=False)
+    _require_diag(
+        copy_guard_res.status == "refused" and len(copy_guard_res.goals) == 1,
+        f"expected refused copy-guard goal on mutated release fixture: {copy_guard_res}",
+    )
+    cg_goal = copy_guard_res.goals[0]
+    _require_diag(
+        cg_goal.kind == "loan-conflict"
+        and len(cg_goal.conflict_spans) >= 2
+        and cg_goal.proposition.startswith("payloadView.CopyPrefix(pktPayload, payloadLen + 1):")
+        and "Span.CopyPrefix count <= dst.Length" in cg_goal.proposition
+        and any("copy-guard obligation" in fact for fact in cg_goal.local_facts),
+        f"copy-guard release mutant missed spans, rule ordering, or obligation: {cg_goal}",
+    )
+
+    live_copy_mutant = baseline_src.replace(
+        b"private Unit CopyPacketToDst(ref Span<byte> dst, in Span<byte> pkt, usize payloadLen)\n"
+        b"    requires dst.CanRead\n"
+        b"    requires dst.CanWrite\n"
+        b"    requires pkt.CanRead\n"
+        b"    requires dst.Length >= 8\n"
+        b"    requires pkt.Length >= 4\n"
+        b"    requires dst.Disjoint(pkt)\n"
+        b"    requires payloadLen <= 4\n"
+        b"    requires 4 + payloadLen <= pkt.Length\n"
+        b"    requires 4 + payloadLen <= dst.Length\n"
+        b"{\n"
+        b"    var payloadView = dst.Slice(4, payloadLen);\n"
+        b"    let pktPayload = pkt.Slice(4, payloadLen);\n"
+        b"    payloadView.CopyPrefix(pktPayload, payloadLen);\n"
+        b"}",
+        b"private byte CopyPacketToDst(ref Span<byte> dst, in Span<byte> pkt, usize payloadLen)\n"
+        b"    requires dst.CanRead\n"
+        b"    requires dst.CanWrite\n"
+        b"    requires pkt.CanRead\n"
+        b"    requires dst.Length >= 8\n"
+        b"    requires pkt.Length >= 4\n"
+        b"    requires dst.Disjoint(pkt)\n"
+        b"    requires 1 <= payloadLen && payloadLen <= 4\n"
+        b"    requires 4 + payloadLen <= pkt.Length\n"
+        b"    requires 4 + payloadLen <= dst.Length\n"
+        b"{\n"
+        b"    let prefix = dst.Slice(0usize, 4usize).ReadOnly();\n"
+        b"    let pktPayload = pkt.Slice(4, payloadLen);\n"
+        b"    dst.CopyPrefix(pktPayload, payloadLen);\n"
+        b"    return prefix[0usize];\n"
+        b"}",
+    ).replace(
+        b"    CopyPacketToDst(ref dst, in pkt, payloadLen);",
+        b"    let _copied = CopyPacketToDst(ref dst, in pkt, payloadLen);",
+    )
+    _require_diag(live_copy_mutant != baseline_src, "release fixture live-copy target changed")
+    diag_session.update_document(live_copy_mutant)
+    live_copy_res = diag_session.check_current(root, replay_rocq=False)
+    _require_diag(
+        live_copy_res.status == "refused" and len(live_copy_res.goals) == 1,
+        f"expected refused live-slice copy goal on mutated release fixture: {live_copy_res}",
+    )
+    lc_goal = live_copy_res.goals[0]
+    _require_diag(
+        lc_goal.kind == "loan-conflict"
+        and len(lc_goal.conflict_spans) >= 3
+        and lc_goal.proposition.startswith("prefix[0usize]:")
+        and "cannot prove Span view read is disjoint from an update to 'dst'" in lc_goal.proposition
+        and any("restore borrowed view" in fact for fact in lc_goal.local_facts),
+        f"live-slice copy mutant missed conflicting spans or restoration obligation: {lc_goal}",
+    )
+
+    # (b) Early-exit cleanup conflict (PreparationOpen / uninitialized out parameter on '?' propagation).
+    cleanup_mutant = baseline_src + (
+        b"\npublic union PrepStatus { PreparationOpen; PreparationClosed; }\n"
+        b"public Result<ValidatedPacket<'dst>, ValidationError> PrepareAndInspectCleanup<region 'dst>(\n"
+        b"    ref<'dst> Span<byte> dst,\n"
+        b"    in Span<byte> pkt,\n"
+        b"    PrepStatus entryToken,\n"
+        b"    out PrepStatus exitToken)\n"
+        b"    requires entryToken is PreparationOpen\n"
+        b"{\n"
+        b"    let packet = PrepareAndValidatePacket(ref dst, in pkt)?;\n"
+        b"    exitToken = PreparationClosed;\n"
+        b"    return Ok(packet);\n"
+        b"}\n"
+    )
+    diag_session.update_document(cleanup_mutant)
+    cleanup_res = diag_session.check_current(root, replay_rocq=False)
+    _require_diag(
+        cleanup_res.status == "refused" and len(cleanup_res.goals) == 1,
+        f"expected refused cleanup goal on mutated release fixture: {cleanup_res}",
+    )
+    cl_goal = cleanup_res.goals[0]
+    _require_diag(
+        cl_goal.kind == "loan-conflict"
+        and len(cl_goal.conflict_spans) >= 2
+        and "'?' early exit" in cl_goal.proposition
+        and "exitToken" in cl_goal.proposition
+        and any("requires entryToken is PreparationOpen" in fact for fact in cl_goal.local_facts)
+        and any("exit obligation: initialize 'out' parameter 'exitToken'" in fact for fact in cl_goal.local_facts),
+        f"cleanup release mutant missed spans or exit obligation: {cl_goal}",
+    )
+
+    # (c) Post-match parent mutation while Ready returned view remains live.
+    post_match_mutant = baseline_src + (
+        b"\npublic record Workspace(u32 Low, u32 High);\n"
+        b"public union InspectState<T> {\n"
+        b"    Ready(T item);\n"
+        b"    Rejected;\n"
+        b"}\n"
+        b"public u32 MutateWorkspaceAfterReady(ref Workspace ws, bool ok)\n"
+        b"    effects writes(ws)\n"
+        b"{\n"
+        b"    let wsView = in ws.Low;\n"
+        b"    let outcome = if (ok) Ready(wsView) else Rejected;\n"
+        b"    match (outcome) {\n"
+        b"        Ready(v) => {\n"
+        b"            ws.Low = 9u32;\n"
+        b"            return v;\n"
+        b"        },\n"
+        b"        Rejected => {\n"
+        b"            return 0u32;\n"
+        b"        },\n"
+        b"    }\n"
+        b"}\n"
+    )
+    diag_session.update_document(post_match_mutant)
+    post_match_res = diag_session.check_current(root, replay_rocq=False)
+    _require_diag(
+        post_match_res.status == "refused" and len(post_match_res.goals) == 1,
+        f"expected refused post-match goal on mutated release fixture: {post_match_res}",
+    )
+    pm_goal = post_match_res.goals[0]
+    _require_diag(
+        pm_goal.kind == "loan-conflict"
+        and len(pm_goal.conflict_spans) >= 3
+        and pm_goal.proposition.startswith("ws.Low = 9u32")
+        and "suspended-parent" in pm_goal.proposition
+        and any("exit restoration: restore loan 'wsView'" in fact for fact in pm_goal.local_facts),
+        f"post-match release mutant missed origin/conflict/live-use spans or restoration duty: {pm_goal}",
+    )
+
+    return {
+        "fixture": "examples/first_slice.hf",
+        "baseline_goals": len(baseline_res.goals),
+        "baseline_certificates": len(baseline_res.certificates),
+        "baseline_replayed": baseline_replayed,
+        "copy_guard_conflict_spans": len(cg_goal.conflict_spans),
+        "live_slice_conflict_spans": len(lc_goal.conflict_spans),
+        "cleanup_conflict_spans": len(cl_goal.conflict_spans),
+        "post_match_conflict_spans": len(pm_goal.conflict_spans),
+    }
+
+
+def _qualify_holes_and_budget(root: Path, *, replay_rocq: bool) -> tuple[dict[str, object], dict[str, object]]:
+    holes_src = (
+        b"module OpenHoles;\n"
+        b"public lemma Bound(Nat n)\n"
+        b"    requires n == 4\n"
+        b"    ensures n == 4\n"
+        b"    proof {\n"
+        b"        assert n == 4 by ?bound;\n"
+        b"    }\n"
+        b"public definition (Nat, bool) Pair() => (?item, ?item);\n"
+    )
+    hole_session = DiagnosticSession()
+    hole_session.update_document(holes_src)
+    unresolved = hole_session.check_current(root, replay_rocq=replay_rocq)
+    _require_diag(
+        unresolved.status == "unresolved"
+        and not unresolved.certificates
+        and [(g.kind, g.line, g.column, g.proposition, g.status) for g in unresolved.goals]
+        == [
+            ("hole", 6, 26, "Eq(Nat, n, 4)", "unresolved"),
+            ("hole", 8, 42, "Nat", "unresolved"),
+            ("hole", 8, 49, "bool", "unresolved"),
+        ]
+        and "n: Nat" in unresolved.goals[0].local_facts,
+        f"typed-hole contextual diagnostics failed: {unresolved}",
+    )
+    repaired_holes = holes_src.replace(b" by ?bound", b"").replace(b"(?item, ?item)", b"(4, true)")
+    hole_session.update_document(repaired_holes)
+    discharged = hole_session.check_current(root, replay_rocq=replay_rocq)
+    _require_diag(
+        discharged.status == "discharged"
+        and all(g.status == "discharged" for g in discharged.goals)
+        and (not replay_rocq or bool(discharged.certificates)),
+        f"repaired holes failed discharge: {discharged}",
+    )
+
+    chain_src = (
+        b"module SearchBudget;\n"
+        b"public Nat BoundedChain(\n"
+        b"    Nat n0, Nat n1, Nat n2, Nat n3,\n"
+        b"    Fn(Nat n) -> type[Eq<bool>(n0 <= n3, true)] supplied)\n"
+        b"{\n"
+        b"    if (n0 <= n1) {\n"
+        b"        if (n1 <= n2) {\n"
+        b"            if (n2 <= n3) {\n"
+        b"                assert n0 <= n3;\n"
+        b"                return n0;\n"
+        b"            } else { return n0; }\n"
+        b"        } else { return n0; }\n"
+        b"    } else { return n0; }\n"
+        b"}\n"
+    )
+    tight = SearchBudget(max_nat_bound_joins=0)
+    budget_session = DiagnosticSession(budget=tight)
+    budget_session.update_document(chain_src, budget=tight)
+    exhausted = budget_session.check_current(root, replay_rocq=replay_rocq)
+    _require_diag(
+        exhausted.status == "pending-budget-exhausted"
+        and not exhausted.certificates
+        and len(exhausted.goals) == 1
+        and exhausted.goals[0].hit_limit is not None
+        and "exhausted 0 Nat bound joins" in exhausted.goals[0].hit_limit,
+        f"budget exhaustion did not preserve residual goal and hit_limit: {exhausted}",
+    )
+    sufficient = SearchBudget(max_nat_bound_joins=256)
+    budget_session.update_document(chain_src, budget=sufficient)
+    auto_ok = budget_session.check_current(root, replay_rocq=replay_rocq)
+    _require_diag(auto_ok.status == "discharged", f"sufficient budget failed: {auto_ok}")
+    explicit_src = chain_src.replace(b"assert n0 <= n3;", b"assert n0 <= n3 by supplied(n3);")
+    budget_session.update_document(explicit_src, budget=tight)
+    explicit_ok = budget_session.check_current(root, replay_rocq=replay_rocq)
+    _require_diag(explicit_ok.status == "discharged", f"explicit lemma failed under tight budget: {explicit_ok}")
+
+    return (
+        {
+            "unresolved_goals": len(unresolved.goals),
+            "repaired_status": discharged.status,
+        },
+        {
+            "exhausted_status": exhausted.status,
+            "hit_limit": exhausted.goals[0].hit_limit,
+            "sufficient_budget_status": auto_ok.status,
+            "explicit_lemma_status": explicit_ok.status,
+        },
+    )
+
+
+def _qualify_invalidation_and_replay(
+    root: Path, *, replay_rocq: bool,
+) -> tuple[dict[str, object], dict[str, object]]:
+    good_src = (
+        b"module QualifyInvalidation;\n"
+        b"public Nat Joined(Nat n, Nat m, Nat k) {\n"
+        b"    if (n < m) {\n"
+        b"        if (k < m) {\n"
+        b"            return n;\n"
+        b"        } else {\n"
+        b"            assert n < k;\n"
+        b"            return n;\n"
+        b"        }\n"
+        b"    } else {\n"
+        b"        return n;\n"
+        b"    }\n"
+        b"}\n"
+    )
+    bad_src = good_src.replace(b"if (k < m)", b"if (m < k)")
+    session = DiagnosticSession()
+    session.update_document(good_src)
+    baseline = session.check_current(root, replay_rocq=replay_rocq)
+    _require_diag(
+        baseline.status == "discharged" and len(baseline.certificates) == 1,
+        f"invalidation baseline failed: {baseline}",
+    )
+    saved_cert = baseline.certificates[0]
+
+    # Edit withdraws retained acceptance before recheck.
+    session.update_document(bad_src)
+    _require_diag(
+        session.status == "stale-withdrawn"
+        and all(goal.status == "stale-withdrawn" for goal in session.goals)
+        and all(cert.status == "stale-withdrawn" for cert in session.certificates),
+        f"edit did not withdraw retained verdict: {session.status}",
+    )
+    stale_ok, stale_reason = session.replay_saved_certificate(saved_cert, bad_src)
+    _require_diag(
+        not stale_ok and "stale-withdrawn" in stale_reason,
+        f"stale certificate replayed on mutated source: {stale_reason}",
+    )
+
+    # Concurrent late reply from old generation is rejected without reviving stale verdict.
+    entered = threading.Event()
+    release = threading.Event()
+    session.update_document(good_src)
+    if replay_rocq:
+        real_audit = _run_rocq_audit
+
+        def delayed_audit(
+            gallina: str, module_name: str, targets: Sequence[str], *, check_kernel: bool,
+        ) -> dict[str, str]:
+            entered.set()
+            _require_diag(release.wait(timeout=30), "concurrent audit release timed out")
+            return real_audit(gallina, module_name, targets, check_kernel=check_kernel)
+
+        with patch("toolchain.diagnostic_session._run_rocq_audit", side_effect=delayed_audit), ThreadPoolExecutor() as pool:
+            in_flight = pool.submit(session.check_current, root, replay_rocq=True)
+            try:
+                _require_diag(entered.wait(timeout=30), "concurrent audit never started")
+                current_gen = session.update_document(bad_src)
+                current = session.check_current(root, replay_rocq=True)
+            finally:
+                release.set()
+            after = in_flight.result(timeout=30)
+    else:
+        real_elab = DiagnosticSession._elaborate_current
+
+        def delayed_elab(
+            self_sess: DiagnosticSession, target_root: Path,
+        ) -> tuple[object, dict[str, CheckedElaboration], str]:
+            if self_sess.source == good_src:
+                entered.set()
+                _require_diag(release.wait(timeout=30), "concurrent elaboration release timed out")
+            return real_elab(self_sess, target_root)
+
+        with patch.object(
+            DiagnosticSession, "_elaborate_current", autospec=True, side_effect=delayed_elab
+        ), ThreadPoolExecutor() as pool:
+            in_flight = pool.submit(session.check_current, root, replay_rocq=False)
+            try:
+                _require_diag(entered.wait(timeout=30), "concurrent elaboration never started")
+                current_gen = session.update_document(bad_src)
+                current = session.check_current(root, replay_rocq=False)
+            finally:
+                release.set()
+            after = in_flight.result(timeout=30)
+
+    _require_diag(
+        current.status == "unresolved"
+        and after.generation == current_gen
+        and after.status == "unresolved"
+        and not after.certificates
+        and session.status == "unresolved"
+        and session.dropped_stale_replies >= 1,
+        f"late worker reply corrupted current generation state: {after}, dropped={session.dropped_stale_replies}",
+    )
+
+    invalidation_report: dict[str, object] = {
+        "stale_withdrawn_on_edit": True,
+        "dropped_stale_replies": session.dropped_stale_replies,
+        "current_generation": current_gen,
+        "current_status": session.status,
+    }
+
+    if not replay_rocq:
+        return invalidation_report, {"rocq_replayed": False}
+
+    # Search-off Rocq 9.3.0 replay + rocqchk + raw Rocq rejection on mutated proposition + opaque provider refactor.
+    with patch.object(elaborate, "elaborate", side_effect=AssertionError("proof search ran during replay")):
+        replayed_ok, replay_msg = session.replay_saved_certificate(saved_cert, good_src)
+    _require_diag(replayed_ok, f"search-off Rocq replay failed: {replay_msg}")
+
+    raw_ok, raw_msg = session.force_replay_raw(
+        saved_cert,
+        "forall n m k, Nat.ltb n m = true -> Nat.ltb m k = false -> Nat.ltb n k = true",
+    )
+    _require_diag(not raw_ok and "expected to have type" in raw_msg, f"raw Rocq accepted mutated prop: {raw_msg}")
+
+    baseline_provider = (
+        b"module Provider;\n"
+        b"private definition Nat Chosen() => 3;\n"
+        b"public Nat Capacity() ensures result >= 1 { return Chosen(); }\n"
+    )
+    candidate_provider = (
+        b"module Provider;\n"
+        b"private record Limit(Nat Available);\n"
+        b"private definition Nat Chosen() => Limit(4).Available;\n"
+        b"public Nat Capacity() ensures result >= 1 { return Chosen(); }\n"
+    )
+    client_source = (
+        b"module Client;\n"
+        b"import Provider;\n"
+        b"public lemma PublishedLowerBound()\n"
+        b"    ensures (Provider.Capacity() >= 1) == true\n"
+        b"    proof { assert (Provider.Capacity() >= 1) == true; }\n"
+        b"public Nat CheckInline() { assert (Provider.Capacity() >= 1) == true; return 1; }\n"
+    )
+    opaque_reuse = session.evaluate_private_refactor(
+        root, baseline_provider, candidate_provider, client_source
+    )
+    _require_diag(
+        opaque_reuse["rocqchk_verified"] is True
+        and opaque_reuse["replayed_count"] == 2
+        and opaque_reuse["rediscovered_count"] == 0,
+        f"opaque provider refactor failed witness reuse: {opaque_reuse}",
+    )
+
+    strengthened_provider = (
+        b"module Provider;\n"
+        b"public Nat Capacity()\n"
+        b"    ensures result >= 2\n"
+        b"    ensures result >= 1\n"
+        b"{ return 3; }\n"
+    )
+    base_contract_provider = (
+        b"module Provider;\n"
+        b"public Nat Capacity() ensures result >= 1 { return 3; }\n"
+    )
+    contract_client = (
+        b"module Client;\n"
+        b"import Provider;\n"
+        b"public Nat CheckCapacity() { assert (Provider.Capacity() >= 1) == true; return 1; }\n"
+    )
+    opaque_rediscover = session.evaluate_private_refactor(
+        root, base_contract_provider, strengthened_provider, contract_client
+    )
+    _require_diag(
+        opaque_rediscover["rocqchk_verified"] is True
+        and opaque_rediscover["rediscovered_count"] == 1
+        and opaque_rediscover["replayed_count"] == 0,
+        f"strengthened contract failed witness invalidation/rediscovery: {opaque_rediscover}",
+    )
+
+    return invalidation_report, {
+        "rocq_replayed": True,
+        "search_off_replay": replayed_ok,
+        "raw_mutated_proposition_rejected": not raw_ok,
+        "opaque_replayed_count": opaque_reuse["replayed_count"],
+        "opaque_rediscovered_count": opaque_rediscover["rediscovered_count"],
+    }
+
+
+def qualify_diagnostic_session(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
+    """Run the complete Q25au release-fixture, typed-hole, budget, invalidation, and Rocq replay gate."""
+    release_report = _qualify_release_fixture(root, replay_rocq=replay_rocq)
+    holes_report, budget_report = _qualify_holes_and_budget(root, replay_rocq=replay_rocq)
+    invalidation_report, replay_report = _qualify_invalidation_and_replay(root, replay_rocq=replay_rocq)
+    return {
+        "qualified": True,
+        "release_fixture": release_report,
+        "typed_holes": holes_report,
+        "budget_exhaustion": budget_report,
+        "invalidation_and_late_reply": invalidation_report,
+        "rocq_replay_and_opaque_refactor": replay_report,
+    }
