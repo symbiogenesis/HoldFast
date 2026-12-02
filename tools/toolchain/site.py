@@ -5,6 +5,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import partial
 from html import escape
 from pathlib import Path
 from textwrap import shorten
@@ -19,7 +20,14 @@ from markdown_it.utils import EnvType, OptionsDict
 
 from toolchain import site_monaco
 from toolchain.site_highlight import CodeHighlighter
-from toolchain.site_links import COMMON_STYLESHEET, SitePaths, add_heading_ids, relative_route
+from toolchain.site_links import (
+    COMMON_STYLESHEET,
+    LLMS_INDEX,
+    SitePaths,
+    add_heading_ids,
+    relative_route,
+)
+from toolchain.site_markdown import rewrite_markdown
 
 SITE_URL = "https://symbiogenesis.github.io/HoldFast/"
 _SITE_NAME = "HoldFast Playground"
@@ -40,6 +48,7 @@ _GUIDES = {
 _NAV = {**_GUIDES, "documentation/": "Documentation"}
 _CONTENT_TYPES = {
     ".html": _HTML,
+    ".md": "text/markdown; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".mjs": "text/javascript; charset=utf-8",
@@ -83,8 +92,12 @@ def build_site(root: Path, *, require_monaco: bool = False) -> dict[str, SiteFil
             data = common_css + b"\n" + data
         files[destination] = SiteFile(data, _CONTENT_TYPES.get(Path(destination).suffix, "application/octet-stream"))
     for source, route in paths.page_routes.items():
-        data = article_builder.build_page(source, _source_path(root, source).read_text(encoding="utf-8"))
+        markdown = _source_path(root, source).read_text(encoding="utf-8")
+        data = article_builder.build_page(source, markdown)
         files[route + "index.html"] = SiteFile(data.encode("utf-8"), _HTML)
+        export = rewrite_markdown(markdown, partial(paths.rewrite_url, source))
+        files[route + "index.md"] = SiteFile(export.encode("utf-8"), _CONTENT_TYPES[".md"])
+    files[LLMS_INDEX] = SiteFile(_llms_index(paths).encode("utf-8"), _CONTENT_TYPES[".txt"])
     sitemap = ElementTree.Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
     for route in sorted({"", *paths.page_routes.values()}):
         url = ElementTree.SubElement(sitemap, "url")
@@ -93,6 +106,40 @@ def build_site(root: Path, *, require_monaco: bool = False) -> dict[str, SiteFil
     files["sitemap.xml"] = SiteFile(ElementTree.tostring(sitemap, encoding="utf-8", xml_declaration=True) + b"\n",
                                    _CONTENT_TYPES[".xml"])
     return files
+
+
+def _llms_index(paths: SitePaths) -> str:
+    def markdown_url(source: str) -> str:
+        return SITE_URL + quote(paths.page_routes[source]) + "index.md"
+
+    return f"""# HoldFast
+
+> HoldFast is a systems programming language with ownership, borrowing, and mathematical proofs.
+
+Use the language reference and surface grammar for language rules. The first-release contract
+defines the supported release boundary. The project plan tracks implementation and qualification work.
+
+## Start here
+
+- [Documentation index]({markdown_url('docs/README.md')}): Browse the language, tooling, assurance, and extension documents.
+- [Language reference]({markdown_url('docs/language/reference.md')}): Syntax, semantics, and tool coverage.
+- [Surface grammar]({markdown_url('docs/language/surface-grammar.md')}): Lexical rules, grammar, and formatting.
+- [First-release contract]({markdown_url('docs/language/first-release.md')}): Release scope and qualification requirements.
+
+## Language guides
+
+- [Borrow checking]({markdown_url('docs/borrow-checking/index.md')}): Ownership transfers, parameter modes, and loan lifetimes.
+- [Graded types]({markdown_url('docs/graded-types/index.md')}): Exact, bounded, and type-only uses.
+- [Dependent types]({markdown_url('docs/dependent-types/index.md')}): Length-indexed vectors and checked indexing.
+- [Formal verification]({markdown_url('docs/formal-verification/index.md')}): Contracts, proof obligations, and Rocq replay.
+
+## Tooling and project status
+
+- [Mathematical elaborator]({markdown_url('docs/tooling/elaboration-prototype.md')}): Supported dependent mathematics and proof replay.
+- [Verification strategy]({markdown_url('docs/assurance/verification-strategy.md')}): Mechanization and evidence boundaries.
+- [Project plan]({markdown_url('PLAN.md')}): Outstanding work and acceptance conditions.
+- [HoldFast Playground]({SITE_URL}): Interactive browser examples.
+"""
 
 
 def _homepage(html: bytes, *, with_monaco: bool) -> bytes:
@@ -294,6 +341,7 @@ def _page_html(*, route: str, title: str, description: str, schema: dict[str, st
     home = escape(relative_route(route, ""))
     icon = escape(relative_route(route, "holdfast-icon.svg"))
     topic_style = escape(relative_route(route, "topic.css"))
+    llms = escape(relative_route(route, LLMS_INDEX))
     nav = []
     for path, label in _NAV.items():
         current = ' aria-current="page"' if path == route else ""
@@ -309,6 +357,8 @@ def _page_html(*, route: str, title: str, description: str, schema: dict[str, st
     <title>{title}</title>
     <meta name="description" content="{description}">
     <link rel="canonical" href="{canonical}">
+    <link rel="describedby" href="{llms}">
+    <link rel="alternate" type="text/markdown" href="index.md">
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="{_SITE_NAME}">
     <meta property="og:title" content="{title}">
@@ -342,7 +392,9 @@ def _page_html(*, route: str, title: str, description: str, schema: dict[str, st
 {toc}
 {content}
             </div>
-            <footer class="topic-source"><a href="{escape(source_url)}">View Markdown on GitHub</a></footer>
+            <footer class="topic-source">
+                <a href="index.md">Read Markdown</a> · <a href="{escape(source_url)}">View source on GitHub</a>
+            </footer>
         </article>
     </main>
 </body>

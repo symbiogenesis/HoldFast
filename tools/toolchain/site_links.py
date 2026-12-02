@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 REPOSITORY_URL = "https://github.com/symbiogenesis/HoldFast"
 COMMON_STYLESHEET = "docs/common.css"
+LLMS_INDEX = "llms.txt"
 _REPOSITORY_PATH = urlsplit(REPOSITORY_URL).path.casefold()
 _HOME = "docs/index.html"
 
@@ -51,20 +52,22 @@ class SitePaths:
             for name in (*index.files, *index.gitlinks)
             for parent in PurePosixPath(name).parents
         } | index.gitlinks.keys()
-        outputs: dict[str, str] = {"sitemap.xml": "generated sitemap"}
+        outputs = {"sitemap.xml": "generated sitemap", LLMS_INDEX: "generated agent index"}
         for source in sorted(self._tracked):
             route = _document_route(source)
             if route is not None:
                 self.page_routes[source] = route
-                output = route + "index.html"
+                destinations = (route + "index.html", route + "index.md")
             elif source.startswith("docs/") and source not in {"docs/sitemap.xml", COMMON_STYLESHEET}:
                 output = source.removeprefix("docs/")
                 self.asset_paths[source] = output
+                destinations = (output,)
             else:
                 continue
-            if output in outputs:
-                raise ValueError(f"site path {output} is shared by {outputs[output]} and {source}")
-            outputs[output] = source
+            for output in destinations:
+                if output in outputs:
+                    raise ValueError(f"site path {output} is shared by {outputs[output]} and {source}")
+                outputs[output] = source
 
     def repository_source_url(self, source: str) -> str:
         if source == ".":

@@ -11,10 +11,12 @@ from urllib.parse import unquote, urljoin, urlsplit
 from xml.etree import ElementTree
 
 from markdown_it import MarkdownIt
+from markdown_it.token import Token
 
 from tests.harness import TOOLS, Case, ensure
 from toolchain.corpus import read_index
 from toolchain.site import SiteFile, build_site
+from toolchain.site_markdown import rewrite_markdown
 
 _SITE = "https://symbiogenesis.github.io/HoldFast/"
 _REPO = "https://github.com/symbiogenesis/HoldFast"
@@ -39,6 +41,8 @@ class _Page(HTMLParser):
     def __init__(self, source: bytes) -> None:
         super().__init__()
         self.canonical: list[str] = []
+        self.described_by: list[str] = []
+        self.markdown_alternates: list[str] = []
         self.descriptions: list[str] = []
         self.robots: list[str] = []
         self.social: dict[str, str] = {}
@@ -99,6 +103,10 @@ class _Page(HTMLParser):
                 self.links.add(href)
             if tag == "link" and values.get("rel") == "canonical":
                 self.canonical.append(href)
+            if tag == "link" and values.get("rel") == "describedby":
+                self.described_by.append(href)
+            if tag == "link" and values.get("rel") == "alternate" and values.get("type") == "text/markdown":
+                self.markdown_alternates.append(href)
             if tag == "link" and values.get("rel") in {"stylesheet", "icon"}:
                 self.resources.add(href)
             if tag == "link" and values.get("rel") == "stylesheet":
@@ -160,12 +168,29 @@ def _local_link(url: str, reference: str) -> tuple[str, str] | None:
     return unquote(target.path.removeprefix(site.path)), unquote(target.fragment)
 
 
+def _check_links(url: str, references: set[str]) -> None:
+    pages = _pages()
+    for reference in references:
+        local = _local_link(url, reference)
+        if local is None:
+            continue
+        relative, fragment = local
+        if relative and relative + "/" in pages:
+            relative += "/"
+        route = relative.removesuffix("index.html")
+        destination = route + "index.html" if route in pages else relative
+        ensure(destination in _artifact(), f"{url}: missing published target {reference}")
+        if fragment:
+            anchor_route = route.removesuffix("index.md")
+            if anchor_route in pages:
+                ensure(fragment in pages[anchor_route].ids, f"{url}: missing fragment in {reference}")
+
+
 def _published_pages() -> None:
     pages = _pages()
     expected = _expected_routes()
     ensure(set(pages) == expected,
            f"missing page routes {expected - pages.keys()}, unexpected routes {pages.keys() - expected}")
-    ensure(not any(path.endswith(".md") for path in _artifact()), "the artifact contains Markdown alongside HTML")
     titles: set[str] = set()
     descriptions: set[str] = set()
     for path, page in pages.items():
@@ -185,18 +210,7 @@ def _published_pages() -> None:
         ensure(not path or not page.scripts, f"{url}: article must render without scripts")
         titles.add(page.title.strip())
         descriptions.update(page.descriptions)
-        for reference in page.links | page.resources:
-            local = _local_link(url, reference)
-            if local is None:
-                continue
-            relative, fragment = local
-            if relative and relative + "/" in pages:
-                relative += "/"
-            route = relative.removesuffix("index.html")
-            destination = route + "index.html" if route in pages else relative
-            ensure(destination in _artifact(), f"{url}: missing published target {reference}")
-            if fragment and route in pages:
-                ensure(fragment in pages[route].ids, f"{url}: missing fragment in {reference}")
+        _check_links(url, page.links | page.resources)
 
     ensure(len(titles) == len(descriptions) == len(pages), "search titles and descriptions must be unique")
     links = {urljoin(_SITE, link) for link in pages[""].links}
@@ -275,6 +289,91 @@ def _markdown_rendering() -> None:
                for code in strategy.code), "plain-text diagrams must render without syntax token spans")
 
 
+def _markdown_links(tokens: list[Token]) -> set[str]:
+    links: set[str] = set()
+    for token in tokens:
+        if token.type in {"link_open", "image"}:
+            url = token.attrGet("href" if token.type == "link_open" else "src")
+            if isinstance(url, str) and url:
+                links.add(url)
+        if token.children is not None:
+            links.update(_markdown_links(token.children))
+    return links
+
+
+def _agent_discovery() -> None:
+    files = _artifact()
+    pages = _pages()
+    parser = MarkdownIt("commonmark", {"html": True}).enable(["table", "strikethrough"])
+    index_url = _SITE + "llms.txt"
+    index = files["llms.txt"]
+    ensure(index.content_type == "text/plain; charset=utf-8", "llms.txt must be served as UTF-8 plain text")
+    index_tokens = parser.parse(index.body.decode("utf-8"))
+    headings = [token.tag for token in index_tokens if token.type == "heading_open"]
+    ensure(headings[:1] == ["h1"] and headings.count("h1") == 1 and "h2" in headings
+           and any(token.type == "blockquote_open" for token in index_tokens),
+           "llms.txt must have a title, summary, and sections")
+    index_links = _markdown_links(index_tokens)
+    ensure({_SITE + path for path in ("documentation/index.md", "language/reference/index.md", "plan/index.md")}
+           <= index_links, "llms.txt must link directly to Markdown for documentation, language rules, and project status")
+    _check_links(index_url, index_links)
+
+    expected = {route + "index.md" for route in _expected_routes() if route}
+    ensure({path for path in files if path.endswith(".md")} == expected,
+           "every Markdown-backed article must have exactly one published Markdown file")
+    for route, page in pages.items():
+        url = _SITE + route
+        ensure([urljoin(url, link) for link in page.described_by] == [index_url],
+               f"{url}: must advertise llms.txt in a describedby link")
+        page_links = {urljoin(url, reference) for reference in page.links}
+        if not route:
+            ensure(index_url in page_links, "the Playground must link to llms.txt")
+            continue
+        path = route + "index.md"
+        markdown_url = _SITE + path
+        ensure([urljoin(url, link) for link in page.markdown_alternates] == [markdown_url]
+               and markdown_url in page_links, f"{url}: must advertise and link to its own Markdown")
+        asset = files[path]
+        ensure(asset.content_type == "text/markdown; charset=utf-8", f"{path}: wrong Markdown content type")
+        tokens = parser.parse(asset.body.decode("utf-8"))
+        _check_links(markdown_url, _markdown_links(tokens))
+
+    guide_path = "borrow-checking/index.md"
+    authored = parser.parse((_ROOT / "docs" / guide_path).read_text(encoding="utf-8"))
+    guide_source = files[guide_path].body.decode("utf-8")
+    guide = parser.parse(guide_source)
+    ensure([(token.info, token.content) for token in guide if token.type == "fence"]
+           == [(token.info, token.content) for token in authored if token.type == "fence"],
+           "the Markdown export must preserve HoldFast fence labels and bodies")
+    ensure(sum(token.type == "table_open" for token in guide) >= 2
+           and '<a id="disjoint-loans"></a>' in guide_source.splitlines(),
+           "the Markdown export must preserve tables and explicit anchors")
+    guide_links = {urljoin(_SITE + guide_path, link) for link in _markdown_links(guide)}
+    ensure({_SITE + "language/reference/#loans-and-parameter-modes",
+            _REPO + "/blob/main/tools/tests/fixtures/nested-indexed-invalidation.hf"} <= guide_links,
+           "the Markdown export must rewrite section and source links to their published destinations")
+
+
+def _markdown_destination_spans() -> None:
+    source = r"""`[example](literal.md)` and [![alt](image.png)](page.md "Title").
+
+<!-- [comment](literal.md) -->
+
+| Label | Target |
+| --- | --- |
+| `a\|b` | [Open][note] and [View](table.md) |
+
+[note]:
+  note.md "Reference title"
+"""
+    expected = (source.replace("(image.png)", "(docs/image.png)")
+                .replace('(page.md "Title")', '(docs/page.md "Title")')
+                .replace("(table.md)", "(docs/table.md)")
+                .replace('  note.md "Reference title"', '  docs/note.md "Reference title"'))
+    ensure(rewrite_markdown(source, lambda url: "docs/" + url) == expected,
+           "rewrite only the parsed link destinations, including linked images and reference definitions")
+
+
 def _sitemap_and_preview() -> None:
     sitemap = ElementTree.fromstring(_artifact()["sitemap.xml"].body)  # noqa: S314
     namespace = {"site": "http://www.sitemaps.org/schemas/sitemap/0.9"}
@@ -293,4 +392,6 @@ def cases() -> list[Case]:
     return [Case("crawlable-playground-pages-and-links", _published_pages),
             Case("playground-page-assets-and-structured-data", _page_assets_and_structured_data),
             Case("markdown-site-tables-code-and-links", _markdown_rendering),
+            Case("agent-index-and-markdown-alternates", _agent_discovery),
+            Case("markdown-export-destination-spans", _markdown_destination_spans),
             Case("playground-sitemap-and-preview-assets", _sitemap_and_preview)]
