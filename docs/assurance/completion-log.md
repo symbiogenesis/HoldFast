@@ -2003,6 +2003,25 @@ open.
 [Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/6cda0dd923c8d1790f3fac9f840765d5b84c089a/docs/implementation/retained-evidence/holdfast-q25ba-b08f920-20261201/manifest.json) ·
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/6cda0dd923c8d1790f3fac9f840765d5b84c089a/docs/implementation/retained-evidence/holdfast-q35-b08f920-20261201/manifest.json)
 
+At HoldFast `4784128`, the Git-object check matches 25 packet manifest files,
+226 HoldFast input digests and 12 parser input digests. A fresh local Rocq,
+CompCert and Sail replay matches the retained Gallina, C, Clight, assembly,
+14 ELF digests, nine baseline and 25 perturbed call observations, 78 checked
+exports and 19 audited layout theorems. All 19 source controls refuse. The
+three protected-entry runs match the retained ELF digests, normalized traces
+and outcomes. The local receipt binds and reports the three pending deployed
+claims: descriptor validity before the first metadata read, the packet result,
+and returned-view authority.
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/fb303be503932e400bdadd401d43882e1f34db45/docs/implementation/retained-evidence/holdfast-q25ba-4784128-20261202/manifest.json)
+
+The Q35 handoff at the same pin matches nine manifest files, eight named
+HoldFast consumer blobs and nine dependency clauses at both revisions, and
+five private replay output digests. The retained audit records 1,079 closed
+declarations and 31 classified floating-point axioms. Hosted emission,
+production support and bindings, strict whole-term replay on that support,
+and the F-480 axiom disposition remain pending.
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/77ec5c0b9f507ae0131a2fe290fb9aea5afc302f/docs/implementation/retained-evidence/holdfast-q35-4784128-20261202/manifest.json)
+
 Q25ar remains open for external independently checked producer receipts and its
 complete declared coverage. Canonical-machine interpretation, compiler,
 contextual-security and exact-artifact evidence retain their named owners. No
@@ -2405,6 +2424,17 @@ prior fixed placements and archived activation footprints. Authenticated
 installed wiring, qualified target cycles, installed per-class storage peaks,
 and exact-image admission remain pending.
 [Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/6cda0dd923c8d1790f3fac9f840765d5b84c089a/docs/implementation/retained-evidence/holdfast-q25bb-pin-b08f920-20261201/manifest.json)
+
+At HoldFast `4784128`, the Git-object check matches all 11 copy-service
+manifest files, the six caller and tool inputs, and the HoldFast toolchain
+tree. The retained development comparison matches nine prepared outputs,
+16 ELFs and normalized traces, five native-to-target exits, and the service
+extent and eight public ABI offsets from the prior fixed placements. A fresh
+native replay of `498127d6` with the pinned header passes the baseline and
+refuses four changed implementations at the payload, prefix, suffix and
+refusal checks. Authenticated installed wiring, target costs and exact-image
+admission remain pending.
+[Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/511c9e4f7362a0004bc9740897241f2ffedffebb/docs/implementation/retained-evidence/holdfast-q25bb-pin-4784128-20261202/manifest.json)
 
 The frozen native baseline at `498127d6` also replays locally with the bound
 prepared header and GCC 15.2. The target ABI declarations pass strict C17
