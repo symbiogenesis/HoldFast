@@ -18,6 +18,7 @@ from toolchain import elaborate as hf_elaborate
 from toolchain import elaborate_types, graded_source, proofenv, rocq_cache, solver_ledger
 from toolchain import parser as hf_parser
 from toolchain.cli.holdfast_parser import main as parser_main
+from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 
 INDEPENDENT_CASES = True
 
@@ -1559,11 +1560,28 @@ def _rocqchk_and_compile_cache_controls() -> None:
                    f"failed compile was cached: {compile_calls!r}")
 
 
+def _lazy_replay_context_without_prover() -> None:
+    with (
+        patch.object(proofenv, "rocq_command", side_effect=SystemExit("no prover")) as mock_rocq,
+        contextlib.ExitStack() as stack,
+    ):
+        replay = graded_source.ModuleReplay(
+            TOOLS.parent,
+            _SurfaceSyntaxDecoder(b"module M;\n"),
+            {"declarations": []},
+            stack,
+        )
+        verdict = replay.check({"kind": "domain", "name": {"name": "D"}}, lambda _n: None)
+        ensure(verdict == (set(), None), f"unexpected domain verdict: {verdict!r}")
+        ensure(mock_rocq.call_count == 0, f"expected no prover lookup without graded replay, got {mock_rocq.call_count}")
+
+
 def cases() -> list[Case]:
     return [Case("support cache reuses verified .vo artifacts and repairs corruption", _support_cache_controls),
             Case("rocqchk batch checker deduplicates units and cleans up", _batch_checker_controls),
             Case("rocqchk and compile caches invalidate on .vo edits and skip failures", _rocqchk_and_compile_cache_controls),
             Case("cached HoldFastPrelude rewrites elaborate output cleanly", _cached_prelude_controls),
+            Case("ModuleReplay defers prover lookup until graded replay", _lazy_replay_context_without_prover),
             Case("pure dependent usage, ordered grade domains, and kernel check",
                  _replay_graded_support_units, lane="toolchain"),
             Case("source-bound exact grades and dependent partial application replay", _source_replay, lane="toolchain"),

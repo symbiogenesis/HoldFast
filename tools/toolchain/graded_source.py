@@ -41,6 +41,7 @@ from toolchain.graded_lowerer import (
     indexed_record_export,
 )
 from toolchain.graded_replay import (
+    _CHECK_SESSION_LOCK,
     _MODAL_NONZERO_SPECS,
     REPLAY_DEADLINE,
     SUPPORT_FILES,
@@ -134,8 +135,7 @@ class ModuleReplay:
         self.resolve_record = resolve_record
         self.infer_grades = infer_grades
         self._uid_counter = uid_counter
-        self.context = (shared_context if shared_context is not None else
-                        _default_replay_context(root))
+        self._context: SharedReplayContext | None = shared_context
         self.custom_domains: dict[str, CustomDomainSpec] = dict(custom_domains or {})
         declarations = cast("list[Node]", syntax["declarations"])
         self.modal_type_names = {"bool", *(
@@ -155,6 +155,12 @@ class ModuleReplay:
         self.zero_type_use_binders: dict[str, tuple[tuple[int, str, list[int]], ...]] = {}
         self.definition_certificates: dict[str, str] = {}
         self.last_definition: _Definition | None = None
+
+    @property
+    def context(self) -> SharedReplayContext:
+        if self._context is None:
+            self._context = _default_replay_context(self.root)
+        return self._context
 
     def _is_box_name(self, name: str) -> bool:
         return ((name == "Box" and self.box_domain is not None)
@@ -277,7 +283,12 @@ class ModuleReplay:
         certificate = _certificate(self.protocol, lowerer.definitions, source_hash, lowerer.domain,
                                    lowerer.provider_receipts)
         try:
-            hashes, _, checked = self.context.replay(self.root, lowerer, certificate)
+            if self._context is not None:
+                hashes, _, checked = self._context.replay(self.root, lowerer, certificate)
+            else:
+                context = _default_replay_context(self.root)
+                with _CHECK_SESSION_LOCK:
+                    hashes, _, checked = context.replay(self.root, lowerer, certificate)
         except SystemExit as error:
             raise self.protocol.error(
                 "unsupported", "graded checking requires an available Rocq prover", definition.source,
