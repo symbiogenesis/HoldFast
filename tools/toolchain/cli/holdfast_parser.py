@@ -483,6 +483,15 @@ def _run_compare_package_evidence(root: Path, args: argparse.Namespace) -> dict[
 def _run_derive_codec(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import meta_construction, meta_descriptors
 
+    if args.qualify:
+        return meta_construction.qualify_codec_derivation(
+            root,
+            ccomp_path=args.ccomp,
+            replay_rocq=not args.no_rocq,
+        )
+    if args.source is None or args.type_name is None or args.wire_format is None:
+        raise ValueError("derive-codec requires source, type_name, and --wire-format unless --qualify is supplied")
+
     source = holdfast_parser.read_source(args.source)
     raw_wire = _load_structured_file(args.wire_format)
     variants: list[meta_descriptors.WireVariant] = []
@@ -587,6 +596,14 @@ def _run_inspect_math(root: Path, args: argparse.Namespace) -> dict[str, object]
 def _run_diagnose_session(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import diagnostic_session
 
+    if args.qualify:
+        return diagnostic_session.qualify_diagnostic_session(
+            root,
+            replay_rocq=not args.no_replay,
+        )
+    if args.source is None:
+        raise ValueError("diagnose-session requires a source path unless --qualify is supplied")
+
     source = holdfast_parser.read_source(args.source)
     deps: dict[str, bytes] = {}
     for dep_path in args.dependency:
@@ -687,8 +704,16 @@ def _run_specialize_staged(_root: Path, args: argparse.Namespace) -> dict[str, o
     }
 
 
-def _run_check_quotient(_root: Path, args: argparse.Namespace) -> dict[str, object]:
+def _run_check_quotient(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import quotient_transfer
+
+    if args.source is not None:
+        source_bytes = holdfast_parser.read_source(args.source)
+        return quotient_transfer.check_quotient_surface(
+            root,
+            source_bytes,
+            replay_rocq=not args.no_rocq,
+        )
 
     spec = _load_json_spec(getattr(args, "spec", None))
     q_name = str(spec.get("name", args.name)) if spec is not None else args.name
@@ -1344,8 +1369,42 @@ def _run_check_graded_erasure(root: Path, args: argparse.Namespace) -> dict[str,
 def _run_check_graded_core(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import graded_core_closure
 
+    if args.full_tree:
+        return graded_core_closure.qualify_graded_core_closure(
+            root,
+            replay_rocq=not args.no_rocq,
+            full_tree=True,
+        )
     return graded_core_closure.qualify_graded_core_closure(
         root,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_check_hygiene(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import meta_construction
+
+    return meta_construction.qualify_hygienic_construction(
+        root,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_proof_transfer_trial_cli(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import proof_transfer_trial
+
+    return proof_transfer_trial.run_proof_transfer_trial(
+        root,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_check_extension_clients(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import extension_clients
+
+    return extension_clients.qualify_extension_clients(
+        root,
+        ccomp_path=args.ccomp,
         replay_rocq=not args.no_rocq,
     )
 
@@ -1499,12 +1558,15 @@ def main(argv: list[str] | None = None) -> int:
         "derive-codec", help="reify a union descriptor and derive a bounded HoldFast codec hygienically",
     )
     codec.set_defaults(report=_run_derive_codec)
-    codec.add_argument("source", type=Path)
-    codec.add_argument("type_name", help="union name or qualified Module.Type name")
-    codec.add_argument("--wire-format", required=True, type=Path, help="JSON or TOML wire-format specification")
+    codec.add_argument("source", nargs="?", type=Path)
+    codec.add_argument("type_name", nargs="?", help="union name or qualified Module.Type name")
+    codec.add_argument("--wire-format", type=Path, help="JSON or TOML wire-format specification")
     codec.add_argument("--capacity", type=int, default=64, help="maximum bounded payload capacity (0..255)")
     codec.add_argument("--requester-module", help="enforces module privacy when distinct from the defining module")
     codec.add_argument("--emit-source", action="store_true", help="include generated HoldFast source in JSON output")
+    codec.add_argument("--qualify", action="store_true", help="run the Q25cx frozen description protocol and C11/CompCert codec qualification")
+    codec.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable (used with --qualify)")
+    codec.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay (used with --qualify)")
     math_insp = commands.add_parser(
         "inspect-math", help="export or offline-verify versioned mathematical compiler inspection snapshots",
     )
@@ -1521,10 +1583,11 @@ def main(argv: list[str] | None = None) -> int:
         "diagnose-session", help="run contextual hole, budget-residual, loan-conflict, and Rocq replay diagnostics",
     )
     diag_sess.set_defaults(report=_run_diagnose_session)
-    diag_sess.add_argument("source", type=Path)
+    diag_sess.add_argument("source", nargs="?", type=Path)
     diag_sess.add_argument("--dependency", action="append", type=Path, default=[], help="imported module path (repeatable)")
     diag_sess.add_argument("--max-work", type=int, default=_DEFAULT_DIAGNOSTIC_MAX_WORK)
     diag_sess.add_argument("--no-replay", action="store_true", help="skip Rocq kernel audit of discharged obligations")
+    diag_sess.add_argument("--qualify", action="store_true", help="run the Q25au release-fixture diagnostic qualification gate")
     c_modal = commands.add_parser("check-modal", help="check five-axis modal crossing and capture escape rules")
     c_modal.set_defaults(report=_run_check_modal)
     c_modal.add_argument("--name", default="val")
@@ -1544,6 +1607,8 @@ def main(argv: list[str] | None = None) -> int:
     c_quot.add_argument("--witness-class", choices=("R0", "R1", "R2a", "R2b", "R3", "R4"), default="R4")
     c_quot.add_argument("--bad-respectful", action="store_true")
     c_quot.add_argument("--spec", type=Path, help="optional JSON input specification")
+    c_quot.add_argument("--source", type=Path, help="optional HoldFast surface .hf quotient module to lower and replay")
+    c_quot.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay (used with --source)")
     c_ifc = commands.add_parser("check-ifc", help="check noninterference and constant-time leakage contracts")
     c_ifc.set_defaults(report=_run_check_ifc)
     c_ifc.add_argument("--secret-branch", action="store_true")
@@ -1687,6 +1752,26 @@ def main(argv: list[str] | None = None) -> int:
     )
     c_graded_core.set_defaults(report=_run_check_graded_core)
     c_graded_core.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_graded_core.add_argument("--full-tree", action="store_true", help="compile and rocqchk-audit every tracked tools/rocq/*.v unit from a clean tree")
+    c_hygiene = commands.add_parser(
+        "check-hygiene",
+        help="qualify Q25cy hygienic typed construction, dependent telescopes, exit obligations, and receipt verification",
+    )
+    c_hygiene.set_defaults(report=_run_check_hygiene)
+    c_hygiene.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_transfer = commands.add_parser(
+        "run-proof-transfer-trial",
+        help="run Q25cg bounded CoqEAL/Trocq vs native representation-proof transfer comparison",
+    )
+    c_transfer.set_defaults(report=_run_proof_transfer_trial_cli)
+    c_transfer.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_ext_clients = commands.add_parser(
+        "check-extension-clients",
+        help="qualify Q25bg handler embedding, Q25bi scalar-counter MUT-CLIENT, and Q25bl cell protocols locally",
+    )
+    c_ext_clients.set_defaults(report=_run_check_extension_clients)
+    c_ext_clients.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_ext_clients.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_rel_closure = commands.add_parser(
         "qualify-release-closure",
         help="qualify Q25bc deterministic offline release closure build, verification, and negative controls",

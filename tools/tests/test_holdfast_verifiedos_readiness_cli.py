@@ -14,12 +14,17 @@ from unittest.mock import patch
 from tests.harness import TOOLS, Case, ensure
 from toolchain import (
     copy_service_trial,
+    diagnostic_session,
+    extension_clients,
     frontend_correspondence,
     graded_core_closure,
     graded_lowering_erasure,
     lending_loop_lowering,
     lowering_inspection,
     maintenance_rehearsal,
+    meta_construction,
+    proof_transfer_trial,
+    quotient_transfer,
     release_closure,
     release_effects,
     sync_dwarf,
@@ -54,7 +59,13 @@ def _help_and_dispatch_controls() -> None:
         ("check-frontend-correspondence", ("--ccomp", "--no-rocq")),
         ("check-lending-loops", ("--ccomp", "--no-rocq")),
         ("check-graded-erasure", ("--ccomp", "--no-rocq")),
-        ("check-graded-core", ("--no-rocq",)),
+        ("check-graded-core", ("--no-rocq", "--full-tree")),
+        ("check-hygiene", ("--no-rocq",)),
+        ("run-proof-transfer-trial", ("--no-rocq",)),
+        ("check-extension-clients", ("--ccomp", "--no-rocq")),
+        ("check-quotient", ("--source", "--no-rocq")),
+        ("diagnose-session", ("--qualify",)),
+        ("derive-codec", ("--qualify", "--ccomp", "--no-rocq")),
         ("qualify-release-closure", ("--output", "--no-rocq")),
         ("rehearse-maintenance", ("--no-rocq",)),
         ("verifiedos-handoff", ("--output", "--verify", "--ccomp", "--simulator", "--profile", "--live", "--no-rocq")),
@@ -177,6 +188,79 @@ def _help_and_dispatch_controls() -> None:
                 f"unexpected check-graded-core call: {mock_gc.call_args}",
             )
             ensure(json.loads(out) == gc_rep, "check-graded-core stdout mismatch")
+            code_ft, _, err_ft = _invoke(["check-graded-core", "--no-rocq", "--full-tree"])
+            ensure(code_ft == 0 and not err_ft, f"check-graded-core --full-tree dispatch failed: {err_ft}")
+            ensure(
+                mock_gc.call_args.args == (ROOT,)
+                and mock_gc.call_args.kwargs == {"replay_rocq": False, "full_tree": True},
+                f"unexpected check-graded-core --full-tree call: {mock_gc.call_args}",
+            )
+
+        hyg_rep: dict[str, object] = {"schema": 1, "item": "Q25cy", "accepted": True}
+        with patch.object(meta_construction, "qualify_hygienic_construction", return_value=hyg_rep) as mock_hyg:
+            code, out, err = _invoke(["check-hygiene", "--no-rocq"])
+            ensure(code == 0 and not err, f"check-hygiene dispatch failed: {err}")
+            ensure(
+                mock_hyg.call_args.args == (ROOT,)
+                and mock_hyg.call_args.kwargs == {"replay_rocq": False},
+                f"unexpected check-hygiene call: {mock_hyg.call_args}",
+            )
+            ensure(json.loads(out) == hyg_rep, "check-hygiene stdout mismatch")
+
+        dc_rep: dict[str, object] = {"schema": 1, "item": "Q25cx", "accepted": True}
+        with patch.object(meta_construction, "qualify_codec_derivation", return_value=dc_rep) as mock_dc:
+            code, out, err = _invoke(["derive-codec", "--qualify", "--ccomp", str(fake_ccomp), "--no-rocq"])
+            ensure(code == 0 and not err, f"derive-codec --qualify dispatch failed: {err}")
+            ensure(
+                mock_dc.call_args.args == (ROOT,)
+                and mock_dc.call_args.kwargs == {"ccomp_path": fake_ccomp, "replay_rocq": False},
+                f"unexpected derive-codec --qualify call: {mock_dc.call_args}",
+            )
+            ensure(json.loads(out) == dc_rep, "derive-codec --qualify stdout mismatch")
+
+        ds_rep: dict[str, object] = {"qualified": True}
+        with patch.object(diagnostic_session, "qualify_diagnostic_session", return_value=ds_rep) as mock_ds:
+            code, out, err = _invoke(["diagnose-session", "--qualify", "--no-replay"])
+            ensure(code == 0 and not err, f"diagnose-session --qualify dispatch failed: {err}")
+            ensure(
+                mock_ds.call_args.args == (ROOT,)
+                and mock_ds.call_args.kwargs == {"replay_rocq": False},
+                f"unexpected diagnose-session --qualify call: {mock_ds.call_args}",
+            )
+            ensure(json.loads(out) == ds_rep, "diagnose-session --qualify stdout mismatch")
+
+        pt_rep: dict[str, object] = {"schema": 1, "item": "Q25cg", "accepted": True}
+        with patch.object(proof_transfer_trial, "run_proof_transfer_trial", return_value=pt_rep) as mock_pt:
+            code, out, err = _invoke(["run-proof-transfer-trial", "--no-rocq"])
+            ensure(code == 0 and not err, f"run-proof-transfer-trial dispatch failed: {err}")
+            ensure(
+                mock_pt.call_args.args == (ROOT,)
+                and mock_pt.call_args.kwargs == {"replay_rocq": False},
+                f"unexpected run-proof-transfer-trial call: {mock_pt.call_args}",
+            )
+            ensure(json.loads(out) == pt_rep, "run-proof-transfer-trial stdout mismatch")
+
+        ec_rep: dict[str, object] = {"schema": 1, "items": ["Q25bg", "Q25bi", "Q25bl"], "accepted": True}
+        with patch.object(extension_clients, "qualify_extension_clients", return_value=ec_rep) as mock_ec:
+            code, out, err = _invoke(["check-extension-clients", "--ccomp", str(fake_ccomp), "--no-rocq"])
+            ensure(code == 0 and not err, f"check-extension-clients dispatch failed: {err}")
+            ensure(
+                mock_ec.call_args.args == (ROOT,)
+                and mock_ec.call_args.kwargs == {"ccomp_path": fake_ccomp, "replay_rocq": False},
+                f"unexpected check-extension-clients call: {mock_ec.call_args}",
+            )
+            ensure(json.loads(out) == ec_rep, "check-extension-clients stdout mismatch")
+
+        qt_rep: dict[str, object] = {"accepted": True, "required_class": "R4"}
+        with patch.object(quotient_transfer, "check_quotient_surface", return_value=qt_rep) as mock_qt:
+            code, out, err = _invoke(["check-quotient", "--source", str(src_path), "--no-rocq"])
+            ensure(code == 0 and not err, f"check-quotient --source dispatch failed: {err}")
+            ensure(
+                mock_qt.call_args.args == (ROOT, src_path.read_bytes())
+                and mock_qt.call_args.kwargs == {"replay_rocq": False},
+                f"unexpected check-quotient --source call: {mock_qt.call_args}",
+            )
+            ensure(json.loads(out) == qt_rep, "check-quotient --source stdout mismatch")
 
         rc_dir = temp_dir / "rel_closure"
         rc_rep: dict[str, object] = {"schema": 1, "item": "Q25bc", "accepted_locally": True}
@@ -430,6 +514,21 @@ def _phase2_readiness_cli_end_to_end() -> None:
         gc_payload.get("unit") == "graded_core_closure" and gc_payload.get("module") == "GradedCoreClosure",
         f"bad gc: {gc_payload!r}",
     )
+
+    code_hyg, out_hyg, err_hyg = _invoke(["check-hygiene", "--no-rocq"])
+    ensure(code_hyg == 0 and not err_hyg, f"check-hygiene failed ({code_hyg}): {err_hyg}")
+    hyg_payload = json.loads(out_hyg)
+    ensure(hyg_payload.get("item") == "Q25cy" and hyg_payload.get("accepted") is True, f"bad hyg: {hyg_payload!r}")
+
+    code_pt, out_pt, err_pt = _invoke(["run-proof-transfer-trial", "--no-rocq"])
+    ensure(code_pt == 0 and not err_pt, f"run-proof-transfer-trial failed ({code_pt}): {err_pt}")
+    pt_payload = json.loads(out_pt)
+    ensure(pt_payload.get("item") == "Q25cg" and pt_payload.get("accepted") is True, f"bad pt: {pt_payload!r}")
+
+    code_ec, out_ec, err_ec = _invoke(["check-extension-clients", "--no-rocq", *ccomp_args])
+    ensure(code_ec == 0 and not err_ec, f"check-extension-clients failed ({code_ec}): {err_ec}")
+    ec_payload = json.loads(out_ec)
+    ensure(ec_payload.get("accepted") is True and ec_payload.get("items") == ["Q25bg", "Q25bi", "Q25bl"], f"bad ec: {ec_payload!r}")
 
     with tempfile.TemporaryDirectory(prefix="holdfast-vos-phase2-cli-") as temporary:
         temp_dir = Path(temporary)

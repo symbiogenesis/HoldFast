@@ -32,12 +32,20 @@ EXPECTED_HOLDFAST_ITEMS: tuple[str, ...] = (
     "Q25bc",
     "Q25bd",
     "Q25be",
+    "Q25bg",
+    "Q25bi",
+    "Q25bj",
+    "Q25bl",
     "Q25cd",
     "Q25cf",
+    "Q25cg",
     "Q25cq",
+    "Q25cx",
+    "Q25cy",
     "Q25dt",
     "Q25eg",
     "Q25em",
+    "Q25ep",
     "Q25fd",
 )
 
@@ -59,6 +67,11 @@ EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
     "tools/rocq/sync_core.v",
     "tools/rocq/prepare_and_inspect.v",
     "tools/rocq/graded_core_metatheory.v",
+    "tools/rocq/graded_core_closure.v",
+    "tools/rocq/meta_hygiene.v",
+    "tools/rocq/quotient_transfer.v",
+    "tools/rocq/proof_transfer_trial.v",
+    "tools/rocq/extension_clients.v",
 )
 
 
@@ -335,7 +348,28 @@ def _live_checks_handoff() -> None:
             replay_rocq=False,
         )
         producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
-        for item in ("Q25as", "Q25av", "Q25aw", "Q25ay", "Q25az", "Q25bb", "Q25cd", "Q25cq", "Q25dt", "Q25em", "Q25fd"):
+        for item in (
+            "Q25as",
+            "Q25au",
+            "Q25av",
+            "Q25aw",
+            "Q25ay",
+            "Q25az",
+            "Q25bb",
+            "Q25bg",
+            "Q25bi",
+            "Q25bj",
+            "Q25bl",
+            "Q25cd",
+            "Q25cg",
+            "Q25cq",
+            "Q25cx",
+            "Q25cy",
+            "Q25dt",
+            "Q25em",
+            "Q25ep",
+            "Q25fd",
+        ):
             live = cast("dict[str, object] | None", producers[item]["live_check"])
             ensure(
                 live is not None and live.get("ran") is True and live.get("accepted") is True,

@@ -106,8 +106,8 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         item="Q25au",
         module_path="tools/toolchain/diagnostic_session.py",
         import_name="toolchain.diagnostic_session",
-        cli_command="python3 tools/run.py holdfast-parser diagnose-session",
-        default_status="local-partial-pending-external",
+        cli_command="python3 tools/run.py holdfast-parser diagnose-session --qualify",
+        default_status="closed",
     ),
     ProducerSpec(
         item="Q25av",
@@ -174,6 +174,34 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         optional_sibling_paths=("tools/toolchain/graded_lowering_erasure.py",),
     ),
     ProducerSpec(
+        item="Q25bg",
+        module_path="tools/toolchain/extension_clients.py",
+        import_name="toolchain.extension_clients",
+        cli_command="python3 tools/run.py holdfast-parser check-extension-clients",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25bi",
+        module_path="tools/toolchain/extension_clients.py",
+        import_name="toolchain.extension_clients",
+        cli_command="python3 tools/run.py holdfast-parser check-extension-clients",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25bj",
+        module_path="tools/toolchain/graded_source.py",
+        import_name="toolchain.graded_source",
+        cli_command="python3 tools/run.py holdfast-parser check-grades",
+        default_status="closed",
+    ),
+    ProducerSpec(
+        item="Q25bl",
+        module_path="tools/toolchain/extension_clients.py",
+        import_name="toolchain.extension_clients",
+        cli_command="python3 tools/run.py holdfast-parser check-extension-clients",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
         item="Q25cd",
         module_path="tools/toolchain/two_phase_lowering.py",
         import_name="toolchain.two_phase_lowering",
@@ -192,11 +220,33 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         ),
     ),
     ProducerSpec(
+        item="Q25cg",
+        module_path="tools/toolchain/proof_transfer_trial.py",
+        import_name="toolchain.proof_transfer_trial",
+        cli_command="python3 tools/run.py holdfast-parser run-proof-transfer-trial",
+        default_status="closed",
+    ),
+    ProducerSpec(
         item="Q25cq",
         module_path="tools/toolchain/sync_dwarf.py",
         import_name="toolchain.sync_dwarf",
         cli_command="python3 tools/run.py holdfast-parser emit-sync-dwarf",
         default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25cx",
+        module_path="tools/toolchain/meta_descriptors.py",
+        import_name="toolchain.meta_descriptors",
+        cli_command="python3 tools/run.py holdfast-parser derive-codec --qualify",
+        default_status="closed",
+        optional_sibling_paths=("tools/toolchain/meta_construction.py",),
+    ),
+    ProducerSpec(
+        item="Q25cy",
+        module_path="tools/toolchain/meta_construction.py",
+        import_name="toolchain.meta_construction",
+        cli_command="python3 tools/run.py holdfast-parser check-hygiene",
+        default_status="closed",
     ),
     ProducerSpec(
         item="Q25dt",
@@ -220,11 +270,18 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         default_status="local-qualified-pending-external",
     ),
     ProducerSpec(
+        item="Q25ep",
+        module_path="tools/toolchain/quotient_transfer.py",
+        import_name="toolchain.quotient_transfer",
+        cli_command="python3 tools/run.py holdfast-parser check-quotient",
+        default_status="closed",
+    ),
+    ProducerSpec(
         item="Q25fd",
         module_path="tools/toolchain/elaboration_conversion_trial.py",
         import_name="toolchain.elaboration_conversion_trial",
-        cli_command="python3 tools/run.py holdfast-parser benchmark-elaboration",
-        default_status="local-partial-pending-external",
+        cli_command="python3 tools/run.py holdfast-parser check-graded-core",
+        default_status="closed",
         optional_sibling_paths=("tools/toolchain/graded_core_closure.py",),
     ),
 )
@@ -340,6 +397,33 @@ def _call_attr(module: object, name: str, *args: object, **kwargs: object) -> ob
     if not callable(fn):
         raise TypeError(f"producer module {module!r} lacks callable {name!r}")
     return cast("Callable[..., object]", fn)(*args, **kwargs)
+
+
+_SAMPLE_QUOTIENT_SURFACE_HF: Final = b"""module Quotient.Mod2;
+
+public record QuotientMod2(Nat Rep)
+{
+    public definition bool Mod2Eq(Nat a, Nat b) => (a % 2) == (b % 2);
+    public lemma Sym(Nat a, Nat b)
+        requires Mod2Eq(a, b)
+        ensures Mod2Eq(b, a)
+        proof { assert Mod2Eq(b, a); }
+    public lemma Trans(Nat a, Nat b, Nat c)
+        requires Mod2Eq(a, b)
+        requires Mod2Eq(b, c)
+        ensures Mod2Eq(a, c)
+        proof { assert Mod2Eq(a, c); }
+}
+
+public definition Nat ParityNext(Nat x) => x + 2;
+
+public lemma ParityNextRespectful(Nat x, Nat y)
+    requires Mod2Eq(x, y)
+    ensures Mod2Eq(ParityNext(x), ParityNext(y))
+    proof { assert Mod2Eq(ParityNext(x), ParityNext(y)); }
+
+public record TrocqTransferMod2(Nat Source, Mod2 Target, R4 Witness, Covariant Polarity, NeedsEq Eq);
+"""
 
 
 def _probe_optional_sibling(
@@ -508,11 +592,84 @@ def _run_producer_live_check(
             "siblings": sibling_results,
         }
     if spec.item == "Q25au":
-        digest = str(_call_attr(module, "producer_digest", root))
-        return {"ran": True, "accepted": bool(digest), "producer_digest": digest, "siblings": sibling_results}
+        res = cast("dict[str, object]", _call_attr(module, "qualify_diagnostic_session", root, replay_rocq=replay_rocq))
+        return {
+            "ran": True,
+            "accepted": bool(res.get("qualified", False)),
+            "siblings": sibling_results,
+        }
+    if spec.item == "Q25bg":
+        res = cast("dict[str, object]", _call_attr(module, "qualify_q25bg_handler_embedding", replay_rocq=replay_rocq))
+        return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
+    if spec.item == "Q25bi":
+        res = cast(
+            "dict[str, object]",
+            _call_attr(module, "qualify_q25bi_mut_client", ccomp_path=ccomp_path, replay_rocq=replay_rocq),
+        )
+        return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
+    if spec.item == "Q25bj":
+        if replay_rocq:
+            res = cast(
+                "dict[str, object]",
+                _call_attr(module, "check", root, root / "tools/tests/fixtures/graded-modal.hf", "OpenTwo"),
+            )
+            return {
+                "ran": True,
+                "accepted": bool(res.get("source_sha256")),
+                "rocq_replayed": True,
+                "siblings": sibling_results,
+            }
+        domains = getattr(module, "GradeDomain", ())
+        modal_nonzero = getattr(module, "_MODAL_NONZERO_SPECS", {})
+        return {
+            "ran": True,
+            "accepted": bool(domains) and len(modal_nonzero) == 4,
+            "rocq_replayed": False,
+            "siblings": sibling_results,
+        }
+    if spec.item == "Q25bl":
+        res = cast(
+            "dict[str, object]",
+            _call_attr(module, "qualify_q25bl_cell_protocols", root, replay_rocq=replay_rocq),
+        )
+        return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
+    if spec.item == "Q25cg":
+        res = cast(
+            "dict[str, object]",
+            _call_attr(module, "run_proof_transfer_trial", root, replay_rocq=replay_rocq),
+        )
+        return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
+    if spec.item == "Q25cx":
+        meta_constr = importlib.import_module("toolchain.meta_construction")
+        res = cast(
+            "dict[str, object]",
+            _call_attr(meta_constr, "qualify_codec_derivation", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq),
+        )
+        return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
+    if spec.item == "Q25cy":
+        res = cast(
+            "dict[str, object]",
+            _call_attr(module, "qualify_hygienic_construction", root, replay_rocq=replay_rocq),
+        )
+        return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
+    if spec.item == "Q25ep":
+        res = cast(
+            "dict[str, object]",
+            _call_attr(module, "check_quotient_surface", root, _SAMPLE_QUOTIENT_SURFACE_HF, replay_rocq=replay_rocq),
+        )
+        return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
     if spec.item == "Q25fd":
         rows = cast("list[object]", _call_attr(module, "trials", 4))
-        return {"ran": True, "accepted": bool(rows), "trial_count": len(rows), "siblings": sibling_results}
+        closure_sibling = sibling_results.get("tools/toolchain/graded_core_closure.py")
+        closure_ok = (
+            isinstance(closure_sibling, Mapping) and bool(closure_sibling.get("accepted", False))
+        )
+        return {
+            "ran": True,
+            "accepted": bool(rows) and closure_ok,
+            "trial_count": len(rows),
+            "siblings": sibling_results,
+        }
 
     for attr in ("qualify", "run_spec"):
         fn = getattr(module, attr, None)

@@ -69,9 +69,9 @@ the evidence needed to resume.
 | Available input | Work it unlocks |
 | --- | --- |
 | Accepted validator | Publish the scalar and text representations ([Q25aw](#q25aw)). Use the required primitive laws to build the ownership libraries ([Q25ay](#q25ay)). General lowering consumes published representation laws and returns a checked receipt for each operation, so each library can finish qualification ([Q25az](#q25az)). |
-| Checked frontend results | Feed checked derivations to diagnostics ([Q25au](#q25au)). Combine the frontend and core laws with concrete resources for the repair trial ([Q25av](#q25av)). Reuse the landed [locked mathematical package build](docs/assurance/completion-log.md#q25ax-implement-locked-package-and-build-closure) for release qualification. |
+| Checked frontend results | Feed checked derivations to diagnostics ([Q25au](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation)). Combine the frontend and core laws with concrete resources for the repair trial ([Q25av](#q25av)). Reuse the landed [locked mathematical package build](docs/assurance/completion-log.md#q25ax-implement-locked-package-and-build-closure) for release qualification. |
 | Core loan and effect derivations, locked package graph | Qualify implicit `ref` receiver reservations ([Q25cd](#q25cd)) and inference for package-internal effects ([Q25em](#q25em)) before the supported release. |
-| Natural grade derivations, checked source and resource interpretations | Qualify [default graded checking](docs/language/first-release.md#default-graded-checking) through [Q25be](#q25be), [Q25bj](#q25bj) and the [graded client replay](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment). |
+| Natural grade derivations, checked source and resource interpretations | Qualify [default graded checking](docs/language/first-release.md#default-graded-checking) through [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and the [graded client replay](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment). |
 | Checked loan derivations, concrete resource laws and frozen comparison inputs | Qualify [default borrow checking](docs/language/first-release.md#default-borrow-checking) through the [held-out comparison](#q25cc) and [loop borrowing](#q25cf). |
 | Both clients admitted and required language checks qualified | Close shared evidence coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
 | Independent hosted application and pinned host | Freeze the application, ABI and baseline ([Q25eh](#q25eh)). Use the common language rules and qualify the hosted runtime and bindings through their own evidence endpoint. Exercise the actual application workflow and recovery once those interfaces qualify ([Q25ei](#q25ei)). |
@@ -189,7 +189,7 @@ reason for withdrawal in its entry.
   - The VerifiedOS first-slice replay and Q35 handoff at HoldFast pilot pin `b08f920` match their manifests, pinned inputs and retained records. The packet replay binds 78 zero-assumption exports, 13 audited layout and guard theorems, nine baseline and 25 perturbed calls, the Menhir fork archive/generator/OCaml 5.5.2 runtime, three ELF-bound protected-entry runs and the Q35 handoff (133 frozen emitter inputs, both emulator populations, 1,079 closed declarations and 31 classified floating-point axioms). All three deployed claims and shared Q35/Q39/M7.1 blockers remain pending. [Producer replay checks](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - Local receipts name the outstanding validator obligations and producer roles alongside the shared prerequisites. Entry observations check descriptor and result alignment before reading fixture metadata. Production entry and admission evidence remain open. [Receipt controls](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - First-slice receipts now include the abstract layout proof and its statement and kernel audits. The binding check requires the proof source and retained process records. [Qualification and receipt binding](docs/language/first-release.md#qualification-and-receipt-binding)
-  - `tools/toolchain/verifiedos_handoff.py` (`holdfast-parser verifiedos-handoff`) builds and strictly verifies a schema-1 content-addressed VerifiedOS readiness handoff manifest covering all 19 HoldFast producer specs, full tracked source/Rocq closures, optional target tool hashes, explicit external blockers, and strict refusal of host-for-deployed or premature admission flags (`production_admission`, `artifact_accepted`, `full_machine_refinement_closed` remain `false`). External `Q35*`/`Q39`/`M7.1`/`Q25am`–`Q25aq` receipts remain open. [Phase-2 handoff evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
+  - `tools/toolchain/verifiedos_handoff.py` (`holdfast-parser verifiedos-handoff`) builds and strictly verifies a schema-1 content-addressed VerifiedOS readiness handoff manifest covering all 27 HoldFast producer specs (including closed `Q25au`, `Q25bj`, `Q25cg`, `Q25cx`, `Q25cy`, `Q25ep`, `Q25fd`, and local-qualified `Q25bg`, `Q25bi`, `Q25bl`), full tracked source/Rocq closures, optional target tool hashes, explicit external blockers, and strict refusal of host-for-deployed or premature admission flags (`production_admission`, `artifact_accepted`, `full_machine_refinement_closed` remain `false`). External `Q35*`/`Q39`/`M7.1`/`Q25am`–`Q25aq` receipts remain open. [Phase-2 handoff evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
 
 <a id="language-core-proposals"></a>
 
@@ -234,20 +234,6 @@ reason for withdrawal in its entry.
   - CFG reservation/activation analysis (`tools/toolchain/loans.py`) and mathematical Rocq replay cover computed receivers, side-effecting argument evaluation, failure before activation, and conflicting-mutation negatives ([Two-phase receiver replay](tools/tests/test_holdfast_loan_returns.py#_two_phase_receiver_replay)); target lowering remains open.
   - Fixed-field compound receiver views preserve a disjoint loan and update only the selected fields. Qualify indexed and mixed-mode footprints on an independent client when required. [Compound receiver evidence](docs/assurance/completion-log.md#q25cd-qualify-two-phase-receiver-borrowing-for-the-first-release)
   - `tools/rocq/two_phase_lowering.v` (`TwoPhaseLowering`, 8 zero-axiom theorems under `rocqchk`), `tools/toolchain/two_phase_lowering.py` (`holdfast-parser check-two-phase-lowering`), `tools/toolchain/sync_lowering.py` two-phase lowering with `two_phase_calls` receipts, 4 negative conflict controls, `-O0`/`-O2` C11 and VerifiedOS CompCert 3.17 assembly (`188` lines without `-fstruct-passing`), plus [Two-phase lowering controls](tools/tests/test_holdfast_two_phase_lowering.py) pass locally; external [Q25am](#q25am)–[Q25aq](#q25aq) remain open. [Lowering evidence](docs/assurance/completion-log.md#q25cd-qualify-two-phase-receiver-borrowing-for-the-first-release).
-
-<a id="q25au"></a>
-
-- [ ] **Q25au · Qualify contextual diagnostics and invalidation** · 64 h, range 40–88 · I
-  - **Owner** `core-diagnostics`
-  - **Start** Use [checked frontend derivations](#q25at) as they become available.
-  - **Check** In the existing interaction path, show each typed hole's location, exact outstanding proposition and status. A dependency change or invalid edit withdraws stale evidence, including late results from the previous generation. [Typed holes and invalidation](docs/language/core-design.md#typed-holes-and-invalidation).
-  - The local mathematical playground shows named goals from the elaborator and withdraws them after source or compiler changes. The copy guard, cleanup and post-match loan diagnostics still need the checked release fixture. [Partial evidence](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation).
-  - Replay a goal with sufficient and exhausted budgets. Preserve its pending status when exhaustion occurs and withdraw reused evidence after a consumed fact changes. [Proof search and replay](docs/assurance/workflow-contract.md#proof-search-and-replay-under-change)
-  - The native playground reports an outstanding inline assertion with its proposition, branch facts and unresolved status. The same assertion replays with enough search or an explicit proof. A premise edit withdraws the previous result even when the assertion text stays fixed. [Interaction evidence](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation).
-  - The local playground compares a checked assertion with its unresolved counterpart after one guard edit and shows the lost branch facts. The example restores the proof with a named lemma and replays the saved certificate in Rocq with search off. [Proof repair exercise](docs/tooling/playground.md#repair-an-inline-assertion).
-  - `tools/toolchain/diagnostic_session.py` (`holdfast-parser diagnose-session`) adds generation-tracked `DiagnosticSession` orchestration across typed holes, budget-exhausted residuals, copy-guard/cleanup/post-match loan conflicts (`conflict_spans` and exit obligations), late stale-generation reply rejection, search-off Rocq 9.3.0 + `rocqchk` certificate replay, and opaque-provider refactor checks ([Diagnostic session controls](tools/tests/test_holdfast_diagnostic_session.py)). [Partial evidence](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation).
-  - Opaque-provider replay compares remapped witnesses before invoking Rocq. Changed witnesses still require compilation, assumption auditing and `rocqchk` for the rediscovered proof. [Replay measurements](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation).
-  - The Boolean motive preview checks one source-bound insertion through the native elaborator and Rocq. [Preview evidence](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation)
 
 <a id="q25av"></a>
 
@@ -336,7 +322,7 @@ reason for withdrawal in its entry.
 
 - [ ] **Q25bc · Publish a supported and reproducible release closure** · 72 h, range 48–96 · I
   - **Owner** `holdfast-release`
-  - **Start** Use the [accepted validator](#q25ba), [independent package trial](#q25bb), qualified [receiver borrowing](#q25cd) and [package effect inference](#q25em), and all required [producer receipts](#q25ar). Use the selected default grading evidence from [Q25be](#q25be), [Q25bj](#q25bj) and [Q25by](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment), and default borrowing evidence from [Q25cc](#q25cc) and [Q25cf](#q25cf).
+  - **Start** Use the [accepted validator](#q25ba), [independent package trial](#q25bb), qualified [receiver borrowing](#q25cd) and [package effect inference](#q25em), and all required [producer receipts](#q25ar). Use the selected default grading evidence from [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and [Q25by](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment), and default borrowing evidence from [Q25cc](#q25cc) and [Q25cf](#q25cf).
   - **Check** Publish the versioned language and libraries, conformance and refusal corpus, compatibility policy, installation guide, tutorial, reference, dependency notices and reproducible Windows and Linux artifacts. Verify cold installation, build and proof replay, and obtain independent release review. Name each published guarantee's endpoint. Assess feasibility, recurring developer value and adoption separately, including setup, maintenance and per-case target tradeoffs within hard limits. [Adoption protocol](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption).
   - Run the [packet walkthrough](docs/tooling/packet-walkthrough.md) from the release installation. Check the three published byte traces and the diagnostic for each edited program.
   - `tools/toolchain/release_closure.py` (`holdfast-parser qualify-release-closure`, [Release closure tests](tools/tests/test_holdfast_release_maintenance.py)) builds and verifies a deterministic offline release closure (`manifest.json`, cold reproducibility across clean builds, packet walkthrough C11 traces, explicit guarantee endpoints, and negative verifier controls); external VerifiedOS exact-image admission and independent release review remain open. [Partial evidence](docs/assurance/completion-log.md#q25bc-publish-a-supported-and-reproducible-release-closure)
@@ -359,7 +345,7 @@ to [Q25ay](#q25ay) and [Q25az](#q25az).
 For borrow diagnostics, show both conflicting accesses and check that versioned suggestions
 preserve evaluation order, effects, lifetimes and exit obligations. Formatting and lint
 previews must preserve tokens and comments, reparse equivalently, be idempotent where
-applicable and refuse stale edits. [Diagnostics](#q25au) · [Inspection](#q25ch) ·
+applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation) · [Inspection](#q25ch) ·
 [LSP clients](#q25ci) · [Authoring checks](docs/tooling/authoring-tools.md#qualification) ·
 [Formatting and previews](docs/assurance/completion-log.md#q25ck-extend-canonical-formatting-lints-and-checked-previews)
 
@@ -430,14 +416,6 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - Extend the checked ordered domains and modal semirings with target cost and handler/cell interpretations. Extend indexed record and box rules to broader indexed data and connect demand, evaluation and erasure. Carry the scoped-span and box results, including frame restoration and failure effects, through source correspondence to admitted resource exits. [Domain laws](docs/extensions/graded-foundation.md#dimensions-and-lawful-domains) · [Source and model replay](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - `tools/rocq/graded_lowering_erasure.v` (`GradedLoweringErasure`, 17 audited theorems/lemmas across 19 declarations, 0 axioms under `rocqchk`) and `tools/toolchain/graded_lowering_erasure.py` (`holdfast-parser check-graded-erasure`, [Graded lowering erasure tests](tools/tests/test_holdfast_graded_lowering_erasure.py)) connect graded erasure to freestanding C11/CompCert execution, byte-identical witness erasure, and negative controls; CHERI target admission and handler/cell integration remain open. [Lowered erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
 
-<a id="q25fd"></a>
-
-- [ ] **Q25fd · Close the mechanized graded core review limits** · 200 h, range 120–280 · X
-  - **Owner** `graded-core-metatheory`
-  - **Start** Use the zero-axiom unified graded core and its [review](docs/extensions/graded-foundation.md#mechanized-core-review).
-  - **Check** Close every review row. Add index conversion and reprove substitution, irrelevance and erasure over it, then extend conversion to term computation or record the indexed boundary. Prove type safety with stuck states distinct from fuel exhaustion. State erasure's termination relationship in both directions. Replay every Rocq development from a clean tree with closed assumptions. Refuse a stuck typed term under a seeded evaluator fault, a conversion that changes either demand row, and a missing or altered generated carrier. Publish the theorem-level comparison with prior graded mechanizations.
-  - `tools/rocq/graded_core_closure.v` (`GradedCoreClosure`, 22 audited theorems/witnesses across 78 theorem/lemma declarations, 0 axioms under `rocqchk`) and `tools/toolchain/graded_core_closure.py` (`holdfast-parser check-graded-core`, [Graded core closure tests](tools/tests/test_holdfast_graded_core_closure.py)) cover index conversion with explicit indexed-calculus boundary, 3-way stuck-vs-fuel safety, bidirectional CBV erasure termination, clean-tree `tools/rocq/*.v` & `graded_cbv_span_carrier` SHA-256 audit, negative controls, and a 6-row GrTT/GraD/ADE comparison; full term-computation conversion and CHERI target integration remain open. [Partial evidence](docs/assurance/completion-log.md#q25fd-close-the-mechanized-graded-core-review-limits)
-
 <a id="q25bf"></a>
 
 - [ ] **Q25bf · Qualify capture, resumption, suspension and cancellation laws** · 176 h, range 96–256 · X
@@ -448,6 +426,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 - [ ] **Q25bg · Qualify the combined handler embedding** · 40 h, range 22–58 · X
   - **Owner:** `handler-embedding`. **Start:** handler-laws and its selected frontend/lowering. **Check:** Discharge HA-combined-embedding over the actual carrier and returned resources; reject adapter-only capture checks and unsupported-feature substitutes. Preserve the existing reviewed range.
+  - `tools/rocq/extension_clients.v` (`ExtensionClients`, 4 handler-embedding zero-axiom theorems under `rocqchk`) and `tools/toolchain/extension_clients.py` (`holdfast-parser check-extension-clients`, [Extension client controls](tools/tests/test_holdfast_extension_clients.py)) check `HA-combined-embedding` over the carrier and returned resources and refuse adapter-only capture and unsupported-substitute controls locally; CHERI target lowering ([Q25bu](#q25bu)) remains open. [Partial evidence](docs/assurance/completion-log.md#q25bg-qualify-the-combined-handler-embedding).
 
 <a id="q25bh"></a>
 
@@ -459,41 +438,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 - [ ] **Q25bi · Qualify the combined mutation client** · 32 h, range 18–46 · I
   - **Owner:** `mutation-client`. **Start:** mutation-laws and its actual frontend/runtime support. **Check:** Run the existing MUT-CLIENT predicate with independent scalar-counter behavior, interference, commit/reuse and negative neighbors; source syntax alone earns no verdict.
-
-<a id="q25bj"></a>
-
-- [ ] **Q25bj · Reconstruct checked graded-domain evidence**
-  - **Owner:** `graded-frontend`. **Start:** Use the pure derivations as they become available to project a parsed dependent function and its applications into Rocq. Use the graded laws and checked core frontend for extension qualification. **Check:** Implement the existing reviewed elaboration/domain/grade reconstruction row, carrying dictionaries, substitutions and replayable certificates; unresolved or exhausted solver work remains an explicit goal.
-  - Qualify grading on the ordinary source and locked-package build paths. Replay the selected exact and bounded dependent, modal and record forms, reject violated allowances and stale source or grade evidence, and check the default behavior under a dependency edit. Bind the grade derivation and emitted interpretation to the same resolved source.
-  - Bounded grade inference propagates anchored natural constraints, retains the source of conflicts and replays original constraints for a solved assignment. Ambiguous inequalities remain open goals. [Solver evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - Rocq checks the maximum of symbolic bounded branch demands and equality of symbolic exact branch demands. An insufficient bound, unequal exact demands or exhausted comparison budget leaves a located refusal. [Branch replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - Symbolic replay checks local and lambda binders below branches, computation and type allowances on box payloads, and computation allowances on product and record pattern fields. [Binder replay](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - Carry checked allowances and type dependencies across local bindings and resolved callable interfaces. Replay a call with a zero-use index that specializes a later parameter and the result. Check both an allowance violation and a provider edit that changes a type-use row while preserving computation demand. Exercise imported declarations through the ordinary locked build. [Grade evidence criteria](docs/extensions/graded-foundation.md#extension-selection-and-qualification)
-  - Start with `PreserveLength` in the [dependent example](examples/dependent.hf). Check a zero-use length binder, a once-used vector and partial application at `n + n` for an open index `n`. Bind the result function's domain, codomain and reconstructed dependency rows to the source. Exercise altered allowances and a changed argument or dependency.
-  - Current replay covers exact and bounded domains, checked local and imported callable interfaces, dependent records, box constructors and projections, contextual lambdas and labeled arguments. Dependency edits can invalidate independent type-use rows and declared grade domains, with bundle preservation on refusal. Extend correspondence and domain reconstruction beyond these fragments. [Default support](docs/tooling/elaboration-prototype.md#default-grade-checking) · [Partial evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - [ ] **Q25fc · Complete checked graded frontend correspondence** · 64 h, range 36–92 · X
-    - Bind the remaining projections and evidence to the checked source interpretation and release erasure. Qualify the exported dependent record interfaces, unresolved obligations and broader domain reconstruction under the parent checks.
-    - Replace sampled grade-indexed type comparisons in the standalone replay with symbolic conversion and relevant subtyping evidence. Refuse a result returned at an unrelated box grade and replay valid weakening and dependent substitution. [Current standalone scope](docs/tooling/elaboration-prototype.md#general-modal-domains-sums-and-type-grade-replay)
-    - Substitute grade arguments into generic record field allowances before checking their pattern demands. Extend nonzero sum-matching evidence to selected domains beyond the natural grades. [Graded elimination rules](docs/extensions/graded-foundation.md#dependent-data-and-elimination)
-    - Natural sum matches replay the nonzero demand premise for every grade assignment, including bounded branch maxima. A demand that vanishes at zero refuses at the match in the standalone and ordinary source checks. [Symbolic sum evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Locked `NatExact` and `NatBound` clients bind a flat three-field product through `let` and `match`. Rocq checks the field order and dependent vector extent through an imported call. Reducing the third field's allowance refuses while preserving the bundle. [Tuple replay](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence).
-    - Replay simultaneous substitutions of two indices into a locked dependent callable and check its independent result-type demand row. Refuse a provider edit that changes a type dependency while preserving the body. [Substitution evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Exact and bounded locked builds check an exported natural/vector record through qualified construction, a provider call and dependent elimination. Independent equations replay with zero assumptions. [Partial evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence).
-    - Locked clients project boxes returned by imported callables and callbacks in both natural grade domains. Insufficient allowances and incompatible provider edits preserve the previous bundle. [Projection evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Locked clients construct and open an exported indexed record whose vector uses an explicit element type. Rocq checks the polymorphic round trip in both natural grade domains. [Polymorphic record evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Locked exact and bounded clients construct and match imported polymorphic indexed records using declaration-order labels. An incompatible provider field rename refuses while preserving the checked bundle. [Labeled record evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Locked exact and bounded clients project a declared natural index through a variable, constructor, imported function or callback. Replay keeps computation demand for the receiver and checks its separate type-use rows. [Index projection evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Ordinary addition retains the computation demand of a constructor's payload when using its projected natural index. Locked exact and bounded clients check the result and refuse a zero payload allowance. [Arithmetic projection evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Locked exact and bounded clients open labeled indexed records with irrefutable `let` bindings. Replay checks specialization of the expected result type, inferred nested bindings, and refusal for an incorrect label or type-use allowance. [Record binding evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Locked exact and bounded matches infer dependent motives from a stable record's expected result and infer independent result types for computed receivers. Reduced computation and type-use allowances refuse while preserving the checked bundle. [Match motive evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Locked exact and bounded Box matches and irrefutable bindings specialize the expected result type at a stable box's payload. Eliminating a computed box infers a result type independent of the payload binder. An insufficient type-use allowance refuses while preserving the previous bundle. [Box elimination evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Locked exact and bounded sum matches infer callback results for computed receivers and specialize declared or inferred motives at the constructors of stable sums. Specialization resolves nested matches on the same sum in index expressions. Invalid allowances and branch-local indices without a motive refuse while preserving the checked bundle. [Sum elimination evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Locked exact and bounded Box consumers specialize a natural payload in both arms of a sum index used by a returned callback. Rocq checks both callback results. A reduced type-use allowance refuses while preserving the checked bundle. [Box and sum evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Locked exact and bounded clients destructure a tuple and pass its fields to an imported callback that uses its argument twice. Rocq checks the doubled sum. Reducing the computation allowance refuses while preserving the checked bundle. [Tuple binding evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - A proxy-based match agrees with the ordinary dependent motive in the shared-length vector trial. Trial a case that needs equality transports before selecting a source elaboration rule. [Proxy match evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - The mathematical frontend replays constructor coverage and transport of named and computed vector results for a trailing `Nat` index. Contextual tuple results retain scalar width checking. Compare proxy and ordinary encodings on the transport case and qualify graded demand and represented lowering before extending the release fragment. [Indexed match evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Nested indexed matches compose constructor equalities for a computed vector whose result length combines two refined indices. Rocq checks the result, and the frontend locates mismatched indices and exhausted transport search. [Composed transport evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
-    - Standalone `check-grades` reconstructs and replays direct capture rows for leading local closures in both natural grade domains. Sparse propagation agrees with the checked parameter demand before and after a locked provider capture edit. Qualify broader source correspondence and costs before using propagation for admission. [Capture graph evidence](docs/assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
+  - `tools/rocq/extension_clients.v` (`mut_client_linearization_sound`, `mut_client_double_add_refused`, `mut_client_pre_join_reuse_refused`, 0 axioms under `rocqchk`) and `tools/toolchain/extension_clients.py` (`holdfast-parser check-extension-clients`, [Extension client controls](tools/tests/test_holdfast_extension_clients.py)) execute the freestanding C11 (`-O0`/`-O2`) and VerifiedOS CompCert 3.17 scalar-counter `MUT-CLIENT` oracle with 3 caught fault controls locally; CHERI/Ztso target transport ([Q25bt](#q25bt)) remains open. [Partial evidence](docs/assurance/completion-log.md#q25bi-qualify-the-combined-mutation-client).
 
 <a id="q25bk"></a>
 
@@ -504,6 +449,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 - [ ] **Q25bl · Check selected cell protocols and snapshot invalidation** · 40 h, range 22–58 · X
   - **Owner:** `cell-frontend`. **Start:** mutation-laws and core-frontend. **Check:** Complete the existing reviewed cell frontend row, preserving ownership/interference identities, fresh snapshots and invalidation at writes; source-bound positives and well-formed negatives reach the intended rules.
+  - `tools/rocq/extension_clients.v` (`snapshot_valid_before_write`, `snapshot_invalidated_by_write`, `reentrant_open_invariant_refused`, `escaped_guard_refused`, 0 axioms under `rocqchk`) and `tools/toolchain/extension_clients.py` (`holdfast-parser check-extension-clients`, [Extension client controls](tools/tests/test_holdfast_extension_clients.py)) check source-bound HoldFast cell protocols, Rocq positive replay, and 4 intended negative rules locally; CHERI target lowering ([Q25bu](#q25bu)) remains open. [Partial evidence](docs/assurance/completion-log.md#q25bl-check-selected-cell-protocols-and-snapshot-invalidation).
 
 <a id="q25bm"></a>
 
@@ -603,18 +549,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     - Symbolic break and continue refuse at an iteration-local `using` declaration they would cross. With the scope around the loop, Rocq checks returned view, writeback, frame and restoration across all four exits. [Scoped exit evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
     - `tools/rocq/lending_loop_lowering.v` (`LendingLoopLowering`, 13 audited theorems across 25 theorem/lemma declarations, 0 axioms under `rocqchk`) and `tools/toolchain/lending_loop_lowering.py` (`holdfast-parser check-lending-loops`, [Lending loop lowering tests](tools/tests/test_holdfast_lending_loop_lowering.py)) lower carried-loan and lending-loop patterns to freestanding C11/CompCert across hit, break, exhaustion, empty, and error exits with negative source and C fault controls; concrete CHERI target admission remains open. [Represented lowering evidence](docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits)
 
-<a id="q25cg"></a>
-
-- [ ] **Q25cg · Trial representation-proof transfer automation** · 32 h, range 16–48 · X
-  - **Owner:** `proof-transfer`. **Start:** Package-trial explicit-relation baseline exposes repeated work. **Check:** Run a bounded [CoqEAL/Trocq comparison](docs/assurance/workflow-contract.md#representation-transfer-comparison), including exact version/licence/assumption closure and maintenance measurement. Preserve the same client laws, preconditions and locked prover; the native baseline remains in the package trial.
-
 #### Next-generation type-system, verification, and kernel-diversity extensions
-
-<a id="q25ep"></a>
-
-- [ ] **Q25ep · Qualify surface PER quotients, AdapTT casts, and Trocq transfer** · 88 h, range 56–120 · I
-  - **Owner:** `quotient-transfer`. **Start:** Minimal CIC profile and `Q25cg`. **Check:** Prove axiom-free PER quotients, functorial casts, and `R0`–`R4` Trocq parametricity transfer under the [quotient and transfer contract](docs/extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer).
-  - `tools/rocq/quotient_transfer.v` (`QuotientTransfer`, 9 zero-axiom theorems under `rocqchk`), `tools/toolchain/quotient_transfer.py` (`holdfast-parser check-quotient`), emitted Gallina replay, and [Quotient transfer controls](tools/tests/test_holdfast_quotient_transfer.py) pass locally; surface syntax lowering remains open. [Partial evidence](docs/assurance/completion-log.md#q25ep-qualify-surface-per-quotients-adaptt-casts-and-trocq-transfer).
 
 <a id="q25eq"></a>
 
@@ -676,7 +611,7 @@ package identities, BSP takes the locked build graph, and native DAP takes exact
 debug information and a qualified simulator. For code generation, the reviewed descriptor protocol lets
 hygienic construction start before the codec is finished. Its checked constructors then
 unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
-[Descriptor protocol](#q25cx) · [Construction](#q25cy)
+[Descriptor protocol](docs/assurance/completion-log.md#q25cx-qualify-opt-in-descriptions-and-one-codec-derivation) · [Construction](docs/assurance/completion-log.md#q25cy-qualify-hygienic-typed-construction-and-generated-evidence)
 
 <a id="q25ch"></a>
 
@@ -705,18 +640,6 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - **Owner:** `holdfast-dwarf`. **Start:** Executable backend, fixed purecap ABI and compiler-owned maps. **Check:** Meet the [DWARF contract](docs/tooling/tooling-protocols.md#dwarf-native-debug-information) for scopes/types/locations/inlining/unwind and capability metadata in independent readers, including optimized-away values, malformed sections and stale-image refusal.
   - `tools/toolchain/dwarf_debug.py` (`holdfast-parser emit-dwarf` / `verify-dwarf`) emits ELF64 RISC-V DWARF v4 sidecars (`0x8048` user language code, `SHF_ALLOC == 0`, `.note.gnu.build-id` SHA-256 binding, CIE/FDE unwind, locationless erased ghost terms) verified by `/usr/bin/readelf` and [DWARF/DAP controls](tools/tests/test_holdfast_dwarf_dap.py) across the packet assembly controls; general C/Clight backend DWARF emission remains open. [Partial evidence](docs/assurance/completion-log.md#q25cq-emit-and-qualify-exact-image-native-debug-information).
   - `tools/toolchain/sync_dwarf.py` (`holdfast-parser emit-sync-dwarf`) emits ELF64 RISC-V DWARF v4 sidecars (`holdfast-sync-dwarf-sidecar-v1`) for general `sync_lowering` modules with optional VerifiedOS `ccomp` metadata, `/usr/bin/readelf` checks, and stale/malformed/`SHF_ALLOC` refusals verified in [Sync DWARF and inspection controls](tools/tests/test_holdfast_sync_dwarf_inspect.py); external target-image [Q25am](#q25am)–[Q25aq](#q25aq) remain open. [Sync DWARF evidence](docs/assurance/completion-log.md#q25cq-emit-and-qualify-exact-image-native-debug-information).
-
-<a id="q25cx"></a>
-
-- [ ] **Q25cx · Qualify opt-in descriptions and one codec derivation** · 112 h, range 64–160 · I
-  - **Owner:** `meta-descriptors`. **Start:** meta-evaluation interfaces, nominal declarations and an independently fixed wire-format intent. **Check:** First freeze the description protocol and prove its incremental privacy/coherence/interpretation laws under the [description contract](docs/extensions/metaprogramming.md#typed-introspection-and-derivation). That milestone unblocks meta-construction before this cell closes. Final codec acceptance consumes its checked construction interface, length checks and independently expected bytes; two mutually agreeing incorrect codecs fail.
-  - `tools/rocq/meta_hygiene.v`, `tools/toolchain/meta_descriptors.py`, and `tools/toolchain/meta_construction.py` (`holdfast-parser derive-codec`) prove zero-axiom privacy/coherence/codec laws in Rocq 9.3.0 (`rocqchk`), derive and elaborate an indexed tagged-union codec with zero solver axioms, and verify wire bytes against an independent oracle ([Metaprogramming controls](tools/tests/test_holdfast_metaprogramming.py)); target lowering remains open. [Partial evidence](docs/assurance/completion-log.md#q25cx-qualify-opt-in-descriptions-and-one-codec-derivation).
-
-<a id="q25cy"></a>
-
-- [ ] **Q25cy · Qualify hygienic typed construction and generated evidence** · 152 h, range 80–224 · I
-  - **Owner:** `meta-construction`. **Start:** Compiler services and the independently reviewed descriptor-protocol/law milestone from meta-descriptors, without waiting for its final codec. **Check:** Prove the incremental hygienic-substitution/construction preservation laws and meet the [construction contract](docs/extensions/metaprogramming.md#hygienic-construction-and-composition) for dependent binders, freshness, capture/effects/resources and exact source/output evidence. Publish its checked interface for codec acceptance; reject binder escape and duplicated authority without adding a proof-admission path or widening core-soundness's budget.
-  - `tools/rocq/meta_hygiene.v` proves capture-avoiding renaming/substitution, single-eval CBV cursor binding, and zero-authority descriptor copying (`rocqchk`); `tools/toolchain/meta_construction.py` (`HygieneScope`, `bind_cbv_argument`, `DerivationReceipt`) enforces binder-escape, cross-stage, linear-duplication, and budget refusals ([Metaprogramming controls](tools/tests/test_holdfast_metaprogramming.py)). [Partial evidence](docs/assurance/completion-log.md#q25cy-qualify-hygienic-typed-construction-and-generated-evidence).
 
 <a id="q25cz"></a>
 
@@ -836,14 +759,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,917.9 |
-| Total estimate range h | 14,029.9–35,805.9 |
-| Completed scope h | 2,653.9 |
-| Complete by estimate % | 10.7 |
-| Remaining h | 22,264 |
-| Open class I h | 1,996 |
-| Open class X h | 20,268 |
-| Retained completion estimate h | 2,650.5 |
-| Unmeasured completed items | 73 |
+| Total estimate range h | 14,329.9–35,505.9 |
+| Completed scope h | 3,365.9 |
+| Complete by estimate % | 13.5 |
+| Remaining h | 21,552 |
+| Open class I h | 1,580 |
+| Open class X h | 19,972 |
+| Retained completion estimate h | 3,362.5 |
+| Unmeasured completed items | 80 |
 <!-- estimate-summary:end -->
 
 The table combines the [open checklist estimates](#calibration-record-q25-series) with the

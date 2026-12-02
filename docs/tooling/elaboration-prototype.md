@@ -290,7 +290,7 @@ dependent substitution replay cleanly in Rocq. Generic records parameterized by
 `<grade q : D>` substitute concrete and symbolic grade arguments into their
 field allowances during both construction and `let`/`match` pattern-demand
 checking.
-[Symbolic type correspondence](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_type_correspondence) · [Generic record grade substitution](../../tools/tests/test_holdfast_graded.py#_generic_record_grade_substitution) · [Graded frontend plan](../../PLAN.md#q25bj)
+[Symbolic type correspondence](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_type_correspondence) · [Generic record grade substitution](../../tools/tests/test_holdfast_graded.py#_generic_record_grade_substitution) · [Graded frontend record](../assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
 
 Use `--infer-grades` to infer omitted local grades and `@ _`
 placeholders before replay. The `derive-combinator` and

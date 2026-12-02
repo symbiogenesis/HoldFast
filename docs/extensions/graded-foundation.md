@@ -388,7 +388,7 @@ close all five review limits below; cite the core only within the recorded
 **indexed graded CBV calculus boundary**.
 [Prior work](../assurance/verification-strategy.md#reading-the-graded-type-claims) ·
 [Theorem-level comparison](#theorem-level-prior-work-comparison) ·
-[Closure item](../../PLAN.md#q25fd)
+[Closure item](../assurance/completion-log.md#q25fd-close-the-mechanized-graded-core-review-limits)
 
 | Limit | Closed realization | Qualification evidence |
 | --- | --- | --- |

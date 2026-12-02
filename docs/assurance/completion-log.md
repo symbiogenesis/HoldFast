@@ -95,6 +95,13 @@ carry no completed hours.
 | Q25er | I | 96 | 60–132 | n/a | n/a |
 | Q25bo | I | 48 | 26–70 | n/a | n/a |
 | Q25by | X | 32 | 16–48 | n/a | n/a |
+| Q25au | I | 64 | 40–88 | n/a | n/a |
+| Q25cg | X | 32 | 16–48 | n/a | n/a |
+| Q25cx | I | 112 | 64–160 | n/a | n/a |
+| Q25cy | I | 152 | 80–224 | n/a | n/a |
+| Q25ep | I | 88 | 56–120 | n/a | n/a |
+| Q25fc | X | 64 | 36–92 | n/a | n/a |
+| Q25fd | X | 200 | 120–280 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -1994,8 +2001,10 @@ Partial delivery on 2026-12-01 (`holdfast-parser verifiedos-handoff`):
 [verifiedos_handoff.py](../../tools/toolchain/verifiedos_handoff.py) builds and
 strictly verifies a schema-1 content-addressed VerifiedOS readiness handoff
 manifest binding the git revision, tracked `tools/rocq/*.v` and fixed source
-closure SHA-256 digests, all 19 HoldFast producer modules and optional sibling
-entrypoints, optional `ccomp`/simulator/profile identities, explicit external
+closure SHA-256 digests, all 27 HoldFast producer modules (including closed `Q25au`,
+`Q25bj`, `Q25cg`, `Q25cx`, `Q25cy`, `Q25ep`, `Q25fd`, and locally qualified
+`Q25bg`, `Q25bi`, `Q25bl`) and optional sibling entrypoints, optional
+`ccomp`/simulator/profile identities, explicit external
 blockers (`Q35*`, `Q39`, `M7.1`, `Q25am`–`Q25aq`), and un-substituted
 `false` flags for `deployed_claims`, `production_admission`,
 `artifact_accepted`, and `full_machine_refinement_closed`. The
@@ -3265,16 +3274,24 @@ Rocq runs. A control pauses successful replay across a guard edit and verifies
 that the late result cannot replace the current unresolved goal or publish the
 old certificate. [Diagnostic publication controls](../../tools/tests/test_holdfast_diagnostic_session.py)
 
-`tools/toolchain/diagnostic_session.py` (`holdfast-parser diagnose-session`)
-adds generation-tracked `DiagnosticSession` orchestration across typed holes,
-budget-exhausted inline assertions (`pending-budget-exhausted`), copy-guard,
-cleanup, and post-match loan conflicts (`conflict_spans` and exit obligations),
-out-of-order stale-generation reply rejection (`dropped_stale_replies`),
-search-off `CertificateRecord` Rocq 9.3.0 + `rocqchk` kernel replay
-(`replay_saved_certificate`, `force_replay_raw`), and opaque-provider refactor
-re-checking (`evaluate_private_refactor`). All seven cases pass in
-[Diagnostic session controls](../../tools/tests/test_holdfast_diagnostic_session.py).
-Deployed target/lowering diagnostics remain open.
+`tools/toolchain/diagnostic_session.py` (`holdfast-parser diagnose-session --qualify`)
+closes Q25au with generation-tracked `DiagnosticSession` orchestration across
+the release fixture (`examples/first_slice.hf` baseline + inclusive copy-guard
+`CopyPrefix`/live-slice, early-exit `PreparationOpen`/`?` cleanup, and
+post-match `Ready` view parent-mutation loan conflicts reporting `conflict_spans`
+and exit/restoration obligations), typed holes, budget-exhausted inline
+assertions (`pending-budget-exhausted`) repaired by explicit lemma, monotonic
+generation withdrawal and out-of-order late stale-generation reply rejection
+(`dropped_stale_replies`), search-off `CertificateRecord` Rocq 9.3.0 +
+`rocqchk` kernel replay (`replay_saved_certificate`, `force_replay_raw`),
+opaque-provider refactor witness reuse/invalidation
+(`evaluate_private_refactor`), and bounded `loanConflict` (`conflictSpans`,
+`exitObligations`) validation in `tools/toolchain/playground_worker.py` and
+`tools/toolchain/playground.py`. All 11 cases pass in
+[Diagnostic session controls](../../tools/tests/test_holdfast_diagnostic_session.py)
+and all 33 cases pass in the playground suites.
+
+Landed: 2026-12-02. Retained estimate 64 h (40–88), actual n/a.
 
 Opaque-provider replay checks whether an old witness can count as unchanged
 before compiling it against the current provider. In an eight-goal changed
@@ -4016,7 +4033,11 @@ An insufficient allowance and an index changed to `n + 1` are refused without
 replacing the prior bundle. All 11 graded-client cases pass in WSL.
 [Locked graded-client replay](../../tools/tests/test_holdfast_graded_client.py#_locked_box_declaration_domain)
 
-Target machine lowering and broader arbitrary-domain qualification remain open.
+Target machine lowering and broader arbitrary-domain qualification remain under
+the target-transport and release-lowering tracks. Q25bj closes together with
+[Q25fc](#q25fc-complete-checked-graded-frontend-correspondence).
+
+Landed: 2026-12-02 (parent of priced leaf Q25fc).
 
 Partial delivery on 2026-12-01 (`holdfast-parser check-graded-erasure`):
 [graded_lowering_erasure.v](../../tools/rocq/graded_lowering_erasure.v)
@@ -4228,6 +4249,23 @@ result rows and refuses a changed edge weight. The sparse totals agree with
 the Rocq parameter computation row. A bounded closure with zero body demand
 still contributes its positive initializer allowance to the capture demand.
 [Capture graph reconstruction](../../tools/tests/test_holdfast_graded_demand_graph.py)
+
+`tools/toolchain/graded_source.py` and `tools/rocq/graded_domains.v` close Q25fc
+and parent Q25bj: `_collect_symbolic_type_obligations` replaces sampled
+grade-indexed type comparison with symbolic `@gexpr_eqb` / `@gexpr_allowsb` /
+`bound_expr_allowsb` obligations across `Box`, `Fn`, `Sigma`, `Vec`, records,
+and sums; generic record `<grade q : D>` arguments substitute into field
+allowances at construction and `let`/`match` pattern-demand checks; and
+`GradedDomains` adds zero-axiom finite-domain nonzero checkers
+(`gexpr_nonzero_presence_sound`, `gexpr_nonzero_linear_sound`,
+`gexpr_nonzero_affine_sound`, `gexpr_nonzero_security_sound`) dispatched by
+`check-grades` for symbolic sum-matching across `Presence`, `Linear`, `Affine`,
+and `SecurityLoHi`. All 110 cases across the `holdfast_graded*` suite pass in
+WSL (`Print Assumptions` + `rocqchk`).
+[Symbolic type correspondence](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_type_correspondence) ·
+[Generic record grade substitution](../../tools/tests/test_holdfast_graded.py#_generic_record_grade_substitution)
+
+Landed: 2026-12-02. Retained estimate 64 h (36–92), actual n/a.
 
 <a id="q25by-compare-fixed-modes-with-a-bounded-grading-increment"></a>
 
@@ -5095,33 +5133,39 @@ external [Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq) remain open
 
 ## Q25cx · Qualify opt-in descriptions and one codec derivation
 
-`tools/rocq/meta_hygiene.v` proves zero-axiom nominal descriptor privacy
-(`public_view_hides_private`), nominal distinction (`nominal_distinct_not_equal`),
-lookup coherence (`coherent_lookup_unrelated_import`), and tagged-union wire
-codec laws (`codec_roundtrip`, `codec_canonical`, oversized/truncated/bad-tag
-refusals) under the minimal CIC profile and `rocqchk`. `tools/toolchain/meta_descriptors.py`
-and `tools/toolchain/meta_construction.py` (`holdfast-parser derive-codec`)
-reify nominal `record`/`union` descriptors, enforce module privacy, derive and
-elaborate a bounded HoldFast codec with zero solver axioms, and verify concrete
-wire bytes against an independent byte oracle (catching a mutated self-agreeing
-encoder/decoder pair). Target-binary lowering and runtime cost measurement
-remain open.
+`tools/rocq/meta_hygiene.v` (`MetaHygiene`, 24 zero-axiom theorems under
+minimal CIC and `rocqchk`), `tools/toolchain/meta_descriptors.py`
+(`DESCRIPTION_PROTOCOL_SCHEMA = 1`, `freeze_description_protocol`), and
+`tools/toolchain/meta_construction.py` (`holdfast-parser derive-codec --qualify`)
+freeze the schema-1 description protocol, enforce nominal distinction, module
+privacy opacity, and import coherence, derive and elaborate an indexed
+tagged-union `Packet` codec hygienically with zero solver axioms, verify wire
+bytes against an independent byte oracle (catching a mutually-agreeing wrong
+encoder/decoder pair), and execute freestanding C11 (`-O0`/`-O2`) plus
+VerifiedOS CompCert 3.17 compilation over the derived codec.
 [Metaprogramming controls](../../tools/tests/test_holdfast_metaprogramming.py)
+
+Landed: 2026-12-02. Retained estimate 112 h (64–160), actual n/a.
 
 <a id="q25cy-qualify-hygienic-typed-construction-and-generated-evidence"></a>
 
 ## Q25cy · Qualify hygienic typed construction and generated evidence
 
-`tools/rocq/meta_hygiene.v` proves capture-avoiding renaming and substitution
-(`renaming_preserves_typing`, `subst_preserves_typing`), single-evaluation CBV
-let-binding over cursor state (`cbv_let_bind_single_eval`), and zero-authority
-descriptor copying (`descriptor_copy_zero_authority`) with zero axioms under
-`rocqchk`. `tools/toolchain/meta_construction.py` implements `HygieneScope`
-with deterministic fresh names, binder-escape refusal, cross-stage live-owner
-refusal, linear/owned duplication refusal, bounded node/depth limits, CBV
-argument binding (`bind_cbv_argument`), and sealed `DerivationReceipt`
-provenance. Target-binary lowering and general client composition remain open.
+`tools/rocq/meta_hygiene.v` proves capture-avoiding renaming and substitution,
+dependent `Pi`/`Sigma` telescope well-formedness (`dep_telescope_wf_preserved_by_rename`,
+`dep_telescope_subst_preserves_typing`), effect/exit-obligation composition
+(`hygienic_compose_preserves_effects_and_exits`), closed pure constant lifting
+(`closed_const_lift_sound`), single-evaluation CBV cursor binding
+(`cbv_let_bind_single_eval`), and zero-authority descriptor copying with zero
+axioms under `Print Assumptions` and `rocqchk`.
+`tools/toolchain/meta_construction.py` (`holdfast-parser check-hygiene`)
+implements `HygieneScope` (`dependent_bind`, `compose_sequence`),
+`TypedFragment` (`exit_obligations`, `dependent_telescope`), `bind_cbv_argument`,
+and `verify_derivation_receipt` with binder-escape, cross-stage,
+linear-duplication, budget, and tamper refusals (zero proof-admission bypass).
 [Metaprogramming controls](../../tools/tests/test_holdfast_metaprogramming.py)
+
+Landed: 2026-12-02. Retained estimate 152 h (80–224), actual n/a.
 
 <a id="q25en-unify-modal-and-capture-reachability-modes"></a>
 
@@ -5199,13 +5243,38 @@ theorems covering `PER` respectfulness (`qmap_respects`,
 `non_respectful_mod_refused`), AdapTT `RepCast` composition (`cast_id_left`,
 `cast_comp_assoc`), and Trocq `R0`–`R4` transfer (`flip_involutive_sym`,
 `transfer_prop_r2a`, `transfer_prop_r2b`, `transfer_equiv_r4`,
-`wrapped_nat_transfer_example`) under `rocqchk`. `tools/toolchain/quotient_transfer.py`
-(`holdfast-parser check-quotient`) analyzes polarity requirements, refuses
-non-respectful operations and under-powered witnesses, and compiles input-driven
-`PER`, `Respectful`, and `ParamRel` transfer Gallina replayed against
-`quotient_transfer.v` in Rocq across distinct quotients (`Mod2`, `BoolId`). Full
-parser lowering remains open.
+`wrapped_nat_transfer_example`) under `rocqchk`.
+`tools/toolchain/quotient_transfer.py` (`holdfast-parser check-quotient --source`)
+parses HoldFast surface `.hf` modules via `toolchain.parser`, lowers `Quotient*`,
+lifted `definition` + `*Respectful`, `RepCast*`, and `TrocqTransfer*`
+declarations, checks symmetry/transitivity, respectfulness, cast composition,
+and polarity class sufficiency (`R0`–`R4`), and replays emitted Gallina in Rocq
+9.3.0 + `rocqchk` with zero axioms.
 [Quotient transfer controls](../../tools/tests/test_holdfast_quotient_transfer.py)
+
+Landed: 2026-12-02. Retained estimate 88 h (56–120), actual n/a.
+
+<a id="q25cg-trial-representation-proof-transfer-automation"></a>
+
+## Q25cg · Trial representation-proof transfer automation
+
+`tools/rocq/proof_transfer_trial.v` (`ProofTransferTrial`, 13 zero-axiom
+theorems under minimal CIC and `rocqchk`) and
+`tools/toolchain/proof_transfer_trial.py`
+(`holdfast-parser run-proof-transfer-trial`) run a bounded representation-change
+trial over the copy-service FIFO ring (`ListRing` vs wraparound `CircularRing`),
+comparing the native explicit-relation baseline (`134` LOC) against zero-axiom
+`QuotientTransfer` (`RepCast` + `TrocqRel` `R2b`/`R4`, `103` LOC, `1,724`
+generated Gallina bytes) plus negative controls (`insufficient_class_refused`,
+`broken_relation_counterexample`). The locked `tools/opam/rocq.lock` audit
+confirms 35 packages under Rocq `9.3.0` with zero external plugins, declining
+CoqEAL (`2.0.3`, MathComp/HB/ParamCoq) and Trocq (`0.2.0`, Coq-Elpi/HB) in favor
+of retaining the native baseline in the package trial and adopting in-tree
+`QuotientTransfer`.
+[Proof transfer trial controls](../../tools/tests/test_holdfast_proof_transfer_trial.py) ·
+[Transfer comparison contract](../assurance/workflow-contract.md#representation-transfer-comparison)
+
+Landed: 2026-12-02. Retained estimate 32 h (16–48), actual n/a.
 
 <a id="q25eq-qualify-relational-and-constant-time-information-flow-contracts"></a>
 
@@ -5653,19 +5722,66 @@ Live production upgrade execution and human/agent effort telemetry remain open.
 
 ## Q25fd · Close the mechanized graded core review limits
 
-Partial delivery on 2026-12-01 (`holdfast-parser check-graded-core`):
-[graded_core_closure.v](../../tools/rocq/graded_core_closure.v)
-(`GradedCoreClosure`, 22 audited theorems/witnesses across 78 theorem/lemma
-declarations, 0 axioms under `rocqchk`) and
-[graded_core_closure.py](../../tools/toolchain/graded_core_closure.py) close the
-five review dimensions in an explicit indexed graded CBV calculus: index
-conversion (`idx_norm_sound`, `ty_conv_equiv`, `subst_preserves_typing`),
-3-way stuck-vs-fuel type safety (`closed_typed_never_stuck`), bidirectional CBV
-erasure termination (`erasure_preserves_val`, `erasure_reflects_val`,
-`erasure_preserves_timeout`, `erasure_reflects_timeout`), clean-tree
-`tools/rocq/*.v` profile compliance with SHA-256 binding and refusal checks for
-`graded_cbv_span_carrier`, seeded negative controls, and a 6-row comparison
-against GrTT/Gerty, GraD, and Abel–Danielsson–Eriksson under
-[Graded core closure tests](../../tools/tests/test_holdfast_graded_core_closure.py)
-and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
-Full term-level computation conversion and CHERI target integration remain open.
+`tools/rocq/graded_core_closure.v` (`GradedCoreClosure`, 22 audited
+theorems/witnesses across 78 theorem/lemma declarations, 0 axioms under
+`rocqchk`) and `tools/toolchain/graded_core_closure.py`
+(`holdfast-parser check-graded-core --full-tree`) close all five review
+dimensions in [Mechanized core review](../extensions/graded-foundation.md#mechanized-core-review):
+index-arithmetic conversion (`idx_norm_sound`, `ty_conv_equiv`,
+`subst_preserves_typing`) with explicit indexed-calculus boundary, 3-way
+stuck-vs-fuel type safety (`closed_typed_never_stuck`), bidirectional step-exact
+CBV erasure termination (`erasure_preserves_val`, `erasure_reflects_val`,
+`erasure_preserves_timeout`, `erasure_reflects_timeout`), deterministic SHA-256
+binding of `graded_cbv_span_carrier` plus clean-tree topological compilation and
+`rocqchk` audit of every tracked `tools/rocq/*.v` unit (`replay_full_rocq_tree`),
+seeded negative controls, and the published 6-row theorem-level comparison
+against GrTT/Gerty, GraD, and Abel–Danielsson–Eriksson.
+[Graded core closure tests](../../tools/tests/test_holdfast_graded_core_closure.py) ·
+[Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+
+Landed: 2026-12-02. Retained estimate 200 h (120–280), actual n/a.
+
+<a id="q25bg-qualify-the-combined-handler-embedding"></a>
+
+## Q25bg · Qualify the combined handler embedding
+
+Partial delivery on 2026-12-02 (`holdfast-parser check-extension-clients`):
+`tools/rocq/extension_clients.v` (`ExtensionClients`, 4 handler-embedding
+zero-axiom theorems under `rocqchk`) and
+`tools/toolchain/extension_clients.py` (`qualify_q25bg_handler_embedding`)
+verify combined handler embedding over the actual carrier and returned
+resources while refusing adapter-only capture checks and unsupported-feature
+substitutes (`multi_shot_clone`, `shallow_rehandle`, `unbounded_loop`).
+Concrete CHERI target lowering (`Q25bu`) remains open.
+[Extension client controls](../../tools/tests/test_holdfast_extension_clients.py)
+
+<a id="q25bi-qualify-the-combined-mutation-client"></a>
+
+## Q25bi · Qualify the combined mutation client
+
+Partial delivery on 2026-12-02 (`holdfast-parser check-extension-clients`):
+`tools/rocq/extension_clients.v` (`mut_client_linearization_sound`,
+`mut_client_double_add_refused`, `mut_client_pre_join_reuse_refused`, 0 axioms
+under `rocqchk`) and `tools/toolchain/extension_clients.py`
+(`qualify_q25bi_mut_client`) run the freestanding C11 (`-O0`/`-O2`) and
+VerifiedOS CompCert 3.17 scalar-counter `MUT-CLIENT` oracle (`AddOnce` linear
+conservation, both linearization orders, precommit/postcommit cancellation,
+stale generation `not_live`, and 3 caught fault-injection negatives).
+CHERI/Ztso target transport (`Q25bt`) remains open.
+[Extension client controls](../../tools/tests/test_holdfast_extension_clients.py)
+
+<a id="q25bl-check-selected-cell-protocols-and-snapshot-invalidation"></a>
+
+## Q25bl · Check selected cell protocols and snapshot invalidation
+
+Partial delivery on 2026-12-02 (`holdfast-parser check-extension-clients`):
+`tools/rocq/extension_clients.v` (`snapshot_valid_before_write`,
+`snapshot_invalidated_by_write`, `reentrant_open_invariant_refused`,
+`escaped_guard_refused`, 0 axioms under `rocqchk`) and
+`tools/toolchain/extension_clients.py` (`qualify_q25bl_cell_protocols`) check
+source-bound HoldFast cell protocols, Rocq positive replay, and 4 intended
+negative controls (`stale_snapshot_read_after_write`,
+`reentrant_mutation_during_open_invariant`, `escaping_cell_guard_loan`,
+`escaping_open_invariant_return`). Concrete CHERI target lowering (`Q25bu`)
+remains open.
+[Extension client controls](../../tools/tests/test_holdfast_extension_clients.py)
