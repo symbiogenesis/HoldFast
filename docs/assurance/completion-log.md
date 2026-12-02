@@ -1840,6 +1840,33 @@ floating-point axioms. Hosted emitter and support qualification, binding
 acceptance, strict whole-term replay and axiom disposition remain open.
 [VerifiedOS Q35 handoff](https://github.com/symbiogenesis/VerifiedOS/blob/ca48fa42c774233459331a98708e39dc5e61bdb1/docs/implementation/retained-evidence/holdfast-q35-e44420e-20261202/manifest.json)
 
+At the VerifiedOS pilot pin `c078c2c`, all 24 packet manifest members and all
+708 HoldFast source paths match the committed inputs. The retained replay
+matches `e44420e` on Gallina, C, Clight, purecap assembly, 14 development
+ELFs, nine baseline and 25 perturbed calls, and all three protected-entry
+ELFs and normalized traces. The receipt covers 84 first-slice exports, three
+classifier laws and 19 abstract layout and guard theorems with zero additional
+assumptions. The live handoff records six Rocq-checked packet core cases
+covering the five exits and inline proof erasure, three core refusals and 11
+bounded frontend theorems. Eleven re-signed handoff controls refuse altered
+bindings, inconsistent replay records or missing coverage. The independent
+protected-entry reader observes refusal of the 32-byte descriptor before any
+guard memory event and `FramingShort` for both legal 40-byte descriptor
+cases. Checked source correspondence, installed sentry and caller evidence,
+raw-entry exclusion and all three deployed packet claims remain open.
+[VerifiedOS packet replay](https://github.com/symbiogenesis/VerifiedOS/blob/7570acae3a832c38c26fc7a433f765f5107b0af2/docs/implementation/retained-evidence/holdfast-q25ba-c078c2c-20261202/manifest.json) ·
+[Deployed claims](compiler-route-contract.md#evidence-for-each-deployed-claim)
+
+All five Q35 manifest members match their digests. The retained handoff
+matches 40 recorded HoldFast Git blobs across both pins, binds both emulator
+toolchains and preserves `e44420e`'s owner, start and check clauses for nine
+producers. It records 29 passing emitter and tag-outcome tests and
+the private replay of 1,079 closed declarations and 31 classified
+floating-point axioms. Hosted emitter qualification, production support
+qualification, binding acceptance, strict whole-term replay and axiom
+disposition remain open.
+[VerifiedOS Q35 handoff](https://github.com/symbiogenesis/VerifiedOS/blob/7570acae3a832c38c26fc7a433f765f5107b0af2/docs/implementation/retained-evidence/holdfast-q35-c078c2c-20261202/manifest.json)
+
 Live handoff generation checks the Q25as packet core model's five exits,
 the proof-isolation case and three refusal controls. It records the Q25at
 frontend qualifier's own verdict. Each reports whether Rocq replay ran.
@@ -2574,6 +2601,20 @@ traces, and five native-to-target exits. It records 12 copy-service laws and
 111 package claims with zero assumptions. Installed wiring, qualified cycles,
 installed per-class storage peaks and admission of the exact image remain due.
 [VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/ca48fa42c774233459331a98708e39dc5e61bdb1/docs/implementation/retained-evidence/holdfast-q25bb-pin-e44420e-20261202/manifest.json)
+
+At `c078c2c`, all 14 copy-service manifest members, six HoldFast caller and
+tool inputs, the toolchain tree and the accounting thresholds match their
+pinned records. The consumer's validator accepts the bundle and passes 15
+refusal controls. The retained comparison reproduces the nine prepared
+`498127d6` outputs and matches `e44420e` on 16 development ELFs and normalized
+traces, five native-to-target exits, 5,436 service RX bytes and eight ABI offsets
+across both fixed placements. It records 12 copy-service laws and 111 package
+claims with zero assumptions, plus four passing native fault controls. The
+trial still needs the qualified compiler, authenticated installed baseline,
+qualified per-case cycles, installed per-class storage peaks and exact-image
+admission.
+[VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/7570acae3a832c38c26fc7a433f765f5107b0af2/docs/implementation/retained-evidence/holdfast-q25bb-pin-c078c2c-20261202/manifest.json) ·
+[Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
 
 The frozen native baseline at `498127d6` also replays locally with the bound
 prepared header and GCC 15.2. The target ABI declarations pass strict C17
