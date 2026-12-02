@@ -13,6 +13,7 @@ from toolchain import (
     HoldFastError,
     Translation,
     ValueType,
+    diagnostic_session,
     translate,
 )
 from toolchain import (
@@ -102,8 +103,15 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
                 response["editorServices"] = False
                 return response
             pure_result = _translate_pure_source(source)
-            response["editorServices"] = (isinstance(pure_result, HoldFastError)
-                                          and pure_result.kind == error.kind and error.kind in {"name", "type"})
+            editor_services = (isinstance(pure_result, HoldFastError)
+                               and pure_result.kind == error.kind and error.kind in {"name", "type"})
+            if not editor_services:
+                loan_conflict = diagnostic_session.extract_loan_conflict(
+                    source, error, mathematical_parser=mathematical_parser,
+                )
+                if loan_conflict is not None:
+                    response["loanConflict"] = loan_conflict
+            response["editorServices"] = editor_services
         return response
     return {"ok": True, "sourceHash": digest, "valueType": evaluated.value_type, "value": value}
 
@@ -117,6 +125,9 @@ def _encode_reply(response: dict[str, object]) -> bytes:
             return encode_body(response)
         if isinstance(goal := response.get("assertionGoal"), dict) and "branchFacts" in goal:
             goal.pop("branchFacts", None)
+            return encode_body(response)
+        if "loanConflict" in response:
+            response.pop("loanConflict")
             return encode_body(response)
         raise
 

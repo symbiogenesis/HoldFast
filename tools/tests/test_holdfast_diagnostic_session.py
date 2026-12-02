@@ -3,18 +3,22 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
+from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
-from toolchain import diagnostic_session, elaborate, rocq_cache
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import diagnostic_session, elaborate, parser, playground, rocq_cache
 from toolchain.diagnostic_session import (
     DiagnosticSession,
     SearchBudget,
     SessionResult,
 )
+from toolchain.playground_worker import handle_compiler_request
 
 INDEPENDENT_CASES = True
 _ROOT = TOOLS.parent
@@ -500,10 +504,159 @@ public Nat CheckCapacity()
     )
 
 
+def _release_fixture_loan_diagnostics() -> None:
+    report = diagnostic_session._qualify_release_fixture(_ROOT, replay_rocq=False)
+    ensure(
+        report["fixture"] == "examples/first_slice.hf"
+        and cast("int", report["baseline_goals"]) >= 1
+        and cast("int", report["baseline_certificates"]) >= 1
+        and cast("int", report["copy_guard_conflict_spans"]) >= 2
+        and cast("int", report["live_slice_conflict_spans"]) >= 3
+        and cast("int", report["cleanup_conflict_spans"]) >= 2
+        and cast("int", report["post_match_conflict_spans"]) >= 3,
+        f"release fixture diagnostic summary failed: {report}",
+    )
+
+
+def _qualify_diagnostic_session_gate() -> None:
+    report = diagnostic_session.qualify_diagnostic_session(_ROOT, replay_rocq=True)
+    ensure(report.get("qualified") is True, f"qualify_diagnostic_session did not qualify: {report}")
+    release = cast("dict[str, object]", report["release_fixture"])
+    replay = cast("dict[str, object]", report["rocq_replay_and_opaque_refactor"])
+    invalidation = cast("dict[str, object]", report["invalidation_and_late_reply"])
+    ensure(
+        release["baseline_replayed"] is True
+        and replay["rocq_replayed"] is True
+        and replay["search_off_replay"] is True
+        and replay["raw_mutated_proposition_rejected"] is True
+        and invalidation["stale_withdrawn_on_edit"] is True
+        and cast("int", invalidation["dropped_stale_replies"]) >= 1,
+        f"incomplete qualification report: {report}",
+    )
+
+
+def _playground_loan_conflict_and_stale_hash() -> None:
+    copy_guard_src = (
+        "module PlaygroundLoan;\n"
+        "public byte CopyWithLiveLoan(ref Span<byte> dst, in Span<byte> src)\n"
+        "    requires dst.CanRead && dst.CanWrite && src.CanRead\n"
+        "    requires dst.Length >= 8 && src.Length >= 8\n"
+        "    requires dst.Disjoint(src)\n"
+        "{\n"
+        "    let prefix = dst.Slice(0usize, 4usize).ReadOnly();\n"
+        "    dst.CopyPrefix(src.Slice(0usize, 4usize), 4usize);\n"
+        "    return prefix[0usize];\n"
+        "}\n"
+    )
+    cleanup_src = (
+        "module PlaygroundCleanup;\n"
+        "public union PrepStatus { PreparationOpen; PreparationClosed; }\n"
+        "public Result<Unit, bool> FailCleanup(Result<Unit, bool> step, out PrepStatus token)\n"
+        "{\n"
+        "    step?;\n"
+        "    token = PreparationClosed;\n"
+        "    return Ok(());\n"
+        "}\n"
+    )
+    post_match_src = (
+        "module PlaygroundPostMatch;\n"
+        "public record Words(u32 Low, u32 High);\n"
+        "public union State<T> {\n"
+        "    Ready(T item);\n"
+        "    Closed;\n"
+        "}\n"
+        "public u32 MutateAfterMatch(ref Words w, bool ok)\n"
+        "    effects writes(w)\n"
+        "{\n"
+        "    let low = in w.Low;\n"
+        "    let outcome = if (ok) Ready(low) else Closed;\n"
+        "    match (outcome) {\n"
+        "        Ready(v) => {\n"
+        "            w.Low = 9u32;\n"
+        "            return v;\n"
+        "        },\n"
+        "        Closed => {\n"
+        "            return 0u32;\n"
+        "        },\n"
+        "    }\n"
+        "}\n"
+    )
+    with parser.cached_build(_ROOT) as built:
+        for src_text, expected_ob in (
+            (copy_guard_src, "restore borrowed view"),
+            (cleanup_src, "initialize 'out' parameter 'token'"),
+            (post_match_src, "restore loan 'low'"),
+        ):
+            digest = hashlib.sha256(src_text.encode("utf-8")).hexdigest()
+            request: dict[str, object] = {"action": "compile", "source": src_text}
+            reply = handle_compiler_request(request, mathematical_parser=built.executable)
+            ensure(
+                reply["ok"] is False
+                and reply["sourceHash"] == digest
+                and reply["editorServices"] is False
+                and "loanConflict" in reply,
+                f"playground_worker omitted loanConflict on loan/cleanup refusal: {reply}",
+            )
+            playground._validate_result(reply, request, digest)
+            loan_conflict = cast("dict[str, object]", reply["loanConflict"])
+            spans = cast("list[list[int]]", loan_conflict["conflictSpans"])
+            obligations = cast("list[str]", loan_conflict["exitObligations"])
+            ensure(
+                len(spans) >= 2 and any(expected_ob in ob for ob in obligations),
+                f"unexpected loanConflict metadata: {loan_conflict}",
+            )
+
+            # Backwards compatibility: omitting loanConflict from refusal remains valid.
+            without_loan = {k: v for k, v in reply.items() if k != "loanConflict"}
+            playground._validate_result(without_loan, request, digest)
+
+            # Stale sourceHash must fail validation.
+            with raises(ValueError, msg="stale sourceHash accepted by _validate_result"):
+                playground._validate_result({**reply, "sourceHash": "0" * 64}, request, digest)
+
+            # Malformed loanConflict payloads must fail validation.
+            for bad_conflict in (
+                {"conflictSpans": [], "exitObligations": []},
+                {"conflictSpans": [[-1, 1]], "exitObligations": obligations},
+                {"conflictSpans": [[0, len(src_text.encode("utf-8")) + 1]], "exitObligations": obligations},
+                {"conflictSpans": spans, "exitObligations": [""]},
+                {"conflictSpans": spans * 40, "exitObligations": obligations},
+                {"conflictSpans": spans, "exitObligations": obligations, "extra": True},
+            ):
+                with raises(ValueError, msg=f"malformed loanConflict accepted: {bad_conflict}"):
+                    playground._validate_result({**reply, "loanConflict": bad_conflict}, request, digest)
+
+            with raises(ValueError, msg="loanConflict accepted with editorServices=True"):
+                playground._validate_result({**reply, "editorServices": True}, request, digest)
+
+        # Verify PlaygroundServer detects changes to diagnostic_session.py in compiler_inputs.
+        with playground.PlaygroundServer(0, mathematical_parser=built.executable) as server:
+            diag_path = (_ROOT / "tools" / "toolchain" / "diagnostic_session.py").resolve()
+            ensure(
+                any(p.resolve() == diag_path for p in server.compiler_inputs),
+                "diagnostic_session.py missing from PlaygroundServer.compiler_inputs",
+            )
+            ensure(server.compiler_is_current(), "fresh PlaygroundServer reported stale compiler")
+            orig_hash = playground.file_sha256
+
+            def fake_sha(path: Path) -> str:
+                if path.resolve() == diag_path:
+                    return "0" * 64
+                return orig_hash(path)
+
+            with patch.object(playground, "file_sha256", side_effect=fake_sha):
+                ensure(
+                    not server.compiler_is_current(),
+                    "PlaygroundServer did not invalidate compiler generation when diagnostic_session.py changed",
+                )
+
+
 def cases() -> list[Case]:
     return [
         Case("typed-holes-contextual-diagnostics-and-discharge", _typed_holes_and_discharge, lane="toolchain"),
         Case("copy-guard-cleanup-and-post-match-loan-conflicts", _loan_conflict_diagnostics, lane="toolchain"),
+        Case("release-fixture-copy-guard-cleanup-and-post-match-diagnostics", _release_fixture_loan_diagnostics,
+             lane="toolchain"),
         Case("budget-exhaustion-residual-and-explicit-lemma-replay", _budget_exhaustion_and_explicit_lemma,
              lane="toolchain"),
         Case("search-off-saved-certificate-replay", _search_off_certificate_replay, lane="toolchain"),
@@ -513,4 +666,7 @@ def cases() -> list[Case]:
         Case("out-of-order-late-generation-reply-dropped", _out_of_order_late_reply_dropped, lane="toolchain"),
         Case("private-provider-refactor-opaque-client-replay", _private_provider_refactor_opaque_replay,
              lane="toolchain"),
+        Case("qualify-diagnostic-session-q25au-release-gate", _qualify_diagnostic_session_gate, lane="toolchain"),
+        Case("playground-loan-conflict-validation-and-generation-invalidation",
+             _playground_loan_conflict_and_stale_hash, lane="toolchain"),
     ]
