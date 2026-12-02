@@ -255,6 +255,33 @@ identities, both wire transcripts and both editor observations.
 [Proof-hover qualifier](../../tools/toolchain/lsp_proof_clients.py) ·
 [Pinned clients](../../THIRD-PARTY.md#independent-editor-clients)
 
+## Locked mathematical package definitions
+
+Run `python3 tools/run.py holdfast-lsp --package-definition WORKSPACE LOCK`
+in the native guest to resolve `textDocument/definition` in one configured
+mathematical package closure. The server uses the ordinary locked builder's
+navigation facts. It maps a resolved use to the declaration's file URI and
+half-open UTF-16 range. Imported aliases and local declarations keep their
+compiler identities even when their names agree.
+[Locked package build](elaboration-prototype.md#locked-mathematical-packages)
+
+The bounded worker checks the lock, parser and package contents on each lookup.
+Every open member of the closure must match its locked bytes. A changed or
+out-of-sync overlay, stale lock, failed build or worker timeout returns
+`RequestFailed`. Restore the overlay or save the changes and refresh the lock
+to resume navigation. Unresolved locations and open files outside the package
+closure return null. Stdio checks exercise dependencies, Unicode coordinates
+and line endings, retargeted aliases, and recovery after refreshing the lock.
+[Workspace controls](../../tools/tests/test_holdfast_lsp_workspace.py)
+
+Run `python tools/run.py holdfast-lsp --qualify-package-definition --output FILE`
+on Ubuntu 26.04 ARM64 or from its Windows host. Pinned Neovim and Emacs Eglot
+independently convert editor cursor positions and request the imported definition.
+Both receive the same UTF-16 declaration range, see the refusal after an unsaved
+edit and recover after restoring the source. The report binds the observations
+to both client identities and wire transcripts.
+[Definition qualifier](../../tools/toolchain/lsp_workspace_clients.py)
+
 ## Acceptance and remaining qualification
 
 Run `python tools/run.py holdfast-lsp --qualify-clients` to check the advertised

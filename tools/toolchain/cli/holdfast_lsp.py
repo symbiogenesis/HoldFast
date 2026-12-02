@@ -5,11 +5,19 @@ import argparse
 import json
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 from filelock import Timeout
 
-from toolchain import lsp_action_clients, lsp_clients, lsp_proof_clients, lsp_rename_clients
+from toolchain import (
+    lsp_action_clients,
+    lsp_clients,
+    lsp_proof_clients,
+    lsp_rename_clients,
+    lsp_workspace,
+    lsp_workspace_clients,
+)
 from toolchain.atomic import atomic_path
 from toolchain.lsp import serve
 
@@ -40,6 +48,8 @@ def main(argv: list[str] | None = None) -> int:
     qualifiers = parser.add_mutually_exclusive_group()
     qualifiers.add_argument("--proof-hover", action="store_true",
                             help="Inspect mathematical holes and assertions through standard hover in the native lane")
+    qualifiers.add_argument("--package-definition", type=Path, nargs=2, metavar=("WORKSPACE", "LOCK"),
+                            help="Resolve definitions in a locked mathematical workspace")
     qualifiers.add_argument(
         "--qualify-clients",
         action="store_const",
@@ -67,6 +77,13 @@ def main(argv: list[str] | None = None) -> int:
         dest="qualification",
         const=lsp_proof_clients.qualify,
         help="Qualify unsaved mathematical proof hover in Neovim and Emacs Eglot on Ubuntu ARM64",
+    )
+    qualifiers.add_argument(
+        "--qualify-package-definition",
+        action="store_const",
+        dest="qualification",
+        const=lsp_workspace_clients.qualify,
+        help="Qualify locked package definitions in Neovim and Emacs Eglot on Ubuntu ARM64",
     )
     parser.add_argument(
         "--output",
@@ -100,6 +117,10 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, RuntimeError, ValueError, Timeout) as error:
             print(f"holdfast-lsp: proof hover unavailable: {str(error)[:256]}", file=sys.stderr)
             return 1
+    elif args.package_definition is not None:
+        workspace, lock = (path.resolve() for path in args.package_definition)
+        exit_code = serve(sys.stdin.buffer, sys.stdout.buffer, transcript=frames,
+                          workspace_definition=partial(lsp_workspace.definition, workspace, lock))
     else:
         exit_code = serve(sys.stdin.buffer, sys.stdout.buffer, transcript=frames)
     if args.transcript is not None and frames is not None:
