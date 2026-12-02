@@ -265,13 +265,15 @@ half-open UTF-16 range. Imported aliases and local declarations keep their
 compiler identities even when their names agree.
 [Locked package build](elaboration-prototype.md#locked-mathematical-packages)
 
-The bounded worker checks the lock, parser and package contents on each lookup.
-Every open member of the closure must match its locked bytes. A changed or
-out-of-sync overlay, stale lock, failed build or worker timeout returns
-`RequestFailed`. Restore the overlay or save the changes and refresh the lock
-to resume navigation. Unresolved locations and open files outside the package
-closure return null. Stdio checks exercise dependencies, Unicode coordinates
-and line endings, retargeted aliases, and recovery after refreshing the lock.
+The worker has 15 seconds to check the lock, parser and package contents for
+each lookup. Every open member of the closure must match its locked bytes.
+A changed overlay, out-of-sync dependency, stale lock, failed build or worker
+timeout returns `RequestFailed`. An out-of-sync requested document returns
+`ContentModified`. Restore the overlay or save the changes and refresh the
+lock to resume navigation. Files outside the configured workspace and
+unresolved locations in a current closure return null. Stdio checks exercise
+dependencies, Unicode coordinates and line endings, retargeted aliases, and
+recovery after refreshing the lock.
 [Workspace controls](../../tools/tests/test_holdfast_lsp_workspace.py)
 
 Run `python tools/run.py holdfast-lsp --qualify-package-definition --output FILE`
