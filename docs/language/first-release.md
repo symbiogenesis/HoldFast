@@ -363,6 +363,18 @@ The mathematical prototype checks selected collection loops, including
 Release qualification also requires the represented iterator and its lowering
 laws.
 
+The [streaming checksum example](../../examples/streaming_checksum.hf) models
+the accepted bytes as the ordered concatenation of each borrowed chunk's
+`Model`. The [Rocq model](../../tools/rocq/streaming_checksum.v) proves that
+feeding any partition, including empty chunks, gives the same checksum as
+feeding the concatenated bytes, and that the state still represents the
+accepted history. The emitted function carries a single checksum byte
+between calls. The [behavioral checks](../../tools/tests/test_holdfast_streaming_checksum.py)
+replay the source in Rocq, compare emitted C across a proof-only change, and
+run the function against an independent oracle. The partition theorem concerns
+the Rocq model, and the native checks exercise the emitted function over a
+bounded input corpus.
+
 ### Initialization and fallible builders
 
 An `out T` loan allows the callee to initialize caller-supplied storage. Every
