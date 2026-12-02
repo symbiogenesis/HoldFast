@@ -52,7 +52,7 @@ def _proof_overlay() -> None:
         ensure(content["kind"] == "plaintext" and "?bound (unresolved)" in content["value"]
                and f"Expected Eq(Nat, n, {bound})\n" in content["value"] and "n: Nat" in content["value"],
                f"hole lost the current proposition or context: {goal}")
-    checked = replies[4]["result"]
+    checked = cast("dict[str, object]", replies[4]["result"])
     ensure(isinstance(checked, dict), f"repaired assertion returned no hover: {replies[4]}")
     contents = cast("dict[str, str]", checked["contents"])
     ensure(checked.get("range") == {"start": {"line": 2, "character": 13}, "end": {"line": 2, "character": 19}}
@@ -61,7 +61,7 @@ def _proof_overlay() -> None:
            f"a repaired assertion is missing or still pending: {checked}")
     ensure(replies[5]["result"] is None and replies[6]["result"] is None,
            "proof hover exposed a removed hole or a comment")
-    pending = replies[7]["result"]
+    pending = cast("dict[str, object]", replies[7]["result"])
     ensure(isinstance(pending, dict), f"changed guard returned no assertion hover: {replies[7]}")
     contents = cast("dict[str, str]", pending["contents"])
     ensure(contents["value"].startswith("Assertion unresolved\nExpected Eq(Nat, n, 5)\n")
