@@ -133,8 +133,10 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
         if method == "textDocument/didClose":
             require(received == len(scenarios) and pending is None, "editor closed the overlay before the last hover")
         if method in ("initialize", METHOD):
-            if type(identifier) not in (int, str) or identifier in request_ids or pending is not None:
-                raise ValueError("invalid or reused proof-hover request id")
+            if not isinstance(identifier, (int, str)) or isinstance(identifier, bool):
+                raise ValueError("invalid proof-hover request id")
+            if identifier in request_ids or pending is not None:
+                raise ValueError("concurrent or reused proof-hover request id")
             if method == METHOD:
                 require(initialized and received < len(scenarios), "unexpected proof-hover request")
                 key, expected_source, start, _, _, _ = scenarios[received]
