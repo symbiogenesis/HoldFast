@@ -404,6 +404,17 @@ public Unit DisjointIndexedViaChain(ref Vec<Seq<byte>, 2> rows, Nat i, Nat j) {
     }
     return ();
 }
+
+public Unit DisjointWhileExit(ref Vec<Seq<byte>, 2> rows, Nat i, Nat j) {
+    while (i == j == i) {
+        return ();
+    }
+    let first = ref rows[i];
+    let second = ref rows[j];
+    let _ = first.Count;
+    let _ = second.Count;
+    return ();
+}
 """
     with parser.cached_build(ROOT) as compiled:
         tree = parser.parse_source(compiled, source, surface=True)
@@ -429,6 +440,12 @@ public Unit DisjointIndexedViaChain(ref Vec<Seq<byte>, 2> rows, Nat i, Nat j) {
     ensure(
         any(isinstance(n.event, loans.AssumeDistinctIndices) for n in disjoint_lowered.graph.nodes),
         "DisjointIndexedViaChain did not emit AssumeDistinctIndices from 0 <= i < j < 2",
+    )
+
+    while_rep = loans.analyze_function(tree, "DisjointWhileExit")
+    ensure(
+        all(not path.issues and all(ob.kind != "overlap" for ob in path.obligations) for path in while_rep.paths),
+        f"false loop guard did not establish separation in DisjointWhileExit: {while_rep.paths}",
     )
 
 
