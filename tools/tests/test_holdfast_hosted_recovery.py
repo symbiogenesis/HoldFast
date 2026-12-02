@@ -9,6 +9,7 @@ import sys
 import tempfile
 from contextlib import closing
 from pathlib import Path
+from typing import cast
 
 from tests.fixtures.hosted_recovery import (
     Cancelled,
@@ -25,7 +26,7 @@ INDEPENDENT_CASES = True
 
 def _effects(path: Path) -> list[tuple[int, bytes]]:
     with closing(sqlite3.connect(path)) as db:
-        return db.execute("SELECT id, contents FROM effects ORDER BY id").fetchall()
+        return cast("list[tuple[int, bytes]]", db.execute("SELECT id, contents FROM effects ORDER BY id").fetchall())
 
 
 def _recovery_across_restart() -> None:

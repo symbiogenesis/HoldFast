@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -78,8 +78,8 @@ class SQLiteAppendProvider:
 
 
 @contextmanager
-def open_provider(path: Path) -> Iterator[SQLiteAppendProvider]:
-    with closing(sqlite3.connect(path, autocommit=sqlite3.LEGACY_TRANSACTION_CONTROL)) as db:
+def open_provider(path: Path) -> Generator[SQLiteAppendProvider]:
+    with closing(sqlite3.connect(path)) as db:
         db.execute("PRAGMA foreign_keys = ON")
         db.executescript("""
             CREATE TABLE IF NOT EXISTS effects(id INTEGER PRIMARY KEY, contents BLOB NOT NULL);
