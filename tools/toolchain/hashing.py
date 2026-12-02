@@ -115,24 +115,17 @@ def file_sha256_many(paths: Sequence[Path]) -> dict[Path, str]:
 
 def installed_library_hashes(roots: set[Path], label: str) -> dict[str, str]:
     """Inventory resolved library roots, retaining file aliases and refusing directory aliases."""
-    files: dict[str, str] = {}
+    paths: list[Path] = []
     for root in sorted(path for path in roots if not any(parent in roots for parent in path.parents)):
         if not root.is_dir():
             raise ValueError(f"{label} root is missing")
-        paths: list[Path] = []
-        pending = [root]
-        while pending:
-            with os.scandir(pending.pop()) as entries:
-                for entry in entries:
-                    if entry.is_dir():
-                        if entry.is_symlink():
-                            raise ValueError(f"{label} has a directory alias")
-                        pending.append(Path(entry.path))
-                    elif entry.is_file():
-                        paths.append(Path(entry.path))
-        for path in sorted(paths):
-            files[str(path)] = file_sha256(path)
-    return files
+        # Recheck the paths after enumeration in case a listed directory or file became an alias.
+        for path in sorted(root.rglob("*")):
+            if path.is_symlink() and path.is_dir():
+                raise ValueError(f"{label} has a directory alias")
+            if path.is_file():
+                paths.append(path)
+    return {str(path): file_sha256(path) for path in paths}
 
 
 def _scan_python_sources(directory: Path) -> list[Path]:

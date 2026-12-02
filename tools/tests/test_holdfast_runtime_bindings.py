@@ -2,8 +2,12 @@
 """Working-directory independence and external identity controls for Rocq receipts."""
 
 import hashlib
+import os
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
 from toolchain import elaboration_check as replay
@@ -51,6 +55,41 @@ def _installed_libraries() -> None:
             installed_library_hashes(roots, "test library")
 
 
+def _replace_listed_entry(*, directory: bool) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "library"
+        root.mkdir()
+        member = root / "member"
+        if directory:
+            member.mkdir()
+        else:
+            member.write_bytes(b"original")
+        external = base / "external"
+        external.mkdir()
+        (external / "other.vo").write_bytes(b"external")
+        scandir = os.scandir
+
+        @contextmanager
+        def replace_after_listing(path: str | Path) -> Iterator[Iterator[os.DirEntry[str]]]:
+            with scandir(path) as entries:
+                yield entries
+            if Path(path) == root and not member.is_symlink():
+                member.rename(base / "original")
+                member.symlink_to(external, target_is_directory=True)
+
+        with patch.object(os, "scandir", replace_after_listing), raises(ValueError) as failure:
+            installed_library_hashes({root}, "test library")
+        ensure(str(failure.exception) == "test library has a directory alias",
+               "a listed library entry replaced by a directory alias escaped the alias check")
+
+
+def _library_alias_replacements() -> None:
+    _replace_listed_entry(directory=True)
+    _replace_listed_entry(directory=False)
+
+
 def cases() -> list[Case]:
     return [Case("qualification cwd normalization preserves external load-path identity", _directory_identity),
-            Case("installed proof library inventory binds current files and aliases", _installed_libraries, lane="guest")]
+            Case("installed proof library inventory binds current files and aliases", _installed_libraries, lane="guest"),
+            Case("installed library refuses entries replaced by directory aliases", _library_alias_replacements, lane="guest")]
