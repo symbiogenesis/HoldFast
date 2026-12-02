@@ -125,6 +125,22 @@ _GRADED_CORE_ERASURE_DEPENDENCIES = (
     "graded_pure", "graded_domains", "graded_core", "graded_core_source", "graded_core_metatheory",
 )
 _SPAN_DEPENDENCIES = (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span")
+_ALL_TRACKED_GRADED_UNITS = (
+    "graded_pure",
+    "graded_domains",
+    "graded_cbv",
+    "graded_type_irrelevance",
+    "graded_erasure",
+    "graded_metatheory",
+    "graded_semiring",
+    "graded_core",
+    "graded_core_source",
+    "graded_core_metatheory",
+    "graded_core_type_subst",
+    "graded_core_erasure",
+    "graded_cbv_span",
+    "graded_core_cbv_span",
+)
 
 
 def _replay_grtt_core(*, batch: rocq_cache.BatchChecker | None = None) -> None:
@@ -1453,76 +1469,74 @@ def cases() -> list[Case]:
     batch = rocq_cache.BatchChecker()
 
     @cache
-    def load_erasure_support(scoped: bool) -> None:
-        dependencies = (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure")
-        units: list[tuple[str, bytes]] = []
-        if scoped:
-            dependencies = (*_SPAN_DEPENDENCIES, "graded_core_cbv_span")
-            units.append(("graded_cbv_span_carrier.v", _PRELUDE.encode("utf-8")))
-        units.extend((f"{name}.v", (TOOLS / "rocq" / f"{name}.v").read_bytes()) for name in dependencies)
+    def preload_all_units() -> None:
+        units: list[tuple[str, bytes]] = [("graded_cbv_span_carrier.v", _PRELUDE.encode("utf-8"))]
+        units.extend((f"{name}.v", (TOOLS / "rocq" / f"{name}.v").read_bytes()) for name in _ALL_TRACKED_GRADED_UNITS)
         rocq_cache.materialize_units(batch.work_dir, units)
 
-    def erasure(replay: Callable[[], None], *, scoped: bool = False) -> None:
-        load_erasure_support(scoped)
-        replay()
+    def with_preload(fn: Callable[[], None]) -> None:
+        preload_all_units()
+        fn()
 
     proofs = [
         Case("graded structural and substitution metatheory",
-             partial(_replay, "graded_metatheory", "GradedMetatheory", _METATHEORY_PROOFS,
-                     ("graded_pure", "graded_domains"), batch=batch),
+             partial(with_preload, partial(_replay, "graded_metatheory", "GradedMetatheory", _METATHEORY_PROOFS,
+                     ("graded_pure", "graded_domains"), batch=batch)),
              lane="toolchain"),
-        Case("full GrTT explicit (s, r) core calculus", partial(_replay_grtt_core, batch=batch), lane="toolchain"),
+        Case("full GrTT explicit (s, r) core calculus",
+             partial(with_preload, partial(_replay_grtt_core, batch=batch)),
+             lane="toolchain"),
         Case("graded symbolic semiring polymorphism",
-             partial(_replay, "graded_semiring", "GradedSemiring", _SEMIRING_PROOFS,
-                     ("graded_pure", "graded_domains"), batch=batch),
+             partial(with_preload, partial(_replay, "graded_semiring", "GradedSemiring", _SEMIRING_PROOFS,
+                     ("graded_pure", "graded_domains"), batch=batch)),
              lane="toolchain"),
         Case("graded combinator kernel soundness",
-             partial(_replay, "graded_semiring", "CombinatorKernel", _COMBINATOR_KERNEL_PROOFS,
-                     ("graded_pure", "graded_domains"), batch=batch),
+             partial(with_preload, partial(_replay, "graded_semiring", "CombinatorKernel", _COMBINATOR_KERNEL_PROOFS,
+                     ("graded_pure", "graded_domains"), batch=batch)),
              lane="toolchain"),
         Case("graded erasure, non-interference, and Q25cb skipping",
-             partial(_replay, "graded_erasure", "GradedErasure", _ERASURE_PROOFS,
-                     ("graded_pure", "graded_domains", "graded_cbv", "graded_type_irrelevance"), batch=batch),
+             partial(with_preload, partial(_replay, "graded_erasure", "GradedErasure", _ERASURE_PROOFS,
+                     ("graded_pure", "graded_domains", "graded_cbv", "graded_type_irrelevance"), batch=batch)),
              lane="toolchain"),
         Case("unified GradedCore soundness and checker completeness",
-             partial(_replay, "graded_core", "GradedCore", _GRADED_CORE_PROOFS,
-                     ("graded_pure", "graded_domains"), batch=batch),
+             partial(with_preload, partial(_replay, "graded_core", "GradedCore", _GRADED_CORE_PROOFS,
+                     ("graded_pure", "graded_domains"), batch=batch)),
              lane="toolchain"),
         Case("unified GradedCore structural and substitution metatheory",
-             partial(_replay, "graded_core_metatheory", "GradedCoreMetatheory", _GRADED_CORE_METATHEORY_PROOFS,
-                     ("graded_pure", "graded_domains", "graded_core"), batch=batch),
+             partial(with_preload, partial(_replay, "graded_core_metatheory", "GradedCoreMetatheory", _GRADED_CORE_METATHEORY_PROOFS,
+                     ("graded_pure", "graded_domains", "graded_core"), batch=batch)),
              lane="toolchain"),
         Case("unified GradedCore type substitution",
-             partial(_replay, "graded_core_type_subst", "GradedCoreTypeSubst", _GRADED_CORE_TYPE_SUBST_PROOFS,
-                     ("graded_pure", "graded_domains", "graded_core", "graded_core_metatheory"), batch=batch),
+             partial(with_preload, partial(_replay, "graded_core_type_subst", "GradedCoreTypeSubst", _GRADED_CORE_TYPE_SUBST_PROOFS,
+                     ("graded_pure", "graded_domains", "graded_core", "graded_core_metatheory"), batch=batch)),
              lane="toolchain"),
         Case("unified GradedCore CBV erasure, non-interference, and Q25cb skipping",
-             partial(_replay, "graded_core_erasure", "GradedCoreErasure", _GRADED_CORE_ERASURE_PROOFS,
-                     _GRADED_CORE_ERASURE_DEPENDENCIES, batch=batch),
+             partial(with_preload, partial(_replay, "graded_core_erasure", "GradedCoreErasure", _GRADED_CORE_ERASURE_PROOFS,
+                     _GRADED_CORE_ERASURE_DEPENDENCIES, batch=batch)),
              lane="toolchain"),
         Case("graded source evaluator and erasure agree through a higher-order box call",
-             partial(erasure, partial(_source_erasure_replay, batch=batch)),
+             partial(with_preload, partial(_source_erasure_replay, batch=batch)),
              lane="toolchain"),
         Case("graded open erasure composes a box provider with an independent callback consumer",
-             partial(erasure, partial(_open_source_erasure_composition, batch=batch)),
+             partial(with_preload, partial(_open_source_erasure_composition, batch=batch)),
              lane="toolchain"),
         Case("graded source evaluator and erasure agree for asymmetric record fields",
-             partial(erasure, partial(_asymmetric_record_erasure_replay, batch=batch)),
+             partial(with_preload, partial(_asymmetric_record_erasure_replay, batch=batch)),
              lane="toolchain"),
         Case("graded source call-by-value erasure preserves effects and scoped restoration",
-             partial(_source_cbv_erasure_replay, batch=batch),
+             partial(with_preload, partial(_source_cbv_erasure_replay, batch=batch)),
              lane="toolchain"),
         Case("graded source box erasure preserves scoped writeback, restoration, and failure",
-             partial(erasure, partial(_source_scoped_box_replay, batch=batch), scoped=True),
+             partial(with_preload, partial(_source_scoped_box_replay, batch=batch)),
              lane="toolchain"),
         Case("graded source record erasure preserves scoped writeback, restoration, and failure",
-             partial(erasure, partial(_source_scoped_record_replay, batch=batch), scoped=True),
+             partial(with_preload, partial(_source_scoped_record_replay, batch=batch)),
              lane="toolchain"),
         Case("graded source sum erasure preserves tags and scoped argument effects",
-             partial(erasure, partial(_source_scoped_sum_replay, batch=batch), scoped=True),
+             partial(with_preload, partial(_source_scoped_sum_replay, batch=batch)),
              lane="toolchain"),
         Case("graded record erasure preserves nested reborrows and lending loop exits",
-             partial(erasure, partial(_source_scoped_record_reborrow_replay, batch=batch), scoped=True),
+             partial(with_preload, partial(_source_scoped_record_reborrow_replay, batch=batch)),
              lane="toolchain"),
     ]
     return [

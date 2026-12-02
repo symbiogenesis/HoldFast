@@ -119,12 +119,11 @@ def _module_source(name: str) -> str:
 
 
 def _fanout_count(raw: str, total_modules: int, worker_budget: int, *, heavy: bool) -> int:
-    if worker_budget <= 1 or _DECLARED.search(raw) is None:
+    if worker_budget <= 1 or _DECLARED.search(raw) is None or "BatchChecker" in raw:
         return 1
     case_count = len(_CASE_RE.findall(raw))
     if total_modules == 1:
-        cap = 4 if "BatchChecker" in raw else worker_budget
-        return min(cap, worker_budget, max(1, case_count))
+        return min(worker_budget, max(1, case_count))
     if len(raw) > 80_000 and worker_budget >= 6:
         return min(6, worker_budget, max(1, case_count))
     if len(raw) > 40_000 and worker_budget >= 4:
