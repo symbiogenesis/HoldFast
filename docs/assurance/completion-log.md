@@ -2054,6 +2054,15 @@ also refuse an altered producer classification, a live result inserted into
 a static manifest and a claim of live packet acceptance.
 [Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
 
+Handoff creation and verification check each checkout file against the Git
+blob at the recorded revision. Live creation repeats the check after the
+producer runs. Five native WSL cases pass, including clean temporary SHA-1
+and SHA-256 repositories, changed bytes hidden from index checks, a manifest
+with recomputed digests, Git object replacement and a source change during a
+live check.
+[Receipt contract](compiler-route-contract.md#evidence-for-each-deployed-claim) ·
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
 #### Q25ba · Accept the synchronous component at the exact-artifact endpoint
@@ -3105,6 +3114,15 @@ the expected UTF-16 range and updated named-hole goal after sequential unsaved
 edits. Both preserved the disk file.
 [Two-client qualification](../tooling/authoring-tools.md#checked-boolean-comparison-previews)
 
+`holdfast-lsp --qualify-proof-hover` replays five hover requests per client in
+pinned Neovim and Eglot. Both clients recover the named goal and its context,
+observe a repaired assertion, clear a removed hole and report the obligation
+after weakening the guard. The transcript checks UTF-16 ranges and the
+unchanged disk bytes. Eglot edits replay sequentially. Its coalesced changes
+spanning supplementary characters still need qualification because its optional
+`rangeLength` differs from the negotiated UTF-16 length.
+[Client proof-hover contract](../tooling/lsp-prototype.md#mathematical-proof-hover)
+
 <a id="q25dr-complete-the-remaining-compiler-trace-qualification"></a>
 
 #### Q25dr · Complete the remaining compiler trace qualification
@@ -3552,6 +3570,14 @@ recomputed correspondence digest. The widened client now replays against
 the provider that writes and restores the input. The focused WSL suite passes
 eight cases and the built-in qualifier replays eight zero-axiom Rocq theorems.
 Checked correspondence for the independent release client remains pending.
+[Release effect controls](../../tools/tests/test_holdfast_release_effects.py)
+
+Release effect receipts take body call targets from checked elaboration.
+The locked provider and importing client replay in Rocq. Their checked call
+sites distinguish imported functions and record methods from a shadowing
+callback, retain recursive targets and exclude applications in contracts and
+inline proofs. All nine focused WSL cases pass. Regenerate a receipt when its
+previous target records differ from the checked call sites.
 [Release effect controls](../../tools/tests/test_holdfast_release_effects.py)
 
 <a id="q25ex-qualify-locked-mathematical-package-effect-inference"></a>
@@ -5235,6 +5261,13 @@ cases pass with parser and elaborator disabled during offline queries. The
 controls refuse changed dependencies, a new lock against an older snapshot,
 unrelated source paths and stale handles.
 [Mathematical inspection controls](../../tools/tests/test_holdfast_math_inspection.py)
+
+The retained lowering reader checks authored line and Unicode code-point
+column against the bound source bytes and span start. The public offline CLI
+accepts a CRLF fixture with a supplementary character before an assertion and
+refuses altered source-map, erased-proof and operation-receipt coordinates
+after recomputing the affected digests. All four focused WSL cases pass.
+[Offline inspection controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
 
 <a id="q25cx-qualify-opt-in-descriptions-and-one-codec-derivation"></a>
 
