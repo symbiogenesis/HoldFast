@@ -21,6 +21,9 @@ or a command for its options.
 | `python tools/run.py prepare python --path FILE` | host / guest | Order imports in the selected Python files under `tools/` with locked `ruff` |
 | `python tools/run.py prepare markdown --path FILE` | host / guest | Format the selected `.md` files with locked `rumdl` |
 | `python tools/run.py test` | host / guest | Run the `test_*.py` behavioral test suite |
+| `python tools/run.py test --affected [--list]` | host / guest | Run or preview [local test selection](#affected-test-selection) against the last complete passing run |
+| `python tools/run.py test --only holdfast_hosted_recovery` | host / guest | Check [lost-commit-reply recovery](../docs/language/application-profile.md#cancellation-and-transactions) against a deterministic SQLite provider |
+| `python3 tools/run.py test --only holdfast_streaming_checksum --require-toolchain` | guest | Replay [streaming checksum laws and native controls](../docs/language/first-release.md#sequence-models-and-iteration) |
 | `python tools/run.py holdfast` | host / guest | Pure HoldFast prototype checker, formatter, linter, Gallina emitter, and generated-test runner |
 | `python tools/run.py holdfast-borrow-compare` | host / guest | Replay pinned Rust and optional Ante decisions and execute accepted observations for the [borrowing comparison](../docs/language/loan-analysis.md#conditional-borrowing-comparison) |
 | `python tools/run.py holdfast-borrow-compare --mfdd [CHOICES]` or `--research-origins` | host / guest | Run the [bounded join, projection and origin comparisons](../docs/language/loan-analysis.md#borrow-research-trials) |
@@ -49,6 +52,7 @@ or a command for its options.
 | `python tools/run.py holdfast-parser diff-contract BASELINE CANDIDATE [--human]` | guest | Compare [authored public declarations and effect clauses](../docs/language/first-release.md#public-api-evolution) for one module and optionally render a plain-text PR audit summary |
 | `python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK [--preset safe\|contracted\|complete] [--replay]` | guest | Evaluate a locked package under the [assurance policy](../docs/extensions/assurance-profiles.md#claim-status-and-what-each-status-licenses). Use `--replay` to establish exported proofs. |
 | `python tools/run.py holdfast-parser compare-package-evidence B_WS B_LOCK C_WS C_LOCK [--human]` | guest | Compare locked package guarantees, transitive assumptions, and opaque client Rocq replay under the [upgrade contract](../docs/assurance/workflow-contract.md#reviewing-a-public-contract-change) |
+| `python tools/run.py holdfast-parser qualify-retained-caller` | guest | Cold-replay the same opaque caller proof with two locked providers and report the proof and provider identities |
 | `python tools/run.py holdfast-parser derive-codec [SOURCE TYPE_NAME --wire-format SPEC \| --qualify [--ccomp FILE] [--no-rocq]]` | guest | Reify a union descriptor and hygienically derive and elaborate a bounded codec under the [metaprogramming contract](../docs/extensions/metaprogramming.md#typed-introspection-and-derivation) |
 | `python tools/run.py holdfast-parser check-hygiene [--no-rocq]` | guest | Qualify [Q25cy](../docs/assurance/completion-log.md#q25cy-qualify-hygienic-typed-construction-and-generated-evidence) hygienic typed construction, dependent telescopes, exit obligations, and receipt verification |
 | `python tools/run.py holdfast-parser inspect-math SOURCE [--workspace WS --lock LOCK [--module NAME]] [--output FILE] [--snapshot FILE --gallina MODULE.v --query REQ]` | guest | Export or offline-verify mathematical [compiler inspection snapshots](../docs/tooling/tooling-protocols.md#mathematical-generated-origins) and query authored locations from exact Gallina bytes |
@@ -122,6 +126,18 @@ records the first invocation, discards a warm-up and records five more samples.
 Each reports monotonic elapsed nanoseconds, raw pass seconds and resident bytes
 at pass boundaries. Accepted cases link and run observations outside sampling.
 
+### Affected test selection
+
+Run the complete test profile successfully once to record its local baseline.
+Use `test --affected --list` to preview selection and `test --affected` to
+run it. The baseline under `out/test-baselines/` binds the lane, test profile,
+Python environment, shared compiler and locked tool inputs, and each eligible
+module's source and declared fixtures. Only a complete passing run of the
+profile can replace it. Modules with untracked host or toolchain inputs run
+each time. A missing or unusable baseline selects the full profile, including
+when the shared inputs change or an extra `PYTHONPATH` is set. The preview gives
+the reason for each decision. Use the full test profile for validation.
+
 ### Ante borrow comparison
 
 Rust uses rustup's `nightly-2026-11-20`. For Ante on Linux or WSL, put Cargo and a
@@ -194,6 +210,12 @@ use the verified `protected_entry.report_sha256` for `report_sha256` and
 `git_revision` for `holdfast_revision`.
 [VerifiedOS Python environment](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/README.md#python-environment) ·
 [VerifiedOS reader](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/vos/holdfast_q25ba.py)
+
+The producer's `execution_scope` names the linked guard, the branch to the
+validator or refusal, and the return for each exact ELF digest. It also lists
+the instruction bound and machine, caller, and linkage premises. The handoff
+`--verify` result prints this scope as `protected_entry_scope` with
+`retained-subject-binding` validation.
 
 ```sh
 python3 tools/run.py holdfast-parser verifiedos-handoff \

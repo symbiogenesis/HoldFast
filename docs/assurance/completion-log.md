@@ -5244,6 +5244,13 @@ fingerprint, and a dependent telescope lies outside the supported fragment.
 The removed export still causes the locked package comparison to refuse
 compatibility.
 
+The [retained caller trial](../tooling/elaboration-prototype.md#retained-caller-proof-trial)
+elaborates one caller unit against its locked contract and uses those exact
+proof bytes with two separately pinned providers. Cold Rocq and `rocqchk`
+replay audit the joined proofs with zero assumptions. Stale provider pins,
+changed caller sources or proof bytes, changed contracts and a wrong provider
+claim each refuse. [Package evidence controls](../../tools/tests/test_holdfast_package_evidence.py)
+
 <a id="q25bo-implement-assurance-preset-selection-and-evidence-status"></a>
 
 ## Q25bo · Implement assurance-preset selection and evidence status
@@ -5893,6 +5900,12 @@ catches 3 fault-injection negative controls (`min_div_minus_one`,
 
 ## Q25ay · Qualify represented sequence and ownership libraries
 
+The [streaming checksum example](../../examples/streaming_checksum.hf) replays
+its generated Gallina and four separate model laws with zero kernel assumptions.
+Changing the inline proof preserves the emitted C bytes. C11 at `-O0` and
+`-O2` matches the independent checksum oracle on 65,536 partitions per build,
+including empty chunks. [Streaming checks](../../tools/tests/test_holdfast_streaming_checksum.py)
+
 `tools/rocq/runtime_ownership.v` (`RuntimeOwnership`) proves 13 zero-axiom
 theorems under Rocq 9.3.0 and `rocqchk` (`seq_take_skip_reconstruct`,
 `seq_take_succ_at`, `slots_alloc_vacant_wf`, `slots_read_live_prefix`,
@@ -5943,6 +5956,11 @@ and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_c
 External VerifiedOS exact-image admission and independent release review remain
 open.
 
+The behavioral runner can preview or rerun [affected local modules](../../tools/README.md#affected-test-selection).
+Five deterministic modules have reviewed input closures. The runner controls
+exercise source, fixture, shared input and runtime invalidation, full fallback,
+and promotion of a complete passing baseline. [Runner controls](../../tools/tests/test_runner.py)
+
 <a id="q25bd-rehearse-one-supported-release-maintenance-cycle"></a>
 
 ## Q25bd · Rehearse one supported-release maintenance cycle
@@ -5957,6 +5975,19 @@ directories under
 [Release closure and maintenance tests](../../tools/tests/test_holdfast_release_maintenance.py)
 and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
 Live production upgrade execution and human/agent effort telemetry remain open.
+
+<a id="q25ei-trial-hosted-application-usability-and-recovery"></a>
+
+## Q25ei · Trial hosted application usability and recovery
+
+The [SQLite recovery fixture](../../tools/tests/fixtures/hosted_recovery.py)
+exercises cancellation before submission, atomic rollback, and a durable commit
+with a lost reply. A fresh process recovers the original result from its key.
+Replaying the same request or conflicting contents leaves the durable effects
+intact. The independent oracle reads the effect table directly. These tests
+exercise the Python binding. The selected application and foreign boundary
+retain their own qualification requirements.
+[Hosted recovery controls](../../tools/tests/test_holdfast_hosted_recovery.py)
 
 <a id="q25fd-close-the-mechanized-graded-core-review-limits"></a>
 
