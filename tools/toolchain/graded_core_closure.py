@@ -1,0 +1,424 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Qualify the closed graded core (Q25fd) against all five limits in
+[mechanized core review](../../docs/extensions/graded-foundation.md#mechanized-core-review).
+
+Audits:
+- [graded_core_closure.v](../rocq/graded_core_closure.v) for Rows 1-3
+  (index conversion, 3-way stuck-vs-fuel safety, bidirectional CBV erasure,
+  and refusal lemmas),
+- every tracked ``tools/rocq/*.v`` source for minimal CIC profile compliance,
+  empty solver-trust ledger, and deterministic SHA-256 binding of
+  ``graded_cbv_span_carrier`` to
+  [test_holdfast_graded_cbv.py](../tests/test_holdfast_graded_cbv.py) /
+  ``elaborate_types._PRELUDE`` (Row 4),
+- theorem-level positioning against GrTT, GraD, and Abel-Danielsson-Eriksson
+  in [verification strategy](../../docs/assurance/verification-strategy.md#reading-the-graded-type-claims)
+  (Row 5).
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import cast
+
+from toolchain import corpus, elaborate_types, proofenv, rocq_cache, solver_ledger
+from toolchain.hashing import file_sha256, sha256_bytes
+
+CLOSURE_UNIT = "graded_core_closure"
+CLOSURE_MODULE = "GradedCoreClosure"
+CARRIER_UNIT = "graded_cbv_span_carrier"
+
+AUDITED_THEOREMS: tuple[str, ...] = (
+    "idx_norm_sound",
+    "idx_conv_sound",
+    "idx_convb_sound",
+    "ty_convb_sound",
+    "ty_conv_equiv",
+    "vec_index_arith_conv",
+    "conv_preserves_demands",
+    "zero_type_use_irrelevance",
+    "subst_preserves_typing",
+    "closed_typed_never_stuck",
+    "eval_val_typed",
+    "erasure_preserves_val",
+    "erasure_reflects_val",
+    "erasure_preserves_timeout",
+    "erasure_reflects_timeout",
+    "erasure_respects_conv",
+    "zero_demand_pure_binder_erased",
+    "zero_demand_pure_binder_accounting",
+    "demand_changing_conv_refused",
+    "seeded_fault_is_stuck_not_timeout",
+    "vec_conv_head_witness",
+    "divergent_loop_witness",
+)
+
+_REQUIRE_RE = re.compile(
+    r"\b(?:From\s+\S+\s+)?Require\s+(?:(?:Import|Export)\s+)?([^.;]+)\."
+)
+
+
+def carrier_bytes() -> bytes:
+    """Return the deterministic Gallina prelude bytes for ``graded_cbv_span_carrier``."""
+    return elaborate_types._PRELUDE.encode("utf-8")
+
+
+def carrier_sha256() -> str:
+    """Return the expected SHA-256 hex digest of ``graded_cbv_span_carrier.v``."""
+    return sha256_bytes(carrier_bytes())
+
+
+def verify_carrier_digest(path: Path, expected_sha256: str | None = None) -> str:
+    """Verify ``path`` exists and matches ``expected_sha256`` (default: ``carrier_sha256()``)."""
+    expected = carrier_sha256() if expected_sha256 is None else expected_sha256
+    if not path.is_file():
+        raise FileNotFoundError(f"missing {CARRIER_UNIT} artifact: {path}")
+    actual = file_sha256(path)
+    if actual != expected:
+        raise ValueError(
+            f"{CARRIER_UNIT} SHA-256 mismatch at {path}: expected {expected}, got {actual}"
+        )
+    return actual
+
+
+def _tracked_rocq_files(root: Path) -> list[str]:
+    """List tracked ``tools/rocq/*.v`` relative paths, including staged files."""
+    env = corpus.git_environment(root)
+    result = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--", "tools/rocq/*.v"],
+        env=env,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if result.returncode == 0 and result.stdout:
+        paths = sorted(
+            item.decode("utf-8")
+            for item in result.stdout.split(b"\0")
+            if item
+        )
+        closure_rel = f"tools/rocq/{CLOSURE_UNIT}.v"
+        if closure_rel not in paths and (root / closure_rel).is_file():
+            paths.append(closure_rel)
+            paths.sort()
+        return paths
+    rocq_dir = root / "tools" / "rocq"
+    return sorted(f"tools/rocq/{p.name}" for p in rocq_dir.glob("*.v"))
+
+
+def _unit_imports(gallina: str) -> list[str]:
+    """Extract imported unit stems from comment/string-stripped Gallina source."""
+    stripped = solver_ledger.strip_rocq_comments(gallina, strip_strings=True)
+    imports: list[str] = []
+    seen: set[str] = set()
+    for match in _REQUIRE_RE.finditer(stripped):
+        for token in match.group(1).split():
+            if token not in seen:
+                seen.add(token)
+                imports.append(token)
+    return imports
+
+
+def audit_rocq_tree(root: Path) -> dict[str, object]:
+    """Audit every tracked ``tools/rocq/*.v`` against the minimal CIC profile and empty ledger."""
+    tracked = _tracked_rocq_files(root)
+    if not tracked:
+        raise RuntimeError(f"no tools/rocq/*.v files found under {root}")
+    carrier_importers: list[str] = []
+    self_contained: list[str] = []
+    for rel in tracked:
+        text = (root / rel).read_text(encoding="utf-8")
+        solver_ledger.check_kernel_profile(text)
+        entries = solver_ledger.ledger(text)
+        if entries:
+            raise ValueError(f"{rel} declares unexpected solver-trust axioms: {entries!r}")
+        if CARRIER_UNIT in _unit_imports(text):
+            carrier_importers.append(rel)
+        else:
+            self_contained.append(rel)
+    return {
+        "tracked_count": len(tracked),
+        "tracked_files": tracked,
+        "carrier_importers": carrier_importers,
+        "self_contained_count": len(self_contained),
+        "kernel_profile": "minimal-cic-clean",
+        "solver_trust_axioms": 0,
+    }
+
+
+def _check_carrier_refusals(root: Path, *, replay_rocq: bool) -> dict[str, bool]:
+    """Verify missing and altered ``graded_cbv_span_carrier`` artifacts are refused."""
+    expected = carrier_sha256()
+    with tempfile.TemporaryDirectory(prefix="holdfast-carrier-audit-") as tmp:
+        tmp_dir = Path(tmp)
+        carrier_path = tmp_dir / f"{CARRIER_UNIT}.v"
+
+        # 1. Missing carrier file must be refused.
+        missing_refused = False
+        try:
+            verify_carrier_digest(carrier_path, expected)
+        except FileNotFoundError:
+            missing_refused = True
+        if not missing_refused:
+            raise AssertionError("expected FileNotFoundError for missing carrier")
+
+        # 2. Deterministic generation matches expected SHA-256.
+        carrier_path.write_bytes(carrier_bytes())
+        if verify_carrier_digest(carrier_path, expected) != expected:
+            raise AssertionError("deterministic carrier digest check failed")
+
+        # 3. Altered carrier bytes must be refused.
+        carrier_path.write_bytes(carrier_bytes() + b"\n(* tampered *)\n")
+        altered_refused = False
+        try:
+            verify_carrier_digest(carrier_path, expected)
+        except ValueError:
+            altered_refused = True
+        if not altered_refused:
+            raise AssertionError("expected ValueError for altered carrier digest")
+
+        # 4. Under native replay, compiling a carrier-dependent unit without the carrier fails.
+        rocq_missing_refused = False
+        if replay_rocq:
+            probe_dir = tmp_dir / "missing-carrier-probe"
+            probe_dir.mkdir()
+            compiler = [*proofenv.rocq_command(), "-q"]
+            solver_ledger.check_prover_flags(compiler)
+            # Materialize prerequisites of graded_cbv_span EXCEPT graded_cbv_span_carrier.
+            prereqs = [
+                (f"{name}.v", (root / "tools" / "rocq" / f"{name}.v").read_bytes())
+                for name in ("graded_pure", "graded_domains", "graded_cbv")
+            ]
+            rocq_cache.materialize_units(probe_dir, prereqs, compiler=compiler)
+            (probe_dir / "graded_cbv_span.v").write_bytes(
+                (root / "tools" / "rocq" / "graded_cbv_span.v").read_bytes()
+            )
+            fail = subprocess.run(
+                [*compiler, "graded_cbv_span.v"],
+                cwd=probe_dir,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=180,
+            )
+            rocq_missing_refused = fail.returncode != 0 and CARRIER_UNIT in (fail.stderr + fail.stdout)
+            if not rocq_missing_refused:
+                raise AssertionError(
+                    "expected graded_cbv_span.v compilation to fail without graded_cbv_span_carrier"
+                )
+
+    return {
+        "missing_carrier_refused": missing_refused,
+        "altered_carrier_refused": altered_refused,
+        "rocq_missing_carrier_refused": rocq_missing_refused,
+    }
+
+
+def prior_work_comparison() -> list[dict[str, object]]:
+    """Return the theorem-level positioning table for Row 5 (GrTT, GraD, and ADE)."""
+    return [
+        {
+            "theorem": "idx_norm_sound / idx_conv_sound / vec_index_arith_conv",
+            "status": "holdfast-specific",
+            "fragment": "Indexed graded CBV calculus (IVar | INat | IAdd | IMul over ic : nat)",
+            "hypotheses": "Decidable normalized index arithmetic without general term-in-type evaluation",
+            "grtt_gerty": "GrTT proves normalization on paper for full dependent types; Gerty prototype relies on unverified external SMT",
+            "grad": "GraD Coq mechanization covers selected non-indexed syntax only",
+            "abel_danielsson_eriksson": "ADE Agda mechanization proves decidable definitional equality for a full dependent type theory without HoldFast index-carrier restriction",
+        },
+        {
+            "theorem": "conv_preserves_demands / demand_changing_conv_refused",
+            "status": "holdfast-specific",
+            "fragment": "Dual computation (u) and type-use (v) demand vectors under ty_conv",
+            "hypotheses": "ty_wf ic B, ty_conv A B, and ty_demand ic B = v",
+            "grtt_gerty": "GrTT separates subject and type grades on paper; no mechanized Coq/Rocq demand-preservation conversion theorem",
+            "grad": "GraD discards type-use demand rows in runtime heap semantics",
+            "abel_danielsson_eriksson": "ADE tracks a single grade vector in Agda rather than HoldFast's split (u, v) demand rows",
+        },
+        {
+            "theorem": "subst_preserves_typing",
+            "status": "re-mechanized",
+            "fragment": "Simultaneous depth-k term substitution updating demand vectors via subst_demand",
+            "hypotheses": "HasType ic (G_hi ++ (qs, qts, S) :: G_lo) u v t B and HasType ic G_lo u_s v_s s S",
+            "grtt_gerty": "Re-mechanizes GrTT's paper substitution lemma for HoldFast's indexed HasType judgment",
+            "grad": "Parallels GraD's Coq substitution for selected syntax, but within Rocq 9.3.0 minimal CIC (predicative universes)",
+            "abel_danielsson_eriksson": "Parallels ADE's Agda substitution lemma inside a distinct Martin-Lof Agda formulation",
+        },
+        {
+            "theorem": "zero_type_use_irrelevance",
+            "status": "re-mechanized",
+            "fragment": "Type-use demand vector ty_demand over idx and Ty",
+            "hypotheses": "k < n and nth k (ty_demand n A) 0 = 0",
+            "grtt_gerty": "Extends graded_type_irrelevance.v / graded_core_metatheory.v to conversion-equipped indexed types",
+            "grad": "No separate type-use irrelevance theorem in GraD",
+            "abel_danielsson_eriksson": "ADE proves extraction irrelevance for computation erasure rather than HoldFast's separate type-use substitution skipping",
+        },
+        {
+            "theorem": "closed_typed_never_stuck / eval_val_typed / seeded_fault_is_stuck_not_timeout",
+            "status": "holdfast-specific",
+            "fragment": "3-way CBV evaluator (EvalVal | EvalOutOfFuel | EvalStuck) with TmFix and TVec",
+            "hypotheses": "Closed well-typed HasType 0 [] [] [] t A at arbitrary fuel k : nat",
+            "grtt_gerty": "Gerty models CBN/normalization on paper; no mechanized 3-way CBV progress/preservation",
+            "grad": "GraD Coq mechanization uses Type : Type and notes ordinary progress/preservation does not cover usage",
+            "abel_danielsson_eriksson": "ADE proves normalization in Agda for terminating restricted modalities without a fuel-vs-stuck CBV evaluator",
+        },
+        {
+            "theorem": "erasure_preserves_val / erasure_reflects_val / erasure_preserves_timeout / erasure_reflects_timeout / zero_demand_pure_binder_accounting",
+            "status": "holdfast-specific",
+            "fragment": "Bidirectional step-exact CBV erasure with explicit zero-demand pure binder EUnit accounting",
+            "hypotheses": "HasType 0 [] [] [] t A at fuel k : nat; pure-value zero-demand binders satisfy is_pure_val rhs && var_unused 0 body",
+            "grtt_gerty": "GrTT/Gerty do not mechanize bidirectional CBV termination/timeout reflection",
+            "grad": "GraD heap semantics does not prove bidirectional erased timeout reflection",
+            "abel_danielsson_eriksson": "ADE proves extraction soundness in Agda for Nat-typed terminating programs with no erased weak-pair matching; HoldFast proves both value and timeout reflection for CBV at exact fuel k",
+        },
+    ]
+
+
+def qualify_graded_core_closure(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
+    """Run all five Q25fd closure checks and return a structured qualification report."""
+    closure_path = root / "tools" / "rocq" / f"{CLOSURE_UNIT}.v"
+    if not closure_path.is_file():
+        raise FileNotFoundError(f"missing closure Rocq module: {closure_path}")
+
+    closure_source = closure_path.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(closure_source)
+    if solver_ledger.ledger(closure_source):
+        raise ValueError(f"{CLOSURE_UNIT}.v must not declare solver-trust axioms")
+
+    rocq_tree_audit = audit_rocq_tree(root)
+    expected_carrier_digest = carrier_sha256()
+    carrier_refusals = _check_carrier_refusals(root, replay_rocq=replay_rocq)
+
+    rocq_replay: dict[str, object]
+    seeded_controls_verified = False
+    if replay_rocq:
+        theorem_refs = [f"{CLOSURE_MODULE}.{name}" for name in AUDITED_THEOREMS]
+        reported_axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
+            [(f"{CLOSURE_UNIT}.v", closure_source.encode("utf-8"))],
+            audit_imports=(CLOSURE_UNIT,),
+            theorem_refs=theorem_refs,
+            module_name=CLOSURE_MODULE,
+            allowed_axioms=(),
+            prefix="holdfast-q25fd-",
+        )
+        # Also verify concrete negative control probes against compiled GradedCoreClosure.
+        probe_source = "\n".join([
+            "From Stdlib Require Import List.",
+            f"Require Import {CLOSURE_UNIT}.",
+            f"Import ListNotations {CLOSURE_MODULE}.",
+            "Example probe_demand_change_refused : check_conv_demands 0 [1] [2] [] [] TNat TNat = false := eq_refl.",
+            "Example probe_seeded_fault_stuck : eval 1 [] seeded_fault_term = EvalStuck := eq_refl.",
+            "Example probe_vec_arith_convb : ty_convb (TVec TNat (IAdd (INat 1) (INat 1))) (TVec TNat (INat 2)) = true := eq_refl.",
+            "",
+        ])
+        probe_axioms, _, _ = rocq_cache.verify_gallina_units(
+            [
+                (f"{CLOSURE_UNIT}.v", closure_source.encode("utf-8")),
+                ("graded_core_closure_probes.v", probe_source.encode("utf-8")),
+            ],
+            audit_imports=("graded_core_closure_probes",),
+            theorem_refs=(
+                "probe_demand_change_refused",
+                "probe_seeded_fault_stuck",
+                "probe_vec_arith_convb",
+            ),
+            module_name="graded_core_closure_probes",
+            allowed_axioms=(),
+            prefix="holdfast-q25fd-probe-",
+        )
+        if probe_axioms:
+            raise AssertionError(f"unexpected axioms in negative control probes: {probe_axioms!r}")
+        seeded_controls_verified = True
+        rocq_replay = {
+            "replayed": True,
+            "audited_theorems": list(AUDITED_THEOREMS),
+            "audited_theorem_count": len(AUDITED_THEOREMS),
+            "print_assumptions_axioms": reported_axioms,
+            "rocqchk_axioms": reported_axioms,
+            "compile_ns": compile_ns,
+            "rocqchk_ns": chk_ns,
+        }
+    else:
+        rocq_replay = {
+            "replayed": False,
+            "audited_theorems": list(AUDITED_THEOREMS),
+            "audited_theorem_count": len(AUDITED_THEOREMS),
+        }
+
+    comparison = prior_work_comparison()
+    return {
+        "unit": CLOSURE_UNIT,
+        "module": CLOSURE_MODULE,
+        "line_count": len(closure_source.splitlines()),
+        "carrier_unit": CARRIER_UNIT,
+        "carrier_generator": "toolchain.elaborate_types._PRELUDE",
+        "carrier_sha256": expected_carrier_digest,
+        "rocq_tree_audit": rocq_tree_audit,
+        "negative_controls": {
+            **carrier_refusals,
+            "seeded_controls_verified": seeded_controls_verified,
+            "seeded_fault_theorem": "seeded_fault_is_stuck_not_timeout",
+            "demand_changing_conv_theorem": "demand_changing_conv_refused",
+        },
+        "rocq_replay": rocq_replay,
+        "prior_work_comparison": comparison,
+    }
+
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Qualify Q25fd mechanized graded core closure and clean-tree Rocq audit."
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=Path(__file__).resolve().parents[2],
+        help="Repository root path (defaults to current checkout root).",
+    )
+    parser.add_argument(
+        "--no-replay-rocq",
+        action="store_true",
+        help="Run static Rocq profile, carrier digest, and prior-work checks without invoking rocq/rocqchk.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit the qualification report as formatted JSON.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point for Q25fd graded core closure qualification."""
+    import json
+
+    args = _parse_args(argv)
+    report = qualify_graded_core_closure(
+        args.root.resolve(),
+        replay_rocq=not args.no_replay_rocq,
+    )
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        rocq_info = cast("dict[str, object]", report["rocq_replay"])
+        tree_info = cast("dict[str, object]", report["rocq_tree_audit"])
+        importers = cast("list[str]", tree_info["carrier_importers"])
+        digest = cast("str", report["carrier_sha256"])
+        print(
+            f"Q25fd {report['module']} ({report['line_count']} lines): "
+            f"tracked_v={tree_info['tracked_count']}, "
+            f"carrier_importers={len(importers)}, "
+            f"carrier_sha256={digest[:12]}..., "
+            f"replayed={rocq_info['replayed']}"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
