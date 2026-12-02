@@ -97,6 +97,19 @@ conflicting reuse of a key, and bounds retries. Once the interval expires,
 an unresolved request needs explicit reconciliation. Closing a local task
 cannot roll back a remote commit.
 
+The [SQLite development fixture](../../tools/tests/fixtures/hosted_recovery.py)
+applies this replay contract to an ordered append operation. It commits the
+append and its replay key in one transaction and retains both for the fixture's
+lifetime. An interrupted call before submission leaves the confirmed prefix
+intact. If the reply is lost after commit, the caller receives the uncertain
+operation's key and can recover its original result in a fresh process.
+The [behavioral check](../../tools/tests/test_holdfast_hosted_recovery.py)
+reads the durable effect records independently and checks that a replay or a
+conflicting reuse of the key adds no record. An injected failure while
+recording the key rolls back the append as well. The fixture exercises the
+provider contract through Python's SQLite binding. Application and foreign
+ABI qualification follow the acceptance contract below.
+
 ## Application acceptance
 
 Freeze one independently chosen hosted application, its host-native C# or
