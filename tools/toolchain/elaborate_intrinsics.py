@@ -3241,7 +3241,7 @@ class _IntrinsicsMixin:
                     for pid, arg_val in zip(param_ids, full_args, strict=False):
                         inst_req = self.substitute(inst_req, pid, arg_val)
                     self._check_precondition_term(inst_req, environment, node)
-        result = self.apply(_Binding(term, value_type), call_args, environment, source_call=node)
+        result = self.apply(_Binding(term, value_type), call_args, environment)
         if receiver_post is not None and recv_node is not None:
             head, args = self.spine(self.resolve(result.term))
             if head != _constant(rmethod.method_const) or len(call_args) != len(rmethod.param_labels):
@@ -3255,6 +3255,8 @@ class _IntrinsicsMixin:
                 post_field = _apps(_constant(record_field.proj_const), *rec_targs, post)
                 field_type = self._instantiate_record_field_type(rinfo, rec_targs, index, post)
                 self._record_call_update(target, _Binding(post_field, field_type))
+        if len(call_args) == len(rmethod.param_labels):
+            self._record_runtime_call_target(node, rmethod.method_const)
         return result
 
     def _elaborate_int_intrinsic(
