@@ -14,8 +14,7 @@ from toolchain.core_soundness import (
     CoreSoundnessChecker,
     CoreStep,
     load_spec,
-    packet_validator_core_negatives,
-    packet_validator_core_programs,
+    qualify_packet_core,
     run_spec,
 )
 
@@ -364,49 +363,33 @@ def _spec_json_roundtrip() -> None:
         ensure("SyncCoreProg_JsonSpecBreakRestore" in str(result["emitted_gallina"]), "missing Gallina module")
 
 
+def _packet_validator_sync_core_checks_without_rocq() -> None:
+    report = qualify_packet_core(replay_rocq=False)
+    ensure(
+        report["accepted"] is True and report["proof_erasure_verified"] is True,
+        f"packet core observations or proof erasure check failed: {report}",
+    )
+    ensure(
+        report["positive_cases"] == [
+            "framing_short", "protocol_error", "success_returned_view", "success_with_inline_proof",
+        ]
+        and report["negative_controls"] == {
+            "write_shared_pkt": "undeclared write effect",
+            "dropped_error_loan_restore": "leaked local loan",
+            "proof_only_result_init": "Uninit",
+        },
+        f"packet core model did not exercise the expected cases and refusals: {report}",
+    )
+    ensure(report["rocq_verified"] is False and report["rocq_units"] == [], f"unexpected Rocq replay: {report}")
+
+
 def _packet_validator_sync_core_exits() -> None:
-    checker = CoreSoundnessChecker()
-    programs = packet_validator_core_programs()
-    v_framing = checker.verify_program(programs["framing_short"])
-    v_err = checker.verify_program(programs["protocol_error"])
-    v_ok = checker.verify_program(programs["success_returned_view"])
-    v_ok_proof = checker.verify_program(programs["success_with_inline_proof"])
+    report = qualify_packet_core()
     ensure(
-        v_framing.accepted and v_framing.final_store[1] == 99 and v_framing.final_init[3] == "Init"
-        and not v_framing.active_loans and not v_framing.remaining_duties,
-        f"framing_short verdict mismatch: {v_framing}",
+        report["rocq_verified"] is True
+        and report["rocq_units"] == ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, 5))],
+        f"expected SyncCore and four validator model units, got {report}",
     )
-    ensure(
-        v_err.accepted and v_err.final_store[1] == 0 and v_err.final_owners[1] == "OwnerOwned"
-        and not v_err.active_loans and not v_err.remaining_duties,
-        f"protocol_error verdict mismatch: {v_err}",
-    )
-    ensure(
-        v_ok.accepted and v_ok.final_store[1] == 0x56 and v_ok.final_init[3] == "Init"
-        and v_ok.active_loans == (2,) and not v_ok.remaining_duties and v_ok.final_owners[1] == "OwnerSuspended",
-        f"success_returned_view verdict mismatch: {v_ok}",
-    )
-    ensure(v_ok_proof.accepted, f"success_with_inline_proof failed: {v_ok_proof.errors}")
-    erasure_ok, erasure_msg = checker.check_proof_erasure_equivalence(
-        programs["success_returned_view"],
-        programs["success_with_inline_proof"],
-    )
-    ensure(erasure_ok, f"validator inline proof erasure failed: {erasure_msg}")
-
-    negatives = packet_validator_core_negatives()
-    for key, expected_substring in (
-        ("write_shared_pkt", "undeclared write effect"),
-        ("dropped_error_loan_restore", "leaked local loan"),
-        ("proof_only_result_init", "Uninit"),
-    ):
-        verdict = checker.verify_program(negatives[key])
-        ensure(
-            not verdict.accepted and any(expected_substring in err for err in verdict.errors),
-            f"validator negative {key} expected {expected_substring!r}, got {verdict}",
-        )
-
-    verified = checker.verify_in_rocq([v_framing, v_err, v_ok])
-    ensure(len(verified) == 4, f"expected sync_core + 3 validator exit units, got {verified}")
 
 
 def cases() -> list[Case]:
@@ -414,6 +397,7 @@ def cases() -> list[Case]:
         Case("Rocq SyncCore proofs under minimal CIC and rocqchk", _rocq_sync_core_proofs, lane="toolchain"),
         Case("compiled SyncCore Gallina replay in Rocq and rocqchk", _emitted_programs_rocq_replay, lane="toolchain"),
         Case("packet-validator-sync-core-exits-and-negatives", _packet_validator_sync_core_exits, lane="toolchain"),
+        Case("packet validator model observations and refusal checks", _packet_validator_sync_core_checks_without_rocq),
         Case("inline proof-only initializer refusal and proof erasure", _inline_proof_only_init_refusal),
         Case("hardware capability as security or memory-loan refusal", _hardware_cap_as_security_refusal),
         Case("leaked loan on Result error exit refusal", _leaked_loan_on_result_err_refusal),

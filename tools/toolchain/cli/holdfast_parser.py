@@ -1101,6 +1101,8 @@ def _replay_minicic_package(units: list[tuple[str, bytes]]) -> None:
 def _run_check_core_soundness(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import core_soundness
 
+    if args.packet_validator:
+        return core_soundness.qualify_packet_core()
     spec = core_soundness.load_spec(args.spec) if args.spec is not None else None
     return core_soundness.run_spec(spec)
 
@@ -1712,7 +1714,9 @@ def main(argv: list[str] | None = None) -> int:
         "check-core-soundness", help="check synchronous core judgments and inline proof isolation",
     )
     c_core_sound.set_defaults(report=_run_check_core_soundness)
-    c_core_sound.add_argument("--spec", type=Path, help="optional JSON input specification")
+    core_input = c_core_sound.add_mutually_exclusive_group()
+    core_input.add_argument("--spec", type=Path, help="optional JSON input specification")
+    core_input.add_argument("--packet-validator", action="store_true", help="replay the abstract packet exit models in Rocq")
     c_repair = commands.add_parser(
         "run-repair-trial", help="run PrepareAndInspect positive oracle, negative neighbors, and 3-scenario repair trial",
     )

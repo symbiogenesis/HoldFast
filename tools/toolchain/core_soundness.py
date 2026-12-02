@@ -242,6 +242,7 @@ class CoreSoundnessChecker:
             if program.initial_owners is not None
             else dict.fromkeys(sorted(set(store) | set(init_map)), cast("OwnerMode", "OwnerOwned"))
         )
+        initial_delta = _render_delta(init_map, owners, (), ())
         loans: list[_LoanState] = []
         duties: list[int] = []
         current_facts: dict[int, int] = dict(store)
@@ -296,10 +297,9 @@ class CoreSoundnessChecker:
                     continue
 
                 if step.kind == "inline_proof":
-                    if step.claims_init_loc is not None and init_map.get(step.claims_init_loc, "Uninit") != "Init":
-                        # Inline proof cannot initialize runtime storage; track for required_init_locs check.
-                        pass
-                    d_term = _render_delta(init_map, owners, loans, duties)
+                    # [Inline proofs](../../docs/language/core-design.md#inline-proofs-and-runtime-state)
+                    # preserve the last emitted state. The return materializes its staged view.
+                    d_term = compiled_units[-1][2] if compiled_units else initial_delta
                     tac = "apply SyncCore.CJ_InlineProof; cbn; split; reflexivity."
                     compiled_units.append((
                         f"(SyncCore.CInlineProof {step.proof_id} {_render_bool(step.post_ok)})",
@@ -1209,6 +1209,57 @@ def packet_validator_core_negatives() -> dict[str, CoreProgram]:
                 ),
             ),
         ),
+    }
+
+
+def qualify_packet_core(*, replay_rocq: bool = True) -> dict[str, object]:
+    """Check the abstract validator exit models and optionally replay their Gallina proofs."""
+    checker = CoreSoundnessChecker()
+    programs = packet_validator_core_programs()
+    verdicts = {case: checker.verify_program(program) for case, program in programs.items()}
+    success = ("ExitReturnedLoan", {1: 0x56, 2: 0x56, 3: 1}, "OwnerSuspended", (2,))
+    expected = {
+        "framing_short": ("ExitResultErr", {1: 99, 2: 0x56, 3: 1}, "OwnerOwned", ()),
+        "protocol_error": ("ExitResultErr", {1: 0, 2: 0x56, 3: 4}, "OwnerOwned", ()),
+        "success_returned_view": success,
+        "success_with_inline_proof": success,
+    }
+    if verdicts.keys() != expected.keys():
+        raise ValueError("packet core exit case set differs from the expected model")
+    for case, verdict in verdicts.items():
+        if not verdict.accepted:
+            raise ValueError(f"packet core case {case} refused: {verdict.errors}")
+        observations = (verdict.exit_kind, verdict.final_store, verdict.final_owners.get(1), verdict.active_loans)
+        if observations != expected[case] or verdict.final_init.get(3) != "Init" or verdict.remaining_duties:
+            raise ValueError(f"packet core case {case} does not establish the expected exit observations")
+
+    erasure_ok, message = checker.check_proof_erasure_equivalence(
+        programs["success_returned_view"], programs["success_with_inline_proof"],
+    )
+    if not erasure_ok:
+        raise ValueError(f"packet core proof erasure check failed: {message}")
+
+    controls = packet_validator_core_negatives()
+    expected_refusals = {
+        "write_shared_pkt": "undeclared write effect",
+        "dropped_error_loan_restore": "leaked local loan",
+        "proof_only_result_init": "Uninit",
+    }
+    if controls.keys() != expected_refusals.keys():
+        raise ValueError("packet core refusal case set differs from the expected model")
+    for case, program in controls.items():
+        verdict = checker.verify_program(program)
+        if verdict.accepted or not any(expected_refusals[case] in error for error in verdict.errors):
+            raise ValueError(f"packet core control {case} missed its intended refusal: {verdict.errors}")
+
+    rocq_units = checker.verify_in_rocq(tuple(verdicts.values())) if replay_rocq else ()
+    return {
+        "accepted": True,
+        "positive_cases": list(verdicts),
+        "negative_controls": expected_refusals,
+        "proof_erasure_verified": erasure_ok,
+        "rocq_verified": bool(rocq_units),
+        "rocq_units": list(rocq_units),
     }
 
 
