@@ -508,7 +508,7 @@ def _playground_formatting_example_assets() -> None:
            and "needs: build" in deploy
            and "actions/deploy-pages@" in deploy,
            "GitHub Pages deployment must wait for the artifact upload job to finish")
-    ensure("\n      pages:" not in build and "uses: ./.github/actions/setup-toolchain" in build,
+    ensure("\n      pages:" not in build and "uses: $/.github/actions/setup-toolchain" in build,
            "GitHub Pages build must use shared tool setup with no Pages permission")
     preparation = build.find("python tools/run.py holdfast-site --prepare-monaco")
     generation = build.find("python tools/run.py holdfast-site --output out/site --require-monaco")
