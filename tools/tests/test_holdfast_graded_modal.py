@@ -446,10 +446,143 @@ public definition Nat Choose<grade q : DemandDomain>(
         ensure(status == 0 and "Definition source_sum_demands : list BoundExpr := [(BoundMax" in
                json.loads(output)["gallina"], error)
 
-        candidate.write_text(source.replace("DemandDomain", "Presence"), encoding="utf-8")
+        for domain, nonzero_expr, theorem, checker_fn, can_elaborate in (
+            ("Presence", "q + 1", "source_check_core_sub_sound", "gexpr_nonzero_presenceb", True),
+            ("Linear", "LOne + q", "source_check_core_sound", "gexpr_nonzero_linearb", False),
+            ("Affine", "q + 1", "source_check_core_sub_sound", "gexpr_nonzero_affineb", False),
+            ("SecurityLoHi", "Hi + q", "source_check_core_sub_sound", "gexpr_nonzero_securityb", False),
+        ):
+            candidate.write_text(source.replace("DemandDomain", domain), encoding="utf-8")
+            checks = [_source_command(candidate, "Choose", "--domain", domain)]
+            if can_elaborate:
+                checks.append(_elaborate_command(candidate))
+            for status, output, error in checks:
+                ensure(status == 1 and not output and
+                       ":9:5: grade: sum match demand must be nonzero for every grade assignment" in error, error)
+
+            positive = source.replace("DemandDomain(q)", f"DemandDomain({nonzero_expr})").replace(
+                "@ q)", f"@ ({nonzero_expr}))",
+            )
+            positive = positive.replace("DemandDomain", domain)
+            candidate.write_text(positive, encoding="utf-8")
+            status, output, error = _source_command(candidate, "Choose", "--domain", domain)
+            ensure(status == 0, f"{domain}: {error}")
+            report = json.loads(output)
+            ensure("Theorem source_sum_demands_positive" in report["gallina"]
+                   and checker_fn in report["gallina"],
+                   f"graded certificate lost finite-domain nonzero theorem for {domain}")
+            verify_source_certificate(directory, report["kernel_sha256"], report["gallina"], theorem)
+            if can_elaborate:
+                status, output, error = _elaborate_command(candidate)
+                ensure(status == 0 and bool(output), f"{domain} elaborate: {error}")
+
+        lit_presence = source.replace("DemandDomain(q)", "Presence(true)").replace("@ q)", "@ Presence(true))")
+        lit_presence = lit_presence.replace("DemandDomain", "Presence")
+        candidate.write_text(lit_presence, encoding="utf-8")
         status, output, error = _source_command(candidate, "Choose", "--domain", "Presence")
-        ensure(status == 1 and not output and
-               ":9:5: unsupported: symbolic sum matching in Presence requires nonzero demand evidence" in error, error)
+        ensure(status == 0, error)
+
+        compile_unit = [*proofenv.rocq_command(), "-q"]
+        rocq_cache.materialize_repo_units(TOOLS.parent, directory, ("graded_pure.v", "graded_domains.v"),
+                                          compiler=compile_unit)
+        audit = directory / "NonzeroAudit.v"
+        nonzero_thms = (
+            "gexpr_nonzero_presence_sound",
+            "gexpr_nonzero_linear_sound",
+            "gexpr_nonzero_affine_sound",
+            "gexpr_nonzero_security_sound",
+        )
+        audit.write_text(
+            "Require Import graded_domains.\n"
+            + "".join(f"Print Assumptions GradedDomains.{name}.\n" for name in nonzero_thms),
+            encoding="utf-8",
+        )
+        audited = subprocess.run([*compile_unit, audit.name], cwd=directory, capture_output=True,
+                                 text=True, encoding="utf-8", check=True, timeout=60)
+        solver_ledger.audit(audited.stdout, len(nonzero_thms), "GradedDomainsNonzero", ())
+
+
+def _symbolic_type_correspondence() -> None:
+    box_mismatch = """module SymbolicBoxTypes;
+record Box<T, grade q : DemandDomain>(T Value @ q);
+public definition Box<Nat, r> ReturnMismatch<grade q : DemandDomain, grade r : DemandDomain>(
+    Box<Nat, q> packed @ DemandDomain(1)
+) => packed;
+public definition Nat AppMismatch<grade q : DemandDomain, grade r : DemandDomain>(
+    Fn(Box<Nat, r> expected @ DemandDomain(1)) -> Nat useBox @ DemandDomain(1),
+    Box<Nat, q> packed @ DemandDomain(1)
+) => useBox(packed);
+"""
+    bound_poly = """module SymbolicBoundBoxTypes;
+record Box<T, grade q : NatBound>(T Value @ q);
+public definition Box<Nat, q> WeakenBox<grade q : NatBound>(
+    Box<Nat, (q + 1)> packed @ NatBound(1)
+) => packed;
+public definition Fn(Box<Nat, (q + 1)> b @ NatBound(1)) -> Nat WeakenCallback<grade q : NatBound>(
+    Fn(Box<Nat, q> b @ NatBound(1)) -> Nat cb @ NatBound(1)
+) => cb;
+public definition Fn(Vec<Nat, (packed.Value)> values @ NatBound(1)) -> Vec<Nat, (packed.Value)>
+DependentOpen<grade q : NatBound>(Box<Nat, q> packed @ NatBound(1)) =>
+    match (packed) as whole : Fn(Vec<Nat, (whole.Value)> values @ NatBound(1)) -> Vec<Nat, (whole.Value)> {
+        Box(n) => (Vec<Nat, (Box<Nat, q>(n).Value)> values @ NatBound(1)) => values,
+    };
+"""
+    exact_comm = """module SymbolicExactBoxTypes;
+record Box<T, grade q : NatExact>(T Value @ q);
+public definition Box<Nat, (r + q)> CommuteBox<grade q : NatExact, grade r : NatExact>(
+    Box<Nat, (q + r)> packed @ NatExact(1)
+) => packed;
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-symbolic-types-") as temporary:
+        directory = Path(temporary)
+        candidate = directory / "SymbolicTypes.hf"
+        for domain, label, can_elaborate in (
+            ("NatExact", "exact", True),
+            ("NatBound", "bounded", True),
+            ("Presence", "presence", True),
+            ("Linear", "linear", False),
+            ("Affine", "affine", False),
+            ("SecurityLoHi", "security", False),
+        ):
+            candidate.write_text(box_mismatch.replace("DemandDomain", domain), encoding="utf-8")
+            for decl in ("ReturnMismatch", "AppMismatch"):
+                status, output, error = _source_command(candidate, decl, "--domain", domain)
+                ensure(status == 1 and not output and f"fails symbolic {label} type demand verification" in error,
+                       f"{domain}/{decl}: {error}")
+            if can_elaborate:
+                status, output, error = _elaborate_command(candidate)
+                ensure(status == 1 and not output and bool(error), f"{domain} elaborate: {error}")
+
+        candidate.write_text(bound_poly, encoding="utf-8")
+        for decl in ("WeakenBox", "WeakenCallback", "DependentOpen"):
+            status, output, error = _source_command(candidate, decl, "--domain", "NatBound")
+            ensure(status == 0, f"{decl}: {error}")
+            report = json.loads(output)
+            verify_source_certificate(directory, report["kernel_sha256"], report["gallina"],
+                                      "source_check_core_sub_sound")
+
+        # DependentOpen also elaborates end-to-end when indices match definitionally.
+        dependent_only = "\n".join(bound_poly.splitlines()[:2] + bound_poly.splitlines()[8:]) + "\n"
+        candidate.write_text(dependent_only, encoding="utf-8")
+        status, output, error = _elaborate_command(candidate)
+        ensure(status == 0 and bool(output), error)
+
+        # Strengthening Box<Nat, q> to Box<Nat, q + 1> must be refused.
+        strengthen = bound_poly.replace(
+            "Box<Nat, q> WeakenBox<grade q : NatBound>(\n    Box<Nat, (q + 1)> packed",
+            "Box<Nat, (q + 1)> WeakenBox<grade q : NatBound>(\n    Box<Nat, q> packed",
+        )
+        ensure(strengthen != bound_poly, "missing strengthening control")
+        candidate.write_text(strengthen, encoding="utf-8")
+        status, output, error = _source_command(candidate, "WeakenBox", "--domain", "NatBound")
+        ensure(status == 1 and not output and ": grade: " in error, error)
+
+        candidate.write_text(exact_comm, encoding="utf-8")
+        status, output, error = _source_command(candidate, "CommuteBox", "--domain", "NatExact")
+        ensure(status == 0, error)
+        comm_report = json.loads(output)
+        verify_source_certificate(directory, comm_report["kernel_sha256"], comm_report["gallina"],
+                                  "source_check_core_sound")
 
 
 def cases() -> list[Case]:
@@ -462,4 +595,6 @@ def cases() -> list[Case]:
             Case("graded booleans, finite sums and Presence domain modal replay", _sums_and_presence_modal_replay,
                  lane="toolchain"),
             Case("symbolic sum matches require a positive demand under every grade assignment", _symbolic_sum_demand,
-                 lane="toolchain")]
+                 lane="toolchain"),
+            Case("symbolic type correspondence enforces Box conversion and subgrading in Rocq",
+                 _symbolic_type_correspondence, lane="toolchain")]

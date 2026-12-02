@@ -865,6 +865,75 @@ public definition Nat Read<grade q : NatBound>(Packed<q> input @ NatBound(1)) =>
                 ensure(status == 1 and not output and f"{diagnostic} computation demand" in error, error)
 
 
+def _generic_record_grade_substitution() -> None:
+    source = """module GenericRecordGrades;
+record Packed<grade q : NatBound>(Nat Value @ NatBound(q + 1));
+record PairBox<grade a : NatBound, grade b : NatBound>(Nat Left @ NatBound(a + 1), Nat Right @ NatBound(b));
+public definition Packed<2> MakeConcrete(Nat x @ NatBound(3)) => Packed<2>(x);
+public definition Nat ReadMatchConcrete(Packed<2> input @ NatBound(1)) =>
+    match (input) { Packed(inner) => inner + inner + inner, };
+public definition Nat ReadLetConcrete(Packed<2> input @ NatBound(1)) =>
+    let Packed(inner) = input in inner + inner + inner;
+public definition Nat ReadMatchSymbolic<grade q : NatBound, grade r : NatBound>(
+    Packed<r> input @ NatBound(1)
+) => match (input) { Packed(inner) => inner, };
+public definition Nat ReadLetSymbolic<grade q : NatBound, grade r : NatBound>(
+    PairBox<r, q> pair @ NatBound(1)
+) => let PairBox(left, right) = pair in left;
+"""
+    reduced_match = """module GenericRecordReducedMatch;
+record Reduced<grade q : NatBound>(Nat Value @ q);
+public definition Nat ReadMatchReduced<grade q : NatBound, grade r : NatBound>(
+    Reduced<r> input @ NatBound(1)
+) => match (input) { Reduced(inner) => inner, };
+"""
+    reduced_let = """module GenericRecordReducedLet;
+record Reduced<grade q : NatBound>(Nat Value @ q);
+public definition Nat ReadLetReduced<grade q : NatBound, grade r : NatBound>(
+    Reduced<r> input @ NatBound(1)
+) => let Reduced(inner) = input in inner;
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-generic-record-grades-") as temporary:
+        directory = Path(temporary)
+        candidate = directory / "GenericRecordGrades.hf"
+        candidate.write_text(source, encoding="utf-8")
+        for decl in ("MakeConcrete", "ReadMatchConcrete", "ReadLetConcrete", "ReadMatchSymbolic", "ReadLetSymbolic"):
+            status, output, error = _source_command(candidate, decl, "--domain", "NatBound")
+            ensure(status == 0, f"{decl}: {error}")
+            report = json.loads(output)
+            verify_source_certificate(directory, report["kernel_sha256"], report["gallina"],
+                                      "source_check_core_sub_sound")
+        status, output, error = _elaborate_command(candidate)
+        ensure(status == 0 and bool(output), error)
+
+        for decl, before, after, diagnostic in (
+            ("MakeConcrete", "Nat x @ NatBound(3)", "Nat x @ NatBound(2)",
+             ":4:42: grade: binder 'x' fails bounded computation demand (expected 2, got 3)"),
+            ("ReadMatchConcrete", "ReadMatchConcrete(Packed<2> input", "ReadMatchConcrete(Packed<1> input",
+             ":5:1: grade: term fails bounded computation demand (expected 2, got 3)"),
+            ("ReadLetConcrete", "ReadLetConcrete(Packed<2> input", "ReadLetConcrete(Packed<1> input",
+             ":7:1: grade: term fails bounded computation demand (expected 2, got 3)"),
+            ("ReadMatchSymbolic", "Packed<r> input @ NatBound(1)\n) => match (input) { Packed(inner) => inner, };",
+             "Packed<r> input @ NatBound(1)\n) => match (input) { Packed(inner) => inner + inner, };",
+             ":11:29: grade: binder 'inner' fails symbolic bounded computation demand verification"),
+            ("ReadLetSymbolic", "in left;", "in left + right;",
+             ":14:24: grade: binder 'right' fails symbolic bounded computation demand verification"),
+        ):
+            ensure(before in source, f"missing generic record control: {before!r}")
+            candidate.write_text(source.replace(before, after, 1), encoding="utf-8")
+            for status, output, error in (_source_command(candidate, decl, "--domain", "NatBound"),
+                                          _elaborate_command(candidate)):
+                ensure(status == 1 and not output and diagnostic in error, f"{decl}: {error}")
+
+        for decl, red_src, col in (("ReadMatchReduced", reduced_match, 30), ("ReadLetReduced", reduced_let, 18)):
+            candidate.write_text(red_src, encoding="utf-8")
+            for status, output, error in (_source_command(candidate, decl, "--domain", "NatBound"),
+                                          _elaborate_command(candidate)):
+                ensure(status == 1 and not output
+                       and f":5:{col}: grade: binder 'inner' fails symbolic bounded computation demand verification"
+                       in error, f"{decl}: {error}")
+
+
 def _domains_and_grade_polymorphism() -> None:
     dom_poly = TOOLS / "tests" / "fixtures" / "graded-domains-polymorphism.hf"
     ind_fam = TOOLS / "tests" / "fixtures" / "graded-inductive-families.hf"
@@ -1484,6 +1553,8 @@ def cases() -> list[Case]:
             Case("symbolic box payloads check computation and type demand", _symbolic_box_payload, lane="toolchain"),
             Case("symbolic product and record payloads check computation demand", _symbolic_pair_and_record_payloads,
                  lane="toolchain"),
+            Case("generic records substitute concrete and symbolic grade arguments into field allowances",
+                 _generic_record_grade_substitution, lane="toolchain"),
             Case("custom domain, inductive families, grade polymorphism, local inference, and CLI replay",
                  _domains_and_grade_polymorphism, lane="toolchain"),
             Case("Q25cb zero-type-use substitution skipping agreement and multi-binder benchmark",

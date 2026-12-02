@@ -268,16 +268,29 @@ For natural grades, Rocq checks that a symbolic sum match has positive demand
 under every assignment. Addition, multiplication and bounded branch maxima
 are monotone, so a positive demand at the all-zero assignment establishes the
 premise. A demand such as `q + 1` passes, and `q` leaves a located obligation
-at the match. Symbolic demands in other domains require domain-specific
-nonzero evidence and currently receive a located refusal.
-[Sum demand replay](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_sum_demand)
+at the match. For the finite-carrier modal domains (`Presence`, `Linear`,
+`Affine`, `SecurityLoHi`), Rocq checks symbolic sum-match demands with the
+decidable all-zero monotonicity checkers (`gexpr_nonzero_presenceb`,
+`gexpr_nonzero_linearb`, `gexpr_nonzero_affineb`, `gexpr_nonzero_securityb`)
+and their zero-axiom soundness theorems (`gexpr_nonzero_*_sound`): expressions
+that vanish at zero (such as bare `q`) fail with a located `grade` error,
+while provably nonzero expressions (such as `q + 1`, `LOne + q`, or `true`)
+pass. Custom `domain` declarations without built-in nonzero theorems still
+receive an `unsupported` refusal.
+[Sum demand replay](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_sum_demand) · [Finite-domain nonzero checkers](../../tools/rocq/graded_domains.v#gexpr_nonzero_presence_sound)
 
-The standalone command replays symbolic demand comparisons and checks the
-projected term's dependent types at a sample grade assignment. For example,
-it can report checked demand for a term returning `Box<Nat, q>` where its
-declared result is `Box<Nat, r>`. Ordinary elaboration refuses those
-unrelated indices. General symbolic type correspondence remains open.
-[Graded frontend plan](../../PLAN.md#q25bj)
+When `<grade q : D>` grade variables are in scope, `check-grades` structurally
+compares inferred and expected types across `Box`, `Fn` arrow domains and
+codomains, dependent pairs, `Vec` indices, records, and sums
+(`_collect_symbolic_type_obligations`) and replays the resulting symbolic
+equality (`@gexpr_eqb`) and subgrading (`@gexpr_allowsb`, `bound_expr_allowsb`)
+obligations in Rocq (`source_symbolic`). Returning `Box<Nat, q>` where
+`Box<Nat, r>` is declared is refused, while valid subgraded weakening and
+dependent substitution replay cleanly in Rocq. Generic records parameterized by
+`<grade q : D>` substitute concrete and symbolic grade arguments into their
+field allowances during both construction and `let`/`match` pattern-demand
+checking.
+[Symbolic type correspondence](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_type_correspondence) · [Generic record grade substitution](../../tools/tests/test_holdfast_graded.py#_generic_record_grade_substitution) · [Graded frontend plan](../../PLAN.md#q25bj)
 
 Use `--infer-grades` to infer omitted local grades and `@ _`
 placeholders before replay. The `derive-combinator` and
