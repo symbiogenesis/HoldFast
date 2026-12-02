@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+schema = 1
+
+[[case]]
+name = "copy-service-observations"
+kind = "native"
+source = "copy_service.hf"
+harness = "copy_service_cases/observations.c"
+
+[[case]]
+name = "copy-service-replay"
+kind = "replay"
+source = "copy_service.hf"
+
+[[case]]
+name = "overlapping-spans"
+kind = "reject"
+source = "copy_service_cases/overlapping.hf"
+diagnostic = { kind = "type", line = 15, column = 26 }

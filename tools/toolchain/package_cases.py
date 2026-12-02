@@ -1,0 +1,226 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Run the acceptance cases declared beside a HoldFast package or example."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import tomllib
+from collections.abc import Sequence
+from contextlib import nullcontext
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+from toolchain import (
+    elaborate,
+    gallina_module_name,
+    packages,
+    parser,
+    rocq_cache,
+    solver_ledger,
+    sync_lowering,
+)
+from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError
+from toolchain.hashing import sha256_bytes
+from toolchain.source_file import SourceFile, ensure_unchanged, read_source
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    kind: str
+    line: int
+    column: int
+
+    def report(self) -> dict[str, object]:
+        return {"kind": self.kind, "line": self.line, "column": self.column}
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    kind: str
+    source: Path | None
+    harness: Path | None
+    workspace: Path | None
+    lock: Path | None
+    diagnostic: Diagnostic | None
+
+
+def _read_input(path: Path, limit: int = MAX_SOURCE_BYTES) -> SourceFile:
+    snapshot = read_source(path, max_bytes=limit)
+    if len(snapshot.data) > limit:
+        raise ValueError(f"{path} exceeds the {limit}-byte input limit")
+    return snapshot
+
+
+def _path(directory: Path, value: object, label: str) -> Path:
+    if not isinstance(value, str) or not value or "\\" in value or ":" in value:
+        raise ValueError(f"{label} must be a package-relative path")
+    relative = PurePosixPath(value)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError(f"{label} must be a package-relative path")
+    path = directory / relative
+    if not path.resolve(strict=True).is_relative_to(directory):
+        raise ValueError(f"{label} leaves the package directory")
+    return path
+
+
+def _diagnostic(value: object, name: str) -> Diagnostic:
+    if isinstance(value, dict) and set(value) == {"kind", "line", "column"}:
+        kind, line, column = value["kind"], value["line"], value["column"]
+        if (isinstance(kind, str) and re.fullmatch(r"[a-z][a-z0-9_.-]*", kind)
+                and type(line) is int and line > 0 and type(column) is int and column > 0):
+            return Diagnostic(kind, line, column)
+    raise ValueError(f"case {name!r} requires a diagnostic kind and positive line and column")
+
+
+def _load_cases(manifest: SourceFile) -> tuple[Case, ...]:
+    data = tomllib.loads(manifest.data.decode("utf-8"))
+    rows = data.get("case")
+    if (set(data) != {"schema", "case"} or type(data["schema"]) is not int or data["schema"] != 1
+            or not isinstance(rows, list) or not 1 <= len(rows) <= 64):
+        raise ValueError("expected a schema-1 package case manifest with 1 to 64 cases")
+    directory = manifest.path.parent
+    cases: dict[str, Case] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("package case must be a TOML table")
+        name, kind = row.get("name"), row.get("kind")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", name) or name in cases:
+            raise ValueError(f"invalid or duplicate package case name {name!r}")
+        if kind not in ("native", "replay", "reject"):
+            raise ValueError(f"unknown package case kind {kind!r} for {name!r}")
+        keys = {"name", "kind"}
+        keys.update({"source"} if "source" in row or kind == "native" else {"workspace", "lock"})
+        if kind == "native":
+            keys.add("harness")
+        if kind == "reject":
+            keys.add("diagnostic")
+        if set(row) != keys:
+            raise ValueError(f"case {name!r} requires fields {', '.join(sorted(keys))}")
+        cases[name] = Case(
+            name, kind,
+            _path(directory, row["source"], "source") if "source" in row else None,
+            _path(directory, row["harness"], "harness") if kind == "native" else None,
+            _path(directory, row["workspace"], "workspace") if "workspace" in row else None,
+            _path(directory, row["lock"], "lock") if "lock" in row else None,
+            _diagnostic(row["diagnostic"], name) if kind == "reject" else None,
+        )
+    return tuple(cases.values())
+
+
+def _native(harness: SourceFile, lowered: sync_lowering.LoweredModule) -> dict[str, object]:
+    return {
+        "endpoint": "native-c11-observation",
+        "harness_sha256": sha256_bytes(harness.data),
+        "lowering_receipt": lowered.receipt,
+        "observations": sync_lowering.verify_lowered_c(lowered, harness.data.decode("utf-8")),
+    }
+
+
+def _exports(gallina: str, module: str) -> list[str]:
+    solver_ledger.check_kernel_profile(gallina)
+    if solver_ledger.ledger(gallina):
+        raise ValueError(f"{module} has unresolved solver obligations")
+    return [f"{module}.{name}" for name in (*solver_ledger.math_exports(gallina), *solver_ledger.word_exports(gallina))]
+
+
+def _replay(
+    units: dict[str, str], imports: Sequence[str], claims: Sequence[str], *, endpoint: str,
+) -> dict[str, object]:
+    payloads = [(name, source.encode("utf-8")) for name, source in units.items()]
+    try:
+        axioms, _, _ = rocq_cache.verify_gallina_units(
+            payloads, audit_imports=imports, theorem_refs=claims, module_name="package cases", use_cache=False,
+        )
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f"cold Rocq replay failed: {error.stderr or error.stdout}") from error
+    return {
+        "endpoint": endpoint,
+        "kernel_assumptions": axioms,
+        "gallina_sha256": {name: sha256_bytes(source) for name, source in payloads},
+        "checked_claims": len(claims),
+    }
+
+
+def _run_case(root: Path, compiled: parser.Build, case: Case) -> dict[str, object]:
+    source = _read_input(case.source) if case.source is not None else None
+    locked: bytes | None = None
+    try:
+        if source is not None:
+            parsed = parser.parse_source(compiled, source.data, surface=True)
+            checked = elaborate.elaborate(source.data, parsed)
+            if case.harness is not None:
+                harness = _read_input(case.harness)
+                report = _native(harness, sync_lowering.lower_module(source.data, parsed, checked=checked))
+                ensure_unchanged(harness)
+            elif case.diagnostic is None:
+                module = gallina_module_name(checked.module)
+                report = _replay({"PackageCaseSource.v": checked.gallina}, ["PackageCaseSource"],
+                                 _exports(checked.gallina, module), endpoint="emitted-gallina")
+            else:
+                report = {}
+            ensure_unchanged(source)
+            report["source_sha256"] = sha256_bytes(source.data)
+        else:
+            assert case.workspace is not None and case.lock is not None
+            locked, _, _, _ = packages.read_lock(case.lock)
+            lock, _, outputs = packages.checked_modules(root, case.workspace, case.lock, linked_proofs=True,
+                                                        compiled=compiled)
+            if lock != locked:
+                raise ValueError("package lock changed during the case")
+            report = {"lock_sha256": sha256_bytes(lock)}
+            if case.diagnostic is None:
+                imports, claims = [], []
+                for output in outputs.values():
+                    unit = output.proof_unit
+                    assert unit is not None
+                    imports.append(unit.name)
+                    claims.extend(_exports(output.gallina, unit.module))
+                report.update(_replay(packages.proof_sources(outputs), imports, claims, endpoint="source-verified"))
+                packages.recheck_locked_inputs(root, case.workspace, case.lock, lock, compiled=compiled)
+    except HoldFastError as error:
+        observed = Diagnostic(error.kind, error.line, error.column)
+        if case.diagnostic is None:
+            raise ValueError(f"{error.line}:{error.column}: {error.kind}: {error.message}") from error
+        if observed == case.diagnostic:
+            result: dict[str, object] = {
+                "endpoint": "source-diagnostic",
+                "diagnostic": {**observed.report(), "message": error.message},
+            }
+            if source is not None:
+                ensure_unchanged(source)
+                result["source_sha256"] = sha256_bytes(source.data)
+            else:
+                assert case.workspace is not None and case.lock is not None and locked is not None
+                packages.recheck_locked_inputs(root, case.workspace, case.lock, locked, compiled=compiled)
+                result["lock_sha256"] = sha256_bytes(locked)
+            return result
+        raise ValueError(f"expected diagnostic {case.diagnostic}, observed {observed}: {error.message}") from error
+    if case.diagnostic is not None:
+        raise ValueError(f"expected diagnostic {case.diagnostic}, but checking succeeded")
+    return report
+
+
+def run_manifest(
+    root: Path, manifest: Path, *, names: Sequence[str] = (), list_only: bool = False,
+) -> dict[str, object]:
+    """Check named acceptance cases and report the exact inputs exercised."""
+    snapshot = _read_input(manifest.absolute().parent.resolve(strict=True) / manifest.name, 64 * 1024)
+    cases = _load_cases(snapshot)
+    unknown = set(names) - {case.name for case in cases}
+    if unknown:
+        raise ValueError(f"unknown package cases: {', '.join(sorted(unknown))}")
+    selected = [case for case in cases if not names or case.name in names]
+    reports = []
+    with (nullcontext() if list_only else parser.cached_build(root)) as compiled:
+        for case in selected:
+            report: dict[str, object] = {"name": case.name, "kind": case.kind}
+            if compiled is not None:
+                try:
+                    report.update(_run_case(root, compiled, case))
+                except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+                    raise ValueError(f"package case {case.name!r}: {error}") from error
+            reports.append(report)
+    ensure_unchanged(snapshot)
+    return {"schema": 1, "manifest_sha256": sha256_bytes(snapshot.data), "listed": list_only, "cases": reports}

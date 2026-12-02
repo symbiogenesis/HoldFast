@@ -783,6 +783,27 @@ generation and interpreter facilities. Both campaigns exercise development
 tools. Source correspondence, kernel replay and client qualification require
 their own evidence.
 
+## Package-owned acceptance cases
+
+Place a schema-1 TOML case manifest beside its inputs. Run a complete manifest
+or select named cases with repeatable `--case NAME`. Add `--list` to preview
+the selected cases. Cases run in manifest order.
+
+```console
+python tools/run.py holdfast-parser test-package examples/copy_service.cases.toml
+```
+
+Each `[[case]]` has a unique `name` and a `kind`. Paths resolve inside the
+manifest directory. `native` elaborates and lowers `source`, compiles its C11
+`harness` with the lowered output, and checks execution at `-O0` and `-O2`.
+`replay` checks `source` or `workspace` and `lock` with cold Rocq and
+`rocqchk`, reporting the emitted Gallina or locked source endpoint. `reject` checks
+`source` or `workspace` and `lock` and requires the expected diagnostic
+`kind`, `line`, and `column`. Setup errors and failures at other locations
+fail the case. Each result records its own evidence endpoint.
+[Copy-service manifest](../../examples/copy_service.cases.toml) ·
+[Independent package trial](../../PLAN.md#q25bb)
+
 ## Qualification and delivery
 
 Each adapter needs a named client, an identified producer and supported

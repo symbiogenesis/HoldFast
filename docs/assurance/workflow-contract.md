@@ -80,6 +80,25 @@ checks this at the source-verified endpoint. Deployment requires fresh
 [exact-image evidence](compiler-route-contract.md#equivalent-artifact-endpoint)
 for each new native realization.
 
+#### Reusing a compiled caller
+
+Freeze one caller object, its checked proof, and a public ABI that hides the
+provider's private layout. Bind two separately checked providers to that ABI.
+Record the unchanged caller object and proof identities, each provider's
+object and evidence identities, and the resolved call destinations in both
+images. Verify the ABI, layout and relocation obligations for each link under
+its target and context premises. Refuse an incompatible ABI, a changed call
+destination, and a receipt for the other image. Each installed image must earn
+its own [exact-artifact admission](compiler-route-contract.md#equivalent-artifact-endpoint).
+
+The [retained native caller trial](../../tools/README.md#retained-native-caller-trial)
+checks the separate-compilation boundary on the host. It compiles the frozen
+copy-service observation client once, cold-replays the HoldFast sources for
+two `RingHeader` layouts, and runs the caller against both native links. The
+report binds the objects and images and checks the direct calls against the
+object relocations. The deployed proof and purecap ABI are obligations of the
+target trial.
+
 ### Cost of the verified abstraction
 
 Match the handwritten baseline's behavior, guarantees, resource bounds, target, ABI and backend. Trace surviving checks, failure branches, copies and

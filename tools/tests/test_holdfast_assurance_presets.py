@@ -5,6 +5,8 @@ import json
 import re
 import time
 import tomllib
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -19,6 +21,8 @@ from toolchain import (
     solver_ledger,
 )
 from toolchain.ast import HoldFastError
+from toolchain.cli import holdfast_parser
+from toolchain.jsonutil import json_digest
 
 INDEPENDENT_CASES = True
 
@@ -1079,6 +1083,58 @@ public u32 Forward(u32 x)
         ensure(not fresh_v1, "foreign boundary change did not invalidate prior evidence freshness")
 
 
+def _verify_published_proof_inventory() -> None:
+    with TemporaryDirectory() as tmp:
+        workspace = Path(tmp)
+        _write_pkg(workspace, "provider", "v1", {}, {"Library": """module Library;
+public definition u32 Used(u32 x) effects none ensures result == x => x;
+public u32 Unused(u32 x) effects none ensures result == x => x;
+"""})
+        _write_pkg(workspace, "client", "v1", {"provider": "v1"}, {"Client": """module Client;
+import Library as Lib;
+public u32 Call(u32 x) effects calls(Lib.Used) ensures result == x
+{
+    let r = Lib.Used(x);
+    return r;
+}
+"""})
+        lock = workspace / "lock.json"
+        _lock_root(workspace, "client", "v1", lock)
+        command = ["check-assurance", str(workspace), str(lock)]
+
+        output = StringIO()
+        with redirect_stdout(output):
+            ensure(holdfast_parser.main([*command, "--replay"]) == 0, "inventory publication failed")
+        report = json.loads(output.getvalue())
+        unused = next(claim for claim in report["claims"] if claim["declaration"] == "Unused")
+        ensure(report["status"] == "accepted" and unused["status"] == "established"
+               and unused["endpoint"] == "source-verified" and unused["assumptions"] == [],
+               f"unused export was not audited: {unused}")
+        publication = workspace / "proofs.json"
+        publication.write_text(output.getvalue(), encoding="utf-8")
+
+        verify_command = [*command, "--verify-report", str(publication)]
+        rebuilt = StringIO()
+        with redirect_stdout(rebuilt):
+            ensure(holdfast_parser.main(verify_command) == 0, "cold inventory replay failed")
+        ensure(json.loads(rebuilt.getvalue()) == report, "cold replay returned different proof records")
+
+        report["claims"].remove(unused)
+        report["claims_sha256"] = json_digest(report["claims"])
+        coverage = report["coverage"]
+        coverage["claim_counts"]["established"] -= 1
+        library = coverage["modules"]["Library"]
+        library["claims_total"] -= 1
+        library["by_status"]["established"] -= 1
+        publication.write_text(json.dumps(report), encoding="utf-8")
+
+        error = StringIO()
+        with redirect_stderr(error):
+            ensure(holdfast_parser.main(verify_command) == 1, "rehashed incomplete inventory was accepted")
+        ensure("missing claim 'Library.Unused' (ensures)" in error.getvalue(),
+               f"unexpected missing claim diagnosis: {error.getvalue()}")
+
+
 def cases() -> list[Case]:
     return [
         Case("Q25br ordinary service Safe-to-Contracted trial", _ordinary_service_trial, lane="toolchain"),
@@ -1089,4 +1145,5 @@ def cases() -> list[Case]:
         Case("q25bq-assurance-policy-refusals-and-freshness", _q25bq_refusals_and_downgrade_and_freshness, lane="toolchain"),
         Case("q25bq-invariant-and-evidence-endpoint-refusals", _q25bq_invariant_and_evidence_endpoint_refusals, lane="toolchain"),
         Case("q25bp-mixed-assurance-linking-and-foreign-boundary", _q25bp_mixed_assurance_linking, lane="toolchain"),
+        Case("published-package-assurance-inventory", _verify_published_proof_inventory, lane="toolchain"),
     ]

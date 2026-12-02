@@ -82,6 +82,13 @@ _EXPECTED_FAULT_EXITS: Final[dict[str, int]] = {
     "mutated_refusal_output": 2,       # HOLDFAST_COPY_TRIAL_EMPTY
 }
 
+COPY_SERVICE_ABI_CONSTANTS: Final = """#define VOS_COPY_MAX_PAYLOAD 4096u
+#define VOS_COPY_GENERATION 1u
+#define VOS_COPY_INDEX_SPAN 256u
+#define VOS_COPY_CAPACITY 64u
+#define VOS_COPY_OPERATION_COUNT 5u
+"""
+
 
 def _count_source_metrics(source_text: str) -> dict[str, int]:
     lines = source_text.splitlines()
@@ -98,8 +105,11 @@ def _render_vos_copy_service_header(
     lowered_c: str,
     *,
     mutate_fault: str | None = None,
+    external: bool = False,
 ) -> str:
     """Wrap lowered HoldFast functions to expose the frozen vos_copy_service.h C11 ABI."""
+    linkage = "" if external else "static inline "
+    constants = "" if external else COPY_SERVICE_ABI_CONSTANTS
     patched_c = lowered_c
     if mutate_fault == "wrong_payload_boundary":
         target = "if ((((length) > (extent)) || ((length) > (limit)))) {"
@@ -129,12 +139,7 @@ def _render_vos_copy_service_header(
 #include <stddef.h>
 #include <stdint.h>
 
-#define VOS_COPY_MAX_PAYLOAD 4096u
-#define VOS_COPY_GENERATION 1u
-#define VOS_COPY_INDEX_SPAN 256u
-#define VOS_COPY_CAPACITY 64u
-#define VOS_COPY_OPERATION_COUNT 5u
-
+{constants}
 #define VOS_COPY_META_BYTES 1024u
 #define VOS_COPY_STAGING_BYTES (64u * 4096u)
 #define VOS_COPY_IO_BASE (VOS_COPY_META_BYTES + VOS_COPY_STAGING_BYTES)
@@ -151,11 +156,11 @@ typedef struct vos_copy_ring {{
     uint8_t backing[VOS_COPY_BACKING_BYTES];
 }} vos_copy_ring;
 
-static inline size_t vos_copy_payload_limit(uint32_t op) {{
+{linkage}size_t vos_copy_payload_limit(uint32_t op) {{
     return (size_t)PayloadLimit(op);
 }}
 
-static inline int vos_copy_init_generation(vos_copy_ring *ring, uint32_t generation) {{
+{linkage}int vos_copy_init_generation(vos_copy_ring *ring, uint32_t generation) {{
     if (ring == NULL) return 0;
     if (!ring->initialized) {{
         ring->hdr.Generation = 0U;
@@ -175,7 +180,7 @@ static inline int vos_copy_init_generation(vos_copy_ring *ring, uint32_t generat
     return InitGeneration(&ring->hdr, generation);
 }}
 
-static inline int vos_copy_submit(
+{linkage}int vos_copy_submit(
     vos_copy_ring *ring,
     uint32_t generation,
     uint32_t request_id,
@@ -213,7 +218,7 @@ static inline int vos_copy_submit(
         signal);
 }}
 
-static inline int vos_copy_take(
+{linkage}int vos_copy_take(
     vos_copy_ring *ring,
     uint8_t *destination,
     size_t capacity,

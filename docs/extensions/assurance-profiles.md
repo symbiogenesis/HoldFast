@@ -162,6 +162,15 @@ cannot present historical verdicts as current after source changes. Source and
 final-byte evidence remain visibly distinct; comments and badges confer no proof
 authority.
 
+For a locked package, `holdfast-parser check-assurance WORKSPACE LOCK --replay`
+emits a JSON inventory with declaration and clause identities, assumptions,
+status and endpoint. Retain the report with its selected policy and lock. Run
+the same command with `--verify-report FILE` in place of `--replay` to
+reconstruct the expected claims and cold-replay the package in Rocq. A
+recomputed report digest cannot hide an omitted public claim. The inventory
+includes exported claims outside the caller's exercised surface.
+[Tool commands](../../tools/README.md#commands)
+
 ## Composition across mixed assurance
 
 | Call boundary | Rule |

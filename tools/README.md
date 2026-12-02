@@ -50,9 +50,11 @@ or a command for its options.
 | `python tools/run.py holdfast-parser lock-package WORKSPACE NAME REVISION --output LOCK` | guest | Resolve and bind the explicit local dependency closure for the [mathematical batch target](../docs/tooling/elaboration-prototype.md#locked-mathematical-packages) |
 | `python tools/run.py holdfast-parser build-package WORKSPACE LOCK [--output BUNDLE] [--borrow-origins]` | guest | Check the locked module graph, elaborate in dependency order and optionally publish the bound Gallina bundle or report [observed return origins](../docs/language/loan-analysis.md#borrow-research-trials) |
 | `python tools/run.py holdfast-parser diff-contract BASELINE CANDIDATE [--human]` | guest | Compare [authored public declarations and effect clauses](../docs/language/first-release.md#public-api-evolution) for one module and optionally render a plain-text PR audit summary |
-| `python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK [--preset safe\|contracted\|complete] [--replay]` | guest | Evaluate a locked package under the [assurance policy](../docs/extensions/assurance-profiles.md#claim-status-and-what-each-status-licenses). Use `--replay` to establish exported proofs. |
+| `python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK [--preset safe\|contracted\|complete] [--replay\|--verify-report FILE]` | guest | Evaluate a locked package and publish or cold-verify its [proof inventory](../docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) |
 | `python tools/run.py holdfast-parser compare-package-evidence B_WS B_LOCK C_WS C_LOCK [--human]` | guest | Compare locked package guarantees, transitive assumptions, and opaque client Rocq replay under the [upgrade contract](../docs/assurance/workflow-contract.md#reviewing-a-public-contract-change) |
 | `python tools/run.py holdfast-parser qualify-retained-caller` | guest | Cold-replay the same opaque caller proof with two locked providers and report the proof and provider identities |
+| `python tools/run.py holdfast-parser qualify-retained-native-caller` | guest | Replay two copy-service layouts and [link the same frozen native caller](#retained-native-caller-trial) against both |
+| `python tools/run.py holdfast-parser test-package MANIFEST [--case NAME] [--list]` | guest | Run or list [package-owned cases](../docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) |
 | `python tools/run.py holdfast-parser derive-codec [SOURCE TYPE_NAME --wire-format SPEC \| --qualify [--ccomp FILE] [--no-rocq]]` | guest | Reify a union descriptor and hygienically derive and elaborate a bounded codec under the [metaprogramming contract](../docs/extensions/metaprogramming.md#typed-introspection-and-derivation) |
 | `python tools/run.py holdfast-parser check-hygiene [--no-rocq]` | guest | Qualify [Q25cy](../docs/assurance/completion-log.md#q25cy-qualify-hygienic-typed-construction-and-generated-evidence) hygienic typed construction, dependent telescopes, exit obligations, and receipt verification |
 | `python tools/run.py holdfast-parser inspect-math SOURCE [--workspace WS --lock LOCK [--module NAME]] [--output FILE] [--snapshot FILE --gallina MODULE.v --query REQ]` | guest | Export or offline-verify mathematical [compiler inspection snapshots](../docs/tooling/tooling-protocols.md#mathematical-generated-origins) and query authored locations from exact Gallina bytes |
@@ -245,6 +247,20 @@ inputs, compiler and native images. Q25bb still needs caller proof replay,
 installed target execution, measured target costs and exact-image admission.
 [Fixture](tests/fixtures/q25bb-copy-client.c) · [Public ABI](tests/fixtures/q25bb-copy-client.h) ·
 [Q25bb](../PLAN.md#q25bb)
+
+### Retained native caller trial
+
+```console
+python tools/run.py holdfast-parser qualify-retained-native-caller
+```
+
+Run with the pinned Rocq environment, a C11 compiler, and GNU `objdump` in
+Linux or WSL. The trial compiles the frozen copy-service caller once, replays
+the source proofs for two private layouts, and checks the direct calls and
+behavior in both host-native images. The report binds the caller and provider
+objects, ABI, images and destinations. Controls check an incompatible ABI, a
+redirected call, and a receipt for the other image.
+[Artifact acceptance](../docs/assurance/workflow-contract.md#reusing-a-compiled-caller)
 
 ## Pages build
 

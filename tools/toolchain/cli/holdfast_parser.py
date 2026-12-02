@@ -454,6 +454,10 @@ def _run_check_assurance(root: Path, args: argparse.Namespace) -> dict[str, obje
 
     raw_policy = _load_structured_file(args.policy) if args.policy is not None else {"preset": args.preset}
     policy = assurance_presets.parse_policy(raw_policy)
+    if args.verify_report is not None:
+        retained = assurance_presets.read_assurance_report(args.verify_report)
+        report = assurance_presets.verify_package_assurance(root, args.workspace, args.lock, policy, retained)
+        return report.to_dict()
     previous = _load_structured_file(args.previous_report) if args.previous_report is not None else None
     report = assurance_presets.evaluate_package_assurance(
         root, args.workspace, args.lock, policy, replay=args.replay, previous_report=previous,
@@ -484,6 +488,18 @@ def _run_qualify_retained_caller(root: Path, _args: argparse.Namespace) -> dict[
     from toolchain import package_evidence
 
     return package_evidence.qualify_retained_caller(root)
+
+
+def _run_qualify_retained_native_caller(root: Path, _args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import retained_native_caller
+
+    return retained_native_caller.qualify(root)
+
+
+def _run_test_package(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import package_cases
+
+    return package_cases.run_manifest(root, args.manifest, names=args.case, list_only=args.list)
 
 
 def _run_derive_codec(root: Path, args: argparse.Namespace) -> dict[str, object]:
@@ -1570,7 +1586,9 @@ def main(argv: list[str] | None = None) -> int:
     assurance.add_argument("--preset", choices=("safe", "contracted", "complete"), default="complete")
     assurance.add_argument("--policy", type=Path, help="TOML or JSON assurance policy file")
     assurance.add_argument("--replay", action="store_true", help="replay emitted Gallina in Rocq 9.3.0 with rocqchk")
-    assurance.add_argument("--previous-report", type=Path, help="prior report JSON to check against flag-only downgrades")
+    assurance_reports = assurance.add_mutually_exclusive_group()
+    assurance_reports.add_argument("--previous-report", type=Path, help="prior report JSON to check against flag-only downgrades")
+    assurance_reports.add_argument("--verify-report", type=Path, help="cold-replay and compare a published assurance inventory")
     pkg_evidence = commands.add_parser(
         "compare-package-evidence",
         help="compare locked package guarantees, transitive assumptions, and opaque client replay",
@@ -1590,6 +1608,17 @@ def main(argv: list[str] | None = None) -> int:
         "qualify-retained-caller", help="cold-replay one saved caller proof with two locked providers",
     )
     retained_caller.set_defaults(report=_run_qualify_retained_caller)
+    native_caller = commands.add_parser(
+        "qualify-retained-native-caller", help="link one frozen native caller against two copy-service layouts",
+    )
+    native_caller.set_defaults(report=_run_qualify_retained_native_caller)
+    package_tests = commands.add_parser(
+        "test-package", help="run package-owned native, proof replay and rejection cases",
+    )
+    package_tests.set_defaults(report=_run_test_package)
+    package_tests.add_argument("manifest", type=Path)
+    package_tests.add_argument("--case", action="append", default=[], help="select an exact case name")
+    package_tests.add_argument("--list", action="store_true", help="list selected cases without executing them")
     codec = commands.add_parser(
         "derive-codec", help="reify a union descriptor and derive a bounded HoldFast codec hygienically",
     )

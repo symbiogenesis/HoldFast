@@ -11,6 +11,7 @@ from toolchain import (
     elaborate,
     gallina_module_name,
     parser,
+    retained_native_caller,
     rocq_cache,
     solver_ledger,
     sync_lowering,
@@ -185,6 +186,20 @@ def _full_qualify_copy_service_report() -> None:
     ensure(cast("int", measurements["rocq_laws_theorem_count"]) >= 10, f"bad theorem count: {measurements}")
 
 
+def _retained_native_caller() -> None:
+    report = retained_native_caller.qualify(ROOT)
+    ensure(report["endpoint"] == "host-native-development", f"incorrect endpoint: {report}")
+    providers = cast("dict[str, dict[str, object]]", report["providers"])
+    original, reordered = providers["original"], providers["reordered"]
+    for provider in (original, reordered):
+        ensure(provider["caller_object_sha256"] == report["caller_object_sha256"], "caller object changed")
+        ensure(provider["exit_code"] == 0 and provider["kernel_assumptions"] == [], f"failed replay: {provider}")
+    for subject in ("gallina_sha256", "provider_object_sha256", "image_sha256"):
+        ensure(original[subject] != reordered[subject], f"private layout change did not affect {subject}")
+    refusals = cast("dict[str, str]", report["refusals"])
+    ensure(refusals.keys() == {"wrong_abi", "redirected_call", "stale_image"}, f"wrong refusals: {refusals}")
+
+
 def cases() -> list[Case]:
     return [
         Case("Q25bb copy-service assets, kernel profile, and pending producers", _host_assets_and_profiles),
@@ -201,6 +216,11 @@ def cases() -> list[Case]:
         Case(
             "Q25bb frozen q25bb-copy-client.c -O0/-O2 pass and 4 caught fault controls",
             _frozen_c_client_and_fault_controls,
+            lane="toolchain",
+        ),
+        Case(
+            "Q25eg frozen native caller object links and runs with two layouts and refuses wrong bindings",
+            _retained_native_caller,
             lane="toolchain",
         ),
         Case(

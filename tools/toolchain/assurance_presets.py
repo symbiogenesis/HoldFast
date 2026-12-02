@@ -20,6 +20,7 @@ from toolchain import packages, parser, proofenv, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError
 from toolchain.elaborate_types import PROOF_PRELUDE, CheckedElaboration
+from toolchain.jsonutil import canonical_bytes, exceeds_nesting, unique_object
 
 Preset = Literal["safe", "contracted", "complete"]
 ClaimStatus = Literal["established", "checked-on-success", "conditional", "unestablished"]
@@ -729,6 +730,8 @@ def _match_ledger_obligation(
 
 def _replay_outputs_in_rocq(
     outputs: Mapping[str, CheckedElaboration],
+    *,
+    use_cache: bool,
 ) -> tuple[list[str], dict[str, tuple[solver_ledger.TrustedObligation, ...]]]:
     """Compile each linked unit once, audit exports, then independently check the graph."""
     errors: list[str] = []
@@ -741,7 +744,9 @@ def _replay_outputs_in_rocq(
         prelude = rocq_cache.prelude_source()
         if solver_ledger.ledger(prelude.decode("utf-8")):
             return ["the shared Gallina prelude has solver-trusted obligations"], ledgers
-        rocq_cache.materialize_units(work_dir, [(f"{PROOF_PRELUDE}.v", prelude)], compiler=compiler)
+        rocq_cache.materialize_units(
+            work_dir, [(f"{PROOF_PRELUDE}.v", prelude)], compiler=compiler, use_default_cache=use_cache,
+        )
         batch.register(PROOF_PRELUDE)
         tasks: dict[str, tuple[str, tuple[str, ...], int]] = {}
         all_allowed_axioms: list[str] = []
@@ -802,6 +807,7 @@ def _replay_outputs_in_rocq(
                     batch.units,
                     timeout=180,
                     allowed_axioms=all_allowed_axioms,
+                    use_cache=use_cache,
                 )
             except (RuntimeError, ValueError) as err:
                 errors.append(f"Rocq proof graph audit failed: {err}")
@@ -867,6 +873,7 @@ def evaluate_package_assurance(
     policy: AssurancePolicy,
     *,
     replay: bool = False,
+    use_replay_cache: bool = True,
     previous_report: Mapping[str, object] | None = None,
 ) -> AssuranceReport:
     """Evaluate a locked HoldFast package closure under the given assurance policy."""
@@ -992,7 +999,7 @@ def evaluate_package_assurance(
     kernel_checked = False
     if outputs:
         if replay:
-            replay_errors, ledgers_by_module = _replay_outputs_in_rocq(outputs)
+            replay_errors, ledgers_by_module = _replay_outputs_in_rocq(outputs, use_cache=use_replay_cache)
             violations.extend(replay_errors)
             replay_error = next(iter(replay_errors), None)
             kernel_checked = replay_error is None
@@ -1446,6 +1453,8 @@ def evaluate_package_assurance(
     has_unestablished = any(c.status == "unestablished" for c in claims)
     dedup_violations = tuple(dict.fromkeys(violations))
     status: ReportStatus = "refused" if (dedup_violations or has_unestablished) else "accepted"
+    if replay:
+        packages.recheck_locked_inputs(root, workspace, lock_path, raw_lock)
 
     return AssuranceReport(
         status=status,
@@ -1467,7 +1476,7 @@ def verify_evidence_freshness(
     current_closure_sha256: str,
     policy: AssurancePolicy,
 ) -> tuple[bool, str]:
-    """Recheck assurance against the current lock, closure and policy."""
+    """Check the retained report's bindings and integrity without reconstructing claims."""
     if report_dict.get("status") != "accepted":
         return False, "stale or unestablished evidence: prior report was not accepted"
     if report_dict.get("engine_sha256") != _ENGINE_SHA256:
@@ -1492,6 +1501,44 @@ def verify_evidence_freshness(
     if report_dict.get("claims_sha256") != _canonical_sha256(raw_claims):
         return False, "stale evidence: claim records changed"
     return True, "evidence is fresh and bound to current lock, closure, policy, and endpoint"
+
+
+def read_assurance_report(path: Path) -> Mapping[str, object]:
+    """Read a bounded assurance publication with unique JSON fields."""
+    raw = packages._read(path, packages.MAX_GENERATED_BYTES)
+    if exceeds_nesting(raw, 32):
+        raise ValueError("package assurance report exceeds the JSON nesting limit")
+    return _require_mapping(json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object), "assurance report")
+
+
+def verify_package_assurance(
+    root: Path,
+    workspace: Path,
+    lock_path: Path,
+    policy: AssurancePolicy,
+    retained_report: Mapping[str, object],
+) -> AssuranceReport:
+    """Reconstruct and cold-replay a locked package's published assurance inventory."""
+    report = evaluate_package_assurance(root, workspace, lock_path, policy, replay=True, use_replay_cache=False)
+    if report.status != "accepted":
+        raise ValueError("package assurance replay refused: " + "; ".join(report.violations))
+    fresh, reason = verify_evidence_freshness(retained_report, report.lock_sha256, report.closure_sha256, policy)
+    if not fresh:
+        raise ValueError(reason)
+    if canonical_bytes(dict(retained_report)) != canonical_bytes(report.to_dict()):
+        retained_claims = cast("list[Mapping[str, object]]", retained_report["claims"])
+        retained_subjects = {
+            (str(claim.get("module")), str(claim.get("declaration")), str(claim.get("clause_role")))
+            for claim in retained_claims
+        }
+        for claim in report.claims:
+            if (claim.module, claim.declaration, claim.clause_role) not in retained_subjects:
+                raise ValueError(
+                    f"published package assurance is missing claim '{claim.module}.{claim.declaration}' "
+                    f"({claim.clause_role})"
+                )
+        raise ValueError("published package assurance differs from the cold-replayed report")
+    return report
 
 
 def licenses_optimization(claim: ClaimRecord, current_binding_sha256: str) -> bool:

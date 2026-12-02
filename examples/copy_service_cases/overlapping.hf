@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+module CopyServiceCases.Overlapping;
+
+public bool StageCopyByte(in Span<byte> src, ref Span<byte> dst)
+    effects none
+    requires dst.Disjoint(src)
+    => true;
+
+public bool BadOverlap()
+    effects none
+{
+    var arena = Span.AllocZeroed(0x1000usize, 8usize);
+    let src = arena.Slice(0usize, 2usize);
+    var dst = arena.Slice(1usize, 2usize);
+    return StageCopyByte(in src, ref dst);
+}
