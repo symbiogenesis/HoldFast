@@ -2177,7 +2177,7 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(output, indent=2, sort_keys=True))
     if args.command == "migration" and output["status"] != "agreed":
         return 1
-    if args.command == "inspect-lowering" and output["status"] == "refused":
+    if args.command == "inspect-lowering" and args.snapshot is not None and output["status"] == "refused":
         return 1
     if isinstance(output, dict) and output.get("accepted") is False:
         return 1

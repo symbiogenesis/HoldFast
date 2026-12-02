@@ -55,7 +55,7 @@ def _help_and_dispatch_controls() -> None:
         ("check-two-phase-lowering", ("--ccomp", "--no-rocq")),
         ("check-release-effects", ("WORKSPACE", "LOCK", "--receipt", "--no-rocq")),
         ("emit-sync-dwarf", ("source", "--output", "--ccomp")),
-        ("inspect-lowering", ("source", "--output", "--query-json")),
+        ("inspect-lowering", ("source", "--output", "--snapshot", "--c-source", "--query-json")),
         ("check-frontend-correspondence", ("--ccomp", "--no-rocq")),
         ("check-lending-loops", ("--ccomp", "--no-rocq")),
         ("check-graded-erasure", ("--ccomp", "--no-rocq")),
@@ -148,13 +148,13 @@ def _help_and_dispatch_controls() -> None:
             )
             ensure(json.loads(out) == dwarf_rep, "emit-sync-dwarf stdout mismatch")
 
-        snap_rep: dict[str, object] = {"schema": 1, "view": "lowering", "status": "checked"}
+        snap_rep: dict[str, object] = {"schema": 2, "view": "lowering", "status": "checked"}
         with patch.object(lowering_inspection, "export_lowering_snapshot", return_value=snap_rep) as mock_insp:
             code, out, err = _invoke(["inspect-lowering", str(src_path), "--output", str(snap_out)])
             ensure(code == 0 and not err, f"inspect-lowering dispatch failed: {err}")
             ensure(
                 mock_insp.call_args.args == (ROOT, src_path)
-                and mock_insp.call_args.kwargs == {"output_path": snap_out},
+                and mock_insp.call_args.kwargs == {"output_path": snap_out, "request": None},
                 f"unexpected inspect-lowering call: {mock_insp.call_args}",
             )
             ensure(json.loads(out) == snap_rep, "inspect-lowering stdout mismatch")
@@ -424,7 +424,7 @@ def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
         ensure(code_exp == 0 and not err_exp, f"inspect-lowering export failed ({code_exp}): {err_exp}")
         exp_payload = json.loads(out_exp)
         ensure(
-            exp_payload.get("schema") == 1
+            exp_payload.get("schema") == 2
             and exp_payload.get("view") == "lowering"
             and exp_payload.get("status") == "checked"
             and snap_file.is_file(),
