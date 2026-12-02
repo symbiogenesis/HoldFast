@@ -401,6 +401,19 @@ def proof_sources(outputs: Mapping[str, CheckedElaboration]) -> dict[str, str]:
     return sources
 
 
+def publish_gallina_bundle(
+    destination: Path, binding: str, outputs: Mapping[str, CheckedElaboration],
+    protected: set[Path], *, release_receipt: Object | None = None,
+) -> None:
+    bundle: Object = {
+        "schema": 1, "lock_sha256": binding,
+        "modules": {module: result.gallina for module, result in outputs.items()},
+    }
+    if release_receipt is not None:
+        bundle["release_effects"] = release_receipt
+    _publish(destination, bundle, protected)
+
+
 def build_package(root: Path, workspace: Path, lock_path: Path, destination: Path | None, *,
                   report_lints: Callable[[Path, tuple[Finding, ...]], None] | None = None,
                   observe_borrow_origins: bool = False, linked_proofs: bool = False) -> Object:
@@ -424,17 +437,15 @@ def build_package(root: Path, workspace: Path, lock_path: Path, destination: Pat
             info["borrow_origins"] = borrow_origins.report(output.borrow_origins)
         modules[module] = info
     if destination is not None:
-        bundle: Object
+        protected = closure.files | {lock_path.resolve()}
         if linked_proofs:
             files = proof_sources(outputs)
-            bundle = {
+            _publish(destination, {
                 "schema": 2, "lock_sha256": binding, "file_order": list(files), "files": files, "modules": modules,
                 "prelude_sha256": _sha(files[f"{PROOF_PRELUDE}.v"].encode("utf-8")),
-            }
+            }, protected)
         else:
-            bundle = {"schema": 1, "lock_sha256": binding,
-                      "modules": {module: result.gallina for module, result in outputs.items()}}
-        _publish(destination, bundle, closure.files | {lock_path.resolve()})
+            publish_gallina_bundle(destination, binding, outputs, protected)
     if report_lints is not None:
         for path, warnings in findings.items():
             report_lints(path, warnings)

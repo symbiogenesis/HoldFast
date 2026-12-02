@@ -11,6 +11,7 @@ from typing import cast
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import packages, release_effects, solver_ledger, sync_lowering
 from toolchain.ast import HoldFastError
+from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import json_digest
 
 INDEPENDENT_CASES = True
@@ -35,31 +36,52 @@ def _rocq_release_effects_proofs() -> None:
 def _omitted_export_bound_refused() -> None:
     with TemporaryDirectory(prefix="holdfast-re-omit-") as tmp:
         workspace = Path(tmp)
-        release_effects._write_package(
+        source = (
+            "module Pkg.MissingFn;\n"
+            "private u32 Helper(ref u32 x) => x;\n"
+            "public u32 Exported(ref u32 x) effects reads(x) => Helper(ref x);\n"
+        )
+        package = release_effects._write_package(
             workspace,
             "pkg",
             "v1",
             {},
             {
-                "Pkg.MissingFn": (
-                    "module.hf",
-                    "module Pkg.MissingFn;\n"
-                    "private u32 Helper(ref u32 x) => x;\n"
-                    "public u32 Exported(ref u32 x) => Helper(ref x);\n",
-                ),
+                "Pkg.MissingFn": ("module.hf", source),
             },
         )
         lock = workspace / "lock.json"
+        bundle = workspace / "release.json"
+        packages.lock_package(ROOT, workspace, "pkg", "v1", lock)
+        receipt = release_effects.check_locked_release_effects(
+            ROOT, workspace, lock, lower_modules=False, bundle_path=bundle,
+        )
+        retained = bundle.read_bytes()
+        published = json.loads(retained)
+        ensure(published["lock_sha256"] == sha256_bytes(lock.read_bytes()), "published lock differs")
+        ensure(published["release_effects"] == receipt, "published effect receipt differs")
+        module = published["release_effects"]["effect_correspondence"]["modules"]["Pkg.MissingFn"]
+        gallina = published["modules"]["Pkg.MissingFn"]
+        ensure(module["gallina_sha256"] == sha256_bytes(gallina.encode("utf-8")), "published Gallina differs")
+        ensure(module["source_sha256"] == sha256_bytes(source.encode("utf-8")), "published source digest differs")
+        with raises(ValueError) as skipped:
+            release_effects.check_locked_release_effects(
+                ROOT, workspace, lock, replay_rocq=False, bundle_path=bundle,
+            )
+        ensure("requires Rocq replay" in str(skipped.exception), str(skipped.exception))
+
+        (package / "module.hf").write_text(source.replace(" effects reads(x)", ""), encoding="utf-8", newline="\n")
         packages.lock_package(ROOT, workspace, "pkg", "v1", lock)
         with raises(HoldFastError) as raised:
             release_effects.check_locked_release_effects(
-                ROOT, workspace, lock, lower_modules=False, replay_rocq=False,
+                ROOT, workspace, lock, lower_modules=False, bundle_path=bundle,
             )
         ensure(
             "release policy requires an explicit effects clause on public callable 'Exported'"
             in raised.exception.message,
             f"unexpected omitted function bound error: {raised.exception}",
         )
+        ensure(bundle.read_bytes() == retained, "a refused build replaced the replayed bundle")
 
         # Also verify public record methods cannot omit effects in release mode
         release_effects._write_package(
@@ -569,7 +591,7 @@ def cases() -> list[Case]:
     return [
         Case("release_effects.v satisfies minimal CIC profile and theorem inventory", _host_rocq_profile_check),
         Case("Rocq ReleaseEffects proofs under minimal CIC and rocqchk", _rocq_release_effects_proofs, lane="toolchain"),
-        Case("mandatory release policy refuses omitted export bounds without TOML flag", _omitted_export_bound_refused, lane="toolchain"),
+        Case("release bundle binds replayed inputs and survives refused export bounds", _omitted_export_bound_refused, lane="toolchain"),
         Case("locked helper refactor preserves opaque client and invalidates stale lock", _helper_refactor_and_stale_lock, lane="toolchain"),
         Case("write-and-restore on reads-only and widened export bound refuse", _write_restore_and_widened_bound, lane="toolchain"),
         Case("alias disambiguation, internal boundary, and unclosed helper refusals", _alias_disambiguation_and_closed_boundaries, lane="toolchain"),
