@@ -3043,6 +3043,14 @@ the prior emission. All 36 focused native first-slice and binding cases pass.
 Regenerate current receipts for the new Gallina subject and schema-2 lowering
 record. [Receipt contract](../language/first-release.md#qualification-and-receipt-binding)
 
+The fresh CompCert and Sail development replay at `278ea4e` checks 84 Rocq
+exports with zero solver-trusted obligations and passes all 19 source
+controls. The authored source, C, Clight, assembly, eight linked images and
+baseline trace match the `4784128` replay. `first-slice-bindings` matches
+the new receipt with SHA-256
+`9ef9047dd4679938383cf61a9321c04333ed992e81a29c3fdd0921823509233d`
+and reports the three deployed claims pending.
+
 Partial delivery on 2026-12-01 (`holdfast-parser check-frontend-correspondence`):
 [frontend_correspondence.v](../../tools/rocq/frontend_correspondence.v)
 (`FrontendCorrespondence`, 11 audited theorems across 18 total theorem/lemma
