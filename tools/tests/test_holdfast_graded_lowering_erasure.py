@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for Q25be graded lowering and erasure onto concrete runtime representations."""
+
+from __future__ import annotations
+
+from typing import cast
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import (
+    HoldFastError,
+    elaborate,
+    graded_lowering_erasure,
+    parser,
+    rocq_cache,
+    solver_ledger,
+    sync_lowering,
+)
+from toolchain.elaborate_types import _PRELUDE
+
+INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
+
+
+def _rocq_proofs_case() -> None:
+    rocq_text = graded_lowering_erasure.GRADED_LOWERING_ERASURE_V.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_text)
+    ensure(not solver_ledger.ledger(rocq_text), "graded_lowering_erasure.v must declare zero axioms")
+    ensure(
+        len(graded_lowering_erasure.GRADED_LOWERING_ERASURE_THEOREMS) >= 10,
+        "expected at least 10 theorems in GradedLoweringErasure",
+    )
+
+    units = [
+        ("graded_cbv_span_carrier.v", _PRELUDE.encode("utf-8")),
+        *(
+            (f"{dep}.v", (graded_lowering_erasure.ROCQ_DIR / f"{dep}.v").read_bytes())
+            for dep in graded_lowering_erasure.ROCQ_DEPENDENCIES
+        ),
+        ("graded_lowering_erasure.v", rocq_text.encode("utf-8")),
+    ]
+    axioms, _, _ = rocq_cache.verify_gallina_units(
+        units,
+        audit_imports=("graded_lowering_erasure",),
+        theorem_refs=[
+            f"GradedLoweringErasure.{name}"
+            for name in graded_lowering_erasure.GRADED_LOWERING_ERASURE_THEOREMS
+        ],
+        module_name="GradedLoweringErasure",
+        audit_filename="AuditGradedLoweringErasureTest.v",
+        prefix="holdfast-gle-test-rocq-",
+    )
+    ensure(axioms == [], f"expected 0 axioms under rocqchk, got {axioms!r}")
+
+
+def _qualify_end_to_end_case() -> None:
+    report = graded_lowering_erasure.qualify_graded_lowering_erasure(ROOT, replay_rocq=True)
+    ensure(report.get("schema") == 1, f"unexpected schema: {report.get('schema')!r}")
+    ensure(report.get("item") == "Q25be", f"unexpected item: {report.get('item')!r}")
+    ensure(report.get("accepted") is True, f"expected accepted=True: {report!r}")
+    ensure(report.get("rocq_verified") is True, "expected rocq_verified=True")
+    ensure(report.get("axioms") == [], f"unexpected axioms: {report.get('axioms')!r}")
+    theorems = cast("list[str]", report.get("theorems"))
+    ensure(len(theorems) >= 10, f"expected >= 10 theorems, got {len(theorems)}")
+
+    pending = report.get("pending_external_producers")
+    ensure(
+        isinstance(pending, dict) and {"Q25am", "Q25an", "Q25ao", "Q25aq"} <= set(pending),
+        f"missing pending_external_producers: {pending!r}",
+    )
+
+    neg = report.get("negative_controls")
+    ensure(isinstance(neg, list) and len(neg) == 5, f"expected 5 negative controls, got {neg!r}")
+
+    exec_rep = cast("dict[str, object]", report["execution"])
+    opts = cast("dict[str, dict[str, object]]", exec_rep["optimizations"])
+    ensure("-O0" in opts and "-O2" in opts, f"expected -O0 and -O2 execution results: {opts!r}")
+    ensure(
+        opts["-O0"]["stdout_sha256"] == opts["-O2"]["stdout_sha256"],
+        "C11 output differed between -O0 and -O2",
+    )
+
+    compcert = cast("dict[str, object]", exec_rep["compcert_sail"])
+    if graded_lowering_erasure.VERIFIEDOS_CCOMP_PATH.is_file():
+        ensure(compcert.get("available") is True, f"expected CompCert available: {compcert!r}")
+        ensure(compcert.get("exit_code") == 0, f"CompCert compilation failed: {compcert!r}")
+    else:
+        ensure(isinstance(compcert.get("available"), bool), f"invalid compcert_sail report: {compcert!r}")
+
+
+def _exact_and_bounded_erasure_case() -> None:
+    report = graded_lowering_erasure.qualify_graded_lowering_erasure(ROOT, replay_rocq=False)
+    exact = cast("dict[str, object]", report["exact_fixture"])
+    bounded = cast("dict[str, object]", report["bounded_fixture"])
+
+    exact_decls = cast("dict[str, dict[str, object]]", exact["declarations"])
+    bounded_decls = cast("dict[str, dict[str, object]]", bounded["declarations"])
+
+    ensure(
+        exact_decls["ExactZeroBinder"]["binders"]
+        == [{"name": "unused", "computation": 0, "type": 0}, {"name": "live", "computation": 2, "type": 0}],
+        f"unexpected ExactZeroBinder demands: {exact_decls['ExactZeroBinder']!r}",
+    )
+    ensure(
+        exact_decls["BuildAndEraseExtent"]["binders"]
+        == [{"name": "n", "computation": 0, "type": 6}, {"name": "samples", "computation": 0, "type": 2}],
+        f"unexpected BuildAndEraseExtent demands: {exact_decls['BuildAndEraseExtent']!r}",
+    )
+    ensure(
+        bounded_decls["BoundedZeroBinder"]["binders"]
+        == [{"name": "unused", "computation": 0, "type": 0}, {"name": "live", "computation": 2, "type": 0}],
+        f"unexpected BoundedZeroBinder demands: {bounded_decls['BoundedZeroBinder']!r}",
+    )
+    ensure(
+        bounded_decls["ReturnBoundedBox"]["binders"]
+        == [{"name": "n", "computation": 3, "type": 0}],
+        f"unexpected ReturnBoundedBox demands: {bounded_decls['ReturnBoundedBox']!r}",
+    )
+    ensure(
+        len(cast("list[str]", exact["correspondence_theorems"])) >= 6
+        and len(cast("list[str]", bounded["correspondence_theorems"])) >= 6,
+        "expected CBV erasure correspondence theorems for both NatExact and NatBound fixtures",
+    )
+
+
+def _runtime_c11_erasure_case() -> None:
+    with parser.cached_build(ROOT) as compiled:
+        lowered_by_variant: list[sync_lowering.LoweredModule] = []
+        for _, mapping in graded_lowering_erasure.WITNESS_VARIANTS:
+            src = graded_lowering_erasure._instantiate_runtime_source(mapping)
+            parsed = parser.parse_source(compiled, src, surface=True)
+            checked = elaborate.elaborate(src, parsed)
+            lowered_by_variant.append(sync_lowering.lower_module(src, parsed, checked=checked))
+
+    left, right = lowered_by_variant
+    ensure(left.c_source == right.c_source, "distinct erased witnesses produced different C11 source")
+    projection = graded_lowering_erasure._verify_erasure_c_projection(left.c_source)
+    ensure(
+        projection["scoped_cell_fields"] == ["unsigned char Value;"],
+        f"unexpected ScopedCell C layout: {projection!r}",
+    )
+    agreement = graded_lowering_erasure._check_observation_agreement(
+        left.c_source,
+        right.c_source,
+        graded_lowering_erasure._DRIVER_C,
+    )
+    ensure(
+        agreement["stdout"] == graded_lowering_erasure._EXPECTED_STDOUT,
+        f"unexpected runtime erasure stdout: {agreement['stdout']!r}",
+    )
+
+
+def _negative_controls_case() -> None:
+    with parser.cached_build(ROOT) as compiled:
+        for bad_name, bad_src, expected in (
+            (
+                "nat_exact_allowance_violation",
+                graded_lowering_erasure.EXACT_ERASURE_SOURCE.replace(
+                    b"Nat live @ NatExact(2, 0)", b"Nat live @ NatExact(3, 0)"
+                ),
+                "fails exact computation demand",
+            ),
+            (
+                "nat_bound_allowance_violation",
+                graded_lowering_erasure.BOUNDED_ERASURE_SOURCE.replace(
+                    b"Nat live @ NatBound(3, 0)", b"Nat live @ NatBound(1, 0)"
+                ),
+                "fails bounded computation demand",
+            ),
+            (
+                "unrelated_box_grade_return",
+                graded_lowering_erasure.EXACT_ERASURE_SOURCE.replace(
+                    b"ReturnExactBox(Nat n @ NatExact(2, 0)) => Box<Nat, 2>(n);",
+                    b"ReturnExactBox(Nat n @ NatExact(2, 0)) => Box<Nat, 1>(n);",
+                ),
+                "fails exact computation demand",
+            ),
+            (
+                "stale_type_use_demand_row",
+                graded_lowering_erasure.EXACT_ERASURE_SOURCE.replace(
+                    b"Vec<Nat, (extent + extent)> samples @ NatExact(1, 0)",
+                    b"Vec<Nat, extent> samples @ NatExact(1, 0)",
+                ),
+                "fails exact type-use demand",
+            ),
+        ):
+            parsed = parser.parse_source(compiled, bad_src, surface=True)
+            with raises(HoldFastError, msg=f"{bad_name} passed elaboration unexpectedly") as failure:
+                elaborate.elaborate(bad_src, parsed)
+            ensure(expected in failure.exception.message, f"{bad_name}: {failure.exception}")
+
+    with raises(ValueError, msg="missing explicit ccomp_path must be refused"):
+        graded_lowering_erasure.qualify_graded_lowering_erasure(
+            ROOT,
+            ccomp_path=ROOT / "nonexistent-ccomp-binary",
+            replay_rocq=False,
+        )
+
+
+def cases() -> list[Case]:
+    return [
+        Case("Q25be Rocq graded lowering erasure proofs (0 axioms under rocqchk)", _rocq_proofs_case, lane="toolchain"),
+        Case("Q25be qualify_graded_lowering_erasure end-to-end", _qualify_end_to_end_case, lane="toolchain"),
+        Case("Q25be NatExact and NatBound graded fixture erasure and correspondence", _exact_and_bounded_erasure_case, lane="toolchain"),
+        Case("Q25be runtime C11 CBV order, Span writeback, frame, and failure erasure", _runtime_c11_erasure_case, lane="toolchain"),
+        Case("Q25be negative controls and fault-injected witness leak caught", _negative_controls_case, lane="toolchain"),
+    ]
