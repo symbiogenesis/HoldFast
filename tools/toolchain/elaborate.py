@@ -3260,12 +3260,15 @@ def _checked_elaboration(
     phase: Callable[[str], AbstractContextManager[object]] = nullcontext,
     origins: list[GallinaOrigin] | None = None,
     inspect_assertions: bool = False,
+    observe_borrow_origins: bool = False,
     unfolding_trace: UnfoldingRecorder | None = None,
 ) -> tuple[CheckedElaboration, _Elaborator]:
     prepared = _prepare_module(source, parsed)
     prepared.elaborator.unfolding_trace = unfolding_trace
     if inspect_assertions:
         prepared.elaborator.assertion_inspection = AssertionInspection(prepared.elaborator)
+    if observe_borrow_origins:
+        prepared.elaborator.borrow_origin_observations = []
     return _elaborate_module(
         prepared, available_modules=available_modules, package_scope=package_scope,
         navigation=navigation, require_word_proofs=require_word_proofs, infer_grades=infer_grades,

@@ -46,6 +46,7 @@ from toolchain import (
     parser as holdfast_parser,
 )
 from toolchain.atomic import publish_report
+from toolchain.borrow_origins import ResultOutcome, ReturnPath
 from toolchain.elaborate_types import (
     _INT_SPECS,
     CheckedElaboration,
@@ -949,6 +950,7 @@ def _lowering_provenance(
     operations: list[dict[str, object]],
     correspondence: dict[str, object],
     word_sites: dict[tuple[int, int], dict[str, object]],
+    result_returns: list[ReturnPath],
 ) -> dict[str, object]:
     guards: dict[tuple[int, int], list[str]] = {}
     module = gallina_module_name(checked.module)
@@ -957,6 +959,10 @@ def _lowering_provenance(
         guards.setdefault((int(start), int(end)), []).append(f"{module}.{name}")
     if guards.keys() != word_sites.keys():
         raise ValueError("emitted packet word equations do not cover the lowered operation sites")
+    validator = _PACKET_EXECUTABLES[-1]
+    checked_returns = next((item.paths for item in checked.borrow_origins if item.callable == validator), ())
+    if not checked_returns or tuple(sorted(result_returns, key=lambda path: path.span)) != checked_returns:
+        raise ValueError("lowered packet result returns differ from the checked return origins")
     return {
         "schema": 2,
         "source_sha256": checked.source_sha256,
@@ -966,6 +972,10 @@ def _lowering_provenance(
         "integer_arithmetic_and_literals": operations,
         "executable_signatures": correspondence["executable_signatures"],
         "resolved_calls": correspondence["resolved_calls"],
+        "packet_return_paths": [
+            {"span": list(path.span), "outcome": path.outcome, "observed_inputs": list(path.observed_inputs)}
+            for path in checked_returns
+        ],
         "partial_word_guards": [
             {**operation, "guard_theorems": guards[site]} for site, operation in word_sites.items()
         ],
@@ -992,7 +1002,9 @@ def _elaborate_packet(
     declarations = _extract_decl_map(parsed)
     selection = frozenset(site for name in _PACKET_EXECUTABLES
                           for site in additions(declarations.get(name, {}).get("body")))
-    return holdfast_elaborate._checked_elaboration(source, parsed, phase=phase, require_word_proofs=selection)[0]
+    return holdfast_elaborate._checked_elaboration(
+        source, parsed, phase=phase, require_word_proofs=selection, observe_borrow_origins=True,
+    )[0]
 
 
 def _packet_lowering(
@@ -1000,10 +1012,12 @@ def _packet_lowering(
 ) -> tuple[dict[int, str], dict[str, object]]:
     operations: list[dict[str, object]] = []
     correspondence: dict[str, object] = {}
+    result_returns: list[ReturnPath] = []
     sources = _lower_c_variants(source, parsed, (0, *(check for check, _ in controls)),
-                                checked=checked, observations=operations, correspondence=correspondence)
+                                checked=checked, observations=operations, correspondence=correspondence,
+                                result_returns=result_returns)
     word_sites = _packet_word_sites(operations)
-    return sources, _lowering_provenance(checked, sources[0], operations, correspondence, word_sites)
+    return sources, _lowering_provenance(checked, sources[0], operations, correspondence, word_sites, result_returns)
 
 
 def _reconstruct_lowering(
@@ -1499,6 +1513,7 @@ def _lower_function_to_c(
     observations: list[dict[str, object]] | None = None,
     *,
     mark_view_control: bool = False,
+    result_returns: list[ReturnPath] | None = None,
 ) -> str:
     fname = signature.name
     ret_type = signature.result
@@ -1730,7 +1745,8 @@ def _lower_function_to_c(
                 return f"{cname}({', '.join([backing, *c_args])})"
         raise ValueError(f"unsupported expression in {fname}: {node!r}")
 
-    def lower_span_init(dst_ptr: str, expr: dict[str, object], prefix: list[str]) -> list[str]:
+    def lower_span_init(dst_ptr: str, expr: dict[str, object], prefix: list[str], *,
+                        returned_view_origins: list[str] | None = None) -> list[str]:
         method_name = _span_call_method(expr)
         args = [_unwrap_arg(a) for a in cast("list[object]", expr.get("arguments", []))]
         if method_name == "AllocZeroed":
@@ -1742,6 +1758,9 @@ def _lower_function_to_c(
             inner = _span_receiver(expr)
             if _span_call_method(inner) is not None:
                 fields = ("tag", "perm_read", "perm_write") if method_name == "Invalidate" else ("perm_write",)
+                if (returned_view_origins is not None and method_name == "ReadOnly"
+                        and _span_call_method(inner, "Slice") is not None):
+                    returned_view_origins.append(span_ptr_expr(_span_receiver(inner)))
                 return [
                     *lower_span_init(dst_ptr, inner, prefix),
                     *(f"({dst_ptr})->{field} = 0;" for field in fields),
@@ -1749,12 +1768,13 @@ def _lower_function_to_c(
             return [f"{c_fn}({dst_ptr}, {span_ptr_expr(inner)});"]
         raise ValueError(f"unsupported Span initializer {method_name!r} in {fname}")
 
-    def lower_span_result(dst_ptr: str, expr: dict[str, object], prefix: list[str]) -> list[str]:
+    def lower_span_result(dst_ptr: str, expr: dict[str, object], prefix: list[str], *,
+                          returned_view_origins: list[str] | None = None) -> list[str]:
         value = expr
         if expr["kind"] == "unary" and _node_text(expr["operator"]) == "in":
             value = _unwrap_arg(expr["value"])
         if _span_call_method(value) is not None:
-            return lower_span_init(dst_ptr, value, prefix)
+            return lower_span_init(dst_ptr, value, prefix, returned_view_origins=returned_view_origins)
         return [f"holdfast_span_copy_meta({dst_ptr}, {span_ptr_expr(expr)});"]
 
     def compound_rhs(st: dict[str, object], read: str, prefix: list[str]) -> str:
@@ -1858,13 +1878,17 @@ def _lower_function_to_c(
                     callee = cast("dict[str, object]", val.get("callee", {}))
                     cname = _node_text(callee)
                     r_args = [_unwrap_arg(a) for a in cast("list[object]", val.get("arguments", []))]
+                    view_origins: list[str] | None = [] if result_returns is not None else None
+                    outcome: ResultOutcome
                     if cname == "Err" and len(r_args) == 1:
+                        outcome = "Err"
                         out_lines.append(f"{indent}out->is_ok = 0;")
                         out_lines.append(f"{indent}out->err = {lower_expr(r_args[0], prefix)};")
                         out_lines.append(f"{indent}out->ok.CopiedBytes = 0UL;")
                         out_lines.append(f"{indent}holdfast_span_invalidate(&out->ok.PayloadView, dst);")
                         out_lines.append(f"{indent}return;")
                     elif cname == "Ok" and len(r_args) == 1:
+                        outcome = "Ok"
                         ok_inner = r_args[0]
                         ok_args = [_unwrap_arg(a) for a in cast("list[object]", ok_inner.get("arguments", []))]
                         fields = record_fields["ValidatedPacket"]
@@ -1875,7 +1899,8 @@ def _lower_function_to_c(
                         for (f_name, f_type), arg_val in zip(fields, ok_args, strict=True):
                             if f_type == "Span":
                                 out_lines.extend(f"{indent}{line}" for line in
-                                                 lower_span_result(f"&out->ok.{f_name}", arg_val, prefix))
+                                                 lower_span_result(f"&out->ok.{f_name}", arg_val, prefix,
+                                                                   returned_view_origins=view_origins))
                                 if mark_view_control:
                                     out_lines.append(f"{indent}\0")
                             else:
@@ -1883,6 +1908,11 @@ def _lower_function_to_c(
                         out_lines.append(f"{indent}return;")
                     else:
                         raise ValueError(f"unsupported Result return in {fname}: {val!r}")
+                    if result_returns is not None and view_origins is not None:
+                        start, end = cast("list[int]", st["span"])
+                        if outcome == "Ok" and view_origins != [signature.parameters[0][0]]:
+                            raise ValueError(f"packet success at {start}..{end} requires a read-only destination slice")
+                        result_returns.append(ReturnPath((start, end), outcome, tuple(view_origins)))
                 elif ret_type in record_fields:
                     fields = record_fields[ret_type]
                     args = [_unwrap_arg(a) for a in cast("list[object]", val.get("arguments", []))]
@@ -1931,6 +1961,7 @@ def _lower_c_variants(
     source: bytes, parsed: object, perturb_checks: tuple[int, ...], *, checked: CheckedElaboration | None = None,
     observations: list[dict[str, object]] | None = None, protected_component: bool = False,
     correspondence: dict[str, object] | None = None,
+    result_returns: list[ReturnPath] | None = None,
 ) -> dict[int, str]:
     """Check the frozen ValidationError, ValidatedPacket, WritePacket8, CopyPacketToDst,
     ComputePacketChecksum and PrepareAndValidatePacket signatures, carrier laws and seven
@@ -2042,7 +2073,8 @@ def _lower_c_variants(
     fn_c_blocks = [
         _lower_function_to_c(function, signature, checked.runtime, ctor_map, record_fields, literal_type,
                              function_names, resolve_call, integer_operation, observations,
-                             mark_view_control=mark_view_control and signature.name == "PrepareAndValidatePacket")
+                             mark_view_control=mark_view_control and signature.name == "PrepareAndValidatePacket",
+                             result_returns=result_returns if signature.name == "PrepareAndValidatePacket" else None)
         for function, signature in zip(functions, signatures, strict=True)
     ]
     lowered_functions_c = "\n\n".join(fn_c_blocks)
@@ -3035,7 +3067,7 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
     provenance, compiler_sources = _reconstruct_lowering(root, compiler_available=compiler is not None)
     if (CheckedElaboration.encode_syntax(receipt.get("lowering_provenance")) != CheckedElaboration.encode_syntax(provenance)
             or any(receipt.get(key) != provenance[key] for key in ("source_sha256", "gallina_sha256", "lowered_c_sha256"))):
-        raise ValueError("retained integer lowering or generated subjects differ from the checked source")
+        raise ValueError("retained packet lowering or generated subjects differ from the checked source")
     for name, digest in compiler_sources.items():
         if artifacts.get(str(output_directory / f"{name}.c")) != digest:
             raise ValueError(f"retained compiler source {name}.c differs from the checked lowering")

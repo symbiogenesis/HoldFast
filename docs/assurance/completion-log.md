@@ -2966,6 +2966,14 @@ widths, and proof erasure. Whole-source correspondence remains open.
 [Lowering controls](../../tools/tests/test_holdfast_first_slice.py) ·
 [Proof erasure](../../tools/tests/test_holdfast_packet_erasure.py)
 
+The checked return observer follows modeled writes and copies back to the
+borrowed input. Packet provenance compares the four error returns and one
+success return with the emitted C paths and checks that the success path
+returns a read-only slice of the caller's destination. The source correspondence
+and exact-image view authority obligations remain open.
+[Qualification and receipt binding](../language/first-release.md#qualification-and-receipt-binding) ·
+[Return controls](../../tools/tests/test_holdfast_first_slice.py)
+
 Packet lowering refuses repeated runtime binding names at the second binder.
 In the sibling-branch regression, the old C lowering stored a `usize` value
 in the `u8` local from the other branch and changed the checksum result. The

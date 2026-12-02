@@ -490,13 +490,16 @@ class _BorrowMixin:
             if term in seen:
                 continue
             seen.add(term)
+            root = self._root_span(term)
+            if root in inputs:
+                roots.add(inputs[root])
+                continue
+            if root != term:
+                pending.append(root)
+                continue
             head, args = self.spine(term)
-            if term in inputs:
-                roots.add(inputs[term])
-            elif term.kind in {"if", "pair", "inl", "inr", "existT"}:
+            if term.kind in {"if", "pair", "inl", "inr", "existT"}:
                 pending.extend(term.args[2:])
-            elif head in {_constant("Span_ReadOnly"), _constant("Span_Slice")} and len(args) >= 2:
-                pending.append(args[1])
             elif record := self.records_by_ctor.get(str(head.value)):
                 pending.extend(args[len(record.generic_vars):])
             elif entry := self.unions_by_ctor.get(str(head.value)):

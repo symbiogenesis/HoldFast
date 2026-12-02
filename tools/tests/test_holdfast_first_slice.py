@@ -8,6 +8,7 @@ import re
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -970,6 +971,17 @@ def _packet_frontend_correspondence() -> None:
         f"unexpected partial_word_guards: {guards}",
     )
     source = (root / holdfast_first_slice.EXAMPLE).read_bytes()
+    returns = cast("list[dict[str, object]]", provenance["packet_return_paths"])
+    ensure([
+        (source[slice(*cast("list[int]", entry["span"]))], entry["outcome"], entry["observed_inputs"])
+        for entry in returns
+    ] == [
+        (b"return Err(FramingShort);", "Err", []),
+        (b"return Err(BadMagicOrFlags);", "Err", []),
+        (b"return Err(LengthOutOfBounds);", "Err", []),
+        (b"return Err(ChecksumRejected);", "Err", []),
+        (b"return Ok(ValidatedPacket(payloadLen, in dst.Slice(4, payloadLen).ReadOnly()));", "Ok", ["dst"]),
+    ], f"packet result lowering differs from the checked exit paths: {returns}")
     witnesses = 0
     for entry, right, count in zip(guards, (b"i", b"payloadLen", b"payloadLen"), (4, 1, 1), strict=True):
         start, end = cast("list[int]", entry["span"])
@@ -988,6 +1000,14 @@ def _packet_frontend_correspondence() -> None:
     with raises(ValueError, msg="lowering provenance accepted the packet with no word witnesses") as missing:
         holdfast_first_slice._packet_lowering(source, parsed, checked, ())
     ensure("do not cover the lowered operation sites" in str(missing.exception), str(missing.exception))
+    checked_packet = holdfast_first_slice._elaborate_packet(source, parsed)
+    validator = next(item for item in checked_packet.borrow_origins if item.callable == "PrepareAndValidatePacket")
+    wrong_input = replace(validator.paths[-1], observed_inputs=("pkt",))
+    for changed_paths in (validator.paths[1:], (*validator.paths[:-1], wrong_input)):
+        substituted = replace(checked_packet, borrow_origins=(replace(validator, paths=changed_paths),))
+        with raises(ValueError, msg="lowering accepted substituted packet return origins") as changed:
+            holdfast_first_slice._packet_lowering(source, parsed, substituted, ())
+        ensure("differ from the checked return origins" in str(changed.exception), str(changed.exception))
     with raises(HoldFastError, msg="overflowing packet length addition was accepted") as overflow:
         holdfast_first_slice._elaborate_packet(overflowing, parsed_overflowing)
     ensure("integer addition on 'usize' may overflow" in overflow.exception.message, str(overflow.exception))

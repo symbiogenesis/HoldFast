@@ -600,7 +600,11 @@ including the blocking producers and pending checks. It also checks the exact
 layout proof source, compiled objects and assumption and kernel audit records.
 Schema-2 `lowering_provenance` binds checked executable signatures, resolved
 helper calls, source and operand spans, operand representations and C
-expressions to the generated Gallina and C. The three partial `usize` addition
+expressions to the generated Gallina and C. `packet_return_paths` checks the
+source span, result constructor and borrowed input at each result return
+against checked control flow. The successful C return must slice the caller's
+destination and clear its write permission. The four error paths carry no
+borrowed result. The three partial `usize` addition
 sites carry six audited word equations. Four cover the checksum loop's
 represented indices. Each length comparison has an equation proved over every
 byte widened to `usize`. These equations prove agreement with checked addition

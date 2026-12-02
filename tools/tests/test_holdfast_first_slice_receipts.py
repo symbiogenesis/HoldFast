@@ -199,7 +199,8 @@ def _execution_variants(
 
 def _fixture_lowering(source: bytes, outputs: Path) -> dict[str, object]:
     return {"schema": 2, "integer_arithmetic_and_literals": [], "executable_signatures": [],
-            "resolved_calls": [], "partial_word_guards": [], "source_sha256": slice_harness._sha256(source),
+            "resolved_calls": [], "packet_return_paths": [], "partial_word_guards": [],
+            "source_sha256": slice_harness._sha256(source),
             "syntax_sha256": "a" * 64, "gallina_sha256": slice_harness._sha256((outputs / "FirstSlice.v").read_bytes()),
             "lowered_c_sha256": slice_harness._sha256((outputs / "first_slice.c").read_bytes())}
 
@@ -630,6 +631,7 @@ def _binding_checks() -> None:
              [{"kind": "assignment", "operation": "-", "width": "u8", "span": [0, 1], "c_expression": "(a - b)"}]),
             ("executable_signatures", [{"name": "PrepareAndValidatePacket", "span": [0, 1]}]),
             ("resolved_calls", [{"caller": "PrepareAndValidatePacket", "callee": "CopyPacketToDst"}]),
+            ("packet_return_paths", [{"span": [0, 1], "outcome": "Ok", "observed_inputs": ["pkt"]}]),
             ("partial_word_guards", [{"declaration": "PrepareAndValidatePacket", "guard_theorems": ["Tampered"]}]),
         ):
             changed_map = copy.deepcopy(report)
@@ -638,7 +640,7 @@ def _binding_checks() -> None:
             with raises(ValueError,
                         msg=f"substituted {key} provenance retained a matching receipt") as raised:
                 slice_harness.verify_bindings(root, receipt)
-            ensure("integer lowering" in str(raised.exception), f"changed {key} lost its binding diagnostic")
+            ensure("packet lowering" in str(raised.exception), f"changed {key} lost its binding diagnostic")
         substituted = copy.deepcopy(report)
         changed_source = outputs / "perturbed-full-view-origin.c"
         previous = changed_source.read_bytes()
