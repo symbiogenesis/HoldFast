@@ -1990,6 +1990,21 @@ contextual-security and exact-artifact evidence retain their named owners. No
 whole-cell completion credit or additional hours are recorded for this partial
 development delivery.
 
+Partial delivery on 2026-12-01 (`holdfast-parser verifiedos-handoff`):
+[verifiedos_handoff.py](../../tools/toolchain/verifiedos_handoff.py) builds and
+strictly verifies a schema-1 content-addressed VerifiedOS readiness handoff
+manifest binding the git revision, tracked `tools/rocq/*.v` and fixed source
+closure SHA-256 digests, all 19 HoldFast producer modules and optional sibling
+entrypoints, optional `ccomp`/simulator/profile identities, explicit external
+blockers (`Q35*`, `Q39`, `M7.1`, `Q25am`–`Q25aq`), and un-substituted
+`false` flags for `deployed_claims`, `production_admission`,
+`artifact_accepted`, and `full_machine_refinement_closed`. The
+[handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py) and
+[readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+check round-trip verification, live sibling execution, and refusal of tampered
+manifests or premature admission claims. External VerifiedOS producer receipts
+and deployed claims remain open.
+
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
 #### Q25ba · Accept the synchronous component at the exact-artifact endpoint
@@ -2957,6 +2972,18 @@ emitted `FirstSlice.v` and `first_slice.c` byte-identical; whole-frontend
 correspondence and deployed admission remain open.
 [Lowering controls](../../tools/tests/test_holdfast_first_slice.py) ·
 [Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py)
+
+Partial delivery on 2026-12-01 (`holdfast-parser check-frontend-correspondence`):
+[frontend_correspondence.v](../../tools/rocq/frontend_correspondence.v)
+(`FrontendCorrespondence`, 11 audited theorems across 18 total theorem/lemma
+declarations, 0 axioms under `rocqchk`) and
+[frontend_correspondence.py](../../tools/toolchain/frontend_correspondence.py)
+qualify `SourcePackage` SHA-256 binding, partial-word guard coverage to checked
+C11 primitives, inferred-vs-explicit client equivalence at C11 and optional
+VerifiedOS CompCert endpoints, proof-erasure commutativity, and 10 negative
+controls under [Frontend correspondence tests](../../tools/tests/test_holdfast_frontend_correspondence.py)
+and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
+Whole-frontend correspondence and target machine admission remain open.
 
 <a id="q25dv-complete-the-wider-semantic-editor-and-client-qualification"></a>
 
@@ -3991,6 +4018,18 @@ replacing the prior bundle. All 11 graded-client cases pass in WSL.
 
 Target machine lowering and broader arbitrary-domain qualification remain open.
 
+Partial delivery on 2026-12-01 (`holdfast-parser check-graded-erasure`):
+[graded_lowering_erasure.v](../../tools/rocq/graded_lowering_erasure.v)
+(`GradedLoweringErasure`, 17 audited theorems/lemmas across 19 declarations, 0
+axioms under `rocqchk`) and
+[graded_lowering_erasure.py](../../tools/toolchain/graded_lowering_erasure.py)
+connect graded CBV erasure to freestanding C11/CompCert representation,
+proving zero-byte ghost erasure, C source byte-identity across changed
+ghost/type-only witnesses, modal `Box` zero-payload erasure, and negative
+controls under [Graded lowering erasure tests](../../tools/tests/test_holdfast_graded_lowering_erasure.py)
+and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
+Concrete CHERI target lowering and handler/cell integration remain open.
+
 <a id="q25fb-qualify-contextual-callbacks-in-indexed-record-results"></a>
 
 ## Q25fb · Qualify contextual callbacks in indexed record results
@@ -4920,6 +4959,18 @@ empty range with closed assumptions. All 26 native loan-return cases pass.
 Admitted represented lowering remains open.
 [Scoped lending exit replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_range_exits)
 
+Partial delivery on 2026-12-01 (`holdfast-parser check-lending-loops`):
+[lending_loop_lowering.v](../../tools/rocq/lending_loop_lowering.v)
+(`LendingLoopLowering`, 13 audited theorems across 25 theorem/lemma
+declarations, 0 axioms under `rocqchk`) and
+[lending_loop_lowering.py](../../tools/toolchain/lending_loop_lowering.py)
+lower carried-loan and lending-loop patterns to freestanding C11/CompCert across
+hit, break, exhaustion, empty, and error exits while preserving writeback,
+frame, and caller restoration and enforcing negative source and C fault controls
+under [Lending loop lowering tests](../../tools/tests/test_holdfast_lending_loop_lowering.py)
+and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
+Concrete CHERI target admission remains open.
+
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
 
 ## Q25eg · Compare locked package guarantees and transitive assumptions
@@ -5566,3 +5617,55 @@ per-operation receipts while performing `using` reverse-order cleanup,
 External [Q25ba](../../PLAN.md#q25ba), [Q25an](../../PLAN.md#q25an), and
 [Q25ao](../../PLAN.md#q25ao) remain open.
 [Sync CLI controls](../../tools/tests/test_holdfast_sync_cli.py)
+
+<a id="q25bc-publish-a-supported-and-reproducible-release-closure"></a>
+
+## Q25bc · Publish a supported and reproducible release closure
+
+Partial delivery on 2026-12-01 (`holdfast-parser qualify-release-closure`):
+[release_closure.py](../../tools/toolchain/release_closure.py) builds and
+verifies a deterministic offline `holdfast-release-closure-v1` bundle binding
+required notices, toolchain lockfiles, conformance fixtures, walkthrough C11
+traces, cold-build byte reproducibility across independent temporary directories,
+explicit guarantee endpoints (`source-verified` and `c11-compcert-lowered`), and
+negative verifier controls under
+[Release closure and maintenance tests](../../tools/tests/test_holdfast_release_maintenance.py)
+and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
+External VerifiedOS exact-image admission and independent release review remain
+open.
+
+<a id="q25bd-rehearse-one-supported-release-maintenance-cycle"></a>
+
+## Q25bd · Rehearse one supported-release maintenance cycle
+
+Partial delivery on 2026-12-01 (`holdfast-parser rehearse-maintenance`):
+[maintenance_rehearsal.py](../../tools/toolchain/maintenance_rehearsal.py)
+rehearses one end-to-end maintenance cycle covering upstream Rocq advisory
+triage against `solver_ledger.verify_critical_bug_register`, `rocq_cache`
+invalidation across lock/source mutations, `compare-package-evidence`
+upgrade compatibility reporting, and lock rollback in isolated temporary
+directories under
+[Release closure and maintenance tests](../../tools/tests/test_holdfast_release_maintenance.py)
+and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
+Live production upgrade execution and human/agent effort telemetry remain open.
+
+<a id="q25fd-close-the-mechanized-graded-core-review-limits"></a>
+
+## Q25fd · Close the mechanized graded core review limits
+
+Partial delivery on 2026-12-01 (`holdfast-parser check-graded-core`):
+[graded_core_closure.v](../../tools/rocq/graded_core_closure.v)
+(`GradedCoreClosure`, 22 audited theorems/witnesses across 78 theorem/lemma
+declarations, 0 axioms under `rocqchk`) and
+[graded_core_closure.py](../../tools/toolchain/graded_core_closure.py) close the
+five review dimensions in an explicit indexed graded CBV calculus: index
+conversion (`idx_norm_sound`, `ty_conv_equiv`, `subst_preserves_typing`),
+3-way stuck-vs-fuel type safety (`closed_typed_never_stuck`), bidirectional CBV
+erasure termination (`erasure_preserves_val`, `erasure_reflects_val`,
+`erasure_preserves_timeout`, `erasure_reflects_timeout`), clean-tree
+`tools/rocq/*.v` profile compliance with SHA-256 binding and refusal checks for
+`graded_cbv_span_carrier`, seeded negative controls, and a 6-row comparison
+against GrTT/Gerty, GraD, and Abel–Danielsson–Eriksson under
+[Graded core closure tests](../../tools/tests/test_holdfast_graded_core_closure.py)
+and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
+Full term-level computation conversion and CHERI target integration remain open.
