@@ -426,9 +426,11 @@ yield located refusals.
   expected type in `Type<0>` or `Prop` independent of the scrutinee. The
   expected type can mention its surrounding index. The case tree rejects a
   missing possible constructor and emits a contradiction proof for each
-  impossible branch. A named or computed branch value can be transported
-  across a checked index equality, including one obtained by projecting
-  equal successors. Contextual checks of tuple components, conditional results,
+  impossible branch. A named or computed value can be transported in either
+  direction across a checked branch index equality, including one obtained by
+  projecting equal successors. For example, a callback can take an enclosing
+  vector at the constructor's index and return a vector at the enclosing index.
+  Contextual checks of tuple components, conditional results,
   callback bodies and nested matches retain that equality. Nested matches can
   compose constructor equalities when a computed result depends on more than
   one refined index, such as the sum of two vector lengths. Each equality is

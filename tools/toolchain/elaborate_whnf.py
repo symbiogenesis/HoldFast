@@ -337,7 +337,8 @@ class _WhnfMixin:
                 if head == _constant("Refl") and len(args) == 2:
                     self.tick(True)
                     return self.whnf(term.args[2])
-                if head != _constant("Congr") or len(args) != 6:
+                if not ((head == _constant("Congr") and len(args) == 6)
+                        or (head == _constant("Symm") and len(args) == 4)):
                     break
                 self.tick(True)
                 proof = self.whnf(args[-1])
