@@ -869,19 +869,23 @@ class HandlerAsyncChecker:
             )
             inv_lit = f"(HandlerAsyncLaws.mkHandle {first_cont_cap.inv_slot} {first_cont_cap.inv_incarnation})"
             if first_cont_act.kind == "resume":
+                reply_lit = "; ".join(self._render_resource(r) for r in first_cont_act.resources)
                 extra_theorems.append(
                     "Definition spec_cont : HandlerAsyncLaws.ContState :=\n"
                     f"  HandlerAsyncLaws.capture_cont [{cap_res_lit}] {inv_lit} false.\n"
+                    "Definition spec_reply : list HandlerAsyncLaws.ResItem :=\n"
+                    f"  [{reply_lit}].\n"
                     "Theorem spec_cont_linear :\n"
                     "  exists k' out,\n"
-                    "    HandlerAsyncLaws.resume_cont spec_cont [] = Some (k', out) /\\\n"
+                    "    HandlerAsyncLaws.resume_cont spec_cont spec_reply = Some (k', out) /\\\n"
+                    "    out = HandlerAsyncLaws.k_delta spec_cont ++ spec_reply /\\\n"
                     "    HandlerAsyncLaws.k_consumed k' = true /\\\n"
                     "    HandlerAsyncLaws.resume_cont k' [] = None.\n"
                     "Proof.\n"
-                    "  destruct (HandlerAsyncLaws.resume_cont spec_cont []) as [[k' out] |] eqn:Hres; [| discriminate].\n"
+                    "  destruct (HandlerAsyncLaws.resume_cont spec_cont spec_reply) as [[k' out] |] eqn:Hres; [| discriminate].\n"
                     "  exists k', out. split; [reflexivity |].\n"
-                    "  destruct (HandlerAsyncLaws.ha_oneshot_consumes_once spec_cont [] k' out [] Hres) as [_ [_ [Hc [_ [Hr _]]]]].\n"
-                    "  split; [exact Hc | exact Hr].\n"
+                    "  destruct (HandlerAsyncLaws.ha_oneshot_consumes_once spec_cont spec_reply k' out [] Hres) as [_ [_ [Hc [Hout [Hr _]]]]].\n"
+                    "  split; [exact Hout |]. split; [exact Hc | exact Hr].\n"
                     "Qed."
                 )
             else:

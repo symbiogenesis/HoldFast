@@ -369,6 +369,14 @@ The [extension plan](../../PLAN.md#language-extensions) assigns implementation.
 
 Local `Q25bg` (`HA-combined-embedding`) evidence is implemented by [`ExtensionClients`](../../tools/rocq/extension_clients.v) (`combined_handler_embedding_sound`, `combined_handler_preserves_returned_resources`, `adapter_only_capture_refused`, and `unsupported_substitute_refused` with zero axioms under Rocq 9.3.0 and `rocqchk`, without importing `graded_cbv_span_carrier`), [`extension_clients.py`](../../tools/toolchain/extension_clients.py), and [extension-client tests](../../tools/tests/test_holdfast_extension_clients.py). These verify synchronous no-suspend core equivalence, one-shot resume/zero-shot dispose resource preservation over the actual carrier, and refusal of adapter-only capture checks and unsupported-feature substitutes (`multi_shot_clone`, `shallow_rehandle`, `unbounded_loop`). CHERI/Ztso target transport ([`Q25bt`](../../PLAN.md#q25bt), [`Q25bu`](../../PLAN.md#q25bu), and [`Q25bv`](../../PLAN.md#q25bv)) remains external and open.
 
+The local checker requires a service trace. It matches the captured resources,
+continuation identity and reply resources to the embedding account. Declared
+helper and child features require corresponding trace events. The synchronous
+restriction admits a ready helper and refuses a pending await.
+The trace replay audits that resumption returns the captured resources and
+reply, and that disposal discharges its obligations. The negative neighbors
+include a discarded mandatory verdict and a cancelled outcome after a commit.
+
 | Platform requirement | Acceptance evidence |
 | --- | --- |
 | R-08-045 through R-08-047 | Declare and account for all frames, scopes, continuations, and completions under [runtime storage](full-language-review.md#runtime-storage). |

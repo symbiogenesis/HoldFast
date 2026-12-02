@@ -23,7 +23,7 @@ def _static_q25bg_and_rocq_profile_case() -> None:
 
     positives, negatives = extension_clients.build_q25bg_embedding_fixtures()
     ensure(len(positives) == 3, f"expected 3 Q25bg positives, got {len(positives)}")
-    ensure(len(negatives) == 5, f"expected 5 Q25bg negatives, got {len(negatives)}")
+    ensure(len(negatives) == 13, f"expected 13 Q25bg negatives, got {len(negatives)}")
 
     for spec in positives:
         verdict = extension_clients.check_combined_handler_embedding(spec)
@@ -34,7 +34,12 @@ def _static_q25bg_and_rocq_profile_case() -> None:
                 verdict.returned_resources == spec.delta_run + spec.delta_frame,
                 f"{spec.name} returned unexpected resources: {verdict.returned_resources}",
             )
-        elif spec.disposition == "dispose_zero_shot":
+        elif spec.disposition == "resume_once":
+            ensure(
+                verdict.returned_resources == spec.delta_run + spec.delta_k + spec.reply_resources + spec.delta_frame,
+                f"{spec.name} returned unexpected resources: {verdict.returned_resources}",
+            )
+        else:
             ensure(
                 all(
                     not (r.kind == "owned_packet" and r.must_erase)
@@ -44,12 +49,18 @@ def _static_q25bg_and_rocq_profile_case() -> None:
                 f"{spec.name} leaked undisposed duty: {verdict.returned_resources}",
             )
 
+    handler_errors = {
+        "CommittedChildCancelledRejected": "committed task must finish committed protocol",
+        "MissingZeroShotVerdictEliminationRejected": "Dispose mandatory-verdict elimination failed",
+    }
     for spec, expected_code in negatives:
         verdict = extension_clients.check_combined_handler_embedding(spec)
         ensure(
             not verdict.accepted and verdict.error_code == expected_code,
             f"Q25bg negative {spec.name}: expected {expected_code}, got {verdict}",
         )
+        if spec.name in handler_errors:
+            ensure(handler_errors[spec.name] in (verdict.error_message or ""), f"{spec.name}: {verdict}")
 
     # Extra explicit check: active argument loans are refused at embedding boundary
     loan_active_verdict = extension_clients.check_combined_handler_embedding(
