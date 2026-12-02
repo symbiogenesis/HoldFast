@@ -17,7 +17,7 @@ import json
 import subprocess
 import tempfile
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final, Literal, cast
 
@@ -134,6 +134,36 @@ def _dispose_resources(
     return tuple(disposed)
 
 
+def _embedding_trace_error(spec: CombinedEmbeddingSpec, trace: handler_laws.HandlerAsyncSpec) -> str | None:
+    declared_features = set(spec.features)
+    scope_actions = {ev.kind for ev in trace.scope_events}
+    if (
+        ("sequential_helper" in declared_features) != ("direct_await" in scope_actions)
+        or ("structured_child" in declared_features) != ("spawn" in scope_actions)
+    ):
+        return "service trace must exercise the declared helper and child features"
+    if spec.disposition == "no_suspend":
+        if trace.cont_events or spec.reply_resources or any(
+            ev.kind != "direct_await" or not ev.ready
+            for ev in trace.scope_events
+        ):
+            return "synchronous restriction admits only ready helpers without continuation resources"
+        return None
+
+    finish = "resume" if spec.disposition == "resume_once" else "dispose"
+    kinds = tuple(ev.kind for ev in trace.cont_events)
+    if kinds not in (("capture", finish), ("capture", "end_arg_loans", finish)):
+        return f"service must capture and {finish} one continuation"
+    capture, *actions = trace.cont_events
+    if capture.resources != spec.delta_k:
+        return "service must capture exactly the claimed continuation resources"
+    if any(ev.cont_id != capture.cont_id for ev in actions):
+        return f"service must {finish} the captured continuation exactly once"
+    if actions[-1].resources != spec.reply_resources or (finish == "dispose" and spec.reply_resources):
+        return "service exit must transfer exactly the claimed reply resources"
+    return None
+
+
 def check_combined_handler_embedding(spec: CombinedEmbeddingSpec) -> EmbeddingVerdict:
     """Check HA-combined-embedding over the concrete carrier and returned resources."""
     if not spec.uses_actual_carrier:
@@ -187,17 +217,28 @@ def check_combined_handler_embedding(spec: CombinedEmbeddingSpec) -> EmbeddingVe
             error_message=f"{spec.name}: clause argument loans remain active at embedding boundary",
         )
 
-    if spec.handler_spec is not None:
-        h_verdict = handler_laws.HandlerAsyncChecker().run_spec(spec.handler_spec)
-        if not h_verdict.accepted:
-            return EmbeddingVerdict(
-                name=spec.name,
-                accepted=False,
-                sync_core_equivalent=False,
-                returned_resources=(),
-                error_code="embedding-handler-law-failed",
-                error_message="; ".join(h_verdict.errors),
-            )
+    trace = spec.handler_spec
+    trace_error = "service trace required"
+    if trace is None or (trace_error := _embedding_trace_error(spec, trace)) is not None:
+        return EmbeddingVerdict(
+            name=spec.name,
+            accepted=False,
+            sync_core_equivalent=False,
+            returned_resources=(),
+            error_code="embedding-trace-mismatch",
+            error_message=f"{spec.name}: {trace_error}",
+        )
+
+    h_verdict = handler_laws.HandlerAsyncChecker().run_spec(trace)
+    if not h_verdict.accepted:
+        return EmbeddingVerdict(
+            name=spec.name,
+            accepted=False,
+            sync_core_equivalent=False,
+            returned_resources=(),
+            error_code="embedding-handler-law-failed",
+            error_message="; ".join(h_verdict.errors),
+        )
 
     if spec.disposition == "no_suspend":
         if spec.delta_k:
@@ -258,6 +299,7 @@ def check_combined_handler_embedding(spec: CombinedEmbeddingSpec) -> EmbeddingVe
 
 def build_q25bg_embedding_fixtures() -> tuple[tuple[CombinedEmbeddingSpec, ...], tuple[tuple[CombinedEmbeddingSpec, str], ...]]:
     """Build positive and negative Q25bg combined handler embedding fixtures."""
+    r_reply = (handler_laws.ResourceSpec("owned_packet", 40, must_erase=False),)
     sync_service_spec = handler_laws.HandlerAsyncSpec(
         name="SyncNoSuspendService",
         handler_stack=(handler_laws.HandlerFrameSpec(cap_id=1, slot_id=0, incarnation=0),),
@@ -302,7 +344,7 @@ def build_q25bg_embedding_fixtures() -> tuple[tuple[CombinedEmbeddingSpec, ...],
                 arg_loans_active=True,
             ),
             handler_laws.ContEventSpec(kind="end_arg_loans", cont_id="k_service"),
-            handler_laws.ContEventSpec(kind="resume", cont_id="k_service"),
+            handler_laws.ContEventSpec(kind="resume", cont_id="k_service", resources=r_reply),
         ),
         scope_events=(
             handler_laws.ScopeEventSpec("direct_await", task_id="helper_ready", ready=True, body_events=2),
@@ -344,6 +386,12 @@ def build_q25bg_embedding_fixtures() -> tuple[tuple[CombinedEmbeddingSpec, ...],
                 closed_loan_ids=(31,),
             ),
         ),
+        scope_events=(
+            handler_laws.ScopeEventSpec("spawn", task_id="worker"),
+            handler_laws.ScopeEventSpec("cancel_request", task_id="worker"),
+            handler_laws.ScopeEventSpec("enter_cleanup", task_id="worker"),
+            handler_laws.ScopeEventSpec("complete", task_id="worker", outcome="cancelled", cleanup_events=2),
+        ),
         bounds=handler_laws.BoundSpec(b_deliver=1, b_checkpoint=1, b_cleanup=2, b_terminal_declared=4),
     )
 
@@ -353,8 +401,6 @@ def build_q25bg_embedding_fixtures() -> tuple[tuple[CombinedEmbeddingSpec, ...],
         handler_laws.ResourceSpec("unique_token", 30),
     )
     r_frame = (handler_laws.ResourceSpec("shared_cap", 1),)
-    r_reply = (handler_laws.ResourceSpec("owned_packet", 40, must_erase=False),)
-
     positives = (
         CombinedEmbeddingSpec(
             name="SyncNoSuspendEmbedding",
@@ -402,6 +448,11 @@ def build_q25bg_embedding_fixtures() -> tuple[tuple[CombinedEmbeddingSpec, ...],
         ),
     )
 
+    oneshot = positives[1]
+    capture, end_loans, resume = oneshot_service_spec.cont_events
+    worker_complete = oneshot_service_spec.scope_events[-1]
+    dispose = positives[2]
+    dispose_capture, dispose_exit = dispose_service_spec.cont_events
     negatives: tuple[tuple[CombinedEmbeddingSpec, str], ...] = (
         (
             CombinedEmbeddingSpec(
@@ -471,6 +522,74 @@ def build_q25bg_embedding_fixtures() -> tuple[tuple[CombinedEmbeddingSpec, ...],
             ),
             "embedding-carrier-separation",
         ),
+        (
+            replace(oneshot, name="MissingTraceRejected", handler_spec=None),
+            "embedding-trace-mismatch",
+        ),
+        (
+            replace(
+                oneshot,
+                name="DifferentCaptureRejected",
+                handler_spec=replace(oneshot_service_spec, cont_events=(
+                    replace(capture, resources=(handler_laws.ResourceSpec("owned_packet", 91),)), end_loans, resume,
+                )),
+            ),
+            "embedding-trace-mismatch",
+        ),
+        (
+            replace(
+                oneshot,
+                name="MissingResumeRejected",
+                handler_spec=replace(oneshot_service_spec, cont_events=(capture, end_loans)),
+            ),
+            "embedding-trace-mismatch",
+        ),
+        (
+            replace(
+                oneshot,
+                name="DifferentReplyRejected",
+                handler_spec=replace(oneshot_service_spec, cont_events=(capture, end_loans, replace(resume, resources=()))),
+            ),
+            "embedding-trace-mismatch",
+        ),
+        (
+            replace(
+                oneshot,
+                name="MissingStructuredChildRejected",
+                handler_spec=replace(oneshot_service_spec, scope_events=oneshot_service_spec.scope_events[:1]),
+            ),
+            "embedding-trace-mismatch",
+        ),
+        (
+            replace(
+                positives[0],
+                name="PendingHelperCannotUseSynchronousRestriction",
+                handler_spec=replace(sync_service_spec, scope_events=(
+                    replace(sync_service_spec.scope_events[0], ready=False),
+                )),
+            ),
+            "embedding-trace-mismatch",
+        ),
+        (
+            replace(
+                oneshot,
+                name="CommittedChildCancelledRejected",
+                handler_spec=replace(oneshot_service_spec, scope_events=(
+                    *oneshot_service_spec.scope_events[:-1], replace(worker_complete, outcome="cancelled"),
+                )),
+            ),
+            "embedding-handler-law-failed",
+        ),
+        (
+            replace(
+                dispose,
+                name="MissingZeroShotVerdictEliminationRejected",
+                handler_spec=replace(dispose_service_spec, cont_events=(
+                    dispose_capture, replace(dispose_exit, eliminated_verdict_ids=()),
+                )),
+            ),
+            "embedding-handler-law-failed",
+        ),
     )
     return positives, negatives
 
@@ -479,7 +598,7 @@ def qualify_q25bg_handler_embedding(*, replay_rocq: bool = True) -> dict[str, ob
     """Qualify Q25bg combined handler embedding over concrete carriers and returned resources."""
     positives, negatives = build_q25bg_embedding_fixtures()
     pos_reports: list[dict[str, object]] = []
-    handler_gallina_units: list[tuple[str, str, str]] = []
+    handler_gallina_units: list[tuple[str, str, tuple[str, ...]]] = []
 
     for spec in positives:
         verdict = check_combined_handler_embedding(spec)
@@ -499,14 +618,21 @@ def qualify_q25bg_handler_embedding(*, replay_rocq: bool = True) -> dict[str, ob
             "sync_core_equivalent": verdict.sync_core_equivalent,
             "returned_count": len(verdict.returned_resources),
         })
-        if spec.handler_spec is not None:
-            hv = handler_laws.HandlerAsyncChecker().run_spec(spec.handler_spec)
-            if not hv.accepted or not hv.emitted_gallina:
-                raise ValueError(f"Q25bg handler spec {spec.handler_spec.name} failed")
-            solver_ledger.check_kernel_profile(hv.emitted_gallina)
-            if solver_ledger.ledger(hv.emitted_gallina):
-                raise ValueError(f"Q25bg emitted Gallina for {spec.name} declared axioms")
-            handler_gallina_units.append((spec.name, spec.handler_spec.name, hv.emitted_gallina))
+        trace = spec.handler_spec
+        if trace is None:
+            raise ValueError(f"Q25bg positive case {spec.name} lacks a service trace")
+        hv = handler_laws.HandlerAsyncChecker().run_spec(trace)
+        if not hv.accepted or not hv.emitted_gallina:
+            raise ValueError(f"Q25bg handler spec {trace.name} failed")
+        solver_ledger.check_kernel_profile(hv.emitted_gallina)
+        if solver_ledger.ledger(hv.emitted_gallina):
+            raise ValueError(f"Q25bg emitted Gallina for {spec.name} declared axioms")
+        theorem_names = ("spec_computed_matches", "spec_bound_sound")
+        if spec.disposition == "resume_once":
+            theorem_names += ("spec_cont_linear",)
+        elif spec.disposition == "dispose_zero_shot":
+            theorem_names += ("spec_cont_disposed",)
+        handler_gallina_units.append((trace.name, hv.emitted_gallina, theorem_names))
 
     neg_reports: list[dict[str, object]] = []
     for spec, expected_code in negatives:
@@ -530,15 +656,12 @@ def qualify_q25bg_handler_embedding(*, replay_rocq: bool = True) -> dict[str, ob
         ]
         audit_imports: list[str] = []
         theorem_refs: list[str] = []
-        for idx, (_case_name, spec_name, gallina) in enumerate(handler_gallina_units, start=1):
+        for idx, (spec_name, gallina, theorem_names) in enumerate(handler_gallina_units, start=1):
             stem = f"q25bg_handler_{idx}"
             units.append((f"{stem}.v", gallina.encode("utf-8")))
             audit_imports.append(stem)
             mod_name = f"HandlerAsyncSpec_{spec_name}"
-            theorem_refs.extend([
-                f"{stem}.{mod_name}.spec_computed_matches",
-                f"{stem}.{mod_name}.spec_bound_sound",
-            ])
+            theorem_refs.extend(f"{stem}.{mod_name}.{name}" for name in theorem_names)
         reported, _, _ = rocq_cache.verify_gallina_units(
             units,
             audit_imports=audit_imports,
