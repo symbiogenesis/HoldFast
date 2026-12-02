@@ -320,6 +320,8 @@ def _packet_receipt_bindings() -> None:
             tools[name] = {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
         source = "examples/first_slice.hf"
         source_digest = hashlib.sha256((ROOT / source).read_bytes()).hexdigest()
+        component = root / "packet_component.c"
+        component_digest = _write_packet_subject(component)
         execution = {"files": tools, "compcert_available": True, "python_version": "3.15"}
         binding = {
             "schema": 1,
@@ -333,6 +335,7 @@ def _packet_receipt_bindings() -> None:
             "missing_deployed_evidence": first_slice._unqualified_deployed_claims(),
             "inputs": {source: source_digest},
             "execution_inputs": execution,
+            "protected_component_sha256": component_digest,
         }
         replay = {"receipt": str(receipt), "receipt_sha256": receipt_digest, "proof_replayed": False}
         output = root / "handoff.json"
@@ -391,11 +394,11 @@ def _packet_receipt_bindings() -> None:
             "scope": "compiled-development-protected-packet-entry",
             "producer_revision": verifiedos_handoff._git_revision(ROOT),
             "source_sha256": source_digest,
+            "component_sha256": component_digest,
             "producers": {"ccomp": tools["ccomp"], "simulator": tools["simulator"], "configuration": tools["profile"]},
         }
         (root / "compiler").mkdir()
-        for field, name in (("component_sha256", "packet_component.c"),
-                            ("preprocessed_sha256", "compiler/packet_component.i"),
+        for field, name in (("preprocessed_sha256", "compiler/packet_component.i"),
                             ("component_assembly_sha256", "compiler/packet_component.s")):
             entry_report[field] = _write_packet_subject(root / name)
         entry_report["cases"] = {
@@ -424,6 +427,21 @@ def _packet_receipt_bindings() -> None:
             _write_manifest(output, attached)
             _write_manifest(entry_path, {**entry_report, "producer_revision": "0" * 40})
             _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "revision")
+            component.write_bytes(b"changed component")
+            _write_manifest(entry_path, {
+                **entry_report, "component_sha256": hashlib.sha256(component.read_bytes()).hexdigest(),
+            })
+            resigned_entry = {**protected_entry, "report_sha256": hashlib.sha256(entry_path.read_bytes()).hexdigest()}
+            _write_manifest(output, _resign({**attached, "protected_entry": resigned_entry}))
+            _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "checked packet lowering")
+            _expect_refusal(
+                lambda: verifiedos_handoff.build_verifiedos_handoff(
+                    ROOT, packet_receipt_path=receipt, protected_entry_path=entry_path,
+                ),
+                "checked packet lowering",
+            )
+            _write_packet_subject(component)
+            _write_manifest(output, attached)
             _write_manifest(entry_path, entry_report)
             (root / "short.elf").write_bytes(b"changed ELF")
             _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "short.elf")

@@ -366,6 +366,7 @@ def bind_report(
     *,
     revision: str,
     source_sha256: str,
+    component_sha256: str,
     tool_identities: Mapping[str, dict[str, str] | None],
 ) -> dict[str, object]:
     """Bind the protected-entry report and its retained replay subjects to the pilot."""
@@ -386,6 +387,8 @@ def bind_report(
         raise ValueError("protected-entry report producer revision differs from the packet replay")
     if report.get("source_sha256") != source_sha256:
         raise ValueError("protected-entry report source differs from the committed packet validator")
+    if report.get("component_sha256") != component_sha256:
+        raise ValueError("protected-entry packet_component.c differs from the checked packet lowering")
     expected_tools = {
         "ccomp": tool_identities.get("ccomp"),
         "simulator": tool_identities.get("simulator"),
@@ -398,7 +401,7 @@ def bind_report(
     if not isinstance(cases, dict) or set(cases) != set(CASES):
         raise ValueError("protected-entry report requires short, overlap and truncated cases")
     subjects: dict[str, object] = {
-        "packet_component.c": report.get("component_sha256"),
+        "packet_component.c": component_sha256,
         "compiler/packet_component.i": report.get("preprocessed_sha256"),
         "compiler/packet_component.s": report.get("component_assembly_sha256"),
     }

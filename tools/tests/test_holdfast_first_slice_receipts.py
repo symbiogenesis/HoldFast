@@ -540,9 +540,13 @@ def _binding_checks() -> None:
 
         expected_sources = {name: hashlib.sha256(_compiler_source(code)).hexdigest()
                             for code, name in COMPILER_PROGRAMS}
-        def reconstruct(_root: Path, *, compiler_available: bool) -> tuple[dict[str, object], dict[str, str]]:
+        component_digest = hashlib.sha256(b"checked protected component").hexdigest()
+
+        def reconstruct(_root: Path, *, compiler_available: bool) -> tuple[dict[str, object], dict[str, str], str | None]:
             provenance = _fixture_lowering((_root / slice_harness.EXAMPLE).read_bytes(), outputs)
-            return provenance, expected_sources if compiler_available else {}
+            if compiler_available:
+                return provenance, expected_sources, component_digest
+            return provenance, {}, None
 
         stack.enter_context(patch.object(slice_harness, "_reconstruct_lowering", side_effect=reconstruct))
 
@@ -554,6 +558,8 @@ def _binding_checks() -> None:
         ensure(result["status"] == "matched" and not result["proof_replayed"]
                and not result["artifact_accepted"] and not result["production_admission"],
                "binding check claimed fresh proof or admission authority")
+        ensure(result["protected_component_sha256"] == component_digest,
+               "binding check lost the reconstructed protected component identity")
         claims = cast("dict[str, str]", result["missing_deployed_evidence"])
         ensure(set(claims) == {"packet_functional_result", "returned_view_authority", "entry_descriptor_validity"}
                and all("exact admitted image and entry point" in requirement for requirement in claims.values())

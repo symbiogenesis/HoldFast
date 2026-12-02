@@ -83,9 +83,11 @@ Q25ba's live producer entry records its inventory of prerequisites and pending
 claims. Attach a separate compiler-backed first-slice replay with
 `--packet-receipt` to bind the exact receipt and the CompCert, Sail and profile
 identities it used. Manifest verification repeats the first-slice binding check
-against the local checkout, retained outputs and tools. The optional protected
-entry attachment binds the component and the three retained assembly, ELF and
-trace subjects to the same validator revision and tool identities. VerifiedOS
+against the local checkout, retained outputs and tools. For the optional
+protected entry attachment, the binding check reconstructs the entry component
+from the checked packet lowering and requires its SHA-256 to match the report
+and retained C bytes. The attachment also binds the three retained assembly, ELF
+and trace subjects to the same validator revision and tool identities. VerifiedOS
 can replay the traces independently using the bound report digest and producer
 revision. The manifest reports the packet's deployed claims as pending.
 [VerifiedOS pilot replay](../../tools/README.md#verifiedos-packet-pilot-replay)

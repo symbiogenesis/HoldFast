@@ -2054,6 +2054,25 @@ production support and bindings, strict whole-term replay on that support,
 and the F-480 axiom disposition remain pending.
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/77ec5c0b9f507ae0131a2fe290fb9aea5afc302f/docs/implementation/retained-evidence/holdfast-q35-4784128-20261202/manifest.json)
 
+At HoldFast `0a63268`, the retained packet and Q35 development manifests match
+all 31 files, including their decoded archives. The packet receipt binds 231
+source inputs, and the handoff closure matches all 668 committed HoldFast
+blobs. The replay records 84 checked exports with no solver-trusted obligations
+and 19 layout and guard theorems. The 14 development ELFs and 34 call
+observations match `4784128`. The Q35 handoff binds all ten named HoldFast
+consumer blobs and nine acceptance clauses. Q35 production qualification and
+all three deployed packet claims remain open.
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/0f354de59e0563b4285609a2f4e267541ea84aa1/docs/implementation/retained-evidence/holdfast-q25ba-0a63268-20261202/manifest.json) ·
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/d05e6d8010ca7da42f0956d2b5c62de67ed595c7/docs/implementation/retained-evidence/holdfast-q35-0a63268-20261202/manifest.json)
+
+Protected entry handoff creation and verification compare the report and
+retained component against C regenerated from the packet receipt's checked
+elaboration. The protected entry lowering checks each result return against the
+elaborated borrow origins. The handoff control changes the component and
+recomputes the report and manifest digests, then requires both entry points to
+refuse the changed component.
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 Q25ar remains open for external independently checked producer receipts and its
 complete declared coverage. Canonical-machine interpretation, compiler,
 contextual-security and exact-artifact evidence retain their named owners. No
@@ -2485,6 +2504,14 @@ refuses four changed implementations at the payload, prefix, suffix and
 refusal checks. Authenticated installed wiring, target costs and exact-image
 admission remain pending.
 [Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/511c9e4f7362a0004bc9740897241f2ffedffebb/docs/implementation/retained-evidence/holdfast-q25bb-pin-4784128-20261202/manifest.json)
+
+At HoldFast `0a63268`, all 13 copy-service manifest files, the six named
+HoldFast input digests and the toolchain tree match. The VerifiedOS bundle
+validator passes. The retained comparison matches nine prepared outputs,
+16 development ELFs and their normalized traces, and five native-to-target
+exits. Authenticated installed wiring, qualified resource envelopes and
+exact-image admission remain pending.
+[Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/b0d5a2ca44f49b19dcea0b5364ab3fd09352ff37/docs/implementation/retained-evidence/holdfast-q25bb-pin-0a63268-20261202/manifest.json)
 
 The frozen native baseline at `498127d6` also replays locally with the bound
 prepared header and GCC 15.2. The target ABI declarations pass strict C17

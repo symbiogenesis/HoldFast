@@ -944,6 +944,14 @@ def _packet_word_sites(operations: list[dict[str, object]]) -> dict[tuple[int, i
     return sites
 
 
+def _check_packet_return_paths(checked: CheckedElaboration, result_returns: list[ReturnPath]) -> tuple[ReturnPath, ...]:
+    validator = _PACKET_EXECUTABLES[-1]
+    checked_returns = next((item.paths for item in checked.borrow_origins if item.callable == validator), ())
+    if not checked_returns or tuple(sorted(result_returns, key=lambda path: path.span)) != checked_returns:
+        raise ValueError("lowered packet result returns differ from the checked return origins")
+    return checked_returns
+
+
 def _lowering_provenance(
     checked: CheckedElaboration,
     generated: str,
@@ -959,10 +967,7 @@ def _lowering_provenance(
         guards.setdefault((int(start), int(end)), []).append(f"{module}.{name}")
     if guards.keys() != word_sites.keys():
         raise ValueError("emitted packet word equations do not cover the lowered operation sites")
-    validator = _PACKET_EXECUTABLES[-1]
-    checked_returns = next((item.paths for item in checked.borrow_origins if item.callable == validator), ())
-    if not checked_returns or tuple(sorted(result_returns, key=lambda path: path.span)) != checked_returns:
-        raise ValueError("lowered packet result returns differ from the checked return origins")
+    checked_returns = _check_packet_return_paths(checked, result_returns)
     return {
         "schema": 2,
         "source_sha256": checked.source_sha256,
@@ -1022,17 +1027,20 @@ def _packet_lowering(
 
 def _reconstruct_lowering(
     root: Path, *, compiler_available: bool,
-) -> tuple[dict[str, object], dict[str, str]]:
+) -> tuple[dict[str, object], dict[str, str], str | None]:
     source = (root / EXAMPLE).read_bytes()
     with holdfast_parser.cached_build(root) as local:
         parsed = holdfast_parser.parse_source(local, source, surface=True)
     controls = PERTURBED_CASES if compiler_available else ()
-    sources, provenance = _packet_lowering(source, parsed, _elaborate_packet(source, parsed), controls)
+    checked = _elaborate_packet(source, parsed)
+    sources, provenance = _packet_lowering(source, parsed, checked, controls)
     compiler_sources: dict[str, str] = {}
+    protected_component_sha256 = None
     if compiler_available:
         compiler_sources["first_slice"] = _sha256(sources[0].encode())
         compiler_sources.update((name, _sha256(sources[check].encode())) for check, name in controls)
-    return provenance, compiler_sources
+        protected_component_sha256 = _sha256(lower_protected_component(source, parsed, checked=checked).encode())
+    return provenance, compiler_sources, protected_component_sha256
 
 
 def _verify_retained_proof(root: Path, report: dict[str, object], directory: Path,
@@ -1952,9 +1960,17 @@ def lower_to_c(
                              observations=observations)[perturb_check], _HARNESS_CHECKS
 
 
-def lower_protected_component(source: bytes, parsed: object) -> str:
+def lower_protected_component(
+    source: bytes, parsed: object, *, checked: CheckedElaboration | None = None,
+) -> str:
     """Lower the same packet body behind a dedicated development entry symbol."""
-    return _lower_c_variants(source, parsed, (0,), protected_component=True)[0]
+    if checked is None:
+        checked = _elaborate_packet(source, parsed)
+    result_returns: list[ReturnPath] = []
+    generated = _lower_c_variants(source, parsed, (0,), checked=checked, protected_component=True,
+                                  result_returns=result_returns)[0]
+    _check_packet_return_paths(checked, result_returns)
+    return generated
 
 
 def _lower_c_variants(
@@ -3064,7 +3080,9 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
             raise ValueError("packet compiler trace path or size changed")
         timeline = json.loads(timeline_path.read_bytes(), object_pairs_hook=unique_object)
         _check_trace(root, receipt, timeline, cast("list[dict[str, object]]", receipt["steps"]))
-    provenance, compiler_sources = _reconstruct_lowering(root, compiler_available=compiler is not None)
+    provenance, compiler_sources, protected_component_sha256 = _reconstruct_lowering(
+        root, compiler_available=compiler is not None,
+    )
     if (CheckedElaboration.encode_syntax(receipt.get("lowering_provenance")) != CheckedElaboration.encode_syntax(provenance)
             or any(receipt.get(key) != provenance[key] for key in ("source_sha256", "gallina_sha256", "lowered_c_sha256"))):
         raise ValueError("retained packet lowering or generated subjects differ from the checked source")
@@ -3099,5 +3117,6 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
     return {"schema": 1, "scope": "holdfast-first-slice-binding-check", "status": "matched",
             "receipt": str(receipt_path), "receipt_sha256": _sha256(raw),
             "inputs": receipt["inputs"], "execution_inputs": execution,
+            "protected_component_sha256": protected_component_sha256,
             "proof_replayed": False, "artifact_accepted": False, "production_admission": False,
             "missing_deployed_evidence": missing}

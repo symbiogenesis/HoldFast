@@ -187,9 +187,11 @@ python3 tools/run.py holdfast-parser packet-protected-entry --ccomp /path/to/cco
 
 Set `protected_report` to the original `report.json` path. Creation and
 verification check the report against the committed validator, target tools
-and retained replay files. For the independent VerifiedOS replay, use the
-verified `protected_entry.report_sha256` for `report_sha256` and `git_revision`
-for `holdfast_revision`.
+and retained replay files. The packet receipt binding regenerates the protected
+entry C component from the same checked elaboration. The report and retained
+component must both match its digest. For the independent VerifiedOS replay,
+use the verified `protected_entry.report_sha256` for `report_sha256` and
+`git_revision` for `holdfast_revision`.
 [VerifiedOS Python environment](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/README.md#python-environment) ·
 [VerifiedOS reader](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/vos/holdfast_q25ba.py)
 
