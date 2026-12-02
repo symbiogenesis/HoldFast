@@ -68,6 +68,18 @@ Exercise both kinds of change across two clients.
   the review names the assumption, the affected claim, and the violated policy.
   Then restore the original proof and assumptions.
 
+#### Reusing a retained caller proof
+
+For an unchanged caller and contract, retain one caller proof and the pins of
+its exact subject. Check each implementation under its own lock and supply its
+conformance proof when instantiating the retained caller theorem. Replay the
+same caller proof bytes for both bindings. Report the caller and contract
+identities, each provider's lock and proof identity, and the kernel assumptions.
+The [retained caller trial](../tooling/elaboration-prototype.md#retained-caller-proof-trial)
+checks this at the source-verified endpoint. Deployment requires fresh
+[exact-image evidence](compiler-route-contract.md#equivalent-artifact-endpoint)
+for each new native realization.
+
 ### Cost of the verified abstraction
 
 Match the handwritten baseline's behavior, guarantees, resource bounds, target, ABI and backend. Trace surviving checks, failure branches, copies and

@@ -693,6 +693,23 @@ the report identifies candidates. Package compatibility and assumption review
 still use the original locks, declarations and client evidence.
 [Package review contract](../assurance/workflow-contract.md#reviewing-a-public-contract-change)
 
+### Retained caller proof trial
+
+```console
+python tools/run.py holdfast-parser qualify-retained-caller
+```
+
+The trial elaborates a generic caller against a locked contract and saves its
+exact Gallina proof unit. Two separately locked providers implement the same
+claim with different data representations. Each replay binds the original
+caller unit and selected provider unit to the same contract, keeps the provider
+implementation opaque, and applies the caller theorem to the provider's
+conformance proof. Rocq and `rocqchk` run with proof caches disabled. The report
+records the caller, contract and provider digests, kernel assumptions and
+refusals for changed caller sources or proof bytes, a changed contract, an
+incorrect provider pin and a provider that supplies the wrong claim.
+[Package evidence contract](../assurance/workflow-contract.md#reusing-a-retained-caller-proof)
+
 ## Try the mathematical fragment
 
 Run these commands from the repository root. On Linux use `python3`.

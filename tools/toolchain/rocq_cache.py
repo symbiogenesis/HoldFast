@@ -1070,6 +1070,7 @@ def verify_gallina_units(
     audit_filename: str = "Audit.v",
     prefix: str = "holdfast-rocq-",
     timeout: int = 180,
+    use_cache: bool = True,
 ) -> tuple[list[str], int, int]:
     """Materialize ``units``, run a ``Print Assumptions`` audit, and verify via ``rocqchk``."""
     active_compiler = [*proofenv.rocq_command(), "-q"] if compiler is None else list(compiler)
@@ -1079,13 +1080,14 @@ def verify_gallina_units(
     with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
         directory = Path(tmp)
         t_compile_start = time.perf_counter_ns()
-        materialize_units(directory, units, compiler=active_compiler)
+        materialize_units(directory, units, compiler=active_compiler, use_default_cache=use_cache)
         report = compile_cached_unit(
             directory,
             audit_filename,
             ("\n".join(audit_lines) + "\n").encode("utf-8"),
             compiler=active_compiler,
             timeout=timeout,
+            use_default_cache=use_cache,
         )
         if report.returncode != 0:
             raise subprocess.CalledProcessError(
@@ -1099,6 +1101,7 @@ def verify_gallina_units(
             [Path(name).stem for name, _ in units],
             timeout=timeout,
             allowed_axioms=allowed_axioms,
+            use_cache=use_cache,
         )
         chk_ns = time.perf_counter_ns() - t_chk_start
     return reported_axioms, compile_ns, chk_ns

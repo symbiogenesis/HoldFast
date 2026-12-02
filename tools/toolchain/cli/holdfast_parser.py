@@ -480,6 +480,12 @@ def _run_compare_package_evidence(root: Path, args: argparse.Namespace) -> dict[
     )
 
 
+def _run_qualify_retained_caller(root: Path, _args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import package_evidence
+
+    return package_evidence.qualify_retained_caller(root)
+
+
 def _run_derive_codec(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import meta_construction, meta_descriptors
 
@@ -1580,6 +1586,10 @@ def main(argv: list[str] | None = None) -> int:
     pkg_evidence.add_argument("--no-replay", action="store_true", help="skip Rocq kernel replay")
     pkg_evidence.add_argument("--match-theorems", action="store_true", help="find and replay equivalent theorem statements")
     pkg_evidence.add_argument("--human", action="store_true", help="render a plain-text review summary")
+    retained_caller = commands.add_parser(
+        "qualify-retained-caller", help="cold-replay one saved caller proof with two locked providers",
+    )
+    retained_caller.set_defaults(report=_run_qualify_retained_caller)
     codec = commands.add_parser(
         "derive-codec", help="reify a union descriptor and derive a bounded HoldFast codec hygienically",
     )

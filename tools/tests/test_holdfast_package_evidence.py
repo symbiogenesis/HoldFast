@@ -504,6 +504,24 @@ def _theorem_statement_matching() -> None:
     )
 
 
+def _retained_caller_proof() -> None:
+    report = package_evidence.qualify_retained_caller(ROOT)
+    ensure(report["accepted"] is True and report["endpoint"] == "source-verified", str(report))
+    caller = _as_dict(report["caller"], "caller")
+    providers = _as_dict(report["providers"], "providers")
+    direct = _as_dict(providers["direct"], "direct provider")
+    indexed = _as_dict(providers["indexed"], "indexed provider")
+    for provider in (direct, indexed):
+        ensure(provider["caller_gallina_sha256"] == caller["gallina_sha256"], str(report))
+        ensure(provider["kernel_assumptions"] == [], str(report))
+    for key in ("lock_sha256", "provider_instance", "provider_gallina_sha256"):
+        ensure(direct[key] != indexed[key], f"provider identity should differ on {key}")
+    refusals = _as_dict(report["refusals"], "refusals")
+    ensure(set(refusals) == {
+        "wrong-law", "changed-contract", "stale-provider-pin", "changed-caller-proof", "changed-caller-source",
+    }, f"unexpected refusals: {refusals}")
+
+
 def cases() -> list[Case]:
     return [
         Case("private refactor preserves public contract and replays opaque client",
@@ -520,4 +538,5 @@ def cases() -> list[Case]:
              _stale_lock_refusal, lane="toolchain"),
         Case("reordered theorem statements remain advisory after independent replay",
              _theorem_statement_matching, lane="toolchain"),
+        Case("retained caller proof replays with separately pinned providers", _retained_caller_proof, lane="toolchain"),
     ]

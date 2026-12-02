@@ -8,6 +8,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import cast
 
 from toolchain import (
@@ -22,7 +23,7 @@ from toolchain import (
 )
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import CheckedElaboration, PackageScope
-from toolchain.hashing import sha256_bytes
+from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.parser import Json
 from toolchain.surface_syntax import strip_spans
 
@@ -37,6 +38,194 @@ _ASSUMPTION_NAME_RE = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_'.]*) :")
 _TEMPLATE_DEF_RE = re.compile(r"\{def:([A-Za-z0-9_]+)\}")
 _THEOREM_DEFINITION_RE = re.compile(r"^Definition (\w+) : ([^\n]+) :=$", re.MULTILINE)
 _THEOREM_MATCH_LIMIT = 32
+
+_RETAINED_CONTRACT = """module Reading.Contract;
+
+public definition bool Accepted(bool result) => result;
+"""
+_RETAINED_CALLER = """module Reading.Caller;
+
+import Reading.Contract as Spec;
+
+public definition bool Observe<Sample>(Fn(Sample value) -> bool read, Sample value) => read(value);
+
+public lemma Forward<Sample>(Fn(Sample value) -> bool read, Sample value, type[Eq<bool>(Spec.Accepted(read(value)), true)] evidence)
+    ensures Spec.Accepted(Observe(read, value)) == true
+    proof
+    {
+        assert Spec.Accepted(Observe(read, value)) == true by evidence;
+    }
+"""
+_RETAINED_PROVIDER = """module Reading.Provider;
+
+import Reading.Contract as Spec;
+
+public record Item({fields});
+
+public definition bool Read(Item value) => {read};
+
+public lemma Conforms(Item value)
+    ensures {law}
+    proof
+    {{
+        assert {law};
+    }}
+"""
+
+
+def _trial_package(
+    root: Path, workspace: Path, name: str, revision: str, module: str, source: str, *, contract: str | None = None,
+) -> tuple[Path, Path]:
+    path = workspace / name / revision
+    path.mkdir(parents=True)
+    manifest = (
+        f'name = "{name}"\nrevision = "{revision}"\nedition = "math-2"\ntarget = "rocq-gallina"\ninputs = []\n'
+        f'\n[modules]\n"{module}" = "module.hf"\n\n[dependencies]\n'
+    )
+    if contract is not None:
+        manifest += f'contract = "{contract}"\n'
+    (path / packages.MANIFEST).write_text(manifest, encoding="utf-8", newline="\n")
+    source_path = path / "module.hf"
+    source_path.write_text(source, encoding="utf-8", newline="\n")
+    lock_path = workspace / f"{name}-{revision}.lock"
+    packages.lock_package(root, workspace, name, revision, lock_path)
+    return source_path, lock_path
+
+
+def _trial_definition(gallina: str, name: str) -> str:
+    rendered = _render_rocq_snippet(gallina, "", f"{{def:{name}}}")
+    if rendered.startswith("{"):
+        raise ValueError(f"retained caller fixture has no unique definition for {name}")
+    return rendered
+
+
+def qualify_retained_caller(root: Path) -> Object:
+    """Reuse the same caller Gallina against separately pinned source providers."""
+    with TemporaryDirectory(prefix="holdfast-retained-caller-") as temp:
+        workspace = Path(temp)
+        _trial_package(root, workspace, "contract", "v1", "Reading.Contract", _RETAINED_CONTRACT)
+        _trial_package(root, workspace, "contract", "v2", "Reading.Contract",
+                       _RETAINED_CONTRACT.replace("=> result", "=> !result"))
+        caller_path, caller_lock = _trial_package(
+            root, workspace, "caller", "v1", "Reading.Caller", _RETAINED_CALLER, contract="v1",
+        )
+        caller_lock_bytes, caller_closure, caller_outputs = packages.checked_modules(
+            root, workspace, caller_lock, linked_proofs=True,
+        )
+        caller = caller_outputs["Reading.Caller"]
+        caller_unit = caller.proof_unit
+        if caller_unit is None:
+            raise ValueError("retained caller fixture has no linked proof unit")
+        caller_file = f"{caller_unit.name}.v"
+        proof_path = workspace / caller_file
+        caller_proof = caller.gallina.encode("utf-8")
+        proof_path.write_bytes(caller_proof)
+        caller_pin = file_sha256(proof_path)
+        source_pin = file_sha256(caller_path)
+        contract_pin = caller_closure.scopes["Reading.Contract"].instance
+        contract_gallina_pin = sha256_bytes(caller_outputs["Reading.Contract"].gallina.encode("utf-8"))
+        caller_ref = f"{caller_unit.module}.{_trial_definition(caller.gallina, 'Forward')}"
+
+        law = "Spec.Accepted(Read(value)) == true"
+        provider_locks: dict[str, tuple[Path, str]] = {}
+        for name, fields, read, claim, contract in (
+            ("direct", "Nat Value", "true", law, "v1"),
+            ("indexed", "Nat Left, Nat Right", "Spec.Accepted(true)", law, "v1"),
+            ("wrong-law", "Nat Value", "false", "true == true", "v1"),
+            ("changed-contract", "Nat Value", "false", law, "v2"),
+        ):
+            _, lock = _trial_package(
+                root, workspace, name, "v1", "Reading.Provider",
+                _RETAINED_PROVIDER.format(fields=fields, read=read, law=claim), contract=contract,
+            )
+            provider_locks[name] = (lock, file_sha256(lock))
+
+        def replay(lock: Path, provider_pin: str) -> Object:
+            if file_sha256(caller_path) != source_pin:
+                raise ValueError("caller source pin differs from the retained subject")
+            proof = proof_path.read_bytes()
+            if sha256_bytes(proof) != caller_pin:
+                raise ValueError("caller proof pin differs from the retained subject")
+            if file_sha256(lock) != provider_pin:
+                raise ValueError("provider lock pin differs from the approved selection")
+            provider_lock_bytes, provider_closure, outputs = packages.checked_modules(
+                root, workspace, lock, linked_proofs=True,
+            )
+            if sha256_bytes(provider_lock_bytes) != provider_pin:
+                raise ValueError("provider lock pin differs from the approved selection")
+            if (provider_closure.scopes["Reading.Contract"].instance != contract_pin
+                    or sha256_bytes(outputs["Reading.Contract"].gallina.encode("utf-8")) != contract_gallina_pin):
+                raise ValueError("provider contract differs from the retained caller contract")
+            provider = outputs["Reading.Provider"]
+            if provider.proof_unit is None:
+                raise ValueError("retained caller fixture has no linked provider unit")
+            provider_unit = provider.proof_unit
+            read = f"{provider_unit.module}.{_trial_definition(provider.gallina, 'Read')}"
+            conforms = f"{provider_unit.module}.{_trial_definition(provider.gallina, 'Conforms')}"
+            join = (
+                f"Require Import {caller_unit.name} {provider_unit.name}.\n"
+                f"Local Opaque {read}.\n"
+                f"Definition bound_caller := fun value => @{caller_ref} _ {read} value ({conforms} value).\n"
+            )
+            units = [(name, source.encode("utf-8")) for name, source in packages.proof_sources(outputs).items()]
+            units.extend(((caller_file, proof), ("RetainedCallerBinding.v", join.encode("utf-8"))))
+            try:
+                assumptions, _, _ = rocq_cache.verify_gallina_units(
+                    units, audit_imports=(caller_unit.name, provider_unit.name, "RetainedCallerBinding"),
+                    theorem_refs=(caller_ref, conforms, "bound_caller"), module_name="RetainedCallerBinding",
+                    use_cache=False,
+                )
+            except subprocess.CalledProcessError as error:
+                detail = str(error.stderr or error.stdout).strip()
+                raise ValueError(f"Rocq audit of the retained caller failed: {detail}") from error
+            return {
+                "lock_sha256": provider_pin,
+                "provider_instance": provider_closure.scopes["Reading.Provider"].instance,
+                "provider_gallina_sha256": sha256_bytes(provider.gallina.encode("utf-8")),
+                "caller_gallina_sha256": sha256_bytes(proof),
+                "kernel_assumptions": assumptions,
+            }
+
+        direct_lock, direct_pin = provider_locks["direct"]
+        indexed_lock, indexed_pin = provider_locks["indexed"]
+        accepted = {name: replay(*provider_locks[name]) for name in ("direct", "indexed")}
+        if accepted["direct"]["provider_instance"] == accepted["indexed"]["provider_instance"]:
+            raise ValueError("retained caller fixture requires distinct provider instances")
+
+        refused: dict[str, str] = {}
+
+        def refuse(name: str, expected: str, lock: Path, pin: str) -> None:
+            try:
+                replay(lock, pin)
+            except (ValueError, RuntimeError) as error:
+                if expected not in str(error):
+                    raise
+                refused[name] = str(error).splitlines()[0]
+            else:
+                raise ValueError(f"retained caller replay accepted refusal control {name}")
+
+        refuse("wrong-law", "Rocq compilation of RetainedCallerBinding.v failed", *provider_locks["wrong-law"])
+        refuse("changed-contract", "provider contract differs", *provider_locks["changed-contract"])
+        refuse("stale-provider-pin", "provider lock pin differs", indexed_lock, direct_pin)
+        proof_path.write_bytes(caller_proof + b"\n")
+        refuse("changed-caller-proof", "caller proof pin differs", indexed_lock, indexed_pin)
+        proof_path.write_bytes(caller_proof)
+        caller_path.write_text(_RETAINED_CALLER + "\n", encoding="utf-8", newline="\n")
+        refuse("changed-caller-source", "caller source pin differs", direct_lock, direct_pin)
+        return {
+            "schema": 1,
+            "accepted": True,
+            "endpoint": "source-verified",
+            "caller": {
+                "lock_sha256": sha256_bytes(caller_lock_bytes),
+                "gallina_sha256": caller_pin,
+                "source_sha256": source_pin,
+                "contract_instance": contract_pin,
+                "contract_gallina_sha256": contract_gallina_pin,
+            },
+            "providers": accepted,
+            "refusals": refused,
+        }
 
 
 @dataclass(frozen=True)
