@@ -24,10 +24,17 @@ type CompileFn = Callable[[list[str], Path, str], subprocess.CompletedProcess[st
 
 _ORIG_SUBPROCESS_RUN = subprocess.run
 _ORIG_SUBPROCESS_RUN_ID = id(_ORIG_SUBPROCESS_RUN)
+_ORIG_SUBPROCESS_POPEN = subprocess.Popen
+_ORIG_SUBPROCESS_POPEN_ID = id(_ORIG_SUBPROCESS_POPEN)
 
 
 def _unpatched_subprocess() -> bool:
     return id(subprocess.run) == _ORIG_SUBPROCESS_RUN_ID
+
+
+def unpatched_subprocess() -> bool:
+    """Return True when neither ``subprocess.run`` nor ``subprocess.Popen`` is patched."""
+    return id(subprocess.run) == _ORIG_SUBPROCESS_RUN_ID and id(subprocess.Popen) == _ORIG_SUBPROCESS_POPEN_ID
 
 _PRELUDE_UNIT = "HoldFastPrelude"
 _PRELUDE_REQUIRES = elaborate_types.PROOF_PRELUDE_REQUIRE
@@ -58,6 +65,12 @@ def compile_cache_root() -> Path | None:
     """Return the persistent native Rocq unit-compilation cache root, or `None` if unavailable."""
     root = support_cache_root()
     return None if root is None else root / "rocq-compile-cache"
+
+
+def graded_replay_cache_root() -> Path | None:
+    """Return the persistent native graded source replay cache root, or `None` if unavailable."""
+    root = support_cache_root()
+    return None if root is None else root / "graded-replay-cache"
 
 
 def compiler_sha256(compiler: Sequence[str]) -> str | None:

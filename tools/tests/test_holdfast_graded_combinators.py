@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for derived distributive modality combinators (Q25bz)."""
 
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -371,7 +370,7 @@ public Unit RelocateUnion<ghost usize M, ghost usize N>(
             unit = directory / "ModeCrossRelocCheck.v"
             unit.write_text(unit_text, encoding="utf-8")
             compiler = [*proofenv.rocq_command(), "-q"]
-            res = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True, text=True, check=False, timeout=180)
+            res = rocq_cache.compile_cached_unit(directory, unit.name, compiler=compiler, timeout=180)
             ensure(res.returncode == 0, f"Rocq replay failed:\n{res.stdout}\n{res.stderr}")
             solver_ledger.audit(res.stdout, len(thms), "HoldFast_ModeCrossReloc", ())
             units = ["HoldFastPrelude", "ModeCrossRelocCheck"] if used_prelude else ["ModeCrossRelocCheck"]

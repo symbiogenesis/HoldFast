@@ -8,11 +8,12 @@ import contextlib
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -21,12 +22,15 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TextIO, cast, override
 
+from filelock import FileLock
+
 from toolchain import graded_demand_graph, parser, proofenv, rocq_cache
 from toolchain import graded_inference as gi
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_intrinsics import _IntrinsicsMixin
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder, syntax_nodes
 from toolchain.elaborate_types import Node
+from toolchain.hashing import file_sha256_many, sha256_bytes
 from toolchain.source_file import ensure_unchanged, read_source
 
 
@@ -4498,10 +4502,19 @@ def _certificate(
         "          end",
         "      end",
         "  end.",
+        f"Fixpoint _apply_top_checks_aux (specs : list (list nat * list (grade {d_name}) * list (option (grade {d_name}))))",
+        f"    (reps : list (result (list (list (grade {d_name}))) (grade_error {d_name})))",
+        f"    : list (result (list (list (grade {d_name}))) (grade_error {d_name})) :=",
+        "  match specs, reps with",
+        "  | (uids, es, er) :: srest, r :: rrest => _check_open_with_top uids es er r :: _apply_top_checks_aux srest rrest",
+        "  | _, _ => []",
+        "  end.",
     ])
 
+    all_non_core = all(defn.context != "core" for defn in definitions)
     closed_reports: list[str] = []
     open_reports: list[str] = []
+    top_specs: list[str] = []
     symbolic_checks: list[str] = []
     symbolic_sum_demands: list[str] = []
 
@@ -4525,9 +4538,11 @@ def _certificate(
                 f"Some ({er})" if er is not None else "None"
                 for er in defn.open_expected_r
             ) + "]"
-            closed_reports.append(
-                f"(_check_open_with_top {uids_str} {es_str} {er_str} {open_call})"
-            )
+            top_specs.append(f"({uids_str}, {es_str}, {er_str})")
+            if not all_non_core:
+                closed_reports.append(
+                    f"(_check_open_with_top {uids_str} {es_str} {er_str} {open_call})"
+                )
         for demand, span in defn.symbolic_sum_demands:
             if domain in (GradeDomain.EXACT, GradeDomain.BOUND):
                 symbolic_sum_demands.append(_to_rocq_bound_expr(demand))
@@ -4574,18 +4589,32 @@ def _certificate(
                 symbolic_checks.append(f"(@gexpr_eqb {d_name} {g_act} {g_exp})")
 
     _ = grade_ty
-    lines.extend([
-        f"Definition source_checks : list (result (list (list (grade {d_name}))) (grade_error {d_name})) :=",
-        f"  [{'; '.join(closed_reports)}].",
-        f"Definition source_reports : list (result (list (list (grade {d_name}))) (grade_error {d_name})) :=",
-        f"  [{'; '.join(open_reports)}].",
-        f"Definition source_symbolic : list bool := [{'; '.join(symbolic_checks)}].",
-        "Set Printing Width 100000.",
-        "Set Printing Depth 100000.",
-        "Eval vm_compute in source_checks.",
-        "Eval vm_compute in source_reports.",
-        "Eval vm_compute in source_symbolic.",
-    ])
+    if all_non_core:
+        specs_lit = f"[{'; '.join(top_specs)}]"
+        lines.extend([
+            f"Definition source_reports : list (result (list (list (grade {d_name}))) (grade_error {d_name})) :=",
+            f"  [{'; '.join(open_reports)}].",
+            f"Definition source_checks : list (result (list (list (grade {d_name}))) (grade_error {d_name})) :=",
+            f"  _apply_top_checks_aux {specs_lit} source_reports.",
+            f"Definition source_symbolic : list bool := [{'; '.join(symbolic_checks)}].",
+            "Set Printing Width 100000.",
+            "Set Printing Depth 100000.",
+            f"Eval vm_compute in (let r := source_reports in [_apply_top_checks_aux {specs_lit} r; r]).",
+            "Eval vm_compute in source_symbolic.",
+        ])
+    else:
+        lines.extend([
+            f"Definition source_checks : list (result (list (list (grade {d_name}))) (grade_error {d_name})) :=",
+            f"  [{'; '.join(closed_reports)}].",
+            f"Definition source_reports : list (result (list (list (grade {d_name}))) (grade_error {d_name})) :=",
+            f"  [{'; '.join(open_reports)}].",
+            f"Definition source_symbolic : list bool := [{'; '.join(symbolic_checks)}].",
+            "Set Printing Width 100000.",
+            "Set Printing Depth 100000.",
+            "Eval vm_compute in source_checks.",
+            "Eval vm_compute in source_reports.",
+            "Eval vm_compute in source_symbolic.",
+        ])
     if symbolic_sum_demands:
         if isinstance(domain, GradeDomain) and domain in _MODAL_NONZERO_SPECS:
             modal_dom, nonzero_b, _, _ = _MODAL_NONZERO_SPECS[domain]
@@ -4598,9 +4627,10 @@ def _certificate(
                 f"Definition source_sum_demands : list BoundExpr := [{'; '.join(symbolic_sum_demands)}].",
                 "Eval vm_compute in map bound_expr_positiveb source_sum_demands.",
             ])
+    symbolic_proof = "Proof. vm_compute. reflexivity. Qed." if symbolic_checks else "Proof. reflexivity. Qed."
     lines.extend([
         "Example source_symbolic_ok : forallb (fun b => b) source_symbolic = true.",
-        "Proof. vm_compute. reflexivity. Qed.",
+        symbolic_proof,
     ])
     if symbolic_sum_demands:
         if isinstance(domain, GradeDomain) and domain in _MODAL_NONZERO_SPECS:
@@ -4848,12 +4878,27 @@ def _raise_decoded_grade_error(
 def _verdict(lowerer: _CoreLowerer, replay: subprocess.CompletedProcess[str]) -> list[list[list[object]]]:
     evals = _extract_vm_evals(replay.stdout)
     sum_spans = [span for defn in lowerer.definitions for _, span in defn.symbolic_sum_demands]
-    if len(evals) < 2 or (sum_spans and len(evals) < 4):
-        raise RuntimeError(f"graded core replay gave incomplete verdict: {replay.stderr.strip()}")
-    closed_eval = cast("list[object]", evals[0])
-    open_eval = cast("list[object]", evals[1])
-    symbolic_eval = cast("list[object]", evals[2]) if len(evals) >= 3 else []
-    sum_eval = cast("list[object]", evals[3]) if sum_spans else []
+    all_non_core = all(defn.context != "core" for defn in lowerer.definitions)
+    if all_non_core:
+        if (
+            len(evals) < 2
+            or not isinstance(evals[0], list)
+            or len(evals[0]) != 2
+            or (sum_spans and len(evals) < 3)
+        ):
+            raise RuntimeError(f"graded core replay gave incomplete verdict: {replay.stderr.strip()}")
+        pair = cast("list[list[object]]", evals[0])
+        closed_eval = pair[0]
+        open_eval = pair[1]
+        symbolic_eval = cast("list[object]", evals[1])
+        sum_eval = cast("list[object]", evals[2]) if sum_spans else []
+    else:
+        if len(evals) < 2 or (sum_spans and len(evals) < 4):
+            raise RuntimeError(f"graded core replay gave incomplete verdict: {replay.stderr.strip()}")
+        closed_eval = cast("list[object]", evals[0])
+        open_eval = cast("list[object]", evals[1])
+        symbolic_eval = cast("list[object]", evals[2]) if len(evals) >= 3 else []
+        sum_eval = cast("list[object]", evals[3]) if sum_spans else []
 
     for defn, closed_item in zip(lowerer.definitions, closed_eval, strict=True):
         tag, payload = _unwrap_result_item(closed_item)
@@ -4930,16 +4975,28 @@ def _pinned_theorems(lowerer: _CoreLowerer, rows: list[list[list[object]]]) -> s
     pinned_closed = "; ".join("Ok [[]; []; []]" for _ in rows)
     # Acceptance and soundness consume the checked row equalities without
     # evaluating the source checker again.
-    pinned_theorems = (
-        f"Example source_checks_match : source_checks = [{pinned_closed}].\n"
-        "Proof. vm_compute. reflexivity. Qed.\n"
-        f"Example source_rows_match : source_reports = [{pinned_open}].\n"
-        "Proof. vm_compute. reflexivity. Qed.\n"
-        "Example source_checks_ok : forallb accepted source_checks = true.\n"
-        "Proof. rewrite source_checks_match. reflexivity. Qed.\n"
-        "Example source_replays : forallb accepted source_reports = true.\n"
-        "Proof. rewrite source_rows_match. reflexivity. Qed.\n"
-    )
+    if all(defn.context != "core" for defn in lowerer.definitions):
+        pinned_theorems = (
+            f"Example source_rows_match : source_reports = [{pinned_open}].\n"
+            "Proof. vm_compute. reflexivity. Qed.\n"
+            f"Example source_checks_match : source_checks = [{pinned_closed}].\n"
+            "Proof. unfold source_checks. rewrite source_rows_match. vm_compute. reflexivity. Qed.\n"
+            "Example source_checks_ok : forallb accepted source_checks = true.\n"
+            "Proof. rewrite source_checks_match. reflexivity. Qed.\n"
+            "Example source_replays : forallb accepted source_reports = true.\n"
+            "Proof. rewrite source_rows_match. reflexivity. Qed.\n"
+        )
+    else:
+        pinned_theorems = (
+            f"Example source_checks_match : source_checks = [{pinned_closed}].\n"
+            "Proof. vm_compute. reflexivity. Qed.\n"
+            f"Example source_rows_match : source_reports = [{pinned_open}].\n"
+            "Proof. vm_compute. reflexivity. Qed.\n"
+            "Example source_checks_ok : forallb accepted source_checks = true.\n"
+            "Proof. rewrite source_checks_match. reflexivity. Qed.\n"
+            "Example source_replays : forallb accepted source_reports = true.\n"
+            "Proof. rewrite source_rows_match. reflexivity. Qed.\n"
+        )
     last_defn = lowerer.definitions[-1]
     last_idx = last_defn.index
     if last_defn.context == "core":
@@ -5175,10 +5232,11 @@ class SharedReplayContext:
     """Reusable Rocq support and replay session for one source, package, or command process."""
 
     def __init__(self, stack: ExitStack, *, prefix: str = "holdfast-graded-pkg-",
-                 compiler: list[str] | None = None) -> None:
+                 compiler: list[str] | None = None, use_cache: bool = False) -> None:
         self._stack = stack
         self._prefix = prefix
         self._compiler = compiler
+        self._use_cache = use_cache
         self._directory: Path | None = None
         self._hashes: dict[str, str] = {}
         self.session: _PersistentRocqSession | None = None
@@ -5209,13 +5267,38 @@ class SharedReplayContext:
     def replay(
         self, root: Path, lowerer: _CoreLowerer, certificate: str, *, batch_only: bool = False,
     ) -> tuple[dict[str, str], list[list[object]], str]:
+        compiler = self._compiler if self._compiler is not None else proofenv.rocq_command()
+        self._compiler = compiler
+        deadline = REPLAY_DEADLINE.get()
+        if deadline is not None and deadline - time.monotonic() <= 0:
+            raise subprocess.TimeoutExpired(compiler, 0)
+
+        cache_info: tuple[Path, str] | None = None
+        support_hashes: dict[str, str] | None = None
+        if self._use_cache and not batch_only and _replay_cache_allowed():
+            support_hashes = _support_hashes(root)
+            cache_info = _replay_cache_key(compiler, support_hashes, lowerer, certificate)
+            if cache_info is not None:
+                cache_root, replay_key = cache_info
+                cached = _read_replay_cache(cache_root / replay_key, replay_key)
+                if cached is not None:
+                    return support_hashes, cached[0], cached[1]
+
         compiler, directory, hashes = self._prepare(root)
         top_cmd = (None if batch_only or not certificate.startswith(_CERT_HEADER)
                    else _rocq_top_command(compiler))
         if top_cmd is None:
             demand, checked = _replay(compiler, directory, lowerer, certificate)
         else:
-            demand, checked = self._session_for(top_cmd, directory).replay(lowerer, certificate)
+            try:
+                demand, checked = self._session_for(top_cmd, directory).replay(lowerer, certificate)
+            except Exception as error:
+                self._close_session()
+                if not self._use_cache or isinstance(error, (HoldFastError, subprocess.TimeoutExpired)):
+                    raise
+                demand, checked = _replay(compiler, directory, lowerer, certificate)
+        if cache_info is not None:
+            _write_replay_cache(cache_info[0], cache_info[1], demand, checked)
         return hashes, demand, checked
 
 
@@ -5225,40 +5308,36 @@ _CHECK_SESSION: tuple[tuple[Path, tuple[str, ...]], SharedReplayContext] | None 
 
 
 def _close_check_session() -> None:
+    global _CHECK_SESSION  # noqa: PLW0603
     with _CHECK_SESSION_LOCK, suppress(Exception):
+        _CHECK_SESSION = None
         _CHECK_SESSION_STACK.close()
 
 
 atexit.register(_close_check_session)
 
 
+def _default_replay_context(
+    root: Path, compiler: list[str] | None = None, *, prefix: str = "holdfast-graded-source-",
+) -> SharedReplayContext:
+    global _CHECK_SESSION  # noqa: PLW0603
+    active_compiler = compiler if compiler is not None else proofenv.rocq_command()
+    key = root.resolve(), tuple(active_compiler)
+    with _CHECK_SESSION_LOCK:
+        if _CHECK_SESSION is None or _CHECK_SESSION[0] != key:
+            _close_check_session()
+            _CHECK_SESSION = key, SharedReplayContext(
+                _CHECK_SESSION_STACK, prefix=prefix, compiler=active_compiler, use_cache=True,
+            )
+        return _CHECK_SESSION[1]
+
+
 def _replay_check(
     root: Path, compiler: list[str], lowerer: _CoreLowerer, certificate: str,
 ) -> tuple[dict[str, str], list[list[object]], str]:
-    global _CHECK_SESSION  # noqa: PLW0603
-    prefix = "holdfast-graded-source-"
-    top_cmd = _rocq_top_command(compiler) if certificate.startswith(_CERT_HEADER) else None
-    if top_cmd is not None:
-        key = root.resolve(), tuple(compiler)
-        with _CHECK_SESSION_LOCK:
-            if _CHECK_SESSION is None or _CHECK_SESSION[0] != key:
-                _close_check_session()
-                _CHECK_SESSION = key, SharedReplayContext(_CHECK_SESSION_STACK, prefix=prefix, compiler=compiler)
-            context = _CHECK_SESSION[1]
-            _, directory, hashes = context._prepare(root)
-            session = context._session_for(top_cmd, directory)
-            try:
-                demand, checked = session.replay(lowerer, certificate)
-            except Exception as error:
-                context._close_session()
-                if isinstance(error, (HoldFastError, subprocess.TimeoutExpired)):
-                    raise
-            else:
-                return hashes, demand, checked
-
-    with ExitStack() as stack:
-        context = SharedReplayContext(stack, prefix=prefix, compiler=compiler)
-        return context.replay(root, lowerer, certificate, batch_only=True)
+    context = _default_replay_context(root, compiler)
+    with _CHECK_SESSION_LOCK:
+        return context.replay(root, lowerer, certificate)
 
 
 def _replay(compiler: list[str], directory: Path, lowerer: _CoreLowerer,
@@ -5279,6 +5358,125 @@ def _replay(compiler: list[str], directory: Path, lowerer: _CoreLowerer,
     if verified.returncode:
         raise RuntimeError(f"graded demand certificate failed: {verified.stderr.strip()}")
     return rows[-1], certificate + pinned_theorems
+
+
+_ORIG_ROCQ_TOP_COMMAND = _rocq_top_command
+_ORIG_SESSION_REPLAY = _PersistentRocqSession.replay
+_ORIG_REPLAY = _replay
+
+
+def _replay_cache_allowed() -> bool:
+    return (
+        rocq_cache.unpatched_subprocess()
+        and _rocq_top_command is _ORIG_ROCQ_TOP_COMMAND
+        and _PersistentRocqSession.replay is _ORIG_SESSION_REPLAY
+        and _replay is _ORIG_REPLAY
+    )
+
+
+def _capture_graph_fingerprint(lowerer: _CoreLowerer) -> dict[str, object] | None:
+    graph = lowerer.capture_graph
+    if graph is None:
+        return None
+    direct_rows = (*graph.captures[graph.parameter_count:], graph.result)
+    return {
+        "parameter_count": graph.parameter_count,
+        "rows": [[[idx, row[idx]] for idx in sorted(row)] for row in direct_rows],
+    }
+
+
+def _support_hashes(root: Path) -> dict[str, str]:
+    paths = [root / "tools" / "rocq" / name for name in SUPPORT_FILES]
+    digests = file_sha256_many(paths)
+    return {name: digests[path] for name, path in zip(SUPPORT_FILES, paths, strict=True)}
+
+
+def _replay_cache_key(
+    compiler: Sequence[str],
+    support_hashes: dict[str, str],
+    lowerer: _CoreLowerer,
+    certificate: str,
+) -> tuple[Path, str] | None:
+    cache_root = rocq_cache.graded_replay_cache_root()
+    comp_digest = rocq_cache.compiler_sha256(compiler)
+    if cache_root is None or comp_digest is None:
+        return None
+    last_defn = lowerer.definitions[-1]
+    domain = lowerer.domain
+    dom_id: dict[str, object] = (
+        {"custom": True, "rocq_name": domain.rocq_name, "subgraded": domain.subgraded}
+        if isinstance(domain, CustomDomainSpec)
+        else {"custom": False, "value": domain.value}
+    )
+    identity = json.dumps(
+        {
+            "schema": 1,
+            "compiler_sha256": comp_digest,
+            "compiler_args": list(compiler[1:]),
+            "support": support_hashes,
+            "certificate_sha256": sha256_bytes(certificate.encode("utf-8")),
+            "capture": _capture_graph_fingerprint(lowerer),
+            "last_context": last_defn.context,
+            "last_index": last_defn.index,
+            "domain": dom_id,
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    return cache_root, sha256_bytes(identity.encode("utf-8"))
+
+
+def _read_replay_cache(entry: Path, key: str) -> tuple[list[list[object]], str] | None:
+    receipt_path = entry / "receipt.json"
+    if not receipt_path.is_file():
+        return None
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(receipt, dict) or receipt.get("key") != key:
+        return None
+    demand = receipt.get("demand")
+    checked = receipt.get("checked")
+    checked_digest = receipt.get("checked_sha256")
+    if (
+        not isinstance(demand, list)
+        or not isinstance(checked, str)
+        or not isinstance(checked_digest, str)
+        or sha256_bytes(checked.encode("utf-8")) != checked_digest
+    ):
+        return None
+    return cast("list[list[object]]", demand), checked
+
+
+def _write_replay_cache(
+    cache_root: Path, key: str, demand: list[list[object]], checked: str,
+) -> None:
+    cache_root.mkdir(parents=True, exist_ok=True)
+    entry = cache_root / key
+    with FileLock(cache_root / f"{key}.lock", timeout=60):
+        if _read_replay_cache(entry, key) is not None:
+            return
+        shutil.rmtree(entry, ignore_errors=True)
+        stage = Path(tempfile.mkdtemp(prefix=f"stage-{key}-", dir=cache_root))
+        try:
+            (stage / "receipt.json").write_text(
+                json.dumps(
+                    {
+                        "key": key,
+                        "demand": demand,
+                        "checked": checked,
+                        "checked_sha256": sha256_bytes(checked.encode("utf-8")),
+                    },
+                    sort_keys=True,
+                ),
+                encoding="utf-8",
+                newline="\n",
+            )
+            stage.replace(entry)
+        except BaseException:
+            shutil.rmtree(stage, ignore_errors=True)
+            raise
 
 
 def _core_dependency_row(env_params: list[_Parameter], counts: list[object]) -> list[dict[str, object]]:
@@ -5342,12 +5540,13 @@ class ModuleReplay:
         self.root = root
         self.protocol = protocol
         self.syntax = syntax
+        _ = stack
         self.resolve_box = resolve_box
         self.resolve_record = resolve_record
         self.infer_grades = infer_grades
         self._uid_counter = uid_counter
         self.context = (shared_context if shared_context is not None else
-                        SharedReplayContext(stack, prefix="holdfast-graded-module-"))
+                        _default_replay_context(root))
         self.custom_domains: dict[str, CustomDomainSpec] = dict(custom_domains or {})
         declarations = cast("list[Node]", syntax["declarations"])
         self.modal_type_names = {"bool", *(

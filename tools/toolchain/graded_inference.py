@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import heapq
 import re
-import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -1106,13 +1105,10 @@ def replay_semiring_proof(
             encoding="utf-8",
             newline="\n",
         )
-        compiled = subprocess.run(
-            [*compiler, unit.name],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
+        compiled = rocq_cache.compile_cached_unit(
+            directory,
+            unit.name,
+            compiler=compiler,
             timeout=timeout,
         )
         if compiled.returncode != 0:

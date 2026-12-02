@@ -5,13 +5,13 @@ import contextlib
 import hashlib
 import io
 import json
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
 
 from tests.graded_certificate import verify_source_certificate
 from tests.harness import TOOLS, Case, ensure
+from tests.test_holdfast_graded import _closed_assumption_script
 from toolchain import proofenv, rocq_cache, solver_ledger
 from toolchain.cli.holdfast_parser import main as parser_main
 
@@ -61,11 +61,14 @@ def _replay() -> None:
         directory = Path(temporary)
         rocq_cache.materialize_repo_units(TOOLS.parent, directory, _SUPPORT, compiler=compile_unit)
         audit = directory / "ModalAudit.v"
-        audit.write_text("Require Import graded_modal.\n" + "".join(
-            f"Print Assumptions GradedModal.{name}.\n" for name in _AUDITED), encoding="utf-8")
-        report = subprocess.run([*compile_unit, audit.name], cwd=directory, capture_output=True,
-                                text=True, encoding="utf-8", check=True, timeout=180)
-        solver_ledger.audit(report.stdout, len(_AUDITED), "GradedModal", ())
+        audit.write_text(
+            "Require Import graded_modal.\n"
+            + _closed_assumption_script(f"GradedModal.{name}" for name in _AUDITED),
+            encoding="utf-8",
+        )
+        report = rocq_cache.compile_cached_unit(directory, audit.name, compiler=compile_unit, timeout=180)
+        ensure(report.returncode == 0, report.stderr)
+        solver_ledger.audit(report.stdout, 1, "GradedModal", ())
         rocq_cache.check_kernel(directory, ["graded_modal"])
 
 
@@ -298,8 +301,7 @@ Proof. reflexivity. Qed.
 Print Assumptions open_nested_doubles.
 """, directory)
         proof.write_text(unit_text, encoding="utf-8")
-        kernel = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
-                                capture_output=True, text=True, encoding="utf-8", check=False, timeout=30)
+        kernel = rocq_cache.compile_cached_unit(directory, proof.name, timeout=30)
         ensure(kernel.returncode == 0, kernel.stderr)
         solver_ledger.audit(kernel.stdout, 1, "GradedModalGeneral", ())
 
@@ -341,8 +343,7 @@ Proof. reflexivity. Qed.
 Print Assumptions exact_choice_runs.
 """, directory)
         proof.write_text(unit_text, encoding="utf-8")
-        kernel = subprocess.run([*proofenv.rocq_command(), "-q", proof.name], cwd=directory,
-                                capture_output=True, text=True, encoding="utf-8", check=False, timeout=30)
+        kernel = rocq_cache.compile_cached_unit(directory, proof.name, timeout=30)
         ensure(kernel.returncode == 0, kernel.stderr)
         solver_ledger.audit(kernel.stdout, 1, "GradedSums", ())
 
@@ -497,8 +498,8 @@ public definition Nat Choose<grade q : DemandDomain>(
             + "".join(f"Print Assumptions GradedDomains.{name}.\n" for name in nonzero_thms),
             encoding="utf-8",
         )
-        audited = subprocess.run([*compile_unit, audit.name], cwd=directory, capture_output=True,
-                                 text=True, encoding="utf-8", check=True, timeout=60)
+        audited = rocq_cache.compile_cached_unit(directory, audit.name, compiler=compile_unit, timeout=60)
+        ensure(audited.returncode == 0, audited.stderr)
         solver_ledger.audit(audited.stdout, len(nonzero_thms), "GradedDomainsNonzero", ())
 
 

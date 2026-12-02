@@ -3586,41 +3586,39 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
     package_instances: dict[str, list[_ImplInstance]] = {}
     instance_variable_types: dict[int, _Term] = {}
     generated_size = len(_PRELUDE.encode("utf-8")) if linked_proofs and output_limit is not None else 0
-    with ExitStack() as pkg_grade_stack:
-        graded_context = graded_source.SharedReplayContext(pkg_grade_stack)
-        for mname in topo:
-            try:
-                prepared, _ = decoded.pop(mname)
-                if observe_borrow_origins:
-                    prepared.elaborator.borrow_origin_observations = []
-                elab, elaborator = _elaborate_module(
-                    prepared, available_modules=available, require_word_proofs=require_word_proofs,
-                    linked_proofs=linked_proofs,
-                    package_scope=scopes[mname] if scopes is not None else None, navigation=navigation,
-                    enable_zero_type_use_skip=enable_zero_type_use_skip, graded_context=graded_context,
-                    origins=inspection_origins.get(mname) if inspection_origins is not None else None,
-                )
-                if telemetry is not None:
-                    telemetry[mname] = (elaborator.substitute_calls, elaborator.substitute_skips)
-                if scopes is not None:
-                    # Compare instances from siblings even when no module imports them together.
-                    elaborator.types.update(instance_variable_types)
-                    for interface, instance in elaborator.local_instances:
-                        prior = package_instances.setdefault(interface, [])
-                        if any(elaborator._impl_instances_overlap(other, instance) for other in prior):
-                            raise elaborator.fail("type", f"overlapping instances for '{interface}' in locked closure")
-                        prior.append(instance)
-                        for variable in instance.generic_vars:
-                            key = cast("int", variable.value)
-                            instance_variable_types[key] = elaborator.types[key]
-                if output_limit is not None:
-                    generated_size += len(elab.gallina.encode("utf-8"))
-                    if generated_size > output_limit:
-                        raise elaborator.fail("limit", "combined package Gallina exceeds the output budget")
-            except HoldFastError as error:
-                raise HoldFastError(error.kind, error.line, error.column, f"module '{mname}': {error.message}") from error
-            available[mname] = elaborator
-            elaborations[mname] = elab
+    for mname in topo:
+        try:
+            prepared, _ = decoded.pop(mname)
+            if observe_borrow_origins:
+                prepared.elaborator.borrow_origin_observations = []
+            elab, elaborator = _elaborate_module(
+                prepared, available_modules=available, require_word_proofs=require_word_proofs,
+                linked_proofs=linked_proofs,
+                package_scope=scopes[mname] if scopes is not None else None, navigation=navigation,
+                enable_zero_type_use_skip=enable_zero_type_use_skip,
+                origins=inspection_origins.get(mname) if inspection_origins is not None else None,
+            )
+            if telemetry is not None:
+                telemetry[mname] = (elaborator.substitute_calls, elaborator.substitute_skips)
+            if scopes is not None:
+                # Compare instances from siblings even when no module imports them together.
+                elaborator.types.update(instance_variable_types)
+                for interface, instance in elaborator.local_instances:
+                    prior = package_instances.setdefault(interface, [])
+                    if any(elaborator._impl_instances_overlap(other, instance) for other in prior):
+                        raise elaborator.fail("type", f"overlapping instances for '{interface}' in locked closure")
+                    prior.append(instance)
+                    for variable in instance.generic_vars:
+                        key = cast("int", variable.value)
+                        instance_variable_types[key] = elaborator.types[key]
+            if output_limit is not None:
+                generated_size += len(elab.gallina.encode("utf-8"))
+                if generated_size > output_limit:
+                    raise elaborator.fail("limit", "combined package Gallina exceeds the output budget")
+        except HoldFastError as error:
+            raise HoldFastError(error.kind, error.line, error.column, f"module '{mname}': {error.message}") from error
+        available[mname] = elaborator
+        elaborations[mname] = elab
 
     if scopes is not None:
         _enforce_package_policies(topo, scopes, available)

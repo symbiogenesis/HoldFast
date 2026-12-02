@@ -32,9 +32,17 @@ def verify_source_certificate(directory: Path, kernel_hashes: dict[str, str],
         'Redirect "CertificateAssumptions" Print Assumptions source_rows_match.\n' + capture_audit,
         encoding="utf-8",
     )
-    subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True, check=True, timeout=30)
     audits = ("SoundnessAssumptions", "CertificateAssumptions")
-    for name in (*audits, "CaptureAssumptions") if capture_audit else audits:
+    audit_names = (*audits, "CaptureAssumptions") if capture_audit else audits
+    compiled = rocq_cache.compile_cached_unit(
+        directory,
+        unit.name,
+        compiler=compiler,
+        timeout=30,
+        redirect_outputs=tuple(f"{name}.out" for name in audit_names),
+    )
+    ensure(compiled.returncode == 0, compiled.stderr)
+    for name in audit_names:
         output = (directory / f"{name}.out").read_text(encoding="utf-8")
         solver_ledger.audit(output, 1, "GradedCoreSource", ())
 
