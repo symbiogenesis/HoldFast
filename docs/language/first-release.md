@@ -586,10 +586,15 @@ Gallina and C, reassembles controls, derives verdicts and error locations from
 transcripts, checks proof exports, replay records, and CompCert inputs, and
 compares regenerated C against the retained inventory. It checks the entire
 foundation inventory against the checkout and the retained assumption ledger,
-including the blocking producers and pending checks. It also checks the exact layout proof source, compiled objects and assumption
-and kernel audit records, and binds `lowering_provenance` (checked executable
-signatures, resolved helper calls and partial `usize` addition guards) to the
-generated Gallina and C.
+including the blocking producers and pending checks. It also checks the exact
+layout proof source, compiled objects and assumption and kernel audit records.
+Schema-2 `lowering_provenance` binds checked executable signatures, resolved
+helper calls, source and operand spans, operand representations and C
+expressions to the generated Gallina and C. The three partial `usize` addition
+sites carry six audited word equations. Four cover the checksum loop's
+represented indices. Each length comparison has an equation proved over every
+byte widened to `usize`. These equations prove agreement with checked addition
+for the modeled operands.
 The local artifact inventory limit is 4,096 entries and 256 MiB. Missing or
 substituted artifacts, contradictions, and changes during the run cause refusal.
 

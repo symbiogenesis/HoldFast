@@ -168,7 +168,7 @@ class _Elaborator(
         self.checked_scalar_calls: set[tuple[int, ...]] = set()
         self.checked_returned_ref_args: dict[tuple[int, ...], int] = {}
         self.scalar_callables: set[str] = set()
-        self.require_word_proofs = False
+        self.require_word_proofs: bool | frozenset[tuple[int, int]] = False
         self.uses_extent_bound = False
         self.uses_affine_bound = False
         self.word_proofs: dict[tuple[int, int, str], str] = {}
@@ -3239,7 +3239,7 @@ def _checked_elaboration(
     available_modules: dict[str, _Elaborator] | None = None,
     package_scope: PackageScope | None = None,
     navigation: Navigation | None = None,
-    require_word_proofs: bool = False,
+    require_word_proofs: bool | frozenset[tuple[int, int]] = False,
     infer_grades: bool = False,
     enable_zero_type_use_skip: bool = True,
     graded_context: graded_source.SharedReplayContext | None = None,
@@ -3266,7 +3266,7 @@ def _elaborate_module(
     available_modules: dict[str, _Elaborator] | None,
     package_scope: PackageScope | None,
     navigation: Navigation | None,
-    require_word_proofs: bool,
+    require_word_proofs: bool | frozenset[tuple[int, int]],
     enable_zero_type_use_skip: bool,
     linked_proofs: bool = False,
     infer_grades: bool = False,

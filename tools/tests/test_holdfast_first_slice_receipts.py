@@ -198,7 +198,7 @@ def _execution_variants(
 
 
 def _fixture_lowering(source: bytes, outputs: Path) -> dict[str, object]:
-    return {"schema": 1, "integer_arithmetic_and_literals": [], "executable_signatures": [],
+    return {"schema": 2, "integer_arithmetic_and_literals": [], "executable_signatures": [],
             "resolved_calls": [], "partial_word_guards": [], "source_sha256": slice_harness._sha256(source),
             "syntax_sha256": "a" * 64, "gallina_sha256": slice_harness._sha256((outputs / "FirstSlice.v").read_bytes()),
             "lowered_c_sha256": slice_harness._sha256((outputs / "first_slice.c").read_bytes())}
@@ -225,9 +225,11 @@ def _proof_fixture(root: Path, outputs: Path, *, trusted: bool = False,
     axiom = f"holdfast_solver_{names[16]}"
     prefix = (f"(* holdfast-solver-trust: {names[16]} at 12:7; retained test residual *)\n"
               f"Axiom {axiom} : True.\n" if trusted else "")
+    word_witness = "holdfast_word_12_17_0"
     gallina = f"Module {module}.\n" + prefix + "".join(
         f"Definition {name} : True := {axiom if trusted and index == 16 else 'I'}.\n"
-        for index, name in enumerate(names)) + f"End {module}.\n"
+        for index, name in enumerate(names)) + f"Lemma {word_witness} : True. Proof. exact I. Qed.\nEnd {module}.\n"
+    names.append(word_witness)
     (outputs / "FirstSlice.v").write_text(gallina, encoding="utf-8")
     corruption = (
         "\nDefinition holdfast_corrupted_check : @Corelib.Init.Logic.eq Corelib.Init.Datatypes.bool "
@@ -628,7 +630,7 @@ def _binding_checks() -> None:
              [{"kind": "assignment", "operation": "-", "width": "u8", "span": [0, 1], "c_expression": "(a - b)"}]),
             ("executable_signatures", [{"name": "PrepareAndValidatePacket", "span": [0, 1]}]),
             ("resolved_calls", [{"caller": "PrepareAndValidatePacket", "callee": "CopyPacketToDst"}]),
-            ("partial_word_guards", [{"declaration": "PrepareAndValidatePacket", "guard_theorem": "Tampered"}]),
+            ("partial_word_guards", [{"declaration": "PrepareAndValidatePacket", "guard_theorems": ["Tampered"]}]),
         ):
             changed_map = copy.deepcopy(report)
             cast("dict[str, object]", changed_map["lowering_provenance"])[key] = replacement

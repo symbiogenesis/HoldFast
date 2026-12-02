@@ -244,6 +244,11 @@ def math_exports(gallina: str) -> list[str]:
     return [match[1] for match in re.finditer(pattern, gallina, flags=re.MULTILINE)]
 
 
+def word_exports(gallina: str) -> list[str]:
+    """List the source-positioned word-equation witnesses in a standalone unit."""
+    return [match[1] for match in re.finditer(r"^Lemma (holdfast_word_[0-9]+_[0-9]+_[0-9]+) :", gallina, re.MULTILINE)]
+
+
 @dataclass(frozen=True)
 class TrustedObligation:
     """One obligation the kernel sees only as an assumption."""

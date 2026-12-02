@@ -927,9 +927,10 @@ class _IntrinsicsMixin:
     ) -> _Binding:
         ordinary = _apps(_constant(f"int_{operation}_{spec.name}"), *operands)
         result = _Binding(ordinary, spec.const)
-        if not self.require_word_proofs:
-            return result
         start, end = cast("list[int]", node["span"])
+        selection = self.require_word_proofs
+        if selection is False or (isinstance(selection, frozenset) and (start, end) not in selection):
+            return result
         variables = set().union(*(self.free(operand) for operand in operands))
         variable = next(iter(variables)) if len(variables) == 1 else None
         var_spec = self._int_spec(self.types[variable]) if variable is not None else None
@@ -942,6 +943,8 @@ class _IntrinsicsMixin:
         if not variables:
             statement = equality
             script = "reflexivity."
+        elif (widened := self._widened_byte_add_equation(operation, spec, operands)) is not None:
+            statement, script = widened
         elif variable is not None and var_spec is not None and var_spec.bits == 8:
             bound = f"holdfast_v{variable}"
             # Retain comparisons on the symbolic byte as hypotheses in the checked statement.
@@ -967,6 +970,30 @@ class _IntrinsicsMixin:
             name = f"{self.emission_prefix}_word_{start}_{end}_{len(self.word_proofs)}"
             self.word_proofs[key] = f"Lemma {name} : {statement}.\nProof. {script} Qed."
         return result
+
+    def _widened_byte_add_equation(
+        self: _Elaborator, operation: str, spec: _IntSpec, operands: tuple[_Term, ...],
+    ) -> tuple[str, str] | None:
+        if operation != "add" or spec.name != "usize":
+            return None
+        left, right = operands
+        head, arguments = self.spine(right)
+        if left.kind != "int" or head != _constant("int_from_u8_usize") or len(arguments) != 1:
+            return None
+        byte = _INT_SPECS["u8"]
+        if cast("int", left.value) > spec.max_val - byte.max_val:
+            return None
+        byte_tag = byte.tag
+        widening = self.render(head)
+        args = f"{self.render(left)} ({widening} holdfast_byte)"
+        ordinary = f"(holdfast_int_add {spec.tag} {args})"
+        checked = f"(holdfast_int_chk_add {spec.tag} {args})"
+        agrees = f"holdfast_int_agrees {spec.tag} {checked} {ordinary}"
+        statement = (f"forall holdfast_byte : holdfast_int {byte_tag}, "
+                     f"{checked} = holdfast_Result_Ok (holdfast_int {spec.tag}) holdfast_ArithmeticError {ordinary}")
+        script = ("intro holdfast_byte. apply holdfast_int_agrees_sound. "
+                  f"exact (holdfast_every_word_sound {byte_tag} (fun holdfast_byte => {agrees}) eq_refl holdfast_byte).")
+        return statement, script
 
     def _symbolic_word_equation(
         self: _Elaborator, operation: str, spec: _IntSpec, operands: tuple[_Term, ...],

@@ -938,7 +938,7 @@ def _packet_frontend_correspondence() -> None:
     root = TOOLS.parent
     provenance, _ = holdfast_first_slice._reconstruct_lowering(root, compiler_available=False)
     ensure(
-        provenance["gallina_sha256"] == "555e6c69448be0d085aa195050e2765253591c69003448a3c2e812577ae0dde6",
+        provenance["gallina_sha256"] == "5f247790c1599c64ec3997b70f8520071b462c3c5b1daa27420d5b37268eb524",
         f"unexpected FirstSlice.v SHA-256: {provenance['gallina_sha256']}",
     )
     ensure(
@@ -962,24 +962,37 @@ def _packet_frontend_correspondence() -> None:
     )
     guards = cast("list[dict[str, object]]", provenance["partial_word_guards"])
     ensure(
-        [(entry["declaration"], entry["operation"], entry["width"], entry["guard_theorem"]) for entry in guards] == [
-            ("ComputePacketChecksum", "+", "usize", "PacketSpanLayout.packet_usize_add_no_overflow"),
-            ("PrepareAndValidatePacket", "+", "usize", "PacketSpanLayout.packet_usize_add_no_overflow"),
-            ("PrepareAndValidatePacket", "+", "usize", "PacketSpanLayout.packet_usize_add_no_overflow"),
+        [(entry["declaration"], entry["operation"], entry["width"], entry["c_expression"]) for entry in guards] == [
+            ("ComputePacketChecksum", "+", "usize", "(4UL + i)"),
+            ("PrepareAndValidatePacket", "+", "usize", "(4UL + payloadLen)"),
+            ("PrepareAndValidatePacket", "+", "usize", "(4UL + payloadLen)"),
         ],
         f"unexpected partial_word_guards: {guards}",
     )
     source = (root / holdfast_first_slice.EXAMPLE).read_bytes()
+    witnesses = 0
+    for entry, right, count in zip(guards, (b"i", b"payloadLen", b"payloadLen"), (4, 1, 1), strict=True):
+        start, end = cast("list[int]", entry["span"])
+        left_span, right_span = cast("list[list[int]]", entry["operand_spans"])
+        ensure(source[start:end] == b"4 + " + right and source[slice(*left_span)] == b"4"
+               and source[slice(*right_span)] == right, "word equation lost its checked operands")
+        expected = [f"HoldFast_HoldFast_FirstSlice.holdfast_word_{start}_{end}_{i}"
+                    for i in range(witnesses, witnesses + count)]
+        ensure(entry["guard_theorems"] == expected, f"wrong word equations for {start}..{end}")
+        witnesses += count
+    overflowing = source.replace(b"4 + payloadLen > pkt.Length", b"0xFFFF_FFFF_FFFF_FFFFusize + payloadLen > pkt.Length")
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
+        parsed_overflowing = parser.parse_source(compiled, overflowing, surface=True)
     checked = holdfast_elaborate.elaborate(source, parsed)
+    with raises(ValueError, msg="lowering provenance accepted the packet with no word witnesses") as missing:
+        holdfast_first_slice._packet_lowering(source, parsed, checked, ())
+    ensure("do not cover the lowered operation sites" in str(missing.exception), str(missing.exception))
+    with raises(HoldFastError, msg="overflowing packet length addition was accepted") as overflow:
+        holdfast_first_slice._elaborate_packet(overflowing, parsed_overflowing)
+    ensure("integer addition on 'usize' may overflow" in overflow.exception.message, str(overflow.exception))
     with raises(ValueError, msg="unguarded u8 subtraction was accepted in provenance"):
-        holdfast_first_slice._lowering_provenance(
-            checked,
-            "",
-            [{"declaration": "Bad", "span": [0, 1], "kind": "binary", "operation": "-", "width": "u8",
-              "c_expression": "(a - b)"}],
-        )
+        holdfast_first_slice._packet_word_sites([{"span": [0, 1], "operation": "-", "width": "u8"}])
 
 
 def cases() -> list[Case]:
