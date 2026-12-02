@@ -9,6 +9,61 @@ Local Arguments Nat.eqb !_ !_ : simpl nomatch.
 
 Module GradedCoreMetatheory.
 
+Local Ltac fast_nat :=
+  solve
+  [ assumption
+  | reflexivity
+  | discriminate
+  | congruence
+  | apply Nat.le_refl
+  | apply Nat.le_0_l
+  | apply Nat.lt_0_succ
+  | apply Nat.lt_succ_diag_r
+  | match goal with
+    | H : _ < 0 |- _ => exfalso; exact (Nat.nlt_0_r _ H)
+    | H : S _ <= 0 |- _ => exfalso; exact (Nat.nle_succ_0 _ H)
+    | H : ?x < ?x |- _ => exfalso; exact (Nat.lt_irrefl _ H)
+    | H : ?x <> ?x |- _ => exfalso; exact (H eq_refl)
+    | H : S ?a < S ?b |- ?a < ?b => exact (proj1 (Nat.succ_lt_mono _ _) H)
+    | H : ?a < ?b |- S ?a < S ?b => exact (proj2 (Nat.succ_lt_mono _ _) H)
+    | H : S ?a <= S ?b |- ?a <= ?b => exact (proj1 (Nat.succ_le_mono _ _) H)
+    | H : ?a <= ?b |- S ?a <= S ?b => exact (proj2 (Nat.succ_le_mono _ _) H)
+    | H : ?a < ?b |- ?a <= ?b => exact (Nat.lt_le_incl _ _ H)
+    | H : ?a < ?b |- ?a < S ?b => exact (Nat.lt_lt_succ_r _ _ H)
+    | H : ?a <= ?b |- ?a <= S ?b => exact (Nat.le_le_succ_r _ _ H)
+    | H : ?a <= ?b |- ?a < S ?b => exact (proj2 (Nat.lt_succ_r _ _) H)
+    | H : ?a < S ?b |- ?a <= ?b => exact (proj1 (Nat.lt_succ_r _ _) H)
+    | H : S ?a <= ?b |- ?a < ?b => exact H
+    | H : ?a < ?b |- S ?a <= ?b => exact H
+    | H : ?a < ?b |- ?a <> ?b => exact (Nat.lt_neq _ _ H)
+    | H : ?a < ?b |- ?b <> ?a => exact (Nat.neq_sym _ _ (Nat.lt_neq _ _ H))
+    | H : ?a < ?b, H2 : ?b <= ?a |- _ => exfalso; exact (Nat.lt_nge _ _ H H2)
+    | H : ?a < ?b, H2 : ?b < ?a |- _ => exfalso; exact (Nat.lt_asymm _ _ H H2)
+    | H : S ?a = S ?b |- ?a = ?b => exact (Nat.succ_inj _ _ H)
+    | H : ?a = ?b |- S ?a = S ?b => exact (f_equal S H)
+    | H : S ?a <> S ?b |- ?a <> ?b => exact (fun Hneq => H (f_equal S Hneq))
+    | H : ?a <> ?b |- S ?a <> S ?b => exact (fun Hneq => H (Nat.succ_inj _ _ Hneq))
+    | |- ?a + 0 = ?a => exact (Nat.add_0_r a)
+    | |- ?a = ?a + 0 => exact (eq_sym (Nat.add_0_r a))
+    | |- ?a - 0 = ?a => exact (Nat.sub_0_r a)
+    | |- ?a = ?a - 0 => exact (eq_sym (Nat.sub_0_r a))
+    | |- ?a - ?a = 0 => exact (Nat.sub_diag a)
+    | |- ?a + S ?b = S (?a + ?b) => exact (Nat.add_succ_r a b)
+    | |- S (?a + ?b) = ?a + S ?b => exact (eq_sym (Nat.add_succ_r a b))
+    | |- ?a + ?b = ?b + ?a => exact (Nat.add_comm a b)
+    | |- ?a <= ?a + ?b => exact (Nat.le_add_r a b)
+    | |- ?b <= ?a + ?b => exact (Nat.le_add_l b a)
+    | H : ?a < ?b |- ?a < ?b + _ => exact (Nat.lt_le_trans _ _ _ H (Nat.le_add_r _ _))
+    | H : ?a <= ?b |- ?a <= ?b + _ => exact (Nat.le_trans _ _ _ H (Nat.le_add_r _ _))
+    | H : ?a < ?b, H2 : ?b < ?c |- ?a < ?c => exact (Nat.lt_trans _ _ _ H H2)
+    | H : ?a <= ?b, H2 : ?b <= ?c |- ?a <= ?c => exact (Nat.le_trans _ _ _ H H2)
+    | H : ?a < ?b, H2 : ?b <= ?c |- ?a < ?c => exact (Nat.lt_le_trans _ _ _ H H2)
+    | H : ?a <= ?b, H2 : ?b < ?c |- ?a < ?c => exact (Nat.le_lt_trans _ _ _ H H2)
+    end
+  ].
+
+Local Ltac lia := first [ fast_nat | Lia.lia ].
+
 Scheme CTypeDemand_ind_mut := Induction for CTypeDemand Sort Prop
   with CRecordFieldDemand_ind_mut := Induction for CRecordFieldDemand Sort Prop
   with CIdxListDemand_ind_mut := Induction for CIdxListDemand Sort Prop.

@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import List Arith.PeanoNat Bool.Bool.
 Require Import graded_pure graded_cbv.
 Import ListNotations GradedPure GradedCbv.
 
@@ -88,7 +88,7 @@ Proof.
   induction every as [|reads steps reads_count steps_count IH]; cbn.
   - reflexivity.
   - rewrite concat_app, count_occ_app, IH. cbn.
-    rewrite app_nil_r, reads_count. lia.
+    rewrite app_nil_r, reads_count. apply Nat.add_comm.
 Qed.
 
 Theorem evaluate_fold_captures : forall env binders base step base_row step_row,
