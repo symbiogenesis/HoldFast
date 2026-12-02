@@ -63,11 +63,12 @@ class AssemblyItem:
 class Assembler:
     def __init__(self, source: str, name: str = "<source>", *,
                  text_base: int = TEXT_BASE, data_base: int = DATA_BASE,
-                 externals: dict[str, int] | None = None) -> None:
+                 externals: dict[str, int] | None = None, section_limit: int | None = None) -> None:
         """Parse `source` for unit `name` with the given section bases and imported `externals`."""
         self.name = name
         self.text_base = text_base
         self.data_base = data_base
+        self.section_limit = section_limit
         self.externals: dict[str, int] = dict(externals or {})
         self.items: list[AssemblyItem] = []
         self.symbols: dict[str, int] = {}
@@ -230,7 +231,8 @@ class Assembler:
             self.constant_values[item.line] = self._eval(item.args[0], item, item.address)
 
     def _layout(self) -> None:
-        cursor = {".text": self.text_base, ".data": self.data_base}
+        bases = {".text": self.text_base, ".data": self.data_base}
+        cursor = bases.copy()
         for item in self.items:
             here = cursor[item.section]
             item.address = here
@@ -244,8 +246,12 @@ class Assembler:
             elif item.kind == "align":
                 boundary = self._eval(item.args[0], item, here)
                 if item.text != ".balign":
+                    if self.section_limit is not None and not 0 <= boundary < self.section_limit.bit_length():
+                        raise self._error(item.line, "alignment exponent exceeds the bounded section size")
                     boundary = 1 << boundary
                 item.size = (-here) % boundary
+            if self.section_limit is not None and not 0 <= item.size <= self.section_limit - (here - bases[item.section]):
+                raise self._error(item.line, "assembly exceeds the bounded section size")
             cursor[item.section] = here + item.size
 
     def _encode_item(self, item: AssemblyItem) -> bytes | None:
@@ -403,6 +409,7 @@ _BINARY_OPERATORS: dict[str, tuple[int, Callable[[int, int], int]]] = {
     "+": (5, operator.add), "-": (5, operator.sub),
     "*": (6, operator.mul), "/": (6, operator.floordiv), "%": (6, operator.mod),
 }
+_BOUNDED_EXPRESSION_BITS: Final = 128
 
 
 def _tokenize(text: str, asm: Assembler, line: int) -> list[Token]:
@@ -456,12 +463,18 @@ def _atom(tokens: list[Token], at: int, asm: Assembler, item: AssemblyItem,
 def _expr(tokens: list[Token], at: int, asm: Assembler, item: AssemblyItem, here: int,
           min_precedence: int = 1) -> tuple[int, int]:
     left, at = _atom(tokens, at, asm, item, here)
+    bounded = asm.section_limit is not None
+    if bounded and left.bit_length() > _BOUNDED_EXPRESSION_BITS:
+        raise asm._error(item.line, "constant exceeds the bounded expression width")
     while at < len(tokens):
-        operation = _BINARY_OPERATORS.get(tokens[at][1])
+        operator_text = tokens[at][1]
+        operation = _BINARY_OPERATORS.get(operator_text)
         if operation is None or operation[0] < min_precedence:
             break
         precedence, apply = operation
         right, at = _expr(tokens, at + 1, asm, item, here, precedence + 1)
+        if bounded and operator_text == "<<" and right > _BOUNDED_EXPRESSION_BITS:
+            raise asm._error(item.line, "left shift exceeds the bounded expression width")
         try:
             left = apply(left, right)
         except (ValueError, ZeroDivisionError) as error:
@@ -469,6 +482,8 @@ def _expr(tokens: list[Token], at: int, asm: Assembler, item: AssemblyItem, here
                 raise asm._error(item.line, f"invalid constant expression: {error}") from None
             # Layout may provisionally read zero for a forward label.
             left = 0
+        if bounded and left.bit_length() > _BOUNDED_EXPRESSION_BITS:
+            raise asm._error(item.line, "constant exceeds the bounded expression width")
     return left, at
 
 

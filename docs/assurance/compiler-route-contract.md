@@ -94,10 +94,11 @@ revision. The manifest reports the packet's deployed claims as pending.
 
 The protected-entry development report lists the ELF digest, linked entry and
 return path, and observed outcome for each bounded case. It states the machine,
-fixture caller, and development-linkage premises. Handoff verification derives
-the same case scope from the retained subject identities and reports its
-validation as an identity binding. Exact-image admission still requires the
-deployed-claim proofs and checks above.
+fixture caller, and development-linkage premises. Handoff verification
+reconstructs the case assembly, reassembles each exact ELF, checks the guard
+encodings and recovers the observations from the retained Sail transcripts.
+Exact-image admission still requires the deployed-claim proofs and checks
+above.
 
 For the packet, trace results, view authority and pre-metadata descriptor checks to proofs. Include foreign adapters in the evidence and cost ledger.
 Substituting host execution must reveal missing target evidence.

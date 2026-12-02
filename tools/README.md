@@ -242,9 +242,12 @@ use the verified `protected_entry.report_sha256` for `report_sha256` and
 
 The producer's `execution_scope` names the linked guard, the branch to the
 validator or refusal, and the return for each exact ELF digest. It also lists
-the instruction bound and machine, caller, and linkage premises. The handoff
-`--verify` result prints this scope as `protected_entry_scope` with
-`retained-subject-binding` validation.
+the instruction bound and machine, caller, and linkage premises. Handoff
+creation and verification reassemble the images from retained assembly and
+check the retained Sail logs against those images. The `--verify` result
+prints the recovered scope as `protected_entry_scope` with
+`retained-trace-replay` validation. Fresh compiler and Sail execution use
+`packet-protected-entry`.
 
 ```sh
 python3 tools/run.py holdfast-parser verifiedos-handoff \

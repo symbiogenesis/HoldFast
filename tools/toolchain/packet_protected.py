@@ -7,13 +7,14 @@ import tempfile
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from toolchain import commit_trace, dialect, env, first_slice, packet_entry
 from toolchain import compiler_diff as cd
 from toolchain import parser as holdfast_parser
 from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256, read_bounded, sha256_bytes
-from toolchain.jsonutil import unique_object
+from toolchain.jsonutil import canonical_bytes, unique_object
 
 GUARD = "__holdfast_packet_checked_entry"
 REFUSE = "__holdfast_packet_entry_refused"
@@ -39,6 +40,8 @@ REFUSAL = 1
 INSTRUCTION_LIMIT = 2_000
 REPORT_SCOPE = "compiled-development-protected-packet-entry"
 CASES = ("short", "overlap", "truncated")
+CASE_SYMBOLS = (GUARD, REFUSE, PACKET_BOUND_CHECK, RAW, RESUME, "tohost")
+SUBJECT_BYTES = 1024 * 1024
 
 SCENARIOS = {
     scenario.name: scenario for scenario in packet_entry.SCENARIOS
@@ -371,8 +374,7 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
             raise ValueError(f"packet protected entry case {case} failed: {verdict}, {htif}")
         elf_digests[case] = file_sha256(elf_path)
         results[case] = {**observe(case, records, labels),
-                         "symbols": {label: labels[label][1]
-                                     for label in (GUARD, REFUSE, PACKET_BOUND_CHECK, RAW, RESUME, "tohost")},
+                         "symbols": {label: labels[label][1] for label in CASE_SYMBOLS},
                          "assembly_sha256": file_sha256(asm_path),
                          "elf_sha256": elf_digests[case], "log_sha256": file_sha256(log),
                          "normalized_trace_digest": commit_trace.digest(records), "process": processes[0]}
@@ -396,6 +398,75 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
     return report
 
 
+def _read_subject(directory: Path, name: str, expected_sha256: object) -> bytes:
+    path = (directory / name).resolve()
+    if not path.is_relative_to(directory) or not path.is_file():
+        raise ValueError(f"protected-entry subject is missing or outside the report directory: {name}")
+    with path.open("rb") as stream:
+        raw = read_bounded(stream, SUBJECT_BYTES)
+    if len(raw) > SUBJECT_BYTES:
+        raise ValueError(f"protected-entry subject exceeds its byte bound: {name}")
+    if sha256_bytes(raw) != expected_sha256:
+        raise ValueError(f"protected-entry subject has a changed SHA-256: {name}")
+    return raw
+
+
+def _replay_case(
+    case: str, record: dict[str, object], directory: Path, producer_directory: Path,
+    component_assembly: str, simulator: str, profile: str, regenerated: Path,
+) -> str:
+    stream = assembly(case) + component_assembly
+    if _read_subject(directory, f"{case}.s", record.get("assembly_sha256")) != stream.encode("utf-8"):
+        raise ValueError(f"protected-entry {case} assembly differs from the caller and compiler stream")
+    linked = _read_subject(directory, f"{case}.elf", record.get("elf_sha256"))
+    labels: dict[str, tuple[str, int]] = {}
+    try:
+        refused, _ = cd.assemble(stream, case, regenerated, labels=labels, section_limit=SUBJECT_BYTES)
+    except (ValueError, ArithmeticError, RecursionError) as error:
+        raise ValueError(f"protected-entry {case} assembly is malformed: {error}") from error
+    if refused:
+        raise ValueError(f"protected-entry {case} assembly refused: {refused[0].detail or refused[0].name}")
+    if regenerated.read_bytes() != linked:
+        raise ValueError(f"protected-entry {case} ELF differs from the retained assembly")
+    verify_guard_elf(linked, labels)
+
+    log = _read_subject(directory, f"{case}.sail.log", record.get("log_sha256"))
+    process = record.get("process")
+    command = [simulator, "--config", profile, "--trace-commit", "--inst-limit", str(INSTRUCTION_LIMIT),
+               "--terminal-log", str(producer_directory / f"{case}.term"), str(producer_directory / f"{case}.elf")]
+    if (not isinstance(process, dict) or process.get("command") != command
+            or process.get("log") != str(producer_directory / f"{case}.sail.log")
+            or process.get("log_sha256") != record.get("log_sha256")
+            or type(process.get("returncode")) is not int or process["returncode"] != 0):
+        raise ValueError(f"protected-entry {case} simulator process subject or verdict changed")
+    first_slice._read_retained_stdout(process, raw=log)
+    verdict, code, records = first_slice.validate_simulator_transcript(
+        log.decode("utf-8"), process["returncode"], text=first_slice._linked_text(linked),
+    )
+    if (verdict, code) != ("pass", 0) or sum(row.startswith("I ") for row in records) > INSTRUCTION_LIMIT:
+        raise ValueError(f"protected-entry {case} simulator verdict or retirement bound changed")
+    tohost = labels["tohost"][1]
+    writes = []
+    for instruction, effects in packet_entry._instructions(records):
+        for row in effects:
+            parts = row.split()
+            if parts[0] == "W" and int(parts[1], 16) == tohost:
+                writes.append((instruction, int(parts[2]), int(parts[3]), int(parts[4], 16)))
+    store_pc = labels["__holdfast_halt"][1] - 4
+    store = dialect.encode("sd", [5, 0, 31], store_pc)
+    if writes != [(f"I {store_pc:016X} {store:08X}", 8, 0, 1)]:
+        raise ValueError(f"protected-entry {case} trace lacks its unique successful HTIF store")
+
+    expected = {
+        **observe(case, records, labels),
+        "symbols": {label: labels[label][1] for label in CASE_SYMBOLS},
+        "normalized_trace_digest": commit_trace.digest(records),
+    }
+    if canonical_bytes({key: record[key] for key in expected if key in record}) != canonical_bytes(expected):
+        raise ValueError(f"protected-entry {case} observation differs from the retained trace")
+    return sha256_bytes(linked)
+
+
 def bind_report(
     report_path: Path,
     *,
@@ -404,7 +475,7 @@ def bind_report(
     component_sha256: str,
     tool_identities: Mapping[str, dict[str, str] | None],
 ) -> BoundReport:
-    """Bind the protected-entry report and its retained replay subjects to the pilot."""
+    """Bind the protected-entry report and replay its retained development traces."""
     report_path = report_path.resolve(strict=True)
     if not report_path.is_file():
         raise ValueError(f"protected-entry report is not a regular file: {report_path}")
@@ -424,41 +495,32 @@ def bind_report(
         raise ValueError("protected-entry report source differs from the committed packet validator")
     if report.get("component_sha256") != component_sha256:
         raise ValueError("protected-entry packet_component.c differs from the checked packet lowering")
-    expected_tools = {
-        "ccomp": tool_identities.get("ccomp"),
-        "simulator": tool_identities.get("simulator"),
-        "configuration": tool_identities.get("profile"),
-    }
-    if None in expected_tools.values() or report.get("producers") != expected_tools:
+    ccomp, simulator, profile = (tool_identities.get(tool) for tool in ("ccomp", "simulator", "profile"))
+    expected_tools = {"ccomp": ccomp, "simulator": simulator, "configuration": profile}
+    if ccomp is None or simulator is None or profile is None or report.get("producers") != expected_tools:
         raise ValueError("protected-entry report tool identities differ from the packet replay")
 
     cases = report.get("cases")
     if not isinstance(cases, dict) or set(cases) != set(CASES):
         raise ValueError("protected-entry report requires short, overlap and truncated cases")
-    subjects: dict[str, object] = {
-        "packet_component.c": component_sha256,
-        "compiler/packet_component.i": report.get("preprocessed_sha256"),
-        "compiler/packet_component.s": report.get("component_assembly_sha256"),
-    }
-    for case in CASES:
-        record = cases[case]
-        if not isinstance(record, dict):
-            raise TypeError(f"protected-entry case {case} is malformed")
-        subjects[f"{case}.s"] = record.get("assembly_sha256")
-        subjects[f"{case}.elf"] = record.get("elf_sha256")
-        subjects[f"{case}.sail.log"] = record.get("log_sha256")
-
+    producer_directory = report.get("directory")
+    if not isinstance(producer_directory, str) or not Path(producer_directory).is_absolute():
+        raise ValueError("protected-entry report lacks its original producer directory")
     directory = report_path.parent
-    matched = {}
-    for name, expected in subjects.items():
-        path = (directory / name).resolve()
-        if not path.is_relative_to(directory) or not path.is_file():
-            raise ValueError(f"protected-entry subject is missing or outside the report directory: {name}")
-        digest = file_sha256(path)
-        if digest != expected:
-            raise ValueError(f"protected-entry subject has a changed SHA-256: {name}")
-        matched[name] = digest
-    elf_digests = {case: matched[f"{case}.elf"] for case in CASES}
+    _read_subject(directory, "packet_component.c", component_sha256)
+    _read_subject(directory, "compiler/packet_component.i", report.get("preprocessed_sha256"))
+    component_assembly = _read_subject(directory, "compiler/packet_component.s",
+                                       report.get("component_assembly_sha256")).decode("utf-8")
+    elf_digests = {}
+    with tempfile.TemporaryDirectory(prefix="holdfast-protected-entry-bindings-") as temporary:
+        for case in CASES:
+            record = cases[case]
+            if not isinstance(record, dict):
+                raise TypeError(f"protected-entry case {case} is malformed")
+            elf_digests[case] = _replay_case(
+                case, cast("dict[str, object]", record), directory, Path(producer_directory),
+                component_assembly, simulator["path"], profile["path"], Path(temporary) / f"{case}.elf",
+            )
     if ("execution_scope" in report
             and report["execution_scope"] != _execution_scope(elf_digests, validation="simulator-observed")):
         raise ValueError("protected-entry execution scope differs from the linked case inventory")
@@ -467,5 +529,5 @@ def bind_report(
             raise ValueError("protected-entry report changed during binding")
     return BoundReport(
         identity={"report": str(report_path), "report_sha256": sha256_bytes(raw)},
-        scope=_execution_scope(elf_digests, validation="retained-subject-binding"),
+        scope=_execution_scope(elf_digests, validation="retained-trace-replay"),
     )

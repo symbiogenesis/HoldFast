@@ -2076,8 +2076,11 @@ refuse the changed component.
 The protected-entry scope records the linked guard, validator or refusal,
 and return for each retained ELF digest, with its observation, instruction
 bound and machine, caller and linkage premises. Local CompCert and Sail replay
-produced the three development outcomes. The handoff verifier reports the scope
-as a retained subject binding and refuses a changed scope declaration.
+produced the three development outcomes. Handoff creation and verification
+reassemble the three development ELFs and recover the guard, branch, return
+and result observations from the retained Sail transcripts. The verifier
+refuses contradictory observations even when the report digest is recomputed.
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py) ·
 [Evidence contract](compiler-route-contract.md#evidence-for-each-deployed-claim)
 
 Q25ar remains open for external independently checked producer receipts and its

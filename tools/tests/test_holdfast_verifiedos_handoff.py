@@ -14,7 +14,10 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import first_slice, packet_protected, verifiedos_handoff
+from tests.test_holdfast_packet_protected import _trace
+from toolchain import commit_trace, first_slice, packet_protected, verifiedos_handoff
+from toolchain import compiler_diff as cd
+from toolchain.hashing import file_sha256
 from toolchain.jsonutil import json_digest
 
 INDEPENDENT_CASES = True
@@ -391,22 +394,29 @@ def _packet_receipt_bindings() -> None:
 
         entry_path = root / "report.json"
         entry_report: dict[str, object] = {
-            "scope": "compiled-development-protected-packet-entry",
+            "scope": packet_protected.REPORT_SCOPE,
             "producer_revision": verifiedos_handoff._git_revision(ROOT),
             "source_sha256": source_digest,
             "component_sha256": component_digest,
+            "directory": str(root),
             "producers": {"ccomp": tools["ccomp"], "simulator": tools["simulator"], "configuration": tools["profile"]},
         }
-        (root / "compiler").mkdir()
-        for field, name in (("preprocessed_sha256", "compiler/packet_component.i"),
-                            ("component_assembly_sha256", "compiler/packet_component.s")):
-            entry_report[field] = _write_packet_subject(root / name)
-        entry_report["cases"] = {
-            case: {field: _write_packet_subject(root / f"{case}.{suffix}") for field, suffix in (
-                ("assembly_sha256", "s"), ("elf_sha256", "elf"), ("log_sha256", "sail.log"),
-            )}
-            for case in ("short", "overlap", "truncated")
+        compiler = root / "compiler"
+        compiler.mkdir()
+        entry_report["preprocessed_sha256"] = _write_packet_subject(compiler / "packet_component.i")
+        component_stream = f"{packet_protected.RAW}:\naddi zero, zero, 0\nret\n"
+        component_assembly = compiler / "packet_component.s"
+        component_assembly.write_bytes(component_stream.encode("utf-8"))
+        entry_report["component_assembly_sha256"] = file_sha256(component_assembly)
+        cases = {
+            case: _write_protected_case(root, case, component_stream, tools)
+            for case in packet_protected.CASES
         }
+        entry_report["cases"] = cases
+        entry_report["execution_scope"] = packet_protected._execution_scope(
+            {case: cast("str", details["elf_sha256"]) for case, details in cases.items()},
+            validation="simulator-observed",
+        )
         _write_manifest(entry_path, entry_report)
         _expect_refusal(
             lambda: verifiedos_handoff.build_verifiedos_handoff(ROOT, protected_entry_path=entry_path),
@@ -424,7 +434,8 @@ def _packet_receipt_bindings() -> None:
             ensure(verified["protected_entry"] == protected_entry, "verification lost protected entry identity")
             scope = cast("dict[str, object]", verified["protected_entry_scope"])
             ensure(scope["endpoint"] == packet_protected.REPORT_SCOPE, "changed protected-entry endpoint")
-            ensure(scope["validation"] == "retained-subject-binding", "binding claimed simulator replay")
+            ensure(scope["validation"] == "retained-trace-replay", "verification did not replay retained traces")
+            ensure(verified["artifact_accepted"] is False, "development trace granted artifact acceptance")
             ensure(scope["instruction_limit"] == packet_protected.INSTRUCTION_LIMIT, "missing instruction bound")
             ensure(set(cast("dict[str, str]", scope["premises"])) == {"machine", "caller", "linkage"},
                    "verification omitted protected-entry premises")
@@ -462,14 +473,122 @@ def _packet_receipt_bindings() -> None:
             _write_packet_subject(component)
             _write_manifest(output, attached)
             _write_manifest(entry_path, entry_report)
-            (root / "short.elf").write_bytes(b"changed ELF")
+            short_elf = root / "short.elf"
+            original_elf = short_elf.read_bytes()
+            short_elf.write_bytes(b"changed ELF")
             _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "short.elf")
+            short_elf.write_bytes(original_elf)
+
+            _protected_replay_refusals(root, entry_path, entry_report, attached, output)
 
 
 def _write_packet_subject(path: Path) -> str:
     raw = path.name.encode("ascii")
     path.write_bytes(raw)
     return hashlib.sha256(raw).hexdigest()
+
+
+def _write_protected_case(
+    root: Path, case: str, component_stream: str, tools: dict[str, dict[str, str]],
+) -> dict[str, object]:
+    assembly = root / f"{case}.s"
+    elf = root / f"{case}.elf"
+    stream = packet_protected.assembly(case) + component_stream
+    assembly.write_bytes(stream.encode("utf-8"))
+    labels: dict[str, tuple[str, int]] = {}
+    refusals, _ = cd.assemble(stream, case, elf, labels=labels)
+    ensure(not refusals, f"protected-entry fixture assembly failed: {refusals}")
+    text = first_slice._linked_text(elf.read_bytes())
+    records = _trace(case, labels, text=text)
+    htif_store = labels["__holdfast_halt"][1] - 4
+    htif_at = htif_store - cd.asm.TEXT_BASE
+    store_word = int.from_bytes(text[htif_at:htif_at + 4], "little")
+    records.extend((f"I {htif_store:016X} {store_word:08X}", f"W {labels['tohost'][1]:016X} 8 0 0000000000000001"))
+    rows = []
+    order = 0
+    for record in records:
+        if record.startswith("I "):
+            rows.append(f"I {order} {record[2:]}")
+            order += 1
+        else:
+            rows.append(record)
+    log = root / f"{case}.sail.log"
+    command = [tools["simulator"]["path"], "--config", tools["profile"]["path"], "--trace-commit",
+               "--inst-limit", str(packet_protected.INSTRUCTION_LIMIT), "--terminal-log", str(root / f"{case}.term"),
+               str(elf)]
+    processes: list[dict[str, object]] = []
+    cd._observe_process(command, subprocess.CompletedProcess(command, 0, "\n".join([*rows, "SUCCESS", ""]), ""),
+                        log, processes)
+    return {
+        **packet_protected.observe(case, records, labels),
+        "symbols": {label: labels[label][1] for label in (
+            packet_protected.GUARD, packet_protected.REFUSE, packet_protected.PACKET_BOUND_CHECK,
+            packet_protected.RAW, packet_protected.RESUME, "tohost",
+        )},
+        "assembly_sha256": file_sha256(assembly),
+        "elf_sha256": file_sha256(elf),
+        "log_sha256": file_sha256(log),
+        "normalized_trace_digest": commit_trace.digest(records),
+        "process": processes[0],
+    }
+
+
+def _protected_replay_refusals(
+    root: Path, report_path: Path, report: dict[str, object], manifest: dict[str, object], manifest_path: Path,
+) -> None:
+    cases = cast("dict[str, dict[str, object]]", report["cases"])
+    short = cases["short"]
+
+    def verify_changed(changed: dict[str, object], expected: str) -> None:
+        _write_manifest(report_path, changed)
+        attachment = {"report": str(report_path), "report_sha256": file_sha256(report_path)}
+        _write_manifest(manifest_path, _resign({**manifest, "protected_entry": attachment}))
+        _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path), expected)
+
+    verify_changed({**report, "cases": {**cases, "short": {**short, "outcome": "descriptor-refused"}}},
+                   "observation differs")
+
+    log = root / "short.sail.log"
+    original_log = log.read_bytes()
+    lines = original_log.decode("utf-8").splitlines()
+    guard_pc = cast("int", short["guard_pc"])
+    guard_at = next(index for index, line in enumerate(lines) if f" {guard_pc:016X} " in line)
+    process = cast("dict[str, object]", short["process"])
+    for changed_rows, expected in (
+        ([*lines[:guard_at + 1], "R 80001000 1 0 00", *lines[guard_at + 1:]], "guard touched memory"),
+        ([*lines[:-2], lines[-1]], "HTIF"),
+    ):
+        changed_log = "\n".join([*changed_rows, ""]).encode("utf-8")
+        log.write_bytes(changed_log)
+        digest = file_sha256(log)
+        changed_short = {
+            **short, "log_sha256": digest,
+            "process": {**process, "log_sha256": digest, "stdout_bytes": len(changed_log), "stdout_sha256": digest},
+            "normalized_trace_digest": commit_trace.digest(commit_trace.normalize_records(changed_rows)),
+        }
+        verify_changed({**report, "cases": {**cases, "short": changed_short}}, expected)
+    log.write_bytes(original_log)
+
+    elf = root / "short.elf"
+    original_elf = elf.read_bytes()
+    elf.write_bytes(original_elf + b"changed executable bytes")
+    changed_short = {**short, "elf_sha256": file_sha256(elf)}
+    scope = packet_protected._execution_scope(
+        {case: file_sha256(root / f"{case}.elf") for case in cases}, validation="simulator-observed",
+    )
+    verify_changed({**report, "cases": {**cases, "short": changed_short}, "execution_scope": scope}, "ELF")
+    elf.write_bytes(original_elf)
+
+    padding = f"\n.data\n.space {packet_protected.SUBJECT_BYTES + 1}\n".encode("ascii")
+    component = root / "compiler" / "packet_component.s"
+    component.write_bytes(component.read_bytes() + padding)
+    padded_cases = {}
+    for case, details in cases.items():
+        assembly = root / f"{case}.s"
+        assembly.write_bytes(assembly.read_bytes() + padding)
+        padded_cases[case] = {**details, "assembly_sha256": file_sha256(assembly)}
+    verify_changed({**report, "component_assembly_sha256": file_sha256(component), "cases": padded_cases},
+                   "bounded section size")
 
 
 def _adversarial_refusals() -> None:

@@ -40,27 +40,37 @@ def _retired(pc: int, word: int = 0) -> str:
     return f"I {pc:016X} {word:08X}"
 
 
-def _trace(case: str) -> list[str]:
+def _trace(case: str, symbols: dict[str, tuple[str, int]] = SYMBOLS, *, text: memoryview | None = None) -> list[str]:
+    guard, refused, raw, resume = (
+        symbols[name][1] for name in (packet_protected.GUARD, packet_protected.REFUSE,
+                                     packet_protected.RAW, packet_protected.RESUME)
+    )
+    call = resume - 4
+
+    def linked(pc: int) -> str:
+        word = 0 if text is None else struct.unpack_from("<I", text, pc - BASE)[0]
+        return _retired(pc, word)
+
     scenario = packet_protected.SCENARIOS["short" if case == "truncated" else case]
     offset = scenario.packet_offset
     dst, pkt = bytes.fromhex(scenario.before), bytes.fromhex(scenario.packet)
     spans = packet_entry.SPAN_LAYOUT
     records = [
-        _retired(BASE), f"X 2 1 {FRAME:016X}", f"X 14 1 {GUARD:016X}",
+        linked(BASE), f"X 2 1 {FRAME:016X}", f"X 14 1 {guard:016X}",
         *(f"X {reg} 1 {FRAME + at:016X}" for _, reg, at, _, _ in packet_protected.ARGUMENTS),
         *_write(FRAME + 64, dst), *_write(FRAME + offset, pkt),
         *_write(DESTINATION, spans.pack(64, 64, len(dst), 1, 1, 1)),
         *_write(PACKET, spans.pack(offset, offset, len(pkt), 1, 1, 1)),
-        _retired(CALL, dialect.encode("cjalr", [1, 14, 0], CALL)), f"X 1 1 {RESUME:016X}",
+        _retired(call, dialect.encode("cjalr", [1, 14, 0], call)), f"X 1 1 {resume:016X}",
     ]
     truncated = case == "truncated"
-    for pc, word, effects in packet_protected._guard_steps(SYMBOLS, FRAME, truncated=truncated):
-        if truncated or pc < REFUSAL:
+    for pc, word, effects in packet_protected._guard_steps(symbols, FRAME, truncated=truncated):
+        if truncated or pc < refused:
             records.extend((_retired(pc, word), *effects))
     if not truncated:
-        records.extend((_retired(RAW), *_write(RESULT, b"\0" * 4 + b"\1\0\0\0"),
-                        _retired(RAW + 4, dialect.encode("cjalr", [0, 1, 0], RAW + 4))))
-    return [*records, _retired(RESUME)]
+        records.extend((linked(raw), *_write(RESULT, b"\0" * 4 + b"\1\0\0\0"),
+                        _retired(raw + 4, dialect.encode("cjalr", [0, 1, 0], raw + 4))))
+    return [*records, linked(resume)]
 
 
 def _outcomes() -> None:

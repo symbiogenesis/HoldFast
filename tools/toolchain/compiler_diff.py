@@ -193,7 +193,8 @@ def compose(stream: str, prologue: str = PROLOGUE) -> str:
 
 
 def assemble(stream: str, name: str, elf: Path, prologue: str = PROLOGUE, *,
-             labels: dict[str, tuple[str, int]] | None = None) -> tuple[list[Refusal], int]:
+             labels: dict[str, tuple[str, int]] | None = None,
+             section_limit: int | None = None) -> tuple[list[Refusal], int]:
     """Assemble prologue plus stream and return (refusals, byte_count).
     Collect all dialect/directive refusals before layout and operand checks. Write ELF only on success.
     """
@@ -204,7 +205,7 @@ def assemble(stream: str, name: str, elf: Path, prologue: str = PROLOGUE, *,
     if main_line is None:
         return [Refusal("symbol", "main", 0, "the stream defines no `main`")], 0
     try:
-        assembler = asm.Assembler(compose(stream, prologue), name)
+        assembler = asm.Assembler(compose(stream, prologue), name, section_limit=section_limit)
         sections, symbols, entry = assembler.assemble()
     except AsmError as exc:
         return [_layout_refusal(exc, stream, prologue.count("\n"))], 0
