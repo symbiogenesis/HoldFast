@@ -2031,7 +2031,7 @@ def _case(compiled: holdfast_parser.Build, case: Fixture, directory: Path, index
         f"\nDefinition holdfast_replay_check_{index} : Corelib.Init.Logic.eq "
         f"({module}.{expression}) ({expected}) := Corelib.Init.Logic.eq_refl ({expected}).\n"
         for index, (expression, expected) in enumerate(case.observations))
-    word_checks = re.findall(r"^Lemma (holdfast_word_[0-9]+_[0-9]+_[0-9]+) :", translated.gallina, flags=re.MULTILINE)
+    word_checks = solver_ledger.word_exports(translated.gallina)
     if case.word_expectations:
         _require(len(word_checks) == len(case.word_expectations), f"{case.name}: unexpected number of word equations")
         checks += f"\nImport {module}.\n"

@@ -12,9 +12,9 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
@@ -60,6 +60,7 @@ from toolchain.jsonutil import canonical_bytes, unique_object
 
 TIMEOUT: Final = 120
 EXAMPLE: Final = "examples/first_slice.hf"
+_PACKET_EXECUTABLES: Final = ("WritePacket8", "CopyPacketToDst", "ComputePacketChecksum", "PrepareAndValidatePacket")
 PACKET_LAYOUT: Final = "tools/rocq/packet_span_layout.v"
 PACKET_LAYOUT_THEOREMS: Final = (
     "represented_backing_byte",
@@ -921,39 +922,82 @@ def _derive_compilation(programs: object, files: dict[str, object], directory: P
     return compiler, entry_observations
 
 
-def _lowering_provenance(
-    checked: CheckedElaboration,
-    generated: str,
-    operations: list[dict[str, object]],
-    correspondence: dict[str, object] | None = None,
-) -> dict[str, object]:
-    partial_word_guards: list[dict[str, object]] = []
+def _packet_word_sites(operations: list[dict[str, object]]) -> dict[tuple[int, int], dict[str, object]]:
+    sites: dict[tuple[int, int], dict[str, object]] = {}
     for op in operations:
         if op.get("operation") in {"+", "-", "*", "/", "%"}:
             if op.get("operation") != "+" or op.get("width") != "usize":
                 raise ValueError(
                     f"partial word operation {op.get('operation')!r} ({op.get('width')}) lacks a checked guard theorem"
                 )
-            partial_word_guards.append({
-                "declaration": op["declaration"],
-                "span": op["span"],
-                "operation": op["operation"],
-                "width": op["width"],
-                "c_expression": op["c_expression"],
-                "guard_theorem": "PacketSpanLayout.packet_usize_add_no_overflow",
-            })
-    extra = correspondence or {}
+            start, end = cast("list[int]", op["span"])
+            if (start, end) in sites:
+                raise ValueError(f"packet word operation has repeated lowering at bytes {start}..{end}")
+            sites[start, end] = op
+    return sites
+
+
+def _lowering_provenance(
+    checked: CheckedElaboration,
+    generated: str,
+    operations: list[dict[str, object]],
+    correspondence: dict[str, object],
+    word_sites: dict[tuple[int, int], dict[str, object]],
+) -> dict[str, object]:
+    guards: dict[tuple[int, int], list[str]] = {}
+    module = gallina_module_name(checked.module)
+    for name in solver_ledger.word_exports(checked.gallina):
+        _, start, end, _ = name.rsplit("_", 3)
+        guards.setdefault((int(start), int(end)), []).append(f"{module}.{name}")
+    if guards.keys() != word_sites.keys():
+        raise ValueError("emitted packet word equations do not cover the lowered operation sites")
     return {
-        "schema": 1,
+        "schema": 2,
         "source_sha256": checked.source_sha256,
         "syntax_sha256": _sha256(checked.syntax),
         "gallina_sha256": _sha256(checked.gallina.encode()),
         "lowered_c_sha256": _sha256(generated.encode()),
         "integer_arithmetic_and_literals": operations,
-        "executable_signatures": extra.get("executable_signatures", []),
-        "resolved_calls": extra.get("resolved_calls", []),
-        "partial_word_guards": partial_word_guards,
+        "executable_signatures": correspondence["executable_signatures"],
+        "resolved_calls": correspondence["resolved_calls"],
+        "partial_word_guards": [
+            {**operation, "guard_theorems": guards[site]} for site, operation in word_sites.items()
+        ],
     }
+
+
+def _elaborate_packet(
+    source: bytes, parsed: object, *, phase: Callable[[str], AbstractContextManager[object]] = nullcontext,
+) -> CheckedElaboration:
+    def additions(value: object) -> Iterator[tuple[int, int]]:
+        if isinstance(value, dict):
+            kind = value.get("kind")
+            if kind in {"assert", "proof", "contract"}:
+                return
+            if kind == "binary" and _node_text(value["operator"]) == "+":
+                start, end = cast("list[int]", value["span"])
+                yield start, end
+            for child in value.values():
+                yield from additions(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from additions(child)
+
+    declarations = _extract_decl_map(parsed)
+    selection = frozenset(site for name in _PACKET_EXECUTABLES
+                          for site in additions(declarations.get(name, {}).get("body")))
+    return holdfast_elaborate._checked_elaboration(source, parsed, phase=phase, require_word_proofs=selection)[0]
+
+
+def _packet_lowering(
+    source: bytes, parsed: object, checked: CheckedElaboration, controls: tuple[tuple[int, str], ...],
+) -> tuple[dict[int, str], dict[str, object]]:
+    operations: list[dict[str, object]] = []
+    correspondence: dict[str, object] = {}
+    sources = _lower_c_variants(source, parsed, (0, *(check for check, _ in controls)),
+                                checked=checked, observations=operations, correspondence=correspondence)
+    word_sites = _packet_word_sites(operations)
+    return sources, _lowering_provenance(checked, sources[0], operations, correspondence, word_sites)
 
 
 def _reconstruct_lowering(
@@ -962,18 +1006,13 @@ def _reconstruct_lowering(
     source = (root / EXAMPLE).read_bytes()
     with holdfast_parser.cached_build(root) as local:
         parsed = holdfast_parser.parse_source(local, source, surface=True)
-    checked = holdfast_elaborate.elaborate(source, parsed)
-    operations: list[dict[str, object]] = []
-    correspondence: dict[str, object] = {}
     controls = PERTURBED_CASES if compiler_available else ()
-    sources = _lower_c_variants(source, parsed, (0, *(check for check, _ in controls)),
-                                checked=checked, observations=operations, correspondence=correspondence)
-    generated = sources[0]
+    sources, provenance = _packet_lowering(source, parsed, _elaborate_packet(source, parsed), controls)
     compiler_sources: dict[str, str] = {}
     if compiler_available:
-        compiler_sources["first_slice"] = _sha256(generated.encode())
+        compiler_sources["first_slice"] = _sha256(sources[0].encode())
         compiler_sources.update((name, _sha256(sources[check].encode())) for check, name in controls)
-    return _lowering_provenance(checked, generated, operations, correspondence), compiler_sources
+    return provenance, compiler_sources
 
 
 def _verify_retained_proof(root: Path, report: dict[str, object], directory: Path,
@@ -996,7 +1035,7 @@ def _verify_retained_proof(root: Path, report: dict[str, object], directory: Pat
     if (directory / "FirstSliceCorrupted.v").read_bytes() != _corrupted_proof(gallina).encode("utf-8"):
         raise ValueError("first-slice receipt corrupted proof differs from its declared subject")
     modules = re.findall(r"^Module ((?:HoldFast_|HoldFastEncoded_)[A-Za-z0-9_]+)\.$", gallina, flags=re.MULTILINE)
-    exports = solver_ledger.math_exports(gallina)
+    exports = [*solver_ledger.math_exports(gallina), *solver_ledger.word_exports(gallina)]
     if modules != [gallina_module_name("HoldFast.FirstSlice")] or len(set(exports)) != len(exports):
         raise ValueError("first-slice receipt Gallina module or exports are malformed")
     for suffix in (*EXPECTED_LAWS, *EXPECTED_CONTRACT_OBLIGATIONS, *EXPECTED_SCENARIO_THEOREMS):
@@ -1572,10 +1611,14 @@ def _lower_function_to_c(
             values.append(value)
         return values
 
-    def observed(node: dict[str, object], operation: str, width: str, expression: str) -> str:
+    def observed(node: dict[str, object], operation: str, width: str, expression: str,
+                 operands: list[dict[str, object]] | None = None) -> str:
         if observations is not None:
-            observations.append({"declaration": fname, "span": node["span"], "kind": node["kind"],
-                                 "operation": operation, "width": width, "c_expression": expression})
+            observation = {"declaration": fname, "span": node["span"], "kind": node["kind"],
+                           "operation": operation, "width": width, "c_expression": expression}
+            if operands is not None:
+                observation["operand_spans"] = [operand["span"] for operand in operands]
+            observations.append(observation)
         return expression
 
     def scalar_representation(node: dict[str, object]) -> str:
@@ -1647,8 +1690,10 @@ def _lower_function_to_c(
                 return observed(node, bit_op, width, expression)
             if op in {"+", "-", "*", "/", "%"}:
                 checked_op, width = integer_operation(node)
+                if any(scalar_representation(operand) != width for operand in operands):
+                    raise ValueError(f"packet integer operand representation disagrees with {width} at {node['span']}")
                 lhs, rhs = ordered(operands, prefix)
-                return observed(node, checked_op, width, f"({lhs} {checked_op} {rhs})")
+                return observed(node, checked_op, width, f"({lhs} {checked_op} {rhs})", operands)
             if op in {"==", "!="}:
                 left, right = map(scalar_representation, operands)
                 if left != right or left not in {"u8", "usize", "bool", "ValidationError"}:
@@ -1893,10 +1938,7 @@ def _lower_c_variants(
     required_callables = (
         ("ValidationError", "union"),
         ("ValidatedPacket", "record"),
-        ("WritePacket8", "function"),
-        ("CopyPacketToDst", "function"),
-        ("ComputePacketChecksum", "function"),
-        ("PrepareAndValidatePacket", "function"),
+        *((name, "function") for name in _PACKET_EXECUTABLES),
         ("LawInhabitedByteCase", "theorem"),
         ("LawAllocZeroedRead", "theorem"),
         ("LawReadOverWriteSame", "theorem"),
@@ -2646,13 +2688,10 @@ def _qualify_attempt(
         with phase("parse"):
             parsed = holdfast_parser.parse_source(compiled, source, surface=True)
 
-        # Check deterministic elaboration and replay the exported proof obligations.
-        translated = holdfast_elaborate._checked_elaboration(source, parsed, phase=phase)[0]
-        repeated = holdfast_elaborate.elaborate(source, parsed)
-        if translated != repeated:
+        translated = _elaborate_packet(source, parsed, phase=phase)
+        if translated != _elaborate_packet(source, parsed):
             raise ValueError("first_slice.hf elaboration is nondeterministic")
-
-        exports = solver_ledger.math_exports(translated.gallina)
+        exports = [*solver_ledger.math_exports(translated.gallina), *solver_ledger.word_exports(translated.gallina)]
         for required_suffix in (*EXPECTED_LAWS, *EXPECTED_CONTRACT_OBLIGATIONS, *EXPECTED_SCENARIO_THEOREMS):
             if not any(exp.endswith(f"_{required_suffix}") for exp in exports):
                 raise ValueError(f"emitted Gallina is missing required obligation '{required_suffix}'")
@@ -2702,13 +2741,8 @@ def _qualify_attempt(
             allowed_axioms=[f"HoldFastFirstSlice.FirstSlice.{module}.{entry.axiom}" for entry in trusted],
         )
 
-        # Finish the compiler recording as soon as the C translation is available.
-        operations: list[dict[str, object]] = []
-        correspondence: dict[str, object] = {}
         with phase("lower-to-c"):
-            sources = _lower_c_variants(source, parsed, (0, *(check for check, _ in controls)),
-                                        checked=translated, observations=operations,
-                                        correspondence=correspondence)
+            sources, provenance = _packet_lowering(source, parsed, translated, controls)
         c_source = sources[0]
 
     # Require the kernel to reject a corrupted copy of FirstSlice.v.
@@ -2820,7 +2854,7 @@ def _qualify_attempt(
         "capacity_invariance": cap_gate,
         "negative_controls_count": len(neg_controls),
         "negative_controls": neg_controls,
-        "lowering_provenance": _lowering_provenance(translated, c_source, operations, correspondence),
+        "lowering_provenance": provenance,
         "lowered_c": str(c_path),
         "lowered_c_sha256": file_sha256(c_path),
         "purecap_cheri_runs": purecap_runs,
