@@ -14,12 +14,12 @@ FRAME = BASE + 0x1000
 RESULT = FRAME + packet_protected.RESULT_OFFSET
 DESTINATION = FRAME + packet_protected.DESTINATION_OFFSET
 PACKET = FRAME + packet_protected.PACKET_OFFSET
-GUARD = BASE + 4
-READ_LENGTH = BASE + 8
-BOUND_CHECK = BASE + 16
-REFUSAL = BASE + 24
-RAW = BASE + 32
-RESUME = BASE + 36
+CALL = BASE + 4
+RESUME = CALL + 4
+GUARD = RESUME + 4
+BOUND_CHECK = GUARD + 61 * 4
+REFUSAL = GUARD + 68 * 4
+RAW = REFUSAL + 8
 SYMBOLS = {
     label: (".text", address)
     for label, address in (
@@ -36,30 +36,31 @@ def _write(address: int, data: bytes) -> list[str]:
     return [f"W {address + i:X} 1 0 {byte:02X}" for i, byte in enumerate(data)]
 
 
+def _retired(pc: int, word: int = 0) -> str:
+    return f"I {pc:016X} {word:08X}"
+
+
 def _trace(case: str) -> list[str]:
     scenario = packet_protected.SCENARIOS["short" if case == "truncated" else case]
     offset = scenario.packet_offset
     dst, pkt = bytes.fromhex(scenario.before), bytes.fromhex(scenario.packet)
     spans = packet_entry.SPAN_LAYOUT
     records = [
-        f"I {BASE:016X} 00000000", f"X 2 1 {FRAME:016X}",
+        _retired(BASE), f"X 2 1 {FRAME:016X}", f"X 14 1 {GUARD:016X}",
         *(f"X {reg} 1 {FRAME + at:016X}" for _, reg, at, _, _ in packet_protected.ARGUMENTS),
         *_write(FRAME + 64, dst), *_write(FRAME + offset, pkt),
         *_write(DESTINATION, spans.pack(64, 64, len(dst), 1, 1, 1)),
         *_write(PACKET, spans.pack(offset, offset, len(pkt), 1, 1, 1)),
-        f"I {GUARD:016X} 00000000",
+        _retired(CALL, dialect.encode("cjalr", [1, 14, 0], CALL)), f"X 1 1 {RESUME:016X}",
     ]
-    cgetlen = dialect.encode("cgetlen", [5, 13], READ_LENGTH)
-    bound = packet_protected.TRUNCATED if case == "truncated" else packet_entry.SPAN_OBJECT_BYTES
-    records.extend((f"I {READ_LENGTH:016X} {cgetlen:08X}", f"X 5 0 {bound:016X}",
-                    f"I {BOUND_CHECK - 4:016X} 00000000", f"I {BOUND_CHECK:016X} 00000000"))
-    if case == "truncated":
-        records.extend((f"I {REFUSAL:016X} 00000000", "X 10 0 0000000000000001",
-                        f"I {REFUSAL + 4:016X} 00000000"))
-    else:
-        records.extend((f"I {BOUND_CHECK + 4:016X} 00000000", f"I {RAW:016X} 00000000",
-                        *_write(RESULT, b"\0" * 4 + b"\1\0\0\0")))
-    return [*records, f"I {RESUME:016X} 00000000"]
+    truncated = case == "truncated"
+    for pc, word, effects in packet_protected._guard_steps(SYMBOLS, FRAME, truncated=truncated):
+        if truncated or pc < REFUSAL:
+            records.extend((_retired(pc, word), *effects))
+    if not truncated:
+        records.extend((_retired(RAW), *_write(RESULT, b"\0" * 4 + b"\1\0\0\0"),
+                        _retired(RAW + 4, dialect.encode("cjalr", [0, 1, 0], RAW + 4))))
+    return [*records, _retired(RESUME)]
 
 
 def _outcomes() -> None:
@@ -73,15 +74,17 @@ def _outcomes() -> None:
 def _refusals() -> None:
     short = _trace("short")
     truncated = _trace("truncated")
-    guard_at = short.index(f"I {GUARD:016X} 00000000")
-    refusal_at = truncated.index(f"I {REFUSAL:016X} 00000000")
-    body_at = short.index(f"I {RAW:016X} 00000000")
+    guard_at = short.index(_retired(GUARD, dialect.encode("cgettag", [5, 10], GUARD)))
+    refusal_at = truncated.index(_retired(REFUSAL, dialect.encode("addiw", [10, 0, 1], REFUSAL)))
+    body_at = short.index(_retired(RAW))
     missing_field = f"W {PACKET + 35:X} 1 0 00"
     wrong_byte = f"W {PACKET:X} 1 0 00"
-    raw_caller_resume = f"I {RESUME:016X} 00000000"
-    bound_branch = f"I {BOUND_CHECK:016X} 00000000"
-    refusal_return = f"I {REFUSAL + 4:016X} 00000000"
-    final_guard_instruction = f"I {BOUND_CHECK + 4:016X} 00000000"
+    bound_branch = _retired(BOUND_CHECK, dialect.encode("bne", [5, 7, REFUSAL], BOUND_CHECK))
+    refusal_return = _retired(REFUSAL + 4, dialect.encode("cjalr", [0, 1, 0], REFUSAL + 4))
+    body_return = _retired(RAW + 4, dialect.encode("cjalr", [0, 1, 0], RAW + 4))
+    final_guard_instruction = _retired(REFUSAL - 4, dialect.encode("cjal", [0, RAW], REFUSAL - 4))
+    packet_perm = _retired(BOUND_CHECK + 4, dialect.encode("cgetperm", [5, 13], BOUND_CHECK + 4))
+    perm_at = short.index(packet_perm)
     for case, trace, message in (
         ("short", [line for line in short if line != missing_field], "lacks a recorded write"),
         ("short", [wrong_byte if line == f"W {PACKET:X} 1 0 80" else line for line in short],
@@ -90,11 +93,15 @@ def _refusals() -> None:
          "guard touched memory"),
         ("truncated", [*truncated[:refusal_at], *short[body_at:]], "branch and return sequence changed"),
         ("truncated", [line for line in truncated if line != f"X 5 0 {packet_protected.TRUNCATED:016X}"],
-         "did not observe the expected packet capability length"),
+         "guard scalar effects disagree"),
         ("truncated", [line for line in truncated if line != bound_branch], "guard instruction path changed"),
-        ("truncated", [line for line in truncated if line != refusal_return], "guard instruction path changed"),
+        ("truncated", [line for line in truncated if line != refusal_return], "original link capability"),
         ("short", [line for line in short if line != final_guard_instruction], "guard instruction path changed"),
-        ("short", [*short[:body_at + 1], raw_caller_resume], "did not freshly write FramingShort"),
+        ("short", [*short[:perm_at + 1], "X 5 0 0000000000000006", *short[perm_at + 2:]],
+         "guard scalar effects disagree"),
+        ("short", [*short[:guard_at - 1], f"X 1 1 {RAW:016X}", *short[guard_at:]], "recorded capability call"),
+        ("short", [line for line in short if line != body_return], "original link capability"),
+        ("short", [*short[:body_at + 1], body_return, _retired(RESUME)], "did not freshly write FramingShort"),
         ("short", [*short, *short[body_at:]], "branch and return sequence changed"),
     ):
         with raises(ValueError, msg=f"{case} accepted changed entry evidence") as failure:
@@ -133,6 +140,8 @@ def _guard_elf_verification() -> None:
     for mutated in mutations:
         with raises(ValueError, msg="mutated guard ELF was accepted"):
             packet_protected.verify_guard_elf(mutated, labels)
+    with raises(ValueError, msg="guard terminal jump may not target the refusal instructions"):
+        packet_protected.verify_guard_elf(elf_bytes, {**labels, packet_protected.RAW: (".text", refused)})
 
 
 def cases() -> list[Case]:

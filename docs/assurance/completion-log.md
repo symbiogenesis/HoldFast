@@ -1713,6 +1713,16 @@ and refuses single-word mutations; deployed installation, raw-entry exclusion
 and exact-image admission remain open.
 [Guard ELF controls](../../tools/tests/test_holdfast_packet_protected.py)
 
+The bounded development replay checks each guard retirement's instruction word
+and scalar register effects against the aligned four-object caller layout. It
+checks the capability call and the original tagged link at return. The ELF
+layout check keeps the raw entry past the guard and refusal code. Transcript
+controls refuse a changed packet-permission projection, a changed call link and
+a missing encoded return. The contained CompCert and Sail replay matches both
+`FramingShort` cases and the truncated descriptor refusal.
+[Foreign entry](../language/first-release.md#foreign-entry) ·
+[Guard replay controls](../../tools/tests/test_holdfast_packet_protected.py)
+
 <a id="q25ar-integrate-and-recheck-prerequisite-producer-receipts"></a>
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts

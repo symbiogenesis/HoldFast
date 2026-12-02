@@ -558,12 +558,15 @@ derive four bounded argument capabilities, and invoke a sentry. The guard
 checks tag, sealing, bounds, cursor, alignment, role permissions and pairwise
 object separation before transferring to the compiled validator, and
 `verify_guard_elf` checks the assembled guard and refusal words directly in the
-linked ELF. The bounded Sail replay checks preceding descriptor writes and observes zero
-memory events within the guard. A 32-byte packet capability refuses before
-entry. The observer requires the complete retired path through the bound
-comparison and refusal return. Legal short and overlapping spans retire the
-full guard, reach the validator and freshly write `FramingShort` without an
-arena access. These runs use the development compiler and a shared harness
+linked ELF. The bounded Sail replay checks preceding descriptor writes,
+the capability call and its matching return, and the exact scalar register
+effects of each retired guard instruction. These include the observed tag,
+sealing, base, cursor, bounds and permissions of every argument inspected on the
+path, as well as the calculated object ends. The guard records zero memory
+events. A 32-byte packet capability refuses before entry after the bound
+comparison and returns through the original link. Legal short and overlapping
+spans retire the full guard, reach the validator and freshly write `FramingShort`
+without an arena access. These runs use the development compiler and a shared harness
 PCC. Deployment still requires the installed call-site, capability wiring
 and linkage evidence above.
 

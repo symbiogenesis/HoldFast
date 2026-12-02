@@ -3,6 +3,7 @@
 
 import struct
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 from toolchain import commit_trace, dialect, env, first_slice, packet_entry
@@ -88,67 +89,78 @@ def assembly(case: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _guard_steps(
+    symbols: dict[str, tuple[str, int]], frame: int, *, truncated: bool = False,
+) -> Iterator[tuple[int, int, tuple[str, ...]]]:
+    """Expected instruction words and scalar effects for the retained caller layout."""
+    guard, bound_check, refused, raw = (symbols[name][1] for name in (GUARD, PACKET_BOUND_CHECK, REFUSE, RAW))
+    t0, t1, t2, t3, a0 = (dialect.REGISTERS[name] for name in ("t0", "t1", "t2", "t3", "a0"))
+    pc = guard
+
+    def step(mnemonic: str, operands: list[int], value: int | None = None) -> tuple[int, int, tuple[str, ...]]:
+        nonlocal pc
+        effects = () if value is None else (f"X {operands[0]} 0 {value:016X}",)
+        expected = pc, dialect.encode(mnemonic, operands, pc), effects
+        pc += 4
+        return expected
+
+    for index, (name, reg, offset, size, permission) in enumerate(ARGUMENTS):
+        base = frame + offset
+        packet = name == "packet_descriptor"
+        length = TRUNCATED if packet and truncated else size
+        steps = [
+            ("cgettag", [t0, reg], 1),
+            ("beq", [t0, 0, refused], None),
+            ("cgetsealed", [t0, reg], 0),
+            ("bne", [t0, 0, refused], None),
+            ("cgetbase", [t1, reg], base),
+            ("cgetaddr", [t0, reg], base),
+            ("bne", [t0, t1, refused], None),
+            ("andi", [t0, t1, 7], 0),
+            ("bne", [t0, 0, refused], None),
+            ("cgetlen", [t0, reg], length),
+            ("addiw", [t2, 0, size], size),
+        ]
+        for mnemonic, operands, value in steps:
+            yield step(mnemonic, operands, value)
+        if packet and pc != bound_check:
+            raise ValueError(f"packet guard bound check expected at {pc:#x}, got {bound_check:#x}")
+        yield step("bne", [t0, t2, refused])
+        if packet and truncated:
+            pc = refused
+            break
+        yield step("cgetperm", [t0, reg], permission)
+        yield step("addiw", [t2, 0, permission], permission)
+        yield step("bne", [t0, t2, refused])
+        if index:
+            yield step("bltu", [t1, t3, refused])
+        yield step("addi", [t3, t1, size], base + size)
+    else:
+        yield step("cjal", [0, raw])
+    if pc != refused:
+        raise ValueError(f"packet guard end {pc:#x} disagrees with refusal label {refused:#x}")
+    yield step("addiw", [a0, 0, REFUSAL], REFUSAL)
+    yield step("cjalr", [0, 1, 0])
+
+
 def verify_guard_elf(elf_bytes: bytes, symbols: dict[str, tuple[str, int]]) -> None:
     """Verify the exact CHERI-RISC-V guard and refusal instructions in the linked ELF."""
     text = first_slice._linked_text(elf_bytes)
     text_base = cd.asm.TEXT_BASE
     text_end = text_base + len(text)
-    required = (GUARD, PACKET_BOUND_CHECK, REFUSE, RAW)
+    required = (GUARD, PACKET_BOUND_CHECK, REFUSE, RAW, RESUME)
     missing = [name for name in required if name not in symbols]
     if missing:
         raise ValueError(f"packet guard ELF is missing symbols: {', '.join(missing)}")
-    addresses: dict[str, int] = {}
     for name in required:
         section, address = symbols[name]
         if section != ".text" or address % 4 or not text_base <= address < text_end:
             raise ValueError(f"packet guard symbol {name} is outside aligned executable text")
-        addresses[name] = address
-    guard, bound_check, refused, raw = (addresses[name] for name in required)
-    if not guard < bound_check < refused or refused + 8 > text_end:
+    guard, bound_check, refused, raw, resume = (symbols[name][1] for name in required)
+    if not resume < guard < bound_check < refused or not refused + 8 <= raw < text_end:
         raise ValueError("packet guard symbols have invalid layout order")
 
-    t0, t1, t2, t3, a0 = (dialect.REGISTERS[name] for name in ("t0", "t1", "t2", "t3", "a0"))
-    expected: list[tuple[int, int]] = []
-    pc = guard
-    for index, (name, reg, _, size, permission) in enumerate(ARGUMENTS):
-        steps = [
-            ("cgettag", [t0, reg]),
-            ("beq", [t0, 0, refused]),
-            ("cgetsealed", [t0, reg]),
-            ("bne", [t0, 0, refused]),
-            ("cgetbase", [t1, reg]),
-            ("cgetaddr", [t0, reg]),
-            ("bne", [t0, t1, refused]),
-            ("andi", [t0, t1, 7]),
-            ("bne", [t0, 0, refused]),
-            ("cgetlen", [t0, reg]),
-            ("addiw", [t2, 0, size]),
-        ]
-        for mnemonic, operands in steps:
-            expected.append((pc, dialect.encode(mnemonic, operands, pc)))
-            pc += 4
-        if name == "packet_descriptor" and pc != bound_check:
-            raise ValueError(f"packet guard bound check expected at {pc:#x}, got {bound_check:#x}")
-        tail: list[tuple[str, list[int]]] = [
-            ("bne", [t0, t2, refused]),
-            ("cgetperm", [t0, reg]),
-            ("addiw", [t2, 0, permission]),
-            ("bne", [t0, t2, refused]),
-        ]
-        if index:
-            tail.append(("bltu", [t1, t3, refused]))
-        tail.append(("addi", [t3, t1, size]))
-        for mnemonic, operands in tail:
-            expected.append((pc, dialect.encode(mnemonic, operands, pc)))
-            pc += 4
-    expected.append((pc, dialect.encode("cjal", [0, raw], pc)))
-    pc += 4
-    if pc != refused:
-        raise ValueError(f"packet guard end {pc:#x} disagrees with refusal label {refused:#x}")
-    for mnemonic, operands in (("addiw", [a0, 0, REFUSAL]), ("cjalr", [0, 1, 0])):
-        expected.append((pc, dialect.encode(mnemonic, operands, pc)))
-        pc += 4
-    for word_pc, want in expected:
+    for word_pc, want, _ in _guard_steps(symbols, 0):
         actual, = struct.unpack_from("<I", text, word_pc - text_base)
         if actual != want:
             raise ValueError(
@@ -159,32 +171,44 @@ def verify_guard_elf(elf_bytes: bytes, symbols: dict[str, tuple[str, int]]) -> N
 def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) -> dict[str, object]:
     """Check the fresh caller initialization and memory-free guard-to-entry interval."""
     guard, refused, body, resume = (symbols[name][1] for name in (GUARD, REFUSE, RAW, RESUME))
-    expected = refused if case == "truncated" else body
-    scenario = SCENARIOS["short" if case == "truncated" else case]
-    packet_length_word = dialect.encode("cgetlen", [5, 13], guard)
-    expected_length = TRUNCATED if case == "truncated" else packet_entry.SPAN_OBJECT_BYTES
+    truncated = case == "truncated"
+    expected = refused if truncated else body
+    scenario = SCENARIOS["short" if truncated else case]
+    expected_length = TRUNCATED if truncated else packet_entry.SPAN_OBJECT_BYTES
+    call_word = dialect.encode("cjalr", [1, 14, 0], resume - 4)
+    return_word = dialect.encode("cjalr", [0, 1, 0], 0)
     boundary = []
-    guard_path = []
+    guard_steps: Iterator[tuple[int, int, tuple[str, ...]]] = iter(())
     registers: dict[int, tuple[int, int]] = {}
     caller_writes: dict[int, int] = {}
     result_writes: dict[int, int] = {}
-    packet_lengths: list[int] = []
     frame = None
     result_start = None
     refusal_result = None
+    sentry = None
+    sentry_used = None
+    previous_pc = previous_word = None
     for instruction, effects in packet_entry._instructions(records):
         _, pc_text, word_text = instruction.split()
         pc, word = int(pc_text, 16), int(word_text, 16)
         if pc in (guard, refused, body, resume):
             boundary.append(pc)
         in_guard = boundary in ([guard], [guard, refused])
-        if in_guard:
-            guard_path.append(pc)
         if pc == guard:
+            tag, bits = registers.get(14, (0, 0))
+            sentry = registers.get(1, (0, 0))
+            if ((previous_pc, previous_word) != (resume - 4, call_word) or tag != 1
+                    or bits & packet_entry.CURSOR_MASK != guard or sentry[0] != 1
+                    or sentry[1] & packet_entry.CURSOR_MASK != resume):
+                raise ValueError("packet protected caller did not enter through the recorded capability call")
             tag, cap = registers.get(2, (0, 0))
             if tag != 1:
                 raise ValueError("packet protected caller stack is missing")
             frame = cap & packet_entry.CURSOR_MASK
+            if frame % 8 or frame + PACKET_OFFSET + packet_entry.SPAN_OBJECT_BYTES > packet_entry.CURSOR_MASK + 1:
+                raise ValueError("packet protected caller frame leaves the aligned address range")
+            guard_steps = (step for step in _guard_steps(symbols, frame, truncated=truncated)
+                           if truncated or step[0] < refused)
             result_start = frame + RESULT_OFFSET
             for _, reg, offset, _, _ in ARGUMENTS:
                 tag, bits = registers.get(reg, (0, 0))
@@ -197,8 +221,21 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
                     raise ValueError("packet protected caller descriptor fields changed")
                 if packet_entry._read_memory_bytes(caller_writes, frame + at, len(data)) != data:
                     raise ValueError("packet protected caller backing bytes changed")
-        if pc == resume and case == "truncated":
-            refusal_result = registers.get(10)
+        if pc == resume:
+            if previous_word != return_word or sentry is None or sentry_used != sentry or registers.get(1) != sentry:
+                raise ValueError("packet protected entry did not return through the original link capability")
+            if truncated:
+                refusal_result = registers.get(10)
+        if in_guard:
+            if any(effect.startswith(("R ", "W ")) for effect in effects):
+                raise ValueError("packet protected guard touched memory")
+            step = next(guard_steps, None)
+            if step is None or step[:2] != (pc, word):
+                raise ValueError(f"packet protected guard instruction path changed at {pc:#x}")
+            if tuple(effects) != step[2]:
+                raise ValueError(f"packet protected guard scalar effects disagree at {pc:#x}")
+        sentry_used = registers.get(1)
+        previous_pc, previous_word = pc, word
         for effect in effects:
             parts = effect.split()
             kind = parts[0]
@@ -207,12 +244,8 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
             if kind == "X":
                 reg, tag, bits = int(parts[1]), int(parts[2]), int(parts[3], 16)
                 registers[reg] = (tag, bits)
-                if boundary == [guard] and word == packet_length_word and (reg, tag) == (5, 0):
-                    packet_lengths.append(bits)
             if kind not in {"R", "W"}:
                 continue
-            if in_guard:
-                raise ValueError("packet protected guard touched memory")
             address, size = int(parts[1], 16), int(parts[2])
             data = bytes.fromhex(parts[4])[::-1]
             if len(data) != size:
@@ -234,16 +267,9 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
                             result_writes[at] = value
     if boundary != [guard, expected, resume]:
         raise ValueError("packet protected entry, branch and return sequence changed")
-    if case == "truncated":
-        bound_check = symbols[PACKET_BOUND_CHECK][1]
-        expected_path = [*range(guard, bound_check + 4, 4), refused, refused + 4]
-    else:
-        expected_path = list(range(guard, refused, 4))
-    if guard_path != expected_path:
+    if next(guard_steps, None) is not None:
         raise ValueError("packet protected guard instruction path changed")
-    if packet_lengths != [expected_length]:
-        raise ValueError("packet protected entry did not observe the expected packet capability length")
-    if case == "truncated":
+    if truncated:
         if refusal_result != (0, REFUSAL):
             raise ValueError("packet protected entry returned the wrong refusal")
         outcome = "descriptor-refused"
