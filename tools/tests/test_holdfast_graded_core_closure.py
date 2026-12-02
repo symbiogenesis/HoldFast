@@ -19,6 +19,7 @@ _EXPECTED_CARRIER_IMPORTERS = [
     "tools/rocq/graded_cbv_erasure.v",
     "tools/rocq/graded_cbv_span.v",
     "tools/rocq/graded_core_cbv_span.v",
+    "tools/rocq/graded_lowering_erasure.v",
     "tools/rocq/graded_modal_cbv.v",
 ]
 
