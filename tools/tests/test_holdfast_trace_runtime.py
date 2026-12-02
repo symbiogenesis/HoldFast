@@ -86,6 +86,24 @@ def _refuses(action: Callable[[], object]) -> None:
     raise AssertionError("unavailable or oversized Python runtime was accepted")
 
 
+def _directory_aliases() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-runtime-alias-") as temporary:
+        root = Path(temporary) / "installation"
+        root.mkdir()
+        source = root / "source.py"
+        source.write_bytes(b"source")
+        link = root / "link.py"
+        link.symlink_to(source)
+        for skip_packages in (True, False):
+            ensure(set(runtime._tree_files(root, skip_packages=skip_packages)) == {source, link},
+                   "runtime inventory omitted a linked file")
+        outside = Path(temporary) / "outside"
+        outside.mkdir()
+        (root / "site-packages").symlink_to(outside, target_is_directory=True)
+        _refuses(lambda: list(runtime._tree_files(root, skip_packages=True)))
+        _refuses(lambda: list(runtime._tree_files(root, skip_packages=False)))
+
+
 def _windows_inventory() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-runtime-windows-") as temporary:
         base = Path(temporary)
@@ -215,6 +233,7 @@ def _bounded_read_and_stat_memo_freshness() -> None:
 
 def cases() -> list[Case]:
     return [Case("stdlib-cache-extension-and-shared-library-freshness", _installation_inventory),
+            Case("refuse-directory-aliases-even-under-excluded-package-names", _directory_aliases, lane="guest"),
             Case("bind-installed-linux-library-without-development-symlink", _linux_soname),
             Case("complete-running-package-code-cache-and-library-bytes", _execution_closure),
             Case("live-image-selection-and-stale-or-anonymous-mappings", _process_images),

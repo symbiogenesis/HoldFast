@@ -7,6 +7,7 @@ import os
 import stat
 import sys
 import sysconfig
+from collections.abc import Iterator
 from pathlib import Path
 
 from toolchain.hashing import cached_file_digest, store_file_digest
@@ -16,8 +17,22 @@ MAX_BYTES = 512 * 1024 * 1024
 _SUFFIXES = frozenset({".py", ".pyc", ".pyd", ".dll", ".so", ".zip"})
 
 
-def _raise(error: OSError) -> None:
-    raise error
+def _tree_files(root: Path, *, skip_packages: bool) -> Iterator[Path]:
+    """Use each directory listing's file types without following directory aliases."""
+    pending = [root]
+    while pending:
+        children: list[Path] = []
+        for path in sorted(pending.pop().iterdir(), key=lambda item: item.name):
+            if path.info.is_dir(follow_symlinks=False) and not path.is_junction():
+                if not skip_packages or path.name not in {"site-packages", "dist-packages"}:
+                    children.append(path)
+            else:
+                if path.info.is_symlink() and path.is_dir():
+                    message = ("Python runtime inventory cannot traverse directory aliases" if skip_packages
+                               else "package tree contains a directory alias")
+                    raise ValueError(message)
+                yield path
+        pending.extend(reversed(children))
 
 
 def configured_shared_library() -> Path | None:
@@ -57,14 +72,9 @@ def installation_files() -> dict[str, Path]:
     for label, root in roots.items():
         if not root.is_dir():
             raise ValueError("Python extension directory is unavailable")
-        for directory, folders, names in root.walk(on_error=_raise):
-            folders[:] = sorted(name for name in folders if name not in {"site-packages", "dist-packages"})
-            for name in sorted(names):
-                path = directory / name
-                if path.is_symlink() and path.is_dir():
-                    raise ValueError("Python runtime inventory cannot traverse directory aliases")
-                if path.suffix in _SUFFIXES:
-                    retain(f"{label}/{path.relative_to(root).as_posix()}", path)
+        for path in _tree_files(root, skip_packages=True):
+            if path.suffix in _SUFFIXES:
+                retain(f"{label}/{path.relative_to(root).as_posix()}", path)
     base = Path(sys.base_prefix)
     for directory in (base, base / "lib"):
         if directory.is_dir():
@@ -207,14 +217,10 @@ def execution_files() -> dict[str, Path]:
         if path.is_file():
             files[f"import-archive/{index}/{path}"] = path
         elif path.name in {"site-packages", "dist-packages"} and path.is_dir():
-            for directory, _folders, names in path.walk(on_error=_raise):
-                for name in names:
-                    package_file = directory / name
-                    if package_file.is_symlink() and package_file.is_dir():
-                        raise ValueError("package tree contains a directory alias")
-                    files[f"package/{index}/{package_file}"] = package_file
-                    if len(files) > MAX_FILES:
-                        raise ValueError("runtime inventory exceeds file limit")
+            for package_file in _tree_files(path, skip_packages=False):
+                files[f"package/{index}/{package_file}"] = package_file
+                if len(files) > MAX_FILES:
+                    raise ValueError("runtime inventory exceeds file limit")
     for name, module in sys.modules.copy().items():
         source = getattr(module, "__file__", None)
         if isinstance(source, str) and not source.startswith("<"):
