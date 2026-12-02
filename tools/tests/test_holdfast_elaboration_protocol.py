@@ -20,7 +20,7 @@ from tests.test_holdfast_elaborate import (
     _type_constraint,
     _variable,
 )
-from toolchain.ast import HoldFastError
+from toolchain.ast import MAX_SYNTAX_DEPTH, HoldFastError, trivia_end
 from toolchain.elaborate import elaborate
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 
@@ -143,7 +143,31 @@ def _type_constraint_binding() -> None:
     ensure(raised.exception.kind == "protocol", "a retired where proposition reached elaboration")
 
 
+def _trivia_boundaries() -> None:
+    fill = b"x" * 4_096
+    line = b"//" + fill
+    block = b"/*" * MAX_SYNTAX_DEPTH + fill + b"*/" * MAX_SYNTAX_DEPTH
+    gap = b" \r\n\t" * 1_024
+    block_start = len(gap) + len(line) + len(gap)
+    block_end = block_start + len(block)
+    source = gap + line + gap + block + gap + b"module"
+    seen: list[tuple[int, int]] = []
+
+    def record(start: int, end: int) -> None:
+        seen.append((start, end))
+
+    ensure(trivia_end(source, 0, block_comments=True, comment=record) == block_end + len(gap)
+           and seen == [(len(gap), len(gap) + len(line) + 1), (block_start, block_end)],
+           "trivia scan lost exact boundaries across long whitespace and nested comments")
+    ensure(trivia_end(source, 0) == block_start, "pure trivia accepted a block comment")
+    for unclosed in (block[:-2], b"/*" + block + b"*/"):
+        seen.clear()
+        ensure(trivia_end(unclosed, 0, block_comments=True, comment=record) == -1 and not seen,
+               "incomplete or over-depth block comment was treated as complete trivia")
+
+
 def cases() -> list[Case]:
     return [Case("mathematical-malformed-syntax-words", _malformed_words),
             Case("mathematical-word-semantics-and-source-binding", _supported_and_unsupported_words),
-            Case("mathematical-type-constraint-source-binding", _type_constraint_binding)]
+            Case("mathematical-type-constraint-source-binding", _type_constraint_binding),
+            Case("long trivia preserves comment spans and nested comment limits", _trivia_boundaries)]
