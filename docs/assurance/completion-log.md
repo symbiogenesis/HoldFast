@@ -1823,6 +1823,23 @@ receipt digest is `7ca0763bc38ecd7dba2f1eab576fe9238b2c05a2b55585217c7dd0dc8ee73
 and the protected-entry report digest is
 `5a4d0fa9c9cefdb70c86b3008d82712b3032843932836c7ecb2d4e5b3503a533`.
 
+At the VerifiedOS pilot pin `e44420e`, all 20 packet manifest members and
+all 693 source digests match the committed inputs. The retained replay matches
+`db9179c` on Clight, assembly, 14 development ELFs, 34 call observations and
+all three protected-entry outcomes. The live handoff records Rocq acceptance
+of the four packet core cases and 11 bounded frontend theorems. Eight
+re-signed controls refuse changed inputs, unsupported claims or inconsistent
+replay records. Exact-image proofs of packet results, descriptor validity
+before metadata reads and returned-view authority remain open.
+[VerifiedOS packet replay](https://github.com/symbiogenesis/VerifiedOS/blob/ca48fa42c774233459331a98708e39dc5e61bdb1/docs/implementation/retained-evidence/holdfast-q25ba-e44420e-20261202/manifest.json)
+
+The five Q35 manifest members match their digests. Its 17 HoldFast file
+identities and nine producer contracts match both pinned revisions. The
+retained private replay reports 1,079 closed declarations and 31 classified
+floating-point axioms. Hosted emitter and support qualification, binding
+acceptance, strict whole-term replay and axiom disposition remain open.
+[VerifiedOS Q35 handoff](https://github.com/symbiogenesis/VerifiedOS/blob/ca48fa42c774233459331a98708e39dc5e61bdb1/docs/implementation/retained-evidence/holdfast-q35-e44420e-20261202/manifest.json)
+
 Live handoff generation checks the Q25as packet core model's four exit and
 proof-isolation cases and three refusal controls. It records the Q25at
 frontend qualifier's own verdict. Each reports whether Rocq replay ran.
@@ -2547,6 +2564,16 @@ validator passes. The retained comparison matches nine prepared outputs,
 exits. Authenticated installed wiring, qualified resource envelopes and
 exact-image admission remain pending.
 [Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/b0d5a2ca44f49b19dcea0b5364ab3fd09352ff37/docs/implementation/retained-evidence/holdfast-q25bb-pin-0a63268-20261202/manifest.json)
+
+At `e44420e`, all 14 copy-service manifest members, six HoldFast caller and
+tool digests, the toolchain tree, the accounting thresholds and 75 VerifiedOS
+preparation inputs match their pinned records. The consumer's bundle validator
+accepts this revision and refuses `db9179c` for the same bundle. The retained
+comparison matches nine prepared outputs, 16 development ELFs and normalized
+traces, and five native-to-target exits. It records 12 copy-service laws and
+111 package claims with zero assumptions. Installed wiring, qualified cycles,
+installed per-class storage peaks and admission of the exact image remain due.
+[VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/ca48fa42c774233459331a98708e39dc5e61bdb1/docs/implementation/retained-evidence/holdfast-q25bb-pin-e44420e-20261202/manifest.json)
 
 The frozen native baseline at `498127d6` also replays locally with the bound
 prepared header and GCC 15.2. The target ABI declarations pass strict C17
