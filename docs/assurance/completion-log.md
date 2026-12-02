@@ -2049,7 +2049,9 @@ and deployed claims remain open.
 its checkout bytes, including the parser grammar and proof replay support used
 by other producers. The four WSL handoff cases pass. They recheck a fresh
 manifest, refuse changed parser and Rocq cache digests, and identify an omitted
-lexer input even when the manifest digest matches its contents.
+lexer input even when the manifest digest matches its contents. Status controls
+also refuse an altered producer classification, a live result inserted into
+a static manifest and a claim of live packet acceptance.
 [Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
 
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
@@ -5888,3 +5890,12 @@ negative controls (`stale_snapshot_read_after_write`,
 `escaping_open_invariant_return`). Concrete CHERI target lowering (`Q25bu`)
 remains open.
 [Extension client controls](../../tools/tests/test_holdfast_extension_clients.py)
+
+The exact emitted cell fixture replays independent expected values for the
+copied field, current aliased field, unchanged sibling field, and ordered
+window after restoring its invariant. A second observation checks both values
+read through cell aliases. The type-correct control changes the write from 9
+to 8. Rocq refuses the original observation and proves the new one with zero
+assumptions. The seven focused WSL cases pass. The source frontend still needs
+sealed borrow states and structural crossing for the full selected protocols.
+[Cell observation contract](../extensions/interior-mutability.md#local-qualification-evidence-q25bi-and-q25bl)
