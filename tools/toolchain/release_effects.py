@@ -24,13 +24,14 @@ from toolchain import (
     sync_lowering,
 )
 from toolchain.ast import HoldFastError
+from toolchain.elaborate_types import runtime_site
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes, exceeds_nesting, unique_object
 from toolchain.surface_syntax import nodes
 
 if TYPE_CHECKING:
     from toolchain.elaborate import _Elaborator
-    from toolchain.elaborate_types import CheckedElaboration
+    from toolchain.elaborate_types import CheckedElaboration, Node
 
 type JsonObject = dict[str, object]
 
@@ -132,74 +133,49 @@ def _resolve_emitted_identities(
     return identities
 
 
-def _callee_visible_name(callee_node: object) -> str | None:
-    if not isinstance(callee_node, dict):
-        return None
-    node = cast("dict[str, object]", callee_node)
-    while node.get("kind") == "group" and isinstance(node.get("value"), dict):
-        node = cast("dict[str, object]", node["value"])
-    if node.get("kind") == "generic_application" and isinstance(node.get("value"), dict):
-        node = cast("dict[str, object]", node["value"])
-        while node.get("kind") == "group" and isinstance(node.get("value"), dict):
-            node = cast("dict[str, object]", node["value"])
-    kind = node.get("kind")
-    if kind == "name":
-        name_node = node.get("name")
-        if isinstance(name_node, dict) and isinstance(text := name_node.get("text"), str):
-            return text
-    if kind == "member":
-        recv = node.get("value")
-        while isinstance(recv, dict) and recv.get("kind") == "group":
-            recv = recv.get("value")
-        if isinstance(recv, dict) and recv.get("kind") == "name":
-            recv_name = recv.get("name")
-            mem_name = node.get("name")
-            if (
-                isinstance(recv_name, dict)
-                and isinstance(rtext := recv_name.get("text"), str)
-                and isinstance(mem_name, dict)
-                and isinstance(mtext := mem_name.get("text"), str)
-            ):
-                return f"{rtext}.{mtext}"
-    return None
-
-
 def _resolve_body_call_targets(
     decl: Mapping[str, object],
+    caller_emitted: str,
     elab: _Elaborator,
+    source: bytes,
     mod_name: str,
     pkg_name: str,
     emitted_identities: Mapping[str, JsonObject],
 ) -> list[JsonObject]:
+    checked_targets = elab.runtime_call_targets
+    if checked_targets is None:
+        raise ValueError("missing checked runtime call targets")
     targets: list[JsonObject] = []
     seen: set[tuple[str, str]] = set()
-    for node in nodes(cast("parser.Json", cast("object", decl))):
+    for node in nodes(cast("parser.Json", decl["body"])):
         if node.get("kind") != "call":
             continue
-        visible = _callee_visible_name(node.get("callee"))
-        if visible is None:
+        call = cast("Node", cast("object", node))
+        resolved = checked_targets.get(runtime_site(call))
+        if resolved is None:
             continue
-        binding = elab.globals.get(visible)
-        if binding is None or binding.term.kind != "const":
-            continue
-        emitted = str(binding.term.value)
-        ident = emitted_identities.get(emitted)
-        if ident is None:
-            continue
-        key = (visible, emitted)
-        if key in seen:
-            continue
-        seen.add(key)
-        targets.append({
-            "authored_callee": visible,
-            "package": ident["package"],
-            "package_instance": ident["package_instance"],
-            "module": ident["module"],
-            "declaration": ident["declaration"],
-            "emitted": emitted,
-            "cross_module": ident["module"] != mod_name,
-            "cross_package": ident["package"] != pkg_name,
-        })
+        callee = elab._unwrap_group(cast("Node", call["callee"]))
+        if callee["kind"] == "generic_application":
+            callee = elab._unwrap_group(cast("Node", callee["value"]))
+        start, end = cast("list[int]", callee["span"])
+        visible = elab._dotted_member_path(callee) or source[start:end].decode("utf-8")
+        for target in resolved:
+            emitted = caller_emitted if target is None else target
+            ident = emitted_identities.get(emitted)
+            key = (visible, emitted)
+            if ident is None or key in seen:
+                continue
+            seen.add(key)
+            targets.append({
+                "authored_callee": visible,
+                "package": ident["package"],
+                "package_instance": ident["package_instance"],
+                "module": ident["module"],
+                "declaration": ident["declaration"],
+                "emitted": emitted,
+                "cross_module": ident["module"] != mod_name,
+                "cross_package": ident["package"] != pkg_name,
+            })
     targets.sort(key=lambda item: (str(item["authored_callee"]), str(item["emitted"])))
     return targets
 
@@ -256,6 +232,7 @@ def _callable_entry(
     mod_name: str,
     pkg_name: str,
     pkg_instance: str,
+    source: bytes,
     source_sha256: str,
     lock_sha256: str,
     gallina_sha256: str,
@@ -274,7 +251,7 @@ def _callable_entry(
         pnames[idx] for idx in elab.callable_callback_effects.get(emitted, set()) if idx < len(pnames)
     })
     effect_calls = _resolve_effect_calls(emitted, elab, mod_name, pkg_name, emitted_identities)
-    body_calls = _resolve_body_call_targets(decl, elab, mod_name, pkg_name, emitted_identities)
+    body_calls = _resolve_body_call_targets(decl, emitted, elab, source, mod_name, pkg_name, emitted_identities)
 
     cross_edges: list[JsonObject] = []
     seen_targets: set[tuple[str, str]] = set()
@@ -457,6 +434,7 @@ def check_locked_release_effects(
                     mod_name=mod_name,
                     pkg_name=pkg_name,
                     pkg_instance=pkg_instance,
+                    source=source_bytes,
                     source_sha256=checked.source_sha256,
                     lock_sha256=lock_sha256,
                     gallina_sha256=gallina_sha256,
@@ -502,6 +480,7 @@ def check_locked_release_effects(
                         mod_name=mod_name,
                         pkg_name=pkg_name,
                         pkg_instance=pkg_instance,
+                        source=source_bytes,
                         source_sha256=checked.source_sha256,
                         lock_sha256=lock_sha256,
                         gallina_sha256=gallina_sha256,

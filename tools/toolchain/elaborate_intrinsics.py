@@ -3241,7 +3241,7 @@ class _IntrinsicsMixin:
                     for pid, arg_val in zip(param_ids, full_args, strict=False):
                         inst_req = self.substitute(inst_req, pid, arg_val)
                     self._check_precondition_term(inst_req, environment, node)
-        result = self.apply(_Binding(term, value_type), call_args, environment)
+        result = self.apply(_Binding(term, value_type), call_args, environment, source_call=node)
         if receiver_post is not None and recv_node is not None:
             head, args = self.spine(self.resolve(result.term))
             if head != _constant(rmethod.method_const) or len(call_args) != len(rmethod.param_labels):
@@ -3675,7 +3675,9 @@ class _IntrinsicsMixin:
                         if self.navigation is not None:
                             self.navigation.reference(self.module_name, base_callee["name"], binding.term.value)
                         return self.apply(self.instantiate(binding, environment), call_args, environment)
-                    return self.apply(self._expression(self._unwrap_group(callee), environment), call_args, environment)
+                    return self.apply(
+                        self._expression(self._unwrap_group(callee), environment), call_args, environment, source_call=node,
+                    )
                 receiver = self.node(base_callee["value"])
                 member_name = self.name(base_callee["name"])
                 recv_for_method: _Binding | None = None
@@ -3945,7 +3947,8 @@ class _IntrinsicsMixin:
                 if gen_args:
                     raise self.fail("unsupported", "explicit generics require a declared callable name", callee)
                 return self.apply(
-                    self._project_member(recv_for_method, member_name, base_callee, environment), call_args, environment
+                    self._project_member(recv_for_method, member_name, base_callee, environment),
+                    call_args, environment, source_call=node,
                 )
             if base_callee["kind"] == "name":
                 cname = self.name(base_callee["name"])
@@ -4035,7 +4038,7 @@ class _IntrinsicsMixin:
                 if not gen_args and cname in _INT_INTRINSICS and cname not in environment and cname not in self.globals:
                     return self._elaborate_int_intrinsic(cname, call_args, environment, node)
             target = self._expression(self._unwrap_group(callee), environment)
-            application = self.apply(target, call_args, environment)
+            application = self.apply(target, call_args, environment, source_call=node)
             target_head, type_arguments = self.spine(self.resolve(target.term))
             if self.borrow_origin_observations is not None and target_head.kind == "const":
                 call_start = cast("list[int]", node["span"])[0]

@@ -404,6 +404,77 @@ def _alias_disambiguation_and_closed_boundaries() -> None:
             )
 
 
+def _checked_runtime_call_targets() -> None:
+    provider_src = """module Transfer.Left;
+public u32 Step(u32 value) effects none => value;
+public bool Guard() effects none => true;
+public record Counter(u32 Value) {
+    public u32 Read() effects reads(this) => Value;
+}
+"""
+    client_src = """module Client;
+import Transfer.Left { Step as Chosen, Guard, Counter };
+
+public u32 Indirect(Fn(u32 value) -> u32 Chosen, u32 value) effects calls(Chosen)
+    requires Guard()
+    => Chosen(value);
+
+public u32 Direct(u32 value) effects none
+    requires Guard()
+{
+    assert Guard();
+    return Chosen(value);
+}
+
+public u32 Method(Counter counter) effects none => counter.Read();
+private Nat Recur(Nat n) effects none decreases n => match (n) { 0 => 0, Succ(k) => Recur(k), };
+"""
+    with TemporaryDirectory(prefix="holdfast-re-call-targets-") as tmp:
+        workspace = Path(tmp)
+        release_effects._write_package(
+            workspace, "transfer", "v1", {}, {"Transfer.Left": ("Left.hf", provider_src)},
+        )
+        release_effects._write_package(
+            workspace, "client", "v1", {"transfer": "v1"}, {"Client": ("module.hf", client_src)},
+        )
+        lock = workspace / "lock.json"
+        packages.lock_package(ROOT, workspace, "client", "v1", lock)
+        report = release_effects.check_locked_release_effects(
+            ROOT, workspace, lock, lower_modules=False, replay_rocq=True,
+        )
+        corr = cast("dict[str, object]", report["effect_correspondence"])
+        client = cast("dict[str, dict[str, object]]", corr["modules"])["Client"]
+        declarations = {d["name"]: d for d in cast("list[dict[str, object]]", client["declarations"])}
+        ensure(declarations["Indirect"]["body_call_targets"] == [], "callback reported as an imported direct call")
+        indirect_bound = declarations["Indirect"]["callback_effects"]
+        ensure(indirect_bound == ["Chosen"],
+               f"callback lost its parameter effect identity: {indirect_bound}")
+        direct_targets = cast("list[dict[str, object]]", declarations["Direct"]["body_call_targets"])
+        ensure(
+            [(call["authored_callee"], call["module"], call["declaration"]) for call in direct_targets]
+            == [("Chosen", "Transfer.Left", "Step")],
+            f"unexpected runtime call targets: {direct_targets}",
+        )
+        method_targets = cast("list[dict[str, object]]", declarations["Method"]["body_call_targets"])
+        ensure(
+            [(call["authored_callee"], call["module"], call["declaration"]) for call in method_targets]
+            == [("counter.Read", "Transfer.Left", "Counter.Read")],
+            f"unexpected resolved method target: {method_targets}",
+        )
+        recursive_targets = cast("list[dict[str, object]]", declarations["Recur"]["body_call_targets"])
+        ensure(
+            [(call["authored_callee"], call["module"], call["declaration"]) for call in recursive_targets]
+            == [("Recur", "Client", "Recur")],
+            f"unexpected checked recursive target: {recursive_targets}",
+        )
+        edges = cast("list[dict[str, object]]", corr["cross_module_call_targets"])
+        ensure(
+            [(e["caller_declaration"], e["target_declaration"], e["via"]) for e in edges]
+            == [("Direct", "Step", "body_call"), ("Method", "Counter.Read", "body_call")],
+            f"unexpected cross-module call evidence: {edges}",
+        )
+
+
 def _standalone_sync_lowering_correspondence() -> None:
     standalone = """module StandaloneSync;
 private u32 Inspect(ref u32 value) => value;
@@ -493,6 +564,7 @@ def cases() -> list[Case]:
         Case("locked helper refactor preserves opaque client and invalidates stale lock", _helper_refactor_and_stale_lock, lane="toolchain"),
         Case("write-and-restore on reads-only and widened export bound refuse", _write_restore_and_widened_bound, lane="toolchain"),
         Case("alias disambiguation, internal boundary, and unclosed helper refusals", _alias_disambiguation_and_closed_boundaries, lane="toolchain"),
+        Case("call edges use checked runtime resolution across shadowed imports and contracts", _checked_runtime_call_targets, lane="toolchain"),
         Case("standalone synchronous release module lowers to C11 and binds digests", _standalone_sync_lowering_correspondence, lane="toolchain"),
         Case("Q25em/Q25ey end-to-end release effects qualification suite", _qualify_release_effects_end_to_end, lane="toolchain"),
     ]
