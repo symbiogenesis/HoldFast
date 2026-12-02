@@ -961,7 +961,7 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path) -> dict[str, obje
     actual_closure = _compute_source_closure(resolved_root, actual_revision)
     recorded_closure = manifest.get("source_closure")
     if not isinstance(recorded_closure, Mapping):
-        raise ValueError("handoff manifest source_closure must be an object")
+        raise TypeError("handoff manifest source_closure must be an object")
     closure_mismatches = sorted(
         path for path in actual_closure.keys() | recorded_closure.keys()
         if path not in actual_closure or actual_closure[path] != recorded_closure.get(path)
