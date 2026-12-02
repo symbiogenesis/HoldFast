@@ -277,7 +277,7 @@ runtime bytes before publishing the report.
 ## Development parser generator
 
 The [Menhir switch](tools/opam/menhir.lock) supplies Dune and OCaml to build the
-[Menhir fork at `48584ba907991fedd139fe450b2ca3b15e4d132c`](https://github.com/symbiogenesis/Menhir/tree/48584ba907991fedd139fe450b2ca3b15e4d132c).
+[Menhir fork at `3f178a1fe1fb22edde7fc8333864d1dcf4997256`](https://github.com/symbiogenesis/Menhir/tree/3f178a1fe1fb22edde7fc8333864d1dcf4997256).
 The [source pin](tools/toolchain/menhir_fork.py) binds its filtered Git archive
 by SHA-512. HoldFast builds the generator privately in native build directories.
 The independent [proof switch](tools/opam/rocq.lock) installs Rocq 9.3.0

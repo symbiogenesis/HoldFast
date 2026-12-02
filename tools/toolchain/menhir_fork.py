@@ -16,12 +16,12 @@ from . import proofenv
 from .atomic import atomic_path, write_report
 from .hashing import file_sha256, read_bounded, sha256_bytes
 
-SOURCE_REVISION = "48584ba907991fedd139fe450b2ca3b15e4d132c"
+SOURCE_REVISION = "3f178a1fe1fb22edde7fc8333864d1dcf4997256"
 SOURCE_URL = "https://github.com/symbiogenesis/Menhir.git"
 SOURCE_DIRECTORY = f"Menhir-{SOURCE_REVISION}"
 ARCHIVE_SHA512 = (
-    "9042564a1deb390e7814632e0eb723cbde2794bdb07c5d5732f08bb30d8f7c4245"
-    "c150bad8c6e896942329709307d2e989c7a509f896fa23551482cf71fd7ea9"
+    "5eb7bcdfc7018507aeb339566003b067b1df035d67b8bee713cd7f40e6fc8a2126"
+    "3636631ddfb4ce496dea3a009dc8a87e52077cbc3835e6b9faf04164cc01e6"
 )
 MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
 GENERATOR_VERSION = "unreleased"

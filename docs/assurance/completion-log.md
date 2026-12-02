@@ -464,6 +464,18 @@ comparison. The tested fork tip `bfb2f767` exceeded the extraction timeout.
 [Support qualification](../tooling/parser.md#rocq-support-prerequisite) ·
 [Syntax campaigns](../tooling/parser.md#generated-syntax-campaigns)
 
+On 2026-12-02, both parser routes qualified with the Menhir fork at
+`3f178a1fe1fb22edde7fc8333864d1dcf4997256`, which includes the
+`Validator_complete.v` functor removal resolving the earlier extraction timeout.
+An authenticated Git fetch reproduced the pinned archive. Matching generator and
+Rocq support builds reproduced the Gallina and extracted OCaml bytes, closed all
+nine parser theorems, and passed recursive kernel checking of 14 modules. The
+development parser qualification, syntax campaigns, and pure parser migration
+comparison all passed.
+[Fork pin](../../tools/toolchain/menhir_fork.py) ·
+[Support qualification](../tooling/parser.md#rocq-support-prerequisite) ·
+[Syntax campaigns](../tooling/parser.md#generated-syntax-campaigns)
+
 <a id="q25i-extend-the-menhir-grammar-across-the-holdfast-authoring-surface"></a>
 
 #### Q25i · Extend the Menhir grammar across the HoldFast authoring surface

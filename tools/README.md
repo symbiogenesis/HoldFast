@@ -226,7 +226,7 @@ fork and supply it to `holdfast-parser support`. The archive is checked against
 the pinned digest and cached for both parser routes.
 
 ```sh
-menhir_rev=48584ba907991fedd139fe450b2ca3b15e4d132c
+menhir_rev=3f178a1fe1fb22edde7fc8333864d1dcf4997256
 git -C /path/to/Menhir -c tar.umask=0000 -c core.autocrlf=false -c core.eol=lf archive --format=tar \
     --prefix="Menhir-$menhir_rev/" "$menhir_rev" -- . \
     ':(exclude)releases' ':(exclude)benchmarks' ':(exclude)test' ':(exclude)www' > menhir.tar
