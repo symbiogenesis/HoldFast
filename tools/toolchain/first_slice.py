@@ -6,6 +6,7 @@
 import copy
 import hashlib
 import json
+import os
 import re
 import struct
 import subprocess
@@ -2862,7 +2863,9 @@ def _qualify_attempt(
     assembly_sha256: str | None = None
     if resolved_ccomp is not None:
         ccomp_cmd = [str(resolved_ccomp), "-fverifiedos-typed", "-dclight"]
-        for check_id, label in ((0, "first_slice"), *controls):
+
+        def run_control(case: tuple[int, str]) -> tuple[dict[str, object], str]:
+            check_id, label = case
             program = cd.Program(label, "given", sources[check_id], _HARNESS_CHECKS, check_id)
             processes: list[dict[str, object]] = []
             run = cd.run_program(program, ccomp_cmd, directory, simulator, profile, "",
@@ -2874,15 +2877,19 @@ def _qualify_attempt(
                 raise ValueError(
                     f"{subject}: verdict={run.verdict}, detail={run.detail}, interp={run.interpreted}"
                 )
-            if check_id == 0:
-                if not (directory / "first_slice/first_slice.light.c").is_file():
-                    raise ValueError("CompCert -dclight did not emit first_slice.light.c")
-                assembly_sha256 = run.compiled.stream_sha256
-            programs.append({
+            if check_id == 0 and not (directory / "first_slice/first_slice.light.c").is_file():
+                raise ValueError("CompCert -dclight did not emit first_slice.light.c")
+            return {
                 "name": label, "expect": check_id, "source_sha256": run.source_sha256,
                 "preprocessed_sha256": run.compiled.preprocessed.sha256,
                 "image_bytes": run.image_bytes, "processes": processes,
-            })
+            }, run.compiled.stream_sha256
+
+        cases = ((0, "first_slice"), *controls)
+        with ThreadPoolExecutor(max_workers=min(4, os.process_cpu_count() or 1, len(cases))) as pool:
+            runs = list(pool.map(run_control, cases))
+        programs = [program for program, _ in runs]
+        assembly_sha256 = runs[0][1]
 
     artifacts: dict[str, object] = dict(_artifacts(directory))
     if assembly_sha256 is not None and artifacts.get(str(directory / "first_slice/first_slice.s")) != assembly_sha256:
