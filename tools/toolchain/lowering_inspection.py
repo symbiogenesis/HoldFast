@@ -9,6 +9,7 @@ Contract owners:
 from __future__ import annotations
 
 import json
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Final, cast
@@ -71,20 +72,8 @@ def _line_starts(source: bytes) -> list[int]:
 
 
 def _span_line_range(starts: Sequence[int], span: Sequence[int]) -> tuple[int, int]:
-    start_off = int(span[0])
-    end_off = max(start_off, int(span[1]) - 1) if len(span) >= 2 and int(span[1]) > start_off else start_off
-
-    def line_of(offset: int) -> int:
-        lo, hi = 0, len(starts) - 1
-        while lo < hi:
-            mid = (lo + hi + 1) // 2
-            if starts[mid] <= offset:
-                lo = mid
-            else:
-                hi = mid - 1
-        return lo + 1
-
-    return line_of(start_off), line_of(end_off)
+    start, end = span
+    return bisect_right(starts, start), bisect_right(starts, max(start, end - 1))
 
 
 def _refuse(
@@ -285,18 +274,30 @@ def _verify_snapshot_binding(
     if snapshot["source_line_count"] != source_count or snapshot["c_line_count"] != c_count:
         return None, _refuse("malformed-snapshot", "line counts disagree with input bytes", operation=operation, binding=binding)
     if not _valid_locations(source_map, receipt, source, c_count):
-        return None, _refuse("malformed-snapshot", "lowering location outside bound inputs", operation=operation, binding=binding)
+        return None, _refuse(
+            "malformed-snapshot", "lowering locations disagree with bound inputs", operation=operation, binding=binding,
+        )
     return binding, None
 
 
 def _valid_locations(
     source_map: Sequence[Mapping[str, object]], receipt: Mapping[str, object], source: bytes, c_count: int,
 ) -> bool:
+    starts = _line_starts(source)
+
     def valid_span(span: object) -> bool:
         start, end = cast("list[int]", span)
         return 0 <= start <= end <= len(source) and all(
             offset == len(source) or source[offset] & 0xC0 != 0x80 for offset in (start, end)
         )
+
+    def valid_position(site: Mapping[str, object], span: object) -> bool:
+        if not valid_span(span):
+            return False
+        start = cast("list[int]", span)[0]
+        line = bisect_right(starts, start)
+        column = len(source[starts[line - 1]:start].decode("utf-8")) + 1
+        return (site["source_line"], site["source_column"]) == (line, column)
 
     def valid_c_range(site: Mapping[str, object]) -> bool:
         start = cast("int", site["c_start_line"])
@@ -304,7 +305,7 @@ def _valid_locations(
         return 1 <= start <= end <= c_count
 
     for entry in source_map:
-        if not valid_span(entry["source_span"]):
+        if not valid_position(entry, entry["source_span"]):
             return False
         if entry["rule_family"] == "erased_proof":
             if (entry["c_start_line"], entry["c_end_line"]) != (0, 0):
@@ -313,9 +314,14 @@ def _valid_locations(
             return False
     for key in ("executable_signatures", "erased_proof_sites", "operation_receipts", "resolved_calls", "two_phase_calls"):
         for site in cast("list[dict[str, object]]", receipt[key]):
-            if not valid_span(site["span"]) or ("callee_span" in site and not valid_span(site["callee_span"])):
+            if key in {"erased_proof_sites", "operation_receipts"}:
+                if not valid_position(site, site["span"]):
+                    return False
+            elif not valid_span(site["span"]):
                 return False
-            if "c_start_line" in site and not valid_c_range(site):
+            if key == "resolved_calls" and not valid_span(site["callee_span"]):
+                return False
+            if key in {"operation_receipts", "resolved_calls", "two_phase_calls"} and not valid_c_range(site):
                 return False
     return True
 

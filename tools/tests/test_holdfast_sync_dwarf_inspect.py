@@ -531,7 +531,11 @@ def _retained_lowering_inspection_cli() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         source = directory / "keep.hf"
-        source.write_bytes(MULTI_FEATURE_PROOF_SOURCE)
+        commented_assertion = "    /* café */ assert exact_sum == a + b;".encode()
+        source_bytes = MULTI_FEATURE_PROOF_SOURCE.replace(
+            b"    assert exact_sum == a + b;", commented_assertion, 1,
+        ).replace(b"\n", b"\r\n")
+        source.write_bytes(source_bytes)
         c_source = directory / "keep.c"
         snapshot = directory / "keep.json"
 
@@ -566,8 +570,18 @@ def _retained_lowering_inspection_cli() -> None:
             start, end = cast("list[int]", items[0]["source_span"])
             ensure(
                 items[0]["c_start_line"] == 0
-                and MULTI_FEATURE_PROOF_SOURCE[start:end].startswith(b"public theorem LawZeroRight(Nat x)"),
+                and source_bytes[start:end].startswith(b"public theorem LawZeroRight(Nat x)"),
                 f"incorrect source origin for erased theorem: {items[0]}",
+            )
+
+            assertion_query = {**query, "declaration": "CheckedCombine", "kind": "assert"}
+            status, result = invoke(*arguments, "--query-json", json.dumps(assertion_query))
+            assertions = cast("list[dict[str, object]]", result["items"])
+            assertion_line = source_bytes.split(b"\r\n").index(commented_assertion) + 1
+            ensure(
+                status == 0 and len(assertions) == 1
+                and (assertions[0]["source_line"], assertions[0]["source_column"]) == (assertion_line, 16),
+                f"incorrect CRLF or Unicode assertion coordinates: {result}",
             )
 
             stale_query = {**query, "snapshot": "0" * 64}
@@ -593,6 +607,31 @@ def _retained_lowering_inspection_cli() -> None:
             snapshot.write_bytes(canonical_bytes(tampered))
             status, result = invoke(*arguments)
             ensure(status == 1 and result["code"] == "tampered-snapshot", f"mismatched projection accepted: {result}")
+
+            for row, field in (
+                ("source_map", "source_line"),
+                ("erased_proof_sites", "source_column"),
+                ("operation_receipts", "source_column"),
+            ):
+                tampered = copy.deepcopy(exported)
+                binding = cast("dict[str, object]", tampered["binding"])
+                receipt = cast("dict[str, object]", tampered["receipt"])
+                rows = cast("list[dict[str, object]]", (tampered if row == "source_map" else receipt)[row])
+                rows[0][field] = cast("int", rows[0][field]) + 1
+                if row == "source_map":
+                    source_map_digest = json_digest(rows)
+                    for bound_record in (tampered, binding, receipt):
+                        bound_record["source_map_sha256"] = source_map_digest
+                else:
+                    cast("dict[str, object]", tampered["lowering"])[row] = rows
+                del binding["snapshot_sha256"]
+                binding["snapshot_sha256"] = json_digest(tampered)
+                snapshot.write_bytes(canonical_bytes(tampered))
+                status, result = invoke(*arguments)
+                ensure(
+                    status == 1 and result.get("code") == "malformed-snapshot",
+                    f"incorrect {row} {field} accepted after rebinding: {result.get('status')}",
+                )
 
             snapshot.write_bytes(b'{"schema": 2, "schema": 2}')
             status, result = invoke(*arguments)
