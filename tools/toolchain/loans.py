@@ -678,14 +678,6 @@ def _validate_loan_graph(
                 dominators[node_name] = updated
                 changed = True
 
-    for node in graph.nodes:
-        for successor in node.successors:
-            # Require a branch at each loop header.
-            if successor in dominators[node.name] and len(nodes[successor].successors) < 2:
-                raise AnalysisRefusalError(
-                    "cyclic control flow requires an invariant interpretation"
-                )
-
     # Check that removing natural-loop back-edges leaves a DAG (no irreducible cycle).
     incoming = dict.fromkeys(nodes, 0)
     for node in graph.nodes:
@@ -4935,16 +4927,18 @@ class _FunctionLowerer:
                         current, _ = self._lower_expr(current, coll_node)
                 header = self._fresh_node("header_loop")
                 self._connect(current, header)
-                body_entry = self._fresh_node("loop_body")
-                exit_node = self._fresh_node("loop_exit")
-                self._connect(header, body_entry)
-                self._connect(header, exit_node)
                 saved_handles = dict(self.handles)
-                body_curr: str | None = body_entry
                 iter_loan: str | None = None
+                body_curr: str | None
                 if kind == "while":
-                    body_curr, _ = self._lower_expr(body_curr, _ast_node(stmt["condition"]))
-                elif kind == "foreach":
+                    body_curr, exit_edge, _ = self._lower_condition(header, _ast_node(stmt["condition"]))
+                else:
+                    body_curr = self._fresh_node("loop_body")
+                    self._connect(header, body_curr)
+                    exit_edge = header
+                exit_node = self._fresh_node("loop_exit")
+                self._connect(exit_edge, exit_node)
+                if kind == "foreach":
                     iname = _id_text(stmt["name"])
                     self._record_index_shadow(iname)
                     self._register_owner(iname, borrowed=False)

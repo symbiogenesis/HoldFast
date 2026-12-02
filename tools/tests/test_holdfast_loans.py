@@ -3276,6 +3276,19 @@ def _lowered_proved_facts_and_richer_guards() -> None:
     ensure(not overlap_after([borrows[0], branch(disjoint_chain, []), borrows[2]]),
            "later operand did not use index separation from the successful first comparison")
 
+    def while_loop(condition: dict[str, object], body: list[dict[str, object]]) -> dict[str, object]:
+        return {"kind": "while", "condition": condition, "body": body}
+
+    equal = bin_expr("==", name_expr("a"), name_expr("b"))
+    unequal = bin_expr("!=", name_expr("a"), name_expr("b"))
+    ensure(not overlap_after([while_loop(unequal, borrows)]), "loop body lost separation from the true guard")
+    ensure(not overlap_after([while_loop(equal, []), *borrows]), "normal loop exit lost separation from the false guard")
+    ensure(overlap_after([while_loop(equal, [{"kind": "break"}]), *borrows]),
+           "break incorrectly inherited the false guard's separation")
+    changing_guard = while_loop(reset(name_expr("a")), [{"kind": "return"}])
+    ensure(overlap_after([branch(unequal, [changing_guard, *borrows])]),
+           "false loop guard skipped the write that invalidates index separation")
+
 
 def cases() -> list[Case]:
     return [
