@@ -1186,3 +1186,41 @@ Proof.
 Qed.
 
 End SyncCore.
+
+Module PacketExitModel.
+Import SyncCore.
+
+(* Locations 1, 2 and 3 represent a destination byte, a packet byte and the
+   result slot in the [packet core models](../toolchain/core_soundness.py#packet_validator_core_programs).
+   The [validator](../../examples/first_slice.hf) supplies the five outcomes. *)
+Inductive Outcome := FramingShort | BadMagicOrFlags | LengthOutOfBounds
+                   | ChecksumRejected | ValidatedPacket.
+
+Definition error_code (outcome : Outcome) : option nat :=
+  match outcome with
+  | FramingShort => Some 1
+  | BadMagicOrFlags => Some 2
+  | LengthOutOfBounds => Some 3
+  | ChecksumRejected => Some 4
+  | ValidatedPacket => None
+  end.
+
+Definition observes (outcome : Outcome) (sig : Sigma) (st : Store) (d : Delta) (c : Cmd) : Prop :=
+  match eval_cmd sig st d c with
+  | None => False
+  | Some (res, ex, st', d', _) =>
+      let dst_byte := match outcome with FramingShort => 99 | ValidatedPacket => 86 | _ => 0 end in
+      let '(value, exit_kind, result_slot, dst_owner, loans) :=
+        match error_code outcome with
+        | Some code => (VNat code, ExitResultErr, code, OwnerOwned, [])
+        | None => (VUnit, ExitReturnedLoan, 1, OwnerSuspended, [mkLoan 2 1 true false true 20])
+        end in
+      res = value /\ ex = exit_kind /\
+      store_get 1 st' = Some dst_byte /\ store_get 2 st' = Some 86 /\
+      store_get 3 st' = Some result_slot /\ lookup_init (d_init d') 3 = Some Init /\
+      lookup_owner (d_owners d') 1 = Some dst_owner /\
+      lookup_owner (d_owners d') 2 = Some OwnerOwned /\
+      d_loans d' = loans /\ d_duties d' = []
+  end.
+
+End PacketExitModel.

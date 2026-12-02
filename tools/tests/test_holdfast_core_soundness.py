@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure
@@ -14,6 +15,7 @@ from toolchain.core_soundness import (
     CoreSoundnessChecker,
     CoreStep,
     load_spec,
+    packet_validator_core_programs,
     qualify_packet_core,
     run_spec,
 )
@@ -370,9 +372,14 @@ def _packet_validator_sync_core_checks_without_rocq() -> None:
         f"packet core observations or proof erasure check failed: {report}",
     )
     ensure(
-        report["positive_cases"] == [
-            "framing_short", "protocol_error", "success_returned_view", "success_with_inline_proof",
-        ]
+        report["packet_outcomes"] == {
+            "framing_short": "FramingShort",
+            "bad_magic_or_flags": "BadMagicOrFlags",
+            "length_out_of_bounds": "LengthOutOfBounds",
+            "protocol_error": "ChecksumRejected",
+            "success_returned_view": "ValidatedPacket",
+            "success_with_inline_proof": "ValidatedPacket",
+        }
         and report["negative_controls"] == {
             "write_shared_pkt": "undeclared write effect",
             "dropped_error_loan_restore": "leaked local loan",
@@ -387,9 +394,32 @@ def _packet_validator_sync_core_exits() -> None:
     report = qualify_packet_core()
     ensure(
         report["rocq_verified"] is True
-        and report["rocq_units"] == ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, 5))],
-        f"expected SyncCore and four validator model units, got {report}",
+        and report["rocq_units"] == ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, 7))],
+        f"expected SyncCore and six validator model units, got {report}",
     )
+
+
+def _packet_validator_sync_core_observation_refusals() -> None:
+    programs = packet_validator_core_programs()
+    checker = CoreSoundnessChecker()
+    bad_length = programs["length_out_of_bounds"]
+    returned_view = programs["success_returned_view"]
+    for program, outcome, label, changed_step in (
+        (bad_length, "LengthOutOfBounds", "exit_err", replace(bad_length.steps[-1], exit_code=2)),
+        (bad_length, "LengthOutOfBounds", "scrub_dst", replace(bad_length.steps[0], value=99)),
+        (returned_view, "ValidatedPacket", "acquire_returned_view", replace(returned_view.steps[-2], parent=2)),
+        (returned_view, "ValidatedPacket", "acquire_returned_view", replace(returned_view.steps[-2], duty_id=21)),
+    ):
+        steps = tuple(changed_step if step.label == label else step for step in program.steps)
+        neighbor = checker.verify_program(replace(program, steps=steps))
+        ensure(neighbor.accepted, f"packet neighbor must pass core typing: {neighbor.errors}")
+        checker.verify_in_rocq([neighbor])
+        try:
+            checker.verify_in_rocq([neighbor], packet_outcomes={neighbor.name: outcome})
+        except RuntimeError as exc:
+            ensure("Unable to unify" in str(exc), f"{label} failed outside the exit proof: {exc}")
+        else:
+            raise AssertionError(f"Rocq accepted changed {label} for {outcome}")
 
 
 def cases() -> list[Case]:
@@ -397,6 +427,7 @@ def cases() -> list[Case]:
         Case("Rocq SyncCore proofs under minimal CIC and rocqchk", _rocq_sync_core_proofs, lane="toolchain"),
         Case("compiled SyncCore Gallina replay in Rocq and rocqchk", _emitted_programs_rocq_replay, lane="toolchain"),
         Case("packet-validator-sync-core-exits-and-negatives", _packet_validator_sync_core_exits, lane="toolchain"),
+        Case("packet model exit observation refusals", _packet_validator_sync_core_observation_refusals, lane="toolchain"),
         Case("packet validator model observations and refusal checks", _packet_validator_sync_core_checks_without_rocq),
         Case("inline proof-only initializer refusal and proof erasure", _inline_proof_only_init_refusal),
         Case("hardware capability as security or memory-loan refusal", _hardware_cap_as_security_refusal),

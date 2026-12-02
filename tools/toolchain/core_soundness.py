@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, cast
 
@@ -126,6 +126,7 @@ class CoreVerdict:
     name: str
     accepted: bool
     exit_kind: ExitKind
+    error_code: int | None
     actual_reads: tuple[int, ...]
     actual_writes: tuple[int, ...]
     actual_calls: tuple[int, ...]
@@ -142,6 +143,7 @@ class CoreVerdict:
             "name": self.name,
             "accepted": self.accepted,
             "exit_kind": self.exit_kind,
+            "error_code": self.error_code,
             "actual_reads": list(self.actual_reads),
             "actual_writes": list(self.actual_writes),
             "actual_calls": list(self.actual_calls),
@@ -257,6 +259,7 @@ class CoreSoundnessChecker:
         decl_calls = set(program.declared_calls)
 
         exit_kind: ExitKind = "ExitNormal"
+        error_code: int | None = None
         exited = False
         compiled_units: list[tuple[str, str, str, ExitKind, str, str]] = []
         returned_loan_for_emit: _LoanState | None = None
@@ -283,7 +286,7 @@ class CoreSoundnessChecker:
                     owners[parent_loc] = "OwnerOwned"
 
         def run_steps(steps: tuple[CoreStep, ...]) -> None:
-            nonlocal exit_kind, exited, loans, duties
+            nonlocal exit_kind, error_code, exited, loans, duties
             for step in steps:
                 if exited:
                     continue
@@ -589,6 +592,7 @@ class CoreSoundnessChecker:
                     close_local_loans_and_duties(step.exit_kind, None)
                     d_term = _render_delta(init_map, owners, loans, duties)
                     if step.exit_kind == "ExitResultErr":
+                        error_code = step.exit_code
                         cmd_s = f"(SyncCore.CErr {step.exit_code})"
                         ctor = "SyncCore.CJ_Err"
                         exit_ty = "SyncCore.TyNat"
@@ -645,6 +649,7 @@ class CoreSoundnessChecker:
                 name=program.name,
                 accepted=False,
                 exit_kind=exit_kind,
+                error_code=error_code,
                 actual_reads=tuple(actual_reads),
                 actual_writes=tuple(actual_writes),
                 actual_calls=tuple(actual_calls),
@@ -671,6 +676,7 @@ class CoreSoundnessChecker:
             name=program.name,
             accepted=True,
             exit_kind=exit_kind,
+            error_code=error_code,
             actual_reads=tuple(actual_reads),
             actual_writes=tuple(actual_writes),
             actual_calls=tuple(actual_calls),
@@ -693,6 +699,7 @@ class CoreSoundnessChecker:
             return (False, "both programs must be well-typed before erasure comparison")
         same_runtime = (
             verdict_a.exit_kind == verdict_b.exit_kind
+            and verdict_a.error_code == verdict_b.error_code
             and verdict_a.final_store == verdict_b.final_store
             and verdict_a.final_init == verdict_b.final_init
             and verdict_a.final_owners == verdict_b.final_owners
@@ -703,7 +710,9 @@ class CoreSoundnessChecker:
             return (False, "swapping proof terms altered runtime outcome")
         return (True, "erased runtime result, exit, store, and Delta match identically")
 
-    def verify_in_rocq(self, verdicts: Sequence[CoreVerdict]) -> tuple[str, ...]:
+    def verify_in_rocq(
+        self, verdicts: Sequence[CoreVerdict], *, packet_outcomes: Mapping[str, str] | None = None,
+    ) -> tuple[str, ...]:
         """Compile emitted Gallina modules with sync_core.v and audit via Print Assumptions + rocqchk."""
         accepted_verdicts = [v for v in verdicts if v.accepted]
         if not accepted_verdicts:
@@ -720,10 +729,19 @@ class CoreSoundnessChecker:
             if solver_ledger.ledger(verdict.emitted_gallina):
                 raise ValueError(f"emitted Gallina for {verdict.name} declared solver axioms")
             unit_stem = f"sync_core_prog_{idx}"
-            units.append((f"{unit_stem}.v", verdict.emitted_gallina.encode("utf-8")))
             unit_names.append(unit_stem)
             mod_name = f"SyncCoreProg_{_sanitize_gallina_identifier(verdict.name)}"
             theorem_refs.append(f"{mod_name}.prog_sound")
+            gallina = verdict.emitted_gallina
+            if packet_outcomes is not None:
+                outcome = packet_outcomes[verdict.name]
+                gallina += (
+                    f"Import {mod_name}.\n"
+                    f"Theorem packet_exit_observed : PacketExitModel.observes PacketExitModel.{outcome} "
+                    "prog_sig prog_st0 prog_d0 prog_cmd.\nProof. repeat split; reflexivity. Qed.\n"
+                )
+                theorem_refs.append(f"{unit_stem}.packet_exit_observed")
+            units.append((f"{unit_stem}.v", gallina.encode("utf-8")))
 
         reported_axioms, _, _ = rocq_cache.verify_gallina_units(
             units,
@@ -1051,31 +1069,19 @@ def packet_validator_core_programs() -> dict[str, CoreProgram]:
             CoreStep(label="exit_framing_short", kind="exit", exit_kind="ExitResultErr", exit_code=1),
         ),
     )
-    protocol_error = CoreProgram(
-        name="PacketProtocolError",
-        initial_store={1: 99, 2: 0x56, 3: 0},
-        initial_init=dict(base_init),
-        held_auths=base_auths,
-        declared_reads=(1, 2),
-        declared_writes=(1, 3),
-        required_init_locs=(1, 2, 3),
-        expected_exit="ExitResultErr",
-        steps=(
-            CoreStep(label="scrub_dst", kind="write", loc=1, value=0),
-            CoreStep(label="read_pkt", kind="read", loc=2),
-            CoreStep(
-                label="borrow_dst_slice",
-                kind="acquire_loan",
-                loan_id=1,
-                parent=1,
-                shared=False,
-                local=True,
-                duty_id=10,
+    def scrubbed_error(name: str, code: int, *local_loans: CoreStep) -> CoreProgram:
+        return replace(
+            framing_short,
+            name=name,
+            declared_writes=(1, 3),
+            steps=(
+                CoreStep(label="scrub_dst", kind="write", loc=1, value=0),
+                CoreStep(label="read_pkt", kind="read", loc=2),
+                *local_loans,
+                CoreStep(label="write_err_result", kind="write", loc=3, value=code),
+                CoreStep(label="exit_err", kind="exit", exit_kind="ExitResultErr", exit_code=code),
             ),
-            CoreStep(label="write_err_result", kind="write", loc=3, value=4),
-            CoreStep(label="exit_checksum_err", kind="exit", exit_kind="ExitResultErr", exit_code=4),
-        ),
-    )
+        )
     ok_steps = (
         CoreStep(label="scrub_dst", kind="write", loc=1, value=0),
         CoreStep(label="read_pkt", kind="read", loc=2),
@@ -1135,7 +1141,12 @@ def packet_validator_core_programs() -> dict[str, CoreProgram]:
     )
     return {
         "framing_short": framing_short,
-        "protocol_error": protocol_error,
+        "bad_magic_or_flags": scrubbed_error("PacketBadMagicOrFlags", 2),
+        "length_out_of_bounds": scrubbed_error("PacketLengthOutOfBounds", 3),
+        "protocol_error": scrubbed_error(
+            "PacketProtocolError", 4,
+            CoreStep(label="borrow_dst_slice", kind="acquire_loan", loan_id=1, parent=1, duty_id=10),
+        ),
         "success_returned_view": success_returned_view,
         "success_with_inline_proof": success_with_inline_proof,
     }
@@ -1217,20 +1228,29 @@ def qualify_packet_core(*, replay_rocq: bool = True) -> dict[str, object]:
     checker = CoreSoundnessChecker()
     programs = packet_validator_core_programs()
     verdicts = {case: checker.verify_program(program) for case, program in programs.items()}
-    success = ("ExitReturnedLoan", {1: 0x56, 2: 0x56, 3: 1}, "OwnerSuspended", (2,))
+    success = ("ValidatedPacket", None, 0x56)
     expected = {
-        "framing_short": ("ExitResultErr", {1: 99, 2: 0x56, 3: 1}, "OwnerOwned", ()),
-        "protocol_error": ("ExitResultErr", {1: 0, 2: 0x56, 3: 4}, "OwnerOwned", ()),
+        "framing_short": ("FramingShort", 1, 99),
+        "bad_magic_or_flags": ("BadMagicOrFlags", 2, 0),
+        "length_out_of_bounds": ("LengthOutOfBounds", 3, 0),
+        "protocol_error": ("ChecksumRejected", 4, 0),
         "success_returned_view": success,
         "success_with_inline_proof": success,
     }
     if verdicts.keys() != expected.keys():
         raise ValueError("packet core exit case set differs from the expected model")
+    outcomes: dict[str, str] = {}
     for case, verdict in verdicts.items():
         if not verdict.accepted:
             raise ValueError(f"packet core case {case} refused: {verdict.errors}")
-        observations = (verdict.exit_kind, verdict.final_store, verdict.final_owners.get(1), verdict.active_loans)
-        if observations != expected[case] or verdict.final_init.get(3) != "Init" or verdict.remaining_duties:
+        outcome, code, dst_byte = expected[case]
+        outcomes[verdict.name] = outcome
+        owner = "OwnerSuspended" if code is None else "OwnerOwned"
+        if (verdict.exit_kind != ("ExitReturnedLoan" if code is None else "ExitResultErr")
+                or verdict.error_code != code or verdict.final_store != {1: dst_byte, 2: 0x56, 3: 1 if code is None else code}
+                or verdict.final_owners != {1: owner, 2: "OwnerOwned", 3: "OwnerOwned"}
+                or verdict.active_loans != ((2,) if code is None else ())
+                or verdict.final_init.get(3) != "Init" or verdict.remaining_duties):
             raise ValueError(f"packet core case {case} does not establish the expected exit observations")
 
     erasure_ok, message = checker.check_proof_erasure_equivalence(
@@ -1252,10 +1272,11 @@ def qualify_packet_core(*, replay_rocq: bool = True) -> dict[str, object]:
         if verdict.accepted or not any(expected_refusals[case] in error for error in verdict.errors):
             raise ValueError(f"packet core control {case} missed its intended refusal: {verdict.errors}")
 
-    rocq_units = checker.verify_in_rocq(tuple(verdicts.values())) if replay_rocq else ()
+    rocq_units = checker.verify_in_rocq(tuple(verdicts.values()), packet_outcomes=outcomes) if replay_rocq else ()
     return {
         "accepted": True,
         "positive_cases": list(verdicts),
+        "packet_outcomes": {case: outcomes[verdict.name] for case, verdict in verdicts.items()},
         "negative_controls": expected_refusals,
         "proof_erasure_verified": erasure_ok,
         "rocq_verified": bool(rocq_units),

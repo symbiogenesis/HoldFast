@@ -1840,8 +1840,8 @@ floating-point axioms. Hosted emitter and support qualification, binding
 acceptance, strict whole-term replay and axiom disposition remain open.
 [VerifiedOS Q35 handoff](https://github.com/symbiogenesis/VerifiedOS/blob/ca48fa42c774233459331a98708e39dc5e61bdb1/docs/implementation/retained-evidence/holdfast-q35-e44420e-20261202/manifest.json)
 
-Live handoff generation checks the Q25as packet core model's four exit and
-proof-isolation cases and three refusal controls. It records the Q25at
+Live handoff generation checks the Q25as packet core model's five exits,
+the proof-isolation case and three refusal controls. It records the Q25at
 frontend qualifier's own verdict. Each reports whether Rocq replay ran.
 Handoff verification refuses a replay claim in a run that skipped Rocq.
 The Q25ba inventory continues to record the three pending deployed claims.
@@ -5808,10 +5808,13 @@ package bundles require a producer within this Gallina profile.
 isolation, kinded authority separation, closed effect footprints, all-exit loan
 restoration, and write-frame/snapshot invalidation, and compiles checked programs
 into distinct Gallina replay modules verified in Rocq 9.3.0 + `rocqchk`.
-`packet_validator_core_programs` and `packet_validator_core_negatives` model
-and replay the packet validator's framing, protocol-error, and returned-view
-exits (plus inline proof erasure and shared-packet write, leaked-loan, and
-proof-only result-initialization negatives) against `SyncCore` under `rocqchk`.
+Six packet programs exercise all four error codes and success with and without
+an inline proof. Rocq evaluates each program against a separate exit predicate
+covering a destination byte, a packet byte, the initialized result slot,
+owner restoration and the returned loan. Four altered programs pass generic
+core typing and fail the packet theorem when the error code, scrubbed byte,
+loan parent or loan duty changes. The shared-packet write, leaked-loan and
+proof-only initialization controls also reach their expected refusals.
 Concrete Sail/CHERI machine integration remains open.
 [Core soundness controls](../../tools/tests/test_holdfast_core_soundness.py)
 
