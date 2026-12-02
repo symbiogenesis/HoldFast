@@ -2,8 +2,9 @@
 """Source-bound unfolding observations and scoped term-sharing controls."""
 
 from typing import cast
+from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     elaborate,
     elaboration_benchmark,
@@ -11,6 +12,8 @@ from toolchain import (
     elaboration_trace,
     parser,
 )
+from toolchain.ast import HoldFastError
+from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 from toolchain.elaborate_types import _term
 from toolchain.hashing import sha256_bytes
 
@@ -29,6 +32,23 @@ def _sharing() -> None:
     ensure(elaboration_benchmark._dag_probe(64) == {"tree_nodes": elaboration_trace.MAX_EXPANDED_NODES,
                                                     "identity_nodes": 65, "structural_nodes": 65,
                                                     "tree_nodes_capped": True}, "tree size cap was not explicit")
+
+
+def _recursive_reference_sharing() -> None:
+    elaborator = elaborate._Elaborator(_SurfaceSyntaxDecoder(b""))
+    term = _term("var", value=1)
+    for _ in range(8):
+        term = _term("pair", term, term)
+    elaborator.work = 511
+    with patch.object(elaborator, "resolve", wraps=elaborator.resolve) as resolve:
+        ensure(not elaborator._has_unapplied_rec_var(term, 2), "unrelated binder appeared recursive")
+        ensure(resolve.call_count == 9, "shared terms were checked more than once")
+    ensure(elaborator.work == 0, "shared traversal changed its logical work charge")
+    elaborator.work = 510
+    with raises(HoldFastError, msg="shared terms bypassed the elaborator work budget") as raised:
+        elaborator._has_unapplied_rec_var(term, 2)
+    ensure(raised.exception.kind == "limit" and elaborator.work == -1,
+           "shared traversal changed its budget refusal")
 
 
 def _limits() -> None:
@@ -91,6 +111,7 @@ def _source_bound() -> None:
 
 def cases() -> list[Case]:
     return [Case("bounded sharing preserves free binder identities", _sharing),
+            Case("recursive reference scan shares work without changing its budget", _recursive_reference_sharing),
             Case("unfolding truncation preserves retained counters", _limits),
             Case("isolated lazy conversion returns independently expected outcomes", _lazy_trial),
             Case("native trace binds source, output, and actual unfolding", _source_bound, lane="toolchain")]

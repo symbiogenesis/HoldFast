@@ -166,6 +166,7 @@ _PATTERN_KINDS = {
 }
 _PATTERN_ARGUMENT_KINDS = _PATTERN_KINDS | {"labeled_pattern"}
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*")
+_HOLE_OR_LIFETIME = re.compile(r"[?'][A-Za-z_][A-Za-z_0-9]*")
 _NAME_TOKEN = re.compile(
     r"\?[A-Za-z_][A-Za-z_0-9]*|'[A-Za-z_][A-Za-z_0-9]*|[A-Za-z_][A-Za-z_0-9]*"
     r"|<==>|==>|&&|\|\||==|!=|<=|>=|\+=|-=|\*=|/=|%=|[.+*\-/%<>!&|^~=]"
@@ -207,9 +208,6 @@ class _SurfaceSyntaxDecoder:
         self.holes: dict[int, Node] = {}
         self._diagnostic_sites = {0: Site(1, 1)}
 
-    def _is_boundary(self, offset: int) -> bool:
-        return offset == len(self.source) or (self.source[offset] & 0xC0) != 0x80
-
     def error(self, kind: str, message: str, node: Node | None = None) -> HoldFastError:
         offset = 0 if node is None else cast("list[int]", node.get("span", [0]))[0]
         site = self._diagnostic_sites.get(offset)
@@ -222,9 +220,11 @@ class _SurfaceSyntaxDecoder:
         if (not isinstance(raw, list) or len(raw) != 2
                 or type(raw[0]) is not int or type(raw[1]) is not int):
             raise self.error("protocol", "syntax span must contain two integer offsets")
-        start, end = cast("tuple[int, int]", tuple(raw))
+        start, end = cast("list[int]", raw)
+        source = self.source
         if (not parent[0] <= start < end <= parent[1]
-                or not self._is_boundary(start) or not self._is_boundary(end)):
+                or (source[start] & 0xC0) == 0x80
+                or (end != len(source) and (source[end] & 0xC0) == 0x80)):
             raise self.error("protocol", "syntax span is empty, escaping or splits UTF-8")
         return start, end
 
@@ -1180,7 +1180,7 @@ class _SurfaceSyntaxDecoder:
                 return
             if set(node) != {"text", "span"} or not isinstance(text, str):
                 raise self.error("protocol", "syntax identifier or operator differs from its source", node)
-            is_name = _IDENTIFIER.fullmatch(text) or re.fullmatch(r"[?'][A-Za-z_][A-Za-z_0-9]*", text)
+            is_name = _IDENTIFIER.fullmatch(text) or _HOLE_OR_LIFETIME.fullmatch(text)
             spelling = self.source[span[0]:span[1]]
             if (not (is_name or text in _OPERATORS or text in _ASSIGN_OPERATORS)
                     or (spelling != text.encode("ascii") and self._compact_name(spelling) != text)):
@@ -1203,8 +1203,8 @@ class _SurfaceSyntaxDecoder:
         if (actual != fields
                 or ("const" in node and type(node["const"]) is not bool)):
             raise self.error("protocol", f"invalid fields for '{kind}'", node)
-        if kind in _SYNTAX_WORDS:
-            field, spellings = _SYNTAX_WORDS[kind]
+        if (syntax_word := _SYNTAX_WORDS.get(kind)) is not None:
+            field, spellings = syntax_word
             word = node[field]
             if not isinstance(word, str) or word not in spellings:
                 raise self.error("protocol", f"invalid syntax word for '{kind}.{field}'", node)
