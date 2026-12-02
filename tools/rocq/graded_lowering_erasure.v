@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import List Arith.PeanoNat Bool.Bool.
 Require Import graded_pure graded_domains graded_cbv graded_cbv_span_carrier
   graded_cbv_span graded_modal graded_modal_cbv graded_cbv_erasure.
 Import ListNotations GradedPure GradedDomains GradedCbv GradedCbvSpan
@@ -393,7 +393,7 @@ Proof.
   { induction T; intro rev; cbn; repeat split; try intro rho; try apply allows_refl;
       try destruct rev; try intro rho; try apply allows_refl; auto. }
   split; [cbn; split; [now apply gexpr_allows_sound | apply refl_sub] |].
-  split; [cbn; split; [intro rho; cbn; lia | exact I] |].
+  split; [cbn; split; [intro rho; cbn; apply Nat.le_add_r | exact I] |].
   reflexivity.
 Qed.
 
@@ -432,7 +432,7 @@ Proof.
   split; [reflexivity |].
   split.
   - intros [h _]. specialize (h (fun _ => 0)). cbn in h. discriminate.
-  - intros [h _]. specialize (h (fun _ => 0)). cbn in h. lia.
+  - intros [h _]. specialize (h (fun _ => 0)). cbn in h. apply Nat.leb_le in h. discriminate h.
 Qed.
 
 (* ================================================================= *)
@@ -531,7 +531,7 @@ Proof.
   cbn in *. rewrite eq_e, eq_b.
   repeat split; try reflexivity.
   - intros [h _]. specialize (h (fun _ => 0)). cbn in h. discriminate.
-  - intros [h _]. specialize (h (fun _ => 0)). cbn in h. lia.
+  - intros [h _]. specialize (h (fun _ => 0)). cbn in h. apply Nat.leb_le in h. discriminate h.
 Qed.
 
 Theorem stale_type_use_demand_row_refused :
