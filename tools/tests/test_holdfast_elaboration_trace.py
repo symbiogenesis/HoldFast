@@ -51,6 +51,23 @@ def _recursive_reference_sharing() -> None:
            "shared traversal changed its budget refusal")
 
 
+def _weak_head_work_charge() -> None:
+    elaborator = elaborate._Elaborator(_SurfaceSyntaxDecoder(b""))
+    value = _term("bool", value=1)
+    meta = elaborator.meta(_term("const", value="bool"), {})
+    elaborator.unify(meta, value)
+    for term, cost in ((value, 2), (meta, 3)):
+        for work in range(cost):
+            elaborator.work = work
+            with raises(HoldFastError, msg="weak-head reduction bypassed the work budget") as raised:
+                elaborator.whnf(term)
+            ensure(raised.exception.kind == "limit" and elaborator.work == -1,
+                   "weak-head reduction changed its budget refusal")
+        elaborator.work = cost
+        ensure(elaborator.whnf(term) is value and elaborator.work == 0,
+               "weak-head reduction changed its value or work charge")
+
+
 def _limits() -> None:
     tracer = elaboration_trace.Recorder(max_rows=1, max_definitions=1)
     tracer.start({"kind": "definition", "span": [10, 20], "name": {"text": "First"}})
@@ -112,6 +129,7 @@ def _source_bound() -> None:
 def cases() -> list[Case]:
     return [Case("bounded sharing preserves free binder identities", _sharing),
             Case("recursive reference scan shares work without changing its budget", _recursive_reference_sharing),
+            Case("weak-head reduction retains exact entry and resolution charges", _weak_head_work_charge),
             Case("unfolding truncation preserves retained counters", _limits),
             Case("isolated lazy conversion returns independently expected outcomes", _lazy_trial),
             Case("native trace binds source, output, and actual unfolding", _source_bound, lane="toolchain")]
