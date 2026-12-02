@@ -25,7 +25,7 @@ from toolchain import (
 )
 from toolchain.ast import HoldFastError
 from toolchain.hashing import sha256_bytes
-from toolchain.jsonutil import canonical_bytes
+from toolchain.jsonutil import canonical_bytes, exceeds_nesting, unique_object
 from toolchain.surface_syntax import nodes
 
 if TYPE_CHECKING:
@@ -36,6 +36,7 @@ type JsonObject = dict[str, object]
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 RELEASE_EFFECTS_V: Final = TOOLS_DIR / "rocq" / "release_effects.v"
+MAX_RECEIPT_BYTES: Final = 64 * 1024 * 1024
 
 RELEASE_EFFECTS_THEOREMS: Final[tuple[str, ...]] = (
     "footprint_compose_sound",
@@ -374,8 +375,9 @@ def check_locked_release_effects(
     *,
     lower_modules: bool = True,
     replay_rocq: bool = True,
+    receipt_path: Path | None = None,
 ) -> dict[str, object]:
-    """Verify mandatory release effect bounds and build a schema-1 correspondence receipt."""
+    """Check release effect bounds and generate or recheck a correspondence receipt."""
     inspection = packages.Inspection(module=None)
     raw_lock, closure, outputs = packages.checked_modules(
         root,
@@ -546,7 +548,7 @@ def check_locked_release_effects(
         "modules": modules_table,
         "cross_module_call_targets": cross_module_call_targets,
     }
-    return {
+    receipt: JsonObject = {
         "schema": 1,
         "root": list(cast("Sequence[object]", closure.lock["root"])),
         "lock_sha256": lock_sha256,
@@ -557,6 +559,17 @@ def check_locked_release_effects(
         "correspondence_sha256": sha256_bytes(canonical_bytes(correspondence)),
         "pending_external_producers": dict(PENDING_EXTERNAL_PRODUCERS),
     }
+    if receipt_path is not None:
+        with receipt_path.open("rb") as receipt_file:
+            retained_bytes = receipt_file.read(MAX_RECEIPT_BYTES + 1)
+        if len(retained_bytes) > MAX_RECEIPT_BYTES or exceeds_nesting(retained_bytes, 32):
+            raise ValueError("release effect receipt exceeds the size or nesting limit")
+        retained = json.loads(retained_bytes, object_pairs_hook=unique_object)
+        if isinstance(retained, dict) and retained.get("lock_sha256") != lock_sha256:
+            raise ValueError("stale release effect receipt: package lock digest changed")
+        if canonical_bytes(retained) != canonical_bytes(receipt):
+            raise ValueError("release effect receipt does not match the checked correspondence")
+    return receipt
 
 
 def verify_release_effects_rocq() -> dict[str, object]:
@@ -727,12 +740,14 @@ public bool ObserveSpan(ref Span<byte> input) effects reads(input) => API.ReadSp
         helpers_path = provider_dir / "Helpers.hf"
         client_path = consumer_dir / "module.hf"
         lock_path = workspace / "lock.json"
+        receipt_path = workspace / "effects.json"
 
         # 1. Direct provider + opaque client
         packages.lock_package(root, workspace, "client", "v1", lock_path)
         initial_report = check_locked_release_effects(
             root, workspace, lock_path, lower_modules=False, replay_rocq=replay_rocq,
         )
+        receipt_path.write_bytes(canonical_bytes(initial_report))
         if replay_rocq:
             _replay_opaque_client(
                 root,
@@ -759,6 +774,16 @@ public bool ObserveSpan(ref Span<byte> input) effects reads(input) => API.ReadSp
             raise AssertionError("stale lock unexpectedly succeeded after helper refactor")
 
         packages.lock_package(root, workspace, "client", "v1", lock_path)
+        try:
+            check_locked_release_effects(
+                root, workspace, lock_path, lower_modules=False, replay_rocq=False, receipt_path=receipt_path,
+            )
+        except ValueError as err:
+            if "stale release effect receipt" not in str(err):
+                raise AssertionError(f"expected stale release effect receipt refusal, got: {err}") from err
+            stale_receipt_refusal = str(err)
+        else:
+            raise AssertionError("stale release effect receipt unexpectedly matched the revised lock")
         refactored_report = check_locked_release_effects(
             root, workspace, lock_path, lower_modules=False, replay_rocq=replay_rocq,
         )
@@ -795,8 +820,6 @@ public bool ObserveSpan(ref Span<byte> input) effects reads(input) => API.ReadSp
             write_restore_refusal = err.message
         else:
             raise AssertionError("write-and-restore on reads-only parameter unexpectedly passed")
-        helpers_path.write_text(helpers_src, encoding="utf-8")
-
         # 4. Widening export bound refuses unchanged client; updated client passes and replays
         api_path.write_text(
             refactored_api.replace("reads(input), writes(destination)", "writes(input, destination)"),
@@ -835,6 +858,7 @@ public bool ObserveSpan(ref Span<byte> input) effects reads(input) => API.ReadSp
             )
 
         # 5a. Omitted export bound refuses under mandatory release policy (even without policy table)
+        helpers_path.write_text(helpers_src, encoding="utf-8")
         api_path.write_text(refactored_api, encoding="utf-8")
         client_path.write_text(
             """module Client;
@@ -1044,6 +1068,7 @@ int main(void) {
         },
         "refusals": {
             "stale_lock": stale_refusal,
+            "stale_receipt": stale_receipt_refusal,
             "write_and_restore": write_restore_refusal,
             "widened_bound": widened_refusal,
             "omitted_export_bound": omitted_bound_refusal,

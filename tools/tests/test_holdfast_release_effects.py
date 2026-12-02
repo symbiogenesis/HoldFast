@@ -11,6 +11,7 @@ from typing import cast
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import packages, release_effects, solver_ledger, sync_lowering
 from toolchain.ast import HoldFastError
+from toolchain.jsonutil import json_digest
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -144,9 +145,15 @@ public bool ObserveSpan(ref Span<byte> input) effects reads(input) => API.ReadSp
             {"Client": ("module.hf", client)},
         )
         lock = workspace / "lock.json"
+        receipt = workspace / "effects.json"
         packages.lock_package(ROOT, workspace, "client", "v1", lock)
         first = release_effects.check_locked_release_effects(
-            ROOT, workspace, lock, lower_modules=False, replay_rocq=True,
+            ROOT, workspace, lock,
+        )
+        receipt.write_text(json.dumps(first, indent=2, sort_keys=True), encoding="utf-8")
+        ensure(
+            release_effects.check_locked_release_effects(ROOT, workspace, lock, receipt_path=receipt) == first,
+            "fresh release effect receipt did not replay",
         )
         release_effects._replay_opaque_client(
             ROOT,
@@ -169,8 +176,13 @@ public bool ObserveSpan(ref Span<byte> input) effects reads(input) => API.ReadSp
 
         # Relock and verify correspondence binds fresh digests and inferred helper footprints
         packages.lock_package(ROOT, workspace, "client", "v1", lock)
+        with raises(ValueError) as stale_receipt:
+            release_effects.check_locked_release_effects(
+                ROOT, workspace, lock, replay_rocq=False, receipt_path=receipt,
+            )
+        ensure("stale release effect receipt" in str(stale_receipt.exception), str(stale_receipt.exception))
         second = release_effects.check_locked_release_effects(
-            ROOT, workspace, lock, lower_modules=True, replay_rocq=True,
+            ROOT, workspace, lock, replay_rocq=False,
         )
         ensure(second["lock_sha256"] != first["lock_sha256"], "relocked digest did not change")
         ensure(
@@ -189,6 +201,14 @@ public bool ObserveSpan(ref Span<byte> input) effects reads(input) => API.ReadSp
             mods["Client"]["lowering_scope"] == "cross-module-refused",
             f"expected cross-module-refused lowering scope for Client: {mods['Client']}",
         )
+        helpers_decls["Inspect"]["reads"] = []
+        second["correspondence_sha256"] = json_digest(corr)
+        receipt.write_text(json.dumps(second), encoding="utf-8")
+        with raises(ValueError) as changed_receipt:
+            release_effects.check_locked_release_effects(
+                ROOT, workspace, lock, replay_rocq=False, receipt_path=receipt,
+            )
+        ensure("does not match the checked correspondence" in str(changed_receipt.exception), str(changed_receipt.exception))
         release_effects._replay_opaque_client(
             ROOT,
             workspace,
@@ -257,8 +277,8 @@ public bool Observe(ref u32 input, ref u32 output)
             release_effects.check_locked_release_effects(
                 ROOT, workspace, lock, lower_modules=False, replay_rocq=False,
             )
-        ensure("mutates parameter 'input'" in write_restore.exception.message, f"unexpected: {write_restore.exception}")
-        (provider / "Helpers.hf").write_text(helpers, encoding="utf-8")
+        ensure("module 'Transfer.API': callable mutates parameter 'input'" in write_restore.exception.message,
+               f"unexpected: {write_restore.exception}")
 
         # Widening export bound refuses unchanged client, then updated client passes
         (provider / "module.hf").write_text(
@@ -270,7 +290,8 @@ public bool Observe(ref u32 input, ref u32 output)
             release_effects.check_locked_release_effects(
                 ROOT, workspace, lock, lower_modules=False, replay_rocq=False,
             )
-        ensure("mutates parameter 'input'" in widened.exception.message, f"unexpected: {widened.exception}")
+        ensure("module 'Client': callable mutates parameter 'input'" in widened.exception.message,
+               f"unexpected: {widened.exception}")
 
         (consumer / "module.hf").write_text(
             client.replace("reads(input), writes(output)", "writes(input, output)"),
@@ -460,6 +481,8 @@ def _qualify_release_effects_end_to_end() -> None:
     rocq = cast("dict[str, object]", report["rocq"])
     ensure(rocq["theorem_count"] == 8 and rocq["axioms"] == [], f"unexpected rocq report: {rocq}")
     ensure("pending_external_producers" in report, "missing pending_external_producers")
+    refusals = cast("dict[str, object]", report["refusals"])
+    ensure("stale release effect receipt" in str(refusals["stale_receipt"]), f"unexpected refusals: {refusals}")
 
 
 def cases() -> list[Case]:
