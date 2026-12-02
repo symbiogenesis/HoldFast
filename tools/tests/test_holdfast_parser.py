@@ -110,6 +110,8 @@ def _strict_response_json() -> None:
             valid.replace(b'"declarations": []', b'"declarations": [1e400]'),
             valid.decode().encode("utf-16"),
             b'{"schema":1,"ast":"\xff"}',
+            b'{"schema":1,"ast":"unfinished ' + b"[" * (parser.MAX_RESPONSE_DEPTH + 1),
+            b'{"schema":1,"ast":"bad\\\n' + b"{" * (parser.MAX_RESPONSE_DEPTH + 1) + b'"}',
         )
         for raw in ambiguous:
             _expect_failure(compiled, subprocess.CompletedProcess([], 0, raw, b""), "malformed JSON")

@@ -185,13 +185,15 @@ def _check_source_closure_format(object_format: str) -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-pinned-closure-") as temporary:
         root = Path(temporary)
         source = root / "source file.txt"
+        later_source = root / "z second.txt"
         output = root / "handoff.json"
         original = b"committed source\n"
         modified = b"modified source\n"
         source.write_bytes(original)
+        later_source.write_bytes(original)
         for args in (
             ("init", "--quiet", f"--object-format={object_format}"),
-            ("-c", "core.autocrlf=false", "add", "--", source.name),
+            ("-c", "core.autocrlf=false", "add", "--", source.name, later_source.name),
             ("-c", "user.name=HoldFast Test", "-c", "user.email=test@example.invalid",
              "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Pin source"),
             ("update-index", "--assume-unchanged", "--", source.name),
@@ -203,8 +205,10 @@ def _check_source_closure_format(object_format: str) -> None:
         ensure(verified["status"] == "matched", "committed source failed verification")
 
         source.write_bytes(modified)
+        later_source.write_bytes(modified)
         refusal = f"differs from Git revision {manifest['git_revision']}: {source.name}"
         _expect_refusal(lambda: verifiedos_handoff.build_verifiedos_handoff(root), refusal)
+        later_source.write_bytes(original)
         closure = cast("dict[str, str]", manifest["source_closure"])
         closure[source.name] = hashlib.sha256(modified).hexdigest()
         _write_manifest(output, _resign(manifest))

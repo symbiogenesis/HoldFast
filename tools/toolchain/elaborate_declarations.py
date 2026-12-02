@@ -52,6 +52,8 @@ from toolchain.elaborate_types import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from toolchain.elaborate import _Elaborator
 
 
@@ -1435,24 +1437,35 @@ class _DeclarationsMixin:
             self.unions_by_ctor[uc.ctor_const] = (union_info, uc)
 
     def _has_unapplied_rec_var(self: _Elaborator, term: _Term, rec_var_id: int) -> bool:
-        term = self.resolve(term)
-        if term.kind == "var":
-            return cast("int", term.value) == rec_var_id
-        if term.kind == "app":
-            head, arguments = self.spine(term)
-            if head.kind == "var" and cast("int", head.value) == rec_var_id:
-                expected_arity = (
-                    len(self.current_rec_generics)
-                    + len(self.current_rec_params)
-                    + len(self.current_rec_witnesses)
-                )
-                if len(arguments) < expected_arity:
+        expected_arity = len(self.current_rec_generics) + len(self.current_rec_params) + len(self.current_rec_witnesses)
+        checked_work: dict[int, int] = {}
+
+        def visit(node: _Term) -> bool:
+            identity = id(node)
+            if (previous_work := checked_work.get(identity)) is not None:
+                # Charge every occurrence by the same work budget as a full walk.
+                self.work = max(0, self.work - previous_work + 1)
+                self.tick()
+                return False
+            start_work = self.work
+            resolved = self.resolve(node)
+            if resolved.kind == "var" and resolved.value == rec_var_id:
+                return True
+            children: Sequence[_Term] = resolved.args
+            if resolved.kind == "app":
+                head, children = self.spine(resolved)
+                if head.kind == "var" and head.value == rec_var_id:
+                    if len(children) < expected_arity:
+                        return True
+                elif visit(head):
                     return True
-                return any(self._has_unapplied_rec_var(arg, rec_var_id) for arg in arguments)
-            return self._has_unapplied_rec_var(head, rec_var_id) or any(
-                self._has_unapplied_rec_var(arg, rec_var_id) for arg in arguments
-            )
-        return any(self._has_unapplied_rec_var(child, rec_var_id) for child in term.args)
+            for child in children:
+                if visit(child):
+                    return True
+            checked_work[identity] = start_work - self.work
+            return False
+
+        return visit(term)
 
     def _import_bindings(
         self: _Elaborator, node: Node, namespace: str, public: set[str],

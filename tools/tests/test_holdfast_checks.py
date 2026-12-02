@@ -218,6 +218,8 @@ def _source_reference_controls() -> None:
                "valid relative docstring link and fragment must pass")
 
         (root / "tools" / "bad.py").write_text(
+            'marker = "# [decoy](../docs/decoy.md)"\n'
+            '# Earlier hash # [comment](../docs/comment.md)\n'
             'try:\n'
             '    match 1:\n'
             '        case 1:\n'
@@ -233,7 +235,19 @@ def _source_reference_controls() -> None:
             root, [doc], {}, ["docs/guide.md", "tools/bad.py"], {"docs/guide.md", "tools/bad.py"}
         )
         found = checks.source_ref_findings(root, bad_corpus)
-        ensure(len(found) == 2, f"missing file and missing fragment must both be reported: {found!r}")
+        ensure(len(found) == 3 and any(item.startswith("tools/bad.py:2: relative link") for item in found),
+               f"report both docstring links and the comment link while ignoring the string: {found!r}")
+
+        (root / "tools" / "escaped.py").write_text(
+            '"""See [escaped]\\x28../docs/escaped.md)."""\n'
+            'marker = "]("\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        escaped_corpus = corpus.Corpus(root, [], {}, ["tools/escaped.py"])
+        found = checks.source_ref_findings(root, escaped_corpus)
+        ensure(len(found) == 1 and "../docs/escaped.md" in found[0],
+               f"decode docstring links even when no source comment can contain a link: {found!r}")
 
 
 def _prepare_selection_controls() -> None:

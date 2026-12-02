@@ -16,6 +16,7 @@ import os
 import re
 import tempfile
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
@@ -291,9 +292,11 @@ def _git_revision(root: Path) -> str:
 
 def _compute_source_closure(root: Path, revision: str) -> dict[str, str]:
     subjects = corpus._git(root, "--no-replace-objects", "ls-tree", "-rz", "--full-tree", revision)
+    if not subjects:
+        raise ValueError("HoldFast handoff source closure is empty")
     git_hash_algorithm = "sha1" if len(revision) == 40 else "sha256"
-    closure: dict[str, str] = {}
-    for subject in subjects:
+
+    def hash_subject(subject: str) -> tuple[str, str]:
         entry, _, relative = subject.partition("\t")
         mode, kind, object_id = entry.split()
         path = root / relative
@@ -311,10 +314,13 @@ def _compute_source_closure(root: Path, revision: str) -> dict[str, str]:
                 source_hash.update(chunk)
         if git_hash.hexdigest() != object_id:
             raise ValueError(f"handoff source closure file differs from Git revision {revision}: {relative}")
-        closure[relative] = source_hash.hexdigest()
-    if not closure:
-        raise ValueError("HoldFast handoff source closure is empty")
-    return closure
+        return relative, source_hash.hexdigest()
+
+    workers = min(4, os.process_cpu_count() or 1, len(subjects))
+    if workers == 1:
+        return dict(map(hash_subject, subjects))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return dict(pool.map(hash_subject, subjects, buffersize=2 * workers))
 
 
 def _tool_identity(label: str, path: Path | None) -> dict[str, str] | None:

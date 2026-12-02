@@ -39,6 +39,9 @@ _EXPRESSION_FIELDS = {
     "group": {"value"},
 }
 _QUALIFIED_CALL_FIELDS = _EXPRESSION_FIELDS["call"] | {"qualifier"}
+_WHITESPACE_RUN = re.compile(rb"[ \t\r\n]+")
+_LINE_COMMENT_END = re.compile(rb"[\r\n]")
+_BLOCK_COMMENT_DELIMITER = re.compile(rb"/\*|\*/")
 
 
 def unsupported_message(spelling: str) -> str:
@@ -58,35 +61,35 @@ def unsupported_message(spelling: str) -> str:
 def trivia_end(source: bytes, offset: int, *, block_comments: bool = False,
                comment: Callable[[int, int], None] | None = None) -> int:
     """Skip complete lexer trivia; never let a source span end inside a comment."""
-    if not 0 <= offset <= len(source):
+    length = len(source)
+    if not 0 <= offset <= length:
         return -1
-    while offset < len(source):
+    while offset < length:
         if source[offset] in b" \t\r\n":
             offset += 1
+            if offset < length and source[offset] in b" \t\r\n":
+                offset = cast("re.Match[bytes]", _WHITESPACE_RUN.match(source, offset)).end()
         elif source.startswith(b"//", offset):
             start = offset
-            offset += 2
-            while offset < len(source) and source[offset] not in b"\r\n":
-                offset += 1
+            end = _LINE_COMMENT_END.search(source, offset + 2)
+            offset = end.start() if end is not None else length
             if comment:
                 comment(start, offset)
         elif block_comments and source.startswith(b"/*", offset):
             start = offset
             level = 1
             offset += 2
-            while level and offset < len(source):
-                if source.startswith(b"/*", offset):
+            while level:
+                delimiter = _BLOCK_COMMENT_DELIMITER.search(source, offset)
+                if delimiter is None:
+                    return -1
+                offset = delimiter.end()
+                if delimiter.group() == b"/*":
                     level += 1
                     if level > MAX_SYNTAX_DEPTH:
                         return -1
-                    offset += 2
-                elif source.startswith(b"*/", offset):
-                    level -= 1
-                    offset += 2
                 else:
-                    offset += 1
-            if level:
-                return -1
+                    level -= 1
             if comment:
                 comment(start, offset)
         else:

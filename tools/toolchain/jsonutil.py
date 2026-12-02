@@ -7,7 +7,10 @@ import math
 import re
 from collections.abc import Callable
 
-_NESTING_RE = re.compile(rb'"(?:\\.|[^"\\])*"|["\[\]{}]')
+_NESTING_RE = re.compile(
+    rb'(?:[^"\[\]{}]++|"[^"\\]*+(?:\\.[^"\\]*+)*+")*+'
+    rb'(?:(?P<opening>[\[{]+)|(?P<closing>[\]}]+)|(?P<unclosed>")|\Z)'
+)
 
 
 def canonical_bytes(value: object) -> bytes:
@@ -43,18 +46,19 @@ def finite_float(value: str) -> float:
 
 def exceeds_nesting(raw: bytes, limit: int) -> bool:
     """Check container depth before decoding. The JSON decoder validates syntax."""
+    if raw.count(b"[") + raw.count(b"{") <= limit:
+        return False
     depth = 0
+    # Scan past complete strings and other nonstructural bytes, then count delimiter runs.
+    # The end marker consumes the trailing nonstructural bytes in one match.
     for match in _NESTING_RE.finditer(raw):
-        token = match.group(0)
-        first = token[0]
-        if first == 34:  # double quote
-            if len(token) == 1:  # unclosed string through EOF
-                break
-            continue
-        if first in (91, 123):  # '[' or '{'
-            depth += 1
+        marker = match.lastgroup
+        if marker == "opening":
+            depth += match.end(marker) - match.start(marker)
             if depth > limit:
                 return True
-        else:
-            depth -= 1
+        elif marker == "closing":
+            depth -= match.end(marker) - match.start(marker)
+        elif marker == "unclosed":
+            break
     return False

@@ -161,9 +161,14 @@ class _WhnfMixin:
                 or any(self.occurs(index, child) for child in term.args))
 
     def whnf(self: _Elaborator, term: _Term) -> _Term:
-        self.tick()
-        term = self.resolve(term)
         kind = term.kind
+        if kind == "meta" or self.work < 2 or self.reductions < 0:
+            self.tick()
+            term = self.resolve(term)
+            kind = term.kind
+        else:
+            # Charge both WHNF entry and resolution of an already-resolved term.
+            self.work -= 2
         if kind in _WHNF_TERMINAL_KINDS or (
             kind == "const" and term.value not in self.definitions
         ):
