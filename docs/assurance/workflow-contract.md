@@ -83,6 +83,18 @@ The package trial's representation-change probe begins with standard Rocq relati
 
 [CoqEAL/Trocq candidates](verification-strategy.md#existing-tooling-and-implementation-owners) (including Trocq's [TOPLAS 2025](https://doi.org/10.1145/3737283) modular parametricity transfer without univalence or extra axioms) become options only if that baseline exposes recurring automatable work and a new checklist item prices their prover/plugin closure, port, licence reading, and maintenance under the locked prover/assumption policy. Stop on budget exhaustion, unresolved compatibility/assumptions, or missed predeclared maintenance-benefit criteria (retaining native transport and checked lemmas). Generated proofs must establish the exact same relations and client laws without stronger preconditions or weaker results.
 
+#### Bounded FIFO ring trial and disposition
+
+[proof_transfer_trial.v](../../tools/rocq/proof_transfer_trial.v) (`ProofTransferTrial`, 13 audited theorems, zero axioms under `Print Assumptions` and `rocqchk`, zero `graded_cbv_span_carrier` imports) and [proof_transfer_trial.py](../../tools/toolchain/proof_transfer_trial.py) compare the native explicit-relation baseline (`ring_rel`, `native_transfer_fifo`, `native_transfer_count`, `native_transfer_full_refusal`, 134 handwritten LOC) against HoldFast's in-tree [QuotientTransfer](../extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer) candidate (`RepCast` + `TrocqRel` `R2b`/`R4`, `trocq_transfer_fifo`, `trocq_transfer_count`, `trocq_transfer_full_refusal`, `trocq_r4_equiv_fifo`, 103 handwritten LOC, 1,724 emitted Gallina bytes) across a representation change from an abstract `ListRing` to a wraparound head/count/fixed-array `CircularRing` with identical client laws and preconditions, plus negative controls (`insufficient_class_refused` and `broken_relation_counterexample`). Under the locked [Rocq 9.3.0 opam closure](../../tools/opam/rocq.lock) (`rocq-core.9.3.0`, `rocq-stdlib.9.2.0`, 35 packages, zero plugins), warm cached Rocq compile and `rocqchk` timings are 10.50 ms and 16.05 ms respectively (cold `proof_transfer_trial.v` compile + `rocqchk`: 1.88 s and 8.34 s).
+
+| Candidate | Version | License | Required plugin / library closure | Locked Rocq 9.3.0 compatible | Disposition |
+| --- | --- | --- | --- | --- | --- |
+| CoqEAL | `2.0.3` | CeCILL-B / MIT | MathComp + Hierarchy-Builder + ParamCoq | No | Declined |
+| Trocq | `0.2.0` / TOPLAS 2025 | MIT | Coq-Elpi + Hierarchy-Builder plugin | No | Declined |
+| HoldFast `QuotientTransfer` | in-tree (`Q25cg`/`Q25ep`) | Apache-2.0 | `rocq-core 9.3.0` + `rocq-stdlib 9.2.0` (minimal CIC, zero plugins/axioms) | Yes | Adopted |
+
+**Disposition:** Keep the native explicit-relation baseline in the package trial and adopt HoldFast's zero-axiom in-tree `QuotientTransfer` (`R0`–`R4`) for parametric transfer; decline pulling CoqEAL or Trocq-Elpi plugins into the locked Rocq 9.3.0 TCB. [Trial tests](../../tools/tests/test_holdfast_proof_transfer_trial.py)
+
 ## Clients and baseline evidence
 
 **P (parser destination initialization)** fills a fixed destination and checks

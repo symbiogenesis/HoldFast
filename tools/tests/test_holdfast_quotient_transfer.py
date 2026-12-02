@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for Rocq QuotientTransfer proofs and PER/AdapTT/Trocq elaborator."""
+"""Tests for Rocq QuotientTransfer proofs, PER/AdapTT/Trocq elaborator, and surface lowering."""
 
 from __future__ import annotations
 
+from typing import cast
+
 from tests.harness import TOOLS, Case, ensure
-from toolchain import rocq_cache, solver_ledger
+from toolchain import quotient_transfer, rocq_cache, solver_ledger
 from toolchain.quotient_transfer import (
     FunctorialCast,
     LiftedOperation,
@@ -12,10 +14,13 @@ from toolchain.quotient_transfer import (
     QuotientDecl,
     QuotientElaborator,
     TransferWitness,
+    check_quotient_surface,
     flip_class,
+    lower_surface_quotient_module,
 )
 
 INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
 
 _QUOTIENT_PROOFS = (
     "qmap_respects",
@@ -122,6 +127,223 @@ def _polarity_cast_and_refusals() -> None:
     ensure(not bad_trocq.accepted and "below required R2a" in bad_trocq.errors[0], "insufficient R1 allowed")
 
 
+def _surface_hf_lowering_positive_and_rocq_replay() -> None:
+    src_mod2_r4 = b"""module Quotient.Mod2;
+
+public record QuotientMod2(Nat Rep)
+{
+    public definition bool Mod2Eq(Nat a, Nat b) => (a % 2) == (b % 2);
+    public lemma Sym(Nat a, Nat b)
+        requires Mod2Eq(a, b)
+        ensures Mod2Eq(b, a)
+        proof { assert Mod2Eq(b, a); }
+    public lemma Trans(Nat a, Nat b, Nat c)
+        requires Mod2Eq(a, b)
+        requires Mod2Eq(b, c)
+        ensures Mod2Eq(a, c)
+        proof { assert Mod2Eq(a, c); }
+}
+
+public definition Nat ParityNext(Nat x) => x + 1;
+
+public lemma ParityNextRespectful(Nat x, Nat y)
+    requires Mod2Eq(x, y)
+    ensures Mod2Eq(ParityNext(x), ParityNext(y))
+    proof { assert Mod2Eq(ParityNext(x), ParityNext(y)); }
+
+public record RepCastBytesToView(Bytes Src, PacketView Dst)
+    invariant true;
+
+public record RepCastViewToHeader(PacketView Src, Header Dst)
+    invariant true;
+
+public record TrocqTransferMod2(Nat Source, Mod2 Target, R4 Witness, Covariant Polarity, NeedsEq Eq);
+"""
+    res_r4 = lower_surface_quotient_module(ROOT, src_mod2_r4, replay_rocq=True)
+    ensure(res_r4["accepted"] is True, f"Mod2 R4 surface lowering failed: {res_r4['errors']}")
+    ensure(res_r4["rocq_replayed"] is True and res_r4["zero_axioms"] is True, f"R4 Rocq audit failed: {res_r4}")
+    ensure(res_r4["required_class"] == "R4", f"expected R4 requirement: {res_r4}")
+    composed = cast("dict[str, object]", res_r4["composed_cast"])
+    ensure(
+        composed["source_type"] == "Bytes"
+        and composed["target_type"] == "Header"
+        and composed["invariant_preserved"] is True,
+        f"unexpected composed cast: {composed}",
+    )
+    audited = cast("list[str]", res_r4["audited_theorems"])
+    for req_thm in (
+        "Quotient_Mod2.ParityNext_respectful",
+        "Quotient_Mod2.composed_cast_preserves_inv",
+        "Quotient_Mod2.Mod2_transfer_r2b",
+        "Quotient_Mod2.Mod2_transfer_r4",
+    ):
+        ensure(req_thm in audited, f"missing audited theorem {req_thm}: {audited}")
+
+    src_mod2_r2b = src_mod2_r4.replace(
+        b"TrocqTransferMod2(Nat Source, Mod2 Target, R4 Witness, Covariant Polarity, NeedsEq Eq);",
+        b"TrocqTransferMod2(Nat Source, Mod2 Target, R2b Witness, Covariant Polarity, NoEq Eq);",
+    )
+    res_r2b = check_quotient_surface(ROOT, src_mod2_r2b, replay_rocq=True)
+    ensure(res_r2b["accepted"] is True and res_r2b["zero_axioms"] is True, f"R2b lowering failed: {res_r2b}")
+    ensure(res_r2b["required_class"] == "R2b", f"expected R2b requirement: {res_r2b}")
+
+    src_bool_r2a = b"""module Quotient.BoolId;
+
+public record QuotientBoolId(bool Rep)
+{
+    public definition bool BoolEq(bool a, bool b) => a == b;
+    public lemma Sym(bool a, bool b)
+        requires BoolEq(a, b)
+        ensures BoolEq(b, a)
+        proof { assert BoolEq(b, a); }
+    public lemma Trans(bool a, bool b, bool c)
+        requires BoolEq(a, b)
+        requires BoolEq(b, c)
+        ensures BoolEq(a, c)
+        proof { assert BoolEq(a, c); }
+}
+
+public definition bool BoolFlip(bool x) => !x;
+
+public lemma BoolFlipRespectful(bool x, bool y)
+    requires BoolEq(x, y)
+    ensures BoolEq(BoolFlip(x), BoolFlip(y))
+    proof { assert BoolEq(BoolFlip(x), BoolFlip(y)); }
+
+public record TrocqTransferBoolId(bool Source, BoolId Target, R2a Witness, Contravariant Polarity, NoEq Eq);
+"""
+    res_r2a = lower_surface_quotient_module(ROOT, src_bool_r2a, replay_rocq=True)
+    ensure(res_r2a["accepted"] is True and res_r2a["zero_axioms"] is True, f"R2a lowering failed: {res_r2a}")
+    ensure(res_r2a["required_class"] == "R2a", f"expected R2a requirement: {res_r2a}")
+    ensure(
+        "Quotient_BoolId.BoolId_transfer_r2a" in cast("list[str]", res_r2a["audited_theorems"]),
+        f"missing R2a theorem in {res_r2a['audited_theorems']}",
+    )
+
+
+def _surface_hf_lowering_negative_controls() -> None:
+    # 1. Non-respectful operation (Respectful lemma unproved)
+    bad_op = b"""module Quotient.BadOp;
+
+public record QuotientMod2(Nat Rep)
+{
+    public definition bool Mod2Eq(Nat a, Nat b) => (a % 2) == (b % 2);
+    public lemma Sym(Nat a, Nat b)
+        requires Mod2Eq(a, b)
+        ensures Mod2Eq(b, a)
+        proof { assert Mod2Eq(b, a); }
+    public lemma Trans(Nat a, Nat b, Nat c)
+        requires Mod2Eq(a, b)
+        requires Mod2Eq(b, c)
+        ensures Mod2Eq(a, c)
+        proof { assert Mod2Eq(a, c); }
+}
+
+public definition Nat ExposeRaw(Nat x) => x;
+public lemma ExposeRawRespectful(Nat x, Nat y)
+    requires Mod2Eq(x, y)
+    ensures ExposeRaw(x) == ExposeRaw(y);
+
+public record TrocqTransferMod2(Nat Source, Mod2 Target, R4 Witness, Covariant Polarity, NeedsEq Eq);
+"""
+    res_bad_op = lower_surface_quotient_module(ROOT, bad_op, replay_rocq=False)
+    errs_bad_op = cast("list[str]", res_bad_op["errors"])
+    ensure(
+        res_bad_op["accepted"] is False and any("Respectful unproved" in e for e in errs_bad_op),
+        f"unrespectful surface op must be refused: {res_bad_op}",
+    )
+
+    # 2. Unproved symmetry and transitivity
+    bad_per = b"""module Quotient.BadPER;
+
+public record QuotientMod2(Nat Rep)
+{
+    public definition bool Mod2Eq(Nat a, Nat b) => (a % 2) == (b % 2);
+    public lemma Sym(Nat a, Nat b)
+        requires Mod2Eq(a, b)
+        ensures Mod2Eq(b, a);
+    public lemma Trans(Nat a, Nat b, Nat c)
+        requires Mod2Eq(a, b)
+        requires Mod2Eq(b, c)
+        ensures Mod2Eq(a, c);
+}
+
+public record TrocqTransferMod2(Nat Source, Mod2 Target, R2b Witness, Covariant Polarity, NoEq Eq);
+"""
+    res_bad_per = lower_surface_quotient_module(ROOT, bad_per, replay_rocq=False)
+    errs_bad_per = cast("list[str]", res_bad_per["errors"])
+    ensure(res_bad_per["accepted"] is False, "unproved PER must be refused")
+    ensure(any("symmetry obligation unproved" in e for e in errs_bad_per), f"missing sym error: {errs_bad_per}")
+    ensure(any("transitivity obligation unproved" in e for e in errs_bad_per), f"missing trans error: {errs_bad_per}")
+
+    # 3. Insufficient Trocq witness class (R1 for Contravariant R2a)
+    bad_witness = b"""module Quotient.BadWitness;
+
+public record QuotientMod2(Nat Rep)
+{
+    public definition bool Mod2Eq(Nat a, Nat b) => (a % 2) == (b % 2);
+    public lemma Sym(Nat a, Nat b)
+        requires Mod2Eq(a, b)
+        ensures Mod2Eq(b, a)
+        proof { assert Mod2Eq(b, a); }
+    public lemma Trans(Nat a, Nat b, Nat c)
+        requires Mod2Eq(a, b)
+        requires Mod2Eq(b, c)
+        ensures Mod2Eq(a, c)
+        proof { assert Mod2Eq(a, c); }
+}
+
+public record TrocqTransferMod2(Nat Source, Mod2 Target, R1 Witness, Contravariant Polarity, NoEq Eq);
+"""
+    res_bad_wit = lower_surface_quotient_module(ROOT, bad_witness, replay_rocq=False)
+    errs_bad_wit = cast("list[str]", res_bad_wit["errors"])
+    ensure(
+        res_bad_wit["accepted"] is False and any("below required R2a" in e for e in errs_bad_wit),
+        f"insufficient R1 witness must be refused: {res_bad_wit}",
+    )
+
+    # 4. Incompatible RepCast composition (Bytes -> PacketView, OtherView -> Header)
+    bad_cast = b"""module Quotient.BadCast;
+
+public record QuotientMod2(Nat Rep)
+{
+    public definition bool Mod2Eq(Nat a, Nat b) => (a % 2) == (b % 2);
+    public lemma Sym(Nat a, Nat b)
+        requires Mod2Eq(a, b)
+        ensures Mod2Eq(b, a)
+        proof { assert Mod2Eq(b, a); }
+    public lemma Trans(Nat a, Nat b, Nat c)
+        requires Mod2Eq(a, b)
+        requires Mod2Eq(b, c)
+        ensures Mod2Eq(a, c)
+        proof { assert Mod2Eq(a, c); }
+}
+
+public record RepCastBytesToView(Bytes Src, PacketView Dst)
+    invariant true;
+
+public record RepCastWrongSource(OtherView Src, Header Dst)
+    invariant true;
+
+public record TrocqTransferMod2(Nat Source, Mod2 Target, R2b Witness, Covariant Polarity, NoEq Eq);
+"""
+    res_bad_cast = lower_surface_quotient_module(ROOT, bad_cast, replay_rocq=False)
+    errs_bad_cast = cast("list[str]", res_bad_cast["errors"])
+    ensure(
+        res_bad_cast["accepted"] is False
+        and any("incompatible FunctorialCast composition" in e for e in errs_bad_cast),
+        f"incompatible RepCast composition must be refused: {res_bad_cast}",
+    )
+
+    # 5. run_spec surface_source wrapper
+    spec_res = quotient_transfer.run_spec(
+        ROOT,
+        {"surface_source": bad_cast.decode("utf-8")},
+        replay_rocq=False,
+    )
+    ensure(spec_res["accepted"] is False, "run_spec surface wrapper must propagate refusal")
+
+
 def cases() -> list[Case]:
     return [
         Case(
@@ -137,5 +359,15 @@ def cases() -> list[Case]:
         Case(
             "Trocq polarity selection, AdapTT casts, and respectfulness refusals",
             _polarity_cast_and_refusals,
+        ),
+        Case(
+            "surface .hf PER quotient, RepCast composition, and R2a/R2b/R4 lowering in Rocq",
+            _surface_hf_lowering_positive_and_rocq_replay,
+            lane="toolchain",
+        ),
+        Case(
+            "surface .hf quotient/cast/transfer negative controls",
+            _surface_hf_lowering_negative_controls,
+            lane="toolchain",
         ),
     ]
