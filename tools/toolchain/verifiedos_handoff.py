@@ -283,14 +283,14 @@ _PRODUCER_SPEC_BY_ITEM: Final[dict[str, ProducerSpec]] = {
 
 
 def _git_revision(root: Path) -> str:
-    revisions = corpus._git(root, "log", "-1", "--format=%H%x00")
+    revisions = corpus._git(root, "--no-replace-objects", "log", "-1", "--format=%H%x00")
     if len(revisions) != 1 or _REVISION_RE.fullmatch(revisions[0]) is None:
         raise ValueError("HoldFast git revision is unavailable")
     return revisions[0]
 
 
 def _compute_source_closure(root: Path, revision: str) -> dict[str, str]:
-    subjects = corpus._git(root, "ls-tree", "-rz", "--full-tree", revision)
+    subjects = corpus._git(root, "--no-replace-objects", "ls-tree", "-rz", "--full-tree", revision)
     git_hash_algorithm = "sha1" if len(revision) == 40 else "sha256"
     closure: dict[str, str] = {}
     for subject in subjects:

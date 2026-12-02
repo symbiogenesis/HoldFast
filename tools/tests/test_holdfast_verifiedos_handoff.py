@@ -220,6 +220,22 @@ def _check_source_closure_format(object_format: str) -> None:
                 refusal,
             )
 
+        for args in (
+            ("update-index", "--no-assume-unchanged", "--", source.name),
+            ("-c", "core.autocrlf=false", "add", "--", source.name),
+        ):
+            subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+        tree = subprocess.check_output(["git", "write-tree"], cwd=root, text=True).strip()
+        alternate = subprocess.check_output(
+            ["git", "-c", "user.name=HoldFast Test", "-c", "user.email=test@example.invalid",
+             "commit-tree", tree, "-m", "Replace source"], cwd=root, text=True,
+        ).strip()
+        subprocess.run(
+            ["git", "replace", str(manifest["git_revision"]), alternate],
+            cwd=root, check=True, capture_output=True,
+        )
+        _expect_refusal(lambda: verifiedos_handoff.build_verifiedos_handoff(root), refusal)
+
 
 def _source_closure_requires_committed_bytes() -> None:
     for object_format in ("sha1", "sha256"):
