@@ -1452,6 +1452,8 @@ def _run_verifiedos_handoff(root: Path, args: argparse.Namespace) -> dict[str, o
     if args.verify is not None:
         if args.packet_receipt is not None and args.output is None:
             raise ValueError("--packet-receipt supplies a receipt when building a handoff manifest")
+        if args.protected_entry_report is not None and args.output is None:
+            raise ValueError("--protected-entry-report supplies a report when building a handoff manifest")
         if args.output is not None:
             verifiedos_handoff.build_verifiedos_handoff(
                 root,
@@ -1460,6 +1462,7 @@ def _run_verifiedos_handoff(root: Path, args: argparse.Namespace) -> dict[str, o
                 simulator_path=args.simulator,
                 profile_path=args.profile,
                 packet_receipt_path=args.packet_receipt,
+                protected_entry_path=args.protected_entry_report,
                 run_live_checks=args.live,
                 replay_rocq=not args.no_rocq,
             )
@@ -1471,6 +1474,7 @@ def _run_verifiedos_handoff(root: Path, args: argparse.Namespace) -> dict[str, o
         simulator_path=args.simulator,
         profile_path=args.profile,
         packet_receipt_path=args.packet_receipt,
+        protected_entry_path=args.protected_entry_report,
         run_live_checks=args.live,
         replay_rocq=not args.no_rocq,
     )
@@ -1824,6 +1828,10 @@ def main(argv: list[str] | None = None) -> int:
     c_vos_handoff.add_argument("--simulator", type=Path, help="optional VerifiedOS Sail simulator executable to bind")
     c_vos_handoff.add_argument("--profile", type=Path, help="optional VerifiedOS Sail JSON profile to bind")
     c_vos_handoff.add_argument("--packet-receipt", type=Path, help="bind a compiler-backed first-slice replay receipt")
+    c_vos_handoff.add_argument(
+        "--protected-entry-report", type=Path,
+        help="bind a retained protected entry report to the compiler-backed packet replay",
+    )
     c_vos_handoff.add_argument("--live", action="store_true", help="run live local producer checks while building")
     c_vos_handoff.add_argument("--no-rocq", action="store_true", help="skip Rocq replay during --live checks")
     c_emit_dwarf = commands.add_parser(

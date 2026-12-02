@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the packet entry's concrete pre-metadata checks in Sail."""
 
+import json
 import struct
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from toolchain import commit_trace, dialect, env, first_slice, packet_entry
 from toolchain import compiler_diff as cd
 from toolchain import parser as holdfast_parser
 from toolchain.atomic import publish_report
-from toolchain.hashing import file_sha256
+from toolchain.hashing import file_sha256, read_bounded, sha256_bytes
+from toolchain.jsonutil import unique_object
 
 GUARD = "__holdfast_packet_checked_entry"
 REFUSE = "__holdfast_packet_entry_refused"
@@ -33,6 +35,8 @@ FRAME = 320
 SAVED_LINK = 304
 TRUNCATED = 32
 REFUSAL = 1
+REPORT_SCOPE = "compiled-development-protected-packet-entry"
+CASES = ("short", "overlap", "truncated")
 
 SCENARIOS = {
     scenario.name: scenario for scenario in packet_entry.SCENARIOS
@@ -309,7 +313,7 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
     if compiled.stream is None:
         raise ValueError(f"packet protected component compilation failed: {compiled.output}")
     results = {}
-    for case in ("short", "overlap", "truncated"):
+    for case in CASES:
         stream = assembly(case) + compiled.stream
         asm_path = directory / f"{case}.s"
         asm_path.write_text(stream, encoding="utf-8", newline="\n")
@@ -344,7 +348,7 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
     if first_slice._revision(root) != revision or prepared.read_bytes() != source:
         raise ValueError("packet protected entry source changed during replay")
     report: dict[str, object] = {
-        "scope": "compiled-development-protected-packet-entry",
+        "scope": REPORT_SCOPE,
         "producer_revision": revision,
         "source_sha256": first_slice._sha256(source),
         "component_sha256": file_sha256(component),
@@ -355,3 +359,65 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
     }
     publish_report(directory / "report.json", report)
     return report
+
+
+def bind_report(
+    report_path: Path,
+    *,
+    revision: str,
+    source_sha256: str,
+    tool_identities: Mapping[str, dict[str, str] | None],
+) -> dict[str, object]:
+    """Bind the protected-entry report and its retained replay subjects to the pilot."""
+    report_path = report_path.resolve(strict=True)
+    if not report_path.is_file():
+        raise ValueError(f"protected-entry report is not a regular file: {report_path}")
+    with report_path.open("rb") as stream:
+        raw = read_bounded(stream, first_slice.RECEIPT_BYTES)
+    if len(raw) > first_slice.RECEIPT_BYTES:
+        raise ValueError("protected-entry report exceeds its size bound")
+    try:
+        report = json.loads(raw, object_pairs_hook=unique_object)
+    except (ValueError, RecursionError) as error:
+        raise ValueError(f"protected-entry report is malformed: {error}") from error
+    if not isinstance(report, dict) or report.get("scope") != REPORT_SCOPE:
+        raise ValueError("expected a compiled development protected-entry report")
+    if report.get("producer_revision") != revision:
+        raise ValueError("protected-entry report producer revision differs from the packet replay")
+    if report.get("source_sha256") != source_sha256:
+        raise ValueError("protected-entry report source differs from the committed packet validator")
+    expected_tools = {
+        "ccomp": tool_identities.get("ccomp"),
+        "simulator": tool_identities.get("simulator"),
+        "configuration": tool_identities.get("profile"),
+    }
+    if None in expected_tools.values() or report.get("producers") != expected_tools:
+        raise ValueError("protected-entry report tool identities differ from the packet replay")
+
+    cases = report.get("cases")
+    if not isinstance(cases, dict) or set(cases) != set(CASES):
+        raise ValueError("protected-entry report requires short, overlap and truncated cases")
+    subjects: dict[str, object] = {
+        "packet_component.c": report.get("component_sha256"),
+        "compiler/packet_component.i": report.get("preprocessed_sha256"),
+        "compiler/packet_component.s": report.get("component_assembly_sha256"),
+    }
+    for case in CASES:
+        record = cases[case]
+        if not isinstance(record, dict):
+            raise TypeError(f"protected-entry case {case} is malformed")
+        subjects[f"{case}.s"] = record.get("assembly_sha256")
+        subjects[f"{case}.elf"] = record.get("elf_sha256")
+        subjects[f"{case}.sail.log"] = record.get("log_sha256")
+
+    directory = report_path.parent
+    for name, expected in subjects.items():
+        path = (directory / name).resolve()
+        if not path.is_relative_to(directory) or not path.is_file():
+            raise ValueError(f"protected-entry subject is missing or outside the report directory: {name}")
+        if file_sha256(path) != expected:
+            raise ValueError(f"protected-entry subject has a changed SHA-256: {name}")
+    with report_path.open("rb") as stream:
+        if read_bounded(stream, first_slice.RECEIPT_BYTES) != raw:
+            raise ValueError("protected-entry report changed during binding")
+    return {"report": str(report_path), "report_sha256": sha256_bytes(raw)}

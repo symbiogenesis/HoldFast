@@ -69,7 +69,8 @@ def _help_and_dispatch_controls() -> None:
         ("qualify-release-closure", ("--output", "--no-rocq")),
         ("rehearse-maintenance", ("--no-rocq",)),
         ("verifiedos-handoff", (
-            "--output", "--verify", "--packet-receipt", "--ccomp", "--simulator", "--profile", "--live", "--no-rocq",
+            "--output", "--verify", "--packet-receipt", "--protected-entry-report", "--ccomp", "--simulator",
+            "--profile", "--live", "--no-rocq",
         )),
     ):
         code, out, err = _invoke([subcommand, "--help"])
@@ -306,6 +307,7 @@ def _help_and_dispatch_controls() -> None:
 
         handoff_out = temp_dir / "handoff.json"
         packet_receipt = temp_dir / "qualification.json"
+        entry_report = temp_dir / "report.json"
         fake_sim = temp_dir / "sail_sim"
         fake_prof = temp_dir / "profile.json"
         vh_rep: dict[str, object] = {"schema": 1, "scope": "holdfast-verifiedos-handoff-v1"}
@@ -322,6 +324,8 @@ def _help_and_dispatch_controls() -> None:
                 str(handoff_out),
                 "--packet-receipt",
                 str(packet_receipt),
+                "--protected-entry-report",
+                str(entry_report),
                 "--ccomp",
                 str(fake_ccomp),
                 "--simulator",
@@ -337,6 +341,7 @@ def _help_and_dispatch_controls() -> None:
                 and mock_vh_build.call_args.kwargs == {
                     "output_path": handoff_out,
                     "packet_receipt_path": packet_receipt,
+                    "protected_entry_path": entry_report,
                     "ccomp_path": fake_ccomp,
                     "simulator_path": fake_sim,
                     "profile_path": fake_prof,

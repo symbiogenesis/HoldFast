@@ -1803,6 +1803,15 @@ from the replay and reports the deployed claims as pending.
 [Pilot replay](../../tools/README.md#verifiedos-packet-pilot-replay) ·
 [Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
 
+The handoff can also bind the protected-entry report for short, overlapping
+and truncated descriptor cases. It checks the same validator revision, source
+digest, CompCert, Sail and profile identities, plus the twelve retained file
+digests for the component and its cases. VerifiedOS replays the ELF-bound traces using the bound
+report digest. The handoff controls refuse an attachment without a compiler-backed
+packet receipt, a changed producer revision and a changed ELF.
+[Protected entry handoff](../../tools/README.md#verifiedos-packet-pilot-replay) ·
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py#_packet_receipt_bindings)
+
 The packet development receipt and matching result record missing exact-image
 evidence for the functional result and returned-view authority. In the local
 replay, Rocq checked the source with zero solver-trusted obligations and all four

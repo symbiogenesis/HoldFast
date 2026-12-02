@@ -22,8 +22,8 @@ before the first metadata read, and returned-view authority.
    and frozen emitter inputs. Repeat emulator isolation after any input
    revision. Use `inventory.blocking_dependencies` from the retained
    `holdfast-parser first-slice` result to track missing producers.
-   Bind the compiler-backed packet receipt to the committed pilot revision
-   before handing it to VerifiedOS. [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay)
+   Bind the compiler-backed packet receipt and protected-entry replay to the
+   committed pilot revision before handing them to VerifiedOS. [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay)
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)
@@ -198,6 +198,7 @@ reason for withdrawal in its entry.
   - First-slice receipts now include the abstract layout proof and its statement and kernel audits. The binding check requires the proof source and retained process records. [Qualification and receipt binding](docs/language/first-release.md#qualification-and-receipt-binding)
   - `verifiedos-handoff --verify` checks the exact bytes of all tracked files named by the recorded revision, including transitive parser and proof-tool inputs. Changed digests and omitted inputs refuse with their paths. A re-signed manifest cannot substitute a closed producer status or assert live packet acceptance while it is pending. [Source closure evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - Handoff creation and verification check the checkout against the recorded Git blobs. Live creation rechecks the source after the producer runs. [Committed source evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
+  - `verifiedos-handoff --protected-entry-report` binds the three retained entry cases to the compiler-backed packet receipt, committed validator and target tools. The VerifiedOS reader can replay them using the verified report digest and revision. [Protected entry handoff](tools/README.md#verifiedos-packet-pilot-replay)
   - `tools/toolchain/verifiedos_handoff.py` (`holdfast-parser verifiedos-handoff`) builds and strictly verifies a schema-1 content-addressed VerifiedOS readiness handoff manifest covering all 27 HoldFast producer specs (including closed `Q25au`, `Q25bj`, `Q25cg`, `Q25cx`, `Q25cy`, `Q25ep`, `Q25fd`, and local-qualified `Q25bg`, `Q25bi`, `Q25bl`), full tracked source/Rocq closures, optional target tool hashes, explicit external blockers, and strict refusal of host-for-deployed or premature admission flags (`production_admission`, `artifact_accepted`, `full_machine_refinement_closed` remain `false`). External `Q35*`/`Q39`/`M7.1`/`Q25am`–`Q25aq` receipts remain open. [Phase-2 handoff evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
 
 <a id="language-core-proposals"></a>

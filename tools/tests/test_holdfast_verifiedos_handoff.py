@@ -386,6 +386,54 @@ def _packet_receipt_bindings() -> None:
                 lambda: verifiedos_handoff.build_verifiedos_handoff(ROOT, packet_receipt_path=receipt), source,
             )
 
+        entry_path = root / "report.json"
+        entry_report: dict[str, object] = {
+            "scope": "compiled-development-protected-packet-entry",
+            "producer_revision": verifiedos_handoff._git_revision(ROOT),
+            "source_sha256": source_digest,
+            "producers": {"ccomp": tools["ccomp"], "simulator": tools["simulator"], "configuration": tools["profile"]},
+        }
+        (root / "compiler").mkdir()
+        for field, name in (("component_sha256", "packet_component.c"),
+                            ("preprocessed_sha256", "compiler/packet_component.i"),
+                            ("component_assembly_sha256", "compiler/packet_component.s")):
+            entry_report[field] = _write_packet_subject(root / name)
+        entry_report["cases"] = {
+            case: {field: _write_packet_subject(root / f"{case}.{suffix}") for field, suffix in (
+                ("assembly_sha256", "s"), ("elf_sha256", "elf"), ("log_sha256", "sail.log"),
+            )}
+            for case in ("short", "overlap", "truncated")
+        }
+        _write_manifest(entry_path, entry_report)
+        _expect_refusal(
+            lambda: verifiedos_handoff.build_verifiedos_handoff(ROOT, protected_entry_path=entry_path),
+            "compiler-backed packet receipt",
+        )
+        with patch.object(first_slice, "verify_bindings", return_value=binding):
+            attached = verifiedos_handoff.build_verifiedos_handoff(
+                ROOT, output_path=output, packet_receipt_path=receipt, protected_entry_path=entry_path,
+            )
+            protected_entry = {
+                "report": str(entry_path), "report_sha256": hashlib.sha256(entry_path.read_bytes()).hexdigest(),
+            }
+            ensure(attached["protected_entry"] == protected_entry, "handoff lost protected entry identity")
+            ensure(verifiedos_handoff.verify_verifiedos_handoff(ROOT, output)["protected_entry"] == protected_entry,
+                   "verification lost protected entry identity")
+            _write_manifest(output, _resign({**attached, "packet_replay": None}))
+            _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "packet receipt")
+            _write_manifest(output, attached)
+            _write_manifest(entry_path, {**entry_report, "producer_revision": "0" * 40})
+            _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "revision")
+            _write_manifest(entry_path, entry_report)
+            (root / "short.elf").write_bytes(b"changed ELF")
+            _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "short.elf")
+
+
+def _write_packet_subject(path: Path) -> str:
+    raw = path.name.encode("ascii")
+    path.write_bytes(raw)
+    return hashlib.sha256(raw).hexdigest()
+
 
 def _adversarial_refusals() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-refusals-") as temporary:
