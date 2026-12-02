@@ -2024,7 +2024,12 @@ claims: descriptor validity before the first metadata read, the packet result,
 and returned-view authority.
 [Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/fb303be503932e400bdadd401d43882e1f34db45/docs/implementation/retained-evidence/holdfast-q25ba-4784128-20261202/manifest.json)
 
-The Q35 handoff at the same pin matches nine manifest files, eight named
+At `3cdea87`, the stronger protected-entry observer replays the same three
+cases. The source, preprocessed input, C, assembly, three linked ELFs and
+normalized traces match the retained `4784128` report. The replay checks the
+new [local guard effects and linkage observations](#q25ap-establish-contextual-security-preservation-for-the-release-closure).
+
+The Q35 handoff at `4784128` matches nine manifest files, eight named
 HoldFast consumer blobs and nine dependency clauses at both revisions, and
 five private replay output digests. The retained audit records 1,079 closed
 declarations and 31 classified floating-point axioms. Hosted emission,
@@ -3133,6 +3138,15 @@ spanning supplementary characters still need qualification because its optional
 `rangeLength` differs from the negotiated UTF-16 length.
 [Client proof-hover contract](../tooling/lsp-prototype.md#mathematical-proof-hover)
 
+The opt-in locked mathematical workspace profile resolves definition requests
+to authored declarations in the checked package closure. Native stdio checks
+same-spelled imported and local declarations, CRLF and supplementary Unicode,
+unsaved dependency edits, stale locks and recovery after re-locking. Pinned
+Neovim and Emacs/Eglot both navigate to the expected UTF-16 location, refuse a
+dirty overlay and recover the location when the locked source is restored.
+[Workspace definition contract](../tooling/lsp-prototype.md#locked-mathematical-package-definitions) ·
+[Native stdio controls](../../tools/tests/test_holdfast_lsp_workspace.py)
+
 <a id="q25dr-complete-the-remaining-compiler-trace-qualification"></a>
 
 #### Q25dr · Complete the remaining compiler trace qualification
@@ -3589,6 +3603,16 @@ callback, retain recursive targets and exclude applications in contracts and
 inline proofs. All nine focused WSL cases pass. Regenerate a receipt when its
 previous target records differ from the checked call sites.
 [Release effect controls](../../tools/tests/test_holdfast_release_effects.py)
+
+The `--bundle` option publishes the exact Gallina and the source- and lock-bound
+effect receipt in one output after successful Rocq replay. The missing export
+bound and no-replay controls preserve the previous bundle. The copy-service
+evolution fixture checks its explicit source and destination footprints and
+inferred sibling helper in the locked candidate. The full authored copy-service
+program reaches a refusal at a shift whose operand widens a byte read from a
+span. Its required symbolic word replay still needs that operand form.
+[Release effect controls](../../tools/tests/test_holdfast_release_effects.py) ·
+[Copy-service evolution controls](../../tools/tests/test_holdfast_copy_service_trial.py)
 
 <a id="q25ex-qualify-locked-mathematical-package-effect-inference"></a>
 
@@ -5960,3 +5984,13 @@ to 8. Rocq refuses the original observation and proves the new one with zero
 assumptions. The seven focused WSL cases pass. The source frontend still needs
 sealed borrow states and structural crossing for the full selected protocols.
 [Cell observation contract](../extensions/interior-mutability.md#local-qualification-evidence-q25bi-and-q25bl)
+
+The native frontend now applies the structural payload check to cell
+construction, reads and writes. Nested immutable records replay in Rocq with
+zero assumptions. The source controls reject wrapped authorities, writes
+through read-only bindings and fields, and writes while a shared receiver loan
+is live. A direct source call to the internal Gallina cell getter also refuses.
+The extension client, loan return and graded combinator tests pass in WSL.
+Dynamic guards and wider crossing remain pending.
+[Cell contract](../extensions/interior-mutability.md#local-qualification-evidence-q25bi-and-q25bl) ·
+[Extension client controls](../../tools/tests/test_holdfast_extension_clients.py)
