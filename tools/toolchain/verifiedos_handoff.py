@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
 
-from toolchain import copy_service_trial, corpus, first_slice, packet_protected
+from toolchain import copy_service_trial, core_soundness, corpus, first_slice, packet_protected
 from toolchain.atomic import atomic_path, write_report
 from toolchain.hashing import file_sha256, read_bounded
 from toolchain.jsonutil import json_digest, unique_object
@@ -1002,6 +1002,16 @@ def _verify_protected_entry(
     return bound
 
 
+def _verify_packet_core_coverage(live_check: Mapping[str, object], *, replay_rocq: bool) -> None:
+    expected = core_soundness.qualify_packet_core(replay_rocq=False)
+    if replay_rocq:
+        count = len(cast("list[str]", expected["positive_cases"]))
+        expected["rocq_units"] = ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, count + 1))]
+    for field in ("positive_cases", "packet_outcomes", "negative_controls", "proof_erasure_verified", "rocq_units"):
+        if type(live_check.get(field)) is not type(expected[field]) or live_check[field] != expected[field]:
+            raise ValueError(f"handoff manifest Q25as live_check {field} differs from packet core coverage")
+
+
 def _verify_local_producers(root: Path, manifest: Mapping[str, object]) -> dict[str, dict[str, object]]:
     run_live_checks = manifest.get("run_live_checks")
     replay_rocq = manifest.get("replay_rocq")
@@ -1067,6 +1077,8 @@ def _verify_local_producers(root: Path, manifest: Mapping[str, object]) -> dict[
                 if (type(verified) is not bool or (verified is True and replay_rocq is False)
                         or (live_check["accepted"] is True and verified is not replay_rocq)):
                     raise ValueError(f"handoff manifest producer {item} has inconsistent Rocq replay status")
+            if item == "Q25as" and live_check["accepted"] is True:
+                _verify_packet_core_coverage(live_check, replay_rocq=replay_rocq)
             if item == "Q25ba":
                 if live_check["accepted"] is not False:
                     raise ValueError("handoff manifest Q25ba live_check asserts pending packet acceptance")

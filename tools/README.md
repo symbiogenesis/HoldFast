@@ -223,8 +223,9 @@ Run without `--packet-receipt` for the inventory of sources, producers and
 blockers. `--live` records the Q25as packet core model checks and the Q25at
 frontend qualification verdict. Both entries report whether Rocq replay ran.
 With `--live --no-rocq`, run the local cases and record Rocq as skipped.
-Handoff verification checks these records for consistency with the selected
-mode. Q25ba reports the packet inventory. The separate `first-slice --ccomp`
+Handoff verification recomputes the core model's expected cases, outcomes and
+refusals and checks the recorded Rocq unit names for the selected mode.
+Q25ba reports the packet inventory. The separate `first-slice --ccomp`
 run supplies the compiler-backed receipt.
 
 The optional `packet-protected-entry` run writes `report.json` and its

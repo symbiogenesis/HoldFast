@@ -9,6 +9,7 @@ import json
 import subprocess
 import tempfile
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
@@ -17,6 +18,7 @@ from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_packet_protected import _trace
 from toolchain import (
     commit_trace,
+    core_soundness,
     first_slice,
     frontend_correspondence,
     packet_protected,
@@ -192,6 +194,16 @@ def _manifest_generation_and_roundtrip() -> None:
         )
 
 
+def _pin_sources(root: Path, object_format: str, *paths: str) -> None:
+    for args in (
+        ("init", "--quiet", f"--object-format={object_format}"),
+        ("-c", "core.autocrlf=false", "add", "--", *paths),
+        ("-c", "user.name=HoldFast Test", "-c", "user.email=test@example.invalid",
+         "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Pin source"),
+    ):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+
 def _check_source_closure_format(object_format: str) -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-pinned-closure-") as temporary:
         root = Path(temporary)
@@ -202,14 +214,8 @@ def _check_source_closure_format(object_format: str) -> None:
         modified = b"modified source\n"
         source.write_bytes(original)
         later_source.write_bytes(original)
-        for args in (
-            ("init", "--quiet", f"--object-format={object_format}"),
-            ("-c", "core.autocrlf=false", "add", "--", source.name, later_source.name),
-            ("-c", "user.name=HoldFast Test", "-c", "user.email=test@example.invalid",
-             "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Pin source"),
-            ("update-index", "--assume-unchanged", "--", source.name),
-        ):
-            subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+        _pin_sources(root, object_format, source.name, later_source.name)
+        subprocess.run(["git", "update-index", "--assume-unchanged", "--", source.name], cwd=root, check=True)
 
         manifest = verifiedos_handoff.build_verifiedos_handoff(root, output_path=output)
         verified = verifiedos_handoff.verify_verifiedos_handoff(root, output)
@@ -734,6 +740,51 @@ def _adversarial_refusals() -> None:
             )
 
 
+def _packet_core_coverage_binding() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-core-") as temporary:
+        root = Path(temporary)
+        output = root / "handoff.json"
+        relative = "tools/toolchain/core_soundness.py"
+        module = root / relative
+        module.parent.mkdir(parents=True)
+        module.write_bytes((ROOT / relative).read_bytes())
+        _pin_sources(root, "sha1", relative)
+        manifest = verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True, replay_rocq=False)
+        producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
+        core = producers["Q25as"]
+        baseline = cast("dict[str, object]", core["live_check"])
+
+        def verify(live: dict[str, object]) -> dict[str, object]:
+            core["live_check"] = live
+            _write_manifest(output, _resign(manifest))
+            return verifiedos_handoff.verify_verifiedos_handoff(root, output)
+
+        with patch.object(core_soundness.CoreSoundnessChecker, "verify_in_rocq", side_effect=AssertionError):
+            ensure(verify(baseline)["status"] == "matched", "host packet model coverage was refused")
+            outcomes = dict(cast("dict[str, str]", baseline["packet_outcomes"]))
+            outcomes["bad_magic_or_flags"] = "ChecksumRejected"
+            controls = dict(cast("dict[str, str]", baseline["negative_controls"]))
+            controls["dropped_error_loan_restore"] = "Uninit"
+            for field, changed in (
+                ("packet_outcomes", outcomes),
+                ("positive_cases", cast("list[str]", baseline["positive_cases"])[1:]),
+                ("negative_controls", controls),
+                ("proof_erasure_verified", 1),
+                ("rocq_units", ["sync_core"]),
+            ):
+                _expect_refusal(partial(verify, {**baseline, field: changed}), f"Q25as live_check {field}")
+                omitted = {key: value for key, value in baseline.items() if key != field}
+                _expect_refusal(partial(verify, omitted), f"Q25as live_check {field}")
+
+            manifest["replay_rocq"] = True
+            units = ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, 7))]
+            replayed = {**baseline, "rocq_verified": True, "rocq_units": units}
+            ensure(verify(replayed)["status"] == "matched", "packet core replay coverage was refused")
+            _expect_refusal(lambda: verify({**replayed, "rocq_units": units[:-1]}), "Q25as live_check rocq_units")
+            failed: dict[str, object] = {"ran": True, "check": "packet-core-model", "accepted": False, "rocq_verified": False}
+            ensure(verify(failed)["status"] == "matched", "a declined packet core qualification was refused")
+
+
 def _live_checks_handoff() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-live-") as temporary:
         out_path = Path(temporary) / "verifiedos-handoff-live.json"
@@ -819,6 +870,7 @@ def _live_frontend_refusal() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("Q25ar packet core live coverage binding", _packet_core_coverage_binding),
         Case(
             "Q25ar VerifiedOS handoff manifest generation and clean round-trip",
             _manifest_generation_and_roundtrip,
