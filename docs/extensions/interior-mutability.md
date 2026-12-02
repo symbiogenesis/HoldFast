@@ -274,6 +274,12 @@ Local qualification for `Q25bi` (`MUT-CLIENT`) and `Q25bl` (`cell-frontend`) is 
 - `Q25bi` (`MUT-CLIENT`): proves `mut_client_linearization_sound`, `mut_client_double_add_refused`, and `mut_client_pre_join_reuse_refused` in Rocq, and runs a freestanding C11 (`-O0`/`-O2`) and VerifiedOS CompCert 3.17 scalar-counter oracle covering `AddOnce` linear conservation, both linearization orders (`3 + 2 = 5` and `2 + 3 = 5`), precommit cancellation, postcommit `too_late`, stale-generation `not_live`, and 3 caught fault-injection negatives (`double_commit_replay`, `unallowed_increment`, `pre_join_reuse`).
 - `Q25bl` (`cell-frontend`): proves `snapshot_valid_before_write`, `snapshot_invalidated_by_write`, `reentrant_open_invariant_refused`, and `escaped_guard_refused` in Rocq, and checks source-bound HoldFast positives and well-formed negatives that pass snapshot reads before writes and refuse stale post-write snapshots, reentrant mutation during open invariants, and escaping cell guards/open invariants at the intended elaboration rules.
 
+The Q25bl source replay checks the historical byte, the current byte after an
+alias write and the disjoint field separately. It also checks the restored
+window bounds and ordering and both reads through a local cell alias. Changing
+the write from 9 to 8 still elaborates. Rocq refuses the original observation
+and checks the updated byte with the same history and frame.
+
 CHERI/Ztso target transport and machine-connected atomic/publication laws ([`Q25bt`](../../PLAN.md#q25bt), [`Q25bu`](../../PLAN.md#q25bu), and [`Q25bv`](../../PLAN.md#q25bv)) remain external and open.
 
 <a id="requirement-disposition-owed-at-q25d"></a>

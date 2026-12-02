@@ -26,12 +26,14 @@ from toolchain import (
     compiler_diff,
     elaborate,
     first_slice,
+    gallina_module_name,
     handler_laws,
     mutation_laws,
     parser,
     rocq_cache,
     solver_ledger,
 )
+from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
@@ -1319,11 +1321,12 @@ _Q25BL_POSITIVE_SOURCE: Final[bytes] = b"""// SPDX-License-Identifier: Apache-2.
 module CellFrontendPositive;
 
 public record Pair(byte First, byte Second);
+public record SnapshotObservation(byte Historical, byte Current, byte Frame);
 
 public record RangeWindow(u32 Low, u32 High)
     invariant Ordered: Low <= High;
 
-public byte SnapshotReadBeforeWrite(owned Pair p)
+public SnapshotObservation SnapshotReadBeforeWrite(owned Pair p)
     requires p.First == 5u8
     requires p.Second == 4u8
 {
@@ -1334,7 +1337,7 @@ public byte SnapshotReadBeforeWrite(owned Pair p)
     let snap = a.First;
     b.First = 9u8;
     assert cur.Second == 4u8;
-    return snap.WrappingAdd(a.First).WrappingAdd(cur.Second);
+    return SnapshotObservation(snap, a.First, cur.Second);
 }
 
 public RangeWindow OpenCellInvariantUpdate()
@@ -1348,15 +1351,21 @@ public RangeWindow OpenCellInvariantUpdate()
     return window;
 }
 
-public byte LocalCellAliasUpdate() {
+public Pair LocalCellAliasUpdate() {
     var cell = LocalCell.New(5u8);
     let c1 = shared ref cell;
     let c2 = shared ref cell;
     let before = c1.Get();
     c2.Set(12u8);
-    return before.WrappingAdd(c1.Get());
+    return Pair(before, c1.Get());
 }
 """
+
+_Q25BL_OBSERVATION_THEOREMS: Final = (
+    "q25bl_snapshot_observations",
+    "q25bl_window_restored",
+    "q25bl_alias_observations",
+)
 
 _Q25BL_NEGATIVE_SOURCES: Final[tuple[tuple[str, bytes, str, str], ...]] = (
     (
@@ -1527,6 +1536,58 @@ def check_q25bl_protocol_suite() -> dict[str, object]:
     }
 
 
+def _replay_q25bl_source_observations(checked: CheckedElaboration, *, changed_snapshot: bool = False) -> None:
+    exports = solver_ledger.math_exports(checked.gallina)
+
+    def emitted(suffix: str) -> str:
+        matches = [name for name in exports if name.endswith(f"_{suffix}")]
+        if len(matches) != 1:
+            raise ValueError(f"Q25bl source fixture must emit exactly one {suffix} declaration")
+        return matches[0]
+
+    snapshot_ctor = emitted("SnapshotObservation_ctor")
+    snapshot_claim = f"""Definition q25bl_snapshot_observations :
+  q25bl_observed_snapshot = {snapshot_ctor} (q25bl_byte 5) (q25bl_byte 9) (q25bl_byte 4) := eq_refl."""
+    observations = list(_Q25BL_OBSERVATION_THEOREMS)
+    if changed_snapshot:
+        snapshot_claim = f"""Fail {snapshot_claim}
+Definition q25bl_changed_snapshot_observations :
+  q25bl_observed_snapshot = {snapshot_ctor} (q25bl_byte 5) (q25bl_byte 8) (q25bl_byte 4) := eq_refl."""
+        observations[0] = "q25bl_changed_snapshot_observations"
+
+    module = gallina_module_name(checked.module)
+    window_low = emitted("RangeWindow_Low")
+    window_high = emitted("RangeWindow_High")
+    body = rf"""
+Import {module}.
+Local Definition q25bl_byte (n : nat) : holdfast_int 0 :=
+  holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
+Local Definition q25bl_u32 (n : nat) : holdfast_int 2 :=
+  holdfast_mk_int 2 (holdfast_nat_to_bits 32 n).
+Local Definition q25bl_observed_snapshot :=
+  {emitted("SnapshotReadBeforeWrite")} ({emitted("Pair_ctor")} (q25bl_byte 5) (q25bl_byte 4)).
+{snapshot_claim}
+Local Definition q25bl_observed_window := {emitted("OpenCellInvariantUpdate")} tt.
+Theorem q25bl_window_restored :
+  {window_low} q25bl_observed_window = q25bl_u32 4 /\
+  {window_high} q25bl_observed_window = q25bl_u32 9 /\
+  holdfast_int_le 2 ({window_low} q25bl_observed_window) ({window_high} q25bl_observed_window) = true.
+Proof. repeat split; reflexivity. Qed.
+Definition q25bl_alias_observations :
+  {emitted("LocalCellAliasUpdate")} tt = {emitted("Pair_ctor")} (q25bl_byte 5) (q25bl_byte 12) := eq_refl.
+"""
+    audited = [*exports, *observations]
+    audit = "".join(f"Print Assumptions {name}.\n" for name in audited)
+    rocq_cache.replay_gallina(
+        "q25bl_cell_control" if changed_snapshot else "q25bl_cell_positive",
+        checked.gallina,
+        body + audit,
+        expected_reports=len(audited),
+        audit_module=module,
+        prefix="holdfast-q25bl-src-",
+    )
+
+
 def qualify_q25bl_cell_protocols(
     root: Path,
     *,
@@ -1535,6 +1596,7 @@ def qualify_q25bl_cell_protocols(
     """Qualify Q25bl source-bound cell protocols and snapshot invalidation."""
     portable = check_q25bl_protocol_suite()
     source_negatives: list[dict[str, object]] = []
+    control_receipt: dict[str, object] | None = None
 
     with parser.cached_build(root) as compiled:
         pos_parsed = parser.parse_source(compiled, _Q25BL_POSITIVE_SOURCE, surface=True)
@@ -1544,14 +1606,16 @@ def qualify_q25bl_cell_protocols(
             raise ValueError(f"Q25bl positive module relies on solver axioms: {pos_ledger}")
 
         if replay_rocq:
-            rocq_cache.replay_gallina(
-                "q25bl_cell_positive",
-                pos_checked.gallina,
-                "",
-                expected_reports=0,
-                audit_module=pos_checked.module,
-                prefix="holdfast-q25bl-src-",
-            )
+            _replay_q25bl_source_observations(pos_checked)
+            control_source = _Q25BL_POSITIVE_SOURCE.replace(b"b.First = 9u8;", b"b.First = 8u8;", 1)
+            control_parsed = parser.parse_source(compiled, control_source, surface=True)
+            control = elaborate.elaborate(control_source, control_parsed)
+            _replay_q25bl_source_observations(control, changed_snapshot=True)
+            control_receipt = {
+                "source_sha256": control.source_sha256,
+                "refused_theorem": "q25bl_snapshot_observations",
+                "checked_theorem": "q25bl_changed_snapshot_observations",
+            }
 
         for name, bad_src, expected_kind, expected_substr in _Q25BL_NEGATIVE_SOURCES:
             bad_parsed = parser.parse_source(compiled, bad_src, surface=True)
@@ -1581,6 +1645,8 @@ def qualify_q25bl_cell_protocols(
         "source_negatives": source_negatives,
         "protocol_suite": portable,
         "rocq_source_replayed": replay_rocq,
+        "source_observations": list(_Q25BL_OBSERVATION_THEOREMS) if replay_rocq else [],
+        "source_observation_control": control_receipt,
     }
 
 
