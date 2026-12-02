@@ -3486,8 +3486,9 @@ on its Python import path.
 ## Q25em · Qualify closed effect inference within release packages
 
 The [locked mathematical package trial](#q25ex-qualify-locked-mathematical-package-effect-inference)
-qualifies source-level effects. Mandatory release export bounds and checked
-frontend correspondence remain open.
+qualifies source-level effects. The release package checker enforces explicit
+export bounds. Checked frontend correspondence for the independent release
+client remains open.
 
 On 2026-12-01, `tools/rocq/release_effects.v` (`ReleaseEffects`, 8 zero-axiom
 theorems under Rocq 9.3.0 and `rocqchk`) and `tools/toolchain/release_effects.py`
@@ -3504,6 +3505,15 @@ modules lower via `sync_lowering.py` with bound `lowered_c_sha256` and
 [Q25aq](../../PLAN.md#q25aq) remain open.
 [Release effect controls](../../tools/tests/test_holdfast_release_effects.py) ·
 [VerifiedOS readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+
+`check-release-effects WORKSPACE LOCK` emits a package effect receipt with the
+source, lock, and Gallina digests. `--receipt` regenerates the checked package
+correspondence and refuses a stale lock digest or a changed receipt with a
+recomputed correspondence digest. The widened client now replays against
+the provider that writes and restores the input. The focused WSL suite passes
+eight cases and the built-in qualifier replays eight zero-axiom Rocq theorems.
+Checked correspondence for the independent release client remains pending.
+[Release effect controls](../../tools/tests/test_holdfast_release_effects.py)
 
 <a id="q25ex-qualify-locked-mathematical-package-effect-inference"></a>
 
@@ -5171,6 +5181,15 @@ external [Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq) remain open
 [Sync DWARF and inspection controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py) ·
 [VerifiedOS readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
 
+`inspect-lowering --snapshot` verifies and queries a retained schema-2
+publication with exact HoldFast and C source bytes. The tests disable the
+parser, elaborator and lowerer for the offline reader. They refuse stale C,
+stale handles, changed and internally inconsistent receipts, and duplicate
+JSON keys. The focused WSL suite passes all four cases. Re-export schema-1
+snapshots to use this reader. Target-image and wider producer qualification
+remain pending.
+[Offline reader contract](../tooling/tooling-protocols.md#retained-lowering-snapshots)
+
 <a id="q25cx-qualify-opt-in-descriptions-and-one-codec-derivation"></a>
 
 ## Q25cx · Qualify opt-in descriptions and one codec derivation
@@ -5560,6 +5579,12 @@ compilation. It reuses the shared replay helper and independently checks the
 same four compiled libraries with `rocqchk`. A warm replay cuts the prover
 process count from four to two.
 
+The trace checker refuses a skipped direct-await helper checkpoint regardless
+of readiness or the cancellation latch. The ready and pending traces keep
+their checkpoint in the passing fixtures, and negative neighbors remove it
+with and without a latched cancellation.
+[Handler law controls](../../tools/tests/test_holdfast_handler_laws.py)
+
 <a id="q25bh-qualify-the-five-cell-and-interference-law-packages"></a>
 
 ## Q25bh · Qualify the five cell and interference law packages
@@ -5796,6 +5821,16 @@ resources while refusing adapter-only capture checks and unsupported-feature
 substitutes (`multi_shot_clone`, `shallow_rehandle`, `unbounded_loop`).
 Concrete CHERI target lowering (`Q25bu`) remains open.
 [Extension client controls](../../tools/tests/test_holdfast_extension_clients.py)
+
+The embedding checker now requires the checked service trace to justify the
+claimed capture, one-shot resume or zero-shot disposition, and reply resources.
+The synchronous restriction permits ready helpers. Thirteen negative fixtures
+cover missing or mismatched traces, pending helpers, committed child outcome,
+and missing verdict elimination. Rocq audits the fixture continuation
+theorems, including exact captured and reply resources on resume. The bounded
+service implementation and target transport remain pending.
+[Handler embedding contract](../extensions/handlers-async.md#qualification) ·
+[Trace controls](../../tools/tests/test_holdfast_extension_clients.py)
 
 <a id="q25bi-qualify-the-combined-mutation-client"></a>
 
