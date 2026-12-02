@@ -134,10 +134,10 @@ def _source_command(path: Path, declaration: str, *options: str) -> tuple[int, s
     return status, output.getvalue(), error.getvalue()
 
 
-def _elaborate_command(path: Path) -> tuple[int, str, str]:
+def _elaborate_command(path: Path, *options: str) -> tuple[int, str, str]:
     output, error = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
-        status = parser_main(["elaborate", str(path)])
+        status = parser_main(["elaborate", str(path), *options])
     return status, output.getvalue(), error.getvalue()
 
 
@@ -1009,6 +1009,29 @@ public definition Box<T, (q * r)> NestedMul<T, grade q : NatExact, grade r : Nat
         )
         st, out, err = _source_command(bad_hole, "F", "--infer-grades")
         ensure(st == 1 and not out and ":2:18: grade: binder 'x'" in err, err)
+
+        offset = directory / "GradeOffset.hf"
+        offset.write_text("""module GradeOffset;
+definition Nat InferOffset(Nat x @ _, Nat marker @ NatBound(0)) =>
+    let y @ _ = x in y + y + x;
+""", encoding="utf-8")
+        st, out, err = _source_command(offset, "InferOffset", "--infer-grades", "--domain", "NatBound")
+        ensure(st == 0, err)
+        report = json.loads(out)
+        ensure(report["binders"][0]["computation"] == 3
+               and sorted(report["inferred_grades"]["solution"].values()) == ["2", "3"],
+               f"expected inferred local grade 2 and parameter grade 3: {report}")
+        st, out, err = _elaborate_command(offset, "--infer-grades")
+        ensure(st == 0 and "holdfast_erased_InferOffset_correspondence" in out, err)
+
+        offset.write_text("""module GradeOffset;
+definition Nat InferOffset(Nat root @ NatBound(2)) =>
+    let x @ _ = root in let y @ _ = x in y + y + x;
+""", encoding="utf-8")
+        for st, out, err in (_source_command(offset, "InferOffset", "--infer-grades", "--domain", "NatBound"),
+                             _elaborate_command(offset, "--infer-grades")):
+            ensure(st == 1 and not out and "binder 'root' fails bounded computation demand (expected 2, got 3)" in err,
+                   err)
 
         # Elaborate graded-domains-polymorphism.hf with --infer-grades and compile in Rocq with erasure audit
         out_io, err_io = io.StringIO(), io.StringIO()

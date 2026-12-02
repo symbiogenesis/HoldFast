@@ -477,6 +477,13 @@ class _ActiveConstraint:
     rhs: GradeExpr
 
 
+@dataclass(frozen=True)
+class _BoundPropagation:
+    source: int | str
+    constraint: GradeConstraint
+    previous: _BoundPropagation | None
+
+
 def _effective_op(op: ConstraintOp, domain: InferenceDomain) -> ConstraintOp:
     """Enforce exact equality for NatExact and Linear (never weaken exact into bound)."""
     return "eq" if domain_is_exact(domain) else op
@@ -637,13 +644,16 @@ def _solve_bounded_inequalities(
     domain: InferenceDomain,
     meta_ids: set[int | str],
     concrete: dict[int | str, int],
-) -> tuple[list[_ActiveConstraint], dict[int | str, int], ResidualGoal | None]:
+    steps: int,
+    max_steps: int,
+) -> tuple[dict[int | str, int] | None, ResidualGoal | None, int]:
     """Compute the least assignment for anchored NatBound and Affine constraints."""
     lowers: dict[int | str, tuple[int, GradeConstraint]] = {}
     uppers: dict[int | str, tuple[int, GradeConstraint | None]] = {}
-    unhandled: list[_ActiveConstraint] = []
-    successors: dict[int | str, list[tuple[int | str, GradeConstraint]]] = {}
+    unhandled = False
+    successors: dict[int | str, list[tuple[int | str, int, GradeConstraint]]] = {}
     neighbors: dict[int | str, dict[int | str, GradeConstraint]] = {}
+    offset_seeds: set[int | str] = set()
 
     if domain == InferenceDomain.AFFINE:
         for v in meta_ids:
@@ -654,12 +664,12 @@ def _solve_bounded_inequalities(
         pl = _expr_to_poly(item.lhs, domain)
         pr = _expr_to_poly(item.rhs, domain)
         if pl is None or pr is None or item.op != "le":
-            unhandled.append(item)
+            unhandled = True
             continue
         lin_l = _poly_linear(pl)
         lin_r = _poly_linear(pr)
         if lin_l is None or lin_r is None:
-            unhandled.append(item)
+            unhandled = True
             continue
         c_l, vars_l = lin_l
         c_r, vars_r = lin_r
@@ -676,25 +686,25 @@ def _solve_bounded_inequalities(
 
         if not net_l and not net_r:
             if rem_cl > rem_cr:
-                return active, {}, ResidualGoal(
+                return None, ResidualGoal(
                     item.original,
                     "inconsistent",
                     f"unsatisfiable inequality {c_l} <= {c_r}",
                     (),
                     item.original.origin_span,
-                )
+                ), steps
             continue
 
         # sum(c_i * x_i) + rem_cl <= rem_cr (upper bounds)
         if net_l and not net_r:
             if rem_cl > rem_cr:
-                return active, {}, ResidualGoal(
+                return None, ResidualGoal(
                     item.original,
                     "inconsistent",
                     f"unsatisfiable inequality: left side >= {rem_cl} > {rem_cr}",
                     tuple(sorted(net_l, key=_var_sort_key)),
                     item.original.origin_span,
-                )
+                ), steps
             slack = rem_cr - rem_cl
             for v, coeff in net_l.items():
                 ub = slack // coeff
@@ -716,25 +726,28 @@ def _solve_bounded_inequalities(
             if rem_cl <= rem_cr:
                 # 0 <= sum(c_i * x_i) + (rem_cr - rem_cl) always holds!
                 continue
-            unhandled.append(item)
+            unhandled = True
             continue
 
         # Single variable on each side: c1 * x + rem_cl <= c2 * y + rem_cr
-        if rem_cl == 0 and rem_cr == 0 and len(net_l) == 1 and len(net_r) == 1:
+        if len(net_l) == 1 and len(net_r) == 1:
             (vx, cx) = next(iter(net_l.items()))
             (vy, cy) = next(iter(net_r.items()))
             if cx == 1 and cy == 1:
-                successors.setdefault(vx, []).append((vy, item.original))
+                offset = rem_cl - rem_cr
+                successors.setdefault(vx, []).append((vy, offset, item.original))
                 neighbors.setdefault(vx, {})[vy] = item.original
                 neighbors.setdefault(vy, {})[vx] = item.original
+                if offset > 0:
+                    offset_seeds.add(vx)
                 continue
-        unhandled.append(item)
+        unhandled = True
 
     if unhandled:
-        return unhandled, {}, None
+        return None, None, steps
 
-    # Components consisting only of unresolved variable inequalities remain underconstrained.
-    anchored = set(lowers) | set(uppers)
+    # A positive offset forces demand even from a zero starting grade.
+    anchored = lowers.keys() | uppers.keys() | offset_seeds
     pending = list(anchored)
     while pending:
         for neighbor in neighbors.get(pending.pop(), {}):
@@ -745,39 +758,71 @@ def _solve_bounded_inequalities(
     if unanchored:
         v = min(unanchored, key=_var_sort_key)
         origin = next(iter(neighbors[v].values()))
-        return active, {}, ResidualGoal(
+        return None, ResidualGoal(
             origin,
             "underconstrained",
             f"bounded variable {v!r} has no concrete bound in its constraint component",
             (v,),
             origin.origin_span,
-        )
+        ), steps
 
     solved = dict(concrete)
     for v in sorted(anchored - concrete.keys(), key=_var_sort_key):
         solved[v] = lowers[v][0] if v in lowers else 0
 
-    # Grades only propagate unchanged along edges, so visit the largest bounds first.
-    worklist = [(-solved[v], _var_sort_key(v), v) for v in successors if solved[v] > 0]
+    worklist = [
+        (-solved[v], _var_sort_key(v), v) for v in successors
+        if solved[v] > 0 or v in offset_seeds
+    ]
     heapq.heapify(worklist)
-    predecessors: dict[int | str, tuple[int | str, GradeConstraint]] = {}
+    predecessors: dict[int | str, _BoundPropagation] = {}
     while worklist:
         negative_bound, _, source = heapq.heappop(worklist)
         bound = -negative_bound
         if bound != solved[source]:
             continue
-        for target, reason in successors[source]:
-            if bound > solved[target]:
-                solved[target] = bound
-                predecessors[target] = (source, reason)
-                if target in successors:
-                    heapq.heappush(worklist, (-bound, _var_sort_key(target), target))
+        for target, offset, reason in successors[source]:
+            if steps == max_steps:
+                return None, ResidualGoal(
+                    reason,
+                    "budget_exhausted",
+                    f"solver exceeded max_steps={max_steps} while propagating bounds",
+                    tuple(sorted((source, target), key=_var_sort_key)),
+                    reason.origin_span,
+                ), steps
+            steps += 1
+            candidate = bound + offset
+            if candidate <= solved[target]:
+                continue
+            path = predecessors.get(source)
+            if offset_seeds:
+                # Revisiting an earlier grade with a strictly larger bound proves a positive cycle.
+                cycle_trace: list[GradeConstraint] = []
+                cursor = path
+                while cursor is not None:
+                    cycle_trace.append(cursor.constraint)
+                    if cursor.source == target:
+                        return None, ResidualGoal(
+                            reason,
+                            "inconsistent",
+                            f"positive offset cycle forces grade {target!r} to exceed itself",
+                            (target,),
+                            reason.origin_span,
+                            tuple(reversed(cycle_trace)),
+                        ), steps
+                    cursor = cursor.previous
+            solved[target] = candidate
+            predecessors[target] = _BoundPropagation(source, reason, path)
+            if target in successors:
+                heapq.heappush(worklist, (-candidate, _var_sort_key(target), target))
 
     def lower_sources(variable: int | str) -> tuple[GradeConstraint, ...]:
         trace: list[GradeConstraint] = []
-        while variable in predecessors:
-            variable, reason = predecessors[variable]
-            trace.append(reason)
+        path = predecessors.get(variable)
+        while path is not None:
+            variable = path.source
+            trace.append(path.constraint)
+            path = path.previous
         if variable in lowers:
             trace.append(lowers[variable][1])
         return tuple(reversed(trace))
@@ -791,14 +836,14 @@ def _solve_bounded_inequalities(
             if origin is None and trace:
                 origin = trace[-1]
                 trace = trace[:-1]
-            return active, {}, ResidualGoal(
+            return None, ResidualGoal(
                 origin,
                 "inconsistent",
                 f"variable {v!r} requires >= {val} but upper bound is {ub}",
                 (v,),
                 origin.origin_span if origin is not None else _DEFAULT_SPAN,
                 trace,
-            )
+            ), steps
     # Re-verify every original active constraint concretely under `solved`.
     for item in active:
         lv = _eval_concrete(item.lhs, solved, domain)
@@ -809,16 +854,16 @@ def _solve_bounded_inequalities(
                 reason for variable in variables for reason in lower_sources(variable)
                 if reason != item.original
             ))
-            return active, {}, ResidualGoal(
+            return None, ResidualGoal(
                 item.original,
                 "inconsistent",
                 f"bounded assignment violates constraint {item.original.reason or ''}".strip(),
                 variables,
                 item.original.origin_span,
                 reasons,
-            )
+            ), steps
 
-    return [], solved, None
+    return solved, None, steps
 
 
 def _classify_residual(
@@ -865,9 +910,8 @@ def _classify_residual(
 def _var_index_map(
     constraints: Sequence[GradeConstraint],
     assignments: Mapping[int | str, int],
-    metas: Sequence[GradeMeta],
 ) -> dict[int | str, int]:
-    all_vars: set[int | str] = set(assignments) | {m.id for m in metas}
+    all_vars = set(assignments)
     for c in constraints:
         all_vars |= _expr_vars(c.lhs) | _expr_vars(c.rhs)
     ordered = sorted(all_vars, key=_var_sort_key)
@@ -926,10 +970,12 @@ def _has_join(expr: GradeExpr) -> bool:
 def _emit_certificate(
     domain: InferenceDomain,
     constraints: tuple[GradeConstraint, ...],
-    assignments: dict[int | str, int],
-    metas: Sequence[GradeMeta],
+    assignments: Mapping[int | str, int],
 ) -> GradeCertificate:
-    variable_indices = _var_index_map(constraints, assignments, metas)
+    variable_indices = _var_index_map(constraints, assignments)
+    ordered_assignments = tuple(sorted(assignments.items(), key=lambda item: _var_sort_key(item[0])))
+    claims = (domain.value, constraints, ordered_assignments)
+    claims_digest = hashlib.sha256(repr(claims).encode("utf-8")).hexdigest()
     module_name = "GradedInferenceCert"
     rho_arms = "".join(
         f"  | {idx} => {assignments[v]}\n"
@@ -938,6 +984,7 @@ def _emit_certificate(
     )
     lines = [
         "(* SPDX-License-Identifier: Apache-2.0 *)",
+        f"(* Grade inference claims SHA-256: {claims_digest} *)",
         "From Stdlib Require Import List Arith.PeanoNat Bool.Bool.",
         "Require Import graded_pure graded_domains graded_semiring.",
         "Import ListNotations GradedDomains GradedSemiring.",
@@ -1118,6 +1165,9 @@ def replay_semiring_proof(
 
 def verify_certificate(certificate: GradeCertificate) -> list[str]:
     """Replay a :class:`GradeCertificate` through Rocq and audit for zero axioms."""
+    expected = _emit_certificate(certificate.domain, certificate.constraints, certificate.assignments)
+    if certificate != expected:
+        raise ValueError("grade inference certificate does not match its declared claims")
     if not certificate.theorem_names:
         return []
     return replay_semiring_proof(
@@ -1464,19 +1514,19 @@ def solve_constraints(
                     concrete = trial
                     active = []
         else:
-            rem_active, solved_bounds, bound_err = _solve_bounded_inequalities(
-                active, resolved_domain, all_meta_ids, concrete
+            solved_bounds, bound_err, steps = _solve_bounded_inequalities(
+                active, resolved_domain, all_meta_ids, concrete, steps, max_steps
             )
             if bound_err is not None:
                 return InferenceResult(
-                    status="inconsistent" if bound_err.kind == "inconsistent" else "residual",
+                    status=bound_err.kind if bound_err.kind in {"inconsistent", "budget_exhausted"} else "residual",
                     domain=resolved_domain,
                     assignments=dict(concrete),
                     residuals=(bound_err,),
                     certificate=None,
                     steps_used=steps,
                 )
-            if not rem_active:
+            if solved_bounds is not None:
                 concrete = solved_bounds
                 active = []
 
@@ -1566,7 +1616,7 @@ def solve_constraints(
                 steps_used=steps,
             )
 
-    certificate = _emit_certificate(resolved_domain, constraint_tuple, concrete, metas)
+    certificate = _emit_certificate(resolved_domain, constraint_tuple, concrete)
     if verify_rocq:
         verify_certificate(certificate)
 
