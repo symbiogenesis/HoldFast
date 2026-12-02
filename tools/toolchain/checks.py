@@ -27,6 +27,7 @@ from toolchain.cli import typecheck
 from toolchain.report import Reporter
 
 _LINK_RE = re.compile(r"(?<!!)\[([^\]\n]+)\]\(([^)\s]+)\)")
+_PYTHON_COMMENT_LINK_RE = re.compile(r"#[^#\n]*\]\(")
 _SOURCE_REF_SUFFIXES = (
     ".py",
     ".hf",
@@ -88,11 +89,11 @@ _JS_REGEX_PREV_KW = frozenset({
     "new", "instanceof", "yield", "await", "else", "do",
 })
 
-_JS_MULTI_OPS = (
+_JS_MULTI_OP_RE = re.compile("|".join(map(re.escape, (
     "===", "!==", ">>>", "<<=", ">>=", "&&=", "||=", "??=", "...",
     "<=", ">=", "==", "!=", "&&", "||", "??", "=>", "++", "--",
     "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>", "?.",
-)
+))))
 
 _HTML_ID_RE = re.compile(r'\bid="([^"]+)"')
 _HTML_TAB_RE = re.compile(r'\bdata-tab="([^"]+)"')
@@ -209,11 +210,13 @@ def _comment_and_docstring_chunks(rel: str, text: str) -> list[tuple[int, str]]:
                 # Only suites can contain declarations with docstrings.
                 pending.extend(child for child in ast.iter_child_nodes(node)
                                if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)))
-            chunks.extend(
-                (tok.start[0], tok.string)
-                for tok in tokenize.generate_tokens(io.StringIO(text).readline)
-                if tok.type == tokenize.COMMENT
-            )
+            # Every comment link has a # before its ]( on the same physical line.
+            if _PYTHON_COMMENT_LINK_RE.search(text):
+                chunks.extend(
+                    (tok.start[0], tok.string)
+                    for tok in tokenize.generate_tokens(io.StringIO(text).readline)
+                    if tok.type == tokenize.COMMENT
+                )
         except (SyntaxError, tokenize.TokenError) as err:
             chunks.append((1, f"[invalid-python](__syntax_error__:{err})"))
         return chunks
@@ -512,11 +515,10 @@ def _tokenize_js(rel: str, src: str) -> tuple[list[tuple[str, str, int, int]], l
                 col += 1
             tokens.append(("num", src[start:i], s_ln, s_cl))
             continue
-        matched_op = next((op for op in _JS_MULTI_OPS if src.startswith(op, i)), None)
-        if matched_op is not None:
-            tokens.append(("punc", matched_op, line, col))
-            i += len(matched_op)
-            col += len(matched_op)
+        if operator := _JS_MULTI_OP_RE.match(src, i):
+            tokens.append(("punc", operator.group(), line, col))
+            col += operator.end() - i
+            i = operator.end()
             continue
         if ch in "({[":
             close = {"(": ")", "{": "}", "[": "]"}[ch]
