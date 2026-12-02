@@ -36,7 +36,7 @@ EMACS_PINS = {
         "7c53ecb9593b0f5d607c01b54afec4c756e230b10141451c1c3536dbaff9ff18",
 }
 
-NEOVIM_SETUP = r"""
+NEOVIM_CONNECT = r"""
 vim.cmd.edit(vim.fn.fnameescape(vim.env.HOLDFAST_FILE))
 local buf = vim.api.nvim_get_current_buf()
 vim.bo[buf].filetype = "holdfast"
@@ -55,6 +55,9 @@ local doc = {uri = vim.uri_from_bufnr(buf)}
 local function contents()
   return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
 end
+"""
+
+NEOVIM_SETUP = NEOVIM_CONNECT + r"""
 vim.api.nvim_buf_set_lines(buf, -1, -1, false, {"// unsaved"})
 """
 
@@ -90,7 +93,7 @@ out:write(vim.json.encode({prepared=prepared, preview=preview, fresh=fresh, stal
 out:close()
 """ + NEOVIM_SHUTDOWN
 
-ELISP_SETUP = r"""
+ELISP_CONNECT = r"""
 (require 'eglot)
 (prefer-coding-system 'utf-8-unix)
 (define-derived-mode holdfast-mode prog-mode "HoldFast")
@@ -103,6 +106,9 @@ ELISP_SETUP = r"""
 (apply #'eglot--connect (eglot--guess-contact))
 (let ((server (eglot-current-server)))
   (unless server (error "Buffer is unmanaged"))
+"""
+
+ELISP_SETUP = ELISP_CONNECT + r"""
   (goto-char (point-max))
   (insert "// unsaved\n")
   (eglot--signal-textDocument/didChange)
@@ -280,12 +286,20 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
     )
 
 
+type SessionSetup = Callable[[Path], tuple[Path, tuple[str, ...]]]
+
+
 def _session(folder: Path, command: list[str], script: str, filename: str, disk: str,
              verify: Callable[[dict[str, object], dict[str, object], str], None],
-             server_args: tuple[str, ...]) -> dict[str, object]:
+             server_args: tuple[str, ...], setup: SessionSetup | None) -> dict[str, object]:
     folder.mkdir()
-    target, wire, observation = (folder / name for name in ("editor.hf", "wire.json", "observation.json"))
-    target.write_bytes(disk.encode())
+    wire, observation = folder / "wire.json", folder / "observation.json"
+    if setup is None:
+        target = folder / "editor.hf"
+        target.write_bytes(disk.encode())
+    else:
+        target, extra_args = setup(folder)
+        server_args = (*server_args, *extra_args)
     harness = folder / filename
     harness.write_bytes(script.encode())
     server = [sys.executable, str(Path(__file__).resolve().parents[1] / "run.py"), "holdfast-lsp",
@@ -310,7 +324,7 @@ def qualify() -> dict[str, object]:
 
 def qualify_editor_pair(command: str, scope: str, disk: str, neovim: str, elisp: str,
                         verify: Callable[[dict[str, object], dict[str, object], str], None], *,
-                        server_args: tuple[str, ...] = ()) -> dict[str, object]:
+                        server_args: tuple[str, ...] = (), setup: SessionSetup | None = None) -> dict[str, object]:
     if sys.platform == "win32":
         result = subprocess.run(["wsl", "-u", "root", "-e", "python3", "tools/run.py", "holdfast-lsp", command],
                                 cwd=Path(__file__).resolve().parents[2], capture_output=True,
@@ -329,9 +343,9 @@ def qualify_editor_pair(command: str, scope: str, disk: str, neovim: str, elisp:
         root = Path(temp)
         executable, nvim_pin = clients._stage_neovim(cache / "downloads", root)
         emacs = _session(root / "eglot", [str(EMACS), "--batch", "-Q", "-l", str(EGLOT), "-l"],
-                         elisp, "probe.el", disk, verify, server_args)
+                         elisp, "probe.el", disk, verify, server_args, setup)
         nvim = _session(root / "vim-lsp", [str(executable), "--headless", "-u", "NONE", "-i", "NONE", "-n", "-l"],
-                        neovim, "probe.lua", disk, verify, server_args)
+                        neovim, "probe.lua", disk, verify, server_args, setup)
         return {"schema": 1, "scope": scope, "status": "passed",
                 "clients": {"neovim": nvim_pin, "emacs_eglot": {str(p): sha for p, sha in EMACS_PINS.items()}},
                 "sessions": {"neovim": nvim, "emacs_eglot": emacs}}
