@@ -12,18 +12,32 @@ import time
 import weakref
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from functools import cache
 from pathlib import Path
 
 from filelock import FileLock
 
 from toolchain import elaborate_types, proofenv, solver_ledger
-from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.hashing import file_sha256, file_sha256_many, sha256_bytes
 
 type CompileFn = Callable[[list[str], Path, str], subprocess.CompletedProcess[str]]
+
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_ORIG_SUBPROCESS_RUN_ID = id(_ORIG_SUBPROCESS_RUN)
+
+
+def _unpatched_subprocess() -> bool:
+    return id(subprocess.run) == _ORIG_SUBPROCESS_RUN_ID
 
 _PRELUDE_UNIT = "HoldFastPrelude"
 _PRELUDE_REQUIRES = elaborate_types.PROOF_PRELUDE_REQUIRE
 _PRELUDE_IMPORTS = f"Export {_PRELUDE_UNIT}.\n" + elaborate_types.PROOF_PRELUDE_IMPORT
+_ROCQLIB_ANCHOR_VOS: tuple[str, ...] = (
+    "coq/theories/Init/Prelude.vo",
+    "rocq-stdlib/rocq.d/Lists/List.vo",
+    "rocq-stdlib/rocq.d/Arith/PeanoNat.vo",
+    "rocq-stdlib/rocq.d/micromega/Lia.vo",
+)
 
 def support_cache_root() -> Path | None:
     """Return the persistent native Rocq `.vo` cache root, or `None` if unavailable."""
@@ -34,9 +48,22 @@ def support_cache_root() -> Path | None:
     return cache
 
 
+def rocqchk_cache_root() -> Path | None:
+    """Return the persistent native `rocqchk` verdict cache root, or `None` if unavailable."""
+    root = support_cache_root()
+    return None if root is None else root / "rocqchk-cache"
+
+
+def compile_cache_root() -> Path | None:
+    """Return the persistent native Rocq unit-compilation cache root, or `None` if unavailable."""
+    root = support_cache_root()
+    return None if root is None else root / "rocq-compile-cache"
+
+
 def compiler_sha256(compiler: Sequence[str]) -> str | None:
     """Return a stat-memoized SHA-256 hex digest for ``compiler[0]``."""
-    executable = shutil.which(compiler[0])
+    candidate = Path(compiler[0])
+    executable = str(candidate) if candidate.is_file() else shutil.which(compiler[0])
     if executable is None:
         return None
     path = Path(executable)
@@ -94,22 +121,32 @@ def _cache_hit(entry: Path, key: str, name: str, source_hash: str) -> bool:
         return False
 
 
+def _copy_atomic_file(src: Path, dst: Path) -> None:
+    try:
+        if dst.is_file() and dst.stat().st_size == src.stat().st_size and file_sha256(dst) == file_sha256(src):
+            return
+    except OSError:
+        pass
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        dir=dst.parent, prefix=f".{dst.name}.", delete=False,
+    ) as tmp:
+        tmp_path = Path(tmp.name)
+    try:
+        shutil.copyfile(src, tmp_path)
+        tmp_path.replace(dst)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def _copy_artifacts(source_dir: Path, target_dir: Path, name: str) -> None:
     stem = Path(name).stem
     for artifact in (name, f"{stem}.vo", f"{stem}.vos", f"{stem}.glob"):
         src = source_dir / artifact
         if not src.is_file():
             continue
-        with tempfile.NamedTemporaryFile(
-            dir=target_dir, prefix=f".{artifact}.", delete=False,
-        ) as tmp:
-            tmp_path = Path(tmp.name)
-        try:
-            shutil.copyfile(src, tmp_path)
-            tmp_path.replace(target_dir / artifact)
-        except BaseException:
-            tmp_path.unlink(missing_ok=True)
-            raise
+        _copy_atomic_file(src, target_dir / artifact)
 
 
 _REQUIRE_RE = re.compile(
@@ -443,19 +480,83 @@ def _restore_writable_tree(root: Path) -> None:
             (cur / f).chmod(0o600)
 
 
-def check_kernel(
+def _collect_vo_digests(directory: Path, *, exclude: frozenset[str] = frozenset()) -> list[list[str]]:
+    """Return sorted ``[rel_posix, sha256]`` pairs for all ``.vo`` files under ``directory``."""
+    vo_entries: list[tuple[str, Path]] = []
+    for root, dirs, files in os.walk(directory, followlinks=False):
+        rel_dir = Path(root).relative_to(directory)
+        dirs[:] = sorted(d for d in dirs if not (Path(root) / d).is_symlink())
+        for name in sorted(files):
+            if not name.endswith(".vo"):
+                continue
+            src = Path(root) / name
+            if src.is_symlink():
+                raise ValueError(f"refusing symlinked compiled unit during kernel check: {src}")
+            rel_posix = (rel_dir / name).as_posix() if rel_dir != Path() else name
+            if rel_posix in exclude:
+                continue
+            vo_entries.append((rel_posix, src))
+    vo_entries.sort(key=lambda item: item[0])
+    digests = file_sha256_many([src for _, src in vo_entries])
+    return [[rel_posix, digests[src]] for rel_posix, src in vo_entries]
+
+
+@cache
+def _rocqchk_lib_fingerprint(resolved_chk_str: str) -> str:
+    """Bind the `rocqchk` version string and installed Corelib/Stdlib anchor `.vo` digests."""
+    resolved_chk = Path(resolved_chk_str)
+    try:
+        ver_proc = _ORIG_SUBPROCESS_RUN(
+            [resolved_chk_str, "--print-version"],
+            env=scrubbed_checker_env(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=10,
+        )
+        version_text = f"{ver_proc.returncode}:{ver_proc.stdout.strip()}"
+    except (OSError, subprocess.SubprocessError):
+        version_text = "unknown"
+    lib_root = resolved_chk.parent.parent / "lib"
+    anchor_paths = [lib_root / rel for rel in _ROCQLIB_ANCHOR_VOS if (lib_root / rel).is_file()]
+    anchor_digests = file_sha256_many(anchor_paths)
+    anchors = [[path.relative_to(lib_root).as_posix(), anchor_digests[path]] for path in anchor_paths]
+    payload = json.dumps({"version": version_text, "anchors": anchors}, separators=(",", ":"))
+    return sha256_bytes(payload.encode("utf-8"))
+
+
+def _read_rocqchk_cache_hit(
+    entry: Path,
+    key: str,
+    allowed_axioms: Sequence[str],
+) -> list[str] | None:
+    receipt_path = entry / "receipt.json"
+    if not receipt_path.is_file():
+        return None
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(receipt, dict) or receipt.get("key") != key:
+        return None
+    reported = receipt.get("reported_axioms")
+    if not isinstance(reported, list) or not all(isinstance(ax, str) for ax in reported):
+        return None
+    if set(reported) != set(allowed_axioms):
+        return None
+    return sorted(reported)
+
+
+def _run_rocqchk_live(
     directory: Path,
+    cmd: list[str],
     units: Sequence[str],
     *,
-    timeout: int = 600,
-    allowed_axioms: Sequence[str] = (),
-    isolate: bool = True,
+    timeout: int,
+    allowed_axioms: Sequence[str],
+    isolate: bool,
 ) -> list[str]:
-    """Run ``rocqchk -silent -o`` in a scrubbed, isolated directory and audit its context summary."""
-    if not units:
-        raise ValueError("rocqchk requires at least one unit")
-    cmd = [*proofenv.rocqchk_command(), "-silent", "-o", *units]
-    solver_ledger.check_prover_flags(cmd)
     env = scrubbed_checker_env()
     if isolate:
         stage_dir = Path(tempfile.mkdtemp(prefix="holdfast-rocqchk-iso-"))
@@ -492,6 +593,282 @@ def check_kernel(
         f"{result.stdout}\n{result.stderr}",
         allowed_axioms=allowed_axioms,
     )
+
+
+def check_kernel(
+    directory: Path,
+    units: Sequence[str],
+    *,
+    timeout: int = 600,
+    allowed_axioms: Sequence[str] = (),
+    isolate: bool = True,
+    use_cache: bool = True,
+    cache_dir: Path | None = None,
+) -> list[str]:
+    """Run ``rocqchk -silent -o`` in a scrubbed, isolated directory and audit its context summary."""
+    if not units:
+        raise ValueError("rocqchk requires at least one unit")
+    cmd = [*proofenv.rocqchk_command(), "-silent", "-o", *units]
+    solver_ledger.check_prover_flags(cmd)
+    active_cache = (
+        (
+            cache_dir
+            if cache_dir is not None
+            else (rocqchk_cache_root() if _unpatched_subprocess() else None)
+        )
+        if use_cache
+        else None
+    )
+    chk_digest = compiler_sha256(cmd) if active_cache is not None else None
+    chk_candidate = Path(cmd[0])
+    chk_exec = str(chk_candidate) if chk_candidate.is_file() else shutil.which(cmd[0])
+    chk_path = Path(chk_exec) if chk_exec is not None else None
+    if active_cache is None or chk_digest is None or chk_path is None or not chk_path.is_file():
+        return _run_rocqchk_live(
+            directory,
+            cmd,
+            units,
+            timeout=timeout,
+            allowed_axioms=allowed_axioms,
+            isolate=isolate,
+        )
+    vo_digests = _collect_vo_digests(directory)
+    identity = json.dumps(
+        {
+            "schema": 1,
+            "rocqchk_sha256": chk_digest,
+            "rocqchk_args": ["-silent", "-o"],
+            "rocqlib_fingerprint": _rocqchk_lib_fingerprint(str(chk_path.resolve())),
+            "units": list(units),
+            "vo_digests": vo_digests,
+        },
+        separators=(",", ":"),
+    )
+    chk_key = sha256_bytes(identity.encode("utf-8"))
+    entry = active_cache / chk_key
+    cached = _read_rocqchk_cache_hit(entry, chk_key, allowed_axioms)
+    if cached is not None:
+        return cached
+    active_cache.mkdir(parents=True, exist_ok=True)
+    with FileLock(active_cache / f"{chk_key}.lock", timeout=timeout):
+        cached = _read_rocqchk_cache_hit(entry, chk_key, allowed_axioms)
+        if cached is not None:
+            return cached
+        reported = _run_rocqchk_live(
+            directory,
+            cmd,
+            units,
+            timeout=timeout,
+            allowed_axioms=allowed_axioms,
+            isolate=isolate,
+        )
+        shutil.rmtree(entry, ignore_errors=True)
+        stage = Path(tempfile.mkdtemp(prefix=f"stage-{chk_key}-", dir=active_cache))
+        try:
+            (stage / "receipt.json").write_text(
+                json.dumps({"key": chk_key, "reported_axioms": reported}, sort_keys=True),
+                encoding="utf-8",
+                newline="\n",
+            )
+            stage.replace(entry)
+        except BaseException:
+            shutil.rmtree(stage, ignore_errors=True)
+            raise
+        return reported
+
+
+def _compile_dependency_digests(directory: Path, name: str, src_bytes: bytes) -> list[list[str]]:
+    """Collect sorted ``[rel_posix, sha256]`` digests for transitive ``.vo`` dependencies of ``name``."""
+    self_vo = f"{Path(name).stem}.vo"
+    pending_sources: list[tuple[str, str]] = [(
+        Path(name).stem,
+        solver_ledger.strip_rocq_comments(src_bytes.decode("utf-8", errors="replace"), strip_strings=True),
+    )]
+    visited_stems: set[str] = {Path(name).stem}
+    needed_vos: dict[str, Path] = {}
+    opaque_dep = False
+    while pending_sources:
+        _, text = pending_sources.pop()
+        for match in _REQUIRE_RE.finditer(text):
+            for tok in match.group(1).split():
+                stem = tok.rsplit(".", 1)[-1]
+                if stem in visited_stems:
+                    continue
+                visited_stems.add(stem)
+                vo_path = directory / f"{stem}.vo"
+                if vo_path.is_file():
+                    if vo_path.is_symlink():
+                        raise ValueError(f"refusing symlinked compiled unit during compile: {vo_path}")
+                    needed_vos[vo_path.name] = vo_path
+                    v_path = directory / f"{stem}.v"
+                    if v_path.is_file():
+                        pending_sources.append((
+                            stem,
+                            solver_ledger.strip_rocq_comments(
+                                v_path.read_text(encoding="utf-8", errors="replace"), strip_strings=True,
+                            ),
+                        ))
+                    else:
+                        opaque_dep = True
+    if opaque_dep:
+        return _collect_vo_digests(directory, exclude=frozenset({self_vo}))
+    if not needed_vos:
+        return []
+    digests = file_sha256_many(list(needed_vos.values()))
+    return [[vo_name, digests[vo_path]] for vo_name, vo_path in sorted(needed_vos.items())]
+
+
+def _read_compile_cache_hit(
+    entry: Path,
+    key: str,
+    vo_name: str,
+    redirect_outputs: Sequence[str],
+) -> tuple[str, str] | None:
+    receipt_path = entry / "receipt.json"
+    if not receipt_path.is_file():
+        return None
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(receipt, dict) or receipt.get("key") != key:
+        return None
+    stdout = receipt.get("stdout")
+    stderr = receipt.get("stderr")
+    vo_digest = receipt.get("vo_sha256")
+    out_digests = receipt.get("output_sha256")
+    if (
+        not isinstance(stdout, str)
+        or not isinstance(stderr, str)
+        or not isinstance(vo_digest, str)
+        or not isinstance(out_digests, dict)
+        or set(out_digests) != set(redirect_outputs)
+    ):
+        return None
+    vo_file = entry / vo_name
+    try:
+        if not vo_file.is_file() or file_sha256(vo_file) != vo_digest:
+            return None
+        for out_name in redirect_outputs:
+            out_file = entry / out_name
+            expected = out_digests.get(out_name)
+            if not isinstance(expected, str) or not out_file.is_file() or file_sha256(out_file) != expected:
+                return None
+    except OSError:
+        return None
+    return stdout, stderr
+
+
+def compile_cached_unit(
+    directory: Path,
+    name: str,
+    source: bytes | None = None,
+    *,
+    compiler: Sequence[str] | None = None,
+    timeout: int = 180,
+    redirect_outputs: Sequence[str] = (),
+    cache_dir: Path | None = None,
+    use_default_cache: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    """Compile ``name`` in ``directory``, caching successful ``.vo`` and ``Redirect`` outputs."""
+    active_compiler = [*proofenv.rocq_command(), "-q"] if compiler is None else list(compiler)
+    solver_ledger.check_prover_flags(active_compiler)
+    source_path = directory / name
+    if source is not None:
+        source_path.write_bytes(source)
+        src_bytes = source
+    else:
+        src_bytes = source_path.read_bytes()
+    active_cache = (
+        cache_dir
+        if cache_dir is not None
+        else (compile_cache_root() if use_default_cache and _unpatched_subprocess() else None)
+    )
+    comp_digest = compiler_sha256(active_compiler) if active_cache is not None else None
+    cmd = [*active_compiler, name]
+    if active_cache is None or comp_digest is None:
+        return subprocess.run(
+            cmd,
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=timeout,
+        )
+    dep_digests = _compile_dependency_digests(directory, name, src_bytes)
+    sorted_redirects = sorted(redirect_outputs)
+    identity = json.dumps(
+        {
+            "schema": 1,
+            "compiler_sha256": comp_digest,
+            "compiler_args": active_compiler[1:],
+            "name": name,
+            "source_sha256": sha256_bytes(src_bytes),
+            "dep_vo_digests": dep_digests,
+            "redirect_outputs": sorted_redirects,
+        },
+        separators=(",", ":"),
+    )
+    compile_key = sha256_bytes(identity.encode("utf-8"))
+    entry = active_cache / compile_key
+    stem = Path(name).stem
+    vo_name = f"{stem}.vo"
+
+    def materialize_hit(cached_stdout: str, cached_stderr: str) -> subprocess.CompletedProcess[str]:
+        for artifact in (vo_name, f"{stem}.vos", f"{stem}.glob", *sorted_redirects):
+            src = entry / artifact
+            if src.is_file():
+                _copy_atomic_file(src, directory / artifact)
+        return subprocess.CompletedProcess(cmd, 0, cached_stdout, cached_stderr)
+
+    hit = _read_compile_cache_hit(entry, compile_key, vo_name, sorted_redirects)
+    if hit is not None:
+        return materialize_hit(*hit)
+
+    active_cache.mkdir(parents=True, exist_ok=True)
+    with FileLock(active_cache / f"{compile_key}.lock", timeout=timeout):
+        hit = _read_compile_cache_hit(entry, compile_key, vo_name, sorted_redirects)
+        if hit is not None:
+            return materialize_hit(*hit)
+        result = subprocess.run(
+            cmd,
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=timeout,
+        )
+        vo_path = directory / vo_name
+        if result.returncode == 0 and vo_path.is_file() and all((directory / o).is_file() for o in sorted_redirects):
+            shutil.rmtree(entry, ignore_errors=True)
+            stage = Path(tempfile.mkdtemp(prefix=f"stage-{compile_key}-", dir=active_cache))
+            try:
+                for artifact in (vo_name, f"{stem}.vos", f"{stem}.glob", *sorted_redirects):
+                    src = directory / artifact
+                    if src.is_file():
+                        shutil.copyfile(src, stage / artifact)
+                out_digests = {out_name: file_sha256(stage / out_name) for out_name in sorted_redirects}
+                (stage / "receipt.json").write_text(
+                    json.dumps(
+                        {
+                            "key": compile_key,
+                            "stdout": result.stdout,
+                            "stderr": result.stderr,
+                            "vo_sha256": file_sha256(stage / vo_name),
+                            "output_sha256": out_digests,
+                        },
+                        sort_keys=True,
+                    ),
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                stage.replace(entry)
+            except BaseException:
+                shutil.rmtree(stage, ignore_errors=True)
+                raise
+        return result
 
 
 def _cleanup_tempdir(temp_dir: tempfile.TemporaryDirectory[str]) -> None:
@@ -546,14 +923,11 @@ class BatchChecker:
         solver_ledger.check_prover_flags(active_compiler)
         actual_stem = self.unique_stem(stem)
         unit_text, used_prelude = use_cached_prelude(gallina, self.work_dir, compiler=active_compiler)
-        (self.work_dir / f"{actual_stem}.v").write_text(unit_text, encoding="utf-8", newline="\n")
-        compiled = subprocess.run(
-            [*active_compiler, f"{actual_stem}.v"],
-            cwd=self.work_dir,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
+        compiled = compile_cached_unit(
+            self.work_dir,
+            f"{actual_stem}.v",
+            unit_text.encode("utf-8"),
+            compiler=active_compiler,
             timeout=timeout,
         )
         if used_prelude and compiled.returncode == 0:
@@ -565,6 +939,8 @@ class BatchChecker:
         *,
         timeout: int = 180,
         allowed_axioms: Sequence[str] = (),
+        use_cache: bool = True,
+        cache_dir: Path | None = None,
     ) -> None:
         """Run ``rocqchk -silent -o`` once across all registered units and release temporary files."""
         try:
@@ -575,6 +951,8 @@ class BatchChecker:
                 self._units,
                 timeout=timeout,
                 allowed_axioms=allowed_axioms,
+                use_cache=use_cache,
+                cache_dir=cache_dir,
             )
         finally:
             self.close()
@@ -608,16 +986,17 @@ def verify_gallina_units(
         directory = Path(tmp)
         t_compile_start = time.perf_counter_ns()
         materialize_units(directory, units, compiler=active_compiler)
-        (directory / audit_filename).write_text("\n".join(audit_lines) + "\n", encoding="utf-8")
-        report = subprocess.run(
-            [*active_compiler, audit_filename],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
+        report = compile_cached_unit(
+            directory,
+            audit_filename,
+            ("\n".join(audit_lines) + "\n").encode("utf-8"),
+            compiler=active_compiler,
             timeout=timeout,
         )
+        if report.returncode != 0:
+            raise subprocess.CalledProcessError(
+                report.returncode, report.args, output=report.stdout, stderr=report.stderr,
+            )
         compile_ns = time.perf_counter_ns() - t_compile_start
         solver_ledger.audit(report.stdout, len(theorem_refs), module_name, ())
         t_chk_start = time.perf_counter_ns()
@@ -657,17 +1036,14 @@ def replay_gallina(
         else:
             directory = batch.work_dir
             unit_stem = batch.unique_stem(stem)
-        target = directory / f"{unit_stem}.v"
+        target_name = f"{unit_stem}.v"
         source = f"{gallina}{separator}{body}" if body else gallina
         unit_text, used_prelude = use_cached_prelude(source, directory, compiler=compiler)
-        target.write_text(unit_text, encoding="utf-8")
-        replay = subprocess.run(
-            [*compiler, target.name],
-            cwd=directory,
-            capture_output=True,
-            check=False,
-            text=True,
-            encoding="utf-8",
+        replay = compile_cached_unit(
+            directory,
+            target_name,
+            unit_text.encode("utf-8"),
+            compiler=compiler,
             timeout=timeout,
         )
         if replay.returncode != 0:

@@ -1331,9 +1331,146 @@ def _replay_graded_support_units() -> None:
     batch.verify_all()
 
 
+def _rocqchk_and_compile_cache_controls() -> None:
+    clean_summary = (
+        "\nCONTEXT SUMMARY\n===============\n\n"
+        "* Theory: Set is predicative\n"
+        "* Theory: Rewrite rules are not allowed\n"
+        "* Axioms: <none>\n"
+        "* Constants/Inductives relying on type-in-type: <none>\n"
+        "* Constants/Inductives relying on unsafe (co)fixpoints: <none>\n"
+        "* Inductives whose positivity is assumed: <none>\n"
+    )
+    with tempfile.TemporaryDirectory(prefix="holdfast-chk-compile-cache-") as temporary:
+        base = Path(temporary)
+        chk_cache = base / "chk-cache"
+        compile_cache = base / "compile-cache"
+        work = base / "work"
+        work.mkdir()
+        (work / "Unit.vo").write_bytes(b"vo-v1")
+        fake_chk = base / "fake-rocqchk"
+        fake_chk.write_text("#!/bin/sh\n", encoding="utf-8")
+        fake_rocq = base / "fake-rocq"
+        fake_rocq.write_text("#!/bin/sh\n", encoding="utf-8")
+
+        chk_calls = 0
+
+        def fake_chk_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            nonlocal chk_calls
+            chk_calls += 1
+            return subprocess.CompletedProcess(cmd, 0, "", clean_summary)
+
+        with (
+            patch.dict("os.environ", {"VOS_ROCQCHK": str(fake_chk), "VOS_ROCQ": str(fake_rocq)}),
+            patch.object(rocq_cache.subprocess, "run", side_effect=fake_chk_run),
+        ):
+            ensure(rocq_cache.check_kernel(work, ["Unit"], cache_dir=chk_cache) == [], "initial check failed")
+            ensure(chk_calls == 1, f"expected 1 rocqchk call on miss, got {chk_calls}")
+            ensure(rocq_cache.check_kernel(work, ["Unit"], cache_dir=chk_cache) == [], "cache hit failed")
+            ensure(chk_calls == 1, f"rocqchk cache hit re-invoked rocqchk ({chk_calls})")
+
+            (work / "Unit.vo").write_bytes(b"vo-v2")
+            ensure(rocq_cache.check_kernel(work, ["Unit"], cache_dir=chk_cache) == [], "tamper re-run failed")
+            ensure(chk_calls == 2, f"1-byte .vo edit did not invalidate rocqchk cache ({chk_calls})")
+
+            with raises(ValueError, msg="allowed_axioms mismatch must still raise ValueError"):
+                rocq_cache.check_kernel(work, ["Unit"], allowed_axioms=("Ax.missing",), cache_dir=chk_cache)
+
+            ensure(
+                rocq_cache.check_kernel(work, ["Unit"], use_cache=False, cache_dir=chk_cache) == [],
+                "use_cache=False check failed",
+            )
+            ensure(chk_calls >= 3, "use_cache=False did not force a fresh rocqchk run")
+
+        compile_calls: list[str] = []
+
+        def fake_compile_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            cwd = Path(str(kwargs["cwd"]))
+            unit_name = cmd[-1]
+            compile_calls.append(unit_name)
+            text = (cwd / unit_name).read_text(encoding="utf-8")
+            if "FAIL" in text:
+                return subprocess.CompletedProcess(cmd, 1, "", "Error: deliberate failure")
+            dep = (cwd / "Dep.vo").read_bytes() if (cwd / "Dep.vo").is_file() else b""
+            (cwd / f"{Path(unit_name).stem}.vo").write_bytes(b"compiled:" + text.encode("utf-8") + dep)
+            (cwd / "Assumptions.out").write_text("Closed under the global context\n", encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, "ok-stdout\n", "")
+
+        (work / "Dep.v").write_bytes(b"Definition dep := 0.\n")
+        (work / "Dep.vo").write_bytes(b"dep-v1")
+        with patch.object(rocq_cache.subprocess, "run", side_effect=fake_compile_run):
+            res1 = rocq_cache.compile_cached_unit(
+                work,
+                "Leaf.v",
+                b"Require Import Dep.\nDefinition leaf := dep.\n",
+                compiler=[str(fake_rocq), "c", "-q"],
+                redirect_outputs=("Assumptions.out",),
+                cache_dir=compile_cache,
+            )
+            ensure(
+                res1.returncode == 0
+                and res1.stdout == "ok-stdout\n"
+                and (work / "Assumptions.out").read_text(encoding="utf-8") == "Closed under the global context\n"
+                and compile_calls == ["Leaf.v"],
+                f"cold cached compile failed: {res1!r}, calls={compile_calls!r}",
+            )
+
+            work2 = base / "work2"
+            work2.mkdir()
+            (work2 / "Dep.v").write_bytes(b"Definition dep := 0.\n")
+            (work2 / "Dep.vo").write_bytes(b"dep-v1")
+            res2 = rocq_cache.compile_cached_unit(
+                work2,
+                "Leaf.v",
+                b"Require Import Dep.\nDefinition leaf := dep.\n",
+                compiler=[str(fake_rocq), "c", "-q"],
+                redirect_outputs=("Assumptions.out",),
+                cache_dir=compile_cache,
+            )
+            ensure(
+                res2.returncode == 0
+                and res2.stdout == "ok-stdout\n"
+                and (work2 / "Leaf.vo").read_bytes() == (work / "Leaf.vo").read_bytes()
+                and (work2 / "Assumptions.out").read_text(encoding="utf-8") == "Closed under the global context\n"
+                and compile_calls == ["Leaf.v"],
+                f"warm compile cache re-ran rocq c or lost outputs: calls={compile_calls!r}",
+            )
+
+            (work2 / "Dep.vo").write_bytes(b"dep-v2")
+            res3 = rocq_cache.compile_cached_unit(
+                work2,
+                "Leaf.v",
+                b"Require Import Dep.\nDefinition leaf := dep.\n",
+                compiler=[str(fake_rocq), "c", "-q"],
+                redirect_outputs=("Assumptions.out",),
+                cache_dir=compile_cache,
+            )
+            ensure(res3.returncode == 0 and compile_calls == ["Leaf.v", "Leaf.v"],
+                   f"dep change did not invalidate compile cache: {compile_calls!r}")
+
+            bad1 = rocq_cache.compile_cached_unit(
+                work2,
+                "Bad.v",
+                b"FAIL\n",
+                compiler=[str(fake_rocq), "c", "-q"],
+                cache_dir=compile_cache,
+            )
+            bad2 = rocq_cache.compile_cached_unit(
+                work2,
+                "Bad.v",
+                b"FAIL\n",
+                compiler=[str(fake_rocq), "c", "-q"],
+                cache_dir=compile_cache,
+            )
+            ensure(bad1.returncode == 1 and bad2.returncode == 1
+                   and compile_calls == ["Leaf.v", "Leaf.v", "Bad.v", "Bad.v"],
+                   f"failed compile was cached: {compile_calls!r}")
+
+
 def cases() -> list[Case]:
     return [Case("support cache reuses verified .vo artifacts and repairs corruption", _support_cache_controls),
             Case("rocqchk batch checker deduplicates units and cleans up", _batch_checker_controls),
+            Case("rocqchk and compile caches invalidate on .vo edits and skip failures", _rocqchk_and_compile_cache_controls),
             Case("cached HoldFastPrelude rewrites elaborate output cleanly", _cached_prelude_controls),
             Case("pure dependent usage, ordered grade domains, and kernel check",
                  _replay_graded_support_units, lane="toolchain"),
