@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+module PairedSort;
+
+private Unit SwapPairs(ref Span<byte> keys, ref Span<byte> payloads)
+    effects writes(keys, payloads)
+    requires keys.CanRead && keys.CanWrite && payloads.CanRead && payloads.CanWrite
+    requires keys.Disjoint(payloads)
+    requires 1usize < keys.Length && 1usize < payloads.Length
+    ensures keys[0usize] == old(keys)[1usize]
+    ensures keys[1usize] == old(keys)[0usize]
+    ensures payloads[0usize] == old(payloads)[1usize]
+    ensures payloads[1usize] == old(payloads)[0usize]
+{
+    let leftKey = keys[0usize];
+    let rightKey = keys[1usize];
+    let leftPayload = payloads[0usize];
+    let rightPayload = payloads[1usize];
+    keys[0usize] = rightKey;
+    keys[1usize] = leftKey;
+    payloads[0usize] = rightPayload;
+    payloads[1usize] = leftPayload;
+    return ();
+}
+
+private Unit CompareAdjacent(ref Span<byte> keys, ref Span<byte> payloads, usize start)
+    effects writes(keys, payloads)
+    requires keys.CanRead && keys.CanWrite && payloads.CanRead && payloads.CanWrite
+    requires keys.Disjoint(payloads)
+    requires start <= 1usize
+    requires start + 2usize <= keys.Length && start + 2usize <= payloads.Length
+{
+    var keyPair = keys.Slice(start, 2usize);
+    var payloadPair = payloads.Slice(start, 2usize);
+    if (keyPair[0usize] > keyPair[1usize])
+    {
+        SwapPairs(ref keyPair, ref payloadPair);
+        return ();
+    }
+    return ();
+}
+
+public bool Sort(ref Span<byte> keys, ref Span<byte> payloads)
+    effects writes(keys, payloads)
+    requires keys.CanRead && keys.CanWrite && payloads.CanRead && payloads.CanWrite
+    requires keys.Disjoint(payloads)
+    ensures result == (old(keys.Length) == old(payloads.Length) && old(keys.Length) <= 3usize)
+    ensures (forall (usize i) => (!result && i < keys.Length) ==> keys[i] == old(keys)[i])
+    ensures (forall (usize i) => (!result && i < payloads.Length) ==> payloads[i] == old(payloads)[i])
+{
+    if (keys.Length == payloads.Length && keys.Length <= 3usize)
+    {
+        if (keys.Length < 2usize || payloads.Length < 2usize)
+        {
+            return true;
+        }
+        CompareAdjacent(ref keys, ref payloads, 0usize);
+        if (keys.Length < 3usize || payloads.Length < 3usize)
+        {
+            return true;
+        }
+        CompareAdjacent(ref keys, ref payloads, 1usize);
+        CompareAdjacent(ref keys, ref payloads, 0usize);
+        return true;
+    }
+    return false;
+}

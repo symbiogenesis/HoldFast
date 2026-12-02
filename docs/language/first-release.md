@@ -375,6 +375,19 @@ run the function against an independent oracle. The partition theorem concerns
 the Rocq model, and the native checks exercise the emitted function over a
 bounded input corpus.
 
+#### Bounded paired sort
+
+The [paired sort example](../../examples/paired_sort.hf) uses two disjoint
+byte spans as keys and payloads. It sorts up to three pairs by exchanging the
+two keys and their payloads together. The checked swap specifies all four
+byte updates. Unequal lengths or more than three entries return `false` with
+both spans unchanged. The
+[Rocq model](../../tools/rocq/paired_sort.v) proves key order and permutation
+of whole pairs for every admitted length, including repeated keys and pairs.
+The [native oracle](../../tools/tests/test_holdfast_paired_sort.py) exercises
+those observations on emitted C. A key-only mutant still sorts the keys and
+fails the pair-preservation control.
+
 ### Initialization and fallible builders
 
 An `out T` loan allows the callee to initialize caller-supplied storage. Every

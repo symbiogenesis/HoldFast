@@ -24,6 +24,7 @@ or a command for its options.
 | `python tools/run.py test --affected [--list]` | host / guest | Run or preview [local test selection](#affected-test-selection) against the last complete passing run |
 | `python tools/run.py test --only holdfast_hosted_recovery` | host / guest | Check [lost-commit-reply recovery](../docs/language/application-profile.md#cancellation-and-transactions) against a deterministic SQLite provider |
 | `python3 tools/run.py test --only holdfast_streaming_checksum --require-toolchain` | guest | Replay [streaming checksum laws and native controls](../docs/language/first-release.md#sequence-models-and-iteration) |
+| `python3 tools/run.py test --only holdfast_paired_sort --require-toolchain` | guest | Replay [paired sort laws and native controls](../docs/language/first-release.md#bounded-paired-sort) |
 | `python tools/run.py holdfast` | host / guest | Pure HoldFast prototype checker, formatter, linter, Gallina emitter, and generated-test runner |
 | `python tools/run.py holdfast-borrow-compare` | host / guest | Replay pinned Rust and optional Ante decisions and execute accepted observations for the [borrowing comparison](../docs/language/loan-analysis.md#conditional-borrowing-comparison) |
 | `python tools/run.py holdfast-borrow-compare --mfdd [CHOICES]` or `--research-origins` | host / guest | Run the [bounded join, projection and origin comparisons](../docs/language/loan-analysis.md#borrow-research-trials) |
