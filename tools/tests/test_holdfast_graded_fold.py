@@ -37,6 +37,7 @@ def cases() -> list[Case]:
         Case("graded core natural recursion agrees with the observed fold",
              partial(_replay, "graded_core_cbv_fold", "GradedCoreCbvFold", _CORE_AUDITED,
                      ("graded_pure", "graded_domains", "graded_cbv", "graded_cbv_fold", "graded_core",
-                      "graded_core_source", "graded_core_metatheory", "graded_core_erasure")),
+                      "graded_core_source", "graded_core_meta_base", "graded_core_meta_subst_helpers",
+                      "graded_core_meta_irrelevance", "graded_core_erasure")),
              lane="toolchain"),
     ]

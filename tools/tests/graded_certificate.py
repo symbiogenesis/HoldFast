@@ -7,9 +7,9 @@ import subprocess
 from pathlib import Path
 
 from tests.harness import TOOLS, ensure
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import graded_source, proofenv, rocq_cache, solver_ledger
 
-_SUPPORT = ("graded_pure.v", "graded_domains.v", "graded_core.v", "graded_core_source.v")
+_SUPPORT = graded_source.SUPPORT_FILES
 
 
 def verify_source_certificate(directory: Path, kernel_hashes: dict[str, str],

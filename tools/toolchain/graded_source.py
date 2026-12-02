@@ -167,7 +167,7 @@ class CustomDomainSpec:
 
 
 _PRIMITIVES = frozenset({"Nat", "bool", "Vec", "Type", *GradeDomain})
-SUPPORT_FILES = ("graded_pure.v", "graded_domains.v", "graded_core.v", "graded_core_source.v")
+SUPPORT_FILES = ("graded_pure.v", "graded_domains.v", "graded_domain_exprs.v", "graded_core.v", "graded_core_source.v")
 REPLAY_DEADLINE: ContextVar[float | None] = ContextVar("graded_replay_deadline", default=None)
 
 _BOUND_ZERO_VALUES = {"0", "false", "LZero", "AZero", "Lo"}
@@ -4410,8 +4410,8 @@ class _CoreLowerer:
 _CERT_HEADER = (
     "From Corelib Require Import Init.Datatypes.\n"
     "From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.\n"
-    "Require Import graded_pure graded_domains graded_core graded_core_source.\n"
-    "Import ListNotations GradedDomains GradedCore GradedCoreSource.\n"
+    "Require Import graded_pure graded_domains graded_domain_exprs graded_core graded_core_source.\n"
+    "Import ListNotations GradedDomains GradedDomainExprs GradedCore GradedCoreSource.\n"
 )
 
 
@@ -5348,8 +5348,8 @@ def _replay(compiler: list[str], directory: Path, lowerer: _CoreLowerer,
     report = directory / "SourceReport.v"
     report.write_text(
         "From Stdlib Require Import Lists.List.\n"
-        "Require Import graded_domains graded_core graded_core_source SourceReplay.\n"
-        "Import ListNotations GradedDomains GradedCore GradedCoreSource.\n"
+        "Require Import graded_domains graded_domain_exprs graded_core graded_core_source SourceReplay.\n"
+        "Import ListNotations GradedDomains GradedDomainExprs GradedCore GradedCoreSource.\n"
         + pinned_theorems,
         encoding="utf-8",
         newline="\n",

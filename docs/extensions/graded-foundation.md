@@ -379,8 +379,8 @@ The [unified graded core](../../tools/rocq/graded_core.v) and
 replay without admits or axioms. The unified core proves
 [checker soundness](../../tools/rocq/graded_core.v#core_infer_sound),
 structural rules, index and type substitution, subgrade admissibility,
-[transport along zero-reflecting domain morphisms](../../tools/rocq/graded_core_metatheory.v#core_grade_substitution),
-[zero type-use irrelevance](../../tools/rocq/graded_core_metatheory.v#core_zero_type_use_irrelevance),
+[transport along zero-reflecting domain morphisms](../../tools/rocq/graded_core_meta_transport.v#core_grade_substitution),
+[zero type-use irrelevance](../../tools/rocq/graded_core_meta_irrelevance.v#core_zero_type_use_irrelevance),
 and [erasure simulation](../../tools/rocq/graded_core_erasure.v#core_erasure_simulation)
 over any domain that satisfies the erasure laws. `GradedCoreClosure` and
 `holdfast-parser check-graded-core` ([closure qualifier](../../tools/toolchain/graded_core_closure.py#qualify_graded_core_closure))

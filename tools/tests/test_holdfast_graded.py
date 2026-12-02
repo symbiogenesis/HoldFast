@@ -57,7 +57,17 @@ _DOMAIN_PROOFS = (
     "bound_rejects_stale_dependency",
     "presence_reconstructs_dependency",
     "presence_cannot_recover_counts",
+)
+_DOMAIN_EXPR_PROOFS = (
+    "normalize_gexpr_sound",
+    "gexpr_allows_sound",
+    "gexpr_eqb_sound",
+    "bound_expr_positive_sound",
     "bound_expr_allows_sound",
+    "gexpr_nonzero_presence_sound",
+    "gexpr_nonzero_linear_sound",
+    "gexpr_nonzero_affine_sound",
+    "gexpr_nonzero_security_sound",
 )
 
 
@@ -1386,6 +1396,8 @@ def _replay_graded_support_units() -> None:
     batch = rocq_cache.BatchChecker()
     _replay("graded_pure", "GradedPure", _PURE_PROOFS, batch=batch)
     _replay("graded_domains", "GradedDomains", _DOMAIN_PROOFS, ("graded_pure",), batch=batch)
+    _replay("graded_domain_exprs", "GradedDomainExprs", _DOMAIN_EXPR_PROOFS,
+            ("graded_pure", "graded_domains"), batch=batch)
     batch.verify_all()
 
 

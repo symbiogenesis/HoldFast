@@ -7,8 +7,8 @@ Require Import Stdlib.Arith.Compare_dec.
 Require Import Stdlib.micromega.Lia.
 Import ListNotations.
 
-Require Import graded_domains graded_core graded_core_metatheory.
-Import GradedDomains GradedCore GradedCoreMetatheory.
+Require Import graded_pure graded_domains graded_core graded_core_meta_base graded_core_meta_subst_helpers.
+Import GradedDomains GradedCore GradedCoreMetaBase GradedCoreMetaSubstHelpers.
 
 
 Module GradedCoreTypeSubst.

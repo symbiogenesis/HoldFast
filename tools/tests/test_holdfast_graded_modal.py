@@ -484,8 +484,10 @@ public definition Nat Choose<grade q : DemandDomain>(
         ensure(status == 0, error)
 
         compile_unit = [*proofenv.rocq_command(), "-q"]
-        rocq_cache.materialize_repo_units(TOOLS.parent, directory, ("graded_pure.v", "graded_domains.v"),
-                                          compiler=compile_unit)
+        rocq_cache.materialize_repo_units(
+            TOOLS.parent, directory, ("graded_pure.v", "graded_domains.v", "graded_domain_exprs.v"),
+            compiler=compile_unit,
+        )
         audit = directory / "NonzeroAudit.v"
         nonzero_thms = (
             "gexpr_nonzero_presence_sound",
@@ -494,8 +496,8 @@ public definition Nat Choose<grade q : DemandDomain>(
             "gexpr_nonzero_security_sound",
         )
         audit.write_text(
-            "Require Import graded_domains.\n"
-            + "".join(f"Print Assumptions GradedDomains.{name}.\n" for name in nonzero_thms),
+            "Require Import graded_domain_exprs.\n"
+            + "".join(f"Print Assumptions GradedDomainExprs.{name}.\n" for name in nonzero_thms),
             encoding="utf-8",
         )
         audited = rocq_cache.compile_cached_unit(directory, audit.name, compiler=compile_unit, timeout=60)

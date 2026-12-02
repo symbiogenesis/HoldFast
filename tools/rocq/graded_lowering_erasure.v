@@ -1,9 +1,9 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import List Arith.PeanoNat Bool.Bool.
-Require Import graded_pure graded_domains graded_cbv graded_cbv_span_carrier
+Require Import graded_pure graded_domains graded_domain_exprs graded_cbv graded_cbv_span_carrier
   graded_cbv_span graded_modal graded_modal_cbv graded_cbv_erasure.
-Import ListNotations GradedPure GradedDomains GradedCbv GradedCbvSpan
+Import ListNotations GradedPure GradedDomains GradedDomainExprs GradedCbv GradedCbvSpan
   GradedModal GradedModalCbv GradedCbvErasure.
 
 (* Q25be graded lowering and erasure onto concrete byte/record runtime

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Audit mechanized GrTT metatheory, symbolic semiring polymorphism, and erasure proofs."""
 
+import contextlib
 import json
 import os
 import tempfile
@@ -122,12 +123,14 @@ _GRADED_CORE_ERASURE_PROOFS = (
     "core_skip_subst_agrees",
 )
 _GRADED_CORE_ERASURE_DEPENDENCIES = (
-    "graded_pure", "graded_domains", "graded_core", "graded_core_source", "graded_core_metatheory",
+    "graded_pure", "graded_domains", "graded_core", "graded_core_source",
+    "graded_core_meta_base", "graded_core_meta_subst_helpers", "graded_core_meta_irrelevance",
 )
 _SPAN_DEPENDENCIES = (*_GRADED_CORE_ERASURE_DEPENDENCIES, "graded_core_erasure", "graded_cbv", "graded_cbv_span")
 _ALL_TRACKED_GRADED_UNITS = (
     "graded_pure",
     "graded_domains",
+    "graded_domain_exprs",
     "graded_cbv",
     "graded_type_irrelevance",
     "graded_erasure",
@@ -135,6 +138,11 @@ _ALL_TRACKED_GRADED_UNITS = (
     "graded_semiring",
     "graded_core",
     "graded_core_source",
+    "graded_core_meta_base",
+    "graded_core_meta_subst_helpers",
+    "graded_core_meta_value_subst",
+    "graded_core_meta_transport",
+    "graded_core_meta_irrelevance",
     "graded_core_metatheory",
     "graded_core_type_subst",
     "graded_core_erasure",
@@ -151,6 +159,40 @@ def _replay_grtt_core(*, batch: rocq_cache.BatchChecker | None = None) -> None:
         ("graded_pure", "graded_domains"),
         batch=batch,
     )
+
+
+def _replay_graded_core_metatheory(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    compile_unit = [*proofenv.rocq_command(), "-q"]
+    deps = (
+        "graded_pure",
+        "graded_domains",
+        "graded_core",
+        "graded_core_meta_base",
+        "graded_core_meta_subst_helpers",
+        "graded_core_meta_value_subst",
+        "graded_core_meta_transport",
+        "graded_core_meta_irrelevance",
+        "graded_core_metatheory",
+    )
+    with contextlib.ExitStack() as stack:
+        directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="holdfast-graded-"))) if batch is None else batch.work_dir
+        units = [(f"{name}.v", (TOOLS / "rocq" / f"{name}.v").read_bytes()) for name in deps]
+        rocq_cache.materialize_units(directory, units, compiler=compile_unit)
+        audit_stem = batch.unique_stem("GradeAudit_graded_core_metatheory") if batch is not None else "GradeAudit"
+        audit = directory / f"{audit_stem}.v"
+        audit.write_text(
+            "Require Import graded_core_metatheory.\n"
+            "Import GradedCoreMetatheory.\n"
+            + _closed_assumption_script(_GRADED_CORE_METATHEORY_PROOFS),
+            encoding="utf-8",
+        )
+        report = rocq_cache.compile_cached_unit(directory, audit.name, compiler=compile_unit, timeout=180)
+        ensure(report.returncode == 0, report.stderr)
+        solver_ledger.audit(report.stdout, 1, "GradedCoreMetatheory", ())
+        if batch is not None:
+            batch.register("graded_core_metatheory")
+        else:
+            rocq_cache.check_kernel(directory, ["graded_core_metatheory"])
 
 
 def _compile_and_audit_one(proof: Path, compiler: list[str], reports: Sequence[str]) -> str:
@@ -1503,12 +1545,12 @@ def cases() -> list[Case]:
                      ("graded_pure", "graded_domains"), batch=batch)),
              lane="toolchain"),
         Case("unified GradedCore structural and substitution metatheory",
-             partial(with_preload, partial(_replay, "graded_core_metatheory", "GradedCoreMetatheory", _GRADED_CORE_METATHEORY_PROOFS,
-                     ("graded_pure", "graded_domains", "graded_core"), batch=batch)),
+             partial(with_preload, partial(_replay_graded_core_metatheory, batch=batch)),
              lane="toolchain"),
         Case("unified GradedCore type substitution",
              partial(with_preload, partial(_replay, "graded_core_type_subst", "GradedCoreTypeSubst", _GRADED_CORE_TYPE_SUBST_PROOFS,
-                     ("graded_pure", "graded_domains", "graded_core", "graded_core_metatheory"), batch=batch)),
+                     ("graded_pure", "graded_domains", "graded_core",
+                      "graded_core_meta_base", "graded_core_meta_subst_helpers"), batch=batch)),
              lane="toolchain"),
         Case("unified GradedCore CBV erasure, non-interference, and Q25cb skipping",
              partial(with_preload, partial(_replay, "graded_core_erasure", "GradedCoreErasure", _GRADED_CORE_ERASURE_PROOFS,

@@ -1,8 +1,10 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import List Arith.PeanoNat Arith.Compare_dec Bool.Bool Lia.
-Require Import graded_pure graded_domains graded_core graded_core_source graded_core_metatheory.
-Import ListNotations GradedDomains GradedCore GradedCoreSource GradedCoreMetatheory.
+Require Import graded_pure graded_domains graded_core graded_core_source
+  graded_core_meta_base graded_core_meta_subst_helpers graded_core_meta_irrelevance.
+Import ListNotations GradedDomains GradedCore GradedCoreSource
+  GradedCoreMetaBase GradedCoreMetaSubstHelpers GradedCoreMetaIrrelevance.
 
 Module GradedCoreErasure.
 

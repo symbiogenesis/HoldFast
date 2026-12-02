@@ -249,7 +249,7 @@ the bound under every grade assignment, including when a callable consumes
 `q` uses in one branch and `r` in the other. An allowance of `q + r` admits
 that demand. An allowance of `q` requires evidence that it also bounds `r`.
 Failed symbolic checks report the binder's source span.
-[Branch replay](../../tools/tests/test_holdfast_graded.py#_symbolic_bound_branches) · [Bound checker soundness](../../tools/rocq/graded_domains.v#bound_expr_allows_sound)
+[Branch replay](../../tools/tests/test_holdfast_graded.py#_symbolic_bound_branches) · [Bound checker soundness](../../tools/rocq/graded_domain_exprs.v#bound_expr_allows_sound)
 
 The frontend checks up to 256 pairs of demand and allowance polynomial
 alternatives per symbolic `NatBound` obligation. Each demand alternative
@@ -277,7 +277,7 @@ that vanish at zero (such as bare `q`) fail with a located `grade` error,
 while provably nonzero expressions (such as `q + 1`, `LOne + q`, or `true`)
 pass. Custom `domain` declarations without built-in nonzero theorems still
 receive an `unsupported` refusal.
-[Sum demand replay](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_sum_demand) · [Finite-domain nonzero checkers](../../tools/rocq/graded_domains.v#gexpr_nonzero_presence_sound)
+[Sum demand replay](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_sum_demand) · [Finite-domain nonzero checkers](../../tools/rocq/graded_domain_exprs.v#gexpr_nonzero_presence_sound)
 
 When `<grade q : D>` grade variables are in scope, `check-grades` structurally
 compares inferred and expected types across `Box`, `Fn` arrow domains and

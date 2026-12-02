@@ -39,6 +39,7 @@ VERIFIEDOS_CCOMP_PATH: Final = Path(
 ROCQ_DEPENDENCIES: Final[tuple[str, ...]] = (
     "graded_pure",
     "graded_domains",
+    "graded_domain_exprs",
     "graded_cbv",
     "graded_cbv_span",
     "graded_modal",

@@ -1,10 +1,10 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import List.
-Require Import graded_domains graded_core graded_core_source graded_cbv graded_cbv_span_carrier
-  graded_cbv_span graded_core_metatheory graded_core_erasure.
+Require Import graded_pure graded_domains graded_core graded_core_source graded_cbv graded_cbv_span_carrier
+  graded_cbv_span graded_core_meta_base graded_core_erasure.
 Import ListNotations GradedDomains GradedCore GradedCoreSource GradedCbv GradedCbvSpan
-  GradedCoreMetatheory GradedCoreErasure.
+  GradedCoreMetaBase GradedCoreErasure.
 
 Module GradedCoreCbvSpan.
 

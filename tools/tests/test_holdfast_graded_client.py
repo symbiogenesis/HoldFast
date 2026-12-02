@@ -627,7 +627,7 @@ def _build_with_grade_certificate(build_command: list[str], name: str) -> tuple[
 def _check_locked_substitution_rows(directory: Path, definition: int, certificate: str) -> None:
     compiler = [*proofenv.rocq_command(), "-q"]
     rocq_cache.materialize_repo_units(
-        TOOLS.parent, directory, ("graded_pure.v", "graded_domains.v", "graded_core.v", "graded_core_source.v"),
+        TOOLS.parent, directory, graded_source.SUPPORT_FILES,
         compiler=compiler,
     )
     unit = directory / "LockedSubstitution.v"
