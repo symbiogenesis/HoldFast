@@ -13,6 +13,7 @@ Local Abbreviation usize := (holdfast_int 4).
 Local Abbreviation span := (holdfast_Span byte).
 Local Abbreviation size := holdfast_nat_to_usize.
 Local Abbreviation length := (holdfast_Span_Length byte).
+Local Abbreviation read := (holdfast_Span_Read byte).
 Local Abbreviation can_read := (holdfast_Span_CanRead byte).
 Local Abbreviation can_write := (holdfast_Span_CanWrite byte).
 Local Abbreviation validate := holdfast_d54_PrepareAndValidatePacket.
@@ -24,7 +25,9 @@ Inductive packet_exit :=
 | Accepted (copied : usize).
 
 Definition byte_literal (n : nat) : byte := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
-Definition read_byte (pkt : span) (offset : nat) := holdfast_Span_Read byte pkt (size offset).
+Definition read_byte (pkt : span) (offset : nat) := read pkt (size offset).
+Definition prefix_model (s : span) (count : nat) :=
+  holdfast_Span_Model byte (holdfast_Span_Slice byte s (size 0) (size count)).
 Definition payload_length (pkt : span) := holdfast_int_from 0 4 (read_byte pkt 1).
 
 Definition bad_framing (dst pkt : span) :=
@@ -74,6 +77,12 @@ Definition observe (result : holdfast_Result holdfast_d5_ValidatedPacket holdfas
 Definition observe_count (result : holdfast_Result usize holdfast_d0_ValidationError) :=
   match result with inl error => decode_error error | inr copied => Accepted copied end.
 
+Definition protocol_rejection (exit : packet_exit) : bool :=
+  match exit with
+  | BadMagicOrFlags | LengthOutOfBounds | ChecksumRejected => true
+  | FramingShort | Accepted _ => false
+  end.
+
 Section Contract.
   Context (dst pkt : span)
           (dst_read : can_read dst = true) (dst_write : can_write dst = true)
@@ -108,6 +117,49 @@ Section Contract.
       cbn in verdict; try discriminate; reflexivity.
   Qed.
 
+  Theorem protocol_rejection_zeroes_work_area :
+    protocol_rejection (classify dst pkt) = true ->
+    holdfast_Seq_All byte (prefix_model (destination_after dst pkt) 8)
+      (fun value => holdfast_int_eq 0 value (byte_literal 0)) = true.
+  Proof.
+    intro rejected.
+    assert (extent : holdfast_int_ge 4 (length dst) (size 8) = true).
+    { unfold classify in rejected.
+      destruct (bad_framing dst pkt) eqn:framing; [discriminate rejected |].
+      unfold bad_framing in framing.
+      apply orb_false_iff in framing as [short _].
+      apply orb_false_iff in short as [short_dst _].
+      exact (holdfast_int_le_of_lt_false 4 _ _ short_dst). }
+    pose proof validator_exit_matches_classifier as verdict.
+    rewrite <- verdict in rejected.
+    pose proof (holdfast_d54_PrepareAndValidatePacket_ensures_0 dst pkt dst_read dst_write pkt_read) as metadata.
+    apply (holdfast_d54_PrepareAndValidatePacket_ensures_3 dst pkt dst_read dst_write pkt_read).
+    destruct (validate dst pkt) as [[[] | [[] | [[] | []]]] | [count view]];
+      cbn [observe decode_error protocol_rejection] in rejected; try discriminate rejected;
+      change ((holdfast_int_eq 4 (length (destination_after dst pkt)) (length dst)
+               && can_read (destination_after dst pkt)) && can_write (destination_after dst pkt) = true) in metadata;
+      apply andb_true_iff in metadata as [readable _];
+      apply andb_true_iff in readable as [same_length _];
+      apply holdfast_int_eq_true in same_length;
+      change ((if holdfast_int_ge 4 (length (destination_after dst pkt)) (size 8)
+               then true else false) = true);
+      now rewrite same_length, extent.
+  Qed.
+
+  Theorem destination_suffix_is_preserved (index : usize) :
+    holdfast_int_ge 4 index (size 8) = true ->
+    holdfast_int_lt 4 index (length dst) = true ->
+    holdfast_int_lt 4 index (length (destination_after dst pkt)) = true ->
+    read (destination_after dst pkt) index = read dst index.
+  Proof.
+    intros past_work_area in_original in_destination.
+    apply (holdfast_d54_PrepareAndValidatePacket_ensures_8 dst pkt dst_read dst_write pkt_read index).
+    change ((holdfast_int_ge 4 index (size 8)
+             && holdfast_int_lt 4 index (length (destination_after dst pkt)))
+             && holdfast_int_lt 4 index (length dst) = true).
+    now rewrite past_work_area, in_original, in_destination.
+  Qed.
+
   Theorem accepted_view_has_read_only_extent (count : usize) :
     classify dst pkt = Accepted count ->
     exists view, validate dst pkt = inr (count, view) /\
@@ -129,6 +181,65 @@ Section Contract.
     apply andb_true_iff in extent as [limited exact].
     apply negb_true_iff in readonly.
     repeat split; assumption.
+  Qed.
+
+  Theorem accepted_destination_bytes (count : usize) :
+    classify dst pkt = Accepted count ->
+    let after := destination_after dst pkt in
+    let payload_end := holdfast_int_add 4 (size 4) count in
+    prefix_model after 4 = prefix_model pkt 4 /\
+    (forall index,
+      holdfast_int_ge 4 index (size 4) = true ->
+      holdfast_int_lt 4 index payload_end = true ->
+      holdfast_int_lt 4 index (length after) = true ->
+      holdfast_int_lt 4 index (length pkt) = true ->
+      read after index = read pkt index) /\
+    (forall index,
+      holdfast_int_ge 4 index payload_end = true ->
+      holdfast_int_ge 4 index (size 4) = true ->
+      holdfast_int_lt 4 index (size 8) = true ->
+      holdfast_int_lt 4 index (length after) = true ->
+      read after index = byte_literal 0).
+  Proof.
+    intro accepted.
+    destruct (accepted_view_has_read_only_extent count accepted) as [view [result [limit _]]].
+    cbv beta zeta.
+    split.
+    { apply (holdfast_d54_PrepareAndValidatePacket_ensures_4 dst pkt dst_read dst_write pkt_read).
+      now rewrite result. }
+    split.
+    { intros index after_header before_end in_destination in_packet.
+      pose proof (holdfast_d54_PrepareAndValidatePacket_ensures_6 dst pkt dst_read dst_write pkt_read index) as payload.
+      rewrite result in payload.
+      change ((if holdfast_int_le 4 count (size 4) then
+                 if holdfast_int_ge 4 index (size 4) then
+                   if holdfast_int_lt 4 index (holdfast_int_add 4 (size 4) count) then
+                     if holdfast_int_lt 4 index (length (destination_after dst pkt)) then
+                       if holdfast_int_lt 4 index (length pkt) then
+                         holdfast_int_eq 0 (read (destination_after dst pkt) index) (read pkt index)
+                       else true
+                     else true
+                   else true
+                 else true
+               else true) = true) in payload.
+      rewrite limit, after_header, before_end, in_destination, in_packet in payload.
+      now apply holdfast_int_eq_true in payload. }
+    { intros index after_payload after_header before_suffix in_destination.
+      pose proof (holdfast_d54_PrepareAndValidatePacket_ensures_7 dst pkt dst_read dst_write pkt_read index) as padding.
+      rewrite result in padding.
+      change ((if holdfast_int_le 4 count (size 4) then
+                 if holdfast_int_ge 4 index (holdfast_int_add 4 (size 4) count) then
+                   if holdfast_int_ge 4 index (size 4) then
+                     if holdfast_int_lt 4 index (size 8) then
+                       if holdfast_int_lt 4 index (length (destination_after dst pkt)) then
+                         holdfast_int_eq 0 (read (destination_after dst pkt) index) (byte_literal 0)
+                       else true
+                     else true
+                   else true
+                 else true
+               else true) = true) in padding.
+      rewrite limit, after_payload, after_header, before_suffix, in_destination in padding.
+      now apply holdfast_int_eq_true in padding. }
   Qed.
 End Contract.
 End PacketSourceCorrespondence.

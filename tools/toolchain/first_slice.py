@@ -126,7 +126,10 @@ PACKET_LAYOUT: Final = PACKET_SPAN_PROOF.source
 PACKET_SOURCE_PROOF: Final = PacketProof("packet_source_correspondence", "PacketSourceCorrespondence", (
     "validator_exit_matches_classifier",
     "framing_refusal_preserves_destination",
+    "protocol_rejection_zeroes_work_area",
+    "destination_suffix_is_preserved",
     "accepted_view_has_read_only_extent",
+    "accepted_destination_bytes",
 ))
 PACKET_PROOFS: Final = (PACKET_SPAN_PROOF, PACKET_SOURCE_PROOF)
 

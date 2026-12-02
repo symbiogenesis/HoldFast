@@ -55,7 +55,10 @@ PACKET_PROOFS = (
     ("packet_source_correspondence", "PacketSourceCorrespondence", (
         "validator_exit_matches_classifier",
         "framing_refusal_preserves_destination",
+        "protocol_rejection_zeroes_work_area",
+        "destination_suffix_is_preserved",
         "accepted_view_has_read_only_extent",
+        "accepted_destination_bytes",
     )),
 )
 

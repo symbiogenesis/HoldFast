@@ -2461,6 +2461,18 @@ Binding matches receipt SHA-256
 The deployed functional result and view authority remain pending.
 [Scalar value controls](../../tools/tests/test_holdfast_packet_entry.py#_scalar_instruction_access)
 
+The independent packet classifier now checks three additional source-level
+destination laws against the opaque validator. After a protocol rejection,
+the eight-byte work area is zeroed. On success, the destination contains the
+copied four-byte header, the in-bounds payload and zero padding through the
+end of the work area. Every exit preserves suffix bytes at indices in bounds
+before and after the call. Rocq compiles the consumer against the regenerated
+validator. The qualification receipt includes all six classifier theorem
+names and binds their statements and audit records. The three deployed claims
+and exact-image admission remain pending.
+[Classifier consumer](../../tools/rocq/packet_source_correspondence.v) ·
+[Qualification and receipt binding](../language/first-release.md#qualification-and-receipt-binding)
+
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
