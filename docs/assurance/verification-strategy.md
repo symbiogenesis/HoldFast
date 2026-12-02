@@ -434,6 +434,8 @@ beyond CIC. [Ghost-sort abstract](https://msp.cis.strath.ac.uk/types2025/abstrac
 [DCOIω](https://doi.org/10.1145/3704843) ·
 [HoldFast erasure obligations](../extensions/graded-foundation.md#proof-and-qualification-obligations)
 
+See the [mechanized core review](../extensions/graded-foundation.md#mechanized-core-review) and its [theorem-level prior-work comparison](../extensions/graded-foundation.md#theorem-level-prior-work-comparison) for the exact indexed graded CBV boundary and the separation between `holdfast-specific` theorems and `re-mechanized` GrTT, GraD, and Abel–Danielsson–Eriksson results.
+
 **Design consequence:** adopt [graded dependent typing](#graded-dependent-foundation) with separate interpretations for representation, erasure, ownership, protocol state, effects, and quantitative bounds, discharging initial needs via library proofs under [the composition contract](../extensions/full-language-review.md#implementation-obligations).
 
 ## Language design and target interfaces
