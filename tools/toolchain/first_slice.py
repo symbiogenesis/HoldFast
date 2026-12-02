@@ -1031,6 +1031,14 @@ def _elaborate_packet(
     )[0]
 
 
+def packet_gallina(root: Path) -> bytes:
+    """Elaborate the checkout's validator with the first-slice qualification settings."""
+    source = holdfast_parser.read_source(root / EXAMPLE)
+    with holdfast_parser.cached_build(root) as compiled:
+        parsed = holdfast_parser.parse_source(compiled, source, surface=True)
+    return _elaborate_packet(source, parsed).gallina.encode("utf-8")
+
+
 def _packet_lowering(
     source: bytes, parsed: object, checked: CheckedElaboration, controls: tuple[tuple[int, str], ...],
 ) -> tuple[dict[int, str], dict[str, object]]:

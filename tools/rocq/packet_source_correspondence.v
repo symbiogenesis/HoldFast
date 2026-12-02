@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import Bool.Bool.
-From HoldFastFirstSlice Require Import FirstSlice.
+Require Import FirstSlice.
 Import HoldFast_HoldFast_FirstSlice.
 
 (* Independent consumer of the [validator](../../examples/first_slice.hf)

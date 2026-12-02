@@ -3047,7 +3047,9 @@ refusal and recover an accepted view with the exact copied length, at most
 four bytes, and read-only permissions. All three exports have zero assumptions.
 Swapping the header and length checks fails the verdict theorem. The packet
 receipt binds the consumer source, compiled unit, theorem statements and
-kernel records. Source-to-core translation and deployed authority remain open.
+kernel records. The repository-wide Rocq audit also regenerates the validator
+from its source and checks the consumer in a clean proof directory.
+Source-to-core translation and deployed authority remain open.
 [Packet consumer](../../tools/rocq/packet_source_correspondence.v) ·
 [Precedence control](../../tools/tests/test_holdfast_packet_outcome.py)
 

@@ -103,10 +103,7 @@ def _framing_backing_layout() -> None:
 
 def _classifier_precedence() -> None:
     root = TOOLS.parent
-    source = (root / first_slice.EXAMPLE).read_bytes()
-    with parser.cached_build(root) as compiled:
-        parsed = parser.parse_source(compiled, source, surface=True)
-    gallina = first_slice._elaborate_packet(source, parsed).gallina.encode("utf-8")
+    gallina = first_slice.packet_gallina(root)
     unit = "packet_source_correspondence.v"
     consumer = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
     header = "if bad_header pkt then BadMagicOrFlags else"

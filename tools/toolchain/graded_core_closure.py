@@ -28,7 +28,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
-from toolchain import corpus, elaborate_types, proofenv, rocq_cache, solver_ledger
+from toolchain import corpus, elaborate_types, first_slice, proofenv, rocq_cache, solver_ledger
 from toolchain.hashing import file_sha256, sha256_bytes
 
 CLOSURE_UNIT = "graded_core_closure"
@@ -175,6 +175,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
 
     expected_sha256 = carrier_sha256()
     carrier_src = carrier_bytes()
+    packet_src = first_slice.packet_gallina(root)
     compiler = [*proofenv.rocq_command(), "-q"]
     solver_ledger.check_prover_flags(compiler)
 
@@ -188,7 +189,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
                 f"{CARRIER_UNIT} SHA-256 mismatch: expected {expected_sha256}, got {verified_sha256}"
             )
 
-        units: list[tuple[str, bytes]] = [(f"{CARRIER_UNIT}.v", carrier_src)]
+        units = [(f"{CARRIER_UNIT}.v", carrier_src), ("FirstSlice.v", packet_src)]
         units.extend((Path(rel).name, (root / rel).read_bytes()) for rel in ordered_rels)
 
         rocq_cache.materialize_units(tmp_dir, units, compiler=compiler)
@@ -209,6 +210,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
         "tracked_count": len(ordered_rels),
         "unit_names": unit_names,
         "carrier_sha256": expected_sha256,
+        "first_slice_gallina_sha256": sha256_bytes(packet_src),
         "rocqchk_axioms": rocqchk_axioms,
         "elapsed_s": elapsed_s,
     }
@@ -220,22 +222,24 @@ def audit_rocq_tree(root: Path) -> dict[str, object]:
     if not tracked:
         raise RuntimeError(f"no tools/rocq/*.v files found under {root}")
     carrier_importers: list[str] = []
-    self_contained: list[str] = []
+    packet_importers: list[str] = []
     for rel in tracked:
         text = (root / rel).read_text(encoding="utf-8")
         solver_ledger.check_kernel_profile(text)
         entries = solver_ledger.ledger(text)
         if entries:
             raise ValueError(f"{rel} declares unexpected solver-trust axioms: {entries!r}")
-        if CARRIER_UNIT in _unit_imports(text):
+        imports = _unit_imports(text)
+        if CARRIER_UNIT in imports:
             carrier_importers.append(rel)
-        else:
-            self_contained.append(rel)
+        if "FirstSlice" in imports:
+            packet_importers.append(rel)
     return {
         "tracked_count": len(tracked),
         "tracked_files": tracked,
         "carrier_importers": carrier_importers,
-        "self_contained_count": len(self_contained),
+        "first_slice_importers": packet_importers,
+        "self_contained_count": len(tracked) - len(set(carrier_importers).union(packet_importers)),
         "kernel_profile": "minimal-cic-clean",
         "solver_trust_axioms": 0,
     }
