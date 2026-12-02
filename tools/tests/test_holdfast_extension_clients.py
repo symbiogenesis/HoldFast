@@ -1,0 +1,242 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for Q25bg, Q25bi, and Q25bl extension-client qualification (Rocq, C11, CompCert, frontend)."""
+
+from __future__ import annotations
+
+from typing import cast
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import extension_clients, handler_laws, rocq_cache, solver_ledger
+
+INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
+
+
+def _static_q25bg_and_rocq_profile_case() -> None:
+    ext_text = extension_clients.EXTENSION_CLIENTS_V.read_text(encoding="utf-8")
+    ensure(
+        "graded_cbv_span_carrier" not in ext_text,
+        "extension_clients.v must not import graded_cbv_span_carrier",
+    )
+    solver_ledger.check_kernel_profile(ext_text)
+    ensure(not solver_ledger.ledger(ext_text), "extension_clients.v must declare zero axioms")
+
+    positives, negatives = extension_clients.build_q25bg_embedding_fixtures()
+    ensure(len(positives) == 3, f"expected 3 Q25bg positives, got {len(positives)}")
+    ensure(len(negatives) == 5, f"expected 5 Q25bg negatives, got {len(negatives)}")
+
+    for spec in positives:
+        verdict = extension_clients.check_combined_handler_embedding(spec)
+        ensure(verdict.accepted, f"Q25bg positive {spec.name} failed: {verdict.error_message}")
+        if spec.disposition == "no_suspend":
+            ensure(verdict.sync_core_equivalent, f"{spec.name} must match synchronous core")
+            ensure(
+                verdict.returned_resources == spec.delta_run + spec.delta_frame,
+                f"{spec.name} returned unexpected resources: {verdict.returned_resources}",
+            )
+        elif spec.disposition == "dispose_zero_shot":
+            ensure(
+                all(
+                    not (r.kind == "owned_packet" and r.must_erase)
+                    and r.kind not in ("mandatory_verdict", "pinned_loan")
+                    for r in verdict.returned_resources
+                ),
+                f"{spec.name} leaked undisposed duty: {verdict.returned_resources}",
+            )
+
+    for spec, expected_code in negatives:
+        verdict = extension_clients.check_combined_handler_embedding(spec)
+        ensure(
+            not verdict.accepted and verdict.error_code == expected_code,
+            f"Q25bg negative {spec.name}: expected {expected_code}, got {verdict}",
+        )
+
+    # Extra explicit check: active argument loans are refused at embedding boundary
+    loan_active_verdict = extension_clients.check_combined_handler_embedding(
+        extension_clients.CombinedEmbeddingSpec(
+            name="ActiveArgLoanRefused",
+            uses_actual_carrier=True,
+            features=("sync_core", "one_shot_handler"),
+            disposition="resume_once",
+            delta_in=(handler_laws.ResourceSpec("owned_packet", 1),),
+            delta_run=(),
+            delta_k=(handler_laws.ResourceSpec("owned_packet", 1),),
+            delta_frame=(),
+            arg_loans_active=True,
+        )
+    )
+    ensure(
+        not loan_active_verdict.accepted
+        and loan_active_verdict.error_code == "embedding-active-arg-loans",
+        f"active argument loans must be refused: {loan_active_verdict}",
+    )
+
+
+def _static_q25bl_protocol_suite_case() -> None:
+    report = extension_clients.check_q25bl_protocol_suite()
+    ensure(report["positive"] == "CellFrontendSnapshotBeforeWrite", f"unexpected positive: {report!r}")
+    negatives = cast("list[dict[str, object]]", report["negatives"])
+    codes = {str(entry["error_code"]) for entry in negatives}
+    ensure(
+        codes == {
+            "snapshot-current-bound-invalidated",
+            "cell-reentrant-access-under-open-invariant",
+            "exit-open-borrow-guard",
+        },
+        f"unexpected Q25bl portable negative codes: {codes!r}",
+    )
+
+
+def _rocq_extension_clients_proofs_case() -> None:
+    ext_text = extension_clients.EXTENSION_CLIENTS_V.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(ext_text)
+    ensure(not solver_ledger.ledger(ext_text), "extension_clients.v must declare zero axioms")
+    ensure(
+        len(extension_clients.EXTENSION_CLIENT_THEOREMS) == 11,
+        "expected 11 audited theorems in ExtensionClients",
+    )
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
+        [
+            ("handler_async_laws.v", extension_clients.HANDLER_ASYNC_LAWS_V.read_bytes()),
+            ("mutation_cell_laws.v", extension_clients.MUTATION_CELL_LAWS_V.read_bytes()),
+            ("extension_clients.v", ext_text.encode("utf-8")),
+        ],
+        audit_imports=("extension_clients",),
+        theorem_refs=[
+            f"ExtensionClients.{name}" for name in extension_clients.EXTENSION_CLIENT_THEOREMS
+        ],
+        module_name="ExtensionClients",
+        audit_filename="AuditExtensionClientsTest.v",
+        prefix="holdfast-ext-clients-rocq-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms!r}")
+
+
+def _q25bg_handler_embedding_replay_case() -> None:
+    report = extension_clients.qualify_q25bg_handler_embedding(replay_rocq=True)
+    ensure(report.get("accepted") is True, f"Q25bg replay failed: {report!r}")
+    ensure(report.get("rocq_emitted_verified") is True, "expected Rocq replay for Q25bg")
+    ensure(report.get("rocq_emitted_axioms") == [], f"unexpected axioms: {report!r}")
+
+
+def _q25bi_mut_client_c11_compcert_case() -> None:
+    ccomp = (
+        extension_clients.VERIFIEDOS_CCOMP_PATH
+        if extension_clients.VERIFIEDOS_CCOMP_PATH.is_file()
+        else None
+    )
+    report = extension_clients.qualify_q25bi_mut_client(ccomp_path=ccomp, replay_rocq=True)
+    ensure(report.get("accepted") is True, f"Q25bi failed: {report!r}")
+    ensure(report.get("rocq_emitted_axioms") == [], f"unexpected axioms: {report!r}")
+
+    c11 = cast("dict[str, object]", report["c11_oracle"])
+    ensure(
+        c11["stdout"] == "ab=3,5 ba=2,5 pre=1:10 post=2:16 stale=3 gen=2\n",
+        f"unexpected C11 oracle stdout: {c11['stdout']!r}",
+    )
+    opts = cast("dict[str, dict[str, object]]", c11["optimizations"])
+    ensure(
+        opts["-O0"]["stdout_sha256"] == opts["-O2"]["stdout_sha256"],
+        "Q25bi C11 output differed between -O0 and -O2",
+    )
+
+    faults = cast("list[dict[str, object]]", c11["fault_controls"])
+    ensure(
+        [str(f["name"]) for f in faults]
+        == ["double_commit_replay", "unallowed_increment", "pre_join_reuse"]
+        and all(f.get("caught") is True for f in faults),
+        f"unexpected Q25bi fault controls: {faults!r}",
+    )
+
+    compcert = cast("dict[str, object]", c11["compcert_sail"])
+    if ccomp is not None:
+        ensure(compcert.get("available") is True, f"expected CompCert available: {compcert!r}")
+        ensure(compcert.get("exit_code") == 0, f"CompCert failed: {compcert!r}")
+    else:
+        ensure(isinstance(compcert.get("available"), bool), f"invalid compcert report: {compcert!r}")
+
+    with raises(ValueError, msg="missing explicit ccomp_path must be refused"):
+        extension_clients.qualify_q25bi_mut_client(
+            ccomp_path=ROOT / "nonexistent-ccomp-binary",
+            replay_rocq=False,
+        )
+
+
+def _q25bl_source_bound_case() -> None:
+    report = extension_clients.qualify_q25bl_cell_protocols(ROOT, replay_rocq=True)
+    ensure(report.get("accepted") is True, f"Q25bl failed: {report!r}")
+    ensure(report.get("source_positive_module") == "CellFrontendPositive", f"unexpected module: {report!r}")
+    negatives = cast("list[dict[str, object]]", report["source_negatives"])
+    ensure(
+        [str(n["name"]) for n in negatives]
+        == [
+            "stale_snapshot_read_after_write",
+            "reentrant_mutation_during_open_invariant",
+            "escaping_cell_guard_loan",
+            "escaping_open_invariant_return",
+        ],
+        f"unexpected Q25bl source negatives: {negatives!r}",
+    )
+
+
+def _end_to_end_extension_clients_case() -> None:
+    ccomp = (
+        extension_clients.VERIFIEDOS_CCOMP_PATH
+        if extension_clients.VERIFIEDOS_CCOMP_PATH.is_file()
+        else None
+    )
+    report = extension_clients.qualify_extension_clients(
+        ROOT,
+        ccomp_path=ccomp,
+        replay_rocq=True,
+    )
+    ensure(report.get("schema") == 1, f"unexpected schema: {report.get('schema')!r}")
+    ensure(report.get("items") == ["Q25bg", "Q25bi", "Q25bl"], f"unexpected items: {report!r}")
+    ensure(report.get("accepted") is True, f"qualify_extension_clients failed: {report!r}")
+    ensure(report.get("rocq_verified") is True, "expected rocq_verified=True")
+    ensure(report.get("axioms") == [], f"unexpected axioms: {report.get('axioms')!r}")
+    pending = cast("dict[str, str]", report["pending_external_producers"])
+    ensure(
+        {"Q25bt", "Q25bu", "Q25bv"} <= set(pending),
+        f"missing external transport blockers: {pending!r}",
+    )
+
+
+def cases() -> list[Case]:
+    return [
+        Case(
+            "Q25bg combined handler embedding and ExtensionClients CIC profile checks",
+            _static_q25bg_and_rocq_profile_case,
+            lane="any",
+        ),
+        Case(
+            "Q25bl portable cell-protocol and snapshot-invalidation controls",
+            _static_q25bl_protocol_suite_case,
+            lane="any",
+        ),
+        Case(
+            "Rocq ExtensionClients proofs under minimal CIC and rocqchk",
+            _rocq_extension_clients_proofs_case,
+            lane="toolchain",
+        ),
+        Case(
+            "Q25bg combined handler embedding Rocq replay",
+            _q25bg_handler_embedding_replay_case,
+            lane="toolchain",
+        ),
+        Case(
+            "Q25bi MUT-CLIENT freestanding C11, CompCert 3.17, and Rocq replay",
+            _q25bi_mut_client_c11_compcert_case,
+            lane="toolchain",
+        ),
+        Case(
+            "Q25bl source-bound cell protocols and snapshot invalidation",
+            _q25bl_source_bound_case,
+            lane="toolchain",
+        ),
+        Case(
+            "end-to-end qualify_extension_clients (Q25bg, Q25bi, Q25bl)",
+            _end_to_end_extension_clients_case,
+            lane="toolchain",
+        ),
+    ]
