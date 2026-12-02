@@ -33,6 +33,7 @@ from toolchain import (
     packages,
     parser,
     proofenv,
+    release_effects,
     rocq_cache,
     solver_ledger,
     sync_lowering,
@@ -471,7 +472,6 @@ internal u32 WrapSlot(u32 wireIdx)
 }
 
 internal u32 StageSlotWord(u32 srcWord)
-    effects none
     ensures result == srcWord
 {
     let _slot = InternalSlotRow(WrapSlot(0u32), 41u32, 4u32);
@@ -744,6 +744,10 @@ public u32 UseStep(u32 x)
     }
     return 0u32;
 }
+
+public u32 ObserveStageWord(u32 word)
+    effects none
+    => Svc.StagePrefixWord(3u32, 63u32, word);
 """,
                 encoding="utf-8",
             )
@@ -762,6 +766,10 @@ public u32 UseStep(u32 x)
         w_lock = _setup_ws(weak_ws, limits_src=_baseline_limits_hf(), service_src=_weakened_service_hf())
         t_lock = _setup_ws(tight_ws, limits_src=_baseline_limits_hf(), service_src=_tightened_service_hf())
         d_lock = _setup_ws(dep_ws, limits_src=_baseline_limits_hf(faulty_dep=True), service_src=_baseline_service_hf())
+
+        effect_receipt = release_effects.check_locked_release_effects(
+            root, ref_ws, r_lock, lower_modules=False, replay_rocq=replay_rocq,
+        )
 
         # Check overlapping-view sibling refusal against baseline closure
         _, b_closure, _ = packages.checked_modules(root, base_ws, b_lock)
@@ -868,6 +876,7 @@ public u32 UseStep(u32 x)
 
     return {
         "overlapping_sibling_refused": overlap_err,
+        "release_effects": effect_receipt,
         "preserving_refactor": {
             "verdict": refactor_report["verdict"],
             "baseline_lock_sha256": refactor_report["baseline_lock_sha256"],
