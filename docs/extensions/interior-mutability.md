@@ -280,6 +280,14 @@ window bounds and ordering and both reads through a local cell alias. Changing
 the write from 9 to 8 still elaborates. Rocq refuses the original observation
 and checks the updated byte with the same history and frame.
 
+The mathematical prototype's `New`, `Get`/`Read`, and `Set`/`Write` cell
+operations require a deeply immutable, authority-free payload. The structural
+check follows instantiated record and union fields. The source replay proves
+the observed values of cells with nested immutable wrappers. The neighboring
+cases refuse copying or overwriting wrapped authority, writing through an
+`in` parameter or field, and writing while a shared `in` loan is live.
+[Mode crossing](modal-staged-polymorphism.md#mode-crossing-and-adjoint-boundaries)
+
 CHERI/Ztso target transport and machine-connected atomic/publication laws ([`Q25bt`](../../PLAN.md#q25bt), [`Q25bu`](../../PLAN.md#q25bu), and [`Q25bv`](../../PLAN.md#q25bv)) remain external and open.
 
 <a id="requirement-disposition-owed-at-q25d"></a>
