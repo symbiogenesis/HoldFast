@@ -150,10 +150,11 @@ def _resolve_body_call_targets(
     for node in nodes(cast("parser.Json", decl["body"])):
         if node.get("kind") != "call":
             continue
-        resolved = checked_targets.get(runtime_site(cast("Node", node)))
+        call = cast("Node", cast("object", node))
+        resolved = checked_targets.get(runtime_site(call))
         if resolved is None:
             continue
-        callee = elab._unwrap_group(cast("Node", node["callee"]))
+        callee = elab._unwrap_group(cast("Node", call["callee"]))
         if callee["kind"] == "generic_application":
             callee = elab._unwrap_group(cast("Node", callee["value"]))
         start, end = cast("list[int]", callee["span"])
