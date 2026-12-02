@@ -6123,3 +6123,15 @@ The extension client, loan return and graded combinator tests pass in WSL.
 Dynamic guards and wider crossing remain pending.
 [Cell contract](../extensions/interior-mutability.md#local-qualification-evidence-q25bi-and-q25bl) ·
 [Extension client controls](../../tools/tests/test_holdfast_extension_clients.py)
+
+## Bounded HoldFast machine model checking
+
+`holdfast-parser model-check` explores HoldFast `machine` declarations with
+exact packed states and replays shortest invariant violations. The authored
+arena model closes at 15 states and 14 transitions. A changed late completion
+clears the new grant and produces a four-transition counterexample. The
+focused suite checks simultaneous writes, initial invariant failure, search
+limits, and unsupported or ill-typed input.
+[Checker contract](../language/reference.md#finite-state-model-checking) ·
+[Arena source](../../examples/arena_lifecycle.hf) ·
+[Model checking controls](../../tools/tests/test_holdfast_model_check.py)

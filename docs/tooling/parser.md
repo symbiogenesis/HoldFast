@@ -49,8 +49,9 @@ correspondence and frontend acceptance have their own obligations.
 
 ### Ordinary build cache
 
-`holdfast-parser parse`, `holdfast-parser elaborate`, and `holdfast-playground` reuse a
-development parser in the native worktree lane's `holdfast-parser/ordinary-cache`
+`holdfast-parser parse`, `holdfast-parser elaborate`, `holdfast-parser model-check`,
+and `holdfast-playground` reuse a development parser in the native worktree
+lane's `holdfast-parser/ordinary-cache`
 directory. Each lookup checks the exact build-input hashes, selected
 toolchain versions and executable hashes, generation/compilation arguments,
 receipt scope and directory, and all generated-output hashes. A missing,

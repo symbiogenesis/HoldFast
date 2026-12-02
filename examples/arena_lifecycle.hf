@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+// [Fixed-capacity arena trial](../docs/language/systems-profile.md#fixed-capacity-arena-trial).
+module Examples.ArenaLifecycle;
+
+public machine ArenaLifecycle
+    invariant FirstGrantBlocksRelease: reissued || !deviceGrant || !releasePassed
+    invariant ReissueRequiresRelease: !reissued || releasePassed
+    invariant StaleCompletionPreservesGrant: !staleCompletion || deviceGrant
+{
+    state bool deviceGrant = true;
+    state bool cancelled = false;
+    state bool resetRefused = false;
+    state bool releasePassed = false;
+    state bool reissued = false;
+    state bool staleCompletion = false;
+    transition RequestCancel() when (!reissued && deviceGrant && !cancelled)
+    {
+        next cancelled = true;
+    }
+    transition AttemptResetWhileLive() when (!reissued && deviceGrant && cancelled && !resetRefused)
+    {
+        next resetRefused = true;
+    }
+    transition ObserveTerminal() when (!reissued && deviceGrant)
+    {
+        next deviceGrant = false;
+    }
+    transition Release() when (!deviceGrant && !releasePassed)
+    {
+        next releasePassed = true;
+    }
+    transition ResetAndReissue() when (releasePassed && !reissued)
+    {
+        next reissued = true;
+        next deviceGrant = true;
+    }
+    transition ObserveLateCompletion() when (reissued && deviceGrant && !staleCompletion)
+    {
+        next staleCompletion = true;
+    }
+}

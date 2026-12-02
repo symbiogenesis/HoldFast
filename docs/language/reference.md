@@ -69,6 +69,7 @@ a permitted discard, or a distinct name to bind the whole.
 | Property | `public T Name => expression;` defines a total, effect-free, allocation-free property | M |
 | Interface and implementation | `interface ISized { ... }` (`This` implicit), `impl Nat : ISized { ... }`, used through `where T : ISized` | M |
 | Named effect set | `effects Name = calls(F) \| Other canceled by calls(Wrapper);` | M |
+| Finite-state model | `machine Name invariant Property: EXPR { ... }` contains initialized `state` fields and named `transition` declarations | S · [Finite-state model checking](#finite-state-model-checking) |
 | Inductive and coinductive types | `inductive Name { Ctor(...); }`, `coinductive Name<T> { ... }` | S |
 
 **Parsed example** (module, constant, functions and a static parameter):
@@ -125,6 +126,34 @@ public Nat Total<T>(T first, T second) where T : ISized
 Call interface methods through the implementing type or a receiver.
 `Size` borrows its argument, allowing non-copyable `T`.
 [Interface resolution](first-release.md#interface-constraints-and-dispatch)
+
+### Finite-state model checking
+
+The finite-state checker interprets a `machine` as a transition system. Its
+initialized `state` fields form one initial state. A parameterless `transition`
+is enabled when its `when` guard holds, or unconditionally if it has no guard.
+Each enabled transition is a possible next step. A state with no enabled
+transition is terminal. A transition's `next` assignments all read the old
+state and take effect together. A field omitted by the transition keeps its
+value. A field can be assigned at most once per transition.
+
+The [host checker](../../tools/README.md#finite-state-model-checking) supports
+`bool` and `u8` state fields with closed initializers. Guards and machine
+invariants are Boolean expressions over the state. Expressions can use Boolean
+logic, conditionals, equality, ordering on `u8`, and exact `u8` addition,
+subtraction and multiplication. Decimal literals in this finite interpretation
+have type `u8`. Arithmetic outside the range of `u8` is an evaluation error.
+The transition body consists of direct assignments to whole state fields.
+[Source syntax](surface-grammar.md#finite-state-machines)
+
+The checker explores the reachable states from the initial state, testing every
+declared invariant. Breadth-first search with exact state identity returns a
+shortest counterexample when an invariant fails. The checker replays the
+transitions from the initial state before reporting the trace. Success means
+the reachable set is closed under the transitions and satisfies these invariants.
+The result is a development diagnostic scoped to the authored finite model.
+A proof or a claim about deployed behavior requires its own applicable evidence.
+[Claim status](../extensions/assurance-profiles.md#claim-status-and-what-each-status-licenses)
 
 ## Types
 

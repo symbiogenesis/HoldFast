@@ -498,6 +498,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 - [ ] **Q25bs · Qualify the asynchronous systems-resource boundary** · 32 h, range 18–46 · I
   - **Owner:** `systems-extension-trial`. **Start:** handler-laws, mutation-laws, selected runtime and concrete resources. **Check:** Run the [fixed-capacity arena trial](docs/language/systems-profile.md#fixed-capacity-arena-trial) with an asynchronous operation. Exercise alignment-induced exhaustion with state preserved, cancellation with a live grant, reset refusal, quiescence, release-gate backing reuse and a late completion. Record peak live payload and peak backing consumed, and account for the reservation in the admitted memory budget.
+  - [Bounded HoldFast machine model checking](docs/assurance/completion-log.md#bounded-holdfast-machine-model-checking) provides a finite lifecycle model and trace controls the trial can use for implementation replay. Evaluate GPU expansion if a representative workload makes frontier exploration a bottleneck. Compare it with the exact CPU search on the same model, including setup time, memory and trace replay.
 
 <a id="q25bt"></a>
 

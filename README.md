@@ -31,6 +31,8 @@ for syntax and tool coverage.
 - The [Menhir parser](docs/tooling/parser.md) accepts a wider surface. The
   [mathematical elaborator](docs/tooling/elaboration-prototype.md) checks its
   supported constructs and emits Gallina for [Rocq](https://rocq-prover.org/) replay.
+  The [model checker](tools/README.md#finite-state-model-checking) explores
+  finite `machine` declarations and reports shortest invariant counterexamples.
 - The [packet walkthrough](docs/tooling/packet-walkthrough.md) runs lowered C on
   valid and invalid packets and inspects the buffer and returned view. See the
   [first-slice contract](docs/language/first-release.md#first-slice-qualification)
