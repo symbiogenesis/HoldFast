@@ -155,6 +155,7 @@ def _positive_handler_and_async_derivations() -> None:
             ),
             scope_events=(
                 ScopeEventSpec("direct_await", task_id="helper_ready", ready=True, body_events=2),
+                ScopeEventSpec("direct_await", task_id="helper_pending", body_events=2),
                 ScopeEventSpec("spawn", task_id="sib_a", body_events=1),
                 ScopeEventSpec("spawn", task_id="sib_b", body_events=1),
                 ScopeEventSpec("complete", task_id="sib_a", outcome="completed_err"),
@@ -287,7 +288,23 @@ def _adversarial_negative_neighbors() -> None:
                     ScopeEventSpec("direct_await", "helper", ready=True, skipped_checkpoint=True),
                 ),
             ),
-            "ready-await checkpoint violation",
+            "direct-await checkpoint violation",
+        ),
+        (
+            "skip_ready_await_checkpoint_without_cancellation",
+            HandlerAsyncSpec(
+                name="NegSkipReadyCheckpointWithoutCancellation",
+                scope_events=(ScopeEventSpec("direct_await", "helper", ready=True, skipped_checkpoint=True),),
+            ),
+            "direct-await checkpoint violation",
+        ),
+        (
+            "skip_pending_await_checkpoint_without_cancellation",
+            HandlerAsyncSpec(
+                name="NegSkipPendingCheckpointWithoutCancellation",
+                scope_events=(ScopeEventSpec("direct_await", "helper", skipped_checkpoint=True),),
+            ),
+            "direct-await checkpoint violation",
         ),
         (
             "spawn_in_cleanup",

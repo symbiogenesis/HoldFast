@@ -720,9 +720,9 @@ class HandlerAsyncChecker:
                         outcome=None,
                     )
             elif ev.kind == "direct_await":
-                if ev.skipped_checkpoint and cancel_latched:
+                if ev.skipped_checkpoint:
                     errors.append(
-                        f"{ev.task_id}: ready-await checkpoint violation: cannot skip checkpoint when cancel bit is latched"
+                        f"{ev.task_id}: direct-await checkpoint violation: cannot skip the helper entry checkpoint"
                     )
                     continue
                 if cancel_latched and ev.body_events > 0:
