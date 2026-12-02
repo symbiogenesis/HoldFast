@@ -42,6 +42,19 @@ if TYPE_CHECKING:
 
 
 class _IntrinsicsMixin:
+    def _check_cell_value_payload(self: _Elaborator, value_type: _Term, site: Node) -> None:
+        if not self._type_crosses_modes(value_type):
+            raise self.fail("type", "cell value operation requires a deeply immutable, authority-free payload", site)
+
+    def _check_cell_write_projections(self: _Elaborator, receiver: _Term, site: Node) -> None:
+        head, args = self.spine(receiver)
+        while head.kind == "const" and args and (projection := self.record_projections.get(str(head.value))):
+            record, index = projection
+            fields = self.record_field_borrows.get(record.type_const, ())
+            if index < len(fields) and fields[index][1] == "in":
+                raise self.fail("type", f"cannot mutate a cell through read-only 'in' field '{fields[index][0]}'", site)
+            head, args = self.spine(args[-1])
+
     def _interface_type_receiver(
         self: _Elaborator, receiver: Node, environment: dict[str, _Binding],
     ) -> _Term | None:
@@ -3704,6 +3717,7 @@ class _IntrinsicsMixin:
                             raise self.fail("type", f"{cell_kind}.New expects 1 value argument", node)
                         self.node(call_args[0], "argument")
                         val_b = self.expression(self.node(call_args[0]["value"]), environment)
+                        self._check_cell_value_payload(val_b.type, node)
                         return _Binding(
                             _apps(_constant(f"holdfast_{cell_kind}_New"), val_b.type, val_b.term),
                             _app(_constant(cell_kind), val_b.type),
@@ -3877,11 +3891,24 @@ class _IntrinsicsMixin:
                         if (cell_name == "LocalCell" and member_name == "Get") or (cell_name == "BorrowCell" and member_name == "Read"):
                             if call_args:
                                 raise self.fail("type", f"{cell_name}.{member_name} expects 0 arguments", node)
+                            self._check_cell_value_payload(elem_t, node)
+                            self.checked_receivers[tuple(cast("list[int]", node["span"]))] = loans._Receiver(
+                                "shared", None, False, scalar_result=True,
+                            )
                             fn_c = "Get" if cell_name == "LocalCell" else "Read"
                             return _Binding(_apps(_constant(f"holdfast_{cell_name}_{fn_c}"), elem_t, recv_b.term), elem_t)
                         if (cell_name == "LocalCell" and member_name == "Set") or (cell_name == "BorrowCell" and member_name == "Write"):
                             if len(call_args) != 1:
                                 raise self.fail("type", f"{cell_name}.{member_name} expects 1 value argument", node)
+                            target = self._unwrap_group(receiver)
+                            place = (
+                                (self.name(target["name"]), ())
+                                if target["kind"] == "name" else self._split_member_path(target)
+                            )
+                            if place is not None and place[0] in self.readonly_in_params:
+                                raise self.fail("type", f"cannot mutate a cell through read-only 'in' binding '{place[0]}'", target)
+                            self._check_cell_write_projections(recv_b.term, target)
+                            self._check_cell_value_payload(elem_t, node)
                             self.node(call_args[0], "argument")
                             new_val_t = self.check(self.node(call_args[0]["value"]), elem_t, environment)
                             fn_c = "Set" if cell_name == "LocalCell" else "Write"
@@ -3889,10 +3916,12 @@ class _IntrinsicsMixin:
                                 _apps(_constant(f"holdfast_{cell_name}_{fn_c}"), elem_t, recv_b.term, new_val_t),
                                 recv_b.type,
                             )
+                            self.checked_receivers[tuple(cast("list[int]", node["span"]))] = loans._Receiver(
+                                "shared_mut", None, False, projections=((),),
+                            )
                             self._record_call_update(receiver, new_cell, writes=True)
-                            if self._unwrap_group(receiver)["kind"] == "name":
-                                rname = self.name(self._unwrap_group(receiver)["name"])
-                                self._purge_overlapping_facts_on_shared_write(rname, (), None, environment)
+                            if place is not None:
+                                self._purge_overlapping_facts_on_shared_write(*place, None, environment)
                             return _Binding(_term("unit"), _UNIT)
                     if (
                         recv_head == _constant("Slots")

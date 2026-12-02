@@ -179,7 +179,12 @@ def _q25bl_source_bound_case() -> None:
     ensure(report.get("source_positive_module") == "CellFrontendPositive", f"unexpected module: {report!r}")
     ensure(
         report["source_observations"]
-        == ["q25bl_snapshot_observations", "q25bl_window_restored", "q25bl_alias_observations"],
+        == [
+            "q25bl_snapshot_observations",
+            "q25bl_window_restored",
+            "q25bl_alias_observations",
+            "q25bl_immutable_payload_observations",
+        ],
         f"missing cell observation replays: {report!r}",
     )
     control = cast("dict[str, object]", report["source_observation_control"])
@@ -197,6 +202,13 @@ def _q25bl_source_bound_case() -> None:
             "reentrant_mutation_during_open_invariant",
             "escaping_cell_guard_loan",
             "escaping_open_invariant_return",
+            "write_through_readonly_cell",
+            "write_through_readonly_cell_field",
+            "write_with_live_readonly_cell_loan",
+            "cell_get_copies_wrapped_span",
+            "cell_new_copies_wrapped_span",
+            "cell_set_discards_wrapped_span",
+            "borrow_cell_read_copies_nested_cell",
         ],
         f"unexpected Q25bl source negatives: {negatives!r}",
     )

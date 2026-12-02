@@ -2097,7 +2097,7 @@ class _BorrowMixin:
         ty: _Term,
         *,
         runtime_represented: bool = False,
-        _seen: frozenset[str] = frozenset(),
+        _seen: frozenset[_Term] = frozenset(),
     ) -> bool:
         """True if ``ty`` has a deeply immutable, authority-free mode-crossing structure."""
         w = self.whnf(ty)
@@ -2114,8 +2114,11 @@ class _BorrowMixin:
         if head.kind != "const" or not isinstance(head.value, str):
             return False
         type_key = head.value
-        if type_key == "holdfast_Result" or type_key in _seen or bool(self.type_region_params.get(type_key)):
+        uinfo = self.unions_by_type.get(type_key)
+        visit_type = head if uinfo is not None and uinfo.index_var is not None else w
+        if type_key == "holdfast_Result" or visit_type in _seen or bool(self.type_region_params.get(type_key)):
             return False
+        next_seen = _seen | {visit_type}
         if rinfo := self.records_by_type.get(type_key):
             if rinfo.is_dependent or len(args) != len(rinfo.generic_vars):
                 return False
@@ -2127,11 +2130,11 @@ class _BorrowMixin:
                     return False
                 fty = self._instantiate_record_type(rinfo, args, rf.type)
                 if not self._type_crosses_modes(
-                    fty, runtime_represented=runtime_represented, _seen=_seen | {type_key}
+                    fty, runtime_represented=runtime_represented, _seen=next_seen,
                 ):
                     return False
             return True
-        if uinfo := self.unions_by_type.get(type_key):
+        if uinfo is not None:
             if len(args) != len(uinfo.generic_vars) or any(ctor.is_dependent for ctor in uinfo.constructors):
                 return False
             ubor = self.union_ctor_borrows.get(type_key, {})
@@ -2144,7 +2147,7 @@ class _BorrowMixin:
                         return False
                     fty = self._instantiate_generic_type(uinfo.generic_vars, args, f.type)
                     if not self._type_crosses_modes(
-                        fty, runtime_represented=runtime_represented, _seen=_seen | {type_key}
+                        fty, runtime_represented=runtime_represented, _seen=next_seen,
                     ):
                         return False
             return True

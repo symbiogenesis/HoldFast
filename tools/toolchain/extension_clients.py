@@ -1322,6 +1322,7 @@ module CellFrontendPositive;
 
 public record Pair(byte First, byte Second);
 public record SnapshotObservation(byte Historical, byte Current, byte Frame);
+public record Wrapped<T>(T Value);
 
 public record RangeWindow(u32 Low, u32 High)
     invariant Ordered: Low <= High;
@@ -1359,12 +1360,24 @@ public Pair LocalCellAliasUpdate() {
     c2.Set(12u8);
     return Pair(before, c1.Get());
 }
+
+private byte ReadWrappedCell(in LocalCell<Wrapped<Wrapped<byte>>> cell) {
+    return cell.Get().Value.Value;
+}
+
+public Pair ImmutableCellPayloads() {
+    var local = LocalCell.New(Wrapped(Wrapped(5u8)));
+    var borrow = BorrowCell.New(Wrapped(Wrapped(4u8)));
+    borrow.Write(Wrapped(Wrapped(9u8)));
+    return Pair(ReadWrappedCell(in local), borrow.Read().Value.Value);
+}
 """
 
 _Q25BL_OBSERVATION_THEOREMS: Final = (
     "q25bl_snapshot_observations",
     "q25bl_window_restored",
     "q25bl_alias_observations",
+    "q25bl_immutable_payload_observations",
 )
 
 _Q25BL_NEGATIVE_SOURCES: Final[tuple[tuple[str, bytes, str, str], ...]] = (
@@ -1449,6 +1462,100 @@ public RangeWindow EscapeDuringOpen() {
 """,
         "type",
         "while a record invariant is lifted in an enclosing scope",
+    ),
+    (
+        "write_through_readonly_cell",
+        b"""// SPDX-License-Identifier: Apache-2.0
+module CellReadonlyWrite;
+
+public Unit WriteReadonly(in LocalCell<byte> cell) {
+    cell.Set(9u8);
+    return ();
+}
+""",
+        "type",
+        "cannot mutate a cell through read-only 'in' binding 'cell'",
+    ),
+    (
+        "write_through_readonly_cell_field",
+        b"""// SPDX-License-Identifier: Apache-2.0
+module CellReadonlyFieldWrite;
+
+public record Wrapper(in BorrowCell<byte> Cell);
+public Unit WriteReadonlyField(ref Wrapper wrapped) {
+    wrapped.Cell.Write(9u8);
+    return ();
+}
+""",
+        "type",
+        "cannot mutate a cell through read-only 'in' field 'Cell'",
+    ),
+    (
+        "write_with_live_readonly_cell_loan",
+        b"""// SPDX-License-Identifier: Apache-2.0
+module CellWriteWithLiveLoan;
+
+public byte WriteWithLiveLoan(ref LocalCell<byte> cell) {
+    let in LocalCell<byte> borrowed = in cell;
+    cell.Set(9u8);
+    return borrowed.Get();
+}
+""",
+        "type",
+        "access conflicts with a live shared loan of 'cell'",
+    ),
+    (
+        "cell_get_copies_wrapped_span",
+        b"""// SPDX-License-Identifier: Apache-2.0
+module CellAuthorityCopy;
+
+public record Wrapped<T>(T Value);
+public Wrapped<Wrapped<Span<byte>>> Copy(in LocalCell<Wrapped<Wrapped<Span<byte>>>> cell) {
+    return cell.Get();
+}
+""",
+        "type",
+        "cell value operation requires a deeply immutable, authority-free payload",
+    ),
+    (
+        "cell_new_copies_wrapped_span",
+        b"""// SPDX-License-Identifier: Apache-2.0
+module CellAuthorityStore;
+
+public record Wrapped<T>(T Value);
+public LocalCell<Wrapped<Span<byte>>> Store(Wrapped<Span<byte>> wrapped) {
+    return LocalCell.New(wrapped);
+}
+""",
+        "type",
+        "cell value operation requires a deeply immutable, authority-free payload",
+    ),
+    (
+        "cell_set_discards_wrapped_span",
+        b"""// SPDX-License-Identifier: Apache-2.0
+module CellAuthorityOverwrite;
+
+public record Wrapped<T>(T Value);
+public Unit Overwrite(ref LocalCell<Wrapped<Span<byte>>> cell, Wrapped<Span<byte>> wrapped) {
+    cell.Set(wrapped);
+    return ();
+}
+""",
+        "type",
+        "cell value operation requires a deeply immutable, authority-free payload",
+    ),
+    (
+        "borrow_cell_read_copies_nested_cell",
+        b"""// SPDX-License-Identifier: Apache-2.0
+module BorrowCellAuthorityCopy;
+
+public union Wrapped<T> { Item(T Value); Empty; }
+public Wrapped<LocalCell<byte>> Copy(in BorrowCell<Wrapped<LocalCell<byte>>> cell) {
+    return cell.Read();
+}
+""",
+        "type",
+        "cell value operation requires a deeply immutable, authority-free payload",
     ),
 )
 
@@ -1575,6 +1682,8 @@ Theorem q25bl_window_restored :
 Proof. repeat split; reflexivity. Qed.
 Definition q25bl_alias_observations :
   {emitted("LocalCellAliasUpdate")} tt = {emitted("Pair_ctor")} (q25bl_byte 5) (q25bl_byte 12) := eq_refl.
+Definition q25bl_immutable_payload_observations :
+  {emitted("ImmutableCellPayloads")} tt = {emitted("Pair_ctor")} (q25bl_byte 5) (q25bl_byte 9) := eq_refl.
 """
     audited = [*exports, *observations]
     audit = "".join(f"Print Assumptions {name}.\n" for name in audited)

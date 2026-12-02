@@ -4353,7 +4353,7 @@ class _FunctionLowerer:
                     raise AnalysisRefusalError("cannot resolve receiver of computed method call")
             if signature is not None:
                 projections = signature.projections or ((),)
-                checked_receiver_write = signature.projections is not None and signature.mode == "exclusive"
+                checked_receiver_write = signature.projections is not None and signature.mode != "shared"
                 if signature.view is not None:
                     if info is None or signature.view not in info.views:
                         raise AnalysisRefusalError(f"unknown receiver view {signature.view!r}")
@@ -4493,7 +4493,7 @@ class _FunctionLowerer:
 
         self.current_site = receiver_site
         for loan in receiver_loans:
-            if loan.mode == "exclusive" and (checked_receiver_write or call_stability == "unstable"):
+            if checked_receiver_write or (loan.mode == "exclusive" and call_stability == "unstable"):
                 current = self._emit(
                     current,
                     Access(loan.place, "write", via=loan.name, stability=call_stability),
