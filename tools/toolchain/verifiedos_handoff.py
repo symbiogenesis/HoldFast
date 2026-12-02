@@ -32,6 +32,9 @@ MAX_MANIFEST_BYTES: Final = 16 * 1024 * 1024
 
 _REVISION_RE: Final = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
+_TARGET_TOOLS: Final = ("ccomp", "simulator", "profile")
+
+type ToolIdentities = dict[str, dict[str, str] | None]
 
 Q25BA_DEPLOYED_CLAIMS: Final[tuple[str, ...]] = (
     "entry_descriptor_validity",
@@ -335,6 +338,26 @@ def _tool_identity(label: str, path: Path | None) -> dict[str, str] | None:
     }
 
 
+def _bind_packet_replay(
+    root: Path, receipt_path: Path, source_closure: Mapping[str, str],
+) -> tuple[dict[str, object], ToolIdentities]:
+    binding = first_slice.verify_bindings(root, receipt_path)
+    inputs = cast("dict[str, str]", binding["inputs"])
+    for path, digest in inputs.items():
+        if source_closure.get(path) != digest:
+            raise ValueError(f"packet replay input differs from the committed HoldFast source closure: {path}")
+    execution = cast("dict[str, object]", binding["execution_inputs"])
+    if execution["compcert_available"] is not True:
+        raise ValueError("VerifiedOS packet replay requires a first-slice receipt with CompCert execution")
+    files = cast("dict[str, dict[str, str]]", execution["files"])
+    tools: ToolIdentities = {name: files[name] for name in _TARGET_TOOLS}
+    return {
+        "receipt": str(receipt_path),
+        "receipt_sha256": binding["receipt_sha256"],
+        "proof_replayed": False,
+    }, tools
+
+
 def _q25bb_deployed_claim_descriptions() -> dict[str, str]:
     return {
         "copy_service_installed_wiring": (
@@ -522,6 +545,7 @@ def _run_producer_live_check(
         return {
             "ran": True,
             "accepted": False,
+            "check": "foundation-inventory",
             "carrier_laws_count": len(cast("list[object]", inv["carrier_laws"])),
             "missing_deployed_claims": sorted(cast("dict[str, str]", inv["missing_deployed_evidence"])),
         }
@@ -749,6 +773,7 @@ def build_verifiedos_handoff(
     ccomp_path: Path | None = None,
     simulator_path: Path | None = None,
     profile_path: Path | None = None,
+    packet_receipt_path: Path | None = None,
     run_live_checks: bool = False,
     replay_rocq: bool = False,
 ) -> dict[str, object]:
@@ -756,29 +781,44 @@ def build_verifiedos_handoff(
     resolved_root = root.resolve(strict=True)
     git_revision = _git_revision(resolved_root)
     source_closure = _compute_source_closure(resolved_root, git_revision)
-    verifiedos_tools = {
+    verifiedos_tools: ToolIdentities = {
         "ccomp": _tool_identity("ccomp", ccomp_path),
         "simulator": _tool_identity("simulator", simulator_path),
         "profile": _tool_identity("profile", profile_path),
     }
-    resolved_ccomp = None if ccomp_path is None else ccomp_path.resolve()
+    packet_replay = None
+    if packet_receipt_path is not None:
+        packet_receipt_path = packet_receipt_path.resolve(strict=True)
+        if output_path is not None and output_path.resolve() == packet_receipt_path:
+            raise ValueError("handoff output would overwrite the packet receipt")
+        packet_replay, replay_tools = _bind_packet_replay(resolved_root, packet_receipt_path, source_closure)
+        for name, tool in verifiedos_tools.items():
+            if tool is not None and tool != replay_tools[name]:
+                raise ValueError(f"VerifiedOS {name} does not match the packet replay tool identity")
+        verifiedos_tools = replay_tools
+
+    compiler = verifiedos_tools["ccomp"]
     local_producers = _collect_local_producers(
         resolved_root,
-        ccomp_path=resolved_ccomp,
+        ccomp_path=None if compiler is None else Path(compiler["path"]),
         run_live_checks=run_live_checks,
         replay_rocq=replay_rocq,
     )
-    if run_live_checks and (
+    if (run_live_checks or packet_replay is not None) and (
         _git_revision(resolved_root) != git_revision
         or _compute_source_closure(resolved_root, git_revision) != source_closure
     ):
-        raise ValueError("HoldFast source closure changed during live handoff checks")
+        raise ValueError("HoldFast source closure changed during handoff checks")
+    if (run_live_checks and packet_receipt_path is not None
+            and _bind_packet_replay(resolved_root, packet_receipt_path, source_closure) != (packet_replay, verifiedos_tools)):
+        raise ValueError("VerifiedOS packet replay changed during live handoff checks")
     payload: dict[str, object] = {
         "schema": SCHEMA_VERSION,
         "scope": SCOPE,
         "git_revision": git_revision,
         "source_closure": source_closure,
         "verifiedos_tools": verifiedos_tools,
+        "packet_replay": packet_replay,
         "local_producers": local_producers,
         "deployed_claims": _expected_deployed_claims(),
         "production_admission": False,
@@ -865,12 +905,12 @@ def _verify_blocking_dependencies(manifest: Mapping[str, object]) -> dict[str, s
     return dict(expected)
 
 
-def _verify_verifiedos_tools(manifest: Mapping[str, object]) -> dict[str, dict[str, str] | None]:
+def _verify_verifiedos_tools(manifest: Mapping[str, object]) -> ToolIdentities:
     raw_tools = manifest.get("verifiedos_tools")
-    if not isinstance(raw_tools, Mapping) or set(raw_tools.keys()) != {"ccomp", "simulator", "profile"}:
+    if not isinstance(raw_tools, Mapping) or set(raw_tools) != set(_TARGET_TOOLS):
         raise ValueError("handoff manifest verifiedos_tools structure is malformed")
-    verified: dict[str, dict[str, str] | None] = {}
-    for tool_name in ("ccomp", "simulator", "profile"):
+    verified: ToolIdentities = {}
+    for tool_name in _TARGET_TOOLS:
         entry = raw_tools.get(tool_name)
         if entry is None:
             verified[tool_name] = None
@@ -897,6 +937,22 @@ def _verify_verifiedos_tools(manifest: Mapping[str, object]) -> dict[str, dict[s
             )
         verified[tool_name] = {"path": path_raw, "sha256": digest}
     return verified
+
+
+def _verify_packet_replay(
+    root: Path, recorded: object, tools: ToolIdentities, source_closure: Mapping[str, str],
+) -> dict[str, object] | None:
+    if recorded is None:
+        return None
+    if (not isinstance(recorded, Mapping) or set(recorded) != {"receipt", "receipt_sha256", "proof_replayed"}
+            or not isinstance(receipt := recorded["receipt"], str) or not Path(receipt).is_absolute()
+            or not isinstance(digest := recorded["receipt_sha256"], str) or _SHA256_RE.fullmatch(digest) is None
+            or recorded["proof_replayed"] is not False):
+        raise ValueError("handoff manifest packet replay identity is malformed")
+    replay, replay_tools = _bind_packet_replay(root, Path(receipt), source_closure)
+    if replay != recorded or replay_tools != tools:
+        raise ValueError("handoff manifest packet replay receipt or tool identity changed")
+    return replay
 
 
 def _verify_local_producers(root: Path, manifest: Mapping[str, object]) -> dict[str, dict[str, object]]:
@@ -955,8 +1011,11 @@ def _verify_local_producers(root: Path, manifest: Mapping[str, object]) -> dict[
             if (not isinstance(live_check, Mapping) or live_check.get("ran") is not True
                     or type(live_check.get("accepted")) is not bool):
                 raise ValueError(f"handoff manifest producer {item} has malformed live_check")
-            if item == "Q25ba" and live_check["accepted"] is not False:
-                raise ValueError("handoff manifest Q25ba live_check asserts pending packet acceptance")
+            if item == "Q25ba":
+                if live_check["accepted"] is not False:
+                    raise ValueError("handoff manifest Q25ba live_check asserts pending packet acceptance")
+                if live_check.get("check") != "foundation-inventory":
+                    raise ValueError("handoff manifest Q25ba live_check must identify the foundation inventory")
         elif live_check is not None:
             raise ValueError(f"handoff manifest producer {item} has an unexpected live_check")
 
@@ -1022,6 +1081,9 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path) -> dict[str, obje
             f"handoff manifest_sha256 mismatch: expected {expected_digest}, got {recorded_digest}"
         )
 
+    if "packet_replay" not in manifest:
+        raise ValueError("handoff manifest omits packet_replay")
+    packet_replay = _verify_packet_replay(resolved_root, manifest["packet_replay"], tools, actual_closure)
     return {
         "schema": SCHEMA_VERSION,
         "scope": SCOPE,
@@ -1032,6 +1094,7 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path) -> dict[str, obje
         "source_closure_count": len(actual_closure),
         "local_producer_count": len(producers),
         "verifiedos_tools": tools,
+        "packet_replay": packet_replay,
         "deployed_claims": {
             "Q25ba": dict.fromkeys(Q25BA_DEPLOYED_CLAIMS, False),
             "Q25bb": dict.fromkeys(Q25BB_DEPLOYED_CLAIMS, False),

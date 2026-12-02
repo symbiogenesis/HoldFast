@@ -22,6 +22,8 @@ before the first metadata read, and returned-view authority.
    and frozen emitter inputs. Repeat emulator isolation after any input
    revision. Use `inventory.blocking_dependencies` from the retained
    `holdfast-parser first-slice` result to track missing producers.
+   Bind the compiler-backed packet receipt to the committed pilot revision
+   before handing it to VerifiedOS. [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay)
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)

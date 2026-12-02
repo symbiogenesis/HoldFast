@@ -630,6 +630,13 @@ correspondence, compiler refinement, contextual preservation and admission.
 [Deployed evidence](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) ·
 [Exact executable acceptance](../../PLAN.md#q25ba)
 
+For the VerifiedOS pilot, generate the receipt with `first-slice --ccomp`.
+`verifiedos-handoff --packet-receipt` checks and records the resulting receipt
+and derives the target tool identities from it. Run the replay at the pinned
+checkout in the consumer's Linux or WSL lane because the receipt binds local
+paths to the proof, compiler and simulator outputs.
+[VerifiedOS pilot replay](../../tools/README.md#verifiedos-packet-pilot-replay)
+
 The packet observer checks each recorded read of the backing arena or either
 input descriptor against the preceding writes to those bytes. It also checks
 reads of result storage and requires those bytes to have been written during
