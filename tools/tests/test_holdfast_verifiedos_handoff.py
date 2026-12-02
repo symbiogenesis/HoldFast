@@ -306,6 +306,24 @@ def _adversarial_refusals() -> None:
             "Q25bb",
         )
 
+        closed_prod = copy.deepcopy(base)
+        cast("dict[str, dict[str, object]]", closed_prod["local_producers"])["Q25bb"]["local_status"] = "closed"
+        _write_manifest(manifest_path, _resign(closed_prod))
+        _expect_refusal(
+            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            "Q25bb has invalid local_status",
+        )
+
+        fabricated_live = copy.deepcopy(base)
+        cast("dict[str, dict[str, object]]", fabricated_live["local_producers"])["Q25bb"]["live_check"] = {
+            "ran": True, "accepted": True,
+        }
+        _write_manifest(manifest_path, _resign(fabricated_live))
+        _expect_refusal(
+            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            "Q25bb has an unexpected live_check",
+        )
+
         # 6. Host-for-deployed claim substitution for both Q25ba and Q25bb (all 6 claims).
         for claim in verifiedos_handoff.Q25BA_DEPLOYED_CLAIMS:
             sub = copy.deepcopy(base)
@@ -401,6 +419,13 @@ def _live_checks_handoff() -> None:
         )
         verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path)
         ensure(verified["status"] == "matched", f"live-check manifest verification failed: {verified!r}")
+
+        cast("dict[str, object]", q25ba_live)["accepted"] = True
+        _write_manifest(out_path, _resign(manifest))
+        _expect_refusal(
+            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path),
+            "Q25ba live_check asserts pending packet acceptance",
+        )
 
 
 def cases() -> list[Case]:

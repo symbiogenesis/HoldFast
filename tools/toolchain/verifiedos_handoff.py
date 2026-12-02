@@ -677,6 +677,14 @@ def _run_producer_live_check(
     }
 
 
+def _local_producer_status(spec: ProducerSpec, present: bool) -> str:
+    if not present:
+        return "pending-local-producer"
+    if spec.default_status == "pending-local-producer":
+        return "local-present-pending-external"
+    return spec.default_status
+
+
 def _collect_local_producers(
     root: Path,
     *,
@@ -694,12 +702,6 @@ def _collect_local_producers(
             for rel in spec.optional_sibling_paths
             if (root / rel).is_file()
         }
-        status = spec.default_status
-        if not present:
-            status = "pending-local-producer"
-        elif status == "pending-local-producer":
-            status = "local-present-pending-external"
-
         live_check: dict[str, object] | None = None
         if run_live_checks and present:
             live_check = _run_producer_live_check(
@@ -716,7 +718,7 @@ def _collect_local_producers(
             "module_sha256": module_sha256,
             "optional_sibling_modules": sibling_hashes,
             "cli_command": spec.cli_command,
-            "local_status": status,
+            "local_status": _local_producer_status(spec, present),
             "live_check": live_check,
         }
     return ledger
@@ -875,6 +877,9 @@ def _verify_verifiedos_tools(manifest: Mapping[str, object]) -> dict[str, dict[s
 
 
 def _verify_local_producers(root: Path, manifest: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    run_live_checks = manifest.get("run_live_checks")
+    if type(run_live_checks) is not bool or type(manifest.get("replay_rocq")) is not bool:
+        raise TypeError("handoff manifest producer check flags must be Boolean")
     raw_producers = manifest.get("local_producers")
     if not isinstance(raw_producers, Mapping):
         raise TypeError("handoff manifest local_producers ledger must be an object")
@@ -918,8 +923,19 @@ def _verify_local_producers(root: Path, manifest: Mapping[str, object]) -> dict[
             raise ValueError(f"handoff manifest optional sibling modules for {item} changed")
 
         status = entry.get("local_status")
-        if not isinstance(status, str) or not status or "deployed" in status or "production-admitted" in status:
+        if status != _local_producer_status(spec, expected_present):
             raise ValueError(f"handoff manifest producer {item} has invalid local_status: {status!r}")
+        live_check = entry.get("live_check")
+        if "live_check" not in entry:
+            raise ValueError(f"handoff manifest producer {item} omits live_check")
+        if run_live_checks and expected_present:
+            if (not isinstance(live_check, Mapping) or live_check.get("ran") is not True
+                    or type(live_check.get("accepted")) is not bool):
+                raise ValueError(f"handoff manifest producer {item} has malformed live_check")
+            if item == "Q25ba" and live_check["accepted"] is not False:
+                raise ValueError("handoff manifest Q25ba live_check asserts pending packet acceptance")
+        elif live_check is not None:
+            raise ValueError(f"handoff manifest producer {item} has an unexpected live_check")
 
     return {
         item: dict(cast("Mapping[str, object]", raw_producers[item]))
