@@ -850,7 +850,7 @@ def build_verifiedos_handoff(
         "replay_rocq": replay_rocq,
     }
     if protected_entry is not None:
-        payload["protected_entry"] = protected_entry
+        payload["protected_entry"] = protected_entry.identity
     manifest_sha256 = json_digest(payload)
     manifest: dict[str, object] = {
         **payload,
@@ -980,7 +980,7 @@ def _verify_packet_replay(
 
 def _verify_protected_entry(
     recorded: object, revision: str, source_closure: Mapping[str, str], packet_replay: _PacketReplay,
-) -> dict[str, object]:
+) -> packet_protected.BoundReport:
     if (not isinstance(recorded, Mapping) or set(recorded) != {"report", "report_sha256"}
             or not isinstance(report := recorded["report"], str) or not Path(report).is_absolute()
             or not isinstance(digest := recorded["report_sha256"], str) or _SHA256_RE.fullmatch(digest) is None):
@@ -989,7 +989,7 @@ def _verify_protected_entry(
         Path(report), revision=revision, source_sha256=source_closure[first_slice.EXAMPLE],
         component_sha256=packet_replay.protected_component_sha256, tool_identities=packet_replay.tools,
     )
-    if bound != recorded:
+    if bound.identity != recorded:
         raise ValueError("handoff manifest protected entry report identity changed")
     return bound
 
@@ -1141,7 +1141,8 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path) -> dict[str, obje
         "local_producer_count": len(producers),
         "verifiedos_tools": tools,
         "packet_replay": None if packet_replay is None else packet_replay.manifest_entry,
-        **({"protected_entry": protected_entry} if protected_entry is not None else {}),
+        **({"protected_entry": protected_entry.identity, "protected_entry_scope": protected_entry.scope}
+           if protected_entry is not None else {}),
         "deployed_claims": {
             "Q25ba": dict.fromkeys(Q25BA_DEPLOYED_CLAIMS, False),
             "Q25bb": dict.fromkeys(Q25BB_DEPLOYED_CLAIMS, False),

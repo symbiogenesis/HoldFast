@@ -5,6 +5,7 @@ import json
 import struct
 import tempfile
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from toolchain import commit_trace, dialect, env, first_slice, packet_entry
@@ -35,6 +36,7 @@ FRAME = 320
 SAVED_LINK = 304
 TRUNCATED = 32
 REFUSAL = 1
+INSTRUCTION_LIMIT = 2_000
 REPORT_SCOPE = "compiled-development-protected-packet-entry"
 CASES = ("short", "overlap", "truncated")
 
@@ -42,6 +44,36 @@ SCENARIOS = {
     scenario.name: scenario for scenario in packet_entry.SCENARIOS
     if scenario.name in {"short", "overlap"}
 }
+
+
+@dataclass(frozen=True, slots=True)
+class BoundReport:
+    identity: dict[str, str]
+    scope: dict[str, object]
+
+
+def _execution_scope(elf_digests: Mapping[str, str], *, validation: str) -> dict[str, object]:
+    return {
+        "endpoint": REPORT_SCOPE,
+        "validation": validation,
+        "instruction_limit": INSTRUCTION_LIMIT,
+        "cases": {
+            case: {
+                "elf_sha256": elf_digests[case],
+                "linked_path": [GUARD, REFUSE if case == "truncated" else RAW, RESUME],
+                "observation": (
+                    "Descriptor bound refusal before metadata reads"
+                    if case == "truncated" else "FramingShort result with the backing arena untouched"
+                ),
+            }
+            for case in CASES
+        },
+        "premises": {
+            "machine": "The pinned Sail executable and target configuration supply instruction semantics",
+            "caller": "The development caller constructs the aligned capability arguments and initializes the fixtures",
+            "linkage": "The development image links the fixture caller, guard and checked packet lowering",
+        },
+    }
 
 
 def assembly(case: str) -> str:
@@ -313,6 +345,7 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
     if compiled.stream is None:
         raise ValueError(f"packet protected component compilation failed: {compiled.output}")
     results = {}
+    elf_digests = {}
     for case in CASES:
         stream = assembly(case) + compiled.stream
         asm_path = directory / f"{case}.s"
@@ -324,7 +357,7 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
             raise ValueError(f"packet protected entry assembly refused: {refusals}")
         verify_guard_elf(elf_path.read_bytes(), labels)
         processes: list[dict[str, object]] = []
-        cd.run_image([str(simulator)], profile, elf_path, directory, inst_limit=2_000, observations=processes)
+        cd.run_image([str(simulator)], profile, elf_path, directory, inst_limit=INSTRUCTION_LIMIT, observations=processes)
         if len(processes) != 1:
             raise ValueError("packet protected entry run produced no simulator transcript")
         log = directory / f"{case}.sail.log"
@@ -336,11 +369,12 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
         )
         if (verdict, htif) != ("pass", 0):
             raise ValueError(f"packet protected entry case {case} failed: {verdict}, {htif}")
+        elf_digests[case] = file_sha256(elf_path)
         results[case] = {**observe(case, records, labels),
                          "symbols": {label: labels[label][1]
                                      for label in (GUARD, REFUSE, PACKET_BOUND_CHECK, RAW, RESUME, "tohost")},
                          "assembly_sha256": file_sha256(asm_path),
-                         "elf_sha256": file_sha256(elf_path), "log_sha256": file_sha256(log),
+                         "elf_sha256": elf_digests[case], "log_sha256": file_sha256(log),
                          "normalized_trace_digest": commit_trace.digest(records), "process": processes[0]}
     for file in files.values():
         if file_sha256(Path(file["path"])) != file["sha256"]:
@@ -349,6 +383,7 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
         raise ValueError("packet protected entry source changed during replay")
     report: dict[str, object] = {
         "scope": REPORT_SCOPE,
+        "execution_scope": _execution_scope(elf_digests, validation="simulator-observed"),
         "producer_revision": revision,
         "source_sha256": first_slice._sha256(source),
         "component_sha256": file_sha256(component),
@@ -368,7 +403,7 @@ def bind_report(
     source_sha256: str,
     component_sha256: str,
     tool_identities: Mapping[str, dict[str, str] | None],
-) -> dict[str, object]:
+) -> BoundReport:
     """Bind the protected-entry report and its retained replay subjects to the pilot."""
     report_path = report_path.resolve(strict=True)
     if not report_path.is_file():
@@ -414,13 +449,23 @@ def bind_report(
         subjects[f"{case}.sail.log"] = record.get("log_sha256")
 
     directory = report_path.parent
+    matched = {}
     for name, expected in subjects.items():
         path = (directory / name).resolve()
         if not path.is_relative_to(directory) or not path.is_file():
             raise ValueError(f"protected-entry subject is missing or outside the report directory: {name}")
-        if file_sha256(path) != expected:
+        digest = file_sha256(path)
+        if digest != expected:
             raise ValueError(f"protected-entry subject has a changed SHA-256: {name}")
+        matched[name] = digest
+    elf_digests = {case: matched[f"{case}.elf"] for case in CASES}
+    if ("execution_scope" in report
+            and report["execution_scope"] != _execution_scope(elf_digests, validation="simulator-observed")):
+        raise ValueError("protected-entry execution scope differs from the linked case inventory")
     with report_path.open("rb") as stream:
         if read_bounded(stream, first_slice.RECEIPT_BYTES) != raw:
             raise ValueError("protected-entry report changed during binding")
-    return {"report": str(report_path), "report_sha256": sha256_bytes(raw)}
+    return BoundReport(
+        identity={"report": str(report_path), "report_sha256": sha256_bytes(raw)},
+        scope=_execution_scope(elf_digests, validation="retained-subject-binding"),
+    )

@@ -14,7 +14,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import first_slice, verifiedos_handoff
+from toolchain import first_slice, packet_protected, verifiedos_handoff
 from toolchain.jsonutil import json_digest
 
 INDEPENDENT_CASES = True
@@ -420,8 +420,27 @@ def _packet_receipt_bindings() -> None:
                 "report": str(entry_path), "report_sha256": hashlib.sha256(entry_path.read_bytes()).hexdigest(),
             }
             ensure(attached["protected_entry"] == protected_entry, "handoff lost protected entry identity")
-            ensure(verifiedos_handoff.verify_verifiedos_handoff(ROOT, output)["protected_entry"] == protected_entry,
-                   "verification lost protected entry identity")
+            verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, output)
+            ensure(verified["protected_entry"] == protected_entry, "verification lost protected entry identity")
+            scope = cast("dict[str, object]", verified["protected_entry_scope"])
+            ensure(scope["endpoint"] == packet_protected.REPORT_SCOPE, "changed protected-entry endpoint")
+            ensure(scope["validation"] == "retained-subject-binding", "binding claimed simulator replay")
+            ensure(scope["instruction_limit"] == packet_protected.INSTRUCTION_LIMIT, "missing instruction bound")
+            ensure(set(cast("dict[str, str]", scope["premises"])) == {"machine", "caller", "linkage"},
+                   "verification omitted protected-entry premises")
+            for case, reported in cast("dict[str, dict[str, object]]", scope["cases"]).items():
+                reached = packet_protected.REFUSE if case == "truncated" else packet_protected.RAW
+                ensure(reported["linked_path"] == [packet_protected.GUARD, reached, packet_protected.RESUME],
+                       f"verification changed the declared linked path for {case}")
+                ensure(reported["elf_sha256"] == hashlib.sha256((root / f"{case}.elf").read_bytes()).hexdigest(),
+                       f"verification lost the ELF identity for {case}")
+            _write_manifest(entry_path, {
+                **entry_report, "execution_scope": {**scope, "validation": "simulator-observed", "premises": {}},
+            })
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "execution scope",
+            )
+            _write_manifest(entry_path, entry_report)
             _write_manifest(output, _resign({**attached, "packet_replay": None}))
             _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "packet receipt")
             _write_manifest(output, attached)

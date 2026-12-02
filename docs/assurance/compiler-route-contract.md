@@ -92,6 +92,13 @@ can replay the traces independently using the bound report digest and producer
 revision. The manifest reports the packet's deployed claims as pending.
 [VerifiedOS pilot replay](../../tools/README.md#verifiedos-packet-pilot-replay)
 
+The protected-entry development report lists the ELF digest, linked entry and
+return path, and observed outcome for each bounded case. It states the machine,
+fixture caller, and development-linkage premises. Handoff verification derives
+the same case scope from the retained subject identities and reports its
+validation as an identity binding. Exact-image admission still requires the
+deployed-claim proofs and checks above.
+
 For the packet, trace results, view authority and pre-metadata descriptor checks to proofs. Include foreign adapters in the evidence and cost ledger.
 Substituting host execution must reveal missing target evidence.
 
