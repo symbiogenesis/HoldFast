@@ -1311,6 +1311,90 @@ def _run_inspect_lowering(root: Path, args: argparse.Namespace) -> dict[str, obj
     )
 
 
+def _run_check_frontend_correspondence(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import frontend_correspondence
+
+    return frontend_correspondence.qualify_frontend_correspondence(
+        root,
+        replay_rocq=not args.no_rocq,
+        ccomp_path=args.ccomp,
+    )
+
+
+def _run_check_lending_loops(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import lending_loop_lowering
+
+    return lending_loop_lowering.qualify_lending_loop_lowering(
+        root,
+        ccomp_path=args.ccomp,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_check_graded_erasure(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import graded_lowering_erasure
+
+    return graded_lowering_erasure.qualify_graded_lowering_erasure(
+        root,
+        ccomp_path=args.ccomp,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_check_graded_core(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import graded_core_closure
+
+    return graded_core_closure.qualify_graded_core_closure(
+        root,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_qualify_release_closure(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import release_closure
+
+    return release_closure.qualify_release_closure(
+        root,
+        output_dir=args.output,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_rehearse_maintenance(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import maintenance_rehearsal
+
+    return maintenance_rehearsal.rehearse_maintenance_cycle(
+        root,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_verifiedos_handoff(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import verifiedos_handoff
+
+    if args.verify is not None:
+        if args.output is not None:
+            verifiedos_handoff.build_verifiedos_handoff(
+                root,
+                output_path=args.output,
+                ccomp_path=args.ccomp,
+                simulator_path=args.simulator,
+                profile_path=args.profile,
+                run_live_checks=args.live,
+                replay_rocq=not args.no_rocq,
+            )
+        return verifiedos_handoff.verify_verifiedos_handoff(root, args.verify)
+    return verifiedos_handoff.build_verifiedos_handoff(
+        root,
+        output_path=args.output,
+        ccomp_path=args.ccomp,
+        simulator_path=args.simulator,
+        profile_path=args.profile,
+        run_live_checks=args.live,
+        replay_rocq=not args.no_rocq,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(suggest_on_error=True, description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1576,6 +1660,58 @@ def main(argv: list[str] | None = None) -> int:
     c_insp_low.add_argument("source", type=Path, help="HoldFast synchronous source file")
     c_insp_low.add_argument("--output", type=Path, help="atomically export schema-1 lowering snapshot JSON")
     c_insp_low.add_argument("--query-json", help="bounded JSON query object string or path to JSON file")
+    c_frontend_corr = commands.add_parser(
+        "check-frontend-correspondence",
+        help="qualify Q25at checked synchronous frontend correspondence across Rocq, modules, and C11",
+    )
+    c_frontend_corr.set_defaults(report=_run_check_frontend_correspondence)
+    c_frontend_corr.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_frontend_corr.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_lending_loops = commands.add_parser(
+        "check-lending-loops",
+        help="qualify Q25fa carried-loan and lending-loop lowering with Rocq and C11/CompCert",
+    )
+    c_lending_loops.set_defaults(report=_run_check_lending_loops)
+    c_lending_loops.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_lending_loops.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_graded_erasure = commands.add_parser(
+        "check-graded-erasure",
+        help="qualify Q25be graded lowering and erasure with Rocq and C11/CompCert",
+    )
+    c_graded_erasure.set_defaults(report=_run_check_graded_erasure)
+    c_graded_erasure.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_graded_erasure.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_graded_core = commands.add_parser(
+        "check-graded-core",
+        help="qualify Q25fd mechanized graded core closure, clean-tree Rocq audit, and prior-work comparison",
+    )
+    c_graded_core.set_defaults(report=_run_check_graded_core)
+    c_graded_core.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_rel_closure = commands.add_parser(
+        "qualify-release-closure",
+        help="qualify Q25bc deterministic offline release closure build, verification, and negative controls",
+    )
+    c_rel_closure.set_defaults(report=_run_qualify_release_closure)
+    c_rel_closure.add_argument("--output", type=Path, help="optional directory to publish verified release closure bundle")
+    c_rel_closure.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_maint_reh = commands.add_parser(
+        "rehearse-maintenance",
+        help="rehearse Q25bd supported-release upgrade, cache invalidation, advisory triage, and rollback",
+    )
+    c_maint_reh.set_defaults(report=_run_rehearse_maintenance)
+    c_maint_reh.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_vos_handoff = commands.add_parser(
+        "verifiedos-handoff",
+        help="build or strictly verify a Q25ar schema-1 VerifiedOS readiness handoff manifest",
+    )
+    c_vos_handoff.set_defaults(report=_run_verifiedos_handoff)
+    c_vos_handoff.add_argument("--output", type=Path, help="atomically write schema-1 handoff manifest JSON")
+    c_vos_handoff.add_argument("--verify", type=Path, help="strictly verify an existing handoff manifest JSON")
+    c_vos_handoff.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable to bind")
+    c_vos_handoff.add_argument("--simulator", type=Path, help="optional VerifiedOS Sail simulator executable to bind")
+    c_vos_handoff.add_argument("--profile", type=Path, help="optional VerifiedOS Sail JSON profile to bind")
+    c_vos_handoff.add_argument("--live", action="store_true", help="run live local producer checks while building")
+    c_vos_handoff.add_argument("--no-rocq", action="store_true", help="skip Rocq replay during --live checks")
     c_emit_dwarf = commands.add_parser(
         "emit-dwarf", help="emit and verify an exact-image DWARF v4 debug sidecar for a packet control",
     )

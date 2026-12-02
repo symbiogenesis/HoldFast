@@ -14,10 +14,17 @@ from unittest.mock import patch
 from tests.harness import TOOLS, Case, ensure
 from toolchain import (
     copy_service_trial,
+    frontend_correspondence,
+    graded_core_closure,
+    graded_lowering_erasure,
+    lending_loop_lowering,
     lowering_inspection,
+    maintenance_rehearsal,
+    release_closure,
     release_effects,
     sync_dwarf,
     two_phase_lowering,
+    verifiedos_handoff,
 )
 from toolchain.cli import holdfast_parser as cli
 
@@ -44,6 +51,13 @@ def _help_and_dispatch_controls() -> None:
         ("check-release-effects", ("--no-rocq",)),
         ("emit-sync-dwarf", ("source", "--output", "--ccomp")),
         ("inspect-lowering", ("source", "--output", "--query-json")),
+        ("check-frontend-correspondence", ("--ccomp", "--no-rocq")),
+        ("check-lending-loops", ("--ccomp", "--no-rocq")),
+        ("check-graded-erasure", ("--ccomp", "--no-rocq")),
+        ("check-graded-core", ("--no-rocq",)),
+        ("qualify-release-closure", ("--output", "--no-rocq")),
+        ("rehearse-maintenance", ("--no-rocq",)),
+        ("verifiedos-handoff", ("--output", "--verify", "--ccomp", "--simulator", "--profile", "--live", "--no-rocq")),
     ):
         code, out, err = _invoke([subcommand, "--help"])
         ensure(code == 0 and not err, f"{subcommand} --help failed ({code}): {err}")
@@ -119,6 +133,116 @@ def _help_and_dispatch_controls() -> None:
                 f"unexpected inspect-lowering call: {mock_insp.call_args}",
             )
             ensure(json.loads(out) == snap_rep, "inspect-lowering stdout mismatch")
+
+        fe_rep: dict[str, object] = {"schema": 1, "item": "Q25at", "accepted": True}
+        with patch.object(frontend_correspondence, "qualify_frontend_correspondence", return_value=fe_rep) as mock_fe:
+            code, out, err = _invoke(["check-frontend-correspondence", "--ccomp", str(fake_ccomp), "--no-rocq"])
+            ensure(code == 0 and not err, f"check-frontend-correspondence dispatch failed: {err}")
+            ensure(
+                mock_fe.call_args.args == (ROOT,)
+                and mock_fe.call_args.kwargs == {"replay_rocq": False, "ccomp_path": fake_ccomp},
+                f"unexpected check-frontend-correspondence call: {mock_fe.call_args}",
+            )
+            ensure(json.loads(out) == fe_rep, "check-frontend-correspondence stdout mismatch")
+
+        ll_rep: dict[str, object] = {"schema": 1, "item": "Q25fa", "accepted": False}
+        with patch.object(lending_loop_lowering, "qualify_lending_loop_lowering", return_value=ll_rep) as mock_ll:
+            code, out, err = _invoke(["check-lending-loops", "--ccomp", str(fake_ccomp), "--no-rocq"])
+            ensure(code == 1 and not err, f"rejected check-lending-loops should exit 1, got {code}: {err}")
+            ensure(
+                mock_ll.call_args.args == (ROOT,)
+                and mock_ll.call_args.kwargs == {"ccomp_path": fake_ccomp, "replay_rocq": False},
+                f"unexpected check-lending-loops call: {mock_ll.call_args}",
+            )
+            ensure(json.loads(out) == ll_rep, "check-lending-loops stdout mismatch")
+
+        ge_rep: dict[str, object] = {"schema": 1, "item": "Q25be", "accepted": True}
+        with patch.object(graded_lowering_erasure, "qualify_graded_lowering_erasure", return_value=ge_rep) as mock_ge:
+            code, out, err = _invoke(["check-graded-erasure", "--ccomp", str(fake_ccomp), "--no-rocq"])
+            ensure(code == 0 and not err, f"check-graded-erasure dispatch failed: {err}")
+            ensure(
+                mock_ge.call_args.args == (ROOT,)
+                and mock_ge.call_args.kwargs == {"ccomp_path": fake_ccomp, "replay_rocq": False},
+                f"unexpected check-graded-erasure call: {mock_ge.call_args}",
+            )
+            ensure(json.loads(out) == ge_rep, "check-graded-erasure stdout mismatch")
+
+        gc_rep: dict[str, object] = {"unit": "graded_core_closure", "module": "GradedCoreClosure"}
+        with patch.object(graded_core_closure, "qualify_graded_core_closure", return_value=gc_rep) as mock_gc:
+            code, out, err = _invoke(["check-graded-core", "--no-rocq"])
+            ensure(code == 0 and not err, f"check-graded-core dispatch failed: {err}")
+            ensure(
+                mock_gc.call_args.args == (ROOT,)
+                and mock_gc.call_args.kwargs == {"replay_rocq": False},
+                f"unexpected check-graded-core call: {mock_gc.call_args}",
+            )
+            ensure(json.loads(out) == gc_rep, "check-graded-core stdout mismatch")
+
+        rc_dir = temp_dir / "rel_closure"
+        rc_rep: dict[str, object] = {"schema": 1, "item": "Q25bc", "accepted_locally": True}
+        with patch.object(release_closure, "qualify_release_closure", return_value=rc_rep) as mock_rc:
+            code, out, err = _invoke(["qualify-release-closure", "--output", str(rc_dir), "--no-rocq"])
+            ensure(code == 0 and not err, f"qualify-release-closure dispatch failed: {err}")
+            ensure(
+                mock_rc.call_args.args == (ROOT,)
+                and mock_rc.call_args.kwargs == {"output_dir": rc_dir, "replay_rocq": False},
+                f"unexpected qualify-release-closure call: {mock_rc.call_args}",
+            )
+            ensure(json.loads(out) == rc_rep, "qualify-release-closure stdout mismatch")
+
+        mr_rep: dict[str, object] = {"schema": 1, "item": "Q25bd", "accepted": False}
+        with patch.object(maintenance_rehearsal, "rehearse_maintenance_cycle", return_value=mr_rep) as mock_mr:
+            code, out, err = _invoke(["rehearse-maintenance", "--no-rocq"])
+            ensure(code == 1 and not err, f"rejected rehearse-maintenance should exit 1, got {code}: {err}")
+            ensure(
+                mock_mr.call_args.args == (ROOT,)
+                and mock_mr.call_args.kwargs == {"replay_rocq": False},
+                f"unexpected rehearse-maintenance call: {mock_mr.call_args}",
+            )
+            ensure(json.loads(out) == mr_rep, "rehearse-maintenance stdout mismatch")
+
+        handoff_out = temp_dir / "handoff.json"
+        fake_sim = temp_dir / "sail_sim"
+        fake_prof = temp_dir / "profile.json"
+        vh_rep: dict[str, object] = {"schema": 1, "scope": "holdfast-verifiedos-handoff-v1"}
+        vh_ver: dict[str, object] = {"schema": 1, "status": "matched"}
+        with (
+            patch.object(verifiedos_handoff, "build_verifiedos_handoff", return_value=vh_rep) as mock_vh_build,
+            patch.object(verifiedos_handoff, "verify_verifiedos_handoff", return_value=vh_ver) as mock_vh_verify,
+        ):
+            code, out, err = _invoke([
+                "verifiedos-handoff",
+                "--output",
+                str(handoff_out),
+                "--verify",
+                str(handoff_out),
+                "--ccomp",
+                str(fake_ccomp),
+                "--simulator",
+                str(fake_sim),
+                "--profile",
+                str(fake_prof),
+                "--live",
+                "--no-rocq",
+            ])
+            ensure(code == 0 and not err, f"verifiedos-handoff dispatch failed: {err}")
+            ensure(
+                mock_vh_build.call_args.args == (ROOT,)
+                and mock_vh_build.call_args.kwargs == {
+                    "output_path": handoff_out,
+                    "ccomp_path": fake_ccomp,
+                    "simulator_path": fake_sim,
+                    "profile_path": fake_prof,
+                    "run_live_checks": True,
+                    "replay_rocq": False,
+                },
+                f"unexpected verifiedos-handoff build call: {mock_vh_build.call_args}",
+            )
+            ensure(
+                mock_vh_verify.call_args.args == (ROOT, handoff_out),
+                f"unexpected verifiedos-handoff verify call: {mock_vh_verify.call_args}",
+            )
+            ensure(json.loads(out) == vh_ver, "verifiedos-handoff stdout mismatch")
 
 
 def _qualify_copy_service_cli_end_to_end() -> None:
@@ -281,6 +405,83 @@ def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
                 ensure(cc_compile.get("exit_code") == 0, f"lower-sync --ccomp bad exit on {label}: {cc_compile!r}")
 
 
+def _phase2_readiness_cli_end_to_end() -> None:
+    ccomp_args = ["--ccomp", str(VERIFIEDOS_CCOMP)] if VERIFIEDOS_CCOMP.is_file() else []
+
+    code_fe, out_fe, err_fe = _invoke(["check-frontend-correspondence", "--no-rocq", *ccomp_args])
+    ensure(code_fe == 0 and not err_fe, f"check-frontend-correspondence failed ({code_fe}): {err_fe}")
+    fe_payload = json.loads(out_fe)
+    ensure(fe_payload.get("item") == "Q25at" and fe_payload.get("accepted") is True, f"bad fe: {fe_payload!r}")
+
+    code_ll, out_ll, err_ll = _invoke(["check-lending-loops", "--no-rocq", *ccomp_args])
+    ensure(code_ll == 0 and not err_ll, f"check-lending-loops failed ({code_ll}): {err_ll}")
+    ll_payload = json.loads(out_ll)
+    ensure(ll_payload.get("item") == "Q25fa" and ll_payload.get("accepted") is True, f"bad ll: {ll_payload!r}")
+
+    code_ge, out_ge, err_ge = _invoke(["check-graded-erasure", "--no-rocq", *ccomp_args])
+    ensure(code_ge == 0 and not err_ge, f"check-graded-erasure failed ({code_ge}): {err_ge}")
+    ge_payload = json.loads(out_ge)
+    ensure(ge_payload.get("item") == "Q25be" and ge_payload.get("accepted") is True, f"bad ge: {ge_payload!r}")
+
+    code_gc, out_gc, err_gc = _invoke(["check-graded-core", "--no-rocq"])
+    ensure(code_gc == 0 and not err_gc, f"check-graded-core failed ({code_gc}): {err_gc}")
+    gc_payload = json.loads(out_gc)
+    ensure(
+        gc_payload.get("unit") == "graded_core_closure" and gc_payload.get("module") == "GradedCoreClosure",
+        f"bad gc: {gc_payload!r}",
+    )
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-vos-phase2-cli-") as temporary:
+        temp_dir = Path(temporary)
+        closure_dir = temp_dir / "release-closure"
+        code_rc, out_rc, err_rc = _invoke([
+            "qualify-release-closure",
+            "--no-rocq",
+            "--output",
+            str(closure_dir),
+        ])
+        ensure(code_rc == 0 and not err_rc, f"qualify-release-closure failed ({code_rc}): {err_rc}")
+        rc_payload = json.loads(out_rc)
+        ensure(
+            rc_payload.get("item") == "Q25bc"
+            and rc_payload.get("accepted_locally") is True
+            and (closure_dir / "manifest.json").is_file(),
+            f"bad rc: {rc_payload!r}",
+        )
+
+        code_mr, out_mr, err_mr = _invoke(["rehearse-maintenance", "--no-rocq"])
+        ensure(code_mr == 0 and not err_mr, f"rehearse-maintenance failed ({code_mr}): {err_mr}")
+        mr_payload = json.loads(out_mr)
+        ensure(mr_payload.get("item") == "Q25bd" and mr_payload.get("accepted") is True, f"bad mr: {mr_payload!r}")
+
+        handoff_file = temp_dir / "handoff.json"
+        code_vh, out_vh, err_vh = _invoke([
+            "verifiedos-handoff",
+            "--output",
+            str(handoff_file),
+            "--verify",
+            str(handoff_file),
+        ])
+        ensure(code_vh == 0 and not err_vh, f"verifiedos-handoff failed ({code_vh}): {err_vh}")
+        vh_payload = json.loads(out_vh)
+        ensure(
+            vh_payload.get("status") == "matched"
+            and vh_payload.get("production_admission") is False
+            and vh_payload.get("artifact_accepted") is False
+            and vh_payload.get("full_machine_refinement_closed") is False,
+            f"bad vh: {vh_payload!r}",
+        )
+
+        tampered = json.loads(handoff_file.read_text(encoding="utf-8"))
+        tampered["production_admission"] = True
+        handoff_file.write_text(json.dumps(tampered, indent=2) + "\n", encoding="utf-8")
+        code_bad_vh, _, err_bad_vh = _invoke(["verifiedos-handoff", "--verify", str(handoff_file)])
+        ensure(
+            code_bad_vh == 1 and "FAIL holdfast-parser" in err_bad_vh,
+            f"tampered handoff should fail with exit 1, got {code_bad_vh}: {err_bad_vh}",
+        )
+
+
 def cases() -> list[Case]:
     return [
         Case(
@@ -300,6 +501,11 @@ def cases() -> list[Case]:
         Case(
             "holdfast-parser emit-sync-dwarf, inspect-lowering, and lower-sync --ccomp end-to-end",
             _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end,
+            lane="toolchain",
+        ),
+        Case(
+            "holdfast-parser phase-2 VerifiedOS readiness subcommands end-to-end",
+            _phase2_readiness_cli_end_to_end,
             lane="toolchain",
         ),
     ]

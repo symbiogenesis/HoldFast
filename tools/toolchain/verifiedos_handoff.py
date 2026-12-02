@@ -156,14 +156,14 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         module_path="tools/toolchain/release_closure.py",
         import_name="toolchain.release_closure",
         cli_command="python3 tools/run.py holdfast-parser qualify-release-closure",
-        default_status="pending-local-producer",
+        default_status="local-qualified-pending-external",
     ),
     ProducerSpec(
         item="Q25bd",
-        module_path="tools/toolchain/release_maintenance.py",
-        import_name="toolchain.release_maintenance",
-        cli_command="python3 tools/run.py holdfast-parser check-release-maintenance",
-        default_status="pending-local-producer",
+        module_path="tools/toolchain/maintenance_rehearsal.py",
+        import_name="toolchain.maintenance_rehearsal",
+        cli_command="python3 tools/run.py holdfast-parser rehearse-maintenance",
+        default_status="local-qualified-pending-external",
     ),
     ProducerSpec(
         item="Q25be",
@@ -171,7 +171,7 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         import_name="toolchain.graded_source",
         cli_command="python3 tools/run.py holdfast-parser check-grades",
         default_status="local-partial-pending-external",
-        optional_sibling_paths=("tools/toolchain/graded_laws.py",),
+        optional_sibling_paths=("tools/toolchain/graded_lowering_erasure.py",),
     ),
     ProducerSpec(
         item="Q25cd",
@@ -186,7 +186,10 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         import_name="toolchain.loans",
         cli_command="python3 tools/run.py holdfast-borrow-compare",
         default_status="local-partial-pending-external",
-        optional_sibling_paths=("tools/toolchain/loop_borrowing.py",),
+        optional_sibling_paths=(
+            "tools/toolchain/loop_borrowing.py",
+            "tools/toolchain/lending_loop_lowering.py",
+        ),
     ),
     ProducerSpec(
         item="Q25cq",
@@ -222,7 +225,7 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         import_name="toolchain.elaboration_conversion_trial",
         cli_command="python3 tools/run.py holdfast-parser benchmark-elaboration",
         default_status="local-partial-pending-external",
-        optional_sibling_paths=("tools/toolchain/graded_core_review.py",),
+        optional_sibling_paths=("tools/toolchain/graded_core_closure.py",),
     ),
 )
 
@@ -352,18 +355,42 @@ def _probe_optional_sibling(
     if import_name is None:
         return None
     module = importlib.import_module(import_name)
-    for attr in ("qualify_release_closure", "qualify_release_maintenance", "qualify", "run_spec"):
+    for attr in (
+        "qualify_frontend_correspondence",
+        "qualify_graded_lowering_erasure",
+        "qualify_lending_loop_lowering",
+        "qualify_graded_core_closure",
+        "qualify_release_closure",
+        "rehearse_maintenance_cycle",
+        "qualify",
+        "run_spec",
+    ):
         fn = getattr(module, attr, None)
         if not callable(fn):
             continue
         callable_fn = cast("Callable[..., object]", fn)
         if attr == "run_spec":
             result = callable_fn(None)
-        elif attr == "qualify":
+        elif attr in (
+            "qualify_frontend_correspondence",
+            "qualify_graded_lowering_erasure",
+            "qualify_lending_loop_lowering",
+            "qualify",
+        ):
             result = callable_fn(root, ccomp_path=ccomp_path, replay_rocq=replay_rocq)
+        elif attr in (
+            "qualify_graded_core_closure",
+            "qualify_release_closure",
+            "rehearse_maintenance_cycle",
+        ):
+            result = callable_fn(root, replay_rocq=replay_rocq)
         else:
             result = callable_fn(root)
-        accepted = result.get("accepted") if isinstance(result, Mapping) else True
+        accepted = (
+            result.get("accepted", result.get("accepted_locally", True))
+            if isinstance(result, Mapping)
+            else True
+        )
         return {
             "module": import_name,
             "entrypoint": attr,
@@ -459,20 +486,35 @@ def _run_producer_live_check(
     if spec.item == "Q25em":
         res = cast("dict[str, object]", _call_attr(module, "qualify_release_effects", root, replay_rocq=replay_rocq))
         return {"ran": True, "accepted": bool(res["accepted"])}
-    if spec.item == "Q25au":
-        digest = str(_call_attr(module, "producer_digest", root))
-        return {"ran": True, "accepted": bool(digest), "producer_digest": digest}
-    if spec.item == "Q25fd":
-        rows = cast("list[object]", _call_attr(module, "trials", 4))
-        return {"ran": True, "accepted": bool(rows), "trial_count": len(rows)}
-
     sibling_results: dict[str, object] = {}
     for sibling in spec.optional_sibling_paths:
         probed = _probe_optional_sibling(root, sibling, ccomp_path=ccomp_path, replay_rocq=replay_rocq)
         if probed is not None:
             sibling_results[sibling] = probed
 
-    for attr in ("qualify_release_closure", "qualify_release_maintenance", "qualify", "run_spec"):
+    if spec.item == "Q25bc":
+        res = cast("dict[str, object]", _call_attr(module, "qualify_release_closure", root, replay_rocq=replay_rocq))
+        return {
+            "ran": True,
+            "accepted": bool(res.get("accepted_locally", False)),
+            "artifact_count": res.get("artifact_count"),
+            "siblings": sibling_results,
+        }
+    if spec.item == "Q25bd":
+        res = cast("dict[str, object]", _call_attr(module, "rehearse_maintenance_cycle", root, replay_rocq=replay_rocq))
+        return {
+            "ran": True,
+            "accepted": bool(res.get("accepted", False)),
+            "siblings": sibling_results,
+        }
+    if spec.item == "Q25au":
+        digest = str(_call_attr(module, "producer_digest", root))
+        return {"ran": True, "accepted": bool(digest), "producer_digest": digest, "siblings": sibling_results}
+    if spec.item == "Q25fd":
+        rows = cast("list[object]", _call_attr(module, "trials", 4))
+        return {"ran": True, "accepted": bool(rows), "trial_count": len(rows), "siblings": sibling_results}
+
+    for attr in ("qualify", "run_spec"):
         fn = getattr(module, attr, None)
         if callable(fn):
             callable_fn = cast("Callable[..., object]", fn)
