@@ -3605,8 +3605,9 @@ previous target records differ from the checked call sites.
 [Release effect controls](../../tools/tests/test_holdfast_release_effects.py)
 
 The `--bundle` option publishes the exact Gallina and the source- and lock-bound
-effect receipt in one output after successful Rocq replay. The missing export
-bound and no-replay controls preserve the previous bundle. The copy-service
+effect receipt in one output after successful Rocq replay and a fresh input
+check. The missing export bound, no-replay and changed-input controls preserve
+the previous bundle. The copy-service
 evolution fixture checks its explicit source and destination footprints and
 inferred sibling helper in the locked candidate. The full authored copy-service
 program reaches a refusal at a shift whose operand widens a byte read from a
