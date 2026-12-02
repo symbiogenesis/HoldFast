@@ -40,7 +40,7 @@ from toolchain._isolated_worker import (
 )
 from toolchain.ast import source_text
 from toolchain.atomic import atomic_path, publish_report
-from toolchain.hashing import file_sha256, read_bounded
+from toolchain.hashing import file_sha256, installed_library_hashes, read_bounded
 from toolchain.hashing import sha256_bytes as _sha256
 
 VERSION_GUARD = f"require_{menhir_fork.GENERATOR_VERSION}"
@@ -1252,22 +1252,9 @@ def _runtime(directory: Path, steps: list[dict[str, object]]) -> dict[str, objec
         path = Path(found[1]).resolve()
         if path != directory.resolve():
             roots.add(path)
-    minimal = sorted(path for path in roots
-                     if not any(path != other and path.is_relative_to(other) for other in roots))
-    inventory_paths: list[Path] = []
-    for root in minimal:
-        if not root.is_dir():
-            raise ValueError("Menhir support installed library root is missing")
-        for path in sorted(root.rglob("*")):
-            if path.is_symlink() and path.is_dir():
-                raise ValueError("Menhir support installed library has a directory alias")
-            if path.is_file():
-                inventory_paths.append(path)
-    if not inventory_paths:
+    files = installed_library_hashes(roots, "Menhir support installed library")
+    if not files:
         raise ValueError("Menhir support installed library inventory is empty")
-    with ThreadPoolExecutor(max_workers=min(16, os.process_cpu_count() or 1, len(inventory_paths))) as pool:
-        digests = list(pool.map(file_sha256, inventory_paths))
-    files = dict(zip((str(path) for path in inventory_paths), digests, strict=True))
     return {"config": config, "load_path": load_path, "files_sha256": files}
 
 

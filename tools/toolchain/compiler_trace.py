@@ -24,7 +24,7 @@ MAX_TRACE_BYTES = 2_097_152
 MAX_DEPTH = 64
 MAX_TIME = 2**53 - 1
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
-_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+_IDENTIFIER = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*")
 type Object = dict[str, object]
 
 
@@ -299,6 +299,7 @@ def validate(document: object, source: bytes, producer: str, *, require_complete
     ordered_names: list[str] = []
     declarations: list[tuple[int, int]] = []
     previous_site = (0, 0)
+    source_lines: list[str] | None = None
     for item in events:
         _require(isinstance(item, dict), "event must be an object")
         event = cast("Object", item)
@@ -320,7 +321,12 @@ def validate(document: object, source: bytes, producer: str, *, require_complete
             _require(end <= MAX_TIME, "overflowing span")
             name = cast("str", event["name"])
             if name == "declaration":
-                site = _declaration_site(event["args"], source)
+                if source_lines is None:
+                    try:
+                        source_lines = source.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+                    except UnicodeDecodeError as error:
+                        raise ValueError("declaration source is not UTF-8") from error
+                site = _declaration_site(event["args"], source_lines)
                 _require(site > previous_site, "declaration sites are duplicated or out of source order")
                 previous_site = site
                 declarations.append((start, end))
@@ -360,7 +366,7 @@ def validate(document: object, source: bytes, producer: str, *, require_complete
     return manifest
 
 
-def _declaration_site(value: object, source: bytes) -> tuple[int, int]:
+def _declaration_site(value: object, lines: list[str]) -> tuple[int, int]:
     _require(isinstance(value, dict), "invalid declaration details")
     details = cast("Object", value)
     _require(set(details) == {"name", "kind", "line", "column"}, "unsupported declaration details")
@@ -371,16 +377,9 @@ def _declaration_site(value: object, source: bytes) -> tuple[int, int]:
     _require(all(type(value) is int and 1 <= value <= 65_536 for value in (line, column)),
              "invalid declaration coordinates")
     line, column = cast("int", line), cast("int", column)
-    try:
-        lines = source.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    except UnicodeDecodeError as error:
-        raise ValueError("declaration source is not UTF-8") from error
     _require(line <= len(lines), "declaration line outside source")
-    tail = lines[line - 1][column - 1:]
-    match = re.match(r"[A-Za-z_][A-Za-z0-9_]*", tail)
-    _require(match is not None and match.group() == name
-             and (column == 1 or not re.match(r"[A-Za-z0-9_]", lines[line - 1][column - 2])),
-             "declaration name does not match its source site")
+    match = _IDENTIFIER.match(lines[line - 1], column - 1)
+    _require(match is not None and match.group() == name, "declaration name does not match its source site")
     return line, column
 
 

@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Working-directory independence and external identity controls for Rocq receipts."""
 
+import hashlib
+import tempfile
 from pathlib import Path
 
 from tests.harness import Case, ensure, raises
 from toolchain import elaboration_check as replay
+from toolchain.hashing import installed_library_hashes
 
 
 def _directory_identity() -> None:
@@ -28,5 +31,26 @@ def _directory_identity() -> None:
             replay._load_path_identity(malformed, Path("/qualification-a"))
 
 
+def _installed_libraries() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        nested = root / "theories"
+        nested.mkdir()
+        unit = nested / "Nat.vo"
+        alias = root / "Alias.vo"
+        alias.symlink_to(unit)
+        roots = {root, nested}
+        for content in (b"old", b"new"):
+            unit.write_bytes(content)
+            entries = installed_library_hashes(roots, "test library")
+            expected = hashlib.sha256(content).hexdigest()
+            ensure(list(entries.items()) == [(str(alias), expected), (str(unit), expected)],
+                   "library inventory lost a file alias, its order or its current bytes")
+        (root / "elsewhere").symlink_to(nested, target_is_directory=True)
+        with raises(ValueError, msg="a directory alias entered the proof inventory"):
+            installed_library_hashes(roots, "test library")
+
+
 def cases() -> list[Case]:
-    return [Case("qualification cwd normalization preserves external load-path identity", _directory_identity)]
+    return [Case("qualification cwd normalization preserves external load-path identity", _directory_identity),
+            Case("installed proof library inventory binds current files and aliases", _installed_libraries, lane="guest")]

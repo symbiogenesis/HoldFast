@@ -36,8 +36,7 @@ let make kind first last fields children =
 
 let array nodes = Array (List.map (fun node -> node.syntax) nodes)
 
-let string_json value =
-  let out = Buffer.create (String.length value + 2) in
+let write_string out value =
   Buffer.add_char out '"';
   String.iter (function
     | '"' -> Buffer.add_string out "\\\""
@@ -48,12 +47,11 @@ let string_json value =
     | character when Char.code character < 32 ->
         Buffer.add_string out (Printf.sprintf "\\u%04x" (Char.code character))
     | character -> Buffer.add_char out character) value;
-  Buffer.add_char out '"';
-  Buffer.contents out
+  Buffer.add_char out '"'
 
 let rec write_json out = function
   | Null -> Buffer.add_string out "null"
-  | String value -> Buffer.add_string out (string_json value)
+  | String value -> write_string out value
   | Number value -> Buffer.add_string out (string_of_int value)
   | Boolean value -> Buffer.add_string out (if value then "true" else "false")
   | Array values ->
@@ -66,7 +64,7 @@ let rec write_json out = function
       Buffer.add_char out '{';
       List.iteri (fun index (key, value) ->
         if index > 0 then Buffer.add_char out ',';
-        Buffer.add_string out (string_json key);
+        write_string out key;
         Buffer.add_char out ':';
         write_json out value) fields;
       Buffer.add_char out '}'
@@ -112,7 +110,10 @@ let diagnostic source kind offset message =
                      ("column", Number column); ("message", String message)]))
 
 let write_batch (code, payload) =
-  output_string stdout (string_of_int code ^ " " ^ payload ^ "\n");
+  output_string stdout (string_of_int code);
+  output_char stdout ' ';
+  output_string stdout payload;
+  output_char stdout '\n';
   flush stdout
 
 let write_single (code, payload) =

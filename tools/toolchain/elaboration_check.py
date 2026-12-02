@@ -32,7 +32,7 @@ from toolchain import (
     parser as holdfast_parser,
 )
 from toolchain.atomic import publish_report
-from toolchain.hashing import file_sha256
+from toolchain.hashing import file_sha256, installed_library_hashes
 from toolchain.hashing import sha256_bytes as _sha256
 
 TIMEOUT = 120
@@ -2015,22 +2015,9 @@ def _runtime(directory: Path, steps: list[dict[str, object]]) -> dict[str, objec
     roots.add(Path(where).resolve())
     additional, identity = _load_path_identity(listing, directory)
     roots.update(additional)
-    minimal = sorted(path for path in roots
-                     if not any(path != other and path.is_relative_to(other) for other in roots))
-    paths: list[Path] = []
-    for root in minimal:
-        if not root.is_dir():
-            raise ValueError("HoldFast replay library root is missing")
-        for path in sorted(root.rglob("*")):
-            if path.is_symlink() and path.is_dir():
-                raise ValueError("HoldFast replay library has a directory alias")
-            if path.is_file():
-                paths.append(path)
-    if not paths:
+    files = installed_library_hashes(roots, "HoldFast replay library")
+    if not files:
         raise ValueError("HoldFast replay runtime inventory is empty")
-    with ThreadPoolExecutor(max_workers=min(16, os.process_cpu_count() or 1, len(paths))) as pool:
-        digests = list(pool.map(file_sha256, paths))
-    files = dict(zip((str(path) for path in paths), digests, strict=True))
     return {"config": config, "load_path": identity, "files_sha256": files}
 
 
