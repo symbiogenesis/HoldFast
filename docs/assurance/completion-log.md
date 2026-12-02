@@ -3034,6 +3034,19 @@ refuse an incompatible callback index, a mismatched branch and a use of an
 equality from a sibling arm.
 [Indexed-union replay](../../tools/tests/test_holdfast_indexed_union.py)
 
+The indexed-union replay also checks transport from an enclosing index to the
+constructor's index. Independent Rocq consumers exercise a symbolic predecessor,
+a fixed index and nested matches with two equations. Source-level reflexivity
+checks reduction, and wrong-index and sibling-arm controls refuse.
+[Indexed-union replay](../../tools/tests/test_holdfast_indexed_union.py)
+
+The composed indexed replay checks both branches of a caller that reads a live
+slice after changing a disjoint byte. The vector of sampled bytes is transported
+to the constructor's extent for an exact-grade call. Kernel replay checks the
+selected byte and all three post-state bytes. Isolated edits refuse an insufficient
+grade, an incompatible extent and a write overlapping the live slice.
+[Composed replay](../../tools/toolchain/elaboration_check.py#fixtures)
+
 The composed Span replay holds a read-only slice live across a disjoint
 update. The emitted function passes two bytes through a length-indexed vector
 with checked exact computation grades. Both bounded indices replay in Rocq
@@ -4677,6 +4690,14 @@ reports separation on the remaining path. Either failing conjunct of
 overlap remains possible. A reassignment invalidates a positive offset proved
 on a false edge.
 [Failure-edge controls](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
+
+The comparison-chain source CFG makes established separation available to a
+later operand and records each failed comparison on its own edge. The controls
+accept disjoint exclusive arguments evaluated after an establishing comparison
+and separate indices after either failure of `i == j == i`. An intervening
+exclusive call that writes an index withdraws the earlier separation, and the
+subsequent potentially overlapping arguments trigger a conflict.
+[Comparison-chain controls](../../tools/tests/test_holdfast_loans.py#_lowered_proved_facts_and_richer_guards)
 
 The paired Rust fixture uses edition 2024 and `nightly-2026-11-20` on Windows
 ARM64 (`6905905bb7727fd0f9223f5fdc9ad4e62236d5a2`). With each of

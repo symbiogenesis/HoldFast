@@ -564,6 +564,14 @@ and the caller's post-state. Three source edits exercise an insufficient
 grade, a mismatched index and a write overlapping the live slice.
 [Replay fixtures](../../tools/toolchain/elaboration_check.py#fixtures)
 
+The indexed variant selects a different read-only slice on each branch and
+updates a disjoint owner byte before reading the slice. Each indexed-union
+arm transports the sampled vector to its constructor's extent before calling
+the exact-grade function. Rocq checks the selected byte and all three owner
+bytes for both branches. The nearby refusals change the computation allowance,
+the constructor-specific extent or the write's byte offset.
+[Replay fixtures](../../tools/toolchain/elaboration_check.py#fixtures)
+
 Each `assert`, including its `by` steps, emits a span-indexed
 Gallina definition for the assumption audit. The natural-bound checker
 combines comparisons in scope, including negated guards, through Rocq
