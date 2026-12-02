@@ -23,6 +23,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
@@ -122,6 +124,94 @@ def _unit_imports(gallina: str) -> list[str]:
                 seen.add(token)
                 imports.append(token)
     return imports
+
+
+def _toposort_rocq_units(root: Path, tracked: Sequence[str]) -> list[str]:
+    """Topologically sort tracked ``tools/rocq/*.v`` paths by local ``Require`` edges."""
+    stem_to_rel: dict[str, str] = {}
+    for rel in tracked:
+        stem = Path(rel).stem
+        if stem in stem_to_rel:
+            raise ValueError(f"duplicate Rocq unit stem {stem!r}: {stem_to_rel[stem]} vs {rel}")
+        stem_to_rel[stem] = rel
+
+    deps: dict[str, list[str]] = {}
+    for rel in tracked:
+        stem = Path(rel).stem
+        text = (root / rel).read_text(encoding="utf-8")
+        deps[stem] = [
+            imp
+            for imp in _unit_imports(text)
+            if imp in stem_to_rel and imp != stem
+        ]
+
+    state: dict[str, int] = {}
+    ordered: list[str] = []
+
+    def visit(stem: str) -> None:
+        cur = state.get(stem, 0)
+        if cur == 2:
+            return
+        if cur == 1:
+            raise ValueError(f"cyclic Rocq unit dependency involving {stem}")
+        state[stem] = 1
+        for dep in sorted(deps[stem]):
+            visit(dep)
+        state[stem] = 2
+        ordered.append(stem_to_rel[stem])
+
+    for rel in sorted(tracked):
+        visit(Path(rel).stem)
+    return ordered
+
+
+def replay_full_rocq_tree(root: Path) -> dict[str, object]:
+    """Compile every tracked ``tools/rocq/*.v`` unit from a clean temp dir and audit via ``rocqchk``."""
+    t_start = time.perf_counter()
+    tracked = _tracked_rocq_files(root)
+    if not tracked:
+        raise RuntimeError(f"no tools/rocq/*.v files found under {root}")
+    ordered_rels = _toposort_rocq_units(root, tracked)
+
+    expected_sha256 = carrier_sha256()
+    carrier_src = carrier_bytes()
+    compiler = [*proofenv.rocq_command(), "-q"]
+    solver_ledger.check_prover_flags(compiler)
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25fd-full-tree-") as tmp:
+        tmp_dir = Path(tmp)
+        carrier_path = tmp_dir / f"{CARRIER_UNIT}.v"
+        carrier_path.write_bytes(carrier_src)
+        verified_sha256 = verify_carrier_digest(carrier_path, expected_sha256)
+        if verified_sha256 != expected_sha256:
+            raise ValueError(
+                f"{CARRIER_UNIT} SHA-256 mismatch: expected {expected_sha256}, got {verified_sha256}"
+            )
+
+        units: list[tuple[str, bytes]] = [(f"{CARRIER_UNIT}.v", carrier_src)]
+        units.extend((Path(rel).name, (root / rel).read_bytes()) for rel in ordered_rels)
+
+        rocq_cache.materialize_units(tmp_dir, units, compiler=compiler)
+        unit_names = [Path(name).stem for name, _ in units]
+        rocqchk_axioms = rocq_cache.check_kernel(
+            tmp_dir,
+            unit_names,
+            allowed_axioms=(),
+        )
+        if rocqchk_axioms:
+            raise ValueError(
+                f"full-tree rocqchk reported unexpected axioms: {rocqchk_axioms!r}"
+            )
+
+    elapsed_s = round(time.perf_counter() - t_start, 3)
+    return {
+        "unit_count": len(unit_names),
+        "tracked_count": len(ordered_rels),
+        "unit_names": unit_names,
+        "carrier_sha256": expected_sha256,
+        "rocqchk_axioms": rocqchk_axioms,
+        "elapsed_s": elapsed_s,
+    }
 
 
 def audit_rocq_tree(root: Path) -> dict[str, object]:
@@ -280,7 +370,12 @@ def prior_work_comparison() -> list[dict[str, object]]:
     ]
 
 
-def qualify_graded_core_closure(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
+def qualify_graded_core_closure(
+    root: Path,
+    *,
+    replay_rocq: bool = True,
+    full_tree: bool = False,
+) -> dict[str, object]:
     """Run all five Q25fd closure checks and return a structured qualification report."""
     closure_path = root / "tools" / "rocq" / f"{CLOSURE_UNIT}.v"
     if not closure_path.is_file():
@@ -351,6 +446,15 @@ def qualify_graded_core_closure(root: Path, *, replay_rocq: bool = True) -> dict
             "audited_theorem_count": len(AUDITED_THEOREMS),
         }
 
+    full_tree_replay: dict[str, object]
+    if replay_rocq and full_tree:
+        full_tree_replay = {
+            "replayed": True,
+            **replay_full_rocq_tree(root),
+        }
+    else:
+        full_tree_replay = {"replayed": False}
+
     comparison = prior_work_comparison()
     return {
         "unit": CLOSURE_UNIT,
@@ -367,6 +471,7 @@ def qualify_graded_core_closure(root: Path, *, replay_rocq: bool = True) -> dict
             "demand_changing_conv_theorem": "demand_changing_conv_refused",
         },
         "rocq_replay": rocq_replay,
+        "full_tree_replay": full_tree_replay,
         "prior_work_comparison": comparison,
     }
 
@@ -387,6 +492,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="Run static Rocq profile, carrier digest, and prior-work checks without invoking rocq/rocqchk.",
     )
     parser.add_argument(
+        "--full-tree",
+        action="store_true",
+        help="Compile and rocqchk-verify every tracked tools/rocq/*.v unit from a clean temp dir.",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Emit the qualification report as formatted JSON.",
@@ -402,20 +512,27 @@ def main(argv: list[str] | None = None) -> int:
     report = qualify_graded_core_closure(
         args.root.resolve(),
         replay_rocq=not args.no_replay_rocq,
+        full_tree=args.full_tree,
     )
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         rocq_info = cast("dict[str, object]", report["rocq_replay"])
         tree_info = cast("dict[str, object]", report["rocq_tree_audit"])
+        full_tree_info = cast("dict[str, object]", report["full_tree_replay"])
         importers = cast("list[str]", tree_info["carrier_importers"])
         digest = cast("str", report["carrier_sha256"])
+        full_tree_suffix = (
+            f", full_tree={full_tree_info['unit_count']} ({full_tree_info['elapsed_s']}s)"
+            if full_tree_info["replayed"]
+            else ""
+        )
         print(
             f"Q25fd {report['module']} ({report['line_count']} lines): "
             f"tracked_v={tree_info['tracked_count']}, "
             f"carrier_importers={len(importers)}, "
             f"carrier_sha256={digest[:12]}..., "
-            f"replayed={rocq_info['replayed']}"
+            f"replayed={rocq_info['replayed']}{full_tree_suffix}"
         )
     return 0
 
