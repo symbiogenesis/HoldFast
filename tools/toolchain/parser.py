@@ -634,15 +634,17 @@ def _read_batch_line(proc: subprocess.Popen[bytes], buf: bytearray) -> tuple[byt
     err_fd = proc.stderr.fileno()
     deadline = time.monotonic() + PARSE_TIMEOUT
     stderr_chunks: list[bytes] = []
+    searched = 0
     with selectors.DefaultSelector() as selector:
         selector.register(out_fd, selectors.EVENT_READ)
         selector.register(err_fd, selectors.EVENT_READ)
         while True:
-            newline = buf.find(b"\n")
+            newline = buf.find(b"\n", searched)
             if newline != -1:
                 line = bytes(buf[: newline + 1])
                 del buf[: newline + 1]
                 return line, b"".join(stderr_chunks)
+            searched = len(buf)
             if len(buf) > MAX_RESPONSE_BYTES + 32:
                 raise ValueError("native parser returned excessive output or unexpected standard error")
             remaining = deadline - time.monotonic()
