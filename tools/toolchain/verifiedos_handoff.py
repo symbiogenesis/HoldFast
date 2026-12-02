@@ -638,7 +638,16 @@ def _run_producer_live_check(
             "dict[str, object]",
             _call_attr(module, "run_proof_transfer_trial", root, replay_rocq=replay_rocq),
         )
-        return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
+        lock_audit = cast("dict[str, object]", res.get("lock_audit", {}))
+        rocq_audit = cast("dict[str, object]", res.get("rocq_audit", {}))
+        disposition = cast("dict[str, object]", res.get("disposition", {}))
+        accepted = bool(
+            res.get("trial") == "Q25cg"
+            and lock_audit.get("minimal_cic_closure_clean") is True
+            and (not replay_rocq or rocq_audit.get("zero_axioms") is True)
+            and bool(disposition.get("verdict"))
+        )
+        return {"ran": True, "accepted": accepted, "siblings": sibling_results}
     if spec.item == "Q25cx":
         meta_constr = importlib.import_module("toolchain.meta_construction")
         res = cast(

@@ -523,7 +523,11 @@ def _phase2_readiness_cli_end_to_end() -> None:
     code_pt, out_pt, err_pt = _invoke(["run-proof-transfer-trial", "--no-rocq"])
     ensure(code_pt == 0 and not err_pt, f"run-proof-transfer-trial failed ({code_pt}): {err_pt}")
     pt_payload = json.loads(out_pt)
-    ensure(pt_payload.get("item") == "Q25cg" and pt_payload.get("accepted") is True, f"bad pt: {pt_payload!r}")
+    pt_lock = cast("dict[str, object]", pt_payload.get("lock_audit", {}))
+    ensure(
+        pt_payload.get("trial") == "Q25cg" and pt_lock.get("minimal_cic_closure_clean") is True,
+        f"bad pt: {pt_payload!r}",
+    )
 
     code_ec, out_ec, err_ec = _invoke(["check-extension-clients", "--no-rocq", *ccomp_args])
     ensure(code_ec == 0 and not err_ec, f"check-extension-clients failed ({code_ec}): {err_ec}")
