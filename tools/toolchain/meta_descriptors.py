@@ -8,11 +8,13 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, cast
+from types import MappingProxyType
+from typing import Final, Literal, cast
 
 from toolchain import parser
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION: Final[int] = 1
+DESCRIPTION_PROTOCOL_SCHEMA: Final[int] = SCHEMA_VERSION
 
 type Visibility = Literal["public", "private", "internal"]
 type TypeKind = Literal["record", "union"]
@@ -331,6 +333,25 @@ class WireFormat:
         return _canonical_sha256(self.to_dict())
 
 
+def compute_descriptor_sha256(descriptor: TypeDescriptor) -> str:
+    """Recompute the canonical content-addressed SHA-256 digest of a TypeDescriptor."""
+    payload: dict[str, object] = {
+        "schema_version": descriptor.schema_version,
+        "type_id": descriptor.type_id,
+        "module": descriptor.module,
+        "name": descriptor.name,
+        "kind": descriptor.kind,
+        "visibility": descriptor.visibility,
+        "opaque": descriptor.opaque,
+        "generics": list(descriptor.generics),
+        "fields": [f.to_dict() for f in descriptor.fields],
+        "variants": [v.to_dict() for v in descriptor.variants],
+        "public_contracts": list(descriptor.public_contracts),
+        "source_sha256": descriptor.source_sha256,
+    }
+    return _canonical_sha256(payload)
+
+
 def _build_type_descriptor(
     *,
     module: str,
@@ -345,21 +366,7 @@ def _build_type_descriptor(
     source_sha256: str,
 ) -> TypeDescriptor:
     type_id = f"{module}.{name}"
-    payload = {
-        "schema_version": SCHEMA_VERSION,
-        "type_id": type_id,
-        "module": module,
-        "name": name,
-        "kind": kind,
-        "visibility": visibility,
-        "opaque": opaque,
-        "generics": list(generics),
-        "fields": [f.to_dict() for f in fields],
-        "variants": [v.to_dict() for v in variants],
-        "public_contracts": list(public_contracts),
-        "source_sha256": source_sha256,
-    }
-    return TypeDescriptor(
+    prelim = TypeDescriptor(
         schema_version=SCHEMA_VERSION,
         type_id=type_id,
         module=module,
@@ -372,7 +379,22 @@ def _build_type_descriptor(
         variants=variants,
         public_contracts=public_contracts,
         source_sha256=source_sha256,
-        descriptor_sha256=_canonical_sha256(payload),
+        descriptor_sha256="",
+    )
+    return TypeDescriptor(
+        schema_version=prelim.schema_version,
+        type_id=prelim.type_id,
+        module=prelim.module,
+        name=prelim.name,
+        kind=prelim.kind,
+        visibility=prelim.visibility,
+        opaque=prelim.opaque,
+        generics=prelim.generics,
+        fields=prelim.fields,
+        variants=prelim.variants,
+        public_contracts=prelim.public_contracts,
+        source_sha256=prelim.source_sha256,
+        descriptor_sha256=compute_descriptor_sha256(prelim),
     )
 
 
@@ -584,3 +606,148 @@ class DescriptorRegistry:
 
     def all_ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._by_id))
+
+
+@dataclass(frozen=True)
+class FrozenDescriptionProtocol:
+    """Frozen schema-1 typed introspection protocol snapshot and validation verdict."""
+
+    schema_version: int
+    type_ids: tuple[str, ...]
+    descriptors: Mapping[str, TypeDescriptor]
+    protocol_sha256: str
+    coherence_verified: bool
+    privacy_verified: bool
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "schema_version": self.schema_version,
+            "type_ids": list(self.type_ids),
+            "descriptors": {tid: self.descriptors[tid].to_dict() for tid in self.type_ids},
+            "protocol_sha256": self.protocol_sha256,
+            "coherence_verified": self.coherence_verified,
+            "privacy_verified": self.privacy_verified,
+        }
+
+
+def _validate_descriptor_entry(
+    descriptor: TypeDescriptor,
+    *,
+    requester_module: str | None,
+) -> None:
+    if descriptor.schema_version != DESCRIPTION_PROTOCOL_SCHEMA:
+        raise ValueError(
+            f"unsupported descriptor schema version {descriptor.schema_version}, "
+            f"expected {DESCRIPTION_PROTOCOL_SCHEMA}"
+        )
+    if not descriptor.module or not descriptor.name:
+        raise ValueError("descriptor requires non-empty module and name")
+    expected_id = f"{descriptor.module}.{descriptor.name}"
+    if descriptor.type_id != expected_id:
+        raise ValueError(
+            f"nominal type_id '{descriptor.type_id}' does not match '{expected_id}'"
+        )
+    expected_sha256 = compute_descriptor_sha256(descriptor)
+    if descriptor.descriptor_sha256 != expected_sha256:
+        raise ValueError(
+            f"non-deterministic or tampered descriptor_sha256 for '{descriptor.type_id}': "
+            f"expected {expected_sha256}, got {descriptor.descriptor_sha256}"
+        )
+    if requester_module is not None and requester_module != descriptor.module:
+        if descriptor.visibility != "public":
+            if (
+                not descriptor.opaque
+                or descriptor.fields
+                or descriptor.variants
+                or descriptor.public_contracts
+            ):
+                raise ValueError(
+                    f"non-public descriptor '{descriptor.type_id}' leaked structure to '{requester_module}'"
+                )
+        elif any(f.visibility != "public" for f in descriptor.fields):
+            raise ValueError(
+                f"descriptor '{descriptor.type_id}' leaked private field(s) to '{requester_module}'"
+            )
+
+
+def freeze_description_protocol(
+    descriptors: Sequence[TypeDescriptor] | Mapping[str, TypeDescriptor],
+    *,
+    requester_module: str | None = None,
+    unrelated_descriptors: Sequence[TypeDescriptor] = (),
+) -> FrozenDescriptionProtocol:
+    """Validate and freeze schema-1 typed descriptors under privacy and import coherence."""
+    if isinstance(descriptors, Mapping):
+        items = tuple(cast("Mapping[str, TypeDescriptor]", descriptors).values())
+    else:
+        items = tuple(descriptors)
+    if not items:
+        raise ValueError("freeze_description_protocol requires at least one descriptor")
+
+    base_registry = DescriptorRegistry()
+    for desc in items:
+        _validate_descriptor_entry(desc, requester_module=requester_module)
+        base_registry.register(desc)
+
+    synthetic_prefix = _build_type_descriptor(
+        module="__HoldFast.ProtocolSentinelPre",
+        name="UnrelatedSentinel",
+        kind="record",
+        visibility="public",
+        opaque=False,
+        generics=(),
+        fields=(FieldDescriptor(name="Tag", type_repr="u8", visibility="public"),),
+        variants=(),
+        public_contracts=(),
+        source_sha256="0" * 64,
+    )
+    synthetic_suffix = _build_type_descriptor(
+        module="__HoldFast.ProtocolSentinelPost",
+        name="UnrelatedSentinel",
+        kind="record",
+        visibility="public",
+        opaque=False,
+        generics=(),
+        fields=(FieldDescriptor(name="Tag", type_repr="u8", visibility="public"),),
+        variants=(),
+        public_contracts=(),
+        source_sha256="f" * 64,
+    )
+
+    unrelated_items = list(unrelated_descriptors)
+    for udesc in unrelated_items:
+        _validate_descriptor_entry(udesc, requester_module=requester_module)
+
+    extended_registry = DescriptorRegistry()
+    extended_registry.register(synthetic_prefix)
+    for udesc in unrelated_items:
+        extended_registry.register(udesc)
+    for desc in items:
+        extended_registry.register(desc)
+    extended_registry.register(synthetic_suffix)
+
+    sorted_descs = sorted(items, key=lambda d: d.type_id)
+    for desc in sorted_descs:
+        if base_registry.lookup(desc.type_id) != desc:
+            raise ValueError(f"base registry lookup corrupted for '{desc.type_id}'")
+        if extended_registry.lookup(desc.type_id) != desc:
+            raise ValueError(
+                f"unrelated imports altered qualified lookup for '{desc.type_id}'"
+            )
+
+    frozen_map: dict[str, TypeDescriptor] = {d.type_id: d for d in sorted_descs}
+    type_ids = tuple(frozen_map.keys())
+    protocol_sha256 = _canonical_sha256(
+        {
+            "schema_version": DESCRIPTION_PROTOCOL_SCHEMA,
+            "descriptors": {tid: frozen_map[tid].to_dict() for tid in type_ids},
+        }
+    )
+    return FrozenDescriptionProtocol(
+        schema_version=DESCRIPTION_PROTOCOL_SCHEMA,
+        type_ids=type_ids,
+        descriptors=MappingProxyType(frozen_map),
+        protocol_sha256=protocol_sha256,
+        coherence_verified=True,
+        privacy_verified=True,
+    )

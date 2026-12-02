@@ -5,39 +5,86 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from types import TracebackType
-from typing import Literal
+from typing import Final, Literal
 
-from toolchain import elaborate, parser
+from toolchain import (
+    elaborate,
+    first_slice,
+    parser,
+    proofenv,
+    rocq_cache,
+    solver_ledger,
+    sync_lowering,
+)
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import CheckedElaboration
+from toolchain.hashing import sha256_bytes
 from toolchain.meta_descriptors import (
+    DESCRIPTION_PROTOCOL_SCHEMA,
     SCHEMA_VERSION,
     TypeDescriptor,
     VariantDescriptor,
     WireField,
     WireFormat,
     WireVariant,
+    compute_descriptor_sha256,
+    freeze_description_protocol,
     reify_module_descriptors,
 )
 
 MAX_NODES = 4096
 MAX_DEPTH = 64
 
+META_HYGIENE_V: Final[Path] = Path(__file__).resolve().parents[1] / "rocq" / "meta_hygiene.v"
+VERIFIEDOS_CCOMP_PATH: Final[Path] = Path(
+    "/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp"
+)
+META_HYGIENE_THEOREMS: Final[tuple[str, ...]] = (
+    "type_id_eqb_refl",
+    "type_id_eqb_eq",
+    "type_id_eqb_neq",
+    "public_view_hides_private",
+    "client_view_hides_private",
+    "nominal_distinct_not_equal",
+    "coherent_lookup_prepend",
+    "coherent_lookup_append_some",
+    "coherent_lookup_append_absent",
+    "coherent_lookup_unrelated_import",
+    "renaming_preserves_typing",
+    "subst_preserves_typing",
+    "cross_stage_leak_refused",
+    "cbv_let_bind_single_eval",
+    "descriptor_copy_zero_authority",
+    "codec_roundtrip",
+    "codec_canonical",
+    "codec_rejects_oversized",
+    "codec_rejects_truncated",
+    "codec_rejects_bad_tag",
+    "dep_telescope_wf_preserved_by_rename",
+    "dep_telescope_subst_preserves_typing",
+    "hygienic_compose_preserves_effects_and_exits",
+    "closed_const_lift_sound",
+)
+
 type OwnershipKind = Literal["copyable", "owned", "loan", "capability", "static_desc"]
 type HygienicErrorKind = Literal[
     "binder_escape",
     "cross_stage_leak",
     "linear_duplication",
+    "dropped_obligation",
     "budget_exhausted",
     "opaque_type",
     "wire_mismatch",
     "unknown_type",
     "elaboration_failed",
+    "receipt_tampered",
 ]
 
 _LINEAR_OWNERSHIP: frozenset[str] = frozenset({"owned", "loan", "capability"})
@@ -83,6 +130,8 @@ class TypedFragment:
     free_binders: frozenset[int] = frozenset()
     binder_uses: Mapping[int, int] = field(default_factory=dict)
     captures: tuple[int, ...] = ()
+    exit_obligations: frozenset[str] = frozenset()
+    dependent_telescope: tuple[tuple[str, str], ...] = ()
     is_statement_block: bool = False
     node_count: int = 1
     depth: int = 1
@@ -353,6 +402,7 @@ class HygieneScope:
         *,
         effects: frozenset[str] = frozenset({"read", "write"}),
         ownership: OwnershipKind = "copyable",
+        exit_obligations: frozenset[str] = frozenset(),
         duplication_evidence: str | None = None,
     ) -> TypedFragment:
         """Construct a call expression with explicit effect and linear-use accounting."""
@@ -363,6 +413,8 @@ class HygieneScope:
         self._charge_nodes(nodes)
         all_free = frozenset().union(*(a.free_binders for a in args))
         all_effects = effects.union(*(a.effects for a in args))
+        all_exits = exit_obligations.union(*(a.exit_obligations for a in args))
+        all_telescope = tuple(row for a in args for row in a.dependent_telescope)
         arg_exprs = ", ".join(a.expr for a in args)
         return TypedFragment(
             expr=f"{callee}({arg_exprs})",
@@ -373,6 +425,8 @@ class HygieneScope:
             free_binders=all_free,
             binder_uses=merged_uses,
             captures=tuple(sorted(all_free)),
+            exit_obligations=all_exits,
+            dependent_telescope=all_telescope,
             node_count=nodes,
             depth=depth,
         )
@@ -392,6 +446,8 @@ class HygieneScope:
         self._charge_nodes(nodes)
         all_free = first.free_binders | second.free_binders
         all_effects = first.effects | second.effects
+        all_exits = first.exit_obligations | second.exit_obligations
+        all_telescope = (*first.dependent_telescope, *second.dependent_telescope)
         stage = Stage.RUNTIME if Stage.RUNTIME in {first.stage, second.stage} else Stage.STATIC
         ownership: OwnershipKind = (
             first.ownership
@@ -407,6 +463,169 @@ class HygieneScope:
             free_binders=all_free,
             binder_uses=merged_uses,
             captures=tuple(sorted(all_free)),
+            exit_obligations=all_exits,
+            dependent_telescope=all_telescope,
+            node_count=nodes,
+            depth=depth,
+        )
+
+    def dependent_bind(
+        self,
+        type_repr: str,
+        body_builder: Callable[[HygieneScope, TypedFragment], TypedFragment],
+        *,
+        binder_kind: Literal["pi", "sigma"] = "pi",
+        universe_level: int = 0,
+        stage: Stage | None = None,
+        ownership: OwnershipKind = "copyable",
+        name: str | None = None,
+        exit_obligations: frozenset[str] = frozenset(),
+        duplication_evidence: str | None = None,
+    ) -> TypedFragment:
+        """Construct a dependent Pi/Sigma binder row preserving telescopes and universe levels."""
+        if self._closed:
+            raise HygienicError("binder_escape", f"cannot bind inside closed scope {self.scope_id}")
+        if universe_level < 0:
+            raise HygienicError(
+                "elaboration_failed",
+                f"dependent binder universe level must be non-negative, got {universe_level}",
+            )
+        binder_stage = self.stage if stage is None else stage
+        bound_name = self.fresh_name() if name is None else name
+        with self.child_scope(stage=binder_stage) as inner:
+            bound = inner.bind(
+                type_repr,
+                stage=binder_stage,
+                ownership=ownership,
+                name=bound_name,
+            )
+            bound_ref = TypedFragment(
+                expr=bound.name,
+                type_repr=bound.type_repr,
+                stage=bound.stage,
+                ownership=bound.ownership,
+                effects=frozenset(),
+                free_binders=frozenset({bound.binder_id}),
+                binder_uses={bound.binder_id: 1},
+                captures=(bound.binder_id,),
+                node_count=1,
+                depth=1,
+            )
+            body_fragment = body_builder(inner, bound_ref)
+            inner.validate_fragment(body_fragment)
+            bound_uses = body_fragment.binder_uses.get(bound.binder_id, 0)
+            if (
+                bound.ownership in _LINEAR_OWNERSHIP
+                and bound_uses > 1
+                and duplication_evidence is None
+            ):
+                raise HygienicError(
+                    "linear_duplication",
+                    f"dependent binder '{bound.name}' ({bound.ownership}) used {bound_uses} times without duplication evidence",
+                )
+
+        remaining_free = body_fragment.free_binders - {bound.binder_id}
+        for free_id in remaining_free:
+            if self._lookup_binder(free_id) is None:
+                raise HygienicError(
+                    "binder_escape",
+                    f"dependent binder body leaked out-of-scope binder #{free_id}",
+                )
+
+        depth = body_fragment.depth + 1
+        self._check_depth(depth)
+        nodes = 1 + body_fragment.node_count
+        self._charge_nodes(nodes)
+        row_entry = (bound.name, f"{binder_kind}:u{universe_level}:{type_repr}")
+        binder_head = "Pi" if binder_kind == "pi" else "Sigma"
+        return TypedFragment(
+            expr=f"({binder_kind} ({bound.name} : {type_repr} /* u{universe_level} */) => {body_fragment.expr})",
+            type_repr=f"{binder_head}({bound.name} : {type_repr} @ u{universe_level}, {body_fragment.type_repr})",
+            stage=Stage.RUNTIME if Stage.RUNTIME in {binder_stage, body_fragment.stage} else Stage.STATIC,
+            ownership=body_fragment.ownership,
+            effects=body_fragment.effects,
+            free_binders=remaining_free,
+            binder_uses={bid: cnt for bid, cnt in body_fragment.binder_uses.items() if bid != bound.binder_id},
+            captures=tuple(b for b in body_fragment.captures if b != bound.binder_id),
+            exit_obligations=exit_obligations | body_fragment.exit_obligations,
+            dependent_telescope=(row_entry, *body_fragment.dependent_telescope),
+            is_statement_block=body_fragment.is_statement_block,
+            node_count=nodes,
+            depth=depth,
+        )
+
+    def compose_sequence(
+        self,
+        fragments: Sequence[TypedFragment],
+        *,
+        discharged_obligations: frozenset[str] = frozenset(),
+        discharge_evidence: Mapping[str, str] | None = None,
+        expected_exit_obligations: frozenset[str] | None = None,
+        duplication_evidence: str | None = None,
+    ) -> TypedFragment:
+        """Compose fragments sequentially while preserving captures, effects, and exit obligations."""
+        if self._closed:
+            raise HygienicError("binder_escape", f"cannot compose inside closed scope {self.scope_id}")
+        if not fragments:
+            self._charge_nodes(1)
+            return TypedFragment(
+                expr="()",
+                type_repr="Unit",
+                stage=self.stage,
+                ownership="copyable",
+                is_statement_block=True,
+                node_count=1,
+                depth=1,
+            )
+
+        merged_uses = self._merge_linear_uses(fragments, duplication_evidence=duplication_evidence)
+        for non_final in fragments[:-1]:
+            if non_final.ownership in _LINEAR_OWNERSHIP:
+                raise HygienicError(
+                    "dropped_obligation",
+                    f"cannot discard linear result '{non_final.expr}' ({non_final.ownership}) in sequence",
+                )
+
+        all_free = frozenset().union(*(f.free_binders for f in fragments))
+        ordered_captures = tuple(dict.fromkeys(cid for f in fragments for cid in f.captures))
+        all_effects = frozenset().union(*(f.effects for f in fragments))
+        all_exits = frozenset().union(*(f.exit_obligations for f in fragments))
+        all_telescope = tuple(row for f in fragments for row in f.dependent_telescope)
+
+        for ob in sorted(discharged_obligations & all_exits):
+            ev = None if discharge_evidence is None else discharge_evidence.get(ob)
+            if ev is None or ev == "":
+                raise HygienicError(
+                    "dropped_obligation",
+                    f"cannot drop linear exit obligation '{ob}' without discharge evidence",
+                )
+
+        remaining_exits = all_exits - discharged_obligations
+        if expected_exit_obligations is not None:
+            dropped = remaining_exits - expected_exit_obligations
+            if dropped:
+                raise HygienicError(
+                    "dropped_obligation",
+                    f"sequence dropped linear exit obligation(s): {', '.join(sorted(dropped))}",
+                )
+
+        depth = max((f.depth for f in fragments), default=0) + 1
+        self._check_depth(depth)
+        nodes = 1 + sum(f.node_count for f in fragments)
+        self._charge_nodes(nodes)
+        last = fragments[-1]
+        return TypedFragment(
+            expr=";\n".join(f.expr for f in fragments),
+            type_repr=last.type_repr,
+            stage=Stage.RUNTIME if any(f.stage == Stage.RUNTIME for f in fragments) else Stage.STATIC,
+            ownership=last.ownership,
+            effects=all_effects,
+            free_binders=all_free,
+            binder_uses=merged_uses,
+            captures=ordered_captures,
+            exit_obligations=remaining_exits,
+            dependent_telescope=all_telescope,
+            is_statement_block=True,
             node_count=nodes,
             depth=depth,
         )
@@ -482,10 +701,41 @@ def bind_cbv_argument(
         free_binders=arg_fragment.free_binders | remaining_free,
         binder_uses=merged_uses,
         captures=tuple(sorted(arg_fragment.free_binders | remaining_free)),
+        exit_obligations=arg_fragment.exit_obligations | body_fragment.exit_obligations,
+        dependent_telescope=(*arg_fragment.dependent_telescope, *body_fragment.dependent_telescope),
         is_statement_block=body_fragment.is_statement_block,
         node_count=1 + arg_fragment.node_count + body_fragment.node_count,
         depth=max(arg_fragment.depth, body_fragment.depth) + 1,
     )
+
+
+def _compute_receipt_sha256(
+    *,
+    schema_version: int,
+    source_sha256: str,
+    descriptor_sha256: str,
+    wire_format_sha256: str,
+    expansion_path: tuple[str, ...],
+    generated_sha256: str,
+    gallina_sha256: str,
+) -> str:
+    payload: dict[str, object] = {
+        "schema_version": schema_version,
+        "source_sha256": source_sha256,
+        "descriptor_sha256": descriptor_sha256,
+        "wire_format_sha256": wire_format_sha256,
+        "expansion_path": list(expansion_path),
+        "generated_sha256": generated_sha256,
+        "gallina_sha256": gallina_sha256,
+    }
+    encoded = json.dumps(
+        payload,
+        ensure_ascii=True,
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return sha256_bytes(encoded)
 
 
 @dataclass(frozen=True)
@@ -498,9 +748,11 @@ class DerivationReceipt:
     wire_format_sha256: str
     expansion_path: tuple[str, ...]
     generated_sha256: str
+    gallina_sha256: str = ""
+    receipt_sha256: str = ""
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        out: dict[str, object] = {
             "schema_version": self.schema_version,
             "source_sha256": self.source_sha256,
             "descriptor_sha256": self.descriptor_sha256,
@@ -508,6 +760,132 @@ class DerivationReceipt:
             "expansion_path": list(self.expansion_path),
             "generated_sha256": self.generated_sha256,
         }
+        if self.gallina_sha256:
+            out["gallina_sha256"] = self.gallina_sha256
+        if self.receipt_sha256:
+            out["receipt_sha256"] = self.receipt_sha256
+        return out
+
+
+_HEX_SHA256_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
+_DESC_MARKER_RE: Final[re.Pattern[str]] = re.compile(r"^// descriptor-sha256: ([0-9a-f]{64})$", re.MULTILINE)
+_WIRE_MARKER_RE: Final[re.Pattern[str]] = re.compile(r"^// wire-format-sha256: ([0-9a-f]{64})$", re.MULTILINE)
+
+
+def verify_derivation_receipt(
+    receipt: DerivationReceipt,
+    *,
+    source_bytes: bytes,
+    generated_source: bytes,
+    elaborated_gallina: str,
+    descriptor: TypeDescriptor | None = None,
+    wire_format: WireFormat | None = None,
+) -> dict[str, str]:
+    """Verify every SHA-256 binding and kernel-admission invariant on a DerivationReceipt."""
+    if receipt.schema_version != SCHEMA_VERSION:
+        raise HygienicError(
+            "receipt_tampered",
+            f"unsupported derivation receipt schema {receipt.schema_version}, expected {SCHEMA_VERSION}",
+        )
+    if not receipt.expansion_path or any(not part for part in receipt.expansion_path):
+        raise HygienicError("receipt_tampered", "derivation receipt expansion_path must be non-empty")
+
+    for field_name, digest in (
+        ("source_sha256", receipt.source_sha256),
+        ("descriptor_sha256", receipt.descriptor_sha256),
+        ("wire_format_sha256", receipt.wire_format_sha256),
+        ("generated_sha256", receipt.generated_sha256),
+    ):
+        if not _HEX_SHA256_RE.match(digest):
+            raise HygienicError("receipt_tampered", f"malformed SHA-256 digest in receipt.{field_name}")
+
+    actual_source_sha = sha256_bytes(source_bytes)
+    if actual_source_sha != receipt.source_sha256:
+        raise HygienicError(
+            "receipt_tampered",
+            f"stale or tampered source_bytes: expected {receipt.source_sha256}, got {actual_source_sha}",
+        )
+
+    actual_generated_sha = sha256_bytes(generated_source)
+    if actual_generated_sha != receipt.generated_sha256:
+        raise HygienicError(
+            "receipt_tampered",
+            f"stale or tampered generated_source: expected {receipt.generated_sha256}, got {actual_generated_sha}",
+        )
+
+    try:
+        solver_ledger.check_kernel_profile(elaborated_gallina)
+        ledger = solver_ledger.ledger(elaborated_gallina)
+    except ValueError as err:
+        raise HygienicError("receipt_tampered", f"elaborated Gallina violated kernel profile: {err}") from err
+    if ledger:
+        raise HygienicError(
+            "receipt_tampered",
+            f"elaborated Gallina relies on solver-trusted axioms: {ledger}",
+        )
+
+    actual_gallina_sha = sha256_bytes(elaborated_gallina.encode("utf-8"))
+    if receipt.gallina_sha256 and actual_gallina_sha != receipt.gallina_sha256:
+        raise HygienicError(
+            "receipt_tampered",
+            f"stale or tampered elaborated_gallina: expected {receipt.gallina_sha256}, got {actual_gallina_sha}",
+        )
+
+    gen_text = generated_source.decode("utf-8", errors="replace")
+    desc_marker = _DESC_MARKER_RE.search(gen_text)
+    if desc_marker is not None and desc_marker.group(1) != receipt.descriptor_sha256:
+        raise HygienicError(
+            "receipt_tampered",
+            "receipt.descriptor_sha256 disagrees with generated_source descriptor binding",
+        )
+    wire_marker = _WIRE_MARKER_RE.search(gen_text)
+    if wire_marker is not None and wire_marker.group(1) != receipt.wire_format_sha256:
+        raise HygienicError(
+            "receipt_tampered",
+            "receipt.wire_format_sha256 disagrees with generated_source wire-format binding",
+        )
+
+    if descriptor is not None:
+        if descriptor.source_sha256 != actual_source_sha:
+            raise HygienicError("receipt_tampered", "descriptor.source_sha256 disagrees with source_bytes")
+        recomputed_desc_sha = compute_descriptor_sha256(descriptor)
+        if descriptor.descriptor_sha256 != recomputed_desc_sha:
+            raise HygienicError("receipt_tampered", "tampered TypeDescriptor fails canonical SHA-256 check")
+        if descriptor.descriptor_sha256 != receipt.descriptor_sha256:
+            raise HygienicError(
+                "receipt_tampered",
+                "receipt.descriptor_sha256 disagrees with TypeDescriptor digest",
+            )
+
+    if wire_format is not None and wire_format.wire_format_sha256() != receipt.wire_format_sha256:
+        raise HygienicError(
+            "receipt_tampered",
+            "receipt.wire_format_sha256 disagrees with WireFormat digest",
+        )
+
+    if receipt.receipt_sha256:
+        expected_receipt_sha = _compute_receipt_sha256(
+            schema_version=receipt.schema_version,
+            source_sha256=receipt.source_sha256,
+            descriptor_sha256=receipt.descriptor_sha256,
+            wire_format_sha256=receipt.wire_format_sha256,
+            expansion_path=receipt.expansion_path,
+            generated_sha256=receipt.generated_sha256,
+            gallina_sha256=receipt.gallina_sha256,
+        )
+        if receipt.receipt_sha256 != expected_receipt_sha:
+            raise HygienicError(
+                "receipt_tampered",
+                f"tampered receipt_sha256: expected {expected_receipt_sha}, got {receipt.receipt_sha256}",
+            )
+
+    return {
+        "source_sha256": actual_source_sha,
+        "descriptor_sha256": receipt.descriptor_sha256,
+        "wire_format_sha256": receipt.wire_format_sha256,
+        "generated_sha256": actual_generated_sha,
+        "gallina_sha256": actual_gallina_sha,
+    }
 
 
 @dataclass(frozen=True)
@@ -967,6 +1345,8 @@ def _emit_holdfast_codec_source(
     source_text = "\n".join(
         [
             "// SPDX-License-Identifier: Apache-2.0",
+            f"// descriptor-sha256: {descriptor.descriptor_sha256}",
+            f"// wire-format-sha256: {wire_format.wire_format_sha256()}",
             f"module {codec_module};",
             "",
             f"public union {error_union}",
@@ -1053,13 +1433,27 @@ def derive_indexed_codec(
         ) from err
 
     generated_sha256 = hashlib.sha256(generated_source).hexdigest()
+    gallina_sha256 = hashlib.sha256(checked.gallina.encode("utf-8")).hexdigest()
+    wire_sha256 = wire_format.wire_format_sha256()
+    expansion_path = (descriptor.type_id, wire_format.name, codec_module)
+    receipt_sha256 = _compute_receipt_sha256(
+        schema_version=SCHEMA_VERSION,
+        source_sha256=descriptor.source_sha256,
+        descriptor_sha256=descriptor.descriptor_sha256,
+        wire_format_sha256=wire_sha256,
+        expansion_path=expansion_path,
+        generated_sha256=generated_sha256,
+        gallina_sha256=gallina_sha256,
+    )
     receipt = DerivationReceipt(
         schema_version=SCHEMA_VERSION,
         source_sha256=descriptor.source_sha256,
         descriptor_sha256=descriptor.descriptor_sha256,
-        wire_format_sha256=wire_format.wire_format_sha256(),
-        expansion_path=(descriptor.type_id, wire_format.name, codec_module),
+        wire_format_sha256=wire_sha256,
+        expansion_path=expansion_path,
         generated_sha256=generated_sha256,
+        gallina_sha256=gallina_sha256,
+        receipt_sha256=receipt_sha256,
     )
     _ = json.dumps(receipt.to_dict(), sort_keys=True)
     return CodecDerivation(
@@ -1072,3 +1466,855 @@ def derive_indexed_codec(
         elaboration=checked,
         receipt=receipt,
     )
+
+
+def _resolve_optional_ccomp(ccomp_path: Path | None) -> Path | None:
+    resolved = first_slice._resolve_ccomp(ccomp_path)
+    if resolved is not None:
+        return resolved
+    if ccomp_path is None and VERIFIEDOS_CCOMP_PATH.is_file():
+        return VERIFIEDOS_CCOMP_PATH.resolve()
+    return None
+
+
+def _c_scalar_type(wire_type: str) -> str:
+    if wire_type in {"u8", "byte"}:
+        return "unsigned char"
+    if wire_type == "u16":
+        return "unsigned short"
+    if wire_type == "u32":
+        return "unsigned int"
+    if wire_type == "u64":
+        return "unsigned long"
+    raise HygienicError("wire_mismatch", f"unsupported scalar wire type '{wire_type}'")
+
+
+def _c_scalar_width(wire_type: str) -> int:
+    return {"u8": 1, "byte": 1, "u16": 2, "u32": 4, "u64": 8}[wire_type]
+
+
+def emit_codec_c11(derivation: CodecDerivation) -> str:
+    """Emit freestanding C11/CompCert encode/decode routines for a validated CodecDerivation."""
+    scope = HygieneScope(stage=Stage.RUNTIME)
+    _ = scope.static_descriptor(derivation.descriptor)
+    union_c = re.sub(r"[^A-Za-z0-9_]", "_", derivation.descriptor.name)
+    cap = derivation.capacity
+    wf_obj = derivation.wire_format
+    endian = wf_obj.endianness
+
+    lines: list[str] = [
+        "/* SPDX-License-Identifier: Apache-2.0 */",
+        f"/* HoldFast derived freestanding C11 codec for {derivation.type_id} */",
+        f"/* descriptor-sha256: {derivation.descriptor.descriptor_sha256} */",
+        f"/* wire-format-sha256: {wf_obj.wire_format_sha256()} */",
+        "",
+        "#ifndef HOLDFAST_CODEC_STATUS_DEFINED",
+        "#define HOLDFAST_CODEC_STATUS_DEFINED",
+        "enum holdfast_codec_status {",
+        "    HF_CODEC_OK = 0,",
+        "    HF_CODEC_TRUNCATED = 1,",
+        "    HF_CODEC_BAD_TAG = 2,",
+        "    HF_CODEC_OVERSIZED = 3",
+        "};",
+        "#endif",
+        "",
+        f"enum holdfast_{union_c}_tag {{",
+    ]
+    for idx, wv in enumerate(wf_obj.variants):
+        comma = "," if idx + 1 < len(wf_obj.variants) else ""
+        lines.append(f"    HF_{union_c}_{wv.variant_name} = {wv.tag_byte}U{comma}")
+    lines.append("};")
+    lines.append("")
+
+    variants_with_fields = [wv for wv in wf_obj.variants if wv.fields]
+    lines.append(f"struct holdfast_{union_c} {{")
+    lines.append("    unsigned char tag;")
+    if variants_with_fields:
+        lines.append("    union {")
+        for wv in variants_with_fields:
+            lines.append("        struct {")
+            for wf in wv.fields:
+                if wf.wire_type in {"bytes", "length_prefixed_bytes"}:
+                    buf_cap = max(1, cap if wf.max_length is None else min(cap, wf.max_length))
+                    lines.append(f"            unsigned char {wf.name}[{buf_cap}];")
+                else:
+                    lines.append(f"            {_c_scalar_type(wf.wire_type)} {wf.name};")
+            lines.append(f"        }} {wv.variant_name};")
+        lines.append("    } data;")
+    lines.append("};")
+    lines.append("")
+
+    # Zero-initializer helper (CompCert-safe, no string.h dependency)
+    lines.append(
+        f"static void hf_zero_{union_c}(struct holdfast_{union_c} *pkt) {{"
+    )
+    lines.append("    unsigned char *raw = (unsigned char *)pkt;")
+    lines.append("    unsigned long i;")
+    lines.append(f"    for (i = 0UL; i < (unsigned long)sizeof(struct holdfast_{union_c}); i += 1UL) {{")
+    lines.append("        raw[i] = 0U;")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+
+    # Encode function
+    lines.append(
+        f"int hf_encode_{union_c}(const struct holdfast_{union_c} *pkt, "
+        "unsigned char *dst, unsigned long dst_cap, unsigned long *out_len) {"
+    )
+    lines.append("    if (pkt == 0 || dst == 0 || out_len == 0) { return HF_CODEC_TRUNCATED; }")
+    lines.append("    switch (pkt->tag) {")
+    for wv in wf_obj.variants:
+        lines.append(f"    case HF_{union_c}_{wv.variant_name}: {{")
+        if not wv.fields:
+            lines.append("        if (dst_cap < 1UL) { return HF_CODEC_TRUNCATED; }")
+            lines.append(f"        dst[0] = (unsigned char){wv.tag_byte}U;")
+            lines.append("        *out_len = 1UL;")
+            lines.append("        return HF_CODEC_OK;")
+        else:
+            length_expr_parts: list[str] = ["1UL"]
+            for wf in wv.fields:
+                if wf.wire_type in {"u8", "byte", "u16", "u32", "u64"}:
+                    if wf.max_length is not None:
+                        bound = min(cap, wf.max_length)
+                        lines.append(
+                            f"        if ((unsigned long)pkt->data.{wv.variant_name}.{wf.name} > {bound}UL) "
+                            "{ return HF_CODEC_OVERSIZED; }"
+                        )
+                    length_expr_parts.append(f"{_c_scalar_width(wf.wire_type)}UL")
+                else:
+                    max_len = cap if wf.max_length is None else min(cap, wf.max_length)
+                    if wf.length_field is not None:
+                        lines.append(
+                            f"        if ((unsigned long)pkt->data.{wv.variant_name}.{wf.length_field} > {max_len}UL) "
+                            "{ return HF_CODEC_OVERSIZED; }"
+                        )
+                        length_expr_parts.append(
+                            f"(unsigned long)pkt->data.{wv.variant_name}.{wf.length_field}"
+                        )
+                    else:
+                        length_expr_parts.append(f"{max_len}UL")
+            total_var = scope.fresh_name()
+            off_var = scope.fresh_name()
+            lines.append(f"        unsigned long {total_var} = {' + '.join(length_expr_parts)};")
+            lines.append(f"        unsigned long {off_var} = 1UL;")
+            lines.append(f"        if (dst_cap < {total_var}) {{ return HF_CODEC_TRUNCATED; }}")
+            lines.append(f"        dst[0] = (unsigned char){wv.tag_byte}U;")
+            for wf in wv.fields:
+                f_acc = f"pkt->data.{wv.variant_name}.{wf.name}"
+                if wf.wire_type in {"u8", "byte"}:
+                    lines.append(f"        dst[{off_var}] = (unsigned char){f_acc};")
+                    lines.append(f"        {off_var} += 1UL;")
+                elif wf.wire_type in {"u16", "u32", "u64"}:
+                    width = _c_scalar_width(wf.wire_type)
+                    indices = range(width - 1, -1, -1) if endian == "big" else range(width)
+                    for shift_idx in indices:
+                        lines.append(
+                            f"        dst[{off_var}] = (unsigned char)((((unsigned long){f_acc}) >> {8 * shift_idx}) & 0xFFUL);"
+                        )
+                        lines.append(f"        {off_var} += 1UL;")
+                else:
+                    idx_var = scope.fresh_name()
+                    len_var = (
+                        f"(unsigned long)pkt->data.{wv.variant_name}.{wf.length_field}"
+                        if wf.length_field is not None
+                        else f"{cap if wf.max_length is None else min(cap, wf.max_length)}UL"
+                    )
+                    lines.append(f"        unsigned long {idx_var};")
+                    lines.append(f"        for ({idx_var} = 0UL; {idx_var} < {len_var}; {idx_var} += 1UL) {{")
+                    lines.append(f"            dst[{off_var} + {idx_var}] = {f_acc}[{idx_var}];")
+                    lines.append("        }")
+                    lines.append(f"        {off_var} += {len_var};")
+            lines.append(f"        *out_len = {off_var};")
+            lines.append("        return HF_CODEC_OK;")
+        lines.append("    }")
+    lines.append("    default:")
+    lines.append("        return HF_CODEC_BAD_TAG;")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+
+    # Decode function
+    lines.append(
+        f"int hf_decode_{union_c}(const unsigned char *src, unsigned long src_len, "
+        f"struct holdfast_{union_c} *out_pkt, unsigned long *out_consumed) {{"
+    )
+    lines.append("    unsigned char tag;")
+    lines.append("    if (src == 0 || out_pkt == 0 || out_consumed == 0) { return HF_CODEC_TRUNCATED; }")
+    lines.append("    if (src_len < 1UL) { return HF_CODEC_TRUNCATED; }")
+    lines.append(f"    hf_zero_{union_c}(out_pkt);")
+    lines.append("    tag = src[0];")
+    for idx, wv in enumerate(wf_obj.variants):
+        cond_kw = "if" if idx == 0 else "else if"
+        lines.append(f"    {cond_kw} (tag == (unsigned char){wv.tag_byte}U) {{")
+        if not wv.fields:
+            lines.append(f"        out_pkt->tag = (unsigned char){wv.tag_byte}U;")
+            lines.append("        *out_consumed = 1UL;")
+            lines.append("        return HF_CODEC_OK;")
+        else:
+            off_var = scope.fresh_name()
+            lines.append(f"        unsigned long {off_var} = 1UL;")
+            for wf in wv.fields:
+                f_acc = f"out_pkt->data.{wv.variant_name}.{wf.name}"
+                if wf.wire_type in {"u8", "byte"}:
+                    lines.append(f"        if (src_len < {off_var} + 1UL) {{ return HF_CODEC_TRUNCATED; }}")
+                    lines.append(f"        {f_acc} = src[{off_var}];")
+                    if wf.max_length is not None:
+                        bound = min(cap, wf.max_length)
+                        lines.append(
+                            f"        if ((unsigned long){f_acc} > {bound}UL) {{ return HF_CODEC_OVERSIZED; }}"
+                        )
+                    lines.append(f"        {off_var} += 1UL;")
+                elif wf.wire_type in {"u16", "u32", "u64"}:
+                    width = _c_scalar_width(wf.wire_type)
+                    c_ty = _c_scalar_type(wf.wire_type)
+                    acc_var = scope.fresh_name()
+                    lines.append(f"        if (src_len < {off_var} + {width}UL) {{ return HF_CODEC_TRUNCATED; }}")
+                    lines.append(f"        unsigned long {acc_var} = 0UL;")
+                    indices = range(width - 1, -1, -1) if endian == "big" else range(width)
+                    for pos_offset, shift_idx in enumerate(indices):
+                        lines.append(
+                            f"        {acc_var} |= ((unsigned long)src[{off_var} + {pos_offset}UL]) << {8 * shift_idx};"
+                        )
+                    lines.append(f"        {f_acc} = ({c_ty}){acc_var};")
+                    lines.append(f"        {off_var} += {width}UL;")
+                else:
+                    max_len = cap if wf.max_length is None else min(cap, wf.max_length)
+                    len_var = scope.fresh_name()
+                    idx_var = scope.fresh_name()
+                    if wf.length_field is not None:
+                        lines.append(
+                            f"        unsigned long {len_var} = (unsigned long)out_pkt->data.{wv.variant_name}.{wf.length_field};"
+                        )
+                    else:
+                        lines.append(f"        unsigned long {len_var} = {max_len}UL;")
+                    lines.append(f"        if ({len_var} > {max_len}UL) {{ return HF_CODEC_OVERSIZED; }}")
+                    lines.append(f"        if (src_len < {off_var} + {len_var}) {{ return HF_CODEC_TRUNCATED; }}")
+                    lines.append(f"        unsigned long {idx_var};")
+                    lines.append(f"        for ({idx_var} = 0UL; {idx_var} < {len_var}; {idx_var} += 1UL) {{")
+                    lines.append(f"            {f_acc}[{idx_var}] = src[{off_var} + {idx_var}];")
+                    lines.append("        }")
+                    lines.append(f"        {off_var} += {len_var};")
+            lines.append(f"        out_pkt->tag = (unsigned char){wv.tag_byte}U;")
+            lines.append(f"        *out_consumed = {off_var};")
+            lines.append("        return HF_CODEC_OK;")
+        lines.append("    }")
+    lines.append("    return HF_CODEC_BAD_TAG;")
+    lines.append("}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _replay_meta_hygiene_rocq() -> tuple[bool, list[str]]:
+    rocq_text = META_HYGIENE_V.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_text)
+    if ledger := solver_ledger.ledger(rocq_text):
+        raise ValueError(f"meta_hygiene.v must declare zero axioms, found {ledger}")
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
+        [("meta_hygiene.v", rocq_text.encode("utf-8"))],
+        audit_imports=("meta_hygiene",),
+        theorem_refs=[f"MetaHygiene.{name}" for name in META_HYGIENE_THEOREMS],
+        module_name="MetaHygiene",
+        audit_filename="AuditMetaHygiene.v",
+        prefix="holdfast-meta-hygiene-qual-",
+    )
+    axioms = list(reported_axioms)
+    if axioms:
+        raise ValueError(f"rocqchk reported unexpected axioms in MetaHygiene: {axioms}")
+    return True, axioms
+
+
+def qualify_hygienic_construction(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
+    """Qualify Q25cy hygienic typed construction, composition, refusals, and receipt integrity."""
+    rocq_text = META_HYGIENE_V.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_text)
+    if ledger := solver_ledger.ledger(rocq_text):
+        raise ValueError(f"meta_hygiene.v must declare zero axioms, found {ledger}")
+
+    axioms: list[str] = []
+    rocq_verified = False
+    if replay_rocq:
+        rocq_verified, axioms = _replay_meta_hygiene_rocq()
+
+    # 1. Fresh deterministic naming and nested dependent Pi/Sigma telescope construction.
+    scope = HygieneScope(stage=Stage.RUNTIME)
+    dep_frag = scope.dependent_bind(
+        "u8",
+        lambda inner, len_ref: inner.dependent_bind(
+            f"Bytes<{len_ref.expr}>",
+            lambda inner2, buf_ref: inner2.effectful_call(
+                "EmitFrame",
+                [len_ref, buf_ref],
+                "FrameReceipt",
+                effects=frozenset({"write"}),
+                ownership="owned",
+                exit_obligations=frozenset({"release_frame_buf"}),
+            ),
+            binder_kind="sigma",
+            universe_level=1,
+            ownership="loan",
+            exit_obligations=frozenset({"restore_loan"}),
+        ),
+        binder_kind="pi",
+        universe_level=0,
+        ownership="copyable",
+    )
+    if len(dep_frag.dependent_telescope) != 2:
+        raise ValueError(f"expected 2-row dependent telescope, got {dep_frag.dependent_telescope!r}")
+    if dep_frag.dependent_telescope[0][0] == dep_frag.dependent_telescope[1][0]:
+        raise ValueError("dependent_bind collided fresh binder names")
+    if dep_frag.exit_obligations != frozenset({"restore_loan", "release_frame_buf"}):
+        raise ValueError(f"dependent_bind dropped exit obligations: {dep_frag.exit_obligations!r}")
+
+    # 2. Hygienic sequential composition preserving captures, effects, and exit obligations.
+    cap_b = scope.bind("u8", stage=Stage.RUNTIME, ownership="copyable")
+    step_a = scope.effectful_call(
+        "AuditStart",
+        [scope.var(cap_b)],
+        "Unit",
+        effects=frozenset({"read"}),
+        exit_obligations=frozenset({"close_audit"}),
+    )
+    step_b = scope.effectful_call(
+        "CommitFrame",
+        [scope.var(cap_b)],
+        "Unit",
+        effects=frozenset({"write"}),
+        exit_obligations=frozenset({"flush_tx"}),
+    )
+    composed = scope.compose_sequence((step_a, step_b))
+    if composed.effects != frozenset({"read", "write"}):
+        raise ValueError(f"compose_sequence lost effects: {composed.effects!r}")
+    if composed.exit_obligations != frozenset({"close_audit", "flush_tx"}):
+        raise ValueError(f"compose_sequence lost exit obligations: {composed.exit_obligations!r}")
+    if composed.captures != (cap_b.binder_id,):
+        raise ValueError(f"compose_sequence lost captures: {composed.captures!r}")
+
+    # 3. Stage-sound closed constant lifting and zero-authority descriptor copy.
+    const_lift = scope.lift_to_static(scope.literal("42u8", "u8", stage=Stage.STATIC))
+    if const_lift.stage != Stage.STATIC or const_lift.effects:
+        raise ValueError("closed constant lift altered purity/stage")
+
+    # 4. Refusals: binder escape, cross-stage leak, linear duplication, dropped obligation, budget.
+    refusals: dict[str, str] = {}
+    with scope.child_scope() as ephemeral:
+        escaped_b = ephemeral.bind("u8")
+    owned_tok = scope.bind("OwnedToken", stage=Stage.RUNTIME, ownership="owned")
+    for label, fn in (
+        ("binder_escape", lambda: scope.var(escaped_b)),
+        (
+            "cross_stage_leak",
+            lambda: scope.lift_to_static(
+                scope.var(scope.bind("OwnedBuf", stage=Stage.RUNTIME, ownership="owned"))
+            ),
+        ),
+        ("linear_duplication", lambda: scope.pair(scope.var(owned_tok), scope.var(owned_tok))),
+        (
+            "dropped_linear_obligation",
+            lambda: scope.compose_sequence(
+                (step_a, step_b),
+                discharged_obligations=frozenset({"close_audit"}),
+            ),
+        ),
+        (
+            "discarded_linear_step",
+            lambda: scope.compose_sequence(
+                (
+                    scope.effectful_call(
+                        "AcquireHandle",
+                        [],
+                        "OwnedHandle",
+                        ownership="owned",
+                    ),
+                    step_b,
+                )
+            ),
+        ),
+    ):
+        try:
+            _ = fn()
+        except HygienicError as err:
+            refusals[label] = err.kind
+        else:
+            raise AssertionError(f"expected HygienicError refusal for {label}")
+
+    tiny = HygieneScope(max_nodes=1)
+    tiny.literal("1", "Nat")
+    try:
+        tiny.literal("2", "Nat")
+    except HygienicError as err:
+        refusals["budget_exhausted"] = err.kind
+    else:
+        raise AssertionError("expected budget_exhausted refusal")
+
+    # 5. Derivation receipt integrity & tamper detection without proof-admission bypass.
+    packet_src = b"""module Net.QualWire;
+
+public union Packet
+{
+    TagPing;
+    TagData(u8 Length, Span<byte> Payload);
+}
+"""
+    packet_wf = WireFormat(
+        name="QualPacketV1",
+        variants=(
+            WireVariant("TagPing", tag_byte=0x01, fields=()),
+            WireVariant(
+                "TagData",
+                tag_byte=0x02,
+                fields=(
+                    WireField("Length", "u8", max_length=4),
+                    WireField("Payload", "length_prefixed_bytes", length_field="Length", max_length=4),
+                ),
+            ),
+        ),
+    )
+    deriv = derive_indexed_codec(root, packet_src, "Packet", packet_wf, capacity=4)
+    verified_digests = verify_derivation_receipt(
+        deriv.receipt,
+        source_bytes=packet_src,
+        generated_source=deriv.generated_source,
+        elaborated_gallina=deriv.elaboration.gallina,
+        descriptor=deriv.descriptor,
+        wire_format=packet_wf,
+    )
+
+    tamper_checks: dict[str, str] = {}
+    for tamper_name, r_mod, src_mod, gen_mod, gal_mod in (
+        ("tampered_source", deriv.receipt, packet_src + b"\n", deriv.generated_source, deriv.elaboration.gallina),
+        ("tampered_generated", deriv.receipt, packet_src, deriv.generated_source + b"\n", deriv.elaboration.gallina),
+        ("tampered_gallina", deriv.receipt, packet_src, deriv.generated_source, deriv.elaboration.gallina + "\n(* tamper *)"),
+        (
+            "tampered_descriptor_digest",
+            DerivationReceipt(
+                schema_version=deriv.receipt.schema_version,
+                source_sha256=deriv.receipt.source_sha256,
+                descriptor_sha256=("0" if deriv.receipt.descriptor_sha256[0] != "0" else "1")
+                + deriv.receipt.descriptor_sha256[1:],
+                wire_format_sha256=deriv.receipt.wire_format_sha256,
+                expansion_path=deriv.receipt.expansion_path,
+                generated_sha256=deriv.receipt.generated_sha256,
+                gallina_sha256=deriv.receipt.gallina_sha256,
+                receipt_sha256=deriv.receipt.receipt_sha256,
+            ),
+            packet_src,
+            deriv.generated_source,
+            deriv.elaboration.gallina,
+        ),
+        (
+            "solver_axiom_bypass",
+            deriv.receipt,
+            packet_src,
+            deriv.generated_source,
+            deriv.elaboration.gallina
+            + "\n(* holdfast-solver-trust: Fake at 1:1; injected *)\nAxiom holdfast_solver_Fake_0 : False.\n",
+        ),
+    ):
+        try:
+            verify_derivation_receipt(
+                r_mod,
+                source_bytes=src_mod,
+                generated_source=gen_mod,
+                elaborated_gallina=gal_mod,
+            )
+        except HygienicError as err:
+            tamper_checks[tamper_name] = err.kind
+        else:
+            raise AssertionError(f"verify_derivation_receipt failed to reject {tamper_name}")
+
+    return {
+        "schema": 1,
+        "item": "Q25cy",
+        "accepted": True,
+        "rocq_verified": rocq_verified,
+        "axioms": axioms,
+        "theorems": list(META_HYGIENE_THEOREMS),
+        "dependent_telescope": [list(row) for row in dep_frag.dependent_telescope],
+        "composition": {
+            "effects": sorted(composed.effects),
+            "exit_obligations": sorted(composed.exit_obligations),
+            "captures": list(composed.captures),
+        },
+        "refusals": refusals,
+        "receipt_verification": {
+            "digests": verified_digests,
+            "tamper_refusals": tamper_checks,
+        },
+    }
+
+
+def _oracle_encode_packet(variant: str, values: Mapping[str, int | bytes], capacity: int) -> bytes:
+    if variant == "TagPing":
+        return b"\x01"
+    if variant == "TagData":
+        length = values["Length"]
+        payload = values["Payload"]
+        if not isinstance(length, int) or not isinstance(payload, bytes):
+            raise TypeError("expected int Length and bytes Payload")
+        if len(payload) != length or length > capacity:
+            raise ValueError(f"invalid oracle TagData payload length {len(payload)} vs {length}/{capacity}")
+        return bytes((0x02, length)) + payload
+    raise ValueError(f"unknown oracle variant {variant}")
+
+
+_PACKET_CODEC_C_CHECKS = """\
+    unsigned char buf[16];
+    unsigned long out_len = 0UL;
+    unsigned long consumed = 0UL;
+    struct holdfast_Packet pkt;
+    struct holdfast_Packet dec;
+    int st;
+    unsigned long i;
+
+    /* 1. TagPing encode + oracle match + decode with trailing byte + canonicality */
+    hf_zero_Packet(&pkt);
+    pkt.tag = HF_Packet_TagPing;
+    st = hf_encode_Packet(&pkt, buf, sizeof(buf), &out_len);
+    if (st != HF_CODEC_OK || out_len != 1UL || buf[0] != 0x01U) return 1;
+    {
+        unsigned char wire_ping[2] = {0x01U, 0xEEU};
+        unsigned char re_ping[4] = {0};
+        unsigned long re_len = 0UL;
+        st = hf_decode_Packet(wire_ping, 2UL, &dec, &consumed);
+        if (st != HF_CODEC_OK || consumed != 1UL || dec.tag != HF_Packet_TagPing) return 2;
+        if (hf_encode_Packet(&dec, re_ping, sizeof(re_ping), &re_len) != HF_CODEC_OK || re_len != 1UL) return 3;
+        if (re_ping[0] != wire_ping[0]) return 4;
+    }
+
+    /* 2. TagData empty (Length=0) */
+    hf_zero_Packet(&pkt);
+    pkt.tag = HF_Packet_TagData;
+    pkt.data.TagData.Length = 0U;
+    st = hf_encode_Packet(&pkt, buf, sizeof(buf), &out_len);
+    if (st != HF_CODEC_OK || out_len != 2UL || buf[0] != 0x02U || buf[1] != 0x00U) return 5;
+    st = hf_decode_Packet(buf, out_len, &dec, &consumed);
+    if (st != HF_CODEC_OK || consumed != 2UL || dec.tag != HF_Packet_TagData || dec.data.TagData.Length != 0U) return 6;
+
+    /* 3. TagData valid (Length=3, 0xAA 0xBB 0xCC) + trailing byte + canonicality */
+    hf_zero_Packet(&pkt);
+    pkt.tag = HF_Packet_TagData;
+    pkt.data.TagData.Length = 3U;
+    pkt.data.TagData.Payload[0] = 0xAAU;
+    pkt.data.TagData.Payload[1] = 0xBBU;
+    pkt.data.TagData.Payload[2] = 0xCCU;
+    st = hf_encode_Packet(&pkt, buf, sizeof(buf), &out_len);
+    if (st != HF_CODEC_OK || out_len != 5UL) return 7;
+    if (buf[0] != 0x02U || buf[1] != 0x03U || buf[2] != 0xAAU || buf[3] != 0xBBU || buf[4] != 0xCCU) return 8;
+    {
+        unsigned char wire_trail[6] = {0x02U, 0x03U, 0xAAU, 0xBBU, 0xCCU, 0x77U};
+        unsigned char re_buf[8] = {0};
+        unsigned long re_len = 0UL;
+        st = hf_decode_Packet(wire_trail, 6UL, &dec, &consumed);
+        if (st != HF_CODEC_OK || consumed != 5UL || dec.data.TagData.Length != 3U) return 9;
+        for (i = 0UL; i < 3UL; i += 1UL) {
+            if (dec.data.TagData.Payload[i] != pkt.data.TagData.Payload[i]) return 10;
+        }
+        if (hf_encode_Packet(&dec, re_buf, sizeof(re_buf), &re_len) != HF_CODEC_OK || re_len != 5UL) return 11;
+        for (i = 0UL; i < 5UL; i += 1UL) {
+            if (re_buf[i] != wire_trail[i]) return 12;
+        }
+    }
+
+    /* 4. TagData full (Length=4 == capacity) */
+    hf_zero_Packet(&pkt);
+    pkt.tag = HF_Packet_TagData;
+    pkt.data.TagData.Length = 4U;
+    pkt.data.TagData.Payload[0] = 0x11U;
+    pkt.data.TagData.Payload[1] = 0x22U;
+    pkt.data.TagData.Payload[2] = 0x33U;
+    pkt.data.TagData.Payload[3] = 0x44U;
+    st = hf_encode_Packet(&pkt, buf, sizeof(buf), &out_len);
+    if (st != HF_CODEC_OK || out_len != 6UL) return 13;
+    if (buf[0] != 0x02U || buf[1] != 0x04U || buf[2] != 0x11U || buf[5] != 0x44U) return 14;
+    st = hf_decode_Packet(buf, out_len, &dec, &consumed);
+    if (st != HF_CODEC_OK || consumed != 6UL || dec.data.TagData.Length != 4U) return 15;
+    for (i = 0UL; i < 4UL; i += 1UL) {
+        if (dec.data.TagData.Payload[i] != pkt.data.TagData.Payload[i]) return 16;
+    }
+
+    /* 5. Refusals: empty, tag-only truncated, short payload truncated, oversized, bad-tag, encode oversized */
+    {
+        unsigned char dummy = 0U;
+        unsigned char tag_only[1] = {0x02U};
+        unsigned char short_pay[4] = {0x02U, 0x03U, 0xAAU, 0xBBU};
+        unsigned char over_pay[7] = {0x02U, 0x05U, 0x00U, 0x01U, 0x02U, 0x03U, 0x04U};
+        unsigned char bad_tag[2] = {0xFFU, 0x00U};
+        if (hf_decode_Packet(&dummy, 0UL, &dec, &consumed) != HF_CODEC_TRUNCATED) return 17;
+        if (hf_decode_Packet(tag_only, 1UL, &dec, &consumed) != HF_CODEC_TRUNCATED) return 18;
+        if (hf_decode_Packet(short_pay, 4UL, &dec, &consumed) != HF_CODEC_TRUNCATED) return 19;
+        if (hf_decode_Packet(over_pay, 7UL, &dec, &consumed) != HF_CODEC_OVERSIZED) return 20;
+        if (hf_decode_Packet(bad_tag, 2UL, &dec, &consumed) != HF_CODEC_BAD_TAG) return 21;
+        pkt.data.TagData.Length = 5U;
+        if (hf_encode_Packet(&pkt, buf, sizeof(buf), &out_len) != HF_CODEC_OVERSIZED) return 22;
+    }
+
+    /* 6. Mutually-agreeing wrong codec pair passes self-roundtrip but fails independent byte oracle */
+    {
+        unsigned char wrong_wire[8] = {0};
+        struct holdfast_Packet wrong_dec;
+        unsigned char oracle_expected[5] = {0x02U, 0x03U, 0xAAU, 0xBBU, 0xCCU};
+        int differs = 0;
+        hf_zero_Packet(&pkt);
+        pkt.tag = HF_Packet_TagData;
+        pkt.data.TagData.Length = 3U;
+        pkt.data.TagData.Payload[0] = 0xAAU;
+        pkt.data.TagData.Payload[1] = 0xBBU;
+        pkt.data.TagData.Payload[2] = 0xCCU;
+        /* Wrong encoder uses tag 0x7F and puts Payload before Length */
+        wrong_wire[0] = 0x7FU;
+        wrong_wire[1] = pkt.data.TagData.Payload[0];
+        wrong_wire[2] = pkt.data.TagData.Payload[1];
+        wrong_wire[3] = pkt.data.TagData.Payload[2];
+        wrong_wire[4] = pkt.data.TagData.Length;
+        /* Matching wrong decoder recovers pkt exactly */
+        hf_zero_Packet(&wrong_dec);
+        if (wrong_wire[0] != 0x7FU) return 23;
+        wrong_dec.tag = HF_Packet_TagData;
+        wrong_dec.data.TagData.Length = wrong_wire[4];
+        wrong_dec.data.TagData.Payload[0] = wrong_wire[1];
+        wrong_dec.data.TagData.Payload[1] = wrong_wire[2];
+        wrong_dec.data.TagData.Payload[2] = wrong_wire[3];
+        if (wrong_dec.data.TagData.Length != 3U || wrong_dec.data.TagData.Payload[2] != 0xCCU) return 24;
+        for (i = 0UL; i < 5UL; i += 1UL) {
+            if (wrong_wire[i] != oracle_expected[i]) differs = 1;
+        }
+        if (!differs) return 25;
+    }
+"""
+
+_CODEC_CCOMP_DRIVER_C = f"""\
+int main(void) {{
+{_PACKET_CODEC_C_CHECKS}
+    return 0;
+}}
+"""
+
+_CODEC_STDIO_DRIVER_C = f"""\
+#include <stdio.h>
+int main(void) {{
+{_PACKET_CODEC_C_CHECKS}
+    printf("codec_c11=ok ping=%02x empty=2 valid=%02x:%u:%02x,%02x,%02x full=%u\\n",
+           0x01U, 0x02U, 3U, 0xAAU, 0xBBU, 0xCCU, 4U);
+    return 0;
+}}
+"""
+
+
+def qualify_codec_derivation(
+    root: Path,
+    *,
+    ccomp_path: Path | None = None,
+    replay_rocq: bool = True,
+) -> dict[str, object]:
+    """Qualify Q25cx frozen description protocol and derived Packet codec through Rocq and C11."""
+    resolved_ccomp = _resolve_optional_ccomp(ccomp_path)
+    source = b"""module Net.Wire;
+
+public union Packet
+{
+    TagPing;
+    TagData(u8 Length, Span<byte> Payload);
+}
+"""
+    unrelated_source = b"""module Net.Unrelated;
+
+public record AuxTag(u8 Tag);
+"""
+    wire_format = WireFormat(
+        name="TaggedPacketV1",
+        variants=(
+            WireVariant("TagPing", tag_byte=0x01, fields=()),
+            WireVariant(
+                "TagData",
+                tag_byte=0x02,
+                fields=(
+                    WireField("Length", "u8", max_length=4),
+                    WireField("Payload", "length_prefixed_bytes", length_field="Length", max_length=4),
+                ),
+            ),
+        ),
+    )
+
+    reified = reify_module_descriptors(root, source)
+    unrelated_descs = tuple(reify_module_descriptors(root, unrelated_source).values())
+    frozen_protocol = freeze_description_protocol(
+        reified,
+        requester_module="Net.Wire",
+        unrelated_descriptors=unrelated_descs,
+    )
+    if frozen_protocol.schema_version != DESCRIPTION_PROTOCOL_SCHEMA:
+        raise ValueError("unexpected description protocol schema version")
+
+    derivation = derive_indexed_codec(root, source, "Packet", wire_format, capacity=4)
+    solver_ledger.check_kernel_profile(derivation.elaboration.gallina)
+    if ledger := solver_ledger.ledger(derivation.elaboration.gallina):
+        raise ValueError(f"derived Packet codec relies on solver axioms: {ledger}")
+
+    receipt_digests = verify_derivation_receipt(
+        derivation.receipt,
+        source_bytes=source,
+        generated_source=derivation.generated_source,
+        elaborated_gallina=derivation.elaboration.gallina,
+        descriptor=derivation.descriptor,
+        wire_format=wire_format,
+    )
+
+    rocq_verified = False
+    meta_axioms: list[str] = []
+    codec_axioms: list[str] = []
+    if replay_rocq:
+        _, meta_axioms = _replay_meta_hygiene_rocq()
+        compiler = [*proofenv.rocq_command(), "-q"]
+        with tempfile.TemporaryDirectory(prefix="holdfast-qual-codec-") as tmp:
+            directory = Path(tmp)
+            unit_text, used_prelude = rocq_cache.use_cached_prelude(
+                derivation.elaboration.gallina, directory, compiler=compiler
+            )
+            (directory / "DerivedCodec.v").write_text(unit_text, encoding="utf-8", newline="\n")
+            rocq_cache.materialize_units(
+                directory,
+                [("DerivedCodec.v", unit_text.encode("utf-8"))],
+                compiler=compiler,
+            )
+            codec_axioms = list(
+                rocq_cache.check_kernel(
+                    directory,
+                    ["HoldFastPrelude", "DerivedCodec"] if used_prelude else ["DerivedCodec"],
+                )
+            )
+            if codec_axioms:
+                raise ValueError(f"rocqchk reported axioms on DerivedCodec: {codec_axioms}")
+        rocq_verified = True
+
+    # Python independent byte oracle checks (TagPing, TagData empty/valid/full, refusals, wrong pair)
+    test_vectors: list[tuple[str, dict[str, int | bytes]]] = [
+        ("TagPing", {}),
+        ("TagData", {"Length": 0, "Payload": b""}),
+        ("TagData", {"Length": 3, "Payload": b"\xAA\xBB\xCC"}),
+        ("TagData", {"Length": 4, "Payload": b"\x11\x22\x33\x44"}),
+    ]
+    oracle_results: list[dict[str, object]] = []
+    for vname, vals in test_vectors:
+        encoded = derivation.encode_bytes(vname, vals)
+        expected = _oracle_encode_packet(vname, vals, 4)
+        if encoded != expected:
+            raise ValueError(f"encoded bytes {encoded!r} != oracle {expected!r} for {vname}")
+        dec_name, dec_vals, rem = derivation.decode_bytes(encoded + b"\x99")
+        if (dec_name, dec_vals, rem) != (vname, vals, b"\x99"):
+            raise ValueError(f"roundtrip mismatch for {vname}: {(dec_name, dec_vals, rem)!r}")
+        if derivation.encode_bytes(dec_name, dec_vals) + rem != encoded + b"\x99":
+            raise ValueError(f"canonicality failed for {vname}")
+        oracle_results.append({"variant": vname, "wire_hex": encoded.hex(), "canonical": True})
+
+    for bad_wire in (b"", b"\x02", b"\x02\x03\xAA\xBB", b"\x02\x05\x00\x01\x02\x03\x04", b"\xFF\x00"):
+        try:
+            derivation.decode_bytes(bad_wire)
+        except HygienicError as err:
+            if err.kind != "wire_mismatch":
+                raise ValueError(f"wrong refusal kind for {bad_wire!r}: {err.kind}") from err
+        else:
+            raise AssertionError(f"malformed wire {bad_wire!r} unexpectedly decoded")
+
+    # Negative derivation controls: opaque external type, swapped field order, missing length bound.
+    negative_controls: dict[str, str] = {}
+    private_source = b"""module Net.Opaque;
+
+private union HiddenPacket
+{
+    TagPing;
+    TagData(u8 Length, Span<byte> Payload);
+}
+"""
+    try:
+        derive_indexed_codec(
+            root,
+            private_source,
+            "HiddenPacket",
+            wire_format,
+            capacity=4,
+            requester_module="Client.Mod",
+        )
+    except HygienicError as err:
+        if err.kind != "opaque_type":
+            raise ValueError(f"expected opaque_type refusal, got {err.kind}") from err
+        negative_controls["opaque_external_union"] = err.kind
+    else:
+        raise AssertionError("opaque external union derivation unexpectedly succeeded")
+
+    swapped_wf = WireFormat(
+        name="SwappedOrder",
+        variants=(
+            WireVariant("TagPing", tag_byte=0x01, fields=()),
+            WireVariant(
+                "TagData",
+                tag_byte=0x02,
+                fields=(
+                    WireField("Payload", "length_prefixed_bytes", length_field="Length", max_length=4),
+                    WireField("Length", "u8", max_length=4),
+                ),
+            ),
+        ),
+    )
+    try:
+        derive_indexed_codec(root, source, "Packet", swapped_wf, capacity=4)
+    except HygienicError as err:
+        if err.kind != "wire_mismatch":
+            raise ValueError(f"expected wire_mismatch for swapped order, got {err.kind}") from err
+        negative_controls["swapped_field_order"] = err.kind
+    else:
+        raise AssertionError("swapped field order derivation unexpectedly succeeded")
+
+    unbounded_wf = WireFormat(
+        name="UnboundedPayload",
+        variants=(
+            WireVariant("TagPing", tag_byte=0x01, fields=()),
+            WireVariant(
+                "TagData",
+                tag_byte=0x02,
+                fields=(WireField("Length", "u8"), WireField("Payload", "bytes")),
+            ),
+        ),
+    )
+    try:
+        derive_indexed_codec(root, source, "Packet", unbounded_wf, capacity=4)
+    except HygienicError as err:
+        if err.kind != "wire_mismatch":
+            raise ValueError(f"expected wire_mismatch for missing bound, got {err.kind}") from err
+        negative_controls["missing_length_bound"] = err.kind
+    else:
+        raise AssertionError("missing length bound derivation unexpectedly succeeded")
+
+    # Freestanding C11 emission + -O0/-O2 execution + optional VerifiedOS ccomp
+    c_source = emit_codec_c11(derivation)
+    lowered_codec = sync_lowering.LoweredModule(
+        module_name="Net_Wire_PacketCodec",
+        c_source=c_source,
+        source_map=(),
+        receipt=derivation.receipt.to_dict(),
+    )
+    c11_report = sync_lowering.verify_lowered_c(
+        lowered_codec,
+        _CODEC_STDIO_DRIVER_C,
+        ccomp_path=resolved_ccomp,
+        ccomp_driver_c=_CODEC_CCOMP_DRIVER_C,
+    )
+    expected_stdout = "codec_c11=ok ping=01 empty=2 valid=02:3:aa,bb,cc full=4\n"
+    if c11_report["stdout"] != expected_stdout:
+        raise ValueError(
+            f"derived C11 codec output mismatch: expected {expected_stdout!r}, got {c11_report['stdout']!r}"
+        )
+
+    return {
+        "schema": 1,
+        "item": "Q25cx",
+        "accepted": True,
+        "description_protocol_schema": frozen_protocol.schema_version,
+        "protocol_sha256": frozen_protocol.protocol_sha256,
+        "type_id": derivation.type_id,
+        "rocq_verified": rocq_verified,
+        "axioms": [*meta_axioms, *codec_axioms],
+        "receipt_digests": receipt_digests,
+        "oracle_vectors": oracle_results,
+        "negative_controls": negative_controls,
+        "c11_execution": c11_report,
+    }
