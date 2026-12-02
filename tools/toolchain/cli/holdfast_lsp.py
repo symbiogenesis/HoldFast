@@ -9,7 +9,7 @@ from pathlib import Path
 
 from filelock import Timeout
 
-from toolchain import lsp_action_clients, lsp_clients, lsp_rename_clients
+from toolchain import lsp_action_clients, lsp_clients, lsp_proof_clients, lsp_rename_clients
 from toolchain.atomic import atomic_path
 from toolchain.lsp import serve
 
@@ -60,6 +60,13 @@ def main(argv: list[str] | None = None) -> int:
         dest="qualification",
         const=lsp_action_clients.qualify,
         help="Qualify applied and stale comparison actions in Neovim and Emacs Eglot on Ubuntu ARM64",
+    )
+    qualifiers.add_argument(
+        "--qualify-proof-hover",
+        action="store_const",
+        dest="qualification",
+        const=lsp_proof_clients.qualify,
+        help="Qualify unsaved mathematical proof hover in Neovim and Emacs Eglot on Ubuntu ARM64",
     )
     parser.add_argument(
         "--output",

@@ -29,6 +29,7 @@ or a command for its options.
 | `python tools/run.py holdfast-copy-trial` | Linux / WSL | Replay the [frozen Q25bb public observations](#copy-service-trial-replay) with a native C compiler |
 | `python tools/run.py holdfast-lsp` | host / guest | Serve pure HoldFast editor features over stdio, with optional wire-transcript recording |
 | `python tools/run.py holdfast-lsp --proof-hover` | guest | Add [read-only mathematical proof hover](../docs/tooling/lsp-prototype.md#mathematical-proof-hover) for standalone unsaved buffers |
+| `python tools/run.py holdfast-lsp --qualify-proof-hover` | Ubuntu ARM64 / WSL | Check [proof-hover observations](../docs/tooling/lsp-prototype.md#mathematical-proof-hover) in pinned Neovim and Emacs Eglot |
 | `python tools/run.py holdfast-lsp --qualify-clients` | host / guest | Check [editor interoperability](../docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) with pinned Neovim and Vim clients |
 | `python tools/run.py holdfast-lsp --qualify-rename` | Ubuntu ARM64 / WSL | Check versioned rename application and stale refusal in pinned Neovim and Emacs Eglot with [retained editor and wire evidence](../docs/tooling/lsp-prototype.md#local-rename-previews) |
 | `python tools/run.py holdfast-lsp --qualify-actions` | Ubuntu ARM64 / WSL | Check [versioned Boolean comparison action application and stale refusal](../docs/tooling/authoring-tools.md#checked-boolean-comparison-previews) in pinned Neovim and Emacs Eglot |

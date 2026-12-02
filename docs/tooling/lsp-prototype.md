@@ -244,6 +244,17 @@ and other editor features. Its stdio regression checks a changed unsaved goal,
 reconstruction after repair, Unicode coordinates, and null hover outside a goal.
 [Proof hover controls](../../tools/tests/test_holdfast_lsp_proofs.py)
 
+Run `python tools/run.py holdfast-lsp --qualify-proof-hover --output FILE`
+on Ubuntu 26.04 ARM64 or from Windows with that WSL guest. Pinned Neovim 0.11.0
+and Emacs 30.2 with Eglot use their cursor-to-position conversions to request
+hover after a supplementary Unicode character. The qualifier replays each
+client's wire edits and checks the changed goal, repaired assertion, removed
+hole and weakened guard against the expected proof observations. It verifies
+that both editors preserve the on-disk file. The schema-1 report retains client
+identities, both wire transcripts and both editor observations.
+[Proof-hover qualifier](../../tools/toolchain/lsp_proof_clients.py) ·
+[Pinned clients](../../THIRD-PARTY.md#independent-editor-clients)
+
 ## Acceptance and remaining qualification
 
 Run `python tools/run.py holdfast-lsp --qualify-clients` to check the advertised
