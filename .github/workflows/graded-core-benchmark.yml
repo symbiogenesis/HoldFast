@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: Apache-2.0
+# Benchmark graded core Rocq replay and kernel-checking optimizations on GitHub CI.
+
+name: graded-core-benchmark
+
+on:
+  push:
+    branches: ["bench/**"]
+  workflow_dispatch:
+    inputs:
+      baseline_ref:
+        description: "Git ref to benchmark against HEAD"
+        required: false
+        default: "5c64d0b"
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: graded-core-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  graded-core-benchmark:
+    name: Graded Core CI Benchmark (ubuntu-26.04)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up HoldFast Python tools
+        uses: $/.github/actions/setup-toolchain
+
+      - name: Install opam and pinned Rocq/Menhir switches
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends opam bubblewrap libgmp-dev m4 pkg-config build-essential binutils
+          opam init --bare --disable-sandboxing -y
+          export OPAMYES=1
+          export OPAMJOBS="$(nproc)"
+          opam switch create holdfast-menhir-ocaml-5.5.2 --repos=default --empty --no-switch -y
+          opam switch import tools/opam/menhir.lock --switch=holdfast-menhir-ocaml-5.5.2 -y
+          opam switch create holdfast-rocq-9.3.0-ocaml-5.4.1 --repos=default --empty --no-switch -y
+          opam switch import tools/opam/rocq.lock --switch=holdfast-rocq-9.3.0-ocaml-5.4.1 -y
+
+      - name: Benchmark baseline vs optimized HEAD
+        shell: bash
+        env:
+          BASELINE_REF: ${{ inputs.baseline_ref || '5c64d0b' }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git rev-parse HEAD)"
+          BASE_SHA="$(git rev-parse "${BASELINE_REF}")"
+          BASE_DIR="${HOME}/bench-baseline-src"
+          BASE_BUILD="${HOME}/vos-build-base"
+          HEAD_BUILD="${HOME}/vos-build-head"
+          rm -rf "${BASE_DIR}" "${BASE_BUILD}" "${HEAD_BUILD}"
+          mkdir -p "${BASE_BUILD}" "${HEAD_BUILD}"
+          git worktree add --detach "${BASE_DIR}" "${BASE_SHA}"
+          trap 'git worktree remove --force "${BASE_DIR}" 2>/dev/null || true' EXIT
+
+          python - "${PWD}" "${BASE_DIR}" "${BASE_BUILD}" "${HEAD_BUILD}" "${BASE_SHA}" "${HEAD_SHA}" <<'PY'
+          from __future__ import annotations
+
+          import os
+          import resource
+          import subprocess
+          import sys
+          import time
+          from pathlib import Path
+
+          head_dir = Path(sys.argv[1])
+          base_dir = Path(sys.argv[2])
+          base_build = Path(sys.argv[3])
+          head_build = Path(sys.argv[4])
+          base_sha = sys.argv[5]
+          head_sha = sys.argv[6]
+
+          def run_timed(label: str, cwd: Path, build_root: Path, *args: str) -> tuple[float, float, float]:
+              env = dict(os.environ, VOS_BUILD_ROOT=str(build_root))
+              u0 = resource.getrusage(resource.RUSAGE_CHILDREN)
+              t0 = time.perf_counter()
+              subprocess.run([sys.executable, "tools/run.py", *args], cwd=cwd, env=env, check=True)
+              wall = time.perf_counter() - t0
+              u1 = resource.getrusage(resource.RUSAGE_CHILDREN)
+              usr = u1.ru_utime - u0.ru_utime
+              sys_t = u1.ru_stime - u0.ru_stime
+              print(f"{label}: wall={wall:.2f}s user={usr:.2f}s sys={sys_t:.2f}s", flush=True)
+              return wall, usr, sys_t
+
+          # Bootstrap Python venvs first so bootstrap time is excluded from test timings.
+          for cwd, broot in ((base_dir, base_build), (head_dir, head_build)):
+              subprocess.run(
+                  [sys.executable, "tools/run.py", "test", "--only", "__nonexistent_bootstrap__"],
+                  cwd=cwd,
+                  env=dict(os.environ, VOS_BUILD_ROOT=str(broot)),
+                  check=False,
+              )
+
+          base_cold = run_timed("baseline graded_metatheory (cold)", base_dir, base_build, "test", "--only", "graded_metatheory", "--require-toolchain")
+          base_warm = run_timed("baseline graded_metatheory (warm)", base_dir, base_build, "test", "--only", "graded_metatheory", "--require-toolchain")
+          base_graded_warm = run_timed("baseline test --only graded (warm)", base_dir, base_build, "test", "--only", "graded", "--require-toolchain")
+
+          head_cold = run_timed("optimized graded_metatheory (cold)", head_dir, head_build, "test", "--only", "graded_metatheory", "--require-toolchain")
+          head_warm = run_timed("optimized graded_metatheory (warm)", head_dir, head_build, "test", "--only", "graded_metatheory", "--require-toolchain")
+          head_graded_warm = run_timed("optimized test --only graded (warm)", head_dir, head_build, "test", "--only", "graded", "--require-toolchain")
+
+          def pct(old: float, new: float) -> str:
+              return f"{(old / new):.2f}x" if new > 0 else "n/a"
+
+          rows = [
+              ("`graded_metatheory` (cold)", base_cold, head_cold),
+              ("`graded_metatheory` (warm)", base_warm, head_warm),
+              ("`--only graded` (warm)", base_graded_warm, head_graded_warm),
+          ]
+          lines = [
+              "## Graded Core CI Benchmark Summary",
+              f"- **Baseline:** `{base_sha[:12]}`",
+              f"- **Optimized HEAD:** `{head_sha[:12]}`",
+              "",
+              "| Benchmark | Baseline Wall (s) | Optimized Wall (s) | Speedup | Baseline CPU (s) | Optimized CPU (s) |",
+              "| --- | ---: | ---: | ---: | ---: | ---: |",
+          ]
+          for label, b, h in rows:
+              b_cpu = b[1] + b[2]
+              h_cpu = h[1] + h[2]
+              lines.append(f"| {label} | {b[0]:.2f} | {h[0]:.2f} | {pct(b[0], h[0])} | {b_cpu:.2f} | {h_cpu:.2f} |")
+          summary_text = "\n".join(lines) + "\n"
+          print("\n" + summary_text, flush=True)
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_file:
+              Path(summary_file).write_text(summary_text, encoding="utf-8")
+          PY
