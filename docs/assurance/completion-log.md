@@ -1795,6 +1795,14 @@ source/revision, execution/parser identities, retained outputs and the receipt
 bytes after the tool/runtime probes. Eight late-mutation controls refuse changes
 made during those probes.
 
+The readiness handoff can bind a compiler-backed packet replay to the committed
+HoldFast revision. Creation and verification check the first-slice receipt
+against the local tools and retained outputs and require its input digests to
+match committed files. The handoff derives CompCert, Sail and profile identities
+from the replay and reports the deployed claims as pending.
+[Pilot replay](../../tools/README.md#verifiedos-packet-pilot-replay) ·
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 The packet development receipt and matching result record missing exact-image
 evidence for the functional result and returned-view authority. In the local
 replay, Rocq checked the source with zero solver-trusted obligations and all four

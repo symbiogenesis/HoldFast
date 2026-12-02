@@ -85,7 +85,7 @@ or a command for its options.
 | `python tools/run.py holdfast-parser check-extension-clients [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25bg](../PLAN.md#q25bg) handler embedding, [Q25bi](../PLAN.md#q25bi) scalar-counter `MUT-CLIENT`, and [Q25bl](../PLAN.md#q25bl) cell protocols locally |
 | `python tools/run.py holdfast-parser qualify-release-closure [--output DIR] [--no-rocq]` | guest | Qualify [Q25bc](../PLAN.md#q25bc) deterministic offline release closure build, cold reproducibility, walkthrough checks, and negative controls |
 | `python tools/run.py holdfast-parser rehearse-maintenance [--no-rocq]` | guest | Rehearse [Q25bd](../PLAN.md#q25bd) supported-release upgrade, semantic cache invalidation, Rocq advisory triage, package diff, and rollback |
-| `python tools/run.py holdfast-parser verifiedos-handoff [--output FILE] [--verify FILE] [--ccomp FILE] [--simulator FILE] [--profile FILE] [--live] [--no-rocq]` | guest | Build or verify a [VerifiedOS readiness handoff](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) with the tracked source closure, all 27 HoldFast producers and external blockers |
+| `python tools/run.py holdfast-parser verifiedos-handoff [--output FILE] [--verify FILE] [--packet-receipt FILE] [--ccomp FILE] [--simulator FILE] [--profile FILE] [--live] [--no-rocq]` | guest | Build or verify a [VerifiedOS readiness handoff](#verifiedos-packet-pilot-replay) with the tracked source closure, local producer statuses, external blockers and optional packet evidence |
 | `python tools/run.py holdfast-parser emit-dwarf --control CONTROL --output DIR` | guest | Emit and verify an exact-image DWARF v4 debug sidecar and bound manifest for a packet control ([DWARF contract](../docs/tooling/tooling-protocols.md#dwarf-native-debug-information)) |
 | `python tools/run.py holdfast-parser verify-dwarf SIDECAR MANIFEST EXECUTABLE` | guest | Verify an exact-image DWARF v4 sidecar, build-id, `SHF_ALLOC == 0`, and optional `readelf` output against an ELF |
 | `python tools/run.py holdfast-parser dap` | guest | Serve read-only Debug Adapter Protocol over `simulator_debug` and exact-image DWARF sidecars ([DAP contract](../docs/tooling/tooling-protocols.md#debug-adapter-protocol)) |
@@ -143,6 +143,54 @@ The Ubuntu ARM64 replay builds Ante with the Rust toolchain's bundled LLD
 wrapper directory `lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld` on PATH,
 `RUSTFLAGS=-Clink-arg=-fuse-ld=lld`, `CARGO_PROFILE_DEV_CODEGEN_UNITS=1` and
 `CARGO_PROFILE_DEV_DEBUG=0`.
+
+### VerifiedOS packet pilot replay
+
+Use the pinned HoldFast checkout in Linux or WSL with the [native toolchain](#native-tooling)
+and the [contained VerifiedOS compiler](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/contracts/contained-compiler-reuse.md).
+Set `VOS_BUILD_DIR` to the matching Sail build directory and `VOS_MODEL` to
+the VerifiedOS model source. Use absolute guest paths. Run the replay from
+the committed HoldFast checkout.
+
+```sh
+python3 tools/run.py holdfast-parser first-slice --ccomp /path/to/ccomp
+```
+
+Use the retained `holdfast-first-slice/qualification.json` under the guest
+build directory for this checkout. Keep its associated output directory and
+tools available for verification.
+
+```sh
+python3 tools/run.py holdfast-parser verifiedos-handoff \
+    --packet-receipt /path/to/holdfast-first-slice/qualification.json \
+    --output /path/to/verifiedos-handoff.json
+python3 tools/run.py holdfast-parser verifiedos-handoff --verify /path/to/verifiedos-handoff.json
+```
+
+The compiler-backed receipt supplies the CompCert, simulator and profile
+identities. `--verify` repeats its [binding check](../docs/language/first-release.md#qualification-and-receipt-binding).
+Regenerate the receipt and manifest at the pinned revision in the consumer's
+guest lane when the local paths differ. The manifest reports the packet's
+pending deployed claims and external blockers.
+
+Run without `--packet-receipt` for the inventory of sources, producers and
+blockers. `--live` exercises local producers, and its Q25ba entry still reports
+the packet inventory. The separate `first-slice --ccomp` run supplies the
+compiler-backed receipt.
+
+The optional `packet-protected-entry` run writes `report.json` and its
+component, ELFs and Sail logs under the `directory` it reports. Use the
+VerifiedOS managed guest Python environment to replay that report with the
+expected SHA-256 and the pinned HoldFast revision.
+[VerifiedOS Python environment](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/README.md#python-environment) ·
+[VerifiedOS reader](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/vos/holdfast_q25ba.py)
+
+```sh
+python3 tools/run.py holdfast-parser packet-protected-entry --ccomp /path/to/ccomp
+/path/to/venv-linux/bin/python /path/to/VerifiedOS/tools/vos/holdfast_q25ba.py \
+    --protected-entry "$protected_report" --report-sha256 "$report_sha256" \
+    --producer-revision "$holdfast_revision"
+```
 
 ### Copy-service trial replay
 

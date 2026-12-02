@@ -68,7 +68,9 @@ def _help_and_dispatch_controls() -> None:
         ("derive-codec", ("--qualify", "--ccomp", "--no-rocq")),
         ("qualify-release-closure", ("--output", "--no-rocq")),
         ("rehearse-maintenance", ("--no-rocq",)),
-        ("verifiedos-handoff", ("--output", "--verify", "--ccomp", "--simulator", "--profile", "--live", "--no-rocq")),
+        ("verifiedos-handoff", (
+            "--output", "--verify", "--packet-receipt", "--ccomp", "--simulator", "--profile", "--live", "--no-rocq",
+        )),
     ):
         code, out, err = _invoke([subcommand, "--help"])
         ensure(code == 0 and not err, f"{subcommand} --help failed ({code}): {err}")
@@ -303,6 +305,7 @@ def _help_and_dispatch_controls() -> None:
             ensure(json.loads(out) == mr_rep, "rehearse-maintenance stdout mismatch")
 
         handoff_out = temp_dir / "handoff.json"
+        packet_receipt = temp_dir / "qualification.json"
         fake_sim = temp_dir / "sail_sim"
         fake_prof = temp_dir / "profile.json"
         vh_rep: dict[str, object] = {"schema": 1, "scope": "holdfast-verifiedos-handoff-v1"}
@@ -317,6 +320,8 @@ def _help_and_dispatch_controls() -> None:
                 str(handoff_out),
                 "--verify",
                 str(handoff_out),
+                "--packet-receipt",
+                str(packet_receipt),
                 "--ccomp",
                 str(fake_ccomp),
                 "--simulator",
@@ -331,6 +336,7 @@ def _help_and_dispatch_controls() -> None:
                 mock_vh_build.call_args.args == (ROOT,)
                 and mock_vh_build.call_args.kwargs == {
                     "output_path": handoff_out,
+                    "packet_receipt_path": packet_receipt,
                     "ccomp_path": fake_ccomp,
                     "simulator_path": fake_sim,
                     "profile_path": fake_prof,
@@ -344,6 +350,13 @@ def _help_and_dispatch_controls() -> None:
                 f"unexpected verifiedos-handoff verify call: {mock_vh_verify.call_args}",
             )
             ensure(json.loads(out) == vh_ver, "verifiedos-handoff stdout mismatch")
+            mock_vh_build.reset_mock()
+            mock_vh_verify.reset_mock()
+            code, out, err = _invoke(["verifiedos-handoff", "--verify", str(handoff_out)])
+            ensure(code == 0 and not err, f"verifiedos-handoff standalone verify failed: {err}")
+            mock_vh_build.assert_not_called()
+            mock_vh_verify.assert_called_once_with(ROOT, handoff_out)
+            ensure(json.loads(out) == vh_ver, "verifiedos-handoff standalone verify stdout mismatch")
 
 
 def _qualify_copy_service_cli_end_to_end() -> None:

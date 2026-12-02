@@ -14,7 +14,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import verifiedos_handoff
+from toolchain import first_slice, verifiedos_handoff
 from toolchain.jsonutil import json_digest
 
 INDEPENDENT_CASES = True
@@ -108,6 +108,7 @@ def _manifest_generation_and_roundtrip() -> None:
         ensure(disk_manifest == manifest, "written manifest differs from returned manifest")
 
         ensure(manifest.get("schema") == 1, f"unexpected schema: {manifest.get('schema')!r}")
+        ensure(manifest["packet_replay"] is None, "inventory-only handoff carries a packet replay")
         ensure(
             manifest.get("scope") == "holdfast-verifiedos-handoff-v1",
             f"unexpected scope: {manifest.get('scope')!r}",
@@ -173,6 +174,7 @@ def _manifest_generation_and_roundtrip() -> None:
         verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path)
         ensure(verified["status"] == "matched", f"expected matched status, got {verified!r}")
         ensure(verified["manifest_sha256"] == manifest["manifest_sha256"], "verified digest mismatch")
+        ensure(verified["packet_replay"] is None, "inventory-only verification reports a packet replay")
         ensure(verified["production_admission"] is False, "verified production_admission must be False")
         ensure(verified["artifact_accepted"] is False, "verified artifact_accepted must be False")
         ensure(
@@ -302,6 +304,87 @@ def _optional_verifiedos_tool_bindings() -> None:
             lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
             "profile",
         )
+
+
+def _packet_receipt_bindings() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-packet-") as temporary:
+        root = Path(temporary).resolve()
+        receipt = root / "qualification.json"
+        receipt.write_bytes(b"packet qualification")
+        receipt_digest = hashlib.sha256(receipt.read_bytes()).hexdigest()
+        tools = {}
+        for name in ("ccomp", "simulator", "profile"):
+            path = root / name
+            raw = name.encode("ascii")
+            path.write_bytes(raw)
+            tools[name] = {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
+        source = "examples/first_slice.hf"
+        source_digest = hashlib.sha256((ROOT / source).read_bytes()).hexdigest()
+        execution = {"files": tools, "compcert_available": True, "python_version": "3.15"}
+        binding = {
+            "schema": 1,
+            "scope": "holdfast-first-slice-binding-check",
+            "status": "matched",
+            "receipt": str(receipt),
+            "receipt_sha256": receipt_digest,
+            "proof_replayed": False,
+            "artifact_accepted": False,
+            "production_admission": False,
+            "missing_deployed_evidence": first_slice._unqualified_deployed_claims(),
+            "inputs": {source: source_digest},
+            "execution_inputs": execution,
+        }
+        replay = {"receipt": str(receipt), "receipt_sha256": receipt_digest, "proof_replayed": False}
+        output = root / "handoff.json"
+        with patch.object(first_slice, "verify_bindings", return_value=binding) as verify:
+            manifest = verifiedos_handoff.build_verifiedos_handoff(
+                ROOT, output_path=output, packet_receipt_path=receipt,
+            )
+            checked = verifiedos_handoff.verify_verifiedos_handoff(ROOT, output)
+            ensure(verify.call_count == 2, "build and verification must each bind the packet receipt")
+            verify.assert_called_with(ROOT, receipt)
+            for report in (manifest, checked):
+                ensure(report["packet_replay"] == replay, "packet replay identity was dropped or changed")
+                ensure(report["verifiedos_tools"] == tools, "tool identities differ from the packet replay")
+                ensure(report["artifact_accepted"] is False, "development replay granted artifact acceptance")
+
+            for altered in ({"receipt_sha256": "0" * 64}, {"proof_replayed": True}):
+                _write_manifest(output, _resign({**manifest, "packet_replay": {**replay, **altered}}))
+                _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "packet")
+
+            other_simulator = root / "different-simulator"
+            other_simulator.write_bytes(b"different")
+            _expect_refusal(
+                lambda: verifiedos_handoff.build_verifiedos_handoff(
+                    ROOT, packet_receipt_path=receipt, simulator_path=other_simulator,
+                ),
+                "simulator",
+            )
+            other_tool = {
+                "path": str(other_simulator), "sha256": hashlib.sha256(b"different").hexdigest(),
+            }
+            _write_manifest(output, _resign({**manifest, "verifiedos_tools": {**tools, "simulator": other_tool}}))
+            _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "tool identity")
+
+            _write_manifest(output, manifest)
+            verify.side_effect = ValueError("first-slice receipt source inputs or producer revision changed")
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output),
+                "producer revision changed",
+            )
+
+        host_execution = {
+            **execution, "files": {name: tool for name, tool in tools.items() if name != "ccomp"},
+            "compcert_available": False,
+        }
+        with patch.object(first_slice, "verify_bindings", return_value={**binding, "execution_inputs": host_execution}):
+            _expect_refusal(
+                lambda: verifiedos_handoff.build_verifiedos_handoff(ROOT, packet_receipt_path=receipt), "CompCert",
+            )
+        with patch.object(first_slice, "verify_bindings", return_value={**binding, "inputs": {source: "0" * 64}}):
+            _expect_refusal(
+                lambda: verifiedos_handoff.build_verifiedos_handoff(ROOT, packet_receipt_path=receipt), source,
+            )
 
 
 def _adversarial_refusals() -> None:
@@ -483,6 +566,10 @@ def _live_checks_handoff() -> None:
             q25ba_live is not None and q25ba_live.get("ran") is True and q25ba_live.get("accepted") is False,
             f"Q25ba live_check must remain accepted=False, got {q25ba_live!r}",
         )
+        ensure(
+            q25ba_live is not None and q25ba_live.get("check") == "foundation-inventory",
+            f"Q25ba live check should identify its foundation inventory, got {q25ba_live!r}",
+        )
         verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path)
         ensure(verified["status"] == "matched", f"live-check manifest verification failed: {verified!r}")
 
@@ -507,6 +594,10 @@ def cases() -> list[Case]:
         Case(
             "Q25ar VerifiedOS optional tool identity bindings and tampering refusals",
             _optional_verifiedos_tool_bindings,
+        ),
+        Case(
+            "Q25ar VerifiedOS handoff binds and rechecks a compiler-backed packet receipt",
+            _packet_receipt_bindings,
         ),
         Case(
             "Q25ar VerifiedOS handoff adversarial claim, blocker, and digest refusals",

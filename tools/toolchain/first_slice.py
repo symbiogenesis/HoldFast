@@ -3066,5 +3066,6 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
             raise ValueError("first-slice receipt changed during binding check")
     return {"schema": 1, "scope": "holdfast-first-slice-binding-check", "status": "matched",
             "receipt": str(receipt_path), "receipt_sha256": _sha256(raw),
+            "inputs": receipt["inputs"], "execution_inputs": execution,
             "proof_replayed": False, "artifact_accepted": False, "production_admission": False,
             "missing_deployed_evidence": missing}
