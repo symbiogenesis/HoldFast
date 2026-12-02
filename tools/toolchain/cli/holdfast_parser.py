@@ -567,6 +567,13 @@ def _run_inspect_math(root: Path, args: argparse.Namespace) -> dict[str, object]
     from toolchain import math_inspection
     from toolchain.elaborate_types import MAX_OUTPUT_BYTES
 
+    if (args.workspace is None) != (args.lock is None):
+        raise ValueError("--workspace and --lock must be supplied together")
+    if args.module is not None and args.lock is None:
+        raise ValueError("--module requires --workspace and --lock")
+    if args.snapshot is not None and args.output is not None:
+        raise ValueError("--output requires live inspection without --snapshot")
+
     source = holdfast_parser.read_source(args.source)
     query_req = _load_structured_file(args.query) if args.query is not None else None
     gallina = None
@@ -576,8 +583,16 @@ def _run_inspect_math(root: Path, args: argparse.Namespace) -> dict[str, object]
     if args.snapshot is not None:
         with args.snapshot.open("rb") as stream:
             publication = stream.read(math_inspection.MAX_EXPORT_BYTES + 1)
+        uri = None
+        dependencies = None
+        if args.workspace is not None:
+            uri = args.source.resolve().as_uri()
+            dependencies = math_inspection.locked_snapshot_dependencies(
+                args.workspace, args.lock, uri, module=args.module,
+            )
         return math_inspection.verify_and_query_snapshot(
-            publication, source, request=query_req, gallina=gallina,
+            publication, source, expected_uri=uri, expected_dependencies=dependencies,
+            request=query_req, gallina=gallina,
         )
     if args.workspace is not None and args.lock is not None:
         snapshot = math_inspection.inspect_locked_package(
@@ -1574,7 +1589,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     math_insp.set_defaults(report=_run_inspect_math)
     math_insp.add_argument("source", type=Path)
-    math_insp.add_argument("--workspace", type=Path, help="locked package workspace (requires --lock)")
+    math_insp.add_argument("--workspace", type=Path, help="locked workspace to inspect or recheck (requires --lock)")
     math_insp.add_argument("--lock", type=Path, help="locked package lockfile")
     math_insp.add_argument("--module", help="target module inside locked package")
     math_insp.add_argument("--snapshot", type=Path, help="verify and query an exported snapshot JSON offline")
@@ -2177,7 +2192,7 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(output, indent=2, sort_keys=True))
     if args.command == "migration" and output["status"] != "agreed":
         return 1
-    if args.command == "inspect-lowering" and args.snapshot is not None and output["status"] == "refused":
+    if args.command in {"inspect-lowering", "inspect-math"} and args.snapshot is not None and output["status"] == "refused":
         return 1
     if isinstance(output, dict) and output.get("accepted") is False:
         return 1

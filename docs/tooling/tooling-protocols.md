@@ -229,6 +229,14 @@ uses published origins without a parser, compiler or kernel.
 [Schema](../../tools/toolchain/math_inspection.schema.json) ·
 [Controls](../../tools/tests/test_holdfast_math_inspection.py)
 
+For a locked snapshot, add `--workspace WORKSPACE --lock LOCK` to the offline
+command to recheck package inputs and compare the resulting dependency digests
+with the publication. The workspace must contain `SOURCE` at its declared
+module path. A changed dependency refuses under the old lock. A revised lock
+requires a fresh snapshot and fresh query handles. With just `--snapshot`,
+the reader checks the retained publication against the supplied source and
+optional Gallina bytes. Refused offline queries exit nonzero.
+
 ### Retained lowering snapshots
 
 Run `python tools/run.py holdfast-parser lower-sync SOURCE --output MODULE.c`

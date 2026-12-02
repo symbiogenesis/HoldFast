@@ -1423,6 +1423,32 @@ def _module_source_uri(workspace: Path, closure: packages.Closure, module_name: 
     return f"holdfast-module://{module_name}"
 
 
+def locked_snapshot_dependencies(
+    workspace: Path,
+    lock_path: Path,
+    source_uri: str,
+    *,
+    module: str | None = None,
+) -> dict[str, str]:
+    """Recheck a retained lock and its workspace against an inspection source URI."""
+    raw_lock, lock, name, revision = packages.read_lock(lock_path)
+    producer = lock.get("producer")
+    if not isinstance(producer, dict):
+        raise TypeError("invalid locked package producer")
+    closure = packages.resolve(workspace, name, revision, cast("dict[str, object]", producer), locked=lock)
+    primary = next(
+        (name for name in closure.sources if _module_source_uri(workspace, closure, name) == source_uri),
+        None,
+    )
+    if primary is None:
+        raise ValueError("inspection source is not a module of the locked package closure")
+    if module is not None and primary != module:
+        raise ValueError(f"inspection source belongs to {primary}, expected {module}")
+    if raw_lock != packages.read_lock(lock_path)[0]:
+        raise ValueError("package lock changed during inspection")
+    return _locked_dependencies(raw_lock, closure, primary)
+
+
 def inspect_locked_package(
     root: Path,
     workspace: Path,
