@@ -35,6 +35,12 @@ window.addEventListener('load', async () => {
     if (withEditor) {
       await waitFor(() => document.querySelector('#editor .monaco-editor') && $('source-fallback').hidden);
       result.styled = Array.from(document.styleSheets).some(sheet => sheet.href?.endsWith('/monaco/editor.css'));
+      const [app] = performance.getEntriesByName($('holdfast-app').src, 'resource');
+      result.preloaded = Boolean(app) && ['editor.css', 'editor.js'].every(name => {
+        const url = new URL('./monaco/' + name, document.baseURI).href;
+        const transfers = performance.getEntriesByName(url, 'resource').filter(entry => entry.transferSize > 0);
+        return transfers.length === 1 && transfers[0].startTime < app.responseEnd;
+      });
       const {editor} = await import('./monaco/editor.js');
       const original = editor.getModels().find(model => model.getLanguageId() === 'holdfast');
       const modified = editor.createModel(original.getValue() + '\\n// a change', 'holdfast');
@@ -103,7 +109,7 @@ def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                for route, expected in (("HoldFast", {"styled": True, "worker": True}),
+                for route, expected in (("HoldFast", {"styled": True, "worker": True, "preloaded": True}),
                                         ("fallback", {"fallback": True})):
                     url = f"http://127.0.0.1:{server.server_port}/{route}/"
                     result = trace_browser.dump_dom(

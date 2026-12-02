@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Build the GitHub Pages artifact from the Playground assets and tracked Markdown."""
 
+import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -18,11 +19,18 @@ from markdown_it.utils import EnvType, OptionsDict
 
 from toolchain import site_monaco
 from toolchain.site_highlight import CodeHighlighter
-from toolchain.site_links import SitePaths, add_heading_ids, relative_route
+from toolchain.site_links import COMMON_STYLESHEET, SitePaths, add_heading_ids, relative_route
 
 SITE_URL = "https://symbiogenesis.github.io/HoldFast/"
+_SITE_NAME = "HoldFast Playground"
+_SITE_ID = SITE_URL + "#website"
 _PREVIEW = "playground-preview.png"
 _HTML = "text/html; charset=utf-8"
+_HOME_APP = b'<script id="holdfast-app" '
+_MONACO_HINTS = (
+    b'<link rel="preload" href="./monaco/editor.css" as="style" fetchpriority="low">\n    '
+    b'<link rel="modulepreload" href="./monaco/editor.js" fetchpriority="low">\n    '
+)
 _GUIDES = {
     "borrow-checking/": "Borrow checking",
     "graded-types/": "Graded types",
@@ -64,15 +72,15 @@ def build_site(root: Path, *, require_monaco: bool = False) -> dict[str, SiteFil
     article_builder = _MarkdownArticleBuilder(paths, CodeHighlighter(root))
     monaco = site_monaco.assets(root, required=require_monaco)
     files = {name: SiteFile(body, _CONTENT_TYPES[Path(name).suffix]) for name, body in monaco.items()}
+    common_css = _source_path(root, COMMON_STYLESHEET).read_bytes()
     for source, destination in paths.asset_paths.items():
         if destination in files:
             raise ValueError(f"tracked asset collides with Monaco bundle: {destination}")
         data = _source_path(root, source).read_bytes()
-        if destination == "index.html" and monaco:
-            marker = b'<script id="holdfast-app" '
-            if data.count(marker) != 1:
-                raise ValueError("site homepage needs one HoldFast app script")
-            data = data.replace(marker, marker + b"data-monaco ", 1)
+        if destination == "index.html":
+            data = _homepage(data, with_monaco=bool(monaco))
+        if destination in {"style.css", "topic.css"}:
+            data = common_css + b"\n" + data
         files[destination] = SiteFile(data, _CONTENT_TYPES.get(Path(destination).suffix, "application/octet-stream"))
     for source, route in paths.page_routes.items():
         data = article_builder.build_page(source, _source_path(root, source).read_text(encoding="utf-8"))
@@ -85,6 +93,23 @@ def build_site(root: Path, *, require_monaco: bool = False) -> dict[str, SiteFil
     files["sitemap.xml"] = SiteFile(ElementTree.tostring(sitemap, encoding="utf-8", xml_declaration=True) + b"\n",
                                    _CONTENT_TYPES[".xml"])
     return files
+
+
+def _homepage(html: bytes, *, with_monaco: bool) -> bytes:
+    if html.count(_HOME_APP) != 1:
+        raise ValueError("site homepage needs one HoldFast app script")
+    structured_data = _json_ld({
+        "@type": "WebSite", "@id": _SITE_ID, "name": _SITE_NAME, "url": SITE_URL, "inLanguage": "en",
+        "mainEntity": {"@type": "WebApplication", "name": _SITE_NAME, "url": SITE_URL},
+    })
+    hints = _MONACO_HINTS if with_monaco else b""
+    app = _HOME_APP + (b"data-monaco " if with_monaco else b"")
+    return html.replace(_HOME_APP, structured_data.encode("utf-8") + b"\n    " + hints + app, 1)
+
+
+def _json_ld(data: dict[str, object]) -> str:
+    body = json.dumps({"@context": "https://schema.org", **data}, ensure_ascii=False, separators=(",", ":"))
+    return '<script type="application/ld+json">' + body.replace("<", "\\u003c") + "</script>"
 
 
 def _source_path(root: Path, source: str) -> Path:
@@ -234,9 +259,16 @@ class _MarkdownArticleBuilder:
             accent = escape(_GUIDES[route].capitalize())
             if headline.startswith(accent):
                 headline = f'<span class="title-accent">{accent}</span>' + headline.removeprefix(accent)
+        description = metadata.get("description", shorten(summary, width=160, placeholder="…"))
+        if source.endswith("/README.md"):
+            schema = {"@type": "CollectionPage", "name": title}
+        elif route == "plan/":
+            schema = {"@type": "WebPage", "name": title}
+        else:
+            schema = {"@type": "TechArticle", "headline": title, "mainEntityOfPage": SITE_URL + quote(route)}
         return _page_html(
             route=route, title=metadata.get("seo-title", f"{title} | HoldFast"),
-            description=metadata.get("description", shorten(summary, width=160, placeholder="…")),
+            description=description, schema=schema,
             intro=f'<h1 id="{anchor}">{headline}</h1>{lead}{actions}',
             toc=_table_of_contents(_section_headings(body)), content=self._render(body),
             source_url=self.paths.repository_source_url(source),
@@ -251,13 +283,16 @@ def _table_of_contents(headings: list[tuple[str, str]]) -> str:
     return f'<nav class="topic-toc" aria-label="On this page"><h2>On this page</h2><ul>\n{links}\n</ul></nav>'
 
 
-def _page_html(*, route: str, title: str, description: str, intro: str, toc: str,
+def _page_html(*, route: str, title: str, description: str, schema: dict[str, str], intro: str, toc: str,
                content: str, source_url: str) -> str:
+    url = SITE_URL + quote(route)
+    structured_data = _json_ld({
+        **schema, "url": url, "description": description, "inLanguage": "en", "isPartOf": {"@id": _SITE_ID},
+    })
     title, description = escape(title), escape(description)
-    canonical = escape(SITE_URL + quote(route))
+    canonical = escape(url)
     home = escape(relative_route(route, ""))
     icon = escape(relative_route(route, "holdfast-icon.svg"))
-    style = escape(relative_route(route, "style.css"))
     topic_style = escape(relative_route(route, "topic.css"))
     nav = []
     for path, label in _NAV.items():
@@ -275,7 +310,7 @@ def _page_html(*, route: str, title: str, description: str, intro: str, toc: str
     <meta name="description" content="{description}">
     <link rel="canonical" href="{canonical}">
     <meta property="og:type" content="article">
-    <meta property="og:site_name" content="HoldFast Playground">
+    <meta property="og:site_name" content="{_SITE_NAME}">
     <meta property="og:title" content="{title}">
     <meta property="og:description" content="{description}">
     <meta property="og:url" content="{canonical}">
@@ -285,8 +320,8 @@ def _page_html(*, route: str, title: str, description: str, intro: str, toc: str
     <meta property="og:image:alt" content="HoldFast Playground. Systems programming and formal proofs.">
     <meta name="twitter:card" content="summary_large_image">
     <link rel="icon" type="image/svg+xml" href="{icon}">
-    <link rel="stylesheet" href="{style}">
     <link rel="stylesheet" href="{topic_style}">
+    {structured_data}
 </head>
 <body class="topic-page">
     <header class="topic-header">

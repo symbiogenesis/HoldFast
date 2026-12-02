@@ -1,3 +1,5 @@
+<!-- description: See how HoldFast models interior mutability through invariant-guarded cells, checked dynamic borrows, snapshots, and concurrent scalar updates. -->
+
 # Interior mutability and interference contract
 
 > Design for local cells, checked dynamic borrows and concurrent protocols

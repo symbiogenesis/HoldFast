@@ -1,3 +1,5 @@
+<!-- description: Compare HoldFast's Safe, Contracted, and Complete assurance presets and see how proof obligations, evidence status, and exported contracts compose. -->
+
 # Assurance presets and evidence policy
 
 > Proposal for selecting and composing verification obligations beyond the

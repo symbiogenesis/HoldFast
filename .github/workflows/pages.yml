@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up HoldFast Python tools
-        uses: $/.github/actions/setup-toolchain
+        uses: ./.github/actions/setup-toolchain
 
       - name: Prepare the pinned Monaco bundle
         run: python tools/run.py holdfast-site --prepare-monaco

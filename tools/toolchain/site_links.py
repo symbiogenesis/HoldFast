@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from markdown_it.token import Token
 
 REPOSITORY_URL = "https://github.com/symbiogenesis/HoldFast"
+COMMON_STYLESHEET = "docs/common.css"
 _REPOSITORY_PATH = urlsplit(REPOSITORY_URL).path.casefold()
 _HOME = "docs/index.html"
 
@@ -56,7 +57,7 @@ class SitePaths:
             if route is not None:
                 self.page_routes[source] = route
                 output = route + "index.html"
-            elif source.startswith("docs/") and source != "docs/sitemap.xml":
+            elif source.startswith("docs/") and source not in {"docs/sitemap.xml", COMMON_STYLESHEET}:
                 output = source.removeprefix("docs/")
                 self.asset_paths[source] = output
             else:

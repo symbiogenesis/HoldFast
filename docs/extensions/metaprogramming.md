@@ -1,3 +1,5 @@
+<!-- description: Read the HoldFast design for typed introspection, compile-time derivation, and hygienic generation of definitions and proof evidence. -->
+
 # HoldFast compile-time metaprogramming
 
 > Design for typed introspection and hygienic compile-time generation.

@@ -436,7 +436,7 @@ def _playground_formatting_example_assets() -> None:
            "duplicate tools/toolchain/playground asset directory must remain retired")
     html = (docs_dir / "index.html").read_text(encoding="utf-8")
     script = (docs_dir / "app.mjs").read_text(encoding="utf-8")
-    styles = (docs_dir / "style.css").read_text(encoding="utf-8")
+    styles = (docs_dir / "common.css").read_text(encoding="utf-8")
     ensure('href="./style.css"' in html and 'src="./app.mjs"' in html,
            "playground index.html must use relative ./style.css and ./app.mjs asset paths for GitHub Pages")
     for section_id in ("overview", "playground", "pillars", "tour", "reference", "verification", "specifications"):
@@ -490,7 +490,7 @@ def _playground_formatting_example_assets() -> None:
            and '"delimiter.angle"' in script
            and ".compact-code .tok-typeParameter" in styles
            and ".compact-code .tok-angle" in styles,
-           "playground app.mjs or style.css omitted grammar-coupled generic Monarch, semantic token, or static card highlighting")
+           "playground script or shared styles omitted grammar-coupled Monarch, semantic token, or static card highlighting")
     workflow = (root / ".github/workflows/pages.yml").read_text(encoding="utf-8")
     ensure("runs-on: ubuntu-26.04" in workflow and "ubuntu-latest" not in workflow,
            "GitHub Pages workflow must pin ubuntu-26.04 rather than ubuntu-latest")
@@ -508,7 +508,7 @@ def _playground_formatting_example_assets() -> None:
            and "needs: build" in deploy
            and "actions/deploy-pages@" in deploy,
            "GitHub Pages deployment must wait for the artifact upload job to finish")
-    ensure("\n      pages:" not in build and "uses: $/.github/actions/setup-toolchain" in build,
+    ensure("\n      pages:" not in build and "uses: ./.github/actions/setup-toolchain" in build,
            "GitHub Pages build must use shared tool setup with no Pages permission")
     preparation = build.find("python tools/run.py holdfast-site --prepare-monaco")
     generation = build.find("python tools/run.py holdfast-site --output out/site --require-monaco")

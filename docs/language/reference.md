@@ -1,3 +1,5 @@
+<!-- description: Read the HoldFast language reference for declarations, dependent types, parameter modes, ownership, contracts, proofs, and prototype support. -->
+
 # HoldFast language reference
 
 See the [first-release contract](first-release.md) for primitives, modules and

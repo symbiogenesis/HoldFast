@@ -1,3 +1,5 @@
+<!-- description: Explore the HoldFast language reference, guides to ownership and dependent types, tooling manuals, and assurance and release contracts. -->
+
 # HoldFast documentation
 
 ## Language guides

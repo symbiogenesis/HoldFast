@@ -1,3 +1,5 @@
+<!-- description: Read the HoldFast synchronous core contract for dependent values, ownership and reborrowing, resource-indexed exits, and checked compiler evidence. -->
+
 # Bounded language core and qualification contract
 
 > Design for the [first-release synchronous core](first-release.md#release-boundary).

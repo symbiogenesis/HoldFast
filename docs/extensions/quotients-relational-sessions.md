@@ -1,3 +1,5 @@
+<!-- description: Explore partial equivalence relations for quotients, axiom-free proof transfer, constant-time relational contracts, and session choreographies. -->
+
 # Surface quotients, relational contracts, and session choreographies
 
 > Design for axiom-free quotient/Trocq transfer, relational information-flow and

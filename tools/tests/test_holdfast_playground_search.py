@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the generated GitHub Pages artifact, including its Markdown articles."""
 
+import json
 from dataclasses import dataclass
 from functools import cache
 from html.parser import HTMLParser
@@ -43,6 +44,8 @@ class _Page(HTMLParser):
         self.social: dict[str, str] = {}
         self.links: set[str] = set()
         self.resources: set[str] = set()
+        self.stylesheets: list[str] = []
+        self.structured_data: list[str] = []
         self.ids: set[str] = set()
         self.code: list[_Code] = []
         self.captions: list[str] = []
@@ -68,7 +71,11 @@ class _Page(HTMLParser):
         if tag == "h1":
             self.heading_count += 1
         if tag == "script":
-            self.scripts += 1
+            if values.get("type") == "application/ld+json":
+                self._text_tag = tag
+                self.structured_data.append("")
+            else:
+                self.scripts += 1
         if tag == "table":
             self.tables += 1
         classes = (values.get("class") or "").split()
@@ -94,6 +101,8 @@ class _Page(HTMLParser):
                 self.canonical.append(href)
             if tag == "link" and values.get("rel") in {"stylesheet", "icon"}:
                 self.resources.add(href)
+            if tag == "link" and values.get("rel") == "stylesheet":
+                self.stylesheets.append(href)
         if tag in {"img", "script"} and (src := values.get("src")) is not None:
             self.resources.add(src)
 
@@ -112,6 +121,8 @@ class _Page(HTMLParser):
             self.heading += data
         if self._text_tag == "figcaption":
             self.captions[-1] += data
+        if self._text_tag == "script":
+            self.structured_data[-1] += data
         if self._code is not None:
             self._code.text += data
 
@@ -169,6 +180,8 @@ def _published_pages() -> None:
                    f"{url}: meta robots blocks indexing or discovery")
         ensure(page.social.get("og:url") == url and page.social.get("og:image") == _SITE + _PREVIEW,
                f"{url}: social card has the wrong page URL or preview image")
+        ensure(page.social.get("og:title") == page.title and page.social.get("og:description") == page.descriptions[0],
+               f"{url}: social card and search metadata disagree")
         ensure(not path or not page.scripts, f"{url}: article must render without scripts")
         titles.add(page.title.strip())
         descriptions.update(page.descriptions)
@@ -200,6 +213,37 @@ def _published_pages() -> None:
         ensure(_SITE + example in guide_links, f"{url}: missing link to the matching Playground example")
         for related in _TOPICS.keys() - {path}:
             ensure(_SITE + related in guide_links, f"{url}: missing link to the {related} guide")
+
+
+def _page_assets_and_structured_data() -> None:
+    files = _artifact()
+    ensure("common.css" not in files, "shared style source must be assembled into the two page stylesheets")
+    for name in ("style.css", "topic.css"):
+        body = files[name].body
+        ensure(b".brand {" in body and b".tok-keyword" in body, f"{name}: missing shared styles")
+        ensure((b".workspace {" in body) == (name == "style.css"), f"{name}: incorrect Playground styles")
+    for route, page in _pages().items():
+        url = _SITE + route
+        style = "topic.css" if route else "style.css"
+        ensure([urljoin(url, link) for link in page.stylesheets] == [_SITE + style],
+               f"{url}: must request only the stylesheet for its page type")
+        ensure(len(page.structured_data) == 1, f"{url}: expected one structured data block")
+        data = json.loads(page.structured_data[0])
+        ensure(data["@context"] == "https://schema.org" and data["url"] == url and data["inLanguage"] == "en",
+               f"{url}: structured data must identify the canonical page and language")
+        if route:
+            ensure(data["isPartOf"] == {"@id": _SITE + "#website"} and data["description"] == page.descriptions[0],
+                   f"{url}: structured data differs from page metadata")
+            ensure(data.get("headline", data.get("name")) == page.heading,
+                   f"{url}: structured data differs from the visible heading")
+            ensure(page.descriptions[0] != page.heading, f"{url}: search description only repeats the heading")
+            if route in _TOPICS:
+                ensure(data["@type"] == "TechArticle" and data["mainEntityOfPage"] == url,
+                       f"{url}: guide metadata must identify a canonical technical article")
+        else:
+            ensure(data["@type"] == "WebSite" and data["@id"] == _SITE + "#website"
+                   and data["mainEntity"]["@type"] == "WebApplication" and data["mainEntity"]["url"] == url,
+                   f"{url}: homepage metadata must identify the website and Playground app")
 
 
 def _markdown_rendering() -> None:
@@ -247,5 +291,6 @@ def _sitemap_and_preview() -> None:
 
 def cases() -> list[Case]:
     return [Case("crawlable-playground-pages-and-links", _published_pages),
+            Case("playground-page-assets-and-structured-data", _page_assets_and_structured_data),
             Case("markdown-site-tables-code-and-links", _markdown_rendering),
             Case("playground-sitemap-and-preview-assets", _sitemap_and_preview)]

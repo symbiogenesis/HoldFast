@@ -1,3 +1,5 @@
+<!-- description: See how a proposed HoldFast packet service combines graded resource use, multi-shot effect handlers, structured async, and an atomic counter. -->
+
 # Language extension composition
 
 > Design for a joint graded, handler, async and cell client. The

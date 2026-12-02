@@ -1,3 +1,5 @@
+<!-- description: Run the HoldFast Playground in a browser or with the native compiler. Explore editor setup, compile and evaluation modes, and proof diagnostics. -->
+
 # HoldFast browser playground
 
 ## Scope and launch

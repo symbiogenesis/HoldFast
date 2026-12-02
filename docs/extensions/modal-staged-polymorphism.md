@@ -1,3 +1,5 @@
+<!-- description: Explore HoldFast's five-axis mode algebra, capture checks, and compile-time specialization of mode and effect-row parameters. -->
+
 # Modal unification and two-level staged polymorphism
 
 > Design for unifying HoldFast's ownership, capture, handler, and grade modes

@@ -1,3 +1,5 @@
+<!-- description: Learn how HoldFast tracks computation and type use separately with natural grades, and how broader grading domains are modeled and qualified. -->
+
 # Graded dependent foundation
 
 > Rules for [first-release graded typing](../language/first-release.md#default-graded-checking)

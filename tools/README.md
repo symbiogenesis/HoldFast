@@ -162,6 +162,18 @@ installed target execution, measured target costs and exact-image admission.
 [Fixture](tests/fixtures/q25bb-copy-client.c) · [Public ABI](tests/fixtures/q25bb-copy-client.h) ·
 [Q25bb](../PLAN.md#q25bb)
 
+## Pages build
+
+The site builder combines [common CSS](../docs/common.css) with the
+[Playground](../docs/style.css) or [article](../docs/topic.css) rules. Each
+page requests one stylesheet. The homepage preloads the Monaco module and
+stylesheet when the build includes the verified editor bundle.
+
+The homepage and articles identify themselves with canonical URLs and
+Schema.org metadata. Use a `description` comment before the first heading
+when a document needs a more specific search summary than its opening
+paragraph. [Pages source and discovery](../docs/tooling/playground.md#language-guides-and-discovery)
+
 ## Validation profiles
 
 `validate` runs `gate` and `test` sequentially to avoid competition for editor

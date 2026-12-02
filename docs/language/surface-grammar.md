@@ -1,3 +1,5 @@
+<!-- description: Look up HoldFast lexical rules, declarations and expressions, plus the Menhir entry points for the pure and wider surface grammars. -->
+
 # HoldFast development surface grammar
 
 For supported subsets and semantics, see the [language reference](reference.md)

@@ -1,3 +1,5 @@
+<!-- description: Explore HoldFast prototypes for amortized work budgets, guarded interaction trees for reactive services, and proofs for packed CHERI layouts. -->
+
 # Linear resource credits, guarded interaction trees, and bit-level layouts
 
 > Design for amortized time/resource credits in `Delta`, cofixpoint-free guarded

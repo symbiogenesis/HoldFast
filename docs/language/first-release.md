@@ -1,3 +1,5 @@
+<!-- description: Review the first HoldFast release subset, including primitive semantics, borrowing, graded checking, packages, ownership libraries, and qualification. -->
+
 # HoldFast first supported release
 
 See the [language reference](reference.md) for prototype support, the

@@ -1,3 +1,5 @@
+<!-- description: The implementation and release plan for HoldFast, including the VerifiedOS packet validator pilot and milestones for compiler and proof qualification. -->
+
 # HoldFast Plan and Backlog
 
 ## Current execution

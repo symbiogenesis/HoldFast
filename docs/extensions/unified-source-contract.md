@@ -1,3 +1,5 @@
+<!-- description: Read HoldFast's qualification criteria for authoring software, proofs, machine semantics, and hardware in one language, including native self-hosting. -->
+
 # HoldFast Whole-System Authoring Contract
 
 > Qualification criteria for optional HoldFast-authored software, proofs,

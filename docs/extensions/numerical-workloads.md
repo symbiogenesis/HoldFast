@@ -1,3 +1,5 @@
+<!-- description: Review a proposed e-means clustering pilot and the arithmetic, reproducibility, and resource guarantees required before it can qualify in HoldFast. -->
+
 # Deferred numerical workload candidates
 
 > Candidate outside the [first-release subset](../language/first-release.md#release-boundary).
