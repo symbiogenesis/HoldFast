@@ -3,6 +3,8 @@
 
 import copy
 import json
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
@@ -17,6 +19,7 @@ from toolchain import (
     packages,
     parser,
 )
+from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
 from toolchain.schema import validate
 
@@ -276,6 +279,59 @@ def _locked_package_cross_module_and_impl() -> None:
                f"generated Total did not map to the client module: {origin}")
         wrong_module = snap.query(client_bytes, req, gallina=cast("str", modules["Measure.Core"]).encode())
         ensure(wrong_module["reason"] == "stale-gallina", f"accepted dependency module output: {wrong_module}")
+
+        snapshot_path = workspace / "snapshot.json"
+        snapshot_path.write_bytes(snap.publication)
+        query_path = workspace / "query.json"
+        query_path.write_text(json.dumps(_req(exported, "references", symbol=iface_method["id"])), encoding="utf-8")
+        client_path = client_dir / "App.hf"
+
+        def invoke(source_path: Path) -> tuple[int, dict[str, object], str]:
+            no_compiler = AssertionError("retained package inspection invoked a compiler stage")
+            with (
+                patch.object(parser, "cached_build", side_effect=no_compiler),
+                patch.object(elaborate, "_elaborate_module", side_effect=no_compiler),
+                redirect_stdout(StringIO()) as stdout,
+                redirect_stderr(StringIO()) as stderr,
+            ):
+                code = holdfast_parser.main([
+                    "inspect-math", str(source_path), "--snapshot", str(snapshot_path),
+                    "--workspace", str(workspace), "--lock", str(lock_path), "--query", str(query_path),
+                ])
+            return code, cast("dict[str, object]", json.loads(stdout.getvalue() or "{}")), stderr.getvalue()
+
+        status, checked, _ = invoke(client_path)
+        ensure(status == 0 and checked == refs_resp, f"offline locked query changed references: {checked}")
+
+        unrelated = workspace / "same-bytes.hf"
+        unrelated.write_bytes(client_bytes)
+        status, _, error = invoke(unrelated)
+        ensure(status == 1 and "not a module of the locked package closure" in error,
+               f"accepted an unrelated source path: {error}")
+
+        provider_path = provider_dir / "Core.hf"
+        provider_path.write_bytes(provider_path.read_bytes() + b"\n")
+        status, _, error = invoke(client_path)
+        ensure(status == 1 and "stale package lock: inputs for measure@v1 changed" in error,
+               f"old lock did not reject changed dependency bytes: {error}")
+
+        packages.lock_package(ROOT, workspace, "scale", "v1", lock_path)
+        status, stale, _ = invoke(client_path)
+        ensure(status == 1 and stale.get("reason") == "stale-dependencies",
+               f"fresh lock accepted stale snapshot: {stale}")
+
+        revised = math_inspection.inspect_locked_package(ROOT, workspace, lock_path)
+        snapshot_path.write_bytes(revised.publication)
+        status, stale, _ = invoke(client_path)
+        ensure(status == 1 and stale.get("reason") == "stale-snapshot",
+               f"revised snapshot accepted the old query handle: {stale}")
+
+        revised_export = revised.export()
+        current_request = _req(revised_export, "references", symbol=iface_method["id"])
+        query_path.write_text(json.dumps(current_request), encoding="utf-8")
+        status, stale, _ = invoke(client_path)
+        ensure(status == 1 and stale.get("reason") == "stale-or-unknown-symbol",
+               f"old symbol handle crossed snapshots: {stale}")
 
 
 def _generated_origin_offline() -> None:
