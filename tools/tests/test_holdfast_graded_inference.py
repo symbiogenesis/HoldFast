@@ -412,42 +412,36 @@ def _test_rocq_certificate_replay_and_tamper_refusal() -> None:
     )
     ensure(lin_res.ok, "Linear Rocq replay failed")
 
-    # Tampered certificate witness MUST be rejected by Rocq!
     cert = exact_res.certificate
     if cert is None:
         raise AssertionError("expected exact certificate")
     tampered_gallina = cert.gallina.replace("=> 2", "=> 99", 1)
     ensure(tampered_gallina != cert.gallina, "tamper did not alter certificate")
-    tampered = gi.GradeCertificate(
-        domain=cert.domain,
-        assignments=cert.assignments,
-        constraints=cert.constraints,
-        gallina=tampered_gallina,
-        module_name=cert.module_name,
-        theorem_names=cert.theorem_names,
-        source_sha256=cert.source_sha256,
-    )
     with raises(ValueError):
-        gi.verify_certificate(tampered)
+        gi.verify_certificate(replace(cert, gallina=tampered_gallina))
 
-    # Tampered axiom in certificate MUST be rejected by solver_ledger.audit!
+    bad_witness = gi._emit_certificate(cert.domain, cert.constraints, {**cert.assignments, "x": 99})
+    with raises(ValueError) as rejection:
+        gi.verify_certificate(bad_witness)
+    ensure("Rocq rejected grade inference certificate" in str(rejection.exception),
+           f"false witness did not reach Rocq: {rejection.exception}")
+
     axiom_gallina = cert.gallina.replace(
-        "Proof.\n  cbn. vm_compute. reflexivity.\nQed.",
-        "Axiom holdfast_solver_fake : False.\nProof.\n  exact (False_rect _ holdfast_solver_fake).\nQed.",
+        "Theorem constraint_0 :",
+        "Axiom holdfast_solver_fake : False.\nTheorem constraint_0 :",
+        1,
+    ).replace(
+        "cbn. vm_compute. reflexivity.",
+        "exact (False_rect _ holdfast_solver_fake).",
         1,
     )
-    ensure("Axiom holdfast_solver_fake" in axiom_gallina, "failed to inject axiom")
-    axiom_cert = gi.GradeCertificate(
-        domain=cert.domain,
-        assignments=cert.assignments,
-        constraints=cert.constraints,
-        gallina=axiom_gallina,
-        module_name=cert.module_name,
-        theorem_names=cert.theorem_names,
-        source_sha256=cert.source_sha256,
-    )
-    with raises(ValueError):
-        gi.verify_certificate(axiom_cert)
+    with raises(ValueError) as rejection:
+        gi.replay_semiring_proof(
+            axiom_gallina, "InferenceCertificate.v", len(cert.theorem_names), cert.module_name,
+            "Rocq rejected axiom test", theorem_names=cert.theorem_names,
+        )
+    ensure("unledgered assumption" in str(rejection.exception),
+           f"axiom did not reach the replay audit: {rejection.exception}")
 
 
 def cases() -> list[Case]:
