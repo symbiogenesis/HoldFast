@@ -4,7 +4,7 @@
 import hashlib
 import os
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -71,7 +71,7 @@ def _replace_listed_entry(*, directory: bool) -> None:
         scandir = os.scandir
 
         @contextmanager
-        def replace_after_listing(path: str | Path) -> Iterator[Iterator[os.DirEntry[str]]]:
+        def replace_after_listing(path: str | Path) -> Generator[Iterator[os.DirEntry[str]]]:
             with scandir(path) as entries:
                 yield entries
             if Path(path) == root and not member.is_symlink():
