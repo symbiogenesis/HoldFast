@@ -501,6 +501,10 @@ their own capture and lowering derivations.
 
 ### Opaque loan interfaces
 
+The [minimum outcome tag study](loan-disclosure.md) derives how many public
+cleanup orders a caller needs and how that number changes when a producer
+combines independent returns.
+
 The model treats a callee and a caller that exchange view descriptors with a
 fixed public layout while keeping the route choice private. For one public
 outcome, the callee has a fixed inventory of returned handles and its contract

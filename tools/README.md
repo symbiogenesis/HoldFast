@@ -28,6 +28,7 @@ or a command for its options.
 | `python tools/run.py holdfast` | host / guest | Pure HoldFast prototype checker, formatter, linter, Gallina emitter, and generated-test runner |
 | `python tools/run.py holdfast-borrow-compare` | host / guest | Replay pinned Rust and optional Ante decisions and execute accepted observations for the [borrowing comparison](../docs/language/loan-analysis.md#conditional-borrowing-comparison) |
 | `python tools/run.py holdfast-borrow-compare --mfdd [CHOICES]` or `--research-origins` | host / guest | Run the [bounded join, projection and origin comparisons](../docs/language/loan-analysis.md#borrow-research-trials) |
+| `python tools/run.py holdfast-borrow-compare --cleanup-tags FILE` or `--cleanup-batch WIDTH CHILD ...` | host / guest | Synthesize a minimum cleanup alphabet for explicit loan routes or encode an [independent batch of rings](../docs/language/loan-disclosure.md) |
 | `python tools/run.py holdfast-borrow-compare --swiftc PATH` | host / guest | Replay the [Swift 6.4.2 lending comparison](../docs/language/loan-analysis.md#borrow-research-trials) |
 | `python tools/run.py holdfast sarif` | host / guest | Export source-bound pure batch diagnostics and optional format previews as [SARIF 2.1.0](../docs/tooling/tooling-protocols.md#qualified-pure-batch-sarif), with an explicit external schema |
 | `python tools/run.py holdfast-copy-trial` | Linux / WSL | Replay the [frozen Q25bb public observations](#copy-service-trial-replay) with a native C compiler |

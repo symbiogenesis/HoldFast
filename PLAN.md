@@ -592,6 +592,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - **Owner** `loan-interfaces`
   - **Start** Use the [opaque loan interface laws](docs/language/loan-analysis.md#opaque-loan-interfaces). Freeze a library of view-returning calls and an independent client with a fixed descriptor ABI, public outcomes, and named per-backing source events. Include a caller that forwards views through a second opaque call, and one whose permitted shared inputs can coincide.
   - **Check** Derive and replay the summary against each callee's checked source. Verify the caller from the public contract alone. Compare an independent-origin summary and a joint verification baseline at the same endpoint. Check safe and unsafe close orders, swapped and coincident routes, hidden versus represented outcomes, aliased actuals, and a change to a private branch that preserves the individual origin facts while violating the joint bound. Measure summary size, checking effort and runtime descriptors across the same workloads. State where exact inference or the fixed ABI becomes insufficient.
+  - Bind the [minimum cleanup tags](docs/language/loan-disclosure.md) to source-derived routes in the independent package trial. Check whether its producer can select a joint tag before local route information is erased, and measure the physical descriptor layout and generated dispatch.
 
 <a id="q25eq"></a>
 

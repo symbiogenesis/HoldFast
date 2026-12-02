@@ -20,6 +20,7 @@
 | [Core design](language/core-design.md) | Core judgments, loan and mutation rules, refinement checking, and proof obligations |
 | [Surface grammar](language/surface-grammar.md) | Concrete grammar, precedence, and layout |
 | [Loan analysis](language/loan-analysis.md) | Loan-end inference over explicit flow facts and checked indexed-call comparisons |
+| [Outcome tags for loan restoration](language/loan-disclosure.md) | Minimum cleanup metadata, joint batch encoding, and a checked complexity threshold |
 | [Language landscape](language/language-landscape.md) | Related designs for handlers, async lifecycles, ownership modes, unions, and spans |
 
 ## Toolchain and IDE

@@ -6183,6 +6183,16 @@ the theorems and distinguishing examples with Rocq and `rocqchk`.
 [Model and research comparison](../language/loan-analysis.md#opaque-loan-interfaces) ·
 [Pending package qualification](../../PLAN.md#q25fg)
 
+Rocq connects complete close scripts to ranked public outcomes and checks
+obstruction size, hypergraph realization, the two-disjoint-edge reduction,
+the optimal joint ring encoder and injectivity after local tagging. A
+permutation oracle covers 2,625 finite interfaces. A separately compiled
+C11 caller checks counter writeback and corrupted dispatch, including a
+three-ring batch with four tags and 64 private route tuples.
+[Outcome-tag study](../language/loan-disclosure.md) ·
+[Oracle](../../tools/tests/test_holdfast_loan_disclosure.py) ·
+[Native controls](../../tools/tests/test_holdfast_loan_disclosure_native.py)
+
 ## Bounded HoldFast machine model checking
 
 `holdfast-parser model-check` explores HoldFast `machine` declarations with

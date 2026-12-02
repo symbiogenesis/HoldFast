@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter_ns
 
-from toolchain import corpus
+from toolchain import corpus, loan_disclosure
 from toolchain.ante_borrow_compare import compare_ante
 from toolchain.hashing import sha256_bytes
 from toolchain.loan_join_trial import compare_correlated_joins
@@ -371,13 +371,22 @@ def main(argv: list[str]) -> int:
                         help="compare enumerated and guarded loan joins (default 6 choices)")
     parser.add_argument("--research-origins", action="store_true",
                         help="compare field projection derivatives and forward loan invalidation")
+    parser.add_argument("--cleanup-tags", type=Path, metavar="FILE",
+                        help="synthesize and replay minimum outcome tags for finite loan routes")
+    parser.add_argument("--cleanup-batch", type=int, nargs="+", metavar="N",
+                        help="encode independent rings from WIDTH followed by one child index per ring")
     parser.add_argument("--swiftc", metavar="PATH", help="replay only the pinned Swift 6.4.2 lending comparison")
     args = parser.parse_args(argv)
-    standalone_modes = sum((args.mfdd is not None, args.research_origins, args.swiftc is not None))
+    standalone_modes = sum((args.mfdd is not None, args.research_origins, args.swiftc is not None,
+                            args.cleanup_tags is not None, args.cleanup_batch is not None))
     if standalone_modes > 1 or (standalone_modes and (args.measure or args.ante_checkout or args.nested_rows_only)):
         parser.error("select one standalone comparison or the Rust and Ante comparison options")
     try:
-        if args.mfdd is not None:
+        if args.cleanup_batch is not None:
+            report = loan_disclosure.batch_report(args.cleanup_batch)
+        elif args.cleanup_tags is not None:
+            report = loan_disclosure.report(args.cleanup_tags)
+        elif args.mfdd is not None:
             report = compare_correlated_joins(args.mfdd)
         elif args.swiftc is not None:
             report = compare_swift(corpus.find_root(), args.swiftc)

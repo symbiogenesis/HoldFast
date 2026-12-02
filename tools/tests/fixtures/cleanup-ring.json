@@ -1,0 +1,8 @@
+{
+  "handles": ["x", "y", "z"],
+  "routes": {
+    "x_borrows_y": [["x", "y"]],
+    "y_borrows_z": [["y", "z"]],
+    "z_borrows_x": [["z", "x"]]
+  }
+}
