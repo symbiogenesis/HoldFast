@@ -8,6 +8,7 @@ import hashlib
 import json
 import shutil
 import struct
+import subprocess
 import tempfile
 from collections.abc import Callable
 from contextlib import redirect_stdout
@@ -726,6 +727,94 @@ def _retained_lowering_call_queries() -> None:
                     )
 
 
+def _retained_c_signatures() -> None:
+    source = ROOT / first_slice.EXAMPLE
+    name = "PrepareAndValidatePacket"
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        c_path = directory / "packet.c"
+        snapshot_path = directory / "packet.json"
+        status, _ = _invoke_lowering_cli("lower-sync", str(source), "--output", str(c_path))
+        ensure(status == 0, "packet lowering failed")
+        status, exported = _invoke_lowering_cli("inspect-lowering", str(source), "--output", str(snapshot_path))
+        ensure(status == 0, "packet snapshot export failed")
+        binding = cast("dict[str, object]", exported["binding"])
+        request = {"operation": "c-signatures", "snapshot": binding["snapshot_sha256"]}
+        arguments = ("inspect-lowering", str(source), "--snapshot", str(snapshot_path), "--c-source", str(c_path))
+        compiler_call = AssertionError("offline C signature query invoked a compiler stage")
+        with (
+            patch.object(parser, "cached_build", side_effect=compiler_call),
+            patch.object(elaborate, "elaborate", side_effect=compiler_call),
+            patch.object(sync_lowering, "lower_module", side_effect=compiler_call),
+        ):
+            status, response = _invoke_lowering_cli(*arguments, "--query-json", json.dumps({**request, "declaration": name}))
+            items = cast("list[dict[str, object]]", response["items"])
+            ensure(status == 0 and len(items) == 1 and response["complete"] is True, f"missing C signature: {response}")
+            item = items[0]
+            start, end = cast("list[int]", item["source_span"])
+            span = source.read_bytes()[start:end]
+            ensure(span.startswith(b"public Result<ValidatedPacket<'dst>, ValidationError> PrepareAndValidatePacket"), str(span))
+            c_bytes = c_path.read_bytes()
+            c_lines = c_bytes.decode("utf-8").splitlines()
+            prototype = cast("int", item["c_prototype_line"])
+            definition = cast("int", item["c_definition_line"])
+            signature = (
+                "static inline void PrepareAndValidatePacket(unsigned char *backing, "
+                "struct holdfast_result_ValidatedPacket__ValidationError *out, "
+                "struct holdfast_span_byte *dst, struct holdfast_span_byte *pkt)"
+            )
+            ensure(
+                prototype < definition and item["c_signature"] == signature
+                and c_lines[prototype - 1] == f"{signature};" and c_lines[definition - 1] == f"{signature} {{",
+                f"incorrect C header: {item}",
+            )
+            authored = cast("dict[str, object]", item["source_signature"])
+            ensure(
+                authored["parameters"] == [["dst", "Span"], ["pkt", "Span"]],
+                f"unexpected runtime parameter inventory: {authored}",
+            )
+
+            status, response = _invoke_lowering_cli(*arguments, "--query-json", json.dumps({**request, "limit": 1}))
+            ensure(status == 0 and response["status"] == "partial" and response["total"] == 5, str(response))
+            status, response = _invoke_lowering_cli(
+                *arguments, "--query-json", json.dumps({**request, "declaration": "SpecPacketOutcome"}),
+            )
+            ensure(status == 0 and response["items"] == [], f"erased declaration had a C signature: {response}")
+            status, response = _invoke_lowering_cli(
+                *arguments, "--query-json", json.dumps({**request, "declaration": 4}),
+            )
+            ensure(status == 1 and response["code"] == "malformed-request", str(response))
+
+            mutated_c = c_bytes.replace(f"{signature};".encode(), f"{signature.replace('backing', 'backing_mutated')};".encode(), 1)
+            c_path.write_bytes(mutated_c)
+            status, response = _invoke_lowering_cli(*arguments, "--query-json", json.dumps(request))
+            ensure(status == 1 and response["code"] == "stale-input", str(response))
+            rebound = copy.deepcopy(exported)
+            rebound_binding = cast("dict[str, object]", rebound["binding"])
+            new_c_digest = sha256_bytes(mutated_c)
+            for section in (rebound, rebound_binding, cast("dict[str, object]", rebound["receipt"])):
+                section["lowered_c_sha256"] = new_c_digest
+            del rebound_binding["snapshot_sha256"]
+            rebound_binding["snapshot_sha256"] = json_digest(rebound)
+            snapshot_path.write_bytes(canonical_bytes(rebound))
+            status, response = _invoke_lowering_cli(*arguments, "--query-json", json.dumps({"operation": "c-signatures"}))
+            ensure(
+                status == 1 and response["code"] == "malformed-snapshot" and name in cast("str", response["message"]),
+                f"mismatched C prototype survived rebinding: {response}",
+            )
+
+        c_path.write_bytes(c_bytes)
+        caller = directory / "caller.c"
+        caller.write_text(
+            '#include "packet.c"\n'
+            'typedef void (*PacketAbi)(unsigned char *, struct holdfast_result_ValidatedPacket__ValidationError *,\n'
+            '                          struct holdfast_span_byte *, struct holdfast_span_byte *);\n'
+            '_Static_assert(_Generic(&PrepareAndValidatePacket, PacketAbi: 1, default: 0), "packet ABI");\n',
+            encoding="utf-8",
+        )
+        subprocess.run(["cc", "-std=c11", "-Werror", "-fsyntax-only", str(caller)], check=True, timeout=30)
+
+
 def cases() -> list[Case]:
     return [
         Case(
@@ -745,4 +834,5 @@ def cases() -> list[Case]:
         ),
         Case("lowering-inspection-retained-cli", _retained_lowering_inspection_cli, lane="toolchain"),
         Case("lowering-inspection-retained-calls", _retained_lowering_call_queries, lane="toolchain"),
+        Case("lowering-inspection-retained-c-signatures", _retained_c_signatures, lane="toolchain"),
     ]

@@ -47,8 +47,13 @@ SUPPORTED_OPERATIONS: Final[frozenset[str]] = frozenset({
     "operation-receipts",
     "resolved-calls",
     "two-phase-calls",
+    "c-signatures",
     "lowering-receipt",
 })
+
+_C_FUNCTION_HEADER: Final = re.compile(
+    r"(?P<signature>static inline [^()]+ (?P<name>\w+)\([^()]*\))(?P<suffix>;| \{)"
+)
 
 
 def _snapshot_digest(snapshot: Mapping[str, object], binding: Mapping[str, object]) -> str:
@@ -387,6 +392,55 @@ def _valid_calls(
     return receiver_sites == receiver_calls and all(has_generated_call(call) for call in two_phase_calls)
 
 
+def _c_signature_items(
+    signatures: Sequence[Mapping[str, object]], source_map: Sequence[Mapping[str, object]],
+    c_lines: Sequence[str],
+) -> list[dict[str, object]]:
+    """Join the receipt's runtime declarations to the lowerer's C function headers."""
+    names = {cast("str", signature["name"]) for signature in signatures}
+    if len(names) != len(signatures):
+        raise ValueError("duplicate authored runtime function in lowering receipt")
+
+    headers: dict[tuple[str, str], tuple[int, str]] = {}
+    for number, line in enumerate(c_lines, start=1):
+        match = _C_FUNCTION_HEADER.fullmatch(line)
+        if match is None or match["name"] not in names:
+            continue
+        key = match["name"], match["suffix"]
+        if key in headers:
+            raise ValueError(f"duplicate C function header for {match['name']}")
+        headers[key] = number, match["signature"]
+
+    authored_sites: dict[str, list[list[int]]] = {}
+    for site in source_map:
+        if site["c_start_line"] != 0:
+            authored_sites.setdefault(cast("str", site["declaration"]), []).append(
+                cast("list[int]", site["source_span"])
+            )
+
+    items: list[dict[str, object]] = []
+    for signature in signatures:
+        name = cast("str", signature["name"])
+        prototype = headers.get((name, ";"))
+        definition = headers.get((name, " {"))
+        if prototype is None or definition is None or prototype[1] != definition[1] or prototype[0] >= definition[0]:
+            raise ValueError(f"C prototype and definition disagree for {name}")
+        start, end = cast("list[int]", signature["span"])
+        if start == end or any(
+            site_start < start or site_end > end for site_start, site_end in authored_sites.get(name, ())
+        ):
+            raise ValueError(f"lowering source-map sites disagree with authored declaration of {name}")
+        items.append({
+            "declaration": name,
+            "source_span": [start, end],
+            "source_signature": dict(signature),
+            "c_signature": prototype[1],
+            "c_prototype_line": prototype[0],
+            "c_definition_line": definition[0],
+        })
+    return items
+
+
 def read_snapshot_query(
     publication: bytes, source: bytes, c_source: bytes, request: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
@@ -454,6 +508,8 @@ def query_lowering_snapshot(
         allowed_keys |= {"declaration", "c_symbol", "rocq_theorem"}
     elif operation in {"resolved-calls", "two-phase-calls"}:
         allowed_keys |= {"caller", "callee"}
+    elif operation == "c-signatures":
+        allowed_keys.add("declaration")
 
     unknown_keys = set(request) - allowed_keys
     if unknown_keys:
@@ -663,6 +719,16 @@ def query_lowering_snapshot(
             if all(call[key] == value for key, value in filters.items()):
                 start, end = cast("list[int]", call["span"])
                 items.append({**call, "source_text": source[start:end].decode("utf-8")})
+
+    elif operation == "c-signatures":
+        declaration = request.get("declaration")
+        if "declaration" in request and (not isinstance(declaration, str) or not declaration):
+            return refuse("malformed-request", "declaration must be a non-empty string", operation=operation)
+        try:
+            signature_items = _c_signature_items(exec_sigs, source_map, c_lines)
+        except ValueError as error:
+            return refuse("malformed-snapshot", str(error), operation=operation)
+        items = [item for item in signature_items if declaration is None or item["declaration"] == declaration]
 
     elif operation == "lowering-receipt":
         pending = cast("dict[str, str]", receipt["pending_external_producers"])

@@ -257,6 +257,7 @@ receipt payload in schema 2.
 | `operation-receipts` | List operation receipts, optionally filtering by `declaration`, `c_symbol` or `rocq_theorem`. |
 | `resolved-calls` | List resolved statement calls to functions in the module, optionally filtering by `caller` and `callee`. |
 | `two-phase-calls` | List recorded receiver calls, optionally filtering by `caller` and `callee`. |
+| `c-signatures` | List authored runtime function signatures with the emitted C declaration and definition header, optionally filtering by `declaration`. |
 | `lowering-receipt` | Summarize the lowering stage, input digests, view counts and pending external producers. |
 
 Authored spans use half-open UTF-8 byte offsets. Authored positions use
@@ -279,6 +280,15 @@ Use the exact caller and callee symbols from the lowering receipt as filters.
 The reader checks statement origins and callee declarations, matches receiver
 calls to their source-map sites and finds each emitted symbol within its C range.
 The query inventory covers the call sites recorded by the synchronous lowerer.
+
+The `c-signatures` query lists the receipt's authored runtime functions in
+source order. Each item includes `source_span`, `source_signature`, the exact
+`c_signature` shared by the prototype and definition, and the one-based
+`c_prototype_line` and `c_definition_line`. The C signature shows hidden
+backing and composite-result parameters when the lowerer emits them. The
+reader requires a unique matching pair in the bound C and checks that the
+declaration span encloses its authored runtime map sites. Generated helpers
+and proof-only declarations are outside this view.
 
 ## Syntax grammars and highlighting
 

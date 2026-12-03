@@ -139,8 +139,16 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["name", "span"],
-            "properties": {"name": {"type": "string"}, "span": {"$ref": "#/$defs/span"}}
+            "required": ["name", "span", "parameters", "result"],
+            "properties": {
+              "name": {"$ref": "#/$defs/callee"},
+              "span": {"$ref": "#/$defs/span"},
+              "parameters": {
+                "type": "array",
+                "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string"}}
+              },
+              "result": {"type": "string"}
+            }
           }
         },
         "resolved_calls": {
