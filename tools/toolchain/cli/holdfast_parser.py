@@ -1496,6 +1496,44 @@ def _run_audit_packet_entry(root: Path, args: argparse.Namespace) -> dict[str, o
     )
 
 
+def _run_check_secret_tag(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import secret_tag_trial
+
+    return secret_tag_trial.qualify_secret_tag(
+        root,
+        ccomp_path=args.ccomp,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_check_arena_trial(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import arena_systems_trial
+
+    return arena_systems_trial.qualify_arena_trial(
+        root,
+        ccomp_path=args.ccomp,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_check_opaque_loans(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import opaque_loan_trial
+
+    return opaque_loan_trial.qualify_opaque_loan_trial(
+        root,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_check_native_ir(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import native_stage0_ir
+
+    return native_stage0_ir.qualify_native_stage0_ir(
+        root,
+        replay_rocq=not args.no_rocq,
+    )
+
+
 def _run_check_extension_clients(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import extension_clients
 
@@ -1976,6 +2014,32 @@ def main(argv: list[str] | None = None) -> int:
     c_pkt_audit.add_argument("--simulator", type=Path, help="optional VerifiedOS sail_riscv_sim executable")
     c_pkt_audit.add_argument("--profile", type=Path, help="optional VerifiedOS profile JSON")
     c_pkt_audit.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_secret_tag = commands.add_parser(
+        "check-secret-tag",
+        help="qualify Q25ek constant-time authentication tag verification, trace equivalence, and zeroization",
+    )
+    c_secret_tag.set_defaults(report=_run_check_secret_tag)
+    c_secret_tag.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_secret_tag.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_arena_trial = commands.add_parser(
+        "check-arena-trial",
+        help="qualify Q25bs fixed-capacity bump arena and async device-grant lifecycle trial",
+    )
+    c_arena_trial.set_defaults(report=_run_check_arena_trial)
+    c_arena_trial.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_arena_trial.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_opaque_loans = commands.add_parser(
+        "check-opaque-loans",
+        help="qualify Q25fg separate-package opaque loan interfaces and independent-origin vs joint summaries",
+    )
+    c_opaque_loans.set_defaults(report=_run_check_opaque_loans)
+    c_opaque_loans.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_native_ir = commands.add_parser(
+        "check-native-ir",
+        help="qualify Q25dd Stage-0 explicit-memory capability IR, 9-family census, and Rocq proofs",
+    )
+    c_native_ir.set_defaults(report=_run_check_native_ir)
+    c_native_ir.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_ext_clients = commands.add_parser(
         "check-extension-clients",
         help="qualify Q25bg handler embedding, Q25bi scalar-counter MUT-CLIENT, and Q25bl cell protocols locally",
