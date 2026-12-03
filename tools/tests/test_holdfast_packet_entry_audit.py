@@ -1,0 +1,199 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for Q25ap/Q25aq protected packet entry exclusion, 10-case guard matrix, and scalar profile."""
+
+from __future__ import annotations
+
+import io
+import tempfile
+from contextlib import redirect_stdout
+from pathlib import Path
+from typing import cast
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import compiler_diff as cd
+from toolchain import (
+    first_slice,
+    packet_entry_audit,
+    packet_protected,
+    rocq_cache,
+    solver_ledger,
+)
+
+INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
+
+EXPECTED_CASE_NAMES = (
+    "short",
+    "overlap",
+    "untagged_arena",
+    "sealed_packet",
+    "shifted_cursor",
+    "misaligned_base",
+    "truncated_packet",
+    "truncated_result",
+    "writable_packet_perm",
+    "overlapping_arg_objects",
+)
+
+
+def _rocq_packet_entry_exclusion_case() -> None:
+    rocq_text = packet_entry_audit.PACKET_ENTRY_EXCLUSION_V.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_text)
+    ensure(not solver_ledger.ledger(rocq_text), "packet_entry_exclusion.v must declare zero axioms")
+    ensure(
+        len(packet_entry_audit.PACKET_ENTRY_EXCLUSION_THEOREMS) == 9,
+        f"expected 9 Rocq theorems, got {len(packet_entry_audit.PACKET_ENTRY_EXCLUSION_THEOREMS)}",
+    )
+    axioms, _, _ = rocq_cache.verify_gallina_units(
+        [("packet_entry_exclusion.v", rocq_text.encode("utf-8"))],
+        audit_imports=("packet_entry_exclusion",),
+        theorem_refs=[
+            f"PacketEntryExclusion.{name}" for name in packet_entry_audit.PACKET_ENTRY_EXCLUSION_THEOREMS
+        ],
+        module_name="PacketEntryExclusion",
+        audit_filename="AuditPacketEntryExclusionTest.v",
+        prefix="holdfast-packet-entry-test-rocq-",
+    )
+    ensure(axioms == [], f"expected 0 axioms under rocqchk, got {axioms!r}")
+
+
+def _adversarial_guard_matrix_and_elf_case() -> None:
+    names = tuple(case.name for case in packet_entry_audit.ADVERSARIAL_CASES)
+    ensure(names == EXPECTED_CASE_NAMES, f"unexpected 10-case matrix names: {names!r}")
+    raw_stream = packet_entry_audit.raw_stub_assembly(export_raw_entry=False)
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-entry-matrix-") as tmp:
+        workdir = Path(tmp)
+        for case in packet_entry_audit.ADVERSARIAL_CASES:
+            stream = packet_entry_audit.build_case_assembly(case.name, export_guard=True) + raw_stream
+            labels: dict[str, tuple[str, int]] = {}
+            elf_bytes = packet_entry_audit.assemble_protected_elf(
+                stream, case.name, workdir / f"{case.name}.elf", labels=labels,
+            )
+            packet_protected.verify_guard_elf(elf_bytes, labels)
+            symtab = packet_entry_audit.audit_raw_entry_exclusion(elf_bytes)
+            ensure(symtab["guard_bind"] == "STB_GLOBAL", f"{case.name}: GUARD must be STB_GLOBAL")
+            ensure(symtab["raw_bind"] == "STB_LOCAL", f"{case.name}: RAW must be STB_LOCAL")
+            words = packet_entry_audit.check_scalar_profile(elf_bytes)
+            ensure(words > 0, f"{case.name}: expected non-empty executable text")
+
+    report = packet_entry_audit.audit_packet_entry(ROOT, replay_rocq=False)
+    ensure(report["production_admission"] is False, "production_admission must remain False")
+    ensure(isinstance(report["sail_executed"], bool), "sail_executed must be bool")
+    cases = cast("dict[str, dict[str, object]]", report["cases"])
+    ensure(tuple(cases) == EXPECTED_CASE_NAMES, f"missing cases in report: {tuple(cases)!r}")
+    blockers = cast("dict[str, str]", report["open_blockers"])
+    for key in ("deployed_installation", "Q35*", "Q39", "Q25am", "Q25an", "Q25ao", "Q25ap", "Q25aq"):
+        ensure(key in blockers, f"open_blockers missing {key!r}")
+
+
+def _raw_entry_export_refusal_case() -> None:
+    good_stream = (
+        packet_entry_audit.build_case_assembly("short", export_guard=True)
+        + packet_entry_audit.raw_stub_assembly(export_raw_entry=False)
+    )
+    bad_stream = (
+        packet_entry_audit.build_case_assembly("short", export_guard=True)
+        + packet_entry_audit.raw_stub_assembly(export_raw_entry=True)
+    )
+    with tempfile.TemporaryDirectory(prefix="holdfast-raw-excl-") as tmp:
+        workdir = Path(tmp)
+        good_elf = packet_entry_audit.assemble_protected_elf(good_stream, "good", workdir / "good.elf")
+        symtab = packet_entry_audit.audit_raw_entry_exclusion(good_elf)
+        ensure(symtab["guard_bind"] == "STB_GLOBAL" and symtab["raw_bind"] == "STB_LOCAL", f"bad symtab: {symtab!r}")
+
+        bad_elf = packet_entry_audit.assemble_protected_elf(bad_stream, "bad", workdir / "bad.elf")
+        with raises(ValueError, msg="exported RAW (.globl) must be refused") as failure:
+            packet_entry_audit.audit_raw_entry_exclusion(bad_elf)
+        ensure("raw_entry_exported" in str(failure.exception), f"unexpected refusal: {failure.exception}")
+
+        # compiler_diff.assemble writes all symbols via image.write_elf as STB_GLOBAL, which must also refuse.
+        all_global_elf = workdir / "all_global.elf"
+        refusals, _ = cd.assemble(good_stream, "all_global", all_global_elf)
+        ensure(not refusals, f"assembly failed: {refusals}")
+        with raises(ValueError, msg="all-global ELF must be refused") as global_failure:
+            packet_entry_audit.audit_raw_entry_exclusion(all_global_elf.read_bytes())
+        ensure("raw_entry_exported" in str(global_failure.exception), f"unexpected refusal: {global_failure.exception}")
+
+
+def _cold_branch_scalar_profile_case() -> None:
+    stream = (
+        packet_entry_audit.build_case_assembly("short", export_guard=True)
+        + packet_entry_audit.raw_stub_assembly(export_raw_entry=False)
+    )
+    with tempfile.TemporaryDirectory(prefix="holdfast-cold-branch-") as tmp:
+        labels: dict[str, tuple[str, int]] = {}
+        elf_bytes = packet_entry_audit.assemble_protected_elf(
+            stream, "short_cold", Path(tmp) / "short_cold.elf", labels=labels,
+        )
+        packet_entry_audit.check_scalar_profile(elf_bytes)
+        mutated, refuse_pc = packet_entry_audit.patch_cold_branch_word(
+            elf_bytes, labels, first_slice.SCALAR_COLD_BRANCH_WORD,
+        )
+        with raises(ValueError, msg="cold-branch 0x022180D7 must be rejected by scalar profile") as failure:
+            packet_entry_audit.check_scalar_profile(mutated)
+        msg = str(failure.exception)
+        ensure(f"{refuse_pc:#x}" in msg, f"missing exact PC {refuse_pc:#x} in error: {msg}")
+        ensure("0x022180d7" in msg, f"missing 0x022180d7 encoding in error: {msg}")
+
+
+def _end_to_end_audit_with_rocq_and_sail_case() -> None:
+    report = packet_entry_audit.audit_packet_entry(ROOT, replay_rocq=True)
+    ensure(report["rocq_verified"] is True, "expected rocq_verified=True")
+    ensure(report["axioms"] == [], f"expected 0 axioms, got {report['axioms']!r}")
+    ensure(report["production_admission"] is False, "expected production_admission=False")
+    ensure(
+        tuple(cast("list[str]", report["theorems"])) == packet_entry_audit.PACKET_ENTRY_EXCLUSION_THEOREMS,
+        "theorem list mismatch",
+    )
+
+    raw_excl = cast("dict[str, object]", report["raw_entry_exclusion"])
+    neg_ctrl = cast("dict[str, object]", raw_excl["negative_control"])
+    ensure(neg_ctrl.get("refused") is True, f"raw_entry_exclusion negative control failed: {neg_ctrl!r}")
+    ensure("raw_entry_exported" in str(neg_ctrl.get("reason")), f"missing raw_entry_exported: {neg_ctrl!r}")
+
+    cold = cast("dict[str, object]", report["cold_branch_control"])
+    ensure(cold.get("scanner_refused") is True, "cold_branch_control must refuse")
+    ensure(cold.get("word_hex") == "0x022180d7", f"unexpected cold word: {cold!r}")
+    ensure(
+        str(cold["pc_hex"]) in str(cold["scanner_error"]) and "0x022180d7" in str(cold["scanner_error"]),
+        f"cold branch error omitted PC/word: {cold!r}",
+    )
+
+    cases = cast("dict[str, dict[str, object]]", report["cases"])
+    if report["sail_executed"]:
+        ensure(cold.get("sail_passing_trace_matches") is True, "cold branch altered passing Sail trace")
+        for case in packet_entry_audit.ADVERSARIAL_CASES:
+            sail = cast("dict[str, object]", cases[case.name]["sail"])
+            observed = cast("dict[str, object]", sail["observed"])
+            ensure(sail["returncode"] == 0, f"{case.name}: expected Sail process returncode 0")
+            ensure(observed["guard_memory_events"] == 0, f"{case.name}: guard touched memory")
+            if case.expect_raw:
+                ensure(observed["outcome"] == "FramingShort", f"{case.name}: expected FramingShort")
+                ensure(isinstance(observed["body_pc"], int), f"{case.name}: expected body_pc")
+                ensure(observed["refusal_pc"] is None, f"{case.name}: unexpected refusal_pc")
+            else:
+                ensure(observed["raw_reached"] is False, f"{case.name}: must not reach RAW")
+                ensure(observed["return_code"] == 1, f"{case.name}: expected refusal return code 1")
+                ensure(isinstance(observed["refusal_pc"], int), f"{case.name}: expected refusal_pc")
+
+    stdout = io.StringIO()
+    with redirect_stdout(stdout):
+        rc = packet_entry_audit.main(["--no-rocq"])
+    ensure(rc == 0, f"main(['--no-rocq']) returned {rc}")
+    ensure('"production_admission": false' in stdout.getvalue(), "CLI output omitted production_admission: false")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("Q25ap/Q25aq Rocq packet_entry_exclusion proofs (0 axioms under rocqchk)",
+             _rocq_packet_entry_exclusion_case, lane="toolchain"),
+        Case("Q25ap 10-case protected-entry matrix and ELF guard encoding verification",
+             _adversarial_guard_matrix_and_elf_case, lane="any"),
+        Case("Q25ap raw-entry .globl export refusal control",
+             _raw_entry_export_refusal_case, lane="any"),
+        Case("Q25aq cold-branch 0x022180D7 scalar-profile detection with exact PC",
+             _cold_branch_scalar_profile_case, lane="any"),
+        Case("Q25ap/Q25aq end-to-end audit with Rocq replay and Sail execution",
+             _end_to_end_audit_with_rocq_and_sail_case, lane="toolchain"),
+    ]
