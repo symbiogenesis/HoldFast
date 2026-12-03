@@ -258,15 +258,26 @@ def _full_qualify_copy_service_report() -> None:
 def _retained_native_caller() -> None:
     report = retained_native_caller.qualify(ROOT)
     ensure(report["endpoint"] == "host-native-development", f"incorrect endpoint: {report}")
+    inputs = cast("dict[str, str]", report["caller_input_sha256"])
+    ensure(inputs.keys() == {"caller.c", "q25bb-copy-client.c", "q25bb-copy-client.h", "vos_copy_service.h"},
+           f"missing frozen caller input: {inputs}")
+    for fixture in (copy_service_trial.COPY_CLIENT_C, copy_service_trial.COPY_CLIENT_H):
+        ensure(inputs[fixture.name] == sha256_bytes((ROOT / fixture).read_bytes()), f"wrong frozen pin for {fixture}")
+    ensure(inputs["vos_copy_service.h"] == report["abi_sha256"], "caller ABI pin differs from the compiled header")
     providers = cast("dict[str, dict[str, object]]", report["providers"])
     original, reordered = providers["original"], providers["reordered"]
+    frozen_provider = (ROOT / copy_service_trial.COPY_SERVICE_EXAMPLE).read_bytes()
+    ensure(original["source_sha256"] == sha256_bytes(frozen_provider), "wrong pin for the authored provider")
     for provider in (original, reordered):
         ensure(provider["caller_object_sha256"] == report["caller_object_sha256"], "caller object changed")
         ensure(provider["exit_code"] == 0 and provider["kernel_assumptions"] == [], f"failed replay: {provider}")
-    for subject in ("gallina_sha256", "provider_object_sha256", "image_sha256"):
+    for subject in ("lock_sha256", "source_sha256", "gallina_sha256", "lowered_c_sha256", "provider_c_sha256",
+                    "provider_object_sha256", "image_sha256"):
         ensure(original[subject] != reordered[subject], f"private layout change did not affect {subject}")
     refusals = cast("dict[str, str]", report["refusals"])
-    ensure(refusals.keys() == {"wrong_abi", "redirected_call", "stale_image"}, f"wrong refusals: {refusals}")
+    ensure(refusals.keys() == {"wrong_abi", "redirected_call", "stale_image", "stale_lock"}, f"wrong refusals: {refusals}")
+    ensure(refusals["stale_lock"] == "stale package lock: inputs for copy-service@original changed",
+           f"wrong stale provider refusal: {refusals['stale_lock']}")
 
 
 def cases() -> list[Case]:

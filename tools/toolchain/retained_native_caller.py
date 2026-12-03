@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Reuse the frozen copy-service caller object in two local C11 links.
 
-[Retained caller trial](../../docs/assurance/workflow-contract.md#reusing-a-retained-caller-proof)
+[Compiled caller trial](../../docs/assurance/workflow-contract.md#reusing-a-compiled-caller)
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from toolchain import (
     copy_service_trial,
     elaborate,
     gallina_module_name,
+    packages,
     parser,
     rocq_cache,
     solver_ledger,
@@ -63,6 +64,8 @@ _LABEL = re.compile(r"^\s*([0-9a-f]+) <([^>]+)>:$")
 _RELOCATION = re.compile(r"\bR_\w+\s+(\w+)(?:[+-]0x[0-9a-f]+)?$")
 _CALL = re.compile(r"\b(?:bl|callq?)\s+([0-9a-f]+) <([^>]+)>$")
 _COMPILE = ("-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", "-fno-lto")
+_PACKAGE = "copy-service"
+_MODULE = "Examples.CopyService"
 
 
 def _execute(directory: Path, *command: str) -> subprocess.CompletedProcess[str]:
@@ -118,28 +121,46 @@ def qualify(root: Path) -> dict[str, object]:
     objdump = shutil.which("objdump")
     if cc is None or objdump is None:
         raise RuntimeError("the retained native caller trial requires cc and objdump")
-    source = (root / copy_service_trial.COPY_SERVICE_EXAMPLE).read_text(encoding="utf-8")
-    original = "u32 Generation,\n    u32 Produced,\n    u32 Consumed);"
-    reordered = "u32 Consumed,\n    u32 Produced,\n    u32 Generation);"
+    source = parser.read_source(root / copy_service_trial.COPY_SERVICE_EXAMPLE)
+    original = b"u32 Generation,\n    u32 Produced,\n    u32 Consumed);"
+    reordered = b"u32 Consumed,\n    u32 Produced,\n    u32 Generation);"
     if source.count(original) != 1:
         raise ValueError("the copy-service layout trial requires the original RingHeader fields")
     sources = {"original": source, "reordered": source.replace(original, reordered)}
 
     with tempfile.TemporaryDirectory(prefix="holdfast-retained-native-caller-") as tmp:
         directory = Path(tmp)
+        caller_inputs = {"vos_copy_service.h": _ABI.encode("utf-8"), "caller.c": _ENTRY.encode("utf-8")}
         for fixture in (copy_service_trial.COPY_CLIENT_H, copy_service_trial.COPY_CLIENT_C):
-            (directory / fixture.name).write_bytes((root / fixture).read_bytes())
-        (directory / "vos_copy_service.h").write_text(_ABI, encoding="utf-8")
-        (directory / "caller.c").write_text(_ENTRY, encoding="utf-8")
+            caller_inputs[fixture.name] = (root / fixture).read_bytes()
+        for name, data in caller_inputs.items():
+            (directory / name).write_bytes(data)
+        caller_input_pins = {name: sha256_bytes(data) for name, data in caller_inputs.items()}
         caller = directory / "caller.o"
         _output(directory, cc, *_COMPILE, "-c", "caller.c", "-o", str(caller))
         caller_pin = file_sha256(caller)
 
+        workspace = directory / "packages"
+        selections: dict[str, tuple[Path, Path, bytes]] = {}
+        for revision, source_bytes in sources.items():
+            package = copy_service_trial._write_pkg(workspace, _PACKAGE, revision, {}, {_MODULE: "CopyService.hf"})
+            source_path = package / "CopyService.hf"
+            source_path.write_bytes(source_bytes)
+            lock = directory / f"{revision}.lock"
+            lock_receipt = packages.lock_package(root, workspace, _PACKAGE, revision, lock)
+            lock_bytes = lock.read_bytes()
+            if sha256_bytes(lock_bytes) != lock_receipt["lock_sha256"]:
+                raise ValueError(f"provider {revision} lock changed after publication")
+            selections[revision] = source_path, lock, lock_bytes
+
         providers: dict[str, dict[str, object]] = {}
         images: dict[str, tuple[Path, str]] = {}
         with parser.cached_build(root) as compiled:
-            for name, text in sources.items():
-                source_bytes = text.encode("utf-8")
+            for name, (source_path, lock, lock_bytes) in selections.items():
+                source_bytes = parser.read_source(source_path)
+                if source_bytes != sources[name]:
+                    raise ValueError(f"provider {name} HoldFast source differs from the frozen variant")
+                packages.recheck_locked_inputs(root, workspace, lock, lock_bytes, compiled=compiled)
                 parsed = parser.parse_source(compiled, source_bytes, surface=True)
                 checked = elaborate.elaborate(source_bytes, parsed)
                 proof = checked.gallina.encode("utf-8")
@@ -157,10 +178,13 @@ def qualify(root: Path) -> dict[str, object]:
                 lowered = sync_lowering.lower_module(source_bytes, parsed, checked=checked)
                 adapter = copy_service_trial._render_vos_copy_service_header(lowered.c_source, external=True)
                 implementation = '#include "vos_copy_service.h"\n' + adapter + _STORAGE
-                (directory / f"{name}.c").write_text(implementation, encoding="utf-8")
+                provider_c = directory / f"{name}.c"
+                provider_c.write_bytes(implementation.encode("utf-8"))
+                provider_c_pin = file_sha256(provider_c)
                 provider = directory / f"{name}.o"
                 image = directory / f"{name}.elf"
                 _output(directory, cc, *_COMPILE, "-c", f"{name}.c", "-o", str(provider))
+                provider_pin = file_sha256(provider)
                 _output(directory, cc, "-fno-lto", str(caller), str(provider), "-o", str(image))
                 linked_calls = _checked_calls(directory, objdump, caller, image)
                 image_pin = file_sha256(image)
@@ -170,18 +194,38 @@ def qualify(root: Path) -> dict[str, object]:
                 _check_image_pin(image, image_pin)
                 if file_sha256(caller) != caller_pin:
                     raise ValueError("the retained caller object changed during the trial")
+                if file_sha256(provider_c) != provider_c_pin or file_sha256(provider) != provider_pin:
+                    raise ValueError(f"provider {name} C source or object changed during the trial")
+                if parser.read_source(source_path) != source_bytes:
+                    raise ValueError(f"provider {name} HoldFast source changed during the trial")
+                packages.recheck_locked_inputs(root, workspace, lock, lock_bytes, compiled=compiled)
                 images[name] = image, image_pin
                 providers[name] = {
+                    "lock_sha256": sha256_bytes(lock_bytes),
                     "source_sha256": sha256_bytes(source_bytes),
                     "gallina_sha256": sha256_bytes(proof),
                     "kernel_assumptions": assumptions,
                     "caller_object_sha256": caller_pin,
-                    "provider_c_sha256": sha256_bytes(implementation.encode("utf-8")),
-                    "provider_object_sha256": file_sha256(provider),
+                    "lowered_c_sha256": lowered.receipt["lowered_c_sha256"],
+                    "provider_c_sha256": provider_c_pin,
+                    "provider_object_sha256": provider_pin,
                     "image_sha256": image_pin,
                     "linked_call_destinations": linked_calls,
                     "exit_code": run.returncode,
                 }
+
+            source_path, lock, lock_bytes = selections["original"]
+            source_path.write_bytes(sources["reordered"])
+            try:
+                packages.recheck_locked_inputs(root, workspace, lock, lock_bytes, compiled=compiled)
+            except ValueError as error:
+                if str(error) != "stale package lock: inputs for copy-service@original changed":
+                    raise
+                stale_lock_refusal = str(error)
+            else:
+                raise ValueError("the original provider lock accepted the reordered source")
+            finally:
+                source_path.write_bytes(sources["original"])
 
         wrong_abi = (directory / "reordered.c").read_text(encoding="utf-8").replace(
             "vos_copy_payload_limit(uint32_t op)", "vos_copy_payload_limit(uint64_t op)",
@@ -214,12 +258,15 @@ def qualify(root: Path) -> dict[str, object]:
         else:
             raise ValueError("the original image receipt accepted the reordered provider image")
 
+        if any(file_sha256(directory / name) != pin for name, pin in caller_input_pins.items()):
+            raise ValueError("the retained caller inputs changed during the trial")
         return {
             "schema": 1,
             "endpoint": "host-native-development",
-            "caller_source_sha256": file_sha256(directory / copy_service_trial.COPY_CLIENT_C.name),
+            "caller_source_sha256": caller_input_pins[copy_service_trial.COPY_CLIENT_C.name],
+            "caller_input_sha256": caller_input_pins,
             "caller_object_sha256": caller_pin,
-            "abi_sha256": file_sha256(directory / "vos_copy_service.h"),
+            "abi_sha256": caller_input_pins["vos_copy_service.h"],
             "compiler_sha256": file_sha256(Path(cc)),
             "compiler_target": _output(directory, cc, "-dumpmachine").strip(),
             "objdump_sha256": file_sha256(Path(objdump)),
@@ -228,5 +275,6 @@ def qualify(root: Path) -> dict[str, object]:
                 "wrong_abi": "conflicting types for vos_copy_payload_limit",
                 "redirected_call": redirected_refusal,
                 "stale_image": stale_refusal,
+                "stale_lock": stale_lock_refusal,
             },
         }
