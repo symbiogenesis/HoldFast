@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import struct
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
@@ -31,6 +32,7 @@ from toolchain import (
     gallina_module_name,
     graded_source,
     image,
+    packet_bundle,
     packet_entry,
     packet_runtime,
     packet_trace,
@@ -526,11 +528,15 @@ def _artifacts(directory: Path) -> dict[str, str]:
     """Inventory retained outputs without including the self-referential journal."""
     files: dict[str, str] = {}
     size = 0
+    if directory.is_symlink() or directory.is_junction() or not directory.is_dir():
+        raise ValueError("first-slice output directory is missing or redirected")
     for index, path in enumerate(directory.rglob("*"), 1):
         if index > ARTIFACT_ENTRIES:
             raise ValueError("first-slice output inventory exceeds its entry bound")
-        if path.is_symlink():
+        if path.is_symlink() or path.is_junction():
             raise ValueError("first-slice output contains an alias")
+        if not path.is_dir() and not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError("first-slice output contains a nonregular subject")
         if path.is_file() and path != directory / "attempt.json":
             digest = hashlib.sha256()
             with path.open("rb") as stream:
@@ -819,7 +825,7 @@ def _derive_execution(
         raise ValueError("first-slice receipt CompCert availability contradicts execution identity")
     simulator, profile = files["simulator"]["path"], files["profile"]["path"]
     purecap: dict[str, dict[str, object]] = {}
-    with tempfile.TemporaryDirectory(prefix="image-bindings-", dir=directory.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix="image-bindings-") as temporary:
         for mode, verdict, code in PURECAP_CASES:
             process = purecap_processes[mode]
             elf = directory / f"purecap_{mode}.elf"
@@ -870,7 +876,7 @@ def _derive_compilation(programs: object, files: dict[str, object], directory: P
     command = [ccomp, "-fverifiedos-typed", "-dclight"]
     seen: set[str] = set()
     entry_observations: dict[str, object] = {}
-    with tempfile.TemporaryDirectory(prefix="compiler-bindings-", dir=directory.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix="compiler-bindings-") as temporary:
         for program in programs:
             if not isinstance(program, dict) or not isinstance(program.get("name"), str):
                 raise TypeError("first-slice receipt compiler program is malformed")
@@ -3076,8 +3082,13 @@ def _check_trace(root: Path, receipt: dict[str, object], timeline: dict[str, obj
             raise ValueError("packet proof interval exceeds its observed command lifetime")
 
 
-def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
-    """Check retained identities; this supplies no proof replay or admission verdict."""
+def verify_bindings(root: Path, receipt_path: Path, *, ccomp_path: Path | None = None) -> dict[str, object]:
+    """Check a local receipt or a transported copy against the locally selected producers."""
+    bundle = receipt_path.absolute() if receipt_path.is_dir() else None
+    if bundle is not None:
+        receipt_path = packet_bundle.subject(bundle, "qualification.json")
+    elif ccomp_path is not None:
+        raise ValueError("--ccomp selects the consumer compiler for a portable packet bundle")
     with receipt_path.open("rb") as stream:
         raw = read_bounded(stream, RECEIPT_BYTES)
     if len(raw) > RECEIPT_BYTES:
@@ -3089,7 +3100,17 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
     if (not isinstance(value, dict) or type(value.get("schema")) is not int or value["schema"] != 2
             or value.get("scope") != "holdfast-first-slice-qualification" or value.get("status") != "passed"):
         raise ValueError("first-slice receipt has unsupported scope, schema or status")
-    receipt = cast("dict[str, object]", value)
+    original = cast("dict[str, object]", value)
+    with ExitStack() as lease:
+        return _bind_receipt(root, receipt_path, original, raw, bundle, ccomp_path, lease)
+
+
+def _bind_receipt(root: Path, receipt_path: Path, original: dict[str, object], raw: bytes,
+                  bundle: Path | None, ccomp_path: Path | None, lease: ExitStack) -> dict[str, object]:
+    receipt = original
+    if bundle is not None:
+        packet_bundle.subject(bundle, "artifacts/FirstSlice.v")
+        receipt = packet_bundle.relocate(original, bundle / "artifacts", root / EXAMPLE, EXAMPLE)
     if receipt.get("inputs") != _inputs(root) or receipt.get("producer_revision") != _revision(root):
         raise ValueError("first-slice receipt source inputs or producer revision changed")
     missing = _unqualified_deployed_claims()
@@ -3105,15 +3126,26 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
     ccomp = execution["files"].get("ccomp")
     if ccomp is not None and (not isinstance(ccomp, dict) or not isinstance(ccomp.get("path"), str)):
         raise ValueError("first-slice receipt compiler identity is malformed")
-    compiler = None if ccomp is None else Path(ccomp["path"])
-    if _execution_inputs(compiler) != execution:
+    compiler = ccomp_path if bundle is not None else None if ccomp is None else Path(ccomp["path"])
+
+    def execution_matches() -> bool:
+        local = _execution_inputs(compiler)
+        return local == execution if bundle is None else packet_bundle.match_execution(execution, local)
+
+    if not execution_matches():
         raise ValueError("first-slice receipt execution inputs changed")
     parser_receipt = receipt.get("parser")
     if (not isinstance(parser_receipt, dict) or not isinstance(parser_receipt.get("directory"), str)
             or not isinstance(parser_receipt.get("generated_sha256"), dict)):
         raise TypeError("first-slice receipt parser identity is malformed")
-    directory = _receipt_directory(parser_receipt["directory"], holdfast_parser._work_root(root), "build-")
-    compiled = holdfast_parser.Build(directory, directory / "holdfast-parser", parser_receipt)
+    if bundle is None:
+        directory = _receipt_directory(parser_receipt["directory"], holdfast_parser._work_root(root), "build-")
+        compiled = holdfast_parser.Build(directory, directory / "holdfast-parser", parser_receipt)
+    else:
+        packet_bundle.producer_path(parser_receipt["directory"], prefix="build-")
+        compiled = lease.enter_context(holdfast_parser.cached_build(root))
+        if parser_receipt["generated_sha256"] != compiled.receipt["generated_sha256"]:
+            raise ValueError("transported packet parser outputs differ from the local build")
     if (parser_receipt.get("inputs") != holdfast_parser._inputs(root)
             or parser_receipt.get("toolchain") != holdfast_parser._toolchain(root)
             or replay._parser_outputs(compiled) != receipt.get("parser_outputs")):
@@ -3122,8 +3154,9 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
     directory_name = receipt.get("directory")
     if not isinstance(directory_name, str) or not isinstance(artifacts, dict):
         raise TypeError("first-slice receipt output inventory is malformed")
-    output_directory = _receipt_directory(directory_name, _work_root(root), "slice-")
-    if _artifacts(output_directory) != artifacts:
+    output_directory = (bundle / "artifacts" if bundle is not None
+                        else _receipt_directory(directory_name, _work_root(root), "slice-"))
+    if (bundle is not None and (output_directory / "attempt.json").exists()) or _artifacts(output_directory) != artifacts:
         raise ValueError("first-slice receipt outputs changed")
     source_proof_audit = _verify_retained_proof(root, receipt, output_directory, artifacts)
     timeline_path = output_directory / packet_trace.FILENAME
@@ -3131,9 +3164,9 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
         if receipt.get("compiler_trace") != str(timeline_path) or timeline_path.stat().st_size > packet_trace.MAX_BYTES:
             raise ValueError("packet compiler trace path or size changed")
         timeline = json.loads(timeline_path.read_bytes(), object_pairs_hook=unique_object)
-        _check_trace(root, receipt, timeline, cast("list[dict[str, object]]", receipt["steps"]))
+        _check_trace(root, original, timeline, cast("list[dict[str, object]]", original["steps"]))
     provenance, compiler_sources, protected_component_sha256 = _reconstruct_lowering(
-        root, compiler_available=compiler is not None,
+        root, compiler_available=ccomp is not None,
     )
     if (CheckedElaboration.encode_syntax(receipt.get("lowering_provenance")) != CheckedElaboration.encode_syntax(provenance)
             or any(receipt.get(key) != provenance[key] for key in ("source_sha256", "gallina_sha256", "lowered_c_sha256"))):
@@ -3157,11 +3190,11 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
                 output_directory) != receipt.get("trace_runtime_sha256"):
             raise ValueError("packet compiler trace runtime changed")
     if (receipt.get("inputs") != _inputs(root) or receipt.get("producer_revision") != _revision(root)
-            or _execution_inputs(compiler) != execution
+            or not execution_matches()
             or parser_receipt.get("inputs") != holdfast_parser._inputs(root)
             or parser_receipt.get("toolchain") != holdfast_parser._toolchain(root)
             or replay._parser_outputs(compiled) != receipt.get("parser_outputs")
-            or _artifacts(_receipt_directory(directory_name, _work_root(root), "slice-")) != artifacts):
+            or _artifacts(output_directory) != artifacts):
         raise ValueError("first-slice receipt inputs or outputs changed during binding check")
     with receipt_path.open("rb") as stream:
         if read_bounded(stream, RECEIPT_BYTES) != raw:
@@ -3173,3 +3206,14 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
             "source_proof_audit": source_proof_audit,
             "proof_replayed": False, "artifact_accepted": False, "production_admission": False,
             "missing_deployed_evidence": missing}
+
+
+def export_bundle(receipt: Path, binding: dict[str, object], directory: Path) -> None:
+    """Copy the exact verified receipt and its inventoried bytes into a new staging directory."""
+    raw, report = packet_bundle.read_report(receipt, RECEIPT_BYTES, str(binding["receipt_sha256"]))
+    origin = packet_bundle.producer_path(report["directory"], prefix="slice-")
+    files = {packet_bundle.producer_path(name).relative_to(origin).as_posix(): digest
+             for name, digest in cast("dict[str, str]", report["artifacts_sha256"]).items()}
+    packet_bundle.copy_files(origin, files, directory / "artifacts",
+                             max_entries=ARTIFACT_ENTRIES, max_bytes=ARTIFACT_BYTES)
+    (directory / "qualification.json").write_bytes(raw)

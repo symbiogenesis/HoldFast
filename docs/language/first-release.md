@@ -697,9 +697,14 @@ correspondence, compiler refinement, contextual preservation and admission.
 
 For the VerifiedOS pilot, generate the receipt with `first-slice --ccomp`.
 `verifiedos-handoff --packet-receipt` checks and records the resulting receipt
-and derives the target tool identities from it. Run the replay at the pinned
-checkout in the consumer's Linux or WSL lane because the receipt binds local
-paths to the proof, compiler and simulator outputs.
+and derives the target tool identities from it. When a consumer at the same
+pinned revision has different checkout or tool paths, export a portable bundle
+with `first-slice-bindings <receipt.json> --export-bundle <dir>` or
+`verifiedos-handoff --verify <manifest.json> --export-bundle <dir>`, then verify
+the exported directory (passing `--ccomp` when the local compiler path differs).
+Portable checks retain the producer revision, exact tool/image digests, and
+`proof_replayed: false`, and do not substitute for explicit fresh or cold replay
+when required.
 [VerifiedOS pilot replay](../../tools/README.md#verifiedos-packet-pilot-replay)
 
 The packet observer checks each recorded read of the backing arena or either

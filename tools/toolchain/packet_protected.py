@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from toolchain import commit_trace, dialect, env, first_slice, packet_entry
+from toolchain import commit_trace, dialect, env, first_slice, packet_bundle, packet_entry
 from toolchain import compiler_diff as cd
 from toolchain import parser as holdfast_parser
 from toolchain.atomic import publish_report
@@ -399,9 +399,7 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
 
 
 def _read_subject(directory: Path, name: str, expected_sha256: object) -> bytes:
-    path = (directory / name).resolve()
-    if not path.is_relative_to(directory) or not path.is_file():
-        raise ValueError(f"protected-entry subject is missing or outside the report directory: {name}")
+    path = packet_bundle.subject(directory, name)
     with path.open("rb") as stream:
         raw = read_bounded(stream, SUBJECT_BYTES)
     if len(raw) > SUBJECT_BYTES:
@@ -531,3 +529,17 @@ def bind_report(
         identity={"report": str(report_path), "report_sha256": sha256_bytes(raw)},
         scope=_execution_scope(elf_digests, validation="retained-trace-replay"),
     )
+
+
+def export_bundle(bound: BoundReport, directory: Path) -> None:
+    path = Path(bound.identity["report"])
+    raw, report = packet_bundle.read_report(path, first_slice.RECEIPT_BYTES, bound.identity["report_sha256"])
+    files = {"packet_component.c": report["component_sha256"],
+             "compiler/packet_component.i": report["preprocessed_sha256"],
+             "compiler/packet_component.s": report["component_assembly_sha256"]}
+    cases = cast("dict[str, dict[str, object]]", report["cases"])
+    for case in CASES:
+        for extension, key in (("s", "assembly_sha256"), ("elf", "elf_sha256"), ("sail.log", "log_sha256")):
+            files[f"{case}.{extension}"] = cases[case][key]
+    packet_bundle.copy_files(path.parent, files, directory, max_entries=len(files), max_bytes=len(files) * SUBJECT_BYTES)
+    (directory / "report.json").write_bytes(raw)

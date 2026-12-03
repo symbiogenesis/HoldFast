@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -996,6 +997,187 @@ def _live_frontend_refusal() -> None:
     ensure(live["accepted"] is False and live["rocq_verified"] is False, str(live))
 
 
+def _portable_handoff_bundle() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-bundle-") as temporary:
+        workspace = Path(temporary).resolve()
+        producer = workspace / "producer"
+        consumer = workspace / "consumer"
+        producer.mkdir()
+        consumer.mkdir()
+        receipt = producer / "qualification.json"
+        receipt.write_bytes(b"packet qualification")
+        receipt_digest = hashlib.sha256(receipt.read_bytes()).hexdigest()
+        tools: dict[str, dict[str, str]] = {}
+        local_files: dict[str, dict[str, str]] = {}
+        for name in ("ccomp", "simulator", "profile"):
+            raw = name.encode("ascii")
+            digest = hashlib.sha256(raw).hexdigest()
+            path = producer / name
+            path.write_bytes(raw)
+            tools[name] = {"path": str(path), "sha256": digest}
+            local_path = consumer / name
+            local_path.write_bytes(raw)
+            local_files[name] = {"path": str(local_path), "sha256": digest}
+        local_ccomp = consumer / "ccomp"
+        source = "examples/first_slice.hf"
+        source_digest = hashlib.sha256((ROOT / source).read_bytes()).hexdigest()
+        component = producer / "packet_component.c"
+        component_digest = _write_packet_subject(component)
+        execution = {"files": tools, "compcert_available": True, "python_version": "3.15"}
+        local_execution = {"files": local_files, "compcert_available": True, "python_version": "3.15"}
+        proof_audit = {
+            "assumption_exports_count": 84,
+            "statements_sha256": "a" * 64,
+            "solver_trusted_count": 0,
+            first_slice.PACKET_SOURCE_PROOF.unit: {
+                "theorems": list(first_slice.PACKET_SOURCE_PROOF.theorems), "statements_sha256": "b" * 64,
+            },
+        }
+        binding: dict[str, object] = {
+            "schema": 1,
+            "scope": "holdfast-first-slice-binding-check",
+            "status": "matched",
+            "receipt": str(receipt),
+            "receipt_sha256": receipt_digest,
+            "proof_replayed": False,
+            "source_proof_audit": proof_audit,
+            "artifact_accepted": False,
+            "production_admission": False,
+            "missing_deployed_evidence": first_slice._unqualified_deployed_claims(),
+            "inputs": {source: source_digest},
+            "execution_inputs": execution,
+            "protected_component_sha256": component_digest,
+        }
+
+        entry_path = producer / "report.json"
+        compiler = producer / "compiler"
+        compiler.mkdir()
+        component_stream = f"{packet_protected.RAW}:\naddi zero, zero, 0\nret\n"
+        component_assembly = compiler / "packet_component.s"
+        component_assembly.write_bytes(component_stream.encode("utf-8"))
+        cases = {
+            case: _write_protected_case(producer, case, component_stream, tools)
+            for case in packet_protected.CASES
+        }
+        entry_report: dict[str, object] = {
+            "scope": packet_protected.REPORT_SCOPE,
+            "producer_revision": verifiedos_handoff._git_revision(ROOT),
+            "source_sha256": source_digest,
+            "component_sha256": component_digest,
+            "directory": str(producer),
+            "producers": {"ccomp": tools["ccomp"], "simulator": tools["simulator"], "configuration": tools["profile"]},
+            "preprocessed_sha256": _write_packet_subject(compiler / "packet_component.i"),
+            "component_assembly_sha256": file_sha256(component_assembly),
+            "cases": cases,
+            "execution_scope": packet_protected._execution_scope(
+                {case: cast("str", details["elf_sha256"]) for case, details in cases.items()},
+                validation="simulator-observed",
+            ),
+        }
+        _write_manifest(entry_path, entry_report)
+
+        output = producer / "handoff.json"
+        bundle_dir = workspace / "handoff-bundle"
+        receipt_bytes = receipt.read_bytes()
+
+        def fake_verify_bindings(_root: Path, target: Path, *, ccomp_path: Path | None = None) -> dict[str, object]:
+            if target == bundle_dir / "packet":
+                ensure(ccomp_path == local_ccomp, f"expected consumer ccomp {local_ccomp}, got {ccomp_path}")
+            return binding
+
+        def fake_export_bundle(_src: Path, _binding: dict[str, object], dest: Path) -> None:
+            (dest / "artifacts").mkdir(parents=True, exist_ok=True)
+            (dest / "artifacts" / "FirstSlice.v").write_bytes(b"module FirstSlice.\n")
+            (dest / "qualification.json").write_bytes(receipt_bytes)
+
+        with (
+            patch.object(first_slice, "verify_bindings", side_effect=fake_verify_bindings),
+            patch.object(first_slice, "export_bundle", side_effect=fake_export_bundle),
+            patch.object(first_slice, "_execution_inputs", return_value=local_execution),
+        ):
+            attached = verifiedos_handoff.build_verifiedos_handoff(
+                ROOT, output_path=output, packet_receipt_path=receipt, protected_entry_path=entry_path,
+            )
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output, ccomp_path=local_ccomp),
+                "portable handoff bundle",
+            )
+            verifiedos_handoff.verify_verifiedos_handoff(ROOT, output, export_bundle=bundle_dir)
+            ensure(
+                (bundle_dir / "handoff.json").is_file()
+                and (bundle_dir / "packet" / "qualification.json").is_file()
+                and (bundle_dir / "protected" / "report.json").is_file(),
+                "exported handoff bundle omitted required files",
+            )
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output, export_bundle=bundle_dir),
+                "already exists",
+            )
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(
+                    ROOT, bundle_dir, export_bundle=workspace / "reexport",
+                ),
+                "original producer manifest",
+            )
+
+            no_packet = producer / "no_packet.json"
+            _write_manifest(no_packet, _resign({**attached, "packet_replay": None}))
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(
+                    ROOT, no_packet, export_bundle=workspace / "no_packet_bundle",
+                ),
+                "compiler-backed packet receipt",
+            )
+
+            # Remove the producer workspace so verification relies solely on the portable bundle.
+            shutil.rmtree(producer)
+
+            relocated = verifiedos_handoff.verify_verifiedos_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp)
+            ensure(
+                relocated["status"] == "matched"
+                and relocated["artifact_accepted"] is False
+                and relocated["protected_entry"] == attached["protected_entry"],
+                f"portable handoff verification failed: {relocated!r}",
+            )
+            scope = cast("dict[str, object]", relocated["protected_entry_scope"])
+            ensure(scope["validation"] == "retained-trace-replay", f"unexpected scope: {scope!r}")
+
+            # Tampering local tool bytes, bundled ELF, bundled report, or bundled manifest must fail.
+            local_ccomp.write_bytes(b"tampered-ccomp")
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
+                "SHA-256 changed",
+            )
+            local_ccomp.write_bytes(b"ccomp")
+
+            short_elf = bundle_dir / "protected" / "short.elf"
+            original_elf = short_elf.read_bytes()
+            short_elf.write_bytes(b"tampered elf")
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
+                "short.elf",
+            )
+            short_elf.write_bytes(original_elf)
+
+            bundled_report = bundle_dir / "protected" / "report.json"
+            original_report = bundled_report.read_bytes()
+            bundled_report.write_bytes(original_report + b" ")
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
+                "report identity changed",
+            )
+            bundled_report.write_bytes(original_report)
+
+            bundled_manifest = bundle_dir / "handoff.json"
+            parsed_manifest = cast("dict[str, object]", json.loads(bundled_manifest.read_bytes()))
+            parsed_manifest["manifest_sha256"] = "0" * 64
+            bundled_manifest.write_text(json.dumps(parsed_manifest), encoding="utf-8")
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
+                "manifest_sha256",
+            )
+
+
 def cases() -> list[Case]:
     return [
         Case("Q25ar packet core live coverage binding", _packet_core_coverage_binding),
@@ -1016,6 +1198,10 @@ def cases() -> list[Case]:
         Case(
             "Q25ar VerifiedOS handoff binds and rechecks a compiler-backed packet receipt",
             _packet_receipt_bindings,
+        ),
+        Case(
+            "Q25ar VerifiedOS portable handoff bundle export and verification",
+            _portable_handoff_bundle,
         ),
         Case(
             "Q25ar VerifiedOS handoff adversarial claim, blocker, and digest refusals",

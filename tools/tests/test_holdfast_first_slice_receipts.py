@@ -5,10 +5,11 @@ import copy
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Iterable, Iterator
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from collections.abc import Callable, Generator, Iterable, Iterator
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from typing import cast
@@ -16,7 +17,7 @@ from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import first_slice as slice_harness
-from toolchain import solver_ledger
+from toolchain import packet_bundle, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.cli import holdfast_parser as cli
 
@@ -1587,25 +1588,226 @@ def _explicit_compiler_path() -> None:
             ensure(slice_harness._resolve_ccomp(missing) == missing.resolve(), "explicit compiler path changed")
 
 
+def _portable_packet_bundle() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-slice-bundle-") as temporary, ExitStack() as stack:
+        workspace = Path(temporary)
+        producer_root = workspace / "producer"
+        consumer_root = workspace / "consumer"
+        outputs = producer_root / "slice-fixture"
+        parser_dir = producer_root / "build-fixture"
+        local_parser_dir = consumer_root / "build-local"
+        for directory in (outputs, parser_dir, local_parser_dir):
+            directory.mkdir(parents=True)
+        for name in (*slice_harness.holdfast_parser.GENERATED, "holdfast-parser"):
+            (parser_dir / name).write_bytes(name.encode())
+            (local_parser_dir / name).write_bytes(name.encode())
+        parser_hashes = {name: slice_harness._sha256((parser_dir / name).read_bytes())
+                         for name in (*slice_harness.holdfast_parser.GENERATED, "holdfast-parser")}
+        source_inputs = {"source": "old"}
+        execution_fixture = _execution_fixture(outputs, available=True)
+        execution = cast("dict[str, object]", execution_fixture["execution_inputs"])
+        producer_ccomp = Path(cast("dict[str, dict[str, str]]", execution["files"])["ccomp"]["path"])
+        local_tools = consumer_root / "tools"
+        local_tools.mkdir()
+        local_files: dict[str, dict[str, str]] = {}
+        for role, entry in cast("dict[str, dict[str, str]]", execution["files"]).items():
+            tool_path = local_tools / role
+            tool_path.write_bytes(role.encode("ascii"))
+            local_files[role] = {"path": str(tool_path), "sha256": entry["sha256"]}
+        local_ccomp = Path(local_files["ccomp"]["path"])
+        local_execution = {**execution, "files": local_files}
+
+        proof_report = _proof_fixture(producer_root, outputs, lowered_c=_compiler_source(0))
+        consumer_example = consumer_root / slice_harness.EXAMPLE
+        consumer_example.parent.mkdir(parents=True, exist_ok=True)
+        consumer_example.write_bytes((producer_root / slice_harness.EXAMPLE).read_bytes())
+        shutil.copytree(producer_root / "tools/rocq", consumer_root / "tools/rocq")
+        report: dict[str, object] = {
+            "schema": 2, "scope": "holdfast-first-slice-qualification", "status": "passed",
+            "artifact_accepted": False, "source_correspondence": False,
+            "production_admission": False, "full_machine_refinement_closed": False,
+            "inputs": source_inputs, "producer_revision": "a" * 40,
+            **execution_fixture, "toolchain": {}, "runtime": {},
+            "parser": {"directory": str(parser_dir), "generated_sha256": parser_hashes,
+                       "inputs": {}, "toolchain": {}},
+            "parser_outputs": parser_hashes, "directory": str(outputs),
+            **proof_report,
+            "artifacts_sha256": slice_harness._artifacts(outputs),
+        }
+        receipt = producer_root / "receipt.json"
+        receipt.write_text(json.dumps(report), encoding="utf-8")
+
+        expected_sources = {name: hashlib.sha256(_compiler_source(code)).hexdigest()
+                            for code, name in COMPILER_PROGRAMS}
+        component_digest = hashlib.sha256(b"checked protected component").hexdigest()
+        local_parser_hashes = dict(parser_hashes)
+
+        def fake_execution_inputs(ccomp_path: Path | None) -> dict[str, object]:
+            if ccomp_path == local_ccomp:
+                return copy.deepcopy(local_execution)
+            return copy.deepcopy(execution)
+
+        @contextmanager
+        def fake_cached_build(_root: Path) -> Generator[slice_harness.holdfast_parser.Build]:
+            yield slice_harness.holdfast_parser.Build(
+                local_parser_dir,
+                local_parser_dir / "holdfast-parser",
+                {"directory": str(local_parser_dir), "generated_sha256": dict(local_parser_hashes),
+                 "inputs": {}, "toolchain": {}},
+            )
+
+        expected_provenance = _fixture_lowering((producer_root / slice_harness.EXAMPLE).read_bytes(), outputs)
+
+        def reconstruct(_root: Path, *, compiler_available: bool) -> tuple[dict[str, object], dict[str, str], str | None]:
+            provenance = {
+                **expected_provenance,
+                "source_sha256": slice_harness._sha256((_root / slice_harness.EXAMPLE).read_bytes()),
+            }
+            if compiler_available:
+                return provenance, expected_sources, component_digest
+            return provenance, {}, None
+
+        stack.enter_context(patch.object(slice_harness, "_inputs", return_value=source_inputs))
+        stack.enter_context(patch.object(slice_harness, "_revision", return_value="a" * 40))
+        stack.enter_context(patch.object(slice_harness, "_execution_inputs", side_effect=fake_execution_inputs))
+        stack.enter_context(patch.object(slice_harness, "_work_root", return_value=producer_root))
+        stack.enter_context(patch.object(slice_harness.holdfast_parser, "_inputs", return_value={}))
+        stack.enter_context(patch.object(slice_harness.holdfast_parser, "_toolchain", return_value={}))
+        stack.enter_context(patch.object(slice_harness.holdfast_parser, "_work_root", return_value=producer_root))
+        stack.enter_context(patch.object(slice_harness.holdfast_parser, "cached_build", side_effect=fake_cached_build))
+        stack.enter_context(patch.object(slice_harness.replay, "_toolchain", return_value={}))
+        stack.enter_context(patch.object(slice_harness.replay, "_runtime", return_value={}))
+        stack.enter_context(patch.object(slice_harness.packet_entry, "observe", return_value=ENTRY_OBSERVATION))
+        stack.enter_context(patch.object(slice_harness, "_reconstruct_lowering", side_effect=reconstruct))
+
+        with raises(ValueError, msg="plain receipt accepted --ccomp"):
+            slice_harness.verify_bindings(producer_root, receipt, ccomp_path=local_ccomp)
+
+        binding = slice_harness.verify_bindings(producer_root, receipt)
+        bundle_dir = workspace / "portable-bundle"
+        with packet_bundle.destination(bundle_dir) as pending:
+            slice_harness.export_bundle(receipt, binding, pending)
+
+        with raises(ValueError, msg="existing bundle destination allowed overwrite"), \
+                packet_bundle.destination(bundle_dir):
+            pass
+
+        # Remove the original producer outputs and receipt; the portable bundle stands alone.
+        shutil.rmtree(outputs)
+        receipt.unlink()
+
+        relocated = slice_harness.verify_bindings(consumer_root, bundle_dir, ccomp_path=local_ccomp)
+        ensure(
+            relocated["status"] == "matched"
+            and relocated["proof_replayed"] is False
+            and relocated["artifact_accepted"] is False
+            and relocated["production_admission"] is False
+            and relocated["receipt_sha256"] == binding["receipt_sha256"],
+            f"portable packet verification lost identity or authority bounds: {relocated!r}",
+        )
+
+        # Extra attempt.json inside the bundle artifacts must be refused.
+        attempt = bundle_dir / "artifacts" / "attempt.json"
+        attempt.write_text("{}", encoding="utf-8")
+        with raises(ValueError, msg="portable bundle accepted leftover attempt.json"):
+            slice_harness.verify_bindings(consumer_root, bundle_dir, ccomp_path=local_ccomp)
+        attempt.unlink()
+
+        # Tampering an inventoried bundle artifact must be refused.
+        vo_path = bundle_dir / "artifacts" / "FirstSlice.vo"
+        original_vo = vo_path.read_bytes()
+        vo_path.write_bytes(b"tampered artifact")
+        with raises(ValueError, msg="portable bundle accepted tampered artifact"):
+            slice_harness.verify_bindings(consumer_root, bundle_dir, ccomp_path=local_ccomp)
+        vo_path.write_bytes(original_vo)
+
+        # Mismatched local tool digest must be refused.
+        local_files["ccomp"]["sha256"] = "f" * 64
+        with raises(ValueError, msg="portable bundle accepted mismatched local ccomp digest"):
+            slice_harness.verify_bindings(consumer_root, bundle_dir, ccomp_path=local_ccomp)
+        local_files["ccomp"]["sha256"] = cast("dict[str, dict[str, str]]", execution["files"])["ccomp"]["sha256"]
+
+        # Mismatched local parser generated_sha256 must be refused.
+        local_parser_hashes["holdfast-parser"] = "0" * 64
+        with raises(ValueError, msg="portable bundle accepted mismatched parser outputs"):
+            slice_harness.verify_bindings(consumer_root, bundle_dir, ccomp_path=local_ccomp)
+        local_parser_hashes["holdfast-parser"] = parser_hashes["holdfast-parser"]
+
+        # Relative subject validation rejects traversal, empty, and non-POSIX paths.
+        for bad_subject in ("", "../escape", "/abs", "dir\\file", "C:drive"):
+            with raises(ValueError, msg=f"accepted unsafe relative bundle subject {bad_subject!r}"):
+                packet_bundle.subject(bundle_dir, bad_subject)
+
+        # Symlinked subjects inside a bundle are refused (or plain-file check rejects them).
+        symlink_path = bundle_dir / "artifacts" / "alias.txt"
+        try:
+            symlink_path.symlink_to(vo_path)
+        except OSError:
+            pass
+        else:
+            with raises(ValueError, msg="portable bundle accepted symlinked subject"):
+                packet_bundle.subject(bundle_dir, "artifacts/alias.txt")
+            symlink_path.unlink()
+
+        # Mixing producer and consumer paths inside a receipt is refused by relocation.
+        mixed = copy.deepcopy(report)
+        mixed["lowered_c"] = str(bundle_dir / "artifacts" / "first_slice.c")
+        with raises(ValueError, msg="relocation accepted mixed producer and consumer paths"):
+            packet_bundle.relocate(mixed, bundle_dir / "artifacts", consumer_example, slice_harness.EXAMPLE)
+        _ = producer_ccomp
+
+
 def _cli_dispatch() -> None:
-    expected = {"status": "matched", "proof_replayed": False, "artifact_accepted": False}
+    expected = {"status": "matched", "proof_replayed": False, "artifact_accepted": False,
+                "receipt_sha256": "a" * 64}
     with patch.object(cli.holdfast_first_slice, "verify_bindings", return_value=expected) as verify, \
             redirect_stdout(out := StringIO()), redirect_stderr(err := StringIO()):
         code = cli.main(["first-slice-bindings", "retained.json"])
     ensure(code == 0 and not err.getvalue() and json.loads(out.getvalue()) == expected,
            "binding CLI altered the receipt verdict")
-    ensure(verify.call_args.args[1] == Path("retained.json"), "binding CLI selected another receipt")
+    ensure(verify.call_args.args[1] == Path("retained.json")
+           and verify.call_args.kwargs == {"ccomp_path": None},
+           "binding CLI selected another receipt")
     with patch.object(cli.holdfast_first_slice, "verify_bindings", side_effect=ValueError("changed output")), \
             redirect_stdout(out := StringIO()), redirect_stderr(err := StringIO()):
         code = cli.main(["first-slice-bindings", "retained.json"])
     ensure(code == 1 and not out.getvalue() and "changed output" in err.getvalue(),
            "binding CLI published a stale verdict")
+    with tempfile.TemporaryDirectory(prefix="holdfast-slice-cli-") as temporary:
+        temp_dir = Path(temporary)
+        bundle_dest = temp_dir / "exported"
+        receipt_path = temp_dir / "retained.json"
+        receipt_path.write_text("{}", encoding="utf-8")
+        with patch.object(cli.holdfast_first_slice, "verify_bindings", return_value=expected) as verify, \
+                patch.object(cli.holdfast_first_slice, "export_bundle") as export, \
+                redirect_stdout(out := StringIO()), redirect_stderr(err := StringIO()):
+            code = cli.main(["first-slice-bindings", str(receipt_path), "--export-bundle", str(bundle_dest)])
+        ensure(code == 0 and not err.getvalue() and json.loads(out.getvalue()) == expected,
+               "first-slice-bindings --export-bundle failed")
+        ensure(verify.call_args.args[1] == receipt_path and export.called and bundle_dest.is_dir(),
+               "first-slice-bindings --export-bundle did not export verified receipt")
+
+        ccomp_path = temp_dir / "ccomp"
+        with patch.object(cli.holdfast_first_slice, "verify_bindings", return_value=expected) as verify, \
+                redirect_stdout(out := StringIO()), redirect_stderr(err := StringIO()):
+            code = cli.main(["first-slice-bindings", str(bundle_dest), "--ccomp", str(ccomp_path)])
+        ensure(code == 0 and not err.getvalue() and json.loads(out.getvalue()) == expected,
+               "first-slice-bindings bundle --ccomp failed")
+        ensure(verify.call_args.args[1] == bundle_dest
+               and verify.call_args.kwargs == {"ccomp_path": ccomp_path},
+               "first-slice-bindings bundle --ccomp forwarded wrong args")
+
+        with redirect_stdout(out := StringIO()), redirect_stderr(err := StringIO()):
+            code = cli.main(["first-slice-bindings", str(bundle_dest), "--export-bundle", str(temp_dir / "again")])
+        ensure(code == 1 and not out.getvalue() and "original producer receipt" in err.getvalue(),
+               "first-slice-bindings allowed exporting from an existing bundle directory")
 
 
 def cases() -> list[Case]:
     return [Case("local producer source and dependency inventory", _source_inventory),
             Case("changed inputs withdraw first-slice publication", _publication_freshness),
             Case("retained first-slice identities and malformed refusals", _binding_checks),
+            Case("portable packet bundle export, relocation and refusals", _portable_packet_bundle),
             Case("retained proof coverage and assumption consistency", _retained_coverage),
             Case("retained packet layout and source proofs and assumptions", _packet_proof_coverage),
             Case("stdout audit provenance preserves stderr diagnostics", _process_streams),

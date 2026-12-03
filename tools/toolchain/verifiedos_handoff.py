@@ -23,6 +23,7 @@ from toolchain import (
     core_soundness,
     first_slice,
     frontend_correspondence,
+    packet_bundle,
     packet_protected,
 )
 from toolchain.atomic import atomic_path, write_report
@@ -326,8 +327,10 @@ def _tool_identity(label: str, path: Path | None) -> dict[str, str] | None:
 
 def _bind_packet_replay(
     root: Path, receipt_path: Path, source_closure: Mapping[str, str],
+    *, bundle: Path | None = None, ccomp_path: Path | None = None,
 ) -> _PacketReplay:
-    binding = first_slice.verify_bindings(root, receipt_path)
+    binding = (first_slice.verify_bindings(root, receipt_path) if bundle is None
+               else first_slice.verify_bindings(root, bundle / "packet", ccomp_path=ccomp_path))
     inputs = cast("dict[str, str]", binding["inputs"])
     for path, digest in inputs.items():
         if source_closure.get(path) != digest:
@@ -946,7 +949,8 @@ def _verify_blocking_dependencies(manifest: Mapping[str, object]) -> dict[str, s
     return dict(expected)
 
 
-def _verify_verifiedos_tools(manifest: Mapping[str, object]) -> ToolIdentities:
+def _verify_verifiedos_tools(manifest: Mapping[str, object], *,
+                            local_files: Mapping[str, dict[str, str]] | None = None) -> ToolIdentities:
     raw_tools = manifest.get("verifiedos_tools")
     if not isinstance(raw_tools, Mapping) or set(raw_tools) != set(_TARGET_TOOLS):
         raise ValueError("handoff manifest verifiedos_tools structure is malformed")
@@ -967,7 +971,9 @@ def _verify_verifiedos_tools(manifest: Mapping[str, object]) -> ToolIdentities:
             or _SHA256_RE.fullmatch(digest) is None
         ):
             raise ValueError(f"handoff manifest VerifiedOS tool identity {tool_name!r} is malformed")
-        tool_path = Path(path_raw)
+        if local_files is not None and tool_name not in local_files:
+            raise ValueError(f"local VerifiedOS {tool_name} is missing")
+        tool_path = Path(path_raw) if local_files is None else Path(local_files[tool_name]["path"])
         if not tool_path.is_file():
             raise ValueError(f"recorded VerifiedOS {tool_name} is missing at {tool_path}")
         actual_digest = file_sha256(tool_path)
@@ -982,6 +988,7 @@ def _verify_verifiedos_tools(manifest: Mapping[str, object]) -> ToolIdentities:
 
 def _verify_packet_replay(
     root: Path, recorded: object, tools: ToolIdentities, source_closure: Mapping[str, str],
+    *, bundle: Path | None = None, ccomp_path: Path | None = None,
 ) -> _PacketReplay | None:
     if recorded is None:
         return None
@@ -991,7 +998,7 @@ def _verify_packet_replay(
             or not isinstance(digest := recorded["receipt_sha256"], str) or _SHA256_RE.fullmatch(digest) is None
             or recorded["proof_replayed"] is not False):
         raise ValueError("handoff manifest packet replay identity is malformed")
-    replay = _bind_packet_replay(root, Path(receipt), source_closure)
+    replay = _bind_packet_replay(root, Path(receipt), source_closure, bundle=bundle, ccomp_path=ccomp_path)
     if json_digest(replay.manifest_entry["source_proof_audit"]) != json_digest(recorded["source_proof_audit"]):
         raise ValueError("handoff manifest packet replay source proof audit changed")
     if replay.manifest_entry != recorded or replay.tools != tools:
@@ -1001,15 +1008,19 @@ def _verify_packet_replay(
 
 def _verify_protected_entry(
     recorded: object, revision: str, source_closure: Mapping[str, str], packet_replay: _PacketReplay,
+    *, bundle: Path | None = None,
 ) -> packet_protected.BoundReport:
     if (not isinstance(recorded, Mapping) or set(recorded) != {"report", "report_sha256"}
             or not isinstance(report := recorded["report"], str) or not Path(report).is_absolute()
             or not isinstance(digest := recorded["report_sha256"], str) or _SHA256_RE.fullmatch(digest) is None):
         raise ValueError("handoff manifest protected entry report identity is malformed")
     bound = packet_protected.bind_report(
-        Path(report), revision=revision, source_sha256=source_closure[first_slice.EXAMPLE],
+        Path(report) if bundle is None else packet_bundle.subject(bundle, "protected/report.json"),
+        revision=revision, source_sha256=source_closure[first_slice.EXAMPLE],
         component_sha256=packet_replay.protected_component_sha256, tool_identities=packet_replay.tools,
     )
+    if bundle is not None:
+        bound = packet_protected.BoundReport({**bound.identity, "report": report}, bound.scope)
     if bound.identity != recorded:
         raise ValueError("handoff manifest protected entry report identity changed")
     return bound
@@ -1137,9 +1148,18 @@ def _verify_local_producers(
     }
 
 
-def verify_verifiedos_handoff(root: Path, manifest_path: Path) -> dict[str, object]:
+def verify_verifiedos_handoff(root: Path, manifest_path: Path, *, ccomp_path: Path | None = None,
+                            export_bundle: Path | None = None) -> dict[str, object]:
     """Strictly verify a VerifiedOS readiness handoff manifest against `root`."""
     resolved_root = root.resolve(strict=True)
+    bundle = manifest_path.absolute() if manifest_path.is_dir() else None
+    if bundle is not None:
+        manifest_path = packet_bundle.subject(bundle, "handoff.json")
+        packet_bundle.subject(bundle, "packet/qualification.json")
+        if export_bundle is not None:
+            raise ValueError("export a portable handoff from the original producer manifest")
+    elif ccomp_path is not None:
+        raise ValueError("--ccomp selects the consumer compiler for a portable handoff bundle")
     with manifest_path.open("rb") as stream:
         raw = read_bounded(stream, MAX_MANIFEST_BYTES)
     if len(raw) > MAX_MANIFEST_BYTES:
@@ -1180,7 +1200,9 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path) -> dict[str, obje
         raise ValueError("handoff manifest source_closure digests do not match checkout: "
                          + ", ".join(closure_mismatches[:10]))
 
-    tools = _verify_verifiedos_tools(manifest)
+    local_files = (cast("dict[str, dict[str, str]]", first_slice._execution_inputs(ccomp_path)["files"])
+                   if bundle is not None else None)
+    tools = _verify_verifiedos_tools(manifest, local_files=local_files)
     producers = _verify_local_producers(resolved_root, manifest, actual_closure)
 
     recorded_digest = manifest.get("manifest_sha256")
@@ -1195,14 +1217,24 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path) -> dict[str, obje
 
     if "packet_replay" not in manifest:
         raise ValueError("handoff manifest omits packet_replay")
-    packet_replay = _verify_packet_replay(resolved_root, manifest["packet_replay"], tools, actual_closure)
+    packet_replay = _verify_packet_replay(resolved_root, manifest["packet_replay"], tools, actual_closure,
+                                          bundle=bundle, ccomp_path=ccomp_path)
+    if packet_replay is None and (bundle is not None or export_bundle is not None):
+        raise ValueError("portable packet handoff requires a compiler-backed packet receipt")
     protected_entry = None
     if "protected_entry" in manifest:
         if packet_replay is None:
             raise ValueError("a protected entry report requires a compiler-backed packet receipt")
         protected_entry = _verify_protected_entry(
-            manifest["protected_entry"], actual_revision, actual_closure, packet_replay,
+            manifest["protected_entry"], actual_revision, actual_closure, packet_replay, bundle=bundle,
         )
+    if export_bundle is not None and packet_replay is not None:
+        with packet_bundle.destination(export_bundle) as pending:
+            entry = packet_replay.manifest_entry
+            first_slice.export_bundle(Path(str(entry["receipt"])), entry, pending / "packet")
+            if protected_entry is not None:
+                packet_protected.export_bundle(protected_entry, pending / "protected")
+            (pending / "handoff.json").write_bytes(raw)
     return {
         "schema": SCHEMA_VERSION,
         "scope": SCOPE,

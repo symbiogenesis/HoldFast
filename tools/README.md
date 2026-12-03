@@ -245,9 +245,27 @@ with the checked export count, solver-trust count, statement digest, and the
 theorem lists and statement digests for the classifier and layout proofs.
 `packet_replay.proof_replayed` describes the receipt binding check. The
 `--live` producer entries record their own replay modes.
-Regenerate the receipt and manifest at the pinned revision in the consumer's
-guest lane when the local paths differ. The manifest reports the packet's
-pending deployed claims and external blockers.
+When another checkout at the same pinned revision uses different local paths,
+export a portable packet or handoff bundle from the verified producer receipt or
+manifest and run the binding check against that bundle directory (passing
+`--ccomp /path/to/ccomp` when the consumer compiler path differs).
+
+```sh
+python3 tools/run.py holdfast-parser first-slice-bindings /path/to/holdfast-first-slice/qualification.json \
+    --export-bundle /path/to/portable-packet
+python3 tools/run.py holdfast-parser first-slice-bindings /path/to/portable-packet \
+    --ccomp /path/to/ccomp
+python3 tools/run.py holdfast-parser verifiedos-handoff --verify /path/to/verifiedos-handoff.json \
+    --export-bundle /path/to/portable-handoff
+python3 tools/run.py holdfast-parser verifiedos-handoff --verify /path/to/portable-handoff \
+    --ccomp /path/to/ccomp
+```
+
+Portable bundle checks continue to report `proof_replayed: false`, verify the
+producer revision, exact tool/image digests, and retained proofs/traces, and do
+not replace explicit fresh or cold replay when required. Regenerate the receipt
+and manifest when inputs or tool digests differ. The manifest reports the
+packet's pending deployed claims and external blockers.
 
 Run without `--packet-receipt` for the inventory of sources, producers and
 blockers. `--live` records the Q25as packet core model checks and the Q25at

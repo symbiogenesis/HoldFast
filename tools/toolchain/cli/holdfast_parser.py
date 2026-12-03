@@ -1482,9 +1482,23 @@ def _run_rehearse_maintenance(root: Path, args: argparse.Namespace) -> dict[str,
     )
 
 
+def _run_first_slice_bindings(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import first_slice, packet_bundle
+
+    if args.export_bundle is not None and args.receipt.is_dir():
+        raise ValueError("export a portable packet from the original producer receipt")
+    output = first_slice.verify_bindings(root, args.receipt, ccomp_path=args.ccomp)
+    if args.export_bundle is not None:
+        with packet_bundle.destination(args.export_bundle) as pending:
+            first_slice.export_bundle(args.receipt, output, pending)
+    return output
+
+
 def _run_verifiedos_handoff(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import verifiedos_handoff
 
+    if args.export_bundle is not None and args.verify is None:
+        raise ValueError("--export-bundle requires --verify with the original producer manifest")
     if args.verify is not None:
         if args.packet_receipt is not None and args.output is None:
             raise ValueError("--packet-receipt supplies a receipt when building a handoff manifest")
@@ -1501,6 +1515,12 @@ def _run_verifiedos_handoff(root: Path, args: argparse.Namespace) -> dict[str, o
                 protected_entry_path=args.protected_entry_report,
                 run_live_checks=args.live,
                 replay_rocq=not args.no_rocq,
+            )
+        elif args.ccomp is not None and not args.verify.is_dir():
+            raise ValueError("--ccomp selects the consumer compiler for a portable handoff bundle")
+        if args.export_bundle is not None or args.verify.is_dir():
+            return verifiedos_handoff.verify_verifiedos_handoff(
+                root, args.verify, ccomp_path=args.ccomp, export_bundle=args.export_bundle,
             )
         return verifiedos_handoff.verify_verifiedos_handoff(root, args.verify)
     return verifiedos_handoff.build_verifiedos_handoff(
@@ -1890,7 +1910,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     c_vos_handoff.set_defaults(report=_run_verifiedos_handoff)
     c_vos_handoff.add_argument("--output", type=Path, help="atomically write schema-1 handoff manifest JSON")
-    c_vos_handoff.add_argument("--verify", type=Path, help="strictly verify an existing handoff manifest JSON")
+    c_vos_handoff.add_argument("--verify", type=Path, help="verify a producer manifest or portable handoff directory")
+    c_vos_handoff.add_argument(
+        "--export-bundle",
+        type=Path,
+        metavar="NEW_DIRECTORY",
+        help="publish the verified manifest with its original packet evidence",
+    )
     c_vos_handoff.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable to bind")
     c_vos_handoff.add_argument("--simulator", type=Path, help="optional VerifiedOS Sail simulator executable to bind")
     c_vos_handoff.add_argument("--profile", type=Path, help="optional VerifiedOS Sail JSON profile to bind")
@@ -1991,7 +2017,15 @@ def main(argv: list[str] | None = None) -> int:
     bindings = commands.add_parser(
         "first-slice-bindings", help="check retained first-slice identities without proof replay or admission",
     )
-    bindings.add_argument("receipt", type=Path)
+    bindings.add_argument("receipt", type=Path, help="producer receipt JSON or a portable packet directory")
+    bindings.set_defaults(report=_run_first_slice_bindings)
+    bindings.add_argument(
+        "--export-bundle",
+        type=Path,
+        metavar="NEW_DIRECTORY",
+        help="publish the verified producer receipt and its retained files",
+    )
+    bindings.add_argument("--ccomp", type=Path, help="select the consumer compiler when checking a portable packet")
     elaborate = commands.add_parser(
         "elaborate", help="emit unqualified Gallina for the bounded generic/dependent mathematical fragment",
         description="Elaborate the supported mathematical fragment and emit Gallina. "
@@ -2233,10 +2267,6 @@ def main(argv: list[str] | None = None) -> int:
             from toolchain import packet_protected
 
             output = packet_protected.qualify(root, args.ccomp)
-        elif args.command == "first-slice-bindings":
-            from toolchain import first_slice as holdfast_first_slice
-
-            output = holdfast_first_slice.verify_bindings(root, args.receipt)
         elif args.command == "support":
             from toolchain import parser_checked as holdfast_parser_checked
 

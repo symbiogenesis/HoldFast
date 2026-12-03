@@ -69,9 +69,10 @@ def _help_and_dispatch_controls() -> None:
         ("qualify-release-closure", ("--output", "--no-rocq")),
         ("rehearse-maintenance", ("--no-rocq",)),
         ("verifiedos-handoff", (
-            "--output", "--verify", "--packet-receipt", "--protected-entry-report", "--ccomp", "--simulator",
-            "--profile", "--live", "--no-rocq",
+            "--output", "--verify", "--export-bundle", "--packet-receipt", "--protected-entry-report", "--ccomp",
+            "--simulator", "--profile", "--live", "--no-rocq",
         )),
+        ("first-slice-bindings", ("receipt", "--export-bundle", "--ccomp")),
     ):
         code, out, err = _invoke([subcommand, "--help"])
         ensure(code == 0 and not err, f"{subcommand} --help failed ({code}): {err}")
@@ -374,6 +375,38 @@ def _help_and_dispatch_controls() -> None:
             mock_vh_build.assert_not_called()
             mock_vh_verify.assert_called_once_with(ROOT, handoff_out)
             ensure(json.loads(out) == vh_ver, "verifiedos-handoff standalone verify stdout mismatch")
+
+            export_dir = temp_dir / "handoff-bundle"
+            mock_vh_verify.reset_mock()
+            code, out, err = _invoke([
+                "verifiedos-handoff", "--verify", str(handoff_out), "--export-bundle", str(export_dir),
+            ])
+            ensure(code == 0 and not err, f"verifiedos-handoff --export-bundle dispatch failed: {err}")
+            mock_vh_verify.assert_called_once_with(
+                ROOT, handoff_out, ccomp_path=None, export_bundle=export_dir,
+            )
+            ensure(json.loads(out) == vh_ver, "verifiedos-handoff --export-bundle stdout mismatch")
+
+            bundle_dir = temp_dir / "existing-bundle"
+            bundle_dir.mkdir()
+            mock_vh_verify.reset_mock()
+            code, out, err = _invoke([
+                "verifiedos-handoff", "--verify", str(bundle_dir), "--ccomp", str(fake_ccomp),
+            ])
+            ensure(code == 0 and not err, f"verifiedos-handoff bundle --ccomp dispatch failed: {err}")
+            mock_vh_verify.assert_called_once_with(
+                ROOT, bundle_dir, ccomp_path=fake_ccomp, export_bundle=None,
+            )
+            ensure(json.loads(out) == vh_ver, "verifiedos-handoff bundle --ccomp stdout mismatch")
+
+            code, out, err = _invoke(["verifiedos-handoff", "--export-bundle", str(export_dir)])
+            ensure(code == 1 and not out and "--export-bundle requires --verify" in err, err)
+
+            handoff_out.write_text("{}", encoding="utf-8")
+            code, out, err = _invoke([
+                "verifiedos-handoff", "--verify", str(handoff_out), "--ccomp", str(fake_ccomp),
+            ])
+            ensure(code == 1 and not out and "portable handoff bundle" in err, err)
 
 
 def _qualify_copy_service_cli_end_to_end() -> None:
