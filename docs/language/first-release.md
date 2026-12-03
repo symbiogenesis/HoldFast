@@ -274,8 +274,10 @@ A helper that invokes its `action` parameter infers `calls(action)`.
 Forwarding that parameter to another helper that invokes it has the same
 effect. Passing it to a helper that ignores it adds no call. At the outer
 call site, a checked pure callback contributes an empty footprint, and a named
-effectful callback retains its resolved identity. Callable fields retain the
-receiver they belong to. These three functions share one authored bound.
+effectful callback retains its resolved identity. A scalar forwarding lambda
+such as `x => Visit(x)` has the same call effect as `Visit` when invoked.
+Callable fields retain the receiver they belong to. These three functions
+share one authored bound.
 
 ```hf
 private u32 Apply(Fn(u32 value) -> u32 action, u32 x) => action(x);

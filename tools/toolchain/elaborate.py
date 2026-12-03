@@ -142,6 +142,13 @@ _SYNTAX_SCALAR_TYPES = frozenset({str, int, bool, float, type(None)})
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 
+@dataclass
+class _ForwardingCall:
+    call: Node
+    parameters: list[_Term]
+    target: _Term | None = None
+
+
 class _Elaborator(
     _GradedMixin,
     _WhnfMixin,
@@ -223,6 +230,8 @@ class _Elaborator(
         self.callable_effect_reads: dict[str, set[int]] = {}
         self.callable_callback_effects: dict[str, set[int]] = {}
         self.pure_lambda_arities: dict[_Term, int] = {}
+        self.forwarding_lambdas: dict[_Term, _Term] = {}
+        self.forwarding_call: _ForwardingCall | None = None
         self.callable_effect_arities: dict[str, int] = {}
         self.methods_by_const: dict[str, _RecordMethod] = {}
         self.inferred_effect_parameters: set[int] | None = None
@@ -1747,8 +1756,12 @@ class _Elaborator(
         else:
             raise self.fail("unsupported", message, site)
 
-    def _pure_callback(self, term: _Term) -> bool:
+    def _effect_target(self, term: _Term) -> _Term:
         value = self.resolve(term)
+        return self.forwarding_lambdas.get(value, value)
+
+    def _pure_callback(self, term: _Term) -> bool:
+        value = self._effect_target(term)
         if value.kind == "const":
             callee = str(value.value)
             arity = self.callable_effect_arities.get(callee)
@@ -1762,6 +1775,48 @@ class _Elaborator(
                     and self.callable_effect_calls.get(callee) == set()
                     and self.callable_effect_reads.get(callee) == self.callable_effect_writes.get(callee) == set())
         return value in self.pure_lambda_arities
+
+    def _forwarding_call(self, body: Node, parameters: list[Node], variables: list[_Term]) -> _ForwardingCall | None:
+        call = self._unwrap_group(body)
+        if call["kind"] == "block":
+            statements = self.nodes(call["statements"])
+            if len(statements) != 1 or statements[0]["kind"] != "return" or statements[0]["value"] is None:
+                return None
+            call = self._unwrap_group(self.node(statements[0]["value"]))
+        if call["kind"] != "call" or self._dotted_member_path(self._unwrap_group(self.node(call["callee"]))) is None:
+            return None
+        arguments = self.nodes(call["arguments"])
+        if len(parameters) != len(arguments):
+            return None
+        for parameter, argument in zip(parameters, arguments, strict=True):
+            value = self._unwrap_group(self.node(argument["value"]))
+            if value["kind"] != "name" or self.name(value["name"]) != self.name(parameter["name"]):
+                return None
+        return _ForwardingCall(call, variables)
+
+    def _defer_forwarded_call(
+        self, site: Node | None, head: _Term, prefix: list[_Term], terms: list[_Term], result: _Term,
+    ) -> bool:
+        forwarding = self.forwarding_call
+        if forwarding is None or forwarding.call is not site or prefix:
+            return False
+        params = forwarding.parameters
+        if terms != params and not (not forwarding.call["arguments"] and terms == [_term("unit")]):
+            return False
+        domains = [self.types[cast("int", var.value)] for var in params]
+        if (any(var.value in self.readonly_span_vars for var in params) or
+                any(self._runtime_representation(self.whnf(t)) not in loans._SCALAR_VALUE_TYPES for t in (*domains, result))):
+            return False
+        target = self._effect_target(head)
+        if target.kind == "const":
+            callee = str(target.value)
+            if callee not in self.callable_has_effects or self.callable_effect_arities.get(callee) != len(terms):
+                return False
+        elif (target.kind != "var" or target.value not in self.parameter_names
+              or self.var_fn_modes.get(target.value, "Fn") != "Fn"):
+            return False
+        forwarding.target = target
+        return True
 
     def _pure_lambda_body(self, body: Node, names: set[str]) -> bool:
         pending = [body]
@@ -1863,7 +1918,7 @@ class _Elaborator(
         positions.update(self.local_callback_positions.get(callee, {}).values())
         for index in sorted(positions):
             if index < min(len(arguments), len(terms)):
-                actual = self.resolve(terms[index])
+                actual = self._effect_target(terms[index])
                 if actual.kind == "lam" and self._pure_callback(actual):
                     actual = _term("unit")
                 callbacks.append((index, actual))
@@ -1967,7 +2022,7 @@ class _Elaborator(
         self, effects: _ParsedEffects, arguments: list[Node], terms: list[_Term], bound: set[_Term], site: Node | None,
     ) -> None:
         actuals = {
-            cast("int", formal.value): (argument, self.resolve(term))
+            cast("int", formal.value): (argument, self._effect_target(term))
             for formal, argument, term in zip(self.current_rec_params, arguments, terms, strict=False)
         }
         for ident, (argument, _) in actuals.items():
@@ -2000,6 +2055,7 @@ class _Elaborator(
 
     def _check_call_effects(self, head: _Term, prefix: list[_Term], arguments: list[Node],
                             terms: list[_Term], site: Node | None) -> None:
+        head = self._effect_target(head)
         if site is not None and not self._static_call_permitted(head, arguments, terms):
             if self.static_forbidden is not None:
                 raise self.fail("type", "static evaluation requires a call with an empty effect footprint", site)
@@ -2079,7 +2135,7 @@ class _Elaborator(
                 return
             if self._pure_callback(terms[index]):
                 continue
-            actual = self.resolve(terms[index])
+            actual = self._effect_target(terms[index])
             ident = cast("int", actual.value)
             if ((actual.kind == "var" and ident in self.parameter_names)
                     or (actual.kind == "const" and str(actual.value) in self.callable_source_names)
@@ -2111,6 +2167,7 @@ class _Elaborator(
                 or bool(self.callable_effect_reads.get(callee)) or bool(self.callable_effect_writes.get(callee)))
 
     def _deferred_static_callback(self, value: _Term) -> bool:
+        value = self._effect_target(value)
         if value.kind != "var":
             return False
         index = cast("int", value.value)
@@ -2598,7 +2655,9 @@ class _Elaborator(
             for post in contract.ensures:
                 fact = self.substitute(post, contract.argument, val_args[0])
                 self.active_facts.append(self.substitute(fact, contract.result, term))
-        self._check_call_effects(callee_head, callee_gen_args, arguments, val_args, call_site)
+        deferred = self._defer_forwarded_call(source_call, callee_head, callee_gen_args, val_args, value_type)
+        if not deferred:
+            self._check_call_effects(callee_head, callee_gen_args, arguments, val_args, call_site)
         if is_rec_call:
             self.current_rec_used = True
             if len(callee_gen_args) != len(self.current_rec_generics):
@@ -2662,14 +2721,15 @@ class _Elaborator(
                 hr_tag = f"__hr_{self.hr_region_serial}"
                 self.scoped_hr_regions.add(hr_tag)
                 self.scoped_term_regions[id(term)] = hr_tag
-        if self.runtime_call_targets is not None and source_call is not None:
+        if self.runtime_call_targets is not None and source_call is not None and not deferred:
+            target = self._effect_target(callee_head)
             if is_rec_call:
                 # The recursive binder is checked before its declaration receives an emitted name.
                 self._record_runtime_call_target(source_call, None)
-            elif (callee_head.kind == "const" and isinstance(callee_head.value, str)
-                    and callee_head.value in self.callable_effect_arities
-                    and self._call_arity_matches(callee_head.value, len(callee_gen_args), len(val_args))):
-                self._record_runtime_call_target(source_call, callee_head.value)
+            elif (target.kind == "const" and isinstance(target.value, str)
+                    and target.value in self.callable_effect_arities
+                    and self._call_arity_matches(target.value, len(callee_gen_args), len(val_args))):
+                self._record_runtime_call_target(source_call, target.value)
         return _Binding(term, value_type)
 
     def _scalar_callback_contract(self, node: Node, domain: _Term) -> _FnContract:
@@ -3286,11 +3346,17 @@ class _Elaborator(
                 if expected_pi is not None:
                     current = self.substitute(expected_pi.args[1], cast("int", expected_pi.value), variable)
             body_node = self.node(node["body"])
-            if current is None:
-                body = self.block(body_node, extended) if body_node["kind"] == "block" else self.expression(body_node, extended)
-            else:
-                self.current_return_type = current
-                body = _Binding(self.check(body_node, current, extended), current)
+            previous_forwarding = self.forwarding_call
+            forwarding = self._forwarding_call(body_node, parameters, variables) if lambda_fn_mode == "Fn" else None
+            self.forwarding_call = forwarding
+            try:
+                if current is None:
+                    body = self.block(body_node, extended) if body_node["kind"] == "block" else self.expression(body_node, extended)
+                else:
+                    self.current_return_type = current
+                    body = _Binding(self.check(body_node, current, extended), current)
+            finally:
+                self.forwarding_call = previous_forwarding
             body_free = self.free(body.term)
             if lambda_regions and decl_result_region is not None and decl_result_region not in lambda_regions:
                 for pvid, preg in param_regions_by_vid.items():
@@ -3334,6 +3400,8 @@ class _Elaborator(
                                 node,
                             )
             lam_term = self.wrap("lam", variables, body.term)
+            if forwarding is not None and forwarding.target is not None:
+                self.forwarding_lambdas[lam_term] = forwarding.target
             if (self.whnf(body.type).kind != "pi"
                     and all(v.value not in self.readonly_span_vars for v in variables)
                     and self._pure_lambda_body(body_node, {self.name(p["name"]) for p in parameters})):

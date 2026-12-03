@@ -7116,6 +7116,20 @@ def _private_helper_effect_inference() -> None:
     f.function("Hidden", word, (), _call("Unbounded"), private=True)
     _refuses(f, "unsupported", "direct callee with closed effects")
 
+    for invokes in (True, False):
+        f = _Fixture("StaticForwarder")
+        f.definition("Identity", _NAT, (("x", _NAT),), _variable("x"), contracts=(none,))
+        calls = _effects_clause(_call("calls", _variable("Identity")))
+        f.definition("Named", _NAT, (("x", _NAT),), _call("Identity", _variable("x")), contracts=(calls,))
+        cb = _function_type((("arg", _NAT),), _NAT)
+        f.definition("Run", _NAT, (("cb", cb),), _call("cb", _natural(4)) if invokes else _natural(5))
+        wrapped = _inferred_lambda(("x",), _call("Named", _variable("x")), bare=True)
+        f.constant("Limit", _NAT, _call("Run", wrapped))
+        if invokes:
+            _refuses(f, "type", "static evaluation requires a call with an empty effect footprint")
+        else:
+            elaborate(*f.response())
+
 
 def _consuming_ownership_general_loans_and_closed_effects() -> None:
     fixture = _Fixture("ConsumingOwnershipLoansAndEffects")

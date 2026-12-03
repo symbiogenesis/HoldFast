@@ -468,6 +468,14 @@ private u32 Invoke(Fn(u32 value) -> u32 action) => action(3u32);
 private u32 Forward(Fn(u32 value) -> u32 unused, Fn(u32 value) -> u32 selected) => Invoke(selected);
 private u32 Logged(u32 value) effects calls(Chosen) => Chosen(value);
 private u32 UseNamed() => Forward(Chosen, Logged);
+private u32 WrapNamed() => Invoke(value => Logged(value));
+private u32 WrapParam(Fn(u32 n) -> u32 Chosen) => Invoke(value => Chosen(value));
+private u32 WrapAlias() {
+    let selected = Logged;
+    let wrapped = (u32 value) => { return selected(value); };
+    return wrapped(3u32);
+}
+public u32 IgnoreWrapped() effects !calls(Logged) => Forward(value => Logged(value), Chosen);
 private u32 UseLocal() {
     let identity = (u32 value) => value;
     return Invoke(identity);
@@ -513,6 +521,15 @@ private Nat Recur(Nat n) decreases n => match (n) { 0 => 0, Succ(k) => Recur(k),
                "inference did not follow the invoked callback through forwarding")
         named_calls = cast("list[dict[str, object]]", declarations["UseNamed"]["calls"])
         ensure([target["declaration"] for target in named_calls] == ["Logged"], "lost the actual callback identity")
+        wrapped_calls = cast("list[dict[str, object]]", declarations["WrapNamed"]["calls"])
+        ensure(wrapped_calls == named_calls and declarations["WrapParam"]["callback_effects"] == ["Chosen"],
+               "a forwarding lambda lost the declaration or shadowing parameter it calls")
+        alias_targets = cast("list[dict[str, object]]", declarations["WrapAlias"]["body_call_targets"])
+        ensure([(item["authored_callee"], item["declaration"]) for item in alias_targets] == [("wrapped", "Logged")],
+               f"forwarded call must be charged at invocation: {alias_targets}")
+        ignored_targets = cast("list[dict[str, object]]", declarations["IgnoreWrapped"]["body_call_targets"])
+        ensure([item["declaration"] for item in ignored_targets] == ["Forward"],
+               "constructing an unused lambda introduced a runtime call edge")
         ensure(declarations["UseLocal"]["calls"] == declarations["UseLocal"]["callback_effects"] == [],
                "invoking a checked pure local lambda added an effect")
         direct_targets = cast("list[dict[str, object]]", declarations["Direct"]["body_call_targets"])
@@ -545,6 +562,7 @@ private Nat Recur(Nat n) decreases n => match (n) { 0 => 0, Succ(k) => Recur(k),
         ensure(
             [(e["caller_declaration"], e["target_declaration"], e["via"]) for e in edges]
             == [("Logged", "Step", "effect_bound"), ("Logged", "Step", "body_call"),
+                ("WrapAlias", "Step", "effect_bound"),
                 ("Direct", "Step", "body_call"), ("Method", "Counter.Read", "body_call"),
                 ("Returned", "Counter.Identity", "body_call")],
             f"unexpected cross-module call evidence: {edges}",

@@ -150,6 +150,8 @@ public Nat SafeUnionHandler(Nat x)
     effects calls(SafeLog), !RiskyIO
     ensures result == x
     => SafeLog(x);
+private Nat CallInside(Nat x) { effects (calls(RawPrint)) { return RawPrint(x); } }
+public Nat CoversCall(Nat x) effects calls(RawPrint) => CallInside(x);
 """
     with parser.cached_build(ROOT) as compiled:
         formatted = mathematical_authoring.format_syntax(compiled, source)
@@ -179,6 +181,8 @@ private Nat ViaRaw(Nat x) => RawPrint(x);
 private Nat ViaHelper(Nat x) => ViaRaw(x);
 private Nat Invoke(Fn(Nat n) -> Nat action, Nat x) effects calls(action) => action(x);
 private Nat ViaCallback(Nat x) => Invoke(RawPrint, x);
+private Nat ViaWrapper(Nat x) => Invoke(value => RawPrint(value), x);
+private Nat CallInside(Nat x) { effects (calls(RawPrint)) { return RawPrint(x); } }
 private Nat Mixed(bool safe, Nat x) {
     if (safe) { return SafeLog(x); }
     return ViaRaw(x);
@@ -194,6 +198,9 @@ private Nat Mixed(bool safe, Nat x) {
         ("untracked-under-forbid", "public Nat Bad(Nat x) effects calls(Untracked), !PrintEff => Untracked(x);", "type"),
         ("inferred-helper", "public Nat Bad(Nat x) effects !PrintEff => ViaHelper(x);", "type"),
         ("inferred-callback", "public Nat Bad(Nat x) effects !PrintEff => ViaCallback(x);", "type"),
+        ("forwarded-forbidden", "public Nat Bad(Nat x) effects !PrintEff => ViaWrapper(x);", "type"),
+        ("local-bound-retained", "public Nat Bad(Nat x) effects none => CallInside(x);", "type"),
+        ("confined-callback", "private Nat Bad(Fn(Nat n) -> Nat cb) { effects (none) { return cb(4); } }", "type"),
         ("one-uncanceled-path", "public Nat Bad(bool safe, Nat x) effects calls(Mixed), !PrintEff => Mixed(safe, x);", "type"),
         ("inferred-in-block", "public Nat Bad(Nat x) effects none { effects (!PrintEff) { return ViaHelper(x); } }", "type"),
     )
