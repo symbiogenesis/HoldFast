@@ -16,8 +16,11 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Final, cast
+
+from filelock import FileLock
 
 from toolchain import (
     assurance_presets,
@@ -699,6 +702,40 @@ def _run_negative_verifier_controls(root: Path, clean_bundle: Path, *, replay_ro
     return [label.split(":", 1)[0] for label in cases]
 
 
+def _publish_verified_closure(root: Path, bundle: Path, output: Path, *, replay_rocq: bool) -> None:
+    """Publish the verified bytes, retaining the previous files until destination replay succeeds."""
+    output = output.resolve()
+    if output == root or output in root.parents:
+        raise ValueError("release closure output_dir cannot be the repository root or its ancestor")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with (FileLock(output.parent / f".{output.name}.publish.lock", timeout=600),
+          tempfile.TemporaryDirectory(dir=output.parent, prefix=".release-publication-") as staging,
+          ExitStack() as rollback):
+        previous = Path(staging)
+        # Directories and unlisted files already in the destination belong to the caller.
+        for source in (*sorted((bundle / "artifacts").rglob("*")), bundle / "manifest.json"):
+            rel = source.relative_to(bundle)
+            target = output / rel
+            if target.resolve() != target:
+                raise ValueError(f"release publication follows a filesystem alias: {rel}")
+            if source.is_dir():
+                continue
+            if target.is_file() and file_sha256(source) == file_sha256(target):
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                saved = previous / rel
+                saved.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(target, saved)
+                rollback.callback(saved.replace, target)
+            else:
+                rollback.callback(target.unlink, missing_ok=True)
+            with atomic_path(target) as pending:
+                shutil.copyfile(source, pending)
+        verify_release_closure(root, output, replay_rocq=replay_rocq)
+        rollback.pop_all()
+
+
 def qualify_release_closure(
     root: Path,
     *,
@@ -730,8 +767,7 @@ def qualify_release_closure(
         negative_refusals = _run_negative_verifier_controls(resolved_root, cold_a, replay_rocq=replay_rocq)
 
         if output_dir is not None:
-            build_release_closure(resolved_root, output_dir, replay_rocq=replay_rocq)
-            verify_release_closure(resolved_root, output_dir, replay_rocq=replay_rocq)
+            _publish_verified_closure(resolved_root, cold_b, output_dir, replay_rocq=replay_rocq)
 
     return {
         "schema": CLOSURE_SCHEMA,

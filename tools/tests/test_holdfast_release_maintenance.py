@@ -14,6 +14,7 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import maintenance_rehearsal, release_closure
@@ -80,7 +81,9 @@ def _claim_boundary_and_triage_host_controls() -> None:
 def _release_closure_qualification() -> None:
     with TemporaryDirectory(prefix="holdfast-q25bc-out-") as tmp_dir:
         out_dir = Path(tmp_dir) / "bundle"
-        report = release_closure.qualify_release_closure(ROOT, output_dir=out_dir, replay_rocq=True)
+        with patch.object(release_closure, "build_release_closure", wraps=release_closure.build_release_closure) as build:
+            report = release_closure.qualify_release_closure(ROOT, output_dir=out_dir, replay_rocq=True)
+        ensure(build.call_count == 2, "publishing the cold bundle rebuilt its proofs")
 
         ensure(report["item"] == "Q25bc", f"unexpected item: {report}")
         ensure(report["format"] == release_closure.CLOSURE_FORMAT, f"unexpected format: {report}")
@@ -284,9 +287,32 @@ def _maintenance_cycle_rehearsal() -> None:
     )
 
 
+def _publication_rollback() -> None:
+    with TemporaryDirectory() as temp:
+        bundle, output = Path(temp) / "verified", Path(temp) / "output"
+        for directory, contents in ((bundle, "new"), (output, "old")):
+            (directory / "artifacts").mkdir(parents=True)
+            (directory / "artifacts/program").write_text(contents, encoding="utf-8")
+            (directory / "manifest.json").write_text(contents, encoding="utf-8")
+        (bundle / "artifacts/notice").write_text("added", encoding="utf-8")
+        (output / "notes").write_text("retain", encoding="utf-8")
+        with (patch.object(release_closure, "verify_release_closure", side_effect=ValueError("refused destination")),
+              raises(ValueError)):
+            release_closure._publish_verified_closure(ROOT, bundle, output, replay_rocq=True)
+        ensure((output / "artifacts/program").read_text(encoding="utf-8") == "old"
+               and (output / "manifest.json").read_text(encoding="utf-8") == "old"
+               and not (output / "artifacts/notice").exists(), "failed replay changed the previous bundle")
+        with patch.object(release_closure, "verify_release_closure") as verify:
+            release_closure._publish_verified_closure(ROOT, bundle, output, replay_rocq=True)
+        verify.assert_called_once_with(ROOT, output.resolve(), replay_rocq=True)
+        ensure((output / "manifest.json").read_text(encoding="utf-8") == "new"
+               and (output / "notes").read_text(encoding="utf-8") == "retain", "destination retry lost user files")
+
+
 def cases() -> list[Case]:
     return [
         Case("claim-boundary-and-triage-host-controls", _claim_boundary_and_triage_host_controls),
+        Case("release closure destination replay failure and retry", _publication_rollback),
         Case("release-closure-qualification", _release_closure_qualification, lane="toolchain"),
         Case("release-closure-verifier-refusals", _release_closure_verifier_refusals, lane="toolchain"),
         Case("maintenance-cycle-rehearsal", _maintenance_cycle_rehearsal, lane="toolchain"),
