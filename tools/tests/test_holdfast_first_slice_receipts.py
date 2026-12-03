@@ -7,6 +7,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
@@ -1526,6 +1527,61 @@ def _compiler_observations() -> None:
                "failed interpreter process promoted a printed termination to a source verdict")
 
 
+def _compiler_cache_controls() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-ccomp-cache-") as temporary:
+        root = Path(temporary)
+        cache_dir = root / "ccomp-cache"
+        calls_log = root / "calls.log"
+        shim = root / "fake_ccomp.py"
+        shim.write_text(
+            "import pathlib, sys\n"
+            "args = sys.argv[1:]\n"
+            f"log = pathlib.Path({str(calls_log)!r})\n"
+            "log.write_text((log.read_text() if log.exists() else '') + ' '.join(args) + '\\n')\n"
+            "out = pathlib.Path(args[args.index('-o') + 1])\n"
+            "src = pathlib.Path(args[args.index('-S') + 1]).read_bytes()\n"
+            "if b'FAIL' in src:\n"
+            "    sys.stderr.write('simulated error\\n')\n"
+            "    raise SystemExit(2)\n"
+            "out.write_bytes(b'.text\\n.globl main\\n')\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        ok_i = root / "prog.i"
+        ok_i.write_bytes(b"int main(void) { return 0; }\n")
+        cmd = [sys.executable, str(shim)]
+
+        with patch.object(slice_harness.cd, "_ccomp_cache_root", return_value=cache_dir):
+            ensure(slice_harness.cd._ccomp_cache_info([*cmd, "-dclight"], None) is None,
+                   "dump flags like -dclight must bypass ccomp cache")
+            with patch.object(slice_harness.cd.subprocess, "run"):
+                ensure(slice_harness.cd._ccomp_cache_info(cmd, None) is None,
+                       "patched subprocess.run must bypass ccomp cache")
+            obs: list[dict[str, object]] = []
+            ensure(slice_harness.cd._ccomp_cache_info(cmd, obs) is None,
+                   "observation-recording runs must bypass ccomp cache")
+            first = slice_harness.cd.compile_c(cmd, ok_i, root / "run1")
+            second = slice_harness.cd.compile_c(cmd, ok_i, root / "run2")
+            ensure(first.exit_code == 0 and second.exit_code == 0 and second.stream == first.stream
+                   and (root / "run2" / "prog.s").read_bytes() == b".text\n.globl main\n",
+                   "warm ccomp cache did not reproduce assembly")
+            ensure(len(calls_log.read_text(encoding="utf-8").splitlines()) == 1,
+                   "warm ccomp cache re-ran compiler instead of hitting cache")
+
+            ok_i.write_bytes(b"int main(void) { return 1; }\n")
+            third = slice_harness.cd.compile_c(cmd, ok_i, root / "run3")
+            ensure(third.exit_code == 0 and len(calls_log.read_text(encoding="utf-8").splitlines()) == 2,
+                   "changed preprocessed input reused stale ccomp cache")
+
+            bad_i = root / "bad.i"
+            bad_i.write_bytes(b"FAIL\n")
+            f1 = slice_harness.cd.compile_c(cmd, bad_i, root / "fail1")
+            f2 = slice_harness.cd.compile_c(cmd, bad_i, root / "fail2")
+            ensure(f1.exit_code == 2 and f2.exit_code == 2
+                   and len(calls_log.read_text(encoding="utf-8").splitlines()) == 4,
+                   "failed compilation was cached")
+
+
 def _simulator_observation() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-slice-simulator-observation-") as temporary:
         directory = Path(temporary)
@@ -1821,6 +1877,7 @@ def cases() -> list[Case]:
             Case("retained compiler process subjects and rehashed contradictions", _compiler_process_coverage),
             Case("simulator transcripts refuse ambiguous verdicts and malformed traces", _simulator_transcript_integrity),
             Case("compiler observations retain complete stage streams", _compiler_observations),
+            Case("ccomp assembly cache hits, invalidates, and skips bypass/failures", _compiler_cache_controls),
             Case("simulator observation preserves exact process streams", _simulator_observation),
             Case("first-slice output directory and inventory bounds", _output_bounds),
             Case("first-slice binding CLI and refusal", _cli_dispatch)]

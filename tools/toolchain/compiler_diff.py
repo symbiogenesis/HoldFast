@@ -1,15 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 """Purecap compiler differential harness, assembly composer, and simulator runner."""
 
+import json
 import re
+import shutil
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from toolchain import asm, commit_trace, dialect, image
+from filelock import FileLock
+
+from toolchain import asm, commit_trace, dialect, image, proofenv
+from toolchain.atomic import atomic_path, publish_report
 from toolchain.dialect import AsmError
 from toolchain.hashing import file_sha256, sha256_bytes
+
+_ORIG_SUBPROCESS_RUN_ID = id(subprocess.run)
 
 # Harness stack size in bytes in `.data`.
 STACK_BYTES: Final = 16384
@@ -310,6 +318,93 @@ class CompilationResult:
     preprocessed: PreprocessingResult
 
 
+def _ccomp_cache_root() -> Path | None:
+    cache = proofenv.build_root() / "ccomp-cache"
+    kind = proofenv.filesystem(cache)
+    if not kind or kind in proofenv.CROSS_OS_FILESYSTEMS | proofenv.VOLATILE_FILESYSTEMS:
+        return None
+    return cache
+
+
+def _ccomp_cache_info(ccomp: Sequence[str], observations: object) -> tuple[Path, str] | None:
+    if observations is not None or id(subprocess.run) != _ORIG_SUBPROCESS_RUN_ID or not ccomp:
+        return None
+    if any(arg.startswith("-d") for arg in ccomp[1:]):
+        return None
+    cache_root = _ccomp_cache_root()
+    if cache_root is None:
+        return None
+    candidate = Path(ccomp[0])
+    executable = str(candidate) if candidate.is_file() else shutil.which(ccomp[0])
+    if executable is None:
+        return None
+    exe_path = Path(executable)
+    return (cache_root, file_sha256(exe_path)) if exe_path.is_file() else None
+
+
+def _ccomp_cache_key(ccomp: Sequence[str], ccomp_sha256: str, prepared: PreprocessingResult, out_name: str) -> str:
+    identity = json.dumps({
+        "schema": 1,
+        "ccomp_sha256": ccomp_sha256,
+        "args": list(ccomp[1:]),
+        "unit_name": prepared.path.name,
+        "out_name": out_name,
+        "preprocessed_sha256": prepared.sha256,
+    }, sort_keys=True, separators=(",", ":"))
+    return sha256_bytes(identity.encode("utf-8"))
+
+
+def _read_ccomp_cache(entry: Path, key: str) -> tuple[bytes, str, str] | None:
+    receipt_path = entry / "receipt.json"
+    out_path = entry / "out.s"
+    if not receipt_path.is_file() or not out_path.is_file():
+        return None
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(receipt, dict) or receipt.get("schema") != 1 or receipt.get("key") != key:
+        return None
+    expected_sha = receipt.get("stream_sha256")
+    output = receipt.get("output")
+    if not isinstance(expected_sha, str) or not isinstance(output, str):
+        return None
+    try:
+        raw = out_path.read_bytes()
+    except OSError:
+        return None
+    return (raw, expected_sha, output) if sha256_bytes(raw) == expected_sha else None
+
+
+def _compile_uncached(argv: list[str], fresh: Path, out: Path,
+                      timeout: int, observations: list[dict[str, object]] | None) -> tuple[int, str]:
+    output = ""
+    exit_code = -1
+    try:
+        done = subprocess.run(argv, cwd=fresh, capture_output=True, encoding="utf-8",
+                              errors="replace", timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        output = f"no exit within {timeout}s"
+    except OSError as err:
+        output = f"could not run: {err}"
+    else:
+        _observe_process(argv, done, out.with_suffix(".compile.log"), observations, fresh)
+        exit_code = done.returncode
+        output = (done.stderr + done.stdout).strip()[:600]
+    return exit_code, output
+
+
+def _store_ccomp_cache(entry: Path, key: str, raw: bytes, stream_sha: str, output: str) -> None:
+    if entry.is_symlink():
+        raise ValueError(f"ccomp cache entry is a symlink: {entry}")
+    entry.mkdir(exist_ok=True)
+    with atomic_path(entry / "out.s") as pending:
+        pending.write_bytes(raw)
+    publish_report(entry / "receipt.json", {
+        "schema": 1, "key": key, "stream_sha256": stream_sha, "output": output,
+    })
+
+
 def compile_c(ccomp: list[str], source: Path, fresh: Path,
               timeout: int = COMPILE_TIMEOUT, *,
               observations: list[dict[str, object]] | None = None) -> CompilationResult:
@@ -325,30 +420,57 @@ def compile_c(ccomp: list[str], source: Path, fresh: Path,
     argv = [*ccomp, "-S", prepared.path.name, "-o", out.name]
     if not prepared.sha256:
         return CompilationResult(tuple(argv), prepared.exit_code, prepared.output, None, "", 0, prepared)
-    output = ""
-    exit_code = -1
-    try:
-        done = subprocess.run(argv, cwd=fresh, capture_output=True, encoding="utf-8",
-                              errors="replace", timeout=timeout, check=False)
-    except subprocess.TimeoutExpired:
-        output = f"no exit within {timeout}s"
-    except OSError as err:
-        output = f"could not run: {err}"
-    else:
-        _observe_process(argv, done, fresh / f"{source.stem}.compile.log", observations, fresh)
-        exit_code = done.returncode
-        output = (done.stderr + done.stdout).strip()[:600]
-    try:
-        if file_sha256(prepared.path) != prepared.sha256:
-            return CompilationResult(tuple(argv), -1, "preprocessed input changed during compilation",
-                                     None, "", 0, prepared)
-    except (OSError, ValueError) as err:
-        return CompilationResult(tuple(argv), -1, str(err), None, "", 0, prepared)
-    if exit_code != 0 or not out.is_file():
-        return CompilationResult(tuple(argv), exit_code, output or "(wrote nothing)", None, "", 0, prepared)
-    raw = out.read_bytes()
-    stream = raw.decode("utf-8", errors="replace")
-    return CompilationResult(tuple(argv), 0, output, stream, sha256_bytes(raw), len(stream.splitlines()), prepared)
+
+    def finish_from_bytes(raw: bytes, stream_sha: str, output: str) -> CompilationResult:
+        stream = raw.decode("utf-8", errors="replace")
+        return CompilationResult(tuple(argv), 0, output, stream, stream_sha, len(stream.splitlines()), prepared)
+
+    def check_prepared() -> CompilationResult | None:
+        try:
+            if file_sha256(prepared.path) != prepared.sha256:
+                return CompilationResult(tuple(argv), -1, "preprocessed input changed during compilation",
+                                         None, "", 0, prepared)
+        except (OSError, ValueError) as err:
+            return CompilationResult(tuple(argv), -1, str(err), None, "", 0, prepared)
+        return None
+
+    cache_info = _ccomp_cache_info(ccomp, observations)
+    if cache_info is None:
+        exit_code, output = _compile_uncached(argv, fresh, out, timeout, observations)
+        if (err := check_prepared()) is not None:
+            return err
+        if exit_code != 0 or not out.is_file():
+            return CompilationResult(tuple(argv), exit_code, output or "(wrote nothing)", None, "", 0, prepared)
+        raw = out.read_bytes()
+        return finish_from_bytes(raw, sha256_bytes(raw), output)
+
+    cache_root, ccomp_sha = cache_info
+    key = _ccomp_cache_key(ccomp, ccomp_sha, prepared, out.name)
+    entry = cache_root / key
+    if (hit := _read_ccomp_cache(entry, key)) is not None:
+        if (err := check_prepared()) is not None:
+            return err
+        raw, cached_sha, cached_output = hit
+        out.write_bytes(raw)
+        return finish_from_bytes(raw, cached_sha, cached_output)
+
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with FileLock(cache_root / f"{key}.lock", timeout=timeout):
+        if (hit := _read_ccomp_cache(entry, key)) is not None:
+            if (err := check_prepared()) is not None:
+                return err
+            raw, cached_sha, cached_output = hit
+            out.write_bytes(raw)
+            return finish_from_bytes(raw, cached_sha, cached_output)
+        exit_code, output = _compile_uncached(argv, fresh, out, timeout, observations)
+        if (err := check_prepared()) is not None:
+            return err
+        if exit_code != 0 or not out.is_file():
+            return CompilationResult(tuple(argv), exit_code, output or "(wrote nothing)", None, "", 0, prepared)
+        raw = out.read_bytes()
+        stream_sha = sha256_bytes(raw)
+        _store_ccomp_cache(entry, key, raw, stream_sha, output)
+        return finish_from_bytes(raw, stream_sha, output)
 
 
 @dataclass(frozen=True)
