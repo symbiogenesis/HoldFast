@@ -193,9 +193,13 @@ def _collect_closure_paths(root: Path) -> dict[str, list[str]]:
     return categories
 
 
-def _run_walkthrough_qualification(root: Path) -> JsonObject:
-    guide = (root / "docs/tooling/packet-walkthrough.md").read_text(encoding="utf-8")
-    validator_path = root / first_slice.EXAMPLE
+def _run_walkthrough_qualification(root: Path, artifacts: Path) -> JsonObject:
+    guide = (artifacts / "docs/tooling/packet-walkthrough.md").read_text(encoding="utf-8")
+    validator_path = artifacts / first_slice.EXAMPLE
+    driver_rel = "tools/toolchain/packet_example.c"
+    driver = (artifacts / driver_rel).read_bytes()
+    if driver != (root / driver_rel).read_bytes():
+        raise ValueError("bundled walkthrough driver differs from the producer checkout")
     validator_text = validator_path.read_text(encoding="utf-8")
 
     trace_records: list[JsonObject] = []
@@ -203,7 +207,7 @@ def _run_walkthrough_qualification(root: Path) -> JsonObject:
         if hex_input not in guide or expected_excerpt not in guide:
             raise ValueError(f"packet-walkthrough.md missing published case {hex_input!r}")
         raw_bytes = cli_parser._packet_bytes(hex_input)
-        output = cli_parser._packet_example(root, validator_path, raw_bytes)
+        output = cli_parser._packet_example(root, validator_path, raw_bytes, driver_source=driver)
         if expected_excerpt not in output:
             raise ValueError(
                 f"packet walkthrough trace mismatch for {hex_input!r}:\n{output}"
@@ -223,7 +227,7 @@ def _run_walkthrough_qualification(root: Path) -> JsonObject:
                 raise ValueError(f"walkthrough edit target is missing or ambiguous: {name}")
             edited_path.write_text(validator_text.replace(before, after), encoding="utf-8", newline="\n")
             try:
-                cli_parser._packet_example(root, edited_path, b"")
+                cli_parser._packet_example(root, edited_path, b"", driver_source=driver)
             except HoldFastError as err:
                 if err.kind != "type" or expected_diag not in err.message:
                     raise ValueError(
@@ -412,7 +416,7 @@ def build_release_closure(
     rocq_and_tcb = _verify_rocq_and_tcb(
         resolved_root, categories["library_proofs"], replay_rocq=replay_rocq,
     )
-    walkthrough = _run_walkthrough_qualification(resolved_root)
+    walkthrough = _run_walkthrough_qualification(resolved_root, artifacts_root)
 
     manifest_body: JsonObject = {
         "format": CLOSURE_FORMAT,
@@ -493,23 +497,17 @@ def _check_claim_boundary(manifest: Mapping[str, object]) -> dict[str, str]:
 
 def _verify_package_claims(
     root: Path, artifacts_root: Path, manifest: Mapping[str, object],
-    artifact_sha256: Mapping[str, str], *, replay_rocq: bool,
+    artifact_sha256: Mapping[str, str], selections: Sequence[tuple[str, str]], *, replay_rocq: bool,
 ) -> JsonObject:
-    selections = _package_selections(root)
     claims = _as_object(manifest.get("package_claims"), "package_claims")
     if set(claims) != {f"{name}@{revision}" for name, revision in selections}:
         raise ValueError("release package claim inventory does not cover the published packages")
-    categories = _as_object(manifest.get("categories"), "categories")
-    locks = _as_string_list(categories.get("package_locks"), "categories.package_locks")
-    if locks != [_package_lock_path(name, revision) for name, revision in selections]:
-        raise ValueError("release package lock inventory does not cover the published packages")
 
     workspace = artifacts_root / PACKAGE_WORKSPACE
     policy = assurance_presets.parse_policy({"preset": PACKAGE_PRESET})
-    for (name, revision), rel in zip(selections, locks, strict=True):
+    for name, revision in selections:
+        rel = _package_lock_path(name, revision)
         lock_path = artifacts_root / rel
-        if rel not in artifact_sha256:
-            raise ValueError(f"missing release package lock digest: {rel}")
         raw, _, locked_name, locked_revision = packages.read_lock(lock_path)
         if (locked_name, locked_revision) != (name, revision):
             raise ValueError(f"release package selection differs from its lock: {rel}")
@@ -530,7 +528,7 @@ def _verify_package_claims(
 
 
 def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = True) -> JsonObject:
-    """Verify bundle identity, claim boundaries, and the locked package publication."""
+    """Verify bundle coverage and identity, then replay the bundled evidence."""
     resolved_root = root.resolve(strict=True)
     manifest_path = bundle_dir / "manifest.json"
     if not manifest_path.is_file():
@@ -565,6 +563,20 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
             raise ValueError(f"invalid artifact digest for {rel!r}")
         artifact_sha256[rel] = digest
 
+    selections = _package_selections(resolved_root)
+    categories = _collect_closure_paths(resolved_root)
+    categories["package_locks"] = [_package_lock_path(name, revision) for name, revision in selections]
+    recorded_categories = _as_object(manifest.get("categories"), "categories")
+    if recorded_categories != categories:
+        differing = sorted(name for name in categories.keys() | recorded_categories.keys()
+                           if recorded_categories.get(name) != categories.get(name))
+        raise ValueError(f"release artifact category coverage differs from the producer checkout: {differing}")
+    expected_paths = {path for paths in categories.values() for path in paths}
+    if artifact_sha256.keys() != expected_paths:
+        missing = sorted(expected_paths - artifact_sha256.keys())
+        extra = sorted(artifact_sha256.keys() - expected_paths)
+        raise ValueError(f"release artifact digest coverage mismatch: missing {missing}, extra {extra}")
+
     artifacts_root = (bundle_dir / "artifacts").resolve()
     if not artifacts_root.is_dir():
         raise ValueError(f"missing release closure artifacts directory: {artifacts_root}")
@@ -597,29 +609,20 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
     if findings := solver_ledger.verify_critical_bug_register(lock_text):
         raise ValueError("bundled rocq.lock failed critical-bug register: " + "; ".join(findings))
 
-    categories = _as_object(manifest.get("categories"), "categories")
-    for proof_rel in _as_string_list(categories.get("library_proofs"), "categories.library_proofs"):
-        if proof_rel not in artifact_sha256:
-            raise ValueError(f"library proof {proof_rel} missing from artifact_sha256")
+    for proof_rel in categories["library_proofs"]:
         proof_text = (artifacts_root / proof_rel).read_text(encoding="utf-8")
         if entries := solver_ledger.ledger(proof_text):
             raise ValueError(f"bundled proof {proof_rel} contains solver-trust axioms: {entries}")
 
-    walkthrough = _as_object(manifest.get("walkthrough"), "walkthrough")
-    traces = walkthrough.get("traces")
-    edits = walkthrough.get("edited_refusals")
-    if (
-        walkthrough.get("all_passed") is not True
-        or not isinstance(traces, list)
-        or len(traces) != len(_WALKTHROUGH_TRACES)
-        or not isinstance(edits, list)
-        or len(edits) != len(_WALKTHROUGH_EDITS)
-    ):
-        raise ValueError("release closure walkthrough evidence is incomplete")
+    if manifest.get("negative_control_fixtures") != _negative_control_inventory():
+        raise ValueError("release conformance fixture inventory differs from the producer checkout")
 
     claims = _verify_package_claims(
-        resolved_root, artifacts_root, manifest, artifact_sha256, replay_rocq=replay_rocq,
+        resolved_root, artifacts_root, manifest, artifact_sha256, selections, replay_rocq=replay_rocq,
     )
+    walkthrough = _run_walkthrough_qualification(resolved_root, artifacts_root)
+    if canonical_bytes(manifest.get("walkthrough")) != canonical_bytes(walkthrough):
+        raise ValueError("release walkthrough evidence differs from bundled replay")
     return {
         "status": "verified",
         "format": CLOSURE_FORMAT,
@@ -627,6 +630,7 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
         "verified_artifacts": len(artifact_sha256),
         "exact_image_admitted": PENDING_ENDPOINT,
         "pending_external_blockers": pending_blockers,
+        "walkthrough": walkthrough,
         "package_claims": claims,
         "package_claim_replay": replay_rocq,
     }

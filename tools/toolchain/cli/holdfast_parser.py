@@ -111,7 +111,10 @@ def _packet_directory(destination: Path | None) -> Generator[Path]:
         raise
 
 
-def _packet_example(root: Path, source_path: Path, packet: bytes, *, bridge_dir: Path | None = None) -> str:
+def _packet_example(
+    root: Path, source_path: Path, packet: bytes, *,
+    bridge_dir: Path | None = None, driver_source: bytes | None = None,
+) -> str:
     from toolchain import first_slice as holdfast_first_slice
     from toolchain import solver_ledger
     from toolchain.elaborate import elaborate as elaborate_source
@@ -131,6 +134,9 @@ def _packet_example(root: Path, source_path: Path, packet: bytes, *, bridge_dir:
     with _packet_directory(bridge_dir) as directory:
         (directory / "packet.c").write_text(generated, encoding="utf-8")
         driver = root / "tools/toolchain/packet_example.c"
+        if driver_source is not None:
+            driver = directory / driver.name
+            driver.write_bytes(driver_source)
         executable = directory / "packet-example"
         _compile_bridge(directory, compiler, ["-std=c11", "-I", str(directory)], driver, executable,
                         export=bridge_dir is not None)

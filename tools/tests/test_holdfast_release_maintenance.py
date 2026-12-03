@@ -145,10 +145,38 @@ def _release_closure_verifier_refusals() -> None:
         tmp = Path(tmp_dir)
         clean = tmp / "clean"
         release_closure.build_release_closure(ROOT, clean, replay_rocq=False)
+        (clean / "artifacts/tools/toolchain/packet.c").write_bytes(b"#error unbundled packet implementation\n")
         verified = release_closure.verify_release_closure(ROOT, clean, replay_rocq=False)
         ensure(verified["status"] == "verified", f"clean bundle failed verification: {verified}")
         ensure(verified["package_claims"] == {"scale@v1": None, "weights@v1": None}
                and verified["package_claim_replay"] is False, "skipped replay claimed source evidence")
+        clean_manifest_path = clean / "manifest.json"
+        clean_manifest = clean_manifest_path.read_bytes()
+        ensure(verified["walkthrough"] == json.loads(clean_manifest)["walkthrough"],
+               "verified packet replay differs from the published walkthrough")
+
+        manifest = json.loads(clean_manifest)
+        omitted_proof = manifest["categories"]["library_proofs"].pop()
+        del manifest["artifact_sha256"][omitted_proof]
+        del manifest["closure_sha256"]
+        manifest["closure_sha256"] = sha256_bytes(canonical_bytes(manifest))
+        clean_manifest_path.write_bytes(canonical_bytes(manifest))
+        with raises(ValueError) as omitted:
+            release_closure.verify_release_closure(ROOT, clean, replay_rocq=False)
+        ensure("category coverage" in str(omitted.exception) and "library_proofs" in str(omitted.exception),
+               f"unexpected refusal for rehashed inventory: {omitted.exception}")
+
+        manifest = json.loads(clean_manifest)
+        manifest["walkthrough"]["traces"][0]["output_sha256"] = sha256_bytes(b"different output")
+        del manifest["closure_sha256"]
+        manifest["closure_sha256"] = sha256_bytes(canonical_bytes(manifest))
+        clean_manifest_path.write_bytes(canonical_bytes(manifest))
+        with raises(ValueError) as altered:
+            release_closure.verify_release_closure(ROOT, clean, replay_rocq=False)
+        ensure("walkthrough evidence differs from bundled replay" in str(altered.exception),
+               f"unexpected refusal for changed trace: {altered.exception}")
+
+        clean_manifest_path.write_bytes(clean_manifest)
         with raises(ValueError) as skipped_replay:
             release_closure.verify_release_closure(ROOT, clean)
         ensure("missing replayed release package claims" in str(skipped_replay.exception),
