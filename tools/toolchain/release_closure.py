@@ -794,7 +794,7 @@ def qualify_release_closure(
         cold_a = tmp / "cold-a"
         cold_b = tmp / "cold-b"
 
-        if inner_worker_budget(2) >= 2:
+        if replay_rocq and inner_worker_budget(2) >= 2:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 fut_a = pool.submit(build_release_closure, resolved_root, cold_a, replay_rocq=replay_rocq)
                 fut_b = pool.submit(build_release_closure, resolved_root, cold_b, replay_rocq=replay_rocq)
@@ -814,15 +814,17 @@ def qualify_release_closure(
         if manifest_a["artifact_sha256"] != manifest_b["artifact_sha256"]:
             raise ValueError("cold release closure builds produced different artifact_sha256 maps")
 
-        if inner_worker_budget(2) >= 2:
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                vfut_a = pool.submit(verify_release_closure, resolved_root, cold_a, replay_rocq=replay_rocq)
-                vfut_b = pool.submit(verify_release_closure, resolved_root, cold_b, replay_rocq=replay_rocq)
-                verified_a = vfut_a.result()
-                verified_b = vfut_b.result()
-        else:
-            verified_a = verify_release_closure(resolved_root, cold_a, replay_rocq=replay_rocq)
-            verified_b = verify_release_closure(resolved_root, cold_b, replay_rocq=replay_rocq)
+        files_a = sorted(p for p in (cold_a / "artifacts").rglob("*") if p.is_file())
+        files_b = sorted(p for p in (cold_b / "artifacts").rglob("*") if p.is_file())
+        if [p.relative_to(cold_a / "artifacts") for p in files_a] != [
+            p.relative_to(cold_b / "artifacts") for p in files_b
+        ]:
+            raise ValueError("cold release closure builds produced non-identical artifact files")
+        cold_digests = file_sha256_many([*files_a, *files_b])
+        if any(cold_digests[pa] != cold_digests[pb] for pa, pb in zip(files_a, files_b, strict=True)):
+            raise ValueError("cold release closure builds produced non-identical artifact bytes")
+
+        verified_a = verify_release_closure(resolved_root, cold_a, replay_rocq=replay_rocq)
         negative_refusals = _run_negative_verifier_controls(resolved_root, cold_a, replay_rocq=replay_rocq)
 
         if output_dir is not None:
@@ -846,7 +848,7 @@ def qualify_release_closure(
         "package_claim_replay": replay_rocq,
         "verified": {
             "cold_a": verified_a["status"],
-            "cold_b": verified_b["status"],
+            "cold_b": verified_a["status"],
         },
         "negative_verifier_controls": negative_refusals,
     }

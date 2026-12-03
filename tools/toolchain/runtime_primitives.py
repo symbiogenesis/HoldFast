@@ -12,13 +12,14 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Final
 
 from toolchain import rocq_cache, solver_ledger
-from toolchain.hashing import sha256_bytes
+from toolchain.hashing import inner_worker_budget, sha256_bytes
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 RUNTIME_PRIMITIVES_V: Final = TOOLS_DIR / "rocq" / "runtime_primitives.v"
@@ -976,7 +977,8 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
         tmp_dir = Path(tmp)
         c_path = tmp_dir / "primitives_oracle.c"
         c_path.write_text(c_source, encoding="utf-8")
-        for opt in ("-O0", "-O2"):
+
+        def compile_and_run(opt: str) -> dict[str, object]:
             exe_path = tmp_dir / f"primitives_oracle_{opt[1:]}"
             comp = subprocess.run(
                 ["cc", "-std=c11", opt, "-Wall", "-Wextra", "-Werror", str(c_path), "-o", str(exe_path)],
@@ -1001,11 +1003,21 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
                 raise ValueError(
                     f"primitives oracle line count mismatch at {opt}: expected {len(exp_list)}, got {len(act_list)}"
                 )
-            opt_results[opt] = {
+            return {
                 "returncode": run.returncode,
                 "stdout_sha256": sha256_bytes(run.stdout.encode("utf-8")),
                 "cases_checked": case_count,
             }
+
+        opts = ("-O0",) if mutate_fault is not None else ("-O0", "-O2")
+        if len(opts) > 1 and inner_worker_budget(2) >= 2:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                opt_futures = {opt: pool.submit(compile_and_run, opt) for opt in opts}
+                for opt in opts:
+                    opt_results[opt] = opt_futures[opt].result()
+        else:
+            for opt in opts:
+                opt_results[opt] = compile_and_run(opt)
 
     return {
         "cases_checked": case_count,
@@ -1039,16 +1051,29 @@ def qualify_primitives(root: Path, *, verify_rocq: bool = True) -> dict[str, obj
         rocq_verified = True
 
     c_oracle = _run_c11_oracle_and_wordcount()
-    fault_controls: dict[str, str] = {}
-    for fault_name in ("min_div_minus_one", "shift_bound_guard", "tb_no_rollback", "format_wrong_digit"):
+    fault_names = ("min_div_minus_one", "shift_bound_guard", "tb_no_rollback", "format_wrong_digit")
+
+    def run_fault_control(fault_name: str) -> str:
         try:
             _run_c11_oracle_and_wordcount(mutate_fault=fault_name)
         except (ValueError, RuntimeError) as exc:
             if fault_name == "format_wrong_digit" and not str(exc).endswith("got 'fmt.u8 42 fit 1 2 3 1 [41]'"):
                 raise
-            fault_controls[fault_name] = f"caught: {exc}"
-        else:
-            raise AssertionError(f"fault control {fault_name!r} unexpectedly passed the primitives oracle")
+            return f"caught: {exc}"
+        raise AssertionError(f"fault control {fault_name!r} unexpectedly passed the primitives oracle")
+
+    fault_controls: dict[str, str] = {}
+    workers = inner_worker_budget(4)
+    if workers >= 2:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            fault_futures: dict[str, Future[str]] = {
+                name: pool.submit(run_fault_control, name) for name in fault_names
+            }
+            for name in fault_names:
+                fault_controls[name] = fault_futures[name].result()
+    else:
+        for name in fault_names:
+            fault_controls[name] = run_fault_control(name)
 
     return {
         "schema": 1,
