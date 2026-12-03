@@ -2,6 +2,8 @@
 #ifndef HOLDFAST_LOAN_DISCLOSURE_H
 #define HOLDFAST_LOAN_DISCLOSURE_H
 
+#include <stdint.h>
+
 struct counter_loan;
 
 #ifndef RING_WIDTH
@@ -13,10 +15,11 @@ struct counter_loan;
 
 struct counter_batch {
     struct counter_loan *handles[RING_COUNT][RING_WIDTH];
-    unsigned tag;
+    uint8_t tag;
 };
 
 void close_counter(struct counter_loan *handle);
 void flush_batch(struct counter_batch batch);
+void report_disclosure_layout(void);
 
 #endif
