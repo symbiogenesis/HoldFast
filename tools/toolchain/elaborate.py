@@ -22,7 +22,7 @@ from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, ValueType
 from toolchain.borrow_origins import ResultOutcome, ReturnOrigins
 from toolchain.elaborate_borrows import _BorrowMixin
 from toolchain.elaborate_contract_lints import _ContractLintsMixin
-from toolchain.elaborate_declarations import _DeclarationsMixin
+from toolchain.elaborate_declarations import _DeclarationsMixin, _ParsedEffects
 from toolchain.elaborate_graded import _GradedMixin
 from toolchain.elaborate_holes import AssertionInspection, HoleInspection
 from toolchain.elaborate_intrinsics import _IntrinsicsMixin
@@ -76,6 +76,7 @@ from toolchain.elaborate_types import (
     _apps,
     _Binding,
     _constant,
+    _EffectInvocation,
     _EffectRule,
     _EffectSetInfo,
     _FnContract,
@@ -89,6 +90,7 @@ from toolchain.elaborate_types import (
     _parse_numeric_magnitude,
     _RecordField,
     _RecordInfo,
+    _RecordMethod,
     _Term,
     _term,
     _UnionCtor,
@@ -214,15 +216,21 @@ class _Elaborator(
         self.recursive_declarations: set[int] = set()
         self.callable_has_effects: set[str] = set()
         self.callable_effect_calls: dict[str, set[_Term]] = {}
+        self.body_effect_invocations: set[_EffectInvocation] | None = None
+        self.local_effect_invocations: dict[str, set[_EffectInvocation]] = {}
+        self.local_callback_positions: dict[str, dict[_Term, int]] = {}
         self.callable_effect_writes: dict[str, set[int]] = {}
         self.callable_effect_reads: dict[str, set[int]] = {}
         self.callable_callback_effects: dict[str, set[int]] = {}
+        self.pure_lambda_arities: dict[_Term, int] = {}
         self.callable_effect_arities: dict[str, int] = {}
-        self.definition_effect_parameters: dict[int, int] | None = None
-        self.definition_callback_uses: set[int] = set()
+        self.methods_by_const: dict[str, _RecordMethod] = {}
+        self.inferred_effect_parameters: set[int] | None = None
         self.definition_effects_closed = False
         self.inferred_effect_calls: set[_Term] | None = None
         self.runtime_reads: set[str] = set()
+        self.unread_loan_sites: set[RuntimeSite] = set()
+        self.unread_loan_applications: set[_Term] = set()
         self.runtime_writes: set[str] = set()
         self.result_bindings: dict[int, set[str]] = {}
         self.checked_resource_consumers: set[str] = set()
@@ -231,6 +239,7 @@ class _Elaborator(
         self.effect_sets: dict[str, _EffectSetInfo] = {}
         self.active_forbidden_rules: tuple[_EffectRule, ...] = ()
         self.block_forbidden_rules: tuple[_EffectRule, ...] = ()
+        self.in_effects_block = False
         self.callable_ensures: dict[
             str, list[tuple[tuple[int, ...], tuple[tuple[int, int], ...], int | None, _Term]]
         ] = {}
@@ -290,6 +299,7 @@ class _Elaborator(
         )
         self.fix_names: dict[int, str] = {}
         self.current_rec_var: _Term | None = None
+        self.current_rec_effects: _ParsedEffects | None = None
         self.current_rec_name: str | None = None
         self.current_rec_generics: list[_Term] = []
         self.current_rec_params: list[_Term] = []
@@ -1137,7 +1147,8 @@ class _Elaborator(
         return res
 
     def _free_frozen(
-        self, term: _Term, memo: dict[int, tuple[_Term, frozenset[int]]]
+        self, term: _Term, memo: dict[int, tuple[_Term, frozenset[int]]],
+        *, unread_loans: set[_Term] | None = None,
     ) -> frozenset[int]:
         if term._var_mask == 0:
             return _EMPTY_INT_FROZENSET
@@ -1151,9 +1162,9 @@ class _Elaborator(
             fset = frozenset((cast("int", term.value),))
             memo[tid] = (term, fset)
             return fset
-        args = term.args
+        args = term.args[:1] if unread_loans is not None and term in unread_loans else term.args
         if len(args) == 1:
-            acc = self._free_frozen(args[0], memo)
+            acc = self._free_frozen(args[0], memo, unread_loans=unread_loans)
             if term.kind in {"pi", "lam", "let", "fix"}:
                 v = cast("int", term.value)
                 if v in acc:
@@ -1163,7 +1174,7 @@ class _Elaborator(
         result: set[int] = set()
         for argument in args:
             if argument._var_mask:
-                result.update(self._free_frozen(argument, memo))
+                result.update(self._free_frozen(argument, memo, unread_loans=unread_loans))
         if term.kind in {"pi", "lam", "let", "fix"}:
             result.discard(cast("int", term.value))
         fset = frozenset(result) if result else _EMPTY_INT_FROZENSET
@@ -1731,12 +1742,12 @@ class _Elaborator(
         raise self.fail("type", f"'{actual}' call-site argument modifier requires {article} '{required}' parameter", site)
 
     def _unresolved_effect_call(self, message: str, site: Node | None) -> None:
-        if self.definition_effect_parameters is not None:
+        if self.inferred_effect_parameters is not None and not self.in_executable_function:
             self.definition_effects_closed = False
         else:
             raise self.fail("unsupported", message, site)
 
-    def _pure_callback(self, argument: Node, term: _Term) -> bool:
+    def _pure_callback(self, term: _Term) -> bool:
         value = self.resolve(term)
         if value.kind == "const":
             callee = str(value.value)
@@ -1750,22 +1761,20 @@ class _Elaborator(
                     and not self.callable_callback_effects.get(callee, set())
                     and self.callable_effect_calls.get(callee) == set()
                     and self.callable_effect_reads.get(callee) == self.callable_effect_writes.get(callee) == set())
-        source = self._unwrap_group(self.node(argument["value"]))
-        if source["kind"] not in {"lambda", "typed_lambda"} or value.kind != "lam":
-            return False
-        params = self.node(source["signature"]) if source["kind"] == "typed_lambda" else source
-        names = {self.name(param["name"]) for param in self.nodes(params["parameters"])}
-        body = value
-        for _ in range(max(1, len(names))):
-            if body.kind != "lam":
-                return False
-            body = body.args[1]
-        if self.whnf(self.infer(body)).kind == "pi":
-            return False
-        pending = [self.node(source["body"])]
+        return value in self.pure_lambda_arities
+
+    def _pure_lambda_body(self, body: Node, names: set[str]) -> bool:
+        pending = [body]
         while pending:
             node = self._unwrap_group(pending.pop())
-            if node["kind"] == "binary":
+            if node["kind"] == "block":
+                statements = self.nodes(node["statements"])
+                if len(statements) != 1 or statements[0]["kind"] != "return" or statements[0]["value"] is None:
+                    return False
+                pending.append(self.node(statements[0]["value"]))
+            elif node["kind"] == "if_expression":
+                pending.extend(self.node(node[key]) for key in ("condition", "then", "else"))
+            elif node["kind"] == "binary" and self.operator(node["operator"]) != "|>":
                 pending.extend((self.node(node["left"]), self.node(node["right"])))
             elif node["kind"] == "comparison_chain":
                 pending.extend(self.nodes(node["operands"]))
@@ -1778,8 +1787,22 @@ class _Elaborator(
         return True
 
     def _call_arity_matches(self, callee: str, supplied: int, arguments: int) -> bool:
+        if (method := self.methods_by_const.get(callee)) is not None:
+            return supplied == method.binding.generics + 1 and arguments == max(1, len(method.param_labels))
         arity = self.callable_effect_arities.get(callee)
         return arity is None or (supplied == self.constants[callee].generics and arguments == arity)
+
+    def _check_indirect_arguments(self, target: _Term, terms: list[_Term], site: Node | None) -> None:
+        signature = self.infer(target)
+        for index, actual in enumerate(terms):
+            signature = self.whnf(signature)
+            if signature.kind != "pi" or (index and signature.value in self.pi_fn_modes):
+                self._unresolved_effect_call("invocation of a returned callable needs a closed callable signature", site)
+                return
+            if self.whnf(signature.args[0]).kind == "pi" and not self._pure_callback(actual):
+                self._unresolved_effect_call("passing an effectful callback to an indirect callee needs a checked higher-order signature", site)
+                return
+            signature = self.substitute(signature.args[1], cast("int", signature.value), actual)
 
     def _record_runtime_call_target(self, site: Node, callee: str | None) -> None:
         if self.runtime_call_targets is not None and self.in_executable_function and not self.in_inline_proof:
@@ -1795,10 +1818,107 @@ class _Elaborator(
             return record.fields[index].name
         return self.callable_source_names.get(name, name)
 
+    def _effect_field_path(self, term: _Term) -> tuple[_Term, tuple[str, ...]] | None:
+        fields: list[str] = []
+        while term.kind == "app":
+            head, arguments = self.spine(term)
+            projection = self.record_projections.get(str(head.value)) if head.kind == "const" else None
+            if projection is None:
+                return None
+            record, index = projection
+            if len(arguments) != len(record.generic_vars) + 1:
+                return None
+            fields.append(record.fields[index].name)
+            term = arguments[-1]
+        return (term, tuple(reversed(fields))) if fields else None
+
+    def effect_call_path(self, term: _Term) -> str:
+        path = self._effect_field_path(term)
+        if path is None:
+            return self._effect_call_name(term)
+        root, fields = path
+        return ".".join((self._effect_call_name(root), *fields))
+
+    def effect_parameter_names(
+        self, emitted: str, names: Sequence[str],
+    ) -> tuple[list[str], list[str], list[str]]:
+        method = self.methods_by_const.get(emitted)
+        if method is not None:
+            names = [label or f"arg{idx}" for idx, label in enumerate(method.param_labels)]
+        reads = {names[idx] for idx in self.callable_effect_reads.get(emitted, ())}
+        writes = {names[idx] for idx in self.callable_effect_writes.get(emitted, ())}
+        callbacks = {names[idx] for idx in self.callable_callback_effects.get(emitted, ())}
+        if method is not None and method.reads_receiver:
+            reads.add("this")
+        if method is not None and method.writes_receiver:
+            writes.add("this")
+        return sorted(reads), sorted(writes), sorted(callbacks)
+
+    def _effect_invocation(
+        self, head: _Term, arguments: Sequence[Node], terms: Sequence[_Term],
+    ) -> _EffectInvocation:
+        callbacks: list[tuple[int, _Term]] = []
+        callee = str(head.value)
+        positions = set(self.callable_callback_effects.get(callee, ()))
+        positions.update(self.local_callback_positions.get(callee, {}).values())
+        for index in sorted(positions):
+            if index < min(len(arguments), len(terms)):
+                actual = self.resolve(terms[index])
+                if actual.kind == "lam" and self._pure_callback(actual):
+                    actual = _term("unit")
+                callbacks.append((index, actual))
+        return _EffectInvocation(head, tuple(callbacks))
+
+    def _save_effect_invocations(
+        self, emitted: str, invocations: set[_EffectInvocation], formals: list[_Term], declared: set[_Term],
+    ) -> None:
+        # Authored upper bounds can admit additional calls. Inferred summaries retain wrapper paths.
+        edges = invocations | {_EffectInvocation(term) for term in declared}
+        self.local_effect_invocations[emitted] = edges
+        used = {call.target for call in edges}
+        used.update(term for call in edges for _, term in call.callbacks)
+        self.local_callback_positions[emitted] = {term: index for index, term in enumerate(formals) if term in used}
+
+    def _forbidden_dependency(
+        self, root: _EffectInvocation, rule: _EffectRule,
+    ) -> tuple[_Term, bool] | None:
+        pending = [root]
+        visited: set[_EffectInvocation] = set()
+        while pending:
+            call = pending.pop()
+            head = call.target
+            if call in visited or head in rule.canceled_by or head.kind == "unit":
+                continue
+            visited.add(call)
+            self.tick()
+            if head in rule.targets:
+                return head, True
+            if head.kind != "const" or str(head.value) in self.untracked_effect_functions:
+                return head, False
+            callee = str(head.value)
+            actuals = dict(call.callbacks)
+            if callee in self.local_effect_invocations:
+                formals = self.local_callback_positions[callee]
+                substitutions = {term: actuals[index] for term, index in formals.items() if index in actuals}
+                pending.extend(
+                    _EffectInvocation(substitutions.get(dep.target, dep.target), tuple(
+                        (i, substitutions.get(term, term)) for i, term in dep.callbacks
+                    ))
+                    for dep in self.local_effect_invocations[callee]
+                )
+            else:
+                # Opaque package imports expose only their published upper bound.
+                pending.extend(_EffectInvocation(dep) for dep in self.callable_effect_calls.get(callee, ()))
+                for index in self.callable_callback_effects.get(callee, ()):
+                    if index not in actuals:
+                        return head, False
+                    pending.append(_EffectInvocation(actuals[index]))
+        return None
+
     def _check_forbidden_call(
         self, head: _Term, arguments: Sequence[Node], terms: Sequence[_Term], site: Node | None,
     ) -> None:
-        if not self.active_forbidden_rules:
+        if self.body_effect_invocations is None and not self.active_forbidden_rules:
             return
         if head == self.current_rec_var:
             if self.block_forbidden_rules:
@@ -1809,81 +1929,74 @@ class _Elaborator(
                     site,
                 )
             return
-        if head.kind != "const":
-            ident = cast("int", head.value)
-            if head.kind == "var" and ident in self.fn_contracts:
-                return
-            if head.kind == "var" and ident in self.parameter_names:
-                pname = self.parameter_names[ident]
-                for rule in self.active_forbidden_rules:
-                    if head in rule.canceled_by:
-                        continue
-                    if head in rule.targets:
-                        raise self.fail(
-                            "type",
-                            f"callable invokes parameter '{pname}' forbidden by effect '{rule.label}'",
-                            site,
-                        )
-                    raise self.fail(
-                        "type",
-                        f"cannot verify forbidden effect '{rule.label}' across indirect callable '{pname}'",
-                        site,
-                    )
-            return
-        callee = str(head.value)
-        name = self.callable_source_names.get(callee, callee)
+        invocation = self._effect_invocation(head, arguments, terms)
+        if self.body_effect_invocations is not None:
+            self.body_effect_invocations.add(invocation)
         for rule in self.active_forbidden_rules:
-            if head in rule.canceled_by:
+            if issue := self._forbidden_dependency(invocation, rule):
+                dep, forbidden = issue
+                name = self._effect_call_name(dep)
+                if forbidden:
+                    raise self.fail("type", f"callable invokes '{name}' forbidden by effect '{rule.label}'", site)
+                raise self.fail("type", f"cannot verify forbidden effect '{rule.label}' across '{name}' without closed effects", site)
+
+    def _check_inferred_self_call(self, arguments: list[Node], terms: list[_Term], site: Node | None) -> None:
+        if self.in_effects_block:
+            raise self.fail("unsupported", "a recursive call inside an effects block needs explicit effects", site)
+        for formal, argument, actual in zip(self.current_rec_params, arguments, terms, strict=False):
+            ident = cast("int", formal.value)
+            domain = self.whnf(self.types[ident])
+            borrowed = (ident in self.readonly_span_vars or ident in self.ref_parameters
+                        or ident in self.out_parameters or ident in self.shared_ref_parameters)
+            if not borrowed and (domain in {_NAT, _BOOL, _CHAR, _UNIT} or self._int_spec(domain) is not None):
                 continue
-            if head in rule.targets:
-                raise self.fail(
-                    "type",
-                    f"callable invokes '{name}' forbidden by effect '{rule.label}'",
-                    site,
+            name = self.parameter_names.get(ident)
+            same_argument = self.resolve(actual) == formal
+            if borrowed or self.spine(domain)[0] in {_constant("Span"), _constant("Slots")}:
+                value = self._unwrap_group(self.node(argument["value"]))
+                if value["kind"] == "unary" and (borrowed or ident in self.owned_parameters):
+                    value = self._unwrap_group(self.node(value["value"]))
+                same_argument = same_argument and value["kind"] == "name" and self.name(value["name"]) == name
+            if not same_argument:
+                self._unresolved_effect_call(
+                    f"recursive call with a different argument for '{name}' needs explicit effects", argument,
                 )
-            if callee in self.untracked_effect_functions:
+                return
+
+    def _check_declared_self_call(
+        self, effects: _ParsedEffects, arguments: list[Node], terms: list[_Term], bound: set[_Term], site: Node | None,
+    ) -> None:
+        actuals = {
+            cast("int", formal.value): (argument, self.resolve(term))
+            for formal, argument, term in zip(self.current_rec_params, arguments, terms, strict=False)
+        }
+        for ident, (argument, _) in actuals.items():
+            name = self.parameter_names.get(ident)
+            if (name in effects.reads or (name in effects.writes and ident not in self.out_parameters
+                                          and name not in effects.forbid_reads)):
+                self._note_runtime_access(argument, self.runtime_reads)
+        for declared in sorted(effects.calls, key=self._effect_call_name):
+            if (declared.kind == "var" and (argument_value := actuals.get(cast("int", declared.value))) is not None
+                    and self._pure_callback(argument_value[1])):
+                if argument_value[1].kind == "const":
+                    self._check_forbidden_call(argument_value[1], (), (), site)
+                continue
+            target = declared
+            # Rename first so swapping two callbacks or record receivers substitutes both simultaneously.
+            replacements: list[tuple[_Term, _Term]] = []
+            for ident in sorted(self.free(target) & actuals.keys()):
+                _, actual = actuals[ident]
+                if actual != _term("var", value=ident):
+                    temporary = self.fresh(self.types[ident])
+                    target = self.substitute(target, ident, temporary)
+                    replacements.append((temporary, actual))
+            for temporary, actual in replacements:
+                target = self.substitute(target, cast("int", temporary.value), actual)
+            if target not in bound:
                 raise self.fail(
-                    "type",
-                    f"cannot verify forbidden effect '{rule.label}' across callee '{name}' without closed effects",
-                    site,
+                    "type", f"recursive call requires '{self._effect_call_name(target)}' not declared in effects calls(...)", site,
                 )
-            visited: set[_Term] = set()
-            pending = list(self.callable_effect_calls.get(callee, ()))
-            while pending:
-                dep = pending.pop()
-                if dep in visited or dep in rule.canceled_by:
-                    continue
-                visited.add(dep)
-                if dep in rule.targets:
-                    raise self.fail(
-                        "type",
-                        f"callable transitively invokes '{self._effect_call_name(dep)}' via '{name}' "
-                        f"forbidden by effect '{rule.label}'",
-                        site,
-                    )
-                if dep.kind == "const":
-                    dep_name = str(dep.value)
-                    if dep_name in self.untracked_effect_functions:
-                        raise self.fail(
-                            "type",
-                            f"cannot verify forbidden effect '{rule.label}' across callee '{self._effect_call_name(dep)}' "
-                            "without closed effects",
-                            site,
-                        )
-                    pending.extend(self.callable_effect_calls.get(dep_name, ()))
-                elif dep.kind == "var" and cast("int", dep.value) in self.parameter_names:
-                    raise self.fail(
-                        "type",
-                        f"cannot verify forbidden effect '{rule.label}' across indirect callable '{self._effect_call_name(dep)}'",
-                        site,
-                    )
-        for index in self.callable_callback_effects.get(callee, set()):
-            if index >= min(len(arguments), len(terms)):
-                continue
-            if self._pure_callback(arguments[index], terms[index]):
-                continue
-            actual = self.resolve(terms[index])
-            self._check_forbidden_call(actual, (), (), site)
+            self._check_forbidden_call(target, (), (), site)
 
     def _check_call_effects(self, head: _Term, prefix: list[_Term], arguments: list[Node],
                             terms: list[_Term], site: Node | None) -> None:
@@ -1891,25 +2004,45 @@ class _Elaborator(
             if self.static_forbidden is not None:
                 raise self.fail("type", "static evaluation requires a call with an empty effect footprint", site)
             self.static_effect_sites.append(site)
+        if self.in_inline_proof:
+            return
+        if head.kind == "lam" and not prefix and self.pure_lambda_arities.get(head) == len(terms):
+            return
+        if head.kind == "if":
+            self.tick()
+            for branch in head.args[2:]:
+                target, supplied = self.spine(self.resolve(branch))
+                self._check_call_effects(target, [*supplied, *prefix], arguments, terms, site)
+            return
         collecting, bound = self.inferred_effect_calls, self.active_effect_calls
+        policy_target = _apps(head, *prefix) if head.kind == "const" and head.value in self.record_projections else head
+        self._check_forbidden_call(policy_target, arguments, terms, site)
+        if head == self.current_rec_var:
+            if collecting is not None:
+                self._check_inferred_self_call(arguments, terms, site)
+            elif self.current_rec_effects is not None and bound is not None:
+                self._check_declared_self_call(self.current_rec_effects, arguments, terms, bound, site)
+            elif self.in_effects_block:
+                raise self.fail("unsupported", "a recursive call inside an effects block needs explicit effects", site)
+            return
         if collecting is None and bound is None:
-            self._check_forbidden_call(head, arguments, terms, site)
             return
         if head.kind != "const":
             ident = cast("int", head.value)
-            if head.kind == "var" and ident in self.fn_contracts:
+            if head.kind == "var" and not prefix and ident in self.fn_contracts:
                 return
-            if collecting is not None:
-                formals = self.definition_effect_parameters
-                if head.kind == "var" and not prefix and formals is not None and ident in formals:
-                    self.definition_callback_uses.add(formals[ident])
-                else:
-                    self._unresolved_effect_call("private helper with a recursive or indirect call needs explicit effects", site)
-            elif head != self.current_rec_var and head.kind == "var" and ident in self.parameter_names:
+            if head.kind == "var" and not prefix and ident in self.parameter_names:
+                self._check_indirect_arguments(head, terms, site)
+                if collecting is not None:
+                    if self.inferred_effect_parameters is None or ident not in self.inferred_effect_parameters:
+                        self._unresolved_effect_call("unresolved indirect call needs explicit effects", site)
+                        return
+                    collecting.add(head)
                 name = self.parameter_names[ident]
                 if bound is not None and head not in bound:
                     raise self.fail("type", f"callable invokes parameter '{name}' not declared in effects calls(...)", site)
-            self._check_forbidden_call(head, arguments, terms, site)
+            elif head != self.current_rec_var or collecting is not None:
+                self._unresolved_effect_call("unresolved indirect call needs explicit effects on the callable value", site)
             return
         callee = str(head.value)
         name = self.callable_source_names.get(callee, callee)
@@ -1922,40 +2055,56 @@ class _Elaborator(
         named_in_bound = bound is not None and head in bound
         if bound is not None and callee in self.untracked_effect_functions and not named_in_bound:
             raise self.fail("type", f"callable invokes function '{name}' not declared in effects calls(...)", site)
-        required = set() if named_in_bound else set(self.callable_effect_calls.get(callee, ()))
+        required = {head} if named_in_bound else set(self.callable_effect_calls.get(callee, ()))
         if any(effect.kind == "app" for effect in required):
-            # A callable field's effect is relative to this method's receiver.
+            # Instantiate a callable field on the same receiver or parameter as the runtime call.
             signature = self.constants[callee].type
-            for actual in prefix:
+            for actual in (*prefix, *terms):
                 signature = self.whnf(signature)
                 if signature.kind != "pi":
                     break
                 required = {self.substitute(effect, cast("int", signature.value), actual) for effect in required}
                 signature = signature.args[1]
+        if (projection := self.record_projections.get(callee)) is not None:
+            record, _ = projection
+            if len(prefix) != len(record.generic_vars) + 1:
+                self._unresolved_effect_call("invocation of a returned callable field needs a closed callable signature", site)
+                return
+            field = _apps(head, *prefix)
+            self._check_indirect_arguments(field, terms, site)
+            required.add(field)
         for index in self.callable_callback_effects.get(callee, set()):
             if index >= min(len(arguments), len(terms)):
                 self._unresolved_effect_call("partial application or invocation of a returned callable needs a closed callable signature", site)
                 return
-            if self._pure_callback(arguments[index], terms[index]):
+            if self._pure_callback(terms[index]):
                 continue
             actual = self.resolve(terms[index])
             ident = cast("int", actual.value)
-            if actual.kind == "var" and self.definition_effect_parameters is not None and ident in self.definition_effect_parameters:
-                self.definition_callback_uses.add(self.definition_effect_parameters[ident])
-            elif collecting is not None:
-                self._unresolved_effect_call("private effect inference requires a callback with closed, empty effects", site)
-                return
-            elif ((actual.kind == "var" and ident in self.parameter_names)
-                  or (actual.kind == "const" and str(actual.value) in self.callable_source_names)):
+            if ((actual.kind == "var" and ident in self.parameter_names)
+                    or (actual.kind == "const" and str(actual.value) in self.callable_source_names)
+                    or self._effect_field_path(actual) is not None):
+                if collecting is not None and actual.kind == "const" and str(actual.value) not in self.callable_has_effects:
+                    self._unresolved_effect_call("effect inference requires a callback with a checked closed footprint", site)
+                    return
                 required.add(actual)
             else:
-                raise self.fail("unsupported", "callback effects require a known callable or a checked pure lambda", site)
+                self._unresolved_effect_call("callback effects require a known callable or a checked pure lambda", site)
+                return
         if collecting is not None:
+            formals = self.inferred_effect_parameters
+            for target in required:
+                if target.kind == "const":
+                    continue
+                path = self._effect_field_path(target)
+                root = target if path is None else path[0]
+                if root.kind != "var" or formals is None or root.value not in formals:
+                    self._unresolved_effect_call("an indirect call outside the helper's parameters needs explicit effects", site)
+                    return
             collecting.update(required)
         if bound is not None and (missing := required - bound):
-            target = min(self._effect_call_name(effect) for effect in missing)
+            target = min(self.effect_call_path(effect) for effect in missing)
             raise self.fail("type", f"callable transitively invokes '{target}' via '{name}' not declared in effects calls(...)", site)
-        self._check_forbidden_call(head, arguments, terms, site)
 
     def _has_static_effects(self, callee: str) -> bool:
         return (callee in self.nonstatic_callables or bool(self.callable_effect_calls.get(callee))
@@ -1966,7 +2115,7 @@ class _Elaborator(
             return False
         index = cast("int", value.value)
         return (index in self.constant_parameters or index in self.fn_contracts or
-                (self.definition_effect_parameters is not None and index in self.definition_effect_parameters) or
+                (self.inferred_effect_parameters is not None and index in self.inferred_effect_parameters) or
                 (self.active_effect_calls is not None and value in self.active_effect_calls))
 
     def _static_call_permitted(self, head: _Term, arguments: list[Node], terms: list[_Term]) -> bool:
@@ -1979,7 +2128,7 @@ class _Elaborator(
         callee = str(head.value)
         return (not self._has_static_effects(callee)
                 and all(index < min(len(arguments), len(terms)) and
-                        (self._pure_callback(arguments[index], terms[index])
+                        (self._pure_callback(terms[index])
                          or self._deferred_static_callback(self.resolve(terms[index])))
                         for index in self.callable_callback_effects.get(callee, ())))
 
@@ -2297,6 +2446,14 @@ class _Elaborator(
                 else:
                     specialized_term = _app(specialized_term, argument)
                 term = _app(term, argument)
+                if (arg_mod in {"ref", "in", "shared_ref"} and callee_head.kind == "const"
+                        and (callee_name := str(callee_head.value)) in self.callable_has_effects
+                        and idx not in self.callable_effect_reads.get(callee_name, ())
+                        and idx not in self.callable_effect_writes.get(callee_name, ())):
+                    place = self._unwrap_group(self.node(arg_val_node["value"]))
+                    if place["kind"] == "name":
+                        self.unread_loan_sites.add(runtime_site(place))
+                        self.unread_loan_applications.add(term)
                 value_type = self.substitute(value_type.args[1], param_var_id, argument)
         self._check_indexed_call_loans(arguments, indices, shared_indices, environment)
         self._check_slice_argument_overlap(arguments, val_args, environment)
@@ -2396,6 +2553,11 @@ class _Elaborator(
             if callee_head.kind == "const" and self._call_arity_matches(callee, len(callee_gen_args), len(val_args)):
                 u_param_ids, idx_to_term = self.callable_ref_updates.get(callee, ((), {}))
                 signature_writes = set() if is_ctor else self.callable_effect_writes.get(callee)
+            elif is_rec_call and self.current_rec_effects is not None:
+                signature_writes = {
+                    i for i, param in enumerate(self.current_rec_params)
+                    if self.parameter_names.get(cast("int", param.value)) in self.current_rec_effects.writes
+                }
             for idx, (t_node, t_dom) in loan_targets.items():
                 writes = signature_writes is None or idx in signature_writes
                 if not writes:
@@ -2559,7 +2721,7 @@ class _Elaborator(
         if term.kind == "var" and (formal := self.fn_contracts.get(cast("int", term.value))) is not None:
             given_pre = [self.substitute(p, formal.argument, x) for p in formal.requires]
             given_post = [self.substitute(self.substitute(p, formal.argument, x), formal.result, y) for p in formal.ensures]
-        elif term.kind == "const" and self._pure_callback(site, term):
+        elif term.kind == "const" and self._pure_callback(term):
             given_pre = [self.substitute(p, ids[0], x) for ids, p in self.callable_preconditions.get(str(term.value), [])]
             given_post = []
             for ids, _, result_id, p in self.callable_ensures.get(str(term.value), []):
@@ -3172,6 +3334,10 @@ class _Elaborator(
                                 node,
                             )
             lam_term = self.wrap("lam", variables, body.term)
+            if (self.whnf(body.type).kind != "pi"
+                    and all(v.value not in self.readonly_span_vars for v in variables)
+                    and self._pure_lambda_body(body_node, {self.name(p["name"]) for p in parameters})):
+                self.pure_lambda_arities[lam_term] = len(variables)
             pi_type = self.wrap("pi", variables, body.type)
             if pi_type.kind == "pi":
                 self.pi_fn_modes[cast("int", pi_type.value)] = lambda_fn_mode
@@ -3702,6 +3868,7 @@ def _enforce_package_policies(
         if not policy.require_explicit_effects and not rules:
             continue
         for sym, term in _public_policy_callables(elab):
+            elab.reset_budget()
             emitted = str(term.value)
             if policy.require_explicit_effects and emitted in elab.untracked_effect_functions:
                 raise HoldFastError(
@@ -3727,40 +3894,18 @@ def _enforce_package_policies(
                         1,
                         f"module '{mname}': cannot verify package policy '{rule.label}' on '{sym}' without closed effects",
                     )
-                visited: set[_Term] = set()
-                pending = list(elab.callable_effect_calls.get(emitted, ()))
-                while pending:
-                    dep = pending.pop()
-                    if dep in visited or dep in rule.canceled_by:
-                        continue
-                    visited.add(dep)
-                    if dep in rule.targets:
+                if issue := elab._forbidden_dependency(_EffectInvocation(term), rule):
+                    dep, forbidden = issue
+                    name = elab._effect_call_name(dep)
+                    if forbidden:
                         raise HoldFastError(
-                            "type",
-                            1,
-                            1,
-                            f"module '{mname}': public callable '{sym}' transitively invokes "
-                            f"'{elab._effect_call_name(dep)}' forbidden by package policy '{rule.label}'",
+                            "type", 1, 1, f"module '{mname}': public callable '{sym}' transitively invokes "
+                            f"'{name}' forbidden by package policy '{rule.label}'",
                         )
-                    if dep.kind == "const":
-                        dep_name = str(dep.value)
-                        if dep_name in elab.untracked_effect_functions:
-                            raise HoldFastError(
-                                "type",
-                                1,
-                                1,
-                                f"module '{mname}': cannot verify package policy '{rule.label}' across "
-                                f"'{elab._effect_call_name(dep)}' without closed effects",
-                            )
-                        pending.extend(elab.callable_effect_calls.get(dep_name, ()))
-                    elif dep.kind == "var" and cast("int", dep.value) in elab.parameter_names:
-                        raise HoldFastError(
-                            "type",
-                            1,
-                            1,
-                            f"module '{mname}': cannot verify package policy '{rule.label}' across indirect callable "
-                            f"'{elab._effect_call_name(dep)}'",
-                        )
+                    raise HoldFastError(
+                        "type", 1, 1, f"module '{mname}': cannot verify package policy '{rule.label}' across "
+                        f"'{name}' without closed effects",
+                    )
 
 
 def check_client_upgrade(

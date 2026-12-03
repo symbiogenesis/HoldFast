@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_packages import _write
@@ -13,6 +14,7 @@ from toolchain import (
     mathematical_authoring,
     packages,
     parser,
+    release_effects,
     rocq_cache,
 )
 from toolchain.ast import HoldFastError
@@ -211,13 +213,14 @@ public u32 Run() effects calls(Chosen.Step) => API.Run();
 
         client.write_text(source, encoding="utf-8")
         for unresolved in (
-            "internal u32 Indirect(Fn(u32 value) -> u32 callback) => callback(3u32);\n",
-            "internal Nat Recur(Nat n) decreases n => match (n) { 0 => 0, Succ(k) => Recur(k), };\n",
+            "internal u32 Indirect(Fn() -> (Fn(u32 value) -> u32) factory) => (factory())(3u32);\n",
+            "internal Nat Recur(Nat n, in Nat a, in Nat b) decreases n "
+            "=> match (n) { 0 => a, Succ(k) => Recur(k, in b, in a), };\n",
         ):
             helpers.write_text(sources + unresolved, encoding="utf-8")
             with raises(HoldFastError) as missing:
                 build()
-            ensure("recursive or indirect call needs explicit effects" in missing.exception.message,
+            ensure("needs explicit effects" in missing.exception.message,
                    f"the call missed the closed inference boundary: {missing.exception}")
 
         initializer = """internal Unit Initialize(out u32 output) effects writes(output) {
@@ -261,7 +264,7 @@ public u32 Forward(Runner runner, Fn(u32 value) -> u32 action) effects calls(act
         check(fields)
         with raises(HoldFastError) as field:
             check(fields + b"public u32 Invoke(Runner runner) effects none => runner.Run();\n")
-        ensure("transitively invokes 'Apply'" in field.exception.message,
+        ensure("transitively invokes 'runner.Apply'" in field.exception.message,
                f"a projected callable missed its effect diagnostic: {field.exception}")
 
         check(parameters)
@@ -277,6 +280,80 @@ public definition Fn(Fn(u32 value) -> u32 callback) -> u32 Partial(Runner runner
 """)
         ensure("partial application" in partial.exception.message,
                f"an unapplied method callback missed the closed signature refusal: {partial.exception}")
+
+        factory = b"""module ReturnedEffects;
+public record Runner(Fn(u32 value) -> u32 Callback) {
+    public Fn(u32 value) -> u32 Get() effects reads(this) => Callback;
+}
+"""
+        for effects in (b"", b" effects none"):
+            with raises(HoldFastError) as returned:
+                check(factory + b"private u32 Invoke(Runner runner)" + effects + b" => (runner.Get())(0u32);\n")
+            ensure("invocation of a returned callable" in returned.exception.message,
+                   f"the returned callback escaped its caller's effect check: {returned.exception}")
+
+
+def _inferred_method_footprints() -> None:
+    source = """module MethodInference;
+public record Counter(byte Value) {
+    public view Data = Value;
+    private Unit Update(ref this.Data, in byte delta) {
+        this.Value = this.Value.WrappingAdd(delta);
+        return ();
+    }
+    private byte Run(byte seed, Fn(byte input) -> byte callback) => callback(seed);
+}
+public record Runner(Fn(byte input) -> byte Callback) {
+    private byte Fire() => Callback(0u8);
+}
+private byte ApplyBoth(Runner left, Runner right) {
+    left.Fire();
+    return right.Fire();
+}
+private byte Forward(ref Counter counter, in byte delta, Fn(byte input) -> byte action) {
+    counter.Update(in delta);
+    return counter.Run(0u8, action);
+}
+public byte Use(ref Counter counter, in byte delta, Fn(byte input) -> byte action)
+    effects writes(counter), reads(delta), calls(action)
+    => Forward(ref counter, in delta, action);
+"""
+    with TemporaryDirectory() as temporary:
+        workspace = Path(temporary)
+        package = _write(workspace, "app", "v1", {}, "MethodInference")
+        module = package / "module.hf"
+        lock = workspace / "lock.json"
+
+        def check(program: str) -> dict[str, object]:
+            module.write_text(program, encoding="utf-8")
+            packages.lock_package(ROOT, workspace, "app", "v1", lock)
+            return release_effects.check_locked_release_effects(
+                ROOT, workspace, lock, lower_modules=False, replay_rocq=False,
+            )
+
+        report = check(source)
+        correspondence = cast("dict[str, object]", report["effect_correspondence"])
+        methods = cast("dict[str, dict[str, object]]", correspondence["modules"])["MethodInference"]
+        declarations = {entry["name"]: entry for entry in cast("list[dict[str, object]]", methods["declarations"])}
+        for name, reads, writes, calls in (
+            ("Counter.Update", ["delta", "this"], ["this"], []),
+            ("Counter.Run", [], [], ["callback"]),
+            ("Forward", ["counter", "delta"], ["counter"], ["action"]),
+        ):
+            entry = declarations[name]
+            ensure(entry["effect_mode"] == "inferred" and entry["tracked"] is True, f"missing inferred summary for {name}")
+            ensure((entry["reads"], entry["writes"], entry["callback_effects"]) == (reads, writes, calls),
+                   f"wrong inferred footprint for {name}: {entry}")
+        for name, expected_paths in (("Runner.Fire", ["this.Callback"]), ("ApplyBoth", ["left.Callback", "right.Callback"])):
+            paths = [call["name"] for call in cast("list[dict[str, object]]", declarations[name]["calls"])]
+            ensure(paths == expected_paths, f"projected callback receiver identity lost in {name}: {paths}")
+        for bound, message in (
+            ("reads(counter), reads(delta), calls(action)", "mutates parameter 'counter'"),
+            ("writes(counter), reads(delta)", "invokes 'action'"),
+        ):
+            with raises(HoldFastError) as refused:
+                check(source.replace("writes(counter), reads(delta), calls(action)", bound))
+            ensure(message in refused.exception.message, f"method effect escaped a caller's bound: {refused.exception}")
 
 
 def _locked_record_receiver_read() -> None:
@@ -347,6 +424,30 @@ Print Assumptions observed.
             path.write_text(original, encoding="utf-8")
 
 
+def _forwarded_loan_reads() -> None:
+    source = b"""module ForwardLoans;
+private Nat Ignore(in Nat a, ref Nat b) => 0;
+private Nat ByValue(Nat value) => 1;
+private Nat Forward(in Nat a, ref Nat b) => Ignore(in a, ref b);
+public Nat Run(in Nat a, ref Nat b) effects none {
+    effects (!reads(a, b)) { return Forward(in a, ref b); }
+}
+"""
+    with parser.cached_build(ROOT) as compiled:
+        elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
+        for before, after, expected in (
+            (b"=> 0;", b"=> a;", "reads 'a'"),
+            (b"=> 0;", b"=> b;", "reads 'b'"),
+            (b"=> Ignore(in a, ref b);", b"{ Ignore(in a, ref b); return b; }", "reads 'b'"),
+            (b"return Forward(in a, ref b);", b"Forward(in a, ref b); return a;", "reads 'a'"),
+            (b"=> Ignore(in a, ref b);", b"=> ByValue(b);", "reads 'b'"),
+        ):
+            changed = source.replace(before, after)
+            with raises(HoldFastError) as actual:
+                elaborate.elaborate(changed, parser.parse_source(compiled, changed, surface=True))
+            ensure(expected in actual.exception.message, f"a real read escaped the forwarder: {actual.exception}")
+
+
 def cases() -> list[Case]:
     return [Case("locked internal effect refactor preserves an opaque importing proof", _locked_refactor,
                  lane="toolchain"),
@@ -354,5 +455,8 @@ def cases() -> list[Case]:
                  lane="toolchain"),
             Case("record methods resolve callable field and argument effects", _record_method_effect_targets,
                  lane="toolchain"),
+            Case("inferred record methods preserve receiver, argument and callback footprints", _inferred_method_footprints,
+                 lane="toolchain"),
             Case("locked record effects retain receiver reads when discarding results", _locked_record_receiver_read,
-                 lane="toolchain")]
+                 lane="toolchain"),
+            Case("forwarding an unused loan preserves an empty footprint", _forwarded_loan_reads, lane="toolchain")]

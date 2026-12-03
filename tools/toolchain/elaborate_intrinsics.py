@@ -2929,7 +2929,7 @@ class _IntrinsicsMixin:
         environment: dict[str, _Binding],
     ) -> _Binding:
         if self.inferred_effect_calls is not None:
-            self._unresolved_effect_call("private effect inference requires direct top-level callees; declare method effects explicitly", node)
+            self._unresolved_effect_call("interface dispatch needs an explicit effect bound on the enclosing callable", node)
         self.site = node
         if method_gen_args and len(method_gen_args) != len(mspec.generic_vars):
             raise self.fail(
@@ -3249,8 +3249,6 @@ class _IntrinsicsMixin:
         environment: dict[str, _Binding],
         recv_node: Node | None = None,
     ) -> _Binding:
-        if self.inferred_effect_calls is not None:
-            self._unresolved_effect_call("private effect inference requires direct top-level callees; declare method effects explicitly", node)
         self.site = node
         receiver_post = rmethod.receiver_post_const
         if receiver_post is not None and recv_node is None:
@@ -3330,7 +3328,7 @@ class _IntrinsicsMixin:
                           "name": {"text": record_field.name, "span": recv_node["span"]}}
                 post_field = _apps(_constant(record_field.proj_const), *rec_targs, post)
                 field_type = self._instantiate_record_field_type(rinfo, rec_targs, index, post)
-                self._record_call_update(target, _Binding(post_field, field_type))
+                self._record_call_update(target, _Binding(post_field, field_type), writes=rmethod.writes_receiver)
         if len(call_args) == len(rmethod.param_labels):
             self._record_runtime_call_target(node, rmethod.method_const)
         return result

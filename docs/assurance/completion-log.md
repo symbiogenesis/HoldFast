@@ -3863,6 +3863,18 @@ the named operand.
 [Release effect controls](../../tools/tests/test_holdfast_release_effects.py) ·
 [Copy-service evolution controls](../../tools/tests/test_holdfast_copy_service_trial.py)
 
+The locked effect fixtures now replay private methods, invoked and forwarded
+callbacks, a local pure lambda and a structurally recursive helper. Receipts
+distinguish receiver fields with the same name and retain callback parameter
+positions. The refusal cases cover recursive argument remapping under a
+narrow bound, invoking a callable with unknown return effects, and reaching a
+forbidden primitive through an inferred helper. A named loan forwarded to an
+unused parameter preserves an empty footprint. Reading the same place by
+value or through a callee still requires permission.
+[Release receipts](../../tools/tests/test_holdfast_release_effects.py) ·
+[Package effects](../../tools/tests/test_holdfast_package_effects.py) ·
+[Confinement and cancellation](../../tools/tests/test_holdfast_flow_effects.py)
+
 <a id="q25ex-qualify-locked-mathematical-package-effect-inference"></a>
 
 ## Q25ex · Qualify locked mathematical package effect inference

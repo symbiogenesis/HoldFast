@@ -136,6 +136,11 @@ public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
 public effects NetEff = calls(RawNet);
 public effects RiskyIO = PrintEff | NetEff;
 
+private Nat ForwardSafe(Nat code) => SafeLog(code);
+public Nat SafeThroughHelper(Nat code)
+    effects calls(ForwardSafe), !PrintEff
+    => ForwardSafe(code);
+
 public Nat SafeHandler(Nat x)
     effects calls(SafeLog), !PrintEff
     ensures result == x
@@ -170,6 +175,14 @@ public Nat Untracked(Nat x) => x;
 public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
 public effects NetEff = calls(RawNet);
 public effects RiskyIO = PrintEff | NetEff;
+private Nat ViaRaw(Nat x) => RawPrint(x);
+private Nat ViaHelper(Nat x) => ViaRaw(x);
+private Nat Invoke(Fn(Nat n) -> Nat action, Nat x) effects calls(action) => action(x);
+private Nat ViaCallback(Nat x) => Invoke(RawPrint, x);
+private Nat Mixed(bool safe, Nat x) {
+    if (safe) { return SafeLog(x); }
+    return ViaRaw(x);
+}
 """
     negatives = (
         ("direct-forbidden", "public Nat Bad(Nat x) effects calls(RawPrint), !PrintEff => RawPrint(x);", "type"),
@@ -179,6 +192,10 @@ public effects RiskyIO = PrintEff | NetEff;
         ("contradictory-calls", "public Nat Bad(Nat x) effects calls(RawPrint), !calls(RawPrint) => RawPrint(x);", "type"),
         ("negated-none", "public Nat Bad(Nat x) effects !none => x;", "type"),
         ("untracked-under-forbid", "public Nat Bad(Nat x) effects calls(Untracked), !PrintEff => Untracked(x);", "type"),
+        ("inferred-helper", "public Nat Bad(Nat x) effects !PrintEff => ViaHelper(x);", "type"),
+        ("inferred-callback", "public Nat Bad(Nat x) effects !PrintEff => ViaCallback(x);", "type"),
+        ("one-uncanceled-path", "public Nat Bad(bool safe, Nat x) effects calls(Mixed), !PrintEff => Mixed(safe, x);", "type"),
+        ("inferred-in-block", "public Nat Bad(Nat x) effects none { effects (!PrintEff) { return ViaHelper(x); } }", "type"),
     )
     with parser.cached_build(ROOT) as compiled:
         for label, tail, expected_kind in negatives:
@@ -288,10 +305,18 @@ public effects RawIO = calls(RawWrite) canceled by calls(SafeWrite);
 """, encoding="utf-8")
         app_manifest = app_dir / packages.MANIFEST
         app_manifest.write_text(
-            app_manifest.read_text(encoding="utf-8")
+            app_manifest.read_text(encoding="utf-8").replace(
+                '"App.Main" = "module.hf"', '"App.Main" = "module.hf"\n"App.Helpers" = "Helpers.hf"')
             + '\n[policy]\nforbid_effects = ["Raw.Policy.RawIO"]\nrequire_explicit_effects = true\n',
             encoding="utf-8",
         )
+        helper_file = app_dir / "Helpers.hf"
+        helper_source = b"""module App.Helpers;
+import Raw.Policy as IO;
+internal u32 HiddenWrite(u32 v) => IO.RawWrite(v);
+"""
+        with parser.cached_build(ROOT) as compiled:
+            helper_file.write_bytes(mathematical_authoring.format_syntax(compiled, helper_source))
         app_file = app_dir / "module.hf"
         safe_app = """module App.Main;
 import Raw.Policy as IO;
@@ -380,6 +405,9 @@ public u32 Run(u32 v) => IO.SafeWrite(v);
                f"wrong explicit-effects refusal: {missing_eff.exception}")
 
         for candidate, diagnostic in (
+            (safe_app.replace("import Raw.Policy as IO;", "import Raw.Policy as IO;\nimport App.Helpers as Helpers;")
+             .replace("effects calls(IO.SafeWrite)\n    => IO.SafeWrite(v);", "effects none\n    => Helpers.HiddenWrite(v);"),
+             "public callable 'Run' transitively invokes 'RawWrite'"),
             (safe_app.replace("DefaultValue() effects none", "DefaultValue()"),
              "explicit effects clause on public callable 'Writer.DefaultValue'"),
             (safe_app.replace("Inspect() effects none", "Inspect()"),
@@ -389,11 +417,11 @@ public u32 Run(u32 v) => IO.SafeWrite(v);
              "public callable 'Writer.Write' transitively invokes 'RawWrite'"),
         ):
             app_file.write_text(candidate, encoding="utf-8")
-            with raises(HoldFastError, msg="public record method bypassed its package policy") as method:
+            with raises(HoldFastError, msg="public callable bypassed its package policy") as method:
                 lock_and_build()
             ensure(method.exception.kind == "type" and diagnostic in method.exception.message,
-                   f"wrong public method policy refusal: {method.exception}")
-            ensure(bundle.read_bytes() == initial, "a refused method replaced the retained bundle")
+                   f"wrong public callable policy refusal: {method.exception}")
+            ensure(bundle.read_bytes() == initial, "a refused callable replaced the retained bundle")
 
         # Unknown policy target must fail explicitly.
         app_file.write_text(safe_app, encoding="utf-8")

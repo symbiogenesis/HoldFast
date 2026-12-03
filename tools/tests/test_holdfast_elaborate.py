@@ -7008,17 +7008,96 @@ def _private_helper_effect_inference() -> None:
                contracts=(none,))
     _refuses(f, "type", "reads parameter 'z'")
 
-    f = _Fixture("PrivateIndirect")
-    f.function("Unknown", word, (("cb", _function_type((("v", word),), word)),),
-               _call("cb", _int_lit("0", "u32")), private=True)
-    _refuses(f, "unsupported", "recursive or indirect call needs explicit effects")
+    callback = _function_type((("v", word),), word)
+    for allowed in (True, False):
+        f = _Fixture("PrivateIndirect")
+        f.function("Apply", word, (("cb", callback),), _call("cb", _int_lit("0", "u32")), private=True)
+        f.function("Forward", word, (("unused", callback), ("action", callback)),
+                   _call("Apply", _variable("action")), private=True)
+        f.function("Run", word, (("first", callback), ("second", callback)),
+                   _call("Forward", _variable("first"), _variable("second")),
+                   contracts=(_effects_clause(_call("calls", _variable("second" if allowed else "first"))),))
+        if allowed:
+            elaborate(*f.response())
+        else:
+            _refuses(f, "type", "transitively invokes 'second'")
 
     f = _Fixture("PrivateRecursive")
     f.function("Recur", _NAT, (("n", _NAT),), _match_expr(_variable("n"), (
         (_pat_nat(0), _natural(0)),
         (_pat_ctor("Succ", _pat_bind("k")), _call("Recur", _variable("k"))),
     )), private=True)
-    _refuses(f, "unsupported", "recursive or indirect call needs explicit effects")
+    f.function("Pure", _NAT, (("n", _NAT),), _call("Recur", _variable("n")), contracts=(none,))
+    elaborate(*f.response())
+
+    for allowed in (True, False):
+        f = _Fixture("RecursiveEffects")
+        f.function("Source", _NAT, (("value", _NAT),), _variable("value"))
+        calls = _effects_clause(_call("calls", _variable("Source")))
+        f.function("Bounded", _NAT, (("value", _NAT),), _call("Source", _variable("value")), contracts=(calls,))
+        f.function("Recur", _NAT, (("n", _NAT), ("seed", _modified("in", _NAT))), _match_expr(_variable("n"), (
+            (_pat_nat(0), _call("Bounded", _variable("seed"))),
+            (_pat_ctor("Succ", _pat_bind("k")), _call("Recur", _variable("k"), _in_arg(_variable("seed")))),
+        )), private=True)
+        bounds = [_call("reads", _variable("seed"))]
+        if allowed:
+            bounds.append(_call("calls", _variable("Source")))
+        f.function("Client", _NAT, (("seed", _modified("in", _NAT)),),
+                   _call("Recur", _natural(2), _in_arg(_variable("seed"))), contracts=(_effects_clause(*bounds),))
+        if allowed:
+            elaborate(*f.response())
+        else:
+            _refuses(f, "type", "transitively invokes 'Source'")
+
+    for covers_swap, definition in ((True, False), (False, False), (True, True), (False, True)):
+        f = _Fixture("RecursiveCallback")
+        step = _function_type((("value", _NAT),), _NAT)
+        calls = [_variable("first"), _variable("second")] if covers_swap else [_variable("first")]
+        declare = f.definition if definition else f.function
+        declare("Recur", _NAT, (("n", _NAT), ("first", step), ("second", step)), _match_expr(_variable("n"), (
+            (_pat_nat(0), _call("first", _natural(0))),
+            (_pat_ctor("Succ", _pat_bind("k")), _call("Recur", _variable("k"), _variable("second"), _variable("first"))),
+        )), contracts=(_effects_clause(_call("calls", *calls)),))
+        if covers_swap:
+            elaborate(*f.response())
+        else:
+            _refuses(f, "type", "recursive call requires 'second'")
+
+    for covers_write in (True, False):
+        f = _Fixture("RecursiveWrite")
+        permitted = [_variable("first"), _variable("second")] if covers_write else [_variable("first")]
+        f.function("Recur", _NAT, (("n", _NAT), ("first", _modified("ref", _NAT)), ("second", _modified("ref", _NAT))),
+                   _match_expr(_variable("n"), (
+                       (_pat_nat(0), _variable("first")),
+                       (_pat_ctor("Succ", _pat_bind("k")), _call("Recur", _variable("k"), _ref_arg(_variable("second")),
+                                                                 _ref_arg(_variable("first")))),
+                   )), contracts=(_effects_clause(_call("writes", *permitted), _call("reads", _variable("second"))),))
+        if covers_write:
+            elaborate(*f.response())
+        else:
+            _refuses(f, "type", "mutates parameter 'second'")
+
+    def confined_call(fixture: _Fixture) -> Node:
+        start = fixture.offset
+        fixture.write("effects (")
+        allowed = _variable("none")(fixture)
+        fixture.write(") ")
+        body = _block_stmts(_return_stmt(_call("Recur", _variable("k"))))(fixture)
+        return fixture.node("effects_block", start, values=[allowed], body=body)
+
+    for authored in (True, False):
+        f = _Fixture("RecursiveConfinement")
+        f.function("Source", _NAT, (), _natural(0))
+        calls = _effects_clause(_call("calls", _variable("Source")))
+        f.function("Bounded", _NAT, (), _call("Source"), contracts=(calls,))
+        f.function("Recur", _NAT, (("n", _NAT),), _match_stmt(_variable("n"), (
+            (_pat_nat(0), _return_stmt(_call("Bounded"))),
+            (_pat_ctor("Succ", _pat_bind("k")), confined_call),
+        ), assert_arms=True), block=True, private=True, contracts=(calls,) if authored else ())
+        if authored:
+            _refuses(f, "type", "recursive call requires 'Source'")
+        else:
+            _refuses(f, "unsupported", "recursive call inside an effects block needs explicit effects")
 
     for allowed in (True, False):
         f = _Fixture("PrivateKnownCall")

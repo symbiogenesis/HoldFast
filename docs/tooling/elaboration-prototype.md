@@ -502,12 +502,14 @@ yield located refusals.
   temporary reads while evaluating arguments and check remaining overlaps at
   activation. [Borrow analysis](../language/core-design.md#borrow-analysis-promotion) · [Two-phase receiver borrows](../language/core-design.md#two-phase-receiver-borrows)
 - Closed effects track reads, writes and calls. Named effect sets can combine
-  entries, prohibit effects and bound a local block. File-private and
-  package-internal nonrecursive functions can infer effects from calls with
-  closed footprints. Inference tracks transient writes and resolved call
-  identities across imports. Indirect calls outside the inferred fragment,
-  public callables and `const` runtime functions need declared bounds
-  for the effects they track. [Package effect contracts](../language/first-release.md#package-effect-contracts)
+  entries, prohibit effects and bound a local block. Private functions and
+  methods and package-internal functions infer from checked calls, receiver
+  access, invoked callback parameters and callable fields. Structural
+  self-calls can reuse the body's footprint when effect-bearing arguments
+  keep their identity. Inference tracks transient writes and resolved call
+  identities across imports. Interface dispatch and implicit `IDispose`
+  cleanup require explicit bounds in this prototype. Release exports publish
+  authored bounds. [Package effect contracts](../language/first-release.md#package-effect-contracts)
 - Explicit nonoverlapping interface implementations check requirements,
   guarantees and abstract proof laws. `where T : ISized` supplies a
   checked dictionary for static or receiver dispatch. Blanket and computed

@@ -190,7 +190,7 @@ def _resolve_effect_calls(
     entries: list[JsonObject] = []
     for term in sorted(
         elab.callable_effect_calls.get(emitted, set()),
-        key=lambda t: (elab._effect_call_name(t), str(t.value)),
+        key=lambda t: (elab.effect_call_path(t), str(elab.spine(t)[0].value)),
     ):
         target, _ = elab.spine(term)
         if target.kind == "const":
@@ -198,7 +198,7 @@ def _resolve_effect_calls(
             if (ident := emitted_identities.get(target_emitted)) is not None:
                 entries.append({
                     "kind": "declaration",
-                    "name": elab._effect_call_name(term),
+                    "name": elab.effect_call_path(term),
                     "package": ident["package"],
                     "package_instance": ident["package_instance"],
                     "module": ident["module"],
@@ -210,7 +210,7 @@ def _resolve_effect_calls(
             else:
                 entries.append({
                     "kind": "projection_or_builtin",
-                    "name": elab._effect_call_name(term),
+                    "name": elab.effect_call_path(term),
                     "emitted": target_emitted,
                 })
         else:
@@ -237,19 +237,9 @@ def _callable_entry(
     lock_sha256: str,
     gallina_sha256: str,
     emitted_identities: Mapping[str, JsonObject],
-    extra_params: Sequence[str] = (),
 ) -> tuple[JsonObject, list[JsonObject]]:
     has_explicit = _has_explicit_effects_clause(decl)
-    pnames = [*extra_params, *_param_names(decl)]
-    reads = sorted({
-        pnames[idx] for idx in elab.callable_effect_reads.get(emitted, set()) if idx < len(pnames)
-    })
-    writes = sorted({
-        pnames[idx] for idx in elab.callable_effect_writes.get(emitted, set()) if idx < len(pnames)
-    })
-    callback_effects = sorted({
-        pnames[idx] for idx in elab.callable_callback_effects.get(emitted, set()) if idx < len(pnames)
-    })
+    reads, writes, callback_effects = elab.effect_parameter_names(emitted, _param_names(decl))
     effect_calls = _resolve_effect_calls(emitted, elab, mod_name, pkg_name, emitted_identities)
     body_calls = _resolve_body_call_targets(decl, emitted, elab, source, mod_name, pkg_name, emitted_identities)
 
@@ -473,6 +463,13 @@ def check_locked_release_effects(
                             col,
                             f"module '{mod_name}': release policy requires an explicit effects clause on public callable '{rec_name}.{mname}'",
                         )
+                    if m_emitted not in elab.callable_has_effects:
+                        raise HoldFastError(
+                            "type",
+                            line,
+                            col,
+                            f"module '{mod_name}': helper '{rec_name}.{mname}' requires a closed effect footprint",
+                        )
                     entry, cross_edges = _callable_entry(
                         decl=member,
                         decl_name=f"{rec_name}.{mname}",
@@ -488,7 +485,6 @@ def check_locked_release_effects(
                         lock_sha256=lock_sha256,
                         gallina_sha256=gallina_sha256,
                         emitted_identities=emitted_identities,
-                        extra_params=("this",),
                     )
                     decl_entries.append(entry)
                     cross_module_call_targets.extend(cross_edges)
@@ -888,7 +884,7 @@ public u32 Observe(ref u32 input) effects reads(input) => Local.Inspect(ref inpu
         else:
             raise AssertionError("out-of-package access to internal helper unexpectedly passed")
 
-        # 5c. Recursive and indirect calls without explicit effects refuse; alias disambiguation holds
+        # 5c. Check canonical aliases and the boundaries of recursive and indirect inference.
         alias_ws = workspace / "alias_ws"
         alias_provider = _write_package(
             alias_ws,
@@ -960,20 +956,21 @@ public u32 Observe(ref u32 input) effects reads(input) => Local.Inspect(ref inpu
             raise AssertionError("same-spelled callable from Transfer.Right unexpectedly satisfied Transfer.Left bound")
         alias_client_path.write_text(alias_client_src, encoding="utf-8")
 
-        # Unannotated recursive/indirect helper refuses
+        # Reject recursive argument remapping and unresolved indirect effects.
         alias_helpers_path = alias_provider / "Helpers.hf"
         alias_helpers_src = alias_helpers_path.read_text(encoding="utf-8")
         recursive_or_indirect_refusals: dict[str, str] = {}
         for label, extra_fn in (
-            ("indirect", "internal u32 Indirect(Fn(u32 value) -> u32 callback) => callback(3u32);\n"),
-            ("recursive", "internal Nat Recur(Nat n) decreases n => match (n) { 0 => 0, Succ(k) => Recur(k), };\n"),
+            ("indirect", "internal u32 Indirect(Fn() -> (Fn(u32 value) -> u32) factory) => (factory())(3u32);\n"),
+            ("recursive", "internal Nat Recur(Nat n, in Nat a, in Nat b) decreases n "
+             "=> match (n) { 0 => a, Succ(k) => Recur(k, in b, in a), };\n"),
         ):
             alias_helpers_path.write_text(alias_helpers_src + extra_fn, encoding="utf-8")
             packages.lock_package(root, alias_ws, "client", "v1", alias_lock)
             try:
                 check_locked_release_effects(root, alias_ws, alias_lock, lower_modules=False, replay_rocq=False)
             except HoldFastError as err:
-                if "recursive or indirect call needs explicit effects" not in err.message:
+                if "needs explicit effects" not in err.message:
                     raise AssertionError(f"unexpected {label} refusal: {err}") from err
                 recursive_or_indirect_refusals[label] = err.message
             else:

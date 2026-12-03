@@ -407,6 +407,7 @@ class _RecordInvariant:
 class _RecordMethod:
     returns_receiver_loan: bool
     reads_receiver: bool
+    writes_receiver: bool
     name: str
     method_const: str
     binding: _Binding
@@ -578,6 +579,12 @@ class _EffectRule:
     label: str
     targets: frozenset[_Term]
     canceled_by: frozenset[_Term] = frozenset()
+
+
+@dataclass(frozen=True)
+class _EffectInvocation:
+    target: _Term
+    callbacks: tuple[tuple[int, _Term], ...] = ()
 
 
 @dataclass(frozen=True)

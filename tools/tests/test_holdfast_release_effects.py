@@ -432,8 +432,9 @@ def _alias_disambiguation_and_closed_boundaries() -> None:
         # Restore valid client and verify unannotated recursive/indirect helper fails
         (consumer / "module.hf").write_text(client_src, encoding="utf-8")
         for extra in (
-            "internal u32 Indirect(Fn(u32 value) -> u32 callback) => callback(3u32);\n",
-            "internal Nat Recur(Nat n) decreases n => match (n) { 0 => 0, Succ(k) => Recur(k), };\n",
+            "internal u32 Indirect(Fn() -> (Fn(u32 value) -> u32) factory) => (factory())(3u32);\n",
+            "internal Nat Recur(Nat n, in Nat a, in Nat b) decreases n "
+            "=> match (n) { 0 => a, Succ(k) => Recur(k, in b, in a), };\n",
         ):
             (provider / "Helpers.hf").write_text(helpers_src + extra, encoding="utf-8")
             packages.lock_package(ROOT, workspace, "client", "v1", lock)
@@ -442,7 +443,7 @@ def _alias_disambiguation_and_closed_boundaries() -> None:
                     ROOT, workspace, lock, lower_modules=False, replay_rocq=False,
                 )
             ensure(
-                "recursive or indirect call needs explicit effects" in unclosed.exception.message,
+                "needs explicit effects" in unclosed.exception.message,
                 f"unexpected: {unclosed.exception}",
             )
 
@@ -463,6 +464,16 @@ public u32 Indirect(Fn(u32 value) -> u32 Chosen, u32 value) effects calls(Chosen
     requires Guard()
     => Chosen(value);
 
+private u32 Invoke(Fn(u32 value) -> u32 action) => action(3u32);
+private u32 Forward(Fn(u32 value) -> u32 unused, Fn(u32 value) -> u32 selected) => Invoke(selected);
+private u32 Logged(u32 value) effects calls(Chosen) => Chosen(value);
+private u32 UseNamed() => Forward(Chosen, Logged);
+private u32 UseLocal() {
+    let identity = (u32 value) => value;
+    return Invoke(identity);
+}
+public u32 ThroughAlias() effects calls(Logged) => UseNamed();
+
 public u32 Direct(u32 value) effects none
     requires Guard()
 {
@@ -471,8 +482,11 @@ public u32 Direct(u32 value) effects none
 }
 
 public u32 Method(Counter counter) effects none => counter.Read();
-public u32 Returned(Counter counter, u32 value) effects none => (counter.Identity())(value);
-private Nat Recur(Nat n) effects none decreases n => match (n) { 0 => 0, Succ(k) => Recur(k), };
+public u32 Returned(Counter counter, u32 value) effects none {
+    let identity = counter.Identity();
+    return value;
+}
+private Nat Recur(Nat n) decreases n => match (n) { 0 => 0, Succ(k) => Recur(k), };
 """
     with TemporaryDirectory(prefix="holdfast-re-call-targets-") as tmp:
         workspace = Path(tmp)
@@ -494,6 +508,13 @@ private Nat Recur(Nat n) effects none decreases n => match (n) { 0 => 0, Succ(k)
         indirect_bound = declarations["Indirect"]["callback_effects"]
         ensure(indirect_bound == ["Chosen"],
                f"callback lost its parameter effect identity: {indirect_bound}")
+        ensure(declarations["Invoke"]["callback_effects"] == ["action"]
+               and declarations["Forward"]["callback_effects"] == ["selected"],
+               "inference did not follow the invoked callback through forwarding")
+        named_calls = cast("list[dict[str, object]]", declarations["UseNamed"]["calls"])
+        ensure([target["declaration"] for target in named_calls] == ["Logged"], "lost the actual callback identity")
+        ensure(declarations["UseLocal"]["calls"] == declarations["UseLocal"]["callback_effects"] == [],
+               "invoking a checked pure local lambda added an effect")
         direct_targets = cast("list[dict[str, object]]", declarations["Direct"]["body_call_targets"])
         ensure(
             [(call["authored_callee"], call["module"], call["declaration"]) for call in direct_targets]
@@ -510,9 +531,11 @@ private Nat Recur(Nat n) effects none decreases n => match (n) { 0 => 0, Succ(k)
         ensure(
             [(call["authored_callee"], call["declaration"]) for call in returned_targets]
             == [("counter.Identity", "Counter.Identity")],
-            f"invocation of a returned function reported as direct method dispatch: {returned_targets}",
+            f"obtaining a function from a method must record its factory: {returned_targets}",
         )
         recursive_targets = cast("list[dict[str, object]]", declarations["Recur"]["body_call_targets"])
+        ensure(declarations["Recur"]["effect_mode"] == "inferred" and not declarations["Recur"]["calls"],
+               "a pure self-call must retain an empty inferred effect bound")
         ensure(
             [(call["authored_callee"], call["module"], call["declaration"]) for call in recursive_targets]
             == [("Recur", "Client", "Recur")],
@@ -521,7 +544,8 @@ private Nat Recur(Nat n) effects none decreases n => match (n) { 0 => 0, Succ(k)
         edges = cast("list[dict[str, object]]", corr["cross_module_call_targets"])
         ensure(
             [(e["caller_declaration"], e["target_declaration"], e["via"]) for e in edges]
-            == [("Direct", "Step", "body_call"), ("Method", "Counter.Read", "body_call"),
+            == [("Logged", "Step", "effect_bound"), ("Logged", "Step", "body_call"),
+                ("Direct", "Step", "body_call"), ("Method", "Counter.Read", "body_call"),
                 ("Returned", "Counter.Identity", "body_call")],
             f"unexpected cross-module call evidence: {edges}",
         )

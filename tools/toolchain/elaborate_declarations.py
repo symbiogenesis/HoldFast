@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from toolchain.elaborate import _Elaborator
+    from toolchain.elaborate_types import _EffectInvocation
 
 
 _RESTORED_SPAN_FIELDS = (
@@ -837,6 +838,8 @@ class _DeclarationsMixin:
                 )
         if len(effects_clauses) > 1:
             raise self.fail("type", "at most one effects clause is permitted", effects_clauses[1])
+        public_method = self._public_visibility(m_modifiers, member_node)
+        infer_effects = m_kind == "function" and not public_method and not effects_clauses
         m_params = self.nodes(member_node["parameters"])
         try:
             receiver = loans._receiver_parameter(m_params[0]) if m_params else None
@@ -889,6 +892,7 @@ class _DeclarationsMixin:
                 raise self.fail("name", "duplicate or invalid local binding 'this'", g_node)
             m_param_names.add(gname)
         self_var = self.fresh(record_type_app)
+        self.parameter_names[cast("int", self_var.value)] = "this"
         base_env = dict(generic_env)
         base_env["this"] = _Binding(self_var, record_type_app)
         if view_name is None:
@@ -987,12 +991,22 @@ class _DeclarationsMixin:
         prev_forbidden_rules = self.active_forbidden_rules
         prev_executable = self.in_executable_function
         self.in_executable_function = m_kind == "function"
+        method_invocations: set[_EffectInvocation] = set()
+        self.body_effect_invocations = method_invocations
         if effects_clauses:
             self.active_effect_calls = set(m_effect_calls)
             self.active_forbidden_rules = m_effects.forbid_rules
+        if infer_effects:
+            self.inferred_effect_calls = m_effect_calls
+            self.inferred_effect_parameters = {
+                cast("int", var.value) for var in param_vars if cast("int", var.value) in self.parameter_names
+            }
+            self.inferred_effect_parameters.add(cast("int", self_var.value))
         try:
             self.runtime_writes.clear()
             self.runtime_reads.clear()
+            self.unread_loan_sites.clear()
+            self.unread_loan_applications.clear()
             self.result_bindings.clear()
             body_term = self.check(body_node, result_ty, method_env)
             if effects_clauses:
@@ -1013,9 +1027,12 @@ class _DeclarationsMixin:
                     m_params, m_ref_param_names, body_node, body_term, self_var=self_var)
             self._check_callable_loans(member_node, enclosing_type=name)
         finally:
+            self.inferred_effect_calls = None
+            self.inferred_effect_parameters = None
             self.active_effect_calls = prev_effect_calls
             self.active_forbidden_rules = prev_forbidden_rules
             self.in_executable_function = prev_executable
+            self.body_effect_invocations = None
             self.active_facts = saved_body_facts
             self.current_return_type = prev_ret
         all_vars = [*generic_vars, *m_gen_vars, self_var, *param_vars]
@@ -1050,7 +1067,8 @@ class _DeclarationsMixin:
             self.definitions[receiver_post_const] = post_def
             self.sealed_bodies.add(receiver_post_const)
         self.callable_source_names[m_emitted] = f"{name}.{method_name}"
-        if effects_clauses:
+        self._save_effect_invocations(m_emitted, method_invocations, param_vars, m_effects.calls if effects_clauses else set())
+        if effects_clauses or infer_effects:
             self.callable_has_effects.add(m_emitted)
             named_calls, callback_positions = self._split_effect_calls(m_effect_calls, m_params, method_env)
             self.callable_effect_calls[m_emitted] = named_calls
@@ -1119,19 +1137,22 @@ class _DeclarationsMixin:
             finally:
                 self.post_env = {}
                 self.active_facts = saved_post_facts
-        record_info.methods[method_name] = _RecordMethod(
+        method = _RecordMethod(
             name=method_name,
             method_const=m_emitted,
             returns_receiver_loan=loans._returns_borrow_from(member_node["result"], "this"),
             reads_receiver="this" in m_effect_reads,
+            writes_receiver="this" in m_effect_writes,
             binding=m_binding,
             method_generics=len(m_generics),
             param_labels=tuple(m_param_labels),
             nullary=not bool(m_params),
-            private_to=None if self._public_visibility(m_modifiers, member_node) else self.module_name,
+            private_to=None if public_method else self.module_name,
             receiver_fields=receiver_fields,
             receiver_post_const=receiver_post_const,
         )
+        record_info.methods[method_name] = method
+        self.methods_by_const[m_emitted] = method
 
     def _contains_indexed_family(self: _Elaborator, term: _Term, name: str) -> bool:
         self.tick()
@@ -1560,6 +1581,7 @@ class _DeclarationsMixin:
         self.callable_effect_reads.update(mod.callable_effect_reads)
         self.callable_callback_effects.update(mod.callable_callback_effects)
         self.callable_effect_arities.update(mod.callable_effect_arities)
+        self.methods_by_const.update(mod.methods_by_const)
         self._borrow_import_state(mod)
         self.untracked_effect_functions.update(mod.untracked_effect_functions)
         self.checked_resource_consumers.update(mod.checked_resource_consumers)
@@ -1578,6 +1600,9 @@ class _DeclarationsMixin:
             if directive not in existing_out:
                 self.output.append(directive)
         siblings = self.package_instance is not None and self.package_instance == mod.package_instance
+        if siblings:
+            self.local_effect_invocations.update(mod.local_effect_invocations)
+            self.local_callback_positions.update(mod.local_callback_positions)
         accessible = mod.public_symbols | mod.internal_symbols if siblings else mod.public_symbols
         inaccessible = mod.private_symbols if siblings else mod.private_symbols | mod.internal_symbols
         for priv_sym in inaccessible:
@@ -2857,7 +2882,17 @@ class _DeclarationsMixin:
                     receiver_type, _ = self.spine(self.whnf(environment[receiver].type))
                     record = self.records_by_type.get(str(receiver_type.value)) if receiver_type.kind == "const" else None
                 if record is not None and m_name in record.methods:
-                    return path, _constant(record.methods[m_name].method_const)
+                    method = record.methods[m_name]
+                    if method.private_to is not None and method.private_to != self.module_name:
+                        raise self.fail("name", f"cannot access private method '{m_name}' of module '{method.private_to}'", eff_val)
+                    return path, _constant(method.method_const)
+            root, *fields = path.split(".")
+            if root in environment:
+                field_value = environment[root]
+                for field in fields:
+                    field_value = self._project_member(field_value, field, eff_val, environment)
+                if self.whnf(field_value.type).kind == "pi" and self._effect_field_path(field_value.term) is not None:
+                    return path, field_value.term
         raise self.fail("name", f"unknown callable '{path}' in effects calls(...)", eff_val)
 
     def _resolve_effect_set_expr(
@@ -3130,7 +3165,7 @@ class _DeclarationsMixin:
             return set()
         if kind == "name":
             ident = self.name(node["name"])
-            if ident in candidates and ident not in active_shadow:
+            if ident in candidates and ident not in active_shadow and runtime_site(node) not in self.unread_loan_sites:
                 return {ident}
             return set()
         if kind == "block":
@@ -3212,13 +3247,16 @@ class _DeclarationsMixin:
             changed = pname in self.final_ref_bindings and self.final_ref_bindings[pname].term != self.entry_env[pname].term
             if pname in self.runtime_writes or changed:
                 writes.add(pname)
-        used_var_ids = set(self.free(body_term))
+        # A loan passed to an unused parameter occurs in Gallina even when its contents are never read.
+        read_memo: dict[int, tuple[_Term, frozenset[int]]] = {}
+        used_var_ids = set(self._free_frozen(body_term, read_memo, unread_loans=self.unread_loan_applications))
         for rname in ref_param_names:
             if (
                 rname in self.final_ref_bindings
                 and self.final_ref_bindings[rname].term != self.entry_env[rname].term
             ):
-                used_var_ids |= self.free(self.final_ref_bindings[rname].term)
+                used_var_ids.update(self._free_frozen(self.final_ref_bindings[rname].term, read_memo,
+                                                      unread_loans=self.unread_loan_applications))
         if self_var is not None and ("this" in self.runtime_reads or cast("int", self_var.value) in used_var_ids):
             reads.add("this")
         borrowed_read_candidates: list[tuple[str, int]] = []
@@ -3427,6 +3465,7 @@ class _DeclarationsMixin:
         self.final_ref_bindings = dict(environment)
         where_iface_constraints = self._interface_constraints(constraint_clauses, generics, environment)
         witness_vars, active_where_keys = self._bind_where_constraints(where_iface_constraints)
+        body_invocations: set[_EffectInvocation] = set()
         try:
             is_recursive = False
             is_post_env_theorem = False
@@ -3642,19 +3681,23 @@ class _DeclarationsMixin:
                 self.in_executable_function = kind == "function"
                 self.runtime_writes.clear()
                 self.runtime_reads.clear()
+                self.unread_loan_sites.clear()
+                self.unread_loan_applications.clear()
                 self.result_bindings.clear()
+                if kind in {"function", "definition"}:
+                    self.body_effect_invocations = body_invocations
                 prev_effect_calls = self.active_effect_calls
                 prev_forbidden_rules = self.active_forbidden_rules
                 if effects_clauses:
                     self.active_effect_calls = set(declared_effect_calls)
                     self.active_forbidden_rules = parsed_effects.forbid_rules
+                    self.current_rec_effects = parsed_effects
                 self.inferred_effect_calls = declared_effect_calls if infer_effects or summarize_definition else None
-                if summarize_definition:
-                    self.definition_effect_parameters = {
-                        cast("int", p.value): index for index, p in enumerate(param_vars)
+                if infer_effects or summarize_definition:
+                    self.inferred_effect_parameters = {
+                        cast("int", p.value) for p in param_vars
                         if cast("int", p.value) in self.parameter_names
                     }
-                    self.definition_callback_uses.clear()
                     self.definition_effects_closed = True
                 try:
                     if is_post_env_theorem:
@@ -3782,10 +3825,12 @@ class _DeclarationsMixin:
                     self.active_effect_calls = prev_effect_calls
                     self.active_forbidden_rules = prev_forbidden_rules
                     self.inferred_effect_calls = None
-                    self.definition_effect_parameters = None
+                    self.inferred_effect_parameters = None
                     self.in_executable_function = False
+                    self.body_effect_invocations = None
                     self.active_facts = saved_body_facts
                     self.current_rec_var = None
+                    self.current_rec_effects = None
                     self.current_rec_name = None
                     self.current_rec_generics = []
                     self.current_rec_params = []
@@ -3814,15 +3859,13 @@ class _DeclarationsMixin:
                 if kind in {"definition", "function"} and loans._is_scalar_value_type(node.get("result")):
                     self.scalar_callables.add(emitted)
                 if effects_clauses or infer_effects or summarize_definition:
+                    self._save_effect_invocations(emitted, body_invocations, param_vars,
+                                                  parsed_effects.calls if effects_clauses else set())
                     self.callable_has_effects.add(emitted)
                     self.callable_effect_reads[emitted] = {
                         i for i, p in enumerate(parameters) if p["name"] and self.name(p["name"]) in declared_effect_reads
                     }
-                    if effects_clauses:
-                        named_calls, callback_positions = self._split_effect_calls(declared_effect_calls, parameters, environment)
-                    else:
-                        named_calls = declared_effect_calls
-                        callback_positions = set(self.definition_callback_uses) if summarize_definition else set()
+                    named_calls, callback_positions = self._split_effect_calls(declared_effect_calls, parameters, environment)
                     self.callable_callback_effects[emitted] = callback_positions
                     self.callable_effect_calls[emitted] = named_calls
                     self.callable_effect_writes[emitted] = {

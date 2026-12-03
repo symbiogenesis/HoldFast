@@ -144,6 +144,9 @@ def _standalone_module_and_all_queries() -> None:
     eff_items = cast("list[dict[str, object]]", eff_resp["items"])
     ensure(len(eff_items) == 1 and eff_items[0]["explicit"] is True and eff_items[0]["writes"] == ["state"],
            f"effects-of lost writes(state) on Step: {eff_items}")
+    receiver = snap.query(STANDALONE_SOURCE, _req(exported, "effects-of", declaration=by_name["Counter.Remaining"]["id"]))
+    ensure(cast("list[dict[str, object]]", receiver["items"])[0]["reads"] == ["this"],
+           f"effects-of lost the method receiver: {receiver}")
 
     exp_resp = snap.query(STANDALONE_SOURCE, _req(exported, "inspect-expansion", declaration=by_name["AddOne"]["id"]))
     validate(math_inspection.SCHEMA_PATH, exp_resp)

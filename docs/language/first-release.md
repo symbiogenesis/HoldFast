@@ -262,14 +262,35 @@ invalidates the reachable component closure conservatively.
 
 ### Package effect contracts
 
-The release lets a nonrecursive top-level runtime function omit its `effects`
-clause when the function is file-private or `internal` and each call has a
-direct, statically resolved target with a checked closed footprint. A sibling
-module can import an `internal` function within the same locked package
-instance. File-private functions are visible within their defining file.
-Callers can use either an authored bound or a checked inferred footprint for
-these helpers. Recursion and calls through a callable value require explicit
-checked bounds.
+File-private functions, package-internal functions and private record methods
+can omit `effects`. The checker collects reads and writes on caller-visible
+places and composes the closed footprints of the functions and methods the
+body invokes. At each call it maps the receiver and parameters to the actual
+places. A write counts even if the helper restores the original value. A
+sibling module can use the inferred footprint of an `internal` function in
+the same locked package instance.
+
+A helper that invokes its `action` parameter infers `calls(action)`.
+Forwarding that parameter to another helper that invokes it has the same
+effect. Passing it to a helper that ignores it adds no call. At the outer
+call site, a checked pure callback contributes an empty footprint, and a named
+effectful callback retains its resolved identity. Callable fields retain the
+receiver they belong to. These three functions share one authored bound.
+
+```hf
+private u32 Apply(Fn(u32 value) -> u32 action, u32 x) => action(x);
+private u32 Forward(u32 x, Fn(u32 value) -> u32 f) => Apply(f, x);
+public u32 Run(Fn(u32 value) -> u32 visit, u32 x)
+    effects calls(visit)
+    => Forward(x, visit);
+```
+
+A structurally recursive helper can infer its footprint when self-calls
+forward the same effect-bearing arguments. Ordinary by-value scalars can
+change, including the decreasing argument. A self-call that remaps loans or
+callbacks, or occurs inside a local confinement block, needs a declared bound
+that covers the recursive call at its actual arguments. Invoking a returned
+callable requires a checked footprint for that invocation.
 
 Each exported runtime callable declares its closed bound, including
 `effects none` for an empty bound. Within the package, the checker composes
@@ -281,7 +302,10 @@ raw primitives behind vetted wrappers without disabling closed package checks.
 An optional `[policy]` table in `holdfast-package.toml` (`forbid_calls`,
 `forbid_effects`, `require_explicit_effects`) is bound into the lockfile and
 enforced across public callables at package build time, including public
-record methods on types with private names. Importing clients check calls
+record methods on types with private names. Within a package, a prohibition
+follows helper and callback invocations, including a named call whose own
+footprint is empty. A canceling wrapper covers the paths that pass through it.
+Importing clients check calls
 against the published bound with the implementation opaque. Calls use the
 resolved declaration and parameter identities under qualified names and import
 aliases. The [footprint rules](reference.md#contracts) define propagation to

@@ -420,8 +420,9 @@ content facts only. Every preset requires proof of exported `requires` and
 `ensures`. Effects union reads, writes and named calls and charge the bound
 at each call, mapping callee parameters to actual places. A restored write
 still counts. The first release requires explicit closed bounds
-on package exports and allows inference for eligible private and internal
-functions. [Package effect contracts](first-release.md#package-effect-contracts)
+on package exports. Private helpers and methods can infer receiver, parameter
+and callback effects. Package-internal helpers carry their checked footprints
+across sibling modules. [Package effect contracts](first-release.md#package-effect-contracts)
 
 The `Ok(slot)` pattern introduces `slot` separately in the consequent of each
 clause. [Pattern test scope](surface-grammar.md#pattern-test-scope)

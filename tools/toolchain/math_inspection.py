@@ -824,23 +824,10 @@ def _extract_checked_analysis_and_elaboration(
             cast("str", p["name"]) if p["name"] is not None else f"arg{idx}"
             for idx, p in enumerate(cast("list[dict[str, object]]", decl["parameters"]))
         ]
-        reads = sorted({
-            param_names[idx]
-            for idx in elab_mod.callable_effect_reads.get(emitted, set())
-            if idx < len(param_names)
-        })
-        writes = sorted({
-            param_names[idx]
-            for idx in elab_mod.callable_effect_writes.get(emitted, set())
-            if idx < len(param_names)
-        })
+        reads, writes, callbacks = elab_mod.effect_parameter_names(emitted, param_names)
         calls = sorted({
-            elab_mod._effect_call_name(term) for term in elab_mod.callable_effect_calls.get(emitted, set())
-        } | {
-            param_names[idx]
-            for idx in elab_mod.callable_callback_effects.get(emitted, set())
-            if idx < len(param_names)
-        })
+            elab_mod.effect_call_path(term) for term in elab_mod.callable_effect_calls.get(emitted, set())
+        } | set(callbacks))
         tracked = emitted in elab_mod.callable_has_effects
         untracked = emitted in elab_mod.untracked_effect_functions
         nonstatic = emitted in elab_mod.nonstatic_callables

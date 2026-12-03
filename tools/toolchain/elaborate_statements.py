@@ -2099,9 +2099,12 @@ class _StatementsMixin:
                         statement,
                     )
 
+        enclosing_effects_block = self.in_effects_block
+        self.in_effects_block = True
         try:
             yield finalize
         finally:
+            self.in_effects_block = enclosing_effects_block
             self.active_effect_calls = prev_active_calls
             self.active_forbidden_rules = prev_forbidden
             self.block_forbidden_rules = prev_block_forbidden
