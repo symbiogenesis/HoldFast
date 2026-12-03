@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+// Fixed-length constant-time authentication-tag comparison and secret buffer zeroization.
+module Examples.TagVerify;
+
+public bool VerifyTag(in Span<byte> expected, in Span<byte> submitted)
+    effects reads(expected, submitted)
+    requires expected.CanRead && submitted.CanRead && expected.Length == submitted.Length
+{
+    var byte diff = 0u8;
+    foreach (let i in 0usize..expected.Length)
+        invariant i <= expected.Length
+        invariant expected.CanRead && submitted.CanRead
+        invariant expected.Length == old(expected.Length)
+        invariant submitted.Length == old(submitted.Length)
+        decreases expected.Length - i
+    {
+        diff = diff | (expected[i] ^ submitted[i]);
+    }
+    return diff == 0u8;
+}
+
+public Unit ZeroizeTag(ref Span<byte> scratch)
+    effects writes(scratch)
+    requires scratch.CanRead && scratch.CanWrite
+    ensures scratch.Base == old(scratch.Base)
+    ensures scratch.Length == old(scratch.Length)
+    ensures scratch.CanRead && scratch.CanWrite
+{
+    foreach (let i in 0usize..scratch.Length)
+        invariant i <= scratch.Length
+        invariant scratch.CanRead && scratch.CanWrite
+        invariant scratch.Base == old(scratch.Base)
+        invariant scratch.Length == old(scratch.Length)
+        decreases scratch.Length - i
+    {
+        scratch[i] = 0u8;
+    }
+    return ();
+}
