@@ -1460,6 +1460,42 @@ def _run_proof_harness(root: Path, args: argparse.Namespace) -> dict[str, object
     )
 
 
+def _run_smt_trial(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import smt_trial
+
+    if args.replay is not None:
+        return smt_trial.replay_retained_bundle(
+            root,
+            args.replay,
+            replay_rocq=not args.no_rocq,
+        )
+    return smt_trial.qualify_smt_trial(
+        root,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_check_packet_source_core(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import packet_source_core
+
+    return packet_source_core.qualify_packet_source_core(
+        root,
+        replay_rocq=not args.no_rocq,
+    )
+
+
+def _run_audit_packet_entry(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import packet_entry_audit
+
+    return packet_entry_audit.audit_packet_entry(
+        root,
+        ccomp_path=args.ccomp,
+        simulator_path=args.simulator,
+        profile_path=args.profile,
+        replay_rocq=not args.no_rocq,
+    )
+
+
 def _run_check_extension_clients(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import extension_clients
 
@@ -1908,6 +1944,38 @@ def main(argv: list[str] | None = None) -> int:
         help="serve HoldFast proof-harness tools over JSON-RPC 2.0 stdio MCP",
     )
     c_proof_harness.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_smt_trial = commands.add_parser(
+        "smt-trial",
+        help="run Q25fe clean-room reflective SMT certificate checker trial or replay a retained bundle",
+    )
+    c_smt_trial.set_defaults(report=_run_smt_trial)
+    smt_mode = c_smt_trial.add_mutually_exclusive_group()
+    smt_mode.add_argument(
+        "--qualify",
+        action="store_true",
+        help="run the Q25fe reflective SMT trial, negative controls, and Rocq replay",
+    )
+    smt_mode.add_argument(
+        "--replay",
+        type=Path,
+        help="replay a retained schema-1 SMT certificate bundle with search strictly off",
+    )
+    c_smt_trial.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_pkt_src = commands.add_parser(
+        "check-packet-source-core",
+        help="qualify Q25at authored packet validator core extraction, Rocq binding, and negative controls",
+    )
+    c_pkt_src.set_defaults(report=_run_check_packet_source_core)
+    c_pkt_src.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_pkt_audit = commands.add_parser(
+        "audit-packet-entry",
+        help="run Q25ap/Q25aq protected-entry exclusion audit across Rocq, ELF symtab, scalar profile, and Sail",
+    )
+    c_pkt_audit.set_defaults(report=_run_audit_packet_entry)
+    c_pkt_audit.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_pkt_audit.add_argument("--simulator", type=Path, help="optional VerifiedOS sail_riscv_sim executable")
+    c_pkt_audit.add_argument("--profile", type=Path, help="optional VerifiedOS profile JSON")
+    c_pkt_audit.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_ext_clients = commands.add_parser(
         "check-extension-clients",
         help="qualify Q25bg handler embedding, Q25bi scalar-counter MUT-CLIENT, and Q25bl cell protocols locally",
