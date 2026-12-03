@@ -4,11 +4,13 @@
 import json
 import os
 import re
+import stat
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from toolchain import corpus, trace_runtime
+from toolchain import corpus, hashing, trace_runtime
 from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256_many, read_bounded
 from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
@@ -64,9 +66,46 @@ def _runtime_identity() -> str:
     })
 
 
-def _regular_tracked(root: Path, name: str, tracked: frozenset[str]) -> bool:
-    path = root / name
-    return name in tracked and path.is_file() and path.resolve() == path
+def _scan_py_files(directory: Path) -> list[str]:
+    if not directory.is_dir():
+        return []
+    found: list[str] = []
+    pending = [directory]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(Path(entry.path))
+                elif entry.name.endswith(".py"):
+                    found.append(entry.path)
+    return found
+
+
+def _is_regular_file(path: Path) -> bool:
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def _regular_tracked_set(root: Path, names: Iterable[str], tracked: frozenset[str]) -> set[str]:
+    candidates = [name for name in dict.fromkeys(names) if name in tracked]
+    if not candidates:
+        return set()
+    parents = list(dict.fromkeys((root / name).parent for name in candidates))
+    if len(parents) == 1:
+        parent_flags = [parents[0].is_dir() and parents[0].resolve() == parents[0]]
+    else:
+        parent_flags = list(hashing._hash_executor().map(lambda p: p.is_dir() and p.resolve() == p, parents))
+    ok_parents = {parent for parent, ok in zip(parents, parent_flags, strict=True) if ok}
+    checking = [name for name in candidates if (root / name).parent in ok_parents]
+    if not checking:
+        return set()
+    if len(checking) == 1:
+        reg_flags = [_is_regular_file(root / checking[0])]
+    else:
+        reg_flags = list(hashing._hash_executor().map(lambda name: _is_regular_file(root / name), checking))
+    return {name for name, ok in zip(checking, reg_flags, strict=True) if ok}
 
 
 def capture(root: Path, names: list[str], lanes: frozenset[str], profile: str) -> Snapshot | None:
@@ -76,18 +115,24 @@ def capture(root: Path, names: list[str], lanes: frozenset[str], profile: str) -
         index = corpus.read_index(root)
         source = set(_SHARED)
         source.update(path for path in index.files if path.startswith("tools/toolchain/"))
-        source.update(path.relative_to(root).as_posix() for path in (root / "tools").glob("*.py"))
+        with os.scandir(root / "tools") as entries:
+            source.update(f"tools/{entry.name}" for entry in entries if entry.name.endswith(".py") and entry.is_file())
+        root_prefix_len = len(f"{root}{os.sep}")
+        is_posix = os.sep == "/"
         for directory in (root / "tools" / "toolchain", root / "tools" / "tests"):
-            if any(path.relative_to(root).as_posix() not in index.indexed for path in directory.rglob("*.py")):
-                return None
-        if not all(_regular_tracked(root, path, index.indexed) for path in source):
+            for raw_path in _scan_py_files(directory):
+                rel = raw_path[root_prefix_len:]
+                if not is_posix:
+                    rel = rel.replace("\\", "/")
+                if rel not in index.indexed:
+                    return None
+        candidate_modules = {name: (f"tools/tests/{name}.py", *_MODULE_INPUTS[name])
+                             for name in names if name in _MODULE_INPUTS}
+        all_candidates = set(source).union(*candidate_modules.values())
+        valid = _regular_tracked_set(root, all_candidates, index.indexed)
+        if not source <= valid:
             return None
-        modules: dict[str, tuple[str, ...]] = {}
-        for name in names:
-            if name in _MODULE_INPUTS:
-                paths = (f"tools/tests/{name}.py", *_MODULE_INPUTS[name])
-                if all(_regular_tracked(root, path, index.indexed) for path in paths):
-                    modules[name] = paths
+        modules = {name: paths for name, paths in candidate_modules.items() if all(path in valid for path in paths)}
         digests = file_sha256_many([root / path for path in sorted(source.union(*modules.values()))])
         return Snapshot(
             json_digest({"runtime": _runtime_identity(), "lanes": sorted(lanes), "profile": profile,

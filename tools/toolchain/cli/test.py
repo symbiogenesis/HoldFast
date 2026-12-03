@@ -127,6 +127,19 @@ def _module_source(name: str) -> str:
         return ""
 
 
+def _primary_checkout(root: Path | None) -> Path | None:
+    if root is None:
+        return None
+    try:
+        rows = corpus._git(root, "worktree", "list", "--porcelain", "-z")
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not rows or not rows[0].startswith("worktree "):
+        return None
+    primary = Path(rows[0].removeprefix("worktree "))
+    return primary if primary.is_absolute() and primary.is_dir() else None
+
+
 def _timing_hints_path(baseline_root: Path | None, *, slow: bool, require_toolchain: bool) -> Path | None:
     if baseline_root is None:
         return None
@@ -190,6 +203,8 @@ def _fanout_count(raw: str, total_modules: int, worker_budget: int, *,
         return min(4, worker_budget, max(1, case_count))
     if heavy and worker_budget >= 4 and case_count >= 4:
         return min(4, max(2, worker_budget // 3), case_count)
+    if heavy and worker_budget >= 4 and case_count >= 2:
+        return min(2, case_count)
     return 1
 
 
@@ -384,7 +399,12 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         default_jobs = min(8, max(1, os.process_cpu_count() or 1))
         worker_budget = jobs or default_jobs
         timing_hints_path = _timing_hints_path(baseline_root, slow=slow, require_toolchain=require_toolchain)
-        timing_hints = _load_timing_hints(timing_hints_path) if shard is None else {}
+        primary_root = _primary_checkout(baseline_root)
+        primary_hints_path = _timing_hints_path(primary_root, slow=slow, require_toolchain=require_toolchain)
+        timing_hints = (
+            _load_timing_hints(timing_hints_path) or _load_timing_hints(primary_hints_path)
+            if shard is None else {}
+        )
         work_entries: list[tuple[int, int, str, Shard | None]] = []
         for module_index, name in enumerate(names):
             raw = _module_source(name) if shard is None else sources[name]
@@ -453,6 +473,8 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                           "seconds": round(part.seconds, 3)})
         if not affected and not rep.findings and only is None and shard is None:
             _save_timing_hints(timing_hints_path, measured_modules)
+            if primary_hints_path is not None and primary_hints_path != timing_hints_path:
+                _save_timing_hints(primary_hints_path, measured_modules)
     timings.write(record, timing_entries)
     if not affected and not rep.findings and baseline_root is not None and baseline is not None:
         if snapshot is None or test_selection.capture(baseline_root, names, lanes, baseline.name) != snapshot:

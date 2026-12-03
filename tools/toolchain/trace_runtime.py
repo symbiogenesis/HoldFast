@@ -10,7 +10,7 @@ import sysconfig
 from collections.abc import Iterator
 from pathlib import Path
 
-from toolchain.hashing import cached_file_digest, store_file_digest
+from toolchain.hashing import _hash_executor, cached_file_digest, store_file_digest
 
 MAX_FILES = 20_000
 MAX_BYTES = 512 * 1024 * 1024
@@ -91,43 +91,50 @@ def installation_files() -> dict[str, Path]:
     return files
 
 
+def _hash_runtime_file(path: Path) -> tuple[str, int]:
+    if (hit := cached_file_digest(path)) is not None:
+        return hit
+    digest = hashlib.sha256()
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError("runtime inventory contains a nonregular file")
+    limit = MAX_BYTES
+    file_size = 0
+    with path.open("rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("runtime inventory contains a nonregular file")
+        while raw := stream.read(min(1024 * 1024, limit - file_size + 1)):
+            file_size += len(raw)
+            if file_size > limit:
+                raise ValueError("Python runtime inventory exceeds byte limit")
+            digest.update(raw)
+        after = path.stat()
+        if not os.path.samestat(before, after) or (before.st_size, before.st_mtime_ns) != (
+                after.st_size, after.st_mtime_ns):
+            raise ValueError("runtime file changed during observation")
+    hex_digest = digest.hexdigest()
+    store_file_digest(path, after, hex_digest)
+    return hex_digest, file_size
+
+
 def file_identity(files: dict[str, Path]) -> str:
     """Hash the declared inventory; missing, unreadable and oversized files refuse."""
     if not 0 < len(files) <= MAX_FILES:
         raise ValueError("runtime inventory exceeds file limit or is empty")
-    inventory: dict[str, str] = {}
+    sorted_items = sorted(files.items())
+    unique_paths = list(dict.fromkeys(path for _, path in sorted_items))
+    if len(unique_paths) == 1:
+        results = [_hash_runtime_file(unique_paths[0])]
+    else:
+        results = list(_hash_executor().map(_hash_runtime_file, unique_paths))
     digests: dict[Path, str] = {}
     size = 0
-    for label, path in sorted(files.items()):
-        if path in digests:
-            inventory[label] = digests[path]
-            continue
-        if (hit := cached_file_digest(path)) is not None:
-            cached_digest, cached_size = hit
-            size += cached_size
-            if size > MAX_BYTES:
-                raise ValueError("Python runtime inventory exceeds byte limit")
-            digests[path] = inventory[label] = cached_digest
-            continue
-        digest = hashlib.sha256()
-        if not stat.S_ISREG(path.stat().st_mode):
-            raise ValueError("runtime inventory contains a nonregular file")
-        with path.open("rb") as stream:
-            before = os.fstat(stream.fileno())
-            if not stat.S_ISREG(before.st_mode):
-                raise ValueError("runtime inventory contains a nonregular file")
-            while raw := stream.read(min(1024 * 1024, MAX_BYTES - size + 1)):
-                size += len(raw)
-                if size > MAX_BYTES:
-                    raise ValueError("Python runtime inventory exceeds byte limit")
-                digest.update(raw)
-            after = path.stat()
-            if not os.path.samestat(before, after) or (before.st_size, before.st_mtime_ns) != (
-                    after.st_size, after.st_mtime_ns):
-                raise ValueError("runtime file changed during observation")
-        hex_digest = digest.hexdigest()
-        store_file_digest(path, after, hex_digest)
-        digests[path] = inventory[label] = hex_digest
+    for path, (hex_digest, file_size) in zip(unique_paths, results, strict=True):
+        size += file_size
+        if size > MAX_BYTES:
+            raise ValueError("Python runtime inventory exceeds byte limit")
+        digests[path] = hex_digest
+    inventory = {label: digests[path] for label, path in sorted_items}
     return hashlib.sha256(json.dumps(inventory, sort_keys=True, separators=(",", ":"),
                                      ensure_ascii=True).encode("ascii")).hexdigest()
 
