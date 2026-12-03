@@ -1,0 +1,258 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for Q25at authored packet validator core extraction, Rocq binding, and negative controls."""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Mapping
+from typing import cast
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import (
+    HoldFastError,
+    elaborate,
+    first_slice,
+    packet_source_core,
+    parser,
+    rocq_cache,
+    solver_ledger,
+)
+from toolchain.elaborate_types import CheckedElaboration
+
+INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
+
+
+def _rocq_core_proofs_case() -> None:
+    rocq_text = packet_source_core.PACKET_AUTHORED_CORE_V.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_text)
+    ensure(
+        not solver_ledger.ledger(rocq_text),
+        "packet_authored_core.v must declare zero axioms",
+    )
+    ensure(
+        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 9,
+        f"expected 9 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
+    )
+    axioms, _, _ = rocq_cache.verify_gallina_units(
+        [("packet_authored_core.v", rocq_text.encode("utf-8"))],
+        audit_imports=("packet_authored_core",),
+        theorem_refs=[
+            f"PacketAuthoredCore.{name}"
+            for name in packet_source_core.PACKET_AUTHORED_CORE_THEOREMS
+        ],
+        module_name="PacketAuthoredCore",
+        audit_filename="AuditPacketAuthoredCoreTest.v",
+        prefix="holdfast-packet-core-test-",
+    )
+    ensure(axioms == [], f"expected 0 axioms under rocqchk, got {axioms!r}")
+
+
+def _extract_authored_core_case() -> None:
+    report = packet_source_core.extract_authored_packet_core(ROOT)
+    ensure(report.get("schema") == 1, f"unexpected schema: {report.get('schema')!r}")
+    ensure(report.get("item") == "Q25at", f"unexpected item: {report.get('item')!r}")
+    ensure(report.get("deployed_claims_closed") is False, "deployed_claims_closed must stay False")
+    open_claims = cast("dict[str, object]", report.get("open_refinement_claims", {}))
+    ensure({"Q25ao", "Q35d"} <= set(open_claims), f"missing open refinement claims: {open_claims!r}")
+
+    pkg = cast("dict[str, object]", report["source_package"])
+    for key in ("source_sha256", "syntax_sha256", "elaboration_sha256", "lowered_c_sha256"):
+        val = pkg.get(key)
+        ensure(isinstance(val, str) and len(val) == 64, f"invalid {key}: {val!r}")
+
+    exits = cast("list[dict[str, object]]", report["return_paths"])
+    ensure(
+        [e["exit"] for e in exits]
+        == ["FramingShort", "BadMagicOrFlags", "LengthOutOfBounds", "ChecksumRejected", "ValidatedPacket"],
+        f"unexpected exit order: {exits!r}",
+    )
+    ensure(exits[-1]["readonly_view"] is True, "ValidatedPacket exit must return a read-only view")
+
+    scrubs = cast("list[dict[str, object]]", report["scrub_calls"])
+    ensure(len(scrubs) == 1 and scrubs[0]["target"] == "dst", f"unexpected scrub calls: {scrubs!r}")
+
+    ensure(
+        report.get("proof_erasure_runtime_projection_identical") is True,
+        "proof-erased runtime AST projection must match original",
+    )
+
+    guards = cast("list[dict[str, object]]", report["guarded_usize_add_sites"])
+    ensure(len(guards) == 3, f"expected 3 guarded usize addition sites, got {len(guards)}")
+    ensure(
+        all(
+            g["width"] == "usize"
+            and g["operand_width_bits"] == 64
+            and g["guard_discharged"] is True
+            and cast("list[int]", g["span"])[0] < cast("list[int]", g["span"])[1]
+            for g in guards
+        ),
+        f"invalid guard site metadata: {guards!r}",
+    )
+    ensure(
+        [g["c_expression"] for g in guards] == ["(4UL + i)", "(4UL + payloadLen)", "(4UL + payloadLen)"],
+        f"unexpected lowered C guard expressions: {guards!r}",
+    )
+
+    effects = cast("dict[str, dict[str, object]]", report["effects"])
+    pavp_eff = effects["PrepareAndValidatePacket"]
+    ensure(
+        pavp_eff["writes"] == ["dst"]
+        and pavp_eff["reads"] == ["pkt"]
+        and pavp_eff["calls"] == ["ComputePacketChecksum", "CopyPacketToDst"],
+        f"unexpected PrepareAndValidatePacket effects: {pavp_eff!r}",
+    )
+    ensure(effects["WritePacket8"]["writes"] == ["pkt"], f"unexpected WritePacket8 effects: {effects['WritePacket8']!r}")
+
+    loans = cast("list[dict[str, object]]", report["loan_disposal_summary"])
+    ensure(len(loans) == 5, f"expected 5 exit loan entries, got {len(loans)}")
+    ensure(all(entry["local_loans_closed"] is True for entry in loans), f"unclosed loans: {loans!r}")
+    ensure(
+        all(entry["observed_inputs"] == [] for entry in loans if entry["outcome"] == "Err"),
+        f"error exit leaked borrowed input: {loans!r}",
+    )
+    ensure(
+        loans[-1]["outcome"] == "Ok"
+        and loans[-1]["observed_inputs"] == ["dst"]
+        and loans[-1]["returned_view_region"] == "'dst",
+        f"unexpected Ok exit loan summary: {loans[-1]!r}",
+    )
+
+
+def _qualify_packet_source_core_case() -> None:
+    report = packet_source_core.qualify_packet_source_core(ROOT, replay_rocq=True)
+    ensure(report.get("accepted") is True, f"qualification failed: {report!r}")
+    ensure(report.get("deployed_claims_closed") is False, "deployed_claims_closed must remain False")
+
+    rocq = cast("dict[str, object]", report["rocq"])
+    ensure(rocq.get("rocq_verified") is True, f"expected rocq_verified=True: {rocq!r}")
+    ensure(rocq.get("axioms") == [], f"expected 0 axioms in PacketAuthoredBinding, got {rocq.get('axioms')!r}")
+    ensure(
+        rocq.get("core_theorems") == list(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS),
+        f"unexpected core theorem list: {rocq.get('core_theorems')!r}",
+    )
+    ensure(
+        rocq.get("binding_theorems") == list(packet_source_core.PACKET_AUTHORED_BINDING_THEOREMS),
+        f"unexpected binding theorem list: {rocq.get('binding_theorems')!r}",
+    )
+
+    pure_neighbor = cast("dict[str, object]", report["pure_inline_proof_neighbor"])
+    ensure(
+        pure_neighbor.get("erased_steps_identical") is True
+        and pure_neighbor.get("normalized_c11_identical") is True
+        and pure_neighbor.get("inline_proof_count") == 2,
+        f"pure inline proof neighbor check failed: {pure_neighbor!r}",
+    )
+
+    neg = cast("list[dict[str, object]]", report["negative_controls"])
+    expected_controls = {
+        "swapped_error_precedence",
+        "missing_protocol_scrub",
+        "writable_returned_view",
+        "impure_inline_proof_neighbor",
+        "stale_source_package_digest",
+        "diverged_lowered_c_guard_site",
+    }
+    ensure(
+        {cast("str", c["name"]) for c in neg} == expected_controls
+        and all(c.get("refused") is True for c in neg),
+        f"negative controls mismatch: {neg!r}",
+    )
+
+
+def _negative_controls_direct_case() -> None:
+    raw = parser.read_source(ROOT / packet_source_core.EXAMPLE_RELPATH)
+    with parser.cached_build(ROOT) as compiled:
+        parsed = parser.parse_source(compiled, raw, surface=True)
+    checked = elaborate.elaborate(raw, parsed)
+    observations: list[dict[str, object]] = []
+    lowered_c, _ = first_slice.lower_to_c(raw, parsed, checked=checked, observations=observations)
+
+    def with_syntax(mutated_parsed: Mapping[str, object]) -> CheckedElaboration:
+        return CheckedElaboration(
+            module=checked.module,
+            gallina=checked.gallina,
+            source_sha256=checked.source_sha256,
+            syntax=CheckedElaboration.encode_syntax(mutated_parsed),
+            contextual_literal_types=checked.contextual_literal_types,
+            call_declarations=checked.call_declarations,
+            recursive_declarations=checked.recursive_declarations,
+            constructor_suggestions=checked.constructor_suggestions,
+            semantic_lints=checked.semantic_lints,
+            empty_caller_domains=checked.empty_caller_domains,
+            integer_operations=checked.integer_operations,
+            runtime=checked.runtime,
+            borrow_origins=checked.borrow_origins,
+            proof_unit=checked.proof_unit,
+        )
+
+    # 1. swapped_error_precedence
+    swapped = copy.deepcopy(dict(parsed))
+    stmts = cast(
+        "list[object]",
+        cast("dict[str, object]", packet_source_core._decl_map(swapped)["PrepareAndValidatePacket"]["body"])["statements"],
+    )
+    stmts[7], stmts[8] = stmts[8], stmts[7]
+    with raises(ValueError, msg="swapped error precedence must be refused") as exc1:
+        packet_source_core._extract_core_from_artifacts(raw, swapped, with_syntax(swapped), lowered_c, observations)
+    ensure("swapped error exit precedence" in str(exc1.exception), f"unexpected message: {exc1.exception}")
+
+    # 2. missing_protocol_scrub
+    noscrub = copy.deepcopy(dict(parsed))
+    ns_stmts = cast(
+        "list[object]",
+        cast("dict[str, object]", packet_source_core._decl_map(noscrub)["PrepareAndValidatePacket"]["body"])["statements"],
+    )
+    del ns_stmts[1]
+    with raises(ValueError, msg="missing protocol scrub must be refused") as exc2:
+        packet_source_core._extract_core_from_artifacts(raw, noscrub, with_syntax(noscrub), lowered_c, observations)
+    ensure("missing protocol work-area scrub" in str(exc2.exception), f"unexpected message: {exc2.exception}")
+
+    # 3. writable_returned_view
+    writable = copy.deepcopy(dict(parsed))
+    w_stmts = cast(
+        "list[dict[str, object]]",
+        cast("dict[str, object]", packet_source_core._decl_map(writable)["PrepareAndValidatePacket"]["body"])["statements"],
+    )
+    ok_call = packet_source_core._unwrap_group(w_stmts[-1]["value"])
+    vp_call = packet_source_core._unwrap_group(cast("list[object]", ok_call["arguments"])[0])
+    in_unary = packet_source_core._unwrap_group(cast("list[dict[str, object]]", vp_call["arguments"])[1])
+    ro_call = packet_source_core._unwrap_group(in_unary["value"])
+    slice_call = packet_source_core._unwrap_group(packet_source_core._unwrap_group(ro_call["callee"])["value"])
+    in_unary["value"] = slice_call
+    with raises(ValueError, msg="writable returned view must be refused") as exc3:
+        packet_source_core._extract_core_from_artifacts(raw, writable, with_syntax(writable), lowered_c, observations)
+    ensure("writable returned view breaks authority" in str(exc3.exception), f"unexpected message: {exc3.exception}")
+
+    # 4. impure_inline_proof_neighbor
+    impure = raw.replace(
+        b"    dst.Fill(0, 8, 0x00);",
+        b"    dst.Fill(0, 8, 0x00);\n    proof { dst[0] = 0xFF; }",
+        1,
+    )
+    with raises(HoldFastError, msg="impure inline proof block must be refused"):
+        packet_source_core.extract_authored_packet_core(ROOT, impure)
+
+    # 5. stale_source_package_digest
+    with raises(ValueError, msg="stale source digest must be refused") as exc5:
+        packet_source_core._extract_core_from_artifacts(raw + b"// stale\n", parsed, checked, lowered_c, observations)
+    ensure("SourcePackage source_sha256 mismatch" in str(exc5.exception), f"unexpected message: {exc5.exception}")
+
+    # 6. diverged_lowered_c_guard_site
+    div_obs = copy.deepcopy(observations)
+    for obs in div_obs:
+        if obs.get("operation") == "+" and obs.get("declaration") == "ComputePacketChecksum":
+            obs["width"] = "u32"
+            break
+    with raises(ValueError, msg="diverged lowered C guard site must be refused") as exc6:
+        packet_source_core._extract_core_from_artifacts(raw, parsed, checked, lowered_c, div_obs)
+    ensure("diverged lowered C guard site" in str(exc6.exception), f"unexpected message: {exc6.exception}")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("Q25at PacketAuthoredCore Rocq proofs (0 axioms under rocqchk)", _rocq_core_proofs_case, lane="toolchain"),
+        Case("Q25at extract_authored_packet_core on examples/first_slice.hf", _extract_authored_core_case, lane="toolchain"),
+        Case("Q25at qualify_packet_source_core end-to-end with PacketAuthoredBinding", _qualify_packet_source_core_case, lane="toolchain"),
+        Case("Q25at packet source core 6 negative refusal controls", _negative_controls_direct_case, lane="toolchain"),
+    ]
