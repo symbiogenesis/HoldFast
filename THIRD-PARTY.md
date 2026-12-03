@@ -150,13 +150,13 @@ code and runtime stay in hosted development tooling.
 [Action license](https://github.com/actions/setup-python/blob/6d4fd22b20465ccc0f7354476588e8df7c9ca0e0/LICENSE)
 
 The setup action installs the exact `uv` version from the
-[tool manifest](tools/pyproject.toml). `uv` 0.13.10 is available under
+[tool manifest](tools/pyproject.toml). `uv` 0.13.12 is available under
 Apache-2.0 or MIT and checks the Python lock against upstream advisories in the
 [dependency audit workflow](.github/workflows/dependency-audit.yml).
 The [static workflow](.github/workflows/static.yml) uses locked `zizmor` 1.33.1
 (MIT) for offline workflow analysis. These tools stay in the development environment.
-[uv Apache-2.0](https://github.com/astral-sh/uv/blob/0.13.10/LICENSE-APACHE)
-· [uv MIT](https://github.com/astral-sh/uv/blob/0.13.10/LICENSE-MIT)
+[uv Apache-2.0](https://github.com/astral-sh/uv/blob/0.13.12/LICENSE-APACHE)
+· [uv MIT](https://github.com/astral-sh/uv/blob/0.13.12/LICENSE-MIT)
 · [zizmor license](https://github.com/zizmorcore/zizmor/blob/v1.33.1/LICENSE)
 
 <a id="browser-editor-assets"></a>

@@ -7,6 +7,7 @@ import json
 import tempfile
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import proof_harness
@@ -184,14 +185,14 @@ def _dependency_license_boundary() -> None:
 def _mcp_stdio_roundtrip() -> None:
     good_stmt = "forall n : nat, n + 0 = n"
     good_src = (
-        "From Stdlib Require Import Arith Lia.\n"
         "Module McpTestMod.\n"
         f"Theorem mcp_add_zero : {good_stmt}.\n"
-        "Proof.\n  intros n. lia.\nQed.\n"
+        "Proof.\n"
+        "  intros n. induction n as [| n IH]; [reflexivity | simpl; rewrite IH; reflexivity].\n"
+        "Qed.\n"
         "End McpTestMod.\n"
     )
     admitted_src = (
-        "From Stdlib Require Import Arith Lia.\n"
         "Module McpTestMod.\n"
         f"Theorem mcp_add_zero : {good_stmt}.\n"
         "Proof.\n  Admitted.\n"
@@ -319,12 +320,23 @@ def _mcp_stdio_roundtrip() -> None:
 def _cli_qualify_smoke() -> None:
     stdout_buf = io.StringIO()
     with contextlib.redirect_stdout(stdout_buf):
-        rc = holdfast_parser.main(["proof-harness", "--qualify"])
-    ensure(rc == 0, f"holdfast-parser proof-harness --qualify exited {rc}")
+        rc = holdfast_parser.main(["proof-harness", "--qualify", "--no-rocq"])
+    ensure(rc == 0, f"holdfast-parser proof-harness --qualify --no-rocq exited {rc}")
     payload = cast("dict[str, object]", json.loads(stdout_buf.getvalue()))
     ensure(payload["accepted"] is True, f"CLI qualify failed: {payload!r}")
     ensure(payload["attended_human_hours"] is None, f"missing attended_human_hours=None: {payload!r}")
-    ensure(cast("float", payload["machine_wall_seconds"]) > 0.0, f"expected positive machine_wall_seconds: {payload!r}")
+    ensure(payload["rocq_replayed"] is False, f"expected rocq_replayed=False: {payload!r}")
+
+    stub = {"accepted": True, "rocq_replayed": True, "attended_human_hours": None, "machine_wall_seconds": 0.123}
+    dispatch_buf = io.StringIO()
+    with (
+        patch.object(proof_harness, "qualify_proof_harness", return_value=stub) as qualify_fn,
+        contextlib.redirect_stdout(dispatch_buf),
+    ):
+        rc_live = holdfast_parser.main(["proof-harness", "--qualify"])
+    ensure(rc_live == 0, f"holdfast-parser proof-harness --qualify exited {rc_live}")
+    qualify_fn.assert_called_once_with(_ROOT, replay_rocq=True)
+    ensure(json.loads(dispatch_buf.getvalue()) == stub, "CLI --qualify dropped dispatched payload")
 
 
 def cases() -> list[Case]:

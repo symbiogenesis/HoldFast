@@ -2,17 +2,15 @@
 """Index tracked Markdown text, offsets, code masks, headings, non-code bookmarks and Git state."""
 
 import bisect
-import hashlib
 import os
 import re
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from toolchain import proofenv
+from toolchain import hashing, proofenv
 
 if TYPE_CHECKING:
     from markdown_it import MarkdownIt
@@ -208,31 +206,37 @@ def committed_source_closure(root: Path, revision: str) -> dict[str, str]:
         raise ValueError("HoldFast source closure is empty")
     git_hash_algorithm = "sha1" if len(revision) == 40 else "sha256"
 
-    def hash_subject(subject: str) -> tuple[str, str]:
+    parsed: list[tuple[str, Path, str]] = []
+    verified_parents: set[Path] = set()
+    for subject in subjects:
         entry, _, relative = subject.partition("\t")
         mode, kind, object_id = entry.split()
         path = root / relative
         if kind != "blob" or mode not in {"100644", "100755"}:
             raise ValueError(f"unsupported Git entry in source closure: {relative}")
-        if not path.is_file() or path.resolve() != path:
-            raise ValueError(f"missing or redirected source closure file: {relative}")
-        git_hash = hashlib.new(git_hash_algorithm, usedforsecurity=False)
-        source_hash = hashlib.sha256()
-        with path.open("rb") as stream:
-            size = os.fstat(stream.fileno()).st_size
-            git_hash.update(f"blob {size}\0".encode("ascii"))
-            while chunk := stream.read(1024 * 1024):
-                git_hash.update(chunk)
-                source_hash.update(chunk)
-        if git_hash.hexdigest() != object_id:
-            raise ValueError(f"source closure file differs from Git revision {revision}: {relative}")
-        return relative, source_hash.hexdigest()
+        parent = path.parent
+        if parent not in verified_parents:
+            if not parent.is_dir() or parent.resolve() != parent:
+                raise ValueError(f"missing or redirected source closure file: {relative}")
+            verified_parents.add(parent)
+        parsed.append((relative, path, object_id))
 
-    workers = min(4, os.process_cpu_count() or 1, len(subjects))
-    if workers == 1:
-        return dict(map(hash_subject, subjects))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        return dict(pool.map(hash_subject, subjects, buffersize=2 * workers))
+    try:
+        digests = hashing.file_git_and_sha256_many([path for _, path, _ in parsed], git_hash_algorithm)
+    except OSError as error:
+        for relative, path, _ in parsed:
+            try:
+                hashing.file_git_and_sha256(path, git_hash_algorithm)
+            except OSError as item_error:
+                raise ValueError(f"missing or redirected source closure file: {relative}") from item_error
+        raise ValueError(f"missing or redirected source closure file: {error.filename or ''}") from error
+    out: dict[str, str] = {}
+    for relative, path, object_id in parsed:
+        git_digest, source_digest = digests[path]
+        if git_digest != object_id:
+            raise ValueError(f"source closure file differs from Git revision {revision}: {relative}")
+        out[relative] = source_digest
+    return out
 
 
 def find_root(start: Path | None = None) -> Path:

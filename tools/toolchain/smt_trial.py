@@ -1143,7 +1143,11 @@ def _sanitize_ident(raw: str) -> str:
     return "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in raw)
 
 
-def _emit_replay_gallina(records: Sequence[Mapping[str, object]]) -> tuple[str, list[str]]:
+def _emit_replay_gallina(
+    records: Sequence[Mapping[str, object]],
+    *,
+    module_name: str = "SmtReplay",
+) -> tuple[str, list[str]]:
     lines = [
         "(* SPDX-License-Identifier: Apache-2.0 *)",
         "From Stdlib Require Import Lists.List ZArith.ZArith.",
@@ -1153,7 +1157,7 @@ def _emit_replay_gallina(records: Sequence[Mapping[str, object]]) -> tuple[str, 
         "",
         "Open Scope Z_scope.",
         "",
-        "Module SmtReplay.",
+        f"Module {module_name}.",
         "",
     ]
     theorems: list[str] = []
@@ -1226,8 +1230,50 @@ def _emit_replay_gallina(records: Sequence[Mapping[str, object]]) -> tuple[str, 
             "",
         ])
 
-    lines.extend(["End SmtReplay.", ""])
+    lines.extend([f"End {module_name}.", ""])
     return "\n".join(lines), theorems
+
+
+def _compile_and_audit_replay_unit(
+    work_dir: Path,
+    unit_stem: str,
+    records: Sequence[Mapping[str, object]],
+    *,
+    module_name: str,
+    active_compiler: Sequence[str],
+    compile_cache: Path,
+) -> tuple[list[str], int]:
+    replay_src, replay_theorems = _emit_replay_gallina(records, module_name=module_name)
+    solver_ledger.check_kernel_profile(replay_src)
+    if solver_ledger.ledger(replay_src):
+        raise ValueError(f"generated {module_name} unit must declare zero solver axioms")
+    replay_bytes = replay_src.encode("utf-8")
+    all_refs = [f"SmtReflect.{t}" for t in SMT_REFLECT_THEOREMS] + [f"{module_name}.{t}" for t in replay_theorems]
+    audit_lines = [f"Require Import smt_reflect {unit_stem}."]
+    audit_lines.extend(f"Print Assumptions {ref}." for ref in all_refs)
+    audit_bytes = ("\n".join(audit_lines) + "\n").encode("utf-8")
+    rep_proc = rocq_cache.compile_cached_unit(
+        work_dir,
+        f"{unit_stem}.v",
+        replay_bytes,
+        compiler=active_compiler,
+        cache_dir=compile_cache,
+    )
+    if rep_proc.returncode != 0:
+        detail = (rep_proc.stderr or rep_proc.stdout).strip()
+        raise RuntimeError(f"{unit_stem} compilation failed: {detail}")
+    aud_proc = rocq_cache.compile_cached_unit(
+        work_dir,
+        f"Audit{unit_stem}.v",
+        audit_bytes,
+        compiler=active_compiler,
+        cache_dir=compile_cache,
+    )
+    if aud_proc.returncode != 0:
+        detail = (aud_proc.stderr or aud_proc.stdout).strip()
+        raise RuntimeError(f"Audit{unit_stem} compilation failed: {detail}")
+    solver_ledger.audit(aud_proc.stdout, len(all_refs), module_name, ())
+    return replay_theorems, len(replay_bytes)
 
 
 def _run_rocq_replay_timed(
@@ -1235,6 +1281,7 @@ def _run_rocq_replay_timed(
     records: Sequence[Mapping[str, object]],
     *,
     compiler: Sequence[str] | None = None,
+    use_persistent_cache: bool = False,
 ) -> dict[str, object]:
     smt_reflect_path = root / SMT_REFLECT_V
     smt_reflect_src = smt_reflect_path.read_text(encoding="utf-8")
@@ -1242,22 +1289,11 @@ def _run_rocq_replay_timed(
     if solver_ledger.ledger(smt_reflect_src):
         raise ValueError("tools/rocq/smt_reflect.v must declare zero solver axioms")
 
-    replay_src, replay_theorems = _emit_replay_gallina(records)
-    solver_ledger.check_kernel_profile(replay_src)
-    if solver_ledger.ledger(replay_src):
-        raise ValueError("generated SmtReplay unit must declare zero solver axioms")
-
     active_compiler = [*proofenv.rocq_command(), "-q"] if compiler is None else list(compiler)
     solver_ledger.check_prover_flags(active_compiler)
-
     smt_reflect_bytes = smt_reflect_src.encode("utf-8")
-    replay_bytes = replay_src.encode("utf-8")
-    all_refs = [f"SmtReflect.{t}" for t in SMT_REFLECT_THEOREMS] + [f"SmtReplay.{t}" for t in replay_theorems]
-    audit_lines = ["Require Import smt_reflect ReplaySmtObligations."]
-    audit_lines.extend(f"Print Assumptions {ref}." for ref in all_refs)
-    audit_bytes = ("\n".join(audit_lines) + "\n").encode("utf-8")
 
-    def execute_once(support_cache: Path, compile_cache: Path, chk_cache: Path) -> tuple[float, list[str]]:
+    def execute_once(support_cache: Path, compile_cache: Path, chk_cache: Path) -> tuple[float, list[str], list[str], int]:
         with tempfile.TemporaryDirectory(prefix="holdfast-smt-replay-") as tmp:
             work_dir = Path(tmp)
             t0 = time.perf_counter()
@@ -1267,27 +1303,14 @@ def _run_rocq_replay_timed(
                 compiler=active_compiler,
                 cache_dir=support_cache,
             )
-            rep_proc = rocq_cache.compile_cached_unit(
+            replay_theorems, replay_len = _compile_and_audit_replay_unit(
                 work_dir,
-                "ReplaySmtObligations.v",
-                replay_bytes,
-                compiler=active_compiler,
-                cache_dir=compile_cache,
+                "ReplaySmtObligations",
+                records,
+                module_name="SmtReplay",
+                active_compiler=active_compiler,
+                compile_cache=compile_cache,
             )
-            if rep_proc.returncode != 0:
-                detail = (rep_proc.stderr or rep_proc.stdout).strip()
-                raise RuntimeError(f"ReplaySmtObligations compilation failed: {detail}")
-            aud_proc = rocq_cache.compile_cached_unit(
-                work_dir,
-                "AuditSmtReplay.v",
-                audit_bytes,
-                compiler=active_compiler,
-                cache_dir=compile_cache,
-            )
-            if aud_proc.returncode != 0:
-                detail = (aud_proc.stderr or aud_proc.stdout).strip()
-                raise RuntimeError(f"AuditSmtReplay compilation failed: {detail}")
-            solver_ledger.audit(aud_proc.stdout, len(all_refs), "SmtReplay", ())
             axioms = rocq_cache.check_kernel(
                 work_dir,
                 ["smt_reflect", "ReplaySmtObligations"],
@@ -1295,15 +1318,22 @@ def _run_rocq_replay_timed(
                 cache_dir=chk_cache,
             )
             elapsed = time.perf_counter() - t0
-            return elapsed, axioms
+            return elapsed, axioms, replay_theorems, replay_len
 
     with tempfile.TemporaryDirectory(prefix="holdfast-smt-cache-") as cache_root_str:
         cache_root = Path(cache_root_str)
-        s_cache = cache_root / "support"
-        c_cache = cache_root / "compile"
-        k_cache = cache_root / "rocqchk"
-        cold_seconds, cold_axioms = execute_once(s_cache, c_cache, k_cache)
-        warm_seconds, warm_axioms = execute_once(s_cache, c_cache, k_cache)
+        s_cache = rocq_cache.support_cache_root() or (cache_root / "support")
+        if use_persistent_cache:
+            c_cache = rocq_cache.compile_cache_root() or (cache_root / "compile")
+            k_cache = rocq_cache.rocqchk_cache_root() or (cache_root / "rocqchk")
+            cold_seconds, cold_axioms, replay_theorems, replay_len = execute_once(s_cache, c_cache, k_cache)
+            warm_seconds = cold_seconds
+            warm_axioms = cold_axioms
+        else:
+            c_cache = cache_root / "compile"
+            k_cache = cache_root / "rocqchk"
+            cold_seconds, cold_axioms, replay_theorems, replay_len = execute_once(s_cache, c_cache, k_cache)
+            warm_seconds, warm_axioms, _, _ = execute_once(s_cache, c_cache, k_cache)
 
     return {
         "replayed": True,
@@ -1314,8 +1344,114 @@ def _run_rocq_replay_timed(
         "warm_replay_seconds": round(warm_seconds, 6),
         "audited_smt_reflect_theorems": list(SMT_REFLECT_THEOREMS),
         "audited_replay_theorems": replay_theorems,
-        "replay_gallina_bytes": len(replay_bytes),
+        "replay_gallina_bytes": replay_len,
     }
+
+
+def _run_batched_rocq_replay_timed(
+    root: Path,
+    records: Sequence[Mapping[str, object]],
+    farkas_rec: Mapping[str, object],
+    rup_rec: Mapping[str, object],
+    *,
+    compiler: Sequence[str] | None = None,
+) -> tuple[dict[str, object], tuple[float, float], tuple[float, float]]:
+    """Run full, Farkas-only, and RUP-only replay in one cold+warm Rocq/rocqchk session."""
+    smt_reflect_path = root / SMT_REFLECT_V
+    smt_reflect_src = smt_reflect_path.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(smt_reflect_src)
+    if solver_ledger.ledger(smt_reflect_src):
+        raise ValueError("tools/rocq/smt_reflect.v must declare zero solver axioms")
+
+    active_compiler = [*proofenv.rocq_command(), "-q"] if compiler is None else list(compiler)
+    solver_ledger.check_prover_flags(active_compiler)
+    smt_reflect_bytes = smt_reflect_src.encode("utf-8")
+
+    def execute_pass(
+        support_cache: Path, compile_cache: Path, chk_cache: Path,
+    ) -> tuple[list[str], float, float, float, list[str], int]:
+        with tempfile.TemporaryDirectory(prefix="holdfast-smt-batch-") as tmp:
+            work_dir = Path(tmp)
+            t_start = time.perf_counter()
+            rocq_cache.materialize_units(
+                work_dir,
+                [("smt_reflect.v", smt_reflect_bytes)],
+                compiler=active_compiler,
+                cache_dir=support_cache,
+            )
+            t_mat = time.perf_counter() - t_start
+
+            t_full0 = time.perf_counter()
+            replay_theorems, replay_len = _compile_and_audit_replay_unit(
+                work_dir,
+                "ReplaySmtObligations",
+                records,
+                module_name="SmtReplay",
+                active_compiler=active_compiler,
+                compile_cache=compile_cache,
+            )
+            t_full = time.perf_counter() - t_full0
+
+            t_farkas0 = time.perf_counter()
+            _compile_and_audit_replay_unit(
+                work_dir,
+                "ReplaySmtFarkas",
+                [farkas_rec],
+                module_name="SmtReplayFarkas",
+                active_compiler=active_compiler,
+                compile_cache=compile_cache,
+            )
+            t_farkas = time.perf_counter() - t_farkas0
+
+            t_rup0 = time.perf_counter()
+            _compile_and_audit_replay_unit(
+                work_dir,
+                "ReplaySmtRup",
+                [rup_rec],
+                module_name="SmtReplayRup",
+                active_compiler=active_compiler,
+                compile_cache=compile_cache,
+            )
+            t_rup = time.perf_counter() - t_rup0
+
+            t_chk0 = time.perf_counter()
+            axioms = rocq_cache.check_kernel(
+                work_dir,
+                ["smt_reflect", "ReplaySmtObligations", "ReplaySmtFarkas", "ReplaySmtRup"],
+                allowed_axioms=(),
+                cache_dir=chk_cache,
+            )
+            t_chk = time.perf_counter() - t_chk0
+
+            full_seconds = max(1e-6, t_mat + t_full + t_chk)
+            farkas_seconds = max(1e-6, t_farkas + t_chk)
+            rup_seconds = max(1e-6, t_rup + t_chk)
+            return axioms, full_seconds, farkas_seconds, rup_seconds, replay_theorems, replay_len
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-smt-cache-") as cache_root_str:
+        cache_root = Path(cache_root_str)
+        s_cache = rocq_cache.support_cache_root() or (cache_root / "support")
+        c_cache = cache_root / "compile"
+        k_cache = cache_root / "rocqchk"
+        cold_axioms, cold_full, cold_farkas, cold_rup, replay_theorems, replay_len = execute_pass(
+            s_cache, c_cache, k_cache,
+        )
+        warm_axioms, warm_full, warm_farkas, warm_rup, _, _ = execute_pass(
+            s_cache, c_cache, k_cache,
+        )
+
+    rocq_replay: dict[str, object] = {
+        "replayed": True,
+        "search_disabled": True,
+        "zero_axioms": not cold_axioms and not warm_axioms,
+        "reported_axioms": cold_axioms,
+        "cold_replay_seconds": round(cold_full, 6),
+        "warm_replay_seconds": round(warm_full, 6),
+        "audited_smt_reflect_theorems": list(SMT_REFLECT_THEOREMS),
+        "audited_replay_theorems": replay_theorems,
+        "replay_gallina_bytes": replay_len,
+    }
+    return rocq_replay, (round(cold_farkas, 6), round(warm_farkas, 6)), (round(cold_rup, 6), round(warm_rup, 6))
 
 
 def _measure_single_obligation_replay(
@@ -1459,7 +1595,7 @@ def replay_retained_bundle(
 
     if replay_rocq:
         try:
-            rocq_info = _run_rocq_replay_timed(root, valid_records)
+            rocq_info = _run_rocq_replay_timed(root, valid_records, use_persistent_cache=True)
         except (RuntimeError, ValueError, subprocess.SubprocessError) as err:
             oids = [str(r["obligation_id"]) for r in valid_records]
             return {
@@ -1634,15 +1770,13 @@ def qualify_smt_trial(root: Path, *, replay_rocq: bool = True) -> dict[str, obje
     if audit_solver_license_metadata(clean_meta):
         raise RuntimeError("clean-room Apache-2.0 metadata unexpectedly tripped license audit")
 
+    farkas_rec = next(r for r in records if r["obligation_id"] == "first_slice.framing_payload_bound")
+    rup_rec = next(r for r in records if r["obligation_id"] == "first_slice.framing_payload_bitblast_u8")
     if replay_rocq:
-        rocq_replay = _run_rocq_replay_timed(root, records)
-        farkas_rec = next(r for r in records if r["obligation_id"] == "first_slice.framing_payload_bound")
-        rup_rec = next(r for r in records if r["obligation_id"] == "first_slice.framing_payload_bitblast_u8")
-        farkas_cold, farkas_warm = _measure_single_obligation_replay(root, farkas_rec)
-        rup_cold, rup_warm = _measure_single_obligation_replay(root, rup_rec)
+        rocq_replay, (farkas_cold, farkas_warm), (rup_cold, rup_warm) = _run_batched_rocq_replay_timed(
+            root, records, farkas_rec, rup_rec,
+        )
     else:
-        farkas_rec = next(r for r in records if r["obligation_id"] == "first_slice.framing_payload_bound")
-        rup_rec = next(r for r in records if r["obligation_id"] == "first_slice.framing_payload_bitblast_u8")
         farkas_cold = 0.0
         farkas_warm = 0.0
         rup_cold = 0.0

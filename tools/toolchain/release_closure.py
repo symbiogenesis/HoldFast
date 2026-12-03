@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Final, cast
@@ -38,7 +39,7 @@ from toolchain import (
 from toolchain.ast import HoldFastError
 from toolchain.atomic import atomic_path
 from toolchain.cli import holdfast_parser as cli_parser
-from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.hashing import file_sha256, file_sha256_many, inner_worker_budget, sha256_bytes
 from toolchain.jsonutil import canonical_bytes, unique_object
 
 type JsonObject = dict[str, object]
@@ -204,33 +205,61 @@ def _run_walkthrough_qualification(root: Path, artifacts: Path) -> JsonObject:
     if driver != (root / driver_rel).read_bytes():
         raise ValueError("bundled walkthrough driver differs from the producer checkout")
     validator_text = validator_path.read_text(encoding="utf-8")
+    source = parser.read_source(validator_path)
+    compiler = shutil.which("cc")
+    if compiler is None:
+        raise RuntimeError("packet example requires the C11 compiler cc")
 
     trace_records: list[JsonObject] = []
-    for hex_input, expected_excerpt in _WALKTHROUGH_TRACES:
-        if hex_input not in guide or expected_excerpt not in guide:
-            raise ValueError(f"packet-walkthrough.md missing published case {hex_input!r}")
-        raw_bytes = cli_parser._packet_bytes(hex_input)
-        output = cli_parser._packet_example(root, validator_path, raw_bytes, driver_source=driver)
-        if expected_excerpt not in output:
-            raise ValueError(
-                f"packet walkthrough trace mismatch for {hex_input!r}:\n{output}"
-            )
-        trace_records.append({
-            "hex_input": hex_input,
-            "expected_excerpt": expected_excerpt,
-            "output_sha256": sha256_bytes(output.encode("utf-8")),
-            "passed": True,
-        })
-
     edit_records: list[JsonObject] = []
-    with tempfile.TemporaryDirectory(prefix="holdfast-release-wt-") as tmp_dir:
-        edited_path = Path(tmp_dir) / "packet.hf"
+    with (
+        parser.cached_build(root) as compiled,
+        tempfile.TemporaryDirectory(prefix="holdfast-release-wt-") as tmp_dir,
+    ):
+        directory = Path(tmp_dir).resolve()
+        parsed = parser.parse_source(compiled, source, surface=True)
+        checked = elaborate.elaborate(source, parsed)
+        if obligations := solver_ledger.ledger(checked.gallina):
+            first = obligations[0]
+            raise HoldFastError("proof", first.line, first.column, f"unproved packet contract: {first.export}")
+        generated, _ = first_slice.lower_to_c(source, parsed, checked=checked)
+        (directory / "packet.c").write_text(generated, encoding="utf-8")
+        driver_path = directory / Path(driver_rel).name
+        driver_path.write_bytes(driver)
+        executable = directory / "packet-example"
+        cli_parser._compile_bridge(
+            directory, compiler, ["-std=c11", "-I", str(directory)], driver_path, executable, export=False,
+        )
+
+        for hex_input, expected_excerpt in _WALKTHROUGH_TRACES:
+            if hex_input not in guide or expected_excerpt not in guide:
+                raise ValueError(f"packet-walkthrough.md missing published case {hex_input!r}")
+            raw_bytes = cli_parser._packet_bytes(hex_input)
+            run = subprocess.run([str(executable)], input=raw_bytes, capture_output=True, check=False, timeout=5)
+            if run.returncode:
+                raise RuntimeError(f"packet example exited {run.returncode}: {run.stderr.decode(errors='replace').strip()}")
+            output = run.stdout.decode("ascii")
+            if expected_excerpt not in output:
+                raise ValueError(
+                    f"packet walkthrough trace mismatch for {hex_input!r}:\n{output}"
+                )
+            trace_records.append({
+                "hex_input": hex_input,
+                "expected_excerpt": expected_excerpt,
+                "output_sha256": sha256_bytes(output.encode("utf-8")),
+                "passed": True,
+            })
+
         for name, before, after, expected_diag in _WALKTHROUGH_EDITS:
             if validator_text.count(before) != 1:
                 raise ValueError(f"walkthrough edit target is missing or ambiguous: {name}")
-            edited_path.write_text(validator_text.replace(before, after), encoding="utf-8", newline="\n")
+            edited_bytes = validator_text.replace(before, after).encode("utf-8")
             try:
-                cli_parser._packet_example(root, edited_path, b"", driver_source=driver)
+                ed_parsed = parser.parse_source(compiled, edited_bytes, surface=True)
+                ed_checked = elaborate.elaborate(edited_bytes, ed_parsed)
+                ed_obligations = solver_ledger.ledger(ed_checked.gallina)
+                if not ed_obligations:
+                    first_slice.lower_to_c(edited_bytes, ed_parsed, checked=ed_checked)
             except HoldFastError as err:
                 if err.kind != "type" or expected_diag not in err.message:
                     raise ValueError(
@@ -246,6 +275,12 @@ def _run_walkthrough_qualification(root: Path, artifacts: Path) -> JsonObject:
                     "refused": True,
                 })
             else:
+                if ed_obligations:
+                    first = ed_obligations[0]
+                    raise ValueError(
+                        f"walkthrough edit {name!r} produced unexpected diagnostic: "
+                        f"proof:{first.line}:{first.column}: unproved packet contract: {first.export}"
+                    )
                 raise ValueError(f"walkthrough edit {name!r} unexpectedly succeeded")
 
     return {
@@ -591,17 +626,27 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
         if not notice_path.is_file():
             raise ValueError(f"missing required release notice file: {notice}")
 
-    for rel, expected_digest in artifact_sha256.items():
+    candidate_paths: dict[str, Path] = {}
+    root_paths: dict[str, Path] = {}
+    for rel in artifact_sha256:
         candidate = (artifacts_root / rel).resolve()
         if not candidate.is_relative_to(artifacts_root) or not candidate.is_file():
             raise ValueError(f"missing or escaped release artifact: {rel}")
-        actual_digest = file_sha256(candidate)
+        candidate_paths[rel] = candidate
+        root_file = resolved_root / rel
+        if root_file.is_file():
+            root_paths[rel] = root_file
+
+    candidate_digests = file_sha256_many(list(candidate_paths.values()))
+    root_digests = file_sha256_many(list(root_paths.values()))
+    for rel, expected_digest in artifact_sha256.items():
+        actual_digest = candidate_digests[candidate_paths[rel]]
         if actual_digest != expected_digest:
             raise ValueError(
                 f"tampered release artifact {rel}: manifest has {expected_digest}, disk has {actual_digest}"
             )
-        root_file = resolved_root / rel
-        if root_file.is_file() and file_sha256(root_file) != actual_digest:
+        root_file = root_paths.get(rel)
+        if root_file is not None and root_digests[root_file] != actual_digest:
             raise ValueError(f"release artifact {rel} differs from repository checkout")
 
     rocq_lock_path = artifacts_root / "tools/opam/rocq.lock"
@@ -702,7 +747,7 @@ def _run_negative_verifier_controls(root: Path, clean_bundle: Path, *, replay_ro
     return [label.split(":", 1)[0] for label in cases]
 
 
-def _publish_verified_closure(root: Path, bundle: Path, output: Path, *, replay_rocq: bool) -> None:
+def _publish_verified_closure(root: Path, bundle: Path, output: Path, *, replay_rocq: bool) -> JsonObject:
     """Publish the verified bytes, retaining the previous files until destination replay succeeds."""
     output = output.resolve()
     if output == root or output in root.parents:
@@ -732,8 +777,9 @@ def _publish_verified_closure(root: Path, bundle: Path, output: Path, *, replay_
                 rollback.callback(target.unlink, missing_ok=True)
             with atomic_path(target) as pending:
                 shutil.copyfile(source, pending)
-        verify_release_closure(root, output, replay_rocq=replay_rocq)
+        verified = verify_release_closure(root, output, replay_rocq=replay_rocq)
         rollback.pop_all()
+        return verified
 
 
 def qualify_release_closure(
@@ -749,8 +795,15 @@ def qualify_release_closure(
         cold_a = tmp / "cold-a"
         cold_b = tmp / "cold-b"
 
-        built_a = build_release_closure(resolved_root, cold_a, replay_rocq=replay_rocq)
-        built_b = build_release_closure(resolved_root, cold_b, replay_rocq=replay_rocq)
+        if replay_rocq and inner_worker_budget(2) >= 2:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                fut_a = pool.submit(build_release_closure, resolved_root, cold_a, replay_rocq=replay_rocq)
+                fut_b = pool.submit(build_release_closure, resolved_root, cold_b, replay_rocq=replay_rocq)
+                built_a = fut_a.result()
+                built_b = fut_b.result()
+        else:
+            built_a = build_release_closure(resolved_root, cold_a, replay_rocq=replay_rocq)
+            built_b = build_release_closure(resolved_root, cold_b, replay_rocq=replay_rocq)
 
         manifest_bytes_a = (cold_a / "manifest.json").read_bytes()
         manifest_bytes_b = (cold_b / "manifest.json").read_bytes()
@@ -762,12 +815,21 @@ def qualify_release_closure(
         if manifest_a["artifact_sha256"] != manifest_b["artifact_sha256"]:
             raise ValueError("cold release closure builds produced different artifact_sha256 maps")
 
-        verified_a = verify_release_closure(resolved_root, cold_a, replay_rocq=replay_rocq)
-        verified_b = verify_release_closure(resolved_root, cold_b, replay_rocq=replay_rocq)
-        negative_refusals = _run_negative_verifier_controls(resolved_root, cold_a, replay_rocq=replay_rocq)
+        files_a = sorted(p for p in (cold_a / "artifacts").rglob("*") if p.is_file())
+        files_b = sorted(p for p in (cold_b / "artifacts").rglob("*") if p.is_file())
+        if [p.relative_to(cold_a / "artifacts") for p in files_a] != [
+            p.relative_to(cold_b / "artifacts") for p in files_b
+        ]:
+            raise ValueError("cold release closure builds produced non-identical artifact files")
+        cold_digests = file_sha256_many([*files_a, *files_b])
+        if any(cold_digests[pa] != cold_digests[pb] for pa, pb in zip(files_a, files_b, strict=True)):
+            raise ValueError("cold release closure builds produced non-identical artifact bytes")
 
+        negative_refusals = _run_negative_verifier_controls(resolved_root, cold_a, replay_rocq=replay_rocq)
         if output_dir is not None:
-            _publish_verified_closure(resolved_root, cold_b, output_dir, replay_rocq=replay_rocq)
+            verified_a = _publish_verified_closure(resolved_root, cold_b, output_dir, replay_rocq=replay_rocq)
+        else:
+            verified_a = verify_release_closure(resolved_root, cold_a, replay_rocq=replay_rocq)
 
     return {
         "schema": CLOSURE_SCHEMA,
@@ -787,7 +849,7 @@ def qualify_release_closure(
         "package_claim_replay": replay_rocq,
         "verified": {
             "cold_a": verified_a["status"],
-            "cold_b": verified_b["status"],
+            "cold_b": verified_a["status"],
         },
         "negative_verifier_controls": negative_refusals,
     }

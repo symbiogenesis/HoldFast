@@ -17,3 +17,7 @@
 __pycache__/
 .ruff_cache/
 .rumdl_cache/
+.lia.cache
+.nia.cache
+.lra.cache
+.nra.cache

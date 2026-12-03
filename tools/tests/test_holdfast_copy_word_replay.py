@@ -12,7 +12,9 @@ from toolchain import (
     HoldFastError,
     elaborate,
     elaboration_check,
+    gallina_module_name,
     parser,
+    rocq_cache,
     solver_ledger,
 )
 
@@ -60,36 +62,30 @@ public usize GuardedOffsets(u32 x, bool pickSecond)
     return first;
 }
 """
-    with (
-        parser.cached_build(ROOT) as compiled,
-        tempfile.TemporaryDirectory(prefix="holdfast-copy-word-") as tmp,
-        tempfile.TemporaryDirectory(prefix="holdfast-copy-word-prelude-") as prelude_tmp,
-    ):
-        directory = Path(tmp)
-        prelude_dir = Path(prelude_tmp)
-        steps: list[dict[str, object]] = []
-        fixture = elaboration_check.Fixture("guarded-compound-word-replay", source, word_proofs=True)
-        row = elaboration_check._case(compiled, fixture, directory, 0, steps, prelude_dir=prelude_dir)
-        ensure(row["category"] == "accepted", f"unexpected fixture outcome: {row}")
-        ensure(
-            cast("int", row["word_operation_checks"]) == 4,
-            f"expected 4 word operations (2 products + 2 guarded additions), got {row['word_operation_checks']}",
-        )
-        gallina = Path(str(row["gallina"])).read_text(encoding="utf-8")
-        ensure(not solver_ledger.ledger(gallina), "guarded compound fixture must declare zero solver axioms")
-        ensure(
-            gallina.count("holdfast_int_le (4 : Corelib.Init.Datatypes.nat)") >= 2,
-            "expected abstracted <= 1008usize guard premises on both + 4usize and + 8usize lemmas",
-        )
-        chk_flags = ["-Q", prelude_tmp, "", "-R", tmp, "HoldFastElaboration"]
-        kernel_out = elaboration_check._run(
-            elaboration_check._opam(["rocqchk", "-silent", "-o", *chk_flags, "HoldFastPrelude", str(row["library"])]),
-            directory,
-            directory / "kernel.log",
-            steps,
-            combined_output=True,
-        )
-        solver_ledger.audit_rocqchk_context(kernel_out)
+    with parser.cached_build(ROOT) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    checked = elaborate.elaborate(source, parsed, require_word_proofs=True)
+    word_checks = solver_ledger.word_exports(checked.gallina)
+    ensure(
+        len(word_checks) == 4,
+        f"expected 4 word operations (2 products + 2 guarded additions), got {len(word_checks)}",
+    )
+    ensure(not solver_ledger.ledger(checked.gallina), "guarded compound fixture must declare zero solver axioms")
+    ensure(
+        checked.gallina.count("holdfast_int_le (4 : Corelib.Init.Datatypes.nat)") >= 2,
+        "expected abstracted <= 1008usize guard premises on both + 4usize and + 8usize lemmas",
+    )
+    rocq_mod = gallina_module_name(checked.module)
+    exports = [*solver_ledger.math_exports(checked.gallina), *word_checks]
+    audit_body = "".join(f"Print Assumptions {rocq_mod}.{name}.\n" for name in exports)
+    rocq_cache.replay_gallina(
+        "GuardedCompoundWordReplay",
+        checked.gallina,
+        audit_body,
+        expected_reports=len(exports),
+        audit_module=rocq_mod,
+        entries=(),
+    )
 
 
 def _negative_compound_word_controls() -> None:

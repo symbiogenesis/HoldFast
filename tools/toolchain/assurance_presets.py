@@ -5,7 +5,6 @@ using [packages](packages.py), [solver ledgers](solver_ledger.py) and [Rocq cach
 
 import hashlib
 import json
-import os
 import re
 import subprocess
 import tomllib
@@ -20,6 +19,7 @@ from toolchain import packages, parser, proofenv, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError
 from toolchain.elaborate_types import PROOF_PRELUDE, CheckedElaboration
+from toolchain.hashing import inner_worker_budget
 from toolchain.jsonutil import canonical_bytes, exceeds_nesting, unique_object
 
 Preset = Literal["safe", "contracted", "complete"]
@@ -785,7 +785,7 @@ def _replay_outputs_in_rocq(
                 return "", f"Rocq compilation failed for module '{mod_name}': {detail[-1000:]}"
             return compiled.stdout, None
 
-        workers = min(max(1, len(tasks)), os.process_cpu_count() or 1)
+        workers = inner_worker_budget(max(1, len(tasks)))
         compiled_units: dict[str, Future[tuple[str, str | None]]] = {}
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for mod_name, (stem, dependencies, _) in tasks.items():

@@ -119,7 +119,6 @@ def _package_and_rocq_replay() -> None:
         allowed_axioms=(),
         audit_filename="AuditOpaqueLoanTrial.v",
         prefix="holdfast-q25fg-audit-",
-        use_cache=False,
     )
     ensure(not axioms, f"opaque_loan_trial.v reported unexpected axioms: {axioms}")
     ensure(compile_ns > 0 and chk_ns > 0, "expected positive Rocq compile and rocqchk timings")

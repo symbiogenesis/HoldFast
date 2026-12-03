@@ -410,7 +410,8 @@ def _help_and_dispatch_controls() -> None:
 
 
 def _qualify_copy_service_cli_end_to_end() -> None:
-    code, out, err = _invoke(["qualify-copy-service", "--no-rocq"])
+    ccomp_args = ["--ccomp", str(VERIFIEDOS_CCOMP)] if VERIFIEDOS_CCOMP.is_file() else []
+    code, out, err = _invoke(["qualify-copy-service", "--no-rocq", *ccomp_args])
     ensure(code == 0 and not err, f"qualify-copy-service --no-rocq failed ({code}): {err}")
     payload = json.loads(out)
     ensure(payload.get("schema") == 1 and payload.get("item") == "Q25bb" and payload.get("accepted") is True,
@@ -419,10 +420,7 @@ def _qualify_copy_service_cli_end_to_end() -> None:
     ensure(all(entry.get("caught") is True for entry in faults.values()), f"uncaught fault controls: {faults!r}")
 
     if VERIFIEDOS_CCOMP.is_file():
-        code_cc, out_cc, err_cc = _invoke(["qualify-copy-service", "--no-rocq", "--ccomp", str(VERIFIEDOS_CCOMP)])
-        ensure(code_cc == 0 and not err_cc, f"qualify-copy-service --ccomp failed ({code_cc}): {err_cc}")
-        cc_payload = json.loads(out_cc)
-        compcert = cast("dict[str, object]", cast("dict[str, object]", cc_payload["frozen_c_client"])["compcert"])
+        compcert = cast("dict[str, object]", cast("dict[str, object]", payload["frozen_c_client"])["compcert"])
         ensure(
             compcert.get("available") is True
             and compcert.get("exit_code") == 0
@@ -432,7 +430,8 @@ def _qualify_copy_service_cli_end_to_end() -> None:
 
 
 def _check_two_phase_and_release_effects_cli_end_to_end() -> None:
-    code, out, err = _invoke(["check-two-phase-lowering", "--no-rocq"])
+    ccomp_args = ["--ccomp", str(VERIFIEDOS_CCOMP)] if VERIFIEDOS_CCOMP.is_file() else []
+    code, out, err = _invoke(["check-two-phase-lowering", "--no-rocq", *ccomp_args])
     ensure(code == 0 and not err, f"check-two-phase-lowering --no-rocq failed ({code}): {err}")
     tp_payload = json.loads(out)
     ensure(tp_payload.get("schema") == 1 and tp_payload.get("item") == "Q25cd" and tp_payload.get("accepted") is True,
@@ -441,10 +440,7 @@ def _check_two_phase_and_release_effects_cli_end_to_end() -> None:
     ensure(len(cast("list[object]", tp_payload["negative_controls"])) == 4, "expected 4 negative controls")
 
     if VERIFIEDOS_CCOMP.is_file():
-        code_cc, out_cc, err_cc = _invoke(["check-two-phase-lowering", "--no-rocq", "--ccomp", str(VERIFIEDOS_CCOMP)])
-        ensure(code_cc == 0 and not err_cc, f"check-two-phase-lowering --ccomp failed ({code_cc}): {err_cc}")
-        cc_payload = json.loads(out_cc)
-        csail = cast("dict[str, object]", cast("dict[str, object]", cc_payload["execution"])["compcert_sail"])
+        csail = cast("dict[str, object]", cast("dict[str, object]", tp_payload["execution"])["compcert_sail"])
         ensure(
             csail.get("available") is True
             and csail.get("exit_code") == 0
@@ -464,10 +460,11 @@ def _check_two_phase_and_release_effects_cli_end_to_end() -> None:
 def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
     first_slice_hf = ROOT / "examples" / "first_slice.hf"
     copy_service_hf = ROOT / "examples" / "copy_service.hf"
+    ccomp_args = ["--ccomp", str(VERIFIEDOS_CCOMP)] if VERIFIEDOS_CCOMP.is_file() else []
     with tempfile.TemporaryDirectory(prefix="holdfast-vos-dwarf-insp-") as temporary:
         temp_dir = Path(temporary)
         dwarf_dir = temp_dir / "sync_dwarf"
-        code, out, err = _invoke(["emit-sync-dwarf", str(first_slice_hf), "--output", str(dwarf_dir)])
+        code, out, err = _invoke(["emit-sync-dwarf", str(first_slice_hf), "--output", str(dwarf_dir), *ccomp_args])
         ensure(code == 0 and not err, f"emit-sync-dwarf failed ({code}): {err}")
         dw_payload = json.loads(out)
         ensure(
@@ -535,18 +532,7 @@ def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
                f"expected unsupported-operation refusal: {bad_payload!r}")
 
         if VERIFIEDOS_CCOMP.is_file():
-            dwarf_cc_dir = temp_dir / "sync_dwarf_ccomp"
-            code_dwcc, out_dwcc, err_dwcc = _invoke([
-                "emit-sync-dwarf",
-                str(first_slice_hf),
-                "--output",
-                str(dwarf_cc_dir),
-                "--ccomp",
-                str(VERIFIEDOS_CCOMP),
-            ])
-            ensure(code_dwcc == 0 and not err_dwcc, f"emit-sync-dwarf --ccomp failed ({code_dwcc}): {err_dwcc}")
-            dwcc_payload = json.loads(out_dwcc)
-            dw_ccomp = cast("dict[str, object]", dwcc_payload["ccomp"])
+            dw_ccomp = cast("dict[str, object]", dw_payload["ccomp"])
             ensure(dw_ccomp.get("available") is True and dw_ccomp.get("exit_code") == 0,
                    f"unexpected emit-sync-dwarf ccomp block: {dw_ccomp!r}")
 
@@ -569,7 +555,7 @@ def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
                 ensure(cc_compile.get("exit_code") == 0, f"lower-sync --ccomp bad exit on {label}: {cc_compile!r}")
 
 
-def _phase2_readiness_cli_end_to_end() -> None:
+def _phase2_lowering_and_graded_cli_end_to_end() -> None:
     ccomp_args = ["--ccomp", str(VERIFIEDOS_CCOMP)] if VERIFIEDOS_CCOMP.is_file() else []
 
     code_fe, out_fe, err_fe = _invoke(["check-frontend-correspondence", "--no-rocq", *ccomp_args])
@@ -595,6 +581,10 @@ def _phase2_readiness_cli_end_to_end() -> None:
         f"bad gc: {gc_payload!r}",
     )
 
+
+def _phase2_meta_and_extensions_cli_end_to_end() -> None:
+    ccomp_args = ["--ccomp", str(VERIFIEDOS_CCOMP)] if VERIFIEDOS_CCOMP.is_file() else []
+
     code_hyg, out_hyg, err_hyg = _invoke(["check-hygiene", "--no-rocq"])
     ensure(code_hyg == 0 and not err_hyg, f"check-hygiene failed ({code_hyg}): {err_hyg}")
     hyg_payload = json.loads(out_hyg)
@@ -614,6 +604,8 @@ def _phase2_readiness_cli_end_to_end() -> None:
     ec_payload = json.loads(out_ec)
     ensure(ec_payload.get("accepted") is True and ec_payload.get("items") == ["Q25bg", "Q25bi", "Q25bl"], f"bad ec: {ec_payload!r}")
 
+
+def _phase2_release_and_handoff_cli_end_to_end() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-vos-phase2-cli-") as temporary:
         temp_dir = Path(temporary)
         closure_dir = temp_dir / "release-closure"
@@ -687,8 +679,18 @@ def cases() -> list[Case]:
             lane="toolchain",
         ),
         Case(
-            "holdfast-parser phase-2 VerifiedOS readiness subcommands end-to-end",
-            _phase2_readiness_cli_end_to_end,
+            "holdfast-parser phase-2 lowering and graded readiness subcommands end-to-end",
+            _phase2_lowering_and_graded_cli_end_to_end,
+            lane="toolchain",
+        ),
+        Case(
+            "holdfast-parser phase-2 meta and extension readiness subcommands end-to-end",
+            _phase2_meta_and_extensions_cli_end_to_end,
+            lane="toolchain",
+        ),
+        Case(
+            "holdfast-parser phase-2 release and handoff readiness subcommands end-to-end",
+            _phase2_release_and_handoff_cli_end_to_end,
             lane="toolchain",
         ),
     ]
