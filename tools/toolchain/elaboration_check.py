@@ -1775,6 +1775,19 @@ definition i32 Previous(i32 value) requires value != i32.Min => value + -1i32;
         (b"value + -1i32", f"forall x, holdfast_int_ne 7 x {word(7, '80000000')} = true -> "
          f"holdfast_int_chk_add 7 x {word(7, 'ffffffff')} = holdfast_Result_Ok _ _ (holdfast_d5_Previous x)"),
     ))
+    widened_product = Fixture("widened-word-multiplication", b"""module WidenedProduct;
+const usize Stride = 16usize;
+const usize LargestFactor = 4294967297usize;
+definition usize Offset(u32 slot) => usize.From(slot) * Stride;
+definition usize Last(u32 slot) => LargestFactor * usize.From(slot);
+""", word_proofs=True, word_expectations=(
+        (b"usize.From(slot) * Stride",
+         "forall slot, holdfast_int_chk_mul 4 (holdfast_int_from 2 4 slot) holdfast_d0_Stride = "
+         "holdfast_Result_Ok _ _ (holdfast_d2_Offset slot)"),
+        (b"LargestFactor * usize.From(slot)",
+         "forall slot, holdfast_int_chk_mul 4 holdfast_d1_LargestFactor (holdfast_int_from 2 4 slot) = "
+         "holdfast_Result_Ok _ _ (holdfast_d3_Last slot)"),
+    ))
     wide_refusals = (
         ("wide-add-overflow", "definition u32 Next(u32 x) requires x <= u32.Max => x + 1u32;", "type"),
         ("wide-zero-divisor", "definition i64 Rem(i64 x, i64 d) => x % d;", "type"),
@@ -1828,7 +1841,10 @@ definition Nat Last() => Tag[2];
                                 "@eq_rect _ (holdfast_d1_TagBytes tt) (fun bytes => holdfast_Fin (S (holdfast_d5_ApplyTag bytes 11))) "
                                 "(holdfast_fzero 206) holdfast_d2_Tag holdfast_d2_Tag_freeze = holdfast_fzero 206"),
                            ))
-    return (arithmetic, symbolic_wide, widened_byte_shift, named_words,
+    return (arithmetic, symbolic_wide, widened_byte_shift, named_words, widened_product,
+            Fixture("widened-word-multiplication-overflow",
+                    widened_product.source.replace(b"4294967297usize", b"4294967298usize"),
+                    "type", word_proofs=True, refusal_contains="integer multiplication on 'usize' may overflow"),
             Fixture("named-static-word-overflow", named_words.source.replace(b"1008usize", b"usize.Max"),
                     "type", word_proofs=True, refusal_contains="may overflow"),
             Fixture("widened-byte-shift-overflow", widened_byte_shift.source.replace(b"24usize", b"25usize"),

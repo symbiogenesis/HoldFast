@@ -4350,17 +4350,24 @@ Proof.
     destruct x, y, c; cbn [holdfast_xorb holdfast_or holdfast_and holdfast_not digit] in *;
       rewrite IH by (exact L || (cbn [digit]; lia)); cbn [digit]; lia.
 Qed.
+Lemma add_value : forall a b, holdfast_bits_len a = holdfast_bits_len b ->
+  big a 0 + big b 0 < capacity (holdfast_bits_len a) ->
+  big (holdfast_bits_add a b) 0 = big a 0 + big b 0.
+Proof.
+  intros a b L B. unfold holdfast_bits_add.
+  change 0 with (little holdfast_bnil). rewrite <- !rev_value. unfold holdfast_bits_rev.
+  rewrite holdfast_bits_rev_acc_rev. cbn [holdfast_bits_rev_acc]. rewrite little_sum.
+  - cbn [digit]; lia.
+  - change (holdfast_bits_len (holdfast_bits_rev a) = holdfast_bits_len (holdfast_bits_rev b)).
+    now rewrite !holdfast_bits_rev_length.
+  - rewrite !rev_value, holdfast_bits_rev_acc_length, HoldFastNat.add_0_r. cbn [little digit]; lia.
+Qed.
 Lemma sum : forall tag a b,
   unsigned tag a + unsigned tag b < capacity (holdfast_tag_bits tag) ->
   unsigned tag (holdfast_int_add tag a b) = unsigned tag a + unsigned tag b.
 Proof.
-  intros tag a b H. unfold unsigned in *. rewrite holdfast_int_add_bits. unfold holdfast_bits_add.
-  change 0 with (little holdfast_bnil). rewrite <- !rev_value. unfold holdfast_bits_rev.
-  rewrite holdfast_bits_rev_acc_rev. cbn [holdfast_bits_rev_acc]. rewrite little_sum.
-  - cbn [digit]. lia.
-  - change (holdfast_bits_len (holdfast_bits_rev (holdfast_int_bits tag a)) = holdfast_bits_len (holdfast_bits_rev (holdfast_int_bits tag b))). now rewrite !holdfast_bits_rev_length, !holdfast_int_width.
-  - rewrite !rev_value, holdfast_bits_rev_acc_length, holdfast_int_width, HoldFastNat.add_0_r.
-    cbn [little digit]. lia.
+  intros tag a b H. unfold unsigned in *. rewrite holdfast_int_add_bits.
+  apply add_value; now rewrite !holdfast_int_width.
 Qed.
 Lemma add_ok : forall tag a b, holdfast_tag_signed tag = false ->
   unsigned tag a + unsigned tag b < capacity (holdfast_tag_bits tag) ->
@@ -4483,6 +4490,121 @@ Lemma zero_value : forall bs, big (holdfast_bits_zero_like bs) 0 = 0.
 Proof.
   induction bs; [reflexivity |].
   change (big (holdfast_bits_zero_like bs) 0 = 0). exact IHbs.
+Qed.
+Lemma capacity_positive : forall n, 1 <= capacity n.
+Proof. induction n; cbn [capacity]; lia. Qed.
+Lemma capacity_add : forall n m, capacity (n + m)%nat = capacity n * capacity m.
+Proof. induction n; intro m; cbn [capacity Nat.add]; [lia | rewrite IHn; lia]. Qed.
+Lemma pad_length : forall n xs,
+  holdfast_bits_len (holdfast_bits_pad n false xs) = (n + holdfast_bits_len xs)%nat.
+Proof. induction n; intro xs; cbn [holdfast_bits_pad holdfast_bits_len Nat.add]; congruence. Qed.
+Lemma pad_value : forall n xs, big (holdfast_bits_pad n false xs) 0 = big xs 0.
+Proof. induction n; intro xs; [reflexivity | apply IHn]. Qed.
+Lemma bits_value_inj : forall a b, holdfast_bits_len a = holdfast_bits_len b ->
+  big a 0 = big b 0 -> a = b.
+Proof.
+  induction a as [|x a IH]; intros [|y b] L V; try discriminate; [reflexivity |].
+  injection L as L. cbn [big] in V.
+  rewrite (big_prefix a (2 * 0 + digit x)), (big_prefix b (2 * 0 + digit y)), L in V.
+  pose proof (big_range a) as A. rewrite L in A. pose proof (big_range b) as B.
+  destruct x, y; cbn [digit] in V; try (exfalso; lia).
+  all: f_equal; apply IH; [exact L | lia].
+Qed.
+Lemma snoc_length : forall xs b,
+  holdfast_bits_len (holdfast_bits_snoc xs b) = S (holdfast_bits_len xs).
+Proof. induction xs as [|x xs IH]; intro b; cbn [holdfast_bits_snoc holdfast_bits_len]; congruence. Qed.
+Lemma big_snoc : forall xs b p, big (holdfast_bits_snoc xs b) p = 2 * big xs p + digit b.
+Proof. induction xs as [|x xs IH]; intros; cbn [holdfast_bits_snoc big]; [reflexivity | apply IH]. Qed.
+Lemma shl_length : forall xs, holdfast_bits_len (holdfast_bits_shl1 xs) = holdfast_bits_len xs.
+Proof. destruct xs; cbn [holdfast_bits_shl1 holdfast_bits_len]; auto using snoc_length. Qed.
+Lemma shl_value : forall xs, 2 * big xs 0 < capacity (holdfast_bits_len xs) ->
+  big (holdfast_bits_shl1 xs) 0 = 2 * big xs 0.
+Proof.
+  intros [|x xs] H; [reflexivity |]. cbn [holdfast_bits_shl1 holdfast_bits_len big capacity] in *.
+  rewrite big_snoc. rewrite (big_prefix xs (2 * 0 + digit x)) in H |- *.
+  pose proof (big_range xs). destruct x; cbn [digit] in *; lia.
+Qed.
+Lemma add_length : forall a b, holdfast_bits_len a = holdfast_bits_len b ->
+  holdfast_bits_len (holdfast_bits_add a b) = holdfast_bits_len a.
+Proof.
+  intros a b L. unfold holdfast_bits_add.
+  rewrite holdfast_bits_rev_length, holdfast_bits_add_lsb_length; now rewrite !holdfast_bits_rev_length.
+Qed.
+Lemma zero_length : forall xs, holdfast_bits_len (holdfast_bits_zero_like xs) = holdfast_bits_len xs.
+Proof. unfold holdfast_bits_zero_like. induction xs; cbn [holdfast_bits_fill holdfast_bits_len]; congruence. Qed.
+Lemma mul_acc_length : forall b a acc, holdfast_bits_len acc = holdfast_bits_len a ->
+  holdfast_bits_len (holdfast_bits_mul_acc b a acc) = holdfast_bits_len a.
+Proof.
+  induction b as [|x b IH]; intros a acc L; cbn [holdfast_bits_mul_acc]; [exact L |].
+  apply IH. destruct x; [rewrite add_length |]; now rewrite shl_length.
+Qed.
+Lemma mul_length : forall a b, holdfast_bits_len (holdfast_bits_mul a b) = holdfast_bits_len a.
+Proof. intros; apply mul_acc_length, zero_length. Qed.
+Lemma mul_acc_value : forall b a acc, holdfast_bits_len acc = holdfast_bits_len a ->
+  big b 0 * big a 0 + capacity (holdfast_bits_len b) * big acc 0 < capacity (holdfast_bits_len a) ->
+  big (holdfast_bits_mul_acc b a acc) 0 =
+    big b 0 * big a 0 + capacity (holdfast_bits_len b) * big acc 0.
+Proof.
+  induction b as [|x b IH]; intros a acc L B; cbn [holdfast_bits_mul_acc big holdfast_bits_len capacity] in *.
+  - lia.
+  - rewrite (big_prefix b (2 * 0 + digit x)) in B |- *.
+    pose proof (big_range a) as A. pose proof (big_range b) as R.
+    pose proof (big_range acc) as C. pose proof (capacity_positive (holdfast_bits_len b)) as P.
+    assert (S : 2 * big acc 0 < capacity (holdfast_bits_len acc)) by (rewrite L; destruct x; cbn [digit] in *; nia).
+    pose proof (shl_value _ S) as E. pose proof (shl_length acc) as LS.
+    destruct x; cbn [digit] in *.
+    + assert (L' : holdfast_bits_len (holdfast_bits_shl1 acc) = holdfast_bits_len a) by congruence.
+      assert (V : big (holdfast_bits_add (holdfast_bits_shl1 acc) a) 0 = 2 * big acc 0 + big a 0).
+      { rewrite add_value, E; [reflexivity | exact L' | rewrite L', E; nia]. }
+      rewrite IH, V; [nia | now rewrite add_length by exact L' | rewrite V; nia].
+    + rewrite IH, E; [nia | congruence | rewrite E; nia].
+Qed.
+Lemma mul_value : forall a b,
+  big a 0 * big b 0 < capacity (holdfast_bits_len a) ->
+  big (holdfast_bits_mul a b) 0 = big a 0 * big b 0.
+Proof.
+  intros a b B. unfold holdfast_bits_mul. rewrite mul_acc_value by (apply zero_length || (rewrite zero_value; nia)).
+  rewrite zero_value. nia.
+Qed.
+Lemma mul_ok : forall tag a b, holdfast_tag_signed tag = false ->
+  unsigned tag a * unsigned tag b < capacity (holdfast_tag_bits tag) ->
+  holdfast_int_chk_mul tag a b = holdfast_Result_Ok _ _ (holdfast_int_mul tag a b).
+Proof.
+  intros tag a b S H. unfold unsigned in H. rewrite <- (holdfast_int_width tag a) in H.
+  unfold holdfast_int_chk_mul, holdfast_bits_mul_overflows, holdfast_bits_extend. rewrite S. cbn [holdfast_and].
+  assert (E : forall x y, big x 0 * big y 0 < capacity (holdfast_bits_len x) ->
+    holdfast_bits_pad (holdfast_bits_len (holdfast_bits_mul x y)) false (holdfast_bits_mul x y) =
+    holdfast_bits_mul (holdfast_bits_pad (holdfast_bits_len x) false x)
+                      (holdfast_bits_pad (holdfast_bits_len y) false y)).
+  { intros x y B. apply bits_value_inj.
+    - rewrite (mul_length (holdfast_bits_pad (holdfast_bits_len x) false x)), !pad_length.
+      now rewrite (mul_length x y).
+    - rewrite pad_value, (mul_value x y B), mul_value, !pad_value; [reflexivity |].
+      rewrite !pad_value, pad_length, capacity_add. pose proof (capacity_positive (holdfast_bits_len x)). nia. }
+  now rewrite E, holdfast_bits_eqb_refl by exact H.
+Qed.
+Lemma take_length : forall n xs,
+  holdfast_bits_len (holdfast_bits_take_lsb n false xs) = n.
+Proof. induction n; intros [|x xs]; cbn [holdfast_bits_take_lsb holdfast_bits_len]; auto. Qed.
+Lemma take_value : forall n xs, (holdfast_bits_len xs <= n)%nat ->
+  little (holdfast_bits_take_lsb n false xs) = little xs.
+Proof.
+  induction n; intros [|x xs] L; cbn [holdfast_bits_len holdfast_bits_take_lsb little] in *; try reflexivity.
+  - lia.
+  - rewrite (IHn holdfast_bnil) by (cbn; lia). reflexivity.
+  - rewrite (IHn xs) by lia. reflexivity.
+Qed.
+Lemma unsigned_from : forall src dst x, holdfast_tag_signed src = false ->
+  (holdfast_tag_bits src <= holdfast_tag_bits dst)%nat ->
+  unsigned dst (holdfast_int_from src dst x) = unsigned src x.
+Proof.
+  intros src dst x S W. unfold unsigned, holdfast_int_from, holdfast_int_negative.
+  rewrite S. cbn [holdfast_and holdfast_mk_int holdfast_int_bits].
+  rewrite holdfast_bits_word_exact by (unfold holdfast_bits_resize; now rewrite holdfast_bits_rev_length, take_length).
+  unfold holdfast_bits_resize, holdfast_bits_rev.
+  change 0 with (little holdfast_bnil). rewrite <- !rev_value, holdfast_bits_rev_acc_rev.
+  apply take_value. change (holdfast_bits_len (holdfast_bits_rev (holdfast_int_bits src x)) <= holdfast_tag_bits dst)%nat.
+  now rewrite holdfast_bits_rev_length, holdfast_int_width.
 Qed.
 Lemma nonzero : forall tag x, unsigned tag x <> 0 ->
   holdfast_bits_is_zero (holdfast_int_bits tag x) = false.

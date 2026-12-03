@@ -623,6 +623,9 @@ Named scalar constants can supply word operands and comparison bounds.
 For an unsigned `ShiftLeft` of a widened byte by a literal count, the replay
 checks the count and result bounds and proves checked and ordinary execution
 agree for every byte, including bytes read from a span.
+The replay also proves unsigned multiplication of a losslessly widened word
+by a constant when the full source range fits after scaling, in either operand
+order.
 Unsupported operands receive no equation verdict.
 [Replay fixtures](../../tools/toolchain/elaboration_check.py)
 

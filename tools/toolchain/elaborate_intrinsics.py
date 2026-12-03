@@ -958,6 +958,10 @@ class _IntrinsicsMixin:
             script = "reflexivity."
         elif (widened := self._widened_byte_equation(operation, spec, operands)) is not None:
             statement, script = widened
+        elif operation == "mul" and not spec.signed and (
+            product := self._widened_product_equation(spec, operands)
+        ) is not None:
+            statement, script = product
         elif variable is not None and var_spec is not None and var_spec.bits == 8:
             bound = f"holdfast_v{variable}"
             # Retain comparisons on the symbolic byte as hypotheses in the checked statement.
@@ -1027,6 +1031,43 @@ class _IntrinsicsMixin:
         script = ("intro holdfast_byte. apply holdfast_int_agrees_sound. "
                   f"exact (holdfast_every_word_sound {byte_tag} (fun holdfast_byte => {agrees}) eq_refl holdfast_byte).")
         return statement, script
+
+    def _widened_product_equation(
+        self: _Elaborator, spec: _IntSpec, operands: tuple[_Term, ...],
+    ) -> tuple[str, str] | None:
+        for index, operand in enumerate(operands):
+            head, arguments = self.spine(operand)
+            if head.kind != "const" or not isinstance(head.value, str) or len(arguments) != 1:
+                continue
+            prefix = "int_from_"
+            suffix = f"_{spec.name}"
+            if not head.value.startswith(prefix) or not head.value.endswith(suffix):
+                continue
+            source = _INT_SPECS.get(head.value[len(prefix):-len(suffix)])
+            factor = operands[1 - index]
+            literal = self._word_replay_literal(factor)
+            if source is None or source.signed or source.bits > spec.bits or literal is None:
+                continue
+            value = cast("int", literal.value)
+            if value < 0 or source.max_val * value > spec.max_val:
+                continue
+            term = self.render(factor)
+            args = [term, term]
+            args[index] = f"({self.render(head)} holdfast_operand)"
+            params = " ".join(args)
+            statement = (f"forall holdfast_operand : holdfast_int {source.tag}, "
+                         f"holdfast_int_chk_mul {spec.tag} {params} = "
+                         f"holdfast_Result_Ok _ _ (holdfast_int_mul {spec.tag} {params})")
+            script = ("intro holdfast_operand. apply HoldFastWordReplay.mul_ok; [reflexivity |]. "
+                      "rewrite HoldFastWordReplay.unsigned_from by (reflexivity || (cbn; lia)). "
+                      f"pose proof (HoldFastWordReplay.range {source.tag} holdfast_operand) as H. "
+                      f"change (HoldFastWordReplay.capacity (holdfast_tag_bits {source.tag})) "
+                      f"with ({1 << source.bits}%Z) in H. "
+                      f"change (HoldFastWordReplay.capacity (holdfast_tag_bits {spec.tag})) "
+                      f"with ({1 << spec.bits}%Z). "
+                      f"change (HoldFastWordReplay.unsigned {spec.tag} {term}) with ({value}%Z). lia.")
+            return statement, script
+        return None
 
     def _symbolic_word_equation(
         self: _Elaborator, operation: str, spec: _IntSpec, operands: tuple[_Term, ...],
