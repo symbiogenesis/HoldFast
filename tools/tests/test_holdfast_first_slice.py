@@ -939,7 +939,7 @@ def _packet_frontend_correspondence() -> None:
     root = TOOLS.parent
     provenance, _, _ = holdfast_first_slice._reconstruct_lowering(root, compiler_available=False)
     ensure(
-        provenance["gallina_sha256"] == "5f247790c1599c64ec3997b70f8520071b462c3c5b1daa27420d5b37268eb524",
+        provenance["gallina_sha256"] == "1272cbd0dc014beea5b06c79a323522f1c74529f37c455c1aaf4e15bd134b7e4",
         f"unexpected FirstSlice.v SHA-256: {provenance['gallina_sha256']}",
     )
     ensure(

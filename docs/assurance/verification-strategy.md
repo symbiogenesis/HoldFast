@@ -606,7 +606,9 @@ Acceptance requires a reconstructed proof of the original obligation in Rocq.
 Retain the certificate and input bindings for replay with search off. Package a
 qualified upstream binary as an optional host development tool if the trial
 justifies distribution and maintenance. Deployed admission consumes the checked
-evidence. The first release uses the existing proof route.
+evidence. The first release uses the existing proof route. The
+[self-hosting contract](../extensions/unified-source-contract.md#bootstrap-and-qualification)
+governs solver implementation in the eventual default toolchain.
 [cvc5 proofs](https://cvc5.github.io/docs/latest/proofs/proofs.html) ·
 [SMTCoq](https://github.com/smtcoq/smtcoq) ·
 [Trial](workflow-contract.md#smt-solver-trial) ·

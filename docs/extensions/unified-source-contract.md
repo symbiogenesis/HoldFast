@@ -87,20 +87,24 @@ proofs until the selected clients express and replay their replacements in
 HoldFast. Kernel replay and assumption audits apply to reconstructed evidence,
 including evidence proposed by automation. [Guarded interaction trees](credits-reactive-layouts.md#guarded-interaction-trees)
 
-Rocq/CIC may remain the checker after handwritten Rocq retires; replacing its
-implementation is a separate qualification decision. The
+The long-term default is a proof kernel written in HoldFast. Rocq remains the
+checker until the HoldFast kernel qualifies for the proof rules and assumptions
+that the supported programs use. Maintain the Gallina backend after that
+transition so developers can opt into independent Rocq replay of the same
+statements and audit their assumptions. The
 [frontend disposition](full-language-review.md#frontend-admission)
 governs the calculus's interpretation commitment and admission.
 
 ## Native verified compiler and self-hosting
 
-A native verified, self-hosting compiler is a separately selected later option,
-using HoldFast-owned IRs to emit target code without mandatory Clight/CompCert or LLVM.
-Its selection needs a concrete consumer and comparison against extending the
-retained route, including compiler proof, bootstrap, maintenance and licensing
-costs. The first software release keeps one retained backend; it owes no new
-native compiler or self-compilation result. Retained-producer interoperation
-remains available throughout qualification of the replacement.
+Full self-hosting is HoldFast's long-term goal. The default toolchain must
+build itself, check its proofs and emit target binaries directly from
+HoldFast-owned IRs using tools written in HoldFast. Demonstrate the post-seed
+rebuild and proof checks with Rocq and external SMT solvers unavailable.
+The first software release uses one retained compiler route. Qualify the
+native compiler on a concrete consumer and compare it with
+extending that route, accounting for compiler proofs, bootstrap, maintenance
+and licensing. Consumers can use the retained producer throughout qualification.
 
 Development uses the [Menhir route](../assurance/verification-strategy.md#development-parser-and-grammar)
 with a reviewed grammar and located AST, preserving separate lexer, parsing,
@@ -167,7 +171,7 @@ for native IR optimization passes. Similarly, [Two-Level Staged Closure Eliminat
 first-order IR pre-lowering, and [Exo 2](https://doi.org/10.1145/3669940.3707218)
 (ASPLOS 2025) provides a reference for user-schedulable loop/SIMD/layout schedules
 whose every step must still discharge CHERI authority, leakage, and resource
-preservation in Rocq.
+preservation in the qualified proof kernel.
 
 A composed record identifies each pass, its inputs and outputs, and the checked
 theorem application that justifies it. Each pass interface preserves the facts
@@ -203,8 +207,11 @@ bootstrap closure. If resident rebuilding needs additional proof automation,
 compare a bounded certificate checker or targeted arithmetic procedure written
 in HoldFast with replay of retained proofs and host-side proof discovery.
 Qualify any selected resident helper against its semantics and exact executable
-under the same closure rules. General-purpose SMT search is an independent
-tooling choice. [Certificate-producing SMT](../assurance/verification-strategy.md#certificate-producing-smt)
+under the same closure rules. Any SMT solver used by the fully self-hosted
+toolchain must itself be implemented in HoldFast. The solver searches for a
+proof and the kernel checks evidence for the original source obligation.
+External solvers can serve as references during development.
+[Certificate-producing SMT](../assurance/verification-strategy.md#certificate-producing-smt)
 
 Qualify competitive optimization separately on representative systems/compute
 clients, including held-out ones, at identical semantics, security, target and

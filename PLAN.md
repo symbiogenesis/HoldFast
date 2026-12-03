@@ -650,11 +650,16 @@ remain valid outputs. [Authoring contract](docs/extensions/unified-source-contra
 Select proof, compiler and hardware work independently as their inputs arrive. Reuse the
 qualified Menhir grammar and extracted pure parser. Wider source correspondence belongs
 to the checked frontend, HoldFast-authored parsing to the native compiler, and seed
-retirement to bootstrap. Claim toolchain authorship once the native compiler and its
-bootstrap qualify. Adopt a replacement machine model in one generation across its
+retirement to bootstrap. Adopt a replacement machine model in one generation across its
 consumers, including both sides of hardware refinement.
 [Parser qualification](docs/tooling/parser.md) · [Frontend](#q25at) · [Bootstrap](#q25dk) ·
 [Migration gate](docs/extensions/unified-source-contract.md#migration-and-retirement)
+
+Full self-hosting is the long-term goal. Beyond the native compiler bootstrap,
+qualify a HoldFast proof kernel as the default and implement in HoldFast any
+SMT solver the self-hosted toolchain uses. Maintain Gallina emission and Rocq
+replay as an opt-in backend for independent checking.
+[Proof backend contract](docs/extensions/unified-source-contract.md#software-and-proof-boundary)
 
 #### Tooling and metaprogramming
 
