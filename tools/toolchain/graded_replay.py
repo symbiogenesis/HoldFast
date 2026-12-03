@@ -881,7 +881,7 @@ class _PersistentRocqSession:
                 subprocess.CompletedProcess(self._top_cmd, rc, phase1_out, phase1_err),
             )
         except HoldFastError:
-            if rc != 0 or not self._close_module(mod_name, 2 * seq + 1):
+            if not self._close_module(mod_name, 2 * seq + 1):
                 self.close()
             raise
         if self._proc.poll() is not None:

@@ -16,7 +16,8 @@ from toolchain import corpus, env, proofenv
 from toolchain.atomic import publish_report
 from toolchain.commands import BY_NAME
 
-DEFAULT_JOBS = 8 if sys.platform == "win32" else min(8, max(1, os.process_cpu_count() or 8))
+_MAX_DEFAULT_JOBS = 8 if sys.platform == "win32" else 12
+DEFAULT_JOBS = min(_MAX_DEFAULT_JOBS, max(1, os.process_cpu_count() or 8))
 TAIL_BYTES = 16_384
 
 

@@ -188,10 +188,14 @@ def _fanout_count(raw: str, total_modules: int, worker_budget: int, *,
     if total_modules == 1:
         return min(worker_budget, case_count)
     if hint_seconds is not None:
-        if hint_seconds < 3.0:
+        if total_modules <= 20:
+            if hint_seconds < 3.0:
+                return 1
+            return min(worker_budget, case_count, max(2, math.ceil(hint_seconds / 4.0)))
+        min_seconds, target_slice, max_slices = (8.0, 10.0, 3) if sys.platform == "win32" else (6.0, 8.0, 6)
+        if hint_seconds < min_seconds:
             return 1
-        slice_cap = worker_budget if total_modules <= 20 else min(worker_budget, max(4, (worker_budget * 2) // 3))
-        return min(slice_cap, case_count, max(2, math.ceil(hint_seconds / 4.0)))
+        return min(worker_budget, max_slices, case_count, max(2, math.ceil(hint_seconds / target_slice)))
     if total_modules <= 20 and worker_budget >= 8:
         if len(raw) > 40_000:
             return min(8, worker_budget, max(1, case_count))
@@ -396,7 +400,8 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                     if not decision.run:
                         rep.line(f"       skip {decision.name}: {decision.reason}")
     if names:
-        default_jobs = min(8, max(1, os.process_cpu_count() or 1))
+        max_default_jobs = 8 if sys.platform == "win32" else 12
+        default_jobs = min(max_default_jobs, max(1, os.process_cpu_count() or 1))
         worker_budget = jobs or default_jobs
         timing_hints_path = _timing_hints_path(baseline_root, slow=slow, require_toolchain=require_toolchain)
         primary_root = _primary_checkout(baseline_root)
@@ -512,7 +517,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--require-toolchain", action="store_true",
                         help="fail unless the native toolchain lane is available")
     parser.add_argument("--jobs", type=int,
-                        help="worker processes (default: available CPUs capped at eight)")
+                        help="worker processes (default: available CPUs capped at 8 on Windows, 12 on Linux)")
     args = parser.parse_args(argv)
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be positive")
