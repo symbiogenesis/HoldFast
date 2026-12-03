@@ -255,6 +255,8 @@ receipt payload in schema 2.
 | `source-to-c` | Filter by one-based `line`, `declaration`, or both to find C ranges and erased source sites. |
 | `erased-proofs` | List erased sites, optionally filtering by `declaration` and `kind`. |
 | `operation-receipts` | List operation receipts, optionally filtering by `declaration`, `c_symbol` or `rocq_theorem`. |
+| `resolved-calls` | List resolved statement calls to functions in the module, optionally filtering by `caller` and `callee`. |
+| `two-phase-calls` | List recorded receiver calls, optionally filtering by `caller` and `callee`. |
 | `lowering-receipt` | Summarize the lowering stage, input digests, view counts and pending external producers. |
 
 Authored spans use half-open UTF-8 byte offsets. Authored positions use
@@ -269,6 +271,14 @@ The exported facts describe the C11/Clight lowering stage and carry the pending
 external producer identities for deployed evidence.
 [Schema](../../tools/toolchain/lowering_inspection.schema.json) ·
 [Controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+
+Call queries include the authored expression and the generated C line range.
+Resolved statement calls include the callee's authored declaration span.
+Two-phase calls include the receiver expression, mode and receiver field path.
+Use the exact caller and callee symbols from the lowering receipt as filters.
+The reader checks statement origins and callee declarations, matches receiver
+calls to their source-map sites and finds each emitted symbol within its C range.
+The query inventory covers the call sites recorded by the synchronous lowerer.
 
 ## Syntax grammars and highlighting
 

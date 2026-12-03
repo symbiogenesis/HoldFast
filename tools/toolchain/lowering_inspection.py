@@ -9,7 +9,9 @@ Contract owners:
 from __future__ import annotations
 
 import json
-from bisect import bisect_right
+import re
+from bisect import bisect_left, bisect_right
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Final, cast
@@ -43,6 +45,8 @@ SUPPORTED_OPERATIONS: Final[frozenset[str]] = frozenset({
     "source-to-c",
     "erased-proofs",
     "operation-receipts",
+    "resolved-calls",
+    "two-phase-calls",
     "lowering-receipt",
 })
 
@@ -270,12 +274,17 @@ def _verify_snapshot_binding(
     except UnicodeError:
         return None, _refuse("malformed-input", "source and lowered C must be UTF-8", operation=operation, binding=binding)
     source_count = len(source.splitlines())
-    c_count = len(c_text.splitlines())
+    c_lines = c_text.splitlines()
+    c_count = len(c_lines)
     if snapshot["source_line_count"] != source_count or snapshot["c_line_count"] != c_count:
         return None, _refuse("malformed-snapshot", "line counts disagree with input bytes", operation=operation, binding=binding)
     if not _valid_locations(source_map, receipt, source, c_count):
         return None, _refuse(
             "malformed-snapshot", "lowering locations disagree with bound inputs", operation=operation, binding=binding,
+        )
+    if not _valid_calls(source_map, receipt, c_lines):
+        return None, _refuse(
+            "malformed-snapshot", "lowered calls disagree with source-map or C sites", operation=operation, binding=binding,
         )
     return binding, None
 
@@ -324,6 +333,58 @@ def _valid_locations(
             if key in {"operation_receipts", "resolved_calls", "two_phase_calls"} and not valid_c_range(site):
                 return False
     return True
+
+
+def _valid_calls(
+    source_map: Sequence[Mapping[str, object]], receipt: Mapping[str, object], c_lines: Sequence[str],
+) -> bool:
+    def site_key(site: Mapping[str, object], caller: str) -> tuple[str, int, int]:
+        return cast("str", site[caller]), cast("int", site["c_start_line"]), cast("int", site["c_end_line"])
+
+    resolved_calls = cast("list[dict[str, object]]", receipt["resolved_calls"])
+    two_phase_calls = cast("list[dict[str, object]]", receipt["two_phase_calls"])
+    callees: dict[str, list[int]] = {cast("str", call["callee"]): [] for call in (*resolved_calls, *two_phase_calls)}
+    if callees:
+        pattern = re.compile(r"\b(\w+)\s*\(")
+        for number, line in enumerate(c_lines, start=1):
+            for match in pattern.finditer(line):
+                if match[1] in callees:
+                    callees[match[1]].append(number)
+
+    def has_generated_call(call: Mapping[str, object]) -> bool:
+        lines = callees[cast("str", call["callee"])]
+        index = bisect_left(lines, cast("int", call["c_start_line"]))
+        return index < len(lines) and lines[index] <= cast("int", call["c_end_line"])
+
+    declarations = {
+        (decl["name"], *cast("list[int]", decl["span"]))
+        for decl in cast("list[dict[str, object]]", receipt["executable_signatures"])
+    }
+    statement_sites: dict[tuple[str, int, int], list[list[int]]] = {}
+    for entry in source_map:
+        if entry["rule_family"] in {"call", "write"}:
+            statement_sites.setdefault(site_key(entry, "declaration"), []).append(cast("list[int]", entry["source_span"]))
+
+    def mapped_statement(call: Mapping[str, object]) -> bool:
+        start, end = cast("list[int]", call["span"])
+        return any(
+            outer_start <= start < end <= outer_end
+            for outer_start, outer_end in statement_sites.get(site_key(call, "caller"), [])
+        )
+
+    if any(
+        (call["callee"], *cast("list[int]", call["callee_span"])) not in declarations
+        or not mapped_statement(call) or not has_generated_call(call)
+        for call in resolved_calls
+    ):
+        return False
+
+    receiver_sites = Counter(
+        (*site_key(entry, "declaration"), *cast("list[int]", entry["source_span"]))
+        for entry in source_map if entry["rule_family"] == "two_phase_receiver"
+    )
+    receiver_calls = Counter((*site_key(call, "caller"), *cast("list[int]", call["span"])) for call in two_phase_calls)
+    return receiver_sites == receiver_calls and all(has_generated_call(call) for call in two_phase_calls)
 
 
 def read_snapshot_query(
@@ -391,6 +452,8 @@ def query_lowering_snapshot(
         allowed_keys |= {"declaration", "kind"}
     elif operation == "operation-receipts":
         allowed_keys |= {"declaration", "c_symbol", "rocq_theorem"}
+    elif operation in {"resolved-calls", "two-phase-calls"}:
+        allowed_keys |= {"caller", "callee"}
 
     unknown_keys = set(request) - allowed_keys
     if unknown_keys:
@@ -590,6 +653,16 @@ def query_lowering_snapshot(
             if thm_filter is not None and op["rocq_theorem"] != thm_filter:
                 continue
             items.append(dict(op))
+
+    elif operation in {"resolved-calls", "two-phase-calls"}:
+        filters = {key: request[key] for key in ("caller", "callee") if key in request}
+        if any(not isinstance(value, str) or not value for value in filters.values()):
+            return refuse("malformed-request", "call filters must be non-empty strings", operation=operation)
+        calls = resolved_calls if operation == "resolved-calls" else cast("list[dict[str, object]]", receipt["two_phase_calls"])
+        for call in calls:
+            if all(call[key] == value for key, value in filters.items()):
+                start, end = cast("list[int]", call["span"])
+                items.append({**call, "source_text": source[start:end].decode("utf-8")})
 
     elif operation == "lowering-receipt":
         pending = cast("dict[str, str]", receipt["pending_external_producers"])
