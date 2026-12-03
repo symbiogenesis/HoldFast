@@ -3369,8 +3369,8 @@ function tokenizeMathSource(sourceText, { allowSemicolon = true, hole = null } =
       if (/[A-Za-z0-9_]/.test(after)) {
         throw new HoldFastError("syntax", line, column, "invalid numeric literal");
       }
-      const cleaned = rawNum.replace(/_/g, "");
-      if (cleaned.length > MAX_LITERAL_DIGITS) {
+      const digits = rawNum.replace(/^0[xXbB]/, "").replace(/_/g, "");
+      if (digits.length > MAX_LITERAL_DIGITS) {
         throw new HoldFastError(
           "limit",
           line,
