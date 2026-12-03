@@ -113,7 +113,18 @@ def _cli_selection_and_errors() -> None:
         ensure(validate.main(["--full", "--jobs", "2"]) == 1, "CLI lost failed-profile exit status")
         ensure(run.call_args.args[2] == "full" and "2" in run.call_args.args[1][2].command,
                "CLI lost the full profile or job override")
-    for args in (["--jobs", "0"], ["--jobs", "-1"], ["--full", "--static"], ["--unknown"]):
+    with patch.object(validate.corpus, "find_root", return_value=Path("fixture")), \
+            patch.object(validate, "run", return_value=0) as run:
+        ensure(validate.main(["--candidate", "--qualify", 'holdfast-parser first-slice --ccomp "/a path/ccomp"',
+                              "--qualify", "holdfast generated-tests"]) == 0, "candidate qualification failed")
+        steps = run.call_args.args[1]
+        ensure(run.call_args.kwargs["candidate"] and [s.name for s in steps[:2]] == ["gate", "tests"]
+               and steps[2].command[-4:] == ("holdfast-parser", "first-slice", "--ccomp", "/a path/ccomp")
+               and steps[3].command[-2:] == ("holdfast", "generated-tests"), "candidate dropped a requested check")
+    for command in ("", "unknown", "validate --full", '"unclosed'):
+        with raises(ValueError, msg="invalid qualification accepted"):
+            validate._qualification(command)
+    for args in (["--jobs", "0"], ["--jobs", "-1"], ["--full", "--static"], ["--candidate", "--static"], ["--unknown"]):
         with redirect_stderr(StringIO()):
             with raises(SystemExit, msg="invalid validation arguments were accepted") as raised:
                 validate.main(args)

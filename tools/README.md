@@ -9,6 +9,7 @@ or a command for its options.
 | Command | Lane | Purpose |
 | --- | --- | --- |
 | `python tools/run.py validate` | host / guest | Run the static gate and behavioral suite sequentially with bounded worker concurrency |
+| `python tools/run.py validate --candidate` | host / guest | Validate a committed integration candidate and retain its [landing evidence](#validation-profiles) |
 | `python tools/run.py validate --full` | host + guest | Run the complete local development qualification profile with native prerequisites required |
 | `python tools/run.py validate --static` | host / guest | Run the portable static gate used in CI |
 | `python tools/run.py gate` | host / guest | Run `check`, `markdown`, and `typecheck` in one verdict |
@@ -347,6 +348,24 @@ Markdown checks. Test workers default to eight on Windows and available CPUs
 on Linux, with eight as fallback. Override with positive `--jobs N`. Logs go
 under `out/validation/`. Failure or timeout stops the profile and prints the log
 path and a bounded tail.
+
+Use `validate --candidate` when landing a change. The runner checks the clean
+checkout and tracked bytes against the commit before and after the selected
+profile. Keep this worktree still while it runs. Add each required producer or
+independent-client check with a repeated `--qualify` argument containing a
+quoted runner command. For example:
+
+```text
+python tools/run.py validate --candidate --qualify "holdfast-parser check-core-soundness --packet-validator"
+```
+
+Each additional command uses the runner's normal platform dispatch. Put paths
+containing spaces in double quotes inside the command and use forward slashes.
+The primary checkout retains the logs and a passing `candidate.json` naming
+the commit, profile, platform, commands and elapsed times under
+`out/validation/`. Fast-forward local `main` to the printed commit after all
+required environments pass. A new integration commit receives its own run.
+[Worktree and promotion rules](../AGENTS.md#git-workflow-and-worktrees)
 
 `validate --full` checks the [native prerequisites](#native-tooling) first. It adds slow tests,
 live editor interoperability, isolated generated tests, fresh checked-parser

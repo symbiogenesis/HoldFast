@@ -104,7 +104,10 @@ Run commands with `python tools/run.py` (`python3 tools/run.py` on Linux).
 | Do the proofs still hold? | `holdfast-parser elaborate-qualify` replays the elaboration fixtures in Rocq. For the validator itself, `holdfast-parser first-slice` produces fresh local proof and execution evidence. [Elaboration replay](docs/tooling/elaboration-prototype.md#commands-and-acceptance) · [First-slice qualification](docs/language/first-release.md#first-slice-qualification) |
 | Does a retained validator receipt still match? | `holdfast-parser first-slice-bindings <receipt.json>` checks identities. A changed proof, compiler or artifact needs fresh evidence from the producer responsible for that claim. [Receipt checks](docs/language/first-release.md#first-slice-qualification) |
 
-Reuse library laws, generators and compiler facts. Profile slow checks before
+Keep provider-independent facts in shared library laws. When a provider changes,
+replay the [retained caller proof](docs/assurance/workflow-contract.md#reusing-a-retained-caller-proof)
+with the new provider's conformance evidence and qualify each affected image.
+Reuse generators and compiler facts. Profile slow checks before
 optimizing. Trial tools on the actual case, such as a solver emitting a kernel
 proof. Compare feedback time, repeated work and defect coverage at the same
 acceptance boundary. Account for setup, review and upkeep, then pin and qualify

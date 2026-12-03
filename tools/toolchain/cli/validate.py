@@ -3,14 +3,18 @@
 
 import argparse
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from toolchain import corpus, env, proofenv
+from toolchain.atomic import publish_report
+from toolchain.commands import BY_NAME
 
 DEFAULT_JOBS = 8 if sys.platform == "win32" else max(1, os.process_cpu_count() or 8)
 TAIL_BYTES = 16_384
@@ -77,18 +81,45 @@ def _tail(path: Path) -> str:
         return stream.read(TAIL_BYTES).decode("utf-8", errors="replace")
 
 
-def run(root: Path, steps: tuple[Step, ...], profile: str) -> int:
+def _candidate_commit(root: Path) -> str:
+    revision = corpus.git_revision(root)
+    if corpus._git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"):
+        raise ValueError("commit or remove outstanding worktree changes before validating a landing candidate")
+    corpus.committed_source_closure(root, revision)
+    if corpus.git_revision(root) != revision:
+        raise ValueError("the landing candidate changed while reading its sources")
+    return revision
+
+
+def _qualification(command: str) -> Step:
+    args = shlex.split(command)
+    if not args or args[0] not in BY_NAME or args[0] == "validate":
+        raise ValueError("--qualify needs a repository tool command, such as 'holdfast-parser first-slice'")
+    return Step(f"qualify-{args[0]}", (sys.executable, "tools/run.py", *args), 3600)
+
+
+def run(root: Path, steps: tuple[Step, ...], profile: str, *, candidate: bool = False) -> int:
     """Run every required step or stop at the first failure, retaining its complete log."""
     if not steps:
         raise ValueError("validation requires at least one step")
-    logs = root / "out" / "validation"
+    revision = _candidate_commit(root) if candidate else None
+    log_root = root
+    if candidate:
+        primary = corpus._git(root, "worktree", "list", "--porcelain", "-z")[0]
+        log_root = Path(primary.removeprefix("worktree "))
+        if not primary.startswith("worktree ") or not log_root.is_absolute() or not log_root.is_dir():
+            raise ValueError("could not locate the primary checkout for the candidate logs")
+    logs = log_root / "out" / "validation"
     logs.mkdir(parents=True, exist_ok=True)
-    directory = Path(tempfile.mkdtemp(prefix=f"{profile}-", dir=logs))
+    prefix = f"{revision[:12]}-{sys.platform}-{profile}" if revision is not None else profile
+    directory = Path(tempfile.mkdtemp(prefix=f"{prefix}-", dir=logs))
     print(f"Validation logs: {directory}", flush=True)
+    completed = []
     for index, step in enumerate(steps, 1):
         log = directory / f"{index:02}-{step.name}.log"
         print(f"[{index}/{len(steps)}] {step.name}", flush=True)
         error: str | None = None
+        start = time.monotonic()
         with log.open("wb") as stream:
             try:
                 result = subprocess.run(step.command, cwd=root, stdin=subprocess.DEVNULL,
@@ -105,7 +136,16 @@ def run(root: Path, steps: tuple[Step, ...], profile: str) -> int:
             print(f"FAIL {step.name}: {error}; log: {log}", flush=True)
             print(_tail(log), flush=True)
             return 1
-        print(f"ok {step.name}: {log}", flush=True)
+        seconds = round(time.monotonic() - start, 3)
+        completed.append({"command": step.command, "log": log.name, "elapsed_seconds": seconds})
+        print(f"ok {step.name} ({seconds:g}s): {log}", flush=True)
+    if revision is not None:
+        if _candidate_commit(root) != revision:
+            raise ValueError("the landing candidate changed during validation")
+        publish_report(directory / "candidate.json", {
+            "commit": revision, "platform": sys.platform, "profile": profile, "steps": completed,
+        })
+        print(f"From local main, promote the validated commit with git merge --ff-only {revision}", flush=True)
     print(f"All {len(steps)} steps passed for the {profile} profile; logs: {directory}")
     return 0
 
@@ -115,14 +155,21 @@ def main(argv: list[str] | None = None) -> int:
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument("--static", action="store_true", help="run the portable repository, Markdown, and Python checks")
     profile.add_argument("--full", action="store_true", help="also run slow/native cases and fresh parser/kernel qualification")
+    parser.add_argument("--candidate", action="store_true",
+                        help="validate a clean committed landing candidate and retain its logs in the primary checkout")
+    parser.add_argument("--qualify", action="append", default=[], metavar="COMMAND",
+                        help="append a quoted tools/run.py command for the guarantee being changed (repeatable)")
     parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS,
                         help=f"behavioral-test worker processes (default: {DEFAULT_JOBS}); steps run sequentially")
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error("--jobs must be positive")
+    if args.static and args.candidate:
+        parser.error("--candidate requires the gate and behavioral suite")
     name = "full" if args.full else "static" if args.static else "default"
     try:
-        return run(corpus.find_root(), plan(sys.platform, args.jobs, full=args.full, static=args.static), name)
-    except (OSError, ValueError) as error:
+        steps = plan(sys.platform, args.jobs, full=args.full, static=args.static)
+        return run(corpus.find_root(), steps + tuple(map(_qualification, args.qualify)), name, candidate=args.candidate)
+    except (OSError, RuntimeError, ValueError) as error:
         print(f"FAIL validate: {error}", file=sys.stderr)
         return 1

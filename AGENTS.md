@@ -53,7 +53,8 @@ Link local files, sections and declarations with
 
 - Edit in dedicated worktrees (`git worktree add .worktrees/<branch> -b <branch>`).
 - Commit each logical change separately. Review with `git status --short` and `git diff -- <path>`. Stage by path with `git add -- <path>`. Never use `git add -A`.
-- After validation, fast-forward or merge into local `main` with commits intact. Run `git worktree remove .worktrees/<branch>` and `git branch -d <branch>`.
+- Give each landing one integration worktree. A single worker's worktree can serve this purpose. For parallel changes, merge the worker commits into the integration worktree, resolve interactions, and include current local `main` before qualification.
+- After validation, fast-forward local `main` to the exact commit printed by the candidate run using `git merge --ff-only <commit>`. If the histories diverge, integrate the new `main` and validate the resulting candidate. Remove the finished worktrees with `git worktree remove .worktrees/<branch>` and delete merged branches with `git branch -d <branch>`.
 - Validate locally. Remote `main` pushes and hosted CI dispatch require explicit user direction.
 
 ## Tool execution and validation
@@ -64,11 +65,11 @@ Upgrade all consumers together and keep one version without compatibility paths.
 Run `python tools/run.py <command>` on Windows, which dispatches guest-only commands to WSL. On Linux and in WSL use `python3 tools/run.py <command>`.
 Use `--help` for commands and options. Read the [tool guide](tools/README.md) before changing Python tools or configuration.
 
-For a settled change:
+For a landing:
 
-1. Commit each logical change.
-2. Run `python tools/run.py gate` (`check`, `markdown`, `typecheck`) and the behavioral suite `python tools/run.py test`. `python tools/run.py validate` runs both in order.
-3. Merge into local `main` and clean up as above.
+1. In each worker worktree, reproduce the change through its normal entry point and check the affected success and refusal cases. Commit each logical change and identify the native or independent qualifications its guarantees require.
+2. On the clean combined commit, run `python tools/run.py validate --candidate` once in each required environment. This runs the full default gate (`check`, `markdown`, `typecheck`) and behavioral suite. Add the applicable profile and claim-specific commands as described in the [validation profiles](tools/README.md#validation-profiles). Keep the candidate free of edits during qualification.
+3. Promote that commit as above. A fast-forward preserves the validated commit and its logs. Validate an independently shippable intermediate commit as its own candidate.
 
 See [validation profiles](tools/README.md#validation-profiles) for broader
 local `--full` qualification and CI's `--static` profile.
