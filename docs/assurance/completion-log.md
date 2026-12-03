@@ -6425,6 +6425,8 @@ Dynamic guards and wider crossing remain pending.
 [Cell contract](../extensions/interior-mutability.md#local-qualification-evidence-q25bi-and-q25bl) ·
 [Extension client controls](../../tools/tests/test_holdfast_extension_clients.py)
 
+<a id="q25fg-evaluate-opaque-loan-interfaces-in-separate-checked-packages"></a>
+
 ## Q25fg · Evaluate opaque loan interfaces in separate checked packages
 
 The finite Rocq model proves exact checking of close and owner-access scripts
@@ -6446,6 +6448,19 @@ three-ring batch with four tags and 64 private route tuples.
 [Outcome-tag study](../language/loan-disclosure.md) ·
 [Oracle](../../tools/tests/test_holdfast_loan_disclosure.py) ·
 [Native controls](../../tools/tests/test_holdfast_loan_disclosure_native.py)
+
+Partial delivery on 2026-12-03 (`holdfast-parser check-opaque-loans`):
+[opaque_loan_trial.v](../../tools/rocq/opaque_loan_trial.v)
+(`OpaqueLoanTrial`, 7 zero-axiom theorems under Rocq 9.3.0 + `rocqchk`) and
+[opaque_loan_trial.py](../../tools/toolchain/opaque_loan_trial.py) lock and
+verify separate `loan-views`, `loan-forward`, and `loan-client` packages, bind
+minimum cleanup tags via [loan_disclosure.py](../../tools/toolchain/loan_disclosure.py),
+compare independent-origin vs joint-route summaries across all 6 scenarios
+(`safe_close_order`, `unsafe_close_order`, `swapped_routes_hidden_vs_represented`,
+`coincident_aliased_actuals`, `forwarded_view_second_opaque_call`,
+`private_branch_joint_bound_violation`), and document sufficiency boundaries.
+Target-ABI purecap linking (`Q25aq`) remains open.
+[Opaque loan controls](../../tools/tests/test_holdfast_opaque_loan_trial.py)
 
 ## Bounded HoldFast machine model checking
 
@@ -6612,3 +6627,62 @@ negative controls (`false_neighbor_goal`, `altered_bound_or_width`,
 `Carcara`, and `Ethos` binary pinning remains open
 (`decision: "pending-external-solver-pin"`, `production_admission: false`).
 [SMT trial controls](../../tools/tests/test_holdfast_smt_trial.py)
+
+<a id="q25ek-qualify-functional-and-target-leakage-claims-for-tag-verification"></a>
+
+## Q25ek · Qualify functional and target leakage claims for tag verification
+
+Partial delivery on 2026-12-03 (`holdfast-parser check-secret-tag`):
+[tag_verify.hf](../../examples/tag_verify.hf) (`Examples.TagVerify`),
+[secret_tag_verify.v](../../tools/rocq/secret_tag_verify.v) (`SecretTagVerify`,
+7 zero-axiom theorems under Rocq 9.3.0 + `rocqchk`), and
+[secret_tag_trial.py](../../tools/toolchain/secret_tag_trial.py) qualify
+`VerifyTag` and `ZeroizeTag` across Rocq replay, `sync_lowering`, freestanding
+C11 (`-O0`/`-O2`), and VerifiedOS CompCert 3.17 (`672` assembly lines +
+`ccomp -interp`), confirming identical 32-event read traces across equal and
+first/middle/last-byte mismatches and post-exit zeroization, while refusing
+`early_exit_comparator_refused`, `incomplete_zeroization_refused`, and
+`policy_undeclared_declassification_refused`. Microarchitectural/speculative
+leakage models and exact-image TAL (`Q25aq`) remain open
+(`production_admission: false`, `target_leakage_closed: false`).
+[Secret tag controls](../../tools/tests/test_holdfast_secret_tag_trial.py)
+
+<a id="q25bs-qualify-the-asynchronous-systems-resource-boundary"></a>
+
+## Q25bs · Qualify the asynchronous systems-resource boundary
+
+Partial delivery on 2026-12-03 (`holdfast-parser check-arena-trial`):
+[arena_systems_trial.v](../../tools/rocq/arena_systems_trial.v)
+(`ArenaSystemsTrial`, 8 zero-axiom theorems under Rocq 9.3.0 + `rocqchk`) and
+[arena_systems_trial.py](../../tools/toolchain/arena_systems_trial.py) join
+[arena_lifecycle.hf](../../examples/arena_lifecycle.hf) CPU model checking
+(`15` states, `14` transitions) with freestanding C11 (`-O0`/`-O2`) and
+VerifiedOS CompCert 3.17 replay of the 16-byte / 8-aligned bump arena and
+async device-grant lifecycle (`peak_live_payload_bytes: 4`,
+`peak_backing_consumed_bytes: 9`, `admitted_memory_budget_bytes: 16`), catching
+all 4 fault-injection controls (`exhaustion_mutates_cursor`,
+`reset_with_live_grant`, `late_completion_releases_new_grant`,
+`ended_alloc_shrinks_backing`). Real device DMA binding (`Q25ej`) and CHERI
+target admission (`Q25am`–`Q25aq`) remain open (`production_admission: false`).
+[Arena trial controls](../../tools/tests/test_holdfast_arena_systems_trial.py)
+
+<a id="q25dd-define-and-admit-the-native-compiler-interpretations"></a>
+
+## Q25dd · Define and admit the native compiler interpretations
+
+Partial delivery on 2026-12-03 (`holdfast-parser check-native-ir`):
+[native_stage0_ir.v](../../tools/rocq/native_stage0_ir.v) (`NativeStage0IR`, 8
+zero-axiom theorems under Rocq 9.3.0 + `rocqchk`) and
+[native_stage0_ir.py](../../tools/toolchain/native_stage0_ir.py) formalize
+HoldFast's minimal Stage-0 explicit-memory capability IR across all 9 closed
+rule families, lower [first_slice.hf](../../examples/first_slice.hf) (5
+functions, 239 post-erasure IR nodes) and
+[copy_service.hf](../../examples/copy_service.hf) (20 functions, 1,023 IR
+nodes) with `unknown_sites: []`, byte-identical proof erasure, and zero
+integer capability spills, and enforce all 5 negative controls
+(`unknown_ir_op_refused`, `capability_bound_widening_refused`,
+`integer_capability_spill_refused`, `unbounded_loop_refused`,
+`missing_error_exit_restoration_refused`). VerifiedOS M1.10 selection, target
+codegen (`Q25dh`), and bootstrap (`Q25dk`) remain open
+(`interim_compiler_retired: false`, `production_admission: false`).
+[Stage-0 IR controls](../../tools/tests/test_holdfast_native_stage0_ir.py)
