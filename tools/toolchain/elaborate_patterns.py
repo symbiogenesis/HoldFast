@@ -370,20 +370,210 @@ class _PatternsMixin:
             left, right = self.whnf(lp), self.whnf(rp)
         return equations, False
 
+    def _build_transport_family(
+        self: _Elaborator,
+        template: _Term,
+        abstract: _Term,
+        updated_binders: Sequence[tuple[int, _Term]] = (),
+    ) -> _Term | None:
+        saved_types = [(vid, self.types[vid]) for vid, _ in updated_binders if vid in self.types]
+        for vid, new_domain in updated_binders:
+            if vid in self.types:
+                self.types[vid] = new_domain
+        try:
+            # Abstracting an index can invalidate the arguments of a dependent call inside the type.
+            with self.speculative_metas():
+                try:
+                    self.sort(template)
+                except HoldFastError as error:
+                    if error.kind == "type":
+                        return None
+                    raise
+        finally:
+            for vid, old_domain in saved_types:
+                self.types[vid] = old_domain
+        return _term("lam", _NAT, template, value=abstract.value)
+
     def _index_transport_family(self: _Elaborator, value_type: _Term, index: _Term) -> _Term | None:
         abstract = self.fresh(_NAT)
         template, changed = self._replace_exact(value_type, index, abstract)
         if not changed:
             return None
-        # Abstracting an index can invalidate the arguments of a dependent call inside the type.
-        with self.speculative_metas():
-            try:
-                self.sort(template)
-            except HoldFastError as error:
-                if error.kind == "type":
-                    return None
-                raise
-        return _term("lam", _NAT, template, value=abstract.value)
+        return self._build_transport_family(template, abstract)
+
+    def _collect_index_occurrences(
+        self: _Elaborator,
+        term: _Term,
+        target: _Term,
+        goal: _Term,
+        guide: _Term | None,
+        target_free: set[int],
+    ) -> list[Literal["goal", "mismatch", "same", "unaligned"]]:
+        occurrences: list[Literal["goal", "mismatch", "same", "unaligned"]] = []
+
+        def visit(node: _Term, aligned: _Term | None) -> None:
+            self.tick()
+            node = self.resolve(node)
+            if aligned is not None:
+                aligned = self.resolve(aligned)
+            if node == target:
+                if aligned is None:
+                    occurrences.append("unaligned")
+                elif aligned == goal:
+                    occurrences.append("goal")
+                elif aligned == target:
+                    occurrences.append("same")
+                else:
+                    occurrences.append("mismatch")
+                return
+            if node.kind == "fix" or not node.args:
+                return
+            if node.kind in {"pi", "lam"}:
+                binder_id = cast("int", node.value)
+                aligned_dom: _Term | None = None
+                aligned_body: _Term | None = None
+                if aligned is not None and aligned.kind == node.kind:
+                    aligned_dom = aligned.args[0]
+                    aligned_body = aligned.args[1]
+                    if aligned.value != node.value:
+                        aligned_body = self.substitute(
+                            aligned_body, cast("int", aligned.value), _term("var", value=binder_id),
+                        )
+                visit(node.args[0], aligned_dom)
+                if binder_id not in target_free:
+                    visit(node.args[1], aligned_body)
+                return
+            if node.kind == "let":
+                binder_id = cast("int", node.value)
+                aligned_args: tuple[_Term | None, _Term | None, _Term | None] = (None, None, None)
+                if aligned is not None and aligned.kind == "let":
+                    aligned_body = aligned.args[2]
+                    if aligned.value != node.value:
+                        aligned_body = self.substitute(
+                            aligned_body, cast("int", aligned.value), _term("var", value=binder_id),
+                        )
+                    aligned_args = (aligned.args[0], aligned.args[1], aligned_body)
+                visit(node.args[0], aligned_args[0])
+                visit(node.args[1], aligned_args[1])
+                if binder_id not in target_free:
+                    visit(node.args[2], aligned_args[2])
+                return
+            can_align = (
+                aligned is not None
+                and aligned.kind == node.kind
+                and aligned.value == node.value
+                and len(aligned.args) == len(node.args)
+                and (node.kind != "app" or self.spine(node)[0] == self.spine(aligned)[0])
+            )
+            for idx, arg in enumerate(node.args):
+                visit(arg, aligned.args[idx] if can_align else None)
+
+        visit(term, guide)
+        return occurrences
+
+    def _replace_at_occurrences(
+        self: _Elaborator,
+        term: _Term,
+        target: _Term,
+        repl: _Term,
+        selected: frozenset[int],
+        target_free: set[int],
+    ) -> tuple[_Term, bool, list[tuple[int, _Term]]]:
+        cursor = 0
+        updated_binders: list[tuple[int, _Term]] = []
+
+        def rewrite(node: _Term) -> tuple[_Term, bool]:
+            nonlocal cursor
+            self.tick()
+            node = self.resolve(node)
+            if node == target:
+                occ_index = cursor
+                cursor += 1
+                if occ_index in selected:
+                    return repl, True
+                return node, False
+            if node.kind == "fix" or not node.args:
+                return node, False
+            if node.kind in {"pi", "lam"}:
+                binder_id = cast("int", node.value)
+                new_dom, dom_changed = rewrite(node.args[0])
+                if dom_changed:
+                    updated_binders.append((binder_id, new_dom))
+                if binder_id not in target_free:
+                    new_body, body_changed = rewrite(node.args[1])
+                else:
+                    new_body, body_changed = node.args[1], False
+                if dom_changed or body_changed:
+                    return _Term(node.kind, node.value, (new_dom, new_body)), True
+                return node, False
+            if node.kind == "let":
+                binder_id = cast("int", node.value)
+                new_ty, ty_changed = rewrite(node.args[0])
+                if ty_changed:
+                    updated_binders.append((binder_id, new_ty))
+                new_val, val_changed = rewrite(node.args[1])
+                if binder_id not in target_free:
+                    new_body, body_changed = rewrite(node.args[2])
+                else:
+                    new_body, body_changed = node.args[2], False
+                if ty_changed or val_changed or body_changed:
+                    return _Term("let", node.value, (new_ty, new_val, new_body)), True
+                return node, False
+            new_args: list[_Term] = []
+            any_rep = False
+            for arg in node.args:
+                n_arg, rep = rewrite(arg)
+                new_args.append(n_arg)
+                any_rep = any_rep or rep
+            if any_rep:
+                return _Term(node.kind, node.value, tuple(new_args)), True
+            return node, False
+
+        rewritten, changed = rewrite(term)
+        return rewritten, changed, updated_binders
+
+    def _index_transport_occurrence_families(
+        self: _Elaborator,
+        value_type: _Term,
+        index: _Term,
+        goal: _Term,
+        expected: _Term,
+        *,
+        skip_all: bool,
+    ) -> list[_Term]:
+        target_free = self.free(index)
+        occurrences = self._collect_index_occurrences(value_type, index, goal, expected, target_free)
+        if not occurrences:
+            return []
+        candidates: list[tuple[int, ...]] = []
+        seen_subsets: set[tuple[int, ...]] = set()
+        all_indices = tuple(range(len(occurrences)))
+        if skip_all:
+            seen_subsets.add(all_indices)
+
+        def add_subset(subset: tuple[int, ...]) -> None:
+            if subset and subset not in seen_subsets:
+                seen_subsets.add(subset)
+                candidates.append(subset)
+
+        add_subset(tuple(i for i, kind in enumerate(occurrences) if kind == "goal"))
+        add_subset(tuple(i for i, kind in enumerate(occurrences) if kind in {"goal", "mismatch"}))
+        add_subset(all_indices)
+        for occ_idx in range(len(occurrences)):
+            add_subset((occ_idx,))
+
+        families: list[_Term] = []
+        for subset in candidates:
+            abstract = self.fresh(_NAT)
+            template, changed, updated_binders = self._replace_at_occurrences(
+                value_type, index, abstract, frozenset(subset), target_free,
+            )
+            if not changed:
+                continue
+            family = self._build_transport_family(template, abstract, updated_binders)
+            if family is not None:
+                families.append(family)
+        return families
 
     def _convert_indexed_branch_value(
         self: _Elaborator, value: _Binding, expected: _Term, equations: Sequence[tuple[_Term, _Term, _Term]],
@@ -416,23 +606,37 @@ class _PatternsMixin:
         # Each intermediate term transports the preceding term along one in-scope equation.
         pending = deque([(value.type, value.term)])
         seen = {value.type}
+
+        def try_family(
+            family: _Term, left: _Term, right: _Term, proof: _Term, current: _Term,
+        ) -> _Term | None:
+            target = self.substitute(family.args[1], cast("int", family.value), right)
+            if target in seen:
+                return None
+            if len(seen) == MAX_INDEX_TRANSPORT_TYPES:
+                raise self.fail("limit", "indexed match transport search budget exhausted")
+            transported = _term("nat_index_transport", left, family, current, right, proof)
+            if self.convertible(target, expected):
+                return transported
+            seen.add(target)
+            pending.append((target, transported))
+            return None
+
         while pending:
             current_type, current = pending.popleft()
             for left, right, proof in transports:
                 self.tick()
-                family = self._index_transport_family(current_type, left)
-                if family is None:
-                    continue
-                target = self.substitute(family.args[1], cast("int", family.value), right)
-                if target in seen:
-                    continue
-                if len(seen) == MAX_INDEX_TRANSPORT_TYPES:
-                    raise self.fail("limit", "indexed match transport search budget exhausted")
-                transported = _term("nat_index_transport", left, family, current, right, proof)
-                if self.convertible(target, expected):
-                    return transported
-                seen.add(target)
-                pending.append((target, transported))
+                fast_family = self._index_transport_family(current_type, left)
+                if fast_family is not None:
+                    result = try_family(fast_family, left, right, proof, current)
+                    if result is not None:
+                        return result
+                for family in self._index_transport_occurrence_families(
+                    current_type, left, right, expected, skip_all=fast_family is not None,
+                ):
+                    result = try_family(family, left, right, proof, current)
+                    if result is not None:
+                        return result
         raise mismatch
 
     def _typecheck_pattern(
