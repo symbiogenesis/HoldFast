@@ -818,6 +818,14 @@ _GALLINA = {
     "holdfast_int_eq_imp_le": "holdfast_int_eq_imp_le",
     "holdfast_int_eq_imp_le_sym": "holdfast_int_eq_imp_le_sym",
     "holdfast_int_lt_le_contra": "holdfast_int_lt_le_contra",
+    "holdfast_int_min": "holdfast_int_min",
+    "holdfast_int_max": "holdfast_int_max",
+    "holdfast_int_min_le": "holdfast_int_min_le",
+    "holdfast_int_le_max": "holdfast_int_le_max",
+    "holdfast_int_le_antisym": "holdfast_int_le_antisym",
+    "holdfast_int_from_le_mono": "holdfast_int_from_le_mono",
+    "holdfast_int_from_lt_mono": "holdfast_int_from_lt_mono",
+    "holdfast_int_from_le_max": "holdfast_int_from_le_max",
     "holdfast_gt_add_pos": "holdfast_gt_add_pos",
     "holdfast_int_add_assoc": "holdfast_int_add_assoc",
     "holdfast_int_ne_false": "holdfast_int_ne_false",
@@ -3561,6 +3569,205 @@ Proof. subst b. rewrite HoldFastNat.eqb_refl in hne. discriminate. Qed.
 Lemma holdfast_int_eq_contra (P : Type@{holdfast_u0}) (tag : nat) (a b : holdfast_int tag)
     (heq : a = b) (hne : holdfast_int_eq tag a b = false) : P.
 Proof. subst b. rewrite holdfast_int_eq_refl in hne. discriminate. Qed.
+
+Definition holdfast_int_min (tag : nat) : holdfast_int tag :=
+  let w := holdfast_tag_bits tag in
+  holdfast_mk_int tag
+    (if holdfast_tag_signed tag
+     then match w with
+          | O => holdfast_bnil
+          | S k => holdfast_bcons true (holdfast_bits_pad k false holdfast_bnil)
+          end
+     else holdfast_bits_pad w false holdfast_bnil).
+
+Definition holdfast_int_max (tag : nat) : holdfast_int tag :=
+  let w := holdfast_tag_bits tag in
+  holdfast_mk_int tag
+    (if holdfast_tag_signed tag
+     then match w with
+          | O => holdfast_bnil
+          | S k => holdfast_bcons false (holdfast_bits_pad k true holdfast_bnil)
+          end
+     else holdfast_bits_pad w true holdfast_bnil).
+
+Lemma holdfast_bits_pad_len : forall n fill a,
+  holdfast_bits_len (holdfast_bits_pad n fill a) = Corelib.Init.Nat.add n (holdfast_bits_len a).
+Proof. induction n; intros fill a; cbn [holdfast_bits_pad holdfast_bits_len Corelib.Init.Nat.add]; congruence. Qed.
+
+Lemma holdfast_bits_ule_pad_false : forall n bs,
+  holdfast_bits_len bs = n ->
+  holdfast_bits_ule (holdfast_bits_pad n false holdfast_bnil) bs = true.
+Proof.
+  induction n as [|n IH]; intros [|b bs] H; cbn [holdfast_bits_pad holdfast_bits_len holdfast_bits_ule] in *; try discriminate; [reflexivity |].
+  injection H as H. destruct b; [reflexivity | exact (IH bs H)].
+Qed.
+
+Lemma holdfast_bits_ule_pad_true : forall n bs,
+  holdfast_bits_len bs = n ->
+  holdfast_bits_ule bs (holdfast_bits_pad n true holdfast_bnil) = true.
+Proof.
+  induction n as [|n IH]; intros [|b bs] H; cbn [holdfast_bits_pad holdfast_bits_len holdfast_bits_ule] in *; try discriminate; [reflexivity |].
+  injection H as H. destruct b; [exact (IH bs H) | reflexivity].
+Qed.
+
+Lemma holdfast_int_min_le (tag : nat) (x : holdfast_int tag) :
+  @Corelib.Init.Logic.eq bool (holdfast_int_le tag (holdfast_int_min tag) x) true.
+Proof.
+  unfold holdfast_int_le, holdfast_int_key, holdfast_int_min.
+  pose proof (holdfast_int_width tag x) as Hx.
+  destruct (holdfast_tag_signed tag) eqn:Hs.
+  - destruct (holdfast_tag_bits tag) as [|k] eqn:Hw.
+    + unfold holdfast_mk_int; cbn [holdfast_int_bits]; rewrite Hw; cbn [holdfast_bits_word holdfast_word_bits holdfast_bits_ule]. reflexivity.
+    + unfold holdfast_mk_int. cbn [holdfast_int_bits].
+      rewrite holdfast_bits_word_exact.
+      * cbn [holdfast_not]. destruct (holdfast_int_bits tag x) as [|b bs]; [discriminate Hx |].
+        injection Hx as Hx. cbn [holdfast_bits_ule].
+        destruct b; [cbn [holdfast_not holdfast_eq_bool]; exact (holdfast_bits_ule_pad_false k bs Hx) | reflexivity].
+      * rewrite Hw. cbn [holdfast_bits_len]. rewrite holdfast_bits_pad_len. cbn [holdfast_bits_len].
+        rewrite HoldFastNat.add_0_r. reflexivity.
+  - unfold holdfast_mk_int. cbn [holdfast_int_bits].
+    rewrite holdfast_bits_word_exact.
+    + exact (holdfast_bits_ule_pad_false (holdfast_tag_bits tag) (holdfast_int_bits tag x) Hx).
+    + rewrite holdfast_bits_pad_len. cbn [holdfast_bits_len]. apply HoldFastNat.add_0_r.
+Qed.
+
+Lemma holdfast_int_le_max (tag : nat) (x : holdfast_int tag) :
+  @Corelib.Init.Logic.eq bool (holdfast_int_le tag x (holdfast_int_max tag)) true.
+Proof.
+  unfold holdfast_int_le, holdfast_int_key, holdfast_int_max.
+  pose proof (holdfast_int_width tag x) as Hx.
+  destruct (holdfast_tag_signed tag) eqn:Hs.
+  - destruct (holdfast_tag_bits tag) as [|k] eqn:Hw.
+    + destruct (holdfast_int_bits tag x); [reflexivity | discriminate Hx].
+    + unfold holdfast_mk_int. cbn [holdfast_int_bits].
+      rewrite holdfast_bits_word_exact.
+      * cbn [holdfast_not]. destruct (holdfast_int_bits tag x) as [|b bs]; [discriminate Hx |].
+        injection Hx as Hx. cbn [holdfast_bits_ule].
+        destruct b; [reflexivity | cbn [holdfast_not holdfast_eq_bool]; exact (holdfast_bits_ule_pad_true k bs Hx)].
+      * rewrite Hw. cbn [holdfast_bits_len]. rewrite holdfast_bits_pad_len. cbn [holdfast_bits_len].
+        rewrite HoldFastNat.add_0_r. reflexivity.
+  - unfold holdfast_mk_int. cbn [holdfast_int_bits].
+    rewrite holdfast_bits_word_exact.
+    + exact (holdfast_bits_ule_pad_true (holdfast_tag_bits tag) (holdfast_int_bits tag x) Hx).
+    + rewrite holdfast_bits_pad_len. cbn [holdfast_bits_len]. apply HoldFastNat.add_0_r.
+Qed.
+
+Lemma holdfast_bits_ule_antisym : forall a b,
+  holdfast_bits_len a = holdfast_bits_len b ->
+  holdfast_bits_ule a b = true ->
+  holdfast_bits_ule b a = true ->
+  a = b.
+Proof.
+  induction a as [|x xs IH]; intros [|y ys] Hlen H1 H2; cbn [holdfast_bits_len holdfast_bits_ule] in *;
+    try discriminate; [reflexivity |].
+  injection Hlen as Hlen.
+  destruct x, y; cbn [holdfast_eq_bool] in *; try discriminate; f_equal; exact (IH ys Hlen H1 H2).
+Qed.
+
+Lemma holdfast_int_key_inj (tag : nat) (x y : holdfast_int tag)
+  (h : @Corelib.Init.Logic.eq holdfast_bits (holdfast_int_key tag x) (holdfast_int_key tag y)) :
+  @Corelib.Init.Logic.eq (holdfast_int tag) x y.
+Proof.
+  apply holdfast_int_bits_inj. unfold holdfast_int_key in h.
+  destruct (holdfast_tag_signed tag); [| exact h].
+  destruct (holdfast_int_bits tag x) as [|b1 xs], (holdfast_int_bits tag y) as [|b2 ys]; try discriminate; [reflexivity |].
+  injection h as Hb Hxs. subst ys.
+  destruct b1, b2; cbn [holdfast_not] in Hb; try discriminate; reflexivity.
+Qed.
+
+Lemma holdfast_int_le_antisym (tag : nat) (x y : holdfast_int tag)
+  (h1 : @Corelib.Init.Logic.eq bool (holdfast_int_le tag x y) true)
+  (h2 : @Corelib.Init.Logic.eq bool (holdfast_int_le tag y x) true) :
+  @Corelib.Init.Logic.eq (holdfast_int tag) x y.
+Proof.
+  apply holdfast_int_key_inj, holdfast_bits_ule_antisym; [| exact h1 | exact h2].
+  pose proof (holdfast_int_width tag x) as Hx.
+  pose proof (holdfast_int_width tag y) as Hy.
+  unfold holdfast_int_key. destruct (holdfast_tag_signed tag).
+  - destruct (holdfast_int_bits tag x), (holdfast_int_bits tag y); cbn [holdfast_bits_len] in *; congruence.
+  - congruence.
+Qed.
+
+Lemma holdfast_bits_pad_bcons : forall n fill a,
+  holdfast_bits_pad n fill (holdfast_bcons fill a) = holdfast_bcons fill (holdfast_bits_pad n fill a).
+Proof. induction n as [|n IH]; intros fill a; cbn [holdfast_bits_pad]; [reflexivity | f_equal; exact (IH fill a)]. Qed.
+
+Lemma holdfast_bits_take_lsb_nil_rev : forall k fill acc,
+  holdfast_bits_rev_acc (holdfast_bits_take_lsb k fill holdfast_bnil) acc = holdfast_bits_pad k fill acc.
+Proof.
+  induction k as [|k IH]; intros fill acc; cbn [holdfast_bits_take_lsb holdfast_bits_rev_acc holdfast_bits_pad]; [reflexivity |].
+  rewrite IH. apply holdfast_bits_pad_bcons.
+Qed.
+
+Lemma holdfast_bits_take_lsb_rev_acc : forall r k fill acc,
+  holdfast_bits_rev_acc (holdfast_bits_take_lsb (Corelib.Init.Nat.add (holdfast_bits_len r) k) fill r) acc =
+  holdfast_bits_pad k fill (holdfast_bits_rev_acc r acc).
+Proof.
+  induction r as [|x xs IH]; intros k fill acc; cbn [holdfast_bits_len Corelib.Init.Nat.add holdfast_bits_take_lsb holdfast_bits_rev_acc].
+  - apply holdfast_bits_take_lsb_nil_rev.
+  - apply IH.
+Qed.
+
+Lemma holdfast_bits_resize_pad : forall n fill xs,
+  (holdfast_bits_len xs <= n)%nat ->
+  holdfast_bits_resize n fill xs = holdfast_bits_pad (Corelib.Init.Nat.sub n (holdfast_bits_len xs)) fill xs.
+Proof.
+  intros n fill xs Hle. unfold holdfast_bits_resize.
+  transitivity (holdfast_bits_rev (holdfast_bits_take_lsb (Corelib.Init.Nat.add (holdfast_bits_len (holdfast_bits_rev xs)) (Corelib.Init.Nat.sub n (holdfast_bits_len xs))) fill (holdfast_bits_rev xs))).
+  - f_equal. f_equal. rewrite holdfast_bits_rev_length, HoldFastNat.add_comm, HoldFastNat.sub_add; [reflexivity | exact Hle].
+  - unfold holdfast_bits_rev. rewrite holdfast_bits_take_lsb_rev_acc, holdfast_bits_rev_acc_rev. reflexivity.
+Qed.
+
+Lemma holdfast_bits_ule_pad_left : forall k a b,
+  holdfast_bits_ule (holdfast_bits_pad k false a) (holdfast_bits_pad k false b) = holdfast_bits_ule a b.
+Proof. induction k as [|k IH]; intros a b; cbn [holdfast_bits_pad holdfast_bits_ule holdfast_eq_bool]; [reflexivity | exact (IH a b)]. Qed.
+
+Lemma holdfast_bits_ult_pad_left : forall k a b,
+  holdfast_bits_ult (holdfast_bits_pad k false a) (holdfast_bits_pad k false b) = holdfast_bits_ult a b.
+Proof. induction k as [|k IH]; intros a b; cbn [holdfast_bits_pad holdfast_bits_ult holdfast_eq_bool]; [reflexivity | exact (IH a b)]. Qed.
+
+Lemma holdfast_bits_take_lsb_len : forall n fill a,
+  holdfast_bits_len (holdfast_bits_take_lsb n fill a) = n.
+Proof. induction n as [|n IH]; intros fill [|x xs]; cbn [holdfast_bits_take_lsb holdfast_bits_len]; auto. Qed.
+
+Lemma holdfast_int_from_le_mono (src dst : nat) (x y : holdfast_int src)
+  (hs : @Corelib.Init.Logic.eq bool (holdfast_tag_signed src) false)
+  (hd : @Corelib.Init.Logic.eq bool (holdfast_tag_signed dst) false)
+  (hw : @Corelib.Init.Logic.eq bool (Corelib.Init.Nat.leb (holdfast_tag_bits src) (holdfast_tag_bits dst)) true)
+  (h : @Corelib.Init.Logic.eq bool (holdfast_int_le src x y) true) :
+  @Corelib.Init.Logic.eq bool (holdfast_int_le dst (holdfast_int_from src dst x) (holdfast_int_from src dst y)) true.
+Proof.
+  unfold holdfast_int_le, holdfast_int_key, holdfast_int_from, holdfast_int_negative in *.
+  rewrite hs, hd in *. cbn [holdfast_and] in *.
+  unfold holdfast_mk_int. cbn [holdfast_int_bits].
+  rewrite !holdfast_bits_word_exact by (unfold holdfast_bits_resize; rewrite holdfast_bits_rev_length, holdfast_bits_take_lsb_len; reflexivity).
+  apply HoldFastNat.leb_to_le in hw.
+  rewrite !holdfast_bits_resize_pad by (rewrite holdfast_int_width; exact hw).
+  rewrite !holdfast_int_width, holdfast_bits_ule_pad_left. exact h.
+Qed.
+
+Lemma holdfast_int_from_lt_mono (src dst : nat) (x y : holdfast_int src)
+  (hs : @Corelib.Init.Logic.eq bool (holdfast_tag_signed src) false)
+  (hd : @Corelib.Init.Logic.eq bool (holdfast_tag_signed dst) false)
+  (hw : @Corelib.Init.Logic.eq bool (Corelib.Init.Nat.leb (holdfast_tag_bits src) (holdfast_tag_bits dst)) true)
+  (h : @Corelib.Init.Logic.eq bool (holdfast_int_lt src x y) true) :
+  @Corelib.Init.Logic.eq bool (holdfast_int_lt dst (holdfast_int_from src dst x) (holdfast_int_from src dst y)) true.
+Proof.
+  unfold holdfast_int_lt, holdfast_int_key, holdfast_int_from, holdfast_int_negative in *.
+  rewrite hs, hd in *. cbn [holdfast_and] in *.
+  unfold holdfast_mk_int. cbn [holdfast_int_bits].
+  rewrite !holdfast_bits_word_exact by (unfold holdfast_bits_resize; rewrite holdfast_bits_rev_length, holdfast_bits_take_lsb_len; reflexivity).
+  apply HoldFastNat.leb_to_le in hw.
+  rewrite !holdfast_bits_resize_pad by (rewrite holdfast_int_width; exact hw).
+  rewrite !holdfast_int_width, holdfast_bits_ult_pad_left. exact h.
+Qed.
+
+Lemma holdfast_int_from_le_max (src dst : nat) (x : holdfast_int src)
+  (hs : @Corelib.Init.Logic.eq bool (holdfast_tag_signed src) false)
+  (hd : @Corelib.Init.Logic.eq bool (holdfast_tag_signed dst) false)
+  (hw : @Corelib.Init.Logic.eq bool (Corelib.Init.Nat.leb (holdfast_tag_bits src) (holdfast_tag_bits dst)) true) :
+  @Corelib.Init.Logic.eq bool (holdfast_int_le dst (holdfast_int_from src dst x) (holdfast_int_from src dst (holdfast_int_max src))) true.
+Proof. exact (holdfast_int_from_le_mono src dst x (holdfast_int_max src) hs hd hw (holdfast_int_le_max src x)). Qed.
 
 Lemma holdfast_and_comm (a b : bool) : holdfast_and a b = holdfast_and b a.
 Proof. destruct a, b; reflexivity. Qed.

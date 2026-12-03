@@ -1923,13 +1923,41 @@ class FixedWidthIntOrderProver:
     def __init__(self, elaborator: _Elaborator) -> None:
         self.elab = elaborator
 
-    def _harvest(
-        self, spec: _IntSpec, environment: dict[str, _Binding], facts: tuple[_Binding, ...],
-    ) -> list[_IntOrderEdge]:
-        scoped = self.elab._expand_fact_bindings((*facts, *environment.values()))
+    def _int_literal_value(self, term: _Term, spec: _IntSpec) -> int | None:
+        resolved = self.elab.resolve(term)
+        if (
+            resolved.kind == "int"
+            and len(resolved.args) == 1
+            and resolved.args[0] == spec.const
+            and isinstance(resolved.value, int)
+            and spec.min_val <= resolved.value <= spec.max_val
+        ):
+            return resolved.value
+        return None
+
+    def _widening_source(self, term: _Term, dst_spec: _IntSpec) -> tuple[_IntSpec, _Term] | None:
+        if dst_spec.signed:
+            return None
+        head, args = self.elab.spine(self.elab.resolve(term))
+        if head.kind != "const" or not isinstance(head.value, str) or len(args) != 1:
+            return None
+        cname = head.value
+        suffix = f"_{dst_spec.name}"
+        if not cname.startswith("int_from_") or not cname.endswith(suffix):
+            return None
+        src_spec = _INT_SPECS.get(cname[len("int_from_") : -len(suffix)])
+        if src_spec is None or src_spec.signed or src_spec.bits > dst_spec.bits:
+            return None
+        return src_spec, self.elab.resolve(args[0])
+
+    def _harvest_facts(
+        self, spec: _IntSpec, scoped: tuple[_Binding, ...],
+    ) -> tuple[list[_IntOrderEdge], set[_Term], list[tuple[_Term, _Term, _Term]], list[tuple[_Term, _Term, _Term]]]:
         tag = _term("nat", value=spec.tag)
         edges: list[_IntOrderEdge] = []
         nodes: set[_Term] = set()
+        eq_facts: list[tuple[_Term, _Term, _Term]] = []
+        diseqs: list[tuple[_Term, _Term, _Term]] = []
         for fact in scoped:
             ext = self.elab._extract_equality(fact.type)
             if ext is None:
@@ -1937,57 +1965,202 @@ class FixedWidthIntOrderProver:
             eq_ty, lhs, rhs = ext
             eq_ty_w = self.elab.whnf(eq_ty)
             if eq_ty_w == spec.const:
-                p_lr = _apps(_constant("holdfast_int_eq_imp_le"), tag, lhs, rhs, _apps(_constant("holdfast_int_eq_of_eq"), tag, lhs, rhs, fact.term))
-                p_rl = _apps(_constant("holdfast_int_eq_imp_le_sym"), tag, lhs, rhs, _apps(_constant("holdfast_int_eq_of_eq"), tag, lhs, rhs, fact.term))
-                edges.append(_IntOrderEdge(lhs, rhs, False, p_lr))
-                edges.append(_IntOrderEdge(rhs, lhs, False, p_rl))
-                nodes.update((lhs, rhs))
+                lhs_r, rhs_r = self.elab.resolve(lhs), self.elab.resolve(rhs)
+                eq_p = _apps(_constant("holdfast_int_eq_of_eq"), tag, lhs_r, rhs_r, fact.term)
+                edges.append(_IntOrderEdge(lhs_r, rhs_r, False, _apps(_constant("holdfast_int_eq_imp_le"), tag, lhs_r, rhs_r, eq_p)))
+                edges.append(_IntOrderEdge(rhs_r, lhs_r, False, _apps(_constant("holdfast_int_eq_imp_le_sym"), tag, lhs_r, rhs_r, eq_p)))
+                eq_facts.append((lhs_r, rhs_r, fact.term))
+                nodes.update((lhs_r, rhs_r))
                 continue
             if eq_ty_w != _BOOL:
                 continue
-            rhs_w = self.elab.whnf(rhs)
-            if rhs_w.kind != "bool":
+            lhs_w, rhs_w = self.elab.whnf(lhs), self.elab.whnf(rhs)
+            if rhs_w.kind == "bool":
+                bool_expr, truth_val, bool_proof = lhs, bool(rhs_w.value), fact.term
+            elif lhs_w.kind == "bool":
+                bool_expr, truth_val, bool_proof = rhs, bool(lhs_w.value), _apps(_constant("Symm"), _BOOL, lhs, rhs, fact.term)
+            else:
                 continue
-            truth_val = bool(rhs_w.value)
-            head, args = self.elab.spine(self.elab.resolve(lhs))
+            while True:
+                head, args = self.elab.spine(self.elab.resolve(bool_expr))
+                if head == _constant("!") and len(args) == 1:
+                    lemma = "holdfast_not_true_to_false" if truth_val else "holdfast_not_false_to_true"
+                    bool_proof = _apps(_constant(lemma), args[0], bool_proof)
+                    bool_expr = args[0]
+                    truth_val = not truth_val
+                    continue
+                break
             if head.kind != "const" or not isinstance(head.value, str) or len(args) != 2:
                 continue
             cname = head.value
             if not cname.endswith(f"_{spec.name}") or not cname.startswith("int_"):
                 continue
             op = cname[4 : -len(spec.name) - 1]
-            a, b = args
+            a, b = self.elab.resolve(args[0]), self.elab.resolve(args[1])
             nodes.update((a, b))
-            if op == "eq" and truth_val:
-                edges.append(_IntOrderEdge(a, b, False, _apps(_constant("holdfast_int_eq_imp_le"), tag, a, b, fact.term)))
-                edges.append(_IntOrderEdge(b, a, False, _apps(_constant("holdfast_int_eq_imp_le_sym"), tag, a, b, fact.term)))
+            if op == "eq":
+                if truth_val:
+                    edges.append(_IntOrderEdge(a, b, False, _apps(_constant("holdfast_int_eq_imp_le"), tag, a, b, bool_proof)))
+                    edges.append(_IntOrderEdge(b, a, False, _apps(_constant("holdfast_int_eq_imp_le_sym"), tag, a, b, bool_proof)))
+                    eq_facts.append((a, b, _apps(_constant("holdfast_int_eq_true"), tag, a, b, bool_proof)))
+                else:
+                    diseqs.append((a, b, bool_proof))
+            elif op == "ne":
+                if truth_val:
+                    diseqs.append((a, b, _apps(_constant("holdfast_int_ne_false"), tag, a, b, bool_proof)))
+                else:
+                    eq_true = _apps(_constant("holdfast_not_false_to_true"), _apps(_constant(f"int_eq_{spec.name}"), a, b), bool_proof)
+                    edges.append(_IntOrderEdge(a, b, False, _apps(_constant("holdfast_int_eq_imp_le"), tag, a, b, eq_true)))
+                    edges.append(_IntOrderEdge(b, a, False, _apps(_constant("holdfast_int_eq_imp_le_sym"), tag, a, b, eq_true)))
+                    eq_facts.append((a, b, _apps(_constant("holdfast_int_eq_true"), tag, a, b, eq_true)))
             elif op == "le":
                 if truth_val:
-                    edges.append(_IntOrderEdge(a, b, False, fact.term))
+                    edges.append(_IntOrderEdge(a, b, False, bool_proof))
                 else:
-                    edges.append(_IntOrderEdge(b, a, True, _apps(_constant("holdfast_int_lt_of_le_false"), tag, a, b, fact.term)))
+                    edges.append(_IntOrderEdge(b, a, True, _apps(_constant("holdfast_int_lt_of_le_false"), tag, a, b, bool_proof)))
             elif op == "lt":
                 if truth_val:
-                    edges.append(_IntOrderEdge(a, b, True, fact.term))
+                    edges.append(_IntOrderEdge(a, b, True, bool_proof))
                 else:
-                    edges.append(_IntOrderEdge(b, a, False, _apps(_constant("holdfast_int_le_of_lt_false"), tag, a, b, fact.term)))
+                    edges.append(_IntOrderEdge(b, a, False, _apps(_constant("holdfast_int_le_of_lt_false"), tag, a, b, bool_proof)))
             elif op == "ge":
                 if truth_val:
-                    edges.append(_IntOrderEdge(b, a, False, fact.term))
+                    edges.append(_IntOrderEdge(b, a, False, bool_proof))
                 else:
-                    edges.append(_IntOrderEdge(a, b, True, _apps(_constant("holdfast_int_lt_of_le_false"), tag, b, a, fact.term)))
+                    edges.append(_IntOrderEdge(a, b, True, _apps(_constant("holdfast_int_lt_of_le_false"), tag, b, a, bool_proof)))
             elif op == "gt":
                 if truth_val:
-                    edges.append(_IntOrderEdge(b, a, True, fact.term))
+                    edges.append(_IntOrderEdge(b, a, True, bool_proof))
                 else:
-                    edges.append(_IntOrderEdge(a, b, False, _apps(_constant("holdfast_int_le_of_lt_false"), tag, b, a, fact.term)))
-        if spec.name == "usize":
-            zero_u = _int_term(spec, 0)
-            edges.extend(
-                _IntOrderEdge(zero_u, node, False, _app(_constant("holdfast_usize_zero_le"), node))
-                for node in sorted(nodes, key=repr)
-                if node != zero_u
+                    edges.append(_IntOrderEdge(a, b, False, _apps(_constant("holdfast_int_le_of_lt_false"), tag, b, a, bool_proof)))
+        return edges, nodes, eq_facts, diseqs
+
+    def _add_widening_edges(
+        self,
+        spec: _IntSpec,
+        scoped: tuple[_Binding, ...],
+        edges: list[_IntOrderEdge],
+        nodes: set[_Term],
+        visited: frozenset[str],
+    ) -> None:
+        if spec.signed:
+            return
+        tag = _term("nat", value=spec.tag)
+        refl_false = _apps(_constant("Refl"), _BOOL, _term("bool", value=0))
+        refl_true = _apps(_constant("Refl"), _BOOL, _term("bool", value=1))
+        widening_srcs: dict[str, _IntSpec] = {}
+        for node in sorted(nodes, key=repr):
+            if (w := self._widening_source(node, spec)) is not None:
+                src_spec, _ = w
+                if src_spec.name != spec.name and src_spec.name not in visited:
+                    widening_srcs[src_spec.name] = src_spec
+        for src_spec in sorted(widening_srcs.values(), key=lambda s: s.tag):
+            src_edges, _, _ = self._harvest_core(
+                src_spec,
+                scoped,
+                include_literals=False,
+                include_boundaries=False,
+                visited=visited | {spec.name},
             )
+            src_tag = _term("nat", value=src_spec.tag)
+            from_const = _constant(f"int_from_{src_spec.name}_{spec.name}")
+            for edge in src_edges:
+                lemma = "holdfast_int_from_lt_mono" if edge.strict else "holdfast_int_from_le_mono"
+                dst_src = _app(from_const, edge.src)
+                dst_dst = _app(from_const, edge.dst)
+                proof = _apps(
+                    _constant(lemma), src_tag, tag, edge.src, edge.dst,
+                    refl_false, refl_false, refl_true, edge.proof,
+                )
+                edges.append(_IntOrderEdge(dst_src, dst_dst, edge.strict, proof))
+                nodes.update((dst_src, dst_dst))
+        for node in sorted(nodes, key=repr):
+            if (w := self._widening_source(node, spec)) is None:
+                continue
+            src_spec, inner = w
+            src_tag = _term("nat", value=src_spec.tag)
+            max_as_dst = _int_term(spec, src_spec.max_val)
+            edges.append(_IntOrderEdge(
+                node,
+                max_as_dst,
+                False,
+                _apps(_constant("holdfast_int_from_le_max"), src_tag, tag, inner, refl_false, refl_false, refl_true),
+            ))
+            nodes.add(max_as_dst)
+            if (val := self._int_literal_value(inner, src_spec)) is not None:
+                lit_dst = _int_term(spec, val)
+                edges.append(_IntOrderEdge(node, lit_dst, False, refl_true))
+                edges.append(_IntOrderEdge(lit_dst, node, False, refl_true))
+                nodes.add(lit_dst)
+
+    def _add_literal_edges(self, spec: _IntSpec, edges: list[_IntOrderEdge], nodes: set[_Term]) -> None:
+        literals_by_val: dict[int, _Term] = {}
+        for node in nodes:
+            if (val := self._int_literal_value(node, spec)) is not None:
+                literals_by_val.setdefault(val, node)
+        if len(literals_by_val) < 2:
+            return
+        sorted_lits = [literals_by_val[v] for v in sorted(literals_by_val)]
+        refl_true = _apps(_constant("Refl"), _BOOL, _term("bool", value=1))
+        edges.extend(
+            _IntOrderEdge(sorted_lits[idx], sorted_lits[idx + 1], True, refl_true)
+            for idx in range(len(sorted_lits) - 1)
+        )
+
+    def _add_boundary_edges(
+        self,
+        spec: _IntSpec,
+        edges: list[_IntOrderEdge],
+        nodes: set[_Term],
+        *,
+        for_contradiction: bool,
+    ) -> None:
+        tag = _term("nat", value=spec.tag)
+        min_lit = _int_term(spec, spec.min_val)
+        max_lit = _int_term(spec, spec.max_val)
+        emit_min = not for_contradiction or any(e.dst == min_lit for e in edges)
+        emit_max = not for_contradiction or any(e.src == max_lit for e in edges)
+        for node in sorted(nodes, key=repr):
+            if emit_min and node != min_lit:
+                min_proof = (
+                    _app(_constant("holdfast_usize_zero_le"), node)
+                    if spec.name == "usize"
+                    else _apps(_constant("holdfast_int_min_le"), tag, node)
+                )
+                edges.append(_IntOrderEdge(min_lit, node, False, min_proof))
+            if emit_max and node != max_lit:
+                edges.append(_IntOrderEdge(node, max_lit, False, _apps(_constant("holdfast_int_le_max"), tag, node)))
+
+    def _harvest_core(
+        self,
+        spec: _IntSpec,
+        scoped: tuple[_Binding, ...],
+        extra_nodes: tuple[_Term, ...] = (),
+        *,
+        include_literals: bool = True,
+        include_boundaries: bool = True,
+        for_contradiction: bool = False,
+        visited: frozenset[str] = frozenset(),
+    ) -> tuple[list[_IntOrderEdge], list[tuple[_Term, _Term, _Term]], list[tuple[_Term, _Term, _Term]]]:
+        edges, nodes, eq_facts, diseqs = self._harvest_facts(spec, scoped)
+        for node in extra_nodes:
+            nodes.add(self.elab.resolve(node))
+        self._add_widening_edges(spec, scoped, edges, nodes, visited)
+        if include_literals:
+            self._add_literal_edges(spec, edges, nodes)
+        if include_boundaries:
+            self._add_boundary_edges(spec, edges, nodes, for_contradiction=for_contradiction)
+        return edges, eq_facts, diseqs
+
+    def _harvest(
+        self,
+        spec: _IntSpec,
+        environment: dict[str, _Binding],
+        facts: tuple[_Binding, ...],
+        extra_nodes: tuple[_Term, ...] = (),
+    ) -> list[_IntOrderEdge]:
+        scoped = self.elab._expand_fact_bindings((*facts, *environment.values()))
+        edges, _, _ = self._harvest_core(spec, scoped, extra_nodes)
         return edges
 
     @staticmethod
@@ -2010,6 +2183,39 @@ class FixedWidthIntOrderProver:
             seen[edge.dst] = edge.strict
             return True
         return False
+
+    def _reach_le(
+        self,
+        adj: defaultdict[_Term, list[_IntOrderEdge]],
+        src: _Term,
+        dst: _Term,
+        budget: list[int],
+        tag: _Term,
+    ) -> _Term | None:
+        if self.elab.convertible(src, dst):
+            return _apps(_constant("holdfast_int_le_refl"), tag, src)
+        if budget[0] < 0:
+            return None
+
+        def _check(edge: _IntOrderEdge) -> _Term | None:
+            if edge.dst == dst:
+                return (
+                    _apps(_constant("holdfast_int_lt_imp_le"), tag, src, dst, edge.proof)
+                    if edge.strict
+                    else edge.proof
+                )
+            return None
+
+        return _OrderGraphSearch.search(
+            adj,
+            [src],
+            budget,
+            max_hops=None,
+            compose=lambda cur, nxt: self._compose(tag, cur, nxt),
+            dst_of=lambda e: e.dst,
+            record_better=self._record_better,
+            check=_check,
+        )
 
     def prove(
         self,
@@ -2035,14 +2241,16 @@ class FixedWidthIntOrderProver:
             return None
         tag = _term("nat", value=spec.tag)
         if op in {"le", "lt"}:
-            lhs, rhs, need_strict = args[0], args[1], op == "lt"
+            lhs, rhs, need_strict = self.elab.resolve(args[0]), self.elab.resolve(args[1]), op == "lt"
         else:
-            lhs, rhs, need_strict = args[1], args[0], op == "gt"
+            lhs, rhs, need_strict = self.elab.resolve(args[1]), self.elab.resolve(args[0]), op == "gt"
 
         if not need_strict and self.elab.convertible(lhs, rhs):
             return _apps(_constant("holdfast_int_le_refl"), tag, lhs)
+        if max_steps < 0:
+            return None
 
-        edges = self._harvest(spec, environment, facts)
+        edges = self._harvest(spec, environment, facts, extra_nodes=(lhs, rhs))
         if not edges:
             return None
         adj = _OrderGraphSearch.build_adj(edges, lambda e: e.src)
@@ -2074,13 +2282,29 @@ class FixedWidthIntOrderProver:
         facts: tuple[_Binding, ...],
         max_steps: int = MAX_INT_ORDER_STEPS,
     ) -> _Term | None:
-        """Prove goal from x < x on any integer type."""
+        """Prove goal from x < x or a == b / a != b contradictions on any integer type."""
+        if max_steps <= 0:
+            return None
+        scoped = self.elab._expand_fact_bindings((*facts, *environment.values()))
         for spec in _INT_SPECS.values():
-            edges = self._harvest(spec, environment, facts)
+            edges, eq_facts, diseqs = self._harvest_core(spec, scoped, for_contradiction=True)
+            tag = _term("nat", value=spec.tag)
+            for u, v, hne in diseqs:
+                if self.elab.convertible(u, v):
+                    eq_uv = _apps(_constant("Refl"), spec.const, u)
+                    return _apps(_constant("holdfast_int_eq_contra"), goal, tag, u, v, eq_uv, hne)
+                for a, b, heq in eq_facts:
+                    if a == u and b == v:
+                        return _apps(_constant("holdfast_int_eq_contra"), goal, tag, u, v, heq, hne)
+                    if a == v and b == u:
+                        sym = _apps(_constant("Symm"), spec.const, a, b, heq)
+                        return _apps(_constant("holdfast_int_eq_contra"), goal, tag, u, v, sym, hne)
             if not edges:
                 continue
-            tag = _term("nat", value=spec.tag)
             adj = _OrderGraphSearch.build_adj(edges, lambda e: e.src)
+            has_in = {e.dst for e in edges}
+            starts = [node for node in sorted(adj, key=repr) if node in has_in]
+            budget = [max_steps]
 
             def _check(edge: _IntOrderEdge, tag: _Term = tag) -> _Term | None:
                 if edge.src == edge.dst and edge.strict:
@@ -2093,8 +2317,8 @@ class FixedWidthIntOrderProver:
 
             res = _OrderGraphSearch.search(
                 adj,
-                sorted(adj, key=repr),
-                [max_steps],
+                starts,
+                budget,
                 max_hops=None,
                 compose=lambda cur, nxt, tag=tag: self._compose(tag, cur, nxt),
                 dst_of=lambda e: e.dst,
@@ -2103,6 +2327,15 @@ class FixedWidthIntOrderProver:
             )
             if res is not None:
                 return res
+            if diseqs and budget[0] > 0:
+                for u, v, hne in diseqs:
+                    p_uv = self._reach_le(adj, u, v, budget, tag)
+                    if p_uv is None:
+                        continue
+                    p_vu = self._reach_le(adj, v, u, budget, tag)
+                    if p_vu is not None:
+                        eq_uv = _apps(_constant("holdfast_int_le_antisym"), tag, u, v, p_uv, p_vu)
+                        return _apps(_constant("holdfast_int_eq_contra"), goal, tag, u, v, eq_uv, hne)
         return None
 
 
