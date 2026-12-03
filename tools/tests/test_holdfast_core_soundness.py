@@ -171,6 +171,25 @@ def _inline_proof_only_init_refusal() -> None:
     eq_ok, eq_msg = checker.check_proof_erasure_equivalence(real_a, real_b)
     ensure(eq_ok, f"swapping equivalent proof blocks should preserve runtime state: {eq_msg}")
 
+    write, proof = real_a.steps
+    branch = CoreStep(label="choose_initializer", kind="branch", then_steps=(write, proof), else_steps=(write,))
+    original = replace(real_a, declared_reads=(1,), steps=(branch,))
+    proof_neighbor = replace(original, steps=(replace(branch, then_steps=(write,)),))
+    eq_ok, eq_msg = checker.check_proof_erasure_equivalence(original, proof_neighbor)
+    ensure(eq_ok, f"nested inline proof should erase: {eq_msg}")
+
+    read = CoreStep(label="read_initialized_value", kind="read", loc=1)
+    original_verdict = checker.verify_program(original)
+    for changed_branch in (replace(branch, then_steps=(write, proof, read)), replace(branch, cond=False)):
+        neighbor = replace(original, steps=(changed_branch,))
+        neighbor_verdict = checker.verify_program(neighbor)
+        ensure(
+            neighbor_verdict.accepted and neighbor_verdict.final_store == original_verdict.final_store,
+            f"runtime neighbor must typecheck with identical final storage: {neighbor_verdict}",
+        )
+        eq_ok, eq_msg = checker.check_proof_erasure_equivalence(original, neighbor)
+        ensure(not eq_ok and eq_msg == "erased runtime programs differ", f"runtime change passed erasure: {eq_msg}")
+
     proof_only = CoreProgram(
         name="ProofOnlyInit",
         initial_store={1: 0},

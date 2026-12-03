@@ -5913,6 +5913,10 @@ owner restoration and the returned loan. Four altered programs pass generic
 core typing and fail the packet theorem when the error code, scrubbed byte,
 loan parent or loan duty changes. The shared-packet write, leaked-loan and
 proof-only initialization controls also reach their expected refusals.
+The packet model compares the runtime steps after proof erasure, including
+nested branch bodies. The controls accept a change to a nested inline proof
+and refuse an added runtime read or changed branch condition with the same
+final store.
 Concrete Sail/CHERI machine integration remains open.
 [Core soundness controls](../../tools/tests/test_holdfast_core_soundness.py)
 

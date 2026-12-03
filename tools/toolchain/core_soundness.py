@@ -692,11 +692,24 @@ class CoreSoundnessChecker:
     def check_proof_erasure_equivalence(
         self, prog_a: CoreProgram, prog_b: CoreProgram
     ) -> tuple[bool, str]:
-        """Verify two programs differ only in PhaseProof terms and yield identical runtime state."""
+        """Check that proof erasure preserves the runtime program and its observed state."""
+        def runtime_steps(steps: tuple[CoreStep, ...]) -> tuple[CoreStep, ...]:
+            return tuple(
+                replace(
+                    step, label="", then_steps=runtime_steps(step.then_steps), else_steps=runtime_steps(step.else_steps),
+                )
+                for step in steps
+                if step.kind not in {"inline_proof", "snapshot", "assert_current_fact", "assert_snapshot_fact"}
+            )
+
         verdict_a = self.verify_program(prog_a)
         verdict_b = self.verify_program(prog_b)
         if not verdict_a.accepted or not verdict_b.accepted:
             return (False, "both programs must be well-typed before erasure comparison")
+        if replace(prog_a, name="", steps=runtime_steps(prog_a.steps)) != replace(
+            prog_b, name="", steps=runtime_steps(prog_b.steps),
+        ):
+            return (False, "erased runtime programs differ")
         same_runtime = (
             verdict_a.exit_kind == verdict_b.exit_kind
             and verdict_a.error_code == verdict_b.error_code
@@ -708,7 +721,7 @@ class CoreSoundnessChecker:
         )
         if not same_runtime:
             return (False, "swapping proof terms altered runtime outcome")
-        return (True, "erased runtime result, exit, store, and Delta match identically")
+        return (True, "erased runtime program, exit, store, and Delta match")
 
     def verify_in_rocq(
         self, verdicts: Sequence[CoreVerdict], *, packet_outcomes: Mapping[str, str] | None = None,
