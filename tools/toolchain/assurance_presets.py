@@ -5,7 +5,6 @@ using [packages](packages.py), [solver ledgers](solver_ledger.py) and [Rocq cach
 
 import hashlib
 import json
-import os
 import re
 import subprocess
 import tomllib

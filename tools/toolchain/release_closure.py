@@ -257,12 +257,9 @@ def _run_walkthrough_qualification(root: Path, artifacts: Path) -> JsonObject:
             try:
                 ed_parsed = parser.parse_source(compiled, edited_bytes, surface=True)
                 ed_checked = elaborate.elaborate(edited_bytes, ed_parsed)
-                if ed_obligations := solver_ledger.ledger(ed_checked.gallina):
-                    first = ed_obligations[0]
-                    raise HoldFastError(
-                        "proof", first.line, first.column, f"unproved packet contract: {first.export}",
-                    )
-                first_slice.lower_to_c(edited_bytes, ed_parsed, checked=ed_checked)
+                ed_obligations = solver_ledger.ledger(ed_checked.gallina)
+                if not ed_obligations:
+                    first_slice.lower_to_c(edited_bytes, ed_parsed, checked=ed_checked)
             except HoldFastError as err:
                 if err.kind != "type" or expected_diag not in err.message:
                     raise ValueError(
@@ -278,6 +275,12 @@ def _run_walkthrough_qualification(root: Path, artifacts: Path) -> JsonObject:
                     "refused": True,
                 })
             else:
+                if ed_obligations:
+                    first = ed_obligations[0]
+                    raise ValueError(
+                        f"walkthrough edit {name!r} produced unexpected diagnostic: "
+                        f"proof:{first.line}:{first.column}: unproved packet contract: {first.export}"
+                    )
                 raise ValueError(f"walkthrough edit {name!r} unexpectedly succeeded")
 
     return {

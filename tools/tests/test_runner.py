@@ -313,7 +313,8 @@ def _timing_guided_lpt_and_worker_env() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-runner-timings-") as directory:
         root = Path(directory)
         hints_path = runner._timing_hints_path(root, slow=False, require_toolchain=False)
-        ensure(hints_path is not None, "timing hints path was unexpectedly None")
+        if hints_path is None:
+            raise AssertionError("timing hints path was unexpectedly None")
         hints_path.parent.mkdir(parents=True, exist_ok=True)
         hints_path.write_text('{"format": "broken", "modules": {"test_b_slow": "bad"}}', encoding="utf-8")
         ensure(runner._load_timing_hints(hints_path) == {}, "corrupt timing hints did not fall back to empty")
