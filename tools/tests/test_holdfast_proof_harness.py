@@ -70,6 +70,25 @@ def _qualify_proof_harness_rocq() -> None:
         f"reciprocal_dependency gave wrong refusal_reason: {refusals['reciprocal_dependency']!r}",
     )
 
+    backend = cast("dict[str, object]", report["interactive_backend"])
+    ensure(backend["backend"] == "pyrocq+rocq-mcp", f"unexpected interactive_backend: {backend!r}")
+    ensure(backend["license"] == "Apache-2.0" and backend["license_audit_passed"] is True, f"bad backend license: {backend!r}")
+    pyrocq_info = cast("dict[str, object]", backend["pyrocq_server"])
+    ensure(pyrocq_info["available"] is True, f"expected pyrocq-server available on toolchain lane: {pyrocq_info!r}")
+    ensure(pyrocq_info["pin_matched"] is True, f"pyrocq-server SHA-256 pin mismatch: {pyrocq_info!r}")
+    stepping = cast("dict[str, object]", report["interactive_stepping"])
+    ensure(stepping["replayed"] is True, f"expected live pyrocq stepping: {stepping!r}")
+    step_a = cast("dict[str, object]", stepping["fixture_a"])
+    ensure(step_a["accepted"] is True and step_a["proof_finished"] is True, f"fixture A interactive step failed: {step_a!r}")
+    step_b_bad = cast("dict[str, object]", stepping["fixture_b_broken"])
+    ensure(step_b_bad["accepted"] is False, f"expected broken interactive step refusal: {step_b_bad!r}")
+    step_b_ok = cast("dict[str, object]", stepping["fixture_b_repaired"])
+    ensure(step_b_ok["accepted"] is True and step_b_ok["proof_finished"] is True, f"fixture B repaired step failed: {step_b_ok!r}")
+    rocq_mcp_info = cast("dict[str, object]", backend["rocq_mcp"])
+    if rocq_mcp_info["available"]:
+        smoke = cast("dict[str, object]", backend["rocq_mcp_smoke"])
+        ensure(smoke["passed"] is True, f"rocq-mcp smoke check failed: {smoke!r}")
+
 
 def _obligations_cache_and_premises() -> None:
     # 1. Rocq declarations over tools/rocq/packet_span_layout.v
@@ -139,6 +158,14 @@ def _dependency_license_boundary() -> None:
         {"name": "Diaframe", "license": "BSD-3-Clause"},
     ])
     ensure(len(accepted) == 4, "valid permissive declarations should pass")
+
+    backend_probe = proof_harness.probe_interactive_backend()
+    ensure(backend_probe["backend"] == "pyrocq+rocq-mcp", f"unexpected probe backend: {backend_probe!r}")
+    ensure(backend_probe["license"] == "Apache-2.0", f"unexpected probe license: {backend_probe!r}")
+    ensure(
+        cast("dict[str, object]", backend_probe["pyrocq_server"])["pinned_commit"] == proof_harness.PINNED_PYROCQ_COMMIT,
+        f"unexpected pyrocq pinned commit: {backend_probe!r}",
+    )
 
     for bad in (
         "(* SPDX-License-Identifier: GPL-3.0-only *)",
@@ -214,6 +241,20 @@ def _mcp_stdio_roundtrip() -> None:
                 },
             },
         },
+        {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "step_proof",
+                "arguments": {
+                    "source": good_src,
+                    "tactics": ["intros n.", "lia."],
+                    "theorem_name": "mcp_add_zero",
+                    "module_name": "McpTestMod",
+                },
+            },
+        },
     ]
     stdin_buf = io.StringIO("".join(json.dumps(req) + "\n" for req in requests))
     stdout_buf = io.StringIO()
@@ -221,9 +262,9 @@ def _mcp_stdio_roundtrip() -> None:
     ensure(exit_code == 0, f"MCP stdio exited {exit_code}")
 
     lines = [line for line in stdout_buf.getvalue().splitlines() if line.strip()]
-    ensure(len(lines) == 6, f"expected 6 JSON-RPC responses (notification has no reply), got {len(lines)}")
+    ensure(len(lines) == 7, f"expected 7 JSON-RPC responses (notification has no reply), got {len(lines)}")
     responses = [cast("dict[str, object]", json.loads(line)) for line in lines]
-    ensure([r["id"] for r in responses] == [1, 2, 3, 4, 5, 6], f"unexpected response ids: {responses!r}")
+    ensure([r["id"] for r in responses] == [1, 2, 3, 4, 5, 6, 7], f"unexpected response ids: {responses!r}")
 
     # 1: initialize
     init_res = cast("dict[str, object]", responses[0]["result"])
@@ -239,6 +280,7 @@ def _mcp_stdio_roundtrip() -> None:
             "search_premises",
             "verify_candidate_proof",
             "golf_proof",
+            "step_proof",
         },
         f"unexpected MCP tools: {tool_names!r}",
     )
@@ -266,6 +308,12 @@ def _mcp_stdio_roundtrip() -> None:
     ensure(bad_res["isError"] is True, f"Admitted candidate must set isError=True: {bad_res!r}")
     bad_body = cast("dict[str, object]", bad_res["structuredContent"])
     ensure(bad_body["accepted"] is False and bad_body["refusal_reason"] == "admitted_proof", f"unexpected refusal: {bad_body!r}")
+
+    # 7: step_proof interactive stepping
+    step_res = cast("dict[str, object]", responses[6]["result"])
+    ensure(step_res["isError"] is False, f"step_proof failed: {step_res!r}")
+    step_body = cast("dict[str, object]", step_res["structuredContent"])
+    ensure(step_body["accepted"] is True and step_body["proof_finished"] is True, f"bad step_proof body: {step_body!r}")
 
 
 def _cli_qualify_smoke() -> None:

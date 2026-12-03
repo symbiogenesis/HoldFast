@@ -9,8 +9,11 @@ firewall defined in [PLAN.md](../../PLAN.md#q25fp) and the
 [verification strategy](../../docs/assurance/verification-strategy.md).
 """
 
+import contextlib
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,6 +32,14 @@ MAX_MCP_LINE_BYTES = 1_048_576
 MAX_MCP_JSON_DEPTH = 64
 MAX_PREMISE_LIMIT = 100
 _HEX_64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+PINNED_PYROCQ_VERSION = "0.1.0"
+PINNED_PYROCQ_COMMIT = "d894975d1a1165e6f2301904ad8889d12cf84f02"
+PINNED_PYROCQ_SERVER_SHA256 = "db29af15946dfbb7cdcbae08d02506875a13646a80eb9b98ef0c77bd44f0f960"
+PINNED_ROCQ_MCP_VERSION = "0.4.0"
+PINNED_ROCQ_MCP_COMMIT = "dc92feed7eb1bcecf073040d11030f8d56d2b7bf"
+DEFAULT_PYROCQ_SERVER_PATH = Path("/root/.opam/holdfast-rocq-mcp-9.3.0-ocaml-5.4.1/bin/pyrocq-server")
+DEFAULT_ROCQ_MCP_PATH = Path("/root/build/tools/rocq-mcp/venv/bin/rocq-mcp")
 
 _ROCQ_DECL_RE = re.compile(
     r"(?m)^[ \t]*(Theorem|Lemma|Example|Corollary|Proposition|Fact|Remark)"
@@ -176,6 +187,27 @@ _MCP_TOOLS: tuple[dict[str, object], ...] = (
                 "replay_rocq": {"type": "boolean", "default": True},
             },
             "required": ["module_name", "theorem_name", "expected_statement", "candidate_source"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "step_proof",
+        "description": (
+            "Step interactively through a Rocq theorem tactic-by-tactic using pinned pyrocq-server, "
+            "returning live goal states after each step without bypassing cold rocqchk verification."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string"},
+                "tactics": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "theorem_name": {"type": "string"},
+                "module_name": {"type": "string"},
+            },
+            "required": ["source", "tactics"],
             "additionalProperties": False,
         },
     },
@@ -1433,11 +1465,436 @@ def golf_proof(
     }
 
 
+def _resolve_pyrocq_server() -> Path | None:
+    env_override = os.environ.get("HOLDFAST_PYROCQ_SERVER") or os.environ.get("PYROCQ_SERVER")
+    candidates: list[Path] = []
+    if env_override is not None and env_override:
+        candidates.append(Path(env_override))
+    if DEFAULT_PYROCQ_SERVER_PATH.is_file():
+        candidates.append(DEFAULT_PYROCQ_SERVER_PATH)
+    found = shutil.which("pyrocq-server")
+    if found is not None and found:
+        candidates.append(Path(found))
+    for path in candidates:
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def _resolve_rocq_mcp() -> Path | None:
+    env_override = os.environ.get("HOLDFAST_ROCQ_MCP")
+    candidates: list[Path] = []
+    if env_override is not None and env_override:
+        candidates.append(Path(env_override))
+    if DEFAULT_ROCQ_MCP_PATH.is_file():
+        candidates.append(DEFAULT_ROCQ_MCP_PATH)
+    found = shutil.which("rocq-mcp")
+    if found is not None and found:
+        candidates.append(Path(found))
+    for path in candidates:
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def probe_interactive_backend() -> dict[str, object]:
+    """Probe pinned upstream Apache-2.0 ``pyrocq-server`` and ``rocq-mcp`` availability."""
+    pyrocq_path = _resolve_pyrocq_server()
+    rocq_mcp_path = _resolve_rocq_mcp()
+
+    pyrocq_version: str | None = None
+    pyrocq_sha256: str | None = None
+    pyrocq_pin_matched = False
+    if pyrocq_path is not None:
+        pyrocq_sha256 = file_sha256(pyrocq_path)
+        pyrocq_pin_matched = pyrocq_sha256 == PINNED_PYROCQ_SERVER_SHA256
+        try:
+            ver_proc = subprocess.run(
+                [str(pyrocq_path), "--version"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=10,
+            )
+            if ver_proc.returncode == 0 and ver_proc.stdout.strip():
+                pyrocq_version = ver_proc.stdout.strip().splitlines()[0]
+        except (OSError, subprocess.SubprocessError):
+            pyrocq_version = None
+
+    rocq_mcp_sha256: str | None = None
+    if rocq_mcp_path is not None:
+        rocq_mcp_sha256 = file_sha256(rocq_mcp_path)
+
+    license_declarations = [
+        {"component": "pyrocq", "version": PINNED_PYROCQ_VERSION, "license": "Apache-2.0"},
+        {"component": "rocq-mcp", "version": PINNED_ROCQ_MCP_VERSION, "license": "Apache-2.0"},
+    ]
+    check_dependency_licenses(license_declarations)
+
+    return {
+        "available": pyrocq_path is not None,
+        "backend": "pyrocq+rocq-mcp",
+        "license": "Apache-2.0",
+        "license_audit_passed": True,
+        "superseded_candidate": {
+            "name": "coq-lsp",
+            "latest_opam": "0.2.5+9.1",
+            "license": "LGPL-2.1-or-later",
+            "reason": "Requires ocaml < 5.3 and rocq-core < 9.2; incompatible with Rocq 9.3.0 / OCaml 5.4.1",
+        },
+        "pyrocq_server": {
+            "available": pyrocq_path is not None,
+            "path": str(pyrocq_path) if pyrocq_path is not None else None,
+            "sha256": pyrocq_sha256,
+            "expected_sha256": PINNED_PYROCQ_SERVER_SHA256,
+            "pin_matched": pyrocq_pin_matched,
+            "version": pyrocq_version,
+            "pinned_version": PINNED_PYROCQ_VERSION,
+            "pinned_commit": PINNED_PYROCQ_COMMIT,
+            "license": "Apache-2.0",
+        },
+        "rocq_mcp": {
+            "available": rocq_mcp_path is not None,
+            "path": str(rocq_mcp_path) if rocq_mcp_path is not None else None,
+            "sha256": rocq_mcp_sha256,
+            "pinned_version": PINNED_ROCQ_MCP_VERSION,
+            "pinned_commit": PINNED_ROCQ_MCP_COMMIT,
+            "license": "Apache-2.0",
+        },
+    }
+
+
+def _infer_target_theorem(source: str, theorem_name: str | None, module_name: str | None) -> str:
+    if theorem_name is not None and theorem_name.strip():
+        short = theorem_name.strip()
+        if module_name is not None and module_name.strip() and "." not in short:
+            return f"{module_name.strip()}.{short}"
+        return short
+    _, masked = _blank_rocq_comments_and_strings(source)
+    decl = _ROCQ_DECL_RE.search(masked)
+    if decl is None:
+        raise ValueError("step_proof_interactive could not find a theorem declaration in source")
+    short = str(decl.group(2))
+    if module_name is not None and module_name.strip():
+        return f"{module_name.strip()}.{short}"
+    mod = _ROCQ_MODULE_START_RE.search(masked)
+    if mod is not None and mod.start() < decl.start():
+        return f"{mod.group(1)}.{short}"
+    return short
+
+
+def _format_pyrocq_goals(goals_obj: object) -> list[str]:
+    if not isinstance(goals_obj, Mapping):
+        return []
+    raw_goals = goals_obj.get("goals")
+    if not isinstance(raw_goals, list):
+        return []
+    rendered: list[str] = []
+    for goal in raw_goals:
+        if not isinstance(goal, Mapping):
+            continue
+        hyps = goal.get("hyps")
+        hyp_lines: list[str] = []
+        if isinstance(hyps, list):
+            for h in hyps:
+                if not isinstance(h, Mapping):
+                    continue
+                names = h.get("names")
+                names_str = ", ".join(str(n) for n in names) if isinstance(names, list) else ""
+                ty_str = str(h.get("ty", ""))
+                def_val = h.get("def")
+                if def_val is not None:
+                    hyp_lines.append(f"{names_str} := {def_val} : {ty_str}")
+                else:
+                    hyp_lines.append(f"{names_str} : {ty_str}")
+        concl = str(goal.get("ty", ""))
+        rendered.append("\n".join([*hyp_lines, f"|- {concl}"]) if hyp_lines else f"|- {concl}")
+    return rendered
+
+
+def step_proof_interactive(
+    source: str,
+    tactics: Sequence[str],
+    *,
+    root: Path | None = None,
+    theorem_name: str | None = None,
+    module_name: str | None = None,
+    timeout: float = 30.0,
+) -> dict[str, object]:
+    """Interactively step a theorem tactic-by-tactic via pinned ``pyrocq-server`` JSON-RPC."""
+    check_dependency_licenses([source])
+    stripped = solver_ledger.strip_rocq_comments(source, strip_strings=True)
+    if _EXPLICIT_AXIOM_RE.search(stripped) is not None or solver_ledger.ledger(source):
+        raise ValueError("step_proof_interactive refused source declaring axioms or solver-trust calls")
+    solver_ledger.check_kernel_profile(source)
+
+    target_thm = _infer_target_theorem(source, theorem_name, module_name)
+    pyrocq_path = _resolve_pyrocq_server()
+    if pyrocq_path is None:
+        return {
+            "available": False,
+            "replayed": False,
+            "accepted": False,
+            "theorem": target_thm,
+            "initial_goals": [],
+            "steps": [],
+            "proof_finished": False,
+            "machine_wall_seconds": 0.0,
+            "error": "pyrocq-server not provisioned",
+        }
+
+    t_start = time.perf_counter()
+    with tempfile.TemporaryDirectory(prefix="holdfast-pyrocq-step-") as tmp:
+        ws_dir = Path(tmp)
+        unit_file = ws_dir / "InteractiveStep.v"
+        unit_file.write_text(source, encoding="utf-8", newline="\n")
+        if root is not None and (Path(root) / "tools" / "rocq").is_dir():
+            rocq_proj = ws_dir / "_RocqProject"
+            rocq_proj.write_text(f"-Q {Path(root).resolve() / 'tools' / 'rocq'} HoldFast\n", encoding="utf-8")
+
+        env = rocq_cache.scrubbed_checker_env()
+        proc = subprocess.Popen(
+            [str(pyrocq_path), "--workspace", str(ws_dir)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            cwd=str(ws_dir),
+            env=env,
+        )
+        req_id = 0
+
+        def rpc(method: str, params: Mapping[str, object]) -> dict[str, object]:
+            nonlocal req_id
+            req_id += 1
+            msg = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+            if proc.stdin is None or proc.stdout is None:
+                raise RuntimeError("pyrocq-server stdio streams unavailable")
+            proc.stdin.write(msg + "\n")
+            proc.stdin.flush()
+            while True:
+                line = proc.stdout.readline()
+                if not line:
+                    err_txt = proc.stderr.read() if proc.stderr is not None else ""
+                    raise RuntimeError(f"pyrocq-server exited unexpectedly during {method}: {err_txt.strip()}")
+                decoded = json.loads(line)
+                if decoded.get("id") == req_id:
+                    return cast("dict[str, object]", decoded)
+
+        try:
+            init_resp = rpc("initialize", {"workspace": str(ws_dir)})
+            if "error" in init_resp:
+                raise RuntimeError(f"pyrocq-server initialize failed: {init_resp['error']}")
+            init_res = cast("dict[str, object]", init_resp.get("result", {}))
+
+            start_resp = rpc("start", {"file": str(unit_file), "thm": target_thm, "timeout": timeout})
+            if "error" in start_resp:
+                err_obj = cast("dict[str, object]", start_resp["error"])
+                elapsed = time.perf_counter() - t_start
+                return {
+                    "available": True,
+                    "replayed": True,
+                    "accepted": False,
+                    "theorem": target_thm,
+                    "server_version": init_res.get("version"),
+                    "rocq_version": init_res.get("rocq_version"),
+                    "initial_goals": [],
+                    "steps": [],
+                    "proof_finished": False,
+                    "machine_wall_seconds": round(elapsed, 6),
+                    "error": str(err_obj.get("message", err_obj)),
+                }
+
+            state_obj = cast("dict[str, object]", start_resp["result"])
+            cur_st = int(cast("int", state_obj["st"]))
+            proof_finished = bool(state_obj.get("proof_finished", False))
+            init_goals_resp = rpc("goals", {"st": cur_st})
+            initial_goals = _format_pyrocq_goals(init_goals_resp.get("result"))
+
+            step_records: list[dict[str, object]] = []
+            first_error: str | None = None
+            for tac in tactics:
+                run_resp = rpc("run", {"st": cur_st, "tac": tac, "timeout": timeout})
+                if "error" in run_resp:
+                    err_obj = cast("dict[str, object]", run_resp["error"])
+                    msg = str(err_obj.get("message", err_obj))
+                    first_error = msg
+                    step_records.append({
+                        "tactic": tac,
+                        "accepted": False,
+                        "proof_finished": False,
+                        "goals": [],
+                        "goals_count": None,
+                        "error": msg,
+                    })
+                    break
+                next_state = cast("dict[str, object]", run_resp["result"])
+                cur_st = int(cast("int", next_state["st"]))
+                proof_finished = bool(next_state.get("proof_finished", False))
+                goals_resp = rpc("goals", {"st": cur_st})
+                goal_texts = _format_pyrocq_goals(goals_resp.get("result"))
+                step_records.append({
+                    "tactic": tac,
+                    "accepted": True,
+                    "proof_finished": proof_finished,
+                    "goals": goal_texts,
+                    "goals_count": len(goal_texts),
+                    "error": None,
+                })
+
+            with contextlib.suppress(OSError, RuntimeError, ValueError):
+                rpc("shutdown", {})
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+    elapsed = time.perf_counter() - t_start
+    all_ok = first_error is None and proof_finished and all(bool(s["accepted"]) for s in step_records)
+    return {
+        "available": True,
+        "replayed": True,
+        "accepted": all_ok,
+        "theorem": target_thm,
+        "server_version": init_res.get("version"),
+        "rocq_version": init_res.get("rocq_version"),
+        "initial_goals": initial_goals,
+        "steps": step_records,
+        "proof_finished": proof_finished,
+        "machine_wall_seconds": round(elapsed, 6),
+        "error": first_error,
+    }
+
+
+def _smoke_test_rocq_mcp(rocq_mcp_path: Path, pyrocq_srv_path: Path | None) -> dict[str, object]:
+    """Run a live stdio JSON-RPC 2.0 smoke test against pinned ``rocq-mcp``."""
+    t_start = time.perf_counter()
+    with tempfile.TemporaryDirectory(prefix="holdfast-rocq-mcp-smoke-") as tmp:
+        ws_dir = Path(tmp)
+        env = dict(os.environ)
+        env["ROCQ_WORKSPACE"] = str(ws_dir)
+        env["ROCQ_COMPILER_BINARY"] = "rocq c"
+        path_parts = [env.get("PATH", "")]
+        rocq_bin = proofenv.switch_bin(proofenv.ROCQ_SWITCH)
+        if rocq_bin is not None:
+            path_parts.insert(0, str(rocq_bin))
+        if pyrocq_srv_path is not None:
+            env["PYROCQ_SERVER"] = str(pyrocq_srv_path)
+            path_parts.insert(0, str(pyrocq_srv_path.parent))
+        env["PATH"] = os.pathsep.join(part for part in path_parts if part)
+
+        requests = [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": "holdfast-q25fp", "version": "0.1.0"},
+                },
+            },
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "rocq_compile",
+                    "arguments": {
+                        "source": (
+                            "From Stdlib Require Import Arith Lia.\n"
+                            "Theorem rocq_mcp_smoke : forall n : nat, n + 0 = n.\n"
+                            "Proof.\n  intros n. lia.\nQed.\n"
+                        ),
+                        "workspace": str(ws_dir),
+                    },
+                },
+            },
+        ]
+        stdin_payload = "".join(json.dumps(req) + "\n" for req in requests)
+        proc = subprocess.Popen(
+            [str(rocq_mcp_path)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            cwd=str(ws_dir),
+            env=env,
+        )
+        responses: dict[int, dict[str, object]] = {}
+        try:
+            if proc.stdin is None or proc.stdout is None:
+                raise RuntimeError("rocq-mcp stdio streams unavailable")
+            proc.stdin.write(stdin_payload)
+            proc.stdin.flush()
+            deadline = time.perf_counter() + 45.0
+            while len(responses) < 3 and time.perf_counter() < deadline:
+                line = proc.stdout.readline()
+                if not line:
+                    break
+                line_s = line.strip()
+                if not line_s:
+                    continue
+                try:
+                    obj = json.loads(line_s)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(obj, dict) and isinstance(obj.get("id"), int):
+                    responses[obj["id"]] = cast("dict[str, object]", obj)
+            proc.stdin.close()
+            proc.wait(timeout=10)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+    elapsed = time.perf_counter() - t_start
+    returncode = proc.returncode if proc.returncode is not None else 0
+
+    tools_res = cast("dict[str, object]", responses.get(2, {}).get("result", {}))
+    tools_list = cast("list[dict[str, object]]", tools_res.get("tools", []))
+    tool_names = [str(t.get("name", "")) for t in tools_list]
+    compile_res = cast("dict[str, object]", responses.get(3, {}).get("result", {}))
+    compile_struct = cast("dict[str, object]", compile_res.get("structuredContent", {}))
+    compile_ok = compile_res.get("isError") is False and (
+        compile_struct.get("success") is True or compile_struct.get("compiled") is True
+    )
+    if not compile_ok and not compile_struct and compile_res.get("content"):
+        # Fallback when structuredContent is returned in text content
+        for blk in cast("list[dict[str, object]]", compile_res["content"]):
+            txt = blk.get("text")
+            if isinstance(txt, str) and '"success": true' in txt.lower():
+                compile_ok = True
+                break
+    passed = returncode == 0 and len(tool_names) >= 10 and compile_ok
+    return {
+        "passed": passed,
+        "returncode": returncode,
+        "tool_count": len(tool_names),
+        "tool_names": tool_names,
+        "rocq_compile_ok": compile_ok,
+        "elapsed_seconds": round(elapsed, 6),
+    }
+
+
 def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
     """Run Q25fp continuous-reasoning, premise-search, proof-golfing, and 4 adversarial controls."""
     resolved_root = Path(root)
     machine_wall = 0.0
     agent_loop = 0.0
+    interactive_backend = probe_interactive_backend()
 
     # 1. Obligation discovery + read-only rocq_cache inspection.
     t_agent = time.perf_counter()
@@ -1605,6 +2062,85 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
             "error": verdict["error"],
         }
 
+    # 4. Live pyrocq-server interactive stepping & rocq-mcp stdio verification (when provisioned).
+    interactive_stepping: dict[str, object] = {
+        "replayed": False,
+        "fixture_a": None,
+        "fixture_b_broken": None,
+        "fixture_b_repaired": None,
+    }
+    pyrocq_srv_path = _resolve_pyrocq_server()
+    rocq_mcp_path = _resolve_rocq_mcp()
+    if replay_rocq and pyrocq_srv_path is not None:
+        fixture_a_interactive_src = (
+            "From Stdlib Require Import Arith Lia.\n"
+            f"Module {fixture_a_mod}.\n"
+            f"Theorem {fixture_a_thm} : {fixture_a_stmt}.\n"
+            "Proof.\n  intros a b c Hab. lia.\nQed.\n"
+            f"End {fixture_a_mod}.\n"
+        )
+        step_a = step_proof_interactive(
+            fixture_a_interactive_src,
+            ["intros a b c Hab.", "lia."],
+            root=resolved_root,
+            theorem_name=fixture_a_thm,
+            module_name=fixture_a_mod,
+        )
+        machine_wall += float(cast("float", step_a["machine_wall_seconds"]))
+        if not step_a["accepted"] or not step_a["proof_finished"]:
+            raise RuntimeError(f"pyrocq-server interactive stepping failed on fixture A: {step_a}")
+
+        fixture_b_interactive_src = (
+            "From Stdlib Require Import Arith Lia.\n"
+            f"Module {fixture_b_mod}.\n"
+            f"Theorem {fixture_b_thm} : {fixture_b_stmt}.\n"
+            "Proof.\n  intros n m. induction n as [| n IH].\n"
+            "  - simpl. rewrite Nat.add_0_r. reflexivity.\n"
+            "  - simpl. rewrite Nat.add_succ_r. rewrite <- IH. reflexivity.\n"
+            "Qed.\n"
+            f"End {fixture_b_mod}.\n"
+        )
+        step_b_broken = step_proof_interactive(
+            fixture_b_interactive_src,
+            ["intros n m.", "reflexivity."],
+            root=resolved_root,
+            theorem_name=fixture_b_thm,
+            module_name=fixture_b_mod,
+        )
+        machine_wall += float(cast("float", step_b_broken["machine_wall_seconds"]))
+        if step_b_broken["accepted"]:
+            raise RuntimeError("pyrocq-server unexpectedly accepted broken reflexivity step on fixture B")
+
+        step_b_repaired = step_proof_interactive(
+            fixture_b_interactive_src,
+            [
+                "intros n m.",
+                "induction n as [| n IH].",
+                "simpl; rewrite Nat.add_0_r; reflexivity.",
+                "simpl; rewrite Nat.add_succ_r, <- IH; reflexivity.",
+            ],
+            root=resolved_root,
+            theorem_name=fixture_b_thm,
+            module_name=fixture_b_mod,
+        )
+        machine_wall += float(cast("float", step_b_repaired["machine_wall_seconds"]))
+        if not step_b_repaired["accepted"] or not step_b_repaired["proof_finished"]:
+            raise RuntimeError(f"pyrocq-server interactive stepping failed on repaired fixture B: {step_b_repaired}")
+
+        interactive_stepping = {
+            "replayed": True,
+            "fixture_a": step_a,
+            "fixture_b_broken": step_b_broken,
+            "fixture_b_repaired": step_b_repaired,
+        }
+
+    if replay_rocq and rocq_mcp_path is not None:
+        smoke = _smoke_test_rocq_mcp(rocq_mcp_path, pyrocq_srv_path)
+        machine_wall += float(cast("float", smoke["elapsed_seconds"]))
+        interactive_backend["rocq_mcp_smoke"] = smoke
+        if not smoke["passed"]:
+            raise RuntimeError(f"pinned rocq-mcp stdio smoke check failed: {smoke}")
+
     return {
         "accepted": True,
         "rocq_replayed": replay_rocq,
@@ -1612,6 +2148,8 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
         "attended_human_hours": None,
         "agent_loop_seconds": round(agent_loop, 6),
         "machine_wall_seconds": round(machine_wall, 6),
+        "interactive_backend": interactive_backend,
+        "interactive_stepping": interactive_stepping,
         "obligations_inspected": rocq_obligations["count"],
         "cache_status": {
             "available": cache_overview["available"],
@@ -1711,6 +2249,24 @@ def _dispatch_mcp_tool(
             raise ValueError("'replay_rocq' must be a boolean")
         return golf_proof(
             mod_arg, thm_arg, stmt_arg, cand_arg, replay_rocq=replay_arg and replay_rocq,
+        )
+    if tool_name == "step_proof":
+        src_arg = _require_str_arg(arguments, "source")
+        tactics_raw = arguments.get("tactics")
+        if not isinstance(tactics_raw, list) or not all(isinstance(t, str) and t.strip() for t in tactics_raw):
+            raise ValueError("'tactics' must be a list of non-empty tactic strings")
+        thm_opt = arguments.get("theorem_name")
+        mod_opt = arguments.get("module_name")
+        if thm_opt is not None and not isinstance(thm_opt, str):
+            raise ValueError("'theorem_name' must be a string")
+        if mod_opt is not None and not isinstance(mod_opt, str):
+            raise ValueError("'module_name' must be a string")
+        return step_proof_interactive(
+            src_arg,
+            cast("list[str]", tactics_raw),
+            root=root,
+            theorem_name=thm_opt,
+            module_name=mod_opt,
         )
     raise ValueError(f"unknown MCP tool: {tool_name!r}")
 
