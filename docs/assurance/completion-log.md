@@ -2695,7 +2695,12 @@ The serialized HoldFast trial adapter checks `CanSubmit` before reading the
 caller buffer. It stages exactly the accepted length and copies exactly the
 returned length to the caller after `Take`. The footprint control checks
 unchanged scratch storage on refusal and preserved suffixes after success.
-The revised adapter requires fresh target observations before comparison.
+`tools/toolchain/copy_service_trial.py` (`qualify-copy-service --ccomp`) now
+records `ccomp_sha256` and `footprint_assembly_sha256` (`8,670` CompCert 3.17
+assembly lines) alongside `revised_adapter_target_replay`, verifies all four
+success/refusal footprint invariants and five fault controls across `-O0`/`-O2`
+and freestanding CompCert 3.17, and keeps external `Q35*`, `Q39`, `M7.1`, and
+[Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq) open.
 [Adapter controls](../../tools/tests/test_holdfast_copy_service_trial.py) ·
 [Frozen observations](workflow-contract.md#s-held-out-staging-client)
 
@@ -3328,6 +3333,20 @@ controls under [Frontend correspondence tests](../../tools/tests/test_holdfast_f
 and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
 Whole-frontend correspondence and target machine admission remain open.
 
+Partial delivery on 2026-12-03: bounded occurrence-targeted abstraction in
+[elaborate_patterns.py](../../tools/toolchain/elaborate_patterns.py) transports
+mixed occurrences under constructor equalities (`n + (stored + stored)` <->
+`stored + (n + n)` and nested callbacks) with zero-axiom Rocq 9.3.0 +
+`rocqchk` replay while refusing independently chosen indices under
+[Index transport controls](../../tools/tests/test_holdfast_index_transport.py).
+Symbolic word replay in
+[elaborate_intrinsics.py](../../tools/toolchain/elaborate_intrinsics.py)
+abstracts guarded complex represented word operands across scoped control-flow
+facts so all 23 word operations in
+[copy_service.hf](../../examples/copy_service.hf) pass `check-arithmetic`
+with zero axioms under Rocq 9.3.0 and `rocqchk`
+([Copy-service word replay](../../tools/tests/test_holdfast_copy_word_replay.py)).
+
 <a id="q25dv-complete-the-wider-semantic-editor-and-client-qualification"></a>
 
 #### Q25dv · Complete the wider semantic editor and client qualification
@@ -3855,10 +3874,12 @@ checked equations for unsigned literal-count shifts of widened bytes. A
 Rocq consumer checks the `u8` to `u32` shift by 24 and the adjacent source
 cases refuse overflow at 25 and an invalid count at 32. Replaying the
 authored `ReadU32` function in isolation kernel-checks its three shifts and
-its precondition addition. The full program reaches `metaOff + META_STRIDE` in the
-`WriteSlotStateBytes` precondition, which still needs a checked equation for
-the named operand.
+its precondition addition. Following the symbolic word-replay extension for
+guarded complex operands, the full `examples/copy_service.hf` program now passes
+`check-arithmetic` across all 23 word operations under Rocq 9.3.0 and `rocqchk`
+with zero solver axioms.
 [Arithmetic replay fixtures](../../tools/toolchain/elaboration_check.py) ·
+[Copy-service word replay](../../tools/tests/test_holdfast_copy_word_replay.py) ·
 [Authored copy service](../../examples/copy_service.hf) ·
 [Release effect controls](../../tools/tests/test_holdfast_release_effects.py) ·
 [Copy-service evolution controls](../../tools/tests/test_holdfast_copy_service_trial.py)
@@ -6500,3 +6521,23 @@ snapshot whose prototype disagrees with the definition.
 [Inspection contract](../tooling/tooling-protocols.md#retained-lowering-snapshots) ·
 [Inspection controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py) ·
 [Remaining inspection](../../PLAN.md#q25ch)
+
+<a id="q25fp-stand-up-agentic-rocq-proof-engineering-harness"></a>
+
+## Q25fp · Stand up agentic Rocq proof-engineering harness
+
+Partial delivery on 2026-12-03 (`holdfast-parser proof-harness --qualify`):
+[proof_harness.py](../../tools/toolchain/proof_harness.py) implements a
+clean-room Apache-2.0 stdio JSON-RPC 2.0 MCP server (`list_obligations`,
+`query_rocq_cache`, `search_premises`, `verify_candidate_proof`, `golf_proof`)
+and a `ProofCoder`-style continuous-reasoning, premise-search, and proof-golfing
+loop behind HoldFast's `rocqchk`, `Print Assumptions`, statement-digest, and
+license-boundary firewall. Cold search-off Rocq 9.3.0 + `rocqchk` qualification
+passes both representative fixtures (`span_bound_add` golfed from 9 steps / 375
+bytes to 1 step / 185 bytes; `add_zero_right_comm` from 327 to 167 bytes, 0
+axioms), records separate `agent_loop_seconds` and `machine_wall_seconds`
+(`attended_human_hours: null`), and refuses `admitted_proof`, `injected_axiom`,
+`altered_statement`, and `reciprocal_dependency` (`GPL-3.0`). Upstream
+`coq-lsp`/`pet`/`rocq-mcp` pinning remains open under
+[Q25fp](../../PLAN.md#q25fp).
+[Proof harness controls](../../tools/tests/test_holdfast_proof_harness.py)
