@@ -1,0 +1,241 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for Q25dd Stage-0 native capability IR, closed census, proof erasure, and Rocq proofs."""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Final, cast
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import native_stage0_ir, rocq_cache, solver_ledger
+from toolchain.jsonutil import canonical_bytes
+
+INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
+
+EXPECTED_THEOREMS: Final[tuple[str, ...]] = (
+    "stage0_erasure_preserves_semantics",
+    "stage0_frame_preserves_disjoint_store",
+    "stage0_capability_no_forgery",
+    "stage0_loop_bounded_terminates",
+    "stage0_branch_restores_loans_every_exit",
+    "stage0_census_rejects_unknown_op",
+    "stage0_call_preserves_caller_frame",
+    "stage0_integer_spill_breaks_tag_refused",
+)
+
+EXPECTED_RULE_FAMILIES: Final[tuple[str, ...]] = (
+    "value",
+    "read",
+    "write",
+    "capability",
+    "sequence",
+    "branch",
+    "loop",
+    "frame",
+    "call",
+)
+
+
+def _rocq_proofs_case() -> None:
+    rocq_text = native_stage0_ir.NATIVE_STAGE0_IR_V.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_text)
+    ensure(not solver_ledger.ledger(rocq_text), "native_stage0_ir.v must declare zero axioms")
+    ensure(
+        native_stage0_ir.NATIVE_STAGE0_IR_THEOREMS == EXPECTED_THEOREMS,
+        f"unexpected theorem tuple: {native_stage0_ir.NATIVE_STAGE0_IR_THEOREMS!r}",
+    )
+
+    axioms, _, _ = rocq_cache.verify_gallina_units(
+        [("native_stage0_ir.v", rocq_text.encode("utf-8"))],
+        audit_imports=("native_stage0_ir",),
+        theorem_refs=[f"NativeStage0IR.{name}" for name in EXPECTED_THEOREMS],
+        module_name="NativeStage0IR",
+        audit_filename="AuditNativeStage0IRTest.v",
+        prefix="holdfast-stage0-ir-test-rocq-",
+    )
+    ensure(axioms == [], f"expected 0 axioms under rocqchk, got {axioms!r}")
+
+
+def _clients_lowering_and_erasure_case() -> None:
+    ensure(
+        native_stage0_ir.RULE_FAMILIES == EXPECTED_RULE_FAMILIES,
+        f"unexpected RULE_FAMILIES: {native_stage0_ir.RULE_FAMILIES!r}",
+    )
+    for rel in (Path("examples/first_slice.hf"), Path("examples/copy_service.hf")):
+        rep = native_stage0_ir.lower_source_to_stage0_ir(ROOT, rel)
+        ensure(rep.get("schema") == 1, f"unexpected schema for {rel}: {rep.get('schema')!r}")
+        ensure(
+            rep.get("scope") == "holdfast-native-stage0-ir-v1",
+            f"unexpected scope for {rel}: {rep.get('scope')!r}",
+        )
+
+        census = cast("dict[str, object]", rep["census"])
+        ensure(census.get("unknown_sites") == [], f"unexpected unknown_sites for {rel}: {census!r}")
+        ensure(
+            census.get("closed_families") == list(EXPECTED_RULE_FAMILIES),
+            f"unexpected closed_families for {rel}: {census!r}",
+        )
+        counts = cast("dict[str, int]", census["family_counts"])
+        ensure(set(counts) == set(EXPECTED_RULE_FAMILIES), f"missing families in {rel}: {counts!r}")
+        for fam, count in counts.items():
+            ensure(count > 0, f"expected positive node count for family {fam!r} in {rel}, got {count}")
+
+        frame_check = cast("dict[str, object]", rep["purecap_frame_check"])
+        ensure(frame_check.get("passed") is True, f"purecap frame check failed for {rel}: {frame_check!r}")
+        ensure(
+            frame_check.get("dynamic_allocation_sites") == [],
+            f"dynamic allocation detected in {rel}: {frame_check!r}",
+        )
+        ensure(
+            frame_check.get("integer_capability_spill_sites") == [],
+            f"integer capability spill detected in {rel}: {frame_check!r}",
+        )
+
+        erasure = cast("dict[str, object]", rep["proof_erasure"])
+        ensure(erasure.get("byte_identical") is True, f"proof erasure not byte-identical for {rel}: {erasure!r}")
+
+        pre_ir = cast("dict[str, object]", rep["pre_erasure_ir"])
+        erased_ir = cast("dict[str, object]", rep["erased_ir"])
+        re_erased, _ = native_stage0_ir.erase_ir_proofs(pre_ir)
+        ensure(
+            canonical_bytes(re_erased) == canonical_bytes(erased_ir),
+            f"erase_ir_proofs is not idempotent/byte-identical on {rel}",
+        )
+
+        if rel.name == "first_slice.hf":
+            ensure(
+                cast("int", erasure["ghost_nodes_removed"]) > 0,
+                f"expected ghost proof markers erased in first_slice.hf, got {erasure!r}",
+            )
+
+
+def _negative_controls_case() -> None:
+    first_rep = native_stage0_ir.lower_source_to_stage0_ir(ROOT, Path("examples/first_slice.hf"))
+    base_ir = cast("dict[str, object]", first_rep["erased_ir"])
+
+    def _first_seq(doc: dict[str, object]) -> list[dict[str, object]]:
+        fn = cast("list[dict[str, object]]", doc["functions"])[0]
+        frame = cast("dict[str, object]", fn["frame"])
+        body = cast("dict[str, object]", frame["body"])
+        return cast("list[dict[str, object]]", body["stmts"])
+
+    # 1. unknown_ir_op_refused
+    m_unknown = copy.deepcopy(base_ir)
+    _first_seq(m_unknown).insert(0, {
+        "op": "unregistered_simd_op",
+        "rule_family": "unknown",
+        "site_id": "test@neg:unknown_op",
+        "span": [0, 0],
+    })
+    with raises(native_stage0_ir.Stage0IRRefusalError) as exc_unknown:
+        native_stage0_ir.run_closed_census(m_unknown)
+    ensure(exc_unknown.exception.control == "unknown_ir_op_refused", "wrong control for unknown op")
+    ensure(exc_unknown.exception.site_id == "test@neg:unknown_op", "wrong site_id for unknown op")
+
+    # 2. capability_bound_widening_refused
+    m_widen = copy.deepcopy(base_ir)
+    _first_seq(m_widen).insert(0, {
+        "op": "cap_widen",
+        "rule_family": "capability",
+        "site_id": "test@neg:cap_widen",
+        "span": [0, 0],
+        "widens_bounds": True,
+    })
+    with raises(native_stage0_ir.Stage0IRRefusalError) as exc_widen:
+        native_stage0_ir.verify_capability_discipline(m_widen)
+    ensure(exc_widen.exception.control == "capability_bound_widening_refused", "wrong control for cap widen")
+    ensure(exc_widen.exception.site_id == "test@neg:cap_widen", "wrong site_id for cap widen")
+
+    # 3. integer_capability_spill_refused
+    m_spill = copy.deepcopy(base_ir)
+    _first_seq(m_spill).insert(0, {
+        "op": "cap_spill",
+        "rule_family": "capability",
+        "site_id": "test@neg:int_spill",
+        "span": [0, 0],
+        "slot": 1,
+        "slot_kind": "int",
+    })
+    with raises(native_stage0_ir.Stage0IRRefusalError) as exc_spill:
+        native_stage0_ir.verify_purecap_frames(m_spill)
+    ensure(exc_spill.exception.control == "integer_capability_spill_refused", "wrong control for int spill")
+    ensure(exc_spill.exception.site_id == "test@neg:int_spill", "wrong site_id for int spill")
+
+    # 4. unbounded_loop_refused
+    m_loop = copy.deepcopy(base_ir)
+    _first_seq(m_loop).insert(0, {
+        "op": "loop_bounded",
+        "rule_family": "loop",
+        "site_id": "test@neg:unbounded_loop",
+        "span": [0, 0],
+        "bounded": False,
+        "body": {"op": "nop", "rule_family": "sequence", "site_id": "test@neg:nop", "span": [0, 0]},
+    })
+    with raises(native_stage0_ir.Stage0IRRefusalError) as exc_loop:
+        native_stage0_ir.verify_bounded_loops(m_loop)
+    ensure(exc_loop.exception.control == "unbounded_loop_refused", "wrong control for unbounded loop")
+    ensure(exc_loop.exception.site_id == "test@neg:unbounded_loop", "wrong site_id for unbounded loop")
+
+    # 5. missing_error_exit_restoration_refused
+    m_loan = copy.deepcopy(base_ir)
+    _first_seq(m_loan).insert(0, {
+        "op": "fail_exit",
+        "rule_family": "branch",
+        "site_id": "test@neg:fail_exit",
+        "span": [0, 0],
+        "loans_restored": False,
+    })
+    with raises(native_stage0_ir.Stage0IRRefusalError) as exc_loan:
+        native_stage0_ir.verify_branch_loan_restoration(m_loan)
+    ensure(
+        exc_loan.exception.control == "missing_error_exit_restoration_refused",
+        "wrong control for missing error-exit restoration",
+    )
+    ensure(exc_loan.exception.site_id == "test@neg:fail_exit", "wrong site_id for missing error-exit restoration")
+
+
+def _qualify_end_to_end_case() -> None:
+    report = native_stage0_ir.qualify_native_stage0_ir(ROOT, replay_rocq=True)
+    ensure(report.get("schema") == 1, f"unexpected schema: {report.get('schema')!r}")
+    ensure(report.get("scope") == "holdfast-native-stage0-ir-v1", f"unexpected scope: {report.get('scope')!r}")
+    ensure(report.get("accepted") is True, f"expected accepted=True: {report!r}")
+    ensure(report.get("rocq_verified") is True, "expected rocq_verified=True")
+    ensure(report.get("axioms") == [], f"expected 0 axioms, got {report.get('axioms')!r}")
+    ensure(report.get("theorems") == list(EXPECTED_THEOREMS), f"unexpected theorems: {report.get('theorems')!r}")
+    ensure(report.get("rule_families") == list(EXPECTED_RULE_FAMILIES), f"unexpected families: {report.get('rule_families')!r}")
+
+    ensure(report.get("interim_compiler_retired") is False, "interim_compiler_retired must remain False")
+    ensure(report.get("production_admission") is False, "production_admission must remain False")
+    open_prereqs = cast("dict[str, object]", report["open_prerequisites"])
+    ensure(
+        {"verifiedos_m1_10_selection", "Q25dh", "Q25dk"} <= set(open_prereqs),
+        f"missing open_prerequisites: {open_prereqs!r}",
+    )
+
+    neg = cast("list[dict[str, object]]", report["negative_controls"])
+    expected_controls = [
+        "unknown_ir_op_refused",
+        "capability_bound_widening_refused",
+        "integer_capability_spill_refused",
+        "unbounded_loop_refused",
+        "missing_error_exit_restoration_refused",
+    ]
+    ensure(
+        [c.get("name") for c in neg] == expected_controls
+        and all(c.get("refused") is True and bool(c.get("site_id")) and bool(c.get("reason")) for c in neg),
+        f"unexpected negative_controls: {neg!r}",
+    )
+
+    clients = cast("dict[str, dict[str, object]]", report["clients"])
+    ensure({"first_slice", "copy_service"} <= set(clients), f"missing clients: {clients!r}")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("Q25dd Rocq Stage-0 IR proofs (8 theorems, 0 axioms under rocqchk)", _rocq_proofs_case, lane="toolchain"),
+        Case("Q25dd Stage-0 IR lowering, closed 9-family census, and proof erasure", _clients_lowering_and_erasure_case, lane="toolchain"),
+        Case("Q25dd Stage-0 IR 5 independent negative controls", _negative_controls_case, lane="toolchain"),
+        Case("Q25dd qualify_native_stage0_ir end-to-end", _qualify_end_to_end_case, lane="toolchain"),
+    ]
