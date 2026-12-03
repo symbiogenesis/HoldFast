@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from collections.abc import Mapping, Sequence
@@ -76,6 +77,10 @@ _SHADOW_BUILTINS_RE = re.compile(
     r"(?:nat|bool|unit|Prop|Type|Set|N|Z|eq|le|lt|plus|mult)\b"
 )
 _CHECK_LINE_RE = re.compile(r"(?m)^@?([A-Za-z_][A-Za-z0-9_.']*)\r?\n\s+:\s")
+
+_PROOF_CACHE_LOCK = threading.Lock()
+_VERIFIED_PROVER_VERSIONS: set[tuple[str, str | None]] = set()
+_REF_STATEMENT_DIGESTS: dict[tuple[object, ...], str] = {}
 
 _STOP_WORDS: frozenset[str] = frozenset({
     "forall", "exists", "fun", "let", "in", "match", "with", "end", "if", "then", "else",
@@ -971,31 +976,40 @@ def verify_candidate_proof(
     env = rocq_cache.scrubbed_checker_env()
     t_machine_start = time.perf_counter()
 
-    ver_proc = subprocess.run(
-        [compiler[0], "--version"],
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=30,
-    )
-    if ver_proc.returncode != 0:
-        elapsed = time.perf_counter() - t_machine_start
-        return _refusal_verdict(
-            module_name,
-            theorem_name,
-            "prover_unavailable",
-            f"failed to query Rocq version: {(ver_proc.stderr or ver_proc.stdout).strip()}",
-            machine_wall_seconds=elapsed,
+    unpatched = rocq_cache.unpatched_subprocess()
+    comp_digest = rocq_cache.compiler_sha256(compiler)
+    ver_key = (compiler[0], comp_digest)
+    with _PROOF_CACHE_LOCK:
+        version_verified = unpatched and ver_key in _VERIFIED_PROVER_VERSIONS
+    if not version_verified:
+        ver_proc = subprocess.run(
+            [compiler[0], "--version"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=30,
         )
-    try:
-        solver_ledger.check_prover_version(f"{ver_proc.stdout}\n{ver_proc.stderr}")
-    except ValueError as err:
-        elapsed = time.perf_counter() - t_machine_start
-        return _refusal_verdict(
-            module_name, theorem_name, "kernel_profile", str(err), machine_wall_seconds=elapsed,
-        )
+        if ver_proc.returncode != 0:
+            elapsed = time.perf_counter() - t_machine_start
+            return _refusal_verdict(
+                module_name,
+                theorem_name,
+                "prover_unavailable",
+                f"failed to query Rocq version: {(ver_proc.stderr or ver_proc.stdout).strip()}",
+                machine_wall_seconds=elapsed,
+            )
+        try:
+            solver_ledger.check_prover_version(f"{ver_proc.stdout}\n{ver_proc.stderr}")
+        except ValueError as err:
+            elapsed = time.perf_counter() - t_machine_start
+            return _refusal_verdict(
+                module_name, theorem_name, "kernel_profile", str(err), machine_wall_seconds=elapsed,
+            )
+        if unpatched:
+            with _PROOF_CACHE_LOCK:
+                _VERIFIED_PROVER_VERSIONS.add(ver_key)
 
     has_module_wrapper = (
         re.search(rf"(?m)^[ \t]*Module\s+{re.escape(module_name)}\s*\.", stripped) is not None
@@ -1015,66 +1029,85 @@ def verify_candidate_proof(
         ref_source = f"{preamble}Axiom {theorem_name} : {expected_statement}.\n"
         import_stmt = f"Require Import {unit_stem}."
 
-    # 3a. Reference statement digest via STATEMENT_AUDIT_MARKER + parse_full_audit.
-    with tempfile.TemporaryDirectory(prefix="holdfast-harness-ref-") as ref_tmp:
-        ref_dir = Path(ref_tmp)
-        for sup_name, sup_bytes in support_units:
-            sup_file = sup_name if sup_name.endswith(".v") else f"{sup_name}.v"
-            (ref_dir / sup_file).write_bytes(sup_bytes)
-            sup_res = _compile_unit_cold(compiler, ref_dir, sup_file, env)
-            if sup_res.returncode != 0:
+    ref_key: tuple[object, ...] = (
+        comp_digest,
+        tuple(compiler[1:]),
+        preamble,
+        module_name,
+        has_module_wrapper,
+        theorem_name,
+        expected_statement,
+        tuple((name, sha256_bytes(data)) for name, data in support_units),
+    )
+    expected_digest: str | None = None
+    if unpatched and comp_digest is not None:
+        with _PROOF_CACHE_LOCK:
+            expected_digest = _REF_STATEMENT_DIGESTS.get(ref_key)
+
+    # 3a. Reference statement digest via STATEMENT_AUDIT_MARKER + parse_full_audit (memoized).
+    if expected_digest is None:
+        with tempfile.TemporaryDirectory(prefix="holdfast-harness-ref-") as ref_tmp:
+            ref_dir = Path(ref_tmp)
+            for sup_name, sup_bytes in support_units:
+                sup_file = sup_name if sup_name.endswith(".v") else f"{sup_name}.v"
+                (ref_dir / sup_file).write_bytes(sup_bytes)
+                sup_res = _compile_unit_cold(compiler, ref_dir, sup_file, env)
+                if sup_res.returncode != 0:
+                    elapsed = time.perf_counter() - t_machine_start
+                    return _refusal_verdict(
+                        module_name,
+                        theorem_name,
+                        "rocq_compile_error",
+                        f"support unit {sup_file} failed to compile: {(sup_res.stderr or sup_res.stdout).strip()}",
+                        machine_wall_seconds=elapsed,
+                    )
+            (ref_dir / unit_filename).write_text(ref_source, encoding="utf-8", newline="\n")
+            ref_unit = _compile_unit_cold(compiler, ref_dir, unit_filename, env)
+            if ref_unit.returncode != 0:
                 elapsed = time.perf_counter() - t_machine_start
                 return _refusal_verdict(
                     module_name,
                     theorem_name,
-                    "rocq_compile_error",
-                    f"support unit {sup_file} failed to compile: {(sup_res.stderr or sup_res.stdout).strip()}",
+                    "invalid_expected_statement",
+                    f"expected_statement failed to elaborate in Rocq: {(ref_unit.stderr or ref_unit.stdout).strip()}",
                     machine_wall_seconds=elapsed,
                 )
-        (ref_dir / unit_filename).write_text(ref_source, encoding="utf-8", newline="\n")
-        ref_compile = _compile_unit_cold(compiler, ref_dir, unit_filename, env)
-        if ref_compile.returncode != 0:
-            elapsed = time.perf_counter() - t_machine_start
-            return _refusal_verdict(
-                module_name,
-                theorem_name,
-                "invalid_expected_statement",
-                f"expected_statement failed to elaborate in Rocq: {(ref_compile.stderr or ref_compile.stdout).strip()}",
-                machine_wall_seconds=elapsed,
+            ref_audit_src = (
+                f"{import_stmt}\n"
+                "Set Printing All.\n"
+                "Definition holdfast_ref_closed : Corelib.Init.Datatypes.unit := Corelib.Init.Datatypes.tt.\n"
+                "Print Assumptions holdfast_ref_closed.\n"
+                f"Inductive {solver_ledger.STATEMENT_AUDIT_TYPE} := {solver_ledger.STATEMENT_AUDIT_MARKER}.\n"
+                f"Check {solver_ledger.STATEMENT_AUDIT_MARKER}.\n"
+                f"Check @{theorem_name}.\n"
             )
-        ref_audit_src = (
-            f"{import_stmt}\n"
-            "Set Printing All.\n"
-            "Definition holdfast_ref_closed : Corelib.Init.Datatypes.unit := Corelib.Init.Datatypes.tt.\n"
-            "Print Assumptions holdfast_ref_closed.\n"
-            f"Inductive {solver_ledger.STATEMENT_AUDIT_TYPE} := {solver_ledger.STATEMENT_AUDIT_MARKER}.\n"
-            f"Check {solver_ledger.STATEMENT_AUDIT_MARKER}.\n"
-            f"Check @{theorem_name}.\n"
-        )
-        (ref_dir / "RefAudit.v").write_text(ref_audit_src, encoding="utf-8", newline="\n")
-        ref_audit = _compile_unit_cold(compiler, ref_dir, "RefAudit.v", env)
-        if ref_audit.returncode != 0:
-            elapsed = time.perf_counter() - t_machine_start
-            return _refusal_verdict(
-                module_name,
-                theorem_name,
-                "invalid_expected_statement",
-                f"reference statement check failed: {(ref_audit.stderr or ref_audit.stdout).strip()}",
-                machine_wall_seconds=elapsed,
-            )
-        try:
-            _, expected_digest = solver_ledger.parse_full_audit(
-                ref_audit.stdout, 1, module_name, (),
-            )
-        except ValueError as err:
-            elapsed = time.perf_counter() - t_machine_start
-            return _refusal_verdict(
-                module_name,
-                theorem_name,
-                "invalid_expected_statement",
-                str(err),
-                machine_wall_seconds=elapsed,
-            )
+            (ref_dir / "RefAudit.v").write_text(ref_audit_src, encoding="utf-8", newline="\n")
+            ref_audit = _compile_unit_cold(compiler, ref_dir, "RefAudit.v", env)
+            if ref_audit.returncode != 0:
+                elapsed = time.perf_counter() - t_machine_start
+                return _refusal_verdict(
+                    module_name,
+                    theorem_name,
+                    "invalid_expected_statement",
+                    f"expected_statement failed to elaborate in Rocq: {(ref_audit.stderr or ref_audit.stdout).strip()}",
+                    machine_wall_seconds=elapsed,
+                )
+            try:
+                _, expected_digest = solver_ledger.parse_full_audit(
+                    ref_audit.stdout, 1, module_name, (),
+                )
+            except ValueError as err:
+                elapsed = time.perf_counter() - t_machine_start
+                return _refusal_verdict(
+                    module_name,
+                    theorem_name,
+                    "invalid_expected_statement",
+                    str(err),
+                    machine_wall_seconds=elapsed,
+                )
+        if unpatched and comp_digest is not None:
+            with _PROOF_CACHE_LOCK:
+                _REF_STATEMENT_DIGESTS[ref_key] = expected_digest
 
     # 3b. Cold candidate compilation, Print Assumptions, Check @theorem, and rocqchk.
     with tempfile.TemporaryDirectory(prefix="holdfast-harness-cand-") as cand_tmp:

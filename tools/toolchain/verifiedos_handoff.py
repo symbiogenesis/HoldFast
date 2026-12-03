@@ -14,6 +14,7 @@ import json
 import re
 import tempfile
 from collections.abc import Callable, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
@@ -29,7 +30,7 @@ from toolchain import (
 from toolchain.atomic import atomic_path, write_report
 from toolchain.corpus import committed_source_closure as _compute_source_closure
 from toolchain.corpus import git_revision as _git_revision
-from toolchain.hashing import file_sha256, read_bounded
+from toolchain.hashing import file_sha256, inner_worker_budget, read_bounded
 from toolchain.jsonutil import json_digest, unique_object
 
 SCHEMA_VERSION: Final = 1
@@ -764,7 +765,7 @@ def _collect_local_producers(
     run_live_checks: bool,
     replay_rocq: bool,
 ) -> dict[str, dict[str, object]]:
-    ledger: dict[str, dict[str, object]] = {}
+    metadata: list[tuple[ProducerSpec, bool, str | None, dict[str, str]]] = []
     for spec in PRODUCER_SPECS:
         module_file = root / spec.module_path
         present = module_file.is_file()
@@ -774,15 +775,37 @@ def _collect_local_producers(
             for rel in spec.optional_sibling_paths
             if (root / rel).is_file()
         }
-        live_check: dict[str, object] | None = None
-        if run_live_checks and present:
-            live_check = _run_producer_live_check(
-                spec,
-                root,
-                ccomp_path=ccomp_path,
-                replay_rocq=replay_rocq,
-            )
+        metadata.append((spec, present, module_sha256, sibling_hashes))
 
+    live_checks: dict[str, dict[str, object] | None] = {}
+    if run_live_checks:
+        present_specs = [spec for spec, present, _, _ in metadata if present]
+        workers = inner_worker_budget(4)
+        if workers > 1 and len(present_specs) > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures: dict[str, Future[dict[str, object]]] = {
+                    spec.item: pool.submit(
+                        _run_producer_live_check,
+                        spec,
+                        root,
+                        ccomp_path=ccomp_path,
+                        replay_rocq=replay_rocq,
+                    )
+                    for spec in present_specs
+                }
+                for item, future in futures.items():
+                    live_checks[item] = future.result()
+        else:
+            for spec in present_specs:
+                live_checks[spec.item] = _run_producer_live_check(
+                    spec,
+                    root,
+                    ccomp_path=ccomp_path,
+                    replay_rocq=replay_rocq,
+                )
+
+    ledger: dict[str, dict[str, object]] = {}
+    for spec, present, module_sha256, sibling_hashes in metadata:
         ledger[spec.item] = {
             "item": spec.item,
             "module_path": spec.module_path,
@@ -791,7 +814,7 @@ def _collect_local_producers(
             "optional_sibling_modules": sibling_hashes,
             "cli_command": spec.cli_command,
             "local_status": _local_producer_status(spec, present),
-            "live_check": live_check,
+            "live_check": live_checks.get(spec.item),
         }
     return ledger
 

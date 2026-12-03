@@ -2198,24 +2198,56 @@ _UNPATCHED_CASE = _case
 
 def check_arithmetic(root: Path, path: Path) -> dict[str, object]:
     source = holdfast_parser.read_source(path)
-    with (holdfast_parser.cached_build(root) as compiled,
-          tempfile.TemporaryDirectory() as tmp,
-          tempfile.TemporaryDirectory(prefix="holdfast-prelude-") as prelude_tmp):
+    with holdfast_parser.cached_build(root) as compiled, tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        prelude_dir = Path(prelude_tmp)
-        steps: list[dict[str, object]] = []
-        row = _case(compiled, Fixture(path.name, source, word_proofs=True), directory, 0, steps,
-                    prelude_dir=prelude_dir)
-        chk_flags = ["-R", tmp, "HoldFastElaboration"]
-        chk_units = [str(row["library"])]
-        if (prelude_dir / "HoldFastPrelude.vo").is_file():
-            chk_flags = ["-Q", prelude_tmp, "", *chk_flags]
-            chk_units = ["HoldFastPrelude", *chk_units]
-        kernel_out = _run(_opam(["rocqchk", "-silent", "-o", *chk_flags, *chk_units]),
-                          directory, directory / "kernel.log", steps, combined_output=True)
-        solver_ledger.audit_rocqchk_context(kernel_out)
-        return {"source_sha256": row["source_sha256"], "word_operation_checks": row["word_operation_checks"],
-                "statements_sha256": row["statements_sha256"], "status": "kernel-checked"}
+        parsed = holdfast_parser.parse_source(compiled, source, surface=True)
+        checked = holdfast_elaborate.elaborate(source, parsed, require_word_proofs=True)
+        if holdfast_elaborate.elaborate(source, parsed, require_word_proofs=True) != checked:
+            raise ValueError(f"HoldFast replay {path.name}: elaboration is nondeterministic")
+        if solver_ledger.ledger(checked.gallina):
+            raise ValueError(f"HoldFast replay {path.name}: translation emitted solver-trust axioms")
+        module = holdfast.gallina_module_name(checked.module)
+        exports = solver_ledger.math_exports(checked.gallina)
+        word_checks = solver_ledger.word_exports(checked.gallina)
+        exports.extend(word_checks)
+        if not exports:
+            raise ValueError(f"HoldFast replay {path.name}: no generated exports to audit")
+        compiler = [*proofenv.rocq_command(), "-q"]
+        solver_ledger.check_prover_flags(compiler)
+        stem = "WordArithmetic"
+        unit_source, used_prelude = rocq_cache.use_cached_prelude(
+            checked.gallina, directory, compiler=compiler,
+        )
+        compiled_unit = rocq_cache.compile_cached_unit(
+            directory, f"{stem}.v", unit_source.encode("utf-8"), compiler=compiler, timeout=TIMEOUT,
+        )
+        if compiled_unit.returncode != 0:
+            detail = (compiled_unit.stderr or compiled_unit.stdout).strip()
+            raise RuntimeError(f"Rocq compilation of {stem}.v failed: {detail}")
+        audited = [f"{module}.{name}" for name in exports]
+        audit_source = solver_ledger.build_audit_script(
+            f"Require Import {stem}.",
+            [f"{stem}.{name}" for name in audited],
+        )
+        audit_unit = rocq_cache.compile_cached_unit(
+            directory, f"{stem}Assumptions.v", audit_source.encode("utf-8"), compiler=compiler, timeout=TIMEOUT,
+        )
+        if audit_unit.returncode != 0:
+            detail = (audit_unit.stderr or audit_unit.stdout).strip()
+            raise RuntimeError(f"Rocq audit of {stem}.v failed: {detail}")
+        reported_trust, statements_sha256 = solver_ledger.parse_full_audit(
+            audit_unit.stdout, len(audited), module, (),
+        )
+        if reported_trust:
+            raise ValueError(f"HoldFast replay {path.name}: translation emitted solver-trust axioms")
+        chk_units = ["HoldFastPrelude", stem] if used_prelude else [stem]
+        rocq_cache.check_kernel(directory, chk_units, timeout=TIMEOUT, allowed_axioms=())
+        return {
+            "source_sha256": _sha256(source),
+            "word_operation_checks": len(word_checks),
+            "statements_sha256": statements_sha256,
+            "status": "kernel-checked",
+        }
 
 
 def _observations(rows: list[dict[str, object]], steps: list[dict[str, object]]) -> dict[str, str]:

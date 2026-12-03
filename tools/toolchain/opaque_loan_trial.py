@@ -504,7 +504,6 @@ def _verify_separate_packages(root: Path, *, replay_rocq: bool) -> dict[str, obj
                 allowed_axioms=(),
                 audit_filename="AuditPackageClient.v",
                 prefix="holdfast-q25fg-pkg-rocq-",
-                use_cache=False,
             )
             rocq_package_audit = {
                 "replayed": True,
@@ -833,7 +832,6 @@ def _replay_rocq_trial(root: Path) -> dict[str, object]:
         allowed_axioms=(),
         audit_filename="AuditOpaqueLoanTrial.v",
         prefix="holdfast-opaque-loan-trial-",
-        use_cache=False,
     )
     return {
         "replayed": True,

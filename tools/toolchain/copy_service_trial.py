@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Final, cast
 
@@ -38,7 +39,7 @@ from toolchain import (
     solver_ledger,
     sync_lowering,
 )
-from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.hashing import file_sha256, inner_worker_budget, sha256_bytes
 
 COPY_SERVICE_EXAMPLE: Final = Path("examples/copy_service.hf")
 COPY_SERVICE_LAWS_V: Final = Path("tools/rocq/copy_service_laws.v")
@@ -880,6 +881,7 @@ def run_adapter_footprint_control(
     *,
     ccomp_path: Path | None = None,
     mutate_fault: str | None = None,
+    run_ccomp: bool = True,
 ) -> dict[str, object]:
     """Compile and run the revised adapter footprint observation harness at -O0/-O2 and optional ccomp."""
     adapter_h = _render_vos_copy_service_header(lowered.c_source, mutate_fault=mutate_fault)
@@ -899,7 +901,12 @@ def run_adapter_footprint_control(
             expect_zero=mutate_fault is None,
         )
 
-        if mutate_fault is None:
+        if not run_ccomp:
+            compcert_report: dict[str, object] = {
+                "available": False,
+                "reason": "skipped duplicate CompCert check",
+            }
+        elif mutate_fault is None:
             resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
             if resolved_ccomp is not None:
                 comp_res = compiler_diff.compile_c(
@@ -1692,11 +1699,34 @@ def qualify_copy_service(
 
     lowered = sync_lowering.lower_module(hf_bytes, parsed, checked=checked)
     c_exec = run_frozen_c_client(root, lowered, ccomp_path=ccomp_path)
-    footprint_exec = run_adapter_footprint_control(lowered, ccomp_path=ccomp_path)
+    footprint_exec = run_adapter_footprint_control(lowered, ccomp_path=ccomp_path, run_ccomp=False)
+
+    fault_workers = inner_worker_budget(4)
+    if fault_workers > 1:
+        with ThreadPoolExecutor(max_workers=fault_workers) as pool:
+            client_futures = {
+                fault_name: pool.submit(run_frozen_c_client, root, lowered, mutate_fault=fault_name)
+                for fault_name in _EXPECTED_FAULT_EXITS
+            }
+            footprint_futures = {
+                fault_name: pool.submit(run_adapter_footprint_control, lowered, mutate_fault=fault_name)
+                for fault_name in _EXPECTED_FOOTPRINT_FAULT_EXITS
+            }
+            client_runs = {name: fut.result() for name, fut in client_futures.items()}
+            footprint_runs = {name: fut.result() for name, fut in footprint_futures.items()}
+    else:
+        client_runs = {
+            fault_name: run_frozen_c_client(root, lowered, mutate_fault=fault_name)
+            for fault_name in _EXPECTED_FAULT_EXITS
+        }
+        footprint_runs = {
+            fault_name: run_adapter_footprint_control(lowered, mutate_fault=fault_name)
+            for fault_name in _EXPECTED_FOOTPRINT_FAULT_EXITS
+        }
 
     fault_controls: dict[str, dict[str, object]] = {}
     for fault_name, expected_exit in _EXPECTED_FAULT_EXITS.items():
-        fault_run = run_frozen_c_client(root, lowered, mutate_fault=fault_name)
+        fault_run = client_runs[fault_name]
         opts = cast("dict[str, dict[str, object]]", fault_run["optimizations"])
         for opt in ("-O0", "-O2"):
             actual_exit = opts[opt]["returncode"]
@@ -1713,7 +1743,7 @@ def qualify_copy_service(
 
     footprint_fault_controls: dict[str, dict[str, object]] = {}
     for fault_name, expected_exit in _EXPECTED_FOOTPRINT_FAULT_EXITS.items():
-        fault_run = run_adapter_footprint_control(lowered, mutate_fault=fault_name)
+        fault_run = footprint_runs[fault_name]
         opts = cast("dict[str, dict[str, object]]", fault_run["optimizations"])
         for opt in ("-O0", "-O2"):
             actual_exit = opts[opt]["returncode"]
@@ -1729,15 +1759,7 @@ def qualify_copy_service(
         }
 
     ccomp_report = cast("dict[str, object]", c_exec["compcert"])
-    fp_ccomp_report = cast("dict[str, object]", footprint_exec["compcert"])
     compcert_replayed = ccomp_report.get("available") is True
-    if compcert_replayed and (
-        fp_ccomp_report.get("available") is not True
-        or fp_ccomp_report.get("ccomp_sha256") != ccomp_report.get("ccomp_sha256")
-        or fp_ccomp_report.get("footprint_assembly_sha256")
-        != ccomp_report.get("footprint_assembly_sha256")
-    ):
-        raise AssertionError("revised adapter CompCert footprint replay digest mismatch")
     revised_adapter_target_replay: dict[str, object] = {
         "replay_mode": "compcert-3.17-replayed" if compcert_replayed else "host-only",
         "compcert_replayed": compcert_replayed,

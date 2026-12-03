@@ -26,11 +26,12 @@ import tempfile
 import time
 from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Final, cast
 
 from toolchain import corpus, proofenv, rocq_cache, solver_ledger
-from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.hashing import file_sha256, inner_worker_budget, sha256_bytes
 
 SMT_REFLECT_V: Final = Path("tools/rocq/smt_reflect.v")
 FIRST_SLICE_HF: Final = Path("examples/first_slice.hf")
@@ -1299,7 +1300,7 @@ def _run_rocq_replay_timed(
 
     with tempfile.TemporaryDirectory(prefix="holdfast-smt-cache-") as cache_root_str:
         cache_root = Path(cache_root_str)
-        s_cache = cache_root / "support"
+        s_cache = rocq_cache.support_cache_root() or (cache_root / "support")
         c_cache = cache_root / "compile"
         k_cache = cache_root / "rocqchk"
         cold_seconds, cold_axioms = execute_once(s_cache, c_cache, k_cache)
@@ -1635,11 +1636,21 @@ def qualify_smt_trial(root: Path, *, replay_rocq: bool = True) -> dict[str, obje
         raise RuntimeError("clean-room Apache-2.0 metadata unexpectedly tripped license audit")
 
     if replay_rocq:
-        rocq_replay = _run_rocq_replay_timed(root, records)
         farkas_rec = next(r for r in records if r["obligation_id"] == "first_slice.framing_payload_bound")
         rup_rec = next(r for r in records if r["obligation_id"] == "first_slice.framing_payload_bitblast_u8")
-        farkas_cold, farkas_warm = _measure_single_obligation_replay(root, farkas_rec)
-        rup_cold, rup_warm = _measure_single_obligation_replay(root, rup_rec)
+        budget = inner_worker_budget(3)
+        if budget >= 2:
+            with ThreadPoolExecutor(max_workers=budget) as pool:
+                fut_replay = pool.submit(_run_rocq_replay_timed, root, records)
+                fut_farkas = pool.submit(_measure_single_obligation_replay, root, farkas_rec)
+                fut_rup = pool.submit(_measure_single_obligation_replay, root, rup_rec)
+                rocq_replay = fut_replay.result()
+                farkas_cold, farkas_warm = fut_farkas.result()
+                rup_cold, rup_warm = fut_rup.result()
+        else:
+            rocq_replay = _run_rocq_replay_timed(root, records)
+            farkas_cold, farkas_warm = _measure_single_obligation_replay(root, farkas_rec)
+            rup_cold, rup_warm = _measure_single_obligation_replay(root, rup_rec)
     else:
         farkas_rec = next(r for r in records if r["obligation_id"] == "first_slice.framing_payload_bound")
         rup_rec = next(r for r in records if r["obligation_id"] == "first_slice.framing_payload_bitblast_u8")

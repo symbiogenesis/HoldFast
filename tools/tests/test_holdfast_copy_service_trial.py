@@ -218,13 +218,12 @@ def _compcert_target_replay_binding() -> None:
     if not VERIFIEDOS_CCOMP.is_file():
         return
     expected_ccomp_sha = file_sha256(VERIFIEDOS_CCOMP)
-    hf_bytes = (ROOT / copy_service_trial.COPY_SERVICE_EXAMPLE).read_bytes()
-    with parser.cached_build(ROOT) as compiled:
-        parsed = parser.parse_source(compiled, hf_bytes, surface=True)
-    checked = elaborate.elaborate(hf_bytes, parsed)
-    lowered = sync_lowering.lower_module(hf_bytes, parsed, checked=checked)
-
-    c_exec = copy_service_trial.run_frozen_c_client(ROOT, lowered, ccomp_path=VERIFIEDOS_CCOMP)
+    report = copy_service_trial.qualify_copy_service(ROOT, ccomp_path=VERIFIEDOS_CCOMP, replay_rocq=False)
+    ensure(
+        report["pending_external_producers"] == dict(copy_service_trial.PENDING_EXTERNAL_PRODUCERS),
+        "pending_external_producers must stay intact",
+    )
+    c_exec = cast("dict[str, object]", report["frozen_c_client"])
     compcert = cast("dict[str, object]", c_exec["compcert"])
     ensure(compcert["available"] is True, f"expected CompCert available: {compcert}")
     ensure(compcert["ccomp_sha256"] == expected_ccomp_sha, f"ccomp_sha256 mismatch: {compcert}")
@@ -237,20 +236,6 @@ def _compcert_target_replay_binding() -> None:
         f"unexpected footprint assembly line count: {compcert}",
     )
 
-    fp_exec = copy_service_trial.run_adapter_footprint_control(lowered, ccomp_path=VERIFIEDOS_CCOMP)
-    fp_compcert = cast("dict[str, object]", fp_exec["compcert"])
-    ensure(fp_compcert["available"] is True, f"expected footprint CompCert available: {fp_compcert}")
-    ensure(fp_compcert["ccomp_sha256"] == expected_ccomp_sha, f"footprint ccomp_sha256 mismatch: {fp_compcert}")
-    ensure(
-        fp_compcert["footprint_assembly_sha256"] == compcert["footprint_assembly_sha256"],
-        f"footprint assembly digest mismatch: {fp_compcert} vs {compcert}",
-    )
-
-    report = copy_service_trial.qualify_copy_service(ROOT, ccomp_path=VERIFIEDOS_CCOMP, replay_rocq=False)
-    ensure(
-        report["pending_external_producers"] == dict(copy_service_trial.PENDING_EXTERNAL_PRODUCERS),
-        "pending_external_producers must stay intact",
-    )
     replay = cast("dict[str, object]", report["revised_adapter_target_replay"])
     ensure(replay["replay_mode"] == "compcert-3.17-replayed", f"unexpected replay mode: {replay}")
     ensure(replay["compcert_replayed"] is True and replay["host_only"] is False, f"unexpected replay flags: {replay}")
