@@ -235,6 +235,29 @@ def _bounded_read_and_stat_memo_freshness() -> None:
         ensure(hashing.file_sha256(target) == hashlib.sha256(b"cccc").hexdigest(),
                "rewritten file retained stale cached digest")
 
+        git_d, src_d = hashing.file_git_and_sha256(target, "sha256")
+        ensure(src_d == hashlib.sha256(b"cccc").hexdigest()
+               and git_d == hashlib.sha256(b"blob 4\0cccc").hexdigest(),
+               "file_git_and_sha256 returned unexpected digests")
+        past_git_ns = max(target.stat().st_mtime_ns, target.stat().st_ctime_ns) + hashing.RACILY_CLEAN_NS + 5_000_000_000
+        with patch.object(hashing.time, "time_ns", return_value=past_git_ns):
+            ensure(hashing.file_git_and_sha256(target, "sha256") == (git_d, src_d),
+                   "aged file_git_and_sha256 mismatch on cache population")
+            ensure(hashing.file_git_and_sha256(target, "sha256") == (git_d, src_d),
+                   "aged file_git_and_sha256 missed warm cache")
+        target.write_bytes(b"dddd")
+        ensure(hashing.file_git_and_sha256(target, "sha256")[1] == hashlib.sha256(b"dddd").hexdigest(),
+               "rewritten file retained stale cached git+sha256 digest")
+
+    with patch.object(hashing.os, "process_cpu_count", return_value=12):
+        with patch.dict(hashing.os.environ, {}, clear=False):
+            hashing.os.environ.pop(hashing.TEST_WORKERS_ENV, None)
+            ensure(hashing.inner_worker_budget(4) == 4, "default inner_worker_budget capped incorrectly")
+        with patch.dict(hashing.os.environ, {hashing.TEST_WORKERS_ENV: "4"}):
+            ensure(hashing.inner_worker_budget(8) == 3, "outer worker budget did not divide CPUs")
+        with patch.dict(hashing.os.environ, {hashing.TEST_WORKERS_ENV: "16"}):
+            ensure(hashing.inner_worker_budget(8) == 1, "inner_worker_budget did not clamp to 1")
+
 
 def cases() -> list[Case]:
     return [Case("stdlib-cache-extension-and-shared-library-freshness", _installation_inventory),

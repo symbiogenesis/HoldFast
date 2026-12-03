@@ -18,7 +18,7 @@ from pathlib import Path
 from filelock import FileLock
 
 from toolchain import elaborate_types, proofenv, solver_ledger
-from toolchain.hashing import file_sha256, file_sha256_many, sha256_bytes
+from toolchain.hashing import file_sha256, file_sha256_many, inner_worker_budget, sha256_bytes
 
 type CompileFn = Callable[[list[str], Path, str], subprocess.CompletedProcess[str]]
 
@@ -341,7 +341,7 @@ def materialize_units(
         )
         return hashes
 
-    max_workers = min(os.process_cpu_count() or 1, len(names))
+    max_workers = inner_worker_budget(len(names))
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         pending: dict[Future[None], str] = {}
         for name in names:

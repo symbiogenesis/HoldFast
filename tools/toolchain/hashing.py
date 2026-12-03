@@ -2,6 +2,7 @@
 """Content identities for in-memory bytes and files on disk."""
 
 import atexit
+import errno
 import hashlib
 import os
 import stat
@@ -13,18 +14,28 @@ from pathlib import Path
 from typing import Protocol
 
 RACILY_CLEAN_NS = 2_000_000_000
+TEST_WORKERS_ENV = "HOLDFAST_TEST_WORKERS"
 _MAX_CACHE_ENTRIES = 65536
 _CACHE_LOCK = threading.Lock()
 _FILE_DIGEST_CACHE: dict[tuple[str, int, int, int, int, int], str] = {}
+_GIT_SHA256_CACHE: dict[tuple[str, str, int, int, int, int, int], tuple[str, str]] = {}
 _EXECUTOR_LOCK = threading.Lock()
 _HASH_EXECUTOR: list[ThreadPoolExecutor] = []
+
+
+def inner_worker_budget(cap: int) -> int:
+    """Bound inner thread pools when running inside parallel test workers."""
+    cpus = os.process_cpu_count() or 1
+    raw = os.environ.get(TEST_WORKERS_ENV, "")
+    outer = int(raw) if raw.isdigit() and int(raw) > 0 else 1
+    return max(1, min(cap, max(1, cpus // outer)))
 
 
 def _hash_executor() -> ThreadPoolExecutor:
     if not _HASH_EXECUTOR:
         with _EXECUTOR_LOCK:
             if not _HASH_EXECUTOR:
-                workers = min(16, max(4, (os.cpu_count() or 4) * 2))
+                workers = max(2, inner_worker_budget(8))
                 executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="holdfast-hash")
                 atexit.register(executor.shutdown, wait=True)
                 _HASH_EXECUTOR.append(executor)
@@ -101,14 +112,54 @@ def file_sha256(path: Path) -> str:
     return digest
 
 
+def file_git_and_sha256(path: Path, git_algorithm: str) -> tuple[str, str]:
+    """Compute ``(git_object_digest, sha256_digest)`` for a non-symlink regular file."""
+    before = os.lstat(path)
+    if not stat.S_ISREG(before.st_mode):
+        raise OSError(errno.EINVAL, "not a regular file", str(path))
+    if is_racily_clean(before, time.time_ns()):
+        gkey = (git_algorithm, *_cache_key(path, before))
+        with _CACHE_LOCK:
+            cached = _GIT_SHA256_CACHE.get(gkey)
+        if cached is not None:
+            return cached
+    git_hash = hashlib.new(git_algorithm, usedforsecurity=False)
+    source_hash = hashlib.sha256()
+    with path.open("rb") as stream:
+        fd_stat = os.fstat(stream.fileno())
+        if not os.path.samestat(before, fd_stat):
+            raise OSError(errno.EINVAL, "file replaced during open", str(path))
+        git_hash.update(f"blob {fd_stat.st_size}\0".encode("ascii"))
+        while chunk := stream.read(1024 * 1024):
+            git_hash.update(chunk)
+            source_hash.update(chunk)
+    git_digest = git_hash.hexdigest()
+    source_digest = source_hash.hexdigest()
+    after = os.lstat(path)
+    now_ns = time.time_ns()
+    if (
+        stat.S_ISREG(after.st_mode)
+        and os.path.samestat(before, after)
+        and (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+        == (after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+        and is_racily_clean(after, now_ns)
+    ):
+        gkey = (git_algorithm, *_cache_key(path, after))
+        with _CACHE_LOCK:
+            if len(_GIT_SHA256_CACHE) >= _MAX_CACHE_ENTRIES:
+                _GIT_SHA256_CACHE.clear()
+            _GIT_SHA256_CACHE[gkey] = (git_digest, source_digest)
+        store_file_digest(path, after, source_digest)
+    return git_digest, source_digest
+
+
 def file_sha256_many(paths: Sequence[Path]) -> dict[Path, str]:
     """Compute SHA-256 digests for ``paths`` in parallel, preserving ``OSError`` propagation."""
     unique_paths = list(dict.fromkeys(paths))
     if not unique_paths:
         return {}
-    if len(unique_paths) == 1:
-        path = unique_paths[0]
-        return {path: file_sha256(path)}
+    if len(unique_paths) == 1 or inner_worker_budget(8) == 1:
+        return {path: file_sha256(path) for path in unique_paths}
     digests = list(_hash_executor().map(file_sha256, unique_paths))
     return dict(zip(unique_paths, digests, strict=True))
 

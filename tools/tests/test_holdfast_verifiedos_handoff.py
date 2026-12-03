@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -20,8 +21,10 @@ from tests.test_holdfast_packet_protected import _trace
 from toolchain import (
     commit_trace,
     core_soundness,
+    corpus,
     first_slice,
     frontend_correspondence,
+    hashing,
     packet_protected,
     verifiedos_handoff,
 )
@@ -257,6 +260,30 @@ def _check_source_closure_format(object_format: str) -> None:
             cwd=root, check=True, capture_output=True,
         )
         _expect_refusal(lambda: verifiedos_handoff.build_verifiedos_handoff(root), refusal)
+
+        # Warm racily-clean cache hit must still detect edits and file symlinks.
+        subprocess.run(["git", "replace", "-d", str(manifest["git_revision"])], cwd=root, check=True, capture_output=True)
+        source.write_bytes(original)
+        future_ns = max(source.stat().st_mtime_ns, source.stat().st_ctime_ns) + hashing.RACILY_CLEAN_NS + 5_000_000_000
+        rev = str(manifest["git_revision"])
+        with patch.object(hashing.time, "time_ns", return_value=future_ns):
+            ensure(
+                corpus.committed_source_closure(root.resolve(), rev)[source.name]
+                == hashlib.sha256(original).hexdigest(),
+                "warm source closure cache returned wrong digest",
+            )
+            source.write_bytes(modified)
+            _expect_refusal(lambda: corpus.committed_source_closure(root.resolve(), rev), refusal)
+            source.write_bytes(original)
+            if os.name == "posix":
+                outside = root / "outside.txt"
+                outside.write_bytes(original)
+                source.unlink()
+                source.symlink_to(outside)
+                _expect_refusal(
+                    lambda: corpus.committed_source_closure(root.resolve(), rev),
+                    f"missing or redirected source closure file: {source.name}",
+                )
 
 
 def _source_closure_requires_committed_bytes() -> None:
