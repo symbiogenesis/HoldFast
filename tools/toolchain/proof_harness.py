@@ -28,11 +28,20 @@ from typing import TextIO, cast
 from toolchain import corpus, elaborate, parser, proofenv, rocq_cache, solver_ledger
 from toolchain.ast import position as source_position
 from toolchain.atomic import atomic_path
-from toolchain.hashing import file_sha256, inner_worker_budget, sha256_bytes
+from toolchain.hashing import (
+    _hash_executor,
+    file_sha256,
+    inner_worker_budget,
+    is_racily_clean,
+    sha256_bytes,
+)
 from toolchain.jsonutil import exceeds_nesting, finite_float, unique_object
 
 MAX_MCP_LINE_BYTES = 1_048_576
 MAX_MCP_JSON_DEPTH = 64
+_ROCQ_DECL_LOCK = threading.Lock()
+_ROCQ_DECL_CACHE: dict[tuple[str, int, int, int, int, int], tuple[dict[str, object], ...]] = {}
+_MAX_ROCQ_DECL_CACHE_ENTRIES = 4096
 MAX_PREMISE_LIMIT = 100
 _HEX_64_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -339,9 +348,17 @@ def _display_rel_path(root: Path, target: Path) -> str:
 
 def _extract_rocq_declarations(root: Path, path: Path) -> list[dict[str, object]]:
     """Extract Rocq theorem/lemma/example obligations with source locations and SHA-256 digests."""
+    rel_path = _display_rel_path(root, path)
+    info = path.stat()
+    cache_key = (rel_path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    if is_racily_clean(info, time.time_ns()):
+        with _ROCQ_DECL_LOCK:
+            cached = _ROCQ_DECL_CACHE.get(cache_key)
+        if cached is not None:
+            return [dict(row) for row in cached]
+
     raw = path.read_text(encoding="utf-8")
     no_comments, masked = _blank_rocq_comments_and_strings(raw)
-    rel_path = _display_rel_path(root, path)
 
     module_events: list[tuple[int, str, str]] = [
         (m.start(), "start", m.group(1)) for m in _ROCQ_MODULE_START_RE.finditer(masked)
@@ -390,6 +407,11 @@ def _extract_rocq_declarations(root: Path, path: Path) -> list[dict[str, object]
             "column": site.column,
             "solver_trusted": False,
         })
+    if is_racily_clean(info, time.time_ns()):
+        with _ROCQ_DECL_LOCK:
+            if len(_ROCQ_DECL_CACHE) >= _MAX_ROCQ_DECL_CACHE_ENTRIES:
+                _ROCQ_DECL_CACHE.clear()
+            _ROCQ_DECL_CACHE[cache_key] = tuple(dict(row) for row in records)
     return records
 
 
@@ -498,9 +520,12 @@ def list_obligations(root: Path, source_path: Path | str | None = None) -> dict[
     resolved_root = Path(root)
     if source_path is None:
         rocq_paths = _tracked_rocq_paths(resolved_root)
-        obligations: list[dict[str, object]] = []
-        for path in rocq_paths:
-            obligations.extend(_extract_rocq_declarations(resolved_root, path))
+        per_file = (
+            list(_hash_executor().map(lambda path: _extract_rocq_declarations(resolved_root, path), rocq_paths))
+            if len(rocq_paths) > 1
+            else [_extract_rocq_declarations(resolved_root, path) for path in rocq_paths]
+        )
+        obligations = [row for rows in per_file for row in rows]
         return {
             "source": "tools/rocq",
             "kind": "rocq",
@@ -545,11 +570,12 @@ def _count_valid_subcache_entries(directory: Path | None) -> int:
         return 0
     count = 0
     try:
-        for child in directory.iterdir():
-            if child.is_dir() and _HEX_64_RE.fullmatch(child.name):
-                receipt = _read_json_receipt(child / "receipt.json")
-                if receipt is not None and receipt.get("key") == child.name:
-                    count += 1
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.is_dir() and _HEX_64_RE.fullmatch(entry.name):
+                    receipt = _read_json_receipt(Path(entry.path) / "receipt.json")
+                    if receipt is not None and receipt.get("key") == entry.name:
+                        count += 1
     except OSError:
         return count
     return count
@@ -602,9 +628,13 @@ def query_rocq_cache(
     corrupt_keys: list[str] = []
     target_vo = f"{unit_stem}.vo" if unit_stem is not None else None
 
-    for child in sorted(support_root.iterdir(), key=lambda p: p.name):
-        if not child.is_dir() or not _HEX_64_RE.fullmatch(child.name):
-            continue
+    with os.scandir(support_root) as entries:
+        children = sorted(
+            (entry for entry in entries if entry.is_dir() and _HEX_64_RE.fullmatch(entry.name)),
+            key=lambda entry: entry.name,
+        )
+    for entry in children:
+        child = Path(entry.path)
         receipt = _read_json_receipt(child / "receipt.json")
         if receipt is None or receipt.get("key") != child.name:
             continue
@@ -702,9 +732,13 @@ def search_premises(root: Path, query: str, *, limit: int = 10) -> dict[str, obj
             "matches": [],
         }
 
-    indexed_records: list[dict[str, object]] = []
-    for path in _tracked_rocq_paths(resolved_root):
-        indexed_records.extend(_extract_rocq_declarations(resolved_root, path))
+    rocq_paths = _tracked_rocq_paths(resolved_root)
+    per_file = (
+        list(_hash_executor().map(lambda path: _extract_rocq_declarations(resolved_root, path), rocq_paths))
+        if len(rocq_paths) > 1
+        else [_extract_rocq_declarations(resolved_root, path) for path in rocq_paths]
+    )
+    indexed_records = [row for rows in per_file for row in rows]
 
     scored: list[tuple[float, int, str, int, str, dict[str, object]]] = []
     for record in indexed_records:
@@ -1473,12 +1507,19 @@ def golf_proof(
             direct_candidates.insert(2, f"intros {var_name}; induction {var_name}; cbn; congruence.")
             direct_candidates.insert(3, f"induction {var_name}; cbn; congruence.")
             direct_candidates.insert(4, f"destruct {var_name}; lia.")
+        if re.search(r"\bLia\b", candidate_source) is None:
+            direct_candidates = [cand for cand in direct_candidates if "lia" not in cand]
 
         for cand in direct_candidates:
             if len(best_steps) <= 1 and len(best_body) <= len(cand):
                 break
             if try_candidate(cand):
                 break
+
+        # Strip explicit no-op ``idtac.`` steps before per-step pruning.
+        without_idtac = [step for step in best_steps if step != "idtac."]
+        if without_idtac and len(without_idtac) < len(best_steps):
+            try_candidate(" ".join(without_idtac))
 
         # Iteratively prune redundant steps if multi-step proof remains.
         while len(best_steps) > 1 and attempts < max_attempts:

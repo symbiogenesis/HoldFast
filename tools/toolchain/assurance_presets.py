@@ -771,14 +771,12 @@ def _replay_outputs_in_rocq(
         ) -> tuple[str, str | None]:
             if any(parent.result()[1] is not None for parent in parents):
                 return "", f"proof dependency failed for module '{mod_name}'"
-            compiled = subprocess.run(
-                [*compiler, f"{stem}.v"],
-                cwd=work_dir,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=False,
+            compiled = rocq_cache.compile_cached_unit(
+                work_dir,
+                f"{stem}.v",
+                compiler=compiler,
                 timeout=180,
+                use_default_cache=use_cache,
             )
             if compiled.returncode != 0:
                 detail = (compiled.stderr or compiled.stdout).strip()

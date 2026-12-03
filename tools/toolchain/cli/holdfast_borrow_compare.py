@@ -306,10 +306,25 @@ def _comparison_matrix(results: list[dict[str, object]]) -> dict[str, object]:
     return {"verdicts": list(VERDICTS), "cases": cases, "totals": totals}
 
 
+def resolve_rustc_command() -> list[str]:
+    """Resolve the direct nightly ``rustc`` binary to bypass ``rustup`` proxy hops."""
+    try:
+        located = subprocess.run(
+            ["rustup", "which", "--toolchain", NIGHTLY, "rustc"],
+            capture_output=True, text=True, encoding="utf-8", check=False, timeout=TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ["rustc", f"+{NIGHTLY}"]
+    resolved = located.stdout.strip()
+    if located.returncode == 0 and resolved and Path(resolved).is_file():
+        return [resolved]
+    return ["rustc", f"+{NIGHTLY}"]
+
+
 def compare(
     root: Path, *, measure: bool = False, ante_checkout: Path | None = None, nested_rows_only: bool = False,
 ) -> dict[str, object]:
-    compiler = ["rustc", f"+{NIGHTLY}"]
+    compiler = resolve_rustc_command()
     version = subprocess.run([*compiler, "-vV"], cwd=root, capture_output=True, text=True,
                              encoding="utf-8", check=True, timeout=TIMEOUT).stdout
     if f"commit-hash: {REVISION}" not in version.splitlines():

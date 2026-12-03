@@ -19,7 +19,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import Case, ensure
-from toolchain import elaborate_whnf, env, proofenv, rocq_cache
+from toolchain import elaborate_whnf, env, hashing, proofenv, rocq_cache
 from toolchain.elaborate import _Elaborator
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 from toolchain.elaborate_types import (
@@ -449,9 +449,10 @@ def _kernel_replay() -> None:
     ensure({name for name, _, _ in rows} >= {f"int_{op}_{width}" for op in (*_BINARY, *_UNARY, *_SHIFTS)
                                              for width in _SAMPLED},
            "kernel sample omits a primitive")
-    workers = min(8, os.process_cpu_count() or 1, len(rows))
-    chunk_size = (len(rows) + workers - 1) // workers
+    chunk_size = (len(rows) + 7) // 8
     batches = [(index, rows[index:index + chunk_size]) for index in range(0, len(rows), chunk_size)]
+    workers = hashing.inner_worker_budget(len(batches))
+    compiler = [*proofenv.rocq_command(), "-q"]
     header = (
         f"Require Import {rocq_cache._PRELUDE_UNIT}.\n"
         + rocq_cache._PRELUDE_REQUIRES
@@ -459,7 +460,7 @@ def _kernel_replay() -> None:
     )
     with _scratch() as temporary:
         directory = Path(temporary)
-        rocq_cache.materialize_prelude(directory)
+        rocq_cache.materialize_prelude(directory, compiler=compiler)
 
         def replay_chunk(item: tuple[int, list[tuple[str, str, str]]]) -> subprocess.CompletedProcess[str]:
             offset, chunk = item
@@ -468,10 +469,19 @@ def _kernel_replay() -> None:
                 f":= Corelib.Init.Logic.eq_refl.\n"
                 for idx, (_, expression, expected) in enumerate(chunk)
             )
-            return _compile(directory, f"HoldFastPrimitives_{offset}", header + "\n" + checks)
+            return rocq_cache.compile_cached_unit(
+                directory,
+                f"HoldFastPrimitives_{offset}.v",
+                (header + "\n" + checks).encode("utf-8"),
+                compiler=compiler,
+                timeout=180,
+            )
 
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(replay_chunk, batches))
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(replay_chunk, batches))
+        else:
+            results = [replay_chunk(item) for item in batches]
     for done in results:
         ensure(done.returncode == 0,
                f"locked prover refused the primitive checks: {done.returncode} "

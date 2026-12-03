@@ -12,7 +12,9 @@ Contract owners:
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import stat
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -39,7 +41,13 @@ from toolchain import (
 from toolchain.ast import HoldFastError
 from toolchain.atomic import atomic_path
 from toolchain.cli import holdfast_parser as cli_parser
-from toolchain.hashing import file_sha256, file_sha256_many, inner_worker_budget, sha256_bytes
+from toolchain.hashing import (
+    _hash_executor,
+    file_sha256,
+    file_sha256_many,
+    inner_worker_budget,
+    sha256_bytes,
+)
 from toolchain.jsonutil import canonical_bytes, unique_object
 
 type JsonObject = dict[str, object]
@@ -187,13 +195,36 @@ def _collect_closure_paths(root: Path) -> dict[str, list[str]]:
         "notices": sorted({*REQUIRED_NOTICES, *ADDITIONAL_DOCS}),
         "toolchain_locks": sorted(TOOLCHAIN_LOCK_PATHS),
     }
+    first_for_parent: dict[Path, str] = {}
     for category, rel_paths in categories.items():
         if not rel_paths:
             raise ValueError(f"release closure category {category!r} is empty")
         for rel in rel_paths:
-            candidate = (root / rel).resolve()
-            if not candidate.is_relative_to(root) or not candidate.is_file():
+            first_for_parent.setdefault((root / rel).parent, rel)
+
+    unique_parents = list(first_for_parent)
+    if len(unique_parents) > 1:
+        parent_ok = list(_hash_executor().map(
+            lambda p: p.resolve().is_relative_to(root) and p.is_dir(), unique_parents,
+        ))
+    else:
+        parent_ok = [unique_parents[0].resolve().is_relative_to(root) and unique_parents[0].is_dir()]
+    for parent, ok in zip(unique_parents, parent_ok, strict=True):
+        if not ok:
+            raise ValueError(f"missing release closure artifact: {first_for_parent[parent]}")
+
+    for rel in sorted({rel for rels in categories.values() for rel in rels}):
+        candidate = root / rel
+        try:
+            st = os.lstat(candidate)
+        except OSError as error:
+            raise ValueError(f"missing release closure artifact: {rel}") from error
+        if stat.S_ISLNK(st.st_mode):
+            resolved = candidate.resolve()
+            if not resolved.is_relative_to(root) or not resolved.is_file():
                 raise ValueError(f"missing release closure artifact: {rel}")
+        elif not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"missing release closure artifact: {rel}")
     return categories
 
 
@@ -437,14 +468,19 @@ def build_release_closure(
 
     artifacts_root = resolved_out / "artifacts"
     artifacts_root.mkdir(parents=True, exist_ok=True)
+    if len(all_paths) > 16:
+        sources_data = list(_hash_executor().map(lambda rel: (resolved_root / rel).read_bytes(), all_paths))
+    else:
+        sources_data = [(resolved_root / rel).read_bytes() for rel in all_paths]
     artifact_sha256: dict[str, str] = {}
-    for rel in all_paths:
-        src = resolved_root / rel
+    for rel, data in zip(all_paths, sources_data, strict=True):
         dst = artifacts_root / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        data = src.read_bytes()
-        with atomic_path(dst) as pending:
-            pending.write_bytes(data)
+        if dst.exists():
+            with atomic_path(dst) as pending:
+                pending.write_bytes(data)
+        else:
+            dst.write_bytes(data)
         artifact_sha256[rel] = sha256_bytes(data)
 
     package_claims, package_locks = _publish_package_claims(resolved_root, artifacts_root, replay_rocq=replay_rocq)
@@ -601,6 +637,17 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
             raise ValueError(f"invalid artifact digest for {rel!r}")
         artifact_sha256[rel] = digest
 
+    artifacts_root = (bundle_dir / "artifacts").resolve()
+    if not artifacts_root.is_dir():
+        raise ValueError(f"missing release closure artifacts directory: {artifacts_root}")
+
+    for notice in REQUIRED_NOTICES:
+        if notice not in notices or notice not in artifact_sha256:
+            raise ValueError(f"missing required release notice in manifest: {notice}")
+        notice_path = artifacts_root / notice
+        if not notice_path.is_file():
+            raise ValueError(f"missing required release notice file: {notice}")
+
     selections = _package_selections(resolved_root)
     categories = _collect_closure_paths(resolved_root)
     categories["package_locks"] = [_package_lock_path(name, revision) for name, revision in selections]
@@ -614,17 +661,6 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
         missing = sorted(expected_paths - artifact_sha256.keys())
         extra = sorted(artifact_sha256.keys() - expected_paths)
         raise ValueError(f"release artifact digest coverage mismatch: missing {missing}, extra {extra}")
-
-    artifacts_root = (bundle_dir / "artifacts").resolve()
-    if not artifacts_root.is_dir():
-        raise ValueError(f"missing release closure artifacts directory: {artifacts_root}")
-
-    for notice in REQUIRED_NOTICES:
-        if notice not in notices or notice not in artifact_sha256:
-            raise ValueError(f"missing required release notice in manifest: {notice}")
-        notice_path = artifacts_root / notice
-        if not notice_path.is_file():
-            raise ValueError(f"missing required release notice file: {notice}")
 
     candidate_paths: dict[str, Path] = {}
     root_paths: dict[str, Path] = {}
@@ -684,6 +720,13 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
     }
 
 
+def _link_or_copy(src: str, dst: str) -> None:
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
 def _run_negative_verifier_controls(root: Path, clean_bundle: Path, *, replay_rocq: bool) -> list[str]:
     cases: list[str] = []
     with tempfile.TemporaryDirectory(prefix="holdfast-release-neg-") as tmp_dir:
@@ -691,9 +734,11 @@ def _run_negative_verifier_controls(root: Path, clean_bundle: Path, *, replay_ro
 
         # 1. Tampered artifact
         tampered = tmp / "tampered-artifact"
-        shutil.copytree(clean_bundle, tampered)
+        shutil.copytree(clean_bundle, tampered, copy_function=_link_or_copy)
         target_art = tampered / "artifacts" / "examples/first_slice.hf"
-        target_art.write_bytes(target_art.read_bytes() + b"\n// tampered\n")
+        mutated_art = target_art.read_bytes() + b"\n// tampered\n"
+        target_art.unlink()
+        target_art.write_bytes(mutated_art)
         try:
             verify_release_closure(root, tampered, replay_rocq=replay_rocq)
         except ValueError as err:
@@ -703,7 +748,7 @@ def _run_negative_verifier_controls(root: Path, clean_bundle: Path, *, replay_ro
 
         # 2. Missing notice
         missing_notice = tmp / "missing-notice"
-        shutil.copytree(clean_bundle, missing_notice)
+        shutil.copytree(clean_bundle, missing_notice, copy_function=_link_or_copy)
         (missing_notice / "artifacts" / "THIRD-PARTY.md").unlink()
         try:
             verify_release_closure(root, missing_notice, replay_rocq=replay_rocq)
@@ -714,10 +759,11 @@ def _run_negative_verifier_controls(root: Path, clean_bundle: Path, *, replay_ro
 
         # 3. Duplicate JSON key in manifest.json
         dup_json = tmp / "duplicate-json-key"
-        shutil.copytree(clean_bundle, dup_json)
+        shutil.copytree(clean_bundle, dup_json, copy_function=_link_or_copy)
         manifest_file = dup_json / "manifest.json"
         raw = manifest_file.read_text(encoding="utf-8")
         dup_raw = raw.replace('"format":', f'"format": "{CLOSURE_FORMAT}",\n  "format":', 1)
+        manifest_file.unlink()
         manifest_file.write_text(dup_raw, encoding="utf-8", newline="\n")
         try:
             verify_release_closure(root, dup_json, replay_rocq=replay_rocq)
@@ -728,10 +774,11 @@ def _run_negative_verifier_controls(root: Path, clean_bundle: Path, *, replay_ro
 
         # 4. Over-claimed exact-image-admitted flag while blockers remain open
         overclaim = tmp / "overclaimed-exact-image"
-        shutil.copytree(clean_bundle, overclaim)
+        shutil.copytree(clean_bundle, overclaim, copy_function=_link_or_copy)
         over_manifest_path = overclaim / "manifest.json"
         over_manifest = json.loads(over_manifest_path.read_text(encoding="utf-8"))
         over_manifest["exact_image_admitted"] = "exact-image-admitted"
+        over_manifest_path.unlink()
         over_manifest_path.write_text(
             json.dumps(over_manifest, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",

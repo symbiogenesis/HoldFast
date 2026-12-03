@@ -68,8 +68,7 @@ Qed.
         unit = directory / "NestedRows.v"
         unit_text, _ = rocq_cache.use_cached_prelude(gallina + proof + audit, directory, compiler=compiler)
         unit.write_text(unit_text, encoding="utf-8")
-        replay = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True,
-                                encoding="utf-8", timeout=180, check=False)
+        replay = rocq_cache.compile_cached_unit(directory, unit.name, compiler=compiler, timeout=180)
         ensure(replay.returncode == 0, replay.stderr)
         solver_ledger.audit(replay.stdout, len(exports), "HoldFast_NestedIndexedInvalidation", entries)
 
@@ -249,8 +248,7 @@ Definition direct_slots_ref : holdfast_Slots byte 4 -> _ -> _ -> byte := {read_s
         unit = directory / "DirectBorrows.v"
         unit_text, _ = rocq_cache.use_cached_prelude(gallina + proof + audit, directory, compiler=compiler)
         unit.write_text(unit_text, encoding="utf-8")
-        replay = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True,
-                                encoding="utf-8", timeout=180, check=False)
+        replay = rocq_cache.compile_cached_unit(directory, unit.name, compiler=compiler, timeout=180)
         ensure(replay.returncode == 0, replay.stderr)
         solver_ledger.audit(replay.stdout, len(exports), "HoldFast_DirectIndexedBorrows", entries)
 
@@ -346,7 +344,7 @@ Qed.
 
 
 def _pinned_rustc_available() -> list[str] | None:
-    compiler = ["rustc", f"+{holdfast_borrow_compare.NIGHTLY}"]
+    compiler = holdfast_borrow_compare.resolve_rustc_command()
     try:
         version = subprocess.run(
             [*compiler, "-vV"],

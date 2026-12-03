@@ -28,11 +28,12 @@ import tempfile
 import time
 from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Final, cast
 
 from toolchain import corpus, proofenv, rocq_cache, solver_ledger
-from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.hashing import file_sha256, inner_worker_budget, sha256_bytes
 
 SMT_REFLECT_V: Final = Path("tools/rocq/smt_reflect.v")
 FIRST_SLICE_HF: Final = Path("examples/first_slice.hf")
@@ -2067,7 +2068,9 @@ def run_external_solvers_on_obligations(
     per_obligation: dict[str, dict[str, object]] = {}
     with tempfile.TemporaryDirectory(prefix="holdfast-smt-ext-") as tmp_str:
         tmp_dir = Path(tmp_str)
-        for idx, rec in enumerate(records):
+
+        def run_one(item: tuple[int, Mapping[str, object]]) -> tuple[str, dict[str, object]]:
+            idx, rec = item
             oid = str(rec["obligation_id"])
             obl = cast("dict[str, object]", rec["obligation"])
             okind = str(obl["kind"])
@@ -2188,7 +2191,7 @@ def run_external_solvers_on_obligations(
             if p_z3.returncode != 0 or z3_status != "unsat":
                 raise RuntimeError(f"Z3 failed on {oid}: rc={p_z3.returncode} out={p_z3.stdout!r}")
 
-            per_obligation[oid] = {
+            return oid, {
                 "kind": okind,
                 "cvc5_status": "unsat",
                 "z3_status": z3_status,
@@ -2206,6 +2209,15 @@ def run_external_solvers_on_obligations(
                 "z3_seconds": round(t_z3, 6),
                 **al_summary,
             }
+
+        indexed_records = list(enumerate(records))
+        workers = min(len(indexed_records), inner_worker_budget(6))
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(run_one, indexed_records))
+        else:
+            results = [run_one(item) for item in indexed_records]
+        per_obligation = dict(results)
 
     ethos_passed = sum(1 for item in per_obligation.values() if item["ethos_status"] == "correct")
     carcara_passed = sum(1 for item in per_obligation.values() if item["carcara_hole_free"] is True)
