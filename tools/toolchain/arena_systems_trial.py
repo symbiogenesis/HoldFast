@@ -1,0 +1,808 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Q25bs fixed-capacity aligned bump arena and async device lifecycle qualification.
+
+Contract owners:
+- [Q25bs](../../PLAN.md#q25bs)
+- [Fixed-capacity arena trial](../../docs/language/systems-profile.md#fixed-capacity-arena-trial)
+- [Arena lifecycle machine](../../examples/arena_lifecycle.hf)
+- [Arena Rocq proofs](../rocq/arena_systems_trial.v)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Final
+
+from toolchain import (
+    compiler_diff,
+    first_slice,
+    model_check,
+    parser,
+    rocq_cache,
+    solver_ledger,
+)
+from toolchain.hashing import sha256_bytes
+
+TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
+ROCQ_DIR: Final = TOOLS_DIR / "rocq"
+ARENA_SYSTEMS_TRIAL_V: Final = ROCQ_DIR / "arena_systems_trial.v"
+VERIFIEDOS_CCOMP_PATH: Final = Path(
+    "/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp"
+)
+
+ARENA_SYSTEMS_THEOREMS: Final[tuple[str, ...]] = (
+    "alloc_aligned_disjoint_and_bounded",
+    "exhaustion_preserves_state",
+    "end_alloc_retains_backing",
+    "reset_refused_while_grant_live",
+    "reset_requires_quiescence_and_release_gate",
+    "late_completion_preserves_reissued_grant",
+    "canonical_16byte_workload_peaks",
+    "premature_reset_violates_disjoint_grant",
+)
+
+_ARENA_EXPECTED_STDOUT: Final[str] = (
+    "off1=0 cur1=3 live1=3 back1=3 "
+    "off2=8 cur2=9 live2=4 back2=9 "
+    "exh=1 cur_exh=9 "
+    "end1_live=1 cur_end1=9 back_end1=9 peak_live=4 peak_back=9 budget=16 "
+    "sub_fail=6 gen1=1 cancel=1 reset_ref=3 comp1=0 gate=1 gen2=2 late=7 grant2_live=1\n"
+)
+
+_ARENA_ORACLE_C: Final[str] = """\
+#define HF_ARENA_OK 0
+#define HF_ARENA_EXHAUSTED 1
+#define HF_ARENA_ERR_INVALID 2
+#define HF_ARENA_ERR_GRANT_LIVE 3
+#define HF_ARENA_ERR_NOT_QUIESCENT 4
+#define HF_ARENA_ERR_NO_RELEASE_GATE 5
+#define HF_ARENA_ERR_SUBMIT_FAILED 6
+#define HF_ARENA_ERR_STALE_GEN 7
+
+#define HF_FAULT_NONE 0
+#define HF_FAULT_EXHAUSTION_MUTATES_CURSOR 11
+#define HF_FAULT_RESET_WITH_LIVE_GRANT 12
+#define HF_FAULT_LATE_COMPLETION_RELEASES_NEW_GRANT 13
+#define HF_FAULT_ENDED_ALLOC_SHRINKS_BACKING 14
+
+typedef struct {
+    unsigned int offset;
+    unsigned int size;
+    unsigned int align;
+    int live;
+} hf_alloc_view_t;
+
+typedef struct {
+    union {
+        unsigned long long align8;
+        unsigned char bytes[16];
+    } backing;
+    unsigned int capacity;
+    unsigned int cursor;
+    unsigned int live_bytes;
+    unsigned int peak_live_bytes;
+    unsigned int peak_backing_bytes;
+    unsigned int admitted_budget;
+    hf_alloc_view_t slots[4];
+    unsigned int slot_count;
+    unsigned int generation;
+    int device_grant_live;
+    int cancelled;
+    int release_gate_passed;
+} hf_arena_t;
+
+typedef struct {
+    unsigned int off1;
+    unsigned int cur1;
+    unsigned int live1;
+    unsigned int back1;
+    unsigned int off2;
+    unsigned int cur2;
+    unsigned int live2;
+    unsigned int back2;
+    int exh_rc;
+    unsigned int cur_exh;
+    unsigned int end1_live;
+    unsigned int cur_end1;
+    unsigned int back_end1;
+    unsigned int peak_live;
+    unsigned int peak_back;
+    unsigned int budget;
+    int sub_fail_rc;
+    unsigned int gen1;
+    int cancelled;
+    int reset_ref_rc;
+    int comp1_grant_live;
+    int gate_passed;
+    unsigned int gen2;
+    int late_rc;
+    int grant2_live;
+} hf_arena_obs_t;
+
+static unsigned int hf_align_up_u32(unsigned int cursor, unsigned int align) {
+    unsigned int rem = cursor % align;
+    if (rem == 0U) return cursor;
+    return cursor + (align - rem);
+}
+
+static void hf_arena_init(hf_arena_t *a) {
+    unsigned int i;
+    a->backing.align8 = 0ULL;
+    for (i = 0U; i < 16U; i++) {
+        a->backing.bytes[i] = 0U;
+    }
+    a->capacity = 16U;
+    a->cursor = 0U;
+    a->live_bytes = 0U;
+    a->peak_live_bytes = 0U;
+    a->peak_backing_bytes = 0U;
+    a->admitted_budget = 16U;
+    for (i = 0U; i < 4U; i++) {
+        a->slots[i].offset = 0U;
+        a->slots[i].size = 0U;
+        a->slots[i].align = 0U;
+        a->slots[i].live = 0;
+    }
+    a->slot_count = 0U;
+    a->generation = 0U;
+    a->device_grant_live = 0;
+    a->cancelled = 0;
+    a->release_gate_passed = 0;
+}
+
+static int hf_arena_alloc(
+    hf_arena_t *a,
+    unsigned int size,
+    unsigned int align,
+    int fault_mode,
+    unsigned int *out_slot_idx,
+    unsigned int *out_offset
+) {
+    unsigned int aligned;
+    unsigned int new_cursor;
+    unsigned int idx;
+    if (align == 0U || (align & (align - 1U)) != 0U || align > 8U) {
+        return HF_ARENA_ERR_INVALID;
+    }
+    if (a->device_grant_live) {
+        return HF_ARENA_ERR_GRANT_LIVE;
+    }
+    if (a->slot_count >= 4U) {
+        return HF_ARENA_EXHAUSTED;
+    }
+    aligned = hf_align_up_u32(a->cursor, align);
+    if (size > a->capacity || aligned > a->capacity - size) {
+        if (fault_mode == HF_FAULT_EXHAUSTION_MUTATES_CURSOR) {
+            a->cursor = aligned + size;
+        }
+        return HF_ARENA_EXHAUSTED;
+    }
+    new_cursor = aligned + size;
+    idx = a->slot_count;
+    a->slot_count += 1U;
+    a->slots[idx].offset = aligned;
+    a->slots[idx].size = size;
+    a->slots[idx].align = align;
+    a->slots[idx].live = 1;
+    a->cursor = new_cursor;
+    a->live_bytes += size;
+    if (a->live_bytes > a->peak_live_bytes) {
+        a->peak_live_bytes = a->live_bytes;
+    }
+    if (a->cursor > a->peak_backing_bytes) {
+        a->peak_backing_bytes = a->cursor;
+    }
+    *out_slot_idx = idx;
+    *out_offset = aligned;
+    return HF_ARENA_OK;
+}
+
+static int hf_arena_end_alloc(hf_arena_t *a, unsigned int idx, int fault_mode) {
+    unsigned int sz;
+    if (idx >= a->slot_count || !a->slots[idx].live) {
+        return HF_ARENA_ERR_INVALID;
+    }
+    sz = a->slots[idx].size;
+    a->slots[idx].live = 0;
+    a->live_bytes -= sz;
+    if (fault_mode == HF_FAULT_ENDED_ALLOC_SHRINKS_BACKING) {
+        a->cursor -= sz;
+        a->peak_backing_bytes -= sz;
+    }
+    return HF_ARENA_OK;
+}
+
+static unsigned int hf_arena_live_count(const hf_arena_t *a) {
+    unsigned int i;
+    unsigned int n = 0U;
+    for (i = 0U; i < a->slot_count; i++) {
+        if (a->slots[i].live) {
+            n += 1U;
+        }
+    }
+    return n;
+}
+
+static int hf_arena_submit_device(
+    hf_arena_t *a,
+    unsigned int req_offset,
+    unsigned int req_size,
+    unsigned int req_align,
+    int driver_ready
+) {
+    if (a->device_grant_live) {
+        return HF_ARENA_ERR_GRANT_LIVE;
+    }
+    if (!driver_ready) {
+        return HF_ARENA_ERR_SUBMIT_FAILED;
+    }
+    if (req_size == 0U || req_align == 0U || (req_offset % req_align) != 0U) {
+        return HF_ARENA_ERR_INVALID;
+    }
+    if (req_size > a->capacity || req_offset > a->capacity - req_size) {
+        return HF_ARENA_ERR_INVALID;
+    }
+    a->generation += 1U;
+    a->device_grant_live = 1;
+    a->cancelled = 0;
+    a->release_gate_passed = 0;
+    return HF_ARENA_OK;
+}
+
+static int hf_arena_cancel_device(hf_arena_t *a) {
+    if (!a->device_grant_live) {
+        return HF_ARENA_ERR_INVALID;
+    }
+    a->cancelled = 1;
+    return HF_ARENA_OK;
+}
+
+static int hf_arena_complete_device(hf_arena_t *a, unsigned int comp_gen, int fault_mode) {
+    if (!a->device_grant_live) {
+        return HF_ARENA_ERR_INVALID;
+    }
+    if (comp_gen != a->generation) {
+        if (fault_mode == HF_FAULT_LATE_COMPLETION_RELEASES_NEW_GRANT) {
+            a->device_grant_live = 0;
+        }
+        return HF_ARENA_ERR_STALE_GEN;
+    }
+    a->device_grant_live = 0;
+    return HF_ARENA_OK;
+}
+
+static int hf_arena_pass_release_gate(hf_arena_t *a) {
+    if (a->device_grant_live) {
+        return HF_ARENA_ERR_GRANT_LIVE;
+    }
+    if (hf_arena_live_count(a) != 0U) {
+        return HF_ARENA_ERR_NOT_QUIESCENT;
+    }
+    a->release_gate_passed = 1;
+    return HF_ARENA_OK;
+}
+
+static int hf_arena_try_reset(hf_arena_t *a, int fault_mode) {
+    unsigned int i;
+    if (a->device_grant_live) {
+        if (fault_mode == HF_FAULT_RESET_WITH_LIVE_GRANT) {
+            a->cursor = 0U;
+            a->live_bytes = 0U;
+            a->slot_count = 0U;
+            return HF_ARENA_OK;
+        }
+        return HF_ARENA_ERR_GRANT_LIVE;
+    }
+    if (hf_arena_live_count(a) != 0U) {
+        return HF_ARENA_ERR_NOT_QUIESCENT;
+    }
+    if (!a->release_gate_passed) {
+        return HF_ARENA_ERR_NO_RELEASE_GATE;
+    }
+    a->cursor = 0U;
+    a->live_bytes = 0U;
+    a->slot_count = 0U;
+    for (i = 0U; i < 4U; i++) {
+        a->slots[i].live = 0;
+    }
+    a->cancelled = 0;
+    a->release_gate_passed = 0;
+    return HF_ARENA_OK;
+}
+
+int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
+    hf_arena_t a;
+    unsigned int s1 = 0U, s2 = 0U, s_bad = 0U;
+    unsigned int off1 = 0U, off2 = 0U, off_bad = 999U;
+    int rc;
+
+    hf_arena_init(&a);
+    if (((unsigned long)(void *)a.backing.bytes) % 8UL != 0UL) {
+        return 90;
+    }
+
+    /* 1. alloc(3, align=1) -> offset 0, cursor 3, live 3, backing 3 */
+    rc = hf_arena_alloc(&a, 3U, 1U, fault_mode, &s1, &off1);
+    if (rc != HF_ARENA_OK || off1 != 0U || a.cursor != 3U || a.live_bytes != 3U) {
+        return 91;
+    }
+    a.backing.bytes[0] = 0xA1U;
+    a.backing.bytes[1] = 0xA2U;
+    a.backing.bytes[2] = 0xA3U;
+    obs->off1 = off1;
+    obs->cur1 = a.cursor;
+    obs->live1 = a.live_bytes;
+    obs->back1 = a.peak_backing_bytes;
+
+    /* 2. alloc(1, align=8) -> offset 8 (5 padding bytes), cursor 9, live 4, backing 9 */
+    rc = hf_arena_alloc(&a, 1U, 8U, fault_mode, &s2, &off2);
+    if (rc != HF_ARENA_OK || off2 != 8U || a.cursor != 9U || a.live_bytes != 4U) {
+        return 92;
+    }
+    a.backing.bytes[8] = 0xB4U;
+    obs->off2 = off2;
+    obs->cur2 = a.cursor;
+    obs->live2 = a.live_bytes;
+    obs->back2 = a.peak_backing_bytes;
+
+    /* 3. alloc(1, align=8) -> EXHAUSTED (17 > 16), cursor remains 9, bytes intact */
+    rc = hf_arena_alloc(&a, 1U, 8U, fault_mode, &s_bad, &off_bad);
+    if (rc != HF_ARENA_EXHAUSTED) {
+        return 93;
+    }
+    if (a.cursor != 9U) {
+        return HF_FAULT_EXHAUSTION_MUTATES_CURSOR;
+    }
+    if (a.backing.bytes[0] != 0xA1U || a.backing.bytes[1] != 0xA2U ||
+        a.backing.bytes[2] != 0xA3U || a.backing.bytes[8] != 0xB4U ||
+        a.live_bytes != 4U || a.peak_backing_bytes != 9U) {
+        return 94;
+    }
+    obs->exh_rc = rc;
+    obs->cur_exh = a.cursor;
+
+    /* 4. end_alloc(first) -> live 1, cursor 9, backing 9, peak_live 4, peak_back 9, budget 16 */
+    rc = hf_arena_end_alloc(&a, s1, fault_mode);
+    if (rc != HF_ARENA_OK) {
+        return 95;
+    }
+    if (a.cursor != 9U || a.peak_backing_bytes != 9U) {
+        return HF_FAULT_ENDED_ALLOC_SHRINKS_BACKING;
+    }
+    if (a.live_bytes != 1U || a.peak_live_bytes != 4U || a.admitted_budget != 16U) {
+        return 96;
+    }
+    obs->end1_live = a.live_bytes;
+    obs->cur_end1 = a.cursor;
+    obs->back_end1 = a.peak_backing_bytes;
+    obs->peak_live = a.peak_live_bytes;
+    obs->peak_back = a.peak_backing_bytes;
+    obs->budget = a.admitted_budget;
+
+    /* 5. submit_device_fail preserves state */
+    rc = hf_arena_submit_device(&a, 0U, 16U, 8U, 0);
+    if (rc != HF_ARENA_ERR_SUBMIT_FAILED || a.device_grant_live != 0 ||
+        a.generation != 0U || a.cursor != 9U || a.backing.bytes[8] != 0xB4U) {
+        return 97;
+    }
+    obs->sub_fail_rc = rc;
+
+    /* 6. submit_device_ok (gen 1) -> cancel -> try_reset refused */
+    rc = hf_arena_submit_device(&a, 0U, 16U, 8U, 1);
+    if (rc != HF_ARENA_OK || a.generation != 1U || !a.device_grant_live) {
+        return 98;
+    }
+    obs->gen1 = a.generation;
+
+    rc = hf_arena_cancel_device(&a);
+    if (rc != HF_ARENA_OK || !a.cancelled || !a.device_grant_live) {
+        return 99;
+    }
+    obs->cancelled = a.cancelled;
+
+    rc = hf_arena_try_reset(&a, fault_mode);
+    if (rc != HF_ARENA_ERR_GRANT_LIVE || a.cursor != 9U || !a.device_grant_live) {
+        return HF_FAULT_RESET_WITH_LIVE_GRANT;
+    }
+    obs->reset_ref_rc = rc;
+
+    /* 7. complete(gen 1) -> discharge remaining loan -> release_gate -> reset_and_reissue (gen 2) */
+    rc = hf_arena_complete_device(&a, 1U, fault_mode);
+    if (rc != HF_ARENA_OK || a.device_grant_live != 0) {
+        return 100;
+    }
+    obs->comp1_grant_live = a.device_grant_live;
+
+    rc = hf_arena_end_alloc(&a, s2, HF_FAULT_NONE);
+    if (rc != HF_ARENA_OK || a.live_bytes != 0U) {
+        return 101;
+    }
+    if (hf_arena_try_reset(&a, HF_FAULT_NONE) != HF_ARENA_ERR_NO_RELEASE_GATE) {
+        return 102;
+    }
+    rc = hf_arena_pass_release_gate(&a);
+    if (rc != HF_ARENA_OK || !a.release_gate_passed) {
+        return 103;
+    }
+    obs->gate_passed = a.release_gate_passed;
+
+    rc = hf_arena_try_reset(&a, HF_FAULT_NONE);
+    if (rc != HF_ARENA_OK || a.cursor != 0U || a.live_bytes != 0U ||
+        a.peak_live_bytes != 4U || a.peak_backing_bytes != 9U) {
+        return 104;
+    }
+
+    rc = hf_arena_submit_device(&a, 0U, 16U, 8U, 1);
+    if (rc != HF_ARENA_OK || a.generation != 2U || !a.device_grant_live) {
+        return 105;
+    }
+    obs->gen2 = a.generation;
+
+    /* 8. late_completion(gen 1) ignored -> gen 2 grant stays live */
+    rc = hf_arena_complete_device(&a, 1U, fault_mode);
+    if (!a.device_grant_live || a.generation != 2U) {
+        return HF_FAULT_LATE_COMPLETION_RELEASES_NEW_GRANT;
+    }
+    if (rc != HF_ARENA_ERR_STALE_GEN) {
+        return 106;
+    }
+    obs->late_rc = rc;
+    obs->grant2_live = a.device_grant_live;
+    return 0;
+}
+"""
+
+_ARENA_POS_DRIVER_C: Final[str] = """\
+#include <stdio.h>
+int main(void) {
+    hf_arena_obs_t obs;
+    int rc = hf_run_arena_trial(HF_FAULT_NONE, &obs);
+    if (rc != 0) return rc;
+    printf(
+        "off1=%u cur1=%u live1=%u back1=%u "
+        "off2=%u cur2=%u live2=%u back2=%u "
+        "exh=%d cur_exh=%u "
+        "end1_live=%u cur_end1=%u back_end1=%u peak_live=%u peak_back=%u budget=%u "
+        "sub_fail=%d gen1=%u cancel=%d reset_ref=%d comp1=%d gate=%d gen2=%u late=%d grant2_live=%d\\n",
+        obs.off1, obs.cur1, obs.live1, obs.back1,
+        obs.off2, obs.cur2, obs.live2, obs.back2,
+        obs.exh_rc, obs.cur_exh,
+        obs.end1_live, obs.cur_end1, obs.back_end1, obs.peak_live, obs.peak_back, obs.budget,
+        obs.sub_fail_rc, obs.gen1, obs.cancelled, obs.reset_ref_rc,
+        obs.comp1_grant_live, obs.gate_passed, obs.gen2, obs.late_rc, obs.grant2_live
+    );
+    return 0;
+}
+"""
+
+_ARENA_CCOMP_DRIVER_C: Final[str] = """\
+int main(void) {
+    hf_arena_obs_t obs;
+    int rc = hf_run_arena_trial(HF_FAULT_NONE, &obs);
+    if (rc != 0) return rc;
+    if (obs.off1 != 0U || obs.cur1 != 3U || obs.live1 != 3U || obs.back1 != 3U) return 201;
+    if (obs.off2 != 8U || obs.cur2 != 9U || obs.live2 != 4U || obs.back2 != 9U) return 202;
+    if (obs.exh_rc != HF_ARENA_EXHAUSTED || obs.cur_exh != 9U) return 203;
+    if (obs.end1_live != 1U || obs.cur_end1 != 9U || obs.back_end1 != 9U) return 204;
+    if (obs.peak_live != 4U || obs.peak_back != 9U || obs.budget != 16U) return 205;
+    if (obs.sub_fail_rc != HF_ARENA_ERR_SUBMIT_FAILED || obs.gen1 != 1U) return 206;
+    if (obs.cancelled != 1 || obs.reset_ref_rc != HF_ARENA_ERR_GRANT_LIVE) return 207;
+    if (obs.comp1_grant_live != 0 || obs.gate_passed != 1) return 208;
+    if (obs.gen2 != 2U || obs.late_rc != HF_ARENA_ERR_STALE_GEN || obs.grant2_live != 1) return 209;
+    return 0;
+}
+"""
+
+_ARENA_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
+    ("exhaustion_mutates_cursor", "HF_FAULT_EXHAUSTION_MUTATES_CURSOR", 11),
+    ("reset_with_live_grant", "HF_FAULT_RESET_WITH_LIVE_GRANT", 12),
+    ("late_completion_releases_new_grant", "HF_FAULT_LATE_COMPLETION_RELEASES_NEW_GRANT", 13),
+    ("ended_alloc_shrinks_backing", "HF_FAULT_ENDED_ALLOC_SHRINKS_BACKING", 14),
+)
+
+
+def _resolve_optional_ccomp(ccomp_path: Path | None) -> Path | None:
+    resolved = first_slice._resolve_ccomp(ccomp_path)
+    if resolved is not None:
+        return resolved
+    if ccomp_path is None and VERIFIEDOS_CCOMP_PATH.is_file():
+        return VERIFIEDOS_CCOMP_PATH.resolve()
+    return None
+
+
+def _run_model_check(root: Path) -> dict[str, object]:
+    example_path = root / "examples" / "arena_lifecycle.hf"
+    source = example_path.read_bytes()
+    with parser.cached_build(root) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    result = model_check.check(source, parsed, "ArenaLifecycle")
+    if result.get("status") != "safe":
+        raise ValueError(f"ArenaLifecycle model check was not safe: {result!r}")
+    states_raw = result.get("states")
+    transitions_raw = result.get("transitions")
+    digest_raw = result.get("source_sha256")
+    if (
+        isinstance(states_raw, bool)
+        or not isinstance(states_raw, int)
+        or isinstance(transitions_raw, bool)
+        or not isinstance(transitions_raw, int)
+        or not isinstance(digest_raw, str)
+    ):
+        raise TypeError(f"unexpected model_check result shape: {result!r}")
+    return {
+        "source": "examples/arena_lifecycle.hf",
+        "machine": "ArenaLifecycle",
+        "verdict": "safe",
+        "states_explored": states_raw,
+        "transitions_evaluated": transitions_raw,
+        "source_sha256": digest_raw,
+    }
+
+
+def _run_rocq_replay(root: Path, *, replay_rocq: bool) -> dict[str, object]:
+    rocq_path = root / "tools" / "rocq" / "arena_systems_trial.v"
+    rocq_source = rocq_path.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_source)
+    if solver_ledger.ledger(rocq_source):
+        raise ValueError("arena_systems_trial.v must declare zero axioms")
+    reported_axioms: list[str] = []
+    if replay_rocq:
+        reported, _, _ = rocq_cache.verify_gallina_units(
+            [("arena_systems_trial.v", rocq_source.encode("utf-8"))],
+            audit_imports=("arena_systems_trial",),
+            theorem_refs=[f"ArenaSystemsTrial.{name}" for name in ARENA_SYSTEMS_THEOREMS],
+            module_name="ArenaSystemsTrial",
+            audit_filename="AuditArenaSystemsTrial.v",
+            prefix="holdfast-arena-trial-rocq-",
+        )
+        reported_axioms = list(reported)
+        if reported_axioms:
+            raise ValueError(f"rocqchk reported unexpected axioms: {reported_axioms!r}")
+    return {
+        "source": "tools/rocq/arena_systems_trial.v",
+        "module": "ArenaSystemsTrial",
+        "theorems": list(ARENA_SYSTEMS_THEOREMS),
+        "verified": replay_rocq,
+        "axioms": reported_axioms,
+        "source_sha256": sha256_bytes(rocq_source.encode("utf-8")),
+    }
+
+
+def _run_c_arena_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
+    resolved_ccomp = _resolve_optional_ccomp(ccomp_path)
+    opt_results: dict[str, dict[str, object]] = {}
+    first_stdout: str | None = None
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25bs-c-") as tmp:
+        tmp_dir = Path(tmp)
+
+        freestanding_c = tmp_dir / "arena_freestanding.c"
+        freestanding_o = tmp_dir / "arena_freestanding.o"
+        freestanding_c.write_text(f"{_ARENA_ORACLE_C}\n", encoding="utf-8", newline="\n")
+        free_comp = subprocess.run(
+            [
+                "cc",
+                "-std=c11",
+                "-ffreestanding",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-c",
+                str(freestanding_c),
+                "-o",
+                str(freestanding_o),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        if free_comp.returncode != 0:
+            raise RuntimeError(
+                f"Q25bs freestanding C11 compilation failed:\n{free_comp.stderr.strip()}"
+            )
+
+        pos_c = tmp_dir / "arena_pos.c"
+        pos_c.write_text(
+            f"{_ARENA_ORACLE_C}\n{_ARENA_POS_DRIVER_C}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        for opt in ("-O0", "-O2"):
+            exe = tmp_dir / f"arena_pos_{opt[1:]}"
+            comp = subprocess.run(
+                [
+                    "cc",
+                    "-std=c11",
+                    opt,
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    str(pos_c),
+                    "-o",
+                    str(exe),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            if comp.returncode != 0:
+                raise RuntimeError(f"Q25bs C11 compilation failed at {opt}:\n{comp.stderr.strip()}")
+            run = subprocess.run([str(exe)], capture_output=True, text=True, check=False, timeout=60)
+            if run.returncode != 0:
+                raise RuntimeError(
+                    f"Q25bs C11 oracle exited {run.returncode} at {opt}: {run.stderr.strip()}"
+                )
+            if run.stdout != _ARENA_EXPECTED_STDOUT:
+                raise ValueError(
+                    f"Q25bs C11 stdout mismatch at {opt}: "
+                    f"expected {_ARENA_EXPECTED_STDOUT!r}, got {run.stdout!r}"
+                )
+            if first_stdout is None:
+                first_stdout = run.stdout
+            opt_results[opt] = {
+                "returncode": run.returncode,
+                "stdout": run.stdout,
+                "stdout_sha256": sha256_bytes(run.stdout.encode("utf-8")),
+            }
+
+        fault_reports: list[dict[str, object]] = []
+        seen_exit_codes: set[int] = set()
+        for fault_name, fault_macro, expected_exit in _ARENA_FAULT_CONTROLS:
+            fault_c = tmp_dir / f"arena_fault_{fault_name}.c"
+            fault_exe = tmp_dir / f"arena_fault_{fault_name}"
+            driver_c = f"int main(void) {{ hf_arena_obs_t obs; return hf_run_arena_trial({fault_macro}, &obs); }}\n"
+            fault_c.write_text(
+                f"{_ARENA_ORACLE_C}\n{driver_c}",
+                encoding="utf-8",
+                newline="\n",
+            )
+            comp = subprocess.run(
+                [
+                    "cc",
+                    "-std=c11",
+                    "-O2",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    str(fault_c),
+                    "-o",
+                    str(fault_exe),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            if comp.returncode != 0:
+                raise RuntimeError(
+                    f"Q25bs fault control {fault_name} compile failed:\n{comp.stderr.strip()}"
+                )
+            run = subprocess.run([str(fault_exe)], capture_output=True, text=True, check=False, timeout=60)
+            if run.returncode != expected_exit or run.returncode == 0:
+                raise ValueError(
+                    f"Q25bs fault control {fault_name}: expected exit {expected_exit}, got {run.returncode}"
+                )
+            if run.returncode in seen_exit_codes:
+                raise ValueError(f"duplicate fault exit code {run.returncode} for {fault_name}")
+            seen_exit_codes.add(run.returncode)
+            fault_reports.append({
+                "name": fault_name,
+                "caught": True,
+                "exit_code": run.returncode,
+                "expected_exit": expected_exit,
+            })
+
+        if resolved_ccomp is not None:
+            ccomp_c = tmp_dir / "arena_ccomp.c"
+            ccomp_c.write_text(
+                f"{_ARENA_ORACLE_C}\n{_ARENA_CCOMP_DRIVER_C}\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            comp_res = compiler_diff.compile_c([str(resolved_ccomp)], ccomp_c, tmp_dir / "ccomp_out")
+            if comp_res.exit_code != 0:
+                raise RuntimeError(f"VerifiedOS CompCert failed on Q25bs oracle: {comp_res.output}")
+            compcert_sail: dict[str, object] = {
+                "available": True,
+                "ccomp": str(resolved_ccomp),
+                "exit_code": comp_res.exit_code,
+                "assembly_sha256": comp_res.stream_sha256,
+                "assembly_line_count": comp_res.assembly_line_count,
+            }
+        else:
+            compcert_sail = {
+                "available": False,
+                "reason": "VerifiedOS ccomp executable not available",
+            }
+
+    return {
+        "freestanding_c11_checked": True,
+        "stdout": first_stdout or "",
+        "optimizations": opt_results,
+        "fault_controls": fault_reports,
+        "compcert_sail": compcert_sail,
+    }
+
+
+def qualify_arena_trial(
+    root: Path,
+    *,
+    ccomp_path: Path | None = None,
+    replay_rocq: bool = True,
+) -> dict[str, object]:
+    """Run the Q25bs fixed-capacity bump arena and async device lifecycle qualification."""
+    resolved_root = root.resolve()
+    model_report = _run_model_check(resolved_root)
+    rocq_report = _run_rocq_replay(resolved_root, replay_rocq=replay_rocq)
+    c11_report = _run_c_arena_oracle(ccomp_path=ccomp_path)
+    return {
+        "schema": 1,
+        "item": "Q25bs",
+        "accepted": True,
+        "production_admission": False,
+        "open_admission_blockers": {
+            "Q25ej": "Real device driver and DMA binding remain open",
+            "Q25am-Q25aq": "CHERI target admission remains open",
+        },
+        "model_check": model_report,
+        "rocq": rocq_report,
+        "workload": {
+            "first_alloc_offset": 0,
+            "first_alloc_size": 3,
+            "first_alloc_align": 1,
+            "second_alloc_offset": 8,
+            "second_alloc_size": 1,
+            "second_alloc_align": 8,
+            "padding_bytes": 5,
+            "exhausted_attempted_end": 17,
+            "cursor_after_workload": 9,
+            "live_bytes_after_end_first": 1,
+            "peak_live_payload_bytes": 4,
+            "peak_backing_consumed_bytes": 9,
+            "admitted_memory_budget_bytes": 16,
+            "reissued_generation": 2,
+            "reissued_grant_live_after_late_completion": True,
+        },
+        "c11_oracle": c11_report,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point for the Q25bs fixed-capacity arena systems trial."""
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument(
+        "--root",
+        type=Path,
+        default=TOOLS_DIR.parent,
+        help="Repository root directory",
+    )
+    ap.add_argument(
+        "--ccomp",
+        type=Path,
+        default=None,
+        help="Optional VerifiedOS CompCert 3.17 ccomp executable path",
+    )
+    ap.add_argument(
+        "--no-rocq",
+        action="store_true",
+        help="Skip live Rocq 9.3.0 / rocqchk replay (still checks minimal CIC profile)",
+    )
+    parsed = ap.parse_args(argv)
+    report = qualify_arena_trial(
+        parsed.root,
+        ccomp_path=parsed.ccomp,
+        replay_rocq=not parsed.no_rocq,
+    )
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

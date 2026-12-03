@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for Q25bs fixed-capacity aligned bump arena and async device trial."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+from typing import cast
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import arena_systems_trial, rocq_cache, solver_ledger
+from toolchain.hashing import sha256_bytes
+
+INDEPENDENT_CASES = True
+ROOT = TOOLS.parent
+
+
+def _static_rocq_profile_and_theorem_list_case() -> None:
+    rocq_source = arena_systems_trial.ARENA_SYSTEMS_TRIAL_V.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_source)
+    ensure(not solver_ledger.ledger(rocq_source), "arena_systems_trial.v must declare zero axioms")
+    ensure("Admitted" not in rocq_source, "Admitted forbidden in arena_systems_trial.v")
+    expected_theorems = (
+        "alloc_aligned_disjoint_and_bounded",
+        "exhaustion_preserves_state",
+        "end_alloc_retains_backing",
+        "reset_refused_while_grant_live",
+        "reset_requires_quiescence_and_release_gate",
+        "late_completion_preserves_reissued_grant",
+        "canonical_16byte_workload_peaks",
+        "premature_reset_violates_disjoint_grant",
+    )
+    ensure(
+        expected_theorems == arena_systems_trial.ARENA_SYSTEMS_THEOREMS,
+        f"unexpected ARENA_SYSTEMS_THEOREMS: {arena_systems_trial.ARENA_SYSTEMS_THEOREMS!r}",
+    )
+
+
+def _rocq_arena_proofs_case() -> None:
+    rocq_source = arena_systems_trial.ARENA_SYSTEMS_TRIAL_V.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(rocq_source)
+    ensure(not solver_ledger.ledger(rocq_source), "arena_systems_trial.v must declare zero axioms")
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
+        [("arena_systems_trial.v", rocq_source.encode("utf-8"))],
+        audit_imports=("arena_systems_trial",),
+        theorem_refs=[
+            f"ArenaSystemsTrial.{name}" for name in arena_systems_trial.ARENA_SYSTEMS_THEOREMS
+        ],
+        module_name="ArenaSystemsTrial",
+        audit_filename="AuditArenaSystemsTrialTest.v",
+        prefix="holdfast-arena-proofs-",
+    )
+    ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms!r}")
+
+
+def _arena_lifecycle_model_check_case() -> None:
+    report = arena_systems_trial._run_model_check(ROOT)
+    expected_sha = sha256_bytes((ROOT / "examples" / "arena_lifecycle.hf").read_bytes())
+    ensure(report["machine"] == "ArenaLifecycle", f"unexpected machine: {report!r}")
+    ensure(report["verdict"] == "safe", f"ArenaLifecycle model check failed: {report!r}")
+    ensure(report["states_explored"] == 15, f"unexpected state count: {report!r}")
+    ensure(report["transitions_evaluated"] == 14, f"unexpected transition count: {report!r}")
+    ensure(report["source_sha256"] == expected_sha, f"source_sha256 mismatch: {report!r}")
+
+
+def _c11_oracle_and_fault_controls_case() -> None:
+    ccomp = (
+        arena_systems_trial.VERIFIEDOS_CCOMP_PATH
+        if arena_systems_trial.VERIFIEDOS_CCOMP_PATH.is_file()
+        else None
+    )
+    report = arena_systems_trial.qualify_arena_trial(ROOT, ccomp_path=ccomp, replay_rocq=True)
+    ensure(report.get("accepted") is True, f"qualify_arena_trial failed: {report!r}")
+    ensure(report.get("production_admission") is False, "production_admission must stay False")
+
+    blockers = cast("dict[str, str]", report["open_admission_blockers"])
+    ensure(
+        "Q25ej" in blockers and "Q25am-Q25aq" in blockers,
+        f"open_admission_blockers must note Q25ej and Q25am-Q25aq: {blockers!r}",
+    )
+
+    mc = cast("dict[str, object]", report["model_check"])
+    ensure(mc["verdict"] == "safe", f"unexpected model_check verdict: {mc!r}")
+    ensure(mc["states_explored"] == 15 and mc["transitions_evaluated"] == 14, f"unexpected counts: {mc!r}")
+
+    rocq = cast("dict[str, object]", report["rocq"])
+    ensure(rocq["verified"] is True and rocq["axioms"] == [], f"unexpected Rocq report: {rocq!r}")
+
+    workload = cast("dict[str, object]", report["workload"])
+    ensure(workload["first_alloc_offset"] == 0, f"unexpected first_alloc_offset: {workload!r}")
+    ensure(workload["second_alloc_offset"] == 8, f"unexpected second_alloc_offset: {workload!r}")
+    ensure(workload["padding_bytes"] == 5, f"unexpected padding_bytes: {workload!r}")
+    ensure(workload["exhausted_attempted_end"] == 17, f"unexpected exhausted_attempted_end: {workload!r}")
+    ensure(workload["cursor_after_workload"] == 9, f"unexpected cursor_after_workload: {workload!r}")
+    ensure(workload["live_bytes_after_end_first"] == 1, f"unexpected live_bytes_after_end_first: {workload!r}")
+    ensure(workload["peak_live_payload_bytes"] == 4, f"unexpected peak_live_payload_bytes: {workload!r}")
+    ensure(workload["peak_backing_consumed_bytes"] == 9, f"unexpected peak_backing_consumed_bytes: {workload!r}")
+    ensure(workload["admitted_memory_budget_bytes"] == 16, f"unexpected admitted_memory_budget_bytes: {workload!r}")
+    ensure(workload["reissued_generation"] == 2, f"unexpected reissued_generation: {workload!r}")
+    ensure(workload["reissued_grant_live_after_late_completion"] is True, f"unexpected grant state: {workload!r}")
+
+    c11 = cast("dict[str, object]", report["c11_oracle"])
+    ensure(c11["freestanding_c11_checked"] is True, "expected freestanding C11 check")
+    opts = cast("dict[str, dict[str, object]]", c11["optimizations"])
+    ensure("-O0" in opts and "-O2" in opts, f"expected -O0 and -O2 results: {opts!r}")
+    ensure(opts["-O0"]["returncode"] == 0 and opts["-O2"]["returncode"] == 0, f"nonzero C11 exit: {opts!r}")
+    ensure(
+        opts["-O0"]["stdout_sha256"] == opts["-O2"]["stdout_sha256"],
+        "Q25bs C11 oracle output differed between -O0 and -O2",
+    )
+    ensure(
+        "peak_live=4 peak_back=9 budget=16" in str(c11["stdout"]),
+        f"missing canonical peaks in C11 stdout: {c11['stdout']!r}",
+    )
+
+    faults = cast("list[dict[str, object]]", c11["fault_controls"])
+    expected_faults = [
+        "exhaustion_mutates_cursor",
+        "reset_with_live_grant",
+        "late_completion_releases_new_grant",
+        "ended_alloc_shrinks_backing",
+    ]
+    ensure([str(f["name"]) for f in faults] == expected_faults, f"unexpected fault list: {faults!r}")
+    ensure(all(f.get("caught") is True for f in faults), f"uncaught fault control: {faults!r}")
+    exit_codes = [int(cast("int", f["exit_code"])) for f in faults]
+    ensure(
+        all(code != 0 for code in exit_codes) and len(set(exit_codes)) == 4,
+        f"fault controls must exit with 4 distinct nonzero codes: {faults!r}",
+    )
+
+    compcert = cast("dict[str, object]", c11["compcert_sail"])
+    if ccomp is not None:
+        ensure(compcert.get("available") is True, f"expected CompCert available: {compcert!r}")
+        ensure(compcert.get("exit_code") == 0, f"CompCert compilation failed: {compcert!r}")
+    else:
+        ensure(isinstance(compcert.get("available"), bool), f"invalid compcert report: {compcert!r}")
+
+    with raises(ValueError, msg="missing explicit ccomp_path must be refused"):
+        arena_systems_trial.qualify_arena_trial(
+            ROOT,
+            ccomp_path=ROOT / "nonexistent-ccomp-binary",
+            replay_rocq=False,
+        )
+
+
+def _cli_main_case() -> None:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = arena_systems_trial.main(["--root", str(ROOT), "--no-rocq"])
+    ensure(rc == 0, f"arena_systems_trial.main returned {rc}")
+    payload = json.loads(buf.getvalue())
+    ensure(payload["item"] == "Q25bs" and payload["accepted"] is True, f"unexpected CLI payload: {payload!r}")
+    ensure(payload["production_admission"] is False, "CLI payload must preserve production_admission=False")
+
+
+def cases() -> list[Case]:
+    return [
+        Case(
+            "Q25bs Rocq minimal CIC profile and theorem inventory",
+            _static_rocq_profile_and_theorem_list_case,
+            lane="any",
+        ),
+        Case(
+            "Q25bs Rocq ArenaSystemsTrial 8 zero-axiom proofs and rocqchk",
+            _rocq_arena_proofs_case,
+            lane="toolchain",
+        ),
+        Case(
+            "Q25bs ArenaLifecycle CPU model checker safe verdict",
+            _arena_lifecycle_model_check_case,
+            lane="toolchain",
+        ),
+        Case(
+            "Q25bs freestanding C11 -O0/-O2, CompCert 3.17, and 4 fault controls",
+            _c11_oracle_and_fault_controls_case,
+            lane="toolchain",
+        ),
+        Case(
+            "Q25bs CLI main JSON report execution",
+            _cli_main_case,
+            lane="toolchain",
+        ),
+    ]
