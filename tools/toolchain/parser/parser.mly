@@ -5,7 +5,15 @@ let optional = function None -> Null | Some value -> value.syntax
 let children = function None -> [] | Some value -> [value]
 let strings values = Array (List.map (fun value -> String value) values)
 let const_fields = function None -> [] | Some _ -> [("const", Boolean true)]
-let grade_fields = function None -> [] | Some value -> [("grade", value.syntax)]
+let optional_json = Option.value ~default:Null
+let optional_field key = function None -> [] | Some value -> [(key, value.syntax)]
+let grade_fields = optional_field "grade"
+let apply_type_prefixes last prefixes value =
+  List.fold_right (fun (first, modifier, lifetime) acc ->
+    make "modified_type" first last
+      [("modifier", String modifier); ("lifetime", optional lifetime); ("type", acc.syntax)]
+      (acc :: children lifetime))
+    prefixes value
 let refuse_syntax first message = raise (Refusal ("syntax", first.Lexing.pos_cnum, message))
 let refuse_bare_local first =
   refuse_syntax first "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')"
@@ -315,34 +323,30 @@ s_declaration:
     { with_declaration_modifiers $symbolstartpos $endpos modifiers declaration }
 
 s_decl:
-  IMPORT path=s_path SEMICOLON
-    { make "import" $startpos $endpos [("name", path)] [] }
-| IMPORT path=s_path AS visible=s_identifier SEMICOLON
-    { make "import" $startpos $endpos [("name", path); ("alias", visible)] [] }
-| IMPORT path=s_path LBRACE items=comma_nonempty_list(s_import_item) RBRACE SEMICOLON
-    { make "import" $startpos $endpos [("name", path); ("items", array items)] items }
+  IMPORT path=s_path tail=s_import_tail SEMICOLON
+    { let fields, parts = tail in make "import" $startpos $endpos (("name", path) :: fields) parts }
 | ALIAS alias=s_identifier generics=s_generics contracts=list(s_declaration_clause) EQUAL value=s_type SEMICOLON
     { make "alias" $startpos $endpos [("name", alias); ("generics", array generics);
         ("contracts", array contracts); ("type", value.syntax)] (value :: generics @ contracts) }
-| NAMESPACE path=s_path LBRACE members=list(s_declaration) RBRACE
+| NAMESPACE path=s_path members=s_declaration_body
     { make "namespace" $startpos $endpos [("name", path); ("declarations", array members)] members }
 | kind=s_container_kind container_name=s_identifier generics=s_generics
-  contracts=list(s_declaration_clause) LBRACE members=list(s_declaration) RBRACE
+  contracts=list(s_declaration_clause) members=s_declaration_body
     { make kind $startpos $endpos [("name", container_name); ("generics", array generics);
         ("contracts", array contracts); ("declarations", array members)] (generics @ contracts @ members) }
 | IMPL generics=s_generics target=s_nonfunction_type COLON iface=s_constraint_bound
-  contracts=list(s_declaration_clause) LBRACE members=list(s_declaration) RBRACE
+  contracts=list(s_declaration_clause) members=s_declaration_body
     { make "impl" $startpos $endpos
         [("target", target.syntax); ("interface", iface.syntax); ("generics", array generics);
          ("contracts", array contracts); ("declarations", array members)]
         (target :: iface :: generics @ contracts @ members) }
-| RECORD record_name=s_identifier generics=s_generics LPAREN
-  parameters=comma_list(s_parameter) RPAREN contracts=list(s_declaration_clause) tail=s_record_tail
+| RECORD record_name=s_identifier generics=s_generics parameters=s_parameter_list
+  contracts=list(s_declaration_clause) tail=s_record_tail
     { make "record" $startpos $endpos [("name", record_name); ("generics", array generics);
         ("parameters", array parameters); ("contracts", array contracts); ("declarations", array tail)]
         (generics @ parameters @ contracts @ tail) }
 | RECORD record_name=s_identifier generics=s_generics contracts=list(s_declaration_clause)
-  LBRACE members=list(s_declaration) RBRACE
+  members=s_declaration_body
     { make "record" $startpos $endpos [("name", record_name); ("generics", array generics);
         ("parameters", Array []); ("contracts", array contracts); ("declarations", array members)]
         (generics @ contracts @ members) }
@@ -376,22 +380,21 @@ s_decl:
         ("definition", optional definition)] (generics @ children kind @ contracts @ children definition) }
 | UNIVERSE universe=s_identifier SEMICOLON
     { make "universe" $startpos $endpos [("name", universe)] [] }
-| DEFINITION header=s_callable_header contracts=list(s_declaration_clause) FATARROW value=s_expression SEMICOLON
+| DEFINITION header=s_callable_sig contracts=list(s_declaration_clause) FATARROW value=s_expression SEMICOLON
     { let result, definition_name, generics, parameters = header in
       make "definition" $startpos $endpos [("name", definition_name); ("result", result.syntax);
         ("generics", array generics); ("parameters", array parameters); ("contracts", array contracts);
         ("value", value.syntax)] (result :: value :: generics @ parameters @ contracts) }
-| kind=s_theorem_kind theorem_name=s_identifier generics=s_generics LPAREN
-  parameters=comma_list(s_parameter) RPAREN pre=list(s_theorem_precontract)
-  post=nonempty_list(s_theorem_ensures) body=s_theorem_body
+| kind=s_theorem_kind theorem_name=s_identifier generics=s_generics parameters=s_parameter_list
+  pre=list(s_theorem_precontract) post=nonempty_list(s_theorem_ensures) body=s_theorem_body
     { let contracts = pre @ post in
       make kind $startpos $endpos [("name", theorem_name); ("generics", array generics);
         ("parameters", array parameters); ("contracts", array contracts); ("body", optional body)]
         (generics @ parameters @ contracts @ children body) }
-| kind=s_storage_kind value_type=s_type storage_name=s_identifier EQUAL value=s_expression SEMICOLON
+| kind=s_storage_kind value_type=s_type storage_name=s_identifier value=s_value_definition SEMICOLON
     { make kind $startpos $endpos [("name", storage_name); ("type", value_type.syntax);
         ("value", value.syntax)] [value_type; value] }
-| kind=s_rule_kind rule_name=s_identifier LPAREN parameters=comma_list(s_parameter) RPAREN
+| kind=s_rule_kind rule_name=s_identifier parameters=s_parameter_list
   guard=option(s_guard) body=s_block
     { make kind $startpos $endpos [("name", rule_name); ("parameters", array parameters);
         ("guard", optional guard); ("body", body.syntax)] (body :: parameters @ children guard) }
@@ -414,19 +417,26 @@ s_decl:
         ("grade", optional grade); ("value", optional value)]
         (value_type :: children grade @ children value) }
 
-/* Functions and effect operations share the header and parse their own tails. */
+/* Functions keep an inlined header to disambiguate properties and fields; other callables share s_callable_sig. */
 %inline s_callable_header:
-  result=s_type callable_name=s_identifier generics=s_generics s_parameter_open
-  parameters=comma_list(s_parameter) RPAREN
+  result=s_type callable_name=s_identifier generics=s_generics parameters=s_callable_parameters
     { result, callable_name, generics, parameters }
-%inline s_parameter_open:
+s_callable_sig:
+  header=s_callable_header { header }
+s_callable_parameters:
+  s_parameter_open parameters=comma_list(s_parameter) RPAREN { parameters }
+s_parameter_open:
   LPAREN | LAMBDA_OPEN { () }
 
+s_as_identifier:
+  AS value=s_identifier { value }
+s_import_tail:
+  { [], [] }
+| visible=s_as_identifier { [("alias", visible)], [] }
+| LBRACE items=comma_nonempty_list(s_import_item) RBRACE { [("items", array items)], items }
 s_import_item:
-  exported=s_identifier
-    { make "import_item" $startpos $endpos [("name", exported); ("alias", Null)] [] }
-| exported=s_identifier AS visible=s_identifier
-    { make "import_item" $startpos $endpos [("name", exported); ("alias", visible)] [] }
+  exported=s_identifier visible=option(s_as_identifier)
+    { make "import_item" $startpos $endpos [("name", exported); ("alias", optional_json visible)] [] }
 
 s_container_kind:
   INTERFACE { "interface" }
@@ -450,12 +460,16 @@ s_storage_kind:
   STATE { "state" } | REGISTER { "register" }
 s_rule_kind:
   TRANSITION { "transition" } | RULE { "rule" }
+s_declaration_body:
+  LBRACE members=list(s_declaration) RBRACE { members }
+s_paren_expression:
+  LPAREN value=s_expression RPAREN { value }
 s_guard:
-  WHEN LPAREN value=s_expression RPAREN { value }
+  WHEN value=s_paren_expression { value }
 s_schedule_entry:
   rule_name=s_path SEMICOLON { make "schedule_entry" $startpos $endpos [("name", rule_name)] [] }
 s_record_tail:
-  SEMICOLON { [] } | LBRACE members=list(s_declaration) RBRACE { members }
+  SEMICOLON { [] } | members=s_declaration_body { members }
 s_type_definition:
   EQUAL value=s_type { value }
 s_value_definition:
@@ -467,21 +481,19 @@ s_function_body:
 s_cancel:
   ON CANCEL body=s_block { body }
 s_constructor:
-  constructor_name=s_identifier tail=s_constructor_tail SEMICOLON
+  constructor_name=s_identifier parameters=option(s_constructor_parameters) tail=s_constructor_tail SEMICOLON
     { let result, contracts = tail in
+      let params = match parameters with
+        | None -> []
+        | Some (open_pos, []) ->
+            refuse_syntax open_pos "nullary constructor declaration omits '()' (write 'Name;')"
+        | Some (_, values) -> values in
       if not (is_constructor_spelling (name_text constructor_name)) then
         refuse_syntax $startpos(constructor_name) "constructor declaration requires an uppercase initial";
-      make "constructor" $startpos $endpos [("name", constructor_name); ("parameters", Array []);
-        ("result", optional result); ("contracts", array contracts)] (children result @ contracts) }
-| constructor_name=s_identifier LPAREN parameters=comma_nonempty_list(s_parameter) RPAREN
-  tail=s_constructor_tail SEMICOLON
-    { let result, contracts = tail in
-      if not (is_constructor_spelling (name_text constructor_name)) then
-        refuse_syntax $startpos(constructor_name) "constructor declaration requires an uppercase initial";
-      make "constructor" $startpos $endpos [("name", constructor_name); ("parameters", array parameters);
-        ("result", optional result); ("contracts", array contracts)] (parameters @ children result @ contracts) }
-| s_identifier open_p=LPAREN RPAREN s_constructor_tail SEMICOLON
-    { refuse_syntax $startpos(open_p) "nullary constructor declaration omits '()' (write 'Name;')" }
+      make "constructor" $startpos $endpos [("name", constructor_name); ("parameters", array params);
+        ("result", optional result); ("contracts", array contracts)] (params @ children result @ contracts) }
+s_constructor_parameters:
+  open_p=LPAREN values=comma_list(s_parameter) RPAREN { $startpos(open_p), values }
 /* An effects clause after a bare callable result qualifies that callable.
    Group the result to put the effects clause on the constructor itself. */
 s_constructor_tail:
@@ -500,71 +512,85 @@ s_domain_role:
   ZERO { "zero" } | ONE { "one" } | ADD { "add" } | MUL { "mul" }
 | ADMITS { "admits" } | INTERPRET { "interpret" } | LAWS { "laws" }
 s_effect_operation:
-  header=s_callable_header resumes=option(s_resumes) contracts=list(s_declaration_clause) SEMICOLON
+  header=s_callable_sig resumes=option(s_resumes) contracts=list(s_declaration_clause) SEMICOLON
     { let result, operation_name, generics, parameters = header in
       make "effect_operation" $startpos $endpos [("name", operation_name); ("result", result.syntax);
         ("generics", array generics); ("parameters", array parameters); ("resumes", optional resumes);
         ("contracts", array contracts)] (result :: generics @ parameters @ children resumes @ contracts) }
 s_resumes:
-  RESUMES LPAREN value=s_expression RPAREN { value }
+  RESUMES value=s_paren_expression { value }
 
 s_generics:
   { [] } | s_generic_open values=comma_nonempty_list(s_generic_parameter) GT { values }
-%inline s_generic_open:
+s_generic_open:
   LT | ANGLE_GENERIC_OPEN { () }
 s_generic_parameter:
-  binder=s_generic_binder
-    { let mode, generic_name, value_type = binder in
-      make "generic_parameter" $startpos $endpos [("mode", String mode); ("name", generic_name);
-        ("type", optional value_type)] (children value_type) }
-%inline s_generic_binder:
-  generic_name=s_identifier kind=option(s_kind_annotation) { "type", generic_name, kind }
+  generic_name=s_identifier kind=option(s_kind_annotation)
+    { make "generic_parameter" $startpos $endpos [("mode", String "type"); ("name", generic_name);
+        ("type", optional kind)] (children kind) }
 | GHOST value_type=s_type generic_name=s_identifier
-    { "ghost", generic_name, Some value_type }
+    { make "generic_parameter" $startpos $endpos [("mode", String "ghost"); ("name", generic_name);
+        ("type", value_type.syntax)] [value_type] }
 | REGION lifetime=LIFETIME
-    { "region", name $startpos(lifetime) $endpos(lifetime) lifetime, None }
-| EFFECT generic_name=s_identifier { "effect", generic_name, None }
-| CAPTURES generic_name=s_identifier { "captures", generic_name, None }
+    { make "generic_parameter" $startpos $endpos [("mode", String "region");
+        ("name", name $startpos(lifetime) $endpos(lifetime) lifetime); ("type", Null)] [] }
+| EFFECT generic_name=s_identifier
+    { make "generic_parameter" $startpos $endpos [("mode", String "effect"); ("name", generic_name); ("type", Null)] [] }
+| CAPTURES generic_name=s_identifier
+    { make "generic_parameter" $startpos $endpos [("mode", String "captures"); ("name", generic_name); ("type", Null)] [] }
 | GRADE generic_name=s_identifier COLON value_type=s_type
-    { "grade", generic_name, Some value_type }
+    { make "generic_parameter" $startpos $endpos [("mode", String "grade"); ("name", generic_name);
+        ("type", value_type.syntax)] [value_type] }
 s_kind_annotation:
   COLON value=s_nonfunction_type { value }
 
 s_type:
-  value=s_nonfunction_type | value=s_qualified_function_type { value }
+  value=s_modified_type(s_any_type_atom) { value }
+s_any_type_atom:
+  value=s_type_atom | value=s_function_type { value }
 %inline s_qualified_function_type:
   value=s_modified_type(s_function_type) { value }
 %inline s_nonfunction_type:
   value=s_modified_type(s_type_atom) { value }
 s_modified_type(base):
   value=base { value }
-| modifier=s_type_modifier lifetime=ioption(s_loan_lifetime) value=s_modified_type(base)
-    { make "modified_type" $startpos $endpos [("modifier", String modifier);
-        ("lifetime", optional lifetime); ("type", value.syntax)] (value :: children lifetime) }
-%inline s_type_modifier:
-  OWNED { "owned" } | IN { "in" } | REF { "ref" } | OUT { "out" } | GHOST { "ghost" }
-| TRACKED { "tracked" } | SCOPED { "scoped" } | SHARED REF { "shared_ref" }
+| prefixes=nonempty_list(s_type_prefix) value=base
+    { apply_type_prefixes $endpos prefixes value }
+s_type_prefix:
+  modifier=s_type_modifier lifetime=option(s_loan_lifetime) { $startpos, modifier, lifetime }
+s_type_modifier:
+  value=s_type_only_modifier | value=s_loan_mode { value }
+s_type_only_modifier:
+  OWNED { "owned" } | GHOST { "ghost" } | TRACKED { "tracked" } | SCOPED { "scoped" }
+s_loan_mode:
+  IN { "in" } | REF { "ref" } | OUT { "out" } | SHARED REF { "shared_ref" }
 s_loan_lifetime:
   s_generic_open value=LIFETIME GT
     { make "lifetime" $startpos $endpos [("name", name $startpos(value) $endpos(value) value)] [] }
 s_type_atom:
   value=s_named_type(s_qualified_name(s_type_identifier)) | value=s_computed_type
 | value=s_parenthesized_type(s_open_paren) { value }
-%inline s_named_type(path):
+s_named_type(path):
   type_name=path arguments=s_type_arguments
     { make "type" $startpos $endpos [("name", type_name); ("arguments", array arguments)] arguments }
 /* Local annotations require ANNOTATION_OPEN for the same group and tuple rules. */
 s_parenthesized_type(opening):
-  opening value=s_type RPAREN { make "group_type" $startpos $endpos [("type", value.syntax)] [value] }
-| opening first=s_type COMMA rest=separated_nonempty_list(COMMA, s_type) RPAREN
-    { let types = first :: rest in make "tuple_type" $startpos $endpos [("types", array types)] types }
+  opening body=s_parenthesized_type_body { body $startpos }
+s_parenthesized_type_body:
+  value=s_type RPAREN
+    { fun first -> make "group_type" first $endpos [("type", value.syntax)] [value] }
+| first=s_type COMMA rest=separated_nonempty_list(COMMA, s_type) RPAREN
+    { let types = first :: rest in
+      fun first_pos -> make "tuple_type" first_pos $endpos [("types", array types)] types }
 s_computed_type:
   TYPE LBRACKET value=s_expression RBRACKET
     { make "computed_type" $startpos $endpos [("value", value.syntax)] [value] }
 s_open_paren:
   LPAREN | ANNOTATION_OPEN | LAMBDA_OPEN { () }
+s_parameter_list:
+  LPAREN parameters=comma_list(s_parameter) RPAREN { parameters }
 s_function_type:
-  mode=s_function_mode generics=s_generics LPAREN parameters=comma_list(s_parameter) RPAREN ARROW result=s_nonfunction_type
+  mode=s_function_mode generics=s_generics parameters=s_parameter_list ARROW result=s_nonfunction_type
   captures=option(s_capture_type) effects=loption(s_type_effects) contracts=loption(s_callable_contracts)
     { make "function_type" $startpos $endpos [("mode", String mode); ("generics", array generics); ("parameters", array parameters);
         ("result", result.syntax); ("captures", optional captures);
@@ -599,7 +625,7 @@ s_generic_type_atom:
 s_parameter:
   constant=option(CONST) value_type=s_type parameter_name=option(s_identifier) grade=option(s_grade)
     { make "parameter" $symbolstartpos $endpos
-        ([("name", (match parameter_name with None -> Null | Some value -> value));
+        ([("name", optional_json parameter_name);
           ("type", value_type.syntax); ("grade", optional grade)] @ const_fields constant)
         (value_type :: children grade) }
 s_grade:
@@ -633,16 +659,18 @@ s_block:
 /* Matched and unmatched statements make nearest-else association structural. */
 %inline s_statement:
   value=s_statement_with(s_simple_statement) { value }
+s_if_condition:
+  IF s_open_paren condition=s_expression RPAREN { condition }
 s_statement_with(simple):
   value=s_closed_statement_with(simple) | value=s_open_statement_with(simple) { value }
 s_closed_statement_with(simple):
   value=simple { value }
-| IF s_open_paren condition=s_expression RPAREN yes=s_closed_statement_with(simple) ELSE no=s_closed_statement_with(simple)
+| condition=s_if_condition yes=s_closed_statement_with(simple) ELSE no=s_closed_statement_with(simple)
     { make "if" $startpos $endpos [("condition", condition.syntax); ("then", yes.syntax); ("else", no.syntax)] [condition; yes; no] }
 s_open_statement_with(simple):
-  IF s_open_paren condition=s_expression RPAREN yes=s_statement_with(simple)
+  condition=s_if_condition yes=s_statement_with(simple)
     { make "if" $startpos $endpos [("condition", condition.syntax); ("then", yes.syntax); ("else", Null)] [condition; yes] }
-| IF s_open_paren condition=s_expression RPAREN yes=s_closed_statement_with(simple) ELSE no=s_open_statement_with(simple)
+| condition=s_if_condition yes=s_closed_statement_with(simple) ELSE no=s_open_statement_with(simple)
     { make "if" $startpos $endpos [("condition", condition.syntax); ("then", yes.syntax); ("else", no.syntax)] [condition; yes; no] }
 s_simple_statement:
   value=s_nonempty_simple_statement { value }
@@ -652,15 +680,17 @@ s_simple_statement:
         ("cases", Array [])] (value :: children motive) }
 s_nonempty_simple_statement:
   value=s_block { value }
-| CONST value_type=s_type constant_name=s_identifier EQUAL value=s_expression SEMICOLON
+| CONST value_type=s_type constant_name=s_identifier value=s_value_definition SEMICOLON
     { make "constant_local" $startpos $endpos [("name", constant_name); ("type", value_type.syntax);
         ("value", value.syntax)] [value_type; value] }
-| WHILE LPAREN condition=s_expression RPAREN contracts=list(s_contract) body=s_block
-    { make "while" $startpos $endpos [("condition", condition.syntax); ("contracts", array contracts); ("body", body.syntax)]
+| WHILE condition=s_paren_expression loop=s_loop_tail
+    { let contracts, body = loop in
+      make "while" $startpos $endpos [("condition", condition.syntax); ("contracts", array contracts); ("body", body.syntax)]
         (condition :: body :: contracts) }
 | FOREACH LPAREN mode=s_iteration_mode binding=s_iteration_binding IN collection=s_expression RPAREN
-  contracts=list(s_contract) body=s_block
-    { let binding_name, annotation, grade = binding in
+  loop=s_loop_tail
+    { let contracts, body = loop in
+      let binding_name, annotation, grade = binding in
       if mode = "value" && annotation = None && is_range collection.syntax then
         make "foreach" $startpos $endpos
           ([("name", binding_name); ("range", collection.syntax);
@@ -674,12 +704,14 @@ s_nonempty_simple_statement:
 | kind=s_local_kind binding=s_local_initializer SEMICOLON
     { let suffix, fields, parts = binding in
       make (kind ^ suffix) $startpos $endpos fields parts }
-| kind=s_local_kind pattern=s_local_pattern EQUAL value=s_expression ELSE otherwise=s_block
-    { make (kind ^ "_else") $startpos $endpos
+| kind=s_local_kind pattern=s_local_pattern tail=s_else_tail
+    { let value, otherwise = tail in
+      make (kind ^ "_else") $startpos $endpos
         [("pattern", pattern.syntax); ("value", value.syntax); ("else", otherwise.syntax)]
         [pattern; value; otherwise] }
-| kind=s_local_kind pattern=s_else_pin_pattern EQUAL value=s_expression ELSE otherwise=s_block
-    { make (kind ^ "_else") $startpos $endpos
+| kind=s_local_kind pattern=s_else_pin_pattern tail=s_else_tail
+    { let value, otherwise = tail in
+      make (kind ^ "_else") $startpos $endpos
         [("pattern", pattern.syntax); ("value", value.syntax); ("else", otherwise.syntax)]
         [pattern; value; otherwise] }
 | s_typed_initializer SEMICOLON { refuse_bare_local $startpos }
@@ -691,30 +723,39 @@ s_nonempty_simple_statement:
 | ASSERT value=s_expression justification=s_assert_tail
     { let by_node, parts = justification in
       make "assert" $startpos $endpos [("value", value.syntax); ("by", by_node)] (value :: parts) }
-| SCOPE LPAREN values=comma_list(s_expression) RPAREN body=s_block
+| SCOPE values=s_resource_list body=s_block
     { make "scope" $startpos $endpos [("resources", array values); ("body", body.syntax)] (body :: values) }
 | USING binding=s_using_binding SEMICOLON
     { make "using" $startpos $endpos [("binding", binding.syntax)] [binding] }
-| OPEN LPAREN values=comma_list(s_expression) RPAREN clauses=s_lifts body=s_block
+| OPEN values=s_resource_list clauses=s_lifts body=s_block
     { make "open_invariant" $startpos $endpos [("resources", array values); ("lifts", Array clauses);
         ("body", body.syntax)] (body :: values) }
 | EFFECTS s_open_paren values=separated_nonempty_list(COMMA, s_contract_expression) RPAREN body=s_block
     { make "effects_block" $startpos $endpos
         [("values", array values); ("body", body.syntax)] (body :: values) }
-| MATCH LPAREN value=s_expression RPAREN motive=option(s_match_motive) LBRACE cases=nonempty_list(s_match_case) RBRACE
-    { make "match" $startpos $endpos [("value", value.syntax); ("motive", optional motive);
+| parts=s_match_head cases=nonempty_list(s_match_case) RBRACE
+    { let value, motive = parts in
+      make "match" $startpos $endpos [("value", value.syntax); ("motive", optional motive);
         ("cases", array cases)] (value :: children motive @ cases) }
-| NEXT target=s_next_place EQUAL value=s_expression SEMICOLON
+| NEXT target=s_next_place value=s_value_definition SEMICOLON
     { make "next" $startpos $endpos [("target", target.syntax); ("value", value.syntax)] [target; value] }
 | target=s_statement_expression operator=s_assignment value=s_expression SEMICOLON
     { make "assignment" $startpos $endpos [("target", target.syntax); ("operator", operator); ("value", value.syntax)] [target; value] }
 | value=s_statement_expression SEMICOLON
     { make "expression_statement" $startpos $endpos [("value", value.syntax)] [value] }
-%inline s_annotation_type:
-  value=s_modified_type(s_annotation_type_atom) { value }
+s_annotation_type:
+  value=s_annotation_type_atom { value }
+| modifier=s_type_only_modifier lifetime=option(s_loan_lifetime) value=s_annotation_type
+    { make "modified_type" $startpos $endpos [("modifier", String modifier);
+        ("lifetime", optional lifetime); ("type", value.syntax)] (value :: children lifetime) }
+| modifier=s_loan_mode lifetime=ioption(s_loan_lifetime) value=s_annotation_type
+    { make "modified_type" $startpos $endpos [("modifier", String modifier);
+        ("lifetime", optional lifetime); ("type", value.syntax)] (value :: children lifetime) }
 s_annotation_type_atom:
   value=s_named_type(s_annotation_path) | value=s_computed_type | value=s_function_type
 | value=s_parenthesized_type(ANNOTATION_OPEN) { value }
+s_loop_tail:
+  contracts=list(s_contract) body=s_block { contracts, body }
 s_iteration_mode:
   LET { "value" } | IN { "in" } | REF { "ref" }
 s_iteration_binding:
@@ -724,6 +765,8 @@ s_assert_tail:
   SEMICOLON { Null, [] }
 | BY justification=s_expression SEMICOLON
 | BY justification=s_block { justification.syntax, [justification] }
+s_resource_list:
+  LPAREN values=comma_list(s_expression) RPAREN { values }
 s_lifts:
   LIFTS clauses=comma_nonempty_list(s_identifier) { clauses }
 s_annotation_path:
@@ -733,32 +776,38 @@ s_path_segment:
   DOT value=s_identifier { name_text value }
 %inline s_local_kind:
   LET { "let" } | VAR { "var" }
+s_using_kind:
+  LET { "let" } | VAR { "var" }
 s_using_binding:
-  kind=s_local_kind initialized=s_local_initializer
+  kind=s_using_kind initialized=s_local_initializer
     { let suffix, fields, parts = initialized in
       make (kind ^ suffix) $startpos $endpos fields parts }
+s_else_tail:
+  value=s_value_definition ELSE otherwise=s_block { value, otherwise }
 /* The statement or expression supplies the surrounding keyword, terminator and span. */
 s_local_initializer:
-  binding_name=s_identifier grade=option(s_grade) EQUAL value=s_expression
+  binding_name=s_identifier grade=option(s_grade) value=s_value_definition
     { "", [("name", binding_name); ("type", Null);
         ("grade", optional grade); ("value", value.syntax)], value :: children grade }
 | binding=s_typed_initializer
     { let fields, parts = binding in "", fields, parts }
-| pattern=s_local_pattern EQUAL value=s_expression
+| pattern=s_local_pattern value=s_value_definition
     { "_pattern", [("pattern", pattern.syntax); ("value", value.syntax)], [pattern; value] }
 %inline s_typed_initializer:
-  value_type=s_annotation_type binding_name=s_identifier grade=option(s_grade) EQUAL value=s_expression
+  value_type=s_annotation_type binding_name=s_identifier grade=option(s_grade) value=s_value_definition
     { [("name", binding_name); ("type", value_type.syntax);
        ("grade", optional grade); ("value", value.syntax)], value_type :: value :: children grade }
 s_assignment:
   EQUAL { name $startpos $endpos "=" } | PLUS_ASSIGN { name $startpos $endpos "+=" }
 | MINUS_ASSIGN { name $startpos $endpos "-=" } | STAR_ASSIGN { name $startpos $endpos "*=" }
 | SLASH_ASSIGN { name $startpos $endpos "/=" } | MOD_ASSIGN { name $startpos $endpos "%=" }
+s_match_arm_head:
+  pattern=s_pattern guard=option(s_match_guard) FATARROW { pattern, guard }
 s_match_case:
-  pattern=s_pattern guard=option(s_match_guard) FATARROW statement=s_statement_with(s_nonempty_simple_statement) option(COMMA)
-    { make "case" $startpos $endpos(statement)
-        ([("pattern", pattern.syntax); ("statements", array [statement])]
-         @ (match guard with None -> [] | Some value -> [("guard", value.syntax)]))
+  arm=s_match_arm_head statement=s_statement_with(s_nonempty_simple_statement) option(COMMA)
+    { let pattern, guard = arm in
+      make "case" $startpos $endpos(statement)
+        ([("pattern", pattern.syntax); ("statements", array [statement])] @ optional_field "guard" guard)
         (pattern :: statement :: children guard) }
 s_match_motive:
   AS scrutinee=s_identifier grade=option(s_grade) COLON value_type=s_type
@@ -766,22 +815,28 @@ s_match_motive:
         ([("name", scrutinee); ("type", value_type.syntax)] @ grade_fields grade)
         (value_type :: children grade) }
 s_match_expression_case:
-  pattern=s_pattern guard=option(s_match_guard) FATARROW value=s_expression
-    { make "expression_case" $startpos $endpos
-        ([("pattern", pattern.syntax); ("value", value.syntax)]
-         @ (match guard with None -> [] | Some value -> [("guard", value.syntax)]))
+  arm=s_match_arm_head value=s_expression
+    { let pattern, guard = arm in
+      make "expression_case" $startpos $endpos
+        ([("pattern", pattern.syntax); ("value", value.syntax)] @ optional_field "guard" guard)
         (pattern :: value :: children guard) }
 s_match_guard:
   WHEN value=s_contract_expression { value }
-/* Sharing the empty prefix avoids competing empty case-list reductions. Keep
-   value elimination at the full-expression boundary, like lambdas/type values. */
-s_empty_match:
-  MATCH LPAREN value=s_expression RPAREN motive=option(s_match_motive) LBRACE RBRACE
+/* Sharing the header avoids competing empty case-list reductions while sharing
+   scrutinee/motive parsing across empty, statement, and expression matches. */
+s_match_head:
+  MATCH value=s_paren_expression motive=option(s_match_motive) LBRACE
     { value, motive }
-s_pattern:
-  value=s_pattern_atom { value }
-| pattern=s_pattern AS binder=s_identifier grade=option(s_pattern_grade)
-    { build_as_pattern $startpos $endpos pattern binder grade }
+s_empty_match:
+  parts=s_match_head RBRACE { parts }
+s_as_pattern(atom):
+  value=atom { value }
+| pattern=s_as_pattern(atom) tail=s_pattern_as_tail
+    { let binder, grade = tail in build_as_pattern $startpos $endpos pattern binder grade }
+s_pattern_as_tail:
+  AS binder=s_identifier grade=option(s_pattern_grade) { binder, grade }
+%inline s_pattern:
+  value=s_as_pattern(s_pattern_atom) { value }
 s_pattern_atom:
   target=s_path values=option(s_pattern_arguments) grade=option(s_pattern_grade)
     { build_pattern $startpos $endpos target values grade }
@@ -790,10 +845,10 @@ s_pattern_atom:
 | payload=s_literal_payload
     { let kind, fields = payload in make (kind ^ "_pattern") $startpos $endpos fields [] }
 s_pin_pattern:
-  EQ value=s_bit_or_with(s_parameter_open)
+  EQ value=s_bit_or
     { make "pin_pattern" $startpos $endpos [("value", value.syntax)] [value] }
 s_pattern_grade:
-  AT value=s_range_with(s_parameter_open) { value }
+  AT value=s_range { value }
 s_pattern_arguments:
   s_parameter_open values=comma_list(s_pattern_argument) RPAREN { values }
 s_pattern_argument:
@@ -802,10 +857,8 @@ s_pattern_argument:
     { make "labeled_pattern" $startpos $endpos [("label", label); ("pattern", pattern.syntax)] [pattern] }
 /* A bare local name is an inferred binder. A constructor pattern here needs
    arguments or a qualified path. */
-s_local_pattern:
-  value=s_local_pattern_atom { value }
-| pattern=s_local_pattern AS binder=s_identifier grade=option(s_pattern_grade)
-    { build_as_pattern $startpos $endpos pattern binder grade }
+%inline s_local_pattern:
+  value=s_as_pattern(s_local_pattern_atom) { value }
 s_local_pattern_atom:
   value=s_product_pattern { value }
 | first=s_value_identifier values=s_pattern_arguments
@@ -813,10 +866,8 @@ s_local_pattern_atom:
 | first=s_value_identifier rest=nonempty_list(s_path_segment) values=option(s_pattern_arguments)
     { let target = name $startpos(first) $endpos(rest) (String.concat "." (name_text first :: rest)) in
       build_pattern $startpos $endpos target values None }
-s_else_pin_pattern:
-  value=s_pin_pattern { value }
-| pattern=s_else_pin_pattern AS binder=s_identifier grade=option(s_pattern_grade)
-    { build_as_pattern $startpos $endpos pattern binder grade }
+%inline s_else_pin_pattern:
+  value=s_as_pattern(s_pin_pattern) { value }
 s_product_pattern:
   s_parameter_open RPAREN { make "unit_pattern" $startpos $endpos [] [] }
 | s_parameter_open value=s_pattern RPAREN
@@ -826,7 +877,7 @@ s_product_pattern:
 
 s_expression:
   value=s_statement_expression { value }
-| IF s_open_paren condition=s_expression RPAREN yes=s_expression ELSE no=s_expression
+| condition=s_if_condition yes=s_expression ELSE no=s_expression
     { make "if_expression" $startpos $endpos [("condition", condition.syntax);
         ("then", yes.syntax); ("else", no.syntax)] [condition; yes; no] }
 s_statement_expression:
@@ -842,106 +893,155 @@ s_statement_expression:
         ("cases", Array [])] (value :: children motive) }
 | TYPE value=s_nonfunction_type
     { make "type_expression" $startpos $endpos [("type", value.syntax)] [value] }
-| signature=s_function_type FATARROW body=s_lambda_body
+| signature=s_function_type body=s_arrow_body
     { make "typed_lambda" $startpos $endpos [("signature", signature.syntax); ("body", body.syntax)] [signature; body] }
 | quantifier=s_quantifier_kind s_parameter_open parameters=comma_nonempty_list(s_parameter) RPAREN FATARROW value=s_expression
     { make "quantifier" $startpos $endpos [("quantifier", String quantifier); ("parameters", array parameters); ("value", value.syntax)] (value :: parameters) }
-| LAMBDA_OPEN parameters=comma_list(s_lambda_parameter) RPAREN FATARROW body=s_lambda_body
+| LAMBDA_OPEN parameters=comma_list(s_lambda_parameter) RPAREN body=s_arrow_body
     { make "lambda" $startpos $endpos [("parameters", array parameters); ("body", body.syntax)] (body :: parameters) }
-| parameter_name=s_value_identifier FATARROW body=s_lambda_body
+| parameter_name=s_value_identifier body=s_arrow_body
     { let parameter = make "lambda_parameter" $startpos(parameter_name) $endpos(parameter_name)
         [("type", Null); ("name", parameter_name); ("grade", Null)] [] in
       make "lambda" $startpos $endpos [("parameters", array [parameter]); ("body", body.syntax)] [body; parameter] }
-%inline s_quantifier_kind:
+s_quantifier_kind:
   FORALL { "forall" } | EXISTS { "exists" }
 s_lambda_parameter:
-  constant=ioption(CONST) value_type=s_annotation_type parameter_name=s_identifier grade=option(s_grade)
+  constant=option(CONST) value_type=s_annotation_type parameter_name=s_identifier grade=option(s_grade)
     { make "lambda_parameter" $symbolstartpos $endpos
         ([("type", value_type.syntax); ("name", parameter_name);
           ("grade", optional grade)] @ const_fields constant) (value_type :: children grade) }
 | parameter_name=s_value_identifier grade=option(s_grade)
     { make "lambda_parameter" $startpos $endpos [("type", Null); ("name", parameter_name);
         ("grade", optional grade)] (children grade) }
+s_arrow_body:
+  FATARROW body=s_lambda_body { body }
 s_lambda_body:
   value=s_expression | value=s_block { value }
 /* Recursing on the left or right gives the corresponding associativity. Ranges
-   allow a single operator at their level; comparisons accept monotonic chains. */
+   allow a single operator at their level; comparisons accept monotonic chains.
+   Lead combinators forbid LAMBDA_OPEN only at the leading token of
+   s_statement_expression while sharing the canonical hierarchy everywhere else. */
 left_binary(operand, operator):
   value=operand { value }
 | left=left_binary(operand, operator) op=operator right=operand
+    { binary $startpos $endpos op left right }
+left_binary_lead(head, tail, operator):
+  value=head { value }
+| left=left_binary_lead(head, tail, operator) op=operator right=tail
     { binary $startpos $endpos op left right }
 right_binary(operand, operator):
   value=operand { value }
 | left=operand op=operator right=right_binary(operand, operator)
     { binary $startpos $endpos op left right }
-/* Ordinary obligation and effects clauses use the operator grammar. Parenthesize
-   a lambda, quantifier, local binding or type value to use it in these clauses. */
-%inline s_implication:
-  value=s_implication_with(LPAREN) { value }
+right_binary_lead(head, tail, operator):
+  value=head { value }
+| left=head op=operator right=right_binary(tail, operator)
+    { binary $startpos $endpos op left right }
+/* Ordinary obligation and effects clauses use the canonical operator grammar.
+   Parenthesize a lambda, quantifier, local binding or type value to use it in these clauses. */
 %inline s_contract_expression:
-  value=s_implication_with(s_parameter_open) { value }
-%inline s_implication_with(opening):
-  value=right_binary(s_disjunction_with(opening), s_implication_operator) { value }
+  value=right_binary(s_disjunction, s_implication_operator) { value }
+%inline s_implication:
+  value=right_binary_lead(s_lead_disjunction, s_disjunction, s_implication_operator) { value }
 s_implication_operator:
   IMPLIES { name $startpos $endpos "==>" } | IFF { name $startpos $endpos "<==>" }
-%inline s_disjunction_with(opening):
-  value=left_binary(s_conjunction_with(opening), s_disjunction_operator) { value }
+s_disjunction:
+  value=left_binary(s_conjunction, s_disjunction_operator) { value }
+s_lead_disjunction:
+  value=left_binary_lead(s_lead_conjunction, s_conjunction, s_disjunction_operator) { value }
 s_disjunction_operator:
   OR { name $startpos $endpos "||" }
-%inline s_conjunction_with(opening):
-  value=left_binary(s_comparison_with(opening), s_conjunction_operator) { value }
+s_conjunction:
+  value=left_binary(s_comparison, s_conjunction_operator) { value }
+s_lead_conjunction:
+  value=left_binary_lead(s_lead_comparison, s_comparison, s_conjunction_operator) { value }
 s_conjunction_operator:
   AND { name $startpos $endpos "&&" }
-s_comparison_with(opening):
-  value=s_pipe_with(opening) { value }
-| left=s_pipe_with(opening) tail=nonempty_list(s_comparison_tail(opening))
+s_comparison:
+  value=s_pipe { value }
+| left=s_pipe tail=nonempty_list(s_comparison_tail)
     { build_comparison $startpos $endpos left tail }
-| value=s_pipe_with(opening) IS pattern=s_pattern
+| value=s_pipe IS pattern=s_pattern
     { make "is" $startpos $endpos [("value", value.syntax); ("pattern", pattern.syntax)] [value; pattern] }
-s_comparison_tail(opening):
-  op=s_comparison_operator right=s_pipe_with(opening) { op, right }
-%inline s_comparison_operator:
-  value=comparison_operator { value }
-s_pipe_with(opening):
-  value=s_range_with(opening) { value }
-| left=s_pipe_with(opening) PIPE right=s_range_with(opening)
+s_lead_comparison:
+  value=s_lead_pipe { value }
+| left=s_lead_pipe tail=nonempty_list(s_comparison_tail)
+    { build_comparison $startpos $endpos left tail }
+| value=s_lead_pipe IS pattern=s_pattern
+    { make "is" $startpos $endpos [("value", value.syntax); ("pattern", pattern.syntax)] [value; pattern] }
+s_comparison_tail:
+  op=comparison_operator right=s_pipe { op, right }
+s_pipe:
+  value=s_range { value }
+| left=s_pipe PIPE right=s_range
     { make "pipe" $startpos $endpos [("left", left.syntax); ("right", right.syntax)] [left; right] }
-s_range_with(opening):
-  value=s_bit_or_with(opening) { value }
-| left=s_bit_or_with(opening) RANGE right=s_bit_or_with(opening)
+s_lead_pipe:
+  value=s_lead_range { value }
+| left=s_lead_pipe PIPE right=s_range
+    { make "pipe" $startpos $endpos [("left", left.syntax); ("right", right.syntax)] [left; right] }
+s_range:
+  value=s_bit_or { value }
+| left=s_bit_or RANGE right=s_bit_or
     { make "range" $startpos $endpos [("start", left.syntax); ("end", right.syntax)] [left; right] }
-%inline s_bit_or_with(opening):
-  value=left_binary(s_bit_xor_with(opening), s_bit_or_operator) { value }
+s_lead_range:
+  value=s_lead_bit_or { value }
+| left=s_lead_bit_or RANGE right=s_bit_or
+    { make "range" $startpos $endpos [("start", left.syntax); ("end", right.syntax)] [left; right] }
+s_bit_or:
+  value=left_binary(s_bit_xor, s_bit_or_operator) { value }
+s_lead_bit_or:
+  value=left_binary_lead(s_lead_bit_xor, s_bit_xor, s_bit_or_operator) { value }
 s_bit_or_operator:
   BAR { name $startpos $endpos "|" }
-%inline s_bit_xor_with(opening):
-  value=left_binary(s_bit_and_with(opening), s_bit_xor_operator) { value }
+s_bit_xor:
+  value=left_binary(s_bit_and, s_bit_xor_operator) { value }
+s_lead_bit_xor:
+  value=left_binary_lead(s_lead_bit_and, s_bit_and, s_bit_xor_operator) { value }
 s_bit_xor_operator:
   CARET { name $startpos $endpos "^" }
-%inline s_bit_and_with(opening):
-  value=left_binary(s_sum_with(opening), s_bit_and_operator) { value }
+s_bit_and:
+  value=left_binary(s_sum, s_bit_and_operator) { value }
+s_lead_bit_and:
+  value=left_binary_lead(s_lead_sum, s_sum, s_bit_and_operator) { value }
 s_bit_and_operator:
   AMP { name $startpos $endpos "&" }
 /* Keeping the arithmetic aliases as reductions reduces generated code size. */
-s_sum_with(opening):
-  value=left_binary(s_product_with(opening), s_sum_operator) { value }
+s_sum:
+  value=left_binary(s_product, s_sum_operator) { value }
+s_lead_sum:
+  value=left_binary_lead(s_lead_product, s_product, s_sum_operator) { value }
 s_sum_operator:
   value=plus_operator { value } | MINUS { name $startpos $endpos "-" }
-s_product_with(opening):
-  value=left_binary(s_unary_with(opening), s_product_operator) { value }
+s_product:
+  value=left_binary(s_unary, s_product_operator) { value }
+s_lead_product:
+  value=left_binary_lead(s_lead_unary, s_unary, s_product_operator) { value }
 s_product_operator:
   value=star_operator { value } | SLASH { name $startpos $endpos "/" }
 | PERCENT { name $startpos $endpos "%" }
-s_unary_with(opening):
-  value=s_prefix_with(opening) { value }
-| value=s_unary_with(opening) WITH LBRACE updates=comma_nonempty_list(s_field_update) RBRACE
+s_unary:
+  value=s_prefix { value }
+| value=s_unary updates=s_with_updates
     { make "with_expression" $startpos $endpos
         [("value", value.syntax); ("updates", array updates)] (value :: updates) }
-s_prefix_with(opening):
-  value=s_postfix_with(opening) { value }
-| operator=s_unary_operator value=s_prefix_with(opening)
+s_lead_unary:
+  value=s_lead_prefix { value }
+| value=s_lead_unary updates=s_with_updates
+    { make "with_expression" $startpos $endpos
+        [("value", value.syntax); ("updates", array updates)] (value :: updates) }
+s_with_updates:
+  WITH LBRACE updates=comma_nonempty_list(s_field_update) RBRACE { updates }
+s_prefix:
+  value=s_postfix | value=s_prefix_app { value }
+s_lead_prefix:
+  value=s_lead_postfix | value=s_prefix_app { value }
+s_prefix_app:
+  operator=s_expr_unary_operator value=s_prefix
     { make "unary" $startpos $endpos [("operator", operator); ("value", value.syntax)] [value] }
-| DISPOSE value=s_prefix_with(opening)
+| operator=s_loan_mode value=s_prefix
+    { make "unary" $startpos $endpos
+        [("operator", name $startpos(operator) $endpos(operator) operator); ("value", value.syntax)] [value] }
+| DISPOSE value=s_prefix
     { make "dispose" $startpos $endpos [("value", value.syntax)] [value] }
 | RESUME continuation=s_identifier s_parameter_open value=s_expression RPAREN
     { make "resume" $startpos $endpos [("continuation", continuation); ("value", value.syntax)] [value] }
@@ -952,57 +1052,68 @@ s_next_place:
 | value=s_next_place LBRACKET index=s_expression RBRACKET
     { make "index" $startpos $endpos [("value", value.syntax); ("index", index.syntax)] [value; index] }
 s_field_update:
-  field_name=s_identifier EQUAL value=s_expression
+  field_name=s_identifier value=s_value_definition
     { make "field_update" $startpos $endpos [("name", field_name); ("value", value.syntax)] [value] }
-%inline s_unary_operator:
+s_expr_unary_operator:
   MINUS { name $startpos $endpos "-" } | value=negation_operator { value }
 | TILDE { name $startpos $endpos "~" } | MOVE { name $startpos $endpos "move" }
-| IN { name $startpos $endpos "in" } | REF { name $startpos $endpos "ref" }
-| OUT { name $startpos $endpos "out" } | SHARED REF { name $startpos $endpos "shared_ref" }
 | STAR { name $startpos $endpos "*" } | AMP { name $startpos $endpos "&" }
 | AWAIT { name $startpos $endpos "await" } | SPAWN { name $startpos $endpos "spawn" }
 | COMMIT { name $startpos $endpos "commit" }
-s_postfix_with(opening):
-  value=s_atom_with(opening) { value }
-| callee=s_postfix_with(opening) s_parameter_open arguments=comma_list(call_argument(s_argument_value, s_identifier)) RPAREN
-    { make "call" $startpos $endpos [("callee", callee.syntax); ("arguments", array arguments)] (callee :: arguments) }
-| value=s_postfix_with(opening) DOT member=s_identifier
-    { make "member" $startpos $endpos [("value", value.syntax); ("name", member)] [value] }
-| value=s_postfix_with(opening) LBRACKET index=s_expression RBRACKET
-    { make "index" $startpos $endpos [("value", value.syntax); ("index", index.syntax)] [value; index] }
-| value=s_postfix_with(opening) ANGLE_GENERIC_OPEN arguments=comma_nonempty_list(s_type_argument) GT
-    { make "generic_application" $startpos $endpos [("value", value.syntax); ("arguments", array arguments)] (value :: arguments) }
-| value=s_postfix_with(opening) QUESTION
-    { make "propagate" $startpos $endpos [("value", value.syntax)] [value] }
+s_postfix:
+  value=s_atom { value }
+| value=s_postfix suffix=s_postfix_suffix { suffix $startpos value }
+s_lead_postfix:
+  value=s_lead_atom { value }
+| value=s_lead_postfix suffix=s_postfix_suffix { suffix $startpos value }
+s_postfix_suffix:
+  s_parameter_open arguments=comma_list(call_argument(s_argument_value, s_identifier)) RPAREN
+    { fun first callee -> make "call" first $endpos [("callee", callee.syntax); ("arguments", array arguments)] (callee :: arguments) }
+| DOT member=s_identifier
+    { fun first value -> make "member" first $endpos [("value", value.syntax); ("name", member)] [value] }
+| LBRACKET index=s_expression RBRACKET
+    { fun first value -> make "index" first $endpos [("value", value.syntax); ("index", index.syntax)] [value; index] }
+| ANGLE_GENERIC_OPEN arguments=comma_nonempty_list(s_type_argument) GT
+    { fun first value -> make "generic_application" first $endpos [("value", value.syntax); ("arguments", array arguments)] (value :: arguments) }
+| QUESTION
+    { fun first value -> make "propagate" first $endpos [("value", value.syntax)] [value] }
 s_argument_value:
   value=s_expression { value }
 | OUT VAR binder=s_identifier
     { make "out_variable" $startpos $endpos [("name", binder)] [] }
-s_atom_with(opening):
+s_atom:
+  value=s_nonparen_atom | value=s_paren_atom(s_parameter_open) { value }
+s_lead_atom:
+  value=s_nonparen_atom | value=s_paren_atom(LPAREN) { value }
+s_nonparen_atom:
   value=s_literal { value }
 | value=INTERPOLATED_STRING
     { let spelling, holes = value in
       make "interpolated_string" $startpos $endpos [("value", String spelling); ("holes", array holes)] holes }
-| value=s_operator_value_with(opening) | value=s_hole { value }
+| value=s_hole { value }
 | DOLLAR { make "pipe_placeholder" $startpos $endpos [] [] }
 | value=s_value_identifier { make "name" $startpos $endpos [("name", value)] [] }
-| opening RPAREN { make "unit" $startpos $endpos [] [] }
-| opening value=s_expression RPAREN { make "group" $startpos $endpos [("value", value.syntax)] [value] }
-| opening first=s_expression COMMA rest=separated_nonempty_list(COMMA, s_expression) RPAREN
-    { let values = first :: rest in make "tuple" $startpos $endpos [("values", array values)] values }
-| MATCH LPAREN value=s_expression RPAREN motive=option(s_match_motive)
-  LBRACE cases=comma_nonempty_list(s_match_expression_case) RBRACE
-    { make "match_expression" $startpos $endpos [("value", value.syntax); ("motive", optional motive);
+| parts=s_match_head cases=comma_nonempty_list(s_match_expression_case) RBRACE
+    { let value, motive = parts in
+      make "match_expression" $startpos $endpos [("value", value.syntax); ("motive", optional motive);
         ("cases", array cases)] (value :: children motive @ cases) }
-| kind=s_handle_kind shallow=option(SHALLOW) LPAREN value=s_expression RPAREN
-  capability=option(s_handler_capability) LBRACE clauses=comma_list(s_handler_clause) RBRACE
+| kind=s_handle_kind shallow=option(SHALLOW) value=s_paren_expression
+  capability=option(s_as_identifier) LBRACE clauses=comma_list(s_handler_clause) RBRACE
     { make kind $startpos $endpos [("shallow", Boolean (shallow <> None));
-        ("value", value.syntax); ("capability", (match capability with None -> Null | Some value -> value));
+        ("value", value.syntax); ("capability", optional_json capability);
         ("clauses", array clauses)] (value :: clauses) }
+s_paren_atom(opening):
+  opening body=s_paren_atom_body { body $startpos }
+s_paren_atom_body:
+  RPAREN { fun first -> make "unit" first $endpos [] [] }
+| op=s_symbolic_operator RPAREN { fun first -> make "operator" first $endpos [("name", op)] [] }
+| value=s_expression RPAREN { fun first -> make "group" first $endpos [("value", value.syntax)] [value] }
+| first=s_expression COMMA rest=separated_nonempty_list(COMMA, s_expression) RPAREN
+    { let values = first :: rest in fun first_pos -> make "tuple" first_pos $endpos [("values", array values)] values }
 s_literal:
   payload=s_literal_payload
     { let kind, fields = payload in make kind $startpos $endpos fields [] }
-%inline s_literal_payload:
+s_literal_payload:
   value=DECIMAL { "nat", [("value", String value); ("suffix", String "")] }
 | value=NUMBER { let digits, suffix = value in "nat", [("value", String digits); ("suffix", String suffix)] }
 | value=STRING { "string", [("value", String value)] }
@@ -1013,27 +1124,25 @@ s_hole:
   value=HOLE { make "hole" $startpos $endpos [("name", name $startpos $endpos value)] [] }
 s_handle_kind:
   HANDLE { "handle" } | REHANDLE { "rehandle" }
-s_handler_capability:
-  AS capability=s_identifier { capability }
 s_handler_clause:
-  operation_name=s_path LPAREN parameters=comma_list(s_identifier) RPAREN WITH
-  continuation=s_identifier FATARROW body=s_lambda_body
+  operation_name=s_path parameters=comma_identifier_list WITH
+  continuation=s_identifier body=s_arrow_body
     { make "operation_clause" $startpos $endpos [("name", operation_name);
         ("parameters", Array parameters); ("continuation", continuation); ("body", body.syntax)] [body] }
-| kind=s_terminal_clause_kind binder=s_identifier FATARROW body=s_lambda_body
+| kind=s_terminal_clause_kind binder=s_identifier body=s_arrow_body
     { make kind $startpos $endpos [("name", binder); ("body", body.syntax)] [body] }
-%inline s_terminal_clause_kind:
+comma_identifier_list:
+  LPAREN parameters=comma_list(s_identifier) RPAREN { parameters }
+s_terminal_clause_kind:
   RETURN { "return_clause" } | DISPOSE { "disposal_clause" }
-%inline s_operator_value:
-  value=s_operator_value_with(LPAREN) { value }
-s_operator_value_with(opening):
-  opening op=s_symbolic_operator RPAREN
+s_operator_value:
+  LPAREN op=s_symbolic_operator RPAREN
     { make "operator" $startpos $endpos [("name", op)] [] }
 s_symbolic_operator:
   value=s_implication_operator | value=s_disjunction_operator | value=s_conjunction_operator
-| value=s_comparison_operator | value=s_bit_or_operator | value=s_bit_xor_operator
+| value=comparison_operator | value=s_bit_or_operator | value=s_bit_xor_operator
 | value=s_bit_and_operator | value=s_sum_operator | value=s_product_operator { value }
-| NOT { name $startpos $endpos "!" } | TILDE { name $startpos $endpos "~" }
+| value=negation_operator { value } | TILDE { name $startpos $endpos "~" }
 
 /* Nonempty comma-delimited lists may end in one comma. Product productions
    deliberately keep the non-trailing list combinator and their two-item floor. */
