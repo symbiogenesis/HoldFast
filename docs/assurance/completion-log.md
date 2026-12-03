@@ -1731,6 +1731,32 @@ a missing encoded return. The contained CompCert and Sail replay matches both
 [Foreign entry](../language/first-release.md#foreign-entry) ·
 [Guard replay controls](../../tools/tests/test_holdfast_packet_protected.py)
 
+Partial delivery on 2026-12-03 (`holdfast-parser audit-packet-entry`):
+[packet_entry_exclusion.v](../../tools/rocq/packet_entry_exclusion.v)
+(`PacketEntryExclusion`, 9 zero-axiom theorems under Rocq 9.3.0 + `rocqchk`)
+and [packet_entry_audit.py](../../tools/toolchain/packet_entry_audit.py)
+qualify the 10-case adversarial protected-entry guard matrix across assembled
+RV64 CHERI ELFs and Sail execution, `.symtab`/`.strtab` raw-entry exclusion
+(`__holdfast_packet_checked_entry` `STB_GLOBAL`, `__holdfast_packet_raw_entry`
+`STB_LOCAL`), and the `.globl` raw-entry `raw_entry_exported` refusal control.
+Deployed installation and external `Q35*`/`Q39`/`Q25am`–`Q25aq` remain open.
+[Entry audit controls](../../tools/tests/test_holdfast_packet_entry_audit.py)
+
+<a id="q25aq-close-tal-and-exact-artifact-admission-for-the-release-closure"></a>
+
+#### Q25aq · Close TAL and exact-artifact admission for the release closure
+
+Partial delivery on 2026-12-03 (`holdfast-parser audit-packet-entry`):
+[packet_entry_exclusion.v](../../tools/rocq/packet_entry_exclusion.v)
+(`cold_branch_out_of_profile_detected`) and
+[packet_entry_audit.py](../../tools/toolchain/packet_entry_audit.py) check
+whole-image scalar-profile compliance across the protected-entry ELF and detect
+`SCALAR_COLD_BRANCH_WORD` (`0x022180d7`) patched into an untaken refusal branch
+at its exact PC address (`0x800002dc`) and encoding while confirming the passing
+`short` Sail execution trace agrees with the unmutated image. Full release TAL
+and exact-image admission remain open (`production_admission: false`).
+[Entry audit controls](../../tools/tests/test_holdfast_packet_entry_audit.py)
+
 <a id="q25ar-integrate-and-recheck-prerequisite-producer-receipts"></a>
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
@@ -3346,6 +3372,29 @@ facts so all 23 word operations in
 [copy_service.hf](../../examples/copy_service.hf) pass `check-arithmetic`
 with zero axioms under Rocq 9.3.0 and `rocqchk`
 ([Copy-service word replay](../../tools/tests/test_holdfast_copy_word_replay.py)).
+
+Partial delivery on 2026-12-03 (`holdfast-parser check-packet-source-core` and
+extended fixed-width inline arithmetic):
+[packet_authored_core.v](../../tools/rocq/packet_authored_core.v)
+(`PacketAuthoredCore`, 9 zero-axiom theorems) and
+[packet_source_core.py](../../tools/toolchain/packet_source_core.py) parse,
+elaborate, and lower [first_slice.hf](../../examples/first_slice.hf), replay
+dynamically bound `PacketAuthoredBinding` (8 zero-axiom theorems under Rocq
+9.3.0 + `rocqchk`) across all 5 exit paths, protocol work-area scrubbing,
+proof-erased C11 equivalence, and all 3 guarded `usize` addition sites, and
+refuse all 6 negative controls (`swapped_error_precedence`,
+`missing_protocol_scrub`, `writable_returned_view`,
+`impure_inline_proof_neighbor`, `stale_source_package_digest`,
+`diverged_lowered_c_guard_site`). Constructive minimal-CIC prelude lemmas in
+[elaborate_types.py](../../tools/toolchain/elaborate_types.py) and
+`FixedWidthIntOrderProver` extensions in
+[proof_certificates.py](../../tools/toolchain/proof_certificates.py) discharge
+concrete literal chaining, width min/max bounds across `u8`–`i64` and `usize`,
+unsigned `T.From` widening bounds/monotonicity, and `!=` contradictions under
+Rocq 9.3.0 + `rocqchk` with zero axioms. Target Clight-to-Sail refinement
+(`Q25ao`, `Q35d`) remains open.
+[Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
+[Fixed-width inline arithmetic controls](../../tools/tests/test_holdfast_fixed_width_inline_arith.py)
 
 <a id="q25dv-complete-the-wider-semantic-editor-and-client-qualification"></a>
 
@@ -6541,3 +6590,25 @@ axioms), records separate `agent_loop_seconds` and `machine_wall_seconds`
 `coq-lsp`/`pet`/`rocq-mcp` pinning remains open under
 [Q25fp](../../PLAN.md#q25fp).
 [Proof harness controls](../../tools/tests/test_holdfast_proof_harness.py)
+
+<a id="q25fe-trial-certificate-producing-smt-on-release-obligations"></a>
+
+## Q25fe · Trial certificate-producing SMT on release obligations
+
+Partial delivery on 2026-12-03 (`holdfast-parser smt-trial --qualify`):
+[smt_reflect.v](../../tools/rocq/smt_reflect.v) (`SmtReflect`, 8 zero-axiom
+theorems under Rocq 9.3.0 + `rocqchk`) and
+[smt_trial.py](../../tools/toolchain/smt_trial.py) implement a clean-room
+Apache-2.0 reflective Farkas/congruence/RUP certificate checker (explicitly
+excluding CeCILL-C `SMTCoq` and GPL `CLN`/`GLPK`). Qualification freezes 9
+representative release obligations from
+[first_slice.hf](../../examples/first_slice.hf) and
+[copy_service.hf](../../examples/copy_service.hf) plus 2 out-of-fragment
+records, compares Farkas/LIA vs bit-blasted SAT/RUP certificates, runs offline
+search-off Rocq replay (`ReplaySmtObligations.v`, 0 axioms), and enforces all 6
+negative controls (`false_neighbor_goal`, `altered_bound_or_width`,
+`changed_dependency_same_goal_text`, `unsupported_rule_or_hole`,
+`timed_out_search`, `prohibited_license_metadata`). External GPL-free `cvc5`,
+`Carcara`, and `Ethos` binary pinning remains open
+(`decision: "pending-external-solver-pin"`, `production_admission: false`).
+[SMT trial controls](../../tools/tests/test_holdfast_smt_trial.py)
