@@ -699,39 +699,44 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
         preamble = preamble.replace(target, target + "\n    if (val == 42U) val = 41U;", 1)
 
     expected_lines: list[str] = []
+    width_fault_map = {
+        "min_div_minus_one": (WIDTH_BY_NAME["i64"],),
+        "shift_bound_guard": (WIDTH_BY_NAME["u8"],),
+    }
+    if mutate_fault in width_fault_map:
+        selected_widths: tuple[IntWidthSpec, ...] = width_fault_map[mutate_fault]
+        do_char_utf8 = False
+        fmt_widths: tuple[str, ...] = ()
+        do_tb_wc = False
+    elif mutate_fault == "format_wrong_digit":
+        selected_widths = ()
+        do_char_utf8 = False
+        fmt_widths = ("u8",)
+        do_tb_wc = False
+    elif mutate_fault == "tb_no_rollback":
+        selected_widths = ()
+        do_char_utf8 = False
+        fmt_widths = ()
+        do_tb_wc = True
+    else:
+        selected_widths = INT_WIDTHS
+        do_char_utf8 = True
+        fmt_widths = ("u8", "i32", "usize")
+        do_tb_wc = True
+
     driver_lines: list[str] = [
         "#include <stdio.h>",
         "#include <string.h>",
         preamble,
         "",
-        "struct wc_entry { unsigned long off; unsigned long len; unsigned long cnt; };",
-        "struct wc_table { struct holdfast_text_builder keys; struct wc_entry first; struct wc_entry second; };",
-        "static int wc_matches(const struct holdfast_text_builder *keys, struct wc_entry e, const unsigned char *w, unsigned long wlen) {",
-        "    unsigned long i;",
-        "    if (e.cnt == 0UL || e.len != wlen || e.off + e.len > keys->written) return 0;",
-        "    for (i = 0UL; i < wlen; i += 1UL) if (keys->bytes[e.off + i] != w[i]) return 0;",
-        "    return 1;",
-        "}",
-        "static int wc_count_word(struct wc_table *tbl, const unsigned char *w, unsigned long wlen) {",
-        "    if (wc_matches(&tbl->keys, tbl->first, w, wlen)) { tbl->first.cnt += 1UL; return 0; }",
-        "    if (wc_matches(&tbl->keys, tbl->second, w, wlen)) { tbl->second.cnt += 1UL; return 0; }",
-        "    if (tbl->first.cnt != 0UL && tbl->second.cnt != 0UL) return 2;",
-        "    {",
-        "        unsigned long off = tbl->keys.written;",
-        "        struct holdfast_result_usize_cap wr = holdfast_tb_write_bytes(&tbl->keys, w, wlen);",
-        "        if (!wr.is_ok) return 1;",
-        "        if (tbl->first.cnt == 0UL) { tbl->first.off = off; tbl->first.len = wlen; tbl->first.cnt = 1UL; }",
-        "        else { tbl->second.off = off; tbl->second.len = wlen; tbl->second.cnt = 1UL; }",
-        "        return 0;",
-        "    }",
-        "}",
-        "",
-        "int main(void) {",
     ]
+    call_order: list[str] = []
 
     case_count = 0
-    for spec in INT_WIDTHS:
+    for spec in selected_widths:
         w = spec.name
+        driver_lines.append(f"static void check_width_{w}(void) {{")
+        call_order.append(f"check_width_{w}")
         vals = _oracle_boundary_values(spec)
         fmt = "%ld" if spec.signed else "%lu"
         cast_fmt = "long" if spec.signed else "unsigned long"
@@ -830,144 +835,181 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
                     f"{dst.name}.try_from.{w} {1 if fits else 0} {0 if fits else 1} {a if fits else 0}"
                 )
                 case_count += 1
+        driver_lines.extend(["}", ""])
 
-    # char scalar checks
-    for cp in (0, 0x41, 0xD7FF, 0xD800, 0xDFFF, 0xE000, 0x10FFFF, 0x110000):
-        valid = 0 <= cp <= 0x10FFFF and not (0xD800 <= cp <= 0xDFFF)
-        driver_lines.append(
-            f'    {{ struct holdfast_result_char_conv r = holdfast_char_try_from_u32({cp}U); '
-            'printf("char %d %d %u\\n", r.is_ok, r.err, r.ok); }'
+    if do_char_utf8:
+        driver_lines.append("static void check_char_utf8(void) {")
+        call_order.append("check_char_utf8")
+        # char scalar checks
+        for cp in (0, 0x41, 0xD7FF, 0xD800, 0xDFFF, 0xE000, 0x10FFFF, 0x110000):
+            valid = 0 <= cp <= 0x10FFFF and not (0xD800 <= cp <= 0xDFFF)
+            driver_lines.append(
+                f'    {{ struct holdfast_result_char_conv r = holdfast_char_try_from_u32({cp}U); '
+                'printf("char %d %d %u\\n", r.is_ok, r.err, r.ok); }'
+            )
+            expected_lines.append(f"char {1 if valid else 0} {0 if valid else 1} {cp if valid else 0}")
+            case_count += 1
+
+        # UTF-8 validation checks
+        utf8_corpus: tuple[tuple[str, bytes], ...] = (
+            ("empty", b""),
+            ("embedded_nul", b"a\x00b"),
+            ("accented", "é".encode()),
+            ("euro", "€".encode()),
+            ("emoji", "😀".encode()),
+            ("overlong", b"\xc0\x80"),
+            ("surrogate", b"\xed\xa0\x80"),
+            ("truncated", b"\xc3"),
+            ("above_max", b"\xf4\x90\x80\x80"),
         )
-        expected_lines.append(f"char {1 if valid else 0} {0 if valid else 1} {cp if valid else 0}")
-        case_count += 1
+        for label, raw in utf8_corpus:
+            if raw:
+                hex_bytes = ", ".join(f"0x{b:02x}U" for b in raw)
+                driver_lines.append(
+                    f'    {{ const unsigned char bs[{len(raw)}] = {{{hex_bytes}}}; '
+                    f'printf("utf8.{label} %d\\n", holdfast_utf8_valid(bs, {len(raw)}UL)); }}'
+                )
+            else:
+                driver_lines.append(
+                    '    { const unsigned char bs[1] = {0U}; '
+                    f'printf("utf8.{label} %d\\n", holdfast_utf8_valid(bs, 0UL)); }}'
+                )
+            expected_lines.append(f"utf8.{label} {1 if _oracle_utf8_valid(raw) else 0}")
+            case_count += 1
+        driver_lines.extend(["}", ""])
 
-    # UTF-8 validation checks
-    utf8_corpus: tuple[tuple[str, bytes], ...] = (
-        ("empty", b""),
-        ("embedded_nul", b"a\x00b"),
-        ("accented", "é".encode()),
-        ("euro", "€".encode()),
-        ("emoji", "😀".encode()),
-        ("overlong", b"\xc0\x80"),
-        ("surrogate", b"\xed\xa0\x80"),
-        ("truncated", b"\xc3"),
-        ("above_max", b"\xf4\x90\x80\x80"),
-    )
-    for label, raw in utf8_corpus:
-        if raw:
-            hex_bytes = ", ".join(f"0x{b:02x}U" for b in raw)
-            driver_lines.append(
-                f'    {{ const unsigned char bs[{len(raw)}] = {{{hex_bytes}}}; '
-                f'printf("utf8.{label} %d\\n", holdfast_utf8_valid(bs, {len(raw)}UL)); }}'
-            )
-        else:
-            driver_lines.append(
-                f'    {{ const unsigned char bs[1] = {{0U}}; '
-                f'printf("utf8.{label} %d\\n", holdfast_utf8_valid(bs, 0UL)); }}'
-            )
-        expected_lines.append(f"utf8.{label} {1 if _oracle_utf8_valid(raw) else 0}")
-        case_count += 1
-
-    for name in ("u8", "i32", "usize"):
-        spec = WIDTH_BY_NAME[name]
-        values = _decimal_format_values(spec)
-        driver_lines.extend([
-            "    {",
-            f"        static const struct {{ {spec.c_type} value; const char *text; }} cases[] = {{",
-        ])
-        for value in values:
-            decimal = str(value)
-            driver_lines.append(f'            {{{_c_literal(spec, value)}, "{decimal}"}},')
-            expected_lines.extend([
-                f"fmt.{name} {decimal} fit 1 {len(decimal)} {1 + len(decimal)} 1 [{decimal}]",
-                f"fmt.{name} {decimal} short 0 1 1 1 []",
+    if fmt_widths:
+        driver_lines.append("static void check_decimal_fmt(void) {")
+        call_order.append("check_decimal_fmt")
+        for name in fmt_widths:
+            spec = WIDTH_BY_NAME[name]
+            values = _decimal_format_values(spec)
+            driver_lines.extend([
+                "    {",
+                f"        static const struct {{ {spec.c_type} value; const char *text; }} cases[] = {{",
             ])
-        driver_lines.extend([
-            "        };",
-            "        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {",
-            "            unsigned long len = strlen(cases[i].text);",
-            "            for (unsigned long shortage = 0; shortage <= 1; ++shortage) {",
-            "                unsigned long cap = 1 + len - shortage;",
-            "                struct holdfast_text_builder tb = holdfast_tb_init(cap);",
-            "                memset(tb.bytes, 0xA5, sizeof tb.bytes);",
-            "                tb.bytes[0] = '#';",
-            "                tb.written = 1;",
-            "                unsigned char before[sizeof tb.bytes];",
-            "                memcpy(before, tb.bytes, sizeof before);",
-            "                unsigned long end = shortage ? 1UL : cap;",
-            f"                struct holdfast_result_usize_cap r = holdfast_tb_write_{name}(&tb, cases[i].value);",
-            "                int frame_ok = tb.capacity == cap && tb.bytes[0] == before[0] &&",
-            "                               memcmp(before + end, tb.bytes + end, sizeof before - end) == 0;",
-            f'                printf("fmt.{name} %s %s %d %lu %lu %d [", cases[i].text, shortage ? "short" : "fit",',
-            "                       r.is_ok, r.is_ok ? r.ok : (unsigned long)r.err, tb.written, frame_ok);",
-            "                for (unsigned long j = 1; j < end; ++j) {",
-            "                    int ch = tb.bytes[j];",
-            "                    putchar(ch >= ' ' && ch <= '~' ? ch : '?');",
-            "                }",
-            '                puts("]");',
-            "            }",
-            "        }",
-            "    }",
-        ])
-        case_count += 2 * len(values)
+            for value in values:
+                decimal = str(value)
+                driver_lines.append(f'            {{{_c_literal(spec, value)}, "{decimal}"}},')
+                expected_lines.extend([
+                    f"fmt.{name} {decimal} fit 1 {len(decimal)} {1 + len(decimal)} 1 [{decimal}]",
+                    f"fmt.{name} {decimal} short 0 1 1 1 []",
+                ])
+            driver_lines.extend([
+                "        };",
+                "        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {",
+                "            unsigned long len = strlen(cases[i].text);",
+                "            for (unsigned long shortage = 0; shortage <= 1; ++shortage) {",
+                "                unsigned long cap = 1 + len - shortage;",
+                "                struct holdfast_text_builder tb = holdfast_tb_init(cap);",
+                "                memset(tb.bytes, 0xA5, sizeof tb.bytes);",
+                "                tb.bytes[0] = '#';",
+                "                tb.written = 1;",
+                "                unsigned char before[sizeof tb.bytes];",
+                "                memcpy(before, tb.bytes, sizeof before);",
+                "                unsigned long end = shortage ? 1UL : cap;",
+                f"                struct holdfast_result_usize_cap r = holdfast_tb_write_{name}(&tb, cases[i].value);",
+                "                int frame_ok = tb.capacity == cap && tb.bytes[0] == before[0] &&",
+                "                               memcmp(before + end, tb.bytes + end, sizeof before - end) == 0;",
+                f'                printf("fmt.{name} %s %s %d %lu %lu %d [", cases[i].text, shortage ? "short" : "fit",',
+                "                       r.is_ok, r.is_ok ? r.ok : (unsigned long)r.err, tb.written, frame_ok);",
+                "                for (unsigned long j = 1; j < end; ++j) {",
+                "                    int ch = tb.bytes[j];",
+                "                    putchar(ch >= ' ' && ch <= '~' ? ch : '?');",
+                "                }",
+                '                puts("]");',
+                "            }",
+                "        }",
+                "    }",
+            ])
+            case_count += 2 * len(values)
+        driver_lines.extend(["}", ""])
 
-    # TextBuilder exact-fit, rollback, IFormat, and WordCount checks
-    driver_lines.extend([
-        "    {",
-        "        struct holdfast_text_builder tb = holdfast_tb_init(4UL);",
-        "        const unsigned char ab[2] = {'a', 'b'};",
-        "        const unsigned char cd[2] = {'c', 'd'};",
-        "        const unsigned char ef[1] = {'e'};",
-        "        struct holdfast_result_usize_cap r1 = holdfast_tb_write_bytes(&tb, ab, 2UL);",
-        "        struct holdfast_result_usize_cap r2 = holdfast_tb_write_bytes(&tb, cd, 2UL);",
-        "        struct holdfast_result_usize_cap r3 = holdfast_tb_write_bytes(&tb, ef, 1UL);",
-        '        printf("tb.fit %d %d %lu %d %lu %c%c%c%c\\n",',
-        "               r1.is_ok && r2.is_ok, r3.is_ok, tb.written, r3.err, tb.capacity,",
-        "               tb.bytes[0], tb.bytes[1], tb.bytes[2], tb.bytes[3]);",
-        "    }",
-        "    {",
-        "        struct holdfast_text_builder fmt_tb = holdfast_tb_init(16UL);",
-        "        struct holdfast_result_usize_cap f1 = holdfast_tb_write_u8(&fmt_tb, 255U);",
-        "        struct holdfast_result_usize_cap f2 = holdfast_tb_write_i32(&fmt_tb, -42);",
-        "        struct holdfast_result_usize_cap f3 = holdfast_tb_write_bool(&fmt_tb, 1);",
-        '        printf("fmt %d %lu %.*s\\n", f1.is_ok && f2.is_ok && f3.is_ok, fmt_tb.written,',
-        "               (int)fmt_tb.written, (const char *)fmt_tb.bytes);",
-        "    }",
-        "    {",
-        "        struct wc_table wt = { holdfast_tb_init(3UL), {0UL, 0UL, 0UL}, {0UL, 0UL, 0UL} };",
-        "        unsigned char scratch[4] = {'a', 0U, 0U, 0U};",
-        "        int s1 = wc_count_word(&wt, scratch, 1UL);",
-        "        scratch[0] = 'b';",
-        "        int s2 = wc_count_word(&wt, scratch, 1UL);",
-        "        scratch[0] = 'a';",
-        "        int s3 = wc_count_word(&wt, scratch, 1UL);",
-        "        scratch[0] = 'c';",
-        "        int s4 = wc_count_word(&wt, scratch, 1UL);",
-        '        printf("wc.scratch %d %d %d %d %lu %c%c %lu %lu\\n",',
-        "               s1, s2, s3, s4, wt.keys.written, wt.keys.bytes[0], wt.keys.bytes[1],",
-        "               wt.first.cnt, wt.second.cnt);",
-        "    }",
-        "    {",
-        "        struct wc_table wt = { holdfast_tb_init(3UL), {0UL, 0UL, 0UL}, {0UL, 0UL, 0UL} };",
-        "        const unsigned char red[3] = {'r', 'e', 'd'};",
-        "        const unsigned char blue[4] = {'b', 'l', 'u', 'e'};",
-        "        int s1 = wc_count_word(&wt, red, 3UL);",
-        "        int s2 = wc_count_word(&wt, red, 3UL);",
-        "        int s3 = wc_count_word(&wt, blue, 4UL);",
-        '        printf("wc.full_hit %d %d %d %lu %c%c%c %lu %lu\\n",',
-        "               s1, s2, s3, wt.keys.written, wt.keys.bytes[0], wt.keys.bytes[1], wt.keys.bytes[2],",
-        "               wt.first.cnt, wt.second.cnt);",
-        "    }",
-        "    return 0;",
-        "}",
-    ])
-    expected_lines.extend([
-        "tb.fit 1 0 4 1 4 abcd",
-        "fmt 1 10 255-42true",
-        "wc.scratch 0 0 0 2 2 ab 2 1",
-        "wc.full_hit 0 0 1 3 red 2 0",
-    ])
-    case_count += 4
+    if do_tb_wc:
+        driver_lines.extend([
+            "struct wc_entry { unsigned long off; unsigned long len; unsigned long cnt; };",
+            "struct wc_table { struct holdfast_text_builder keys; struct wc_entry first; struct wc_entry second; };",
+            "static int wc_matches(const struct holdfast_text_builder *keys, struct wc_entry e, const unsigned char *w, unsigned long wlen) {",
+            "    unsigned long i;",
+            "    if (e.cnt == 0UL || e.len != wlen || e.off + e.len > keys->written) return 0;",
+            "    for (i = 0UL; i < wlen; i += 1UL) if (keys->bytes[e.off + i] != w[i]) return 0;",
+            "    return 1;",
+            "}",
+            "static int wc_count_word(struct wc_table *tbl, const unsigned char *w, unsigned long wlen) {",
+            "    if (wc_matches(&tbl->keys, tbl->first, w, wlen)) { tbl->first.cnt += 1UL; return 0; }",
+            "    if (wc_matches(&tbl->keys, tbl->second, w, wlen)) { tbl->second.cnt += 1UL; return 0; }",
+            "    if (tbl->first.cnt != 0UL && tbl->second.cnt != 0UL) return 2;",
+            "    {",
+            "        unsigned long off = tbl->keys.written;",
+            "        struct holdfast_result_usize_cap wr = holdfast_tb_write_bytes(&tbl->keys, w, wlen);",
+            "        if (!wr.is_ok) return 1;",
+            "        if (tbl->first.cnt == 0UL) { tbl->first.off = off; tbl->first.len = wlen; tbl->first.cnt = 1UL; }",
+            "        else { tbl->second.off = off; tbl->second.len = wlen; tbl->second.cnt = 1UL; }",
+            "        return 0;",
+            "    }",
+            "}",
+            "",
+            "static void check_tb_wc(void) {",
+            "    {",
+            "        struct holdfast_text_builder tb = holdfast_tb_init(4UL);",
+            "        const unsigned char ab[2] = {'a', 'b'};",
+            "        const unsigned char cd[2] = {'c', 'd'};",
+            "        const unsigned char ef[1] = {'e'};",
+            "        struct holdfast_result_usize_cap r1 = holdfast_tb_write_bytes(&tb, ab, 2UL);",
+            "        struct holdfast_result_usize_cap r2 = holdfast_tb_write_bytes(&tb, cd, 2UL);",
+            "        struct holdfast_result_usize_cap r3 = holdfast_tb_write_bytes(&tb, ef, 1UL);",
+            '        printf("tb.fit %d %d %lu %d %lu %c%c%c%c\\n",',
+            "               r1.is_ok && r2.is_ok, r3.is_ok, tb.written, r3.err, tb.capacity,",
+            "               tb.bytes[0], tb.bytes[1], tb.bytes[2], tb.bytes[3]);",
+            "    }",
+            "    {",
+            "        struct holdfast_text_builder fmt_tb = holdfast_tb_init(16UL);",
+            "        struct holdfast_result_usize_cap f1 = holdfast_tb_write_u8(&fmt_tb, 255U);",
+            "        struct holdfast_result_usize_cap f2 = holdfast_tb_write_i32(&fmt_tb, -42);",
+            "        struct holdfast_result_usize_cap f3 = holdfast_tb_write_bool(&fmt_tb, 1);",
+            '        printf("fmt %d %lu %.*s\\n", f1.is_ok && f2.is_ok && f3.is_ok, fmt_tb.written,',
+            "               (int)fmt_tb.written, (const char *)fmt_tb.bytes);",
+            "    }",
+            "    {",
+            "        struct wc_table wt = { holdfast_tb_init(3UL), {0UL, 0UL, 0UL}, {0UL, 0UL, 0UL} };",
+            "        unsigned char scratch[4] = {'a', 0U, 0U, 0U};",
+            "        int s1 = wc_count_word(&wt, scratch, 1UL);",
+            "        scratch[0] = 'b';",
+            "        int s2 = wc_count_word(&wt, scratch, 1UL);",
+            "        scratch[0] = 'a';",
+            "        int s3 = wc_count_word(&wt, scratch, 1UL);",
+            "        scratch[0] = 'c';",
+            "        int s4 = wc_count_word(&wt, scratch, 1UL);",
+            '        printf("wc.scratch %d %d %d %d %lu %c%c %lu %lu\\n",',
+            "               s1, s2, s3, s4, wt.keys.written, wt.keys.bytes[0], wt.keys.bytes[1],",
+            "               wt.first.cnt, wt.second.cnt);",
+            "    }",
+            "    {",
+            "        struct wc_table wt = { holdfast_tb_init(3UL), {0UL, 0UL, 0UL}, {0UL, 0UL, 0UL} };",
+            "        const unsigned char red[3] = {'r', 'e', 'd'};",
+            "        const unsigned char blue[4] = {'b', 'l', 'u', 'e'};",
+            "        int s1 = wc_count_word(&wt, red, 3UL);",
+            "        int s2 = wc_count_word(&wt, red, 3UL);",
+            "        int s3 = wc_count_word(&wt, blue, 4UL);",
+            '        printf("wc.full_hit %d %d %d %lu %c%c%c %lu %lu\\n",',
+            "               s1, s2, s3, wt.keys.written, wt.keys.bytes[0], wt.keys.bytes[1], wt.keys.bytes[2],",
+            "               wt.first.cnt, wt.second.cnt);",
+            "    }",
+            "}",
+            "",
+        ])
+        call_order.append("check_tb_wc")
+        expected_lines.extend([
+            "tb.fit 1 0 4 1 4 abcd",
+            "fmt 1 10 255-42true",
+            "wc.scratch 0 0 0 2 2 ab 2 1",
+            "wc.full_hit 0 0 1 3 red 2 0",
+        ])
+        case_count += 4
+
+    driver_lines.append("int main(void) {")
+    driver_lines.extend(f"    {fn}();" for fn in call_order)
+    driver_lines.extend(["    return 0;", "}"])
 
     c_source = "\n".join(driver_lines) + "\n"
     expected_output = "\n".join(expected_lines) + "\n"

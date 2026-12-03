@@ -747,7 +747,7 @@ def _run_negative_verifier_controls(root: Path, clean_bundle: Path, *, replay_ro
     return [label.split(":", 1)[0] for label in cases]
 
 
-def _publish_verified_closure(root: Path, bundle: Path, output: Path, *, replay_rocq: bool) -> None:
+def _publish_verified_closure(root: Path, bundle: Path, output: Path, *, replay_rocq: bool) -> JsonObject:
     """Publish the verified bytes, retaining the previous files until destination replay succeeds."""
     output = output.resolve()
     if output == root or output in root.parents:
@@ -777,8 +777,9 @@ def _publish_verified_closure(root: Path, bundle: Path, output: Path, *, replay_
                 rollback.callback(target.unlink, missing_ok=True)
             with atomic_path(target) as pending:
                 shutil.copyfile(source, pending)
-        verify_release_closure(root, output, replay_rocq=replay_rocq)
+        verified = verify_release_closure(root, output, replay_rocq=replay_rocq)
         rollback.pop_all()
+        return verified
 
 
 def qualify_release_closure(
@@ -824,11 +825,11 @@ def qualify_release_closure(
         if any(cold_digests[pa] != cold_digests[pb] for pa, pb in zip(files_a, files_b, strict=True)):
             raise ValueError("cold release closure builds produced non-identical artifact bytes")
 
-        verified_a = verify_release_closure(resolved_root, cold_a, replay_rocq=replay_rocq)
         negative_refusals = _run_negative_verifier_controls(resolved_root, cold_a, replay_rocq=replay_rocq)
-
         if output_dir is not None:
-            _publish_verified_closure(resolved_root, cold_b, output_dir, replay_rocq=replay_rocq)
+            verified_a = _publish_verified_closure(resolved_root, cold_b, output_dir, replay_rocq=replay_rocq)
+        else:
+            verified_a = verify_release_closure(resolved_root, cold_a, replay_rocq=replay_rocq)
 
     return {
         "schema": CLOSURE_SCHEMA,
