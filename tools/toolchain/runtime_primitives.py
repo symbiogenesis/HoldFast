@@ -704,7 +704,7 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
         "shift_bound_guard": (WIDTH_BY_NAME["u8"],),
     }
     if mutate_fault in width_fault_map:
-        selected_widths: tuple[IntWidthSpec, ...] = width_fault_map[mutate_fault]
+        selected_widths: tuple[WidthSpec, ...] = width_fault_map[mutate_fault]
         do_char_utf8 = False
         fmt_widths: tuple[str, ...] = ()
         do_tb_wc = False
