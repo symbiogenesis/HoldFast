@@ -1591,7 +1591,6 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
     fixture_b_thm = "add_zero_right_comm"
     fixture_b_stmt = "forall n m : nat, (n + 0) + m = m + n"
     broken_candidate = (
-        "From Stdlib Require Import Arith Lia.\n"
         f"Module {fixture_b_mod}.\n"
         f"Theorem {fixture_b_thm} : {fixture_b_stmt}.\n"
         "Proof.\n"
@@ -1600,15 +1599,22 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
         f"End {fixture_b_mod}.\n"
     )
     repaired_candidate = (
-        "From Stdlib Require Import Arith Lia.\n"
         f"Module {fixture_b_mod}.\n"
+        "Lemma add_0_r_local : forall k : nat, k + 0 = k.\n"
+        "Proof.\n"
+        "  induction k as [| k IH]; [reflexivity | simpl; rewrite IH; reflexivity].\n"
+        "Qed.\n"
+        "Lemma add_succ_r_local : forall a b : nat, a + S b = S (a + b).\n"
+        "Proof.\n"
+        "  intros a b; induction a as [| a IH]; [reflexivity | simpl; rewrite IH; reflexivity].\n"
+        "Qed.\n"
         f"Theorem {fixture_b_thm} : {fixture_b_stmt}.\n"
         "Proof.\n"
         "  intros n m.\n"
         "  idtac.\n"
         "  induction n as [| n IH].\n"
-        "  - simpl. rewrite Nat.add_0_r. reflexivity.\n"
-        "  - simpl. rewrite Nat.add_succ_r. rewrite <- IH. simpl. reflexivity.\n"
+        "  - simpl. rewrite add_0_r_local. reflexivity.\n"
+        "  - simpl. rewrite add_succ_r_local. rewrite <- IH. simpl. reflexivity.\n"
         "Qed.\n"
         f"End {fixture_b_mod}.\n"
     )

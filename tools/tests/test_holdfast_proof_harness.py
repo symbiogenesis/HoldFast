@@ -158,14 +158,14 @@ def _dependency_license_boundary() -> None:
 def _mcp_stdio_roundtrip() -> None:
     good_stmt = "forall n : nat, n + 0 = n"
     good_src = (
-        "From Stdlib Require Import Arith Lia.\n"
         "Module McpTestMod.\n"
         f"Theorem mcp_add_zero : {good_stmt}.\n"
-        "Proof.\n  intros n. lia.\nQed.\n"
+        "Proof.\n"
+        "  intros n. induction n as [| n IH]; [reflexivity | simpl; rewrite IH; reflexivity].\n"
+        "Qed.\n"
         "End McpTestMod.\n"
     )
     admitted_src = (
-        "From Stdlib Require Import Arith Lia.\n"
         "Module McpTestMod.\n"
         f"Theorem mcp_add_zero : {good_stmt}.\n"
         "Proof.\n  Admitted.\n"
