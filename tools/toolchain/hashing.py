@@ -6,6 +6,7 @@ import errno
 import hashlib
 import os
 import stat
+import sys
 import threading
 import time
 from collections.abc import Sequence
@@ -35,7 +36,7 @@ def _hash_executor() -> ThreadPoolExecutor:
     if not _HASH_EXECUTOR:
         with _EXECUTOR_LOCK:
             if not _HASH_EXECUTOR:
-                workers = max(4, inner_worker_budget(8))
+                workers = min(16, max(8, os.process_cpu_count() or 8)) if sys.platform == "win32" else 8
                 executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="holdfast-hash")
                 atexit.register(executor.shutdown, wait=True)
                 _HASH_EXECUTOR.append(executor)
