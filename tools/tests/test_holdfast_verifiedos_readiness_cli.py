@@ -59,7 +59,7 @@ def _help_and_dispatch_controls() -> None:
         ("check-frontend-correspondence", ("--ccomp", "--no-rocq")),
         ("check-lending-loops", ("--ccomp", "--no-rocq")),
         ("check-graded-erasure", ("--ccomp", "--no-rocq")),
-        ("check-graded-core", ("--no-rocq", "--full-tree")),
+        ("check-graded-core", ("--shadow-audit", "--no-rocq", "--full-tree")),
         ("check-hygiene", ("--no-rocq",)),
         ("run-proof-transfer-trial", ("--no-rocq",)),
         ("check-extension-clients", ("--ccomp", "--no-rocq")),
@@ -214,6 +214,18 @@ def _help_and_dispatch_controls() -> None:
                 mock_gc.call_args.args == (ROOT,)
                 and mock_gc.call_args.kwargs == {"replay_rocq": False, "full_tree": True},
                 f"unexpected check-graded-core --full-tree call: {mock_gc.call_args}",
+            )
+            shadow_dir = temp_dir / "rocq-shadow"
+            code_sh, _, err_sh = _invoke(["check-graded-core", "--no-rocq", "--shadow-audit", str(shadow_dir)])
+            ensure(code_sh == 0 and not err_sh, f"check-graded-core --shadow-audit dispatch failed: {err_sh}")
+            ensure(
+                mock_gc.call_args.args == (ROOT,)
+                and mock_gc.call_args.kwargs == {
+                    "replay_rocq": False,
+                    "full_tree": False,
+                    "shadow_audit": shadow_dir,
+                },
+                f"unexpected check-graded-core --shadow-audit call: {mock_gc.call_args}",
             )
 
         hyg_rep: dict[str, object] = {"schema": 1, "item": "Q25cy", "accepted": True}

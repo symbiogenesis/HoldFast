@@ -19,6 +19,7 @@ Audits:
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -28,7 +29,15 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
-from toolchain import corpus, elaborate_types, first_slice, proofenv, rocq_cache, solver_ledger
+from toolchain import (
+    corpus,
+    elaborate_types,
+    first_slice,
+    proofenv,
+    rocq_audit_shadow,
+    rocq_cache,
+    solver_ledger,
+)
 from toolchain.hashing import file_sha256, sha256_bytes
 
 CLOSURE_UNIT = "graded_core_closure"
@@ -216,15 +225,25 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
     }
 
 
-def audit_rocq_tree(root: Path) -> dict[str, object]:
+def audit_rocq_tree(root: Path, *, shadow: Path | None = None) -> dict[str, object]:
     """Audit every tracked ``tools/rocq/*.v`` against the minimal CIC profile and empty ledger."""
     tracked = _tracked_rocq_files(root)
     if not tracked:
         raise RuntimeError(f"no tools/rocq/*.v files found under {root}")
+    sources = {rel: (root / rel).read_bytes() for rel in tracked}
+    configured = os.environ.get(rocq_audit_shadow.ENV, "")
+    if shadow is None and configured != "":
+        shadow = Path(configured)
+    if shadow is not None:
+        return rocq_audit_shadow.observe(shadow, sources, _audit_sources)
+    return _audit_sources(sources)
+
+
+def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
     carrier_importers: list[str] = []
     packet_importers: list[str] = []
-    for rel in tracked:
-        text = (root / rel).read_text(encoding="utf-8")
+    for rel, data in sources.items():
+        text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         solver_ledger.check_kernel_profile(text)
         entries = solver_ledger.ledger(text)
         if entries:
@@ -235,11 +254,11 @@ def audit_rocq_tree(root: Path) -> dict[str, object]:
         if "FirstSlice" in imports:
             packet_importers.append(rel)
     return {
-        "tracked_count": len(tracked),
-        "tracked_files": tracked,
+        "tracked_count": len(sources),
+        "tracked_files": list(sources),
         "carrier_importers": carrier_importers,
         "first_slice_importers": packet_importers,
-        "self_contained_count": len(tracked) - len(set(carrier_importers).union(packet_importers)),
+        "self_contained_count": len(sources) - len(set(carrier_importers).union(packet_importers)),
         "kernel_profile": "minimal-cic-clean",
         "solver_trust_axioms": 0,
     }
@@ -379,6 +398,7 @@ def qualify_graded_core_closure(
     *,
     replay_rocq: bool = True,
     full_tree: bool = False,
+    shadow_audit: Path | None = None,
 ) -> dict[str, object]:
     """Run all five Q25fd closure checks and return a structured qualification report."""
     closure_path = root / "tools" / "rocq" / f"{CLOSURE_UNIT}.v"
@@ -390,7 +410,7 @@ def qualify_graded_core_closure(
     if solver_ledger.ledger(closure_source):
         raise ValueError(f"{CLOSURE_UNIT}.v must not declare solver-trust axioms")
 
-    rocq_tree_audit = audit_rocq_tree(root)
+    rocq_tree_audit = audit_rocq_tree(root, shadow=shadow_audit)
     expected_carrier_digest = carrier_sha256()
     carrier_refusals = _check_carrier_refusals(root, replay_rocq=replay_rocq)
 

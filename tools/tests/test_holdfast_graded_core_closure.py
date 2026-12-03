@@ -6,9 +6,11 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import tempfile
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import first_slice
@@ -167,12 +169,117 @@ def _native_rocq_closure_replay() -> None:
     ensure(isinstance(elapsed_s, float) and elapsed_s >= 0.0, f"invalid elapsed_s: {full_tree!r}")
 
 
+def _shadow_audit_pilot() -> None:
+    from toolchain import rocq_audit_shadow
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-rocq-shadow-") as tmp:
+        workspace = Path(tmp)
+        tree = workspace / "repo"
+        rocq_dir = tree / "tools" / "rocq"
+        rocq_dir.mkdir(parents=True)
+        unit = rocq_dir / "sample_unit.v"
+        unit.write_text("From Stdlib Require Import Arith.\nDefinition ok := O.\n", encoding="utf-8")
+        shadow_dir = workspace / "shadow"
+
+        def read_runs() -> list[dict[str, object]]:
+            files = sorted(shadow_dir.glob("run-*.json"), key=lambda path: path.stat().st_mtime_ns)
+            return [cast("dict[str, object]", json.loads(path.read_text(encoding="utf-8"))) for path in files]
+
+        with patch.dict(os.environ, {rocq_audit_shadow.ENV: "", "PYTHONPATH": ""}, clear=False):
+            first = gcc.audit_rocq_tree(tree, shadow=shadow_dir)
+            second = gcc.audit_rocq_tree(tree, shadow=shadow_dir)
+            ensure(first == second and first["tracked_count"] == 1 and first["solver_trust_axioms"] == 0,
+                   f"unexpected shadow audit report: {first!r}")
+            runs = read_runs()
+            ensure(len(runs) == 2, f"expected 2 shadow run records, got {len(runs)}")
+            r1, r2 = runs
+            ensure(
+                r1["prediction"] == "miss"
+                and r1["actual_verdict"] == "passed"
+                and r1["matched"] is None
+                and r1["predicted_report_sha256"] is None
+                and isinstance(r1["actual_report_sha256"], str),
+                f"unexpected first shadow observation: {r1!r}",
+            )
+            ensure(
+                r2["prediction"] == "reuse"
+                and r2["actual_verdict"] == "passed"
+                and r2["matched"] is True
+                and r2["predicted_report_sha256"] == r2["actual_report_sha256"] == r1["actual_report_sha256"],
+                f"unexpected second shadow observation: {r2!r}",
+            )
+            key = cast("str", r1["key"])
+            passing_file = shadow_dir / f"passing-{key}.json"
+            ensure(passing_file.is_file(), "passing observation receipt was not written")
+
+            # Editing a .v file changes the input key and produces a miss.
+            unit.write_text("From Stdlib Require Import Arith.\nDefinition ok := S O.\n", encoding="utf-8")
+            gcc.audit_rocq_tree(tree, shadow=shadow_dir)
+            r3 = read_runs()[-1]
+            ensure(
+                r3["key"] != key and r3["prediction"] == "miss" and r3["matched"] is None,
+                f"edited Rocq source reused prior observation: {r3!r}",
+            )
+
+            # Corrupting the passing receipt causes a miss without suppressing the real audit.
+            passing_file.write_text("{corrupt", encoding="utf-8")
+            unit.write_text("From Stdlib Require Import Arith.\nDefinition ok := O.\n", encoding="utf-8")
+            resumed = gcc.audit_rocq_tree(tree, shadow=shadow_dir)
+            r4 = read_runs()[-1]
+            ensure(
+                resumed == first
+                and r4["prediction"] == "miss"
+                and r4["reason"] == "unusable passing observation"
+                and r4["actual_verdict"] == "passed",
+                f"corrupted shadow observation did not fall back cleanly: {r4!r}",
+            )
+
+            # A failing audit raises the real error, records failed verdict, and writes no passing entry.
+            unit.write_text("Axiom forbidden_choice : False.\n", encoding="utf-8")
+            with raises(ValueError):
+                gcc.audit_rocq_tree(tree, shadow=shadow_dir)
+            r5 = read_runs()[-1]
+            fail_key = cast("str", r5["key"])
+            ensure(
+                r5["actual_verdict"] == "failed"
+                and r5["actual_report_sha256"] is None
+                and not (shadow_dir / f"passing-{fail_key}.json").exists(),
+                f"failed audit wrote invalid passing observation: {r5!r}",
+            )
+
+            # Extra PYTHONPATH makes inputs unbound and writes no passing observation.
+            unit.write_text("From Stdlib Require Import Arith.\nDefinition clean := O.\n", encoding="utf-8")
+            pp_dir = workspace / "pythonpath_shadow"
+            with patch.dict(os.environ, {"PYTHONPATH": str(workspace)}, clear=False):
+                pp_report = gcc.audit_rocq_tree(tree, shadow=pp_dir)
+                ensure(pp_report["tracked_count"] == 1, "shadow failed to run audit under PYTHONPATH")
+            pp_runs = sorted(pp_dir.glob("run-*.json"))
+            ensure(len(pp_runs) == 1, "expected 1 shadow run under PYTHONPATH")
+            pp_obs = cast("dict[str, object]", json.loads(pp_runs[0].read_text(encoding="utf-8")))
+            ensure(
+                pp_obs["prediction"] == "miss"
+                and isinstance(pp_obs["reason"], str)
+                and "unbound inputs" in pp_obs["reason"]
+                and not list(pp_dir.glob("passing-*.json")),
+                f"unexpected PYTHONPATH shadow observation: {pp_obs!r}",
+            )
+
+            # Environment variable configuration activates shadow observation when shadow=None.
+            env_dir = workspace / "env_shadow"
+            with patch.dict(os.environ, {rocq_audit_shadow.ENV: str(env_dir)}, clear=False):
+                env_report = gcc.audit_rocq_tree(tree)
+                ensure(env_report["tracked_count"] == 1, "env shadow audit failed")
+            ensure(len(list(env_dir.glob("run-*.json"))) == 1, "env shadow audit wrote no run file")
+
+
 def cases() -> list[Case]:
     return [
         Case("graded core closure static tree audit and carrier digest checks",
              _static_audit_and_carrier_digest, lane="any"),
         Case("graded core closure prior-work positioning and CLI JSON output",
              _prior_work_and_cli, lane="any"),
+        Case("static Rocq tree audit shadow reuse observation",
+             _shadow_audit_pilot, lane="any"),
         Case("graded core closure Rocq replay, rocqchk, and seeded negative controls",
              _native_rocq_closure_replay, lane="toolchain"),
     ]

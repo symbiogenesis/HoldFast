@@ -169,6 +169,13 @@ each time. A missing or unusable baseline selects the full profile, including
 when the shared inputs change or an extra `PYTHONPATH` is set. The preview gives
 the reason for each decision. Use the full test profile for validation.
 
+To measure whether static Rocq tree-audit caching would agree with fresh runs
+without skipping any check, pass `--shadow-audit DIR` to
+`holdfast-parser check-graded-core` (or set `HOLDFAST_ROCQ_AUDIT_SHADOW=DIR`).
+Each invocation still executes the fresh static audit of every tracked
+`tools/rocq/*.v` file while recording predicted reuse vs actual verdict
+agreement and lookup/audit timings in `DIR`.
+
 ### Ante borrow comparison
 
 Rust uses rustup's `nightly-2026-11-20`. For Ante on Linux or WSL, put Cargo and a

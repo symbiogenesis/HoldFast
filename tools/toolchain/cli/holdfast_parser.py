@@ -1417,6 +1417,10 @@ def _run_check_graded_erasure(root: Path, args: argparse.Namespace) -> dict[str,
 def _run_check_graded_core(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import graded_core_closure
 
+    if args.shadow_audit is not None:
+        return graded_core_closure.qualify_graded_core_closure(
+            root, replay_rocq=not args.no_rocq, full_tree=args.full_tree, shadow_audit=args.shadow_audit,
+        )
     if args.full_tree:
         return graded_core_closure.qualify_graded_core_closure(
             root,
@@ -1838,6 +1842,12 @@ def main(argv: list[str] | None = None) -> int:
         help="qualify Q25fd mechanized graded core closure, clean-tree Rocq audit, and prior-work comparison",
     )
     c_graded_core.set_defaults(report=_run_check_graded_core)
+    c_graded_core.add_argument(
+        "--shadow-audit",
+        type=Path,
+        metavar="DIR",
+        help="measure static Rocq audit reuse predictions against real verdicts in DIR",
+    )
     c_graded_core.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_graded_core.add_argument("--full-tree", action="store_true", help="compile and rocqchk-audit every tracked tools/rocq/*.v unit from a clean tree")
     c_hygiene = commands.add_parser(
