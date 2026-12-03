@@ -25,11 +25,13 @@ _HASH_EXECUTOR: list[ThreadPoolExecutor] = []
 
 
 def inner_worker_budget(cap: int) -> int:
-    """Bound inner thread pools when running inside parallel test workers."""
+    """Keep inner heavy worker pools serial inside multi-worker test runs so ``--jobs N`` bounds concurrency."""
     cpus = os.process_cpu_count() or 1
     raw = os.environ.get(TEST_WORKERS_ENV, "")
     outer = int(raw) if raw.isdigit() and int(raw) > 0 else 1
-    return max(1, min(cap, max(1, cpus // outer)))
+    if outer > 1:
+        return 1
+    return max(1, min(cap, cpus))
 
 
 def _hash_executor() -> ThreadPoolExecutor:
