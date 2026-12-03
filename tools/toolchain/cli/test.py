@@ -9,6 +9,8 @@ See the [tool guide](../../README.md) for command usage.
 
 import argparse
 import importlib
+import json
+import math
 import multiprocessing
 import os
 import re
@@ -23,7 +25,8 @@ from io import StringIO
 from pathlib import Path
 
 from tests.harness import Case, Lane
-from toolchain import corpus, env, proofenv, sharding, test_selection, timings
+from toolchain import corpus, env, hashing, proofenv, sharding, test_selection, timings
+from toolchain.atomic import publish_report
 from toolchain.report import Reporter
 from toolchain.sharding import Shard
 
@@ -36,6 +39,7 @@ TESTS = Path(__file__).resolve().parents[2] / "tests"
 # the parent's _DECLARED source scan.
 INDEPENDENT = "INDEPENDENT_CASES"
 _DECLARED = re.compile(rf"(?m)^{INDEPENDENT} = True$")
+_TIMINGS_FORMAT = "holdfast-test-timings-v1"
 
 
 class ModuleReport(Reporter):
@@ -47,6 +51,7 @@ class ModuleReport(Reporter):
         self.skipped_slow = 0
         self.skipped_lane = 0
         self.seconds = 0.0
+        self.worker_seconds = 0.0
         self.failure_messages: list[str] = []
         self.captured_lines: list[str] = []
 
@@ -107,6 +112,9 @@ _HEAVY_RE = re.compile(
     r"|\binspection\.inspect\b|\bmath_inspection\b|\bauthoring_preview\b|\blsp_worker\b"
     r"|\bcompare_locked_packages\b|\bassurance_presets\b|\bDiagnosticSession\b"
     r"|\bparser\.cached_build\b|\bverify_in_rocq\b|\brun_repair_scenario\b"
+    r"|\bsmt_trial\b|\brelease_closure\b|\bverifiedos_handoff\b|\bproof_harness\b"
+    r"|\bcopy_service_trial\b|\bopaque_loan_trial\b|\bcheck_arithmetic\b"
+    r"|\bccomp\b|\bcompcert\b"
 )
 _CASE_RE = re.compile(r"\bCase\(")
 _SHARED_FINAL_CHECK_RE = re.compile(r"\bfinal_check\s*=")
@@ -119,12 +127,58 @@ def _module_source(name: str) -> str:
         return ""
 
 
-def _fanout_count(raw: str, total_modules: int, worker_budget: int, *, heavy: bool) -> int:
+def _timing_hints_path(baseline_root: Path | None, *, slow: bool, require_toolchain: bool) -> Path | None:
+    if baseline_root is None:
+        return None
+    profile = "slow" if slow else "default"
+    required = "-required" if require_toolchain else ""
+    return baseline_root / "out" / "test-baselines" / f"{sys.platform}-{profile}{required}-timings.json"
+
+
+def _load_timing_hints(path: Path | None) -> dict[str, float]:
+    if path is None or not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, dict) or raw.get("format") != _TIMINGS_FORMAT:
+        return {}
+    modules = raw.get("modules")
+    if not isinstance(modules, dict):
+        return {}
+    hints: dict[str, float] = {}
+    for name, seconds in modules.items():
+        if (isinstance(name, str) and isinstance(seconds, int | float)
+                and not isinstance(seconds, bool) and seconds >= 0.0 and math.isfinite(seconds)):
+            hints[name] = float(seconds)
+    return hints
+
+
+def _save_timing_hints(path: Path | None, modules: dict[str, float]) -> None:
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        publish_report(path, {"format": _TIMINGS_FORMAT, "modules": modules})
+    except OSError:
+        return
+
+
+def _fanout_count(raw: str, total_modules: int, worker_budget: int, *,
+                  heavy: bool, hint_seconds: float | None = None) -> int:
     if worker_budget <= 1 or _DECLARED.search(raw) is None or _SHARED_FINAL_CHECK_RE.search(raw) is not None:
         return 1
     case_count = len(_CASE_RE.findall(raw))
+    if case_count <= 1:
+        return 1
     if total_modules == 1:
-        return min(worker_budget, max(1, case_count))
+        return min(worker_budget, case_count)
+    if hint_seconds is not None:
+        if hint_seconds < 3.0:
+            return 1
+        slice_cap = worker_budget if total_modules <= 20 else min(worker_budget, max(4, (worker_budget * 2) // 3))
+        return min(slice_cap, case_count, max(2, math.ceil(hint_seconds / 4.0)))
     if total_modules <= 20 and worker_budget >= 8:
         if len(raw) > 40_000:
             return min(8, worker_budget, max(1, case_count))
@@ -212,6 +266,7 @@ def _run_module(name: str, slow: bool, lanes: frozenset[Lane], shard: Shard | No
         else:
             report.captured_lines.extend(lines)
     report.seconds = time.perf_counter() - started
+    report.worker_seconds = report.seconds
     return report
 
 
@@ -242,6 +297,7 @@ def _merge_reports(name: str, parts: list[ModuleReport]) -> ModuleReport:
                 seen_failures.add(message)
                 failures.append(message)
         merged.seconds = max(merged.seconds, part.seconds)
+        merged.worker_seconds += part.worker_seconds
     merged.report(name, "failure(s):", failures, ok=f"{merged.cases} case(s)")
     if merged.skipped_slow or merged.skipped_lane:
         merged.line(f"       skipped: {merged.skipped_slow} slow case(s), "
@@ -325,18 +381,28 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                     if not decision.run:
                         rep.line(f"       skip {decision.name}: {decision.reason}")
     if names:
-        default_jobs = (
-            min(8, os.process_cpu_count() or 1)
-            if sys.platform == "win32"
-            else (os.process_cpu_count() or 1)
+        default_jobs = min(
+            8 if sys.platform == "win32" else 12,
+            max(1, os.process_cpu_count() or 1),
         )
         worker_budget = jobs or default_jobs
+        timing_hints_path = _timing_hints_path(baseline_root, slow=slow, require_toolchain=require_toolchain)
+        timing_hints = _load_timing_hints(timing_hints_path) if shard is None else {}
         work_entries: list[tuple[int, int, str, Shard | None]] = []
         for module_index, name in enumerate(names):
             raw = _module_source(name) if shard is None else sources[name]
             heavy = _HEAVY_RE.search(raw) is not None
-            weight = len(raw) * (6 if heavy else 1)
-            fanout = _fanout_count(raw, len(names), worker_budget, heavy=heavy) if shard is None else 1
+            hint_seconds = timing_hints.get(name)
+            if hint_seconds is not None:
+                weight = max(1, round(hint_seconds * 1000))
+            elif timing_hints:
+                weight = max(10_000, len(raw) // 2) if heavy else max(100, len(raw) // 10)
+            else:
+                weight = len(raw) * (6 if heavy else 1)
+            fanout = (
+                _fanout_count(raw, len(names), worker_budget, heavy=heavy, hint_seconds=hint_seconds)
+                if shard is None else 1
+            )
             if fanout > 1:
                 per_slice = max(1, weight // fanout)
                 work_entries.extend(
@@ -352,11 +418,19 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         )
         scheduled_items = [(work_entries[idx][2], work_entries[idx][3]) for idx in scheduled_order]
         workers = min(worker_budget, len(scheduled_items))
-        # Use spawn on all platforms so workers never inherit live threads or module patches.
-        with ProcessPoolExecutor(max_workers=workers,
-                                 mp_context=multiprocessing.get_context("spawn")) as pool:
-            mapped = list(pool.map(partial(_run_work_item, slow=slow, lanes=lanes,
-                                           shard=shard, splits=splits), scheduled_items))
+        previous_workers = os.environ.get(hashing.TEST_WORKERS_ENV)
+        os.environ[hashing.TEST_WORKERS_ENV] = str(workers)
+        try:
+            # Use spawn on all platforms so workers never inherit live threads or module patches.
+            with ProcessPoolExecutor(max_workers=workers,
+                                     mp_context=multiprocessing.get_context("spawn")) as pool:
+                mapped = list(pool.map(partial(_run_work_item, slow=slow, lanes=lanes,
+                                               shard=shard, splits=splits), scheduled_items))
+        finally:
+            if previous_workers is None:
+                os.environ.pop(hashing.TEST_WORKERS_ENV, None)
+            else:
+                os.environ[hashing.TEST_WORKERS_ENV] = previous_workers
         grouped: dict[str, list[ModuleReport]] = {name: [] for name in names}
         restored: list[ModuleReport | None] = [None] * len(work_entries)
         for sched_pos, part in zip(scheduled_order, mapped, strict=True):
@@ -364,6 +438,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         for entry, maybe_part in zip(work_entries, restored, strict=True):
             assert maybe_part is not None  # noqa: S101
             grouped[entry[2]].append(maybe_part)
+        measured_modules: dict[str, float] = {}
         for name in names:
             part = _merge_reports(name, grouped[name])
             if part.cases and not part.findings and not part.skipped_lane:
@@ -373,11 +448,14 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             executed += part.cases
             skipped_slow += part.skipped_slow
             skipped_lane += part.skipped_lane
+            measured_modules[name] = round(part.worker_seconds, 3)
             timing_entries.append({"kind": "module", "name": name, "cases": part.cases,
                           "skipped_slow": part.skipped_slow,
                           "skipped_lane": part.skipped_lane,
                           "share": str(shard) if name in splits else None,
                           "seconds": round(part.seconds, 3)})
+        if not affected and not rep.findings and only is None and shard is None:
+            _save_timing_hints(timing_hints_path, measured_modules)
     timings.write(record, timing_entries)
     if not affected and not rep.findings and baseline_root is not None and baseline is not None:
         if snapshot is None or test_selection.capture(baseline_root, names, lanes, baseline.name) != snapshot:
@@ -415,7 +493,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--require-toolchain", action="store_true",
                         help="fail unless the native toolchain lane is available")
     parser.add_argument("--jobs", type=int,
-                        help="worker processes (default: available CPUs on Linux, capped at eight on Windows)")
+                        help="worker processes (default: available CPUs capped at twelve on Linux and eight on Windows)")
     args = parser.parse_args(argv)
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be positive")

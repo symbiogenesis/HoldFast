@@ -2,12 +2,13 @@
 """Test-selection coverage stays explicit across filters, failures, and shards."""
 
 import json
+import os
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, Lane, ensure
-from toolchain import corpus, test_selection
+from toolchain import corpus, hashing, test_selection
 from toolchain.cli import test as runner
 from toolchain.sharding import Shard
 
@@ -299,6 +300,49 @@ def _affected_baseline_lifecycle() -> None:
                "invalid baseline selected a subset of modules")
 
 
+def _timing_guided_lpt_and_worker_env() -> None:
+    scheduled: list[str] = []
+    seen_env: list[str | None] = []
+    fake_elapsed = {"test_a_first": 0.2, "test_b_slow": 20.0, "test_c_fast_heavy": 0.5}
+
+    def fake_cases(name: str, *_args: object) -> list[Case]:
+        scheduled.append(name)
+        seen_env.append(os.environ.get(hashing.TEST_WORKERS_ENV))
+        return [Case(f"{name}-{idx}", lambda: None) for idx in range(6)]
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-runner-timings-") as directory:
+        root = Path(directory)
+        hints_path = runner._timing_hints_path(root, slow=False, require_toolchain=False)
+        ensure(hints_path is not None, "timing hints path was unexpectedly None")
+        hints_path.parent.mkdir(parents=True, exist_ok=True)
+        hints_path.write_text('{"format": "broken", "modules": {"test_b_slow": "bad"}}', encoding="utf-8")
+        ensure(runner._load_timing_hints(hints_path) == {}, "corrupt timing hints did not fall back to empty")
+
+        (root / "test_a_first.py").write_text("# light\n", encoding="utf-8")
+        (root / "test_b_slow.py").write_text("INDEPENDENT_CASES = True\n" + "# Case(\n" * 6, encoding="utf-8")
+        (root / "test_c_fast_heavy.py").write_text(
+            "INDEPENDENT_CASES = True\n# rocqchk\n" + "# Case(\n" * 6, encoding="utf-8",
+        )
+        runner._save_timing_hints(hints_path, fake_elapsed)
+        ensure(runner._load_timing_hints(hints_path) == fake_elapsed, "saved timing hints did not round-trip")
+
+        prior = os.environ.get(hashing.TEST_WORKERS_ENV)
+        with (patch.object(runner, "TESTS", root),
+              patch.object(runner, "_lanes", return_value=_LANES),
+              patch.object(runner, "_load", side_effect=lambda name, *_a: fake_cases(name)),
+              patch.object(runner, "ProcessPoolExecutor") as pool,
+              patch.object(test_selection, "capture", return_value=None)):
+            pool.return_value.__enter__.return_value.map.side_effect = map
+            report = runner.run(jobs=6, baseline_root=root)
+        ensure(report.findings == 0, f"timing-guided run failed: {report.out}")
+        ensure(os.environ.get(hashing.TEST_WORKERS_ENV) == prior,
+               f"{hashing.TEST_WORKERS_ENV} leaked across runner.run()")
+        # test_b_slow (20s -> 5 slices of ~4s weight) schedules first; fast-heavy (<3s) avoids fanout.
+        ensure(scheduled[:5] == ["test_b_slow"] * 5 and scheduled.count("test_c_fast_heavy") == 1,
+               f"timing-guided LPT or fast-heavy skip mismatched: {scheduled}")
+        ensure(seen_env == ["6"] * len(scheduled), f"expected worker budget env in pool: {seen_env}")
+
+
 def cases() -> list[Case]:
     return [Case("runner reports slow and unavailable-lane skips", _filter_coverage),
             Case("runner counts only its shard's skipped cases", _shard_coverage),
@@ -308,6 +352,8 @@ def cases() -> list[Case]:
             Case("runner schedules LPT slices and merges independent fan-out", _lpt_and_fanout_merging),
             Case("runner fans out local BatchChecker modules while preserving shared final_check",
                  _fanout_batch_and_final_check_controls),
+            Case("timing-guided LPT and worker budget env stay consistent across runs",
+                 _timing_guided_lpt_and_worker_env),
             Case("affected-test capture binds working-tree inputs, runtime, lane, and profile", _affected_input_capture),
             Case("only complete passing unselected runs replace an affected-test baseline", _affected_baseline_lifecycle),
             Case("runner can require the native toolchain lane", _required_toolchain_lane),
