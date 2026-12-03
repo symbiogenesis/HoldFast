@@ -269,8 +269,10 @@ def _bounded_read_and_stat_memo_freshness() -> None:
         with patch.dict(hashing.os.environ, {}, clear=False):
             hashing.os.environ.pop(hashing.TEST_WORKERS_ENV, None)
             ensure(hashing.inner_worker_budget(4) == 4, "default inner_worker_budget capped incorrectly")
+        with patch.dict(hashing.os.environ, {hashing.TEST_WORKERS_ENV: "1"}):
+            ensure(hashing.inner_worker_budget(4) == 4, "single outer worker did not keep inner cap")
         with patch.dict(hashing.os.environ, {hashing.TEST_WORKERS_ENV: "4"}):
-            ensure(hashing.inner_worker_budget(8) == 3, "outer worker budget did not divide CPUs")
+            ensure(hashing.inner_worker_budget(8) == 1, "multi-worker run did not serialize inner pool")
         with patch.dict(hashing.os.environ, {hashing.TEST_WORKERS_ENV: "16"}):
             ensure(hashing.inner_worker_budget(8) == 1, "inner_worker_budget did not clamp to 1")
 
