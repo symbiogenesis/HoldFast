@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Span, Seq, Slots, fixed-width integer intrinsics, and expression elaboration for HoldFast."""
 
+from collections import deque
 from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain import loans
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_flow_lints import checked_operation, report, short_circuit
+from toolchain.elaborate_solver import _NEGATE_INT_FLIP, _NEGATE_NAT_FLIP
 from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
@@ -1070,6 +1072,96 @@ class _IntrinsicsMixin:
             return statement, script
         return None
 
+    def _negate_word_replay_bool(self: _Elaborator, term: _Term) -> _Term:
+        resolved = self.resolve(term)
+        head, args = self.spine(resolved)
+        if head == _constant("!") and len(args) == 1:
+            return args[0]
+        if head == _constant("||") and len(args) == 2:
+            return _apps(
+                _constant("&&"),
+                self._negate_word_replay_bool(args[0]),
+                self._negate_word_replay_bool(args[1]),
+            )
+        if head == _constant("&&") and len(args) == 2:
+            return _apps(
+                _constant("||"),
+                self._negate_word_replay_bool(args[0]),
+                self._negate_word_replay_bool(args[1]),
+            )
+        if head.kind == "const" and isinstance(head.value, str) and len(args) == 2:
+            cname = head.value
+            if cname in _NEGATE_NAT_FLIP:
+                return _apps(_constant(_NEGATE_NAT_FLIP[cname]), args[0], args[1])
+            if cname.startswith("int_"):
+                prefix, spec_name = cname.rsplit("_", 1)
+                if spec_name in _INT_SPECS:
+                    op = prefix[4:]
+                    if op in _NEGATE_INT_FLIP:
+                        return _apps(_constant(f"int_{_NEGATE_INT_FLIP[op]}_{spec_name}"), args[0], args[1])
+        return _app(_constant("!"), resolved)
+
+    def _expand_word_replay_facts(self: _Elaborator, facts: list[_Term]) -> list[_Term]:
+        """Decompose scoped Boolean facts into comparison atoms without unfolding operands."""
+        expanded: list[_Term] = []
+        seen: set[_Term] = set()
+        queue = deque(facts)
+        has_impl = False
+        impl_const = _constant("==>")
+        while queue:
+            item = self.resolve(queue.popleft())
+            if item.kind == "if" and len(item.args) == 4:
+                cond_t = item.args[1]
+                then_r = self.resolve(item.args[2])
+                else_r = self.resolve(item.args[3])
+                if then_r == _term("bool", value=0):
+                    queue.append(self._negate_word_replay_bool(cond_t))
+                    queue.append(else_r)
+                    continue
+                if else_r == _term("bool", value=0):
+                    queue.append(cond_t)
+                    queue.append(then_r)
+                    continue
+            head, args = self.spine(item)
+            if head == _constant("&&") and len(args) == 2:
+                queue.append(args[0])
+                queue.append(args[1])
+            elif head == _constant("!") and len(args) == 1:
+                inner = self.resolve(args[0])
+                neg = self._negate_word_replay_bool(inner)
+                if neg != item:
+                    queue.append(neg)
+                else:
+                    whnf_inner = self.whnf(inner)
+                    if whnf_inner != inner:
+                        queue.append(_app(_constant("!"), whnf_inner))
+            elif self._parse_cmp_fact_shape(item) is not None:
+                if item not in seen:
+                    seen.add(item)
+                    expanded.append(item)
+            else:
+                whnf_item = None if (head == impl_const and len(args) == 2) else self.whnf(item)
+                if whnf_item is not None and whnf_item != item:
+                    queue.append(whnf_item)
+                elif item not in seen:
+                    seen.add(item)
+                    expanded.append(item)
+                    if head == impl_const and len(args) == 2:
+                        has_impl = True
+                    queue.extend(self._slots_predicate_components(head, args))
+            if not queue and has_impl:
+                has_impl = False
+                for f_item in expanded:
+                    fh, fa = self.spine(f_item)
+                    if fh == impl_const and len(fa) == 2:
+                        ant = self.resolve(fa[0])
+                        con = self.resolve(fa[1])
+                        if (ant in seen or self.whnf(ant) in seen) and con not in seen:
+                            seen.add(con)
+                            queue.append(con)
+                            has_impl = True
+        return expanded
+
     def _symbolic_word_equation(
         self: _Elaborator, operation: str, spec: _IntSpec, operands: tuple[_Term, ...],
         variables: set[int], facts: list[_Term], equality: str, node: Node,
@@ -1078,19 +1170,48 @@ class _IntrinsicsMixin:
         signed_sum = spec.signed and operation in {"add", "sub"}
         if spec.signed:
             supported.add("neg")
-        if operation not in supported or any(
-            term.kind != "var" and self._word_replay_literal(term) is None for term in operands
-        ):
+        if operation not in supported:
             raise self.fail("unsupported", "symbolic word replay requires supported primitives on word variables or literals", node)
+
+        operand_specs = (spec, _INT_SPECS["usize"]) if operation in {"shr", "wrap_shl"} else (spec,) * len(operands)
+        replay_vars: dict[int, _IntSpec] = {}
+        abstracted: dict[_Term, _Term] = {}
+        fresh_base = max(self.serial, max(variables, default=-1) + 1)
+        abstracted_operands: list[_Term] = []
+        for operand, op_spec in zip(operands, operand_specs, strict=True):
+            resolved = self.resolve(operand)
+            if resolved.kind == "var":
+                var = cast("int", resolved.value)
+                shape = self._int_spec(self.types[var])
+                if shape is None:
+                    raise self.fail("unsupported", "symbolic word replay requires represented word operands", node)
+                replay_vars[var] = shape
+                abstracted_operands.append(resolved)
+            elif self._word_replay_literal(resolved) is not None:
+                abstracted_operands.append(resolved)
+            else:
+                replacement = abstracted.get(resolved)
+                if replacement is None:
+                    fresh_id = fresh_base + len(abstracted)
+                    replacement = _term("var", value=fresh_id)
+                    abstracted[resolved] = replacement
+                    replay_vars[fresh_id] = op_spec
+                abstracted_operands.append(replacement)
+
+        if abstracted:
+            abs_ordinary = _apps(_constant(f"int_{operation}_{spec.name}"), *abstracted_operands)
+            abs_raw = self.render(abs_ordinary)
+            abs_args = " ".join(self.render(arg) for arg in abstracted_operands)
+            checked_op = "holdfast_checked_wrap_shl" if operation == "wrap_shl" else f"holdfast_int_chk_{operation}"
+            abs_checked = f"({checked_op} {spec.tag} {abs_args})"
+            equality = f"{abs_checked} = holdfast_Result_Ok (holdfast_int {spec.tag}) holdfast_ArithmeticError {abs_raw}"
 
         binders = []
         arguments = []
         steps = []
         reductions: dict[str, int] = {}
-        for var in sorted(variables):
-            shape = self._int_spec(self.types[var])
-            if shape is None:
-                raise self.fail("unsupported", "symbolic word replay requires represented word operands", node)
+        for var in sorted(replay_vars):
+            shape = replay_vars[var]
             name = f"holdfast_v{var}"
             binders.append(f"({name} : holdfast_int {shape.tag})")
             arguments.append(name)
@@ -1109,28 +1230,61 @@ class _IntrinsicsMixin:
                 else:
                     reductions[f"HoldFastWordReplay.unsigned {shape.tag} {self.render(term)}"] = cast("int", value.value) % (1 << shape.bits)
 
-        for term in operands:
+        for term in abstracted_operands:
             record_literal(term)
+
+        rewrite_map = dict(abstracted)
+        if abstracted:
+            whnf_counts: dict[_Term, int] = {}
+            whnf_terms: dict[_Term, _Term] = {}
+            for expr, replacement in abstracted.items():
+                w_expr = self.whnf(expr)
+                if (
+                    w_expr != expr
+                    and w_expr not in abstracted
+                    and w_expr.kind != "var"
+                    and self._word_replay_literal(w_expr) is None
+                ):
+                    whnf_counts[w_expr] = whnf_counts.get(w_expr, 0) + 1
+                    whnf_terms[w_expr] = replacement
+            for w_expr, count in whnf_counts.items():
+                if count == 1:
+                    rewrite_map[w_expr] = whnf_terms[w_expr]
+
+        def rewrite_term(term: _Term) -> _Term:
+            if not rewrite_map:
+                return term
+            resolved = self.resolve(term)
+            if resolved in rewrite_map:
+                return rewrite_map[resolved]
+            if not resolved.args or resolved.kind in {"pi", "lam", "let", "fix"}:
+                return resolved
+            new_args = tuple(rewrite_term(arg) for arg in resolved.args)
+            if all(na is oa for na, oa in zip(new_args, resolved.args, strict=True)):
+                return resolved
+            return _Term(resolved.kind, resolved.value, new_args)
+
         premises = []
-        pending = list(facts)
-        while pending:
-            fact = pending.pop()
-            head, children = self.spine(fact)
-            if head == _constant("&&"):
-                pending.extend(children)
-                continue
-            comparison = self._parse_cmp_fact(fact)
-            if comparison is None or not self.free(fact) <= variables:
+        replay_var_set = set(replay_vars)
+        seen_premises: set[tuple[str, _IntSpec, _Term, _Term]] = set()
+        for fact in self._expand_word_replay_facts(facts):
+            rewritten = rewrite_term(fact)
+            comparison = self._parse_cmp_fact_shape(rewritten)
+            if comparison is None or not self.free(rewritten) <= replay_var_set:
                 continue
             op, shape, left, right = comparison
             if shape is None or (shape.signed and not signed_sum and op not in {"ne", "eq"}) or any(
                 term.kind != "var" and self._word_replay_literal(term) is None for term in (left, right)
             ):
                 continue
+            cmp_key = (op, shape, left, right)
+            if cmp_key in seen_premises:
+                continue
+            seen_premises.add(cmp_key)
             record_literal(left)
             record_literal(right)
             name = f"G{len(premises)}"
-            premises.append(f"{self.render(fact)} = true")
+            premises.append(f"{self.render(rewritten)} = true")
             arguments.append(name)
             if op in {"ne", "eq"}:
                 lemma = "eqv" if op == "eq" else "ne"
