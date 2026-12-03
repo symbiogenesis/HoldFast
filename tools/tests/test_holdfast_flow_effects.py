@@ -233,6 +233,11 @@ public Nat PreserveFrame(ref Nat x, Nat delta)
     return x;
 }
 
+public Unit Replace(ref Nat x, Nat value) effects writes(x), !reads(x) {
+    effects (!reads(x)) { x = value; }
+    return;
+}
+
 public Nat ReturningScope(ref Nat x)
     effects reads(x), !calls(RawPrint)
     ensures result == x + 1
@@ -276,6 +281,11 @@ public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
         (
             "forbidden-call-in-block",
             "public Nat Bad(Nat x) effects calls(RawPrint) { var Nat y = 0; effects (!calls(RawPrint)) { y = RawPrint(x); } return y; }",
+            "type",
+        ),
+        (
+            "compound-assignment-reads-the-old-value",
+            "public Unit Bad(ref Nat x) effects writes(x) { effects (!reads(x)) { x += 1; } return; }",
             "type",
         ),
         (

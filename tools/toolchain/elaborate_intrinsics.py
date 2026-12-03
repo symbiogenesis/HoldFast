@@ -3340,6 +3340,12 @@ class _IntrinsicsMixin:
         if value_type.kind != "pi":
             raise self.fail("type", "invalid record method receiver parameter", node)
         term = _app(term, recv_b.term)
+        if (recv_node is not None and rmethod.method_const in self.callable_has_effects
+                and not rmethod.reads_receiver and not rmethod.writes_receiver):
+            place = self._unwrap_group(recv_node)
+            if place["kind"] == "name":
+                self.unread_loan_sites.add(runtime_site(place))
+                self.unread_loan_applications.add(term)
         value_type = self.substitute(value_type.args[1], cast("int", value_type.value), recv_b.term)
         if not call_args and rmethod.method_const in self.callable_preconditions:
             _, partial_args = self.spine(term)

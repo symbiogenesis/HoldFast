@@ -3213,6 +3213,12 @@ class _DeclarationsMixin:
             if ident in candidates and ident not in active_shadow and runtime_site(node) not in self.unread_loan_sites:
                 return {ident}
             return set()
+        if kind == "assignment":
+            reads = self._collect_runtime_read_names(self.node(node["value"]), candidates, active_shadow)
+            target = self._unwrap_group(self.node(node["target"]))
+            if target["kind"] != "name" or cast("Node", node["operator"])["text"] != "=":
+                reads |= self._collect_runtime_read_names(target, candidates, active_shadow)
+            return reads
         if kind == "block":
             found: set[str] = set()
             block_shadow = set(active_shadow)
@@ -3233,16 +3239,6 @@ class _DeclarationsMixin:
                     if isinstance(stmt.get("else"), dict):
                         found |= self._collect_runtime_read_names(
                             self.node(stmt["else"]), candidates, block_shadow
-                        )
-                elif skind == "assign":
-                    target = self._unwrap_group(self.node(stmt["target"]))
-                    if target.get("kind") != "name":
-                        found |= self._collect_runtime_read_names(
-                            target, candidates, block_shadow
-                        )
-                    if isinstance(stmt.get("value"), dict):
-                        found |= self._collect_runtime_read_names(
-                            self.node(stmt["value"]), candidates, block_shadow
                         )
                 else:
                     found |= self._collect_runtime_read_names(stmt, candidates, block_shadow)

@@ -2063,11 +2063,7 @@ class _StatementsMixin:
                 )
             read_candidates = set(extended) - self.uninitialized_out_params
             ast_reads = self._collect_runtime_read_names(body_block, read_candidates)
-            block_reads = local_reads | ast_reads | {
-                name
-                for name in read_candidates
-                if name in after_env and after_env[name].term != extended[name].term
-            }
+            block_reads = local_reads | ast_reads
             if violated := block_reads & parsed.forbid_reads:
                 raise self.fail(
                     "type",

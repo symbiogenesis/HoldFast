@@ -418,8 +418,11 @@ public Result<PacketView<'input>, ParseError> ParsePrefix(in Span<byte> input)
 The `ref` view mode preserves base, length and permissions. Contracts state
 content facts only. Every preset requires proof of exported `requires` and
 `ensures`. Effects union reads, writes and named calls and charge the bound
-at each call, mapping callee parameters to actual places. A restored write
-still counts. The first release requires explicit closed bounds
+at each call, mapping callee parameters to actual places. Passing a named
+loan or receiver to a checked helper that never accesses it contributes no
+read. Assigning a fresh value to a scalar place counts as a write. A compound
+assignment also reads the previous value, and restoring a value still counts
+as a write. The first release requires explicit closed bounds
 on package exports. Private helpers and methods can infer receiver, parameter
 and callback effects. Package-internal helpers carry their checked footprints
 across sibling modules. [Package effect contracts](first-release.md#package-effect-contracts)

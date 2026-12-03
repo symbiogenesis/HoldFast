@@ -448,6 +448,31 @@ public Nat Run(in Nat a, ref Nat b) effects none {
             ensure(expected in actual.exception.message, f"a real read escaped the forwarder: {actual.exception}")
 
 
+def _unread_record_receiver() -> None:
+    source = b"""module UnreadReceiver;
+public record Counter(Nat Value) {
+    private Nat Default() => 7;
+}
+private Nat Forward(in Counter counter) => counter.Default();
+public Nat Run(ref Counter counter) effects none {
+    effects (!reads(counter)) {
+        counter.Default();
+        return Forward(in counter);
+    }
+}
+"""
+    with parser.cached_build(ROOT) as compiled:
+        def check(program: bytes) -> None:
+            elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True))
+
+        check(source)
+        for program in (source.replace(b"=> 7;", b"=> Value;"),
+                        source.replace(b"return Forward(in counter);", b"return counter.Value;")):
+            with raises(HoldFastError) as refused:
+                check(program)
+            ensure("reads 'counter'" in refused.exception.message, f"missed receiver read: {refused.exception}")
+
+
 def cases() -> list[Case]:
     return [Case("locked internal effect refactor preserves an opaque importing proof", _locked_refactor,
                  lane="toolchain"),
@@ -459,4 +484,5 @@ def cases() -> list[Case]:
                  lane="toolchain"),
             Case("locked record effects retain receiver reads when discarding results", _locked_record_receiver_read,
                  lane="toolchain"),
-            Case("forwarding an unused loan preserves an empty footprint", _forwarded_loan_reads, lane="toolchain")]
+            Case("forwarding an unused loan preserves an empty footprint", _forwarded_loan_reads, lane="toolchain"),
+            Case("an unread record receiver preserves an empty footprint", _unread_record_receiver, lane="toolchain")]
