@@ -18,12 +18,14 @@ import threading
 import time
 import unicodedata
 from collections.abc import Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import TextIO, cast
 
 from toolchain import corpus, elaborate, parser, proofenv, rocq_cache, solver_ledger
 from toolchain.ast import position as source_position
-from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.atomic import atomic_path
+from toolchain.hashing import file_sha256, inner_worker_budget, sha256_bytes
 from toolchain.jsonutil import exceeds_nesting, finite_float, unique_object
 
 MAX_MCP_LINE_BYTES = 1_048_576
@@ -864,6 +866,7 @@ def verify_candidate_proof(
     *,
     replay_rocq: bool = True,
     support_units: Sequence[tuple[str, bytes]] = (),
+    check_kernel: bool = True,
 ) -> dict[str, object]:
     """Verify a candidate proof behind HoldFast's license, kernel-profile, digest, and ``rocqchk`` firewall."""
     if not module_name.strip() or not theorem_name.strip():
@@ -1040,76 +1043,36 @@ def verify_candidate_proof(
         tuple((name, sha256_bytes(data)) for name, data in support_units),
     )
     expected_digest: str | None = None
+    ref_cache_file: Path | None = None
     if unpatched and comp_digest is not None:
         with _PROOF_CACHE_LOCK:
             expected_digest = _REF_STATEMENT_DIGESTS.get(ref_key)
+        if (compile_root := rocq_cache.compile_cache_root()) is not None:
+            ref_cache_key = json.dumps(
+                [
+                    comp_digest,
+                    list(compiler[1:]),
+                    preamble,
+                    module_name,
+                    has_module_wrapper,
+                    theorem_name,
+                    expected_statement,
+                    [[name, sha256_bytes(data)] for name, data in support_units],
+                ],
+                separators=(",", ":"),
+            ).encode("utf-8")
+            ref_cache_file = compile_root / "proof-harness-refs" / f"{sha256_bytes(ref_cache_key)}.txt"
+            if expected_digest is None and ref_cache_file.is_file():
+                try:
+                    cached_text = ref_cache_file.read_text(encoding="utf-8").strip()
+                except OSError:
+                    cached_text = ""
+                if _HEX_64_RE.fullmatch(cached_text) is not None:
+                    expected_digest = cached_text
+                    with _PROOF_CACHE_LOCK:
+                        _REF_STATEMENT_DIGESTS[ref_key] = expected_digest
 
-    # 3a. Reference statement digest via STATEMENT_AUDIT_MARKER + parse_full_audit (memoized).
-    if expected_digest is None:
-        with tempfile.TemporaryDirectory(prefix="holdfast-harness-ref-") as ref_tmp:
-            ref_dir = Path(ref_tmp)
-            for sup_name, sup_bytes in support_units:
-                sup_file = sup_name if sup_name.endswith(".v") else f"{sup_name}.v"
-                (ref_dir / sup_file).write_bytes(sup_bytes)
-                sup_res = _compile_unit_cold(compiler, ref_dir, sup_file, env)
-                if sup_res.returncode != 0:
-                    elapsed = time.perf_counter() - t_machine_start
-                    return _refusal_verdict(
-                        module_name,
-                        theorem_name,
-                        "rocq_compile_error",
-                        f"support unit {sup_file} failed to compile: {(sup_res.stderr or sup_res.stdout).strip()}",
-                        machine_wall_seconds=elapsed,
-                    )
-            (ref_dir / unit_filename).write_text(ref_source, encoding="utf-8", newline="\n")
-            ref_unit = _compile_unit_cold(compiler, ref_dir, unit_filename, env)
-            if ref_unit.returncode != 0:
-                elapsed = time.perf_counter() - t_machine_start
-                return _refusal_verdict(
-                    module_name,
-                    theorem_name,
-                    "invalid_expected_statement",
-                    f"expected_statement failed to elaborate in Rocq: {(ref_unit.stderr or ref_unit.stdout).strip()}",
-                    machine_wall_seconds=elapsed,
-                )
-            ref_audit_src = (
-                f"{import_stmt}\n"
-                "Set Printing All.\n"
-                "Definition holdfast_ref_closed : Corelib.Init.Datatypes.unit := Corelib.Init.Datatypes.tt.\n"
-                "Print Assumptions holdfast_ref_closed.\n"
-                f"Inductive {solver_ledger.STATEMENT_AUDIT_TYPE} := {solver_ledger.STATEMENT_AUDIT_MARKER}.\n"
-                f"Check {solver_ledger.STATEMENT_AUDIT_MARKER}.\n"
-                f"Check @{theorem_name}.\n"
-            )
-            (ref_dir / "RefAudit.v").write_text(ref_audit_src, encoding="utf-8", newline="\n")
-            ref_audit = _compile_unit_cold(compiler, ref_dir, "RefAudit.v", env)
-            if ref_audit.returncode != 0:
-                elapsed = time.perf_counter() - t_machine_start
-                return _refusal_verdict(
-                    module_name,
-                    theorem_name,
-                    "invalid_expected_statement",
-                    f"expected_statement failed to elaborate in Rocq: {(ref_audit.stderr or ref_audit.stdout).strip()}",
-                    machine_wall_seconds=elapsed,
-                )
-            try:
-                _, expected_digest = solver_ledger.parse_full_audit(
-                    ref_audit.stdout, 1, module_name, (),
-                )
-            except ValueError as err:
-                elapsed = time.perf_counter() - t_machine_start
-                return _refusal_verdict(
-                    module_name,
-                    theorem_name,
-                    "invalid_expected_statement",
-                    str(err),
-                    machine_wall_seconds=elapsed,
-                )
-        if unpatched and comp_digest is not None:
-            with _PROOF_CACHE_LOCK:
-                _REF_STATEMENT_DIGESTS[ref_key] = expected_digest
-
-    # 3b. Cold candidate compilation, Print Assumptions, Check @theorem, and rocqchk.
+    # 3a. Cold candidate compilation, Print Assumptions, Check @theorem, and optional rocqchk.
     with tempfile.TemporaryDirectory(prefix="holdfast-harness-cand-") as cand_tmp:
         cand_dir = Path(cand_tmp)
         support_stems: list[str] = []
@@ -1125,7 +1088,7 @@ def verify_candidate_proof(
                     theorem_name,
                     "rocq_compile_error",
                     f"support unit {sup_file} failed to compile: {(sup_res.stderr or sup_res.stdout).strip()}",
-                    expected_digest=expected_digest,
+                    expected_digest=expected_digest or "",
                     machine_wall_seconds=elapsed,
                 )
         (cand_dir / unit_filename).write_text(candidate_source, encoding="utf-8", newline="\n")
@@ -1137,7 +1100,7 @@ def verify_candidate_proof(
                 theorem_name,
                 "rocq_compile_error",
                 f"candidate proof failed to compile: {(cand_compile.stderr or cand_compile.stdout).strip()}",
-                expected_digest=expected_digest,
+                expected_digest=expected_digest or "",
                 machine_wall_seconds=elapsed,
             )
 
@@ -1151,7 +1114,7 @@ def verify_candidate_proof(
                 theorem_name,
                 "rocq_compile_error",
                 f"candidate audit script failed: {(cand_audit.stderr or cand_audit.stdout).strip()}",
-                expected_digest=expected_digest,
+                expected_digest=expected_digest or "",
                 machine_wall_seconds=elapsed,
             )
 
@@ -1166,7 +1129,7 @@ def verify_candidate_proof(
                 theorem_name,
                 _classify_firewall_error(str(err)),
                 str(err),
-                expected_digest=expected_digest,
+                expected_digest=expected_digest or "",
                 machine_wall_seconds=elapsed,
             )
 
@@ -1178,10 +1141,82 @@ def verify_candidate_proof(
                 theorem_name,
                 "altered_statement",
                 f"checked target list {checked_targets!r} did not match {[solver_ledger.STATEMENT_AUDIT_MARKER, theorem_name]!r}",
-                expected_digest=expected_digest,
+                expected_digest=expected_digest or "",
                 candidate_digest=cand_digest,
                 machine_wall_seconds=elapsed,
             )
+
+        # 3b. Reference statement digest via STATEMENT_AUDIT_MARKER + parse_full_audit (memoized in memory and on disk).
+        if expected_digest is None:
+            with tempfile.TemporaryDirectory(prefix="holdfast-harness-ref-") as ref_tmp:
+                ref_dir = Path(ref_tmp)
+                for sup_name, sup_bytes in support_units:
+                    sup_file = sup_name if sup_name.endswith(".v") else f"{sup_name}.v"
+                    (ref_dir / sup_file).write_bytes(sup_bytes)
+                    sup_res = _compile_unit_cold(compiler, ref_dir, sup_file, env)
+                    if sup_res.returncode != 0:
+                        elapsed = time.perf_counter() - t_machine_start
+                        return _refusal_verdict(
+                            module_name,
+                            theorem_name,
+                            "rocq_compile_error",
+                            f"support unit {sup_file} failed to compile: {(sup_res.stderr or sup_res.stdout).strip()}",
+                            machine_wall_seconds=elapsed,
+                        )
+                (ref_dir / unit_filename).write_text(ref_source, encoding="utf-8", newline="\n")
+                ref_unit = _compile_unit_cold(compiler, ref_dir, unit_filename, env)
+                if ref_unit.returncode != 0:
+                    elapsed = time.perf_counter() - t_machine_start
+                    return _refusal_verdict(
+                        module_name,
+                        theorem_name,
+                        "invalid_expected_statement",
+                        f"expected_statement failed to elaborate in Rocq: {(ref_unit.stderr or ref_unit.stdout).strip()}",
+                        machine_wall_seconds=elapsed,
+                    )
+                ref_audit_src = (
+                    f"{import_stmt}\n"
+                    "Set Printing All.\n"
+                    "Definition holdfast_ref_closed : Corelib.Init.Datatypes.unit := Corelib.Init.Datatypes.tt.\n"
+                    "Print Assumptions holdfast_ref_closed.\n"
+                    f"Inductive {solver_ledger.STATEMENT_AUDIT_TYPE} := {solver_ledger.STATEMENT_AUDIT_MARKER}.\n"
+                    f"Check {solver_ledger.STATEMENT_AUDIT_MARKER}.\n"
+                    f"Check @{theorem_name}.\n"
+                )
+                (ref_dir / "RefAudit.v").write_text(ref_audit_src, encoding="utf-8", newline="\n")
+                ref_audit = _compile_unit_cold(compiler, ref_dir, "RefAudit.v", env)
+                if ref_audit.returncode != 0:
+                    elapsed = time.perf_counter() - t_machine_start
+                    return _refusal_verdict(
+                        module_name,
+                        theorem_name,
+                        "invalid_expected_statement",
+                        f"expected_statement failed to elaborate in Rocq: {(ref_audit.stderr or ref_audit.stdout).strip()}",
+                        machine_wall_seconds=elapsed,
+                    )
+                try:
+                    _, expected_digest = solver_ledger.parse_full_audit(
+                        ref_audit.stdout, 1, module_name, (),
+                    )
+                except ValueError as err:
+                    elapsed = time.perf_counter() - t_machine_start
+                    return _refusal_verdict(
+                        module_name,
+                        theorem_name,
+                        "invalid_expected_statement",
+                        str(err),
+                        machine_wall_seconds=elapsed,
+                    )
+            if unpatched and comp_digest is not None:
+                with _PROOF_CACHE_LOCK:
+                    _REF_STATEMENT_DIGESTS[ref_key] = expected_digest
+                if ref_cache_file is not None:
+                    try:
+                        ref_cache_file.parent.mkdir(parents=True, exist_ok=True)
+                        with atomic_path(ref_cache_file) as pending:
+                            pending.write_text(expected_digest, encoding="utf-8")
+                    except OSError:
+                        pass
 
         if cand_digest != expected_digest:
             elapsed = time.perf_counter() - t_machine_start
@@ -1196,26 +1231,28 @@ def verify_candidate_proof(
                 machine_wall_seconds=elapsed,
             )
 
-        try:
-            chk_axioms = rocq_cache.check_kernel(
-                cand_dir,
-                [*support_stems, unit_stem],
-                allowed_axioms=(),
-                isolate=True,
-                use_cache=False,
-            )
-        except (ValueError, RuntimeError, subprocess.SubprocessError) as err:
-            elapsed = time.perf_counter() - t_machine_start
-            return _refusal_verdict(
-                module_name,
-                theorem_name,
-                _classify_firewall_error(str(err)),
-                f"rocqchk refused candidate unit: {err}",
-                expected_digest=expected_digest,
-                candidate_digest=cand_digest,
-                assumptions=reported_axioms,
-                machine_wall_seconds=elapsed,
-            )
+        chk_axioms: list[str] = []
+        if check_kernel:
+            try:
+                chk_axioms = rocq_cache.check_kernel(
+                    cand_dir,
+                    [*support_stems, unit_stem],
+                    allowed_axioms=(),
+                    isolate=True,
+                    use_cache=False,
+                )
+            except (ValueError, RuntimeError, subprocess.SubprocessError) as err:
+                elapsed = time.perf_counter() - t_machine_start
+                return _refusal_verdict(
+                    module_name,
+                    theorem_name,
+                    _classify_firewall_error(str(err)),
+                    f"rocqchk refused candidate unit: {err}",
+                    expected_digest=expected_digest,
+                    candidate_digest=cand_digest,
+                    assumptions=reported_axioms,
+                    machine_wall_seconds=elapsed,
+                )
 
     elapsed = time.perf_counter() - t_machine_start
     return {
@@ -1322,6 +1359,7 @@ def golf_proof(
         candidate_source,
         replay_rocq=replay_rocq,
         support_units=support_units,
+        check_kernel=False,
     )
     machine_wall = float(cast("float", base_verdict["machine_wall_seconds"]))
     if not base_verdict["accepted"]:
@@ -1369,6 +1407,7 @@ def golf_proof(
             candidate_text,
             replay_rocq=replay_rocq,
             support_units=support_units,
+            check_kernel=False,
         )
         machine_wall += float(cast("float", verdict["machine_wall_seconds"]))
         if (
@@ -1434,6 +1473,47 @@ def golf_proof(
     if compact_body and len(_replace_proof_body(candidate_source, body_start, body_end, compact_body).encode("utf-8")) < len(best_source.encode("utf-8")):
         try_candidate(compact_body)
 
+    final_assumptions: list[str] = []
+    final_rocqchk_axioms: list[str] = []
+    final_digest = baseline_digest
+    if replay_rocq:
+        final_verdict = verify_candidate_proof(
+            module_name,
+            theorem_name,
+            expected_statement,
+            best_source,
+            replay_rocq=True,
+            support_units=support_units,
+            check_kernel=True,
+        )
+        machine_wall += float(cast("float", final_verdict["machine_wall_seconds"]))
+        if (
+            not final_verdict["accepted"]
+            or final_verdict["assumptions"] != []
+            or final_verdict["rocqchk_axioms"] != []
+            or final_verdict["statement_sha256"] != baseline_digest
+        ):
+            total_elapsed = time.perf_counter() - t_total_start
+            agent_loop = max(0.0, total_elapsed - machine_wall)
+            return {
+                **final_verdict,
+                "accepted": False,
+                "golfed": False,
+                "baseline_bytes": len(candidate_source.encode("utf-8")),
+                "golfed_bytes": len(candidate_source.encode("utf-8")),
+                "bytes_saved": 0,
+                "baseline_steps": len(baseline_steps),
+                "golfed_steps": len(best_steps),
+                "attempts": attempts,
+                "accepted_attempts": accepted_attempts,
+                "golfed_source": candidate_source,
+                "machine_wall_seconds": round(machine_wall, 6),
+                "agent_loop_seconds": round(agent_loop, 6),
+            }
+        final_assumptions = cast("list[str]", final_verdict["assumptions"])
+        final_rocqchk_axioms = cast("list[str]", final_verdict["rocqchk_axioms"])
+        final_digest = str(final_verdict["statement_sha256"])
+
     baseline_bytes = len(candidate_source.encode("utf-8"))
     golfed_bytes = len(best_source.encode("utf-8"))
     total_elapsed = time.perf_counter() - t_total_start
@@ -1444,10 +1524,10 @@ def golf_proof(
         "golfed": golfed_bytes < baseline_bytes,
         "module": module_name,
         "theorem": theorem_name,
-        "statement_sha256": baseline_digest,
-        "expected_statement_sha256": baseline_digest,
-        "assumptions": [],
-        "rocqchk_axioms": [],
+        "statement_sha256": final_digest,
+        "expected_statement_sha256": final_digest,
+        "assumptions": final_assumptions,
+        "rocqchk_axioms": final_rocqchk_axioms,
         "baseline_bytes": baseline_bytes,
         "golfed_bytes": golfed_bytes,
         "bytes_saved": baseline_bytes - golfed_bytes,
@@ -1485,8 +1565,7 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
     if cast("int", premises["count"]) < 1:
         raise RuntimeError("premise search returned no matches for packet_span_layout query")
 
-    # 2. ProofCoder-style continuous reasoning + premise search + proof golfing over representative fixtures.
-    # Fixture A: Multi-step span arithmetic theorem golfed down to a compact zero-axiom proof.
+    # 2. ProofCoder-style continuous reasoning + premise search + proof golfing, plus adversarial refusals.
     fixture_a_mod = "HarnessSpanBounds"
     fixture_a_thm = "span_bound_add"
     fixture_a_stmt = "forall a b c : nat, a <= b -> b + c <= a + c + (b - a)"
@@ -1507,27 +1586,10 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
         "Qed.\n"
         f"End {fixture_a_mod}.\n"
     )
-    golf_a = golf_proof(
-        fixture_a_mod,
-        fixture_a_thm,
-        fixture_a_stmt,
-        fixture_a_verbose,
-        replay_rocq=replay_rocq,
-    )
-    machine_wall += float(cast("float", golf_a["machine_wall_seconds"]))
-    agent_loop += float(cast("float", golf_a["agent_loop_seconds"]))
-    if not golf_a["accepted"]:
-        raise RuntimeError(f"fixture A failed verification: {golf_a['error']}")
-    if replay_rocq and not golf_a["golfed"]:
-        raise RuntimeError("fixture A was not golfed down to a shorter proof")
 
-    # Fixture B: Continuous-reasoning repair iteration (initial attempt fails -> premise search -> repaired -> golfed).
     fixture_b_mod = "HarnessNatZero"
     fixture_b_thm = "add_zero_right_comm"
     fixture_b_stmt = "forall n m : nat, (n + 0) + m = m + n"
-
-    t_agent = time.perf_counter()
-    repair_premises = search_premises(resolved_root, "nat add zero commutativity", limit=5)
     broken_candidate = (
         "From Stdlib Require Import Arith Lia.\n"
         f"Module {fixture_b_mod}.\n"
@@ -1537,16 +1599,6 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
         "Qed.\n"
         f"End {fixture_b_mod}.\n"
     )
-    agent_loop += time.perf_counter() - t_agent
-
-    failed_attempt = verify_candidate_proof(
-        fixture_b_mod, fixture_b_thm, fixture_b_stmt, broken_candidate, replay_rocq=replay_rocq,
-    )
-    machine_wall += float(cast("float", failed_attempt["machine_wall_seconds"]))
-    if replay_rocq and failed_attempt["accepted"]:
-        raise RuntimeError("broken reflexivity candidate unexpectedly passed Rocq verification")
-
-    t_agent = time.perf_counter()
     repaired_candidate = (
         "From Stdlib Require Import Arith Lia.\n"
         f"Module {fixture_b_mod}.\n"
@@ -1560,33 +1612,32 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
         "Qed.\n"
         f"End {fixture_b_mod}.\n"
     )
-    agent_loop += time.perf_counter() - t_agent
 
-    golf_b = golf_proof(
-        fixture_b_mod,
-        fixture_b_thm,
-        fixture_b_stmt,
-        repaired_candidate,
-        replay_rocq=replay_rocq,
-    )
-    machine_wall += float(cast("float", golf_b["machine_wall_seconds"]))
-    agent_loop += float(cast("float", golf_b["agent_loop_seconds"]))
-    if not golf_b["accepted"]:
-        raise RuntimeError(f"fixture B failed verification: {golf_b['error']}")
+    def run_fixture_a() -> dict[str, object]:
+        return golf_proof(
+            fixture_a_mod,
+            fixture_a_thm,
+            fixture_a_stmt,
+            fixture_a_verbose,
+            replay_rocq=replay_rocq,
+        )
 
-    # Cold search-off final replay of the golfed proof for Fixture A.
-    final_replay_a = verify_candidate_proof(
-        fixture_a_mod,
-        fixture_a_thm,
-        fixture_a_stmt,
-        str(golf_a["golfed_source"]),
-        replay_rocq=replay_rocq,
-    )
-    machine_wall += float(cast("float", final_replay_a["machine_wall_seconds"]))
-    if not final_replay_a["accepted"] or final_replay_a["statement_sha256"] != golf_a["statement_sha256"]:
-        raise RuntimeError("cold replay of golfed fixture A failed or altered statement digest")
+    def run_fixture_b() -> tuple[dict[str, object], dict[str, object], dict[str, object], float]:
+        t_b = time.perf_counter()
+        repair_premises = search_premises(resolved_root, "nat add zero commutativity", limit=5)
+        b_agent = time.perf_counter() - t_b
+        failed_attempt = verify_candidate_proof(
+            fixture_b_mod, fixture_b_thm, fixture_b_stmt, broken_candidate, replay_rocq=replay_rocq,
+        )
+        golf_b = golf_proof(
+            fixture_b_mod,
+            fixture_b_thm,
+            fixture_b_stmt,
+            repaired_candidate,
+            replay_rocq=replay_rocq,
+        )
+        return repair_premises, failed_attempt, golf_b, b_agent
 
-    # 3. Four required adversarial refusals.
     adversarial_cases = {
         "admitted_proof": (
             "From Stdlib Require Import Arith Lia.\n"
@@ -1620,15 +1671,52 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
         ),
     }
 
-    refusal_results: dict[str, dict[str, object]] = {}
-    for label, bad_source in adversarial_cases.items():
-        verdict = verify_candidate_proof(
+    def run_adversarial(bad_source: str) -> dict[str, object]:
+        return verify_candidate_proof(
             fixture_a_mod,
             fixture_a_thm,
             fixture_a_stmt,
             bad_source,
             replay_rocq=replay_rocq,
         )
+
+    workers = inner_worker_budget(4) if replay_rocq else 1
+    adv_verdicts: dict[str, dict[str, object]] = {}
+    if workers >= 2:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            fut_a = pool.submit(run_fixture_a)
+            fut_b = pool.submit(run_fixture_b)
+            fut_adv: dict[str, Future[dict[str, object]]] = {
+                label: pool.submit(run_adversarial, bad_source)
+                for label, bad_source in adversarial_cases.items()
+            }
+            golf_a = fut_a.result()
+            repair_premises, failed_attempt, golf_b, b_agent = fut_b.result()
+            for label, fut in fut_adv.items():
+                adv_verdicts[label] = fut.result()
+    else:
+        golf_a = run_fixture_a()
+        repair_premises, failed_attempt, golf_b, b_agent = run_fixture_b()
+        for label, bad_source in adversarial_cases.items():
+            adv_verdicts[label] = run_adversarial(bad_source)
+
+    machine_wall += float(cast("float", golf_a["machine_wall_seconds"]))
+    agent_loop += float(cast("float", golf_a["agent_loop_seconds"]))
+    if not golf_a["accepted"]:
+        raise RuntimeError(f"fixture A failed verification: {golf_a['error']}")
+    if replay_rocq and not golf_a["golfed"]:
+        raise RuntimeError("fixture A was not golfed down to a shorter proof")
+
+    machine_wall += float(cast("float", failed_attempt["machine_wall_seconds"]))
+    agent_loop += b_agent + float(cast("float", golf_b["agent_loop_seconds"]))
+    if replay_rocq and failed_attempt["accepted"]:
+        raise RuntimeError("broken reflexivity candidate unexpectedly passed Rocq verification")
+    machine_wall += float(cast("float", golf_b["machine_wall_seconds"]))
+    if not golf_b["accepted"]:
+        raise RuntimeError(f"fixture B failed verification: {golf_b['error']}")
+
+    refusal_results: dict[str, dict[str, object]] = {}
+    for label, verdict in adv_verdicts.items():
         machine_wall += float(cast("float", verdict["machine_wall_seconds"]))
         if verdict["accepted"]:
             raise RuntimeError(f"adversarial control {label!r} was not refused")
@@ -1665,9 +1753,9 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
                 "bytes_saved": golf_a["bytes_saved"],
                 "baseline_steps": golf_a["baseline_steps"],
                 "golfed_steps": golf_a["golfed_steps"],
-                "statement_sha256": final_replay_a["statement_sha256"],
-                "assumptions": final_replay_a["assumptions"],
-                "rocqchk_axioms": final_replay_a["rocqchk_axioms"],
+                "statement_sha256": golf_a["statement_sha256"],
+                "assumptions": golf_a["assumptions"],
+                "rocqchk_axioms": golf_a["rocqchk_axioms"],
             },
             "add_zero_right_comm": {
                 "initial_attempt_refused": (not failed_attempt["accepted"]) if replay_rocq else True,
