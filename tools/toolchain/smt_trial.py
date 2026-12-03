@@ -10,7 +10,7 @@ Rocq 9.3.0 (`Print Assumptions` + `rocqchk`).
 Contract owners:
 - [Certificate-producing SMT](../../docs/assurance/verification-strategy.md#certificate-producing-smt)
 - [SMT solver trial](../../docs/assurance/workflow-contract.md#smt-solver-trial)
-- [Q25fe](../../PLAN.md#q25fe)
+- [Q25fe](../../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations)
 - [Reflective checker](../rocq/smt_reflect.v)
 """
 

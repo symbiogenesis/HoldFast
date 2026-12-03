@@ -5,7 +5,7 @@ Exposes HoldFast obligation discovery, read-only [rocq_cache.py](rocq_cache.py)
 inspection, deterministic premise retrieval across tracked ``tools/rocq/*.v``
 units, and a ``ProofCoder``-style continuous-reasoning and proof-golfing loop
 behind the [solver_ledger.py](solver_ledger.py) / ``rocqchk`` / statement-digest
-firewall defined in [PLAN.md](../../PLAN.md#q25fp) and the
+firewall defined in [the completion log](../../docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) and the
 [verification strategy](../../docs/assurance/verification-strategy.md).
 """
 

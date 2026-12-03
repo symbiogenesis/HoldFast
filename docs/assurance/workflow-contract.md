@@ -244,7 +244,7 @@ Compare C#/Dafny and Rust/Verus only on matching bounded algorithms/behaviors, l
 
 Before editing, freeze enabled [checking tiers](verification-strategy.md#layered-proof-and-staging), inference, batch search and kernel replay limits,
 and solver settings. Apply the same limits, search-off replay and closed-assumption audits to candidate Versioned/Verified E-Graphs,
-the clean-room Apache-2.0 reflective Alethe/CPC checker, and the [Q25fp agentic proof-engineering loop](../../PLAN.md#q25fp) (`rocq-mcp` + continuous reasoning). Exhaustion reports the proposition, source site, local facts and limit so a lemma can discharge it. Log latency, remaining goals,
+the clean-room Apache-2.0 reflective Alethe/CPC checker, and the [Q25fp agentic proof-engineering loop](completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) (`pyrocq` + `rocq-mcp` continuous reasoning). Exhaustion reports the proposition, source site, local facts and limit so a lemma can discharge it. Log latency, remaining goals,
 proof diffs and fresh replay time. Hosted apps set their limits. The copying pilot uses [fixed thresholds](#accounting-and-decision-thresholds).
 
 For the packet and independent package trial, track per-goal discharge methods, consumed defs/instances/assumptions, replayable certificates, and exact source/target/checker bindings, exercising:
@@ -266,7 +266,7 @@ clean-room Apache-2.0 reflective Rocq checker on the same eligible goals.
 CeCILL-C `SMTCoq` is declined from tracked files and distributed/self-hosted
 closures. Use pinned Z3 as a search and counterexample comparison. Confirm
 reported counterexamples against the original obligations. Freeze revisions,
-options, limits and decision thresholds before running. [Trial item](../../PLAN.md#q25fe)
+options, limits and decision thresholds before running. [Trial evidence](completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations)
 
 Bind saved evidence to the exact source obligation, premises, semantic
 dependencies, encoding, certificate and checker identities. Replay with search

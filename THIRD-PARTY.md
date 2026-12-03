@@ -419,3 +419,40 @@ HoldFast distributes its own replay harness and fixtures. The upstream
 checkout, Cargo dependencies, compiler binary and C build outputs are local
 development inputs and outputs. [Ante license](https://github.com/jfecher/ante/blob/3916c257dd01e23a05564f925ea15b1f70a7435e/LICENSE) ·
 [Minicoro license](https://github.com/jfecher/minicoro/blob/97ba5a836085b221e4e49a1bd16ca82bd9b16a56/LICENSE)
+
+<a id="q25fp-and-q25fe-local-wsl-development-tools"></a>
+
+## Q25fp and Q25fe local WSL development tools
+
+These tools are provisioned in WSL as local development inputs only; HoldFast
+does not redistribute their binaries or source trees in this repository, and
+host distribution packaging remains deferred under [Q25ff](PLAN.md#q25ff).
+
+- **Q25fp interactive Rocq bridge (`LLM4Rocq/pyrocq` and `LLM4Rocq/rocq-mcp`):**
+  `pyrocq` `0.1.0` (`d894975d1a1165e6f2301904ad8889d12cf84f02`, Apache-2.0;
+  `pyrocq-server` SHA-256
+  `db29af15946dfbb7cdcbae08d02506875a13646a80eb9b98ef0c77bd44f0f960` in opam
+  switch `holdfast-rocq-mcp-9.3.0-ocaml-5.4.1`) and `rocq-mcp` `v0.4.0`
+  (`dc92feed7eb1bcecf073040d11030f8d56d2b7bf`, Apache-2.0; `rocq-mcp` SHA-256
+  `5b0e3cdc158c21050759816e80217da7581f88affda7cb61c49eae22ae2cce42`).
+  LGPL-2.1-or-later `coq-lsp` (`0.2.5+9.1`) was declined and superseded
+  because it requires `ocaml < 5.3` and `rocq-core < 9.2`.
+  [pyrocq license](https://github.com/LLM4Rocq/pyrocq/blob/d894975d1a1165e6f2301904ad8889d12cf84f02/LICENSE) ·
+  [rocq-mcp license](https://github.com/LLM4Rocq/rocq-mcp/blob/dc92feed7eb1bcecf073040d11030f8d56d2b7bf/LICENSE)
+- **Q25fe GPL-free `cvc5` `1.4.2`:** BSD-3-Clause (`COPYING`), SHA-256
+  `1808ca9bfefec9dd4a857452a3b020d433bb1907894fe00aa7999338a22ae01d`, built with
+  `cln: no`, `glpk: no`, `cocoa: no`, `normaliz: no` (`ldd` confirms zero GPL
+  shared libraries).
+- **Q25fe `Ethos` `0.2.5` and `Cpc.eo`:** BSD-3-Clause (`COPYING`), `ethos`
+  SHA-256 `982e9afd04686abdb3456797939b5a02e0b7b3728a63a9e9ae9a8980f8be9152` and
+  `Cpc.eo` SHA-256
+  `d13767eb873649c9f40482c99242c42081cf25308962f11c1981ce8e878770ad`.
+- **Q25fe `Carcara` `1.1.0` and `cvc5-1.4.2-qf.rare` (trial only):**
+  `ufmg-smite/carcara` (`819f30914665019898cbad7e09d3962053b6f97a`, Apache-2.0
+  root license; `carcara` SHA-256
+  `4f94a271b9235da2fdf840689ef82ec9f2f209600e81be8d6a4efead53fbe33b`, RARE file
+  SHA-256 `7c04bea16ed68f756f400d6351b26e26b34538afe4443501a134f46ea946df73`).
+  The default Cargo build links `rug`/`gmp-mpfr-sys` (`LGPL-3.0`), so `Carcara`
+  is restricted to local trial evaluation and excluded from host distribution.
+- **Q25fe `Z3` `5.3.3`:** MIT comparison oracle only, SHA-256
+  `7b0f9d01672be3bcc973de8081d38df7156b019231f7681d3e1e7f5cfdbac29c`.

@@ -110,6 +110,8 @@ carry no completed hours.
 | Q25fm | I | 12 | 8–16 | n/a | n/a |
 | Q25fn | I | 8 | 4–12 | n/a | n/a |
 | Q25fo | I | 8 | 4–12 | n/a | n/a |
+| Q25fp | I | 48 | 32–64 | n/a | n/a |
+| Q25fe | X | 96 | 48–144 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -6590,43 +6592,71 @@ snapshot whose prototype disagrees with the definition.
 
 ## Q25fp · Stand up agentic Rocq proof-engineering harness
 
-Partial delivery on 2026-12-03 (`holdfast-parser proof-harness --qualify`):
-[proof_harness.py](../../tools/toolchain/proof_harness.py) implements a
-clean-room Apache-2.0 stdio JSON-RPC 2.0 MCP server (`list_obligations`,
-`query_rocq_cache`, `search_premises`, `verify_candidate_proof`, `golf_proof`)
-and a `ProofCoder`-style continuous-reasoning, premise-search, and proof-golfing
-loop behind HoldFast's `rocqchk`, `Print Assumptions`, statement-digest, and
-license-boundary firewall. Cold search-off Rocq 9.3.0 + `rocqchk` qualification
-passes both representative fixtures (`span_bound_add` golfed from 9 steps / 375
-bytes to 1 step / 185 bytes; `add_zero_right_comm` from 327 to 167 bytes, 0
-axioms), records separate `agent_loop_seconds` and `machine_wall_seconds`
-(`attended_human_hours: null`), and refuses `admitted_proof`, `injected_axiom`,
-`altered_statement`, and `reciprocal_dependency` (`GPL-3.0`). Upstream
-`coq-lsp`/`pet`/`rocq-mcp` pinning remains open under
-[Q25fp](../../PLAN.md#q25fp).
-[Proof harness controls](../../tools/tests/test_holdfast_proof_harness.py)
+Landed on 2026-12-03 (`holdfast-parser proof-harness --qualify`):
+[proof_harness.py](../../tools/toolchain/proof_harness.py) integrates the
+clean-room Apache-2.0 stdio JSON-RPC 2.0 harness (`list_obligations`,
+`query_rocq_cache`, `search_premises`, `verify_candidate_proof`, `golf_proof`),
+a `ProofCoder`-style continuous-reasoning, premise-search, and proof-golfing loop
+behind HoldFast's `rocqchk`, `Print Assumptions`, statement-digest, and
+license-boundary firewall, and live interactive stepping in WSL via pinned
+Apache-2.0 `LLM4Rocq/pyrocq` `0.1.0`
+(`d894975d1a1165e6f2301904ad8889d12cf84f02`, `pyrocq-server` SHA-256
+`db29af15946dfbb7cdcbae08d02506875a13646a80eb9b98ef0c77bd44f0f960` in opam
+switch `holdfast-rocq-mcp-9.3.0-ocaml-5.4.1`) and `LLM4Rocq/rocq-mcp` `v0.4.0`
+(`dc92feed7eb1bcecf073040d11030f8d56d2b7bf`, `rocq-mcp` SHA-256
+`5b0e3cdc158c21050759816e80217da7581f88affda7cb61c49eae22ae2cce42`, 12 MCP
+tools, `rocq_compile_ok: true`, `1.300107 s` stdio smoke test). LGPL-2.1
+`coq-lsp` (`0.2.5+9.1`) was superseded because it requires `ocaml < 5.3` and
+`rocq-core < 9.2` rather than locked Rocq 9.3.0 / OCaml 5.4.1. Cold search-off
+Rocq 9.3.0 + `rocqchk` qualification inspects `23` obligations, passes both
+representative fixtures (`span_bound_add` golfed from `9` steps / `375` bytes
+to `1` step / `185` bytes; `add_zero_right_comm` repaired via `induction` with
+`0` axioms), records `agent_loop_seconds: 2.944534` separately from
+`machine_wall_seconds: 14.031719` (`attended_human_hours: null`), and refuses
+`admitted_proof`, `injected_axiom`, `altered_statement`, and
+`reciprocal_dependency` (`GPL-3.0`).
+[Proof harness controls](../../tools/tests/test_holdfast_proof_harness.py) ·
+[Third-party records](../../THIRD-PARTY.md#q25fp-and-q25fe-local-wsl-development-tools)
 
 <a id="q25fe-trial-certificate-producing-smt-on-release-obligations"></a>
 
 ## Q25fe · Trial certificate-producing SMT on release obligations
 
-Partial delivery on 2026-12-03 (`holdfast-parser smt-trial --qualify`):
-[smt_reflect.v](../../tools/rocq/smt_reflect.v) (`SmtReflect`, 8 zero-axiom
-theorems under Rocq 9.3.0 + `rocqchk`) and
-[smt_trial.py](../../tools/toolchain/smt_trial.py) implement a clean-room
-Apache-2.0 reflective Farkas/congruence/RUP certificate checker (explicitly
-excluding CeCILL-C `SMTCoq` and GPL `CLN`/`GLPK`). Qualification freezes 9
-representative release obligations from
-[first_slice.hf](../../examples/first_slice.hf) and
-[copy_service.hf](../../examples/copy_service.hf) plus 2 out-of-fragment
-records, compares Farkas/LIA vs bit-blasted SAT/RUP certificates, runs offline
-search-off Rocq replay (`ReplaySmtObligations.v`, 0 axioms), and enforces all 6
-negative controls (`false_neighbor_goal`, `altered_bound_or_width`,
-`changed_dependency_same_goal_text`, `unsupported_rule_or_hole`,
-`timed_out_search`, `prohibited_license_metadata`). External GPL-free `cvc5`,
-`Carcara`, and `Ethos` binary pinning remains open
-(`decision: "pending-external-solver-pin"`, `production_admission: false`).
-[SMT trial controls](../../tools/tests/test_holdfast_smt_trial.py)
+Landed on 2026-12-03 (`holdfast-parser smt-trial --qualify`):
+[smt_reflect.v](../../tools/rocq/smt_reflect.v) (`SmtReflect`, `12` zero-axiom
+theorems under Rocq 9.3.0 + `rocqchk` using `PositiveMap` clause/forced-lit
+indexing across `QFLIA`, `QFEUF`, `QFSAT`, `QFCdcl`, and bit-blasted `QFBV`) and
+[smt_trial.py](../../tools/toolchain/smt_trial.py) freeze `12` representative
+release obligations from [first_slice.hf](../../examples/first_slice.hf) and
+[copy_service.hf](../../examples/copy_service.hf) (`6 QFLIA`, `2 QFEUF`,
+`1 QFSAT`, `1 QFCdcl`, `2 QFBV`) plus `2` out-of-fragment obligations
+(`first_slice.quantified_frame_forall`,
+`copy_service.nonlinear_staging_stride_product`). All `12` replay offline with
+search disabled in `ReplaySmtObligations.v` (`0` axioms, cold
+`33.907084 s`, warm `0.020498 s`; `farkas_lia` `39` bytes vs `bitblast_rup`
+`389` bytes / `26` vars / `62` clauses). Live WSL runs against GPL-free
+BSD-3-Clause `cvc5 1.4.2` (`--show-config`: `cln: no`, `glpk: no`,
+`cocoa: no`, `normaliz: no`, zero GPL shared libraries via `ldd`, SHA-256
+`1808ca9bfefec9dd4a857452a3b020d433bb1907894fe00aa7999338a22ae01d`),
+BSD-3-Clause `Ethos 0.2.5` (SHA-256
+`982e9afd04686abdb3456797939b5a02e0b7b3728a63a9e9ae9a8980f8be9152` + `Cpc.eo`
+`d13767eb873649c9f40482c99242c42081cf25308962f11c1981ce8e878770ad`), Apache-2.0
+`Carcara 1.1.0` (`819f30914665019898cbad7e09d3962053b6f97a`, SHA-256
+`4f94a271b9235da2fdf840689ef82ec9f2f209600e81be8d6a4efead53fbe33b` +
+`cvc5-1.4.2-qf.rare`
+`7c04bea16ed68f756f400d6351b26e26b34538afe4443501a134f46ea946df73`), and MIT
+`Z3 5.3.3` (SHA-256
+`7b0f9d01672be3bcc973de8081d38df7156b019231f7681d3e1e7f5cfdbac29c`) achieve
+`12/12` `Ethos` CPC `correct` (`0.429619 s` total), `12/12` `Z3` `unsat`
+(`0.069356 s`), `10/10` non-BV `Carcara` `valid` hole-free (`0.045623 s`
+elaborate, with `2` `QFBV` obligations failing at `unknown rule
+bv_bitblast_step_const` and Cargo dev build linking `rug`/`gmp-mpfr-sys` under
+LGPL-3.0), confirm `false_neighbor_goal` counterexample `x0 = 4`, and enforce
+all `6` refusal controls (`decision: "qualified-wsl-trial-defer-q25ff-packaging"`,
+`production_admission: false`). Host distribution packaging remains open and
+deferred under [Q25ff](../../PLAN.md#q25ff).
+[SMT trial controls](../../tools/tests/test_holdfast_smt_trial.py) ·
+[Third-party records](../../THIRD-PARTY.md#q25fp-and-q25fe-local-wsl-development-tools)
 
 <a id="q25ek-qualify-functional-and-target-leakage-claims-for-tag-verification"></a>
 
