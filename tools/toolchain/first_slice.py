@@ -825,25 +825,23 @@ def _derive_execution(
         raise ValueError("first-slice receipt CompCert availability contradicts execution identity")
     simulator, profile = files["simulator"]["path"], files["profile"]["path"]
     purecap: dict[str, dict[str, object]] = {}
-    with tempfile.TemporaryDirectory(prefix="image-bindings-") as temporary:
-        for mode, verdict, code in PURECAP_CASES:
-            process = purecap_processes[mode]
-            elf = directory / f"purecap_{mode}.elf"
-            retained_image = elf.read_bytes()
-            control_text = _check_purecap_control_image(retained_image)
-            observation = _verify_retained_simulator_process(process, elf, simulator, profile, artifacts, control_text)
-            observed_verdict, observed_code, records = observation
-            regenerated = Path(temporary) / elf.name
-            refused, image_bytes = cd.assemble(_purecap_cheri_asm_stream(mode), elf.stem, regenerated)
-            if (refused or regenerated.read_bytes() != retained_image
-                    or (observed_verdict, observed_code) != (verdict, code) or not records):
-                raise ValueError("first-slice receipt capability image, trace or verdict changed")
-            purecap[mode] = {"verdict": verdict, "code": code, "records": len(records),
-                             "trace_digest": commit_trace.digest(records), "cap_roundtrip": cd.cap_roundtrip(records),
-                             "image_bytes": image_bytes, "process": process}
-            if mode == "pass":
-                _verify_retained_scalar_cold_branch(cold_branch, directory, artifacts, simulator, profile,
-                                                    retained_image, observation)
+    for mode, verdict, code in PURECAP_CASES:
+        process = purecap_processes[mode]
+        elf = directory / f"purecap_{mode}.elf"
+        retained_image = elf.read_bytes()
+        control_text = _check_purecap_control_image(retained_image)
+        observation = _verify_retained_simulator_process(process, elf, simulator, profile, artifacts, control_text)
+        observed_verdict, observed_code, records = observation
+        refused, regenerated, _, image_bytes = cd.assemble_bytes_cached(_purecap_cheri_asm_stream(mode), elf.stem)
+        if (refused or regenerated != retained_image
+                or (observed_verdict, observed_code) != (verdict, code) or not records):
+            raise ValueError("first-slice receipt capability image, trace or verdict changed")
+        purecap[mode] = {"verdict": verdict, "code": code, "records": len(records),
+                         "trace_digest": commit_trace.digest(records), "cap_roundtrip": cd.cap_roundtrip(records),
+                         "image_bytes": image_bytes, "process": process}
+        if mode == "pass":
+            _verify_retained_scalar_cold_branch(cold_branch, directory, artifacts, simulator, profile,
+                                                retained_image, observation)
     if not available:
         return purecap, {"available": False}, None
     compiler, entry = _derive_compilation(programs, files, directory, artifacts)
@@ -876,85 +874,83 @@ def _derive_compilation(programs: object, files: dict[str, object], directory: P
     command = [ccomp, "-fverifiedos-typed", "-dclight"]
     seen: set[str] = set()
     entry_observations: dict[str, object] = {}
-    with tempfile.TemporaryDirectory(prefix="compiler-bindings-") as temporary:
-        for program in programs:
-            if not isinstance(program, dict) or not isinstance(program.get("name"), str):
-                raise TypeError("first-slice receipt compiler program is malformed")
-            name = program["name"]
-            if (name not in expected or name in seen or type(program.get("expect")) is not int
-                    or program["expect"] != expected[name]):
-                raise ValueError("first-slice receipt compiler program subject changed")
-            seen.add(name)
-            fresh, interpreted = directory / name, directory / f"{name}.interp"
-            source, unit, interp_unit = directory / f"{name}.c", fresh / f"{name}.i", interpreted / f"{name}.i"
-            assembly, elf = fresh / f"{name}.s", directory / f"{name}.elf"
-            subjects = ((source, "source_sha256"), (unit, "preprocessed_sha256"),
-                        (interp_unit, "preprocessed_sha256"))
-            if any(str(path) not in artifacts or artifacts[str(path)] != program.get(field)
-                   for path, field in subjects) or str(assembly) not in artifacts or str(elf) not in artifacts:
-                raise ValueError("first-slice receipt compiler source or effective input changed")
-            required = {
-                str(fresh / f"{name}.preprocess.log"):
-                    ([*command, "-E", source.name, "-o", str(unit)], str(directory)),
-                str(fresh / f"{name}.compile.log"):
-                    ([*command, "-S", unit.name, "-o", assembly.name], str(fresh)),
-                str(interpreted / f"{name}.interpret.log"):
-                    ([*command, "-interp", interp_unit.name], str(interpreted)),
-                str(directory / f"{name}.sail.log"):
-                    ([simulator, "--config", profile, "--trace-commit", "--inst-limit", str(cd.INST_LIMIT),
-                      "--terminal-log", str(directory / f"{name}.term"), str(elf)], None),
-            }
-            processes = program.get("processes")
-            if not isinstance(processes, list) or len(processes) != len(required):
-                raise ValueError("first-slice receipt compiler process coverage is incomplete")
-            observed: dict[str, str] = {}
-            linked = elf.read_bytes()
-            text = _linked_text(linked)
-            records: list[str] = []
-            for process in processes:
-                if not isinstance(process, dict) or not isinstance(process.get("log"), str):
-                    raise TypeError("first-slice receipt compiler process is malformed")
-                log = process["log"]
-                process_exit = expected[name] if log.endswith(".interpret.log") else 0
-                if (log not in required or log in observed or process.get("command") != required[log][0]
-                        or process.get("cwd") != required[log][1] or log not in artifacts
-                        or process.get("log_sha256") != artifacts[log]
-                        or type(process.get("returncode")) is not int or process["returncode"] < 0
-                        or (not log.endswith(".sail.log") and process["returncode"] != process_exit)):
-                    raise ValueError("first-slice receipt compiler process subject or verdict changed")
-                raw = Path(log).read_bytes()
-                if _sha256(raw) != artifacts[log]:
-                    raise ValueError("first-slice receipt compiler process log changed")
-                stdout = _read_retained_stdout(process, raw=raw).decode("utf-8")
-                observed[log] = stdout
-                if log.endswith(".interpret.log"):
-                    ended = cd._TERMINATED_RE.findall(stdout)
-                    if len(ended) != 1 or int(ended[0]) != expected[name]:
-                        raise ValueError("first-slice receipt interpreter transcript contradicts its verdict")
-                elif log.endswith(".sail.log"):
-                    transcript = raw.decode("utf-8")
-                    verdict, code, records = validate_simulator_transcript(transcript, process["returncode"], text=text)
-                    if ((verdict, code) != ("pass" if expected[name] == 0 else "fail", expected[name])
-                            or not records):
-                        raise ValueError("first-slice receipt compiler target transcript contradicts its verdict")
-                    if name == "first_slice":
-                        compiler.update(interp_exit_code=0, sail_verdict=verdict, sail_records=len(records),
-                                        sail_trace_digest=commit_trace.digest(records),
-                                        sail_cap_roundtrip=cd.cap_roundtrip(records))
-            regenerated = Path(temporary) / elf.name
-            labels: dict[str, tuple[str, int]] = {}
-            assembly_raw = assembly.read_bytes()
-            if _sha256(assembly_raw) != artifacts[str(assembly)]:
-                raise ValueError("first-slice receipt compiler assembly changed")
-            stream = assembly_raw.decode("utf-8")
-            refused, image_bytes = cd.assemble(stream, name, regenerated, labels=labels)
-            if (refused or regenerated.read_bytes() != linked
-                    or type(program.get("image_bytes")) is not int or program["image_bytes"] != image_bytes):
-                raise ValueError("first-slice receipt compiler image differs from retained assembly")
-            if name == "first_slice":
-                compiler["asm_lines"] = len(stream.splitlines())
-            addresses = range(cd.asm.TEXT_BASE, cd.asm.TEXT_BASE + len(text))
-            entry_observations[name] = packet_entry.observe(records, labels, addresses, expected[name])
+    for program in programs:
+        if not isinstance(program, dict) or not isinstance(program.get("name"), str):
+            raise TypeError("first-slice receipt compiler program is malformed")
+        name = program["name"]
+        if (name not in expected or name in seen or type(program.get("expect")) is not int
+                or program["expect"] != expected[name]):
+            raise ValueError("first-slice receipt compiler program subject changed")
+        seen.add(name)
+        fresh, interpreted = directory / name, directory / f"{name}.interp"
+        source, unit, interp_unit = directory / f"{name}.c", fresh / f"{name}.i", interpreted / f"{name}.i"
+        assembly, elf = fresh / f"{name}.s", directory / f"{name}.elf"
+        subjects = ((source, "source_sha256"), (unit, "preprocessed_sha256"),
+                    (interp_unit, "preprocessed_sha256"))
+        if any(str(path) not in artifacts or artifacts[str(path)] != program.get(field)
+               for path, field in subjects) or str(assembly) not in artifacts or str(elf) not in artifacts:
+            raise ValueError("first-slice receipt compiler source or effective input changed")
+        required = {
+            str(fresh / f"{name}.preprocess.log"):
+                ([*command, "-E", source.name, "-o", str(unit)], str(directory)),
+            str(fresh / f"{name}.compile.log"):
+                ([*command, "-S", unit.name, "-o", assembly.name], str(fresh)),
+            str(interpreted / f"{name}.interpret.log"):
+                ([*command, "-interp", interp_unit.name], str(interpreted)),
+            str(directory / f"{name}.sail.log"):
+                ([simulator, "--config", profile, "--trace-commit", "--inst-limit", str(cd.INST_LIMIT),
+                  "--terminal-log", str(directory / f"{name}.term"), str(elf)], None),
+        }
+        processes = program.get("processes")
+        if not isinstance(processes, list) or len(processes) != len(required):
+            raise ValueError("first-slice receipt compiler process coverage is incomplete")
+        observed: dict[str, str] = {}
+        linked = elf.read_bytes()
+        text = _linked_text(linked)
+        records: list[str] = []
+        for process in processes:
+            if not isinstance(process, dict) or not isinstance(process.get("log"), str):
+                raise TypeError("first-slice receipt compiler process is malformed")
+            log = process["log"]
+            process_exit = expected[name] if log.endswith(".interpret.log") else 0
+            if (log not in required or log in observed or process.get("command") != required[log][0]
+                    or process.get("cwd") != required[log][1] or log not in artifacts
+                    or process.get("log_sha256") != artifacts[log]
+                    or type(process.get("returncode")) is not int or process["returncode"] < 0
+                    or (not log.endswith(".sail.log") and process["returncode"] != process_exit)):
+                raise ValueError("first-slice receipt compiler process subject or verdict changed")
+            raw = Path(log).read_bytes()
+            if _sha256(raw) != artifacts[log]:
+                raise ValueError("first-slice receipt compiler process log changed")
+            stdout = _read_retained_stdout(process, raw=raw).decode("utf-8")
+            observed[log] = stdout
+            if log.endswith(".interpret.log"):
+                ended = cd._TERMINATED_RE.findall(stdout)
+                if len(ended) != 1 or int(ended[0]) != expected[name]:
+                    raise ValueError("first-slice receipt interpreter transcript contradicts its verdict")
+            elif log.endswith(".sail.log"):
+                transcript = raw.decode("utf-8")
+                verdict, code, records = validate_simulator_transcript(transcript, process["returncode"], text=text)
+                if ((verdict, code) != ("pass" if expected[name] == 0 else "fail", expected[name])
+                        or not records):
+                    raise ValueError("first-slice receipt compiler target transcript contradicts its verdict")
+                if name == "first_slice":
+                    compiler.update(interp_exit_code=0, sail_verdict=verdict, sail_records=len(records),
+                                    sail_trace_digest=commit_trace.digest(records),
+                                    sail_cap_roundtrip=cd.cap_roundtrip(records))
+        assembly_raw = assembly.read_bytes()
+        if _sha256(assembly_raw) != artifacts[str(assembly)]:
+            raise ValueError("first-slice receipt compiler assembly changed")
+        stream = assembly_raw.decode("utf-8")
+        refused, regenerated, symbol_items, image_bytes = cd.assemble_bytes_cached(stream, name)
+        if (refused or regenerated != linked
+                or type(program.get("image_bytes")) is not int or program["image_bytes"] != image_bytes):
+            raise ValueError("first-slice receipt compiler image differs from retained assembly")
+        labels = dict(symbol_items)
+        if name == "first_slice":
+            compiler["asm_lines"] = len(stream.splitlines())
+        addresses = range(cd.asm.TEXT_BASE, cd.asm.TEXT_BASE + len(text))
+        entry_observations[name] = packet_entry.observe(records, labels, addresses, expected[name])
     return compiler, entry_observations
 
 

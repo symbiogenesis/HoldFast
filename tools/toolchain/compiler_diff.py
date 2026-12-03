@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Final
 
@@ -200,37 +201,67 @@ def compose(stream: str, prologue: str = PROLOGUE) -> str:
     return prologue + body + EPILOGUE
 
 
+def assemble_bytes(
+    stream: str,
+    name: str,
+    prologue: str = PROLOGUE,
+    *,
+    section_limit: int | None = None,
+) -> tuple[list[Refusal], bytes, dict[str, tuple[str, int]], int]:
+    """Assemble prologue plus stream in memory and return ``(refusals, elf_bytes, symbols, byte_count)``."""
+    found = refusals(stream)
+    if found:
+        return found, b"", {}, 0
+    main_line = next((line for line, raw in enumerate(stream.splitlines(), 1) if "main" in _split(raw)[0]), None)
+    if main_line is None:
+        return [Refusal("symbol", "main", 0, "the stream defines no `main`")], b"", {}, 0
+    try:
+        assembler = asm.Assembler(compose(stream, prologue), name, section_limit=section_limit)
+        sections, symbols, entry = assembler.assemble()
+    except AsmError as exc:
+        return [_layout_refusal(exc, stream, prologue.count("\n"))], b"", {}, 0
+    text = next(s for s in sections if s.name == ".text")
+    section, address = symbols["main"]
+    if (section != text.name or address % 4 or address < text.addr
+            or address + 4 > text.addr + len(text.data)):
+        return [Refusal("symbol", "main", main_line,
+                        "main must identify a complete aligned word in the executable text")], b"", {}, 0
+    if len(text.data) > asm.DATA_BASE - asm.TEXT_BASE:
+        return [Refusal("layout", ".text", 0,
+                        f"{len(text.data)} bytes of text reach the data section at "
+                        f"{asm.DATA_BASE:#x}")], b"", {}, 0
+    return [], image.build_elf_bytes(sections, symbols, entry), symbols, sum(len(s.data) for s in sections)
+
+
+@lru_cache(maxsize=64)
+def assemble_bytes_cached(
+    stream: str,
+    name: str,
+    prologue: str = PROLOGUE,
+    section_limit: int | None = None,
+) -> tuple[tuple[Refusal, ...], bytes, tuple[tuple[str, tuple[str, int]], ...], int]:
+    """Assemble prologue plus stream in memory, returning immutable cached artifacts."""
+    refused, elf_bytes, symbols, image_bytes = assemble_bytes(
+        stream, name, prologue, section_limit=section_limit,
+    )
+    return tuple(refused), elf_bytes, tuple(symbols.items()), image_bytes
+
+
 def assemble(stream: str, name: str, elf: Path, prologue: str = PROLOGUE, *,
              labels: dict[str, tuple[str, int]] | None = None,
              section_limit: int | None = None) -> tuple[list[Refusal], int]:
     """Assemble prologue plus stream and return (refusals, byte_count).
     Collect all dialect/directive refusals before layout and operand checks. Write ELF only on success.
     """
-    found = refusals(stream)
-    if found:
-        return found, 0
-    main_line = next((line for line, raw in enumerate(stream.splitlines(), 1) if "main" in _split(raw)[0]), None)
-    if main_line is None:
-        return [Refusal("symbol", "main", 0, "the stream defines no `main`")], 0
-    try:
-        assembler = asm.Assembler(compose(stream, prologue), name, section_limit=section_limit)
-        sections, symbols, entry = assembler.assemble()
-    except AsmError as exc:
-        return [_layout_refusal(exc, stream, prologue.count("\n"))], 0
-    text = next(s for s in sections if s.name == ".text")
-    section, address = symbols["main"]
-    if (section != text.name or address % 4 or address < text.addr
-            or address + 4 > text.addr + len(text.data)):
-        return [Refusal("symbol", "main", main_line,
-                        "main must identify a complete aligned word in the executable text")], 0
-    if len(text.data) > asm.DATA_BASE - asm.TEXT_BASE:
-        return [Refusal("layout", ".text", 0,
-                        f"{len(text.data)} bytes of text reach the data section at "
-                        f"{asm.DATA_BASE:#x}")], 0
-    image.write_elf(elf, sections, symbols, entry)
+    refused, elf_bytes, symbols, image_bytes = assemble_bytes(
+        stream, name, prologue, section_limit=section_limit,
+    )
+    if refused:
+        return refused, 0
+    elf.write_bytes(elf_bytes)
     if labels is not None:
         labels.update(symbols)
-    return [], sum(len(s.data) for s in sections)
+    return [], image_bytes
 
 
 def _layout_refusal(exc: AsmError, stream: str, offset: int) -> Refusal:

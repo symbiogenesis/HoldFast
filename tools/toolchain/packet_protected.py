@@ -411,21 +411,21 @@ def _read_subject(directory: Path, name: str, expected_sha256: object) -> bytes:
 
 def _replay_case(
     case: str, record: dict[str, object], directory: Path, producer_directory: Path,
-    component_assembly: str, simulator: str, profile: str, regenerated: Path,
+    component_assembly: str, simulator: str, profile: str,
 ) -> str:
     stream = assembly(case) + component_assembly
     if _read_subject(directory, f"{case}.s", record.get("assembly_sha256")) != stream.encode("utf-8"):
         raise ValueError(f"protected-entry {case} assembly differs from the caller and compiler stream")
     linked = _read_subject(directory, f"{case}.elf", record.get("elf_sha256"))
-    labels: dict[str, tuple[str, int]] = {}
     try:
-        refused, _ = cd.assemble(stream, case, regenerated, labels=labels, section_limit=SUBJECT_BYTES)
+        refused, regenerated, symbol_items, _ = cd.assemble_bytes_cached(stream, case, section_limit=SUBJECT_BYTES)
     except (ValueError, ArithmeticError, RecursionError) as error:
         raise ValueError(f"protected-entry {case} assembly is malformed: {error}") from error
     if refused:
         raise ValueError(f"protected-entry {case} assembly refused: {refused[0].detail or refused[0].name}")
-    if regenerated.read_bytes() != linked:
+    if regenerated != linked:
         raise ValueError(f"protected-entry {case} ELF differs from the retained assembly")
+    labels = dict(symbol_items)
     verify_guard_elf(linked, labels)
 
     log = _read_subject(directory, f"{case}.sail.log", record.get("log_sha256"))
@@ -510,15 +510,14 @@ def bind_report(
     component_assembly = _read_subject(directory, "compiler/packet_component.s",
                                        report.get("component_assembly_sha256")).decode("utf-8")
     elf_digests = {}
-    with tempfile.TemporaryDirectory(prefix="holdfast-protected-entry-bindings-") as temporary:
-        for case in CASES:
-            record = cases[case]
-            if not isinstance(record, dict):
-                raise TypeError(f"protected-entry case {case} is malformed")
-            elf_digests[case] = _replay_case(
-                case, cast("dict[str, object]", record), directory, Path(producer_directory),
-                component_assembly, simulator["path"], profile["path"], Path(temporary) / f"{case}.elf",
-            )
+    for case in CASES:
+        record = cases[case]
+        if not isinstance(record, dict):
+            raise TypeError(f"protected-entry case {case} is malformed")
+        elf_digests[case] = _replay_case(
+            case, cast("dict[str, object]", record), directory, Path(producer_directory),
+            component_assembly, simulator["path"], profile["path"],
+        )
     if ("execution_scope" in report
             and report["execution_scope"] != _execution_scope(elf_digests, validation="simulator-observed")):
         raise ValueError("protected-entry execution scope differs from the linked case inventory")

@@ -210,6 +210,29 @@ def _execution_variants(
         originals.clear()
 
 
+def _proof_variants(
+    root: Path, outputs: Path, mutations: Iterable[str],
+) -> Iterator[tuple[str, dict[str, object], Callable[[Path], Path]]]:
+    """Restore modified proof fixture files and the original report between controls."""
+    baseline = _proof_fixture(root, outputs)
+    originals: dict[Path, bytes | None] = {}
+
+    def edit(path: Path) -> Path:
+        if path not in originals:
+            originals[path] = path.read_bytes() if path.exists() else None
+        return path
+
+    for mutation in mutations:
+        yield mutation, copy.deepcopy(baseline), edit
+        for path, raw in originals.items():
+            if raw is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(raw)
+        originals.clear()
+
+
 def _fixture_lowering(source: bytes, outputs: Path) -> dict[str, object]:
     return {"schema": 2, "integer_arithmetic_and_literals": [], "executable_signatures": [],
             "resolved_calls": [], "packet_return_paths": [], "partial_word_guards": [],
@@ -786,35 +809,35 @@ def _binding_checks() -> None:
 
 
 def _retained_coverage() -> None:
+    mutations = (
+        "missing-export",
+        "audit-query",
+        "audit-log",
+        "missing-library",
+        "unledgered-axiom",
+        "tampered-statements-digest",
+        "unsafe-rocqchk-context",
+    )
     with tempfile.TemporaryDirectory(prefix="holdfast-slice-proof-coverage-") as temporary:
         root = Path(temporary)
         outputs = root / "slice-fixture"
         outputs.mkdir()
-        for mutation in (
-            "missing-export",
-            "audit-query",
-            "audit-log",
-            "missing-library",
-            "unledgered-axiom",
-            "tampered-statements-digest",
-            "unsafe-rocqchk-context",
-        ):
-            report = _proof_fixture(root, outputs)
+        for mutation, report, edit in _proof_variants(root, outputs, mutations):
             if mutation == "missing-export":
-                path = outputs / "FirstSlice.v"
+                path = edit(outputs / "FirstSlice.v")
                 path.write_text(path.read_text(encoding="utf-8").replace("RejectBadMagic", "SkippedError"),
                                 encoding="utf-8")
                 report["gallina_sha256"] = slice_harness._sha256(path.read_bytes())
             elif mutation == "audit-query":
-                (outputs / "FirstSliceAssumptions.v").write_bytes(b"Print Assumptions I.\n")
+                edit(outputs / "FirstSliceAssumptions.v").write_bytes(b"Print Assumptions I.\n")
             elif mutation == "audit-log":
-                (outputs / "FirstSlice.assumptions.log").write_bytes(b"Closed under the global context\n")
+                edit(outputs / "FirstSlice.assumptions.log").write_bytes(b"Closed under the global context\n")
             elif mutation == "missing-library":
-                (outputs / "FirstSlice.vo").unlink()
+                edit(outputs / "FirstSlice.vo").unlink()
             elif mutation == "tampered-statements-digest":
                 report["statements_sha256"] = "0" * 64
             elif mutation == "unsafe-rocqchk-context":
-                klog = outputs / "FirstSlice.kernel.log"
+                klog = edit(outputs / "FirstSlice.kernel.log")
                 bad_klog = klog.read_text(encoding="utf-8").replace(
                     "unsafe (co)fixpoints: <none>",
                     "unsafe (co)fixpoints:\n    Bad.loop",
@@ -825,7 +848,7 @@ def _retained_coverage() -> None:
                         step["log_sha256"] = slice_harness._sha256(klog.read_bytes())
                         step.update(slice_harness._stream_identity(bad_klog, ""))
             else:
-                path = outputs / "FirstSlice.v"
+                path = edit(outputs / "FirstSlice.v")
                 path.write_text(path.read_text(encoding="utf-8") + "Axiom hidden : False.\n", encoding="utf-8")
                 report["gallina_sha256"] = slice_harness._sha256(path.read_bytes())
             artifacts: dict[str, object] = dict(slice_harness._artifacts(outputs))
@@ -845,25 +868,24 @@ def _check_packet_proof_controls(unit: str, module: str, theorems: tuple[str, ..
         root = Path(temporary)
         outputs = root / "slice-fixture"
         outputs.mkdir()
-        for mutation in mutations:
-            report = _proof_fixture(root, outputs)
+        for mutation, report, edit in _proof_variants(root, outputs, mutations):
             proof = cast("dict[str, object]", report[unit])
             steps = cast("list[dict[str, object]]", report["steps"])
             audit_log = outputs / f"{module}.assumptions.log"
             kernel_log = outputs / f"{module}.kernel.log"
             if mutation == "source":
-                (outputs / f"{unit}.v").write_bytes(b"Definition other := 0.\n")
+                edit(outputs / f"{unit}.v").write_bytes(b"Definition other := 0.\n")
             elif mutation == "object":
-                (outputs / f"{unit}.vo").unlink()
+                edit(outputs / f"{unit}.vo").unlink()
             elif mutation == "query":
-                query = outputs / f"{module}Assumptions.v"
+                query = edit(outputs / f"{module}Assumptions.v")
                 query.write_bytes(query.read_bytes().replace(theorems[0].encode(), theorems[1].encode()))
             elif mutation == "theorem-coverage":
                 proof["theorems"] = list(theorems[:-1])
             elif mutation == "statement-digest":
                 proof["statements_sha256"] = "0" * 64
             elif mutation in {"audit-axiom", "audit-statement", "audit-module", "kernel-axiom"}:
-                log = kernel_log if mutation == "kernel-axiom" else audit_log
+                log = edit(kernel_log if mutation == "kernel-axiom" else audit_log)
                 before, after = {
                     "audit-axiom": ("Closed under the global context", "Axioms:\nBad.unchecked : True"),
                     "audit-statement": (theorems[0], theorems[1]),
@@ -959,23 +981,23 @@ def _process_streams() -> None:
 
 
 def _corruption_control_subjects() -> None:
+    mutations = ("none", "missing-source", "unrelated-source", "uncorrupted-source", "signal",
+                 "accepted", "empty-diagnostic", "unrelated-file", "unrelated-line",
+                 "syntax-error", "duplicate-error", "extra-unrelated-error")
     with tempfile.TemporaryDirectory(prefix="holdfast-slice-corruption-subjects-") as temporary:
         root = Path(temporary)
         outputs = root / "slice-fixture"
         outputs.mkdir()
-        for mutation in ("none", "missing-source", "unrelated-source", "uncorrupted-source", "signal",
-                         "accepted", "empty-diagnostic", "unrelated-file", "unrelated-line",
-                         "syntax-error", "duplicate-error", "extra-unrelated-error"):
-            report = _proof_fixture(root, outputs)
+        for mutation, report, edit in _proof_variants(root, outputs, mutations):
             steps = cast("list[dict[str, object]]", report["steps"])
             source, log = outputs / "FirstSliceCorrupted.v", outputs / "FirstSliceCorrupted.compile.log"
             observation = next(step for step in steps if step["log"] == str(log))
             if mutation == "missing-source":
-                source.unlink()
+                edit(source).unlink()
             elif mutation == "unrelated-source":
-                source.write_bytes(b"Definition unrelated := 0.\n")
+                edit(source).write_bytes(b"Definition unrelated := 0.\n")
             elif mutation == "uncorrupted-source":
-                source.write_bytes((outputs / "FirstSlice.v").read_bytes())
+                edit(source).write_bytes((outputs / "FirstSlice.v").read_bytes())
             elif mutation in {"signal", "accepted"}:
                 observation["returncode"] = -9 if mutation == "signal" else 0
             elif mutation != "none":
@@ -994,7 +1016,7 @@ def _corruption_control_subjects() -> None:
                     diagnostic += b'File "./MissingLibrary.v", line 1, characters 0-1:\nError: Library missing.\n'
                 else:
                     diagnostic += diagnostic
-                log.write_bytes(diagnostic)
+                edit(log).write_bytes(diagnostic)
                 observation.update(log_sha256=slice_harness._sha256(diagnostic),
                                    stdout_bytes=len(diagnostic), stdout_sha256=slice_harness._sha256(diagnostic))
             artifacts: dict[str, object] = dict(slice_harness._artifacts(outputs))
@@ -1007,19 +1029,22 @@ def _corruption_control_subjects() -> None:
 
 
 def _control_coverage() -> None:
+    mutations = ("none", "missing-capacity", "small-capacity", "large-capacity", "unchecked",
+                 "boolean-metric", "negative-metric", "zero-obligations", "wrong-size",
+                 "missing-capacity-object", "missing-capacity-source", "changed-capacity-source",
+                 "missing-capacity-input", "changed-capacity-input", "swapped-capacity-inputs",
+                 "missing-controls", "count", "boolean-count", "duplicate", "unknown",
+                 "unparsed", "syntax-refusal", "wrong-reason", "bad-line", "bad-column", "wrong-line",
+                 "wrong-column", "missing-control-source", "changed-control-source", "out-of-range-line",
+                 "out-of-range-column")
     with tempfile.TemporaryDirectory(prefix="holdfast-slice-control-coverage-") as temporary:
         root = Path(temporary)
         outputs = root / "slice-fixture"
         outputs.mkdir()
-        for mutation in ("none", "missing-capacity", "small-capacity", "large-capacity", "unchecked",
-                         "boolean-metric", "negative-metric", "zero-obligations", "wrong-size",
-                         "missing-capacity-object", "missing-capacity-source", "changed-capacity-source",
-                         "missing-capacity-input", "changed-capacity-input", "swapped-capacity-inputs",
-                         "missing-controls", "count", "boolean-count", "duplicate", "unknown",
-                         "unparsed", "syntax-refusal", "wrong-reason", "bad-line", "bad-column", "wrong-line",
-                         "wrong-column", "missing-control-source", "changed-control-source", "out-of-range-line",
-                         "out-of-range-column"):
-            report = _proof_fixture(root, outputs)
+        clean_report: dict[str, object] = {}
+        for mutation, report, edit in _proof_variants(root, outputs, mutations):
+            if mutation == "none":
+                clean_report = copy.deepcopy(report)
             capacity = cast("dict[str, object]", report["capacity_invariance"])
             rows = cast("list[dict[str, object]]", report["negative_controls"])
             if mutation == "missing-capacity":
@@ -1034,18 +1059,18 @@ def _control_coverage() -> None:
             elif mutation == "wrong-size":
                 capacity["gallina_bytes"] = 1
             elif mutation == "missing-capacity-object":
-                (outputs / "CapLarge.vo").unlink()
+                edit(outputs / "CapLarge.vo").unlink()
             elif mutation == "missing-capacity-source":
-                (outputs / "CapSmall.v").unlink()
+                edit(outputs / "CapSmall.v").unlink()
             elif mutation == "changed-capacity-source":
-                (outputs / "CapSmall.v").write_bytes(b"another capacity subject")
+                edit(outputs / "CapSmall.v").write_bytes(b"another capacity subject")
             elif mutation == "missing-capacity-input":
-                (outputs / "CapSmall.hf").unlink()
+                edit(outputs / "CapSmall.hf").unlink()
             elif mutation == "changed-capacity-input":
-                path = outputs / "CapLarge.hf"
+                path = edit(outputs / "CapLarge.hf")
                 path.write_bytes(path.read_bytes().replace(b"1_000_000_000usize", b"1_000_000_001usize"))
             elif mutation == "swapped-capacity-inputs":
-                (outputs / "CapLarge.hf").write_bytes((outputs / "CapSmall.hf").read_bytes())
+                edit(outputs / "CapLarge.hf").write_bytes((outputs / "CapSmall.hf").read_bytes())
             elif mutation == "missing-controls":
                 rows.pop()
             elif mutation in {"count", "boolean-count"}:
@@ -1069,9 +1094,9 @@ def _control_coverage() -> None:
             elif mutation == "wrong-column":
                 rows[0]["column"] = cast("int", rows[0]["column"]) + 1
             elif mutation == "missing-control-source":
-                (outputs / "negative-controls/oob-read.hf").unlink()
+                edit(outputs / "negative-controls/oob-read.hf").unlink()
             elif mutation == "changed-control-source":
-                path = outputs / "negative-controls/oob-read.hf"
+                path = edit(outputs / "negative-controls/oob-read.hf")
                 path.write_bytes(path.read_bytes().replace(b"Bad", b"Bogus"))
             elif mutation == "out-of-range-line":
                 rows[0]["line"] = 100_000
@@ -1084,13 +1109,13 @@ def _control_coverage() -> None:
                 ensure(mutation != "none", f"complete retained controls refused: {error}")
             else:
                 ensure(mutation == "none", f"{mutation} concealed incomplete qualification coverage")
-        report = _proof_fixture(root, outputs)
-        steps = cast("list[dict[str, object]]", report["steps"])
+        steps = cast("list[dict[str, object]]", clean_report["steps"])
+        artifacts = dict(slice_harness._artifacts(outputs))
         for name in ("CapSmall.compile.log", "CapLarge.compile.log", "CapGate.kernel.log"):
-            damaged = copy.deepcopy(report)
+            damaged = copy.deepcopy(clean_report)
             damaged["steps"] = [step for step in steps if Path(str(step["log"])).name != name]
             with raises(ValueError, msg=f"omitted capacity process {name} was accepted"):
-                slice_harness._verify_retained_proof(root, damaged, outputs, dict(slice_harness._artifacts(outputs)))
+                slice_harness._verify_retained_proof(root, damaged, outputs, artifacts)
 
 
 def _live_control_location() -> None:

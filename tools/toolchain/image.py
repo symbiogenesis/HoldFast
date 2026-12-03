@@ -57,9 +57,8 @@ class _Strtab:
         return offset
 
 
-def write_elf(path: Path, sections: list[Section], symbols: dict[str, tuple[str, int]],
-              entry: int) -> None:
-    """Emit ELF64 sections. Symbols map names to sections and absolute addresses."""
+def build_elf_bytes(sections: list[Section], symbols: dict[str, tuple[str, int]], entry: int) -> bytes:
+    """Assemble ELF64 sections and symbol table in memory. Symbols map names to sections and addresses."""
     # Keep empty sections that define symbols so those symbols have section indices.
     named = {section for section, _ in symbols.values()}
     sections = [s for s in sections if s.data or s.name in named]
@@ -138,7 +137,13 @@ def write_elf(path: Path, sections: list[Section], symbols: dict[str, tuple[str,
     out += struct.pack("<IIQQQQIIQQ", sh_names[-1], SHT_STRTAB, 0, 0, shstrtab_off,
                        len(shstrtab_blob), 0, 0, 1, 0)
 
-    path.write_bytes(bytes(out))
+    return bytes(out)
+
+
+def write_elf(path: Path, sections: list[Section], symbols: dict[str, tuple[str, int]],
+              entry: int) -> None:
+    """Emit ELF64 sections. Symbols map names to sections and absolute addresses."""
+    path.write_bytes(build_elf_bytes(sections, symbols, entry))
 
 
 def _align_up(value: int, alignment: int) -> int:
