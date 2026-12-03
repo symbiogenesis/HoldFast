@@ -17,6 +17,8 @@ from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import maintenance_rehearsal, release_closure
+from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import canonical_bytes
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -113,14 +115,44 @@ def _release_closure_qualification() -> None:
         )
         ensure((out_dir / "manifest.json").is_file(), "output bundle missing manifest.json")
 
+        manifest_path = out_dir / "manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        claims = manifest["package_claims"]
+        ensure(set(claims) == {"scale@v1", "weights@v1"}, f"missing locked release packages: {claims}")
+        scale = claims["scale@v1"]
+        unused = next(claim for claim in scale["claims"] if claim["declaration"] == "ScaleReadings")
+        ensure(unused["status"] == "established" and unused["endpoint"] == "source-verified"
+               and unused["assumptions"] == [] and scale["coverage"]["kernel_checked"] is True,
+               f"unused exported lemma lacks source evidence: {unused}")
+
+        scale["claims"].remove(unused)
+        scale["claims_sha256"] = sha256_bytes(canonical_bytes(scale["claims"]))
+        scale["coverage"]["claim_counts"]["established"] -= 1
+        module = scale["coverage"]["modules"]["Scale.Calibration"]
+        module["claims_total"] -= 1
+        module["by_status"]["established"] -= 1
+        del manifest["closure_sha256"]
+        manifest["closure_sha256"] = sha256_bytes(canonical_bytes(manifest))
+        manifest_path.write_bytes(canonical_bytes(manifest))
+        with raises(ValueError) as missing_claim:
+            release_closure.verify_release_closure(ROOT, out_dir)
+        ensure("missing claim 'Scale.Calibration.ScaleReadings'" in str(missing_claim.exception),
+               f"unexpected refusal for rehashed inventory: {missing_claim.exception}")
+
 
 def _release_closure_verifier_refusals() -> None:
     with TemporaryDirectory(prefix="holdfast-q25bc-neg-") as tmp_dir:
         tmp = Path(tmp_dir)
         clean = tmp / "clean"
         release_closure.build_release_closure(ROOT, clean, replay_rocq=False)
-        verified = release_closure.verify_release_closure(ROOT, clean)
+        verified = release_closure.verify_release_closure(ROOT, clean, replay_rocq=False)
         ensure(verified["status"] == "verified", f"clean bundle failed verification: {verified}")
+        ensure(verified["package_claims"] == {"scale@v1": None, "weights@v1": None}
+               and verified["package_claim_replay"] is False, "skipped replay claimed source evidence")
+        with raises(ValueError) as skipped_replay:
+            release_closure.verify_release_closure(ROOT, clean)
+        ensure("missing replayed release package claims" in str(skipped_replay.exception),
+               f"unexpected refusal for skipped replay: {skipped_replay.exception}")
 
         # Tampered artifact
         tampered = tmp / "tampered"
@@ -148,7 +180,7 @@ def _release_closure_verifier_refusals() -> None:
         manifest_path = dup_json / "manifest.json"
         raw = manifest_path.read_text(encoding="utf-8")
         manifest_path.write_text(
-            raw.replace('"format":', '"format": "holdfast-release-closure-v1",\n  "format":', 1),
+            raw.replace('"format":', f'"format": "{release_closure.CLOSURE_FORMAT}",\n  "format":', 1),
             encoding="utf-8",
             newline="\n",
         )

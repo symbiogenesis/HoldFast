@@ -1454,6 +1454,8 @@ def _run_check_extension_clients(root: Path, args: argparse.Namespace) -> dict[s
 def _run_qualify_release_closure(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import release_closure
 
+    if args.verify is not None:
+        return release_closure.verify_release_closure(root, args.verify, replay_rocq=not args.no_rocq)
     return release_closure.qualify_release_closure(
         root,
         output_dir=args.output,
@@ -1856,7 +1858,9 @@ def main(argv: list[str] | None = None) -> int:
         help="qualify Q25bc deterministic offline release closure build, verification, and negative controls",
     )
     c_rel_closure.set_defaults(report=_run_qualify_release_closure)
-    c_rel_closure.add_argument("--output", type=Path, help="optional directory to publish verified release closure bundle")
+    closure_dir = c_rel_closure.add_mutually_exclusive_group()
+    closure_dir.add_argument("--output", type=Path, help="publish the verified release closure bundle")
+    closure_dir.add_argument("--verify", type=Path, help="verify the bundle and cold-replay its package claims")
     c_rel_closure.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_maint_reh = commands.add_parser(
         "rehearse-maintenance",

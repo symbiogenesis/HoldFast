@@ -20,9 +20,11 @@ from pathlib import Path
 from typing import Final, cast
 
 from toolchain import (
+    assurance_presets,
     elaborate,
     first_slice,
     gallina_module_name,
+    packages,
     parser,
     proofenv,
     release_effects,
@@ -38,9 +40,11 @@ from toolchain.jsonutil import canonical_bytes, unique_object
 
 type JsonObject = dict[str, object]
 
-CLOSURE_FORMAT: Final = "holdfast-release-closure-v1"
-CLOSURE_SCHEMA: Final = 1
+CLOSURE_FORMAT: Final = "holdfast-release-closure-v2"
+CLOSURE_SCHEMA: Final = 2
 PENDING_ENDPOINT: Final = "pending-external-verifiedos"
+PACKAGE_WORKSPACE: Final = "examples/packages"
+PACKAGE_PRESET: Final = "contracted"
 
 REQUIRED_NOTICES: Final[tuple[str, ...]] = (
     "COPYRIGHT.md",
@@ -335,6 +339,45 @@ def _negative_control_inventory() -> list[JsonObject]:
     return sorted(records, key=lambda item: str(item["name"]))
 
 
+def _package_selections(root: Path) -> list[tuple[str, str]]:
+    workspace = root / PACKAGE_WORKSPACE
+    manifests = sorted(workspace.glob(f"*/*/{packages.MANIFEST}"))
+    if not manifests:
+        raise ValueError("release package workspace has no manifests")
+    return [(manifest.parent.parent.name, manifest.parent.name) for manifest in manifests]
+
+
+def _package_lock_path(name: str, revision: str) -> str:
+    return f"package-locks/{name}/{revision}.json"
+
+
+def _publish_package_claims(
+    root: Path, artifacts_root: Path, *, replay_rocq: bool,
+) -> tuple[JsonObject, list[str]]:
+    workspace = artifacts_root / PACKAGE_WORKSPACE
+    policy = assurance_presets.parse_policy({"preset": PACKAGE_PRESET})
+    claims: JsonObject = {}
+    locks: list[str] = []
+    for name, revision in _package_selections(root):
+        rel = _package_lock_path(name, revision)
+        lock_path = artifacts_root / rel
+        if lock_path.resolve() != lock_path:
+            raise ValueError(f"release package lock follows a filesystem alias: {rel}")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        packages.lock_package(root, workspace, name, revision, lock_path)
+        locks.append(rel)
+        publication = None
+        if replay_rocq:
+            report = assurance_presets.evaluate_package_assurance(
+                root, workspace, lock_path, policy, replay=True, use_replay_cache=False,
+            )
+            if report.status != "accepted":
+                raise ValueError(f"release package {name}@{revision} refused: " + "; ".join(report.violations))
+            publication = report.to_dict()
+        claims[f"{name}@{revision}"] = publication
+    return claims, locks
+
+
 def build_release_closure(
     root: Path,
     output_dir: Path,
@@ -350,7 +393,7 @@ def build_release_closure(
     categories = _collect_closure_paths(resolved_root)
     all_paths = sorted({path for paths in categories.values() for path in paths})
 
-    artifacts_root = output_dir / "artifacts"
+    artifacts_root = resolved_out / "artifacts"
     artifacts_root.mkdir(parents=True, exist_ok=True)
     artifact_sha256: dict[str, str] = {}
     for rel in all_paths:
@@ -361,6 +404,10 @@ def build_release_closure(
         with atomic_path(dst) as pending:
             pending.write_bytes(data)
         artifact_sha256[rel] = sha256_bytes(data)
+
+    package_claims, package_locks = _publish_package_claims(resolved_root, artifacts_root, replay_rocq=replay_rocq)
+    categories["package_locks"] = package_locks
+    artifact_sha256.update({rel: file_sha256(artifacts_root / rel) for rel in package_locks})
 
     rocq_and_tcb = _verify_rocq_and_tcb(
         resolved_root, categories["library_proofs"], replay_rocq=replay_rocq,
@@ -376,6 +423,7 @@ def build_release_closure(
         "notices": list(REQUIRED_NOTICES),
         "categories": categories,
         "artifact_sha256": dict(sorted(artifact_sha256.items())),
+        "package_claims": package_claims,
         "negative_control_fixtures": _negative_control_inventory(),
         "walkthrough": walkthrough,
         "rocq_and_tcb": rocq_and_tcb,
@@ -443,8 +491,46 @@ def _check_claim_boundary(manifest: Mapping[str, object]) -> dict[str, str]:
     return blockers
 
 
-def verify_release_closure(root: Path, bundle_dir: Path) -> JsonObject:
-    """Verify integrity, notices, duplicate-key rejection, and claim boundaries of ``bundle_dir``."""
+def _verify_package_claims(
+    root: Path, artifacts_root: Path, manifest: Mapping[str, object],
+    artifact_sha256: Mapping[str, str], *, replay_rocq: bool,
+) -> JsonObject:
+    selections = _package_selections(root)
+    claims = _as_object(manifest.get("package_claims"), "package_claims")
+    if set(claims) != {f"{name}@{revision}" for name, revision in selections}:
+        raise ValueError("release package claim inventory does not cover the published packages")
+    categories = _as_object(manifest.get("categories"), "categories")
+    locks = _as_string_list(categories.get("package_locks"), "categories.package_locks")
+    if locks != [_package_lock_path(name, revision) for name, revision in selections]:
+        raise ValueError("release package lock inventory does not cover the published packages")
+
+    workspace = artifacts_root / PACKAGE_WORKSPACE
+    policy = assurance_presets.parse_policy({"preset": PACKAGE_PRESET})
+    for (name, revision), rel in zip(selections, locks, strict=True):
+        lock_path = artifacts_root / rel
+        if rel not in artifact_sha256:
+            raise ValueError(f"missing release package lock digest: {rel}")
+        raw, _, locked_name, locked_revision = packages.read_lock(lock_path)
+        if (locked_name, locked_revision) != (name, revision):
+            raise ValueError(f"release package selection differs from its lock: {rel}")
+        inputs = packages.recheck_locked_inputs(root, workspace, lock_path, raw)
+        input_paths = {path.relative_to(artifacts_root).as_posix() for path in inputs}
+        if missing := sorted(input_paths - artifact_sha256.keys()):
+            raise ValueError(f"release package {name}@{revision} missing input digests: {missing}")
+
+        publication = claims[f"{name}@{revision}"]
+        if replay_rocq:
+            if publication is None:
+                raise ValueError(f"missing replayed release package claims for {name}@{revision}")
+            report = _as_object(publication, f"package_claims.{name}@{revision}")
+            assurance_presets.verify_package_assurance(root, workspace, lock_path, policy, report)
+        elif publication is not None:
+            raise ValueError("release package claims require Rocq verification")
+    return claims
+
+
+def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = True) -> JsonObject:
+    """Verify bundle identity, claim boundaries, and the locked package publication."""
     resolved_root = root.resolve(strict=True)
     manifest_path = bundle_dir / "manifest.json"
     if not manifest_path.is_file():
@@ -531,6 +617,9 @@ def verify_release_closure(root: Path, bundle_dir: Path) -> JsonObject:
     ):
         raise ValueError("release closure walkthrough evidence is incomplete")
 
+    claims = _verify_package_claims(
+        resolved_root, artifacts_root, manifest, artifact_sha256, replay_rocq=replay_rocq,
+    )
     return {
         "status": "verified",
         "format": CLOSURE_FORMAT,
@@ -538,10 +627,12 @@ def verify_release_closure(root: Path, bundle_dir: Path) -> JsonObject:
         "verified_artifacts": len(artifact_sha256),
         "exact_image_admitted": PENDING_ENDPOINT,
         "pending_external_blockers": pending_blockers,
+        "package_claims": claims,
+        "package_claim_replay": replay_rocq,
     }
 
 
-def _run_negative_verifier_controls(root: Path, clean_bundle: Path) -> list[str]:
+def _run_negative_verifier_controls(root: Path, clean_bundle: Path, *, replay_rocq: bool) -> list[str]:
     cases: list[str] = []
     with tempfile.TemporaryDirectory(prefix="holdfast-release-neg-") as tmp_dir:
         tmp = Path(tmp_dir)
@@ -552,7 +643,7 @@ def _run_negative_verifier_controls(root: Path, clean_bundle: Path) -> list[str]
         target_art = tampered / "artifacts" / "examples/first_slice.hf"
         target_art.write_bytes(target_art.read_bytes() + b"\n// tampered\n")
         try:
-            verify_release_closure(root, tampered)
+            verify_release_closure(root, tampered, replay_rocq=replay_rocq)
         except ValueError as err:
             cases.append(f"tampered-artifact:{err}")
         else:
@@ -563,7 +654,7 @@ def _run_negative_verifier_controls(root: Path, clean_bundle: Path) -> list[str]
         shutil.copytree(clean_bundle, missing_notice)
         (missing_notice / "artifacts" / "THIRD-PARTY.md").unlink()
         try:
-            verify_release_closure(root, missing_notice)
+            verify_release_closure(root, missing_notice, replay_rocq=replay_rocq)
         except ValueError as err:
             cases.append(f"missing-notice:{err}")
         else:
@@ -574,10 +665,10 @@ def _run_negative_verifier_controls(root: Path, clean_bundle: Path) -> list[str]
         shutil.copytree(clean_bundle, dup_json)
         manifest_file = dup_json / "manifest.json"
         raw = manifest_file.read_text(encoding="utf-8")
-        dup_raw = raw.replace('"schema": 1,', '"schema": 1,\n  "schema": 1,', 1)
+        dup_raw = raw.replace('"format":', f'"format": "{CLOSURE_FORMAT}",\n  "format":', 1)
         manifest_file.write_text(dup_raw, encoding="utf-8", newline="\n")
         try:
-            verify_release_closure(root, dup_json)
+            verify_release_closure(root, dup_json, replay_rocq=replay_rocq)
         except ValueError as err:
             cases.append(f"duplicate-json-key:{err}")
         else:
@@ -595,7 +686,7 @@ def _run_negative_verifier_controls(root: Path, clean_bundle: Path) -> list[str]
             newline="\n",
         )
         try:
-            verify_release_closure(root, overclaim)
+            verify_release_closure(root, overclaim, replay_rocq=replay_rocq)
         except ValueError as err:
             cases.append(f"overclaimed-exact-image:{err}")
         else:
@@ -630,13 +721,13 @@ def qualify_release_closure(
         if manifest_a["artifact_sha256"] != manifest_b["artifact_sha256"]:
             raise ValueError("cold release closure builds produced different artifact_sha256 maps")
 
-        verified_a = verify_release_closure(resolved_root, cold_a)
-        verified_b = verify_release_closure(resolved_root, cold_b)
-        negative_refusals = _run_negative_verifier_controls(resolved_root, cold_a)
+        verified_a = verify_release_closure(resolved_root, cold_a, replay_rocq=replay_rocq)
+        verified_b = verify_release_closure(resolved_root, cold_b, replay_rocq=replay_rocq)
+        negative_refusals = _run_negative_verifier_controls(resolved_root, cold_a, replay_rocq=replay_rocq)
 
         if output_dir is not None:
             build_release_closure(resolved_root, output_dir, replay_rocq=replay_rocq)
-            verify_release_closure(resolved_root, output_dir)
+            verify_release_closure(resolved_root, output_dir, replay_rocq=replay_rocq)
 
     return {
         "schema": CLOSURE_SCHEMA,
@@ -652,6 +743,8 @@ def qualify_release_closure(
         "pending_external_blockers": dict(sorted(EXTERNAL_VERIFIEDOS_BLOCKERS.items())),
         "guarantee_endpoints": GUARANTEE_ENDPOINTS,
         "walkthrough": manifest_a["walkthrough"],
+        "package_claims": verified_a["package_claims"],
+        "package_claim_replay": replay_rocq,
         "verified": {
             "cold_a": verified_a["status"],
             "cold_b": verified_b["status"],

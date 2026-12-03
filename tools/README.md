@@ -92,7 +92,7 @@ or a command for its options.
 | `python tools/run.py holdfast-parser check-graded-erasure [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25be](../PLAN.md#q25be) graded lowering and erasure with Rocq (`GradedLoweringErasure`), zero-use C non-interference, and C11/CompCert execution |
 | `python tools/run.py holdfast-parser check-graded-core [--no-rocq] [--full-tree]` | guest | Qualify [Q25fd](../docs/assurance/completion-log.md#q25fd-close-the-mechanized-graded-core-review-limits) mechanized graded core closure (`GradedCoreClosure`), clean-tree Rocq audit, carrier binding, and prior-work comparison |
 | `python tools/run.py holdfast-parser check-extension-clients [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25bg](../PLAN.md#q25bg) handler embedding, [Q25bi](../PLAN.md#q25bi) scalar-counter `MUT-CLIENT`, and [Q25bl](../PLAN.md#q25bl) cell protocols locally |
-| `python tools/run.py holdfast-parser qualify-release-closure [--output DIR] [--no-rocq]` | guest | Qualify [Q25bc](../PLAN.md#q25bc) deterministic offline release closure build, cold reproducibility, walkthrough checks, and negative controls |
+| `python tools/run.py holdfast-parser qualify-release-closure [--output DIR \| --verify DIR] [--no-rocq]` | guest | Qualify the [offline release closure](#offline-release-closure) or verify a retained bundle and cold-replay its locked package claims |
 | `python tools/run.py holdfast-parser rehearse-maintenance [--no-rocq]` | guest | Rehearse [Q25bd](../PLAN.md#q25bd) supported-release upgrade, semantic cache invalidation, Rocq advisory triage, package diff, and rollback |
 | `python tools/run.py holdfast-parser verifiedos-handoff [--output FILE] [--verify FILE] [--packet-receipt FILE] [--protected-entry-report FILE] [--ccomp FILE] [--simulator FILE] [--profile FILE] [--live] [--no-rocq]` | guest | Build or verify a [VerifiedOS readiness handoff](#verifiedos-packet-pilot-replay) with the tracked source closure, local producer statuses, external blockers and optional packet evidence |
 | `python tools/run.py holdfast-parser emit-dwarf --control CONTROL --output DIR` | guest | Emit and verify an exact-image DWARF v4 debug sidecar and bound manifest for a packet control ([DWARF contract](../docs/tooling/tooling-protocols.md#dwarf-native-debug-information)) |
@@ -189,6 +189,20 @@ The Ubuntu ARM64 replay builds Ante with the Rust toolchain's bundled LLD
 wrapper directory `lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld` on PATH,
 `RUSTFLAGS=-Clink-arg=-fuse-ld=lld`, `CARGO_PROFILE_DEV_CODEGEN_UNITS=1` and
 `CARGO_PROFILE_DEV_DEBUG=0`.
+
+### Offline release closure
+
+Run `holdfast-parser qualify-release-closure --output DIR` to compare two cold
+builds, exercise the packet walkthrough, and publish the offline bundle. The
+manifest includes the `Contracted` claim inventory and locks for the bundled
+mathematical packages. Each report identifies its `source-verified` endpoint,
+assumptions and declaration bindings. Run
+`holdfast-parser qualify-release-closure --verify DIR` at the producer revision to
+check the bundle and cold-replay the inventories from the bundled sources.
+Diagnostic bundles built with `--no-rocq` carry locks and empty claim records.
+Verify those bundles with `--no-rocq`.
+[Claim inventory contract](../docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) ·
+[Release acceptance](../PLAN.md#q25bc)
 
 ### VerifiedOS packet pilot replay
 
