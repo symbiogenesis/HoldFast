@@ -624,6 +624,21 @@ if (!read.ok || read.value !== "42") {
   throw new Error(`Dependent builtins failed in an ordinary function: ${JSON.stringify(read)}`);
 }
 const ordinarySource = "module Ordinary; public Nat Value() => 42;";
+const exactDecimal = "9007199254740993";
+for (const [prefix, digits] of [
+  ["", exactDecimal],
+  ["0x", "20000000000001"], ["0X", "20000000000001"],
+  ["0b", "1" + "0".repeat(52) + "1"], ["0B", "1" + "0".repeat(52) + "1"],
+]) {
+  for (const count of [255, 256, 257]) {
+    const literal = prefix + digits.padStart(count, "0").split("").join("_");
+    const source = `module Digits; public Nat Value() => ${literal};`;
+    const result = await mod.browserApi("/api/evaluate", { source, expression: "Value()", valueType: "Nat" });
+    if (count <= 256 ? !result.ok || result.value !== exactDecimal : result.ok || result.error?.kind !== "limit") {
+      throw new Error(`Browser literal with prefix '${prefix}' and ${count} digits produced ${JSON.stringify(result)}`);
+    }
+  }
+}
 const genericSource = [
   "module Generics;",
   "public definition T Identity<T>(T value) => value;",

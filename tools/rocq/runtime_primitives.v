@@ -1,6 +1,7 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import Bool.Bool Lists.List NArith.NArith ZArith.ZArith Lia.
+From Stdlib Require Numbers.DecimalString.
 Import ListNotations.
 
 (* Represented scalar, Unicode scalar / UTF-8, TextBuilder<cap>, IFormat,
@@ -457,6 +458,21 @@ Definition format_u8_dec (x : N) : list N :=
   if x <? 10 then [ascii_digit x]
   else if x <? 100 then [ascii_digit (x / 10); ascii_digit (x mod 10)]
   else [ascii_digit (x / 100); ascii_digit ((x / 10) mod 10); ascii_digit (x mod 10)].
+
+Definition decimal_ascii_bytes (x : N) : list N :=
+  map Ascii.N_of_ascii
+    (String.list_ascii_of_string (DecimalString.NilZero.string_of_uint (N.to_uint x))).
+
+Theorem format_u8_dec_exact : forall x,
+  x <= 255 -> format_u8_dec x = decimal_ascii_bytes x.
+Proof.
+  intros x Hx.
+  set (bytes := map N.of_nat (seq 0 256)).
+  assert (Hall : map format_u8_dec bytes = map decimal_ascii_bytes bytes) by reflexivity.
+  apply (ext_in_map Hall x).
+  unfold bytes. apply in_map_iff. exists (N.to_nat x).
+  split; [apply N2Nat.id | apply in_seq; lia].
+Qed.
 
 Lemma ascii_digit_valid_utf8 : forall d,
   d < 10 -> valid_utf8 [ascii_digit d] = true.
