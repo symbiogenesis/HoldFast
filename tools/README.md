@@ -207,7 +207,7 @@ build directory for this checkout. Keep its associated output directory and
 tools available for verification.
 
 ```sh
-python3 tools/run.py holdfast-parser verifiedos-handoff \
+python3 tools/run.py holdfast-parser verifiedos-handoff --live \
     --packet-receipt /path/to/holdfast-first-slice/qualification.json \
     --output /path/to/verifiedos-handoff.json
 python3 tools/run.py holdfast-parser verifiedos-handoff --verify /path/to/verifiedos-handoff.json
@@ -215,6 +215,11 @@ python3 tools/run.py holdfast-parser verifiedos-handoff --verify /path/to/verifi
 
 The compiler-backed receipt supplies the CompCert, simulator and profile
 identities. `--verify` repeats its [binding check](../docs/language/first-release.md#qualification-and-receipt-binding).
+Both the manifest and the verification result include `packet_replay.source_proof_audit`
+with the checked export count, solver-trust count, statement digest, and the
+theorem lists and statement digests for the classifier and layout proofs.
+`packet_replay.proof_replayed` describes the receipt binding check. The
+`--live` producer entries record their own replay modes.
 Regenerate the receipt and manifest at the pinned revision in the consumer's
 guest lane when the local paths differ. The manifest reports the packet's
 pending deployed claims and external blockers.
@@ -230,8 +235,9 @@ example digests, contextual literal comparisons, guarded operators, proof
 erasure verdict and refusal cases. It also checks the exact Rocq theorem list
 for replay and an empty list when Rocq was skipped. Replay a retained handoff
 with the verifier at its producer revision.
-Q25ba reports the packet inventory. The separate `first-slice --ccomp`
-run supplies the compiler-backed receipt.
+Q25ba reports the packet inventory. Verification checks its carrier-law count
+and missing deployed claims against the checkout. The separate
+`first-slice --ccomp` run supplies the compiler-backed receipt.
 
 The optional `packet-protected-entry` run writes `report.json` and its
 component, ELFs and Sail logs under the `directory` it reports.

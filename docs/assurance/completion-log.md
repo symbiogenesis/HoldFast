@@ -1803,6 +1803,16 @@ from the replay and reports the deployed claims as pending.
 [Pilot replay](../../tools/README.md#verifiedos-packet-pilot-replay) ·
 [Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
 
+The packet replay summary now includes the retained export and solver-trust
+counts, the export statement digest, and the classifier and entry-layout
+theorem lists and statement digests. Receipt binding reconstructs these
+values from the audited proof records. Handoff verification checks that the
+summary matches the bound receipt and that the live Q25ba carrier-law count
+and missing deployed claims match the checkout. Re-signed mutations that
+omit claims, change a count or digest, or add a proof verdict refuse.
+[Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py) ·
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 The handoff can also bind the protected-entry report for short, overlapping
 and truncated descriptor cases. It checks the same validator revision, source
 digest, CompCert, Sail and profile identities, plus the twelve retained file
@@ -1856,6 +1866,17 @@ cases. Checked source correspondence, installed sentry and caller evidence,
 raw-entry exclusion and all three deployed packet claims remain open.
 [VerifiedOS packet replay](https://github.com/symbiogenesis/VerifiedOS/blob/7570acae3a832c38c26fc7a433f765f5107b0af2/docs/implementation/retained-evidence/holdfast-q25ba-c078c2c-20261202/manifest.json) ·
 [Deployed claims](compiler-route-contract.md#evidence-for-each-deployed-claim)
+
+The HoldFast development replay at `f65ac6a` matched `c078c2c` on all 14
+development ELF digests, 34 packet call observations, and the three
+protected-entry ELF digests and outcomes. It retained 84 first-slice exports,
+19 entry-layout theorems and six classifier theorems. The classifier
+statement digest is `213bef7bf2f25f7bb62d52eac4d412e4be541bb64df2ba775488aff9205cdd67`.
+Local handoff verification matched 708 source paths and reported all three
+deployed packet claims pending. The handoff's canonical manifest digest is
+`d4b94041fd62ec474699257a5d86030bc059d7439dacc0375403ef8006498de8`.
+[Proof audit](../language/first-release.md#qualification-and-receipt-binding) ·
+[Pilot replay](../../tools/README.md#verifiedos-packet-pilot-replay)
 
 All five Q35 manifest members match their digests. The retained handoff
 matches 40 recorded HoldFast Git blobs across both pins, binds both emulator

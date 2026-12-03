@@ -578,6 +578,10 @@ def _binding_checks() -> None:
                "binding check claimed fresh proof or admission authority")
         ensure(result["protected_component_sha256"] == component_digest,
                "binding check lost the reconstructed protected component identity")
+        ensure(result["source_proof_audit"] == {
+            key: report[key] for key in ("assumption_exports_count", "statements_sha256", "solver_trusted_count",
+                                        "packet_span_layout", "packet_source_correspondence")
+        }, "binding check lost the retained proof audit")
         claims = cast("dict[str, str]", result["missing_deployed_evidence"])
         ensure(set(claims) == {"packet_functional_result", "returned_view_authority", "entry_descriptor_validity"}
                and all("exact admitted image and entry point" in requirement for requirement in claims.values())

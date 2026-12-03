@@ -602,6 +602,12 @@ and linkage evidence above.
 
 #### Qualification and receipt binding
 
+The receipt binding report publishes `source_proof_audit` with the retained
+export and solver-trust counts, statement digest, and the classifier and
+layout theorem lists and statement digests. A compiler-backed VerifiedOS
+handoff binds this same audit under its packet replay entry.
+[Packet replay handoff](../../tools/README.md#verifiedos-packet-pilot-replay)
+
 `python tools/run.py holdfast-parser first-slice` runs fresh proof and
 execution checks. [Qualification implementation](../../tools/toolchain/first_slice.py)
 

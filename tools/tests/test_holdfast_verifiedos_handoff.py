@@ -338,6 +338,14 @@ def _packet_receipt_bindings() -> None:
         component = root / "packet_component.c"
         component_digest = _write_packet_subject(component)
         execution = {"files": tools, "compcert_available": True, "python_version": "3.15"}
+        proof_audit = {
+            "assumption_exports_count": 84,
+            "statements_sha256": "a" * 64,
+            "solver_trusted_count": 0,
+            first_slice.PACKET_SOURCE_PROOF.unit: {
+                "theorems": list(first_slice.PACKET_SOURCE_PROOF.theorems), "statements_sha256": "b" * 64,
+            },
+        }
         binding = {
             "schema": 1,
             "scope": "holdfast-first-slice-binding-check",
@@ -345,6 +353,7 @@ def _packet_receipt_bindings() -> None:
             "receipt": str(receipt),
             "receipt_sha256": receipt_digest,
             "proof_replayed": False,
+            "source_proof_audit": proof_audit,
             "artifact_accepted": False,
             "production_admission": False,
             "missing_deployed_evidence": first_slice._unqualified_deployed_claims(),
@@ -352,7 +361,8 @@ def _packet_receipt_bindings() -> None:
             "execution_inputs": execution,
             "protected_component_sha256": component_digest,
         }
-        replay = {"receipt": str(receipt), "receipt_sha256": receipt_digest, "proof_replayed": False}
+        replay = {"receipt": str(receipt), "receipt_sha256": receipt_digest, "source_proof_audit": proof_audit,
+                  "proof_replayed": False}
         output = root / "handoff.json"
         with patch.object(first_slice, "verify_bindings", return_value=binding) as verify:
             manifest = verifiedos_handoff.build_verifiedos_handoff(
@@ -369,6 +379,12 @@ def _packet_receipt_bindings() -> None:
             for altered in ({"receipt_sha256": "0" * 64}, {"proof_replayed": True}):
                 _write_manifest(output, _resign({**manifest, "packet_replay": {**replay, **altered}}))
                 _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "packet")
+
+            for changed_audit in ({}, {**proof_audit, "solver_trusted_count": False},
+                                  {**proof_audit, "statements_sha256": "0" * 64}):
+                altered_replay = {**replay, "source_proof_audit": changed_audit}
+                _write_manifest(output, _resign({**manifest, "packet_replay": altered_replay}))
+                _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "source proof audit")
 
             other_simulator = root / "different-simulator"
             other_simulator.write_bytes(b"different")
@@ -861,6 +877,42 @@ def _frontend_coverage_binding() -> None:
             ensure(verify(replay_manifest, failed)["status"] == "matched", "declined frontend qualification was refused")
 
 
+def _packet_foundation_coverage_binding() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-foundation-") as temporary:
+        root = Path(temporary).resolve()
+        output = root / "handoff.json"
+        relative = "tools/toolchain/first_slice.py"
+        module = root / relative
+        module.parent.mkdir(parents=True)
+        module.write_bytes((ROOT / relative).read_bytes())
+        _pin_sources(root, "sha1", relative)
+        manifest = verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True)
+        producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
+        packet = producers["Q25ba"]
+        baseline = cast("dict[str, object]", packet["live_check"])
+        claims = sorted(verifiedos_handoff.Q25BA_DEPLOYED_CLAIMS)
+        ensure(baseline["missing_deployed_claims"] == claims, str(baseline))
+
+        def verify(live: dict[str, object]) -> dict[str, object]:
+            packet["live_check"] = live
+            _write_manifest(output, _resign(manifest))
+            return verifiedos_handoff.verify_verifiedos_handoff(root, output)
+
+        ensure(verify(baseline)["status"] == "matched", "packet foundation inventory was refused")
+        for field, changed in (
+            ("carrier_laws_count", len(first_slice.EXPECTED_LAWS) + 1),
+            ("missing_deployed_claims", claims[1:]),
+        ):
+            refusal = f"Q25ba live_check {field} differs from the foundation inventory"
+            _expect_refusal(partial(verify, {**baseline, field: changed}), refusal)
+            omitted = {key: value for key, value in baseline.items() if key != field}
+            _expect_refusal(partial(verify, omitted), refusal)
+        for field in ("proof_replayed", "compcert_available"):
+            _expect_refusal(
+                partial(verify, {**baseline, field: True}), "Q25ba live_check has unexpected foundation inventory fields",
+            )
+
+
 def _live_checks_handoff() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-live-") as temporary:
         out_path = Path(temporary) / "verifiedos-handoff-live.json"
@@ -948,6 +1000,7 @@ def cases() -> list[Case]:
     return [
         Case("Q25ar packet core live coverage binding", _packet_core_coverage_binding),
         Case("Q25ar frontend live coverage binding", _frontend_coverage_binding),
+        Case("Q25ar packet foundation inventory live coverage binding", _packet_foundation_coverage_binding),
         Case(
             "Q25ar VerifiedOS handoff manifest generation and clean round-trip",
             _manifest_generation_and_roundtrip,

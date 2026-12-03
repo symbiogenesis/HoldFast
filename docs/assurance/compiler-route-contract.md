@@ -87,7 +87,10 @@ Q25ba's live producer entry records its inventory of prerequisites and pending
 claims. Attach a separate compiler-backed first-slice replay with
 `--packet-receipt` to bind the exact receipt and the CompCert, Sail and profile
 identities it used. Manifest verification repeats the first-slice binding check
-against the local checkout, retained outputs and tools. For the optional
+against the local checkout, retained outputs and tools. Its packet replay
+summary binds the retained source proof audit, including the theorem lists and
+statement digests. Verification also checks the live Q25ba inventory's missing
+deployed claims and stated carrier-law count against the checkout. For the optional
 protected entry attachment, the binding check reconstructs the entry component
 from the checked packet lowering and requires its SHA-256 to match the report
 and retained C bytes. The attachment also binds the three retained assembly, ELF

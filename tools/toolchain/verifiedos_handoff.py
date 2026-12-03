@@ -385,6 +385,7 @@ def _bind_packet_replay(
     return _PacketReplay({
         "receipt": str(receipt_path),
         "receipt_sha256": binding["receipt_sha256"],
+        "source_proof_audit": binding["source_proof_audit"],
         "proof_replayed": False,
     }, {name: files[name] for name in _TARGET_TOOLS}, component_digest)
 
@@ -558,6 +559,17 @@ def _frontend_live_coverage(root: Path, report: Mapping[str, object]) -> dict[st
     }
 
 
+def _packet_foundation_live_check() -> dict[str, object]:
+    inventory = first_slice.build_foundation_inventory()
+    return {
+        "ran": True,
+        "accepted": False,
+        "check": "foundation-inventory",
+        "carrier_laws_count": len(cast("list[object]", inventory["carrier_laws"])),
+        "missing_deployed_claims": sorted(cast("dict[str, str]", inventory["missing_deployed_evidence"])),
+    }
+
+
 def _run_producer_live_check(
     spec: ProducerSpec,
     root: Path,
@@ -565,6 +577,8 @@ def _run_producer_live_check(
     ccomp_path: Path | None,
     replay_rocq: bool,
 ) -> dict[str, object]:
+    if spec.item == "Q25ba":
+        return _packet_foundation_live_check()
     module = importlib.import_module(spec.import_name)
     if spec.item == "Q25as":
         res = cast("dict[str, object]", _call_attr(module, "qualify_packet_core", replay_rocq=replay_rocq))
@@ -604,15 +618,6 @@ def _run_producer_live_check(
             "accepted": bool(res.get("lowered_c_sha256")),
             "module": str(res["module"]),
             "lowered_c_sha256": str(res["lowered_c_sha256"]),
-        }
-    if spec.item == "Q25ba":
-        inv = cast("dict[str, object]", _call_attr(module, "build_foundation_inventory"))
-        return {
-            "ran": True,
-            "accepted": False,
-            "check": "foundation-inventory",
-            "carrier_laws_count": len(cast("list[object]", inv["carrier_laws"])),
-            "missing_deployed_claims": sorted(cast("dict[str, str]", inv["missing_deployed_evidence"])),
         }
     if spec.item == "Q25bb":
         res = cast(
@@ -1023,12 +1028,15 @@ def _verify_packet_replay(
 ) -> _PacketReplay | None:
     if recorded is None:
         return None
-    if (not isinstance(recorded, Mapping) or set(recorded) != {"receipt", "receipt_sha256", "proof_replayed"}
+    if (not isinstance(recorded, Mapping)
+            or set(recorded) != {"receipt", "receipt_sha256", "source_proof_audit", "proof_replayed"}
             or not isinstance(receipt := recorded["receipt"], str) or not Path(receipt).is_absolute()
             or not isinstance(digest := recorded["receipt_sha256"], str) or _SHA256_RE.fullmatch(digest) is None
             or recorded["proof_replayed"] is not False):
         raise ValueError("handoff manifest packet replay identity is malformed")
     replay = _bind_packet_replay(root, Path(receipt), source_closure)
+    if json_digest(replay.manifest_entry["source_proof_audit"]) != json_digest(recorded["source_proof_audit"]):
+        raise ValueError("handoff manifest packet replay source proof audit changed")
     if replay.manifest_entry != recorded or replay.tools != tools:
         raise ValueError("handoff manifest packet replay receipt or tool identity changed")
     return replay
@@ -1156,6 +1164,13 @@ def _verify_local_producers(
                     raise ValueError("handoff manifest Q25ba live_check asserts pending packet acceptance")
                 if live_check.get("check") != "foundation-inventory":
                     raise ValueError("handoff manifest Q25ba live_check must identify the foundation inventory")
+                expected = _packet_foundation_live_check()
+                for field, value in expected.items():
+                    recorded = live_check.get(field)
+                    if type(recorded) is not type(value) or recorded != value:
+                        raise ValueError(f"handoff manifest Q25ba live_check {field} differs from the foundation inventory")
+                if live_check.keys() - expected.keys():
+                    raise ValueError("handoff manifest Q25ba live_check has unexpected foundation inventory fields")
         elif live_check is not None:
             raise ValueError(f"handoff manifest producer {item} has an unexpected live_check")
 

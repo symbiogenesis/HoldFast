@@ -1075,7 +1075,7 @@ def _reconstruct_lowering(
 
 
 def _verify_retained_proof(root: Path, report: dict[str, object], directory: Path,
-                           artifacts: dict[str, object]) -> None:
+                           artifacts: dict[str, object]) -> dict[str, object]:
     """Recheck retained declarations and assumption ledgers without native proof replay."""
     for field, path in (("source", root / EXAMPLE), ("gallina", directory / "FirstSlice.v"),
                          ("lowered_c", directory / "first_slice.c")):
@@ -1108,6 +1108,7 @@ def _verify_retained_proof(root: Path, report: dict[str, object], directory: Pat
     covered = _verify_retained_proof_steps(report, directory, artifacts)
     trusted = solver_ledger.ledger(gallina)
     first_slice_axioms = tuple(f"HoldFastFirstSlice.FirstSlice.{modules[0]}.{entry.axiom}" for entry in trusted)
+    packet_audits: dict[str, object] = {}
     for proof in PACKET_PROOFS:
         if artifacts.get(str(directory / f"{proof.unit}.v")) != file_sha256(root / proof.source):
             raise ValueError(f"first-slice receipt {proof.unit} proof differs from the checkout")
@@ -1124,6 +1125,7 @@ def _verify_retained_proof(root: Path, report: dict[str, object], directory: Pat
         )
         if report.get(proof.unit) != evidence:
             raise ValueError(f"first-slice receipt {proof.unit} evidence differs from its audit")
+        packet_audits[proof.unit] = evidence
     reported, statements_sha256 = solver_ledger.parse_full_audit(
         covered["FirstSlice.assumptions.log"].decode("utf-8"), len(exports), modules[0], trusted,
     )
@@ -1147,6 +1149,8 @@ def _verify_retained_proof(root: Path, report: dict[str, object], directory: Pat
     if CheckedElaboration.encode_syntax(report.get("inventory")) != CheckedElaboration.encode_syntax(
             build_foundation_inventory(trusted)):
         raise ValueError("first-slice receipt foundation inventory differs from the checkout or retained assumption ledger")
+    return {"assumption_exports_count": len(exports), "statements_sha256": statements_sha256,
+            "solver_trusted_count": len(trusted), **packet_audits}
 
 
 def _unqualified_deployed_claims() -> dict[str, str]:
@@ -3121,7 +3125,7 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
     output_directory = _receipt_directory(directory_name, _work_root(root), "slice-")
     if _artifacts(output_directory) != artifacts:
         raise ValueError("first-slice receipt outputs changed")
-    _verify_retained_proof(root, receipt, output_directory, artifacts)
+    source_proof_audit = _verify_retained_proof(root, receipt, output_directory, artifacts)
     timeline_path = output_directory / packet_trace.FILENAME
     if "compiler_trace" in receipt or str(timeline_path) in artifacts:
         if receipt.get("compiler_trace") != str(timeline_path) or timeline_path.stat().st_size > packet_trace.MAX_BYTES:
@@ -3166,5 +3170,6 @@ def verify_bindings(root: Path, receipt_path: Path) -> dict[str, object]:
             "receipt": str(receipt_path), "receipt_sha256": _sha256(raw),
             "inputs": receipt["inputs"], "execution_inputs": execution,
             "protected_component_sha256": protected_component_sha256,
+            "source_proof_audit": source_proof_audit,
             "proof_replayed": False, "artifact_accepted": False, "production_admission": False,
             "missing_deployed_evidence": missing}
