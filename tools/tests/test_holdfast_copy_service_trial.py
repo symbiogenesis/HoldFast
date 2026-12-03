@@ -19,10 +19,11 @@ from toolchain import (
     solver_ledger,
     sync_lowering,
 )
-from toolchain.hashing import sha256_bytes
+from toolchain.hashing import file_sha256, sha256_bytes
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
+VERIFIEDOS_CCOMP = Path("/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp")
 _ADAPTER_FOOTPRINT = """\
 #include <assert.h>
 #include <string.h>
@@ -185,6 +186,93 @@ def _frozen_c_client_and_fault_controls() -> None:
             ensure(result.returncode == 0, f"adapter footprint failed at {opt}: {result.stderr}")
 
 
+def _adapter_footprint_control_and_mutations() -> None:
+    hf_bytes = (ROOT / copy_service_trial.COPY_SERVICE_EXAMPLE).read_bytes()
+    with parser.cached_build(ROOT) as compiled:
+        parsed = parser.parse_source(compiled, hf_bytes, surface=True)
+    checked = elaborate.elaborate(hf_bytes, parsed)
+    lowered = sync_lowering.lower_module(hf_bytes, parsed, checked=checked)
+
+    fp_exec = copy_service_trial.run_adapter_footprint_control(lowered)
+    opts = cast("dict[str, dict[str, object]]", fp_exec["optimizations"])
+    ensure(opts["-O0"]["returncode"] == 0 and opts["-O2"]["returncode"] == 0, f"footprint control failed: {opts}")
+    ensure(
+        fp_exec["checks"] == list(copy_service_trial._FOOTPRINT_OBSERVATION_CHECKS),
+        f"unexpected footprint checks: {fp_exec['checks']}",
+    )
+
+    for fault_name, expected_exit in copy_service_trial._EXPECTED_FOOTPRINT_FAULT_EXITS.items():
+        fault_run = copy_service_trial.run_adapter_footprint_control(lowered, mutate_fault=fault_name)
+        f_opts = cast("dict[str, dict[str, object]]", fault_run["optimizations"])
+        ensure(
+            f_opts["-O0"]["returncode"] == expected_exit and f_opts["-O2"]["returncode"] == expected_exit,
+            f"footprint fault {fault_name!r} expected exit {expected_exit}, got {f_opts}",
+        )
+
+
+def _is_sha256_hex(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(ch in "0123456789abcdef" for ch in value)
+
+
+def _compcert_target_replay_binding() -> None:
+    if not VERIFIEDOS_CCOMP.is_file():
+        return
+    expected_ccomp_sha = file_sha256(VERIFIEDOS_CCOMP)
+    hf_bytes = (ROOT / copy_service_trial.COPY_SERVICE_EXAMPLE).read_bytes()
+    with parser.cached_build(ROOT) as compiled:
+        parsed = parser.parse_source(compiled, hf_bytes, surface=True)
+    checked = elaborate.elaborate(hf_bytes, parsed)
+    lowered = sync_lowering.lower_module(hf_bytes, parsed, checked=checked)
+
+    c_exec = copy_service_trial.run_frozen_c_client(ROOT, lowered, ccomp_path=VERIFIEDOS_CCOMP)
+    compcert = cast("dict[str, object]", c_exec["compcert"])
+    ensure(compcert["available"] is True, f"expected CompCert available: {compcert}")
+    ensure(compcert["ccomp_sha256"] == expected_ccomp_sha, f"ccomp_sha256 mismatch: {compcert}")
+    ensure(_is_sha256_hex(c_exec["adapter_sha256"]), f"invalid adapter_sha256: {c_exec}")
+    ensure(_is_sha256_hex(compcert["assembly_sha256"]), f"invalid assembly_sha256: {compcert}")
+    ensure(_is_sha256_hex(compcert["footprint_assembly_sha256"]), f"invalid footprint_assembly_sha256: {compcert}")
+    ensure(cast("int", compcert["assembly_line_count"]) > 100, f"unexpected assembly line count: {compcert}")
+    ensure(
+        cast("int", compcert["footprint_assembly_line_count"]) > 100,
+        f"unexpected footprint assembly line count: {compcert}",
+    )
+
+    fp_exec = copy_service_trial.run_adapter_footprint_control(lowered, ccomp_path=VERIFIEDOS_CCOMP)
+    fp_compcert = cast("dict[str, object]", fp_exec["compcert"])
+    ensure(fp_compcert["available"] is True, f"expected footprint CompCert available: {fp_compcert}")
+    ensure(fp_compcert["ccomp_sha256"] == expected_ccomp_sha, f"footprint ccomp_sha256 mismatch: {fp_compcert}")
+    ensure(
+        fp_compcert["footprint_assembly_sha256"] == compcert["footprint_assembly_sha256"],
+        f"footprint assembly digest mismatch: {fp_compcert} vs {compcert}",
+    )
+
+    report = copy_service_trial.qualify_copy_service(ROOT, ccomp_path=VERIFIEDOS_CCOMP, replay_rocq=False)
+    ensure(
+        report["pending_external_producers"] == dict(copy_service_trial.PENDING_EXTERNAL_PRODUCERS),
+        "pending_external_producers must stay intact",
+    )
+    replay = cast("dict[str, object]", report["revised_adapter_target_replay"])
+    ensure(replay["replay_mode"] == "compcert-3.17-replayed", f"unexpected replay mode: {replay}")
+    ensure(replay["compcert_replayed"] is True and replay["host_only"] is False, f"unexpected replay flags: {replay}")
+    ensure(replay["installed_admission_claimed"] is False, f"unexpected admission claim: {replay}")
+    ensure(replay["ccomp_sha256"] == expected_ccomp_sha, f"replay ccomp_sha256 mismatch: {replay}")
+    ensure(replay["adapter_sha256"] == c_exec["adapter_sha256"], f"replay adapter_sha256 mismatch: {replay}")
+    ensure(replay["assembly_sha256"] == compcert["assembly_sha256"], f"replay assembly_sha256 mismatch: {replay}")
+    ensure(
+        replay["footprint_assembly_sha256"] == compcert["footprint_assembly_sha256"],
+        f"replay footprint_assembly_sha256 mismatch: {replay}",
+    )
+    fp_controls = cast("dict[str, object]", replay["footprint_controls"])
+    positive = cast("dict[str, object]", fp_controls["positive"])
+    ensure(positive["passed"] is True, f"positive footprint control failed: {positive}")
+    negatives = cast("dict[str, dict[str, object]]", fp_controls["negative_controls"])
+    ensure(
+        set(negatives) == set(copy_service_trial._EXPECTED_FOOTPRINT_FAULT_EXITS)
+        and all(entry["caught"] is True for entry in negatives.values()),
+        f"uncaught negative footprint controls: {negatives}",
+    )
+
+
 def _package_evolution_and_developer_value() -> None:
     evolution = copy_service_trial.run_package_evolution_protocol(ROOT, replay_rocq=True)
     ref = cast("dict[str, object]", evolution["preserving_refactor"])
@@ -241,6 +329,25 @@ def _full_qualify_copy_service_report() -> None:
     report = copy_service_trial.qualify_copy_service(ROOT, replay_rocq=True)
     ensure(report["schema"] == 1 and report["item"] == "Q25bb" and report["accepted"] is True, f"bad report: {report}")
     ensure(report["rocq_laws_verified"] is True and report["rocq_laws_axioms"] == [], f"bad laws status: {report}")
+    ensure(
+        report["pending_external_producers"] == dict(copy_service_trial.PENDING_EXTERNAL_PRODUCERS),
+        "pending_external_producers must stay intact",
+    )
+    replay = cast("dict[str, object]", report["revised_adapter_target_replay"])
+    ensure(replay["installed_admission_claimed"] is False, f"unexpected admission claim: {replay}")
+    ensure(replay["replay_mode"] in ("host-only", "compcert-3.17-replayed"), f"bad replay mode: {replay}")
+    if replay["compcert_replayed"] is False:
+        ensure(replay["host_only"] is True and replay["replay_mode"] == "host-only", f"bad host-only mode: {replay}")
+        ensure(replay["ccomp_sha256"] is None and replay["assembly_sha256"] is None, f"unexpected digests: {replay}")
+        ensure(replay["footprint_assembly_sha256"] is None, f"unexpected footprint digest: {replay}")
+    fp_controls = cast("dict[str, object]", replay["footprint_controls"])
+    ensure(cast("dict[str, object]", fp_controls["positive"])["passed"] is True, f"bad footprint positive: {fp_controls}")
+    negatives = cast("dict[str, dict[str, object]]", fp_controls["negative_controls"])
+    ensure(
+        set(negatives) == set(copy_service_trial._EXPECTED_FOOTPRINT_FAULT_EXITS)
+        and all(entry["caught"] is True for entry in negatives.values()),
+        f"bad footprint negatives: {negatives}",
+    )
     measurements = cast("dict[str, object]", report["measurements"])
     for key in (
         "source_lines",
@@ -296,6 +403,16 @@ def cases() -> list[Case]:
         Case(
             "Q25bb frozen q25bb-copy-client.c -O0/-O2 pass, 4 fault controls, and bounded adapter footprint",
             _frozen_c_client_and_fault_controls,
+            lane="toolchain",
+        ),
+        Case(
+            "Q25bb revised adapter footprint observation positive and negative mutation detection",
+            _adapter_footprint_control_and_mutations,
+            lane="toolchain",
+        ),
+        Case(
+            "Q25bb revised adapter CompCert 3.17 target replay and digest binding",
+            _compcert_target_replay_binding,
             lane="toolchain",
         ),
         Case(

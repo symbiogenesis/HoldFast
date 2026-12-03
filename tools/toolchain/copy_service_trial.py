@@ -38,7 +38,7 @@ from toolchain import (
     solver_ledger,
     sync_lowering,
 )
-from toolchain.hashing import sha256_bytes
+from toolchain.hashing import file_sha256, sha256_bytes
 
 COPY_SERVICE_EXAMPLE: Final = Path("examples/copy_service.hf")
 COPY_SERVICE_LAWS_V: Final = Path("tools/rocq/copy_service_laws.v")
@@ -82,6 +82,550 @@ _EXPECTED_FAULT_EXITS: Final[dict[str, int]] = {
     "mutated_refusal_output": 2,       # HOLDFAST_COPY_TRIAL_EMPTY
 }
 
+_EXPECTED_FOOTPRINT_FAULT_EXITS: Final[dict[str, int]] = {
+    "read_caller_on_refused_submit": 21,
+    "read_past_accepted_submit": 22,
+    "write_dest_on_refused_take": 23,
+    "write_past_accepted_take": 24,
+    "mutate_staging_on_refused_submit": 25,
+}
+
+_FOOTPRINT_OBSERVATION_CHECKS: Final[tuple[str, ...]] = (
+    "refused_submit_zero_caller_reads_and_staging_unchanged",
+    "accepted_submit_reads_only_accepted_prefix",
+    "refused_take_zero_destination_writes_and_ring_unchanged",
+    "accepted_take_writes_only_payload_and_preserves_suffix",
+)
+
+_ADAPTER_FOOTPRINT_C: Final = """/* SPDX-License-Identifier: Apache-2.0 */
+#ifdef HOLDFAST_COPY_TRIAL_HOST
+#define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE
+#endif
+#include <stddef.h>
+#include <stdint.h>
+#include "vos_copy_service.h"
+
+static void fp_fill(uint8_t *buf, size_t count, uint8_t value)
+{
+    size_t i;
+    for (i = 0u; i < count; ++i) {
+        buf[i] = value;
+    }
+}
+
+static int fp_bytes_equal(const uint8_t *a, const uint8_t *b, size_t count)
+{
+    size_t i;
+    for (i = 0u; i < count; ++i) {
+        if (a[i] != b[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int fp_all_eq(const uint8_t *buf, size_t count, uint8_t value)
+{
+    size_t i;
+    for (i = 0u; i < count; ++i) {
+        if (buf[i] != value) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int holdfast_footprint_call_init(vos_copy_ring *ring, uint32_t generation)
+{
+    return vos_copy_init_generation(ring, generation);
+}
+
+size_t holdfast_footprint_call_limit(uint32_t op)
+{
+    return vos_copy_payload_limit(op);
+}
+
+int holdfast_footprint_call_submit(
+    vos_copy_ring *ring,
+    uint32_t generation,
+    uint32_t request_id,
+    uint32_t op,
+    const uint8_t *source,
+    size_t extent,
+    size_t length,
+    uint32_t *signal)
+{
+    return vos_copy_submit(ring, generation, request_id, op, source, extent, length, signal);
+}
+
+int holdfast_footprint_call_take(
+    vos_copy_ring *ring,
+    uint8_t *destination,
+    size_t capacity,
+    size_t *length,
+    uint32_t *request_id)
+{
+    return vos_copy_take(ring, destination, capacity, length, request_id);
+}
+
+int holdfast_footprint_freestanding_roundtrip(
+    vos_copy_ring *ring,
+    const uint8_t *source,
+    size_t extent,
+    size_t length,
+    uint8_t *destination,
+    size_t capacity)
+{
+    uint32_t signal = 17u;
+    uint32_t request = 19u;
+    size_t out_len = 23u;
+    uint8_t *scratch;
+    if (ring == NULL || source == NULL || destination == NULL) {
+        return 26;
+    }
+    if (length == 0u || length > extent || capacity <= length) {
+        return 26;
+    }
+    if (vos_copy_payload_limit(0u) != VOS_COPY_MAX_PAYLOAD || vos_copy_payload_limit(3u) != 64u) {
+        return 26;
+    }
+    if (vos_copy_init_generation(ring, 1u) != 1) {
+        return 26;
+    }
+    scratch = ring->backing + VOS_COPY_IO_BASE;
+    fp_fill(scratch, VOS_COPY_IO_BYTES, 0xCCu);
+    fp_fill(destination, capacity, 0xA5u);
+
+    if (vos_copy_take(ring, destination, capacity, &out_len, &request) != 0) {
+        return 23;
+    }
+    if (out_len != 23u || request != 19u || !fp_all_eq(destination, capacity, 0xA5u)
+        || !fp_all_eq(scratch, VOS_COPY_IO_BYTES, 0xCCu)) {
+        return 23;
+    }
+    if (vos_copy_submit(ring, 2u, 7u, 0u, source, extent, length, &signal) != 0
+        || signal != 17u || !fp_all_eq(scratch, VOS_COPY_IO_BYTES, 0xCCu)) {
+        return 21;
+    }
+    if (vos_copy_submit(ring, 1u, 7u, 0u, source, extent, length, &signal) != 1 || signal != 0u) {
+        return 22;
+    }
+    if (!fp_bytes_equal(scratch, source, length)
+        || !fp_all_eq(scratch + length, VOS_COPY_IO_BYTES - length, 0xCCu)) {
+        return 22;
+    }
+    fp_fill(scratch, VOS_COPY_IO_BYTES, 0xCCu);
+    if (vos_copy_submit(ring, 1u, 7u, 0u, source, extent, length, &signal) != 0
+        || !fp_all_eq(scratch, VOS_COPY_IO_BYTES, 0xCCu)) {
+        return 21;
+    }
+    if (vos_copy_take(ring, destination, capacity, &out_len, &request) != 1
+        || out_len != length || request != 7u) {
+        return 24;
+    }
+    if (!fp_bytes_equal(destination, source, out_len)
+        || !fp_all_eq(destination + out_len, capacity - out_len, 0xA5u)
+        || !fp_all_eq(scratch + out_len, VOS_COPY_IO_BYTES - out_len, 0xCCu)) {
+        return 24;
+    }
+    return 0;
+}
+
+#ifdef HOLDFAST_COPY_TRIAL_HOST
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static int probe_refused_submit_zero_read(
+    vos_copy_ring *ring,
+    uint32_t generation,
+    uint32_t request_id,
+    uint32_t op,
+    const uint8_t *guarded_source,
+    size_t extent,
+    size_t length)
+{
+    pid_t pid = fork();
+    if (pid < 0) {
+        return 26;
+    }
+    if (pid == 0) {
+        uint32_t signal = 17u;
+        int ok = holdfast_footprint_call_submit(
+            ring, generation, request_id, op, guarded_source, extent, length, &signal);
+        if (ok != 0 || signal != 17u) {
+            _exit(21);
+        }
+        _exit(0);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) {
+        return 26;
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        return 21;
+    }
+    return 0;
+}
+
+static int probe_accepted_submit_prefix_read(
+    vos_copy_ring *ring,
+    uint32_t request_id,
+    uint32_t op,
+    const uint8_t *guarded_source,
+    size_t extent,
+    size_t length)
+{
+    pid_t pid = fork();
+    if (pid < 0) {
+        return 26;
+    }
+    if (pid == 0) {
+        uint32_t signal = 17u;
+        int ok = holdfast_footprint_call_submit(
+            ring, 1u, request_id, op, guarded_source, extent, length, &signal);
+        if (ok != 1 || signal != 0u) {
+            _exit(22);
+        }
+        _exit(0);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) {
+        return 26;
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        return 22;
+    }
+    return 0;
+}
+
+static int probe_refused_take_zero_write(
+    vos_copy_ring *ring,
+    uint8_t *readonly_destination,
+    size_t capacity)
+{
+    pid_t pid = fork();
+    if (pid < 0) {
+        return 26;
+    }
+    if (pid == 0) {
+        size_t out_len = 23u;
+        uint32_t out_req = 19u;
+        int ok = holdfast_footprint_call_take(
+            ring, readonly_destination, capacity, &out_len, &out_req);
+        if (ok != 0 || out_len != 23u || out_req != 19u) {
+            _exit(23);
+        }
+        _exit(0);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) {
+        return 26;
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        return 23;
+    }
+    return 0;
+}
+
+static int probe_accepted_take_prefix_write(
+    vos_copy_ring *ring,
+    uint8_t *guarded_destination,
+    size_t capacity,
+    size_t expected_len,
+    uint32_t expected_req,
+    const uint8_t *expected_bytes)
+{
+    pid_t pid = fork();
+    if (pid < 0) {
+        return 26;
+    }
+    if (pid == 0) {
+        size_t out_len = 23u;
+        uint32_t out_req = 19u;
+        int ok = holdfast_footprint_call_take(
+            ring, guarded_destination, capacity, &out_len, &out_req);
+        if (ok != 1 || out_len != expected_len || out_req != expected_req) {
+            _exit(24);
+        }
+        if (!fp_bytes_equal(guarded_destination, expected_bytes, expected_len)) {
+            _exit(24);
+        }
+        _exit(0);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) {
+        return 26;
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        return 24;
+    }
+    return 0;
+}
+
+static int check_refused_submit_unchanged(
+    vos_copy_ring *ring,
+    vos_copy_ring *saved_ring,
+    uint32_t generation,
+    uint32_t request_id,
+    uint32_t op,
+    const uint8_t *source,
+    size_t extent,
+    size_t length)
+{
+    uint32_t signal = 17u;
+    memcpy(saved_ring, ring, sizeof(*ring));
+    if (holdfast_footprint_call_submit(
+            ring, generation, request_id, op, source, extent, length, &signal) != 0
+        || signal != 17u) {
+        return 21;
+    }
+    if (memcmp(ring, saved_ring, sizeof(*ring)) != 0) {
+        return 25;
+    }
+    return 0;
+}
+
+static int check_refused_take_unchanged(
+    vos_copy_ring *ring,
+    vos_copy_ring *saved_ring,
+    uint8_t *destination,
+    size_t capacity)
+{
+    size_t out_len = 23u;
+    uint32_t out_req = 19u;
+    fp_fill(destination, 128u, 0xA5u);
+    memcpy(saved_ring, ring, sizeof(*ring));
+    if (holdfast_footprint_call_take(ring, destination, capacity, &out_len, &out_req) != 0
+        || out_len != 23u || out_req != 19u
+        || !fp_all_eq(destination, 128u, 0xA5u)
+        || memcmp(ring, saved_ring, sizeof(*ring)) != 0) {
+        return 23;
+    }
+    return 0;
+}
+
+int main(void)
+{
+    static vos_copy_ring ring;
+    static vos_copy_ring saved_ring;
+    static vos_copy_ring rt_ring;
+    static uint8_t readable_src[VOS_COPY_MAX_PAYLOAD + 16u];
+    static uint8_t writable_dst[128u];
+    static uint8_t rt_src[16u];
+    static uint8_t rt_dst[16u];
+    long raw_page_size;
+    size_t page_size;
+    uint8_t *pages;
+    uint8_t *page0;
+    uint8_t *page1;
+    uint32_t signal = 17u;
+    size_t out_len = 0u;
+    uint32_t out_req = 0u;
+    int rc;
+    size_t i;
+
+    raw_page_size = sysconf(_SC_PAGESIZE);
+    if (raw_page_size <= 0) {
+        return 26;
+    }
+    page_size = (size_t)raw_page_size;
+    pages = (uint8_t *)mmap(NULL, page_size * 2u, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (pages == MAP_FAILED) {
+        return 26;
+    }
+    page0 = pages;
+    page1 = pages + page_size;
+    if (mprotect(page1, page_size, PROT_NONE) != 0) {
+        munmap(pages, page_size * 2u);
+        return 26;
+    }
+
+    for (i = 0u; i < sizeof(readable_src); ++i) {
+        readable_src[i] = (uint8_t)((i * 7u + 3u) & 0xFFu);
+    }
+
+    memset(&ring, 0, sizeof(ring));
+    if (holdfast_footprint_call_init(&ring, 1u) != 1) {
+        munmap(pages, page_size * 2u);
+        return 26;
+    }
+    fp_fill(ring.backing + VOS_COPY_IO_BASE, VOS_COPY_IO_BYTES, 0xCCu);
+
+    /* 1. Refused take on empty ring: 0 destination bytes written and ring unchanged. */
+    rc = check_refused_take_unchanged(&ring, &saved_ring, writable_dst, 64u);
+    if (rc != 0) {
+        munmap(pages, page_size * 2u);
+        return rc;
+    }
+    if (mprotect(page0, page_size, PROT_READ) != 0) {
+        munmap(pages, page_size * 2u);
+        return 26;
+    }
+    rc = probe_refused_take_zero_write(&ring, page0, 64u);
+    if (rc != 0) {
+        munmap(pages, page_size * 2u);
+        return rc;
+    }
+
+    /* 2. Refused submit cases: 0 caller bytes read and staging/ring unchanged. */
+    rc = check_refused_submit_unchanged(&ring, &saved_ring, 1u, 1u, 3u, readable_src, 65u, 65u);
+    if (rc == 0) {
+        rc = check_refused_submit_unchanged(
+            &ring, &saved_ring, 1u, 2u, 0u, readable_src,
+            VOS_COPY_MAX_PAYLOAD + 1u, VOS_COPY_MAX_PAYLOAD + 1u);
+    }
+    if (rc == 0) {
+        rc = check_refused_submit_unchanged(&ring, &saved_ring, 2u, 3u, 0u, readable_src, 4u, 4u);
+    }
+    if (rc == 0) {
+        rc = check_refused_submit_unchanged(&ring, &saved_ring, 1u, 4u, 0u, readable_src, 2u, 3u);
+    }
+    if (rc != 0) {
+        munmap(pages, page_size * 2u);
+        return rc;
+    }
+
+    rc = probe_refused_submit_zero_read(&ring, 1u, 1u, 3u, page1, 65u, 65u);
+    if (rc == 0) {
+        rc = probe_refused_submit_zero_read(
+            &ring, 1u, 2u, 0u, page1, VOS_COPY_MAX_PAYLOAD + 1u, VOS_COPY_MAX_PAYLOAD + 1u);
+    }
+    if (rc == 0) {
+        rc = probe_refused_submit_zero_read(&ring, 2u, 3u, 0u, page1, 4u, 4u);
+    }
+    if (rc == 0) {
+        rc = probe_refused_submit_zero_read(&ring, 1u, 4u, 0u, page1, 2u, 3u);
+    }
+    if (rc != 0) {
+        munmap(pages, page_size * 2u);
+        return rc;
+    }
+
+    /* 3. Accepted submit: only [0, length) caller bytes read, and duplicate request id refused. */
+    if (mprotect(page0, page_size, PROT_READ | PROT_WRITE) != 0) {
+        munmap(pages, page_size * 2u);
+        return 26;
+    }
+    memcpy(page1 - 3u, readable_src, 3u);
+    if (mprotect(page0, page_size, PROT_READ) != 0) {
+        munmap(pages, page_size * 2u);
+        return 26;
+    }
+    rc = probe_accepted_submit_prefix_read(&ring, 7u, 0u, page1 - 3u, 16u, 3u);
+    if (rc != 0) {
+        munmap(pages, page_size * 2u);
+        return rc;
+    }
+    fp_fill(ring.backing + VOS_COPY_IO_BASE, VOS_COPY_IO_BYTES, 0xCCu);
+    if (holdfast_footprint_call_submit(&ring, 1u, 7u, 0u, page1 - 3u, 16u, 3u, &signal) != 1
+        || signal != 0u) {
+        munmap(pages, page_size * 2u);
+        return 22;
+    }
+    if (!fp_bytes_equal(ring.backing + VOS_COPY_IO_BASE, readable_src, 3u)
+        || !fp_all_eq(ring.backing + VOS_COPY_IO_BASE + 3u, VOS_COPY_IO_BYTES - 3u, 0xCCu)) {
+        munmap(pages, page_size * 2u);
+        return 22;
+    }
+
+    /* Duplicate request id refused: 0 caller bytes read and staging/ring unchanged. */
+    fp_fill(ring.backing + VOS_COPY_IO_BASE, VOS_COPY_IO_BYTES, 0xCCu);
+    rc = check_refused_submit_unchanged(&ring, &saved_ring, 1u, 7u, 0u, readable_src, 4u, 4u);
+    if (rc == 0) {
+        rc = probe_refused_submit_zero_read(&ring, 1u, 7u, 0u, page1, 4u, 4u);
+    }
+    if (rc != 0) {
+        munmap(pages, page_size * 2u);
+        return rc;
+    }
+
+    /* Refused take when capacity < staged_len: 0 destination bytes written and ring unchanged. */
+    rc = check_refused_take_unchanged(&ring, &saved_ring, writable_dst, 2u);
+    if (rc == 0) {
+        rc = probe_refused_take_zero_write(&ring, page0, 2u);
+    }
+    if (rc != 0) {
+        munmap(pages, page_size * 2u);
+        return rc;
+    }
+
+    /* 4. Accepted take: only [0, out_len) destination bytes written and [out_len, capacity) suffix preserved. */
+    if (mprotect(page0, page_size, PROT_READ | PROT_WRITE) != 0
+        || mprotect(page1, page_size, PROT_READ) != 0) {
+        munmap(pages, page_size * 2u);
+        return 26;
+    }
+    rc = probe_accepted_take_prefix_write(&ring, page1 - 3u, 64u, 3u, 7u, readable_src);
+    if (rc != 0) {
+        munmap(pages, page_size * 2u);
+        return rc;
+    }
+    fp_fill(writable_dst, 64u, 0xA5u);
+    fp_fill(ring.backing + VOS_COPY_IO_BASE, VOS_COPY_IO_BYTES, 0xCCu);
+    if (holdfast_footprint_call_take(&ring, writable_dst, 64u, &out_len, &out_req) != 1
+        || out_len != 3u || out_req != 7u
+        || !fp_bytes_equal(writable_dst, readable_src, 3u)
+        || !fp_all_eq(writable_dst + 3u, 64u - 3u, 0xA5u)
+        || !fp_all_eq(ring.backing + VOS_COPY_IO_BASE + 3u, VOS_COPY_IO_BYTES - 3u, 0xCCu)) {
+        munmap(pages, page_size * 2u);
+        return 24;
+    }
+
+    /* Boundary 64-byte submit/take check as well. */
+    if (mprotect(page1, page_size, PROT_NONE) != 0) {
+        munmap(pages, page_size * 2u);
+        return 26;
+    }
+    memcpy(page1 - 64u, readable_src, 64u);
+    if (mprotect(page0, page_size, PROT_READ) != 0) {
+        munmap(pages, page_size * 2u);
+        return 26;
+    }
+    rc = probe_accepted_submit_prefix_read(&ring, 8u, 3u, page1 - 64u, 128u, 64u);
+    if (rc != 0) {
+        munmap(pages, page_size * 2u);
+        return rc;
+    }
+    if (holdfast_footprint_call_submit(&ring, 1u, 8u, 3u, page1 - 64u, 128u, 64u, &signal) != 1) {
+        munmap(pages, page_size * 2u);
+        return 22;
+    }
+    if (mprotect(page0, page_size, PROT_READ | PROT_WRITE) != 0
+        || mprotect(page1, page_size, PROT_READ) != 0) {
+        munmap(pages, page_size * 2u);
+        return 26;
+    }
+    rc = probe_accepted_take_prefix_write(&ring, page1 - 64u, 128u, 64u, 8u, readable_src);
+    if (rc != 0) {
+        munmap(pages, page_size * 2u);
+        return rc;
+    }
+    fp_fill(writable_dst, 128u, 0xA5u);
+    fp_fill(ring.backing + VOS_COPY_IO_BASE, VOS_COPY_IO_BYTES, 0xCCu);
+    if (holdfast_footprint_call_take(&ring, writable_dst, 128u, &out_len, &out_req) != 1
+        || out_len != 64u || out_req != 8u
+        || !fp_bytes_equal(writable_dst, readable_src, 64u)
+        || !fp_all_eq(writable_dst + 64u, 128u - 64u, 0xA5u)
+        || !fp_all_eq(ring.backing + VOS_COPY_IO_BASE + 64u, VOS_COPY_IO_BYTES - 64u, 0xCCu)) {
+        munmap(pages, page_size * 2u);
+        return 24;
+    }
+
+    munmap(pages, page_size * 2u);
+
+    memset(&rt_ring, 0, sizeof(rt_ring));
+    for (i = 0u; i < sizeof(rt_src); ++i) {
+        rt_src[i] = (uint8_t)(0x40u + i);
+    }
+    return holdfast_footprint_freestanding_roundtrip(&rt_ring, rt_src, sizeof(rt_src), 5u, rt_dst, sizeof(rt_dst));
+}
+#endif
+"""
+
 COPY_SERVICE_ABI_CONSTANTS: Final = """#define VOS_COPY_MAX_PAYLOAD 4096u
 #define VOS_COPY_GENERATION 1u
 #define VOS_COPY_INDEX_SPAN 256u
@@ -108,6 +652,10 @@ def _render_vos_copy_service_header(
     external: bool = False,
 ) -> str:
     """Wrap lowered HoldFast functions to expose the frozen vos_copy_service.h C11 ABI."""
+    if (mutate_fault is not None
+        and mutate_fault not in _EXPECTED_FAULT_EXITS
+        and mutate_fault not in _EXPECTED_FOOTPRINT_FAULT_EXITS):
+        raise ValueError(f"unknown mutate_fault: {mutate_fault!r}")
     linkage = "" if external else "static inline "
     constants = "" if external else COPY_SERVICE_ABI_CONSTANTS
     patched_c = lowered_c
@@ -118,6 +666,22 @@ def _render_vos_copy_service_header(
             raise ValueError("failed to inject wrong_payload_boundary fault in lowered C")
         patched_c = patched_c.replace(target, replacement, 1)
 
+    submit_refusal_fault_stmt = ""
+    if mutate_fault == "read_caller_on_refused_submit":
+        submit_refusal_fault_stmt = (
+            "        if (source != NULL && extent > 0u) { "
+            "volatile uint8_t fault_probe = source[0]; (void)fault_probe; }\n"
+        )
+    elif mutate_fault == "mutate_staging_on_refused_submit":
+        submit_refusal_fault_stmt = "        ring->backing[VOS_COPY_META_BYTES] ^= 0x01U;\n"
+
+    submit_overread_fault_stmt = ""
+    if mutate_fault == "read_past_accepted_submit":
+        submit_overread_fault_stmt = (
+            "    if (length < extent && source != NULL) { "
+            "volatile uint8_t fault_over = source[length]; (void)fault_over; }\n"
+        )
+
     prefix_fault_stmt = ""
     if mutate_fault == "mutated_staged_prefix":
         prefix_fault_stmt = "    if (out_len > 0UL) { ring->backing[VOS_COPY_IO_BASE] ^= 0x01U; }\n"
@@ -125,11 +689,20 @@ def _render_vos_copy_service_header(
     suffix_fault_stmt = ""
     if mutate_fault == "corrupted_untouched_suffix":
         suffix_fault_stmt = "    if (out_len < io_cap) { destination[out_len] ^= 0xFFU; }\n"
+    elif mutate_fault == "write_past_accepted_take":
+        suffix_fault_stmt = "    if (out_len < capacity && destination != NULL) { destination[out_len] = 0xEEU; }\n"
 
     refusal_fault_stmt = ""
     if mutate_fault == "mutated_refusal_output":
         refusal_fault_stmt = "        *length = 0U;\n"
+    elif mutate_fault == "write_dest_on_refused_take":
+        refusal_fault_stmt = "        if (destination != NULL && capacity > 0u) { destination[0] = 0xEEU; }\n"
 
+    submit_refusal_tail = (
+        " return 0;"
+        if not submit_refusal_fault_stmt
+        else f" {{\n{submit_refusal_fault_stmt}        return 0;\n    }}"
+    )
     return f"""/* SPDX-License-Identifier: Apache-2.0 */
 #ifndef VOS_COPY_SERVICE_H
 #define VOS_COPY_SERVICE_H
@@ -193,11 +766,11 @@ typedef struct vos_copy_ring {{
     if (source == NULL && extent > 0u) return 0;
     if (length > VOS_COPY_MAX_PAYLOAD || !CanSubmit(
         ring->backing, &ring->hdr, &ring->meta, generation, request_id, op,
-        (unsigned long)extent, (unsigned long)length)) return 0;
+        (unsigned long)extent, (unsigned long)length)){submit_refusal_tail}
     for (i = 0u; i < length; ++i) {{
         ring->backing[VOS_COPY_IO_BASE + i] = source[i];
     }}
-    src_span = (struct holdfast_span_byte){{
+{submit_overread_fault_stmt}    src_span = (struct holdfast_span_byte){{
         (unsigned long)VOS_COPY_IO_BASE,
         (unsigned long)VOS_COPY_IO_BASE,
         (unsigned long)length,
@@ -262,6 +835,105 @@ typedef struct vos_copy_ring {{
 """
 
 
+def _compile_and_run_c11_host(
+    tmp_dir: Path,
+    c_path: Path,
+    exe_prefix: str,
+    label: str,
+    *,
+    expect_zero: bool,
+) -> dict[str, dict[str, object]]:
+    opt_results: dict[str, dict[str, object]] = {}
+    for opt in ("-O0", "-O2"):
+        exe_path = tmp_dir / f"{exe_prefix}_{opt[1:]}"
+        comp = subprocess.run(
+            [
+                "cc",
+                "-std=c11",
+                opt,
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-DHOLDFAST_COPY_TRIAL_HOST",
+                "-I",
+                str(tmp_dir),
+                str(c_path),
+                "-o",
+                str(exe_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        if comp.returncode != 0:
+            raise RuntimeError(f"C11 compilation of {label} failed at {opt}: {comp.stderr.strip()}")
+        run = subprocess.run([str(exe_path)], capture_output=True, text=True, check=False, timeout=60)
+        opt_results[opt] = {"returncode": run.returncode}
+        if expect_zero and run.returncode != 0:
+            raise ValueError(f"{label} failed at {opt} with exit code {run.returncode}")
+    return opt_results
+
+
+def run_adapter_footprint_control(
+    lowered: sync_lowering.LoweredModule,
+    *,
+    ccomp_path: Path | None = None,
+    mutate_fault: str | None = None,
+) -> dict[str, object]:
+    """Compile and run the revised adapter footprint observation harness at -O0/-O2 and optional ccomp."""
+    adapter_h = _render_vos_copy_service_header(lowered.c_source, mutate_fault=mutate_fault)
+    footprint_c_bytes = _ADAPTER_FOOTPRINT_C.encode("utf-8")
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25bb-fp-") as tmp:
+        tmp_dir = Path(tmp)
+        (tmp_dir / "vos_copy_service.h").write_text(adapter_h, encoding="utf-8", newline="")
+        fp_path = tmp_dir / "q25bb-adapter-footprint.c"
+        fp_path.write_bytes(footprint_c_bytes)
+
+        opt_results = _compile_and_run_c11_host(
+            tmp_dir,
+            fp_path,
+            "q25bb_footprint",
+            "q25bb-adapter-footprint.c",
+            expect_zero=mutate_fault is None,
+        )
+
+        if mutate_fault is None:
+            resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
+            if resolved_ccomp is not None:
+                comp_res = compiler_diff.compile_c(
+                    [str(resolved_ccomp), "-Wp,-ffreestanding"], fp_path, tmp_dir / "ccomp_footprint",
+                )
+                if comp_res.exit_code != 0:
+                    raise RuntimeError(
+                        f"VerifiedOS ccomp footprint compilation failed: {comp_res.output}"
+                    )
+                compcert_report: dict[str, object] = {
+                    "available": True,
+                    "ccomp": str(resolved_ccomp),
+                    "ccomp_sha256": file_sha256(resolved_ccomp),
+                    "exit_code": comp_res.exit_code,
+                    "footprint_assembly_sha256": comp_res.stream_sha256,
+                    "footprint_assembly_line_count": comp_res.assembly_line_count,
+                }
+            else:
+                compcert_report = {
+                    "available": False,
+                    "reason": "VerifiedOS ccomp executable not available",
+                }
+        else:
+            compcert_report = {"available": False, "reason": "skipped on fault-injection control"}
+
+    return {
+        "footprint_c_sha256": sha256_bytes(footprint_c_bytes),
+        "adapter_sha256": sha256_bytes(adapter_h.encode("utf-8")),
+        "optimizations": opt_results,
+        "compcert": compcert_report,
+        "checks": list(_FOOTPRINT_OBSERVATION_CHECKS),
+    }
+
+
 def run_frozen_c_client(
     root: Path,
     lowered: sync_lowering.LoweredModule,
@@ -274,7 +946,6 @@ def run_frozen_c_client(
     client_h_src = (root / COPY_CLIENT_H).read_bytes()
     client_c_src = (root / COPY_CLIENT_C).read_bytes()
 
-    opt_results: dict[str, dict[str, object]] = {}
     with tempfile.TemporaryDirectory(prefix="holdfast-q25bb-c-") as tmp:
         tmp_dir = Path(tmp)
         (tmp_dir / "vos_copy_service.h").write_text(adapter_h, encoding="utf-8", newline="")
@@ -282,36 +953,13 @@ def run_frozen_c_client(
         c_path = tmp_dir / "q25bb-copy-client.c"
         c_path.write_bytes(client_c_src)
 
-        for opt in ("-O0", "-O2"):
-            exe_path = tmp_dir / f"q25bb_client_{opt[1:]}"
-            comp = subprocess.run(
-                [
-                    "cc",
-                    "-std=c11",
-                    opt,
-                    "-Wall",
-                    "-Wextra",
-                    "-Werror",
-                    "-DHOLDFAST_COPY_TRIAL_HOST",
-                    "-I",
-                    str(tmp_dir),
-                    str(c_path),
-                    "-o",
-                    str(exe_path),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=60,
-            )
-            if comp.returncode != 0:
-                raise RuntimeError(f"C11 compilation of q25bb-copy-client.c failed at {opt}: {comp.stderr.strip()}")
-            run = subprocess.run([str(exe_path)], capture_output=True, text=True, check=False, timeout=60)
-            opt_results[opt] = {"returncode": run.returncode}
-            if mutate_fault is None and run.returncode != 0:
-                raise ValueError(
-                    f"frozen q25bb-copy-client.c failed at {opt} with exit code {run.returncode}"
-                )
+        opt_results = _compile_and_run_c11_host(
+            tmp_dir,
+            c_path,
+            "q25bb_client",
+            "frozen q25bb-copy-client.c",
+            expect_zero=mutate_fault is None,
+        )
 
         if mutate_fault is None:
             resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
@@ -321,12 +969,25 @@ def run_frozen_c_client(
                 )
                 if comp_res.exit_code != 0:
                     raise RuntimeError(f"VerifiedOS ccomp compilation failed: {comp_res.output}")
+                fp_path = tmp_dir / "q25bb-adapter-footprint.c"
+                fp_path.write_text(_ADAPTER_FOOTPRINT_C, encoding="utf-8", newline="")
+                fp_comp_res = compiler_diff.compile_c(
+                    [str(resolved_ccomp), "-Wp,-ffreestanding"], fp_path, tmp_dir / "ccomp_footprint",
+                )
+                if fp_comp_res.exit_code != 0:
+                    raise RuntimeError(
+                        f"VerifiedOS ccomp footprint compilation failed: {fp_comp_res.output}"
+                    )
                 compcert_report: dict[str, object] = {
                     "available": True,
                     "ccomp": str(resolved_ccomp),
+                    "ccomp_sha256": file_sha256(resolved_ccomp),
                     "exit_code": comp_res.exit_code,
                     "assembly_sha256": comp_res.stream_sha256,
                     "assembly_line_count": comp_res.assembly_line_count,
+                    "footprint_exit_code": fp_comp_res.exit_code,
+                    "footprint_assembly_sha256": fp_comp_res.stream_sha256,
+                    "footprint_assembly_line_count": fp_comp_res.assembly_line_count,
                 }
             else:
                 compcert_report = {
@@ -1031,6 +1692,7 @@ def qualify_copy_service(
 
     lowered = sync_lowering.lower_module(hf_bytes, parsed, checked=checked)
     c_exec = run_frozen_c_client(root, lowered, ccomp_path=ccomp_path)
+    footprint_exec = run_adapter_footprint_control(lowered, ccomp_path=ccomp_path)
 
     fault_controls: dict[str, dict[str, object]] = {}
     for fault_name, expected_exit in _EXPECTED_FAULT_EXITS.items():
@@ -1048,6 +1710,61 @@ def qualify_copy_service(
             "observed_o2": opts["-O2"]["returncode"],
             "caught": True,
         }
+
+    footprint_fault_controls: dict[str, dict[str, object]] = {}
+    for fault_name, expected_exit in _EXPECTED_FOOTPRINT_FAULT_EXITS.items():
+        fault_run = run_adapter_footprint_control(lowered, mutate_fault=fault_name)
+        opts = cast("dict[str, dict[str, object]]", fault_run["optimizations"])
+        for opt in ("-O0", "-O2"):
+            actual_exit = opts[opt]["returncode"]
+            if actual_exit != expected_exit:
+                raise AssertionError(
+                    f"footprint fault control {fault_name!r} at {opt}: expected exit {expected_exit}, got {actual_exit}"
+                )
+        footprint_fault_controls[fault_name] = {
+            "expected_exit": expected_exit,
+            "observed_o0": opts["-O0"]["returncode"],
+            "observed_o2": opts["-O2"]["returncode"],
+            "caught": True,
+        }
+
+    ccomp_report = cast("dict[str, object]", c_exec["compcert"])
+    fp_ccomp_report = cast("dict[str, object]", footprint_exec["compcert"])
+    compcert_replayed = ccomp_report.get("available") is True
+    if compcert_replayed and (
+        fp_ccomp_report.get("available") is not True
+        or fp_ccomp_report.get("ccomp_sha256") != ccomp_report.get("ccomp_sha256")
+        or fp_ccomp_report.get("footprint_assembly_sha256")
+        != ccomp_report.get("footprint_assembly_sha256")
+    ):
+        raise AssertionError("revised adapter CompCert footprint replay digest mismatch")
+    revised_adapter_target_replay: dict[str, object] = {
+        "replay_mode": "compcert-3.17-replayed" if compcert_replayed else "host-only",
+        "compcert_replayed": compcert_replayed,
+        "host_only": not compcert_replayed,
+        "ccomp": ccomp_report.get("ccomp") if compcert_replayed else None,
+        "ccomp_sha256": ccomp_report.get("ccomp_sha256") if compcert_replayed else None,
+        "adapter_sha256": c_exec["adapter_sha256"],
+        "assembly_sha256": ccomp_report.get("assembly_sha256") if compcert_replayed else None,
+        "assembly_line_count": ccomp_report.get("assembly_line_count") if compcert_replayed else None,
+        "footprint_assembly_sha256": (
+            ccomp_report.get("footprint_assembly_sha256") if compcert_replayed else None
+        ),
+        "footprint_assembly_line_count": (
+            ccomp_report.get("footprint_assembly_line_count") if compcert_replayed else None
+        ),
+        "footprint_controls": {
+            "positive": {
+                "footprint_c_sha256": footprint_exec["footprint_c_sha256"],
+                "optimizations": footprint_exec["optimizations"],
+                "checks": footprint_exec["checks"],
+                "passed": True,
+            },
+            "negative_controls": footprint_fault_controls,
+        },
+        "installed_admission_claimed": False,
+        "pending_external_producers": sorted(PENDING_EXTERNAL_PRODUCERS),
+    }
 
     evolution = run_package_evolution_protocol(root, replay_rocq=replay_rocq)
     metrics = _count_source_metrics(hf_text)
@@ -1078,6 +1795,7 @@ def qualify_copy_service(
         },
         "frozen_c_client": c_exec,
         "fault_controls": fault_controls,
+        "revised_adapter_target_replay": revised_adapter_target_replay,
         "package_evolution": evolution,
         "measurements": measurements,
         "pending_external_producers": dict(PENDING_EXTERNAL_PRODUCERS),
