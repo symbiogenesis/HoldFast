@@ -35,7 +35,7 @@ def _hash_executor() -> ThreadPoolExecutor:
     if not _HASH_EXECUTOR:
         with _EXECUTOR_LOCK:
             if not _HASH_EXECUTOR:
-                workers = min(16, max(8, os.process_cpu_count() or 8))
+                workers = max(4, inner_worker_budget(8))
                 executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="holdfast-hash")
                 atexit.register(executor.shutdown, wait=True)
                 _HASH_EXECUTOR.append(executor)

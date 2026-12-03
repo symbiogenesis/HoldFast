@@ -381,10 +381,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                     if not decision.run:
                         rep.line(f"       skip {decision.name}: {decision.reason}")
     if names:
-        default_jobs = min(
-            8 if sys.platform == "win32" else 12,
-            max(1, os.process_cpu_count() or 1),
-        )
+        default_jobs = min(8, max(1, os.process_cpu_count() or 1))
         worker_budget = jobs or default_jobs
         timing_hints_path = _timing_hints_path(baseline_root, slow=slow, require_toolchain=require_toolchain)
         timing_hints = _load_timing_hints(timing_hints_path) if shard is None else {}
@@ -493,7 +490,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--require-toolchain", action="store_true",
                         help="fail unless the native toolchain lane is available")
     parser.add_argument("--jobs", type=int,
-                        help="worker processes (default: available CPUs capped at twelve on Linux and eight on Windows)")
+                        help="worker processes (default: available CPUs capped at eight)")
     args = parser.parse_args(argv)
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be positive")

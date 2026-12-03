@@ -127,8 +127,8 @@ Repeat `prepare --path` for multiple files. Add `--check` for a read-only verdic
 
 Tests report runs and skips separately. They skip other lanes and missing
 toolchains, and include slow cases with `test --slow`. Workers follow available
-CPUs, capped at twelve on Linux and eight on Windows. Run `python3 tools/run.py test`
-inside WSL for guest and kernel cases.
+CPUs, capped at eight. Run `python3 tools/run.py test` inside WSL for guest
+and kernel cases.
 
 The playground behavior tests need Node.js 22 on PATH. On Windows they also
 accept Node on the WSL PATH. The source-map, Boolean web-output and syntax-asset
@@ -378,7 +378,7 @@ paragraph. [Pages source and discovery](../docs/tooling/playground.md#language-g
 `validate` runs `gate` and `test` sequentially to avoid competition for editor
 worker deadlines. The gate shares one document index across repository and
 Markdown checks. Test workers default to eight on Windows and available CPUs
-capped at twelve on Linux, with eight as fallback. Override with positive `--jobs N`. Logs go
+capped at eight on Linux, with eight as fallback. Override with positive `--jobs N`. Logs go
 under `out/validation/`. Failure or timeout stops the profile and prints the log
 path and a bounded tail.
 
