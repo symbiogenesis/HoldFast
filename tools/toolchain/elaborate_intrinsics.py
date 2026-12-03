@@ -965,7 +965,7 @@ class _IntrinsicsMixin:
             for fact in facts:
                 comparison = self._parse_cmp_fact(fact)
                 if comparison is not None and self.free(fact) <= variables and all(
-                    arg.kind == "int" or (arg.kind == "var" and arg.value == variable)
+                    self._word_replay_literal(arg) is not None or (arg.kind == "var" and arg.value == variable)
                     for arg in comparison[2:]
                 ):
                     guard = _apps(_constant("&&"), fact, guard)
@@ -984,6 +984,17 @@ class _IntrinsicsMixin:
             self.word_proofs[key] = f"Lemma {name} : {statement}.\nProof. {script} Qed."
         return result
 
+    def _word_replay_literal(self: _Elaborator, term: _Term) -> _Term | None:
+        if term.kind == "int":
+            return term
+        if term.kind == "const" and isinstance(term.value, str):
+            binding = self.constants.get(term.value)
+            if binding is not None and binding.constant:
+                definition = self.definitions.get(term.value)
+                if definition is not None and definition.kind == "int":
+                    return definition
+        return None
+
     def _widened_byte_equation(
         self: _Elaborator, operation: str, spec: _IntSpec, operands: tuple[_Term, ...],
     ) -> tuple[str, str] | None:
@@ -994,10 +1005,11 @@ class _IntrinsicsMixin:
         else:
             return None
         head, arguments = self.spine(widened)
-        if literal.kind != "int" or head != _constant(f"int_from_u8_{spec.name}") or len(arguments) != 1:
+        value_term = self._word_replay_literal(literal)
+        if value_term is None or head != _constant(f"int_from_u8_{spec.name}") or len(arguments) != 1:
             return None
         byte = _INT_SPECS["u8"]
-        value = cast("int", literal.value)
+        value = cast("int", value_term.value)
         if operation == "add":
             if value > spec.max_val - byte.max_val:
                 return None
@@ -1024,7 +1036,9 @@ class _IntrinsicsMixin:
         signed_sum = spec.signed and operation in {"add", "sub"}
         if spec.signed:
             supported.add("neg")
-        if operation not in supported or any(term.kind not in {"int", "var"} for term in operands):
+        if operation not in supported or any(
+            term.kind != "var" and self._word_replay_literal(term) is None for term in operands
+        ):
             raise self.fail("unsupported", "symbolic word replay requires supported primitives on word variables or literals", node)
 
         binders = []
@@ -1045,16 +1059,16 @@ class _IntrinsicsMixin:
                 steps.append(f"pose proof (HoldFastWordReplay.range {shape.tag} {name}) as R{var}.")
                 reductions[f"HoldFastWordReplay.capacity (holdfast_tag_bits {shape.tag})"] = 1 << shape.bits
 
-        def literal(term: _Term, shape: _IntSpec) -> None:
-            if term.kind == "int":
+        def record_literal(term: _Term) -> None:
+            if (value := self._word_replay_literal(term)) is not None:
+                shape = cast("_IntSpec", self._int_spec(value.args[0]))
                 if signed_sum and shape.signed:
-                    reductions[f"HoldFastWordReplay.signed {shape.tag} {self.render(term)}"] = cast("int", term.value)
+                    reductions[f"HoldFastWordReplay.signed {shape.tag} {self.render(term)}"] = cast("int", value.value)
                 else:
-                    reductions[f"HoldFastWordReplay.unsigned {shape.tag} {self.render(term)}"] = cast("int", term.value) % (1 << shape.bits)
+                    reductions[f"HoldFastWordReplay.unsigned {shape.tag} {self.render(term)}"] = cast("int", value.value) % (1 << shape.bits)
 
         for term in operands:
-            if term.kind == "int":
-                literal(term, cast("_IntSpec", self._int_spec(term.args[0])))
+            record_literal(term)
         premises = []
         pending = list(facts)
         while pending:
@@ -1068,11 +1082,11 @@ class _IntrinsicsMixin:
                 continue
             op, shape, left, right = comparison
             if shape is None or (shape.signed and not signed_sum and op not in {"ne", "eq"}) or any(
-                term.kind not in {"int", "var"} for term in (left, right)
+                term.kind != "var" and self._word_replay_literal(term) is None for term in (left, right)
             ):
                 continue
-            literal(left, shape)
-            literal(right, shape)
+            record_literal(left)
+            record_literal(right)
             name = f"G{len(premises)}"
             premises.append(f"{self.render(fact)} = true")
             arguments.append(name)

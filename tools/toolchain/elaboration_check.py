@@ -1730,6 +1730,24 @@ definition u32 ShiftByte(u8 b) => (u32.From(b)).ShiftLeft(24usize);
          f"forall b, holdfast_int_chk_shl 2 (holdfast_int_from 0 2 b) {word(4, '0000000000000018')} = "
          "holdfast_Result_Ok _ _ (holdfast_d0_ShiftByte b)"),
     ))
+    named_words = Fixture("named-static-word-replay", b"""module NamedWordReplay;
+const usize Stride = 16usize;
+const usize Last = 1008usize;
+definition usize After(usize offset) requires offset <= Last => offset + Stride;
+const u8 Max = 254u8;
+const u8 One = 1u8;
+definition u8 Next(u8 x) requires x <= Max => x + One;
+const usize Shift = 24usize;
+definition u32 ShiftByte(u8 b) => (u32.From(b)).ShiftLeft(Shift);
+""", word_proofs=True, word_expectations=(
+        (b"offset + Stride", "forall offset, holdfast_int_le 4 offset holdfast_d1_Last = true -> "
+         "holdfast_int_chk_add 4 offset holdfast_d0_Stride = holdfast_Result_Ok _ _ (holdfast_d2_After offset)"),
+        (b"x + One", "forall x, holdfast_and (holdfast_int_le 0 x holdfast_d3_Max) true = true -> "
+         "holdfast_int_chk_add 0 x holdfast_d4_One = holdfast_Result_Ok _ _ (holdfast_d5_Next x)"),
+        (b"(u32.From(b)).ShiftLeft(Shift)",
+         "forall b, holdfast_int_chk_shl 2 (holdfast_int_from 0 2 b) holdfast_d6_Shift = "
+         "holdfast_Result_Ok _ _ (holdfast_d7_ShiftByte b)"),
+    ))
     signed_sums = Fixture("guarded-signed-word-sums", b"""module SignedSums;
 definition i32 Increment(i32 x) requires x < i32.Max => x + 1i32;
 definition i16 Decrement(i16 x) requires x > i16.Min => x - 1i16;
@@ -1810,7 +1828,9 @@ definition Nat Last() => Tag[2];
                                 "@eq_rect _ (holdfast_d1_TagBytes tt) (fun bytes => holdfast_Fin (S (holdfast_d5_ApplyTag bytes 11))) "
                                 "(holdfast_fzero 206) holdfast_d2_Tag holdfast_d2_Tag_freeze = holdfast_fzero 206"),
                            ))
-    return (arithmetic, symbolic_wide, widened_byte_shift,
+    return (arithmetic, symbolic_wide, widened_byte_shift, named_words,
+            Fixture("named-static-word-overflow", named_words.source.replace(b"1008usize", b"usize.Max"),
+                    "type", word_proofs=True, refusal_contains="may overflow"),
             Fixture("widened-byte-shift-overflow", widened_byte_shift.source.replace(b"24usize", b"25usize"),
                     "type", word_proofs=True, refusal_contains="may overflow"),
             Fixture("widened-byte-shift-invalid-count", widened_byte_shift.source.replace(b"24usize", b"32usize"),

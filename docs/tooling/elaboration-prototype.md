@@ -619,6 +619,7 @@ word-operation equations. Each emitted theorem equates a checked operation to
 exhaustive one-byte symbolic cases and supported wider symbolic operations
 under checked guards. Wider cases include signed and unsigned addition,
 subtraction, quotient and remainder, signed negation, and supported shifts.
+Named scalar constants can supply word operands and comparison bounds.
 For an unsigned `ShiftLeft` of a widened byte by a literal count, the replay
 checks the count and result bounds and proves checked and ordinary execution
 agree for every byte, including bytes read from a span.
