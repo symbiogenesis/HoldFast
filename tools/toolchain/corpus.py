@@ -5,7 +5,6 @@ import bisect
 import os
 import re
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -222,21 +221,22 @@ def committed_source_closure(root: Path, revision: str) -> dict[str, str]:
             verified_parents.add(parent)
         parsed.append((relative, path, object_id))
 
-    def hash_subject(item: tuple[str, Path, str]) -> tuple[str, str]:
-        relative, path, object_id = item
-        try:
-            git_digest, source_digest = hashing.file_git_and_sha256(path, git_hash_algorithm)
-        except OSError as error:
-            raise ValueError(f"missing or redirected source closure file: {relative}") from error
+    try:
+        digests = hashing.file_git_and_sha256_many([path for _, path, _ in parsed], git_hash_algorithm)
+    except OSError as error:
+        for relative, path, _ in parsed:
+            try:
+                hashing.file_git_and_sha256(path, git_hash_algorithm)
+            except OSError as item_error:
+                raise ValueError(f"missing or redirected source closure file: {relative}") from item_error
+        raise ValueError(f"missing or redirected source closure file: {error.filename or ''}") from error
+    out: dict[str, str] = {}
+    for relative, path, object_id in parsed:
+        git_digest, source_digest = digests[path]
         if git_digest != object_id:
             raise ValueError(f"source closure file differs from Git revision {revision}: {relative}")
-        return relative, source_digest
-
-    workers = min(hashing.inner_worker_budget(4), len(parsed))
-    if workers == 1:
-        return dict(map(hash_subject, parsed))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        return dict(pool.map(hash_subject, parsed, buffersize=2 * workers))
+        out[relative] = source_digest
+    return out
 
 
 def find_root(start: Path | None = None) -> Path:

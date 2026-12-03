@@ -35,7 +35,7 @@ def _hash_executor() -> ThreadPoolExecutor:
     if not _HASH_EXECUTOR:
         with _EXECUTOR_LOCK:
             if not _HASH_EXECUTOR:
-                workers = max(2, inner_worker_budget(8))
+                workers = min(16, max(8, os.process_cpu_count() or 8))
                 executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="holdfast-hash")
                 atexit.register(executor.shutdown, wait=True)
                 _HASH_EXECUTOR.append(executor)
@@ -153,13 +153,24 @@ def file_git_and_sha256(path: Path, git_algorithm: str) -> tuple[str, str]:
     return git_digest, source_digest
 
 
+def file_git_and_sha256_many(paths: Sequence[Path], git_algorithm: str) -> dict[Path, tuple[str, str]]:
+    """Compute ``(git_object_digest, sha256_digest)`` pairs for ``paths`` in parallel."""
+    unique_paths = list(dict.fromkeys(paths))
+    if not unique_paths:
+        return {}
+    if len(unique_paths) == 1:
+        return {unique_paths[0]: file_git_and_sha256(unique_paths[0], git_algorithm)}
+    results = list(_hash_executor().map(lambda path: file_git_and_sha256(path, git_algorithm), unique_paths))
+    return dict(zip(unique_paths, results, strict=True))
+
+
 def file_sha256_many(paths: Sequence[Path]) -> dict[Path, str]:
     """Compute SHA-256 digests for ``paths`` in parallel, preserving ``OSError`` propagation."""
     unique_paths = list(dict.fromkeys(paths))
     if not unique_paths:
         return {}
-    if len(unique_paths) == 1 or inner_worker_budget(8) == 1:
-        return {path: file_sha256(path) for path in unique_paths}
+    if len(unique_paths) == 1:
+        return {unique_paths[0]: file_sha256(unique_paths[0])}
     digests = list(_hash_executor().map(file_sha256, unique_paths))
     return dict(zip(unique_paths, digests, strict=True))
 
@@ -215,4 +226,15 @@ def toolchain_source_hashes(
     digests = file_sha256_many(paths)
     if resolve_paths:
         return {path.resolve().relative_to(resolved_base).as_posix(): digest for path, digest in digests.items()}
-    return {path.relative_to(base_dir).as_posix(): digest for path, digest in digests.items()}
+    base_prefix = f"{base_dir}{os.sep}"
+    prefix_len = len(base_prefix)
+    is_posix = os.sep == "/"
+    out: dict[str, str] = {}
+    for path, digest in digests.items():
+        raw = str(path)
+        if raw.startswith(base_prefix):
+            rel = raw[prefix_len:] if is_posix else raw[prefix_len:].replace("\\", "/")
+        else:
+            rel = path.relative_to(base_dir).as_posix()
+        out[rel] = digest
+    return out

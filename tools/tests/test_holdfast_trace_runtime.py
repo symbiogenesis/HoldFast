@@ -249,6 +249,22 @@ def _bounded_read_and_stat_memo_freshness() -> None:
         ensure(hashing.file_git_and_sha256(target, "sha256")[1] == hashlib.sha256(b"dddd").hexdigest(),
                "rewritten file retained stale cached git+sha256 digest")
 
+        other = Path(temporary) / "sub" / "other.py"
+        other.parent.mkdir()
+        other.write_bytes(b"print('ok')\n")
+        many_git = hashing.file_git_and_sha256_many([target, other, target], "sha256")
+        ensure(
+            set(many_git) == {target, other}
+            and many_git[target] == hashing.file_git_and_sha256(target, "sha256")
+            and many_git[other] == hashing.file_git_and_sha256(other, "sha256"),
+            "file_git_and_sha256_many disagreed with file_git_and_sha256",
+        )
+        tc_hashes = hashing.toolchain_source_hashes(
+            Path(temporary), Path(temporary) / "missing_tc", optional_files=(other,),
+        )
+        ensure(tc_hashes == {"sub/other.py": hashlib.sha256(b"print('ok')\n").hexdigest()},
+               f"toolchain_source_hashes unexpected keys: {tc_hashes!r}")
+
     with patch.object(hashing.os, "process_cpu_count", return_value=12):
         with patch.dict(hashing.os.environ, {}, clear=False):
             hashing.os.environ.pop(hashing.TEST_WORKERS_ENV, None)
