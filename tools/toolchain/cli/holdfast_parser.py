@@ -1451,6 +1451,15 @@ def _run_proof_transfer_trial_cli(root: Path, args: argparse.Namespace) -> dict[
     )
 
 
+def _run_proof_harness(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import proof_harness
+
+    return proof_harness.qualify_proof_harness(
+        root,
+        replay_rocq=not args.no_rocq,
+    )
+
+
 def _run_check_extension_clients(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import extension_clients
 
@@ -1882,6 +1891,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     c_transfer.set_defaults(report=_run_proof_transfer_trial_cli)
     c_transfer.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_proof_harness = commands.add_parser(
+        "proof-harness",
+        help="run Q25fp agentic Rocq proof-engineering harness qualification or stdio MCP server",
+    )
+    c_proof_harness.set_defaults(report=_run_proof_harness)
+    harness_mode = c_proof_harness.add_mutually_exclusive_group()
+    harness_mode.add_argument(
+        "--qualify",
+        action="store_true",
+        help="run the Q25fp ProofCoder-style continuous-reasoning, golfing, and adversarial refusal gate",
+    )
+    harness_mode.add_argument(
+        "--serve-mcp",
+        action="store_true",
+        help="serve HoldFast proof-harness tools over JSON-RPC 2.0 stdio MCP",
+    )
+    c_proof_harness.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_ext_clients = commands.add_parser(
         "check-extension-clients",
         help="qualify Q25bg handler embedding, Q25bi scalar-counter MUT-CLIENT, and Q25bl cell protocols locally",
@@ -2098,6 +2124,10 @@ def main(argv: list[str] | None = None) -> int:
             from toolchain import dap_server
 
             return dap_server.serve_stdio()
+        if args.command == "proof-harness" and args.serve_mcp:
+            from toolchain import proof_harness
+
+            return proof_harness.serve_mcp_stdio(root=root, replay_rocq=not args.no_rocq)
         if args.command == "packet-example":
             print(_packet_example(root, args.source, args.packet, bridge_dir=args.compile_commands), end="")
             return 0
