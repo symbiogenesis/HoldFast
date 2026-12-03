@@ -1538,6 +1538,8 @@ class _Elaborator(
             if not dependencies <= available:
                 raise self.fail("type", "constant parameter requires a static argument", node)
             expected_whnf = self.whnf(expected)
+            if expected_whnf.kind == "pi" and not self._static_call_permitted(self.spine(self.resolve(value))[0]):
+                raise self.fail("type", "a static callable argument requires an empty effect footprint", node)
             if vector is not None or self._static_scalar_kind(expected_whnf) is not None:
                 marked = _term("static", expected, value)
                 return marked if dependencies else self.whnf(marked)
@@ -2058,7 +2060,7 @@ class _Elaborator(
     def _check_call_effects(self, head: _Term, prefix: list[_Term], arguments: list[Node],
                             terms: list[_Term], site: Node | None) -> None:
         head = self._effect_target(head)
-        if site is not None and not self._static_call_permitted(head, arguments, terms):
+        if site is not None and not self._static_call_permitted(head, terms):
             if self.static_forbidden is not None:
                 raise self.fail("type", "static evaluation requires a call with an empty effect footprint", site)
             self.static_effect_sites.append(site)
@@ -2177,19 +2179,19 @@ class _Elaborator(
                 (self.inferred_effect_parameters is not None and index in self.inferred_effect_parameters) or
                 (self.active_effect_calls is not None and value in self.active_effect_calls))
 
-    def _static_call_permitted(self, head: _Term, arguments: list[Node], terms: list[_Term]) -> bool:
+    def _static_call_permitted(self, head: _Term, terms: Sequence[_Term] | None = None) -> bool:
+        head = self._effect_target(head)
         if head.kind == "if":
             self.tick()
-            return all(self._static_call_permitted(self.spine(self.resolve(arm))[0], arguments, terms)
+            return all(self._static_call_permitted(self.spine(self.resolve(arm))[0], terms)
                        for arm in head.args[2:])
         if head.kind != "const":
             return head.kind == "lam" or head == self.current_rec_var or self._deferred_static_callback(head)
         callee = str(head.value)
         return (not self._has_static_effects(callee)
-                and all(index < min(len(arguments), len(terms)) and
-                        (self._pure_callback(terms[index])
-                         or self._deferred_static_callback(self.resolve(terms[index])))
-                        for index in self.callable_callback_effects.get(callee, ())))
+                and (terms is None or all(index < len(terms) and
+                     (self._pure_callback(terms[index]) or self._deferred_static_callback(terms[index]))
+                     for index in self.callable_callback_effects.get(callee, ()))))
 
     def apply(self, binding: _Binding, arguments: list[Node], environment: dict[str, _Binding], *,
               source_call: Node | None = None) -> _Binding:
