@@ -102,6 +102,10 @@ carry no completed hours.
 | Q25ep | I | 88 | 56–120 | n/a | n/a |
 | Q25fc | X | 64 | 36–92 | n/a | n/a |
 | Q25fd | X | 200 | 120–280 | n/a | n/a |
+| Q25fh | I | 12 | 8–16 | n/a | n/a |
+| Q25fi | I | 8 | 4–12 | n/a | n/a |
+| Q25fj | I | 8 | 4–12 | n/a | n/a |
+| Q25fk | X | 12 | 8–16 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -6351,3 +6355,51 @@ limits, and unsupported or ill-typed input.
 [Checker contract](../language/reference.md#finite-state-model-checking) ·
 [Arena source](../../examples/arena_lifecycle.hf) ·
 [Model checking controls](../../tools/tests/test_holdfast_model_check.py)
+
+## Q25fh · Publish and replay locked release package claims
+
+The offline release bundle binds the `scale@v1` and `weights@v1` locks and
+their `Contracted` claim inventories. Verification reconstructs each package
+from the bundled sources and cold-replays its obligations in Rocq. The
+acceptance case removes the unused exported `ScaleReadings` lemma from the
+inventory, recomputes both digests and coverage counts, and checks that the
+verifier identifies the missing claim. Diagnostic builds report skipped replay.
+[Release tool](../../tools/README.md#offline-release-closure) ·
+[Release controls](../../tools/tests/test_holdfast_release_maintenance.py) ·
+[Release acceptance](../../PLAN.md#q25bc)
+
+## Q25fi · Qualify offline synchronous call inspection
+
+The schema-2 lowering reader exposes bounded `resolved-calls` and
+`two-phase-calls` queries over retained C11/Clight snapshots. The packet and
+receiver fixtures check authored call origins, C ranges and receiver activation
+order with the parser and lowerer unavailable to the reader. The five focused
+WSL cases also exercise partial results, stale sources and inconsistent receipts.
+[Inspection contract](../tooling/tooling-protocols.md#retained-lowering-snapshots) ·
+[Inspection controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py) ·
+[Wider inspection](../../PLAN.md#q25dt)
+
+## Q25fj · Replay checked word operations using named static operands
+
+The arithmetic replay resolves typed module constants when checking word
+operations. Rocq checks three source-bound equations and independent
+consumers for word addition, byte addition and a widened-byte shift. The
+neighboring overflowing operand receives the expected checked-addition
+diagnostic. The authored copy-service replay passes the metadata-stride
+addition and reaches the widened slot-index multiplication.
+[Arithmetic contract](../tooling/elaboration-prototype.md) ·
+[Replay cases](../../tools/toolchain/elaboration_check.py) ·
+[Pending release effects](../../PLAN.md#q25em)
+
+## Q25fk · Qualify native cleanup-tag dispatch at a fixed descriptor ABI
+
+Separately compiled C11 providers select joint or per-ring cleanup tags from
+the live private routes. Both callers match an independent owner-value oracle
+over 64 routes. The AArch64 trials retain a 104-byte descriptor, including a
+one-byte tag at offset 96. Joint dispatch uses four schedules in 48 bytes.
+Local dispatch uses eight in 96 bytes. Dropping a private choice from the
+joint encoder violates 16 expected writebacks with the original caller.
+The 14 focused WSL cases pass.
+[Native experiment](../language/loan-disclosure.md) ·
+[Native controls](../../tools/tests/test_holdfast_loan_disclosure_native.py) ·
+[Checked package trial](../../PLAN.md#q25fg)

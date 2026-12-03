@@ -281,10 +281,10 @@ reason for withdrawal in its entry.
   - Replay a provider that reads one `ref` input and writes another. Move the work into unannotated sibling helpers, keep the exported bound fixed and replay the unchanged client with the provider implementation opaque. Require the old lock and receipts to fail freshness against the revised closure. In the neighboring revision, write and restore the input covered only by `reads`. Reject that body under the old bound. Widen the provider's bound and refuse the unchanged client's call at its effect check. Replay a client whose bound covers the new write.
   - `check-release-effects WORKSPACE LOCK` emits source-, lock- and Gallina-bound correspondence. `--receipt` refuses stale or altered records. The package trial replays the widened caller against the provider that writes and restores the input. [Release effect evidence](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages)
   - Release effect receipts use checked runtime call sites for cross-module identity, including imported methods and a local callback that shadows an imported name. Contract and proof applications stay out of runtime call targets. [Call correspondence controls](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages)
-  - [ ] **Q25ey · Bind mandatory release effects to checked frontend evidence** · 32 h, range 18–46 · I
+  - [ ] **Q25ey · Bind mandatory release effects to checked frontend evidence** · 24 h, range 14–34 · I
     - Require explicit export bounds in the release build and bind the inferred and explicit footprints to checked frontend correspondence for the independent release client. [Frontend qualification](#q25at).
     - `tools/rocq/release_effects.v` (`ReleaseEffects`, 8 zero-axiom theorems under `rocqchk`), `tools/toolchain/release_effects.py` (`holdfast-parser check-release-effects`) binding mandatory export bounds, `effect_correspondence`, opaque client replay, alias disambiguation, and `standalone-sync-c11` lowering digests, plus [Release effect controls](tools/tests/test_holdfast_release_effects.py) pass locally; external [Q25ba](#q25ba), [Q25an](#q25an), [Q25ao](#q25ao), and [Q25aq](#q25aq) remain open. [Partial evidence](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages).
-    - `check-release-effects --bundle` atomically publishes the replayed Gallina and effect correspondence after the export-bound gate. The locked copy-service evolution fixture binds its public copy and inferred sibling footprints to the candidate closure. Arithmetic replay for the authored copy service reaches the named `META_STRIDE` operand in `WriteSlotStateBytes` after generating the widened-byte shift equations in `ReadU32`. [Bundle and effect evidence](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages)
+    - `check-release-effects --bundle` atomically publishes the replayed Gallina and effect correspondence after the export-bound gate. The locked copy-service evolution fixture binds its public copy and inferred sibling footprints to the candidate closure. Arithmetic replay for the authored copy service checks the named `META_STRIDE` addition in `WriteSlotStateBytes` and reaches the widened slot-index multiplication. [Bundle and effect evidence](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages) · [Named operand evidence](docs/assurance/completion-log.md#q25fj-replay-checked-word-operations-using-named-static-operands)
 
 <a id="q25ay"></a>
 
@@ -350,12 +350,13 @@ reason for withdrawal in its entry.
 
 <a id="q25bc"></a>
 
-- [ ] **Q25bc · Publish a supported and reproducible release closure** · 72 h, range 48–96 · I
+- [ ] **Q25bc · Publish a supported and reproducible release closure** · 60 h, range 40–80 · I
   - **Owner** `holdfast-release`
   - **Start** Use the [accepted validator](#q25ba), [independent package trial](#q25bb), qualified [receiver borrowing](#q25cd) and [package effect inference](#q25em), and all required [producer receipts](#q25ar). Use the selected default grading evidence from [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and [Q25by](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment), and default borrowing evidence from [Q25cc](#q25cc) and [Q25cf](#q25cf).
   - **Check** Publish the versioned language and libraries, conformance and refusal corpus, compatibility policy, installation guide, tutorial, reference, dependency notices and reproducible Windows and Linux artifacts. Verify cold installation, build and proof replay, and obtain independent release review. Name each published guarantee's endpoint. Assess feasibility, recurring developer value and adoption separately, including setup, maintenance and per-case target tradeoffs within hard limits. [Adoption protocol](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption).
   - Run the [packet walkthrough](docs/tooling/packet-walkthrough.md) from the release installation. Check the three published byte traces and the diagnostic for each edited program.
   - Publish the [replayable claim inventory](docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) for each locked package at its evidenced endpoint. Check coverage from the locked declarations, including exports unused by the acceptance clients.
+  - The offline mathematical bundle publishes and cold-replays source claim inventories for both example packages. Apply the release coverage check to the admitted client closures when they are available. [Package claim evidence](docs/assurance/completion-log.md#q25fh-publish-and-replay-locked-release-package-claims)
   - `tools/toolchain/release_closure.py` (`holdfast-parser qualify-release-closure`, [Release closure tests](tools/tests/test_holdfast_release_maintenance.py)) builds and verifies a deterministic offline release closure (`manifest.json`, cold reproducibility across clean builds, packet walkthrough C11 traces, explicit guarantee endpoints, and negative verifier controls); external VerifiedOS exact-image admission and independent release review remain open. [Partial evidence](docs/assurance/completion-log.md#q25bc-publish-a-supported-and-reproducible-release-closure)
 
 <a id="q25bd"></a>
@@ -595,11 +596,11 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25fg"></a>
 
-- [ ] **Q25fg · Evaluate opaque loan interfaces in separate checked packages** · 64 h, range 40–88 · X
+- [ ] **Q25fg · Evaluate opaque loan interfaces in separate checked packages** · 52 h, range 32–72 · X
   - **Owner** `loan-interfaces`
   - **Start** Use the [opaque loan interface laws](docs/language/loan-analysis.md#opaque-loan-interfaces). Freeze a library of view-returning calls and an independent client with a fixed descriptor ABI, public outcomes, and named per-backing source events. Include a caller that forwards views through a second opaque call, and one whose permitted shared inputs can coincide.
   - **Check** Derive and replay the summary against each callee's checked source. Verify the caller from the public contract alone. Compare an independent-origin summary and a joint verification baseline at the same endpoint. Check safe and unsafe close orders, swapped and coincident routes, hidden versus represented outcomes, aliased actuals, and a change to a private branch that preserves the individual origin facts while violating the joint bound. Measure summary size, checking effort and runtime descriptors across the same workloads. State where exact inference or the fixed ABI becomes insufficient.
-  - Bind the [minimum cleanup tags](docs/language/loan-disclosure.md) to source-derived routes in the independent package trial. Check whether its producer can select a joint tag before local route information is erased, and measure the physical descriptor layout and generated dispatch.
+  - Bind the [minimum cleanup tags](docs/language/loan-disclosure.md) to source-derived routes in the independent package trial. Check whether its producer can select a joint tag before local route information is erased, and measure the physical descriptor layout and generated dispatch. The separately compiled C caller and provider qualify native dispatch at one fixed ABI. [Native dispatch evidence](docs/assurance/completion-log.md#q25fk-qualify-native-cleanup-tag-dispatch-at-a-fixed-descriptor-abi)
 
 <a id="q25eq"></a>
 
@@ -669,12 +670,13 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - **Owner:** `holdfast-compiler-services`. **Start:** Qualified frontend/diagnostic producers; backend for lowering views. **Check:** Meet the [inspection contract](docs/tooling/tooling-protocols.md#compiler-inspection-api) with versioned schemas, bounded snapshots/queries, origins, source reconstruction and stale-handle/input refusal in an independent consumer. Shared identities and producer semantics are charged once here and at their existing producers.
   - The pure producer supplies schema-7 source, token, trivia and syntax-tree snapshots bound to the interpreter identity. It records lexical scopes, memberships and structured identifier and expression types for bounded queries. [Partial evidence](docs/assurance/completion-log.md#q25ch-publish-qualified-compiler-inspection-services) retains wider views and their producer prerequisites.
   - The standalone reader consumes the existing pure producer. Wider views require their own qualified producers.
-  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 88 h, range 52–124 · I
+  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 80 h, range 48–112 · I
     - Retain qualified wider-language/import/generated/proof/lowering producers and all Q25ch acceptance duties beyond the independently consumed pure snapshots.
     - `holdfast-parser inspect-math` exports bounded mathematical snapshots with locked multi-module resolution and `open-goals` obligation views. Its offline reader finds a generated proof's source operation and declaration from the exact standalone or locked-module Gallina output. [Generated-origin evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - The offline mathematical reader rechecks workspace and lock identities against the retained package snapshot. Stale imports, mismatched locks, unrelated source paths and foreign handles refuse. [Locked query evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - `holdfast-parser inspect-lowering` publishes schema-2 snapshots and resolves five bounded queries offline against exact retained HoldFast and C bytes. The offline checks refuse stale inputs and inconsistent receipts. Target-image views and the remaining wider producers are pending. [Lowering inspection evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - The offline lowering reader checks authored lines and Unicode columns against byte spans for source maps, erased proofs and operation receipts. [Coordinate controls](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
+    - Offline queries cover recorded direct statement calls and two-phase receiver calls at the C11/Clight endpoint. [Call inspection evidence](docs/assurance/completion-log.md#q25fi-qualify-offline-synchronous-call-inspection)
 
 <a id="q25ci"></a>
 
@@ -814,14 +816,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 24,981.9 |
-| Total estimate range h | 14,369.9–35,593.9 |
-| Completed scope h | 3,365.9 |
-| Complete by estimate % | 13.5 |
-| Remaining h | 21,616 |
-| Open class I h | 1,580 |
-| Open class X h | 20,036 |
-| Retained completion estimate h | 3,362.5 |
-| Unmeasured completed items | 80 |
+| Total estimate range h | 14,385.9–35,577.9 |
+| Completed scope h | 3,405.9 |
+| Complete by estimate % | 13.6 |
+| Remaining h | 21,576 |
+| Open class I h | 1,552 |
+| Open class X h | 20,024 |
+| Retained completion estimate h | 3,402.5 |
+| Unmeasured completed items | 84 |
 <!-- estimate-summary:end -->
 
 The table combines the [open checklist estimates](#calibration-record-q25-series) with the
