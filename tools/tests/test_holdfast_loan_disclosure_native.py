@@ -135,13 +135,12 @@ def _joint_writeback() -> None:
         expected_mutation = []
         exposed_losses = 0
         for children, owners, tag in zip(routes, expected, lost_choice_tags, strict=True):
+            changed = list(owners)
             if tag == children[-1]:
-                changed = list(owners)
                 parent_index = (rings - 1) * width + (tag + 1) % width
                 changed[parent_index] -= tag + 1
-                owners = tuple(changed)
                 exposed_losses += 1
-            expected_mutation.append(owners)
+            expected_mutation.append(tuple(changed))
         ensure(exposed_losses == 16 and lost_choice.counters == tuple(expected_mutation),
                "the frozen joint caller missed counter losses when the encoder omitted a private choice")
         print(f"{len(routes)} routes, batch {joint_replay.size} bytes, tag at {joint_replay.tag_offset}, "

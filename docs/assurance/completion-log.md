@@ -6356,6 +6356,8 @@ limits, and unsupported or ill-typed input.
 [Arena source](../../examples/arena_lifecycle.hf) ·
 [Model checking controls](../../tools/tests/test_holdfast_model_check.py)
 
+<a id="q25fh-publish-and-replay-locked-release-package-claims"></a>
+
 ## Q25fh · Publish and replay locked release package claims
 
 The offline release bundle binds the `scale@v1` and `weights@v1` locks and
@@ -6368,6 +6370,8 @@ verifier identifies the missing claim. Diagnostic builds report skipped replay.
 [Release controls](../../tools/tests/test_holdfast_release_maintenance.py) ·
 [Release acceptance](../../PLAN.md#q25bc)
 
+<a id="q25fi-qualify-offline-synchronous-call-inspection"></a>
+
 ## Q25fi · Qualify offline synchronous call inspection
 
 The schema-2 lowering reader exposes bounded `resolved-calls` and
@@ -6377,7 +6381,9 @@ order with the parser and lowerer unavailable to the reader. The five focused
 WSL cases also exercise partial results, stale sources and inconsistent receipts.
 [Inspection contract](../tooling/tooling-protocols.md#retained-lowering-snapshots) ·
 [Inspection controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py) ·
-[Wider inspection](../../PLAN.md#q25dt)
+[Wider inspection](../../PLAN.md#q25ch)
+
+<a id="q25fj-replay-checked-word-operations-using-named-static-operands"></a>
 
 ## Q25fj · Replay checked word operations using named static operands
 
@@ -6390,6 +6396,8 @@ addition and reaches the widened slot-index multiplication.
 [Arithmetic contract](../tooling/elaboration-prototype.md) ·
 [Replay cases](../../tools/toolchain/elaboration_check.py) ·
 [Pending release effects](../../PLAN.md#q25em)
+
+<a id="q25fk-qualify-native-cleanup-tag-dispatch-at-a-fixed-descriptor-abi"></a>
 
 ## Q25fk · Qualify native cleanup-tag dispatch at a fixed descriptor ABI
 
