@@ -6105,22 +6105,29 @@ contributes no completed hours.
 
 ## Q25aw · Qualify represented scalar and text library behavior
 
-`tools/rocq/runtime_primitives.v` (`RuntimePrimitives`) proves 16 zero-axiom
+`tools/rocq/runtime_primitives.v` (`RuntimePrimitives`) proves 17 zero-axiom
 theorems under Rocq 9.3.0 and `rocqchk` (`trunc_div_rem_identity`,
 `checked_add_sound`, `checked_sub_sound`, `checked_mul_sound`,
 `checked_div_zero_before_overflow`, `wrapping_in_range`,
 `saturating_in_range_and_exact`, `checked_shift_sound`, `widening_from_exact`,
 `try_from_range_sound`, `char_scalar_boundaries`, `utf8_boundary_controls`,
 `tb_write_exact_fit`, `tb_write_exhaustion_preserves_state`,
-`format_u8_dec_valid_utf8_and_bounded`, and
+`format_u8_dec_valid_utf8_and_bounded`, `format_u8_dec_exact`, and
 `word_count_full_buffer_hit_and_failed_insert_frame`).
+The exactness theorem equates the modeled output bytes for every `u8` with
+the ASCII digits of Rocq's standard decimal representation.
 `tools/toolchain/runtime_primitives.py` (`holdfast-parser check-primitives`)
 runs the freestanding C11 boundary oracle at `-O0` and `-O2`
-(`-Wall -Wextra -Werror`) across 7,226 cases covering all 9 integer widths
+(`-Wall -Wextra -Werror`) across 7,990 cases covering all 9 integer widths
 (`u8`/`byte`..`i64`, `usize`), `char`, strict UTF-8 validation,
 `TextBuilder<cap>`, `IFormat<T>`, and the bounded `WordCount` scenarios, and
-catches 3 fault-injection negative controls (`min_div_minus_one`,
-`shift_bound_guard`, `tb_no_rollback`). External [Q25ba](../../PLAN.md#q25ba),
+catches four injected faults (`min_div_minus_one`, `shift_bound_guard`,
+`tb_no_rollback`, `format_wrong_digit`). For decimal formatting, it compares
+the output bytes with Python's integer-to-decimal conversion for every `u8`
+and boundary values of `i32` and `usize`. Each value is appended after an
+existing byte with exactly enough space and again with one byte too little.
+The oracle checks the returned length or capacity error, the builder length
+and the full backing buffer in both cases. External [Q25ba](../../PLAN.md#q25ba),
 [Q25an](../../PLAN.md#q25an), and [Q25ao](../../PLAN.md#q25ao) remain open.
 [Primitive runtime controls](../../tools/tests/test_holdfast_runtime_primitives.py) ·
 [Sync CLI controls](../../tools/tests/test_holdfast_sync_cli.py)

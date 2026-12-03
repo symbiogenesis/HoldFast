@@ -39,6 +39,7 @@ RUNTIME_PRIMITIVE_THEOREMS: Final[tuple[str, ...]] = (
     "tb_write_exact_fit",
     "tb_write_exhaustion_preserves_state",
     "format_u8_dec_valid_utf8_and_bounded",
+    "format_u8_dec_exact",
     "word_count_full_buffer_hit_and_failed_insert_frame",
 )
 
@@ -615,6 +616,20 @@ def _oracle_boundary_values(spec: WidthSpec) -> list[int]:
     return sorted(v for v in vals if spec.min_val <= v <= spec.max_val)
 
 
+def _decimal_format_values(spec: WidthSpec) -> list[int]:
+    if spec.name == "u8":
+        return list(range(256))
+    values = set(_oracle_boundary_values(spec))
+    power = 10
+    while power <= spec.max_val:
+        for magnitude in (power - 1, power, power + 1):
+            values.add(magnitude)
+            if spec.signed:
+                values.add(-magnitude)
+        power *= 10
+    return sorted(values)
+
+
 def _oracle_wrap(spec: WidthSpec, value: int) -> int:
     return spec.min_val + (value - spec.min_val) % (1 << spec.bits)
 
@@ -676,6 +691,11 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
         if target not in preamble:
             raise LookupError("failed to inject tb_no_rollback fault")
         preamble = preamble.replace(target, replacement, 1)
+    elif mutate_fault == "format_wrong_digit":
+        target = "holdfast_tb_write_u8(\n    struct holdfast_text_builder *tb, unsigned char val) {"
+        if target not in preamble:
+            raise LookupError("failed to inject format_wrong_digit fault")
+        preamble = preamble.replace(target, target + "\n    if (val == 42U) val = 41U;", 1)
 
     expected_lines: list[str] = []
     driver_lines: list[str] = [
@@ -847,6 +867,49 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
         expected_lines.append(f"utf8.{label} {1 if _oracle_utf8_valid(raw) else 0}")
         case_count += 1
 
+    for name in ("u8", "i32", "usize"):
+        spec = WIDTH_BY_NAME[name]
+        values = _decimal_format_values(spec)
+        driver_lines.extend([
+            "    {",
+            f"        static const struct {{ {spec.c_type} value; const char *text; }} cases[] = {{",
+        ])
+        for value in values:
+            decimal = str(value)
+            driver_lines.append(f'            {{{_c_literal(spec, value)}, "{decimal}"}},')
+            expected_lines.extend([
+                f"fmt.{name} {decimal} fit 1 {len(decimal)} {1 + len(decimal)} 1 [{decimal}]",
+                f"fmt.{name} {decimal} short 0 1 1 1 []",
+            ])
+        driver_lines.extend([
+            "        };",
+            "        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {",
+            "            unsigned long len = strlen(cases[i].text);",
+            "            for (unsigned long shortage = 0; shortage <= 1; ++shortage) {",
+            "                unsigned long cap = 1 + len - shortage;",
+            "                struct holdfast_text_builder tb = holdfast_tb_init(cap);",
+            "                memset(tb.bytes, 0xA5, sizeof tb.bytes);",
+            "                tb.bytes[0] = '#';",
+            "                tb.written = 1;",
+            "                unsigned char before[sizeof tb.bytes];",
+            "                memcpy(before, tb.bytes, sizeof before);",
+            "                unsigned long end = shortage ? 1UL : cap;",
+            f"                struct holdfast_result_usize_cap r = holdfast_tb_write_{name}(&tb, cases[i].value);",
+            "                int frame_ok = tb.capacity == cap && tb.bytes[0] == before[0] &&",
+            "                               memcmp(before + end, tb.bytes + end, sizeof before - end) == 0;",
+            f'                printf("fmt.{name} %s %s %d %lu %lu %d [", cases[i].text, shortage ? "short" : "fit",',
+            "                       r.is_ok, r.is_ok ? r.ok : (unsigned long)r.err, tb.written, frame_ok);",
+            "                for (unsigned long j = 1; j < end; ++j) {",
+            "                    int ch = tb.bytes[j];",
+            "                    putchar(ch >= ' ' && ch <= '~' ? ch : '?');",
+            "                }",
+            '                puts("]");',
+            "            }",
+            "        }",
+            "    }",
+        ])
+        case_count += 2 * len(values)
+
     # TextBuilder exact-fit, rollback, IFormat, and WordCount checks
     driver_lines.extend([
         "    {",
@@ -977,10 +1040,12 @@ def qualify_primitives(root: Path, *, verify_rocq: bool = True) -> dict[str, obj
 
     c_oracle = _run_c11_oracle_and_wordcount()
     fault_controls: dict[str, str] = {}
-    for fault_name in ("min_div_minus_one", "shift_bound_guard", "tb_no_rollback"):
+    for fault_name in ("min_div_minus_one", "shift_bound_guard", "tb_no_rollback", "format_wrong_digit"):
         try:
             _run_c11_oracle_and_wordcount(mutate_fault=fault_name)
         except (ValueError, RuntimeError) as exc:
+            if fault_name == "format_wrong_digit" and not str(exc).endswith("got 'fmt.u8 42 fit 1 2 3 1 [41]'"):
+                raise
             fault_controls[fault_name] = f"caught: {exc}"
         else:
             raise AssertionError(f"fault control {fault_name!r} unexpectedly passed the primitives oracle")
