@@ -7,15 +7,24 @@ import io
 import json
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.graded_certificate import verify_source_certificate
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import elaborate as hf_elaborate
-from toolchain import elaborate_types, graded_source, proofenv, rocq_cache, solver_ledger
+from toolchain import (
+    elaborate_types,
+    graded_replay,
+    graded_source,
+    proofenv,
+    rocq_cache,
+    solver_ledger,
+)
 from toolchain import parser as hf_parser
 from toolchain.cli.holdfast_parser import main as parser_main
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
@@ -1328,6 +1337,70 @@ def _persistent_replay_session_and_recovery() -> None:
            "standalone Rocq replay did not recover after a timeout")
 
 
+def _concurrent_graded_replay() -> None:
+    with tempfile.TemporaryDirectory() as temporary, contextlib.ExitStack() as stack:
+        directory = Path(temporary)
+        hashes = {"support.v": "unchanged"}
+        key = "same-certificate"
+        lowerer = Mock()
+        owner_started, waiter_missed, release = threading.Event(), threading.Event(), threading.Event()
+        read = graded_replay._read_replay_cache
+
+        def observe_read(entry: Path, name: str) -> tuple[list[list[object]], str] | None:
+            hit = read(entry, name)
+            if owner_started.is_set() and hit is None:
+                waiter_missed.set()
+            return hit
+
+        def produce(*_args: object) -> tuple[dict[str, str], list[list[object]], str]:
+            owner_started.set()
+            ensure(release.wait(10), "graded proof worker timed out waiting for its test caller")
+            return hashes, [[1]], "checked"
+
+        stack.enter_context(patch.object(graded_replay, "_replay_cache_allowed", return_value=True))
+        stack.enter_context(patch.object(graded_replay, "_support_hashes", return_value=hashes))
+        stack.enter_context(patch.object(graded_replay, "_replay_cache_key", return_value=(directory, key)))
+        stack.enter_context(patch.object(graded_replay, "_read_replay_cache", side_effect=observe_read))
+        live = stack.enter_context(patch.object(graded_replay.SharedReplayContext, "_replay_live", side_effect=produce))
+
+        def replay(*, cold: bool = False, default_context: bool = False) -> tuple[dict[str, str], list[list[object]], str]:
+            if default_context:
+                return graded_replay._replay_check(directory, ["rocq", "c"], lowerer, key)
+            with contextlib.ExitStack() as session:
+                context = graded_replay.SharedReplayContext(session, compiler=["rocq", "c"], use_cache=True)
+                return context.replay(directory, lowerer, key, batch_only=cold)
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            first = workers.submit(replay, default_context=True)
+            try:
+                ensure(owner_started.wait(10), "graded proof owner did not start")
+                second = workers.submit(replay)
+                ensure(waiter_missed.wait(10), "second worker did not observe the cold key")
+                for default_context in (False, True):
+                    token = graded_replay.REPLAY_DEADLINE.set(time.monotonic() + 0.1)
+                    try:
+                        with raises(subprocess.TimeoutExpired):
+                            replay(default_context=default_context)
+                    finally:
+                        graded_replay.REPLAY_DEADLINE.reset(token)
+                ensure(read(directory / key, key) is None, "unfinished proof published a receipt")
+            finally:
+                release.set()
+            ensure(first.result() == second.result() == replay(), "concurrent replay returned different evidence")
+        ensure(live.call_count == 1, "concurrent graded replay computed the same proof more than once")
+        replay(cold=True)
+        ensure(live.call_count == 2, "batch-only qualification consumed a warm receipt")
+
+        key = "failed-certificate"
+        stack.enter_context(patch.object(graded_replay, "_replay_cache_key", return_value=(directory, key)))
+        live.side_effect = RuntimeError("rejected proof")
+        with raises(RuntimeError):
+            replay()
+        ensure(read(directory / key, key) is None, "failed graded proof left a success receipt")
+        live.side_effect = produce
+        ensure(replay() == (hashes, [[1]], "checked"), "a failed proof worker prevented retry")
+
+
 def _batch_checker_controls() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-rocq-batch-ctrl-") as temporary:
         base = Path(temporary)
@@ -1601,6 +1674,7 @@ def _lazy_replay_context_without_prover() -> None:
 
 def cases() -> list[Case]:
     return [Case("support cache reuses verified .vo artifacts and repairs corruption", _support_cache_controls),
+            Case("concurrent graded proof replay shares successful work and respects caller deadlines", _concurrent_graded_replay),
             Case("rocqchk batch checker deduplicates units and cleans up", _batch_checker_controls),
             Case("rocqchk and compile caches invalidate on .vo edits and skip failures", _rocqchk_and_compile_cache_controls),
             Case("cached HoldFastPrelude rewrites elaborate output cleanly", _cached_prelude_controls),

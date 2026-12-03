@@ -41,7 +41,6 @@ from toolchain.graded_lowerer import (
     indexed_record_export,
 )
 from toolchain.graded_replay import (
-    _CHECK_SESSION_LOCK,
     _MODAL_NONZERO_SPECS,
     REPLAY_DEADLINE,
     SUPPORT_FILES,
@@ -286,9 +285,7 @@ class ModuleReplay:
             if self._context is not None:
                 hashes, _, checked = self._context.replay(self.root, lowerer, certificate)
             else:
-                context = _default_replay_context(self.root)
-                with _CHECK_SESSION_LOCK:
-                    hashes, _, checked = context.replay(self.root, lowerer, certificate)
+                hashes, _, checked = _replay_check(self.root, proofenv.rocq_command(), lowerer, certificate)
         except SystemExit as error:
             raise self.protocol.error(
                 "unsupported", "graded checking requires an available Rocq prover", definition.source,

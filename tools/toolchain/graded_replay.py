@@ -6,7 +6,6 @@ from __future__ import annotations
 import atexit
 import json
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,10 +17,11 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TextIO, cast
 
-from filelock import FileLock
+from filelock import FileLock, Timeout
 
 from toolchain import proofenv, rocq_cache
 from toolchain.ast import HoldFastError
+from toolchain.atomic import publish_report
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 from toolchain.graded_domains import (
     _MAX_BOUND_COMPARISONS,
@@ -38,6 +38,17 @@ from toolchain.hashing import file_sha256_many, sha256_bytes
 
 SUPPORT_FILES = ("graded_pure.v", "graded_domains.v", "graded_domain_exprs.v", "graded_core.v", "graded_core_source.v")
 REPLAY_DEADLINE: ContextVar[float | None] = ContextVar("graded_replay_deadline", default=None)
+
+
+def _remaining_timeout(compiler: list[str]) -> float:
+    """Return the remaining caller budget, or the lock APIs' indefinite timeout."""
+    deadline = REPLAY_DEADLINE.get()
+    if deadline is None:
+        return -1
+    budget = deadline - time.monotonic()
+    if budget <= 0:
+        raise subprocess.TimeoutExpired(compiler, 0)
+    return budget
 
 
 # ---------------------------------------------------------------------------
@@ -898,21 +909,52 @@ class SharedReplayContext:
     ) -> tuple[dict[str, str], list[list[object]], str]:
         compiler = self._compiler if self._compiler is not None else proofenv.rocq_command()
         self._compiler = compiler
-        deadline = REPLAY_DEADLINE.get()
-        if deadline is not None and deadline - time.monotonic() <= 0:
-            raise subprocess.TimeoutExpired(compiler, 0)
+        _remaining_timeout(compiler)
+        if batch_only or not self._use_cache or not _replay_cache_allowed():
+            return self._replay_live(root, lowerer, certificate, batch_only)
+        support_hashes = _support_hashes(root)
+        cache_info = _replay_cache_key(compiler, support_hashes, lowerer, certificate)
+        if cache_info is None:
+            return self._replay_live(root, lowerer, certificate, batch_only)
+        cache_root, replay_key = cache_info
+        entry = cache_root / replay_key
+        cached = _read_replay_cache(entry, replay_key)
+        _remaining_timeout(compiler)
+        if cached is not None:
+            return support_hashes, cached[0], cached[1]
 
-        cache_info: tuple[Path, str] | None = None
-        support_hashes: dict[str, str] | None = None
-        if self._use_cache and not batch_only and _replay_cache_allowed():
-            support_hashes = _support_hashes(root)
-            cache_info = _replay_cache_key(compiler, support_hashes, lowerer, certificate)
-            if cache_info is not None:
-                cache_root, replay_key = cache_info
-                cached = _read_replay_cache(cache_root / replay_key, replay_key)
-                if cached is not None:
-                    return support_hashes, cached[0], cached[1]
+        cache_root.mkdir(parents=True, exist_ok=True)
+        lock = FileLock(cache_root / f"{replay_key}.lock")
+        try:
+            lock.acquire(timeout=_remaining_timeout(compiler))
+        except Timeout as error:
+            raise subprocess.TimeoutExpired(compiler, 0) from error
+        try:
+            cached = _read_replay_cache(entry, replay_key)
+            _remaining_timeout(compiler)
+            if cached is not None:
+                return support_hashes, cached[0], cached[1]
+            if self._directory is not None and self._hashes != support_hashes:
+                self._close_session()
+                self._directory = None
+            hashes, demand, checked = self._replay_live(root, lowerer, certificate, batch_only)
+            _remaining_timeout(compiler)
+            if hashes != support_hashes:
+                raise RuntimeError("graded replay support changed while preparing its proof")
+            if entry.is_symlink():
+                raise ValueError(f"graded replay cache entry is a symlink: {entry}")
+            entry.mkdir(exist_ok=True)
+            publish_report(entry / "receipt.json", {
+                "key": replay_key, "demand": demand, "checked": checked,
+                "checked_sha256": sha256_bytes(checked.encode("utf-8")),
+            })
+            return hashes, demand, checked
+        finally:
+            lock.release()
 
+    def _replay_live(
+        self, root: Path, lowerer: _CoreLowerer, certificate: str, batch_only: bool,
+    ) -> tuple[dict[str, str], list[list[object]], str]:
         compiler, directory, hashes = self._prepare(root)
         top_cmd = (None if batch_only or not certificate.startswith(_CERT_HEADER)
                    else _active_rocq_top_command()(compiler))
@@ -926,8 +968,6 @@ class SharedReplayContext:
                 if not self._use_cache or isinstance(error, (HoldFastError, subprocess.TimeoutExpired)):
                     raise
                 demand, checked = _active_replay()(compiler, directory, lowerer, certificate)
-        if cache_info is not None:
-            _write_replay_cache(cache_info[0], cache_info[1], demand, checked)
         return hashes, demand, checked
 
 
@@ -964,9 +1004,12 @@ def _default_replay_context(
 def _replay_check(
     root: Path, compiler: list[str], lowerer: _CoreLowerer, certificate: str,
 ) -> tuple[dict[str, str], list[list[object]], str]:
-    context = _default_replay_context(root, compiler)
-    with _CHECK_SESSION_LOCK:
-        return context.replay(root, lowerer, certificate)
+    if not _CHECK_SESSION_LOCK.acquire(timeout=_remaining_timeout(compiler)):
+        raise subprocess.TimeoutExpired(compiler, 0)
+    try:
+        return _default_replay_context(root, compiler).replay(root, lowerer, certificate)
+    finally:
+        _CHECK_SESSION_LOCK.release()
 
 
 def _replay(compiler: list[str], directory: Path, lowerer: _CoreLowerer,
@@ -1099,33 +1142,3 @@ def _read_replay_cache(entry: Path, key: str) -> tuple[list[list[object]], str] 
     ):
         return None
     return cast("list[list[object]]", demand), checked
-
-
-def _write_replay_cache(
-    cache_root: Path, key: str, demand: list[list[object]], checked: str,
-) -> None:
-    cache_root.mkdir(parents=True, exist_ok=True)
-    entry = cache_root / key
-    with FileLock(cache_root / f"{key}.lock", timeout=60):
-        if _read_replay_cache(entry, key) is not None:
-            return
-        shutil.rmtree(entry, ignore_errors=True)
-        stage = Path(tempfile.mkdtemp(prefix=f"stage-{key}-", dir=cache_root))
-        try:
-            (stage / "receipt.json").write_text(
-                json.dumps(
-                    {
-                        "key": key,
-                        "demand": demand,
-                        "checked": checked,
-                        "checked_sha256": sha256_bytes(checked.encode("utf-8")),
-                    },
-                    sort_keys=True,
-                ),
-                encoding="utf-8",
-                newline="\n",
-            )
-            stage.replace(entry)
-        except BaseException:
-            shutil.rmtree(stage, ignore_errors=True)
-            raise
