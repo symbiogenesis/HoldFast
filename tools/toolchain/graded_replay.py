@@ -777,6 +777,63 @@ class _PersistentRocqSession:
                 self._cond.wait(timeout=rem)
             raise RuntimeError("persistent rocq top session was closed")
 
+    def _close_module(self, mod_name: str, marker: int) -> bool:
+        if self._proc.poll() is not None:
+            return False
+        with self._cond:
+            out_start = len(self._out_lines)
+            err_start = len(self._err_lines)
+        self._stdin.write(f"Abort All.\nEnd {mod_name}.\nEval vm_compute in (tt, {marker}).\n")
+        self._stdin.flush()
+        self._wait_sentinel(out_start, marker)
+        with self._cond:
+            phase_err = "".join(self._err_lines[err_start:])
+        healthy = self._proc.poll() is None and "Error:" not in phase_err
+        if not healthy:
+            self.close()
+        return healthy
+
+    def check_refusal(self, certificate: str) -> tuple[int, str]:
+        with self._lock:
+            if not self.is_alive:
+                raise RuntimeError("persistent rocq top session is not running")
+            if not certificate.startswith(_CERT_HEADER):
+                raise ValueError("certificate missing expected support header")
+            body = certificate[len(_CERT_HEADER) :]
+            self._seq += 1
+            seq = self._seq
+            mod_name = f"_HFRefusal_{seq}"
+            try:
+                with self._cond:
+                    out_start = len(self._out_lines)
+                    err_start = len(self._err_lines)
+                self._stdin.write(
+                    f"Module {mod_name}.\n{body}\nAbort All.\nEnd {mod_name}.\n"
+                    f"Eval vm_compute in (tt, {2 * seq}).\n"
+                )
+                self._stdin.flush()
+                self._wait_sentinel(out_start, 2 * seq)
+                with self._cond:
+                    phase_err = "".join(self._err_lines[err_start:])
+                rc = 1 if (self._proc.poll() is not None or "Error:" in phase_err) else 0
+                probe = f"_HFCheck_{seq}"
+                with self._cond:
+                    p_out = len(self._out_lines)
+                    p_err = len(self._err_lines)
+                self._stdin.write(
+                    f"Module {probe}. End {probe}.\nEval vm_compute in (tt, {2 * seq + 1}).\n"
+                )
+                self._stdin.flush()
+                self._wait_sentinel(p_out, 2 * seq + 1)
+                with self._cond:
+                    probe_err = "".join(self._err_lines[p_err:])
+                if self._proc.poll() is not None or "Error:" in probe_err:
+                    self.close()
+            except BaseException:
+                self.close()
+                raise
+            return rc, phase_err
+
     def replay(self, lowerer: _CoreLowerer, certificate: str) -> tuple[list[list[object]], str]:
         with self._lock:
             if not self.is_alive:
@@ -789,6 +846,8 @@ class _PersistentRocqSession:
             mod_name = f"_HFReplay_{seq}"
             try:
                 return self._run_replay_round(lowerer, certificate, body, mod_name, seq)
+            except HoldFastError:
+                raise
             except BaseException:
                 self.close()
                 raise
@@ -816,10 +875,15 @@ class _PersistentRocqSession:
         rc = 0 if self._proc.poll() is None else int(self._proc.returncode)
         if rc == 0 and "Error:" in phase1_err:
             rc = 1
-        rows = _verdict(
-            lowerer,
-            subprocess.CompletedProcess(self._top_cmd, rc, phase1_out, phase1_err),
-        )
+        try:
+            rows = _verdict(
+                lowerer,
+                subprocess.CompletedProcess(self._top_cmd, rc, phase1_out, phase1_err),
+            )
+        except HoldFastError:
+            if rc != 0 or not self._close_module(mod_name, 2 * seq + 1):
+                self.close()
+            raise
         if self._proc.poll() is not None:
             raise RuntimeError("graded source prover exited before row pin")
         pinned = _pinned_theorems(lowerer, rows)
@@ -963,9 +1027,13 @@ class SharedReplayContext:
         else:
             try:
                 demand, checked = self._session_for(top_cmd, directory).replay(lowerer, certificate)
+            except HoldFastError:
+                if self.session is not None and not self.session.is_alive:
+                    self._close_session()
+                raise
             except Exception as error:
                 self._close_session()
-                if not self._use_cache or isinstance(error, (HoldFastError, subprocess.TimeoutExpired)):
+                if not self._use_cache or isinstance(error, subprocess.TimeoutExpired):
                     raise
                 demand, checked = _active_replay()(compiler, directory, lowerer, certificate)
         return hashes, demand, checked
@@ -1010,6 +1078,46 @@ def _replay_check(
         return _default_replay_context(root, compiler).replay(root, lowerer, certificate)
     finally:
         _CHECK_SESSION_LOCK.release()
+
+
+def check_certificate_refusal(
+    root: Path,
+    directory: Path,
+    certificate: str,
+    *,
+    compiler: list[str] | None = None,
+    unit_name: str = "SourceProof.v",
+) -> tuple[int, str]:
+    """Run a tampered graded certificate live in Rocq via the shared persistent session or fallback compiler."""
+    active_compiler = compiler if compiler is not None else proofenv.rocq_command()
+    top_cmd = (
+        _active_rocq_top_command()(active_compiler)
+        if certificate.startswith(_CERT_HEADER) and rocq_cache.unpatched_subprocess()
+        else None
+    )
+    if top_cmd is not None:
+        if not _CHECK_SESSION_LOCK.acquire(timeout=_remaining_timeout(active_compiler)):
+            raise subprocess.TimeoutExpired(active_compiler, 0)
+        context: SharedReplayContext | None = None
+        try:
+            context = _default_replay_context(root, active_compiler)
+            _, session_dir, _ = context._prepare(root)
+            return context._session_for(top_cmd, session_dir).check_refusal(certificate)
+        except subprocess.TimeoutExpired:
+            if context is not None:
+                context._close_session()
+            raise
+        except Exception:
+            if context is not None:
+                context._close_session()
+        finally:
+            _CHECK_SESSION_LOCK.release()
+    (directory / unit_name).write_text(certificate, encoding="utf-8")
+    refused = subprocess.run(
+        [*active_compiler, unit_name], cwd=directory, capture_output=True, text=True, encoding="utf-8",
+        check=False, timeout=30,
+    )
+    return refused.returncode, refused.stderr
 
 
 def _replay(compiler: list[str], directory: Path, lowerer: _CoreLowerer,

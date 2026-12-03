@@ -52,6 +52,7 @@ from toolchain.graded_replay import (
     _replay,
     _replay_check,
     _rocq_top_command,
+    check_certificate_refusal,
 )
 from toolchain.source_file import ensure_unchanged, read_source
 
@@ -76,6 +77,7 @@ __all__ = [
     "_replay",
     "_rocq_top_command",
     "check",
+    "check_certificate_refusal",
     "domain_carrier_key",
     "indexed_record_export",
 ]

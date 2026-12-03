@@ -3,7 +3,6 @@
 
 import hashlib
 import re
-import subprocess
 from pathlib import Path
 
 from tests.harness import TOOLS, ensure
@@ -51,17 +50,18 @@ def verify_source_certificate(directory: Path, kernel_hashes: dict[str, str],
     expected, newline, proofs = rows.partition("\n")
     ensure(bool(found) and bool(newline) and expected.startswith("[Ok [") and expected.endswith("]."),
            "certificate has no reported demand rows")
-    unit.write_text(prefix + marker + "[].\n" + proofs, encoding="utf-8")
-    refused = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True,
-                             text=True, encoding="utf-8", check=False, timeout=30)
-    ensure(refused.returncode != 0 and "Unable to unify" in refused.stderr, refused.stderr)
+    rc, stderr = graded_source.check_certificate_refusal(
+        TOOLS.parent, directory, prefix + marker + "[].\n" + proofs, compiler=compiler, unit_name=unit.name,
+    )
+    ensure(rc != 0 and "Unable to unify" in stderr, stderr)
 
     if capture_audit:
         prefix, _, rows = certificate.partition(capture_marker)
         statement, marker, weights = rows.partition("= Ok [")
         stale, edits = re.subn(r"\b[0-9]+\b", lambda match: str(int(match[0]) + 1), weights, count=1)
         ensure(bool(marker) and edits == 1, "certificate has no direct capture weights")
-        unit.write_text(prefix + capture_marker + statement + marker + stale, encoding="utf-8")
-        refused = subprocess.run([*compiler, unit.name], cwd=directory, capture_output=True,
-                                 text=True, encoding="utf-8", check=False, timeout=30)
-        ensure(refused.returncode != 0 and "Unable to unify" in refused.stderr, refused.stderr)
+        rc, stderr = graded_source.check_certificate_refusal(
+            TOOLS.parent, directory, prefix + capture_marker + statement + marker + stale,
+            compiler=compiler, unit_name=unit.name,
+        )
+        ensure(rc != 0 and "Unable to unify" in stderr, stderr)
