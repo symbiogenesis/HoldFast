@@ -1723,6 +1723,13 @@ definition u16 Left(u16 x, usize c) requires c < 16usize => WrappingShiftLeft(x,
         (b"WrappingShiftLeft(x, c)", f"forall x c, holdfast_int_lt 4 c {word(4, '0000000000000010')} = true -> "
          "holdfast_checked_wrap_shl 1 x c = holdfast_Result_Ok _ _ (holdfast_d8_Left x c)"),
     ))
+    widened_byte_shift = Fixture("widened-byte-shift-replay", b"""module ByteShiftReplay;
+definition u32 ShiftByte(u8 b) => (u32.From(b)).ShiftLeft(24usize);
+""", word_proofs=True, word_expectations=(
+        (b"(u32.From(b)).ShiftLeft(24usize)",
+         f"forall b, holdfast_int_chk_shl 2 (holdfast_int_from 0 2 b) {word(4, '0000000000000018')} = "
+         "holdfast_Result_Ok _ _ (holdfast_d0_ShiftByte b)"),
+    ))
     signed_sums = Fixture("guarded-signed-word-sums", b"""module SignedSums;
 definition i32 Increment(i32 x) requires x < i32.Max => x + 1i32;
 definition i16 Decrement(i16 x) requires x > i16.Min => x - 1i16;
@@ -1803,7 +1810,12 @@ definition Nat Last() => Tag[2];
                                 "@eq_rect _ (holdfast_d1_TagBytes tt) (fun bytes => holdfast_Fin (S (holdfast_d5_ApplyTag bytes 11))) "
                                 "(holdfast_fzero 206) holdfast_d2_Tag holdfast_d2_Tag_freeze = holdfast_fzero 206"),
                            ))
-    return (arithmetic, symbolic_wide, signed_sums, frozen_table, pattern_implication,
+    return (arithmetic, symbolic_wide, widened_byte_shift,
+            Fixture("widened-byte-shift-overflow", widened_byte_shift.source.replace(b"24usize", b"25usize"),
+                    "type", word_proofs=True, refusal_contains="may overflow"),
+            Fixture("widened-byte-shift-invalid-count", widened_byte_shift.source.replace(b"24usize", b"32usize"),
+                    "type", word_proofs=True, refusal_contains="requires shift count < 32"),
+            signed_sums, frozen_table, pattern_implication,
             Fixture("pattern-implication-disjunction-no-binding", b"""module PatternDisjunction;
 Nat Wrong(Nat value)
     ensures (result is Succ(previous) || result == 0) ==> previous == value

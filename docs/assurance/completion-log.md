@@ -3842,9 +3842,16 @@ effect receipt in one output after successful Rocq replay and a fresh input
 check. The missing export bound, no-replay and changed-input controls preserve
 the previous bundle. The copy-service
 evolution fixture checks its explicit source and destination footprints and
-inferred sibling helper in the locked candidate. The full authored copy-service
-program reaches a refusal at a shift whose operand widens a byte read from a
-span. Its required symbolic word replay still needs that operand form.
+inferred sibling helper in the locked candidate. The arithmetic replay emits
+checked equations for unsigned literal-count shifts of widened bytes. A
+Rocq consumer checks the `u8` to `u32` shift by 24 and the adjacent source
+cases refuse overflow at 25 and an invalid count at 32. Replaying the
+authored `ReadU32` function in isolation kernel-checks its three shifts and
+its precondition addition. The full program reaches `metaOff + META_STRIDE` in the
+`WriteSlotStateBytes` precondition, which still needs a checked equation for
+the named operand.
+[Arithmetic replay fixtures](../../tools/toolchain/elaboration_check.py) ·
+[Authored copy service](../../examples/copy_service.hf) ·
 [Release effect controls](../../tools/tests/test_holdfast_release_effects.py) ·
 [Copy-service evolution controls](../../tools/tests/test_holdfast_copy_service_trial.py)
 

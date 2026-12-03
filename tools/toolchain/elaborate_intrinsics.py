@@ -956,7 +956,7 @@ class _IntrinsicsMixin:
         if not variables:
             statement = equality
             script = "reflexivity."
-        elif (widened := self._widened_byte_add_equation(operation, spec, operands)) is not None:
+        elif (widened := self._widened_byte_equation(operation, spec, operands)) is not None:
             statement, script = widened
         elif variable is not None and var_spec is not None and var_spec.bits == 8:
             bound = f"holdfast_v{variable}"
@@ -984,23 +984,31 @@ class _IntrinsicsMixin:
             self.word_proofs[key] = f"Lemma {name} : {statement}.\nProof. {script} Qed."
         return result
 
-    def _widened_byte_add_equation(
+    def _widened_byte_equation(
         self: _Elaborator, operation: str, spec: _IntSpec, operands: tuple[_Term, ...],
     ) -> tuple[str, str] | None:
-        if operation != "add" or spec.name != "usize":
+        if operation == "add" and spec.name == "usize":
+            literal, widened = operands
+        elif operation == "shl" and not spec.signed:
+            widened, literal = operands
+        else:
             return None
-        left, right = operands
-        head, arguments = self.spine(right)
-        if left.kind != "int" or head != _constant("int_from_u8_usize") or len(arguments) != 1:
+        head, arguments = self.spine(widened)
+        if literal.kind != "int" or head != _constant(f"int_from_u8_{spec.name}") or len(arguments) != 1:
             return None
         byte = _INT_SPECS["u8"]
-        if cast("int", left.value) > spec.max_val - byte.max_val:
-            return None
+        value = cast("int", literal.value)
+        if operation == "add":
+            if value > spec.max_val - byte.max_val:
+                return None
+            args = f"{self.render(literal)} ({self.render(head)} holdfast_byte)"
+        else:
+            if not 0 <= value < spec.bits or byte.max_val << value > spec.max_val:
+                return None
+            args = f"({self.render(head)} holdfast_byte) {self.render(literal)}"
         byte_tag = byte.tag
-        widening = self.render(head)
-        args = f"{self.render(left)} ({widening} holdfast_byte)"
-        ordinary = f"(holdfast_int_add {spec.tag} {args})"
-        checked = f"(holdfast_int_chk_add {spec.tag} {args})"
+        ordinary = f"(holdfast_int_{operation} {spec.tag} {args})"
+        checked = f"(holdfast_int_chk_{operation} {spec.tag} {args})"
         agrees = f"holdfast_int_agrees {spec.tag} {checked} {ordinary}"
         statement = (f"forall holdfast_byte : holdfast_int {byte_tag}, "
                      f"{checked} = holdfast_Result_Ok (holdfast_int {spec.tag}) holdfast_ArithmeticError {ordinary}")
