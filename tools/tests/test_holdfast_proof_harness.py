@@ -250,7 +250,10 @@ def _mcp_stdio_roundtrip() -> None:
                 "name": "step_proof",
                 "arguments": {
                     "source": good_src,
-                    "tactics": ["intros n.", "lia."],
+                    "tactics": [
+                        "intros n.",
+                        "induction n as [| n IH]; [reflexivity | simpl; rewrite IH; reflexivity].",
+                    ],
                     "theorem_name": "mcp_add_zero",
                     "module_name": "McpTestMod",
                 },
