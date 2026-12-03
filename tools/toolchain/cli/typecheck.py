@@ -10,17 +10,19 @@ import re
 import subprocess
 import sys
 import sysconfig
+import threading
+import time
 import tokenize
 import tomllib
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
 from toolchain import corpus as corpus_mod
-from toolchain import pyversion, toolenv
+from toolchain import hashing, pyversion, toolenv
 from toolchain.report import Reporter
 from toolchain.schema import validate
 
@@ -61,6 +63,11 @@ FILE_RANGE = re.compile(r"#\s*(?:ruff\s*:\s*(?:disable|enable|file-ignore)\b"
                         r"|(?:ruff\s*:\s*)?isort\s*:\s*(?:skip_file|off|on)\b)")
 
 
+_ORIG_SUBPROCESS_RUN_ID = id(subprocess.run)
+_VERSION_CACHE_LOCK = threading.Lock()
+_VERSION_CACHE: dict[tuple[str, int, int, int, int, int], str] = {}
+
+
 def _tool(name: str) -> str | None:
     """Only the running interpreter's checker, never a global shim or PATH fallback."""
     suffix = ".exe" if sys.platform == "win32" else ""
@@ -70,10 +77,36 @@ def _tool(name: str) -> str | None:
 
 def _version(exe: str) -> str:
     """Return the version token reported by `<exe> --version`."""
+    unpatched = id(subprocess.run) == _ORIG_SUBPROCESS_RUN_ID
+    info: os.stat_result | None = None
+    if unpatched:
+        try:
+            info = Path(exe).stat()
+        except OSError:
+            info = None
+        if info is not None and hashing.is_racily_clean(info, time.time_ns()):
+            key = (exe, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            with _VERSION_CACHE_LOCK:
+                cached = _VERSION_CACHE.get(key)
+            if cached is not None:
+                return cached
     done = subprocess.run([exe, "--version"], capture_output=True, encoding="utf-8",
                           errors="replace", check=False, timeout=TIMEOUT)
     parts = (done.stdout.strip() or done.stderr.strip()).split()
-    return parts[1] if len(parts) > 1 else "unknown"
+    version = parts[1] if len(parts) > 1 else "unknown"
+    if unpatched and info is not None and done.returncode == 0 and version != "unknown":
+        try:
+            after = Path(exe).stat()
+        except OSError:
+            after = None
+        if (after is not None and os.path.samestat(info, after)
+                and (info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                == (after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                and hashing.is_racily_clean(after, time.time_ns())):
+            key = (exe, after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+            with _VERSION_CACHE_LOCK:
+                _VERSION_CACHE[key] = version
+    return version
 
 
 def _pinned(rep: Reporter, name: str, pin: str) -> str | None:
@@ -206,7 +239,12 @@ def _run_pass(rep: Reporter, name: str, exe: str, run: Pass, cwd: Path,
               with_stderr: bool, parse: Callable[[str], list[tuple[str, str]]]) -> None:
     """Run all filename batches, preserving findings and refusing every failed batch."""
     if run.targets is not None:
-        missing = sorted(target for target in run.targets if not (cwd / target).is_file())
+        ordered = sorted(run.targets)
+        if len(ordered) > 16:
+            present = list(hashing._hash_executor().map(lambda target: (cwd / target).is_file(), ordered))
+        else:
+            present = [(cwd / target).is_file() for target in ordered]
+        missing = [target for target, ok in zip(ordered, present, strict=True) if not ok]
         if missing:
             rep.report(name, "checker input error(s):",
                        [f"{run.who}: {target} is not a regular source file" for target in missing])
@@ -286,9 +324,30 @@ def _user_config() -> Path | None:
 
 def _tracked(root: Path) -> frozenset[str]:
     """Existing indexed Python files relative to the tools directory."""
-    return frozenset(path.removeprefix(TOOLS) for path in corpus_mod.read_index(root).files
-                     if path.startswith(TOOLS) and path.endswith(MODULE_SUFFIXES)
-                     and (root / path).is_file())
+    candidates = [path for path in corpus_mod.read_index(root).files
+                  if path.startswith(TOOLS) and path.endswith(MODULE_SUFFIXES)]
+    if len(candidates) > 16:
+        present = list(hashing._hash_executor().map(lambda path: (root / path).is_file(), candidates))
+    else:
+        present = [(root / path).is_file() for path in candidates]
+    return frozenset(path.removeprefix(TOOLS)
+                     for path, ok in zip(candidates, present, strict=True) if ok)
+
+
+def _read_source(path: Path) -> str | OSError | UnicodeDecodeError:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as err:
+        return err
+
+
+def _read_sources(tools: Path, tracked: frozenset[str]) -> dict[str, str | OSError | UnicodeDecodeError]:
+    ordered = sorted(tracked)
+    if len(ordered) > 16:
+        loaded = list(hashing._hash_executor().map(lambda module: _read_source(tools / module), ordered))
+    else:
+        loaded = [_read_source(tools / module) for module in ordered]
+    return dict(zip(ordered, loaded, strict=True))
 
 
 def _run_ty(rep: Reporter, root: Path, tracked: frozenset[str] | None) -> None:
@@ -321,17 +380,18 @@ def _run_ty(rep: Reporter, root: Path, tracked: frozenset[str] | None) -> None:
         tools, with_stderr=True, parse=_parse_ty)
 
 
-def _file_suppressions(tools: Path, tracked: frozenset[str]) -> list[str]:
+def _file_suppressions(tools: Path, tracked: frozenset[str], *,
+                       sources: Mapping[str, str | OSError | UnicodeDecodeError] | None = None) -> list[str]:
     """Tokenize tracked tools modules. Refuse unreadable sources and FILE_RANGE or unrestricted
     FILE_NOQA outside FILE_SCOPED. Ignore strings.
     """
     findings: list[str] = []
     for module in sorted(tracked):
-        try:
-            text = (tools / module).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as err:
-            findings.append(f"{module} cannot be read: {err}")
+        loaded = sources[module] if sources is not None and module in sources else _read_source(tools / module)
+        if not isinstance(loaded, str):
+            findings.append(f"{module} cannot be read: {loaded}")
             continue
+        text = loaded
         if not (FILE_NOQA.search(text) or FILE_RANGE.search(text)):
             continue
         try:
@@ -355,14 +415,15 @@ def _names_file_scoped(rest: str) -> bool:
     return bool(codes) and codes <= FILE_SCOPED
 
 
-def _run_ruff(rep: Reporter, root: Path, tracked: frozenset[str] | None) -> None:
+def _run_ruff(rep: Reporter, root: Path, tracked: frozenset[str] | None, *,
+              sources: Mapping[str, str | OSError | UnicodeDecodeError] | None = None) -> None:
     """Lint explicit indexed filenames, retaining configuration and suppression policy."""
     tools = root / "tools"
     held = ""
     if refused := _settings(tools / "ruff.toml"):
         rep.report("ruff", "ruff.toml setting(s) the gate refuses:", refused)
         held = " under the suppressions refused above"
-    if tracked is not None and (suppressed := _file_suppressions(tools, tracked)):
+    if tracked is not None and (suppressed := _file_suppressions(tools, tracked, sources=sources)):
         rep.report("ruff", "file-level or range suppression(s) the gate refuses:",
                    suppressed)
         held = " under the suppressions refused above"
@@ -521,7 +582,8 @@ def _unfound(names: list[str]) -> list[str]:
     return unfound
 
 
-def _run_imports(rep: Reporter, root: Path, tracked: frozenset[str]) -> None:
+def _run_imports(rep: Reporter, root: Path, tracked: frozenset[str], *,
+                 sources: Mapping[str, str | OSError | UnicodeDecodeError] | None = None) -> None:
     """Check banned imports outside functions, including class and if bodies missed by TID253/PLC0415.
     Recognized guards can exclude a platform.
     """
@@ -535,12 +597,13 @@ def _run_imports(rep: Reporter, root: Path, tracked: frozenset[str]) -> None:
     every, running = frozenset(TY_PLATFORMS), sys.platform
     findings: list[str] = []
     for module in sorted(tracked):
-        try:
-            text = (tools / module).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as err:
-            findings.append(f"{module} cannot be read: {err}")
+        loaded = sources[module] if sources is not None and module in sources else _read_source(tools / module)
+        if not isinstance(loaded, str):
+            findings.append(f"{module} cannot be read: {loaded}")
             continue
-        if not spelled.search(unicodedata.normalize("NFKC", text)):
+        text = loaded
+        normalized = text if text.isascii() else unicodedata.normalize("NFKC", text)
+        if not spelled.search(normalized):
             continue
         try:
             tree = ast.parse(text, module)
@@ -581,11 +644,12 @@ def run(root: Path) -> Reporter:
                     f"tracks: {err}"])
 
     ty_rep, ruff_rep, imports_rep = Reporter(), Reporter(), Reporter()
+    sources = _read_sources(root / "tools", tracked) if tracked is not None else None
     with ThreadPoolExecutor(max_workers=3) as pool:
         tasks = [pool.submit(_run_ty, ty_rep, root, tracked),
-                 pool.submit(_run_ruff, ruff_rep, root, tracked)]
+                 pool.submit(_run_ruff, ruff_rep, root, tracked, sources=sources)]
         if tracked is not None:
-            tasks.append(pool.submit(_run_imports, imports_rep, root, tracked))
+            tasks.append(pool.submit(_run_imports, imports_rep, root, tracked, sources=sources))
         for done in tasks:
             done.result()
     for part in (ty_rep, ruff_rep, imports_rep):

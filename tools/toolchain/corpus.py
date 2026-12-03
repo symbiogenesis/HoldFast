@@ -199,6 +199,18 @@ def git_revision(root: Path) -> str:
     return revisions[0]
 
 
+def _verified_parent(parent: Path) -> bool:
+    return parent.is_dir() and parent.resolve() == parent
+
+
+def _read_optional(root: Path, name: str) -> Document | None:
+    try:
+        return _read(root / name, name)
+    except FileNotFoundError:
+        # Let each rule report files deleted after listing without aborting corpus loading.
+        return None
+
+
 def committed_source_closure(root: Path, revision: str) -> dict[str, str]:
     """Hash each tracked file and check its bytes against the named commit."""
     subjects = _git(root, "--no-replace-objects", "ls-tree", "-rz", "--full-tree", revision)
@@ -207,7 +219,7 @@ def committed_source_closure(root: Path, revision: str) -> dict[str, str]:
     git_hash_algorithm = "sha1" if len(revision) == 40 else "sha256"
 
     parsed: list[tuple[str, Path, str]] = []
-    verified_parents: set[Path] = set()
+    first_for_parent: dict[Path, str] = {}
     for subject in subjects:
         entry, _, relative = subject.partition("\t")
         mode, kind, object_id = entry.split()
@@ -215,11 +227,17 @@ def committed_source_closure(root: Path, revision: str) -> dict[str, str]:
         if kind != "blob" or mode not in {"100644", "100755"}:
             raise ValueError(f"unsupported Git entry in source closure: {relative}")
         parent = path.parent
-        if parent not in verified_parents:
-            if not parent.is_dir() or parent.resolve() != parent:
-                raise ValueError(f"missing or redirected source closure file: {relative}")
-            verified_parents.add(parent)
+        first_for_parent.setdefault(parent, relative)
         parsed.append((relative, path, object_id))
+
+    unique_parents = list(first_for_parent)
+    if len(unique_parents) == 1:
+        parent_ok = [_verified_parent(unique_parents[0])]
+    else:
+        parent_ok = list(hashing._hash_executor().map(_verified_parent, unique_parents))
+    for parent, ok in zip(unique_parents, parent_ok, strict=True):
+        if not ok:
+            raise ValueError(f"missing or redirected source closure file: {first_for_parent[parent]}")
 
     try:
         digests = hashing.file_git_and_sha256_many([path for _, path, _ in parsed], git_hash_algorithm)
@@ -285,20 +303,23 @@ def load(root: Path) -> Corpus:
     """Load tracked Markdown and gitlinks. Leave deleted paths for rule-specific reporting."""
     # One listing supplies membership and gitlink pins, even for uninitialized submodules.
     index = read_index(root)
+    if len(index.files) > 16:
+        exists = list(hashing._hash_executor().map(lambda rel: (root / rel).is_file(), index.files))
+    else:
+        exists = [(root / rel).is_file() for rel in index.files]
     names: list[str] = []
     tracked: list[str] = []
-    for path in index.files:
-        if not (root / path).is_file():
+    for path, present in zip(index.files, exists, strict=True):
+        if not present:
             continue
         tracked.append(path)
         if path.endswith(".md") and not path.startswith(UNREAD_PREFIX):
             names.append(path)
 
-    docs = []
-    for n in sorted(names):
-        try:
-            docs.append(_read(root / n, n))
-        except FileNotFoundError:
-            # Let each rule report files deleted after listing without aborting corpus loading.
-            continue
+    sorted_names = sorted(names)
+    if len(sorted_names) > 4:
+        maybe_docs = list(hashing._hash_executor().map(lambda name: _read_optional(root, name), sorted_names))
+    else:
+        maybe_docs = [_read_optional(root, name) for name in sorted_names]
+    docs = [doc for doc in maybe_docs if doc is not None]
     return Corpus(root, docs, index.gitlinks, sorted(tracked), set(index.indexed))

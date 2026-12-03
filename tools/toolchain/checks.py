@@ -5,6 +5,7 @@ import ast
 import configparser
 import contextlib
 import io
+import posixpath
 import re
 import tokenize
 from collections import deque
@@ -17,6 +18,7 @@ from toolchain import (
     authoring,
     corpus,
     estimates,
+    hashing,
     highlight_qualification,
     javascript,
     licensing,
@@ -241,7 +243,6 @@ def source_ref_findings(
 ) -> list[str]:
     """Verify relative Markdown links and #fragments in source comments and docstrings."""
     findings: list[str] = []
-    base = root.resolve()
     indexed = loaded.indexed
     directories = {
         parent.as_posix()
@@ -259,7 +260,7 @@ def source_ref_findings(
             continue
         if "](" not in text:
             continue
-        parent_dir = (base / rel).parent
+        parent_rel = posixpath.dirname(rel)
         for lineno, chunk in _comment_and_docstring_chunks(rel, text):
             for match in _LINK_RE.finditer(chunk):
                 url = match.group(2)
@@ -272,11 +273,15 @@ def source_ref_findings(
                 path_part, sep, fragment = url.partition("#")
                 if not path_part:
                     continue
-                resolved = (parent_dir / path_part).resolve()
-                if not resolved.is_relative_to(base):
+                if path_part.startswith("/") or (len(path_part) >= 2 and path_part[1] == ":" and path_part[0].isalpha()):
                     findings.append(f"{rel}:{lineno}: link {url!r} escapes repository root")
                     continue
-                target_rel = resolved.relative_to(base).as_posix()
+                target_rel = posixpath.normpath(
+                    posixpath.join(parent_rel, path_part) if parent_rel else path_part
+                )
+                if target_rel == ".." or target_rel.startswith("../"):
+                    findings.append(f"{rel}:{lineno}: link {url!r} escapes repository root")
+                    continue
                 if target_rel not in indexed and target_rel not in directories:
                     findings.append(
                         f"{rel}:{lineno}: relative link {url!r} resolves to untracked path {target_rel!r}"
@@ -756,16 +761,26 @@ def rocq_kernel_profile_findings(
     return findings
 
 
+def _read_optional_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
 def _load_tracked_caches(root: Path, loaded: corpus.Corpus) -> tuple[dict[str, bytes], dict[str, str]]:
     raw_cache: dict[str, bytes] = {}
     text_cache: dict[str, str] = {}
-    for rel in loaded.tracked:
+    tracked = loaded.tracked
+    if len(tracked) > 16:
+        raw_list = list(hashing._hash_executor().map(lambda rel: _read_optional_bytes(root / rel), tracked))
+    else:
+        raw_list = [_read_optional_bytes(root / rel) for rel in tracked]
+    for rel, raw in zip(tracked, raw_list, strict=True):
         doc = loaded.get(rel)
         if doc is not None:
             text_cache[rel] = doc.raw
-        try:
-            raw = (root / rel).read_bytes()
-        except OSError:
+        if raw is None:
             continue
         raw_cache[rel] = raw
         if rel not in text_cache:

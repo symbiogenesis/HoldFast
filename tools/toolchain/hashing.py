@@ -38,7 +38,12 @@ def _hash_executor() -> ThreadPoolExecutor:
     if not _HASH_EXECUTOR:
         with _EXECUTOR_LOCK:
             if not _HASH_EXECUTOR:
-                workers = min(16, max(8, os.process_cpu_count() or 8)) if sys.platform == "win32" else 8
+                raw_outer = os.environ.get(TEST_WORKERS_ENV, "")
+                outer = int(raw_outer) if raw_outer.isdigit() and int(raw_outer) > 0 else 1
+                if outer > 1:
+                    workers = 4
+                else:
+                    workers = min(16, max(8, os.process_cpu_count() or 8)) if sys.platform == "win32" else 8
                 executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="holdfast-hash")
                 atexit.register(executor.shutdown, wait=True)
                 _HASH_EXECUTOR.append(executor)

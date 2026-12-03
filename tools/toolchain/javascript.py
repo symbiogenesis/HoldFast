@@ -9,6 +9,7 @@ import sys
 import tarfile
 import zipfile
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -107,11 +108,16 @@ def lint_findings(root: Path, paths: Sequence[str]) -> list[str]:
                    "--disable-nested-config", "--no-ignore", "--deny-warnings", "--format", "unix"]
         # With the scoped rule off, every inline disable directive is unused.
         directives = ("--allow", "no-undef", "--report-unused-disable-directives-severity", "error")
-        for flags in ((), directives):
-            result = subprocess.run(
+
+        def run_pass(flags: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
                 [*command, *flags, "--", *paths], cwd=root, stdin=subprocess.DEVNULL,
                 capture_output=True, encoding="utf-8", errors="replace", timeout=60, check=False,
             )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(run_pass, ((), directives)))
+        for result in results:
             if result.returncode:
                 return (result.stdout + result.stderr).strip().splitlines() or [
                     f"Oxlint {VERSION} exited {result.returncode} without diagnostics"

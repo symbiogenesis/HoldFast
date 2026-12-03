@@ -83,7 +83,11 @@ def _tail(path: Path) -> str:
 
 def _candidate_commit(root: Path) -> str:
     revision = corpus.git_revision(root)
-    if corpus._git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"):
+    if (
+        corpus._git(root, "--no-replace-objects", "diff-index", "--cached", "--ignore-submodules=none",
+                    "--name-only", "-z", revision)
+        or corpus._git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    ):
         raise ValueError("commit or remove outstanding worktree changes before validating a landing candidate")
     corpus.committed_source_closure(root, revision)
     if corpus.git_revision(root) != revision:
